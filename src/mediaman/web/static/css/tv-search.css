@@ -26,11 +26,13 @@
 
 .tv-kb { margin-top: 26px; }
 .tv-kb-line { display: -webkit-box; display: -webkit-flex; display: flex; margin-bottom: 10px; }
-.tv-k { width: 106px; height: 82px; padding: 0; margin-right: 10px; border-radius: 16px; background: #1c1c20; color: #e8e8ec;
+/* .tva's buttons have no margin: these keep theirs. */
+.tva .tv-k { width: 106px; height: 82px; padding: 0; margin-right: 10px; border-radius: 16px; background: #1c1c20; color: #e8e8ec;
   font-size: 34px; font-weight: 600; }
-.tv-k:last-child { margin-right: 0; }
-.tv-k.is-w2 { width: 222px; font-size: 26px; }
-.tv-k.is-w3 { width: 338px; font-size: 26px; }
+.tva .tv-k:last-child { margin-right: 0; }
+.tv-k.is-word { font-size: 26px; }
+.tv-k.is-w2 { width: 222px; }
+.tv-k.is-w3 { width: 338px; }
 .tv-k:active { -webkit-transform: scale(.94); transform: scale(.94); }
 .tva .tv-k.is-f { background: #fff; color: #000; position: relative; z-index: 2; -webkit-transform: scale(1.1); transform: scale(1.1); }
 
@@ -43,6 +45,7 @@
 .tv-ask-row { margin-bottom: 30px; }
 .tv-ask { display: block; width: 964px; height: 100px; padding: 0 34px; border-radius: 26px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   font-size: 30px; background: #2a1e33; box-shadow: inset 0 0 0 2px rgba(191, 90, 242, .4); }
+.tv-ask[hidden] { display: none; }
 .tv-ask-lead { font-weight: 700; color: #e3c6ff; margin-right: 14px; }
 .tv-ask-q { color: rgba(255, 255, 255, .86); }
 .tva .tv-ask.is-f { -webkit-transform: scale(1.02); transform: scale(1.02); box-shadow: inset 0 0 0 2px rgba(191, 90, 242, .6), 0 0 0 3px #000, 0 0 0 7px #a6d2ff; }
@@ -55,14 +58,14 @@
 .tv-sr { margin-bottom: 26px; -webkit-animation: tv-rise .25s cubic-bezier(.2, .8, .2, 1) both; animation: tv-rise .25s cubic-bezier(.2, .8, .2, 1) both; }
 .tv-sr-h { margin: 0 0 18px; font-size: 40px; font-weight: 700; }
 .tv-sr-track { white-space: nowrap; -webkit-transition: -webkit-transform .25s cubic-bezier(.2, .8, .2, 1); transition: transform .25s cubic-bezier(.2, .8, .2, 1); }
-.tv-sc { display: inline-block; vertical-align: top; width: 240px; margin-right: 24px; padding: 0; background: none; text-align: left; white-space: normal; }
+.tva .tv-sc { display: inline-block; vertical-align: top; width: 240px; margin-right: 24px; padding: 0; background: none; text-align: left; white-space: normal; }
 .tv-sc-pic { position: relative; display: block; width: 240px; height: 360px; overflow: hidden; border-radius: 18px; background: #1c1c20; }
 .tv-sc-pic img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
 /* Under the picture: the title, which shows where the picture is broken or missing. */
 .tv-sc-alt { position: absolute; left: 20px; right: 20px; top: 50%; -webkit-transform: translateY(-50%); transform: translateY(-50%);
   font-size: 26px; font-weight: 600; text-align: center; color: rgba(255, 255, 255, .74); overflow: hidden; max-height: 136px; }
 .tv-sc-tag { position: absolute; left: 12px; bottom: 12px; padding: 4px 14px; border-radius: 980px; background: rgba(28, 28, 32, .94); font-size: 24px; font-weight: 600; }
-.tv-sc-t { display: block; margin-top: 14px; font-size: 26px; font-weight: 600; line-height: 1.25; max-height: 65px; overflow: hidden;
+.tv-sc-t { display: block; margin-top: 26px; font-size: 26px; font-weight: 600; line-height: 1.25; max-height: 65px; overflow: hidden;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .tv-sc-y { display: block; margin-top: 4px; font-size: 24px; color: rgba(255, 255, 255, .74); }
 .tva .tv-sc.is-f { box-shadow: none; -webkit-transform: none; transform: none; }

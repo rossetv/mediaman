@@ -17,6 +17,7 @@
   var MOST = 20;           // cards a row holds, so that a weak TV keeps few alive
   var CARD_PX = 264;       // a card and its margin
   var SEEN_PX = 866;       // of the results, what the stage shows below their top
+  var UNDER_BAR_PX = 90;   // a row brought up stops this far down, clear of the top bar's shade
 
   var can = null;          // what this TV may do (GET me): {ai: bool}, once known
   var now = null;          // the search screen as it is drawn
@@ -78,9 +79,10 @@
     if (focused) TV.focus.to(track.querySelector('[data-f]'));
   }
 
-  /* The results scroll up as the focus goes down them, as far as shows the row whole. */
+  /* The results scroll up as the focus goes down them: a row that would not show whole comes to their top. */
   function lift(s, box) {
-    var y = Math.max(0, (box.offsetTop || 0) + (box.offsetHeight || 0) - SEEN_PX);
+    var top = box.offsetTop || 0;
+    var y = top + (box.offsetHeight || 0) > SEEN_PX ? Math.max(0, top - UNDER_BAR_PX) : 0;
     s.right.style.webkitTransform = s.right.style.transform = y ? 'translateY(' + -y + 'px)' : '';
   }
 
@@ -223,8 +225,9 @@
   function draw(el, args) {
     var s = { el: el, args: args, rows: {}, seq: 0, rest: null, asked: null, phoneOn: false, typed: null, lastLeft: null };
     now = s;
-    el.className += ' tv-search';
-    var left = s.left = el.appendChild(element('div', 'tv-s-left'));
+    // Its own box: the shell moves the screen in by the screen's own class.
+    var page = el.appendChild(element('div', 'tv-search'));
+    var left = s.left = page.appendChild(element('div', 'tv-s-left'));
     var line = TV.focus.row(left.appendChild(element('div', 'tv-s-field')));
     var field = s.field = document.createElement('input');
     var attrs = { type: 'search', inputmode: 'none', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off',
@@ -251,7 +254,7 @@
     s.phoneNote = left.appendChild(element('p', 'tv-s-hint tv-s-phone', 'Open mediaman on a phone paired with this TV. What you type there shows here.'));
     phone(s, false);
 
-    var side = el.appendChild(element('div', 'tv-s-right'));
+    var side = page.appendChild(element('div', 'tv-s-right'));
     var right = s.right = side.appendChild(element('div', 'tv-s-results'));
     s.note = right.appendChild(element('p', 'tv-s-note'));
     s.askRow = TV.focus.row(right.appendChild(element('div', 'tv-ask-row')), { onFocus: function () { lift(s, s.askRow); } });
@@ -264,6 +267,8 @@
 
     field.value = args.q || '';
     changed(s);
+    // Search opens on its field, wherever it was asked from; a reload's own place comes after.
+    TV.focus.to(field);
     if (can === null) {
       can = {};
       TV.api.get('me', function (status, got) {

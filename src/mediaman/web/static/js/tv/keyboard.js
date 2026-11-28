@@ -9,7 +9,7 @@
 
   var TV = window.TV = window.TV || {};
   var LINES = ['abcdef', 'ghijkl', 'mnopqr', 'stuvwx', 'yz1234', '567890'];
-  var LAST = [[' ', 'Space', 'tv-k is-w3'], ['delete', 'Delete', 'tv-k is-w2'], ['clear', 'Clear', 'tv-k']];
+  var LAST = [[' ', 'Space', 'tv-k is-word is-w3'], ['delete', 'Delete', 'tv-k is-word is-w2'], ['clear', 'Clear', 'tv-k is-word']];
 
   function key(row, what, label, className, press) {
     var button = document.createElement('button');
