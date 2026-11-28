@@ -48,9 +48,10 @@
   }
 
   /* Its name, and a line on what sets it apart from others of the same language. A track Plex
-     gives no name is named by its language, where it has one. */
+     gives no name is named by its language, where it has one, as is audio whose layout the line
+     says: Plex's name for it, "Français (AC3 Stereo)", would say the layout twice. */
   function about(track, audio) {
-    var unnamed = /^Track \d+$/.test(track.label || '');
+    var unnamed = /^Track \d+$/.test(track.label || '') || (audio && Boolean(CHANNELS[track.channels]));
     var name = (unnamed && track.language_name) || track.label || track.language_name || track.title || (audio ? 'Audio' : 'Subtitles');
     var more = [];
     if (track.title && track.title !== name) more.push(track.title);

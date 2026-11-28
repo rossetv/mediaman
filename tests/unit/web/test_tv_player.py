@@ -166,7 +166,10 @@ def test_a_seek_into_the_last_credits_offers_the_next_episode_without_a_countdow
 
 
 def test_a_track_plex_gives_no_name_is_named_by_its_language() -> None:
-    assert _run("trackNames") == ["tk-o on f Japanese5.1", "tk-o Track 2Stereo"]
+    names = _run("trackNames")
+    assert names[:2] == ["tk-o on f Japanese5.1", "tk-o Track 2Stereo"]
+    # Plex's name repeats the layout the line under it says: the language alone stands for it.
+    assert names[2] == "tk-o FrenchStereo"
 
 
 def test_the_panel_stays_open_as_the_picture_restarts_and_says_plex_refused_the_change() -> None:
