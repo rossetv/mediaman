@@ -24,6 +24,18 @@ logger = logging.getLogger(__name__)
 #: for the operator to notice.
 STRANDED_CLAIM_GRACE_SECONDS = 3600
 
+#: A notification still unsent after this long is of a title that is not coming: it is no
+#: longer checked, and asking for the title again starts a new one.
+PENDING_EXPIRES_AFTER = timedelta(days=90)
+
+#: SQL true of a row still young enough to be checked, given the time ``live_since`` returns.
+STILL_LIVE = "julianday(created_at) >= julianday(?)"
+
+
+def live_since() -> str:
+    """The time before which an unsent notification has expired."""
+    return (now_utc() - PENDING_EXPIRES_AFTER).isoformat()
+
 
 @dataclass(frozen=True, slots=True)
 class ClaimedNotificationRow:
@@ -72,9 +84,9 @@ def _claim_pending_notifications(conn: sqlite3.Connection) -> list[ClaimedNotifi
         with conn:
             rows = conn.execute(
                 "UPDATE download_notifications SET notified=2, claimed_at=? "
-                "WHERE notified=0 "
+                f"WHERE notified=0 AND {STILL_LIVE} "
                 "RETURNING id, email, title, media_type, tmdb_id, tvdb_id, service, season_number",
-                (claim_iso,),
+                (claim_iso, live_since()),
             ).fetchall()
             # Build the return value before the commit so the rows are safely in a
             # local variable — a Python exception between commit and return would
@@ -98,7 +110,8 @@ def _claim_pending_notifications(conn: sqlite3.Connection) -> list[ClaimedNotifi
             conn.execute("BEGIN IMMEDIATE")
             rows = conn.execute(
                 "SELECT id, email, title, media_type, tmdb_id, tvdb_id, service, season_number "
-                "FROM download_notifications WHERE notified=0"
+                f"FROM download_notifications WHERE notified=0 AND {STILL_LIVE}",
+                (live_since(),),
             ).fetchall()
             if rows:
                 ids = [r["id"] for r in rows]

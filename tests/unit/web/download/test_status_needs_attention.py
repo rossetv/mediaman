@@ -18,6 +18,8 @@ from mediaman.web.routes.download import reset_download_caches
 from mediaman.web.routes.download import router as download_router
 
 _WHY = "No files found are eligible for import in /downloads/Alone.S12"
+# As it is shown: with no path on the server in it.
+_SHOWN = "No files found are eligible for import"
 _STUCK = {
     "title": "Alone.S12.1080p.WEB-DL",
     "series": {"id": 7, "title": "Alone", "tmdbId": 63726},
@@ -57,7 +59,7 @@ def test_an_admin_is_told_it_needs_attention_and_why(app, db_path):
         "needs_attention",
         "Fixing — finding another copy",
     )
-    assert data["attention"] == _WHY
+    assert data["attention"] == _SHOWN
     assert data["attention_hint"] == "Fix it in Sonarr: Activity → Queue"
     assert data["eta"] == ""
 

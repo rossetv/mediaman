@@ -683,6 +683,22 @@ const scenarios = {
     const top = p.card('Nzb').querySelector('.dw__link');
     return { inRow, inGrid: [top.getAttribute('href'), top.hasAttribute('data-dl-open')], open: p.open() };
   },
+  // A long name cut at two lines: whole under a pointer, and a tap on a card that opens nothing shows it.
+  async longTitle() {
+    const name = 'The Extraordinarily Long and Winding Chronicle of a Very Small Lighthouse Keeper on the Northern Coast';
+    const p = load({ url: '/?dl=1', all: [all([dl(name, { title_ref: null }), dl('Ember Coast', { title_ref: 'tmdb-movie-11' })])] });
+    await p.step(100);
+    const long = p.card(name);
+    const titled = p.card('Ember Coast');
+    const hover = long.querySelector('.dw__title').getAttribute('title');
+    p.click(long.querySelector('.dwx__say'));
+    const once = long.classList.contains('is-whole');
+    p.click(long.querySelector('.dwx__say'));
+    const twice = long.classList.contains('is-whole');
+    p.click(titled.querySelector('.dwx__say'));
+    await p.step(400);
+    return { hover, once, twice, titled: titled.classList.contains('is-whole') };
+  },
   async bannerFirst() {
     const p = load({ strip: [strip(USUAL())], all: [USUAL_ALL()] });
     await p.step(1100);
@@ -696,7 +712,7 @@ const scenarios = {
   },
   async packEpisode() {
     const ep = (label, over) => ({ label, title: 'Weir', state: 'downloading', progress: 30, is_pack_episode: false, ...over });
-    const p = load({ url: '/?dl=1', all: [all([dl('Brightwater', { media_type: 'series', has_pack: true, episodes: [ep('S01E01', { is_pack_episode: true }), ep('S01E02')] })])] });
+    const p = load({ url: '/?dl=1', all: [all([dl('Brightwater', { media_type: 'series', has_pack: true, episodes: [ep('S01E01', { is_pack_episode: true }), ep('S01E02'), ep('S01E03', { state: 'almost_ready', progress: 100 })] })])] });
     await p.step(100);
     const c = p.card('Brightwater');
     return { words: c.querySelectorAll('.dwx__ep-s').map((n) => p.text(n)), pack: c.querySelectorAll('.dwx__ep').map((n) => n.classList.contains('is-pack')),
