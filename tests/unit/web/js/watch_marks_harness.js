@@ -1909,6 +1909,19 @@ const scenarios = {
     return p.look('lib')[0].slice(1, 3);
   },
 
+  // Episodes of a show's sheet marked one after another: one toast that counts them, whose Undo undoes all.
+  async episodeRun() {
+    const eye = (n) => ['button', { 'data-mark-toggle': 'episode/' + n, 'data-mark-name': 'Episode ' + n, 'data-mark-ref': 'show-2', 'aria-pressed': 'false' }];
+    const p = load(['div', { id: 'watch-page' }, eye(1), eye(2), eye(3)]);
+    const tap = async (n) => { click(p.doc, p.doc.querySelector('[data-mark-toggle="episode/' + n + '"]')); await settle(); };
+    await tap(1);
+    await tap(2);
+    const told = p.toasts.map((t) => t.message);
+    const live = told.filter((m) => !p.gone.includes(m));
+    await p.undo();
+    return { told, live, undos: p.calls.filter((c) => /undo=1/.test(c)), last: p.toasts[p.toasts.length - 1].message, eyes: pressed(p) };
+  },
+
 };
 
 // What to find more like each card's title by, where an AI answers, then where none does.

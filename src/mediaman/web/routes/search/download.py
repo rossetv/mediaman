@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import logging
+import re
 import sqlite3
 import threading
 import time
@@ -25,6 +27,7 @@ from mediaman.services.rate_limit import ActionRateLimiter, RateLimiter, get_cli
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.auth.password_hash import get_user_email as _get_user_email
+from mediaman.web.auth.password_hash import get_user_role
 from mediaman.web.responses import respond_failure
 from mediaman.web.routes.download.confirm import drop_arr_cache
 from mediaman.web.routes.search._seasons import (
@@ -167,6 +170,53 @@ def _check_dedup(admin: str, body: _DownloadRequest) -> JSONResponse | None:
     return None
 
 
+# What an Arr says of a refusal is cut to a line; a long path in it keeps its last part.
+_SAID_MAX = 160
+_PATH_MAX = 24
+_PATH_RE = re.compile(r"(?:[A-Za-z]:)?(?:[/\\][^\s/\\'\"]+){2,}[/\\]?")
+
+
+def _short_path(match: re.Match[str]) -> str:
+    path = match.group(0)
+    if len(path) <= _PATH_MAX:
+        return path
+    last = [part for part in re.split(r"[/\\]", path) if part][-1]
+    return f"…/{last}"
+
+
+def _arr_says(exc: Exception) -> str | None:
+    """The Arr's own words for *exc*, short, or None when it gave none worth showing."""
+    if isinstance(exc, SafeHTTPError):
+        try:
+            parsed = json.loads(exc.body_snippet)
+        except (ValueError, TypeError):
+            return None
+        first = parsed[0] if isinstance(parsed, list) and parsed else parsed
+        said = (
+            first.get("errorMessage") or first.get("message") if isinstance(first, dict) else None
+        )
+    elif isinstance(exc, ArrError):
+        said = str(exc)
+    else:
+        return None
+    if not isinstance(said, str) or not said.strip():
+        return None
+    said = _PATH_RE.sub(_short_path, " ".join(said.split()))
+    return said if len(said) <= _SAID_MAX else said[: _SAID_MAX - 1].rstrip() + "…"
+
+
+def _refused(conn: sqlite3.Connection, actor: str, service: str, exc: Exception) -> JSONResponse:
+    """*service* would not take the title. An admin is told what it said; a refusal of the
+    request itself (a 4xx) would come again, so it is not one to try again."""
+    # An error of our own over the Arr's answer: the answer is what it said.
+    if isinstance(exc.__cause__, SafeHTTPError):
+        exc = exc.__cause__
+    said = _arr_says(exc) if get_user_role(conn, actor) == "admin" else None
+    message = f"{service} didn't take it" + (f": {said}" if said else ".")
+    again = not (isinstance(exc, SafeHTTPError) and 400 <= exc.status_code < 500)
+    return respond_failure(message, status=502, **({} if again else {"retry": False}))
+
+
 def _submit_movie(
     conn: sqlite3.Connection,
     secret_key: str,
@@ -193,7 +243,7 @@ def _submit_movie(
         # ``except Exception`` would silently swallow programming bugs.
         if not (isinstance(exc, SafeHTTPError) and movie_add_landed(exc, radarr, body.tmdb_id)):
             logger.exception("Failed to add movie")
-            return respond_failure("The download service didn't take it.", status=502)
+            return _refused(conn, actor, "Radarr", exc)
     with conn:
         if notify_email is not None:
             _record_dn(
@@ -277,9 +327,9 @@ def _submit_tv(
                 actor=actor,
                 email=notify_email,
             )
-        except (SafeHTTPError, _requests.RequestException, ValueError, ArrError):
+        except (SafeHTTPError, _requests.RequestException, ValueError, ArrError) as exc:
             logger.exception("Failed to read the series")
-            return respond_failure("The download service didn't take it.", status=502)
+            return _refused(conn, actor, "Sonarr", exc)
     seasons = body.to_add()
     if seasons is not None and not seasons:
         return no_season()
@@ -293,7 +343,7 @@ def _submit_tv(
     except (SafeHTTPError, _requests.RequestException, ValueError, ArrError) as exc:
         if not (isinstance(exc, SafeHTTPError) and series_add_landed(exc, sonarr, tvdb_id)):
             logger.exception("Failed to add series")
-            return respond_failure("The download service didn't take it.", status=502)
+            return _refused(conn, actor, "Sonarr", exc)
     with conn:
         if notify_email is not None:
             _record_dn(

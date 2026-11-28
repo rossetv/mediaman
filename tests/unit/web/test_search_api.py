@@ -1042,8 +1042,57 @@ class TestDownloadEndpoint:
         )
 
         assert resp.status_code == 502
-        assert resp.json()["error"] == "The download service didn't take it."
+        assert resp.json()["error"] == "Radarr didn't take it."
         radarr.unmonitor_movie.assert_called_once_with(77, max_retries=1)
+
+    _PATH_REFUSAL = (
+        '[{"propertyName": "Path", "errorMessage": "Folder '
+        "'/srv/media/library/tv-shows/Brightwater' is not writable by user 'abc'\"}]"
+    )
+
+    def _refused_show(self, client, mock_build_sonarr, error):
+        sonarr = MagicMock()
+        sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 999, "title": "BB"}
+        sonarr.get_series.return_value = []
+        sonarr.add_series.side_effect = error
+        mock_build_sonarr.return_value = sonarr
+        return client.post(
+            "/api/search/download", json={"media_type": "tv", "tmdb_id": 12345, "title": "BB"}
+        )
+
+    @patch("mediaman.web.routes.search.download.build_sonarr_from_db")
+    def test_a_refusal_tells_an_admin_what_sonarr_said_with_its_path_cut_short(
+        self, mock_build_sonarr, authed_client
+    ):
+        error = SafeHTTPError(400, self._PATH_REFUSAL, "sonarr/api/v3/series")
+        resp = self._refused_show(authed_client, mock_build_sonarr, error)
+
+        assert resp.status_code == 502
+        assert resp.json()["error"] == (
+            "Sonarr didn't take it: Folder '…/Brightwater' is not writable by user 'abc'"
+        )
+        assert resp.json()["retry"] is False
+
+    @patch("mediaman.web.routes.search.download.build_sonarr_from_db")
+    def test_a_refusal_names_sonarr_to_a_viewer_but_not_what_it_said(
+        self, mock_build_sonarr, app, authed_client
+    ):
+        app.state.db.execute("UPDATE admin_users SET role = 'viewer' WHERE username = 'admin'")
+        app.state.db.commit()
+        error = SafeHTTPError(400, self._PATH_REFUSAL, "sonarr/api/v3/series")
+        resp = self._refused_show(authed_client, mock_build_sonarr, error)
+
+        assert resp.json()["error"] == "Sonarr didn't take it."
+
+    @patch("mediaman.web.routes.search.download.build_sonarr_from_db")
+    def test_a_refusal_sonarr_may_not_repeat_can_be_tried_again(
+        self, mock_build_sonarr, authed_client
+    ):
+        error = SafeHTTPError(503, "busy", "sonarr/api/v3/series")
+        resp = self._refused_show(authed_client, mock_build_sonarr, error)
+
+        assert resp.status_code == 502
+        assert "retry" not in resp.json()
 
     @patch("mediaman.web.routes.search.download.build_sonarr_from_db")
     def test_tv_all_seasons_flow(self, mock_build_sonarr, authed_client):
