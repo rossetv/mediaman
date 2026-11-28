@@ -47,6 +47,7 @@ from mediaman.services.media_meta.plex_stream import (
     StreamInfo,
     StreamManager,
     StreamReplaced,
+    StreamStopped,
     TooManyReads,
     TooManyStarts,
     TooManyStreams,
@@ -172,6 +173,9 @@ def stream_gone() -> Response:
 
 
 def _gone_answer(exc: StreamGone) -> Response:
+    if isinstance(exc, StreamStopped):
+        # Told from one mediaman lost as it restarted, which a TV goes on from by itself.
+        return respond_err("gone", status=410, reason="stopped")
     if not isinstance(exc, StreamReplaced):
         return stream_gone()
     # The page's own name for itself, no secret: a player told of its own start goes on.
