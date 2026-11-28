@@ -865,6 +865,181 @@ const APP = {
   files: async () => APP_FILES,
 };
 
+/* ── the title and person screens (static/js/tv/title.js, person.js) ── */
+
+const MOVIE = (more) => ({
+  ok: true, ref: 'movie-101', kind: 'movie', in_library: true, library_ref: 'movie-101', title: 'Glass <b>Orchard</b>', year: 2024,
+  runtime_min: 126, genres: ['Drama'], certificate: '15', overview: 'A long walk.', backdrop_url: '/api/tv/device/img/1/plex/101?k=a',
+  ratings: {}, play: { label: 'Resume', href: '/watch/play/101?resume=1', progress_pct: 40, minutes_left: 42 },
+  leaving: null, leaving_seasons: [], keep_allowed: false, seasons: [], more_seasons: [], episodes: [], seasons_request: null, download: null,
+  cast: [{ person_id: 7, name: 'Ana Lund', character: 'June', profile_url: '/api/tv/device/img/1/tmdb-w185/a.jpg?k=b' }, { person_id: 0, name: 'Nobody' }],
+  ...more,
+});
+const EPISODE = (n, more) => ({ number: n, title: 'Episode ' + n, minutes: 50, thumb_url: null, key: 'e' + n, state: 'none', watched: false, progress_pct: null, minutes_left: null, ...more });
+const SHOW = (more) => MOVIE({
+  ref: 'show-5', kind: 'show', library_ref: 'show-5', title: 'Severed', season_count: 2,
+  play: { label: 'Play S1 E2', href: '/watch/play/e2?from=x' },
+  seasons: [
+    { number: 1, name: 'Season 1', episode_count: 3, key: 's1', selected: true, watched: false, in_library: true, status: 'held', askable: false },
+    { number: 2, name: 'Season 2', episode_count: 2, key: 's2', selected: false, watched: false, in_library: true, status: 'held', askable: false },
+  ],
+  more_seasons: [{ number: 3, name: 'Season 3', episode_count: 8, key: null, in_library: false, status: 'not_asked', askable: true },
+    { number: 4, name: 'Season 4', episode_count: 8, key: null, in_library: false, status: 'not_asked', askable: true }],
+  episodes: [EPISODE(1, { watched: true, state: 'watched' }), EPISODE(2), EPISODE(3)],
+  seasons_request: { url: '/api/search/download', body: { media_type: 'tv', tmdb_id: 55, title: 'Severed' } },
+  ...more,
+});
+
+// The title opened over Home with `data` as app/title's answer.
+async function titled(data, ref = 'movie-101') {
+  const t = await opened();
+  t.answers['app/title/' + ref] = data;
+  t.win.TV.screen.push('title', { ref });
+  await t.step(50);
+  const doc = t.appDoc;
+  // What is drawn on the screen at the top, or over it.
+  const all = (sel) => {
+    const screens = doc.querySelectorAll('.tv-scr').filter((n) => !/is-out/.test(n.className));
+    return screens[screens.length - 1].querySelectorAll(sel).concat(doc.getElementById('tvx').querySelectorAll(sel));
+  };
+  t.labels = (sel = '.tvt-btns .tvt-btn') => all(sel).map((b) => b.textContent);
+  t.hit = (text, sel = '[data-f]') => { const b = all(sel).filter((n) => n.textContent.indexOf(text) >= 0)[0]; b.click(); return b; };
+  t.toast = () => doc.getElementById('tvx-toast').textContent;
+  t.dialog = () => { const d = doc.querySelector('.tvx-dim:not(.is-out)'); return d && d.textContent; };
+  t.bodies = (p) => t.paths(p).map((c) => c.body);
+  return t;
+}
+
+Object.assign(APP, {
+  async titleFilm() {
+    const t = await titled(MOVIE());
+    const name = t.appDoc.querySelector('.tvt-name');
+    const out = { name: name.textContent, markup: name.children.length, buttons: t.labels(), focused: t.win.TV.focus.current().textContent };
+    t.answers.play = { ok: true, id: 1 };
+    t.key(OK);
+    await t.step(20);
+    await t.step(9000);
+    t.hit('Start over');
+    await t.step(20);
+    out.plays = t.bodies('play');
+    return out;
+  },
+  async titleBusy(choice) {
+    const t = await titled(MOVIE());
+    t.answers.play = (call) => (call.body.confirm ? { ok: true, id: 2 } : [409, { ok: false, error: 'in_use', playing: true, by: 'bob', title: 'Dune' }]);
+    t.hit('Resume');
+    await t.step(20);
+    const asked = t.dialog();
+    t.hit(choice, '.tvx-btn');
+    await t.step(50);
+    return { asked, plays: t.bodies('play'), dialog: t.dialog() };
+  },
+  async titlePlayFails(how) {
+    const [status, error] = how.split(':');
+    const t = await titled(MOVIE());
+    t.answers.play = [Number(status), { ok: false, error }];
+    t.hit('Resume');
+    await t.step(20);
+    const said = t.toast();
+    await t.step(30000);
+    return { said, plays: t.paths('play').length };
+  },
+  async titleShow() {
+    const t = await titled(SHOW(), 'show-5');
+    const doc = t.appDoc;
+    const eps = () => doc.querySelectorAll('.is-eps .tvt-card').map((c) => c.querySelector('.tvt-cap').textContent);
+    const out = {
+      buttons: t.labels(), tabs: t.labels('.tvt-tab'), on: doc.querySelector('.tvt-tab.is-on').textContent,
+      next: doc.querySelector('.tvt-next').parentNode.parentNode.querySelector('.tvt-cap').textContent, eps: eps(),
+    };
+    t.answers['app/title/show-5/season/2'] = { ok: true, episodes: [EPISODE(1, { key: 'f1', state: 'in_progress', progress_pct: 30, minutes_left: 20 }), EPISODE(2, { key: 'f2' })] };
+    t.key(DOWN);
+    await t.step(20);
+    t.key(RIGHT);
+    await t.step(100);
+    out.early = t.paths('app/title/show-5/season/2').length;
+    await t.step(400);
+    out.later = { asked: t.paths('app/title/show-5/season/2').length, eps: eps(), on: doc.querySelector('.tvt-tab.is-on').textContent };
+    t.answers.play = { ok: true, id: 1 };
+    t.hit('Episode 1', '.tvt-card');
+    await t.step(9000);
+    t.hit('Episode 2', '.tvt-card');
+    await t.step(20);
+    out.plays = t.bodies('play');
+    return out;
+  },
+  async titleRequest(status) {
+    const no = (code, message, outcome, more) => [code, { ok: false, error: message, message, outcome, ...more }];
+    const answer = {
+      200: { ok: true, message: 'asked', outcome: 'queued' }, 409: no(409, 'It has already been added', 'already_asked'),
+      downloading: no(409, 'It has already been added', 'already_downloading'), repeat: no(429, 'Duplicate request', 'already_asked', { duplicate: true }),
+      429: no(429, 'Too many download requests — slow down', 'over_quota'), 502: no(502, 'Radarr said no', 'refused', { retry: false }), 0: [502, null],
+    }[status];
+    const t = await titled(MOVIE({ in_library: false, library_ref: null, play: null, cast: [], download: { state: null, tmdb_id: 77, request: { url: '/api/recommended/3/download' } } }));
+    t.answers['app/request'] = answer;
+    const before = t.labels();
+    t.hit('Request');
+    await t.step(20);
+    const asked = t.dialog();
+    t.hit('Request', '.tvx-btn');
+    await t.step(50);
+    return { before, asked, bodies: t.bodies('app/request'), said: t.toast(), after: t.labels('.tvt-btns .tvt-btn, .tvt-btns .tvt-state') };
+  },
+  async titleDownloading() {
+    const t = await titled(MOVIE({ in_library: false, play: null, download: { state: 'downloading', pct: 40.4, tmdb_id: 77 } }));
+    return t.labels('.tvt-btns .tvt-btn, .tvt-btns .tvt-state');
+  },
+  async titleSeasons() {
+    const t = await titled(SHOW(), 'show-5');
+    t.answers['app/request'] = { ok: true };
+    t.hit('Download seasons');
+    await t.step(20);
+    const chips = t.labels('.tvt-chip');
+    const ask = t.labels('.tvx-btn')[0];
+    t.hit('Season 3', '.tvt-chip');
+    const one = t.labels('.tvx-btn')[0];
+    t.hit('Ask for', '.tvx-btn');
+    await t.step(50);
+    return { chips, ask, one, bodies: t.bodies('app/request'), after: t.labels('.tvt-btns .tvt-btn, .tvt-btns .tvt-state') };
+  },
+  async titleKeep() {
+    const t = await titled(MOVIE({ keep_allowed: true, leaving: { days: 3, keep_id: 'm101' } }));
+    const note = t.appDoc.querySelector('.tvt-note').textContent;
+    t.answers['app/keep'] = { ok: true, undo: true };
+    t.answers['app/unkeep'] = { ok: true };
+    t.hit('Keep');
+    await t.step(20);
+    t.hit('30 days', '.tvx-btn');
+    await t.step(50);
+    const kept = { buttons: t.labels(), said: t.toast(), note: t.appDoc.querySelector('.tvt-note').textContent };
+    t.hit('Undo keep');
+    await t.step(20);
+    return { note, kept, keep: t.bodies('app/keep'), unkeep: t.bodies('app/unkeep'), after: t.labels() };
+  },
+  async titleCast() {
+    const t = await titled(MOVIE());
+    const faces = t.labels('.is-cast .tvt-card .tvt-cap');
+    t.answers['app/person/7'] = { ok: true, tmdb_configured: true, total: 3, person: { name: 'Ana Lund', job: 'Acting', birthday: '1990-02-01' },
+      items: [{ ref: 'tmdb-movie-9', title: 'Far', year: 2019, in_library: false }, { ref: 'tmdb-movie-8', library_ref: 'movie-8', title: 'Near', year: 2021, in_library: true }] };
+    t.hit('Ana Lund', '.tvt-card');
+    await t.step(50);
+    const person = { top: t.top(), heads: t.labels('.tvt-h'), cards: t.labels('.tvt-card .tvt-cap'), focused: t.win.TV.focus.current().textContent };
+    t.answers['app/title/movie-8'] = MOVIE({ ref: 'movie-8', title: 'Near' });
+    t.key(OK);
+    await t.step(50);
+    return { faces, person, top: t.top(), asked: t.sent.map((c) => c.path).filter((p) => /^app\/(person|title)/.test(p)) };
+  },
+  async titleFails() {
+    const t = await titled([404, { ok: false, error: 'not_found' }]);
+    const out = { said: t.appDoc.querySelector('.tvt-fail').textContent, focused: t.win.TV.focus.current().textContent };
+    t.answers['app/title/movie-101'] = MOVIE();
+    t.key(OK);
+    await t.step(50);
+    out.after = { asked: t.paths('app/title/movie-101').length, buttons: t.labels() };
+    return out;
+  },
+});
+
 // A title started from a phone with Reduce loud sounds on, as it plays before any key on the TV,
 // then after its remote's first key, and what the TV says.
 async function loudKey() {
