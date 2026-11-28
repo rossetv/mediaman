@@ -82,6 +82,12 @@ def test_leaving_the_app_is_kept_across_a_reload_and_up_brings_it_back() -> None
     assert (out["up"], out["top"], out["kept"]) == (True, "home", None)
 
 
+def test_settings_from_the_avatar_menu_takes_the_focus_and_back_returns_it_to_the_avatar() -> None:
+    out = _run("settingsFocus")
+    assert out["pushed"] == {"top": "settings", "inSettings": True}
+    assert out["back"] == {"top": "home", "focused": "tva-me"}
+
+
 def test_settings_reads_the_persons_switches_and_turns_back_one_that_was_not_saved() -> None:
     out = _run("settings")
     read = out["read"]

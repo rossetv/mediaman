@@ -19,6 +19,7 @@
 .tvh-art { -webkit-transition: opacity .3s cubic-bezier(.2, .8, .2, 1); transition: opacity .3s cubic-bezier(.2, .8, .2, 1); }
 .tvh-art.is-new, .tvh-art.is-old { opacity: 0; }
 .tvh-wash { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; opacity: .6; }
+.tvh-back { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; object-fit: cover; }
 .tvh-poster { position: absolute; right: 150px; top: 150px; width: 260px; height: 390px; border-radius: 18px; object-fit: cover;
   box-shadow: 0 40px 90px -20px rgba(0, 0, 0, .75), 0 0 0 1px rgba(255, 255, 255, .08);
   -webkit-transition: opacity .25s; transition: opacity .25s; }
@@ -39,6 +40,8 @@
 /* Rows brought up over the hero: its words go, its picture stays dim behind. */
 .tvh.is-deep .tvh-hero { opacity: .4; }
 .tvh.is-deep .tvh-txt, .tvh.is-deep .tvh-poster { opacity: 0; }
+/* The words' rise would lift them back into sight over the rows. */
+.tvh.is-deep .tvh-txt.is-swap { -webkit-animation: none; animation: none; }
 
 /* ── the rows ── */
 
