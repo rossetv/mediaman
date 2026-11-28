@@ -1459,9 +1459,11 @@
     border-bottom: 0;
     border-radius: 20px 20px 0 0;
     box-shadow: var(--g-inset);
-    /* Near opaque whether or not the blur draws: low-power and WebKit show the video and the
-       controls through a thinner tint, over the sheet's own words. */
-    background: rgb(var(--g-tint) / max(var(--g-a), .94));
+    /* Solid: through even a near-opaque tint, where the blur is not drawn, the scrubber and the
+       buttons behind the sheet's foot read as rows of the list running under it. */
+    background: rgb(var(--g-tint));
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
     animation: player-av-up var(--dur-slow) var(--ease-push);
   }
   .player-av::before { content: ""; flex: none; display: block; width: 36px; height: 5px; margin: 8px auto 2px; border-radius: var(--r-pill); background: var(--hair-hover); }
