@@ -35,7 +35,7 @@ def test_the_hero_changes_only_once_the_focus_rests_and_cross_fades_to_one_pictu
     assert (out["rested"], out["kick"], out["layers"]) == ("Title d1", "Downloading", 1)
 
 
-def test_play_on_a_library_card_asks_before_stopping_someone_elses_film_and_ok_opens_a_title() -> None:
+def test_play_on_a_library_card_asks_before_stopping_a_film_and_ok_opens_a_title() -> None:
     out = _run("press")
     assert out["dialog"].startswith("Dune is playing for bob.")
     assert out["plays"] == [
@@ -70,7 +70,7 @@ def test_back_from_a_lower_row_comes_to_the_first_row_before_asking_to_leave() -
     assert out["then"] == 1
 
 
-def test_home_dims_after_ten_idle_minutes_drifts_each_minute_and_the_first_key_only_wakes_it() -> None:
+def test_home_dims_after_ten_idle_minutes_drifts_each_minute_and_first_key_only_wakes() -> None:
     out = _run("rest")
     assert (out["before"], out["dimmed"], out["drifted"]) == ("", "tv-rest", "tv-rest tv-d1")
     assert out["woke"] == {"look": "", "focused": "c1"}
