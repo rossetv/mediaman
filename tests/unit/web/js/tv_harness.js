@@ -2929,7 +2929,9 @@ const SEARCH = {
   },
   // "Type on your phone" keeps what the TV typed till a phone types, and says so on the right.
   async phoneKeeps() {
-    const t = await onSearch({ 'search-ask': { ok: true, search_asked: true }, 'app/search?q=dun&only=library': { library: [], elsewhere: [] } });
+    const t = await onSearch({ 'app/search?q=dun&only=library': { library: [], elsewhere: [] } });
+    // As the server does: the phones start from the words the TV sent with its ask.
+    t.answers['search-ask'] = (call) => { t.typed = call.body.text || ''; return { ok: true, search_asked: call.body.on }; };
     await t.input('dun');
     t.appDoc.querySelector('.tv-s-btn').click();
     await t.step(20);
@@ -2937,7 +2939,7 @@ const SEARCH = {
     await t.step(1100);
     const kept = t.field().value;
     const note = t.appDoc.querySelector('.tv-s-phone');
-    return { kept, noteOnRight: t.appDoc.querySelector('.tv-s-right').contains(note), shown: note.getAttribute('hidden') === null };
+    return { sent: t.last('search-ask').body, kept, noteOnRight: t.appDoc.querySelector('.tv-s-right').contains(note), shown: note.getAttribute('hidden') === null };
   },
   // New cards for the row the focus is in keep it on its card, where the card is still there.
   async keepsFocus() {

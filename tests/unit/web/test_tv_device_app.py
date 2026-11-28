@@ -412,6 +412,14 @@ def test_a_phone_sees_the_words_typed_for_the_ask_so_far(tv, home, bob, clock):
     assert _tv_of(bob, home)["search_text"] == ""
 
 
+def test_the_phone_box_starts_with_the_words_typed_on_the_tv(tv, home, bob):
+    tv.post("search-ask", {"on": True, "text": "the bl"})
+    assert _tv_of(bob, home)["search_text"] == "the bl"
+    assert tv.poll()["search_text"] == "the bl"
+    resp = tv.post("search-ask", {"on": True, "text": "x" * 201})
+    assert resp.status_code == 422
+
+
 def test_asking_phones_to_type_runs_out(tv, home, bob, clock):
     tv.post("search-ask", {"on": True})
     clock.now += 121
