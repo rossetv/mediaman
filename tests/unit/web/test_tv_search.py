@@ -71,3 +71,9 @@ def test_the_ai_row_shows_where_the_tv_may_ask_and_its_run_ends_in_a_row_of_titl
     # Titles are text, never markup.
     assert out["cards"] == ["Moon", "<b>Solaris</b>"]
     assert out["errors"] == []
+
+
+def test_a_row_brought_up_under_the_top_bar_fades_the_rows_it_passed() -> None:
+    out = _run("lifts")
+    assert out["lifted"] == [True, False]
+    assert out["back"] == [False, False]
