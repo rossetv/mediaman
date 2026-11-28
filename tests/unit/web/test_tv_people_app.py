@@ -122,3 +122,28 @@ def test_the_people_css_keeps_the_tv_floor() -> None:
     blur, plain = _apart(css, "@supports ((-webkit-backdrop-filter")
     assert "backdrop-filter:" in blur and "backdrop-filter" not in plain
     assert not re.search(r"transition[^;]*box-shadow", css)
+
+
+def test_settings_opened_by_a_reload_says_who_is_signed_in_once_the_tv_knows() -> None:
+    out = _run("settingsReload", "two")
+    assert (out["top"], out["name"], out["faces"]) == ("settings", "amy", 1)
+    assert out["playback"] == "Playback for amy" and out["swap"] is True
+
+
+def test_with_one_person_paired_settings_offers_no_switch_person() -> None:
+    assert _run("settingsReload", "one")["swap"] is False
+
+
+def test_the_top_bar_shows_nobodys_face_while_the_picker_asks_who_is_watching() -> None:
+    out = _run("anon")
+    assert out["asked"] == {"anon": True, "text": ""}
+    assert out["chosen"] == {"anon": False, "text": "A"}
+    assert out["again"] == {"anon": True, "text": ""}
+
+
+def test_when_the_person_watching_is_removed_a_toast_says_so_and_who_watches_now() -> None:
+    one = _run("removed", "one")
+    assert one["top"] == "home"
+    assert one["toast"] == "<b>amy</b> is no longer on this TV. <b>bob</b> is watching now."
+    two = _run("removed", "two")
+    assert (two["top"], two["toast"]) == ("who", "<b>amy</b> is no longer on this TV.")

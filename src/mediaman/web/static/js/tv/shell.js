@@ -36,6 +36,7 @@
   var STILL_MS = 3000;             // the pointer hides after this long still
   var TOAST_MS = 4000;
   var BACK_WAIT_MS = 1000;         // a browser that never answers history.back() with popstate
+  var BACK_TWICE_MS = 1000;        // a popstate of no Back of the app's this soon after a Back key is that key again
   var QUIET_MS = 30000;            // with no key for this long, and nothing open, a new version may load
 
   var errors = 0, broken = false;
@@ -107,6 +108,7 @@
   var screens = {};
   var levels = [];           // {name, args, def, el, was} for a screen, {layer, key, then, was} over one
   var backs = 0, backTimer = null, waiting = [];
+  var backKeyAt = -Infinity;
 
   function topLevel() { return levels[levels.length - 1]; }
   function topScreen() {
@@ -185,7 +187,12 @@
     }
     if (now || !levels.length) return;
     var back = topScreen();
-    if (back && back.el.className !== 'tv-scr') back.el.className = 'tv-scr';
+    if (back && back.el.className !== 'tv-scr') {
+      // It fades in only once the one going has faded, as on a push: never both at once.
+      back.el.className = 'tv-scr is-hid';
+      void back.el.offsetWidth;
+      back.el.className = 'tv-scr is-back';
+    }
     rescope();
     if (gone.was) TV.focus.to(gone.was);
     TV.focus.settle();
@@ -205,11 +212,14 @@
   }
 
   function popped() {
-    if (backs > 0) backs -= 1;
+    var ours = backs > 0;
+    if (ours) backs -= 1;
     if (!backs) clearTimeout(backTimer);
     var top = topLevel();
-    // The player, or another screen of tv.js, has Back to itself: the app's levels stay.
-    if (!on || !top) { entry(); flush(); return; }
+    // The player, or another screen of tv.js, has Back to itself: the app's levels stay. A browser
+    // that turns a Back key into history.back() too (webOS) sends that key again: its entry is put
+    // back, and nothing moves.
+    if (!on || !top || (!ours && Date.now() - backKeyAt < BACK_TWICE_MS)) { entry(); flush(); return; }
     if (!top.layer && top.def.back && top.def.back()) entry();
     else if (levels.length > 1) drop(false);
     else { entry(); askLeave(); }
@@ -331,6 +341,7 @@
     if (typing(e.target) && (e.keyCode === 8 || e.keyCode === 27 || what === 'ok' || !what)) return;
     if (!what) return;
     if (e.preventDefault) e.preventDefault();
+    if (what === 'back') backKeyAt = Date.now();
     var top = topLevel();
     var own = top && (top.layer ? top.key : top.def.key);
     if (own && own(what, e)) return;

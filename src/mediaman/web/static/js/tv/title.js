@@ -325,9 +325,12 @@
     }
     var picks = pickable(s);
     var flight = !d.in_library && d.download && d.download.state;
-    if (s.asked || flight) {
+    // A show whose seasons are all on their way has nothing to press: its state stands in the row,
+    // so that the focus starts on the buttons and not on a face of the cast.
+    var coming = !s.go && !flight && !picks.length ? seasonsComing(d) : '';
+    if (s.asked || flight || coming) {
       // It takes the focus, so that a button it stands for leaves the focus on the row.
-      row.appendChild(node('span', 'tvt-state', s.asked || stateOf(d.download))).setAttribute('data-f', '');
+      row.appendChild(node('span', 'tvt-state', s.asked || (flight ? stateOf(d.download) : coming))).setAttribute('data-f', '');
     } else if (picks.length) {
       button(row, d.in_library ? 'Download seasons' : 'Request', '', function () { pickSeasons(s); }, s.go ? '' : 'is-pri');
     } else if (!d.in_library && d.download && d.kind === 'movie') {
@@ -353,10 +356,19 @@
   var STATES = {
     downloading: 'Downloading', queued: 'Queued', searching: 'Looking for a copy', stuck: 'Needs attention',
     needs_attention: 'Needs attention', in_library: 'Arriving soon', partial: 'Partly downloaded',
+    finding_copy: 'Looking for a copy',
   };
+  var COMING = { downloading: 1, queued: 1, needs_attention: 1, finding_copy: 1 };
   function stateOf(dl) {
     var said = STATES[dl.state] || 'On its way';
     return dl.state === 'downloading' && typeof dl.pct === 'number' ? said + ' · ' + Math.round(dl.pct) + '%' : said;
+  }
+
+  /* What the first of a show's seasons on its way is doing, or '' where none is. */
+  function seasonsComing(d) {
+    var all = d.kind === 'show' ? (d.seasons || []).concat(d.more_seasons || []) : [];
+    for (var i = 0; i < all.length; i++) if (COMING[all[i].status]) return STATES[all[i].status];
+    return '';
   }
 
   function noteOf(s) {
