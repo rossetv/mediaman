@@ -337,8 +337,6 @@ def end_plays_of(username: str, *, by: str | None = None, unpaired: Sequence[rep
     for held in unpaired:
         stopped = ended.get(held.token_hash or "")
         players.mark_gone(user_id, held.id, "account", _removal(None, held, stopped))
-        if repo.viewer(get_db(), held.id) is None:
-            players.set_viewer_gone(held.token_hash or "", True)
 
 
 def leave_every_tv(request: Request, username: str) -> None:
@@ -1258,12 +1256,9 @@ def remove_person(
 def _leave(request: Request, held: repo.Tv, username: str, *, actor: str) -> bool:
     """Unpair *held* from *username* alone, and end what of theirs plays on it; False where nobody
     else is paired with it."""
-    chosen = repo.viewer(get_db(), held.id)
     if not repo.leave(get_db(), held, username, actor=actor, ip=get_client_ip(request)):
         return False
     players, key = get_players(), held.token_hash or ""
-    if chosen is not None and chosen[1] == username:
-        players.set_viewer_gone(key, True)
     stopped: str | None = None
     with contextlib.suppress(NotPlaying, Stale):
         play = players.current(key)
@@ -1555,7 +1550,6 @@ def device_choose(request: Request, held: _DeviceTv, body: _ChosenBody) -> Respo
         return limited
     if not repo.set_viewer(get_db(), held, body.user_id):
         return respond_err("viewer_gone", status=409)
-    get_players().set_viewer_gone(key, False)
     chosen = repo.viewer(get_db(), held.id)
     if chosen is None:
         return respond_err("viewer_gone", status=409)
