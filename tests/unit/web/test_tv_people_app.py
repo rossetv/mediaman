@@ -60,7 +60,9 @@ def test_a_person_pairing_from_a_phone_joins_the_picker_while_it_is_up() -> None
     assert _run("joins") == {"before": ["amy", "bob"], "after": ["amy", "bob", "cy"]}
 
 
-def test_the_avatar_menu_lists_the_others_then_settings_leave_and_unpair_and_switches_person() -> None:
+def test_the_avatar_menu_lists_the_others_then_settings_leave_and_unpair_and_switches_person() -> (
+    None
+):
     out = _run("menu")
     assert out["items"] == ["bob", "cy", "Settings", "Leave the app", "Unpair this TV"]
     assert out["focused"] == "bob"
@@ -114,4 +116,3 @@ def test_the_people_css_keeps_the_tv_floor() -> None:
     blur, plain = _apart(css, "@supports ((-webkit-backdrop-filter")
     assert "backdrop-filter:" in blur and "backdrop-filter" not in plain
     assert not re.search(r"transition[^;]*box-shadow", css)
-
