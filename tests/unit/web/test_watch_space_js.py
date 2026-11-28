@@ -160,6 +160,13 @@ class TestStorage:
         assert out["focused"].startswith("TV Shows, ")
         assert out["pressed"] == "false"
 
+    def test_the_pin_hint_names_the_key_to_the_keyboard_and_the_click_to_the_pointer(self):
+        assert _run("pinHint") == {
+            "keyed": "Press Enter to pin",
+            "hovered": "Click to pin",
+            "pinned": "Pinned",
+        }
+
     def test_a_heavy_title_says_when_it_leaves_past_its_date_any_day(self):
         said = ["Leaving any day", "Leaving today", "1 day left", "2 days left"]
         assert _run("heavyLeaving") == said
