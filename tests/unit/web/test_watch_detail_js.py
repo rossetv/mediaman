@@ -462,6 +462,13 @@ def test_a_failed_download_shows_the_reason_inline_and_try_again_sends_it_again(
     assert out["events"] == []
 
 
+def test_a_download_the_arr_refused_outright_names_it_and_offers_no_try_again() -> None:
+    assert _run("downloadRefused") == {
+        "text": "Couldn't add Meridian: Radarr didn't take it.",
+        "retry": False,
+    }
+
+
 def test_a_download_error_stands_above_the_list_of_seasons() -> None:
     assert _run("downloadErrorPlace") == ["ttl__error", "season-pick"]
 
@@ -854,7 +861,7 @@ def test_a_pick_is_downloaded_whole_or_by_its_picked_seasons() -> None:
     out = _run("pickSeasons")
     assert (out["whole"]["body"], out["whole"]["go"]) == (None, True)
     assert out["part"]["body"] == {"monitored_seasons": [1, 3], "search_seasons": [1, 3]}
-    assert out["part"]["primary"] == "Queued"
+    assert out["part"]["primary"] == "Queued · Seasons 1, 3"
     # One that is not out is not ticked to begin with; ticked by hand, the show is wanted whole.
     assert out["out"]["body"]["search_seasons"] == [1, 2]
     assert out["withComing"]["body"] is None
@@ -1714,6 +1721,15 @@ def test_a_season_the_arr_holds_back_or_looks_again_for_is_not_called_downloadin
     assert out["titles"] == ["No files found · Fix it in Sonarr", None, None]
 
 
+def test_a_season_tick_box_is_named_with_a_pause_between_its_season_and_its_state() -> None:
+    out = _run("seasonsTroubled")
+    assert out["names"] == [
+        "Season 1, Needs attention",
+        "Season 2, Finding another copy",
+        "Season 3, Downloading",
+    ]
+
+
 def test_a_page_drawn_on_its_way_leaves_no_trace_until_it_opens_as_a_press_would_open_it() -> None:
     out = _run("drawnThenOpened")
     drawn = {
@@ -1991,3 +2007,10 @@ def test_back_with_a_question_open_over_the_title_takes_only_the_question_away()
         "open": True,
     }
     assert out["second"] == {"hash": "", "leaving": True}
+
+
+def test_a_season_picked_on_a_show_is_named_in_the_address_without_a_new_entry() -> None:
+    assert _run("seasonAddress") == {
+        "hash": "#title=show-300&season=1",
+        "moves": [["replace", "/#title=show-300&season=1"]],
+    }

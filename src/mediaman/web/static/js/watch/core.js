@@ -536,8 +536,23 @@
     o.area.addEventListener('touchcancel', touchEnd);
   }
 
+  /* "Season 2", "Seasons 2–3", "Seasons 1–2, 5": the season numbers *numbers*, in runs. */
+  function seasonsText(numbers) {
+    var list = numbers.slice().sort(function (a, b) { return a - b; });
+    if (!list.length) return '';
+    var runs = [];
+    list.forEach(function (n) {
+      var last = runs[runs.length - 1];
+      if (last && n === last[1] + 1) last[1] = n;
+      else if (!last || n !== last[1]) runs.push([n, n]);
+    });
+    var said = runs.map(function (r) { return r[0] === r[1] ? String(r[0]) : r[0] + '–' + r[1]; }).join(', ');
+    return (list.length === 1 || (runs.length === 1 && runs[0][0] === runs[0][1]) ? 'Season ' : 'Seasons ') + said;
+  }
+
   window.MMWatch = window.MMWatch || {};
   window.MMWatch.core = {
+    seasonsText: seasonsText,
     sheetPull: sheetPull,
     markOf: markOf,
     caption: caption,

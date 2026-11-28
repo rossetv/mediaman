@@ -67,6 +67,10 @@ class TestBuildEpisodeDicts:
         result = build_episode_dicts(eps)
         assert result[0]["state"] == "almost_ready"
 
+    def test_carries_the_season_number_sonarr_gave(self):
+        eps = [_ep_entry() | {"season_number": 2}]
+        assert build_episode_dicts(eps)[0]["season"] == 2
+
     def test_pack_episode_flag_preserved(self):
         eps = [_ep_entry(is_pack=True)]
         result = build_episode_dicts(eps)

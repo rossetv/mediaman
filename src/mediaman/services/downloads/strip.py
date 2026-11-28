@@ -112,6 +112,8 @@ class StripItem:
     #: when not known.
     finished_at: float | None = None
     size_bytes: int | None = None
+    #: Of a show: the seasons the queue lists episodes of, in order.
+    seasons: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,7 +225,16 @@ def _current(item: Mapping[str, object]) -> StripItem:
         attention_hint=_text(item.get("attention_hint")),
         retrying=item.get("retrying") is True and state == "needs_attention",
         fixing=_text(item.get("fixing")) if state == "needs_attention" else "",
+        seasons=_seasons_of(item),
     )
+
+
+def _seasons_of(item: Mapping[str, object]) -> tuple[int, ...]:
+    episodes = item.get("episodes")
+    if not isinstance(episodes, list):
+        return ()
+    numbers = {e.get("season") for e in episodes if isinstance(e, dict)}
+    return tuple(sorted(n for n in numbers if isinstance(n, int) and n > 0))
 
 
 #: What a download that is done says until the library holds its title, to be played.
@@ -335,6 +346,7 @@ def _shown(item: StripItem, *, admin: bool) -> dict[str, Any]:
         "fixing": item.fixing,
         "finished_at": item.finished_at,
         "size_bytes": item.size_bytes,
+        "seasons": list(item.seasons),
     }
 
 

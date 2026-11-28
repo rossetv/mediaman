@@ -753,6 +753,13 @@ class TestLibraryTitle:
         assert resp.status_code == 200
         assert [e["title"] for e in resp.json()["episodes"]] == ["Episode 521"]
 
+    def test_a_seasons_episode_plays_with_a_way_back_to_that_season(
+        self, viewer, no_tmdb, arr, plex
+    ):
+        href = viewer.get("/api/watch/title/show-500/season/2").json()["episodes"][0]["href"]
+
+        assert href == "/watch/play/521?from=%2F%23title%3Dshow-500%26season%3D2"
+
     @pytest.mark.parametrize(
         "path", ["/api/watch/title/movie-100/season/1", "/api/watch/title/show-500/season/9"]
     )

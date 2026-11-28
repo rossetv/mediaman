@@ -135,6 +135,15 @@ const scenarios = {
     });
     return { told: of('Told'), viewer: of('Viewer'), retried: of('Retried'), viewerRetried: of('ViewerRetried'), stopped: of('Stopped') };
   },
+  // A show's card says which of its seasons are coming, until it is done.
+  async seasons() {
+    const p = load([answer([
+      item('Two', { kind: 'show', seasons: [2, 3], percent: 40, minutes_left: 6 }), item('Gap', { kind: 'show', state: 'queued', seasons: [1, 2, 5] }),
+      item('One', { kind: 'show', state: 'searching', seasons: [4] }), ready('Done', 60, { kind: 'show', seasons: [1] }),
+    ])]);
+    await p.step(10);
+    return Object.fromEntries(p.cards().map((t) => [t, p.line(t)]));
+  },
   async nothing() {
     const p = load([answer([])]);
     await p.step(10);

@@ -1487,7 +1487,8 @@ def api_watch_title_season(
         return not_found()
     except PlexError as exc:
         return respond_err(plex_error_code(exc), status=503)
-    origin = f"/#title={ref}"
+    # The player's Back opens the show on this season.
+    origin = f"/#title={ref}&season={number}"
     client = _tmdb_client(request, conn)
     found, pending = None, False
     if client is not None and not _is_described(season, episodes):
