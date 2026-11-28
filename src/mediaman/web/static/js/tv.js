@@ -516,7 +516,7 @@
   }
 
   function take(got, wasAway) {
-    me = { name: got.name, owner: got.owner, people: got.people || [], avatars: got.avatars || {} };
+    me = { name: got.name, owner: got.owner, people: got.people || [], avatars: got.avatars || {}, viewer: got.viewer || null };
     if (mode === 'boot') mode = 'idle';
     if (letGo) got = stillLetGo(got);
     var was = play;
@@ -1258,6 +1258,15 @@
     fwd: 'M2 5v14l9-7zM13 5v14l9-7z', step: 'M4 4v16l12-8zM17 4h3v16h-3z', stop: 'M5 5h14v14H5z',
   };
   function glyph(name) { return '<svg class="i" viewBox="0 0 24 24"><path d="' + ICONS[name] + '"/></svg>'; }
+  // A frame with lines in it: its hole is cut by the rule, not drawn.
+  var SUBS = 'M2 5h20v14H2zM4 7v10h16V7zM6 13h5v2H6zM12.5 13H18v2h-5.5zM6 10h8v2H6zM15.5 10H18v2h-2.5z';
+  function subsGlyph() { return '<svg class="i" viewBox="0 0 24 24"><path fill-rule="evenodd" d="' + SUBS + '"/></svg>'; }
+  /* Ten seconds back, or on: a ring that ends in an arrow, round the number. */
+  function tenGlyph(on) {
+    return '<svg class="i i10" viewBox="0 0 24 24"><g' + (on ? '' : ' transform="matrix(-1 0 0 1 24 0)"') + '>' +
+      '<path d="M17 6.6A7.5 7.5 0 1 1 12 4.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 1.5v6l4-3z"/></g>' +
+      '<text x="12" y="15.4" text-anchor="middle">10</text></svg>';
+  }
 
   // The page holds the name and its first wait as drawn, until the first of these pages takes its place.
   var BRAND = document.querySelector('.brand').outerHTML;
@@ -1265,10 +1274,14 @@
   var SPIN = '<div class="spin"><i></i></div>';
   var buttons = [];          // what the page offers: [label, action]
 
-  function offer(list) {
+  /* `apart`: the button the row parts at, those from it on held to the right. */
+  function offer(list, apart) {
     buttons = list;
     var out = '<div class="bs">';
-    for (var i = 0; i < list.length; i++) out += '<button type="button" class="b" id="b' + i + '">' + list[i][0] + '</button>';
+    for (var i = 0; i < list.length; i++) {
+      if (i === apart) out += '<span class="sp"></span>';
+      out += '<button type="button" class="b" id="b' + i + '">' + list[i][0] + '</button>';
+    }
     return list.length ? out + '</div>' : '';
   }
   function middle(head, lines, list, extra) {
@@ -1366,9 +1379,41 @@
   function overlay(paused) {
     return '<div class="ov" id="ov"><div class="top" id="tp">' + titles() + '</div><div class="bot" id="bt">' +
       (paused ? '<div class="pz" id="pz">' + (stopping ? glyph('stop') + stopping : blocked ? glyph('play') + 'Press OK to play' : glyph('pause') + 'Paused' + (play && play.paused_by && me && me.people && me.people.length > 1 ? ' by ' + face(play.paused_by, true) + esc(play.paused_by) : '')) + '</div>' : '') +
-      '<div class="bar"><div class="p" id="pr"></div>' + markNodes() + '</div><div class="tms"><span id="el"></span><span id="re"></span></div>' +
-      offer([[glyph('back') + '10 s', 'b'], [glyph(paused ? 'play' : 'pause') + (paused ? 'Play' : 'Pause'), 'p'], [glyph('fwd') + '10 s', 'f'], [glyph('stop') + 'Stop', 's']]) +
-      '</div></div>';
+      '<div class="bar" id="sb"><div class="p" id="pr"></div>' + markNodes() + '</div><div class="tms"><span id="el"></span><span id="re"></span></div>' +
+      controls(paused) + '</div></div>';
+  }
+  /* Play and the steps of 10 s at the left, by their pictures; what else there is at the right. */
+  function controls(paused) {
+    var list = [[tenGlyph(false) + '<span class="sr">Back 10 seconds</span>', 'b'],
+      [glyph(paused ? 'play' : 'pause') + '<span class="sr">' + (paused ? 'Play' : 'Pause') + '</span>', 'p'],
+      [tenGlyph(true) + '<span class="sr">Forward 10 seconds</span>', 'f']];
+    if (tracksOffered()) list.push([subsGlyph() + 'Audio &amp; subtitles', 't']);
+    if (hasNext()) list.push([glyph('step') + 'Next episode', 'k']);
+    list.push([glyph('stop') + 'Stop', 's']);
+    return offer(list, 3);
+  }
+  function hasNext() { return Boolean(play && play.next) && play.next.season !== null && play.next.season !== undefined; }
+
+  /* ── Audio & subtitles: a panel of the app's (tv/tracks.js), over the film ── */
+
+  var panel = null;          // while it is open: {id, key(action), has(node), close()}
+  var PANEL_KEYS = { 37: 'left', 38: 'up', 39: 'right', 40: 'down', 13: 'ok', 32: 'ok' };
+  var BACK_TWICE_MS = 1000;  // a browser's popstate this soon after a Back key is that key again
+  var backAt = -Infinity;
+
+  function tracksOffered() {
+    try { return Boolean(window.TV && window.TV.tracks && window.TV.tracks.can(play, me && me.viewer)); } catch (e) { return false; }
+  }
+  function openTracks() {
+    if (panel || !tracksOffered()) return;
+    try {
+      panel = window.TV.tracks.open(play, me.viewer, function () { panel = null; wake(); });
+    } catch (e) { panel = null; }
+    hush();
+  }
+  /* What the panel's file throws closes the panel, and the film goes on. */
+  function toPanel(fn) {
+    try { fn(panel); } catch (e) { panel = null; wake(); }
   }
 
   // A code on a TV already paired adds a person to those it is paired with.
@@ -1451,8 +1496,8 @@
     },
     still: function () {
       var minutes = Math.max(1, Math.ceil((play.still_in_s || 0) / 60));
-      return art(true) + middle('Are you still watching?', 'Press OK here, or answer on your phone.<br>It stops in ' + minutes + (minutes === 1 ? ' minute' : ' minutes') + ' and keeps your place.' + (askNote && '<br>' + askNote),
-        [['Continue watching', 'k'], ['Stop', 's']]).replace(BRAND, '');
+      return art(true) + '<div class="stl">' + middle('Are you still watching?', 'Press OK here, or answer on your phone.<br>It stops in ' + minutes + (minutes === 1 ? ' minute' : ' minutes') + ' and keeps your place.' + (askNote && '<br>' + askNote),
+        [[glyph('play') + 'Continue watching', 'k'], [glyph('stop') + 'Stop', 's']]).replace(BRAND, '') + '</div>';
     },
     ended: function () {
       return art(true) + '<div class="mid">' + titles() + '<div class="sm">' + (askNote || 'That&rsquo;s the end.') + '</div>' + offer([['Play again', 'r'], ['Close', 's']]) + '</div>';
@@ -1494,6 +1539,7 @@
 
   function show() {
     var name = which(), from = shown;
+    if (panel && (!FOCUS[name] || !play || play.play_id !== panel.id)) toPanel(function (p) { p.close(); });
     var html = PAGES[name]();
     if (html !== drawn) {
       // With no countdown, nothing comes by itself: Play now is the press to make.
@@ -1520,6 +1566,8 @@
     waiting(name);
     if (name !== shown) {
       shown = name;
+      pageUp(name !== 'idle');
+      if (play) keepEntry();
       hook('mode', name);
       rouse();
       // A film that comes back from a wait plays on as it was, its controls away.
@@ -1616,6 +1664,15 @@
     if (node) node.style.webkitAnimationDuration = node.style.animationDuration = upLine.left + 's';
   }
 
+  /* Whether one of this page's own screens is up, rather than the idle one the app covers: the
+     app's screens are taken out of the page meanwhile, so that a weak TV draws only the film. */
+  function pageUp(up) {
+    if (!root) return;
+    var classes = (' ' + (root.className || '') + ' ').replace(' tv-page ', ' ').replace(/^\s+|\s+$/g, '');
+    var want = up ? (classes ? classes + ' ' : '') + 'tv-page' : classes;
+    if (root.className !== want) root.className = want;
+  }
+
   /* The page before fades out under the new one, which fades in. */
   function swap(moves) {
     // A page drawn again as it fades in goes on fading in.
@@ -1644,12 +1701,18 @@
   function wake() {
     hidden = false;
     clearTimeout(hideTimer);
-    hideTimer = setTimeout(function () { hidden = true; hush(); }, OVERLAY_MS);
+    hideTimer = setTimeout(function () {
+      // They stay while the panel over them is open.
+      if (panel) { wake(); return; }
+      hidden = true;
+      hush();
+    }, OVERLAY_MS);
     hush();
   }
   function hush() {
     var node = document.getElementById('ov');
-    if (node) node.className = hidden && shown === 'play' ? 'ov hide' : 'ov';
+    // The panel is over the controls: they go while it is open, so that none shows through it.
+    if (node) node.className = (hidden && shown === 'play' ? 'ov hide' : 'ov') + (panel ? ' tk-on' : '');
   }
 
   // What plays, waits for a film or counts down; the rest are still pictures.
@@ -1734,6 +1797,7 @@
     else if (what === 'x') { if (mayLetGo()) letItGo(); }
     else if (what === 'p') { if (wanted) hold(); else go(); tell(); }
     else if (what === 'b' || what === 'f') seekAsked(position() + (what === 'b' ? -10 : 10));
+    else if (what === 't') openTracks();
     show();
   }
 
@@ -1761,18 +1825,29 @@
     return shown === 'pause' || shown === 'buf' || shown === 'load' || shown === 'soon' || shown === 'still';
   }
 
-  var MEDIA = { 415: 'play', 19: 'pause', 10252: 'both', 179: 'both', 413: 'stop', 178: 'stop', 412: 'b', 417: 'f' };
+  var MEDIA = { 415: 'play', 19: 'pause', 10252: 'both', 179: 'both', 413: 'stop', 178: 'stop', 412: 'b', 417: 'f',
+    227: 'b', 228: 'f', 10233: 'next', 176: 'next' };
+  // A key a remote sends with no code of its own, known by its name where the app's files read it.
+  var NAMED = { play: 415, pause: 19, playpause: 10252, stop: 413, rewind: 412, forward: 417, next: 10233,
+    back: 10009, ok: 13, left: 37, up: 38, right: 39, down: 40 };
+
+  function codeOf(e) {
+    var key = e.keyCode;
+    if (key && key !== 229) return key;
+    try { return NAMED[window.TV && window.TV.keyOf ? window.TV.keyOf(e) : ''] || key; } catch (x) { return key; }
+  }
 
   function media(key) {
     if (!play || !loaded || !ready || (shown !== 'play' && shown !== 'pause' && shown !== 'buf' && shown !== 'credits')) return;
     if (key === 'stop') act('s');
     else if (key === 'b' || key === 'f') act(key);
+    else if (key === 'next') { if (hasNext()) act('k'); }
     else if (key === 'both' || (key === 'play') !== wanted) act('p');
     wake();
   }
 
   document.onkeydown = function (e) {
-    var key = e.keyCode;
+    var key = codeOf(e);
     var isBack = key === 10009 || key === 461 || key === 27 || key === 8;
     pressedKey(e, key, isBack);
     // After the press has done its work: a browser that wants a key before it plays plays first.
@@ -1780,7 +1855,14 @@
   };
   function pressedKey(e, key, isBack) {
     var used = true, light = pressed();
+    if (isBack) backAt = now();
     if (light && (key === 13 || key === 32)) { e.preventDefault(); return; }
+    if (panel && !MEDIA[key]) {
+      var said = isBack ? 'back' : PANEL_KEYS[key];
+      if (said && !(said === 'ok' && e.repeat)) toPanel(function (p) { p.key(said); });
+      e.preventDefault();
+      return;
+    }
     if (shown === 'restarted') act('i');
     else if (MEDIA[key]) media(MEDIA[key]);
     else if (isBack) used = back();
@@ -1830,9 +1912,15 @@
     var light = pressed() || litByDown || now() < litUntil;
     litByDown = false;
     litUntil = 0;
+    if (panel) {
+      // The panel's own options answer a click on them; one beside it closes it.
+      if (!panel.has(e.target)) toPanel(function (p) { p.close(); });
+      return;
+    }
     var n = buttonAt(e.target);
     var bare = n < 0 && !onControl(e.target);
     if (shown === 'play' && hidden) { wake(); if (bare) tapped(); return; }
+    if (!light && seekTo(e)) return;
     if (bare && tapped()) return;
     if (light) return;
     if (n < 0) return;
@@ -1846,6 +1934,20 @@
       node = node.parentNode;
     }
     return false;
+  }
+  /* A click on the bar goes to that place in the film. Whether it did. */
+  function seekTo(e) {
+    var line = document.getElementById('sb');
+    if (!line || !line.getBoundingClientRect || !play || !loaded || !ready || (shown !== 'play' && shown !== 'pause')) return false;
+    var node = e.target;
+    while (node && node !== line) node = node.parentNode;
+    var box = line.getBoundingClientRect(), total = play.duration_s || video.duration || 0;
+    if (!node || !box.width || !total) return false;
+    seekAsked(Math.max(0, Math.min(1, (e.clientX - box.left) / box.width)) * total);
+    wake();
+    tell();
+    show();
+    return true;
   }
   /* A click on the bare picture of a film that plays or is paused does what the play button does. */
   function tapped() {
@@ -1887,6 +1989,37 @@
   }
   window.onresize = fit;
   fit();
+
+  /* A browser that turns Back into history.back(), as webOS does, tells of it here: under the app's
+     history, which it keeps while one of this page's screens is up. */
+  if (window.addEventListener) {
+    window.addEventListener('popstate', function () {
+      if (!token || shown === 'idle') return;
+      // The entry Back took is put back, unless the app's shell already did: Back never leaves the page.
+      setTimeout(function () { if (play && shown !== 'idle') keepEntry(); }, 0);
+      // A Back key this page already took, which the browser then turned into history.back() too.
+      if (now() - backAt < BACK_TWICE_MS) return;
+      pressed();
+      if (panel) toPanel(function (p) { p.key('back'); });
+      else back();
+    });
+  }
+  /* An entry of history under a film or a resume, so that a Back a browser turns into
+     history.back() (webOS) comes here as popstate, and never leaves the page. */
+  function keepEntry() {
+    try {
+      if (window.history && history.pushState && !history.state) history.pushState({ mmtv: 1 }, '');
+    } catch (e) { /* A browser with no history to keep. */ }
+  }
+  /* Where the browser hands its media keys to the page this way, as Chromium-based TV browsers do. */
+  var session = window.navigator && window.navigator.mediaSession;
+  if (session && session.setActionHandler) {
+    var SESSION = { play: 'play', pause: 'pause', seekbackward: 'b', seekforward: 'f', nexttrack: 'next', stop: 'stop' };
+    for (var action in SESSION) {
+      try { session.setActionHandler(action, pressedMedia(SESSION[action])); } catch (e) { /* Not this one. */ }
+    }
+  }
+  function pressedMedia(key) { return function () { pressed(); media(key); }; }
 
   function begin() {
     token = remembered(KEPT);

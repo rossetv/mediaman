@@ -1,1 +1,246 @@
-/* Audio and subtitles, from the TV. */
+/**
+ * The player's Audio & subtitles panel, and the toast that says a phone took the TV over.
+ *
+ * tv.js keeps the player and its keys. It asks TV.tracks.can(play, viewer) whether to offer the
+ * panel, and opens it with TV.tracks.open(play, viewer, closed), which answers
+ * {id, key(action), has(node), close()}: while it is open tv.js hands it 'up', 'down', 'left',
+ * 'right', 'ok' and 'back', and `closed()` is called once, as it goes. It sits in tv.js's notes
+ * layer (#k), which tv.js scales to the window on every browser.
+ *
+ * A change goes to /api/tv/device/tracks and restarts the picture where it is. On a play someone
+ * else started it is for that play alone: the server keeps nobody's choices for it.
+ */
+(function () {
+  'use strict';
+
+  var TV = window.TV = window.TV || {};
+  var ROW_PX = 104;          // an option and the space under it, as tv.css draws them
+  var ROWS = 5;              // seen at once in a column; the rest scroll into view
+  var OUT_MS = 200;          // as long as tv.css takes to slide it away
+  var CHANNELS = { 1: 'Mono', 2: 'Stereo', 6: '5.1', 8: '7.1' };
+  var WHY = {
+    stale: 'Something else started meanwhile. Try again.',
+    not_playing: 'This isn’t playing any more.',
+    track_unavailable: 'That one isn’t there any more. Choose another.',
+    rate_limited: 'Too many changes just now. Wait a moment, then try again.',
+    no_viewer: 'Choose who is watching first.',
+    viewer_gone: 'Choose who is watching first.',
+    refused: 'mediaman couldn’t change that just now. Try again.',
+    silent: 'mediaman isn’t answering. Try again in a moment.',
+  };
+
+  function element(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text) node.textContent = text;
+    return node;
+  }
+  function tracksOf(play, kind) {
+    var list = play && play[kind + '_tracks'];
+    return list && list.length ? list : [];
+  }
+
+  /* Its name, and a line on what sets it apart from others of the same language. */
+  function about(track, audio) {
+    var name = track.label || track.language_name || track.title || (audio ? 'Audio' : 'Subtitles');
+    var more = [];
+    if (track.title && track.title !== name) more.push(track.title);
+    if (audio && CHANNELS[track.channels]) more.push(CHANNELS[track.channels]);
+    if (track.forced) more.push('Forced');
+    if (track.hearing_impaired) more.push('For the deaf and hard of hearing');
+    if (track.commentary) more.push('Commentary');
+    return [name, more.join(' · ')];
+  }
+
+  /* A person as the TV names them: their display name where there is one, else their username,
+     capitalised. */
+  function named(person) {
+    var name = String(person.display_name || person.name);
+    return name.charAt(0).toUpperCase() + name.slice(1);
+  }
+  function whose(person) {
+    var name = named(person);
+    return name + (/s$/i.test(name) ? '’' : '’s');
+  }
+
+  TV.tracks = {
+    can: function (play, viewer) {
+      return Boolean(play && play.play_id && viewer && TV.api && document.getElementById('k') &&
+        (tracksOf(play, 'audio').length || tracksOf(play, 'subtitle').length));
+    },
+    open: open,
+  };
+
+  function open(play, viewer, closed) {
+    var box = element('div', 'tk is-in');
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-label', 'Audio and subtitles');
+    box.appendChild(element('h2', '', 'Audio & subtitles'));
+    box.appendChild(element('p', 'tk-s', play.title));
+    var cols = box.appendChild(element('div', 'tk-cols'));
+    var columns = [], col = 0, busy = false, gone = false;
+
+    function column(head, kind, choices) {
+      var node = cols.appendChild(element('div', 'tk-col'));
+      node.appendChild(element('h3', '', head));
+      var view = node.appendChild(element('div', 'tk-view'));
+      var list = view.appendChild(element('div', 'tk-list'));
+      var c = { view: view, list: list, items: [], row: 0 };
+      for (var i = 0; i < choices.length; i++) {
+        var words = choices[i].words;
+        var button = list.appendChild(element('button', 'tk-o'));
+        button.setAttribute('type', 'button');
+        button.appendChild(element('i', 'tk-tick'));
+        var label = button.appendChild(element('span', 'tk-n', words[0]));
+        if (words[1]) label.appendChild(element('small', '', words[1]));
+        var item = { node: button, kind: kind, id: choices[i].id, on: choices[i].on, col: columns.length, row: c.items.length };
+        if (item.on) c.row = item.row;
+        button.onclick = clicked(item);
+        button.mmItem = item;
+        c.items.push(item);
+      }
+      columns.push(c);
+    }
+
+    var audio = tracksOf(play, 'audio'), subtitles = tracksOf(play, 'subtitle'), choices = [], i;
+    if (audio.length) {
+      for (i = 0; i < audio.length; i++) {
+        choices.push({ id: String(audio[i].id), words: about(audio[i], true), on: play.audio !== undefined ? String(play.audio) === String(audio[i].id) : Boolean(audio[i].selected) });
+      }
+      column('Audio', 'audio', choices);
+    }
+    if (subtitles.length) {
+      var none = play.subtitle === null || play.subtitle === 'off' || (play.subtitle === undefined && !anySelected(subtitles));
+      choices = [{ id: 'off', words: ['Off', ''], on: none }];
+      for (i = 0; i < subtitles.length; i++) {
+        choices.push({ id: String(subtitles[i].id), words: about(subtitles[i], false), on: play.subtitle !== undefined ? String(play.subtitle) === String(subtitles[i].id) : Boolean(subtitles[i].selected) });
+      }
+      column('Subtitles', 'subtitle', choices);
+    }
+
+    var own = viewer && viewer.name === play.by;
+    var series = play.season !== null && play.season !== undefined;
+    var line = box.appendChild(element('p', 'tk-k', own ?
+      whose(viewer) + ' choice, kept for ' + (series ? 'every episode of ' : '') + play.title + '.' :
+      'For this play only.' + (play.by ? ' ' + whose({ name: play.by }) + ' choices stay as they are.' : '')));
+    line.setAttribute('role', 'status');
+
+    function anySelected(list) {
+      for (var n = 0; n < list.length; n++) if (list[n].selected) return true;
+      return false;
+    }
+
+    function paint() {
+      for (var c = 0; c < columns.length; c++) {
+        var at = columns[c], items = at.items;
+        for (var r = 0; r < items.length; r++) {
+          var lit = c === col && r === at.row;
+          items[r].node.className = 'tk-o' + (items[r].on ? ' on' : '') + (lit ? ' f' : '') + (lit && busy ? ' is-busy' : '');
+          if (lit && items[r].node.focus) items[r].node.focus({ preventScroll: true });
+        }
+        // A browser that scrolls to what takes the focus all the same is put back: the list moves alone.
+        if (at.view.scrollTop) at.view.scrollTop = 0;
+        // The focused option is kept in view, two from the top where the list goes on.
+        var shift = Math.max(0, Math.min(at.row - 2, items.length - ROWS)) * ROW_PX;
+        at.list.style.webkitTransform = at.list.style.transform = shift ? 'translateY(' + -shift + 'px)' : '';
+      }
+    }
+
+    function say(words) { line.textContent = words; }
+
+    function pick(item) {
+      if (busy || gone) return;
+      col = item.col;
+      columns[col].row = item.row;
+      if (item.on) { close(); return; }
+      busy = true;
+      paint();
+      var body = { play_id: play.play_id };
+      body[item.kind] = item.id;
+      TV.api.post('tracks', body, function (status, got) {
+        busy = false;
+        if (gone) return;
+        if (status === 200 && got.ok !== false) {
+          close();
+          // The picture starts again with the change: the next poll carries it.
+          if (window.MMTV) window.MMTV.tell();
+          return;
+        }
+        say(WHY[got.error] || (status ? WHY.refused : WHY.silent));
+        paint();
+      });
+    }
+
+    function clicked(item) {
+      return function () { pick(item); };
+    }
+
+    function key(action) {
+      var at = columns[col];
+      if (action === 'back') close();
+      else if (action === 'ok') { if (at) pick(at.items[at.row]); }
+      else if (action === 'up' && at && at.row > 0) at.row -= 1;
+      else if (action === 'down' && at && at.row < at.items.length - 1) at.row += 1;
+      else if (action === 'left' && col > 0) col -= 1;
+      else if (action === 'right' && col < columns.length - 1) col += 1;
+      if (!gone) paint();
+      return true;
+    }
+
+    function itemAt(node) {
+      for (; node && node !== box; node = node.parentNode) if (node.mmItem) return node.mmItem;
+      return null;
+    }
+    // Hover is focus, as everywhere on the TV; a pointer that has not moved moves nothing.
+    var pointedAt = '';
+    box.onmousemove = function (e) {
+      var where = e.clientX + ' ' + e.clientY;
+      if (where === pointedAt) return;
+      pointedAt = where;
+      var item = itemAt(e.target);
+      if (!item || (item.col === col && item.row === columns[col].row)) return;
+      col = item.col;
+      columns[col].row = item.row;
+      paint();
+    };
+
+    function has(node) {
+      for (; node; node = node.parentNode) if (node === box) return true;
+      return false;
+    }
+
+    function close() {
+      if (gone) return;
+      gone = true;
+      box.className = 'tk is-out';
+      setTimeout(function () { if (box.parentNode) box.parentNode.removeChild(box); }, OUT_MS);
+      closed();
+    }
+
+    document.getElementById('k').appendChild(box);
+    paint();
+    // Drawn where it starts from first, so that it slides in.
+    void box.offsetWidth;
+    box.className = 'tk';
+    return { id: play.play_id, key: key, has: has, close: close };
+  }
+
+  /* ── a phone takes the TV over ── */
+
+  var lastVia = null;        // of what played last, while it played
+
+  function tookOver(play) {
+    var root = document.documentElement;
+    var browsing = Boolean(root.classList) && root.classList.contains('is-app');
+    var was = lastVia;
+    lastVia = play.via || null;
+    // What the TV started, or what goes on from the same phone, needs no word.
+    if (play.via === 'tv' || !play.by || !TV.toast || !(browsing || was === 'tv')) return;
+    TV.toast('<b>' + TV.esc(named({ name: play.by })) + '</b> sent <em>' + TV.esc(play.title) + '</em> from their phone', true);
+  }
+
+  if (window.MMTV) {
+    window.MMTV.onPlayStart(tookOver);
+    window.MMTV.onPlayEnd(function () { lastVia = null; });
+  }
+})();
