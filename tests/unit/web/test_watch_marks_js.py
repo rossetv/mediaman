@@ -951,3 +951,14 @@ def test_a_card_the_server_s_page_brings_in_has_thumb_masks_of_its_own(how: str)
     out = _run("broughtMasks")[how]
     assert len(out["ids"]) == len(set(out["ids"])) == len(out["marks"])
     assert sorted(out["refs"]) == sorted(f"url(#{i})" for i in out["ids"])
+
+
+def test_episodes_marked_one_after_another_share_one_counting_toast_whose_undo_undoes_all() -> None:
+    out = _run("episodeRun")
+    assert out["live"] == ["Marked 2 episodes as watched."]
+    assert out["undos"] == [
+        "DELETE /api/watch/watched/episode/1?undo=1",
+        "DELETE /api/watch/watched/episode/2?undo=1",
+    ]
+    assert out["last"] == "Undone for 2 episodes."
+    assert out["eyes"] == ["false", "false", "false"]

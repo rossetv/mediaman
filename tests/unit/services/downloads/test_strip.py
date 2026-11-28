@@ -74,6 +74,15 @@ def test_each_download_is_in_the_state_the_row_shows(over, state):
     assert _one(_raw(**over)).state == state
 
 
+def test_a_shows_download_says_which_seasons_the_queue_has_of_it():
+    episodes = [{"label": f"S0{n}E01", "season": n} for n in (3, 2, 3)] + [{"label": "?"}]
+    raw = _raw("sonarr:Brightwater", media_type="series", episodes=episodes)
+
+    [shown] = payload(Answer(Strip(items=(_one(raw),)), 0.0))["items"]
+
+    assert shown["seasons"] == [2, 3]
+
+
 def test_a_stuck_one_says_when_it_is_searched_for_again():
     stuck = _raw(
         state="searching",
