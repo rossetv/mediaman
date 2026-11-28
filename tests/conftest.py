@@ -229,6 +229,18 @@ def _reset_download_progress():
 
 
 @pytest.fixture(autouse=True)
+def _reset_download_strips():
+    """What one test's downloads read left in the shared strips must not answer the next test's."""
+    from mediaman.services.downloads import strip
+
+    for held in (strip.shared, strip.on_page):
+        held.__init__()
+    yield
+    for held in (strip.shared, strip.on_page):
+        held.__init__()
+
+
+@pytest.fixture(autouse=True)
 def _reset_notification_claims_ending():
     """A test that ends the claims must not stop the next test's tick from claiming."""
     from mediaman.services.downloads import _notification_claims
