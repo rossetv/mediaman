@@ -1561,6 +1561,7 @@ class _Settings(_Body):
 
 class _SearchAsk(_Body):
     on: bool
+    text: Annotated[str, Field(max_length=200)] = ""
 
 
 _ChosenBody = Annotated[_Chosen, Depends(_read(_Chosen))]
@@ -1749,7 +1750,9 @@ def device_search_ask(held: _DeviceTv, body: _SearchAskBody) -> Response:
     limited = tv_viewer.limited(tv_viewer.READS, key)
     if limited is not None:
         return limited
-    get_players().ask_search(key, body.on)
+    if not body.text.isprintable():
+        return respond_err("invalid", status=422)
+    get_players().ask_search(key, body.on, body.text)
     return respond_ok({"search_asked": body.on})
 
 
@@ -1792,7 +1795,9 @@ async def device_img(request: Request, tv_id: _TvId, kind: str, ref: str, k: str
     if limited is not None:
         return limited
     if kind == "plex":
-        answer = await run_in_threadpool(api_watch_thumb, request, ref, held.owner or "")
+        # Plex's poster limit is counted for this TV alone, never against a person's phone: the
+        # leading space keeps the key apart from every username, which is stripped.
+        answer = await run_in_threadpool(api_watch_thumb, request, ref, f" tv:{held.id}")
     elif kind == "plex-art":
         answer = await run_in_threadpool(_plex_art, request, ref)
     else:
