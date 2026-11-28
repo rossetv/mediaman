@@ -532,6 +532,7 @@
     boot = got.boot;
     obey(got.commands || []);
     show();
+    hook('poll', got);
     renew(got);
   }
 
@@ -671,7 +672,7 @@
     var was = play;
     play = next;
     if (!next) {
-      if (was) { unload(); if (mode !== 'conn' && mode !== 'code' && mode !== 'taken') mode = 'idle'; }
+      if (was) { unload(); if (mode !== 'conn' && mode !== 'code' && mode !== 'taken') mode = 'idle'; hook('end', was); }
       asked = null;
       return;
     }
@@ -688,6 +689,7 @@
       skipped = {};
       upCard = null;
       if (loud && (next.reduce_loud || loud.on())) loud.set(Boolean(next.reduce_loud));
+      hook('start', next);
     }
     endsAt = next.upnext_in_s === null || next.upnext_in_s === undefined ? 0 : now() + next.upnext_in_s * 1000;
     if (next.url && loaded !== next.play_id) load(lastPlace(next));
@@ -1518,6 +1520,7 @@
     waiting(name);
     if (name !== shown) {
       shown = name;
+      hook('mode', name);
       rouse();
       // A film that comes back from a wait plays on as it was, its controls away.
       if (name === 'play' && from === 'buf') { clearTimeout(hideTimer); hidden = true; }
@@ -1893,7 +1896,31 @@
     else newCode(false);
   }
 
+  /* ── what the TV app's own files (static/js/tv/) are told, and may ask ── */
+
+  var heed = { poll: [], start: [], end: [], mode: [] };
+  function hook(kind, what) {
+    for (var i = 0; i < heed[kind].length; i++) {
+      // What another file throws never stops this page: it goes on as the remote-only screens.
+      try { heed[kind][i](what); } catch (e) { /* That file alone is broken. */ }
+    }
+  }
+  function listen(kind) { return function (fn) { heed[kind].push(fn); }; }
+
   window.MMTv = { qr: qr };
+  window.MMTV = {
+    onPoll: listen('poll'),          // fn(answer), after the page has taken in each poll
+    onPlayStart: listen('start'),    // fn(play), as a new play comes
+    onPlayEnd: listen('end'),        // fn(play), as the play goes and nothing plays
+    onMode: listen('mode'),          // fn(name), as the page shows another of its screens
+    mode: function () { return shown; },
+    // Poll now; or 'pair' and 'unpair', as the idle screen's own buttons do.
+    tell: function (what) {
+      if (what === 'pair') act('n');
+      else if (what === 'unpair') act('u');
+      else tell();
+    },
+  };
   if (native() || sources()) begin();
   else { mode = 'old'; show(); }
 })();
