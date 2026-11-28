@@ -20,7 +20,7 @@ from mediaman.web.repository.watch_progress import save_progress
 from mediaman.web.responses import respond_ok
 from mediaman.web.routes import poster, tv_app
 from mediaman.web.routes import tv as tv_routes
-from mediaman.web.routes.search import download
+from mediaman.web.routes.search import _seasons, download
 from mediaman.web.routes.users.sessions import router as sessions_router
 from mediaman.web.routes.watch import stream_api
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
@@ -395,6 +395,33 @@ def test_a_title_already_downloading_is_told_so(tv, home, monkeypatch):
 
     monkeypatch.setattr(tv_app.catalog, "arr_view", lambda conn, key: Downloading())
     assert tv.post("app/request", _DUNE).json()["outcome"] == "already_downloading"
+
+
+@pytest.mark.parametrize(
+    ("results", "status", "outcome"),
+    [
+        ({3: "leaving"}, 409, "season_leaving"),
+        ({3: "show_unmonitored"}, 409, "downloads_off"),
+        # A 200 that asked for nothing new.
+        ({3: "already_asked", 4: "held"}, 200, "already_asked"),
+        ({3: "asked", 4: "already_asked"}, 200, "queued"),
+    ],
+)
+def test_a_show_request_tells_what_became_of_its_seasons(
+    tv, home, conn, monkeypatch, results, status, outcome
+):
+    monkeypatch.setattr(
+        download,
+        "_submit_tv",
+        lambda conn, key, body, email, actor: _seasons._answer("Severed", results, []),
+    )
+    show = {"media_type": "tv", "tmdb_id": 55, "title": "Severed", "search_seasons": [3, 4]}
+    resp = tv.post("app/request", show)
+    assert (resp.status_code, resp.json()["outcome"]) == (status, outcome)
+    logged = conn.execute(
+        "SELECT COUNT(*) FROM audit_log WHERE action = 'sec:tv.app.request'"
+    ).fetchone()[0]
+    assert logged == (outcome == "queued")
 
 
 def test_the_persons_own_request_limit_applies_on_the_tv(tv, home, monkeypatch):

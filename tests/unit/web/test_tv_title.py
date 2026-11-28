@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests.helpers.node_batch import run_node
+from tests.unit.web._css import px, style
 
 HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
 
@@ -45,7 +46,8 @@ def test_a_busy_tv_asks_before_stopping_what_plays_and_plays_only_when_told() ->
     [
         ("429:too_many_streams", "as many screens"),
         ("409:superseded", "same moment"),
-        ("409:track_unavailable", "audio or subtitles"),
+        # The TV has its own Audio & subtitles menu: the phone is not where to go.
+        ("409:track_unavailable", "in Audio & subtitles"),
         ("502:unreachable", "Plex is not answering"),
     ],
 )
@@ -76,7 +78,10 @@ def test_a_show_marks_next_up_switches_season_on_focus_rest_and_plays_episodes()
 @pytest.mark.parametrize(
     ("status", "said", "after"),
     [
-        ("200", "is asked for", ["Asked for"]),
+        ("200", "Radarr took it.", ["Asked for"]),
+        ("none", "already on its way", ["Already asked for"]),
+        ("leaving", "Keep it first", ["Request"]),
+        ("off", "Downloads are off for this show", ["Request"]),
         ("409", "asked for already", ["Already asked for"]),
         ("repeat", "asked for already", ["Already asked for"]),
         ("downloading", "downloading already", ["Already downloading"]),
@@ -96,6 +101,8 @@ def test_a_film_request_is_confirmed_sent_and_its_outcome_told(
     ]
     assert said in out["said"]
     assert out["after"] == after
+    # What stands where the Request button was keeps the focus.
+    assert out["focused"] == after[0]
 
 
 def test_a_title_already_downloading_offers_no_request() -> None:
@@ -112,12 +119,52 @@ def test_a_show_asks_only_for_the_seasons_left_ticked() -> None:
     assert out["after"] == ["Play S1 E2", "Asked for"]
 
 
+def test_a_focused_season_tab_is_always_whole_on_the_screen() -> None:
+    edge = 1728  # a row's width inside the screen's margins
+    for left, right in _run("titleTabs").values():
+        assert left >= 0 and right <= edge
+
+
+def test_choose_a_season_is_dimmed_and_asks_for_nothing_while_none_is_ticked() -> None:
+    out = _run("titleSeasonsNone")
+    assert (out["label"], out["off"], out["disabled"]) == ("Choose a season", True, "true")
+    assert (out["sent"], out["open"]) == (0, True)
+    assert out["after"] == {"label": "Ask for 1 season", "off": False}
+    assert float(style(".tvx .tvx-btn.is-off", "tv-title.css")["opacity"]) < 1
+
+
+def test_a_season_chip_keeps_its_width_when_unticked() -> None:
+    unticked = style(".tvx .tvt-chip:before", "tv-title.css")
+    ticked = style(".tvx .tvt-chip.is-on:before", "tv-title.css")
+    assert unticked["content"] == ticked.get("content", unticked["content"])
+    assert "display" not in ticked and unticked.get("visibility") == "hidden"
+
+
+def test_keeps_four_buttons_fit_on_one_line_of_a_dialog() -> None:
+    box, button = style(".tvx-dlg", "tv-app.css"), style(".tvx-btn", "tv-app.css")
+    assert button["white-space"] == "nowrap"
+    inner = px(box["width"]) - 2 * px(box["padding"].split()[1])
+    pad, margin = (
+        px(button["padding"].split()[1]),
+        px(style(".tvx .tvx-btn", "tv-app.css")["margin"].split()[1]),
+    )
+    # Bold Helvetica runs to about .6 of its size a letter.
+    letter = 0.6 * px(button["font-size"])
+    labels = ["7 days", "30 days", "90 days", "Cancel"]
+    assert sum(len(w) * letter + 2 * (pad + margin) for w in labels) <= inner
+
+
+def test_a_toast_never_covers_the_top_bar() -> None:
+    toast, bar = style(".tvx-toast", "tv-app.css"), style(".tva-bar", "tv-app.css")
+    assert "top" not in toast or px(toast["top"]) >= px(bar["top"]) + px(bar["height"])
+
+
 def test_a_leaving_film_is_kept_for_the_days_chosen_and_the_keep_can_be_undone() -> None:
     out = _run("titleKeep")
     assert out["note"] == "Leaving in 3 days"
     assert out["keep"] == [{"media_item_id": "m101", "days": 30}]
     assert "Undo keep" in out["kept"]["buttons"] and "Keep" not in out["kept"]["buttons"]
-    assert out["kept"]["note"] == ""
+    assert out["kept"]["note"] == "Kept for 30 days"
     assert out["unkeep"] == [{"media_item_id": "m101"}]
     assert out["after"][-1] == "Keep"
 

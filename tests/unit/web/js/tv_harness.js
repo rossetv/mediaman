@@ -972,7 +972,10 @@ Object.assign(APP, {
   async titleRequest(status) {
     const no = (code, message, outcome, more) => [code, { ok: false, error: message, message, outcome, ...more }];
     const answer = {
-      200: { ok: true, message: 'asked', outcome: 'queued' }, 409: no(409, 'It has already been added', 'already_asked'),
+      200: { ok: true, message: 'Radarr took it.', outcome: 'queued' }, 409: no(409, 'It has already been added', 'already_asked'),
+      none: { ok: true, message: 'Season 3 is already on its way.', outcome: 'already_asked' },
+      leaving: no(409, 'Season 3 is about to be deleted: keep it first.', 'season_leaving'),
+      off: no(409, 'Season 3 can’t be asked for: downloads are off for this show.', 'downloads_off'),
       downloading: no(409, 'It has already been added', 'already_downloading'), repeat: no(429, 'Duplicate request', 'already_asked', { duplicate: true }),
       429: no(429, 'Too many download requests — slow down', 'over_quota'), 502: no(502, 'Radarr said no', 'refused', { retry: false }), 0: [502, null],
     }[status];
@@ -984,7 +987,40 @@ Object.assign(APP, {
     const asked = t.dialog();
     t.hit('Request', '.tvx-btn');
     await t.step(50);
-    return { before, asked, bodies: t.bodies('app/request'), said: t.toast(), after: t.labels('.tvt-btns .tvt-btn, .tvt-btns .tvt-state') };
+    const focused = t.win.TV.focus.current();
+    return { before, asked, bodies: t.bodies('app/request'), said: t.toast(), after: t.labels('.tvt-btns .tvt-btn, .tvt-btns .tvt-state'), focused: focused && focused.textContent };
+  },
+  // A show of 24 seasons, laid out as a TV would: the focused tab's row slides to keep it whole.
+  async titleTabs() {
+    const many = [];
+    for (let n = 1; n <= 24; n++) many.push({ number: n, name: 'Season ' + n, episode_count: 2, key: 's' + n, selected: n === 1, in_library: true, status: 'held', askable: false });
+    const t = await titled(SHOW({ seasons: many, more_seasons: [] }), 'show-5');
+    const tabs = t.appDoc.querySelectorAll('.tvt-tab');
+    tabs.forEach((tab, i) => Object.defineProperties(tab, { offsetLeft: { value: i * 200 }, offsetWidth: { value: 188 } }));
+    const out = {};
+    for (const at of [1, 12, 23]) {
+      t.win.TV.focus.to(tabs[at]);
+      const x = Number((/translateX\((-?\d+)px\)/.exec(tabs[0].parentNode.style.transform || '') || [0, 0])[1]);
+      out[at] = [tabs[at].offsetLeft + x, tabs[at].offsetLeft + tabs[at].offsetWidth + x];
+    }
+    return out;
+  },
+  // Every season unticked: the ask is dimmed and asks for nothing.
+  async titleSeasonsNone() {
+    const t = await titled(SHOW(), 'show-5');
+    t.hit('Download seasons');
+    await t.step(20);
+    t.hit('Season 3', '.tvt-chip');
+    t.hit('Season 4', '.tvt-chip');
+    const ask = t.appDoc.getElementById('tvx').querySelectorAll('.tvx-btn')[0];
+    const out = { label: ask.textContent, off: /\bis-off\b/.test(ask.className), disabled: ask.getAttribute('aria-disabled') };
+    ask.click();
+    await t.step(50);
+    out.sent = t.paths('app/request').length;
+    out.open = Boolean(t.dialog());
+    t.hit('Season 3', '.tvt-chip');
+    out.after = { label: ask.textContent, off: /\bis-off\b/.test(ask.className) };
+    return out;
   },
   async titleDownloading() {
     const t = await titled(MOVIE({ in_library: false, play: null, download: { state: 'downloading', pct: 40.4, tmdb_id: 77 } }));

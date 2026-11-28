@@ -326,7 +326,8 @@
     var picks = pickable(s);
     var flight = !d.in_library && d.download && d.download.state;
     if (s.asked || flight) {
-      row.appendChild(node('span', 'tvt-state', s.asked || stateOf(d.download)));
+      // It takes the focus, so that a button it stands for leaves the focus on the row.
+      row.appendChild(node('span', 'tvt-state', s.asked || stateOf(d.download))).setAttribute('data-f', '');
     } else if (picks.length) {
       button(row, d.in_library ? 'Download seasons' : 'Request', '', function () { pickSeasons(s); }, s.go ? '' : 'is-pri');
     } else if (!d.in_library && d.download && d.kind === 'movie') {
@@ -338,7 +339,8 @@
     s.note.textContent = noteOf(s);
     if (was >= 0) {
       var items = row.querySelectorAll('[data-f]');
-      if (items.length) TV.focus.to(items[Math.min(was, items.length - 1)]);
+      var then = items.length ? items[Math.min(was, items.length - 1)] : s.el.querySelector('[data-f]');
+      if (then) TV.focus.to(then);
     }
   }
 
@@ -360,6 +362,7 @@
   function noteOf(s) {
     var d = s.data, going = s.leaving[0];
     if (!s.go && d.in_library && d.plex_error) return 'Plex is not answering, so this cannot play now.';
+    if (s.kept) return (s.kept.season !== undefined && s.kept.season !== null ? 'Season ' + s.kept.season + ' kept' : 'Kept') + ' for ' + s.kept.days + ' days';
     if (!going || going.days === undefined || going.days === null) return '';
     var when = going.days <= 0 ? 'today' : going.days === 1 ? 'tomorrow' : 'in ' + going.days + ' days';
     return going.season !== undefined && going.season !== null ? 'Season ' + going.season + ' leaves ' + when : 'Leaving ' + when;
@@ -369,7 +372,7 @@
 
   var PLAY_TROUBLE = {
     too_many_streams: 'You are watching on as many screens as you may. Stop one, then play this.',
-    track_unavailable: 'The audio or subtitles chosen for this are not in it any more. Change them on your phone.',
+    track_unavailable: 'The audio or subtitles chosen for this are not in it any more. Choose others in Audio & subtitles.',
     superseded: 'Something else was started here at the same moment.',
     tv_off: 'The TV did not answer in time. Try again.',
     rate_limited: 'Too many tries. Wait a moment, then play.',
@@ -403,21 +406,23 @@
 
   function seasons(s, low, shown, d) {
     var section = low.appendChild(node('section', 'tvt-sec is-tabs'));
-    var tabs = TV.focus.row(section.appendChild(node('div', 'tvt-tabs')), {
-      onFocus: function (item, at) {
+    var tabs = TV.focus.row(section.appendChild(node('div', 'tvt-strip')).appendChild(node('div', 'tvt-track tvt-tabs')), {
+      onFocus: function (item, at, how) {
         s.page.reach(s.eps.section);
+        slide(tabs, item, how);
         clearTimeout(s.rest);
         s.rest = setTimeout(TV.safe(function () { choose(s, shown[at]); }), REST_MS);
       },
     });
     s.tabs = tabs;
     s.season = null;
-    var picked = shown[0];
+    var picked = shown[0], at = 0;
     for (var i = 0; i < shown.length; i++) {
       var tab = button(tabs, shown[i].name || (shown[i].number ? 'Season ' + shown[i].number : 'Specials'), '', chooser(s, shown[i]), shown[i].watched ? 'tvt-tab is-seen' : 'tvt-tab');
       tab.mmNumber = shown[i].number;
-      if (shown[i].selected) picked = shown[i];
+      if (shown[i].selected) { picked = shown[i]; at = i; }
     }
+    if (at > 0) slide(tabs, tabs.children[at], 'key');
     s.eps = strip(s.page, low, '', 'is-eps');
     s.seasons[picked.number] = d.episodes || [];
     choose(s, picked);
@@ -550,6 +555,8 @@
     var ask = null;
     var count = function () {
       ask.textContent = chosen.length ? 'Ask for ' + plural(chosen.length, 'season', 'seasons') : 'Choose a season';
+      ask.classList[chosen.length ? 'remove' : 'add']('is-off');
+      ask.setAttribute('aria-disabled', chosen.length ? 'false' : 'true');
     };
     var toggle = function (chip, number) {
       return function () {
@@ -597,7 +604,10 @@
     var sentence = typeof got.message === 'string' && got.message.length < 200 ? got.message : '';
     var outcome = got.outcome;
     if (status === 409 && NO_VIEWER[got.error]) return null;
-    if (status === 200) return { state: 'Asked for', words: title + ' is asked for. It shows in Downloading on Home.' };
+    if (status === 200 && outcome === 'already_asked') return { state: 'Already asked for', words: sentence || title + ' was asked for already.' };
+    if (status === 200) return { state: 'Asked for', words: sentence || title + ' is asked for. It shows in Downloading on Home.' };
+    if (outcome === 'season_leaving') return { words: 'That season is about to be deleted. Keep it first, then ask for it.' };
+    if (outcome === 'downloads_off') return { words: 'Downloads are off for this show. Ask an admin to turn them on.' };
     if (outcome === 'already_downloading') return { state: 'Already downloading', words: title + ' is downloading already.' };
     if (outcome === 'already_asked' || (!outcome && (status === 409 || (status === 429 && got.duplicate)))) {
       return { state: 'Already asked for', words: title + ' was asked for already.' };
@@ -634,6 +644,7 @@
         if (status === 200) {
           for (var i = s.leaving.length - 1; i >= 0; i--) if (s.leaving[i] === item) s.leaving.splice(i, 1);
           s.undo = got.undo ? item : null;
+          s.kept = { season: item.season, days: days };
           TV.toast('Kept for ' + days + ' days.');
           if (!s.gone) actions(s);
           return;
@@ -651,6 +662,7 @@
       if (status === 409 && NO_VIEWER[got.error]) return;
       if (status === 200) {
         s.undo = null;
+        s.kept = null;
         s.leaving.unshift(item);
         TV.toast('No longer kept.');
       } else if (status === 409) {
