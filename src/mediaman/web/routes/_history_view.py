@@ -116,6 +116,12 @@ def _security_summary(event: str, body: dict[str, object] | None, actor: str | N
         return str(name)
     if event == "user.role_changed" and name:
         return f"{name} is now {body.get('role')}"
+    device = body.get("device")
+    if event.startswith("tv.app.") and isinstance(device, str):
+        title = body.get("title")
+        if event == "tv.app.viewer" or not isinstance(title, str):
+            return f"on {device}"
+        return f"{title} from {device}"
     if event.startswith("settings.write") and isinstance(keys, list):
         return _plural(len(keys), "setting", "settings")
     if not isinstance(count, int):
