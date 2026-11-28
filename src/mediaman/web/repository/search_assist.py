@@ -31,10 +31,9 @@ DAILY_LIMITS: dict[str, tuple[int, int]] = {
     "ai_questions_per_day": (QUESTIONS_PER_DAY, 200),
     "ai_everyone_per_day": (EVERYONE_PER_DAY, 500),
 }
-#: Runs for everyone at one time, and of one person: their question and the calls of those
-#: they stopped, whose answers are thrown away. One place is always left for someone else.
+#: Runs for everyone at one time, the calls of stopped runs, whose answers are thrown away,
+#: among them.
 AT_ONCE = 4
-OWN_AT_ONCE = 3
 RECENT_SHOWN = 6
 PHRASE_MAX = 200
 PHRASES_LAST = timedelta(days=1)
@@ -270,8 +269,8 @@ def questions_left(conn: sqlite3.Connection, user_id: int, now: datetime) -> int
 
 @dataclass(frozen=True, slots=True)
 class Refused:
-    """Why there can be no run now: "running" (*run_id* goes on), "stopping" (the person holds
-    every place they may, with calls of runs they stopped), "busy", "limit" (the person's) or
+    """Why there can be no run now: "running" (*run_id* goes on), "stopping" (every place is
+    taken and some by calls of runs the person stopped), "busy", "limit" (the person's) or
     "limit_everyone" (the number is *limit*)."""
 
     reason: str
@@ -290,7 +289,7 @@ def start_run(conn: sqlite3.Connection, user_id: int, kind: str, now: datetime) 
     Checked and recorded under the write lock, so two requests at once start one run. The
     phrases are made unasked, so they neither hold up a question nor count as one. A stopped
     run holds a place of everyone's until its call has ended, but a new question of the person
-    starts beside it, and it is not counted against their day.
+    starts beside it, however many they stopped, and it is not counted against their day.
     """
     today = _midnight(now)
     own = "kind = :phrases" if kind == PHRASES else "kind <> :phrases"
@@ -322,8 +321,6 @@ def start_run(conn: sqlite3.Connection, user_id: int, kind: str, now: datetime) 
         ).fetchone()
         if mine["running"] is not None:
             return Refused("running", run_id=mine["running"])
-        if mine["open"] >= OWN_AT_ONCE:
-            return Refused("stopping")
         resets_at = (today + timedelta(days=1)).isoformat()
         limit = daily_limit(conn, "ai_questions_per_day")
         if kind != PHRASES and mine["today"] >= limit:
@@ -332,7 +329,7 @@ def start_run(conn: sqlite3.Connection, user_id: int, kind: str, now: datetime) 
         if everyone["today"] >= limit:
             return Refused("limit_everyone", resets_at=resets_at, limit=limit)
         if everyone["open"] >= AT_ONCE:
-            return Refused("busy")
+            return Refused("stopping" if mine["open"] else "busy")
         cursor = conn.execute(
             "INSERT INTO user_ai_runs (user_id, kind, started_at) VALUES (?, ?, ?)",
             (user_id, kind, now.isoformat()),

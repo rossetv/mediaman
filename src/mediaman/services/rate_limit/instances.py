@@ -57,16 +57,18 @@ SUBSCRIBER_WRITE_LIMITER = ActionRateLimiter(max_in_window=5, window_seconds=60,
 # settings limiter: 3 per minute, 20 per day per actor.
 SCAN_TRIGGER_LIMITER = ActionRateLimiter(max_in_window=3, window_seconds=60, max_per_day=20)
 
-# IP-bucketed limiter for the unauthenticated signed-poster path. The
-# signed token already gates access to a single rating key, but a leaked
-# URL otherwise has no rate cap — bound it at 60 requests per minute
-# per /24 (IPv4) or /64 (IPv6) bucket so a leaked URL cannot be used as
-# a bandwidth-amplification vector against the proxy.
+# IP-bucketed limiters for the unauthenticated poster path, per /24 (IPv4) or /64
+# (IPv6). A request without a valid signature gets 60 a minute, so the path cannot be
+# scraped. A validly signed one was issued by mediaman for one rating key, and one
+# newsletter holds a few dozen of them that every open of the mail fetches again, so it
+# gets 600 a minute: still a cap on a leaked URL used to amplify bandwidth.
 POSTER_PUBLIC_LIMITER = RateLimiter(max_attempts=60, window_seconds=60)
+POSTER_SIGNED_LIMITER = RateLimiter(max_attempts=600, window_seconds=60)
 
 __all__ = [
     "NEWSLETTER_LIMITER",
     "POSTER_PUBLIC_LIMITER",
+    "POSTER_SIGNED_LIMITER",
     "SCAN_TRIGGER_LIMITER",
     "SETTINGS_AUTO_TEST_LIMITER",
     "SETTINGS_TEST_LIMITER",

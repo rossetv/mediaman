@@ -18,13 +18,13 @@ from mediaman.web.auth.password_hash import (
 @pytest.fixture
 def conn(tmp_path) -> sqlite3.Connection:
     c = init_db(str(tmp_path / "mediaman.db"))
-    create_user(c, "rossetv", "TestPass!12345", enforce_policy=False)
+    create_user(c, "owner", "TestPass!12345", enforce_policy=False)
     yield c
     c.close()
 
 
 def test_get_user_email_returns_none_when_unset(conn: sqlite3.Connection) -> None:
-    assert get_user_email(conn, "rossetv") is None
+    assert get_user_email(conn, "owner") is None
 
 
 def test_get_user_email_returns_none_for_unknown_user(conn: sqlite3.Connection) -> None:
@@ -32,30 +32,30 @@ def test_get_user_email_returns_none_for_unknown_user(conn: sqlite3.Connection) 
 
 
 def test_set_user_email_round_trip(conn: sqlite3.Connection) -> None:
-    set_user_email(conn, "rossetv", "admin@example.com")
-    assert get_user_email(conn, "rossetv") == "admin@example.com"
+    set_user_email(conn, "owner", "admin@example.com")
+    assert get_user_email(conn, "owner") == "admin@example.com"
 
 
 def test_set_user_email_normalises_whitespace(conn: sqlite3.Connection) -> None:
-    set_user_email(conn, "rossetv", "  admin@example.com  ")
-    assert get_user_email(conn, "rossetv") == "admin@example.com"
+    set_user_email(conn, "owner", "  admin@example.com  ")
+    assert get_user_email(conn, "owner") == "admin@example.com"
 
 
 def test_set_user_email_none_clears_value(conn: sqlite3.Connection) -> None:
-    set_user_email(conn, "rossetv", "admin@example.com")
-    set_user_email(conn, "rossetv", None)
-    assert get_user_email(conn, "rossetv") is None
+    set_user_email(conn, "owner", "admin@example.com")
+    set_user_email(conn, "owner", None)
+    assert get_user_email(conn, "owner") is None
 
 
 def test_set_user_email_empty_string_clears_value(conn: sqlite3.Connection) -> None:
-    set_user_email(conn, "rossetv", "admin@example.com")
-    set_user_email(conn, "rossetv", "")
-    assert get_user_email(conn, "rossetv") is None
+    set_user_email(conn, "owner", "admin@example.com")
+    set_user_email(conn, "owner", "")
+    assert get_user_email(conn, "owner") is None
 
 
 def test_set_user_email_rejects_invalid_address(conn: sqlite3.Connection) -> None:
     with pytest.raises(ValueError, match="Invalid email address"):
-        set_user_email(conn, "rossetv", "rossetv")
+        set_user_email(conn, "owner", "owner")
 
 
 def test_set_user_email_rejects_embedded_whitespace(conn: sqlite3.Connection) -> None:
@@ -66,8 +66,8 @@ def test_set_user_email_rejects_embedded_whitespace(conn: sqlite3.Connection) ->
     invalid address into the column.
     """
     with pytest.raises(ValueError, match="Invalid email address"):
-        set_user_email(conn, "rossetv", "  ad min@example.com  ")
-    assert get_user_email(conn, "rossetv") is None
+        set_user_email(conn, "owner", "  ad min@example.com  ")
+    assert get_user_email(conn, "owner") is None
 
 
 def test_set_user_email_unknown_user_is_noop(conn: sqlite3.Connection) -> None:
@@ -76,10 +76,10 @@ def test_set_user_email_unknown_user_is_noop(conn: sqlite3.Connection) -> None:
 
 
 def test_list_users_includes_email_field(conn: sqlite3.Connection) -> None:
-    set_user_email(conn, "rossetv", "admin@example.com")
+    set_user_email(conn, "owner", "admin@example.com")
     users = list_users(conn)
     assert len(users) == 1
-    assert users[0]["username"] == "rossetv"
+    assert users[0]["username"] == "owner"
     assert users[0]["email"] == "admin@example.com"
 
 
@@ -93,21 +93,19 @@ class TestSetUserEmailAuditInTransaction:
 
     def test_writes_audit_row_when_actor_supplied(self, conn: sqlite3.Connection) -> None:
         """set_user_email with audit_actor writes a sec:user.email_updated row."""
-        set_user_email(
-            conn, "rossetv", "ops@example.com", audit_actor="rossetv", audit_ip="1.2.3.4"
-        )
+        set_user_email(conn, "owner", "ops@example.com", audit_actor="owner", audit_ip="1.2.3.4")
         row = conn.execute(
             "SELECT action, actor, detail FROM audit_log WHERE action = 'sec:user.email_updated'"
         ).fetchone()
         assert row is not None
-        assert row["actor"] == "rossetv"
+        assert row["actor"] == "owner"
         assert '"cleared":false' in row["detail"]
-        assert get_user_email(conn, "rossetv") == "ops@example.com"
+        assert get_user_email(conn, "owner") == "ops@example.com"
 
     def test_clears_audit_row_has_cleared_true(self, conn: sqlite3.Connection) -> None:
         """Clearing an email writes a detail with cleared:true."""
-        set_user_email(conn, "rossetv", "ops@example.com")
-        set_user_email(conn, "rossetv", None, audit_actor="rossetv", audit_ip="1.2.3.4")
+        set_user_email(conn, "owner", "ops@example.com")
+        set_user_email(conn, "owner", None, audit_actor="owner", audit_ip="1.2.3.4")
         row = conn.execute(
             "SELECT detail FROM audit_log WHERE action = 'sec:user.email_updated'"
         ).fetchone()
@@ -115,7 +113,7 @@ class TestSetUserEmailAuditInTransaction:
         assert '"cleared":true' in row["detail"]
 
     def test_no_audit_row_without_actor(self, conn: sqlite3.Connection) -> None:
-        set_user_email(conn, "rossetv", "ops@example.com")
+        set_user_email(conn, "owner", "ops@example.com")
         row = conn.execute(
             "SELECT * FROM audit_log WHERE action = 'sec:user.email_updated'"
         ).fetchone()
@@ -134,11 +132,11 @@ class TestSetUserEmailAuditInTransaction:
         with pytest.raises(sqlite3.OperationalError, match="audit table gone"):
             set_user_email(
                 conn,
-                "rossetv",
+                "owner",
                 "attacker@evil.test",
-                audit_actor="rossetv",
+                audit_actor="owner",
                 audit_ip="1.2.3.4",
             )
 
         # Email must not have changed.
-        assert get_user_email(conn, "rossetv") is None
+        assert get_user_email(conn, "owner") is None
