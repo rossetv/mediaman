@@ -1,1 +1,162 @@
-/* The TV app: people. */
+/* The TV app's people: Who's watching, the avatar menu, Settings, the way back after leaving the
+   app, and tv.js's sign-in screens in the app's look.
+
+   The floor is tv-app.css's: flex and never grid or gap; custom properties only inside
+   @supports (--a: 0), after literals; blur only inside @supports (backdrop-filter), on what does
+   not scroll. Motion is transform and opacity; a ring fades in as a layer of its own. */
+
+/* ── a person's face: their picture over their letter ── */
+
+.tvp-av { position: relative; display: block; width: 200px; height: 200px; border-radius: 50%; background: #1d5c9e; }
+.tvp-av:before { content: attr(data-l); display: block; height: 100%; text-align: center; line-height: 200px; font-size: 88px; font-weight: 700; color: #fff; }
+.tvp-av img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; background: #2e2e33; }
+.tvp-av img.gone { display: none; }
+/* The focus ring, faded in and out as a layer, never a shadow that moves. */
+.tvp-av:after { content: ''; position: absolute; left: -12px; top: -12px; right: -12px; bottom: -12px; border-radius: 50%; border: 6px solid #a6d2ff;
+  opacity: 0; -webkit-transition: opacity .2s cubic-bezier(.2, .8, .2, 1); transition: opacity .2s cubic-bezier(.2, .8, .2, 1); }
+.tvp-av--m { width: 96px; height: 96px; }
+.tvp-av--m:before { line-height: 96px; font-size: 44px; }
+.tvp-av--s { width: 64px; height: 64px; }
+.tvp-av--s:before { line-height: 64px; font-size: 28px; }
+.tvp-av--m:after, .tvp-av--s:after { display: none; }
+.tvp-av--m, .tvp-av--s { -webkit-box-flex: 0; -webkit-flex: none; flex: none; }
+
+/* The top bar's avatar: who is watching. */
+.tva-me { position: relative; line-height: 76px; text-align: center; color: #fff; }
+.tva-me img { position: absolute; left: 0; top: 0; object-fit: cover; }
+.tva-me img.gone { display: none; }
+/* Nobody chosen yet: a figure, head and shoulders. */
+.tva-me:empty:before, .tva-me:empty:after { content: ''; position: absolute; left: 50%; background: rgba(255, 255, 255, .86); }
+.tva-me:empty:before { top: 17px; width: 22px; height: 22px; margin-left: -11px; border-radius: 50%; }
+.tva-me:empty:after { top: 43px; width: 40px; height: 20px; margin-left: -20px; border-radius: 20px 20px 0 0; }
+
+/* ── Who's watching ── */
+
+.tvp-who { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: #000 radial-gradient(ellipse at 50% 0, rgba(41, 151, 255, .16), rgba(41, 151, 255, 0) 62%); }
+.tvp-who-h { position: absolute; left: 96px; right: 96px; top: 250px; margin: 0; text-align: center; font-size: 64px; font-weight: 700; line-height: 76px; }
+.tvp-faces { position: absolute; left: 96px; right: 96px; top: 420px; display: -webkit-box; display: -webkit-flex; display: flex;
+  -webkit-box-pack: center; -webkit-justify-content: center; justify-content: center;
+  -webkit-box-align: start; -webkit-align-items: flex-start; align-items: flex-start; }
+.tva .tvp-pick { display: block; width: 260px; margin: 0 20px; padding: 0; background: none; text-align: center; }
+.tvp-pick .tvp-av { margin: 0 auto; }
+.tvp-name { display: block; max-height: 80px; overflow: hidden; margin-top: 30px; font-size: 32px; line-height: 40px; color: rgba(255, 255, 255, .74); word-wrap: break-word;
+  -webkit-transition: color .2s; transition: color .2s; }
+/* The face grows and is ringed; the button itself carries no ring. */
+.tva .tvp-pick.is-f { box-shadow: none; background: none; }
+.tvp-pick.is-f .tvp-av:after, .tvp-item--p.is-f .tvp-av:after { opacity: 1; }
+.tvp-pick.is-f .tvp-name { color: #fff; }
+.tvp-note { position: absolute; left: 96px; right: 96px; top: 460px; margin: 0; text-align: center; font-size: 30px; color: rgba(255, 255, 255, .74); }
+
+/* ── the avatar menu: glass, dropped from the avatar ── */
+
+.tvp-veil { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; pointer-events: auto; }
+.tvp-menu { position: absolute; right: 96px; top: 150px; width: 600px; padding: 18px; border-radius: 36px;
+  background: rgba(28, 28, 32, .94); border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3);
+  -webkit-transform-origin: 100% 0; transform-origin: 100% 0;
+  -webkit-animation: tvp-drop .25s cubic-bezier(.32, .72, 0, 1) both; animation: tvp-drop .25s cubic-bezier(.32, .72, 0, 1) both; }
+.tvp-veil.is-out .tvp-menu { -webkit-animation: tvp-lift .2s cubic-bezier(.4, 0, 1, 1) both; animation: tvp-lift .2s cubic-bezier(.4, 0, 1, 1) both; }
+.tvp-menu-me { display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-align: center; -webkit-align-items: center; align-items: center;
+  padding: 14px 18px 24px; margin-bottom: 12px; border-bottom: 1px solid rgba(255, 255, 255, .14); }
+.tvp-menu-who { margin-left: 24px; min-width: 0; -webkit-box-flex: 1; -webkit-flex: 1; flex: 1; }
+.tvp-menu-k { display: block; font-size: 24px; color: rgba(255, 255, 255, .74); }
+.tvp-menu-n { display: block; font-size: 36px; font-weight: 700; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tvx .tvp-item { display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-align: center; -webkit-align-items: center; align-items: center;
+  width: 100%; min-height: 84px; padding: 0 26px; margin-top: 6px; border-radius: 24px; background: none; font-size: 30px; font-weight: 600; text-align: left; }
+.tvx .tvp-item--p { min-height: 96px; padding-left: 16px; }
+.tvp-item-n { margin-left: 22px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tvx .tvp-item.is-f { background: #fff; color: #000; box-shadow: none; -webkit-transform: scale(1.02); transform: scale(1.02); }
+@supports (--a: 0) {
+  .tvp-menu { background: var(--g-solid); border-color: var(--g-edge); border-top-color: var(--g-lit); }
+  .tvp-menu-me { border-bottom-color: var(--g-edge); }
+  .tvp-menu-k, .tvp-name, .tvp-note { color: var(--g-t3); }
+  .tvp-av:after { border-color: var(--g-focus); transition: opacity var(--dur) var(--ease-out); }
+}
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .tvp-menu { background: rgba(28, 28, 32, .62); -webkit-backdrop-filter: blur(30px) saturate(2) brightness(.6); backdrop-filter: blur(30px) saturate(2) brightness(.6); }
+}
+
+/* ── the way back into the app, over tv.js's remote-only screen ── */
+
+.tvx .tvp-in { position: absolute; left: 50%; top: 54px; height: 76px; padding: 0 40px 0 18px; border-radius: 980px; font-size: 28px; font-weight: 600; white-space: nowrap;
+  background: rgba(28, 28, 32, .94); border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3);
+  opacity: 0; visibility: hidden; -webkit-transform: translate(-50%, -30px); transform: translate(-50%, -30px);
+  -webkit-transition: opacity .25s, visibility .25s, -webkit-transform .25s cubic-bezier(.32, .72, 0, 1);
+  transition: opacity .25s, visibility .25s, transform .25s cubic-bezier(.32, .72, 0, 1); }
+.tvx .tvp-in.on { opacity: 1; visibility: visible; pointer-events: auto; -webkit-transform: translate(-50%, 0); transform: translate(-50%, 0); }
+.tvp-in-k { display: inline-block; width: 48px; height: 48px; margin-right: 18px; border-radius: 50%; background: #fff; color: #000; font-size: 22px; line-height: 48px; text-align: center; vertical-align: middle; }
+@supports (--a: 0) {
+  .tvx .tvp-in { background: var(--g-solid); border-color: var(--g-edge); border-top-color: var(--g-lit); }
+}
+
+/* ── Settings ── */
+
+.tvs-page { position: absolute; left: 96px; right: 96px; top: 180px; }
+.tvs-title { margin: 0 0 36px; font-size: 64px; font-weight: 700; line-height: 76px; }
+.tvs-cols { display: -webkit-box; display: -webkit-flex; display: flex; }
+.tvs-col { width: 820px; margin-right: 88px; }
+.tvs-col:last-child { margin-right: 0; }
+.tvs-part { margin-bottom: 44px; }
+.tvs-h { margin: 0 0 18px; font-size: 26px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: rgba(255, 255, 255, .74); }
+.tvs-row { display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-align: center; -webkit-align-items: center; align-items: center; margin-bottom: 16px; }
+.tvs-who-n { -webkit-box-flex: 1; -webkit-flex: 1; flex: 1; min-width: 0; margin: 0 28px; font-size: 40px; font-weight: 700; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tva .tvs-btn { height: 76px; padding: 0 40px; margin-right: 20px; border-radius: 980px; background: rgba(255, 255, 255, .15); font-size: 30px; font-weight: 600; white-space: nowrap; }
+.tva .tvs-btn:last-child { margin-right: 0; }
+.tva .tvs-btn--warn { color: #ff9f99; }
+.tva .tvs-btn.is-f { background: #fff; color: #000; }
+/* A switch: its words, then a knob that slides across. */
+.tva .tvs-switch { display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-align: center; -webkit-align-items: center; align-items: center;
+  width: 100%; min-height: 112px; padding: 16px 32px; border-radius: 28px; background: rgba(255, 255, 255, .08); text-align: left; }
+.tva .tvs-switch.is-f { -webkit-transform: scale(1.02); transform: scale(1.02); }
+.tvs-words { -webkit-box-flex: 1; -webkit-flex: 1; flex: 1; min-width: 0; }
+.tvs-label { display: block; font-size: 32px; font-weight: 600; }
+.tvs-note { display: block; margin-top: 4px; font-size: 24px; color: rgba(255, 255, 255, .74); }
+.tvs-knob { position: relative; -webkit-box-flex: 0; -webkit-flex: none; flex: none; width: 92px; height: 52px; margin-left: 28px; border-radius: 26px; background: rgba(255, 255, 255, .22); }
+.tvs-knob:before { content: ''; position: absolute; left: 0; top: 0; width: 92px; height: 52px; border-radius: 26px; background: #2997ff; opacity: 0;
+  -webkit-transition: opacity .2s; transition: opacity .2s; }
+.tvs-knob:after { content: ''; position: absolute; left: 4px; top: 4px; width: 44px; height: 44px; border-radius: 50%; background: #fff;
+  -webkit-transition: -webkit-transform .2s cubic-bezier(.2, .8, .2, 1); transition: transform .2s cubic-bezier(.2, .8, .2, 1); }
+.is-on .tvs-knob:before { opacity: 1; }
+.is-on .tvs-knob:after { -webkit-transform: translateX(40px); transform: translateX(40px); }
+.is-wait .tvs-knob { opacity: .4; }
+.tvs-people { display: -webkit-box; display: -webkit-flex; display: flex; -webkit-flex-wrap: wrap; flex-wrap: wrap; margin-bottom: 8px; }
+.tvs-person { display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-align: center; -webkit-align-items: center; align-items: center;
+  max-width: 400px; margin: 0 28px 16px 0; }
+.tvs-person-n { margin-left: 16px; font-size: 30px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+@supports (--a: 0) {
+  .tva .tvs-btn { border-radius: var(--r-pill); background: var(--g-s4); }
+  .tva .tvs-switch { background: var(--g-s3); }
+  .tvs-h, .tvs-note { color: var(--g-t3); }
+}
+
+/* ── tv.js's sign-in, in the app's look: the code on glass, the steps lit, the QR on a card ── */
+
+.code .h { font-size: 64px; line-height: 76px; }
+.code .n { color: rgba(255, 255, 255, .86); }
+.code .n u { background: #a6d2ff; color: #000; }
+.code .n .big { display: table; width: auto; margin-top: 18px; padding: 6px 44px 10px; border-radius: 36px; font-size: 136px; line-height: 152px;
+  background: rgba(28, 28, 32, .94); border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3); }
+.code .qr { border-radius: 28px; padding: 18px; box-shadow: 0 30px 80px rgba(0, 0, 0, .6); }
+.code .cap { color: rgba(255, 255, 255, .74); }
+.hello .h, .idle .h { font-size: 64px; line-height: 76px; }
+@supports (--a: 0) {
+  .code .n { color: var(--g-t2); }
+  .code .n u { background: var(--g-focus); }
+  .code .n .big { background: var(--g-solid); border-color: var(--g-edge); border-top-color: var(--g-lit); }
+  .code .cap { color: var(--g-t3); }
+}
+
+@-webkit-keyframes tvp-drop { from { opacity: 0; -webkit-transform: translateY(-16px) scale(.96); } to { opacity: 1; -webkit-transform: none; } }
+@keyframes tvp-drop { from { opacity: 0; transform: translateY(-16px) scale(.96); } to { opacity: 1; transform: none; } }
+@-webkit-keyframes tvp-lift { from { opacity: 1; } to { opacity: 0; -webkit-transform: translateY(-10px) scale(.98); } }
+@keyframes tvp-lift { from { opacity: 1; } to { opacity: 0; transform: translateY(-10px) scale(.98); } }
+
+/* ── reduced motion: no growth and no slide, only short fades ── */
+
+@media (prefers-reduced-motion: reduce) {
+  .tvp-menu, .tvp-veil.is-out .tvp-menu { -webkit-animation: tvx-fade .15s both; animation: tvx-fade .15s both; }
+  .tvp-veil.is-out .tvp-menu { -webkit-animation-name: tvx-gone; animation-name: tvx-gone; }
+  .tvx .tvp-in, .tvx .tvp-in.on { -webkit-transform: translate(-50%, 0); transform: translate(-50%, 0); -webkit-transition: opacity .15s, visibility .15s; transition: opacity .15s, visibility .15s; }
+  .tvx .tvp-item.is-f, .tva .tvs-switch.is-f { -webkit-transform: none; transform: none; }
+  .tvs-knob:after { -webkit-transition: none; transition: none; }
+  .tvp-av:after, .tvs-knob:before { -webkit-transition: opacity .15s; transition: opacity .15s; }
+}

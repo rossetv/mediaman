@@ -1,1 +1,318 @@
-/* Who is watching: the picker, the avatar menu, TV.people. */
+/**
+ * Who is watching: the picker, the avatar menu, leaving the app and coming back to it.
+ *
+ * TV.people.cold() runs on a cold open, once tv.js has polled and settled any film to pick up:
+ * with two or more people paired it asks who is watching, the face last picked on this TV in
+ * focus (localStorage mm-tv-who); with one, it goes straight to Home. TV.people.menu() is the
+ * top bar's avatar menu. TV.people.gone(error) is api.js's word that the chosen person is no
+ * longer one of this TV's: the picker again, or the one person left, picked.
+ * For settings.js: TV.people.face(person, className), TV.people.me(done), TV.people.choose().
+ *
+ * "Leave the app" is kept across reloads (localStorage mm-tv-left); tv.js's remote-only screen
+ * then carries a pill, and Up or a press on it brings the app back.
+ */
+(function () {
+  'use strict';
+
+  var TV = window.TV = window.TV || {};
+  if (!window.MMTV || !TV.screen) return;
+
+  var WHO = 'mm-tv-who';
+  var LEFT = 'mm-tv-left';
+  var HINT_MS = 8000;        // the way back fades after this long with no key, as the idle screen dims
+
+  var seen = null;           // the last poll that said the TV is ready
+  var known = null;          // the last answer of `me`: the people with their ids
+  var waiting = false;       // a cold open came before the first poll was taken in
+  var fixing = false;        // a person who left is being replaced
+  var whoEl = null;          // the picker, while it is up
+
+  function stored(key) {
+    try { return localStorage.getItem(key); } catch (e) { return null; }
+  }
+  function store(key, value) {
+    try {
+      if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value);
+    } catch (e) { /* It is forgotten on the next reload. */ }
+  }
+
+  function element(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text) node.textContent = text;
+    return node;
+  }
+  function button(className, text, go) {
+    var node = element('button', className, text);
+    node.setAttribute('type', 'button');
+    node.setAttribute('data-f', '');
+    node.onclick = TV.safe(go);
+    return node;
+  }
+
+  /* A person's picture over their letter, which shows where there is none or it fails to load. */
+  function face(person, className) {
+    var disc = element('span', 'tvp-av' + (className ? ' ' + className : ''));
+    disc.setAttribute('data-l', String(person.name || '?').charAt(0).toUpperCase());
+    disc.setAttribute('aria-hidden', 'true');
+    if (person.avatar) {
+      var picture = element('img');
+      picture.setAttribute('alt', '');
+      picture.onerror = function () { picture.className = 'gone'; };
+      picture.src = person.avatar;
+      disc.appendChild(picture);
+    }
+    return disc;
+  }
+
+  function people() { return (known && known.people) || []; }
+  function avatarOf(name) {
+    var list = people();
+    for (var i = 0; i < list.length; i++) if (list[i].name === name) return list[i].avatar;
+    return seen && seen.avatars ? seen.avatars[name] : null;
+  }
+  /* Who is watching now, {id, name, avatar}, or null. */
+  function viewer() {
+    var chosen = (known && known.viewer) || (seen && seen.viewer);
+    return chosen ? { id: chosen.id, name: chosen.name, avatar: avatarOf(chosen.name) } : null;
+  }
+
+  function me(done) {
+    TV.api.get('me', function (status, got) {
+      if (status === 200 && got.people) known = got;
+      done(status === 200 && got.people ? got : null);
+    });
+  }
+
+  /* The top bar's avatar: the face of who is watching. */
+  function paintMe() {
+    var node = document.getElementById('tva-me');
+    if (!node) return;
+    var now = viewer();
+    var key = now ? now.id + ' ' + now.name + ' ' + (now.avatar || '') : '';
+    if (node.mmShows === key) return;
+    node.mmShows = key;
+    node.textContent = now ? String(now.name).charAt(0).toUpperCase() : '';
+    if (now && now.avatar) {
+      var picture = element('img');
+      picture.setAttribute('alt', '');
+      picture.onerror = function () { picture.className = 'gone'; };
+      picture.src = now.avatar;
+      node.appendChild(picture);
+    }
+    node.setAttribute('aria-label', now ? 'Watching as ' + now.name + '. Switch person or settings' : 'Who is watching');
+  }
+
+  /* Watch as `person`; `then` runs once the server has it, `after` whatever came of it. */
+  function choose(person, then, after) {
+    TV.api.post('viewer', { user_id: person.id }, function (status, got) {
+      if (after) after();
+      if (status === 200 && got.people) {
+        known = got;
+        store(WHO, String(person.id));
+        paintMe();
+        if (then) then();
+      } else if (status !== 409) {
+        // A 409 brings the picker back by itself, through gone().
+        TV.toast('Couldn’t switch to ' + person.name + '. Try again.');
+      }
+    });
+  }
+
+  /* ── Who's watching ── */
+
+  /* `list` null: the heading alone, while the people are asked for. */
+  function fillWho(el, list) {
+    var was = TV.focus.current();
+    var want = was && was.mmId !== undefined && el.contains(was) ? String(was.mmId) : stored(WHO) || (viewer() ? String(viewer().id) : '');
+    while (el.firstChild) el.removeChild(el.firstChild);
+    el.appendChild(element('h1', 'tvp-who-h', 'Who’s watching?'));
+    if (!list) return;
+    var row = TV.focus.row(el.appendChild(element('div', 'tvp-faces')));
+    var at = null;
+    for (var i = 0; i < list.length; i++) {
+      var pick = row.appendChild(button('tvp-pick', '', picked(list[i])));
+      pick.mmId = list[i].id;
+      pick.appendChild(face(list[i]));
+      pick.appendChild(element('span', 'tvp-name', list[i].name));
+      if (!at || String(list[i].id) === want) at = pick;
+      if (String(list[i].id) === want) want = null;
+    }
+    if (!list.length) el.appendChild(element('p', 'tvp-note', 'mediaman isn’t answering. Trying again…'));
+    if (at) TV.focus.to(at);
+  }
+  function picked(person) {
+    return function () { choose(person, function () { TV.screen.root('home'); }); };
+  }
+
+  /* The picker as it is now: drawn from what is known, then from the server. */
+  function refreshWho() {
+    if (!whoEl) return;
+    var el = whoEl;
+    if (!el.firstChild) fillWho(el, null);
+    me(function (got) {
+      if (el !== whoEl) return;
+      if (got) fillWho(el, got.people);
+      else { fillWho(el, []); setTimeout(TV.safe(refreshWho), 3000); }
+      TV.focus.settle();
+    });
+  }
+
+  TV.screen.add('who', {
+    draw: function (el, args) {
+      // The shell owns the screen's own classes, which move it in.
+      whoEl = el.appendChild(element('div', 'tvp-who'));
+      // Before the first poll there is nothing to say: decide() comes within the same task.
+      if (args.cold && !seen) return;
+      if (known) fillWho(el, people());
+      refreshWho();
+    },
+    leave: function (el) { if (whoEl && whoEl.parentNode === el) whoEl = null; },
+  });
+
+  function decide() {
+    var count = (seen.people || []).length;
+    if (count >= 2) {
+      if (TV.screen.top() === 'who') refreshWho(); else TV.screen.root('who', { cold: true });
+      return;
+    }
+    TV.screen.root('home');
+    // The empty picker that waited for the poll left the focus in the top bar.
+    TV.focus.settle(barItems());
+    if (count === 1 && !seen.viewer) TV.people.gone('no_viewer');
+  }
+  function barItems() {
+    var bar = document.getElementById('tva-bar');
+    var items = bar ? bar.querySelectorAll('[data-f]') : [], n = 0;
+    for (var i = 0; i < items.length; i++) if (items[i].getAttribute('hidden') === null) n += 1;
+    return n;
+  }
+
+  /* ── the avatar menu ── */
+
+  function openMenu() {
+    var box = element('div', 'tvp-menu');
+    box.setAttribute('role', 'menu');
+    var now = viewer();
+    if (now) {
+      var head = box.appendChild(element('div', 'tvp-menu-me'));
+      head.appendChild(face(now, 'tvp-av--m'));
+      var words = head.appendChild(element('div', 'tvp-menu-who'));
+      words.appendChild(element('span', 'tvp-menu-k', 'Watching as'));
+      words.appendChild(element('span', 'tvp-menu-n', now.name));
+    }
+    var list = TV.focus.row(box.appendChild(element('div', 'tvp-menu-list')), { vertical: true });
+    var all = people();
+    for (var i = 0; i < all.length; i++) {
+      if (now && all[i].id === now.id) continue;
+      var other = list.appendChild(button('tvp-item tvp-item--p', '', switchTo(all[i])));
+      other.appendChild(face(all[i], 'tvp-av--s'));
+      other.appendChild(element('span', 'tvp-item-n', all[i].name));
+    }
+    list.appendChild(button('tvp-item', 'Settings', function () { TV.close(function () { TV.screen.push('settings'); }); }));
+    list.appendChild(button('tvp-item', 'Leave the app', function () { TV.close(TV.leave); }));
+    list.appendChild(button('tvp-item', 'Unpair this TV', function () { TV.close(function () { window.MMTV.tell('unpair'); }); }));
+    var dim = element('div', 'tvp-veil');
+    dim.appendChild(box);
+    dim.onclick = TV.safe(function (e) { if (e && e.target === dim) TV.close(); });
+    TV.layer(dim, { focus: 0 });
+  }
+  function switchTo(person) {
+    return function () {
+      TV.close(function () {
+        choose(person, function () {
+          TV.toast('Watching as <b>' + TV.esc(person.name) + '</b>', true);
+          TV.screen.root('home');
+        });
+      });
+    };
+  }
+
+  /* ── leaving the app, and the way back from tv.js's remote-only screen ── */
+
+  var away = false, hintTimer = null;
+  var hint = document.createElement('button');
+  hint.className = 'tvp-in';
+  hint.setAttribute('type', 'button');
+  hint.appendChild(element('span', 'tvp-in-k', '▲'));
+  hint.appendChild(element('span', '', 'Open the mediaman app'));
+  hint.onclick = TV.safe(function () { TV.enter(); });
+  var over = document.getElementById('tvx');
+  if (over) over.appendChild(hint);
+
+  function showHint() {
+    clearTimeout(hintTimer);
+    var want = away && window.MMTV.mode() === 'idle';
+    hint.className = want ? 'tvp-in on' : 'tvp-in';
+    if (want) hintTimer = setTimeout(function () { hint.className = 'tvp-in'; }, HINT_MS);
+  }
+
+  var leave = TV.leave, enter = TV.enter;
+  TV.leave = function () { away = true; store(LEFT, '1'); leave(); showHint(); };
+  TV.enter = function () { away = false; store(LEFT, null); enter(); showHint(); };
+
+  document.addEventListener('keydown', TV.safe(function (e) {
+    if (!away || window.MMTV.mode() !== 'idle') return;
+    if (TV.keyOf(e) !== 'up') { showHint(); return; }
+    if (e.preventDefault) e.preventDefault();
+    if (e.stopPropagation) e.stopPropagation();
+    TV.enter();
+  }), true);
+  document.addEventListener('mousemove', TV.safe(function () { if (away && hint.className === 'tvp-in') showHint(); }), false);
+  window.MMTV.onMode(TV.safe(showHint));
+
+  /* ── what each poll says ── */
+
+  function sameList(a, b) {
+    return JSON.stringify([a.people, a.avatars]) === JSON.stringify([b.people, b.avatars]);
+  }
+
+  window.MMTV.onPoll(TV.safe(function (got) {
+    if (!got || got.state !== 'ready') return;
+    var before = seen;
+    seen = got;
+    if (waiting) { waiting = false; decide(); }
+    else if (before && !sameList(before, got)) {
+      // A phone paired this TV or left it: the picker shows who is here now.
+      known = null;
+      refreshWho();
+    }
+    if (before && before.viewer && !got.viewer && TV.screen.top()) TV.people.gone('viewer_gone');
+    paintMe();
+  }));
+
+  TV.people = {
+    cold: function () {
+      if (seen) decide();
+      else { waiting = true; TV.screen.root('who', { cold: true }); }
+    },
+    menu: function () {
+      if (known) { openMenu(); return; }
+      me(function () { openMenu(); });
+    },
+    gone: function () {
+      if (fixing) return;
+      fixing = true;
+      me(function (got) {
+        if (!got) { fixing = false; return; }
+        if (got.people.length === 1) {
+          choose(got.people[0], function () { TV.screen.root('home'); }, function () { fixing = false; });
+          return;
+        }
+        fixing = false;
+        paintMe();
+        if (got.people.length > 1) {
+          if (TV.screen.top() === 'who') fillWho(whoEl, got.people);
+          else TV.screen.root('who', {});
+        }
+      });
+    },
+    face: face,
+    // `done` is given what is known at once, where anything is, then the server's answer.
+    me: function (done) { if (known) done(known); me(done); },
+    viewer: viewer,
+    choose: choose,
+  };
+
+  if (stored(LEFT)) { away = true; leave(); }
+})();

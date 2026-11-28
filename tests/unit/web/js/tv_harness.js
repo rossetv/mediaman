@@ -2602,6 +2602,137 @@ const SEARCH = {
   },
 };
 scenarios.search = (name, arg) => SEARCH[name](arg);
+/* ── the TV app's people: Who's watching, the avatar menu, Settings, leaving the app ── */
+
+const AMY = { id: 1, name: 'amy', avatar: '/api/tv/device/avatar/1/k1' };
+const BOB = { id: 2, name: 'bob', avatar: null };
+const CY = { id: 3, name: 'cy', avatar: null };
+
+// The TV's people as the server has them: the poll names them, `me` and `viewer` give their ids.
+function peopleApp({ who = [AMY, BOB], viewer = AMY, store = {}, script = '' } = {}) {
+  const t = app({ script });
+  Object.assign(t.store, store);
+  t.who = who;
+  t.viewer = viewer;
+  const view = () => (t.viewer ? { id: t.viewer.id, name: t.viewer.name } : null);
+  const me = () => ({ ok: true, id: 1, name: 'Living room', people: t.who, viewer: view(), capabilities: {} });
+  t.answers.poll = () => ready({ people: t.who.map((p) => p.name), avatars: {}, viewer: view(), play: t.now || null });
+  t.answers.me = me;
+  t.answers.viewer = (call) => {
+    const chosen = t.who.filter((p) => p.id === call.body.user_id)[0];
+    if (!chosen) return [409, { ok: false, error: 'viewer_gone' }];
+    t.viewer = chosen;
+    return me();
+  };
+  t.picks = () => t.appDoc.querySelectorAll('.tvp-pick').map((n) => n.textContent);
+  t.menu = () => t.appDoc.querySelectorAll('.tvp-item').map((n) => n.textContent);
+  t.hint = () => t.appDoc.querySelector('.tvp-in').className;
+  return t;
+}
+
+const PEOPLE = {
+  // Two people: the picker, on the face picked last on this TV; OK watches as them and opens Home.
+  async cold() {
+    const t = peopleApp({ store: { 'mm-tv-who': '2' } }).run();
+    await t.step(50);
+    const asked = { top: t.top(), picks: t.picks(), focused: t.win.TV.focus.current().textContent, sent: t.sent.map((c) => c.path) };
+    t.key(OK);
+    await t.step(50);
+    return { asked, top: t.top(), chose: t.last('viewer').body, kept: t.store['mm-tv-who'], me: t.appDoc.getElementById('tva-me').textContent };
+  },
+  // One person: straight to Home; picked by the TV where nobody is chosen yet.
+  async one(chosen) {
+    const t = peopleApp({ who: [AMY], viewer: chosen === 'chosen' ? AMY : null }).run();
+    await t.step(50);
+    return { top: t.top(), log: t.log(), chose: (t.last('viewer') || {}).body || null, focused: t.focused() };
+  },
+  // A reload within a minute opens where it was, with no question of who watches.
+  async reload() {
+    const t = peopleApp();
+    t.store['mm-tv-route'] = JSON.stringify({ route: [{ name: 'home', args: {} }], f: -1, at: 1e12 - 1000 });
+    t.run();
+    await t.step(50);
+    return { top: t.top(), picks: t.picks() };
+  },
+  // The chosen person left the TV from their phone: the app asks again, or picks the one left.
+  async gone(left) {
+    const t = peopleApp({ who: left === 'one' ? [AMY, BOB] : [AMY, BOB, CY] }).run();
+    await t.step(50);
+    t.key(OK);
+    await t.step(50);
+    t.who = t.who.filter((p) => p.id !== 1);
+    t.viewer = null;
+    t.answers['app/title/x'] = [409, { ok: false, error: 'viewer_gone' }];
+    t.win.TV.api.get('app/title/x', () => {});
+    t.win.TV.api.get('app/title/x', () => {});
+    await t.step(50);
+    return { top: t.top(), picks: t.picks(), chose: t.paths('viewer').map((c) => c.body.user_id), mes: t.paths('me').length };
+  },
+  // A phone pairs while the picker is up: the new face joins it.
+  async joins() {
+    const t = peopleApp().run();
+    await t.step(50);
+    const before = t.picks();
+    t.who = [AMY, BOB, CY];
+    await t.step(1100);
+    return { before, after: t.picks() };
+  },
+  // The avatar opens the menu: the others, then Settings, Leave and Unpair; a face switches person.
+  async menu() {
+    const t = peopleApp({ who: [AMY, BOB, CY] }).run();
+    await t.step(50);
+    t.key(OK);
+    await t.step(50);
+    t.appDoc.getElementById('tva-me').click();
+    await t.step(50);
+    const items = t.menu();
+    const focused = t.win.TV.focus.current().textContent;
+    t.key(DOWN);
+    await t.step(50);
+    t.key(OK);
+    await t.step(300);
+    return { items, focused, chose: t.last('viewer').body, top: t.top(), menu: t.menu(), toast: t.appDoc.getElementById('tvx-toast').innerHTML };
+  },
+  // Leave is kept across a reload, and Up on the remote-only screen brings the app back.
+  async leave() {
+    const first = peopleApp({ who: [AMY] }).run();
+    await first.step(50);
+    first.appDoc.getElementById('tva-me').click();
+    await first.step(50);
+    first.appDoc.querySelectorAll('.tvp-item').filter((n) => n.textContent === 'Leave the app')[0].click();
+    await first.step(300);
+    const left = { up: first.up(), kept: first.store['mm-tv-left'], hint: first.hint() };
+    const t = peopleApp({ who: [AMY], store: { 'mm-tv-left': '1' } }).run();
+    await t.step(50);
+    const reloaded = { up: t.up(), hint: t.hint(), said: t.says() };
+    await t.step(9000);
+    const faded = t.hint();
+    t.key(RIGHT);
+    const woken = t.hint();
+    t.key(UP);
+    await t.step(50);
+    return { left, reloaded, faded, woken, up: t.up(), top: t.top(), kept: t.store['mm-tv-left'] || null };
+  },
+  // Settings reads the person's switches, and a switch the server refused turns back.
+  async settings() {
+    const t = peopleApp({ who: [AMY] });
+    t.answers.settings = (call) => (call.body.reduce_loud ? [502, { ok: false, error: 'unreachable' }] : { ok: true, auto_skip: true, reduce_loud: false, ...call.body });
+    t.run();
+    await t.step(50);
+    t.win.TV.screen.push('settings');
+    await t.step(50);
+    const switches = () => t.appDoc.querySelectorAll('.tvs-switch').map((n) => n.getAttribute('aria-checked'));
+    const read = { top: t.top(), body: t.last('settings').body, switches: switches(), said: t.appDoc.querySelector('.tvs').textContent };
+    const [skip, loud] = t.appDoc.querySelectorAll('.tvs-switch');
+    skip.click();
+    await t.step(50);
+    const skipped = { body: t.last('settings').body, switches: switches() };
+    loud.click();
+    await t.step(50);
+    return { read, skipped, loud: { body: t.last('settings').body, switches: switches(), toast: t.appDoc.getElementById('tvx-toast').textContent } };
+  },
+};
+scenarios.people = (name, arg) => PEOPLE[name](arg);
 scenarios.home = (name, arg) => HOME[name](arg);
 
 scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => {

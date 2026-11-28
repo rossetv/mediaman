@@ -1,1 +1,119 @@
-/* The TV's settings for its person. */
+/**
+ * The TV's settings for who is watching: who that is, their playback on TVs, the people paired
+ * with this TV, and the TV itself. Nothing of an admin's: those stay on the phone and computer.
+ */
+(function () {
+  'use strict';
+
+  var TV = window.TV = window.TV || {};
+  if (!window.MMTV || !TV.screen || !TV.people) return;
+
+  var SWITCHES = [
+    { key: 'auto_skip', label: 'Skip intros and credits', note: 'By itself, where the film marks them' },
+    { key: 'reduce_loud', label: 'Reduce loud sounds', note: 'Evens out loud scenes against quiet speech' },
+  ];
+
+  function element(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text) node.textContent = text;
+    return node;
+  }
+  function button(parent, className, text, go) {
+    var node = parent.appendChild(element('button', className, text));
+    node.setAttribute('type', 'button');
+    node.setAttribute('data-f', '');
+    node.onclick = TV.safe(go);
+    return node;
+  }
+  function section(el, title) {
+    var part = el.appendChild(element('section', 'tvs-part'));
+    part.appendChild(element('h2', 'tvs-h', title));
+    return part;
+  }
+
+  /* A switch's look follows `on`; null while it is not known yet. */
+  function shown(node, on) {
+    node.className = 'tvs-switch' + (on === null ? ' is-wait' : on ? ' is-on' : '');
+    node.setAttribute('aria-checked', on ? 'true' : 'false');
+    node.mmOn = on;
+  }
+
+  function drawSwitches(part) {
+    var nodes = {};
+    for (var i = 0; i < SWITCHES.length; i++) {
+      var row = TV.focus.row(part.appendChild(element('div', 'tvs-row')));
+      var node = button(row, '', '', flip(SWITCHES[i]));
+      node.setAttribute('role', 'switch');
+      var words = node.appendChild(element('span', 'tvs-words'));
+      words.appendChild(element('span', 'tvs-label', SWITCHES[i].label));
+      words.appendChild(element('span', 'tvs-note', SWITCHES[i].note));
+      node.appendChild(element('span', 'tvs-knob'));
+      shown(node, null);
+      nodes[SWITCHES[i].key] = node;
+    }
+    function took(status, got) {
+      for (var key in nodes) {
+        if (nodes.hasOwnProperty(key)) shown(nodes[key], status === 200 && typeof got[key] === 'boolean' ? got[key] : nodes[key].mmOn);
+      }
+      return status === 200;
+    }
+    function flip(which) {
+      return function () {
+        var node = nodes[which.key];
+        if (node.mmOn === null) return;
+        var was = node.mmOn, body = {};
+        body[which.key] = !was;
+        shown(node, !was);
+        TV.api.post('settings', body, function (status, got) {
+          if (took(status, got)) return;
+          shown(node, was);
+          if (status !== 409) TV.toast('That wasn’t saved. Try again.');
+        });
+      };
+    }
+    // An empty body changes nothing and answers what is set.
+    TV.api.post('settings', {}, took);
+  }
+
+  function drawPeople(part, list) {
+    var row = part.appendChild(element('div', 'tvs-people'));
+    for (var i = 0; i < list.length; i++) {
+      var one = row.appendChild(element('div', 'tvs-person'));
+      one.appendChild(TV.people.face(list[i], 'tvp-av--s'));
+      one.appendChild(element('span', 'tvs-person-n', list[i].name));
+    }
+  }
+
+  TV.screen.add('settings', {
+    draw: function (el) {
+      var page = el.appendChild(element('div', 'tvs tvs-page'));
+      page.appendChild(element('h1', 'tvs-title', 'Settings'));
+      var cols = page.appendChild(element('div', 'tvs-cols'));
+      var left = cols.appendChild(element('div', 'tvs-col'));
+      var right = cols.appendChild(element('div', 'tvs-col'));
+
+      var signed = section(left, 'Signed in as');
+      var who = TV.focus.row(signed.appendChild(element('div', 'tvs-row tvs-who')));
+      var now = TV.people.viewer();
+      if (now) who.appendChild(TV.people.face(now, 'tvp-av--m'));
+      who.appendChild(element('span', 'tvs-who-n', now ? now.name : 'Nobody yet'));
+      button(who, 'tvs-btn', 'Switch person', function () { TV.screen.push('who', {}); });
+
+      drawSwitches(section(left, now ? 'Playback for ' + now.name : 'Playback'));
+
+      var here = section(right, 'People on this TV');
+      var listed = here.appendChild(element('div', 'tvs-list'));
+      TV.people.me(function (got) {
+        while (listed.firstChild) listed.removeChild(listed.firstChild);
+        drawPeople(listed, got ? got.people : []);
+      });
+      var pair = TV.focus.row(here.appendChild(element('div', 'tvs-row')));
+      button(pair, 'tvs-btn', 'Pair another person', function () { window.MMTV.tell('pair'); });
+
+      var tv = TV.focus.row(section(right, 'This TV').appendChild(element('div', 'tvs-row')));
+      button(tv, 'tvs-btn', 'Leave the app', function () { TV.leave(); });
+      button(tv, 'tvs-btn tvs-btn--warn', 'Unpair this TV', function () { window.MMTV.tell('unpair'); });
+    },
+  });
+})();
