@@ -98,7 +98,7 @@ def test_a_phone_taking_over_is_told_and_the_tv_comes_back_to_the_same_screen() 
     out = _run("takeover", "phone")
     assert out["during"]["toast"] == "tvx-toast on"
     assert out["during"]["said"] == (
-        "<b>tobias</b> sent <em>Dune &#60;Part Two&#62;</em> from their phone"
+        "<b>Tobias</b> sent <em>Dune &#60;Part Two&#62;</em> from their phone"
     )
     # The app's screens are out of the page while the film plays.
     assert out["during"]["page"] == "tv-page" and not out["during"]["up"]
