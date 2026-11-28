@@ -17,7 +17,9 @@ APP_JS = sorted((STATIC / "js/tv").glob("*.js"))
 
 
 def _run(scenario: str, *args: str):
-    result = run_node(HARNESS, "app", scenario, *args, node_args=("--expose-internals",), timeout=60)
+    result = run_node(
+        HARNESS, "app", scenario, *args, node_args=("--expose-internals",), timeout=60
+    )
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
 
@@ -111,7 +113,9 @@ def test_a_browser_below_the_floor_keeps_todays_screens() -> None:
     assert _run("floor") == {"up": False, "codes": 1, "errors": []}
 
 
-def test_focus_moves_in_a_row_between_rows_remembers_its_place_and_takes_a_held_key_once_a_frame() -> None:
+def test_focus_moves_in_a_row_between_rows_remembers_its_place_and_takes_a_held_key_once_a_frame() -> (
+    None
+):
     # Right; down lands under it; right; up lands where the row was left; up reaches the top bar;
     # then three presses inside one frame move once.
     assert _run("focus") == ["h1", "h2", "k2", "k3", "h2", "tva-back", "h3"]
@@ -119,7 +123,14 @@ def test_focus_moves_in_a_row_between_rows_remembers_its_place_and_takes_a_held_
 
 def test_the_pointer_focuses_what_it_moves_over_and_the_wheel_steps_once_a_notch() -> None:
     out = _run("pointer")
-    assert out == {"hovered": "h3", "still": "h2", "moved": "h3", "wheeled": "k3", "flung": "k3", "after": "h3"}
+    assert out == {
+        "hovered": "h3",
+        "still": "h2",
+        "moved": "h3",
+        "wheeled": "k3",
+        "flung": "k3",
+        "after": "h3",
+    }
 
 
 def test_back_goes_up_one_level_through_history_and_home_asks_before_leaving() -> None:
@@ -136,13 +147,21 @@ def test_back_goes_up_one_level_through_history_and_home_asks_before_leaving() -
     assert out["errors"] == []
 
 
-@pytest.mark.parametrize(("age", "top", "focused", "entries", "log"), [
-    ("30000", "detail", "d2", 2, ["home", "detail r9"]),
-    ("61000", "home", "h1", 1, ["cold", "home"]),
-])
-def test_a_reload_opens_again_on_the_same_screen_within_a_minute(age, top, focused, entries, log) -> None:
+@pytest.mark.parametrize(
+    ("age", "top", "focused", "entries", "log"),
+    [
+        ("30000", "detail", "d2", 2, ["home", "detail r9"]),
+        ("61000", "home", "h1", 1, ["cold", "home"]),
+    ],
+)
+def test_a_reload_opens_again_on_the_same_screen_within_a_minute(
+    age, top, focused, entries, log
+) -> None:
     out = _run("restore", age)
-    assert out["marker"]["route"] == [{"name": "home", "args": {}}, {"name": "detail", "args": {"ref": "r9"}}]
+    assert out["marker"]["route"] == [
+        {"name": "home", "args": {}},
+        {"name": "detail", "args": {"ref": "r9"}},
+    ]
     # One history entry per level, pushed again; and no question of who watches on a reload.
     assert (out["top"], out["focused"], out["entries"], out["log"]) == (top, focused, entries, log)
     assert out["kept"] is None
