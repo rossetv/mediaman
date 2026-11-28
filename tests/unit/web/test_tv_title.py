@@ -58,7 +58,11 @@ def test_a_play_that_fails_says_why_and_is_never_tried_again_alone(how: str, wor
 def test_a_show_marks_next_up_switches_season_on_focus_rest_and_plays_episodes() -> None:
     out = _run("titleShow")
     assert out["buttons"][0] == "Play S1 E2"
-    assert (out["tabs"], out["on"], out["next"]) == (["Season 1", "Season 2"], "Season 1", "Episode 2")
+    assert (out["tabs"], out["on"], out["next"]) == (
+        ["Season 1", "Season 2"],
+        "Season 1",
+        "Episode 2",
+    )
     # Passing over a season asks for nothing; resting on it does.
     assert out["early"] == 0
     assert out["later"] == {"asked": 1, "eps": ["Episode 1", "Episode 2"], "on": "Season 2"}
@@ -81,11 +85,15 @@ def test_a_show_marks_next_up_switches_season_on_focus_rest_and_plays_episodes()
         ("0", "not answering", ["Request"]),
     ],
 )
-def test_a_film_request_is_confirmed_sent_and_its_outcome_told(status: str, said: str, after: list[str]) -> None:
+def test_a_film_request_is_confirmed_sent_and_its_outcome_told(
+    status: str, said: str, after: list[str]
+) -> None:
     out = _run("titleRequest", status)
     assert out["before"] == ["Request"] and "Request Glass" in out["asked"]
     # A recommendation's own address is not the TV's: the TV asks by the TMDB id.
-    assert out["bodies"] == [{"media_type": "movie", "tmdb_id": 77, "title": "Glass <b>Orchard</b>"}]
+    assert out["bodies"] == [
+        {"media_type": "movie", "tmdb_id": 77, "title": "Glass <b>Orchard</b>"}
+    ]
     assert said in out["said"]
     assert out["after"] == after
 
@@ -98,7 +106,9 @@ def test_a_show_asks_only_for_the_seasons_left_ticked() -> None:
     out = _run("titleSeasons")
     assert out["chips"] == ["Season 3", "Season 4"]
     assert (out["ask"], out["one"]) == ("Ask for 2 seasons", "Ask for 1 season")
-    assert out["bodies"] == [{"media_type": "tv", "tmdb_id": 55, "title": "Severed", "search_seasons": [4]}]
+    assert out["bodies"] == [
+        {"media_type": "tv", "tmdb_id": 55, "title": "Severed", "search_seasons": [4]}
+    ]
     assert out["after"] == ["Play S1 E2", "Asked for"]
 
 
