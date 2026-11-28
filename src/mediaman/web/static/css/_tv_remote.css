@@ -459,3 +459,54 @@ html.has-tv-remote .tv-mini { opacity: 0; }
 @media (max-width: 699.98px), (max-height: 520px) {
   .tv-rem .player-av-btn.player-pill { flex: 1 1 auto; max-width: 50%; min-width: 0; padding: 0 12px; }
 }
+
+/* ── a TV's Search asking its phones for the words ── */
+.tv-ask {
+  position: fixed;
+  z-index: calc(var(--z-nav) - 1);
+  left: 0;
+  right: 0;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  width: min(760px, calc(100% - 32px));
+  margin-inline: auto;
+  padding: 10px 10px 12px 14px;
+  border-radius: 14px;
+  background: var(--g-thin);
+  -webkit-backdrop-filter: var(--g-filter);
+  backdrop-filter: var(--g-filter);
+  border: 1px solid var(--g-edge);
+  border-top-color: var(--g-lit);
+  box-shadow: var(--g-inset), var(--g-shadow);
+  color: #fff;
+  animation: tv-mini-in var(--dur-slow) var(--ease-out);
+}
+/* Over the small bar, where both show. */
+html.has-tv-mini .tv-ask { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 74px); }
+.tv-ask__head { display: flex; align-items: center; gap: 10px; }
+.tv-ask__ico { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 9px; background: var(--g-s3); color: var(--g-accent-text); }
+.tv-ask__ico .ico { width: 18px; height: 18px; }
+.tv-ask__t { flex: 1; min-width: 0; margin: 0; font-size: 14px; line-height: 1.35; }
+.tv-ask__t b, .tv-ask__t span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tv-ask__t b { font-weight: 600; }
+.tv-ask__t span { font-size: 13px; color: var(--g-t3); }
+.tv-ask__t span:empty { display: none; }
+.tv-ask__close { flex: none; font-size: 18px; border-radius: 50%; }
+.tv-ask__close:hover { background: var(--hair); }
+.tv-ask__in {
+  display: block;
+  width: 100%;
+  margin-top: 10px;
+  height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--g-s3);
+  box-shadow: inset 0 0 0 1px var(--g-edge);
+  color: #fff;
+  font: inherit;
+  font-size: 16px; /* under 16px, iOS zooms the page into the field */
+}
+.tv-ask__in::placeholder { color: var(--g-t3); }
+@media (prefers-reduced-motion: reduce) {
+  .tv-ask { animation: tv-fade var(--dur-fast) var(--ease-out); }
+}
