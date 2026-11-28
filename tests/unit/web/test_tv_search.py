@@ -1,0 +1,77 @@
+"""The TV app's Search (static/js/tv/search.js and keyboard.js), run beside tv.js under node."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from tests.helpers.node_batch import run_node
+
+HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
+
+
+def _run(scenario: str):
+    result = run_node(HARNESS, "search", scenario, node_args=("--expose-internals",), timeout=60)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_the_tab_opens_search_whose_field_takes_the_browsers_focus_only_on_ok() -> None:
+    out = _run("opens")
+    assert (out["tab"], out["top"], out["onField"]) == (None, "search", True)
+    # Moved in, not left halfway.
+    assert out["shown"] == "tv-scr"
+    assert (out["type"], out["inputmode"]) == ("search", "none")
+    assert (out["heldBefore"], out["heldAfter"]) == (False, True)
+    # Arrowing away lets it go, so a TV's own keyboard closes.
+    assert out["letGo"] and out["focused"] == "A"
+
+
+def test_the_keyboard_asks_the_library_each_key_and_tmdb_once_typing_rests() -> None:
+    out = _run("keyboard")
+    assert out["typed"]["value"] == "abc"
+    assert out["typed"]["searches"] == [
+        "app/search?q=a&only=library",
+        "app/search?q=ab&only=library",
+        "app/search?q=abc&only=library",
+    ]
+    assert out["searches"][-1] == "app/search?q=abc" and len(out["searches"]) == 4
+    assert out["rows"] == ["In your library", "Not in your library"]
+    assert out["cards"] == ["Abc", "Abcde", "Abcdef"]
+    assert out["crossed"].startswith("tv-sc") and out["back"] == "F"
+    assert out["deleted"] == "ab"
+    assert out["cleared"] == {"value": "", "rows": []}
+    assert out["errors"] == []
+
+
+def test_dictated_words_search_as_they_come_and_enter_asks_tmdb_at_once() -> None:
+    out = _run("dictated")
+    assert out["before"] == ["app/search?q=dune&only=library"]
+    assert out["after"] == ["app/search?q=dune&only=library", "app/search?q=dune"]
+    assert out["held"] is False and out["cards"] == ["Dune"]
+
+
+def test_a_phone_types_the_search_until_it_runs_out_and_leaving_stops_the_ask() -> None:
+    out = _run("phone")
+    assert out["asked"] == {"body": {"on": True}, "label": "Stop typing on your phone"}
+    assert out["typed"] == {"value": "ali", "searches": ["app/search?q=ali&only=library"]}
+    assert out["ranOut"] == "Type on your phone"
+    out_stop = out["stopped"]
+    assert out["top"] == "home" and out_stop == {"on": False}
+
+
+def test_the_ai_row_shows_where_the_tv_may_ask_and_its_run_ends_in_a_row_of_titles() -> None:
+    out = _run("ai")
+    assert out["hidden"] is True
+    assert out["shown"] == {"hidden": False, "words": "Ask:“space films”"}
+    assert out["asked"] == {"q": "space films"}
+    assert out["rows"][0] == "Ideas for “space films”"
+    # Titles are text, never markup.
+    assert out["cards"] == ["Moon", "<b>Solaris</b>"]
+    assert out["errors"] == []
+
+
+def test_a_row_brought_up_under_the_top_bar_fades_the_rows_it_passed() -> None:
+    out = _run("lifts")
+    assert out["lifted"] == [True, False]
+    assert out["back"] == [False, False]
