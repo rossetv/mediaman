@@ -19,6 +19,7 @@
 .tvp-av--s { width: 64px; height: 64px; }
 .tvp-av--s:before { line-height: 64px; font-size: 28px; }
 .tvp-av--m:after, .tvp-av--s:after { display: none; }
+.tvp-av--m, .tvp-av--s { -webkit-box-flex: 0; -webkit-flex: none; flex: none; }
 
 /* The top bar's avatar: who is watching. */
 .tva-me { position: relative; line-height: 76px; text-align: center; color: #fff; }
