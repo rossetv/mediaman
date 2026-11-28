@@ -53,7 +53,7 @@ def test_dictated_words_search_as_they_come_and_enter_asks_tmdb_at_once() -> Non
 
 def test_a_phone_types_the_search_until_it_runs_out_and_leaving_stops_the_ask() -> None:
     out = _run("phone")
-    assert out["asked"] == {"body": {"on": True}, "label": "Stop typing on your phone"}
+    assert out["asked"] == {"body": {"on": True, "text": ""}, "label": "Stop typing on your phone"}
     assert out["typed"] == {"value": "ali", "searches": ["app/search?q=ali&only=library"]}
     assert out["ranOut"] == "Type on your phone"
     out_stop = out["stopped"]
@@ -65,6 +65,9 @@ def test_the_ai_row_shows_where_the_tv_may_ask_and_its_run_ends_in_a_row_of_titl
     assert out["hidden"] is True
     assert out["shown"] == {"hidden": False, "words": "Ask:“space films”"}
     assert out["asked"] == {"q": "space films"}
+    # Asking keeps the focus ring, and says it asks.
+    assert out["busy"] == {"focused": True, "busy": True, "words": "Asking…“space films”"}
+    assert out["nothing"] == "Nothing found for “space films”." and out["note"] == ""
     assert out["rows"][0] == "Ideas for “space films”"
     # Titles are text, never markup.
     assert out["cards"] == ["Moon", "<b>Solaris</b>"]
@@ -75,3 +78,55 @@ def test_a_row_brought_up_under_the_top_bar_fades_the_rows_it_passed() -> None:
     out = _run("lifts")
     assert out["lifted"] == [True, False]
     assert out["back"] == [False, False]
+
+
+def test_ask_hidden_under_the_focus_hands_the_focus_to_what_is_left() -> None:
+    assert _run("askHides") == {"hidden": True, "focused": "field"}
+
+
+def test_phone_typing_keeps_the_tvs_words_till_a_phone_types_and_says_so_on_the_right() -> None:
+    assert _run("phoneKeeps") == {
+        "sent": {"on": True, "text": "dun"},
+        "kept": "dun",
+        "noteOnRight": True,
+        "shown": True,
+    }
+
+
+def test_new_cards_for_a_row_keep_the_focus_on_its_card() -> None:
+    out = _run("keepsFocus")
+    assert out["focused"] == "Abd"
+    assert out["rows"] == ["In your library", "Not in your library"]
+
+
+def test_results_for_old_words_are_dimmed_open_nothing_and_go_as_new_ones_come() -> None:
+    out = _run("stale")
+    assert out["before"] == {
+        "rows": ["In your library", "Not in your library"],
+        "stale": [False, False],
+    }
+    assert out["slowly"] == {"note": "Searching…", "stale": [True, True]}
+    assert out["opened"] == "search"
+    # Under three characters nothing comes from outside the library.
+    assert out["short"] == ["In your library"]
+    assert out["after"] == {
+        "rows": ["In your library"],
+        "stale": [False],
+        "note": "",
+        "cards": ["Ab"],
+    }
+
+
+def test_a_late_library_answer_leaves_nothing_found() -> None:
+    assert _run("lateNear") == {
+        "first": "Nothing found for “zzz”.",
+        "after": "Nothing found for “zzz”.",
+    }
+
+
+def test_back_comes_to_the_field_first_and_search_opens_again_on_the_last_words() -> None:
+    out = _run("backKeeps")
+    assert out["first"] == {"top": "search", "focused": "field", "value": "abc"}
+    assert out["left"] == "home"
+    assert out["again"] == {"value": "abc", "rows": ["In your library", "Not in your library"]}
+    assert out["other"] == ""

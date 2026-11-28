@@ -12,6 +12,7 @@ import defusedxml.ElementTree as ET
 import pytest
 from fastapi.routing import APIRoute
 
+from mediaman.services.infra import disk_cache
 from mediaman.services.media_meta.plex_watch import PlexWatch
 from mediaman.services.rate_limit import ActionRateLimiter
 from mediaman.web.auth import tv_viewer
@@ -24,7 +25,7 @@ from mediaman.web.routes import tv as tv_routes
 from mediaman.web.routes import tv_app
 from mediaman.web.routes._history_view import describe
 from mediaman.web.routes.users.sessions import router as sessions_router
-from mediaman.web.routes.watch import stream_api
+from mediaman.web.routes.watch import browse_api, stream_api
 from tests.unit.web.test_cast import PLEX_URL, TOKEN
 from tests.unit.web.test_tv import (  # noqa: F401
     EPISODE,
@@ -463,6 +464,22 @@ def test_what_a_phone_types_reaches_the_tv_while_it_asks(tv, home, bob):
     assert (tv.poll()["search_text"], tv.poll()["poll_ms"]) == (None, 3000)
 
 
+def test_a_phone_sees_the_words_typed_for_the_ask_so_far(tv, home, bob, clock):
+    tv.post("search-ask", {"on": True})
+    bob.post(f"/api/tvs/{home}/search", json={"text": "dune"})
+    assert _tv_of(bob, home)["search_text"] == "dune"
+    clock.now += 121
+    assert _tv_of(bob, home)["search_text"] == ""
+
+
+def test_the_phone_box_starts_with_the_words_typed_on_the_tv(tv, home, bob):
+    tv.post("search-ask", {"on": True, "text": "the bl"})
+    assert _tv_of(bob, home)["search_text"] == "the bl"
+    assert tv.poll()["search_text"] == "the bl"
+    resp = tv.post("search-ask", {"on": True, "text": "x" * 201})
+    assert resp.status_code == 422
+
+
 def test_asking_phones_to_type_runs_out(tv, home, bob, clock):
     tv.post("search-ask", {"on": True})
     clock.now += 121
@@ -515,6 +532,18 @@ def test_a_pictures_address_dies_as_the_tv_is_paired_anew(tv, home, app, amy):
     assert amy.delete(f"/api/tvs/{home}?everyone=0").status_code == 200
     tv.post("unpair")
     assert tv.client.get(url).json()["error"] == "not_found"
+
+
+def test_a_tvs_posters_never_use_up_its_owners_phone_poster_limit(
+    tv, home, app, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(disk_cache, "_root", disk_cache._root)
+    disk_cache.init(tmp_path)
+    monkeypatch.setattr(PlexWatch, "fetch_image", lambda self, path: (b"jpeg", "image/jpeg"))
+    monkeypatch.setattr(PlexWatch, "get_item", _with_thumb(PlexWatch.get_item))
+    while browse_api._THUMB_LIMITER.check("amy"):
+        pass
+    assert tv.client.get(_img(tv, app, "plex", "101")).status_code == 200
 
 
 def test_a_picture_plex_does_not_have_is_a_plain_404(tv, home, app):

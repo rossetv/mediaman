@@ -152,7 +152,7 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
         const [status, data, retry] = Array.isArray(answer) ? answer : [200, answer];
         Object.assign(this, { readyState: 4, status, retry, responseText: data === null ? '' : JSON.stringify(data) });
         this.onreadystatechange();
-      }, 1);
+      }, (Array.isArray(answer) && answer[3]) || 1);
     }
   }
   let skew = 0;
@@ -864,6 +864,34 @@ const APP = {
     return out;
   },
   files: async () => APP_FILES,
+  // A screen pushed fades in only after the one under has faded: their words never show through each other.
+  async fade() {
+    const t = await opened();
+    const shelf = () => t.appDoc.getElementById('tva-screens').children.map((n) => n.className);
+    t.key(RIGHT);
+    await t.step(20);
+    t.key(OK);
+    const pushing = shelf();
+    await t.step(300);
+    return { pushing, after: shelf() };
+  },
+  // A second OK while a pushed screen loads presses nothing; the focus comes once the screen is ready.
+  async loading() {
+    const t = await opened({ script: "TV.screen.add('slow', { draw: function (el) { window.slowEl = el; } });" });
+    t.appDoc.getElementById('h3').onclick = () => t.win.TV.screen.push('slow');
+    t.key(RIGHT);
+    await t.step(20);
+    t.key(RIGHT);
+    await t.step(20);
+    t.key(OK);
+    await t.step(20);
+    t.key(OK);
+    await t.step(400);
+    const during = { top: t.top(), backs: t.hist.backs, dialog: t.appDoc.querySelectorAll('.tvx-dlg').length, focused: t.focused() };
+    t.win.rowOf(t.win.slowEl, ['s1', 's2']);
+    t.win.TV.screen.ready(t.win.slowEl);
+    return { during, ready: t.focused(), errors: t.errors };
+  },
 };
 
 /* ── the title and person screens (static/js/tv/title.js, person.js) ── */
@@ -972,7 +1000,10 @@ Object.assign(APP, {
   async titleRequest(status) {
     const no = (code, message, outcome, more) => [code, { ok: false, error: message, message, outcome, ...more }];
     const answer = {
-      200: { ok: true, message: 'asked', outcome: 'queued' }, 409: no(409, 'It has already been added', 'already_asked'),
+      200: { ok: true, message: 'Radarr took it.', outcome: 'queued' }, 409: no(409, 'It has already been added', 'already_asked'),
+      none: { ok: true, message: 'Season 3 is already on its way.', outcome: 'already_asked' },
+      leaving: no(409, 'Season 3 is about to be deleted: keep it first.', 'season_leaving'),
+      off: no(409, 'Season 3 can’t be asked for: downloads are off for this show.', 'downloads_off'),
       downloading: no(409, 'It has already been added', 'already_downloading'), repeat: no(429, 'Duplicate request', 'already_asked', { duplicate: true }),
       429: no(429, 'Too many download requests — slow down', 'over_quota'), 502: no(502, 'Radarr said no', 'refused', { retry: false }), 0: [502, null],
     }[status];
@@ -984,7 +1015,40 @@ Object.assign(APP, {
     const asked = t.dialog();
     t.hit('Request', '.tvx-btn');
     await t.step(50);
-    return { before, asked, bodies: t.bodies('app/request'), said: t.toast(), after: t.labels('.tvt-btns .tvt-btn, .tvt-btns .tvt-state') };
+    const focused = t.win.TV.focus.current();
+    return { before, asked, bodies: t.bodies('app/request'), said: t.toast(), after: t.labels('.tvt-btns .tvt-btn, .tvt-btns .tvt-state'), focused: focused && focused.textContent };
+  },
+  // A show of 24 seasons, laid out as a TV would: the focused tab's row slides to keep it whole.
+  async titleTabs() {
+    const many = [];
+    for (let n = 1; n <= 24; n++) many.push({ number: n, name: 'Season ' + n, episode_count: 2, key: 's' + n, selected: n === 1, in_library: true, status: 'held', askable: false });
+    const t = await titled(SHOW({ seasons: many, more_seasons: [] }), 'show-5');
+    const tabs = t.appDoc.querySelectorAll('.tvt-tab');
+    tabs.forEach((tab, i) => Object.defineProperties(tab, { offsetLeft: { value: i * 200 }, offsetWidth: { value: 188 } }));
+    const out = {};
+    for (const at of [1, 12, 23]) {
+      t.win.TV.focus.to(tabs[at]);
+      const x = Number((/translateX\((-?\d+)px\)/.exec(tabs[0].parentNode.style.transform || '') || [0, 0])[1]);
+      out[at] = [tabs[at].offsetLeft + x, tabs[at].offsetLeft + tabs[at].offsetWidth + x];
+    }
+    return out;
+  },
+  // Every season unticked: the ask is dimmed and asks for nothing.
+  async titleSeasonsNone() {
+    const t = await titled(SHOW(), 'show-5');
+    t.hit('Download seasons');
+    await t.step(20);
+    t.hit('Season 3', '.tvt-chip');
+    t.hit('Season 4', '.tvt-chip');
+    const ask = t.appDoc.getElementById('tvx').querySelectorAll('.tvx-btn')[0];
+    const out = { label: ask.textContent, off: /\bis-off\b/.test(ask.className), disabled: ask.getAttribute('aria-disabled') };
+    ask.click();
+    await t.step(50);
+    out.sent = t.paths('app/request').length;
+    out.open = Boolean(t.dialog());
+    t.hit('Season 3', '.tvt-chip');
+    out.after = { label: ask.textContent, off: /\bis-off\b/.test(ask.className) };
+    return out;
   },
   async titleDownloading() {
     const t = await titled(MOVIE({ in_library: false, play: null, download: { state: 'downloading', pct: 40.4, tmdb_id: 77 } }));
@@ -1241,10 +1305,11 @@ const HOME_ROWS = () => ({
 });
 
 // The real Home, after the poll, with app/home answered as `answer` (a function is asked each time).
-async function homeOpened({ answer = HOME_ROWS(), script = '' } = {}) {
+async function homeOpened({ answer = HOME_ROWS(), script = '', more = {} } = {}) {
   const t = tv({ kept: 'tok', app: { script: "var log = window.log = []; TV.screen.add('title', { draw: function (el, args) { log.push('title ' + args.ref); } });" + script } });
   t.answers.poll = () => ready({ play: t.now || null });
   t.answers['app/home'] = answer;
+  Object.assign(t.answers, more);
   t.run();
   await t.step(50);
   t.focusedRef = () => { const f = t.win.TV.focus.current(); return f && (f.mmCard ? f.mmCard.ref : f.textContent); };
@@ -1348,6 +1413,86 @@ const HOME = {
     t.key(BACK);
     await t.step(50);
     out.then = t.find('.tvx-dlg').length;
+    return out;
+  },
+  // A Home slower than the TV waits says so, after trying once more with the skeleton still up.
+  async slow() {
+    const t = await homeOpened({ answer: () => undefined });
+    await t.step(15100);
+    const retrying = { tries: t.paths('app/home').length, sk: t.find('.tvh-sk').length, said: t.find('.tvh-msg h2').length };
+    await t.step(16000);
+    const failed = { tries: t.paths('app/home').length, said: t.text('.tvh-msg')[0], focused: t.focusedRef() };
+    let tries = 0;
+    const later = await homeOpened({ answer: () => (tries++ ? HOME_ROWS() : undefined) });
+    await later.step(15100);
+    return { retrying, failed, drawn: later.text('.tvr-h') };
+  },
+  // A row the server marks pending is fetched from app/row and put in its place; the focus stays.
+  async late() {
+    const pending = { id: 'next', title: 'Watch next', items: [], after: null, pending: true };
+    const more = { 'app/row/next': { items: cardsOf('n', 2), after: null } };
+    const t = await homeOpened({ more, answer: { hero: null, rows: [HOME_ROWS().rows[0], pending, { id: 'films', title: 'Films', items: cardsOf('f', 3), after: null }] } });
+    const out = { asked: t.paths('app/row/next').length, heads: t.text('.tvr-h'), focused: t.focusedRef(), hero: t.heroTitle() };
+    t.key(DOWN);
+    await t.step(20);
+    out.below = t.focusedRef();
+    // With every row late, the skeleton stays until one comes, and the focus goes to it.
+    const all = await homeOpened({ more, answer: { hero: null, rows: [pending] } });
+    out.alone = { heads: all.text('.tvr-h'), focused: all.focusedRef(), sk: all.find('.tvh-sk').length };
+    return out;
+  },
+  // Up from the first row, and the bar while Home loads, land on the Home tab: OK there never asks to leave.
+  async bar() {
+    const loading = await homeOpened({ answer: () => undefined });
+    const out = { loading: loading.focusedRef() };
+    const t = await homeOpened();
+    t.key(UP);
+    await t.step(20);
+    out.up = t.focusedRef();
+    t.key(OK);
+    await t.step(50);
+    out.dialog = t.find('.tvx-dlg').length;
+    return out;
+  },
+  // The Home tab, pressed with Home scrolled down, comes back to the first row.
+  async tab() {
+    const t = await homeOpened();
+    t.key(DOWN);
+    await t.step(20);
+    t.key(DOWN);
+    await t.step(20);
+    t.hover(t.appDoc.getElementById('tva-home'), 500, 40);
+    t.key(OK);
+    await t.step(50);
+    return { focused: t.focusedRef(), deep: t.find('.tvh')[0].className };
+  },
+  // The hero shows the card's backdrop across the screen; its poster where that does not load.
+  async backdrop() {
+    const answer = { rows: [{ id: 'films', title: 'Films', items: [cardOf('f1', { backdrop: '/art/f1' }), cardOf('f2', { backdrop: '/art/f2' })], after: null }] };
+    const t = await homeOpened({ answer });
+    const pics = () => t.find('.tvh-art img').map((n) => n.className + ' ' + n.src);
+    const first = pics();
+    t.key(RIGHT);
+    await t.step(400);
+    t.find('.tvh-back').pop().onerror();
+    return { first, fallback: pics().slice(-1) };
+  },
+  // A person picked while Home is slow: the bar's Home tab meanwhile, where OK asks nothing; then the first row.
+  async picked(press) {
+    let tries = 0;
+    const who = { ok: true, id: 1, name: 'Living room', people: [AMY, BOB], viewer: null, capabilities: {} };
+    const t = await homeOpened({ answer: () => (tries++ ? HOME_ROWS() : undefined), more: {
+      poll: () => ready({ people: ['amy', 'bob'], avatars: {}, viewer: tries ? { id: 1, name: 'amy' } : null, play: null }),
+      me: who, viewer: { ...who, viewer: { id: 1, name: 'amy' } },
+    } });
+    const asked = t.find('.tvp-pick').length;
+    t.key(OK);
+    await t.step(50);
+    const out = { asked, top: t.win.TV.screen.top(), waiting: t.focusedRef() };
+    if (press) { t.key(OK); await t.step(50); }
+    out.dialog = t.find('.tvx-dlg').length;
+    await t.step(15100);
+    out.came = t.focusedRef();
     return out;
   },
   // Ten minutes with no key dims Home and drifts it each minute; the first key only wakes it.
@@ -2808,7 +2953,7 @@ const aCard = (title, more) => ({ ref: 'r-' + title, rating_key: null, title, ye
 // On Search, opened from its tab; what a phone typed comes on the poll from t.asked and t.typed.
 async function onSearch(answers = {}) {
   const t = app();
-  t.answers.poll = () => ready({ search_asked: Boolean(t.asked), search_text: t.asked ? t.typed || null : null });
+  t.answers.poll = () => ready({ viewer: t.viewer || null, search_asked: Boolean(t.asked), search_text: t.asked ? t.typed || '' : null });
   t.answers.me = { ok: true, capabilities: { ai: false } };
   Object.assign(t.answers, answers);
   t.run();
@@ -2822,8 +2967,17 @@ async function onSearch(answers = {}) {
   t.text = (sel) => [...t.appDoc.querySelectorAll(sel)].map((n) => n.textContent);
   t.go = async (...keys) => { for (const k of keys) { t.key(k); await t.step(20); } };
   t.input = async (value) => { t.field().value = value; t.field().listeners.input.forEach((fn) => fn({})); await t.step(5); };
+  t.focusedText = () => { const f = t.win.TV.focus.current(); return f && (f.tagName === 'INPUT' ? 'field' : (f.querySelector('.tv-sc-t') || f).textContent); };
+  t.note = () => { const n = t.appDoc.querySelector('.tv-s-note'); return n.getAttribute('hidden') === null ? n.textContent : ''; };
+  t.stale = () => [...t.appDoc.querySelectorAll('.tv-sr')].map((n) => n.classList.contains('is-stale'));
   return t;
 }
+const slow = (data, ms) => [200, data, null, ms];
+const AI = {
+  me: { ok: true, capabilities: { ai: true } },
+  'app/search?q=space%20films&only=library': { library: [], elsewhere: [] },
+  'app/search?q=space%20films': { library: [], elsewhere: [] },
+};
 
 const SEARCH = {
   // The tab opens Search on its field, which takes the browser's focus only on OK.
@@ -2919,9 +3073,116 @@ const SEARCH = {
     await t.input('space films');
     const ask = t.appDoc.querySelector('.tv-ask');
     const shown = { hidden: ask.getAttribute('hidden') !== null, words: ask.textContent };
-    ask.click();
+    // Nothing was found for the words, which the AI's answer, once come, takes the place of.
+    await t.step(700);
+    const nothing = t.note();
+    t.win.TV.focus.to(ask);
+    t.key(OK);
+    await t.step(20);
+    const busy = { focused: ask.classList.contains('is-f'), busy: ask.classList.contains('is-busy'), words: ask.textContent };
     await t.step(2000);
-    return { hidden, shown, asked: t.last('app/ask').body, rows: t.text('.tv-sr-h'), cards: t.text('.tv-sc-t'), errors: t.errors };
+    return { hidden, shown, nothing, busy, note: t.note(), asked: t.last('app/ask').body, rows: t.text('.tv-sr-h'), cards: t.text('.tv-sc-t'), errors: t.errors };
+  },
+  // The words cut below Ask's length hide it, and the focus on it goes to what is left.
+  async askHides() {
+    const t = await onSearch({ ...AI, 'app/search?q=sp&only=library': { library: [], elsewhere: [] } });
+    await t.input('space films');
+    t.win.TV.focus.to(t.appDoc.querySelector('.tv-ask'));
+    await t.input('sp');
+    await t.step(50);
+    return { hidden: t.appDoc.querySelector('.tv-ask').getAttribute('hidden') !== null, focused: t.focusedText() };
+  },
+  // "Type on your phone" keeps what the TV typed till a phone types, and says so on the right.
+  async phoneKeeps() {
+    const t = await onSearch({ 'app/search?q=dun&only=library': { library: [], elsewhere: [] } });
+    // As the server does: the phones start from the words the TV sent with its ask.
+    t.answers['search-ask'] = (call) => { t.typed = call.body.text || ''; return { ok: true, search_asked: call.body.on }; };
+    await t.input('dun');
+    t.appDoc.querySelector('.tv-s-btn').click();
+    await t.step(20);
+    t.asked = true;
+    await t.step(1100);
+    const kept = t.field().value;
+    const note = t.appDoc.querySelector('.tv-s-phone');
+    return { sent: t.last('search-ask').body, kept, noteOnRight: t.appDoc.querySelector('.tv-s-right').contains(note), shown: note.getAttribute('hidden') === null };
+  },
+  // New cards for the row the focus is in keep it on its card, where the card is still there.
+  async keepsFocus() {
+    const t = await onSearch({
+      'app/search?q=abc&only=library': { library: [aCard('Abc'), aCard('Abd'), aCard('Abe')], elsewhere: [] },
+      'app/search?q=abc': { library: [aCard('Abz'), aCard('Abc'), aCard('Abd')], elsewhere: [aCard('Far')] },
+    });
+    await t.input('abc');
+    const cards = t.appDoc.querySelectorAll('.tv-sc');
+    t.win.TV.focus.to(cards[1]);
+    await t.step(700);
+    return { focused: t.focusedText(), rows: t.text('.tv-sr-h') };
+  },
+  // Words changed: what was found for the old ones is dimmed and opens nothing, the outside row goes
+  // under three characters, and a slow answer says "Searching…".
+  async stale() {
+    const t = await onSearch({
+      'app/search?q=abc&only=library': { library: [aCard('Abc')], elsewhere: [] },
+      'app/search?q=abc': { library: [aCard('Abc')], elsewhere: [aCard('Abcde')] },
+      'app/search?q=abcd&only=library': slow({ library: [aCard('Abcd')], elsewhere: [] }, 2000),
+      'app/search?q=abcd': slow({ library: [aCard('Abcd')], elsewhere: [] }, 2000),
+      'app/search?q=ab&only=library': slow({ library: [aCard('Ab')], elsewhere: [] }, 2000),
+    });
+    await t.input('abc');
+    await t.step(700);
+    const before = { rows: t.text('.tv-sr-h'), stale: t.stale() };
+    await t.input('abcd');
+    await t.step(400);
+    const slowly = { note: t.note(), stale: t.stale() };
+    t.win.TV.focus.to(t.appDoc.querySelector('.tv-sc'));
+    t.key(OK);
+    await t.step(50);
+    const opened = t.top();
+    await t.input('ab');
+    const short = t.text('.tv-sr-h');
+    await t.step(2500);
+    return { before, slowly, opened, short, after: { rows: t.text('.tv-sr-h'), stale: t.stale(), note: t.note(), cards: t.text('.tv-sc-t') } };
+  },
+  // The library's answer, come after the whole one, does not take back "Nothing found".
+  async lateNear() {
+    const t = await onSearch({
+      'app/search?q=zzz&only=library': slow({ library: [], elsewhere: [] }, 1000),
+      'app/search?q=zzz': { library: [], elsewhere: [] },
+    });
+    await t.input('zzz');
+    await t.step(700);
+    const first = t.note();
+    await t.step(500);
+    return { first, after: t.note() };
+  },
+  // Back from the results comes to the field with the words; Search opened again is on the last search.
+  async backKeeps() {
+    const t = await onSearch({
+      'app/search?q=abc&only=library': { library: [aCard('Abc')], elsewhere: [] },
+      'app/search?q=abc': { library: [aCard('Abc')], elsewhere: [aCard('Abcde')] },
+    });
+    t.viewer = { id: 4, name: 'Amy' };
+    await t.step(1100);
+    await t.input('abc');
+    await t.step(700);
+    t.win.TV.focus.to(t.appDoc.querySelector('.tv-sc'));
+    t.key(BACK);
+    await t.step(50);
+    const first = { top: t.top(), focused: t.focusedText(), value: t.field().value };
+    t.key(BACK);
+    await t.step(400);
+    const left = t.top();
+    t.appDoc.getElementById('tva-search').click();
+    await t.step(5);
+    const again = { value: t.field().value, rows: t.text('.tv-sr-h') };
+    t.key(BACK);
+    await t.step(400);
+    // Someone else watching opens Search empty.
+    t.viewer = { id: 5, name: 'Bob' };
+    await t.step(1100);
+    t.appDoc.getElementById('tva-search').click();
+    await t.step(5);
+    return { first, left, again, other: t.field().value };
   },
   // A row brought up under the top bar takes the rows above it away, rather than show them cut off.
   async lifts() {
@@ -3053,6 +3314,24 @@ const PEOPLE = {
     t.key(UP);
     await t.step(50);
     return { left, reloaded, faded, woken, up: t.up(), top: t.top(), kept: t.store['mm-tv-left'] || null };
+  },
+  // Settings from the avatar menu takes the focus onto its own first item; Back brings it to the avatar.
+  async settingsFocus() {
+    const t = peopleApp({ who: [AMY] });
+    t.answers.settings = { ok: true, auto_skip: true, reduce_loud: false };
+    t.run();
+    await t.step(50);
+    const avatar = t.appDoc.getElementById('tva-me');
+    t.win.TV.focus.to(avatar);
+    avatar.click();
+    await t.step(50);
+    t.appDoc.querySelectorAll('.tvp-item').filter((n) => n.textContent === 'Settings')[0].click();
+    await t.step(300);
+    const f = t.win.TV.focus.current();
+    const pushed = { top: t.top(), inSettings: Boolean(f && t.appDoc.querySelector('.tvs').contains(f)) };
+    t.key(BACK);
+    await t.step(300);
+    return { pushed, back: { top: t.top(), focused: t.focused() } };
   },
   // Settings reads the person's switches, and a switch the server refused turns back.
   async settings() {

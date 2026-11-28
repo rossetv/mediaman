@@ -115,9 +115,9 @@ def test_a_browser_below_the_floor_keeps_todays_screens() -> None:
 def test_focus_moves_in_a_row_between_rows_remembers_its_place_and_takes_a_held_key_once_a_frame() -> (
     None
 ):
-    # Right; down lands under it; right; up lands where the row was left; up reaches the top bar;
+    # Right; down lands under it; right; up lands where the row was left; up reaches the top bar's lit tab;
     # then three presses inside one frame move once.
-    assert _run("focus") == ["h1", "h2", "k2", "k3", "h2", "tva-back", "h3"]
+    assert _run("focus") == ["h1", "h2", "k2", "k3", "h2", "tva-home", "h3"]
 
 
 def test_the_pointer_focuses_what_it_moves_over_and_the_wheel_steps_once_a_notch() -> None:
@@ -189,3 +189,18 @@ def test_app_requests_carry_the_token_and_only_a_missing_viewer_goes_to_people()
     assert out["log"] == ["home", "gone viewer_gone"]
     # An app route's 404 never unpairs the TV.
     assert out["token"] == "tok" and out["polled"] == "tok"
+
+
+def test_a_second_ok_while_a_pushed_screen_loads_presses_nothing_until_it_is_ready() -> None:
+    out = _run("loading")
+    assert out["during"] == {"top": "slow", "backs": 0, "dialog": 0, "focused": None}
+    assert out["ready"] == "s1" and out["errors"] == []
+
+
+def test_a_pushed_screen_fades_in_only_once_the_one_under_has_faded() -> None:
+    out = _run("fade")
+    assert out["pushing"] == ["tv-scr is-going", "tv-scr"]
+    assert out["after"] == ["tv-scr is-under", "tv-scr"]
+    css = (STATIC / "css/tv-app.css").read_text()
+    assert re.search(r"\.tv-scr\.is-going \{[^}]*opacity: 0", css)
+    assert re.search(r"\.tv-scr\.is-going ~ \.tv-scr \{[^}]*transition-delay: 0s, \.1s", css)

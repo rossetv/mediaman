@@ -60,7 +60,9 @@
 .tvt-wait { margin: 0; padding: 0 96px; height: 120px; font-size: 28px; color: rgba(255, 255, 255, .74); white-space: normal; }
 .tvt-track .tvt-wait { padding: 0; }
 
-.tvt-tabs { padding: 0 96px 26px; white-space: nowrap; overflow: hidden; }
+/* The tabs slide as a row of cards does; the strip's padding keeps the focused tab's ring. */
+.is-tabs .tvt-strip { margin-bottom: -4px; }
+.tvt-tabs { position: relative; }
 .tva .tvt-btn.tvt-tab { height: 64px; padding: 0 28px; margin: 0 12px 0 0; font-size: 26px; color: rgba(255, 255, 255, .86); }
 .tva .tvt-btn.tvt-tab.is-on { background: rgba(255, 255, 255, .92); color: #000; }
 .tva .tvt-btn.tvt-tab.is-f { background: #fff; color: #000; }
@@ -114,9 +116,12 @@
 .tvt-chips { margin-top: 34px; white-space: normal; }
 .tvx .tvt-chip { height: 64px; padding: 0 28px; margin: 0 8px 14px; font-size: 26px; color: #fff; background: rgba(255, 255, 255, .15); }
 .tvx .tvt-chip.is-on { background: rgba(41, 151, 255, .9); }
-.tvx .tvt-chip.is-on:before { content: '\2713  '; }
+/* The tick keeps its room when unticked, so that a chip never changes width. */
+.tvx .tvt-chip:before { content: '\2713  '; visibility: hidden; }
+.tvx .tvt-chip.is-on:before { visibility: visible; }
 .tvx .tvt-chip.is-f { background: #fff; color: #000; }
 .tvt-pick .tvx-btns { margin-top: 26px; }
+.tvx .tvx-btn.is-off { opacity: .45; }
 
 /* ── a person ── */
 
