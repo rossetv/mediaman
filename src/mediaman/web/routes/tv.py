@@ -1492,6 +1492,7 @@ class _Settings(_Body):
 
 class _SearchAsk(_Body):
     on: bool
+    text: Annotated[str, Field(max_length=200)] = ""
 
 
 _ChosenBody = Annotated[_Chosen, Depends(_read(_Chosen))]
@@ -1677,7 +1678,9 @@ def device_search_ask(held: _DeviceTv, body: _SearchAskBody) -> Response:
     limited = tv_viewer.limited(tv_viewer.READS, key)
     if limited is not None:
         return limited
-    get_players().ask_search(key, body.on)
+    if not body.text.isprintable():
+        return respond_err("invalid", status=422)
+    get_players().ask_search(key, body.on, body.text)
     return respond_ok({"search_asked": body.on})
 
 

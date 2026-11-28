@@ -262,10 +262,11 @@
 
   function askPhone(s) {
     var on = !s.phoneOn;
-    TV.api.post('search-ask', { on: on }, function (status) {
+    var text = s.field.value.slice(0, 200);
+    TV.api.post('search-ask', on ? { on: true, text: text } : { on: false }, function (status) {
       if (now !== s) return;
-      // A new ask starts with no words from a phone: the TV's own stay till a phone types.
-      if (status === 200 && on) s.typed = '';
+      // The phones start from the TV's own words, which stay till a phone types.
+      if (status === 200 && on) s.typed = text;
       if (status === 200) phone(s, on);
       else TV.toast(status === 429 ? 'Too many tries. Wait a moment.' : 'Can’t reach mediaman. Try again.');
     });

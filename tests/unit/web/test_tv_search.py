@@ -53,7 +53,7 @@ def test_dictated_words_search_as_they_come_and_enter_asks_tmdb_at_once() -> Non
 
 def test_a_phone_types_the_search_until_it_runs_out_and_leaving_stops_the_ask() -> None:
     out = _run("phone")
-    assert out["asked"] == {"body": {"on": True}, "label": "Stop typing on your phone"}
+    assert out["asked"] == {"body": {"on": True, "text": ""}, "label": "Stop typing on your phone"}
     assert out["typed"] == {"value": "ali", "searches": ["app/search?q=ali&only=library"]}
     assert out["ranOut"] == "Type on your phone"
     out_stop = out["stopped"]
@@ -85,7 +85,12 @@ def test_ask_hidden_under_the_focus_hands_the_focus_to_what_is_left() -> None:
 
 
 def test_phone_typing_keeps_the_tvs_words_till_a_phone_types_and_says_so_on_the_right() -> None:
-    assert _run("phoneKeeps") == {"kept": "dun", "noteOnRight": True, "shown": True}
+    assert _run("phoneKeeps") == {
+        "sent": {"on": True, "text": "dun"},
+        "kept": "dun",
+        "noteOnRight": True,
+        "shown": True,
+    }
 
 
 def test_new_cards_for_a_row_keep_the_focus_on_its_card() -> None:

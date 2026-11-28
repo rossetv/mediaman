@@ -621,11 +621,11 @@ class Players:
             tv.search_at, tv.search_text = None, ""
         return tv.search_at is not None
 
-    def ask_search(self, token_hash: str, on: bool) -> None:
-        """Have the TV's phones asked to type its search, or no longer; what was typed goes."""
+    def ask_search(self, token_hash: str, on: bool, text: str = "") -> None:
+        """Have the TV's phones asked to type its search, starting from *text*, or no longer."""
         with self._lock:
             tv = self._tv(token_hash)
-            tv.search_at, tv.search_text = (self._clock() if on else None), ""
+            tv.search_at, tv.search_text = (self._clock() if on else None), (text if on else "")
 
     def type_search(self, token_hash: str, text: str) -> bool:
         """Give the TV what a phone typed; False where the TV does not ask for it."""
