@@ -1505,6 +1505,11 @@
     padding: max(14px, env(safe-area-inset-top, 0px)) max(14px, env(safe-area-inset-right, 0px)) max(10px, env(safe-area-inset-bottom, 0px)) 8px;
     border-right: 0;
     border-radius: 20px 0 0 20px;
+    /* Solid, as the sheet from the foot: where the blur is not drawn the picture and the
+       controls would show under its words. */
+    background: rgb(var(--g-tint));
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
     animation: player-av-in var(--dur-slow) var(--ease-push);
   }
   .player-av::before { display: none; }
