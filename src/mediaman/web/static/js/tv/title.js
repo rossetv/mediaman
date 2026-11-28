@@ -1,1 +1,683 @@
-/* A title's screen: a film or a show, its seasons and episodes. */
+/**
+ * The TV app's title screen: a film or a show, its seasons and episodes, Play, Keep and Request,
+ * and its cast, a face opening the person (person.js).
+ *
+ * TV.screen.push('title', {ref, title}): `title` is shown while the title is asked for.
+ * TV.detail holds what person.js draws with too: a page that scrolls to the focused row, rows of
+ * cards that slide sideways, and pictures that load only near the focus.
+ */
+(function () {
+  'use strict';
+
+  var TV = window.TV = window.TV || {};
+  if (!TV.screen || !TV.focus) return;
+
+  var REST_MS = 300;          // focus rests this long on a season before its episodes are asked for
+  var LIVE = 10;              // pictures loaded either side of the focus in a row
+  var VIEW_TOP = 150;         // under the top bar
+  var VIEW_BOTTOM = 1026;     // above the overscan margin
+  var EDGE = 1728;            // a row's width inside the 96 px margins
+  var BUSY_MS = 8000;         // a play asked for holds its buttons this long, while the player comes
+  var KEEP_DAYS = [7, 30, 90];
+  var NO_VIEWER = { viewer_gone: 1, no_viewer: 1 };
+  var OFFLINE = 'mediaman is not answering. Check the TV’s connection.';
+
+  /* ── what person.js shares ── */
+
+  function node(tag, className, text) {
+    var made = document.createElement(tag);
+    if (className) made.className = className;
+    if (text !== undefined && text !== null && text !== '') made.textContent = String(text);
+    return made;
+  }
+
+  function move(target, how) {
+    target.style.webkitTransform = how;
+    target.style.transform = how;
+  }
+
+  /* Only a picture of this site: an address from elsewhere is never loaded. */
+  function usable(src) {
+    return typeof src === 'string' && src.charAt(0) === '/' && src.charAt(1) !== '/' ? src : null;
+  }
+
+  /* A picture in `holder`, faded in once loaded; a broken one leaves the holder's own placeholder. */
+  function show(holder, src) {
+    var img = document.createElement('img');
+    img.setAttribute('alt', '');
+    img.onload = function () { holder.classList.add('is-in'); };
+    img.onerror = function () {
+      if (img.parentNode) img.parentNode.removeChild(img);
+      holder.classList.add('is-none');
+    };
+    img.src = src;
+    holder.appendChild(img);
+    return img;
+  }
+
+  function button(row, label, small, go, className) {
+    var made = row.appendChild(node('button', 'tvt-btn' + (className ? ' ' + className : ''), label));
+    made.setAttribute('type', 'button');
+    made.setAttribute('data-f', '');
+    if (small) made.appendChild(node('small', '', small));
+    made.onclick = TV.safe(go);
+    return made;
+  }
+
+  /* The screen's content, moved up just enough to show the focused row whole. */
+  function Page(el) {
+    this.y = 0;
+    this.node = el.appendChild(node('div', 'tvt-page'));
+  }
+  Page.prototype.reach = function (section) {
+    var y = this.y;
+    if (!section) y = 0;
+    else {
+      var top = section.offsetTop || 0, end = top + (section.offsetHeight || 0);
+      if (end + y > VIEW_BOTTOM) y = VIEW_BOTTOM - end;
+      if (top + y < VIEW_TOP) y = Math.min(0, VIEW_TOP - top);
+    }
+    if (y === this.y) return;
+    this.y = y;
+    move(this.node, 'translateY(' + y + 'px)');
+    this.node.className = y < 0 ? 'tvt-page is-deep' : 'tvt-page';
+  };
+
+  /* The focused card at the second place of its row; under a pointer, only a card cut off moves it. */
+  function slide(track, item, how) {
+    var cards = track.children, x = track.mmX || 0;
+    var left = item.offsetLeft || 0, width = item.offsetWidth || 0;
+    if (how === 'pointer' && left + x >= 0 && left + width + x <= EDGE) return;
+    var slot = cards.length > 1 ? (cards[1].offsetLeft || 0) - (cards[0].offsetLeft || 0) : 0;
+    var last = cards[cards.length - 1];
+    var most = Math.max(0, (last.offsetLeft || 0) + (last.offsetWidth || 0) - EDGE);
+    x = -Math.min(most, Math.max(0, left - slot));
+    if (x === (track.mmX || 0)) return;
+    track.mmX = x;
+    move(track, 'translateX(' + x + 'px)');
+  }
+
+  /* The pictures of the cards near `at`; the rest wait, so a long row costs a weak TV little. */
+  function wake(track, at) {
+    var cards = track.children;
+    for (var i = Math.max(0, at - LIVE); i < cards.length && i <= at + LIVE; i++) {
+      if (cards[i].mmSrc) {
+        show(cards[i].mmPic, cards[i].mmSrc);
+        cards[i].mmSrc = null;
+      }
+    }
+  }
+
+  /* A row of cards under `heading`, on `page`: {section, track}. `fill(track)` adds the cards. */
+  function strip(page, parent, heading, className) {
+    var section = parent.appendChild(node('section', 'tvt-sec' + (className ? ' ' + className : '')));
+    if (heading) section.appendChild(node('h2', 'tvt-h', heading));
+    var track = section.appendChild(node('div', 'tvt-strip')).appendChild(node('div', 'tvt-track'));
+    TV.focus.row(track, {
+      onFocus: function (item, at, how) {
+        page.reach(section);
+        slide(track, item, how);
+        wake(track, at);
+      },
+    });
+    return { section: section, track: track };
+  }
+
+  /* After the cards are in: pictures near `at` load, and coming into the row lands on it. */
+  function ready(track, at) {
+    track.mmX = 0;
+    move(track, 'translateX(0px)');
+    if (at > 0 && track.children[at]) {
+      track.mmLast = at;
+      slide(track, track.children[at], 'key');
+    } else {
+      track.mmLast = -1;
+    }
+    wake(track, at);
+  }
+
+  /* A card: a picture of `shape` ('poster', 'wide' or 'face'), loaded when near the focus. */
+  function card(track, shape, src, alt, cap, sub, go) {
+    var made = track.appendChild(node('button', 'tvt-card is-' + shape));
+    made.setAttribute('type', 'button');
+    made.setAttribute('data-f', '');
+    var pic = made.appendChild(node('span', 'tvt-pic'));
+    pic.appendChild(node('span', 'tvt-ph', alt));
+    made.mmPic = pic;
+    made.mmSrc = usable(src);
+    made.appendChild(node('span', 'tvt-cap', cap));
+    if (sub) made.appendChild(node('span', 'tvt-sub', sub));
+    made.onclick = TV.safe(go);
+    return made;
+  }
+
+  function initials(name) {
+    var words = String(name || '').split(/\s+/), out = '';
+    for (var i = 0; i < words.length && out.length < 2; i++) if (words[i]) out += words[i].charAt(0).toUpperCase();
+    return out;
+  }
+
+  /* A title's card, opening it. */
+  function titleCard(track, item, sub) {
+    var ref = item.library_ref || item.ref;
+    return card(track, 'poster', item.poster || item.poster_url, item.title, item.title, sub, function () {
+      if (ref) TV.screen.push('title', { ref: ref, title: item.title });
+    });
+  }
+
+  /* Whether the app's focus is lost to the top bar, or nowhere: a screen whose content came late
+     then takes it. */
+  function unplaced() {
+    var at = TV.focus.current(), bar = document.getElementById('tva-bar');
+    return !at || Boolean(bar && bar.contains(at));
+  }
+
+  /* Why a read failed, for the person. */
+  function trouble(status, words) {
+    if (status === 0) return OFFLINE;
+    if (status === 404) return words.gone;
+    if (status === 429) return 'Too many lookups just now. Try again in a minute.';
+    if (status >= 500) return 'The film database is not answering. Try again soon.';
+    return words.other;
+  }
+
+  /* What stands where a screen could not be read: why, and Try again. */
+  function failed(parent, words, again) {
+    var box = parent.appendChild(node('div', 'tvt-fail'));
+    box.appendChild(node('p', '', words));
+    var row = TV.focus.row(box.appendChild(node('div', 'tvt-btns')));
+    var retry = button(row, 'Try again', '', again, 'is-pri');
+    if (unplaced()) TV.focus.to(retry);
+  }
+
+  function minutes(n) {
+    n = Math.round(n);
+    return n >= 60 ? Math.floor(n / 60) + ' h' + (n % 60 ? ' ' + n % 60 + ' min' : '') : n + ' min';
+  }
+
+  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+
+  TV.detail = {
+    node: node, button: button, Page: Page, strip: strip, ready: ready, card: card, titleCard: titleCard,
+    initials: initials, show: show, usable: usable, unplaced: unplaced, trouble: trouble, failed: failed,
+    plural: plural,
+  };
+
+  /* ── the title ── */
+
+  var titles = [];   // the title screens open, the top one last
+
+  function draw(el, args) {
+    var s = { el: el, args: args || {}, gone: false, data: null, seasons: {} };
+    el.mmTitle = s;
+    titles.push(s);
+    open(s);
+  }
+
+  function leave(el) {
+    var s = el.mmTitle;
+    s.gone = true;
+    clearTimeout(s.rest);
+    for (var i = titles.length - 1; i >= 0; i--) if (titles[i] === s) titles.splice(i, 1);
+  }
+
+  function open(s) {
+    s.el.textContent = '';
+    s.el.appendChild(node('div', 'tvt-art'));
+    s.page = new Page(s.el);
+    var head = s.page.node.appendChild(node('div', 'tvt-head is-wait'));
+    head.appendChild(node('h1', 'tvt-name', s.args.title || ''));
+    head.appendChild(node('div', 'tvt-bone'));
+    head.appendChild(node('div', 'tvt-bone is-short'));
+    load(s, false);
+  }
+
+  function load(s, quiet) {
+    TV.api.get('app/title/' + encodeURIComponent(s.args.ref || ''), function (status, got) {
+      if (s.gone) return;
+      if (status === 200 && got.ok !== false) { fill(s, got); return; }
+      if (quiet) return;
+      s.page.node.textContent = '';
+      var head = s.page.node.appendChild(node('div', 'tvt-head'));
+      if (s.args.title) head.appendChild(node('h1', 'tvt-name', s.args.title));
+      failed(head, trouble(status, { gone: 'This title is not here any more.', other: 'This title could not be opened.' }),
+        function () { open(s); });
+    });
+  }
+
+  /* The episode a show's main button plays, or the film; null when nothing can play. */
+  function playOf(d) {
+    var p = d.play;
+    if (!p) return null;
+    var href = String(p.href || '');
+    var found = /\/watch\/play\/([A-Za-z0-9]+)/.exec(href);
+    var key = p.rating_key || (found && found[1]) || (d.kind === 'movie' && /^movie-/.test(d.library_ref || '') ? d.library_ref.slice(6) : null);
+    if (!key) return null;
+    var resume = /[?&]resume=1/.test(href) || /^Resume/.test(p.label || '');
+    return {
+      key: String(key), resume: resume, label: p.label || (resume ? 'Resume' : 'Play'),
+      left: p.minutes_left ? '· ' + minutes(p.minutes_left) + ' left' : '',
+    };
+  }
+
+  function fill(s, d) {
+    var refresh = Boolean(s.data) && !unplaced() && s.el.contains(TV.focus.current());
+    var place = refresh ? TV.focus.place() : -1;
+    s.data = d;
+    s.seasons = {};
+    s.leaving = d.kind === 'show' ? (d.leaving_seasons || []).slice() : d.leaving ? [d.leaving] : [];
+    s.go = playOf(d);
+    s.next = d.kind === 'show' && s.go ? s.go.key : null;
+    s.el.textContent = '';
+
+    var art = s.el.appendChild(node('div', 'tvt-art'));
+    var backdrop = usable(d.backdrop_url) || usable(d.poster_url);
+    if (backdrop) show(art, backdrop);
+    s.page = new Page(s.el);
+
+    var head = s.page.node.appendChild(node('div', 'tvt-head'));
+    var kick = d.kind === 'show' ? 'Show' : 'Film';
+    head.appendChild(node('div', 'tvt-kick', d.in_library ? kick : kick + ' · Not in your library'));
+    var name = String(d.title || s.args.title || '');
+    head.appendChild(node('h1', name.length > 36 ? 'tvt-name is-long' : 'tvt-name', name));
+    head.appendChild(facts(d));
+    if (d.overview) head.appendChild(node('p', 'tvt-ov', d.overview));
+    s.note = head.appendChild(node('p', 'tvt-note'));
+    s.btns = TV.focus.row(head.appendChild(node('div', 'tvt-btns')), { onFocus: function () { s.page.reach(null); } });
+
+    var low = s.page.node.appendChild(node('div', 'tvt-low'));
+    var shown = [];
+    for (var i = 0; i < (d.seasons || []).length; i++) if (d.seasons[i].key) shown.push(d.seasons[i]);
+    if (d.kind === 'show' && shown.length) seasons(s, low, shown, d);
+    cast(s, low, d.cast || []);
+    actions(s);
+
+    if (refresh && place >= 0) TV.focus.settle(place);
+    else if (unplaced() && titles[titles.length - 1] === s && TV.screen.top() === 'title') {
+      var first = s.el.querySelector('[data-f]');
+      if (first) TV.focus.to(first);
+    }
+  }
+
+  function facts(d) {
+    var line = node('div', 'tvt-meta');
+    var add = function (text, className) { if (text) line.appendChild(node('span', className || '', text)); };
+    add(d.year ? d.year + (d.year_end ? '–' + d.year_end : '') : '');
+    add(d.kind === 'show' ? (d.season_count ? plural(d.season_count, 'season', 'seasons') : '') : d.runtime_min ? minutes(d.runtime_min) : '');
+    add((d.genres || []).slice(0, 2).join(' · '));
+    add(d.certificate, 'tvt-cert');
+    var r = d.ratings || {};
+    add(r.imdb ? 'IMDb ' + r.imdb : r.tmdb ? '★ ' + r.tmdb : '');
+    return line;
+  }
+
+  /* ── the buttons: play, request, keep ── */
+
+  function actions(s) {
+    var d = s.data, row = s.btns;
+    var was = indexIn(row, TV.focus.current());
+    row.textContent = '';
+    if (s.go) {
+      var go = s.go;
+      button(row, go.label, go.left, function () { play(s, go.key, null); }, 'is-pri');
+      if (go.resume) button(row, 'Start over', '', function () { play(s, go.key, 0); });
+    }
+    var picks = pickable(s);
+    var flight = !d.in_library && d.download && d.download.state;
+    if (s.asked || flight) {
+      row.appendChild(node('span', 'tvt-state', s.asked || stateOf(d.download)));
+    } else if (picks.length) {
+      button(row, d.in_library ? 'Download seasons' : 'Request', '', function () { pickSeasons(s); }, s.go ? '' : 'is-pri');
+    } else if (!d.in_library && d.download && d.kind === 'movie') {
+      button(row, 'Request', '', function () { askFilm(s); }, 'is-pri');
+    }
+    var going = leavingNow(s);
+    if (going) button(row, going.season !== undefined && going.season !== null ? 'Keep season ' + going.season : 'Keep', '', function () { keep(s); });
+    if (s.undo) button(row, 'Undo keep', '', function () { unkeep(s); });
+    s.note.textContent = noteOf(s);
+    if (was >= 0) {
+      var items = row.querySelectorAll('[data-f]');
+      if (items.length) TV.focus.to(items[Math.min(was, items.length - 1)]);
+    }
+  }
+
+  function indexIn(row, item) {
+    var items = row.querySelectorAll('[data-f]');
+    for (var i = 0; i < items.length; i++) if (items[i] === item) return i;
+    return -1;
+  }
+
+  var STATES = {
+    downloading: 'Downloading', queued: 'Queued', searching: 'Looking for a copy', stuck: 'Needs attention',
+    needs_attention: 'Needs attention', in_library: 'Arriving soon', partial: 'Partly downloaded',
+  };
+  function stateOf(dl) {
+    var said = STATES[dl.state] || 'On its way';
+    return dl.state === 'downloading' && typeof dl.pct === 'number' ? said + ' · ' + Math.round(dl.pct) + '%' : said;
+  }
+
+  function noteOf(s) {
+    var d = s.data, going = s.leaving[0];
+    if (!s.go && d.in_library && d.plex_error) return 'Plex is not answering, so this cannot play now.';
+    if (!going || going.days === undefined || going.days === null) return '';
+    var when = going.days <= 0 ? 'today' : going.days === 1 ? 'tomorrow' : 'in ' + going.days + ' days';
+    return going.season !== undefined && going.season !== null ? 'Season ' + going.season + ' leaves ' + when : 'Leaving ' + when;
+  }
+
+  /* ── play ── */
+
+  var PLAY_TROUBLE = {
+    too_many_streams: 'You are watching on as many screens as you may. Stop one, then play this.',
+    track_unavailable: 'The audio or subtitles chosen for this are not in it any more. Change them on your phone.',
+    superseded: 'Something else was started here at the same moment.',
+    tv_off: 'The TV did not answer in time. Try again.',
+    rate_limited: 'Too many tries. Wait a moment, then play.',
+    not_found: 'This is not in the library any more.',
+  };
+
+  function play(s, key, from, sure) {
+    if (s.playing) return;
+    s.playing = true;
+    TV.api.post('play', { rating_key: key, position_s: from, confirm: Boolean(sure) }, function (status, got) {
+      if (status === 200) {
+        setTimeout(function () { s.playing = false; }, BUSY_MS);
+        return;
+      }
+      s.playing = false;
+      if (status === 409 && NO_VIEWER[got.error]) return;
+      if (status === 409 && got.error === 'in_use') {
+        TV.dialog({
+          title: 'Stop what is playing?',
+          text: (got.title ? '“' + got.title + '”' : 'Something') + ' is playing for ' + (got.by || 'someone else') + '. Stop it and play this?',
+          buttons: [{ label: 'Play this', go: function () { play(s, key, from, true); } }, { label: 'Cancel' }],
+          focus: 1,
+        });
+        return;
+      }
+      TV.toast(PLAY_TROUBLE[got.error] || (status === 0 ? OFFLINE : status >= 500 ? 'Plex is not answering. Try again in a moment.' : 'This could not start. Try again.'));
+    });
+  }
+
+  /* ── seasons and episodes ── */
+
+  function seasons(s, low, shown, d) {
+    var section = low.appendChild(node('section', 'tvt-sec is-tabs'));
+    var tabs = TV.focus.row(section.appendChild(node('div', 'tvt-tabs')), {
+      onFocus: function (item, at) {
+        s.page.reach(s.eps.section);
+        clearTimeout(s.rest);
+        s.rest = setTimeout(TV.safe(function () { choose(s, shown[at]); }), REST_MS);
+      },
+    });
+    s.tabs = tabs;
+    s.season = null;
+    var picked = shown[0];
+    for (var i = 0; i < shown.length; i++) {
+      var tab = button(tabs, shown[i].name || (shown[i].number ? 'Season ' + shown[i].number : 'Specials'), '', chooser(s, shown[i]), shown[i].watched ? 'tvt-tab is-seen' : 'tvt-tab');
+      tab.mmNumber = shown[i].number;
+      if (shown[i].selected) picked = shown[i];
+    }
+    s.eps = strip(s.page, low, '', 'is-eps');
+    s.seasons[picked.number] = d.episodes || [];
+    choose(s, picked);
+  }
+
+  function chooser(s, season) {
+    return function () { clearTimeout(s.rest); choose(s, season); };
+  }
+
+  function choose(s, season) {
+    if (!season || s.season === season.number) return;
+    s.season = season.number;
+    var tabs = s.tabs.children;
+    for (var i = 0; i < tabs.length; i++) tabs[i].classList[tabs[i].mmNumber === season.number ? 'add' : 'remove']('is-on');
+    var heading = s.eps.section.querySelector('.tvt-h') || s.eps.section.insertBefore(node('h2', 'tvt-h'), s.eps.section.firstChild);
+    heading.textContent = (season.name || 'Season ' + season.number) + (season.episode_count ? ' · ' + plural(season.episode_count, 'episode', 'episodes') : '');
+    if (s.seasons[season.number]) episodes(s, s.seasons[season.number]);
+    else {
+      s.eps.track.textContent = '';
+      s.eps.track.appendChild(node('p', 'tvt-wait', 'Loading the episodes…'));
+      TV.api.get('app/title/' + encodeURIComponent(s.args.ref) + '/season/' + season.number, function (status, got) {
+        if (s.gone || s.season !== season.number) return;
+        if (status === 200 && got.ok !== false) {
+          s.seasons[season.number] = got.episodes || [];
+          episodes(s, s.seasons[season.number]);
+          return;
+        }
+        s.eps.track.textContent = '';
+        s.eps.track.appendChild(node('p', 'tvt-wait', status === 0 ? OFFLINE : 'This season could not be loaded.'));
+      });
+    }
+    actions(s);
+  }
+
+  function episodes(s, list) {
+    var track = s.eps.track, at = 0;
+    track.textContent = '';
+    if (!list.length) track.appendChild(node('p', 'tvt-wait', 'No episodes here yet.'));
+    for (var i = 0; i < list.length; i++) {
+      var ep = list[i], made = episode(s, track, ep);
+      if (ep.key && ep.key === s.next) {
+        at = i;
+        made.mmPic.appendChild(node('span', 'tvt-next', 'Next up'));
+      }
+    }
+    ready(track, at);
+  }
+
+  function episode(s, track, ep) {
+    var going = ep.state === 'in_progress';
+    var said = going && ep.minutes_left ? minutes(ep.minutes_left) + ' left' : ep.watched ? 'Watched' : ep.minutes ? minutes(ep.minutes) : '';
+    var label = (ep.number !== null && ep.number !== undefined ? 'E' + ep.number : 'Special') + (said ? ' · ' + said : '');
+    var made = card(track, 'wide', ep.thumb_url, label, ep.title || label, label, function () {
+      if (ep.key) play(s, String(ep.key), going ? null : 0);
+    });
+    if (ep.watched) made.mmPic.appendChild(node('span', 'tvt-tick'));
+    if (going && ep.progress_pct) {
+      var bar = made.mmPic.appendChild(node('span', 'tvt-bar')).appendChild(node('i'));
+      move(bar, 'scaleX(' + Math.max(0, Math.min(100, ep.progress_pct)) / 100 + ')');
+    }
+    return made;
+  }
+
+  /* ── cast ── */
+
+  function cast(s, low, people) {
+    var faces = [];
+    for (var i = 0; i < people.length && faces.length < 20; i++) if (people[i].person_id && people[i].name) faces.push(people[i]);
+    if (!faces.length) return;
+    var row = strip(s.page, low, 'Cast', 'is-cast');
+    for (var j = 0; j < faces.length; j++) face(row.track, faces[j]);
+    ready(row.track, 0);
+  }
+
+  function face(track, who) {
+    return card(track, 'face', who.profile || who.profile_url, initials(who.name), who.name, who.character, function () {
+      TV.screen.push('person', { id: who.person_id, name: who.name });
+    });
+  }
+
+  /* ── request ── */
+
+  function pickable(s) {
+    var d = s.data, out = [];
+    if (s.asked || (!d.seasons_request && !d.download) || d.kind !== 'show') return out;
+    var all = (d.seasons || []).concat(d.more_seasons || []);
+    for (var i = 0; i < all.length; i++) {
+      var one = all[i];
+      var open = !d.in_library && d.download && (one.status === null || one.status === undefined) && !one.in_library;
+      if (one.askable === true || open) out.push(one);
+    }
+    return out;
+  }
+
+  /* What app/request is sent; null when the title says too little to ask for it. */
+  function requestBody(d, numbers) {
+    var source = (numbers && d.seasons_request) || (d.download && d.download.request) || {};
+    var given = source.body || {};
+    var body = {
+      media_type: given.media_type || (d.kind === 'movie' ? 'movie' : 'tv'),
+      tmdb_id: given.tmdb_id || (d.download && d.download.tmdb_id),
+      title: String(given.title || d.title || '').slice(0, 256),
+    };
+    if (numbers) {
+      body.search_seasons = numbers;
+      if (!d.in_library) body.monitored_seasons = numbers;
+    }
+    return body.tmdb_id ? body : null;
+  }
+
+  function askFilm(s) {
+    TV.dialog({
+      title: 'Request ' + s.data.title + '?',
+      text: 'mediaman looks for a copy. It shows in Downloading on Home.',
+      buttons: [{ label: 'Request', go: function () { request(s, null); } }, { label: 'Cancel' }],
+    });
+  }
+
+  function pickSeasons(s) {
+    var list = pickable(s), chosen = [];
+    if (!list.length) return;
+    var dim = node('div', 'tvx-dim');
+    var box = dim.appendChild(node('div', 'tvx-dlg tvt-pick'));
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    box.appendChild(node('h2', '', s.data.in_library ? 'Download seasons' : 'Request ' + s.data.title));
+    box.appendChild(node('p', '', 'Choose the seasons to ask for.'));
+    var chips = TV.focus.row(box.appendChild(node('div', 'tvt-chips')));
+    var buttons = TV.focus.row(box.appendChild(node('div', 'tvx-btns')));
+    var ask = null;
+    var count = function () {
+      ask.textContent = chosen.length ? 'Ask for ' + plural(chosen.length, 'season', 'seasons') : 'Choose a season';
+    };
+    var toggle = function (chip, number) {
+      return function () {
+        var at = -1;
+        for (var i = 0; i < chosen.length; i++) if (chosen[i] === number) at = i;
+        if (at >= 0) chosen.splice(at, 1); else chosen.push(number);
+        chip.classList[at >= 0 ? 'remove' : 'add']('is-on');
+        count();
+      };
+    };
+    for (var i = 0; i < list.length; i++) {
+      var chip = button(chips, list[i].name || (list[i].number ? 'Season ' + list[i].number : 'Specials'), '', null, 'tvt-chip is-on');
+      chip.onclick = TV.safe(toggle(chip, list[i].number));
+      chosen.push(list[i].number);
+    }
+    ask = button(buttons, '', '', function () {
+      if (!chosen.length) return;
+      var numbers = chosen.slice().sort(function (a, b) { return a - b; });
+      TV.close(function () { request(s, numbers); });
+    }, 'tvx-btn');
+    button(buttons, 'Cancel', '', function () { TV.close(); }, 'tvx-btn');
+    count();
+    TV.layer(dim, { focus: list.length });
+  }
+
+  function request(s, numbers) {
+    var body = requestBody(s.data, numbers);
+    if (!body || s.asking) return;
+    s.asking = true;
+    var title = s.data.title;
+    TV.api.post('app/request', body, function (status, got) {
+      s.asking = false;
+      var said = askedOf(status, got, title);
+      if (!said) return;
+      TV.toast(said.words);
+      if (said.state && !s.gone) {
+        s.asked = said.state;
+        actions(s);
+      }
+    });
+  }
+
+  /* What came of a request: words for the person, and what the title is now, where it changed. */
+  function askedOf(status, got, title) {
+    var sentence = typeof got.message === 'string' && got.message.length < 200 ? got.message : '';
+    var outcome = got.outcome;
+    if (status === 409 && NO_VIEWER[got.error]) return null;
+    if (status === 200) return { state: 'Asked for', words: title + ' is asked for. It shows in Downloading on Home.' };
+    if (outcome === 'already_downloading') return { state: 'Already downloading', words: title + ' is downloading already.' };
+    if (outcome === 'already_asked' || (!outcome && (status === 409 || (status === 429 && got.duplicate)))) {
+      return { state: 'Already asked for', words: title + ' was asked for already.' };
+    }
+    if (status === 429 && got.error === 'rate_limited') return { words: 'Too many requests from this TV. Wait a moment.' };
+    if (outcome === 'over_quota' || status === 429) return { words: sentence || 'You have asked for as many as you may for now.' };
+    if (status === 0) return { words: OFFLINE };
+    return { words: 'Not asked for: ' + (sentence || 'the download service said no.') };
+  }
+
+  /* ── keep ── */
+
+  /* What a Keep keeps now: the leaving season shown, or the first; the film. */
+  function leavingNow(s) {
+    if (!s.data.keep_allowed || !s.leaving.length) return null;
+    for (var i = 0; i < s.leaving.length; i++) if (s.leaving[i].season === s.season) return s.leaving[i];
+    return s.leaving[0];
+  }
+
+  function keep(s) {
+    var item = leavingNow(s);
+    if (!item || !item.keep_id) return;
+    var buttons = [];
+    for (var i = 0; i < KEEP_DAYS.length; i++) buttons.push({ label: KEEP_DAYS[i] + ' days', go: keepFor(s, item, KEEP_DAYS[i]) });
+    buttons.push({ label: 'Cancel' });
+    var what = item.season !== undefined && item.season !== null ? 'season ' + item.season + ' of ' + s.data.title : s.data.title;
+    TV.dialog({ title: 'Keep ' + what + '?', text: 'It is not cleaned up for as long as you choose.', buttons: buttons, focus: 1 });
+  }
+
+  function keepFor(s, item, days) {
+    return function () {
+      TV.api.post('app/keep', { media_item_id: item.keep_id, days: days }, function (status, got) {
+        if (status === 409 && NO_VIEWER[got.error]) return;
+        if (status === 200) {
+          for (var i = s.leaving.length - 1; i >= 0; i--) if (s.leaving[i] === item) s.leaving.splice(i, 1);
+          s.undo = got.undo ? item : null;
+          TV.toast('Kept for ' + days + ' days.');
+          if (!s.gone) actions(s);
+          return;
+        }
+        TV.toast(status === 409 ? 'It was kept already.' : status === 404 ? 'It is not leaving any more.'
+          : status === 429 ? 'Too many tries. Wait a moment.' : status === 0 ? OFFLINE : 'It could not be kept. Try again.');
+      });
+    };
+  }
+
+  function unkeep(s) {
+    var item = s.undo;
+    if (!item) return;
+    TV.api.post('app/unkeep', { media_item_id: item.keep_id }, function (status, got) {
+      if (status === 409 && NO_VIEWER[got.error]) return;
+      if (status === 200) {
+        s.undo = null;
+        s.leaving.unshift(item);
+        TV.toast('No longer kept.');
+      } else if (status === 409) {
+        s.undo = null;
+        TV.toast('It can no longer be undone.');
+      } else {
+        TV.toast(status === 0 ? OFFLINE : 'It could not be undone. Try again.');
+      }
+      if (!s.gone) actions(s);
+    });
+  }
+
+  TV.screen.add('title', {
+    draw: draw,
+    leave: leave,
+    key: function (what) {
+      var s = titles[titles.length - 1];
+      if (!s || !s.go || (what !== 'play' && what !== 'playpause')) return false;
+      play(s, s.go.key, null);
+      return true;
+    },
+  });
+
+  /* As a film ends, the title beneath shows where it got to. */
+  if (window.MMTV && window.MMTV.onPlayEnd) {
+    window.MMTV.onPlayEnd(TV.safe(function () {
+      var s = titles[titles.length - 1];
+      if (s && s.data && TV.screen.top() === 'title' && !unplaced() && s.el.contains(TV.focus.current())) load(s, true);
+    }));
+  }
+})();
