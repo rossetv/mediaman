@@ -30,6 +30,7 @@ from tests.unit.web.test_tv import (  # noqa: F401
     EPISODE,
     MOVIE,
     Tv,
+    _command,
     _play,
     _restart,
     _still_showing,
@@ -342,6 +343,64 @@ def test_audio_changed_on_someone_elses_title_plays_for_that_play_alone(tv, home
     assert (play["by"], play["audio"]) == ("bob", "22")
     assert track_choices.get_choice(conn, "bob", "101") is None
     assert track_choices.get_choice(conn, "amy", "101") is None
+
+
+def test_an_audio_plex_refuses_plays_on_from_the_same_place_and_is_not_kept(tv, home, plex, conn):
+    tv.post("play", {"rating_key": "101"})
+    play_id = tv.poll("playing", 70)["play"]["play_id"]
+    plex.knows_tracks = False
+    resp = tv.post("tracks", {"play_id": play_id, "audio": "22"})
+    assert (resp.status_code, resp.json()["error"], resp.json()["kept"]) == (
+        409,
+        "track_unavailable",
+        True,
+    )
+    play = tv.poll()["play"]
+    assert (play["play_id"], play["state"], play["start_s"], play["audio"]) == (
+        resp.json()["play_id"],
+        "loading",
+        70,
+        "21",
+    )
+    assert track_choices.get_choice(conn, "amy", "101") is None
+
+
+def test_try_again_after_a_refused_audio_that_could_not_go_back_plays_the_audio_it_had(
+    tv, home, plex, conn
+):
+    tv.post("play", {"rating_key": "101"})
+    play_id = tv.poll("playing", 70)["play"]["play_id"]
+    plex.knows_tracks, plex.reads_fail = False, True
+    assert tv.post("tracks", {"play_id": play_id, "audio": "22"}).status_code != 200
+    assert tv.poll()["play"]["state"] == "failed"
+    plex.reads_fail = False
+    assert tv.ask("again").status_code == 200
+    play = tv.poll()["play"]
+    assert (play["state"], play["start_s"], play["audio"]) == ("loading", 70, "21")
+    assert track_choices.get_choice(conn, "amy", "101") is None
+
+
+def test_a_phones_subtitles_keep_the_audio_picked_on_the_tv_for_someone_elses_play(
+    tv, home, bob, plex
+):
+    _play(bob, home)
+    play_id = tv.poll("playing", 70)["play"]["play_id"]
+    assert tv.post("tracks", {"play_id": play_id, "audio": "22"}).status_code == 200
+    tv.poll("playing", 80)
+    assert _command(bob, home, "subtitles", subtitle="31").status_code == 200
+    play = tv.poll()["play"]
+    assert (play["audio"], play["subtitle"], plex.decision()["audioStreamID"]) == ("22", "31", "22")
+
+
+def test_a_phones_audio_change_which_asks_for_the_subtitles_that_play_plays_the_persons_audio(
+    tv, home, bob, plex
+):
+    _play(bob, home)
+    play_id = tv.poll("playing", 70)["play"]["play_id"]
+    assert tv.post("tracks", {"play_id": play_id, "audio": "22"}).status_code == 200
+    tv.poll("playing", 80)
+    assert _command(bob, home, "subtitles", subtitle=None).status_code == 200
+    assert tv.poll()["play"]["audio"] == "21"
 
 
 def test_the_next_episode_does_not_ask_for_the_lasts_audio_track(tv, home, plex):
