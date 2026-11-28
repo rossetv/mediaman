@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests.helpers.node_batch import run_node
-from tests.unit.web._css import px, style
+from tests.unit.web._css import px, rgb, rules, style
 
 HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
 
@@ -157,6 +157,18 @@ def test_keeps_four_buttons_fit_on_one_line_of_a_dialog() -> None:
 def test_a_toast_never_covers_the_top_bar() -> None:
     toast, bar = style(".tvx-toast", "tv-app.css"), style(".tva-bar", "tv-app.css")
     assert "top" not in toast or px(toast["top"]) >= px(bar["top"]) + px(bar["height"])
+
+
+def test_a_toast_is_opaque_and_edged_so_nothing_behind_reads_through() -> None:
+    backgrounds = [
+        decls["background"]
+        for _, selectors, decls in rules("tv-app.css")
+        if ".tvx-toast" in selectors and "background" in decls
+    ]
+    # Under every browser, a token's colour included: none lets the page through.
+    assert backgrounds and all(len(rgb(b)) == 3 for b in backgrounds)
+    toast = style(".tvx-toast", "tv-app.css")
+    assert toast["box-shadow"].startswith("0 0 0 2px #000")
 
 
 def test_a_leaving_film_is_kept_for_the_days_chosen_and_the_keep_can_be_undone() -> None:
