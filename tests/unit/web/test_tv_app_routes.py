@@ -1,0 +1,334 @@
+"""Tests for the TV app's browsing routes: each acts as the person chosen on the TV, through the
+viewer route it is the twin of, and gives the TV picture addresses of its own. Plex is faked;
+TMDB, OpenAI and the Arrs are not set up."""
+
+# The fixtures of test_tv and test_tv_device_app are imported, and named again as each test
+# takes them.
+# ruff: noqa: F811
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+import pytest
+
+from mediaman.core.time import now_utc
+from mediaman.services.media_meta.plex_watch import PlexWatch
+from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.web.auth import tv_viewer
+from mediaman.web.repository.watch_progress import save_progress
+from mediaman.web.routes import tv as tv_routes
+from mediaman.web.routes import tv_app
+from mediaman.web.routes.search import download
+from mediaman.web.routes.users.sessions import router as sessions_router
+from mediaman.web.routes.watch import stream_api
+from tests.helpers.factories import insert_media_item, insert_scheduled_action
+from tests.unit.web.test_tv import clock, lookups, person, plex  # noqa: F401
+from tests.unit.web.test_tv_device_app import _with_thumb, amy, bob, home, tv  # noqa: F401
+from tests.unit.web.test_tv_device_app import app as device_app  # noqa: F401
+
+_ROUTES = [
+    ("get", "app/home", None),
+    ("get", "app/row/movies", None),
+    ("get", "app/search?q=glass", None),
+    ("post", "app/ask", {"q": "something calm"}),
+    ("get", "app/ask/1", None),
+    ("get", "app/title/movie-101", None),
+    ("get", "app/title/show-300/season/1", None),
+    ("get", "app/person/31", None),
+    ("post", "app/keep", {"media_item_id": "101", "days": 7}),
+    ("post", "app/unkeep", {"media_item_id": "101"}),
+    ("post", "app/request", {"media_type": "movie", "tmdb_id": 5, "title": "Dune"}),
+]
+
+
+@pytest.fixture
+def app(device_app, app_factory, conn):
+    """The device app with the TV app's routes as well."""
+    del device_app  # its settings and fake Plex are what is wanted
+    return app_factory(
+        tv_routes.router,
+        tv_routes.images,
+        tv_app.router,
+        stream_api.router,
+        sessions_router,
+        conn=conn,
+    )
+
+
+@pytest.fixture
+def library(conn):
+    """Two films the TV's Plex has, one added of late."""
+    now = now_utc()
+    insert_media_item(
+        conn, id="101", plex_rating_key="101", title="Glasshouse", added_at=now - timedelta(days=2)
+    )
+    insert_media_item(
+        conn,
+        id="102",
+        plex_rating_key="102",
+        title="Brightwater",
+        added_at=now - timedelta(days=90),
+    )
+    conn.commit()
+
+
+def _call(tv, method, path, body, token=None):
+    if method == "get":
+        return tv.get(path, token=token)
+    return tv.post(path, body, token=token)
+
+
+def _err(resp):
+    return resp.status_code, resp.json()["error"]
+
+
+def _strings(value):
+    if isinstance(value, dict):
+        return [s for v in value.values() for s in _strings(v)]
+    if isinstance(value, list):
+        return [s for v in value for s in _strings(v)]
+    return [value] if isinstance(value, str) else []
+
+
+def _watched_part(conn, user, key):
+    save_progress(
+        conn,
+        username=user,
+        rating_key=key,
+        media_item_id=key,
+        show_rating_key=None,
+        position_s=1200,
+        duration_s=6000,
+        played_s=1200,
+        now=now_utc() - timedelta(minutes=10),
+    )
+
+
+# ── refusals ──
+
+
+@pytest.mark.parametrize(("method", "path", "body"), _ROUTES)
+def test_every_app_route_refuses_a_token_that_names_no_tv(home, tv, method, path, body):
+    for token in ("short", "a" * 43):
+        assert _err(_call(tv, method, path, body, token=token)) == (404, "not_found")
+    no_header = tv.client.get(f"/api/tv/device/{path}")
+    if method == "post":
+        no_header = tv.client.post(f"/api/tv/device/{path}", json=body)
+    assert _err(no_header) == (404, "not_found")
+
+
+@pytest.mark.parametrize(("method", "path", "body"), _ROUTES)
+def test_every_app_route_tells_a_tv_with_nobody_chosen_to_ask_who_is_watching(
+    tv, amy, method, path, body
+):
+    tv.pair(amy)
+    assert _err(_call(tv, method, path, body)) == (409, "no_viewer")
+
+
+@pytest.mark.parametrize(("method", "path", "body"), _ROUTES)
+def test_every_app_route_tells_the_tv_its_chosen_person_has_gone(tv, home, amy, method, path, body):
+    assert amy.delete(f"/api/tvs/{home}").status_code == 200
+    assert _err(_call(tv, method, path, body)) == (409, "viewer_gone")
+    # An app route's refusal leaves the TV paired.
+    assert tv.poll()["state"] == "ready"
+
+
+def test_reads_from_one_tv_are_limited(tv, home, monkeypatch):
+    monkeypatch.setattr(tv_viewer, "READS", ActionRateLimiter(max_in_window=1, window_seconds=60))
+    assert tv.get("app/search?q=x").status_code == 200
+    resp = tv.get("app/search?q=x")
+    assert _err(resp) == (429, "rate_limited")
+    assert int(resp.headers["Retry-After"]) > 0
+
+
+# ── home and rows ──
+
+
+def test_home_has_the_chosen_persons_rows_with_the_tvs_own_pictures(
+    tv, home, library, conn, monkeypatch
+):
+    monkeypatch.setattr(PlexWatch, "fetch_image", lambda self, path: (b"jpeg", "image/jpeg"))
+    monkeypatch.setattr(PlexWatch, "get_item", _with_thumb(PlexWatch.get_item))
+    _watched_part(conn, "amy", "102")
+    answer = tv.get("app/home").json()
+    rows = {row["id"]: row for row in answer["rows"]}
+    (going_on,) = rows["continue"]["items"]
+    assert going_on["ref"] == "movie-102"
+    assert going_on["rating_key"] == "102"
+    assert going_on["progress"] == pytest.approx(0.2)
+    assert [c["title"] for c in rows["recent"]["items"]] == ["Glasshouse"]
+    assert {c["ref"] for c in rows["movies"]["items"]} == {"movie-101", "movie-102"}
+    assert answer["hero"] == going_on
+    assert going_on["poster"].startswith(f"/api/tv/device/img/{home}/plex/102?k=")
+    assert tv.client.get(going_on["poster"]).status_code == 200
+
+
+def test_home_is_the_chosen_persons_not_the_tv_owners(tv, home, library, conn):
+    _watched_part(conn, "bob", "102")
+    assert "continue" not in [row["id"] for row in tv.get("app/home").json()["rows"]]
+    tv.choose(conn, "bob")
+    assert "continue" in [row["id"] for row in tv.get("app/home").json()["rows"]]
+
+
+def test_one_failing_row_never_fails_home(tv, home, library, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(tv_app, "api_watch_next", broken)
+    monkeypatch.setattr(tv_app, "_continue", broken)
+    resp = tv.get("app/home")
+    assert resp.status_code == 200
+    assert "movies" in [row["id"] for row in resp.json()["rows"]]
+
+
+def test_a_row_pages_on_from_where_it_ended(tv, home, library):
+    first = tv.client.get("/api/tv/device/app/row/movies", headers={"X-TV-Token": tv.token}).json()
+    assert len(first["items"]) == 2
+    assert tv.get("app/row/nope").status_code == 404
+    assert tv.get("app/row/movies?after=not-a-place").status_code == 400
+
+
+# ── search ──
+
+
+def test_search_finds_the_librarys_titles_and_asks_tmdb_only_of_three_letters_or_more(
+    tv, home, library, monkeypatch
+):
+    asked = []
+    real = tv_app.api_watch_search_tmdb
+
+    def counting(request, q, username):
+        asked.append((q, username))
+        return real(request, q=q, username=username)
+
+    monkeypatch.setattr(tv_app, "api_watch_search_tmdb", counting)
+    found = tv.get("app/search?q=gl").json()
+    assert [c["ref"] for c in found["library"]] == ["movie-101"]
+    assert (found["elsewhere"], asked) == ([], [])
+    tv.get("app/search?q=glass")
+    assert asked == [("glass", "amy")]
+
+
+# ── title ──
+
+
+def test_a_title_comes_with_none_of_the_sites_own_picture_addresses(tv, home, library):
+    resp = tv.get("app/title/movie-101")
+    assert resp.status_code == 200, resp.text
+    strings = _strings(resp.json())
+    assert not [s for s in strings if s.startswith(("/api/poster", "/api/watch/", "/api/img"))]
+    assert any(s.startswith(f"/api/tv/device/img/{home}/") for s in strings)
+
+
+def test_tmdb_pictures_are_given_at_a_size_the_tv_may_load(tv, home, app):
+    held = tv_app.repo.find_by_token(
+        tv_app.get_db(), tv_viewer.hash_token(tv.token)
+    )  # the TV as the routes see it
+    request = type("R", (), {"app": app})()
+    shown = tv_app._pictures(
+        request,
+        held,
+        {
+            "backdrop_url": "https://image.tmdb.org/t/p/original/a.jpg",
+            "poster_url": "/api/watch/img/tmdb/w300/b.jpg",
+            "profile_url": "https://elsewhere.example/c.jpg",
+            "href": "/watch/movie/101",
+        },
+    )
+    assert "/tmdb-w1280/a.jpg?" in shown["backdrop_url"]
+    assert "/tmdb-w342/b.jpg?" in shown["poster_url"]
+    assert shown["profile_url"] is None
+    assert shown["href"] == "/watch/movie/101"
+
+
+# ── keep ──
+
+
+def test_a_keep_from_the_tv_is_the_chosen_persons_and_is_logged(tv, home, library, conn):
+    insert_scheduled_action(
+        conn, media_item_id="101", execute_at=(now_utc() + timedelta(days=3)).isoformat()
+    )
+    conn.commit()
+    resp = tv.post("app/keep", {"media_item_id": "101", "days": 7})
+    assert resp.status_code == 200, resp.text
+    # A viewer is told the keep was made, not what an admin is told of it.
+    assert "keep" not in resp.json()
+    (detail,) = conn.execute(
+        "SELECT detail FROM audit_log WHERE action = 'sec:tv.app.keep' AND actor = 'amy'"
+    ).fetchone()
+    assert "Glasshouse" in detail
+    assert tv.post("app/unkeep", {"media_item_id": "101"}).status_code == 200
+    assert _err(tv.post("app/unkeep", {"media_item_id": "101"})) == (409, "too_late")
+
+
+def test_an_app_write_refuses_a_field_it_does_not_know(tv, home):
+    resp = tv.post("app/keep", {"media_item_id": "101", "days": 7, "admin": True})
+    assert resp.status_code == 422
+
+
+# ── requests ──
+
+
+@pytest.fixture(autouse=True)
+def fresh_requests(monkeypatch):
+    """No request of another test is taken for this one's second click."""
+    monkeypatch.setattr(download, "_download_dedup", {})
+
+
+def _arr_answers(monkeypatch, outcome):
+    monkeypatch.setattr(download, "build_radarr_from_db", lambda conn, key: object())
+    monkeypatch.setattr(download, "add_or_remonitor_movie", lambda radarr, tmdb_id, title: outcome)
+
+
+_DUNE = {"media_type": "movie", "tmdb_id": 438631, "title": "Dune"}
+
+
+def test_a_request_is_queued_and_logged(tv, home, conn, monkeypatch):
+    _arr_answers(monkeypatch, "added")
+    resp = tv.post("app/request", _DUNE)
+    assert (resp.status_code, resp.json()["outcome"]) == (200, "queued")
+    (detail,) = conn.execute(
+        "SELECT detail FROM audit_log WHERE action = 'sec:tv.app.request' AND actor = 'amy'"
+    ).fetchone()
+    assert "Dune" in detail
+
+
+def test_a_title_already_asked_for_is_told_so(tv, home, monkeypatch):
+    _arr_answers(monkeypatch, "already_tracked")
+    resp = tv.post("app/request", _DUNE)
+    assert (resp.status_code, resp.json()["outcome"]) == (409, "already_asked")
+
+
+def test_a_title_already_downloading_is_told_so(tv, home, monkeypatch):
+    _arr_answers(monkeypatch, "already_tracked")
+
+    class Downloading:
+        def state(self, kind, tmdb_id):
+            return ("downloading", 40) if (kind, tmdb_id) == ("movie", 438631) else (None, None)
+
+    monkeypatch.setattr(tv_app.catalog, "arr_view", lambda conn, key: Downloading())
+    assert tv.post("app/request", _DUNE).json()["outcome"] == "already_downloading"
+
+
+def test_the_persons_own_request_limit_applies_on_the_tv(tv, home, monkeypatch):
+    _arr_answers(monkeypatch, "added")
+    limiter = ActionRateLimiter(max_in_window=1, window_seconds=60)
+    monkeypatch.setattr(download, "_DOWNLOAD_ADMIN_LIMITER", limiter)
+    limiter.check("amy")
+    resp = tv.post("app/request", _DUNE)
+    assert (resp.status_code, resp.json()["outcome"]) == (429, "over_quota")
+
+
+def test_a_request_the_download_service_will_not_take_is_refused(tv, home):
+    # No Radarr is set up.
+    resp = tv.post("app/request", _DUNE)
+    assert resp.json()["outcome"] == "refused"
+
+
+def test_requests_from_one_tv_are_limited(tv, home, monkeypatch):
+    monkeypatch.setattr(
+        tv_viewer, "REQUESTS", ActionRateLimiter(max_in_window=1, window_seconds=60)
+    )
+    tv.post("app/request", _DUNE)
+    assert _err(tv.post("app/request", {**_DUNE, "tmdb_id": 2})) == (429, "rate_limited")
