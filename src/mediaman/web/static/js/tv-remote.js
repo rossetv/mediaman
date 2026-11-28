@@ -13,6 +13,10 @@
  * A Chromecast that this browser plays on, and that no player follows, is one of the TVs here: it is
  * heard of and steered by watch/cast-sender.js, where the page has it, and not by the server.
  *
+ * While one of the person's TVs has Search ask its phones for the words, a box shows over the bar:
+ * what is typed there goes to POST /api/tvs/<id>/search and shows on the TV as it is typed. While a
+ * TV shows the app (someone is chosen on it), the page asks now and then, to see such an ask come.
+ *
  * Audio & subtitles is the player's own chooser (watch/tracks.js): a pick is kept for the title
  * (PUT /api/watch/tracks/<key>), then the TV starts the picture again where it is, with it.
  *
@@ -23,6 +27,7 @@
 
   var MM = global.MM;
   var mini = document.getElementById('tv-mini');
+  var askBox = document.getElementById('tv-ask');
   var root = document.getElementById('tv-remote');
   if (!mini || !root) return;
 
@@ -48,6 +53,9 @@
   var FAILS = 2; // polls in a row before it is said
   var GAP_APART_PX = 4;
   var DISMISSED = 'mm.tv.dismissed';
+  var ASKED_MS = 5000; // while a TV asks for words, to see the ask end
+  var APP_MS = 10000; // while a TV shows the app, to see an ask come
+  var TYPE_MS = 250; // typing at rest, before the words go to the TV
   var CAST = 'cast';
 
   var QUALITIES = [
@@ -472,6 +480,7 @@
   function askAll() {
     var at = now();
     return get('', 'tvs').then(function (all) {
+      heardAsks(all);
       all = withCast(all);
       others = all.filter(function (t) { return t.play; });
       var mine = tv && all.filter(function (t) { return t.id === tv.id; })[0];
@@ -483,6 +492,80 @@
       var next = others.filter(function (t) { return t.on; })[0] || others[0];
       heardAt = 0;
       if (next) hear(next, at);
+    });
+  }
+
+  /* ── typing a TV's search ── */
+
+  var asker = null; // the TV whose Search asks for words, as last heard
+  var inApp = false; // whether one of the person's TVs shows the app
+  var askShut = null; // the TV whose ask the person closed, till it asks anew
+  var typeTimer = null;
+  var typeSending = false;
+  var typeSent = null; // the words the TV was last given
+
+  function heardAsks(all) {
+    var asking = all.filter(function (t) { return t.search_asked && t.kind !== CAST; });
+    inApp = all.some(function (t) { return t.on && !!t.viewer && !t.play; });
+    if (askShut !== null && !asking.some(function (t) { return t.id === askShut; })) askShut = null;
+    asking = asking.filter(function (t) { return t.id !== askShut; });
+    var was = asker;
+    asker = (was && asking.filter(function (t) { return t.id === was.id; })[0]) || asking[0] || null;
+    if (!was || !asker || was.id !== asker.id) { typeSent = null; if (askText) askText.value = ''; }
+    renderAsk();
+  }
+
+  var askText = askBox && askBox.querySelector('[data-ask-text]');
+  function renderAsk() {
+    if (!askBox || !hasBar) return;
+    setHidden(askBox, !asker);
+    if (!asker) return;
+    MM.dom.setText(askBox.querySelector('[data-ask-title]'), 'Search on ' + asker.name);
+    var who = asker.viewer && asker.viewer.name;
+    MM.dom.setText(askBox.querySelector('[data-ask-who]'), !who ? '' : (who === me ? 'You’re' : who + ' is') + ' watching on ' + asker.name);
+  }
+
+  /* The words go to the TV once typing rests, one request at a time, the newest last. */
+  function sendWords() {
+    if (typeSending || !asker || !askText) return;
+    var text = askText.value.slice(0, 200);
+    if (text === typeSent) return;
+    var id = asker.id;
+    var told = asker.name;
+    typeSending = true;
+    MM.api.post(LIST + '/' + encodeURIComponent(id) + '/search', { text: text }).then(function () {
+      typeSent = text;
+    }, function (err) {
+      if (err && (err.status === 409 || err.status === 404)) {
+        if (asker && asker.id === id) { asker = null; renderAsk(); }
+        say(told + ' is no longer asking for a search.');
+      } else {
+        // Sent again with the next change, not at once.
+        typeSent = text;
+        say('That didn’t reach ' + told + '. Try again.');
+      }
+    }).then(function () {
+      typeSending = false;
+      if (asker && asker.id === id && askText.value.slice(0, 200) !== typeSent) sendWords();
+    });
+  }
+
+  if (askBox && askText) {
+    askText.addEventListener('input', function () {
+      clearTimeout(typeTimer);
+      typeTimer = setTimeout(sendWords, TYPE_MS);
+    });
+    askText.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter') return;
+      clearTimeout(typeTimer);
+      sendWords();
+      askText.blur();
+    });
+    askBox.querySelector('[data-ask-close]').addEventListener('click', function () {
+      if (!asker) return;
+      askShut = asker.id;
+      asker = null;
+      renderAsk();
     });
   }
 
@@ -512,9 +595,11 @@
     clearTimeout(timer);
     timer = null;
     if (asking || ended) return;
-    if (!play() && !(gone && elsewhere().length) || !(isOpen || hasBar)) return;
-    if (isCast() && !elsewhere().length) return;
-    var every = isOpen && !gone ? OPEN_MS : BAR_MS;
+    if (!(isOpen || hasBar)) return;
+    var idle = !play() && !(gone && elsewhere().length) || isCast() && !elsewhere().length;
+    // Nothing plays: a TV's ask or its app is watched for only while the page is seen.
+    if (idle && (!(hasBar && (asker || inApp)) || isHidden())) return;
+    var every = idle ? (asker ? ASKED_MS : APP_MS) : isOpen && !gone ? OPEN_MS : BAR_MS;
     timer = setTimeout(tick, isHidden() ? HIDDEN_MS : Math.max(every, wait || 0));
   }
 
@@ -905,6 +990,7 @@
     if (p.state === 'upnext' && p.upnext_in_s == null) return name() + ' waits for you to choose.';
     if (p.state === 'ended') return name() + ' is ready for something else.';
     if (isLoading(p)) return p.replaced ? tookOver(p) + '. ' + keptIn(p.replaced) : 'Starting. This can take a few seconds.';
+    if (p.mine === false && p.via === 'tv' && p.started_by) return 'Started on the TV by ' + p.started_by + '. You can pause, skip or stop it. It counts towards ' + p.by + '’s Continue watching.';
     if (p.mine === false) return p.by + ' started this. You can pause, skip or stop it. It counts towards ' + p.by + '’s Continue watching.';
     if (isCast()) return 'You can leave this page. ' + (p.next ? 'Keep mediaman open for the next episode.' : 'The TV carries on.');
     return 'You can lock or close this device. The TV carries on.';
