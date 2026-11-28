@@ -3576,6 +3576,89 @@ const HANDOVER = {
 };
 scenarios.handover = (name, arg) => HANDOVER[name](arg);
 
+/* ── Back on webOS, the pop, a title still on its way, and who is watching ── */
+
+Object.assign(APP, {
+  // webOS turns its Back key into history.back() as well: one press is one level, and a press a
+  // second later is a press again.
+  async backOnce() {
+    const t = await opened();
+    t.key(RIGHT);
+    await t.step(20);
+    t.key(OK);
+    await t.step(300);
+    const webosBack = () => { t.key(461); t.win.history.back(); };
+    webosBack();
+    await t.step(50);
+    const dialog = () => t.appDoc.querySelectorAll('.tvx-dlg').length;
+    const once = { top: t.top(), entries: t.hist.at, dialog: dialog(), focused: t.focused() };
+    await t.step(1100);
+    webosBack();
+    await t.step(50);
+    return { once, again: { top: t.top(), dialog: dialog() }, errors: t.errors };
+  },
+  // Popped: the screen under stays unseen until the one going has faded.
+  async popFade() {
+    const t = await opened();
+    const shelf = () => t.appDoc.getElementById('tva-screens').children.map((n) => n.className);
+    t.key(RIGHT);
+    await t.step(20);
+    t.key(OK);
+    await t.step(300);
+    t.key(BACK);
+    await t.step(10);
+    return shelf();
+  },
+  // A show whose seasons are all still downloading, with nothing to play or ask for.
+  async titleComing() {
+    const t = await titled(SHOW({ play: null, episodes: [], more_seasons: [],
+      seasons: [{ number: 1, name: 'Season 1', episode_count: 8, key: null, in_library: false, status: 'downloading', askable: false }] }), 'show-5');
+    const f = t.win.TV.focus.current();
+    return { focused: f && f.className.replace(/ is-f$/, ''), text: f && f.textContent };
+  },
+});
+
+Object.assign(PEOPLE, {
+  // The page reloads on Settings: who is signed in is drawn as `me` answers.
+  async settingsReload(count) {
+    const t = peopleApp({ who: count === 'one' ? [AMY] : [AMY, BOB] });
+    t.answers.settings = { ok: true, auto_skip: true, reduce_loud: false };
+    t.store['mm-tv-route'] = JSON.stringify({ route: [{ name: 'home', args: {} }, { name: 'settings', args: {} }], f: -1, at: 1e12 - 1000 });
+    t.run();
+    await t.step(50);
+    const swap = t.appDoc.querySelectorAll('.tvs-btn').filter((n) => n.textContent === 'Switch person')[0];
+    return {
+      top: t.top(), name: t.appDoc.querySelector('.tvs-who-n').textContent, faces: t.appDoc.querySelectorAll('.tvs-who .tvp-av').length,
+      playback: t.appDoc.querySelectorAll('.tvs-h').map((n) => n.textContent)[1], swap: swap.getAttribute('hidden') === null,
+    };
+  },
+  // While the picker asks who is watching, the top bar shows nobody's face.
+  async anon() {
+    const t = peopleApp().run();
+    const me = () => { const n = t.appDoc.getElementById('tva-me'); return { anon: n.classList.contains('is-anon'), text: n.textContent }; };
+    await t.step(50);
+    const asked = me();
+    t.key(OK);
+    await t.step(50);
+    const chosen = me();
+    t.win.TV.screen.push('who', {});
+    await t.step(50);
+    return { asked, chosen, again: me() };
+  },
+  // The person watching is removed: the toast says so, and who watches now where the TV chose.
+  async removed(left) {
+    const t = peopleApp({ who: left === 'one' ? [AMY, BOB] : [AMY, BOB, CY], store: { 'mm-tv-who': '1' } }).run();
+    await t.step(50);
+    t.key(OK);
+    await t.step(50);
+    t.who = t.who.filter((p) => p.id !== 1);
+    t.viewer = null;
+    await t.step(1100);
+    return { top: t.top(), toast: t.appDoc.getElementById('tvx-toast').innerHTML };
+  },
+});
+
+
 scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => {
   process.stdout.write(JSON.stringify(out));
 }, (e) => { console.error(e); process.exit(1); });

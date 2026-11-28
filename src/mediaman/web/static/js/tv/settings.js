@@ -95,18 +95,39 @@
 
       var signed = section(left, 'Signed in as');
       var who = TV.focus.row(signed.appendChild(element('div', 'tvs-row tvs-who')));
-      var now = TV.people.viewer();
-      if (now) who.appendChild(TV.people.face(now, 'tvp-av--m'));
-      who.appendChild(element('span', 'tvs-who-n', now ? now.name : 'Nobody yet'));
-      button(who, 'tvs-btn', 'Switch person', function () { TV.screen.push('who', {}); });
-
-      drawSwitches(section(left, now ? 'Playback for ' + now.name : 'Playback'));
+      var pic = who.appendChild(element('span'));
+      var name = who.appendChild(element('span', 'tvs-who-n'));
+      var swap = button(who, 'tvs-btn', 'Switch person', function () { TV.screen.push('who', {}); });
+      var playback = section(left, 'Playback');
+      drawSwitches(playback);
+      var shownAs = null;
+      // Who is watching may be known only once `me` answers, as after a reload.
+      function signedIn(count) {
+        var now = TV.people.viewer();
+        var key = now ? now.id + ' ' + now.name : '';
+        if (key !== shownAs) {
+          shownAs = key;
+          var face = now ? TV.people.face(now, 'tvp-av--m') : element('span');
+          who.insertBefore(face, pic);
+          who.removeChild(pic);
+          pic = face;
+          name.textContent = now ? now.name : 'Nobody yet';
+          playback.firstChild.textContent = now ? 'Playback for ' + now.name : 'Playback';
+        }
+        // With one person paired there is nobody to switch to.
+        var alone = count < 2;
+        if (alone === (swap.getAttribute('hidden') !== null)) return;
+        if (alone) swap.setAttribute('hidden', ''); else swap.removeAttribute('hidden');
+        if (alone && TV.focus.current() === swap) TV.focus.settle();
+      }
+      signedIn(0);
 
       var here = section(right, 'People on this TV');
       var listed = here.appendChild(element('div', 'tvs-list'));
       TV.people.me(function (got) {
         while (listed.firstChild) listed.removeChild(listed.firstChild);
         drawPeople(listed, got ? got.people : []);
+        if (got) signedIn(got.people.length);
       });
       var pair = TV.focus.row(here.appendChild(element('div', 'tvs-row')));
       button(pair, 'tvs-btn', 'Pair another person', function () { window.MMTV.tell('pair'); });
