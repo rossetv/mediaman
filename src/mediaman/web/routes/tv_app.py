@@ -451,10 +451,18 @@ def app_unkeep(
 
 
 def _outcome(request: Request, body: _DownloadRequest, answer: Response) -> str:
-    """What became of a request: queued, already_asked, already_downloading, over_quota or
-    refused."""
+    """What became of a request: queued, already_asked, already_downloading, season_leaving,
+    downloads_off, over_quota or refused."""
+    told = _body(answer)
+    seasons = told.get("seasons") if isinstance(told, dict) else None
+    results = {s.get("result") for s in seasons or () if isinstance(s, dict)}
     if answer.status_code < 400:
-        return "queued"
+        # A show's answer is a 200 when some season is here or on its way, though none is new.
+        return "already_asked" if results and not results & {"asked", "unrecorded"} else "queued"
+    if answer.status_code == 409 and "leaving" in results:
+        return "season_leaving"
+    if answer.status_code == 409 and "show_unmonitored" in results:
+        return "downloads_off"
     if answer.status_code == 409:
         arr = catalog.arr_view(get_db(), request.app.state.config.secret_key)
         state, _pct = arr.state("movie" if body.media_type == "movie" else "show", body.tmdb_id)
