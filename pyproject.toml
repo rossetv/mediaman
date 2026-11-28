@@ -12,7 +12,7 @@ description = "Self-hosted media lifecycle management for Plex, with scanner, ne
 readme = "README.md"
 license = { text = "MIT" }
 authors = [
-    { name = "Vilmar Rosset", email = "glowingshark6393@rosset.ie" },
+    { name = "Vilmar Rosset", email = "3482026+rossetv@users.noreply.github.com" },
 ]
 keywords = ["plex", "sonarr", "radarr", "nzbget", "media-management", "self-hosted"]
 classifiers = [
