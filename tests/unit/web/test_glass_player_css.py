@@ -338,11 +338,12 @@ def test_on_a_phone_the_remote_s_sheet_is_solid_so_the_page_s_glass_stays_under_
     assert drawn["backdrop-filter"] == drawn["-webkit-backdrop-filter"] == "none"
 
 
-def test_on_a_phone_the_chooser_sheet_hides_the_picture_and_controls_without_the_blur() -> None:
-    # Where the blur is not drawn, a thin tint leaves the video and the controls under its words.
-    drawn = style(".player-av", PLAYER, PHONE)["background"]
-    assert drawn == "rgb(var(--g-tint) / max(var(--g-a), .94))"
-    assert int(style(".player-av", PLAYER, PHONE)["z-index"]) > int(
+def test_on_a_phone_the_chooser_sheet_is_solid_so_no_control_shows_under_its_words() -> None:
+    # Through a near-opaque tint the scrubber behind the foot read as the list running under it.
+    sheet = style(".player-av", PLAYER, PHONE)
+    assert sheet["background"] == "rgb(var(--g-tint))"
+    assert sheet["backdrop-filter"] == sheet["-webkit-backdrop-filter"] == "none"
+    assert int(sheet["z-index"]) > int(
         style(".player-av", PLAYER)["z-index"]
     )
 
