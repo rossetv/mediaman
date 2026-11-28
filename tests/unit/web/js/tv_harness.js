@@ -23,7 +23,7 @@ const { parse, appDocument } = require('./tv_dom');
 // 'webkitOld' one with only the older prefixed API, whose S is a capital. `version`: of the
 // scripts the page was loaded with; `base`: the address it is told to show. `audio`: the page has
 // watch/loudness.js and Web Audio, as Chromium has it, or as WebKit ('apple').
-// `app`: the TV app's files run too, after tv.js, then `app.script` (a test's own screens).
+// `app`: the TV app's files run too, after tv.js, but for `app.omit`, then `app.script` (a test's own screens).
 function tv({ kept = null, plays = true, full = false, version, base = 'https://mediaman.example', audio = null, app = null } = {}) {
   const order = [];
   let time = 1e12;
@@ -197,7 +197,7 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
       if (audio) vm.runInContext(LOUDNESS, context);
       vm.runInContext(SOURCE, context);
       if (app) {
-        APP_FILES.forEach((f) => vm.runInContext(fs.readFileSync(path.join(WEB, f), 'utf8'), context, { filename: f }));
+        APP_FILES.filter((f) => f !== app.omit).forEach((f) => vm.runInContext(fs.readFileSync(path.join(WEB, f), 'utf8'), context, { filename: f }));
         if (app.script) vm.runInContext(app.script, context);
         (document.on.DOMContentLoaded || []).forEach((fn) => fn({}));
       }
@@ -675,7 +675,7 @@ const APP = {
   },
   // A screen file that is missing leaves tv.js's idle screen as it is.
   async noHome() {
-    const t = tv({ kept: 'tok', app: { script: '' } });
+    const t = tv({ kept: 'tok', app: { script: '', omit: 'js/tv/home.js' } });
     t.answers.poll = ready();
     t.run();
     await t.step(50);
@@ -883,6 +883,151 @@ async function loudKey() {
   await t.step(100);
   return { before, after: t.sound.heard(), saidBefore: said, saidAfter: t.says() };
 }
+
+/* ── the TV app's Home (static/js/tv/home.js and rows.js) ── */
+
+const PLAY = 415;
+const cardOf = (ref, more) => ({ ref, rating_key: ref.replace(/\D/g, '') || null, title: 'Title ' + ref, year: 2024, kind: 'movie', poster: '/img/' + ref, progress: null, state: null, ...more });
+const cardsOf = (prefix, n) => Array.from({ length: n }, (_, i) => cardOf(prefix + (i + 1)));
+const HOME_ROWS = () => ({
+  hero: cardOf('c1', { progress: 0.4 }),
+  rows: [
+    { id: 'continue', title: 'Continue watching', items: [cardOf('c1', { progress: 0.4 }), cardOf('c2', { progress: 0.75 })], after: null },
+    { id: 'broken', title: 'Broken', items: 'no' },
+    { id: 'nothing', title: 'Nothing', items: [] },
+    { id: 'downloading', title: 'Downloading', items: [cardOf('d1', { rating_key: null, state: 'downloading' })], after: null },
+    { id: 'films', title: 'Films', items: cardsOf('f', 30), after: null },
+  ],
+});
+
+// The real Home, after the poll, with app/home answered as `answer` (a function is asked each time).
+async function homeOpened({ answer = HOME_ROWS(), script = '' } = {}) {
+  const t = tv({ kept: 'tok', app: { script: "var log = window.log = []; TV.screen.add('title', { draw: function (el, args) { log.push('title ' + args.ref); } });" + script } });
+  t.answers.poll = () => ready({ play: t.now || null });
+  t.answers['app/home'] = answer;
+  t.run();
+  await t.step(50);
+  t.focusedRef = () => { const f = t.win.TV.focus.current(); return f && (f.mmCard ? f.mmCard.ref : f.textContent); };
+  t.find = (sel) => t.appDoc.querySelectorAll(sel);
+  t.text = (sel) => t.find(sel).map((n) => n.textContent);
+  t.heroTitle = () => t.text('.tvh-title').pop();
+  t.cardsIn = (n) => t.find('.tvr-trk')[n].children;
+  return t;
+}
+
+const HOME = {
+  // Rows that are well formed are drawn, the rest left out; the focus comes to the first card.
+  async drawn() {
+    const t = await homeOpened();
+    const cont = t.cardsIn(0);
+    const pic = t.cardsIn(2)[0].querySelector('.tvc-pic');
+    pic.querySelector('img').onerror();
+    return {
+      heads: t.text('.tvr-h'), focused: t.focusedRef(), hero: t.heroTitle(), kick: t.text('.tvh-kick'),
+      wide: cont.map((c) => c.classList.contains('tvc-w')), progress: cont.map((c) => c.querySelector('.tvc-bar i').style.width),
+      downloading: t.text('.tvc-dl .tvc-st'),
+      broken: { img: Boolean(pic.querySelector('img')), words: pic.querySelector('.tvc-ph').textContent },
+      errors: t.errors,
+    };
+  },
+  // The hero waits for the focus to rest before it changes.
+  async hero() {
+    const t = await homeOpened();
+    t.key(RIGHT);
+    await t.step(100);
+    const soon = t.heroTitle();
+    t.key(DOWN);
+    await t.step(100);
+    const passing = t.heroTitle();
+    await t.step(400);
+    const rested = t.heroTitle();
+    await t.step(1000);
+    return { soon, passing, rested, kick: t.text('.tvh-kick').pop(), layers: t.find('.tvh-art').length };
+  },
+  // OK opens the card's title; Play on a card in the library plays it here, asking first over someone else's film.
+  async press() {
+    const t = await homeOpened();
+    // Polls far apart, so that one asked for at once is told from the next in turn.
+    t.answers.poll = () => ready({ poll_ms: 30000 });
+    await t.step(1100);
+    t.answers.play = (call) => (call.body.confirm ? { ok: true, id: 7 } : [409, { ok: false, error: 'in_use', playing: true, by: 'bob', title: 'Dune' }]);
+    t.key(RIGHT);
+    await t.step(20);
+    t.key(PLAY);
+    await t.step(20);
+    const dialog = t.text('.tvx-dlg')[0];
+    const polls = t.paths('poll').length;
+    t.key(OK);
+    await t.step(600);
+    const plays = t.paths('play').map((c) => c.body);
+    const polledAtOnce = t.paths('poll').length > polls;
+    t.key(DOWN);
+    await t.step(20);
+    t.key(PLAY);
+    await t.step(20);
+    const downloading = t.paths('play').length;
+    t.key(OK);
+    await t.step(400);
+    return { dialog, plays, polledAtOnce, downloading, log: t.win.log, errors: t.errors };
+  },
+  // Only the cards near the focus hold a picture, and more of a row comes as the focus nears its end.
+  async live() {
+    const t = await homeOpened({ answer: { rows: [{ id: 'films', title: 'Films', items: cardsOf('f', 30), after: 'c1' }] } });
+    t.answers['app/row/films?after=c1'] = { items: cardsOf('g', 5), after: null };
+    const pictured = () => t.cardsIn(0).map((c, i) => (c.querySelector('img') ? i : -1)).filter((i) => i >= 0);
+    const first = pictured();
+    for (let i = 0; i < 12; i += 1) { t.key(RIGHT); await t.step(20); }
+    const moved = pictured();
+    const before = t.paths('app/row/films?after=c1').length;
+    for (let i = 0; i < 12; i += 1) { t.key(RIGHT); await t.step(20); }
+    await t.step(20);
+    return { first, moved: [moved[0], moved[moved.length - 1]], before, asked: t.paths('app/row/films?after=c1').length, cards: t.cardsIn(0).length };
+  },
+  // A Home that did not load says so and tries again; an empty library says what to do.
+  async states() {
+    let tries = 0;
+    const t = await homeOpened({ answer: () => (tries++ ? { rows: [] } : [500, { ok: false }]) });
+    const failed = { said: t.text('.tvh-msg')[0], focused: t.focusedRef() };
+    t.key(OK);
+    await t.step(50);
+    return { failed, empty: t.text('.tvh-msg')[0], errors: t.errors };
+  },
+  // From a lower row Back comes to the first row; then it asks to leave.
+  async back() {
+    const t = await homeOpened();
+    t.key(RIGHT);
+    await t.step(20);
+    t.key(DOWN);
+    await t.step(20);
+    t.key(DOWN);
+    await t.step(20);
+    const low = t.focusedRef();
+    t.key(BACK);
+    await t.step(50);
+    const out = { low, back: t.focusedRef(), dialog: t.find('.tvx-dlg').length, top: t.win.TV.screen.top() };
+    t.key(BACK);
+    await t.step(50);
+    out.then = t.find('.tvx-dlg').length;
+    return out;
+  },
+  // Ten minutes with no key dims Home and drifts it each minute; the first key only wakes it.
+  async rest() {
+    const t = await homeOpened();
+    const looks = () => t.appDoc.documentElement.className.split(' ').filter((c) => /^tv-(rest|d\d)$/.test(c)).join(' ');
+    await t.step(599000);
+    const before = looks();
+    await t.step(2000);
+    const dimmed = looks();
+    await t.step(60000);
+    const drifted = looks();
+    t.key(RIGHT);
+    await t.step(20);
+    const woke = { look: looks(), focused: t.focusedRef() };
+    t.key(RIGHT);
+    await t.step(20);
+    return { before, dimmed, drifted, woke, moved: t.focusedRef() };
+  },
+};
 
 const scenarios = {
   async app(name, arg) { return APP[name](arg); },
@@ -2314,6 +2459,8 @@ const scenarios = {
     return out;
   },
 };
+
+scenarios.home = (name, arg) => HOME[name](arg);
 
 scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => {
   process.stdout.write(JSON.stringify(out));
