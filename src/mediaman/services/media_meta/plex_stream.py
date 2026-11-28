@@ -113,6 +113,9 @@ _POOL_MAXSIZE = 32
 # are few per stream and per user, and far fewer than the threads in all. A player reads one or
 # two ahead.
 MAX_READS_PER_STREAM = 2
+# A TV reading with a ticket may ask for each segment twice, as an AirPlay TV does: at the player's
+# limit its second read would wait on its first, and the sound stalls.
+MAX_TV_READS_PER_STREAM = 2 * MAX_READS_PER_STREAM
 MAX_READS_PER_USER = MAX_READS_PER_STREAM * MAX_STREAMS_PER_USER
 MAX_READS_TOTAL = 16
 # The whole of a segment read; the read timeout alone would let a trickling body hold its slot.
@@ -182,6 +185,11 @@ _CONTENT_TYPES = {
 
 class StreamGone(Exception):
     """The stream is unknown, belongs to someone else, or was stopped or reaped."""
+
+
+class StreamStopped(StreamGone):
+    """The stream was stopped on purpose, from any device: unlike one mediaman lost as it
+    restarted, it is not to be opened again unasked."""
 
 
 class StreamReplaced(StreamGone):
@@ -513,6 +521,9 @@ class StreamManager:
         # stream id -> (when a newer start of its item dropped it, its user and item, that start),
         # kept as long as a viewing.
         self._replaced: dict[str, tuple[float, tuple[str, str], int]] = {}
+        # stream id -> (when it was stopped on purpose, its user), kept as long as a viewing. In
+        # memory alone, as a restart, which forgets it, is what may be gone on from.
+        self._stopped: dict[str, tuple[float, str]] = {}
         # (user and item, start) of each start not yet through -> (its page, when it was asked for).
         self._opening: dict[tuple[tuple[str, str], int], tuple[str, float]] = {}
         self._starting: set[_Start] = set()
@@ -832,7 +843,8 @@ class StreamManager:
             if (
                 len(self._reads) >= MAX_READS_TOTAL
                 or sum(r.user == read.user for r in self._reads) >= MAX_READS_PER_USER
-                or sum(r.stream_id == read.stream_id for r in self._reads) >= MAX_READS_PER_STREAM
+                or sum(r.stream_id == read.stream_id for r in self._reads)
+                >= (MAX_TV_READS_PER_STREAM if read.by_tv else MAX_READS_PER_STREAM)
             ):
                 raise TooManyReads("too many segments are being read")
             self._reads.add(read)
@@ -917,6 +929,8 @@ class StreamManager:
             return StreamReplaced(
                 "a newer stream of the item replaced this one", self._playing_page(item)
             )
+        if self._stopped.get(stream_id, (0.0, ""))[1] == user:
+            return StreamStopped("the stream was stopped")
         return StreamGone("stream is gone")
 
     def peek(self, stream_id: str, user: str) -> StreamInfo:
@@ -1000,8 +1014,18 @@ class StreamManager:
             return self._info(stream, stream.last_access)
 
     def stop(self, stream_id: str, user: str) -> None:
+        """Stop the stream, and mark it stopped on purpose; one the reaper stopped is marked too."""
         with self._lock:
+            now = self._clock()
             stream = self._streams.get(stream_id)
+            known = stream if stream is not None else self._reaped.get(stream_id, (0.0, None))[1]
+            if known is not None and known.user == user:
+                self._stopped = {
+                    sid: kept
+                    for sid, kept in self._stopped.items()
+                    if now - kept[0] <= VIEWING_KEEP_SECONDS
+                }
+                self._stopped[stream_id] = (now, user)
             if stream is None or stream.user != user:
                 raise StreamGone("stream is gone")
             del self._streams[stream_id]
