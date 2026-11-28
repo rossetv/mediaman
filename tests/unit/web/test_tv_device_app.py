@@ -378,6 +378,13 @@ def test_the_tv_sets_the_chosen_persons_playback_settings(tv, home, conn):
     assert tv.post("settings", {"auto_skip": "no"}).status_code == 422
 
 
+def test_an_empty_settings_post_changes_nothing_and_returns_the_current_values(tv, home, conn):
+    tv.post("settings", {"auto_skip": False})
+    resp = tv.post("settings", {})
+    assert resp.json() == {"ok": True, "auto_skip": False, "reduce_loud": False}
+    assert track_choices.skips_on_tv(conn, "amy") is False
+
+
 # ── type on your phone ──
 
 
