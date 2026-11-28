@@ -1787,6 +1787,21 @@ def test_subtitles_and_quality_restart_the_picture_where_it_is(tv, home, amy, pl
     assert _tv_of(amy, home)["play"]["quality"] == "low"
 
 
+def test_subtitles_plex_refuses_leave_the_film_playing_on_from_the_same_place(tv, home, amy, plex):
+    _play(amy, home)
+    tv.poll("paused", 70)
+    plex.subtitle_decision = "transcode"
+    resp = _command(amy, home, "subtitles", subtitle="31")
+    assert (resp.status_code, resp.json()["error"]) == (409, "track_unavailable")
+    play = tv.poll()["play"]
+    assert (play["state"], play["start_s"], play["paused"], play["subtitle"]) == (
+        "loading",
+        70,
+        True,
+        None,
+    )
+
+
 def test_only_a_change_made_while_paused_is_loaded_paused(tv, home, amy, clock):
     def started_paused(begin) -> bool:
         assert begin.status_code == 200, begin.text

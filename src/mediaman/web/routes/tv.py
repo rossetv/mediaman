@@ -937,7 +937,6 @@ def _carry_on(
     if over and what == "restart":
         return _refusal(NotPlaying())
     renewed = what == "again" and paused
-    was_paused = play.state == "paused" or (play.paused and play.state in ("starting", "loading"))
     return _start_on(
         request,
         held,
@@ -947,13 +946,88 @@ def _carry_on(
         # What nobody pressed must not take the title from where it was asked for since.
         asked_s=0 if pressed else players.now() - play.asked,
         over=play.id,
-        paused=was_paused if what == "restart" else renewed,
+        paused=_was_paused(play) if what == "restart" else renewed,
         renewed=renewed,
         pressed=pressed,
         asked_by=asked_by,
         asker=asker,
         via=play.via,
     )
+
+
+def _was_paused(play: Play) -> bool:
+    return play.state == "paused" or (play.paused and play.state in ("starting", "loading"))
+
+
+def _change_play(
+    request: Request,
+    held: repo.Tv,
+    play_id: str | None,
+    change: Callable[[Play], Choice],
+    *,
+    asker: str,
+    asked_by: str | None = None,
+) -> int | Response:
+    """Start what plays again with its tracks or quality changed; the command's id, or the refusal.
+
+    Where the change does not start, what played starts again as it was, from the same place, and
+    the refusal says so with ``kept`` and the id of the play that goes on.
+    """
+    players, key = get_players(), held.token_hash or ""
+    try:
+        was = players.current(key, play_id)
+    except (NotPlaying, Stale) as exc:
+        return _refusal(exc)
+    done = _carry_on(
+        request,
+        held,
+        "restart",
+        was.id,
+        pressed=True,
+        change=lambda _: change(was),
+        asked_by=asked_by,
+        asker=asker,
+    )
+    if not isinstance(done, Response):
+        return done
+    try:
+        failed = players.current(key)
+    except NotPlaying:
+        return done
+    # Refused before it began, or something else started meanwhile: what played is as it was.
+    if failed.id == was.id or failed.state != "failed":
+        return done
+    again = _start_on(
+        request,
+        replace(held, owner=was.user, owner_id=was.user_id),
+        was.rating_key,
+        was.choice,
+        start_s=was.position_s,
+        over=failed.id,
+        paused=_was_paused(was),
+        asked_by=asked_by,
+        asker=asker,
+        via=was.via,
+    )
+    if isinstance(again, Response):
+        return done
+    logger.info("tv %d: a change Plex would not play gave way to what played", held.id)
+    try:
+        going_on = players.current(key).id
+    except NotPlaying:
+        return done
+    return respond_err(_error_of(done), status=done.status_code, kept=True, play_id=going_on)
+
+
+def _phone_subtitles(play: Play, subtitle: str | None) -> Choice:
+    """The choice a phone's subtitles ask for, from *play*.
+
+    A phone changes the audio by keeping it for the title, then asking for the subtitles that
+    play: the person's choice for the title plays then. Subtitles changed keep this play's audio.
+    """
+    playing = play.tracks.get("subtitle")
+    same = subtitle == playing or (subtitle in (None, "off") and playing is None)
+    return replace(play.choice, subtitle=subtitle, audio=None if same else play.choice.audio)
 
 
 def _start_next(
@@ -1377,13 +1451,11 @@ def _run(
         quality = body.quality
         if quality is None:
             return missing
-        return _carry_on(
+        return _change_play(
             request,
             held,
-            "restart",
             body.play_id,
-            pressed=True,
-            change=lambda c: replace(c, quality=quality),
+            lambda play: replace(play.choice, quality=quality),
             asked_by=asked_by,
             asker=asker,
         )
@@ -1391,14 +1463,11 @@ def _run(
         # An explicit null clears the TV's own choice, so the person's stored one plays again.
         if "subtitle" not in body.model_fields_set:
             return missing
-        return _carry_on(
+        return _change_play(
             request,
             held,
-            "restart",
             body.play_id,
-            pressed=True,
-            # The phone keeps its audio for the title before it asks: the choice plays.
-            change=lambda c: replace(c, subtitle=body.subtitle, audio=None),
+            lambda play: _phone_subtitles(play, body.subtitle),
             asked_by=asked_by,
             asker=asker,
         )
@@ -1628,23 +1697,26 @@ def device_tracks(request: Request, viewer: _DeviceViewer, body: _TracksBody) ->
     except (NotPlaying, Stale) as exc:
         return _refusal(exc)
     changes = {name: getattr(body, name) for name in sent}
+    done = _change_play(
+        request,
+        viewer.tv,
+        play.id,
+        lambda now: replace(now.choice, **changes),
+        asker=viewer.username,
+    )
+    if isinstance(done, Response):
+        return done
+    # Kept once it plays: a choice Plex would not play would fail every start after.
     if play.user == viewer.username:
         kept = set_tracks(
             request, play.rating_key, _TrackChoice(**changes), username=viewer.username
         )
         if kept.status_code != 200:
-            return kept
-    done = _carry_on(
-        request,
-        viewer.tv,
-        "restart",
-        body.play_id,
-        pressed=True,
-        change=lambda c: replace(c, **changes),
-        asker=viewer.username,
-    )
-    if isinstance(done, Response):
-        return done
+            logger.warning(
+                "tv %d: a track change plays but was not kept: %s",
+                viewer.tv.id,
+                kept.status_code,
+            )
     return respond_ok({"id": done})
 
 
