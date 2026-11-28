@@ -669,6 +669,19 @@ const scenarios = {
       await w.clock.advance(1000);
       out[name].again = { asked: asked.length, now: page.sender.now(), ended: w.tv.ended };
     }
+    // Stopped from another device: the server says so, and the TV is let go with nothing opened.
+    for (const how of ['save', 'error']) {
+      const s = world();
+      const stopped = await casting(s);
+      stopped.play.leave();
+      await s.clock.advance(1000);
+      let opened = 0;
+      stopped.replies['/api/cast/stream'] = () => { opened += 1; return Promise.resolve({ stream_id: 'st9', url: '/api/cast/t9/index.m3u8', duration_s: 3000 }); };
+      stopped.replies['/api/watch/progress'] = { status: 410, error: 'gone', data: { reason: 'stopped' } };
+      if (how === 'error') s.tv.media[0].say('IDLE', { idleReason: 'ERROR' });
+      await s.clock.advance(11000);
+      out['stopped ' + how] = { opened, now: stopped.sender.now(), ended: s.tv.ended };
+    }
     // mediaman that does not come back in time: it is let go.
     const w = world();
     const page = await casting(w);

@@ -284,6 +284,45 @@ def test_a_poster_is_refused_alike_for_a_made_up_an_ended_and_a_posterless_ticke
         assert resp.headers == never.headers
 
 
+def _progress(client, stream_id: str):
+    return client.post(
+        "/api/watch/progress", json={"stream_id": stream_id, "position_s": 5, "played_s": 1}
+    )
+
+
+def test_a_cast_stopped_from_another_device_is_said_to_be_stopped(alice, conn):
+    started = _cast(alice)
+    phone = TestClient(alice.app, headers=dict(alice.headers))
+    phone.cookies.set("session_token", create_session(conn, "alice"))
+    assert phone.post(f"/api/watch/stream/{started['stream_id']}/stop").status_code == 204
+    resp = _progress(alice, started["stream_id"])
+    assert resp.status_code == 410
+    assert (resp.json()["error"], resp.json().get("reason")) == ("gone", "stopped")
+
+
+def test_a_cast_stopped_after_the_reaper_ended_it_is_still_said_to_be_stopped(alice, clock):
+    started = _cast(alice)
+    _reaped(alice, None, clock, started)
+    alice.post(f"/api/watch/stream/{started['stream_id']}/stop")
+    assert _progress(alice, started["stream_id"]).json().get("reason") == "stopped"
+
+
+def test_a_cast_lost_in_a_restart_or_to_the_reaper_is_only_gone(alice, clock, monkeypatch):
+    reaped = _cast(alice, "101")
+    _reaped(alice, None, clock, reaped)
+    lost = _cast(alice, "102")
+    alice.post(f"/api/watch/stream/{lost['stream_id']}/stop")
+    restarted = StreamManager(lambda: (PLEX_URL, TOKEN), session=FakePlex(), clock=clock)
+    for stream_id, manager in (
+        (reaped["stream_id"], plex_stream.get_stream_manager()),
+        (lost["stream_id"], restarted),
+    ):
+        monkeypatch.setattr(plex_stream, "_manager", manager)
+        resp = _progress(alice, stream_id)
+        assert (resp.status_code, resp.json()["error"]) == (410, "gone")
+        assert "reason" not in resp.json()
+
+
 def test_starting_needs_a_session_and_is_not_open_to_other_origins(alice, tv):
     assert _start(tv).status_code == 401
     assert "access-control-allow-origin" not in _start(alice).headers
