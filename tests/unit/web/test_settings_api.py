@@ -465,8 +465,8 @@ class TestSettingsPutPersistsEveryDeclaredKey:
         self, app_factory, authed_client, conn
     ):
         """A save is laid over what another page stored, so the page cannot tell the outcome alone."""
-        movies = {"path": "/media/movies", "threshold": 85}
-        anime = {"path": "/media/anime", "threshold": 90}
+        movies = {"path": "/srv/movies", "threshold": 85}
+        anime = {"path": "/srv/anime", "threshold": 90}
         insert_settings(conn, plex_libraries='["1", "4"]', disk_thresholds=json.dumps({"4": anime}))
         client = _client(app_factory, authed_client, conn)
         payload = {
@@ -486,12 +486,33 @@ class TestSettingsPutPersistsEveryDeclaredKey:
         """disk_thresholds (nested {lib_id: {path, threshold}}) round-trips."""
         payload = {
             "disk_thresholds": {
-                "1": {"path": "/media/movies", "threshold": 85},
-                "2": {"path": "/media/anime", "threshold": 90},
+                "1": {"path": "/srv/movies", "threshold": 85},
+                "2": {"path": "/srv/anime", "threshold": 90},
             }
         }
         data = self._put_and_get(app_factory, authed_client, conn, payload)
         assert data.get("disk_thresholds") == payload["disk_thresholds"]
+
+    def test_put_refuses_a_threshold_whose_disk_cannot_be_read(
+        self, app_factory, authed_client, conn, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(tmp_path))
+        gone = str(tmp_path / "gone")
+        client = _client(app_factory, authed_client, conn)
+
+        resp = client.put(
+            "/api/settings",
+            json={"disk_thresholds": {"1": {"path": gone, "threshold": 80}}, "grace_days": 20},
+        )
+
+        assert resp.status_code == 422
+        [refused] = resp.json()["detail"]
+        assert refused["loc"] == ["body", "dt-path-1"]
+        assert gone in refused["text"]
+        stored = client.get("/api/settings").json()
+        assert not stored.get("disk_thresholds") and stored.get("grace_days") != 20
+        ok = {"1": {"path": str(tmp_path), "threshold": 80}}
+        assert client.put("/api/settings", json={"disk_thresholds": ok}).status_code == 200
 
     @staticmethod
     def _put_thresholds(client):
@@ -506,8 +527,8 @@ class TestSettingsPutPersistsEveryDeclaredKey:
         self, app_factory, authed_client, conn
     ):
         """A library without a threshold is always scanned, so a save may not lose one."""
-        movies = {"path": "/media/movies", "threshold": 85}
-        anime = {"path": "/media/anime", "threshold": 90}
+        movies = {"path": "/srv/movies", "threshold": 85}
+        anime = {"path": "/srv/anime", "threshold": 90}
         put = self._put_thresholds(_client(app_factory, authed_client, conn))
         put({"1": movies})
         both = put({"2": anime})
@@ -575,9 +596,9 @@ class TestSettingsPutPersistsEveryDeclaredKey:
     def test_put_removes_a_threshold_that_was_cleared(
         self, app_factory, authed_client, conn, cleared
     ):
-        kept = {"path": "/media/anime", "threshold": 90}
+        kept = {"path": "/srv/anime", "threshold": 90}
         put = self._put_thresholds(_client(app_factory, authed_client, conn))
-        put({"1": {"path": "/media/movies", "threshold": 85}, "2": kept})
+        put({"1": {"path": "/srv/movies", "threshold": 85}, "2": kept})
         assert put({"1": cleared}) == {"2": kept}
 
     def test_put_rejects_unknown_key_with_422(self, app_factory, authed_client, conn):

@@ -18,6 +18,7 @@ from datetime import UTC, datetime
 from mediaman.core.audit import CLI_UNLOCK, UNSIGNED_ACTIONS
 from mediaman.web.history_text import (
     HIDDEN,
+    LIBRARY_ACTIONS,
     SECRET_KEY_RE,
     hide_emails,
     redact_text,
@@ -138,8 +139,8 @@ def _security_summary(event: str, body: dict[str, object] | None, actor: str | N
 
 
 def _media_summary(action: str, detail: str, space_impact: str) -> str:
-    if action == "library_left_out":
-        reason = detail.rpartition("was not scanned: ")[2]
+    if action in LIBRARY_ACTIONS:
+        reason = detail.rpartition("was not scanned: ")[2].rpartition("was scanned anyway: ")[2]
         if reason.startswith("its disk limit"):
             return "Check its disk limit in Settings"
         return reason[:1].upper() + reason[1:]
@@ -363,7 +364,7 @@ def own_item(item: dict[str, object], username: str) -> dict[str, object]:
         "title": title,
         "line_title": title,
         "detail": "",
-        "summary": "" if security or item["action"] == "library_left_out" else item["summary"],
+        "summary": "" if security or item["action"] in LIBRARY_ACTIONS else item["summary"],
         "actor": username,
         "ip": item["ip"] if security else None,
         "fields": fields,

@@ -269,7 +269,13 @@ _GROUPED = {
     "sign_ins": ["sec:session.revoke_one", "sec:password.weak_detected", "sec:plex.link_started"],
     "people": ["sec:user.created", "sec:user.delete.rate_limited", "sec:user.unlocked"],
     "settings": ["sec:settings.write.throttled", "sec:aes.canary_failed"],
-    "scans": ["sec:scan.cleared", "sec:library.sync.failed", "library_left_out", "scanned"],
+    "scans": [
+        "sec:scan.cleared",
+        "sec:library.sync.failed",
+        "library_left_out",
+        "library_disk_unread",
+        "scanned",
+    ],
     "newsletter": ["sec:newsletter.sent", "sec:subscriber.opted_out"],
 }
 

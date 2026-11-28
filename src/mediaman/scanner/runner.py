@@ -274,7 +274,7 @@ def _filter_libraries_by_disk(
 
     Neither holds one whose disk usage is below its threshold, unless *ignore_usage*. A library with
     no threshold, a threshold of 0, or any OSError from ``get_disk_usage`` is
-    scanned (fail open). One whose threshold cannot be read is left out:
+    scanned (fail open); a disk that cannot be read is told in the history. One whose threshold cannot be read is left out:
     scanning it may schedule what the threshold was set to keep.
     """
     raw = repository.read_setting(conn, "disk_thresholds")
@@ -297,14 +297,6 @@ def _filter_libraries_by_disk(
         title = lib_titles.get(lib_id, lib_id)
         try:
             limit = read_disk_threshold(thresholds.get(lib_id))
-            if limit is None or ignore_usage:
-                filtered.append(lib_id)
-                continue
-            usage = shutil.disk_usage(limit.path)
-        except OSError:
-            logger.warning("Disk check failed for library '%s' — scanning anyway", title)
-            filtered.append(lib_id)
-            continue
         except ValueError:
             logger.warning(
                 "Invalid disk threshold %r for library '%s' — not scanning it",
@@ -312,6 +304,21 @@ def _filter_libraries_by_disk(
                 title,
             )
             left_out.append(lib_id)
+            continue
+        if limit is None or ignore_usage:
+            filtered.append(lib_id)
+            continue
+        try:
+            usage = shutil.disk_usage(limit.path)
+        except OSError:
+            logger.warning("Disk check failed for library '%s' — scanning anyway", title)
+            log_audit(
+                conn,
+                _LIBRARY_AUDIT_ID + lib_id,
+                "library_disk_unread",
+                f"Plex library '{title}' was scanned anyway: couldn't read the disk at {limit.path}",
+            )
+            filtered.append(lib_id)
             continue
 
         current_pct = (usage.used / usage.total * 100) if usage.total > 0 else 0
