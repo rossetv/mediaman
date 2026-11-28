@@ -32,6 +32,9 @@ from mediaman.services.rate_limit import get_client_ip
 from mediaman.services.rate_limit.instances import (
     POSTER_PUBLIC_LIMITER as _POSTER_PUBLIC_LIMITER,
 )
+from mediaman.services.rate_limit.instances import (
+    POSTER_SIGNED_LIMITER as _POSTER_SIGNED_LIMITER,
+)
 from mediaman.web.auth.middleware import get_optional_admin
 from mediaman.web.repository.watch_library import is_poster_key_allowed, scanned_library_ids
 from mediaman.web.routes.poster.cache import (
@@ -96,14 +99,14 @@ def _authenticate_poster_request(
     cap since the auth layer already bounds them.
     """
     if admin is None:
-        if not _POSTER_PUBLIC_LIMITER.check(get_client_ip(request)):
+        signed = False
+        if sig and len(sig) <= 4096 and _validate_rating_key(rating_key):
+            poster_payload = validate_poster_token(sig, secret_key)
+            signed = poster_payload is not None and poster_payload.get("rk") == rating_key
+        limiter = _POSTER_SIGNED_LIMITER if signed else _POSTER_PUBLIC_LIMITER
+        if not limiter.check(get_client_ip(request)):
             return Response(status_code=429)
-        if not sig or len(sig) > 4096:
-            return Response(status_code=401)
-        if not _validate_rating_key(rating_key):
-            return Response(status_code=401)
-        poster_payload = validate_poster_token(sig, secret_key)
-        if poster_payload is None or poster_payload.get("rk") != rating_key:
+        if not signed:
             return Response(status_code=401)
     else:
         if not _validate_rating_key(rating_key):
@@ -128,8 +131,9 @@ def proxy_poster(
 
     Needs an admin session or a valid HMAC signature in ?sig=. The 401 comes before any
     rating_key validity or existence check, so the endpoint is no oracle for enumerating
-    rating keys. Unauthenticated (signed-URL) callers are also rate-limited per /24 (IPv4)
-    or /64 (IPv6) at 60 req/min so a leaked URL cannot amplify bandwidth.
+    rating keys. Unauthenticated callers are also rate-limited per /24 (IPv4) or /64 (IPv6):
+    60 req/min without a valid signature, 600 with one, so a mail opened again and again
+    keeps its posters and a leaked URL still cannot amplify bandwidth.
     """
     config = request.app.state.config
     auth_err = _authenticate_poster_request(request, rating_key, sig, admin, config.secret_key)

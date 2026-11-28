@@ -113,8 +113,8 @@ def _load_scheduled_items(
     pending-token rows otherwise. An item whose library is not selected in Settings is not
     leaving, so it has no card.
 
-    Sorted oldest first; items with a corrupt timestamp (added_days_ago None) sort last
-    as unknown age rather than as most recent.
+    Sorted by days left, then oldest added first; within a day an item with a corrupt
+    added timestamp (added_days_ago None) sorts last as unknown age.
     """
     due = "sa.notified=0" if mark_notified else "sa.token_used=0"
     # rationale: the interpolated conditions are fixed strings
@@ -130,14 +130,12 @@ def _load_scheduled_items(
 
     items = [_build_scheduled_card(row, now, base_url, secret_key) for row in rows]
 
-    # Sort oldest-first; items with None added_days_ago (corrupt timestamp)
-    # sort to the end (key=-1) rather than mapping to 0 which would silently
-    # promote them to "most recent".
-    def _sort_key(x: ScheduledNewsletterItem) -> int:
+    # An unreadable added date sorts after every real one rather than as most recent.
+    def _sort_key(x: ScheduledNewsletterItem) -> tuple[int, int]:
         v = x.get("added_days_ago")
-        return v if v is not None else -1
+        return (x["days_left"], -v if v is not None else 1)
 
-    items.sort(key=_sort_key, reverse=True)
+    items.sort(key=_sort_key)
     return items
 
 

@@ -1116,7 +1116,9 @@
   function markPin() {
     Z.segs.forEach(function (b) { b.setAttribute('aria-pressed', pinned && b.getAttribute('data-k') === act ? 'true' : 'false'); });
     var pin = Z.stage.querySelector('.space-layer:not([inert]) .space-pin');
-    if (pin) pin.textContent = pinned ? 'Pinned' : 'Click to pin';
+    var seg = segOf(act);
+    var keyed = seg && seg === document.activeElement && seg.matches(':focus-visible');
+    if (pin) pin.textContent = pinned ? 'Pinned' : keyed ? 'Press Enter to pin' : 'Click to pin';
   }
 
   function figure(k) {
