@@ -1038,3 +1038,10 @@ def test_a_failed_test_names_the_service_once_for_a_screen_reader() -> None:
 
 def test_a_finished_save_tells_the_newsletter_panel() -> None:
     assert _run("savedTellsNewsletter") == {"told": 1}
+
+
+def test_a_path_whose_disk_cannot_be_read_is_marked_with_the_servers_words_until_edited() -> None:
+    out = _run("unreadDiskPath")
+    text = "Couldn\u2019t read the disk at /gone. Check the path."
+    assert (out["says"], out["invalid"], out["reason"]) == (text, "true", text)
+    assert out["afterEdit"] == {"invalid": None, "reason": None}

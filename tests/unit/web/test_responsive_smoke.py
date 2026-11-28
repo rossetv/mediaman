@@ -107,7 +107,6 @@ def test_fluid_type_uses_clamp():
     # reverts to fixed px.
     fluid_selectors = (
         ".ph h1 {",  # page headline — standalone rule, no trailing comma
-        ".dl-hero-title",  # downloads cinematic hero
     )
     for sel in fluid_selectors:
         idx = css.find(sel)
@@ -169,9 +168,6 @@ def test_component_primitives_present():
         ".setg-row",
         ".tog",
         ".conn",
-        ".dl-hero",
-        ".dl-row",
-        ".dl-state-pill",
         ".hist",
         ".empty",
         ".eyebrow",

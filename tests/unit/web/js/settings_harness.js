@@ -1817,6 +1817,22 @@ const scenarios = {
     return { refused, sent: await p.save(), on: p.on() };
   },
 
+  // A path whose disk the server cannot read: the field is marked with the server's words, until edited.
+  async unreadDiskPath() {
+    const p = await openLibraries(plexLists(1), { selectedLibs: ['1'], diskThresholds: {} });
+    const text = 'Couldn\u2019t read the disk at /gone. Check the path.';
+    p.reply = () => Promise.reject({ status: 422, data: { error: 'disk_path_unreadable', message: text,
+      detail: [{ loc: ['body', 'dt-path-1'], msg: 'disk could not be read', text }] } });
+    p.type(1, '/gone', '80');
+    await p.save();
+    const path = p.input(1, 'path');
+    const reason = () => { const r = p.h.doc.getElementById('dt-path-1-refused'); return r ? r.textContent : null; };
+    const out = { says: p.status.textContent, invalid: path.getAttribute('aria-invalid'), reason: reason() };
+    p.type(1, '/media', '80');
+    out.afterEdit = { invalid: path.getAttribute('aria-invalid'), reason: reason() };
+    return out;
+  },
+
   // The server lays a save over what another page has stored since; this page then shows and keeps that too.
   async mergedReply() {
     const p = await openLibraries(plexLists(1, 2, 3, 4), {

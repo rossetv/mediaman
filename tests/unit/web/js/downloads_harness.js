@@ -66,22 +66,6 @@ class El {
   removeEventListener(t, fn) { this.listeners[t] = (this.listeners[t] || []).filter((f) => f !== fn); }
   // what the browser sends when a transition or animation on this element ends
   emit(t, extra) { (this.listeners[t] || []).slice().forEach((f) => f({ target: this, ...extra })); }
-  // a layout read: a transform set before it is where a slide starts, and a height set before it
-  // is where a fold eases from
-  get offsetHeight() { if (this.style.transform) this.slideStart = this.style.transform; this.laidHeight = this.style.height; return this.hidden ? 0 : this.style.height ? parseFloat(this.style.height) : 50; }
-  // A queue row stands 100px tall, and 43px more while its search line shows, or where a fold
-  // under way starts from; rows stack.
-  get rowHeight() {
-    if (this.classList.contains('dl-fold') && this.laidHeight) return parseFloat(this.laidHeight);
-    return 100 + (this.querySelectorAll('[data-v="search-hint"]').some((h) => !h.hidden) ? 43 : 0); }
-  getBoundingClientRect() {
-    const p = this.parentNode;
-    if (!p || p.id !== 'dl-queue-list') return { height: this.offsetHeight, top: 0 };
-    const above = p.children.slice(0, p.children.indexOf(this));
-    const shift = /translateY\((-?[\d.]+)px\)/.exec(this.style.transform || '');
-    return { height: this.rowHeight, top: above.reduce((sum, r) => sum + r.rowHeight, 0) + (shift ? Number(shift[1]) : 0) };
-  }
-  get nextElementSibling() { const p = this.parentNode; return p ? p.children[p.children.indexOf(this) + 1] || null : null; }
   closest(sel) { let e = this; while (e && e.matches) { if (e.matches(sel)) return e; e = e.parentNode; } return null; }
   all() { return this.children.flatMap((c) => [c, ...c.all()]); }
   matches(sel) {
@@ -109,19 +93,16 @@ function build(pollGet) {
     getElementById: (id) => root.all().find((e) => e.id === id) || null,
   };
   const root = new El('div', doc);
-  root.setAttribute('id', 'dl-root');
   const ctx = {
     document: doc, console, JSON, Array, Object, String, Math, Promise, AbortController,
     setTimeout: (fn) => { fn.tid = ++ctx.timerSeq; ctx.timers.push(fn); return fn.tid; },
     clearTimeout: (id) => { ctx.timers = ctx.timers.filter((f) => f.tid !== id); }, timerSeq: 0, CustomEvent: class {},
     timers: [], MM: {}, MM_API: pollGet, reduce: false,
     matchMedia: () => ({ matches: ctx.reduce }),
-    getComputedStyle: (e) => ({ opacity: e.style.opacity || '1', paddingTop: '0px', paddingBottom: '0px', marginTop: '0px', marginBottom: '0px' }),
   };
   ctx.window = ctx; ctx.MM.api = { get: pollGet };
   vm.createContext(ctx);
   const load = (f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx);
-  doc.getElementById = (id) => (id === 'dl-root' ? root : root.all().find((e) => e.id === id) || null);
   return { ctx, doc, root, load, listeners, fire: (t, e) => (listeners[t] || []).forEach((f) => f({ preventDefault() {}, ...e })) };
 }
 

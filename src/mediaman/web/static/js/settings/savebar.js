@@ -456,7 +456,7 @@
       return data.detail.map(function (d) {
         var loc = Array.isArray(d.loc) ? d.loc.filter(function (p) { return p !== 'body'; }) : [];
         if (!loc.length || typeof loc[0] !== 'string') return 'Save failed — try again.';
-        return fieldError(loc[0], String(d.msg || ''));
+        return d.text || fieldError(loc[0], String(d.msg || ''));
       }).filter(function (line, i, all) { return all.indexOf(line) === i; }).join(' ');
     }
     if (data && typeof data.detail === 'string') return data.detail;

@@ -135,7 +135,7 @@
   --rgba-danger-bg: rgba(255,69,58,.12);
 
   /* Warning (yellow) chip background — .pill--queued and
-     .dl-state-searching. .18 matches the chip-pill convention used across
+     .dl-state--queued. .18 matches the chip-pill convention used across
      the orange/purple/yellow semantic tints. */
   --rgba-warning-bg: rgba(255,214,10,.18);
 

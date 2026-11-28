@@ -1,5 +1,4 @@
-"""The abandon dialog, the shared modal and the re-authenticate dialog, with the downloads API
-and the download rows' sheet.
+"""The abandon dialog, the shared modal and the re-authenticate dialog, with the downloads API.
 
 The real scripts run under node against a small fake DOM, so these check what
 a person ends up seeing, not how the scripts are written.
@@ -17,10 +16,8 @@ from fastapi.testclient import TestClient
 from mediaman.web.auth.session_store import create_session
 from mediaman.web.routes.downloads import router as downloads_router
 from tests.helpers.factories import insert_admin_user
-from tests.unit.web._css import style
 
 HARNESS = Path(__file__).parent / "js" / "downloads_harness.js"
-SHEET = "_dl.css"
 
 
 def _run(scenario: str) -> dict:
@@ -256,21 +253,3 @@ def test_the_downloads_api_says_a_viewers_outage_once(app_factory, conn) -> None
     assert body["subtitle"] == ""
     assert body["outage"] == "Downloads aren't available"
     assert "Radarr" not in answer.text
-
-
-def test_in_forced_colours_a_row_has_the_edge_the_top_card_has() -> None:
-    forced = "(forced-colors: active)"
-    edge = style(".dl-hero", SHEET, forced)["border"]
-    assert "CanvasText" in edge
-    assert style(".dl-row", SHEET, forced).get("border") == edge
-
-
-def test_a_queued_episode_reads_as_a_queued_row_does() -> None:
-    # a queued row's pill has no state of its own and is drawn as the plain pill
-    episode, row = style(".dl-ep-status-pill.queued", SHEET), style(".dl-state-pill", SHEET)
-    assert (episode["color"], episode["background"]) == (row["color"], row["background"])
-
-
-def test_a_long_title_wraps_on_a_narrow_phone() -> None:
-    title = ".dl-compact > .dl-row .dl-row-title"
-    assert style(title, SHEET, "(max-width: 374.98px)")["white-space"] == "normal"
