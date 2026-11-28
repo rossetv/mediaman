@@ -3,8 +3,10 @@
  *
  * tv.js keeps the player and its keys. It asks TV.tracks.can(play, viewer) whether to offer the
  * panel, and opens it with TV.tracks.open(play, viewer, closed), which answers
- * {id, key(action), has(node), close()}: while it is open tv.js hands it 'up', 'down', 'left',
- * 'right', 'ok' and 'back', and `closed()` is called once, as it goes. It sits in tv.js's notes
+ * {id, kept, key(action), has(node), close(), busy()}: while it is open tv.js hands it 'up',
+ * 'down', 'left', 'right', 'ok' and 'back', and `closed()` is called once, as it goes. busy() is
+ * true while a change is asked for; where Plex refused it, `id` becomes the play that goes on and
+ * `kept` is true until tv.js has it, so that the panel stays as the picture starts again. It sits in tv.js's notes
  * layer (#k), which tv.js scales to the window on every browser.
  *
  * A change goes to /api/tv/device/tracks and restarts the picture where it is. On a play someone
@@ -45,9 +47,11 @@
     return list && list.length ? list : [];
   }
 
-  /* Its name, and a line on what sets it apart from others of the same language. */
+  /* Its name, and a line on what sets it apart from others of the same language. A track Plex
+     gives no name is named by its language, where it has one. */
   function about(track, audio) {
-    var name = track.label || track.language_name || track.title || (audio ? 'Audio' : 'Subtitles');
+    var unnamed = /^Track \d+$/.test(track.label || '');
+    var name = (unnamed && track.language_name) || track.label || track.language_name || track.title || (audio ? 'Audio' : 'Subtitles');
     var more = [];
     if (track.title && track.title !== name) more.push(track.title);
     if (audio && CHANNELS[track.channels]) more.push(CHANNELS[track.channels]);
@@ -57,14 +61,9 @@
     return [name, more.join(' · ')];
   }
 
-  /* A person as the TV names them: their display name where there is one, else their username,
-     capitalised. */
-  function named(person) {
-    var name = String(person.display_name || person.name);
-    return name.charAt(0).toUpperCase() + name.slice(1);
-  }
-  function whose(person) {
-    var name = named(person);
+  /* A person by their name as the rest of the TV writes it. */
+  function whose(name) {
+    name = String(name);
     return name + (/s$/i.test(name) ? '’' : '’s');
   }
 
@@ -126,8 +125,8 @@
     var own = viewer && viewer.name === play.by;
     var series = play.season !== null && play.season !== undefined;
     var line = box.appendChild(element('p', 'tk-k', own ?
-      whose(viewer) + ' choice, kept for ' + (series ? 'every episode of ' : '') + play.title + '.' :
-      'For this play only.' + (play.by ? ' ' + whose({ name: play.by }) + ' choices stay as they are.' : '')));
+      whose(viewer.name) + ' choice, kept for ' + (series ? 'every episode of ' : '') + play.title + '.' :
+      'For this play only.' + (play.by ? ' ' + whose(play.by) + ' choices stay as they are.' : '')));
     line.setAttribute('role', 'status');
 
     function anySelected(list) {
@@ -141,13 +140,25 @@
         for (var r = 0; r < items.length; r++) {
           var lit = c === col && r === at.row;
           items[r].node.className = 'tk-o' + (items[r].on ? ' on' : '') + (lit ? ' f' : '') + (lit && busy ? ' is-busy' : '');
-          if (lit && items[r].node.focus) items[r].node.focus({ preventScroll: true });
+          if (lit && items[r].node.focus) focusStill(items[r].node);
         }
-        // A browser that scrolls to what takes the focus all the same is put back: the list moves alone.
-        if (at.view.scrollTop) at.view.scrollTop = 0;
         // The focused option is kept in view, two from the top where the list goes on.
         var shift = Math.max(0, Math.min(at.row - 2, items.length - ROWS)) * ROW_PX;
         at.list.style.webkitTransform = at.list.style.transform = shift ? 'translateY(' + -shift + 'px)' : '';
+        // A fade at an edge with more beyond it.
+        at.view.className = 'tk-view' + (shift ? ' is-up' : '') + (shift < (items.length - ROWS) * ROW_PX ? ' is-down' : '');
+      }
+    }
+
+    /* A browser that scrolls to what takes the focus all the same, as those before preventScroll
+       do, is put back where it was: the list moves alone. */
+    function focusStill(node) {
+      var held = [];
+      for (var up = node.parentNode; up && up.nodeType === 1; up = up.parentNode) held.push([up, up.scrollTop, up.scrollLeft]);
+      node.focus({ preventScroll: true });
+      for (var n = 0; n < held.length; n++) {
+        if (held[n][0].scrollTop !== held[n][1]) held[n][0].scrollTop = held[n][1];
+        if (held[n][0].scrollLeft !== held[n][2]) held[n][0].scrollLeft = held[n][2];
       }
     }
 
@@ -173,7 +184,7 @@
         if (ok) return;
         var why = got.kept ? KEPT[item.kind] : WHY[got.error] || (status ? WHY.refused : WHY.silent);
         // What played goes on as a new play: a change picked next is for that one.
-        if (got.kept && got.play_id) playId = got.play_id;
+        if (got.kept && got.play_id) { playId = handle.id = got.play_id; handle.kept = true; }
         // The picture starting again may have closed the panel before the answer came.
         if (gone) { if (TV.toast) TV.toast(why); return; }
         say(why);
@@ -227,12 +238,13 @@
       closed();
     }
 
+    var handle = { id: play.play_id, kept: false, key: key, has: has, close: close, busy: function () { return busy; } };
     document.getElementById('k').appendChild(box);
     paint();
     // Drawn where it starts from first, so that it slides in.
     void box.offsetWidth;
     box.className = 'tk';
-    return { id: play.play_id, key: key, has: has, close: close };
+    return handle;
   }
 
   /* ── a phone takes the TV over ── */
@@ -246,7 +258,7 @@
     lastVia = play.via || null;
     // What the TV started, or what goes on from the same phone, needs no word.
     if (play.via === 'tv' || !play.by || !TV.toast || !(browsing || was === 'tv')) return;
-    TV.toast('<b>' + TV.esc(named({ name: play.by })) + '</b> sent <em>' + TV.esc(play.title) + '</em> from their phone', true);
+    TV.toast('<b>' + TV.esc(play.by) + '</b> sent <em>' + TV.esc(play.title) + '</em> from their phone', true);
   }
 
   if (window.MMTV) {

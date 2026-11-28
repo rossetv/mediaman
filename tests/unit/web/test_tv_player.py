@@ -68,10 +68,10 @@ def test_a_refused_change_answered_after_the_panel_went_is_said_all_the_same() -
 
 def test_the_panel_says_a_change_to_someone_elses_play_is_for_this_play_only() -> None:
     out = _run("whose")
-    assert out["other"] == "For this play only. Tobias’ choices stay as they are."
-    assert out["own"] == "Maren’s choice, kept for Glass Orchard."
-    # An episode's choice is kept for the whole show, under the name the person goes by.
-    assert out["episode"] == "Maren K’s choice, kept for every episode of Glass Orchard."
+    assert out["other"] == "For this play only. tobias’ choices stay as they are."
+    assert out["own"] == "maren’s choice, kept for Glass Orchard."
+    # An episode's choice is kept for the whole show; the name is written as everywhere on the TV.
+    assert out["episode"] == "maren’s choice, kept for every episode of Glass Orchard."
 
 
 def test_the_controls_go_while_the_panel_is_over_them() -> None:
@@ -110,7 +110,7 @@ def test_a_phone_taking_over_is_told_and_the_tv_comes_back_to_the_same_screen() 
     out = _run("takeover", "phone")
     assert out["during"]["toast"] == "tvx-toast on"
     assert out["during"]["said"] == (
-        "<b>Tobias</b> sent <em>Dune &#60;Part Two&#62;</em> from their phone"
+        "<b>tobias</b> sent <em>Dune &#60;Part Two&#62;</em> from their phone"
     )
     # The app's screens are out of the page while the film plays.
     assert out["during"]["page"] == "tv-page" and not out["during"]["up"]
@@ -120,3 +120,83 @@ def test_a_phone_taking_over_is_told_and_the_tv_comes_back_to_the_same_screen() 
 
 def test_a_film_the_tv_started_itself_brings_no_toast() -> None:
     assert _run("takeover", "tv")["during"]["toast"] == "tvx-toast"
+
+
+def test_back_hides_the_controls_then_stops_and_the_app_is_back_on_its_screen_and_card() -> None:
+    out = _run("backFromScreen")
+    assert out["before"] == "ov"
+    assert out["hid"] == {"ov": "ov hide", "asked": 0}
+    assert out["asked"] == ["stop"]
+    assert out["up"] and out["top"] == "detail" and out["refocused"] == out["focused"] == "d2"
+
+
+def test_back_from_a_phones_film_with_no_app_screen_opens_the_apps_home() -> None:
+    out = _run("backFromNowhere")
+    assert not out["left"] and out["asked"] == ["stop"]
+    assert out["up"] and out["top"] == "home"
+
+
+def test_back_on_a_tv_without_the_app_brings_the_controls_and_stops_nothing() -> None:
+    assert _run("backNoApp") == {"hidden": "ov hide", "shown": "ov", "asked": 0}
+
+
+@pytest.mark.parametrize("how", ["title", "ref"])
+def test_episodes_stops_the_episode_and_opens_its_shows_title_screen_once(how: str) -> None:
+    out = _run("episodes", how)
+    assert out["buttons"][-2:] == ["Episodes", "Stop"]
+    assert out["asked"] == ["stop"]
+    assert out["up"] and out["top"] == "title" and out["titles"] == ["title show-5"]
+
+
+def test_a_film_has_no_episodes_button() -> None:
+    assert "Episodes" not in _run("episodes", "film")["buttons"]
+
+
+def test_back_on_are_you_still_watching_continues() -> None:
+    out = _run("stillBack")
+    assert "Are you still watching?" in out["shown"] and out["asked"] == ["next"]
+
+
+def test_a_seek_into_the_last_credits_offers_the_next_episode_without_a_countdown() -> None:
+    out = _run("seekCredits")
+    assert out["card"]["says"].startswith("Next episode S1")
+    assert out["card"]["focused"] == "b1" and not out["card"]["counts"]
+    # Seeking back out of the credits takes the card away.
+    assert "Watch credits" not in out["after"] and "Pause" in out["after"]
+
+
+def test_a_track_plex_gives_no_name_is_named_by_its_language() -> None:
+    assert _run("trackNames") == ["tk-o on f Japanese5.1", "tk-o Track 2Stereo"]
+
+
+def test_the_panel_stays_open_as_the_picture_restarts_and_says_plex_refused_the_change() -> None:
+    out = _run("keptAcrossRestart")
+    assert out["during"] and out["open"]
+    assert out["said"] == "That audio can’t be played. Kept the one you had."
+    assert out["toast"] == "tvx-toast"
+    assert not out["other"]
+
+
+def test_a_long_track_list_fades_where_there_is_more() -> None:
+    assert _run("fades") == {
+        "top": "tk-view is-down",
+        "mid": "tk-view is-up is-down",
+        "end": "tk-view is-up",
+    }
+
+
+def test_the_panel_does_not_jump_where_focus_scrolls_despite_prevent_scroll() -> None:
+    assert _run("focusScroll") == [0, 0]
+
+
+def test_pairing_another_person_from_the_app_asks_for_no_press_to_unlock_sound() -> None:
+    said = _run("pairedInApp")
+    assert "Each of you can start, pause and stop" in said
+    assert "Press OK" not in said
+
+
+def test_unpairing_from_the_app_goes_straight_to_the_unpaired_screen() -> None:
+    out = _run("unpairInApp")
+    # The remote-only screen the app covered is not left to fade out over the next one.
+    assert out["leaving"] == ""
+    assert out["said"].startswith("mediaman This TV was unpaired")

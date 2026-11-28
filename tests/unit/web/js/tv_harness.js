@@ -3596,6 +3596,187 @@ const HANDOVER = {
 };
 scenarios.handover = (name, arg) => HANDOVER[name](arg);
 
+/* ── Back and Episodes in the player, its cards and its panel (test_tv_player.py) ── */
+
+const buttonsOf = (t) => [...t.html().matchAll(/id="b\d">(.*?)<\/button>/g)].map((m) => m[1].replace(/<[^>]+>/g, '').replace(/&amp;/g, '&'));
+// The app open on its fake screens, with a title screen of its own, and a film that has come and plays.
+async function appFilm(t, more) {
+  t.now = film(more);
+  await t.step(1100);
+  t.video.fire('loadedmetadata');
+  t.video.fire('playing');
+  await t.step(600);
+}
+const TITLE_SCREEN = "TV.screen.add('title', { draw: function (el, args) { log.push('title ' + args.ref); rowOf(el, ['t1', 't2']); } });";
+Object.assign(PLAYER, {
+  // Played from a screen of the app: Back takes the controls away, Back again stops the film, and
+  // once it has gone the app is on that screen and card again.
+  async backFromScreen() {
+    const t = app().run();
+    t.answers.ask = { ok: true };
+    await t.step(50);
+    t.win.TV.screen.push('detail', { ref: 'r9' });
+    await t.step(300);
+    t.press(RIGHT);
+    await t.step(50);
+    const focused = t.focused();
+    await appFilm(t, { via: 'tv' });
+    const before = t.ov();
+    t.press(BACK);
+    const hid = { ov: t.ov(), asked: t.paths('ask').length };
+    t.press(BACK);
+    await t.step(10);
+    const asked = t.paths('ask').map((c) => c.body.what);
+    t.now = null;
+    await t.step(1100);
+    return { before, hid, asked, up: t.up(), top: t.top(), focused, refocused: t.focused() };
+  },
+  // A phone's film over the remote-only screen, the app left: Back stops it and the app opens on Home.
+  async backFromNowhere() {
+    const t = app().run();
+    t.answers.ask = { ok: true };
+    await t.step(50);
+    t.win.TV.screen.push('detail', { ref: 'r9' });
+    await t.step(300);
+    t.win.TV.leave();
+    await t.step(50);
+    const left = t.up();
+    await appFilm(t, { via: 'phone', by: 'tobias' });
+    t.press(BACK); t.press(BACK);
+    await t.step(10);
+    const asked = t.paths('ask').map((c) => c.body.what);
+    t.now = null;
+    await t.step(1100);
+    return { left, asked, up: t.up(), top: t.top() };
+  },
+  // A TV with no app: Back with the controls away brings them, and stops nothing.
+  async backNoApp() {
+    const t = await playing();
+    t.answers.ask = { ok: true };
+    await t.step(5000);
+    const hidden = t.ov();
+    t.key(BACK);
+    await t.step(10);
+    return { hidden, shown: t.ov(), asked: t.paths('ask').length };
+  },
+  // Episodes: played from the show's title screen, or named by the play, or a film, which has none.
+  async episodes(how) {
+    const t = app({ script: TITLE_SCREEN }).run();
+    t.answers.ask = { ok: true };
+    await t.step(50);
+    if (how === 'title') t.win.TV.screen.push('title', { ref: 'show-5' });
+    await t.step(300);
+    const more = how === 'film' ? { via: 'tv', season: null, episode: null, episode_title: null } : how === 'ref' ? { via: 'phone', show_ref: 'show-5' } : { via: 'tv' };
+    await appFilm(t, more);
+    const buttons = buttonsOf(t);
+    const at = buttons.indexOf('Episodes');
+    if (at < 0) return { buttons };
+    for (let i = 1; i < at; i += 1) t.press(RIGHT);
+    t.press(OK);
+    await t.step(10);
+    const asked = t.paths('ask').map((c) => c.body.what);
+    t.now = null;
+    await t.step(1100);
+    return { buttons, asked, up: t.up(), top: t.top(), titles: t.log().filter((l) => l.indexOf('title') === 0) };
+  },
+  // Back over "Are you still watching?" is Continue.
+  async stillBack() {
+    const t = await playing({ state: 'still', still_in_s: 120 });
+    t.answers.ask = { ok: true };
+    const shown = t.says();
+    t.key(BACK);
+    await t.step(10);
+    return { shown, asked: t.paths('ask').map((c) => c.body.what) };
+  },
+  // A seek into the credits that end the episode offers the next one, with no countdown; a seek
+  // out of them takes the card away.
+  async seekCredits() {
+    const t = await playing({ next: NEXT, markers: [{ kind: 'credits', start_s: 2700, end_s: 2880, final: true }] });
+    told(t, [{ id: 1, kind: 'seek', position_s: 2750 }]);
+    await t.step(1200);
+    const card = { says: t.says(), focused: t.held(), counts: t.html().includes('id="inn"') };
+    told(t, [{ id: 2, kind: 'seek', position_s: 1000 }]);
+    await t.step(1200);
+    return { card, after: t.says() };
+  },
+  async trackNames() {
+    const t = await panelOpen({
+      audio_tracks: [{ id: '1', label: 'Track 1', language_name: 'Japanese', channels: 6, selected: true }, { id: '2', label: 'Track 2', language_name: null, channels: 2 }],
+      audio: '1',
+    });
+    return t.options().slice(0, 2);
+  },
+  // Plex refuses French: the picture starts again as the server tries it and goes back to English
+  // (p2, then p3), and the refusal comes after; the panel stays open throughout and says so.
+  async keptAcrossRestart() {
+    const t = await panelOpen();
+    t.answers.tracks = [409, { ok: false, error: 'track_unavailable', kept: true, play_id: 'p3' }, null, 2500];
+    t.press(DOWN); t.press(OK);
+    t.now = film({ ...TRACKS, play_id: 'p2' });
+    await t.step(1100);
+    const during = t.panel() !== null;
+    t.now = film({ ...TRACKS, play_id: 'p3' });
+    await t.step(1500);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(600);
+    const panel = t.panel();
+    const out = { during, open: panel !== null, said: panel ? panel.querySelector('.tk-k').textContent : null, toast: t.node('tvx-toast').className };
+    // Another film, from a phone, is not that restart: the panel goes.
+    t.now = film({ ...TRACKS, play_id: 'p9', by: 'tobias', via: 'phone' });
+    await t.step(1100);
+    out.other = t.panel() !== null;
+    return out;
+  },
+  // A list longer than the panel shows fades where it goes on.
+  async fades() {
+    const subtitle_tracks = Array.from({ length: 8 }, (_, i) => ({ id: String(40 + i), label: 'Language ' + i, selected: false }));
+    const t = await panelOpen({ subtitle_tracks });
+    const view = () => t.panel().querySelectorAll('.tk-view')[1].className;
+    t.press(RIGHT);
+    const top = view();
+    for (let i = 0; i < 4; i += 1) t.press(DOWN);
+    const mid = view();
+    for (let i = 0; i < 6; i += 1) t.press(DOWN);
+    return { top, mid, end: view() };
+  },
+  // A browser that scrolls to what takes the focus, preventScroll or not, is put back.
+  async focusScroll() {
+    const t = await panelOpen();
+    t.panel().querySelectorAll('.tk-view').forEach((v) => { v.scrollTop = 0; });
+    t.panel().querySelectorAll('.tk-o').forEach((o) => {
+      o.focus = function () { for (let v = this; v; v = v.parentNode) if (/tk-view/.test(v.className || '')) v.scrollTop = 96; };
+    });
+    t.press(DOWN);
+    return t.panel().querySelectorAll('.tk-view').map((v) => v.scrollTop);
+  },
+  // Another person paired from the app's Settings: the TV's keys were pressed already.
+  async pairedInApp() {
+    const t = app().run();
+    t.answers.code = { ok: true, code: '482916', token: 'fresh', expires_in_s: 300 };
+    t.answers.poll = (c) => (c.token === 'fresh' ? { ok: true, state: 'joined' } : ready({ people: ['maren', 'tobias'] }));
+    await t.step(50);
+    t.win.MMTV.tell('pair');
+    let said = '';
+    for (let i = 0; i < 60 && !said; i += 1) {
+      await t.step(100);
+      if (t.says().includes('can play here')) said = t.says();
+    }
+    return said;
+  },
+  // Unpaired from the app: the remote-only screen under it never shows through the fade.
+  async unpairInApp() {
+    const t = app().run();
+    t.answers.unpair = { ok: true };
+    await t.step(50);
+    t.win.MMTV.tell('unpair');
+    const leaving = t.left();
+    t.press(RIGHT); t.press(OK);
+    await t.step(50);
+    return { leaving, said: t.says() };
+  },
+});
+
 scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => {
   process.stdout.write(JSON.stringify(out));
 }, (e) => { console.error(e); process.exit(1); });
