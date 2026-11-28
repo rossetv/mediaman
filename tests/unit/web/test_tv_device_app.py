@@ -12,6 +12,7 @@ import defusedxml.ElementTree as ET
 import pytest
 from fastapi.routing import APIRoute
 
+from mediaman.services.infra import disk_cache
 from mediaman.services.media_meta.plex_watch import PlexWatch
 from mediaman.services.rate_limit import ActionRateLimiter
 from mediaman.web.auth import tv_viewer
@@ -24,7 +25,7 @@ from mediaman.web.routes import tv as tv_routes
 from mediaman.web.routes import tv_app
 from mediaman.web.routes._history_view import describe
 from mediaman.web.routes.users.sessions import router as sessions_router
-from mediaman.web.routes.watch import stream_api
+from mediaman.web.routes.watch import browse_api, stream_api
 from tests.unit.web.test_cast import PLEX_URL, TOKEN
 from tests.unit.web.test_tv import (  # noqa: F401
     EPISODE,
@@ -472,6 +473,18 @@ def test_a_pictures_address_dies_as_the_tv_is_paired_anew(tv, home, app, amy):
     assert amy.delete(f"/api/tvs/{home}?everyone=0").status_code == 200
     tv.post("unpair")
     assert tv.client.get(url).json()["error"] == "not_found"
+
+
+def test_a_tvs_posters_never_use_up_its_owners_phone_poster_limit(
+    tv, home, app, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(disk_cache, "_root", disk_cache._root)
+    disk_cache.init(tmp_path)
+    monkeypatch.setattr(PlexWatch, "fetch_image", lambda self, path: (b"jpeg", "image/jpeg"))
+    monkeypatch.setattr(PlexWatch, "get_item", _with_thumb(PlexWatch.get_item))
+    while browse_api._THUMB_LIMITER.check("amy"):
+        pass
+    assert tv.client.get(_img(tv, app, "plex", "101")).status_code == 200
 
 
 def test_a_picture_plex_does_not_have_is_a_plain_404(tv, home, app):

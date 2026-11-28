@@ -1723,7 +1723,9 @@ async def device_img(request: Request, tv_id: _TvId, kind: str, ref: str, k: str
     if limited is not None:
         return limited
     if kind == "plex":
-        answer = await run_in_threadpool(api_watch_thumb, request, ref, held.owner or "")
+        # Plex's poster limit is counted for this TV alone, never against a person's phone: the
+        # leading space keeps the key apart from every username, which is stripped.
+        answer = await run_in_threadpool(api_watch_thumb, request, ref, f" tv:{held.id}")
     elif kind == "plex-art":
         answer = await run_in_threadpool(_plex_art, request, ref)
     else:

@@ -9,11 +9,14 @@
  * For the other files of static/js/tv/:
  *   TV.screen.add(name, {draw(el, args), back(), key(action, e), leave(el)})
  *       draw fills the screen's element; back() and key() return true where they used the press.
+ *       The Home tab, pressed on Home, calls Home's back() as well.
  *   TV.screen.push(name, args), TV.screen.pop(), TV.screen.root(name, args), TV.screen.top()
  *       one history entry per level; pop() and the Back key go through history.back(), and only
  *       popstate moves, so a Back is never taken twice.
  *   TV.screen.ready(el): a screen whose content comes late says it has come, so that the focus
- *       kept through a reload lands on the very card or button it was on.
+ *       kept through a reload lands on the very card or button it was on. A screen pushed with
+ *       nothing to focus yet holds the focus off the top bar until then, so that OK pressed again
+ *       as it loads is not Back.
  *   TV.layer(el, {key}) and TV.close(then): a menu or panel over the screen, as a level of its own.
  *   TV.focus.row(el, opts), see focus.js;  TV.api.get/post, see api.js.
  *   TV.toast(words, isHtml), TV.dialog({title, text, buttons: [{label, go}], focus}), TV.esc(text).
@@ -119,6 +122,17 @@
     tab('tva-home', name === 'home');
     tab('tva-search', name === 'search');
   }
+  /* Where the focus comes into the top bar: the lit tab, or Home; never Back. */
+  function entryTab() {
+    var lit = bar.querySelector('.tva-tab.is-on');
+    return lit && lit.getAttribute('hidden') === null ? lit : document.getElementById('tva-home');
+  }
+  /* The first focusable of the scope within `el`, if any. */
+  function firstIn(el) {
+    var items = TV.focus.all();
+    for (var i = 0; i < items.length; i++) if (el.contains(items[i])) return items[i];
+    return null;
+  }
   function tab(id, lit) {
     var node = document.getElementById(id);
     if (node) node.className = lit ? 'tva-tab is-on' : 'tva-tab';
@@ -141,10 +155,16 @@
     if (how !== 'root' || first) entry();
     def.draw(el, level.args);
     rescope();
-    TV.focus.settle();
+    // The focus comes onto the new screen, unless its draw put it there; a screen with nothing yet
+    // holds it off the top bar, but Home, at the root, may have the bar's lit tab meanwhile.
+    var now = TV.focus.current(), inside = firstIn(el);
+    if (inside && !(now && el.contains(now))) TV.focus.to(inside);
+    else if (!inside && (how === 'root' || first)) TV.focus.settle();
     if (el.className === 'tv-scr is-in') {
       void el.offsetWidth;
       el.className = 'tv-scr';
+      // The screen under fades first, so that the two are never seen through each other.
+      if (under) under.el.className = 'tv-scr is-going';
     }
     if (under) {
       var hid = under.el;
@@ -211,10 +231,14 @@
     root: function (name, args) { push(name, args, 'root'); },
     top: function () { var s = topScreen(); return s ? s.name : null; },
     ready: function (el) {
-      if (!awaited || awaited.el !== el) return;
-      var kept = awaited;
-      awaited = null;
-      land(kept);
+      if (awaited && awaited.el === el) {
+        var kept = awaited;
+        awaited = null;
+        land(kept);
+        return;
+      }
+      var top = topScreen();
+      if (top && top.el === el && !TV.focus.current()) TV.focus.settle();
     },
   };
 
@@ -429,10 +453,13 @@
   function wire() {
     var go = function (id, fn) { var node = document.getElementById(id); if (node) node.onclick = TV.safe(fn); };
     go('tva-back', goBack);
-    go('tva-home', function () { if (TV.screen.top() !== 'home' || levels.length > 1) push('home', {}, 'root'); });
+    go('tva-home', function () {
+      if (TV.screen.top() !== 'home' || levels.length > 1) push('home', {}, 'root');
+      else if (levels[0].def.back) levels[0].def.back();
+    });
     go('tva-search', function () { if (screens.search && TV.screen.top() !== 'search') push('search'); });
     go('tva-me', function () { if (TV.people && TV.people.menu) TV.people.menu(); });
-    TV.focus.row(bar);
+    TV.focus.row(bar, { entry: entryTab });
     document.addEventListener('keydown', TV.safe(onKey), true);
     document.addEventListener('mousemove', TV.safe(onMove), false);
     document.addEventListener('wheel', TV.safe(onWheel), false);
