@@ -23,7 +23,8 @@ from hashlib import sha256
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Request
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
+from fastapi.concurrency import run_in_threadpool
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictBool, ValidationError
 from starlette.responses import Response
 
 from mediaman.core.audit import security_event
@@ -39,6 +40,7 @@ from mediaman.services.media_meta.plex_stream import (
     get_stream_manager,
 )
 from mediaman.services.media_meta.plex_watch import PlexError, PlexItem, PlexWatch, is_in_libraries
+from mediaman.services.openai.client import get_openai_key
 from mediaman.services.rate_limit import ActionRateLimiter, RateLimiter, get_client_ip
 from mediaman.services.tv.codes import CODE_SECONDS, get_codes
 from mediaman.services.tv.players import (
@@ -53,10 +55,12 @@ from mediaman.services.tv.players import (
     TvOff,
     get_players,
 )
+from mediaman.web.auth import tv_viewer
 from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.auth.middleware import get_current_admin, get_current_user
 from mediaman.web.auth.password_hash import get_user_role
 from mediaman.web.auth.session_store import validate_session
+from mediaman.web.auth.tv_viewer import Viewer, device_tv, device_viewer
 from mediaman.web.repository import avatars, track_choices
 from mediaman.web.repository import tv as repo
 from mediaman.web.repository.ratings import find_user_id
@@ -66,6 +70,7 @@ from mediaman.web.routes.avatars import photo_answer
 from mediaman.web.routes.cast import _CastRequest
 from mediaman.web.routes.cast import _start as _start_cast
 from mediaman.web.routes.watch.browse_api import api_watch_thumb
+from mediaman.web.routes.watch.image_api import is_tmdb_image, tmdb_image_response
 from mediaman.web.routes.watch.pages import resumable
 from mediaman.web.routes.watch.stream_api import (
     _gone_answer,
@@ -76,14 +81,17 @@ from mediaman.web.routes.watch.stream_api import (
     _StreamRoute,
     plex_failure,
 )
+from mediaman.web.routes.watch.tracks_api import _Choice as _TrackChoice
+from mediaman.web.routes.watch.tracks_api import set_tracks
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(route_class=_StreamRoute)
+# Pictures keep the cache headers they are given.
+images = APIRouter()
 
-_TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{43}")
 _CODE_RE = re.compile(r"[0-9]{6}")
-_POLL_MS = {"pairing": 2000, "idle": 3000, "playing": 1000}
+_POLL_MS = {"pairing": 2000, "idle": 3000, "playing": 1000, "searching": 1000}
 
 # What follows may take Plex long to say: apart from the server's worker threads, and from a
 # start's answer.
@@ -108,7 +116,6 @@ _SAVE_BUDGET_S = 2.0
 _CODE_LIMITER = RateLimiter(max_attempts=30, window_seconds=600)
 _POLL_LIMITER = RateLimiter(max_attempts=150, window_seconds=60)
 _ASK_LIMITER = RateLimiter(max_attempts=30, window_seconds=60)
-_FAILURE_LIMITER = RateLimiter(max_attempts=60, window_seconds=60)
 # Only wrong codes count: there are a million, and a hundred may be open.
 _WRONG_LIMITER = ActionRateLimiter(max_in_window=10, window_seconds=300)
 _WRONG_ADDRESS_LIMITER = RateLimiter(max_attempts=30, window_seconds=300)
@@ -257,17 +264,9 @@ def _not_signed_in() -> HTTPException:
     return HTTPException(status_code=401, detail="Not authenticated")
 
 
-def _too_many(retry_after: int, error: str = "rate_limited") -> Response:
-    response = respond_err(error, status=429)
-    response.headers["Retry-After"] = str(retry_after)
-    return response
-
-
-def _refused(request: Request) -> Response:
-    address = get_client_ip(request)
-    if not _FAILURE_LIMITER.check(address):
-        return _too_many(_FAILURE_LIMITER.retry_after(address))
-    return respond_err("not_found", status=404)
+_too_many = tv_viewer.too_many
+_refused = tv_viewer.refused
+_paired = tv_viewer.paired
 
 
 def _carry_out(players: Players) -> None:
@@ -338,6 +337,15 @@ def end_plays_of(username: str, *, by: str | None = None, unpaired: Sequence[rep
     for held in unpaired:
         stopped = ended.get(held.token_hash or "")
         players.mark_gone(user_id, held.id, "account", _removal(None, held, stopped))
+        if repo.viewer(get_db(), held.id) is None:
+            players.set_viewer_gone(held.token_hash or "", True)
+
+
+def leave_every_tv(request: Request, username: str) -> None:
+    """Unpair every TV from *username*, as they sign out everywhere: no TV goes on as them."""
+    for held in repo.owned(get_db(), username):
+        if not _leave(request, held, username, actor=username):
+            _unpair(request, held, actor=username)
 
 
 # Why a person is no longer one of a TV's people: an admin removed them, they left, or their
@@ -350,12 +358,6 @@ def _removal(by: str | None, held: repo.Tv, stopped: str | None) -> dict[str, An
 
 
 # ── the TV ──
-
-
-def _paired(token: str) -> repo.Tv | None:
-    if not _TOKEN_RE.fullmatch(token):
-        return None
-    return repo.find_by_token(get_db(), hash_token(token))
 
 
 @router.post("/api/tv/device/code")
@@ -406,6 +408,8 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
     noted = players.due_note(key)
     if noted is not None:
         repo.note_resume(get_db(), key, noted.id, _resume_state(players, noted))
+    searching, typed = players.search(key)
+    waits = "playing" if play is not None else "searching" if searching else "idle"
     return respond_ok(
         {
             "state": "ready",
@@ -421,9 +425,17 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
             "avatars": _avatars(held, device=True),
             "play": play,
             "commands": commands,
-            "poll_ms": _POLL_MS["idle" if play is None else "playing"],
+            "poll_ms": _POLL_MS[waits],
+            "viewer": _viewer_of(held),
+            "search_asked": searching,
+            "search_text": typed if searching else None,
         }
     )
+
+
+def _viewer_of(held: repo.Tv) -> dict[str, Any] | None:
+    chosen = repo.viewer(get_db(), held.id)
+    return {"id": chosen[0], "name": chosen[1]} if chosen is not None else None
 
 
 def _page_version(request: Request) -> str:
@@ -475,11 +487,29 @@ def _resume_state(players: Players, play: Play) -> dict[str, Any]:
         "place": play.position_s,
         "quality": play.choice.quality,
         "subtitle": play.choice.subtitle,
+        "audio": play.choice.audio,
         "autoplay": play.choice.autoplay,
+        "via": play.via,
         "paused": play.state == "paused" or (play.paused and play.state in ("starting", "loading")),
         "boot": players.boot,
         "at": now_utc().timestamp(),
     }
+
+
+def _resumed_choice(state: dict[str, Any]) -> Choice:
+    """The tracks and quality a play kept for a restart was asked in; a state from before the
+    audio was kept plays the person's choice for it."""
+    audio = state.get("audio")
+    return Choice(
+        quality=str(state.get("quality") or "auto"),
+        subtitle=state.get("subtitle"),
+        autoplay=bool(state.get("autoplay", True)),
+        audio=audio if isinstance(audio, str) and audio.isdigit() else None,
+    )
+
+
+def _resumed_via(state: dict[str, Any]) -> str:
+    return "tv" if state.get("via") == "tv" else "phone"
 
 
 def _resume_ticket(request: Request, players: Players, held: repo.Tv) -> str | None:
@@ -528,11 +558,7 @@ def _server_resume(request: Request, held: repo.Tv, report: Report) -> bool:
     # The TV played on from its last word until mediaman stopped answering.
     start_s = min(report.position_s, place + _RESUME_AHEAD_S) if report.position_s else place
     logger.info("tv %d: server resume of %s at %.0fs for %s", held.id, rating_key, start_s, user)
-    choice = Choice(
-        quality=str(state.get("quality") or "auto"),
-        subtitle=state.get("subtitle"),
-        autoplay=bool(state.get("autoplay", True)),
-    )
+    choice = _resumed_choice(state)
     done = _start_on(
         request,
         replace(held, owner=user, owner_id=user_id),
@@ -543,6 +569,7 @@ def _server_resume(request: Request, held: repo.Tv, report: Report) -> bool:
         paused=report.state == "paused"
         or (report.state == "loading" and bool(state.get("paused"))),
         pressed=False,
+        via=_resumed_via(state),
     )
     if isinstance(done, Response):
         players.release_resume(key, report.play_id)
@@ -585,11 +612,7 @@ def _resume(request: Request, held: repo.Tv, body: _Ask) -> int | Response:
         logger.info("tv: a pick-up was refused: %s", why)
         return _refusal(NotPlaying())
     logger.info("tv: a pick-up after a restart or a dropped network goes on")
-    choice = Choice(
-        quality=str(state.get("quality") or "auto"),
-        subtitle=state.get("subtitle"),
-        autoplay=bool(state.get("autoplay", True)),
-    )
+    choice = _resumed_choice(state)
     away = max(0.0, now_utc().timestamp() - float(state.get("at") or 0))
     start_s = body.position_s
     if start_s is not None:
@@ -604,6 +627,7 @@ def _resume(request: Request, held: repo.Tv, body: _Ask) -> int | Response:
         asked_s=min(away, _RESUME_SECONDS),
         paused=body.paused,
         pressed=False,
+        via=_resumed_via(state),
     )
     if isinstance(done, Response):
         get_players().release_resume(key, str(state.get("play_id")))
@@ -737,6 +761,7 @@ def _start_on(
     pressed: bool = True,
     asked_by: str | None = None,
     asker: str | None = None,
+    via: str = "phone",
 ) -> int | Response:
     """Play a title on the TV, as its owner's stream; the command's id, or the refusal.
 
@@ -750,6 +775,7 @@ def _start_on(
     body = _CastRequest(
         rating_key=rating_key,
         quality=choice.quality,  # type: ignore[arg-type]
+        audio=choice.audio,
         subtitle=choice.subtitle,
         page=f"tv-{held.id:06d}",
         asked_s=asked_s,
@@ -789,6 +815,7 @@ def _start_on(
             next_state="end" if item.type == "movie" else "unknown",
             auto_skip=track_choices.skips_on_tv(conn, user),
             reduce_loud=track_choices.reduces_loud(conn, user),
+            via=via,
         )
         command.append(players.begin(key, play, over=over, by_itself=by_itself, pressed=pressed))
         begun.append(play)
@@ -925,6 +952,7 @@ def _carry_on(
         pressed=pressed,
         asked_by=asked_by,
         asker=asker,
+        via=play.via,
     )
 
 
@@ -952,7 +980,7 @@ def _start_next(
             get_players().cancel(held.token_hash or "", play.id)
         return respond_err("no_next", status=409)
     # Track ids are of one title; that subtitles are off is not.
-    choice = play.choice
+    choice = replace(play.choice, audio=None)
     if choice.subtitle != "off":
         choice = replace(choice, subtitle=None)
     return _start_on(
@@ -964,6 +992,7 @@ def _start_next(
         by_itself=by_itself,
         asked_by=asked_by,
         asker=asker,
+        via=play.via,
     )
 
 
@@ -1030,6 +1059,7 @@ def _shown(held: repo.Tv) -> dict[str, Any]:
         **view,
         "people": repo.people(get_db(), held.id),
         "avatars": _avatars(held),
+        "viewer": _viewer_of(held),
     }
 
 
@@ -1228,9 +1258,12 @@ def remove_person(
 def _leave(request: Request, held: repo.Tv, username: str, *, actor: str) -> bool:
     """Unpair *held* from *username* alone, and end what of theirs plays on it; False where nobody
     else is paired with it."""
+    chosen = repo.viewer(get_db(), held.id)
     if not repo.leave(get_db(), held, username, actor=actor, ip=get_client_ip(request)):
         return False
     players, key = get_players(), held.token_hash or ""
+    if chosen is not None and chosen[1] == username:
+        players.set_viewer_gone(key, True)
     stopped: str | None = None
     with contextlib.suppress(NotPlaying, Stale):
         play = players.current(key)
@@ -1367,7 +1400,8 @@ def _run(
             "restart",
             body.play_id,
             pressed=True,
-            change=lambda c: replace(c, subtitle=body.subtitle),
+            # The phone keeps its audio for the title before it asks: the choice plays.
+            change=lambda c: replace(c, subtitle=body.subtitle, audio=None),
             asked_by=asked_by,
             asker=asker,
         )
@@ -1394,3 +1428,292 @@ def _run(
         )
     except (NotPlaying, Stale, TvOff) as exc:
         return _refusal(exc)
+
+
+class _SearchText(_Body):
+    text: Annotated[str, Field(max_length=200)]
+
+
+_SearchBody = Annotated[_SearchText, Depends(_read(_SearchText))]
+
+
+@router.post("/api/tvs/{tv_id}/search")
+def search_on_tv(
+    request: Request, tv_id: _TvId, body: _SearchBody, username: _Username
+) -> Response:
+    """Type the search a TV asks its phones for."""
+    _session(request, username)
+    limited = _limited(_COMMAND_LIMITER, username)
+    if limited is not None:
+        return limited
+    held = _own(username, tv_id)
+    if isinstance(held, Response):
+        return held
+    if not body.text.isprintable():
+        return respond_err("invalid", status=422)
+    if not get_players().type_search(held.token_hash or "", body.text):
+        return respond_err("not_asked", status=409)
+    return respond_ok()
+
+
+# ── the TV's own app ──
+#
+# Each takes the TV's token alone. Those that act as a person take them from `device_viewer`, the
+# one way a device route gets a person.
+
+_DeviceTv = Annotated[repo.Tv | Response, Depends(device_tv)]
+_DeviceViewer = Annotated[Viewer | Response, Depends(device_viewer)]
+_Audio = Annotated[str, Field(pattern=r"^[0-9]{1,18}$")]
+
+
+class _Chosen(_Body):
+    user_id: int = Field(ge=1, le=2**53)
+
+
+class _DevicePlay(_Body):
+    rating_key: str = Field(pattern=r"^[0-9]{1,18}$")
+    #: None goes on from the saved place, 0 plays from the start.
+    position_s: _Seconds | None = None
+    quality: TvQuality = "auto"
+    audio: _Audio | None = None
+    subtitle: _Subtitle | None = None
+    #: Whether to end what someone else plays on the TV.
+    confirm: bool = False
+
+
+class _Tracks(_Body):
+    play_id: _PlayId
+    #: A field left out keeps what plays; a null subtitle plays the person's choice for the title.
+    audio: _Audio | None = None
+    subtitle: _Subtitle | None = None
+
+
+class _Settings(_Body):
+    auto_skip: StrictBool | None = None
+    reduce_loud: StrictBool | None = None
+
+
+class _SearchAsk(_Body):
+    on: bool
+
+
+_ChosenBody = Annotated[_Chosen, Depends(_read(_Chosen))]
+_DevicePlayBody = Annotated[_DevicePlay, Depends(_read(_DevicePlay))]
+_TracksBody = Annotated[_Tracks, Depends(_read(_Tracks))]
+_SettingsBody = Annotated[_Settings, Depends(_read(_Settings))]
+_SearchAskBody = Annotated[_SearchAsk, Depends(_read(_SearchAsk))]
+
+
+def _has_openai_key(request: Request) -> bool:
+    try:
+        get_openai_key(get_db(), request.app.state.config.secret_key)
+    except ValueError:
+        return False
+    return True
+
+
+def _me(held: repo.Tv, request: Request) -> dict[str, Any]:
+    conn = get_db()
+    shown = _avatars(held, device=True)
+    people = [
+        {"id": user_id, "name": name, "avatar": shown.get(name)}
+        for user_id, name in repo.members(conn, held.id)
+    ]
+    return {
+        "id": held.id,
+        "name": held.name,
+        "people": people,
+        "viewer": _viewer_of(held),
+        "capabilities": {
+            "ai": _has_openai_key(request),
+            "requests": True,
+            "voice_openai": False,
+            "pin": False,
+        },
+    }
+
+
+@router.get("/api/tv/device/me")
+def device_me(request: Request, held: _DeviceTv) -> Response:
+    """The TV's people, who of them is chosen, and what the app may offer."""
+    if isinstance(held, Response):
+        return held
+    limited = tv_viewer.limited(tv_viewer.READS, held.token_hash or "")
+    if limited is not None:
+        return limited
+    return respond_ok(_me(held, request))
+
+
+@router.post("/api/tv/device/viewer")
+def device_choose(request: Request, held: _DeviceTv, body: _ChosenBody) -> Response:
+    """Choose who is watching: one of the TV's people."""
+    if isinstance(held, Response):
+        return held
+    key = held.token_hash or ""
+    limited = tv_viewer.limited(tv_viewer.READS, key)
+    if limited is not None:
+        return limited
+    if not repo.set_viewer(get_db(), held, body.user_id):
+        return respond_err("viewer_gone", status=409)
+    get_players().set_viewer_gone(key, False)
+    chosen = repo.viewer(get_db(), held.id)
+    if chosen is None:
+        return respond_err("viewer_gone", status=409)
+    viewer = Viewer(replace(held, owner=chosen[1], owner_id=chosen[0]), chosen[1], chosen[0])
+    tv_viewer.audit(request, viewer, "viewer")
+    return respond_ok(_me(held, request))
+
+
+@router.post("/api/tv/device/play")
+def device_play(request: Request, viewer: _DeviceViewer, body: _DevicePlayBody) -> Response:
+    """Start a title on this TV as the person chosen on it."""
+    if isinstance(viewer, Response):
+        return viewer
+    limited = tv_viewer.limited(tv_viewer.PLAYS, viewer.key)
+    if limited is not None:
+        return limited
+    theirs = _others_play(viewer.tv, viewer.username)
+    if theirs is not None and not body.confirm:
+        return respond_err("in_use", status=409, playing=True, **theirs)
+    choice = Choice(quality=body.quality, subtitle=body.subtitle, audio=body.audio)
+    done = _start_on(
+        request,
+        viewer.tv,
+        body.rating_key,
+        choice,
+        start_s=body.position_s,
+        asker=viewer.username,
+        via="tv",
+    )
+    if isinstance(done, Response):
+        return done
+    # Their pairing may have ended while it started: nothing plays as someone the TV is not theirs.
+    if not repo.is_paired(get_db(), viewer.key, viewer.username):
+        players = get_players()
+        with contextlib.suppress(NotPlaying, Stale):
+            play = players.current(viewer.key)
+            if play.user == viewer.username:
+                players.stop(viewer.key, play.id)
+        _carry_out(players)
+        return respond_err("viewer_gone", status=409)
+    tv_viewer.audit(request, viewer, "play", rating_key=body.rating_key)
+    if theirs is not None:
+        security_event(
+            get_db(),
+            event="tv.play_replaced",
+            actor=viewer.username,
+            ip=get_client_ip(request),
+            detail={"device": viewer.tv.name, "user": theirs["by"]},
+        )
+    return respond_ok({"id": done})
+
+
+@router.post("/api/tv/device/tracks")
+def device_tracks(request: Request, viewer: _DeviceViewer, body: _TracksBody) -> Response:
+    """Change the audio or subtitles of what plays, from the TV.
+
+    The chosen person's own title keeps the change for the title, as their phone would; anyone
+    else's has it for this play alone.
+    """
+    if isinstance(viewer, Response):
+        return viewer
+    sent = body.model_fields_set & {"audio", "subtitle"}
+    if not sent:
+        return respond_err("invalid", status=422)
+    limited = tv_viewer.limited(tv_viewer.PLAYS, viewer.key)
+    if limited is not None:
+        return limited
+    try:
+        play = get_players().current(viewer.key, body.play_id)
+    except (NotPlaying, Stale) as exc:
+        return _refusal(exc)
+    changes = {name: getattr(body, name) for name in sent}
+    if play.user == viewer.username:
+        kept = set_tracks(
+            request, play.rating_key, _TrackChoice(**changes), username=viewer.username
+        )
+        if kept.status_code != 200:
+            return kept
+    done = _carry_on(
+        request,
+        viewer.tv,
+        "restart",
+        body.play_id,
+        pressed=True,
+        change=lambda c: replace(c, **changes),
+        asker=viewer.username,
+    )
+    if isinstance(done, Response):
+        return done
+    return respond_ok({"id": done})
+
+
+@router.post("/api/tv/device/settings")
+def device_settings(viewer: _DeviceViewer, body: _SettingsBody) -> Response:
+    """The chosen person's TV playback settings; a field left out stays as it is."""
+    if isinstance(viewer, Response):
+        return viewer
+    limited = tv_viewer.limited(tv_viewer.READS, viewer.key)
+    if limited is not None:
+        return limited
+    conn = get_db()
+    if body.auto_skip is not None:
+        track_choices.set_skips_on_tv(conn, viewer.username, body.auto_skip)
+    if body.reduce_loud is not None:
+        track_choices.set_reduces_loud(conn, viewer.username, body.reduce_loud)
+    return respond_ok(
+        {
+            "auto_skip": track_choices.skips_on_tv(conn, viewer.username),
+            "reduce_loud": track_choices.reduces_loud(conn, viewer.username),
+        }
+    )
+
+
+@router.post("/api/tv/device/search-ask")
+def device_search_ask(held: _DeviceTv, body: _SearchAskBody) -> Response:
+    """Ask the TV's phones to type its search, or stop asking."""
+    if isinstance(held, Response):
+        return held
+    key = held.token_hash or ""
+    limited = tv_viewer.limited(tv_viewer.READS, key)
+    if limited is not None:
+        return limited
+    get_players().ask_search(key, body.on)
+    return respond_ok({"search_asked": body.on})
+
+
+def _img_tv(tv_id: int, kind: str, ref: str, k: str, secret_key: str) -> repo.Tv | None:
+    """The TV a picture's address was given to, where it names a picture that TV was told of."""
+    if kind not in tv_viewer.IMG_KINDS or len(k) != 32:
+        return None
+    if kind == "plex" and not (ref.isascii() and ref.isdigit() and len(ref) <= 18):
+        return None
+    if kind != "plex" and not is_tmdb_image(kind.removeprefix("tmdb-"), ref):
+        return None
+    held = repo.find(get_db(), tv_id)
+    if held is None or held.token_hash is None:
+        return None
+    wanted = tv_viewer.img_key(secret_key, held.token_hash, kind, ref)
+    return held if hmac.compare_digest(k.encode(), wanted.encode()) else None
+
+
+_IMG_CACHE = "private, max-age=86400"
+
+
+@images.get("/api/tv/device/img/{tv_id}/{kind}/{ref}")
+async def device_img(request: Request, tv_id: _TvId, kind: str, ref: str, k: str = "") -> Response:
+    """A poster, backdrop or face, for the one TV its address was made for."""
+    secret = request.app.state.config.secret_key
+    held = await run_in_threadpool(_img_tv, tv_id, kind, ref, k, secret)
+    if held is None:
+        return _refused(request)
+    limited = tv_viewer.limited(tv_viewer.IMAGES, str(held.id))
+    if limited is not None:
+        return limited
+    if kind == "plex":
+        answer = await run_in_threadpool(api_watch_thumb, request, ref, held.owner or "")
+    else:
+        answer = await tmdb_image_response(kind.removeprefix("tmdb-"), ref, lambda: True)
+    if answer.status_code == 200:
+        answer.headers["Cache-Control"] = _IMG_CACHE
+    return answer

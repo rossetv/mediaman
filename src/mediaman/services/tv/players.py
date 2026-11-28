@@ -32,6 +32,8 @@ RESUME_TRIES = 3
 #: How long someone whose TV was taken over or unpaired while it played is told so.
 GONE_KEEP_SECONDS = 600.0
 _FORGET_SECONDS = 3600.0
+#: How long "type on your phone" stays asked for after it was asked, or last typed into.
+SEARCH_SECONDS = 120.0
 
 #: A play in these states has nothing left to go on with.
 _OVER = frozenset({"ended", "upnext", "still", "failed"})
@@ -100,6 +102,8 @@ class Choice:
     #: As ``POST /api/cast/stream`` takes it.
     subtitle: str | None = None
     autoplay: bool = True
+    #: As ``POST /api/cast/stream`` takes it; None for the person's choice for the title.
+    audio: str | None = None
 
 
 @dataclass
@@ -143,6 +147,8 @@ class Play:
     auto_skip: bool = True
     #: Whether the TV evens out loud sounds, as its person chose.
     reduce_loud: bool = False
+    #: Where it was started: "tv", on the TV's own app, or "phone", from a person's device.
+    via: str = "phone"
 
 
 @dataclass
@@ -168,6 +174,11 @@ class _Tv:
     resuming: str | None = None
     resume_held: bool = False
     resume_tries: int = 0
+    #: Since when "type on your phone" is asked for, and what was typed.
+    search_at: float | None = None
+    search_text: str = ""
+    #: Whether the person chosen on the TV was unpaired from it since.
+    viewer_gone: bool = False
 
 
 class Players:
@@ -286,6 +297,7 @@ class Players:
                 "art_url": art,
                 "start_s": play.start_s,
                 "paused": play.paused,
+                **play.tracks,
             }
             return shown, list(tv.commands)
 
@@ -604,6 +616,43 @@ class Players:
         self._gone = {k: g for k, g in self._gone.items() if now - g[0] <= GONE_KEEP_SECONDS}
         self._gone[(user_id, tv_id)] = (now, reason, about)
 
+    # ── the TV's own app ──
+
+    def _searching(self, tv: _Tv) -> bool:
+        if tv.search_at is not None and self._clock() - tv.search_at > SEARCH_SECONDS:
+            tv.search_at, tv.search_text = None, ""
+        return tv.search_at is not None
+
+    def ask_search(self, token_hash: str, on: bool) -> None:
+        """Have the TV's phones asked to type its search, or no longer; what was typed goes."""
+        with self._lock:
+            tv = self._tv(token_hash)
+            tv.search_at, tv.search_text = (self._clock() if on else None), ""
+
+    def type_search(self, token_hash: str, text: str) -> bool:
+        """Give the TV what a phone typed; False where the TV does not ask for it."""
+        with self._lock:
+            tv = self._tv(token_hash)
+            if not self._searching(tv):
+                return False
+            tv.search_at, tv.search_text = self._clock(), text
+            return True
+
+    def search(self, token_hash: str) -> tuple[bool, str]:
+        """Whether the TV asks for its search to be typed on a phone, and what was typed."""
+        with self._lock:
+            tv = self._tv(token_hash)
+            return self._searching(tv), tv.search_text
+
+    def set_viewer_gone(self, token_hash: str, gone: bool) -> None:
+        with self._lock:
+            self._tv(token_hash).viewer_gone = gone
+
+    def viewer_gone(self, token_hash: str) -> bool:
+        """Whether the person chosen on the TV was unpaired from it, and nobody chosen since."""
+        with self._lock:
+            return self._tv(token_hash).viewer_gone
+
     # ── the person ──
 
     def gone(self, user_id: int, tv_id: int) -> tuple[str, dict[str, Any]] | None:
@@ -654,6 +703,7 @@ class Players:
                 "can_volume": tv.can_volume,
                 "play": shown,
                 "last": tv.last,
+                "search_asked": self._searching(tv),
             }
 
     def _position(self, play: Play) -> float:
@@ -684,6 +734,7 @@ class Players:
             "auto_skip": play.auto_skip,
             "autoplay": play.choice.autoplay,
             "reduce_loud": play.reduce_loud,
+            "via": play.via,
         }
 
 
