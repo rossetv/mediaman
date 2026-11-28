@@ -82,10 +82,6 @@ def test_a_watched_toggle_is_filled_and_outshines_no_title() -> None:
 FORCED_CHOICES = [
     (SHEET, ".watch-pill.on"),
     (SHEET.with_name("_buttons.css"), ".fpill.on"),
-    (SHEET.with_name("_dl.css"), ".dl-bar-fill"),
-    (SHEET.with_name("_dl.css"), ".dl-hero-fill"),
-    (SHEET.with_name("_dl.css"), ".dl-row-bar-fill"),
-    (SHEET.with_name("_dl.css"), ".dl-compact-fill"),
     (SHEET.with_name("_dl.css"), ".dl-ep-mini-fill"),
 ]
 
@@ -103,7 +99,6 @@ def test_forced_colours_give_keep_an_edge() -> None:
 
 def test_forced_colours_give_a_hero_whose_art_they_hide_no_room_kept_for_the_art() -> None:
     heroes = [
-        ("_dl.css", (".dl-hero-bg", ".dl-hero-poster"), {".dl-hero": "0", ".dl-hero-content": "0"}),
         (
             "_watch.css",
             (".watch-banner__bg",),

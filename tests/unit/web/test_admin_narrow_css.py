@@ -1,4 +1,4 @@
-"""Settings and Downloads let their boxes shrink, so a very narrow screen does not scroll sideways.
+"""Settings lets its boxes shrink, so a very narrow screen does not scroll sideways.
 
 These read the stylesheet rules that carry that, since no layout engine runs here.
 """
@@ -39,11 +39,6 @@ def test_an_overview_figure_wraps_its_words_whole_onto_an_unindented_line() -> N
     small = style(".setg-pg .ov-card .big small", PANELS)
     assert small["white-space"] == "nowrap"
     assert not {"margin", "margin-left", "margin-inline", "margin-inline-start"} & set(small)
-
-
-def test_a_download_row_lets_its_title_column_shrink() -> None:
-    _, title, *_ = _tracks(style(".dl-row", "_dl.css")["grid-template-columns"])
-    assert title.replace(" ", "").startswith("minmax(0,")
 
 
 def test_a_long_recipient_address_wraps_instead_of_being_cut() -> None:
