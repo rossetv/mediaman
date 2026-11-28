@@ -17,6 +17,7 @@ from mediaman.services.media_meta.plex_watch import PlexWatch
 from mediaman.services.rate_limit import ActionRateLimiter
 from mediaman.web.auth import tv_viewer
 from mediaman.web.repository.watch_progress import save_progress
+from mediaman.web.responses import respond_ok
 from mediaman.web.routes import poster, tv_app
 from mediaman.web.routes import tv as tv_routes
 from mediaman.web.routes.search import download
@@ -218,6 +219,50 @@ def test_search_finds_the_librarys_titles_and_asks_tmdb_only_of_three_letters_or
     assert (found["elsewhere"], asked) == ([], [])
     tv.get("app/search?q=glass")
     assert asked == [("glass", "amy")]
+
+
+def test_a_search_of_the_library_alone_never_asks_tmdb(tv, home, library, monkeypatch):
+    def never(*args, **kwargs):
+        raise AssertionError("TMDB asked")
+
+    monkeypatch.setattr(tv_app, "api_watch_search_tmdb", never)
+    found = tv.get("app/search?q=glasshouse&only=library").json()
+    assert [c["ref"] for c in found["library"]] == ["movie-101"]
+
+
+def test_an_ai_answer_gives_its_titles_as_cards(tv, home, monkeypatch):
+    held = {
+        "ref": "tmdb-movie-5",
+        "library_ref": "movie-101",
+        "kind": "movie",
+        "title": "Glasshouse",
+        "year": 2019,
+        "poster_url": "/api/watch/img/tmdb/w342/a.jpg",
+        "in_library": True,
+        "play_href": "/watch/play/101",
+        "reason": "Quiet.",
+    }
+    other = {
+        **held,
+        "library_ref": None,
+        "in_library": False,
+        "play_href": None,
+        "ref": "tmdb-tv-7",
+    }
+    other["kind"] = "show"
+    monkeypatch.setattr(
+        tv_app.assist,
+        "api_run",
+        lambda run_id, request, username: respond_ok(
+            {"status": "done", "owned": [held], "others": [other], "chips": ["calm"]}
+        ),
+    )
+    answer = tv.get("app/ask/3").json()
+    (owned,), (others,) = answer["owned"], answer["others"]
+    assert (owned["ref"], owned["rating_key"], owned["kind"]) == ("movie-101", "101", "movie")
+    assert (others["ref"], others["rating_key"], others["kind"]) == ("tmdb-tv-7", None, "show")
+    assert "/tmdb-w342/a.jpg?" in owned["poster"]
+    assert answer["chips"] == ["calm"]
 
 
 # ── title ──
