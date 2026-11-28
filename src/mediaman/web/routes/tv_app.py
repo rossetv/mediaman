@@ -1,13 +1,488 @@
 """The TV's own app: what it browses, as the person chosen on it, under ``/api/tv/device/app``.
 
 Each route takes the person from `mediaman.web.auth.tv_viewer.device_viewer` and is the twin of a
-route on the viewer allowlist, named in ``tv_viewer.VIEWER_TWINS``.
+route on the viewer allowlist, named in ``tv_viewer.VIEWER_TWINS``: it calls that route's own
+function as the person, so it has their rights and their limits, and nothing more. Picture
+addresses in what it answers are turned into this TV's own (``tv_viewer.img_url``), since the TV
+holds no session to load the others with.
 """
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+import json
+import logging
+import re
+from collections.abc import Callable, Coroutine
+from typing import Annotated, Any
+from urllib.parse import parse_qs
 
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, ValidationError
+from starlette.responses import Response
+
+from mediaman.db import get_db
+from mediaman.services import watch_catalog as catalog
+from mediaman.services.infra.settings_reader import plex_is_configured
+from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.web.auth import tv_viewer
+from mediaman.web.auth.tv_viewer import Viewer, device_viewer
+from mediaman.web.repository import seen_titles
+from mediaman.web.repository import tv as repo
+from mediaman.web.repository import watch_library as lib
+from mediaman.web.responses import respond_err, respond_ok
+from mediaman.web.routes._ids import RowId
+from mediaman.web.routes.downloads_strip import api_downloads_strip
+from mediaman.web.routes.search import assist
+from mediaman.web.routes.search.download import _DownloadRequest, api_download
+from mediaman.web.routes.watch import pages
+from mediaman.web.routes.watch.browse_api import (
+    _KeepBody,
+    _UnkeepBody,
+    api_watch_keep,
+    api_watch_search,
+    api_watch_unkeep,
+)
+from mediaman.web.routes.watch.catalog_api import (
+    REF_RE,
+    api_watch_search_tmdb,
+    api_watch_title,
+    api_watch_title_season,
+)
+from mediaman.web.routes.watch.explore_api import api_watch_person
+from mediaman.web.routes.watch.library_row_api import api_watch_library_row
+from mediaman.web.routes.watch.next_api import api_watch_next
+from mediaman.web.routes.watch.recommended_api import api_watch_recommended
 from mediaman.web.routes.watch.stream_api import _StreamRoute
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(route_class=_StreamRoute)
+
+_DeviceViewer = Annotated[Viewer | Response, Depends(device_viewer)]
+
+_MAX_BODY_BYTES = 16 * 1024
+_MAX_QUERY = 200
+# TMDB is asked only for a search this long; the library is searched from the first letter.
+_TMDB_MIN_CHARS = 3
+_LIBRARY_ROWS = {"recent": "Recently added", "movies": "Movies", "tv": "TV", "anime": "Anime"}
+
+_PLEX_PICTURE = re.compile(r"/api/(?:poster|watch/thumb)/([0-9]{1,18})(?:\?(.*))?")
+_TMDB_PICTURE = re.compile(
+    r"(?:https://image\.tmdb\.org/t/p|/api/watch/img/tmdb|/api/img/tmdb)"
+    r"/([a-z0-9]{1,16})/([A-Za-z0-9_-]{1,64}\.(?:jpg|jpeg|png|webp))(?:\?.*)?"
+)
+_TMDB_PATH = re.compile(r"/([A-Za-z0-9_-]{1,64}\.(?:jpg|jpeg|png|webp))")
+_TMDB_WIDTHS = (185, 342, 500, 780, 1280)
+#: Keys whose value is a picture: one this TV cannot be given an address for is left out.
+_PICTURE_KEYS = frozenset(
+    {
+        "poster",
+        "poster_url",
+        "poster_urls",
+        "poster_path",
+        "backdrop_url",
+        "profile_url",
+        "photo_url",
+        "art_url",
+        "thumb_url",
+    }
+)
+_PLAY_HREF = re.compile(r"/watch/play/([0-9]{1,18})(?:\?.*)?")
+_TITLE_HREF = re.compile(r"/watch/(movie|show)/([0-9]{1,18})")
+
+
+class _Keep(_KeepBody):
+    model_config = ConfigDict(extra="forbid")
+
+
+class _Unkeep(_UnkeepBody):
+    model_config = ConfigDict(extra="forbid")
+
+
+def _read[M: BaseModel](model: type[M]) -> Callable[[Request], Coroutine[Any, Any, M]]:
+    """A dependency that reads the body as *model*, as every device route reads one."""
+
+    async def read(request: Request) -> M:
+        raw = await request.body()
+        try:
+            if len(raw) <= _MAX_BODY_BYTES:
+                return model.model_validate_json(raw)
+        except ValidationError:
+            pass
+        raise HTTPException(status_code=422, detail="Invalid body")
+
+    return read
+
+
+def _allowed(viewer: Viewer | Response, limiter: ActionRateLimiter) -> Viewer | Response:
+    """The person to act as; the refusal for a TV with nobody to act as, or one that asks too
+    often."""
+    if isinstance(viewer, Response):
+        return viewer
+    return tv_viewer.limited(limiter, viewer.key) or viewer
+
+
+# ── pictures and cards ──
+
+
+def _tmdb_kind(size: str) -> str:
+    width = int(size[1:]) if size[:1] == "w" and size[1:].isdigit() else None
+    if size == "original" or (width is not None and width > _TMDB_WIDTHS[-1]):
+        return "tmdb-w1280"
+    if width is None:
+        return "tmdb-w500"
+    return f"tmdb-w{next(w for w in _TMDB_WIDTHS if w >= width)}"
+
+
+def _picture(request: Request, held: repo.Tv, value: str, *, named: bool) -> str | None:
+    """This TV's address of the picture *value* names; None for one it has no address for."""
+    if (plex := _PLEX_PICTURE.fullmatch(value)) is not None:
+        query = parse_qs(plex.group(2) or "")
+        if "source" in query:
+            return None
+        kind = {None: "plex", "art": "plex-art"}.get(query.get("kind", [None])[0])
+        return tv_viewer.img_url(request, held, kind, plex.group(1)) if kind else None
+    if (tmdb := _TMDB_PICTURE.fullmatch(value)) is not None:
+        return tv_viewer.img_url(request, held, _tmdb_kind(tmdb.group(1)), tmdb.group(2))
+    if named and (path := _TMDB_PATH.fullmatch(value)) is not None:
+        return tv_viewer.img_url(request, held, "tmdb-w342", path.group(1))
+    return None
+
+
+def _pictures(request: Request, held: repo.Tv, value: Any, key: str = "") -> Any:
+    """*value* with every picture address in it made this TV's own."""
+    if isinstance(value, dict):
+        return {k: _pictures(request, held, v, k) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_pictures(request, held, v, key) for v in value]
+    if isinstance(value, str):
+        named = key in _PICTURE_KEYS
+        shown = _picture(request, held, value, named=named)
+        if shown is not None or named:
+            return shown
+    return value
+
+
+def _body(answer: Response) -> Any:
+    return json.loads(bytes(answer.body))
+
+
+def _relay(request: Request, viewer: Viewer, answer: Response, **extra: Any) -> Response:
+    """The twin's *answer* as the TV is given it: its pictures this TV's own."""
+    shown = _pictures(request, viewer.tv, _body(answer))
+    if isinstance(shown, dict):
+        shown.update(extra)
+    relayed = JSONResponse(shown, status_code=answer.status_code)
+    if "retry-after" in answer.headers:
+        relayed.headers["Retry-After"] = answer.headers["retry-after"]
+    return relayed
+
+
+def _card(request: Request, held: repo.Tv, raw: dict[str, Any]) -> dict[str, Any] | None:
+    """One card as the TV shows it, from a card of any of the Watch page's rows; None for one
+    that names no title the TV can open."""
+    ref = raw.get("library_ref") or raw.get("dismiss_ref") or raw.get("ref")
+    href = raw.get("href")
+    href = href if isinstance(href, str) else ""
+    if not isinstance(ref, str) and (titled := _TITLE_HREF.fullmatch(href)) is not None:
+        ref = f"{titled.group(1)}-{titled.group(2)}"
+    if not isinstance(ref, str) and isinstance(raw.get("tmdb_ref"), str):
+        ref = raw["tmdb_ref"]
+    if not isinstance(ref, str) or not REF_RE.fullmatch(ref):
+        return None
+    played = _PLAY_HREF.fullmatch(href)
+    rating_key = played.group(1) if played else None
+    if rating_key is None and ref.startswith("movie-"):
+        rating_key = ref.removeprefix("movie-")
+    show = raw.get("kind") in ("show", "tv") or ref.startswith(("show-", "tmdb-tv-"))
+    pct = raw.get("progress_pct")
+    state = raw.get("download_state", raw.get("state"))
+    year = raw.get("year")
+    poster = raw.get("poster_url")
+    return {
+        "ref": ref,
+        "rating_key": rating_key,
+        "title": str(raw.get("title") or ""),
+        "year": year if isinstance(year, int) and not isinstance(year, bool) else None,
+        "kind": "show" if show else "movie",
+        "poster": _picture(request, held, poster, named=True) if isinstance(poster, str) else None,
+        "backdrop": (
+            tv_viewer.img_url(request, held, "plex-art", ref.partition("-")[2])
+            if ref.startswith(("movie-", "show-"))
+            else None
+        ),
+        "progress": pct / 100 if isinstance(pct, int | float) and pct else None,
+        "state": state if state in ("downloading", "queued") else None,
+    }
+
+
+def _cards(request: Request, held: repo.Tv, raws: Any) -> list[dict[str, Any]]:
+    cards = (_card(request, held, raw) for raw in raws if isinstance(raw, dict))
+    return [card for card in cards if card is not None]
+
+
+# ── rows ──
+
+
+def _continue(request: Request, username: str) -> list[dict[str, Any]]:
+    conn = get_db()
+    libraries = lib.scanned_library_ids(conn)
+    plex = pages._OptionalPlex(request, conn, None if plex_is_configured(conn) else "not_set_up")
+    films = {m.key: m for m in lib.library_movies(conn, libraries)}
+    shows = {s.key: s for s in lib.library_shows(conn, libraries)}
+    marks = seen_titles.person_marks(conn, username)
+    cards, _banner = pages._continue_watching(conn, username, plex, films, shows, marks)
+    return cards
+
+
+def _row_page(
+    request: Request, username: str, kind: str, after: str
+) -> tuple[Response | None, list[dict[str, Any]], str | None]:
+    """(the twin's refusal, or its cards and where they end) of the row *kind*."""
+    if kind == "next":
+        answer = api_watch_next(request, type="all", cursor=after or None, username=username)
+        body = _body(answer)
+        items = body.get("items", []) if answer.status_code == 200 else []
+        return (
+            None if answer.status_code == 200 else answer,
+            items,
+            body.get("cursor") if items else None,
+        )
+    answer = api_watch_library_row(kind, after=after, username=username)
+    if answer.status_code != 200:
+        return answer, [], None
+    body = _body(answer)
+    return None, body.get("items", []), body.get("next")
+
+
+def _rows(request: Request, username: str) -> list[tuple[str, str, Callable[[], Any]]]:
+    """Home's rows, in order: (id, title, what makes its cards and where they end)."""
+
+    def continuing() -> tuple[list[dict[str, Any]], None]:
+        return _continue(request, username), None
+
+    def downloads() -> tuple[list[dict[str, Any]], None]:
+        answer = api_downloads_strip(request, username=username)
+        return (_body(answer).get("items", []) if answer.status_code == 200 else []), None
+
+    def recommended() -> tuple[list[dict[str, Any]], None]:
+        answer = api_watch_recommended(request, batch=None, start=None, username=username)
+        return (_body(answer).get("items", []) if answer.status_code == 200 else []), None
+
+    def paged(kind: str) -> Callable[[], tuple[list[dict[str, Any]], str | None]]:
+        def page() -> tuple[list[dict[str, Any]], str | None]:
+            _refusal, items, after = _row_page(request, username, kind, "")
+            return items, after
+
+        return page
+
+    return [
+        ("continue", "Continue watching", continuing),
+        ("downloads", "Downloads", downloads),
+        ("recent", _LIBRARY_ROWS["recent"], paged("recent")),
+        ("next", "Watch next", paged("next")),
+        ("recommended", "Recommended", recommended),
+        *((kind, title, paged(kind)) for kind, title in _LIBRARY_ROWS.items() if kind != "recent"),
+    ]
+
+
+@router.get("/api/tv/device/app/home")
+def app_home(request: Request, viewer: _DeviceViewer) -> Response:
+    """Home's rows in one answer. A row that fails or is empty is left out; Home never fails
+    for one."""
+    viewer = _allowed(viewer, tv_viewer.READS)
+    if isinstance(viewer, Response):
+        return viewer
+    rows: list[dict[str, Any]] = []
+    for row_id, title, make in _rows(request, viewer.username):
+        try:
+            raws, after = make()
+            items = _cards(request, viewer.tv, raws)
+        except Exception:
+            logger.warning("tv.app.home row=%s failed", row_id, exc_info=True)
+            continue
+        if items:
+            rows.append({"id": row_id, "title": title, "items": items, "after": after})
+    return respond_ok({"rows": rows, "hero": rows[0]["items"][0] if rows else None})
+
+
+@router.get("/api/tv/device/app/row/{kind}")
+def app_row(request: Request, kind: str, viewer: _DeviceViewer, after: str = "") -> Response:
+    """More of a row of Home that pages: the cards past *after*."""
+    viewer = _allowed(viewer, tv_viewer.READS)
+    if isinstance(viewer, Response):
+        return viewer
+    if kind != "next" and kind not in _LIBRARY_ROWS:
+        return respond_err("not_found", status=404)
+    refusal, raws, end = _row_page(request, viewer.username, kind, after)
+    if refusal is not None:
+        return _relay(request, viewer, refusal)
+    return respond_ok({"items": _cards(request, viewer.tv, raws), "after": end})
+
+
+@router.get("/api/tv/device/app/search")
+def app_search(request: Request, viewer: _DeviceViewer, q: str = "", only: str = "") -> Response:
+    """The library's titles for *q*, then TMDB's others once *q* is long enough; with *only*
+    "library", never TMDB's, as the TV asks on every key."""
+    viewer = _allowed(viewer, tv_viewer.READS)
+    if isinstance(viewer, Response):
+        return viewer
+    term = q.strip()[:_MAX_QUERY]
+    library = _cards(
+        request, viewer.tv, _body(api_watch_search(q=term, username=viewer.username))["items"]
+    )
+    elsewhere: list[dict[str, Any]] = []
+    if len(term) >= _TMDB_MIN_CHARS and only != "library":
+        answer = api_watch_search_tmdb(request, q=term, username=viewer.username)
+        if answer.status_code == 200:
+            body = _body(answer)
+            library += _cards(request, viewer.tv, body.get("held", []))
+            elsewhere = _cards(request, viewer.tv, body.get("items", []))
+    return respond_ok({"library": library, "elsewhere": elsewhere})
+
+
+def _asked(request: Request, viewer: Viewer, answer: Response) -> Response:
+    """An AI answer as the TV is given it: its titles the library holds, and the others, as
+    cards."""
+    body = _body(answer)
+    found = {
+        group: _cards(request, viewer.tv, body[group])
+        for group in ("owned", "others")
+        if isinstance(body, dict) and isinstance(body.get(group), list)
+    }
+    return _relay(request, viewer, answer, **found)
+
+
+@router.post("/api/tv/device/app/ask")
+def app_ask(
+    request: Request,
+    viewer: _DeviceViewer,
+    body: Annotated[assist._AskBody, Depends(_read(assist._AskBody))],
+) -> Response:
+    """Titles for a question asked of the AI, where it is set up: at once, or a run to poll."""
+    viewer = _allowed(viewer, tv_viewer.READS)
+    if isinstance(viewer, Response):
+        return viewer
+    return _asked(request, viewer, assist.api_ask(body, request, username=viewer.username))
+
+
+@router.get("/api/tv/device/app/ask/{run_id}")
+def app_ask_run(request: Request, run_id: RowId, viewer: _DeviceViewer) -> Response:
+    viewer = _allowed(viewer, tv_viewer.READS)
+    if isinstance(viewer, Response):
+        return viewer
+    return _asked(request, viewer, assist.api_run(run_id, request, username=viewer.username))
+
+
+@router.get("/api/tv/device/app/title/{ref}")
+def app_title(request: Request, ref: str, viewer: _DeviceViewer) -> Response:
+    viewer = _allowed(viewer, tv_viewer.READS)
+    if isinstance(viewer, Response):
+        return viewer
+    answer = api_watch_title(ref, request, username=viewer.username)
+    kind, _, key = ref.partition("-")
+    if (
+        answer.status_code == 200
+        and kind in ("movie", "show")
+        and not _body(answer).get("backdrop_url")
+    ):
+        # With no TMDB backdrop, Plex's own: the Watch page's banner shows it too.
+        backdrop = tv_viewer.img_url(request, viewer.tv, "plex-art", key)
+        return _relay(request, viewer, answer, backdrop_url=backdrop)
+    return _relay(request, viewer, answer)
+
+
+@router.get("/api/tv/device/app/title/{ref}/season/{number}")
+def app_title_season(request: Request, ref: str, number: int, viewer: _DeviceViewer) -> Response:
+    viewer = _allowed(viewer, tv_viewer.READS)
+    if isinstance(viewer, Response):
+        return viewer
+    answer = api_watch_title_season(ref, number, request, username=viewer.username)
+    return _relay(request, viewer, answer)
+
+
+@router.get("/api/tv/device/app/person/{person_id}")
+def app_person(request: Request, person_id: str, viewer: _DeviceViewer) -> Response:
+    viewer = _allowed(viewer, tv_viewer.READS)
+    if isinstance(viewer, Response):
+        return viewer
+    answer = api_watch_person(person_id, request, page=1, username=viewer.username)
+    return _relay(request, viewer, answer)
+
+
+def _title_of(media_item_id: str) -> str | None:
+    row = (
+        get_db()
+        .execute(
+            "SELECT COALESCE(show_title, title) FROM media_items WHERE id = ?", (media_item_id,)
+        )
+        .fetchone()
+    )
+    return str(row[0]) if row and row[0] else None
+
+
+@router.post("/api/tv/device/app/keep")
+def app_keep(
+    request: Request, viewer: _DeviceViewer, body: Annotated[_Keep, Depends(_read(_Keep))]
+) -> Response:
+    """Keep a movie or season that is leaving, as the person may on Watch."""
+    viewer = _allowed(viewer, tv_viewer.READS)
+    if isinstance(viewer, Response):
+        return viewer
+    answer = api_watch_keep(body, username=viewer.username)
+    if answer.status_code == 200:
+        item = str(body.media_item_id)
+        tv_viewer.audit(
+            request, viewer, "keep", media_item=item, days=body.days, title=_title_of(item)
+        )
+    return _relay(request, viewer, answer)
+
+
+@router.post("/api/tv/device/app/unkeep")
+def app_unkeep(
+    request: Request, viewer: _DeviceViewer, body: Annotated[_Unkeep, Depends(_read(_Unkeep))]
+) -> Response:
+    """Undo the person's keep of the last few minutes."""
+    viewer = _allowed(viewer, tv_viewer.READS)
+    if isinstance(viewer, Response):
+        return viewer
+    return _relay(request, viewer, api_watch_unkeep(body, username=viewer.username))
+
+
+def _outcome(request: Request, body: _DownloadRequest, answer: Response) -> str:
+    """What became of a request: queued, already_asked, already_downloading, over_quota or
+    refused."""
+    if answer.status_code < 400:
+        return "queued"
+    if answer.status_code == 409:
+        arr = catalog.arr_view(get_db(), request.app.state.config.secret_key)
+        state, _pct = arr.state("movie" if body.media_type == "movie" else "show", body.tmdb_id)
+        return "already_downloading" if state == "downloading" else "already_asked"
+    if answer.status_code == 429:
+        return "already_asked" if _body(answer).get("duplicate") else "over_quota"
+    return "refused"
+
+
+@router.post("/api/tv/device/app/request")
+def app_request(
+    request: Request,
+    viewer: _DeviceViewer,
+    body: Annotated[_DownloadRequest, Depends(_read(_DownloadRequest))],
+) -> Response:
+    """Ask for a title to be downloaded, within the person's own limits."""
+    viewer = _allowed(viewer, tv_viewer.REQUESTS)
+    if isinstance(viewer, Response):
+        return viewer
+    answer = api_download(body, request, admin=viewer.username)
+    outcome = _outcome(request, body, answer)
+    if outcome == "queued":
+        tv_viewer.audit(
+            request,
+            viewer,
+            "request",
+            title=body.title,
+            tmdb_id=body.tmdb_id,
+            media_type=body.media_type,
+        )
+    return _relay(request, viewer, answer, outcome=outcome)
