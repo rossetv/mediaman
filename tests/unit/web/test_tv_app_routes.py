@@ -8,6 +8,8 @@ TMDB, OpenAI and the Arrs are not set up."""
 
 from __future__ import annotations
 
+import threading
+import time
 from datetime import timedelta
 
 import pytest
@@ -191,6 +193,41 @@ def test_one_failing_row_never_fails_home(tv, home, library, monkeypatch):
     resp = tv.get("app/home")
     assert resp.status_code == 200
     assert "movies" in [row["id"] for row in resp.json()["rows"]]
+
+
+def test_a_slow_row_never_holds_up_home_and_one_that_pages_comes_later(
+    tv, home, library, monkeypatch
+):
+    release = threading.Event()
+    real_next = tv_app.api_watch_next
+
+    def slow(real):
+        def answer(*args, **kwargs):
+            release.wait(10)
+            return real(*args, **kwargs)
+
+        return answer
+
+    monkeypatch.setattr(tv_app, "_ROW_DEADLINE_S", 0.3)
+    monkeypatch.setattr(tv_app, "api_watch_next", slow(real_next))
+    monkeypatch.setattr(tv_app, "api_watch_recommended", slow(tv_app.api_watch_recommended))
+    try:
+        began = time.monotonic()
+        rows = tv.get("app/home").json()["rows"]
+        assert time.monotonic() - began < 3
+    finally:
+        release.set()
+    by_id = {row["id"]: row for row in rows}
+    assert by_id["next"] == {
+        "id": "next",
+        "title": "Watch next",
+        "items": [],
+        "after": None,
+        "pending": True,
+    }
+    assert "recommended" not in by_id
+    assert by_id["movies"]["items"] and "pending" not in by_id["movies"]
+    assert tv.get("app/row/next").status_code == 200
 
 
 def test_a_row_pages_on_from_where_it_ended(tv, home, library):

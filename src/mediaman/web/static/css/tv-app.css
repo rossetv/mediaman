@@ -53,6 +53,9 @@ html.tv-still.is-app, html.tv-still.is-app * { cursor: none; }
 .tv-scr.is-out { opacity: 0; -webkit-transform: translateX(160px); transform: translateX(160px);
   -webkit-transition-timing-function: cubic-bezier(.4, 0, 1, 1); transition-timing-function: cubic-bezier(.4, 0, 1, 1); }
 .tv-scr.is-under { visibility: hidden; }
+/* As a screen comes in, the one under fades out first and it fades in after: never both at once. */
+.tv-scr.is-going { opacity: 0; -webkit-transition: opacity .1s linear; transition: opacity .1s linear; }
+.tv-scr.is-going ~ .tv-scr { -webkit-transition-delay: 0s, .1s; transition-delay: 0s, .1s; }
 @supports (--a: 0) {
   .tv-scr { transition: transform var(--dur-slow) var(--ease-push), opacity var(--dur-slow) var(--ease-out); }
   .tv-scr.is-in { transition: none; }
