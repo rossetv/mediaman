@@ -11,7 +11,6 @@ import logging
 import defusedxml.ElementTree as ET
 import pytest
 from fastapi.routing import APIRoute
-from fastapi.testclient import TestClient
 
 from mediaman.services.media_meta.plex_watch import PlexWatch
 from mediaman.services.rate_limit import ActionRateLimiter
@@ -23,6 +22,7 @@ from mediaman.web.repository import track_choices
 from mediaman.web.repository import tv as repo
 from mediaman.web.routes import tv as tv_routes
 from mediaman.web.routes import tv_app
+from mediaman.web.routes._history_view import describe
 from mediaman.web.routes.users.sessions import router as sessions_router
 from mediaman.web.routes.watch import stream_api
 from tests.unit.web.test_cast import PLEX_URL, TOKEN
@@ -142,9 +142,10 @@ _ROUTES = [
 
 @pytest.mark.parametrize(("method", "path", "body"), _ROUTES)
 def test_a_token_that_names_no_tv_gets_the_one_refusal_from_every_device_route(
-    app, method, path, body
+    home, amy, method, path, body
 ):
-    client = TestClient(app)
+    # The session of one of the TV's people opens none of them: the token alone counts.
+    client = amy
     for token in ("", "short", "a" * 43):
         headers = {"X-TV-Token": token} if token else {}
         if method == "get":
@@ -152,6 +153,12 @@ def test_a_token_that_names_no_tv_gets_the_one_refusal_from_every_device_route(
         else:
             resp = client.post(f"/api/tv/device/{path}", json=body, headers=headers)
         assert (resp.status_code, resp.json()["error"]) == (404, "not_found")
+
+
+def test_a_pictures_address_needs_its_key_whoever_asks(tv, home, amy, app):
+    url = _img(tv, app, "plex", "101")
+    for wrong in (url.partition("?")[0], url[:-1] + ("0" if url[-1] != "0" else "1")):
+        assert amy.get(wrong).json()["error"] == "not_found"
 
 
 def test_nobody_chosen_is_told_apart_from_unpaired(tv, amy):
@@ -249,6 +256,28 @@ def test_a_title_picked_on_the_tv_plays_as_the_chosen_person_and_is_logged(
         "SELECT COUNT(*) FROM audit_log WHERE action = 'sec:tv.app.play' AND actor = 'amy'"
     ).fetchone()
     assert logged == 1
+
+
+def test_history_says_what_was_played_from_which_tv(tv, home, conn):
+    tv.post("play", {"rating_key": "101"})
+    row = conn.execute(
+        "SELECT id, action, detail, actor, created_at FROM audit_log"
+        " WHERE action = 'sec:tv.app.play'"
+    ).fetchone()
+    view = describe(
+        event_id=row["id"],
+        action=row["action"],
+        action_label="security",
+        detail=row["detail"],
+        actor=row["actor"],
+        created_at=row["created_at"],
+        is_security=True,
+        title="",
+        media_item_id="",
+        plex_rating_key=None,
+        space_impact="",
+    )
+    assert view.summary == "Film from TV"
 
 
 def test_the_tv_asks_before_it_plays_over_what_someone_else_watches(tv, home, bob):

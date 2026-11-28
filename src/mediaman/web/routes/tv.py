@@ -1596,7 +1596,10 @@ def device_play(request: Request, viewer: _DeviceViewer, body: _DevicePlayBody) 
                 players.stop(viewer.key, play.id)
         _carry_out(players)
         return respond_err("viewer_gone", status=409)
-    tv_viewer.audit(request, viewer, "play", rating_key=body.rating_key)
+    title = None
+    with contextlib.suppress(NotPlaying, Stale):
+        title = get_players().current(viewer.key).about.get("title")
+    tv_viewer.audit(request, viewer, "play", rating_key=body.rating_key, title=title)
     if theirs is not None:
         security_event(
             get_db(),
