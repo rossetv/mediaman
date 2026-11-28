@@ -46,6 +46,13 @@ def test_reduce_loud_sounds_follows_whoever_started_each_title_on_the_tv() -> No
     }
 
 
+def test_the_remotes_first_key_starts_reduce_loud_sounds_without_a_word() -> None:
+    out = _run("loudKey")
+    assert out["before"] == "as it comes"
+    assert out["after"] == {"dry": 0, "compressed": 1}
+    assert not re.search(r"sound|audio|loud", out["saidBefore"] + out["saidAfter"], re.I)
+
+
 def test_the_tv_uses_nothing_its_old_browser_lacks() -> None:
     js = (STATIC / "js/tv.js").read_text()
     for new in (

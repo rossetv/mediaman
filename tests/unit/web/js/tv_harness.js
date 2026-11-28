@@ -241,7 +241,14 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     leaving: () => nodes.o.held.map((n) => [n.id, n.style]),
     entering: () => nodes.s.className,
     wheel: () => document.onwheel && document.onwheel({}),
-    key: (code) => (appDoc ? press(code) : document.onkeydown({ keyCode: code, preventDefault() {} })),
+    // A key lets the page's sound start, and reaches what listens for it on the way down first.
+    key(code) {
+      if (sound) sound.pressed = true;
+      if (appDoc) return press(code);
+      const e = { keyCode: code, preventDefault() {} };
+      (document.on.keydown || []).forEach((fn) => fn(e));
+      return document.onkeydown(e);
+    },
     // A browser clicks the button that has the focus as Space is let go, if its press was not prevented.
     space(repeats = 0) {
       const at = document.activeElement;
@@ -858,9 +865,29 @@ const APP = {
   files: async () => APP_FILES,
 };
 
+// A title started from a phone with Reduce loud sounds on, as it plays before any key on the TV,
+// then after its remote's first key, and what the TV says.
+async function loudKey() {
+  const t = tv({ kept: 'old', audio: 'chromium' });
+  t.answers.poll = () => ready({ play: t.now });
+  t.now = film({ reduce_loud: true });
+  t.run();
+  await t.step(50);
+  t.video.fire('loadedmetadata');
+  t.video.fire('playing');
+  t.video.fire('play');
+  await t.step(1000);
+  const before = t.sound.heard();
+  const said = t.says();
+  t.key(RIGHT);
+  await t.step(100);
+  return { before, after: t.sound.heard(), saidBefore: said, saidAfter: t.says() };
+}
+
 const scenarios = {
   async app(name, arg) { return APP[name](arg); },
   async skip(name, arg) { return SKIPS[name](arg); },
+  async loudKey() { return loudKey(); },
   async loud(how, loud) { return loudPlays(how, loud === 'on'); },
   async rests(name) {
     const t = await left(name, 2000);
