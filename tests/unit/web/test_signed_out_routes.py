@@ -34,6 +34,14 @@ _OPEN = {
     ("POST", "/api/tv/device/unpair"),
     ("GET", "/api/tv/device/art/{play_id}"),
     ("GET", "/api/tv/device/avatar/{tv_id}/{user_id}"),
+    # Token-only like those above: the TV's token (or, for a picture, its signed key) opens them.
+    ("GET", "/api/tv/device/me"),
+    ("POST", "/api/tv/device/viewer"),
+    ("POST", "/api/tv/device/play"),
+    ("POST", "/api/tv/device/tracks"),
+    ("POST", "/api/tv/device/settings"),
+    ("POST", "/api/tv/device/search-ask"),
+    ("GET", "/api/tv/device/img/{tv_id}/{kind}/{ref}"),
     ("GET", "/api/cast/{ticket}/index.m3u8"),
     ("HEAD", "/api/cast/{ticket}/index.m3u8"),
     ("OPTIONS", "/api/cast/{ticket}/index.m3u8"),
@@ -50,6 +58,7 @@ _BODIES = {
     ("PATCH", "/api/tvs/{tv_id}"): {"name": "x"},
     ("POST", "/api/tvs/{tv_id}/play"): {"rating_key": "1"},
     ("POST", "/api/tvs/{tv_id}/commands"): {"kind": "pause"},
+    ("POST", "/api/tvs/{tv_id}/search"): {"text": "x"},
 }
 
 
