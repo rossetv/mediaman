@@ -13,6 +13,7 @@ import json
 import logging
 import re
 from collections.abc import Callable, Coroutine
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from typing import Annotated, Any
 from urllib.parse import parse_qs
 
@@ -66,6 +67,9 @@ _MAX_QUERY = 200
 # TMDB is asked only for a search this long; the library is searched from the first letter.
 _TMDB_MIN_CHARS = 3
 _LIBRARY_ROWS = {"recent": "Recently added", "movies": "Movies", "tv": "TV", "anime": "Anime"}
+# Home waits this long for its rows, made side by side; one still being made is left to come later.
+_ROW_DEADLINE_S = 4.0
+_HOME_ROWS = ThreadPoolExecutor(max_workers=16, thread_name_prefix="tv-home")
 
 _PLEX_PICTURE = re.compile(r"/api/(?:poster|watch/thumb)/([0-9]{1,18})(?:\?(.*))?")
 _TMDB_PICTURE = re.compile(
@@ -289,22 +293,35 @@ def _rows(request: Request, username: str) -> list[tuple[str, str, Callable[[], 
 
 @router.get("/api/tv/device/app/home")
 def app_home(request: Request, viewer: _DeviceViewer) -> Response:
-    """Home's rows in one answer. A row that fails or is empty is left out; Home never fails
-    for one."""
+    """Home's rows in one answer, made side by side. A row that fails or is empty is left out;
+    one not made within ``_ROW_DEADLINE_S`` is left out too, or, where app/row can page it, sent
+    empty and ``pending`` for the TV to fetch from there. Home never fails or waits for one."""
     viewer = _allowed(viewer, tv_viewer.READS)
     if isinstance(viewer, Response):
         return viewer
+    made = _rows(request, viewer.username)
+    futures: list[Future[tuple[Any, str | None]]] = [_HOME_ROWS.submit(make) for _, _, make in made]
+    wait(futures, timeout=_ROW_DEADLINE_S)
     rows: list[dict[str, Any]] = []
-    for row_id, title, make in _rows(request, viewer.username):
+    for (row_id, title, _make), future in zip(made, futures, strict=True):
+        # A late row is not waited for: one still queued is dropped, one begun ends on its own.
+        if future.cancel() or not future.done():
+            logger.warning("tv.app.home row=%s late", row_id)
+            if row_id == "next" or row_id in _LIBRARY_ROWS:
+                rows.append(
+                    {"id": row_id, "title": title, "items": [], "after": None, "pending": True}
+                )
+            continue
         try:
-            raws, after = make()
+            raws, after = future.result()
             items = _cards(request, viewer.tv, raws)
         except Exception:
             logger.warning("tv.app.home row=%s failed", row_id, exc_info=True)
             continue
         if items:
             rows.append({"id": row_id, "title": title, "items": items, "after": after})
-    return respond_ok({"rows": rows, "hero": rows[0]["items"][0] if rows else None})
+    hero = next((row["items"][0] for row in rows if row["items"]), None)
+    return respond_ok({"rows": rows, "hero": hero})
 
 
 @router.get("/api/tv/device/app/row/{kind}")

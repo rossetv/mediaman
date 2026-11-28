@@ -12,8 +12,10 @@ HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
 CSS = Path(__file__).resolve().parents[3] / "src/mediaman/web/static/css/tv-rows.css"
 
 
-def _run(scenario: str):
-    result = run_node(HARNESS, "home", scenario, node_args=("--expose-internals",), timeout=60)
+def _run(scenario: str, *args: str):
+    result = run_node(
+        HARNESS, "home", scenario, *args, node_args=("--expose-internals",), timeout=60
+    )
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
 
@@ -68,6 +70,55 @@ def test_back_from_a_lower_row_comes_to_the_first_row_before_asking_to_leave() -
     assert out["low"] == "f1"
     assert (out["back"], out["dialog"], out["top"]) == ("c2", 0, "home")
     assert out["then"] == 1
+
+
+def test_a_slow_home_tries_once_more_under_its_skeleton_then_says_it_is_taking_too_long() -> None:
+    out = _run("slow")
+    assert out["retrying"] == {"tries": 2, "sk": 1, "said": 0}
+    assert out["failed"]["tries"] == 2 and out["failed"]["focused"] == "Try again"
+    assert (
+        "taking too long" in out["failed"]["said"]
+        and "can’t be reached" not in out["failed"]["said"]
+    )
+    assert out["drawn"] == ["Continue watching", "Downloading", "Films"]
+
+
+def test_a_late_row_is_fetched_on_its_own_and_put_in_its_place_with_the_focus_kept() -> None:
+    out = _run("late")
+    assert out["asked"] == 1
+    assert out["heads"] == ["Continue watching", "Watch next", "Films"]
+    assert (out["focused"], out["hero"], out["below"]) == ("c1", "Title c1", "n1")
+    assert out["alone"] == {"heads": ["Watch next"], "focused": "n1", "sk": 0}
+
+
+def test_the_bar_is_come_into_on_the_home_tab_never_back() -> None:
+    out = _run("bar")
+    assert (out["loading"], out["up"], out["dialog"]) == ("Home", "Home", 0)
+
+
+def test_a_person_picked_while_home_is_slow_waits_on_the_home_tab_then_lands_on_the_first_row() -> (
+    None
+):
+    out = _run("picked")
+    assert (out["asked"], out["top"], out["waiting"], out["came"]) == (2, "home", "Home", "c1")
+    pressed = _run("picked", "ok")
+    assert pressed["dialog"] == 0 and pressed["came"] == "c1"
+
+
+def test_the_home_tab_on_a_scrolled_home_comes_back_to_the_first_row() -> None:
+    out = _run("tab")
+    assert out["focused"] == "c1" and out["deep"] == "tvh"
+
+
+def test_the_hero_shows_the_cards_backdrop_and_its_poster_where_that_fails() -> None:
+    out = _run("backdrop")
+    assert out["first"] == ["tvh-back /art/f1"]
+    assert out["fallback"] == ["tvh-poster /img/f2"]
+
+
+def test_the_deep_heros_words_never_rise_back_over_the_rows() -> None:
+    css = re.sub(r"/\*.*?\*/", "", CSS.read_text(), flags=re.S)
+    assert re.search(r"\.tvh\.is-deep \.tvh-txt\.is-swap \{[^}]*(?<!-)animation: none", css)
 
 
 def test_home_dims_after_ten_idle_minutes_drifts_each_minute_and_first_key_only_wakes() -> None:

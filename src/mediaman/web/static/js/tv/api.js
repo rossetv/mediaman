@@ -2,7 +2,9 @@
  * The TV app's talk with mediaman: /api/tv/device/* with the TV's token alone, as tv.js does.
  *
  * TV.api.get(path, done) and TV.api.post(path, body, done): `path` is under /api/tv/device/, and
- * `done(status, answer)` is given 0 where nothing came back, or where a proxy's own page did.
+ * `done(status, answer)` is given 0 where nothing came back, or where a proxy's own page did; the
+ * answer is {error: 'timeout'} where mediaman took longer than WAIT_MS, so as to say it is slow
+ * rather than out of reach.
  * Only tv.js's poll decides that the TV is unpaired: a 404 here never forgets the token. A 409
  * viewer_gone or no_viewer (the chosen person is no longer one of this TV's) goes to
  * TV.people.gone(error) as well, where people.js has set it.
@@ -28,7 +30,7 @@
       if (over) return;
       over = true;
       try { xhr.abort(); } catch (e) { /* Gone already. */ }
-      answer(0, {});
+      answer(0, { error: 'timeout' });
     }, WAIT_MS);
     function answer(status, got) {
       if (status === 409 && NO_VIEWER[got.error] && TV.people && TV.people.gone) TV.safe(TV.people.gone)(got.error);

@@ -4,7 +4,8 @@
  * What can take the focus carries a data-f attribute and sits in a row: TV.focus.row(el, opts).
  * Left and right move within a row, up and down between rows; a row given {vertical: true} is a
  * list, where up and down move within it first. Coming back into a row lands where it was left
- * ({column: true}: under the focus it comes from, as on a keyboard). opts.onFocus(item, index, how)
+ * ({column: true}: under the focus it comes from, as on a keyboard; {entry: fn}: on what fn() gives,
+ * whatever it was on before). opts.onFocus(item, index, how)
  * is told of each move into the row, `how` being 'key' or 'pointer', so a row can scroll itself.
  * Nothing is measured but the row moved into, and only where it has no last focus.
  *
@@ -64,9 +65,15 @@
     if (row.mmRow.onFocus) row.mmRow.onFocus(item, at, how || 'key');
   }
 
+  function entryOf(row, items) {
+    var named = row.mmRow.entry && row.mmRow.entry();
+    return named && indexOf(items, named) >= 0 ? named : null;
+  }
+
   /* Where the focus lands in a row it comes into, from `from` going `dir`. */
   function landing(row, from, dir) {
-    var items = itemsOf(row), opts = row.mmRow;
+    var items = itemsOf(row), opts = row.mmRow, named = entryOf(row, items);
+    if (named) return named;
     if (opts.vertical) return items[row.mmLast >= 0 && row.mmLast < items.length ? row.mmLast : dir === 'up' ? items.length - 1 : 0];
     if (!opts.column && row.mmLast >= 0 && row.mmLast < items.length) return items[row.mmLast];
     if (!from || items.length < 2) return items[0];
@@ -106,7 +113,7 @@
     if (current && inScope(current) && indexOf(items, current) >= 0) return;
     // Below the top bar first, where there is anything below it.
     for (i = 0; i < all.length; i++) {
-      if (all[i] !== roots[0] || all.length === 1) { to(itemsOf(all[i])[0]); return; }
+      if (all[i] !== roots[0] || all.length === 1) { to(entryOf(all[i], itemsOf(all[i])) || itemsOf(all[i])[0]); return; }
     }
   }
 
