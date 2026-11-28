@@ -52,6 +52,12 @@
     return [name, more.join(' · ')];
   }
 
+  /* "Maren’s", from the person's display name where there is one, else their username. */
+  function whose(person) {
+    var name = String(person.display_name || person.name);
+    return name.charAt(0).toUpperCase() + name.slice(1) + (/s$/i.test(name) ? '’' : '’s');
+  }
+
   TV.tracks = {
     can: function (play, viewer) {
       return Boolean(play && play.play_id && viewer && TV.api && document.getElementById('k') &&
@@ -108,8 +114,10 @@
     }
 
     var own = viewer && viewer.name === play.by;
-    var line = box.appendChild(element('p', 'tk-k', own ? 'Kept for ' + play.title + ', for ' + viewer.name + '.' :
-      'For this play only. ' + (play.by ? play.by + '’s choices stay as they are.' : '')));
+    var series = play.season !== null && play.season !== undefined;
+    var line = box.appendChild(element('p', 'tk-k', own ?
+      whose(viewer) + ' choice, kept for ' + (series ? 'every episode of ' : '') + play.title + '.' :
+      'For this play only.' + (play.by ? ' ' + whose({ name: play.by }) + ' choices stay as they are.' : '')));
     line.setAttribute('role', 'status');
 
     function anySelected(list) {

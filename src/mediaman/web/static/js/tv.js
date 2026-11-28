@@ -1398,6 +1398,8 @@
 
   var panel = null;          // while it is open: {id, key(action), has(node), close()}
   var PANEL_KEYS = { 37: 'left', 38: 'up', 39: 'right', 40: 'down', 13: 'ok', 32: 'ok' };
+  var BACK_TWICE_MS = 1000;  // a browser's popstate this soon after a Back key is that key again
+  var backAt = -Infinity;
 
   function tracksOffered() {
     try { return Boolean(window.TV && window.TV.tracks && window.TV.tracks.can(play, me && me.viewer)); } catch (e) { return false; }
@@ -1407,6 +1409,7 @@
     try {
       panel = window.TV.tracks.open(play, me.viewer, function () { panel = null; wake(); });
     } catch (e) { panel = null; }
+    hush();
   }
   /* What the panel's file throws closes the panel, and the film goes on. */
   function toPanel(fn) {
@@ -1564,6 +1567,7 @@
     if (name !== shown) {
       shown = name;
       pageUp(name !== 'idle');
+      if (play) keepEntry();
       hook('mode', name);
       rouse();
       // A film that comes back from a wait plays on as it was, its controls away.
@@ -1707,7 +1711,8 @@
   }
   function hush() {
     var node = document.getElementById('ov');
-    if (node) node.className = hidden && shown === 'play' ? 'ov hide' : 'ov';
+    // The panel is over the controls: they go while it is open, so that none shows through it.
+    if (node) node.className = (hidden && shown === 'play' ? 'ov hide' : 'ov') + (panel ? ' tk-on' : '');
   }
 
   // What plays, waits for a film or counts down; the rest are still pictures.
@@ -1850,6 +1855,7 @@
   };
   function pressedKey(e, key, isBack) {
     var used = true, light = pressed();
+    if (isBack) backAt = now();
     if (light && (key === 13 || key === 32)) { e.preventDefault(); return; }
     if (panel && !MEDIA[key]) {
       var said = isBack ? 'back' : PANEL_KEYS[key];
@@ -1989,10 +1995,21 @@
   if (window.addEventListener) {
     window.addEventListener('popstate', function () {
       if (!token || shown === 'idle') return;
+      // The entry Back took is put back, unless the app's shell already did: Back never leaves the page.
+      setTimeout(function () { if (play && shown !== 'idle') keepEntry(); }, 0);
+      // A Back key this page already took, which the browser then turned into history.back() too.
+      if (now() - backAt < BACK_TWICE_MS) return;
       pressed();
       if (panel) toPanel(function (p) { p.key('back'); });
       else back();
     });
+  }
+  /* An entry of history under a film or a resume, so that a Back a browser turns into
+     history.back() (webOS) comes here as popstate, and never leaves the page. */
+  function keepEntry() {
+    try {
+      if (window.history && history.pushState && !history.state) history.pushState({ mmtv: 1 }, '');
+    } catch (e) { /* A browser with no history to keep. */ }
   }
   /* Where the browser hands its media keys to the page this way, as Chromium-based TV browsers do. */
   var session = window.navigator && window.navigator.mediaSession;

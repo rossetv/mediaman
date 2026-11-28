@@ -56,8 +56,23 @@ def test_a_refused_change_keeps_the_panel_and_says_why() -> None:
 
 def test_the_panel_says_a_change_to_someone_elses_play_is_for_this_play_only() -> None:
     out = _run("whose")
-    assert out["other"].startswith("For this play only.") and "tobias" in out["other"]
-    assert out["own"] == "Kept for Glass Orchard, for maren."
+    assert out["other"] == "For this play only. Tobias’ choices stay as they are."
+    assert out["own"] == "Maren’s choice, kept for Glass Orchard."
+    # An episode's choice is kept for the whole show, under the name the person goes by.
+    assert out["episode"] == "Maren K’s choice, kept for every episode of Glass Orchard."
+
+
+def test_the_controls_go_while_the_panel_is_over_them() -> None:
+    assert _run("under") == {"open": "ov tk-on", "closed": "ov"}
+
+
+def test_a_back_key_the_browser_also_turns_into_history_back_is_taken_once() -> None:
+    assert _run("backOnce") == {"before": "ov", "after": "ov hide", "prevented": True}
+
+
+def test_back_in_the_browsers_history_never_leaves_the_page_while_a_film_is_up() -> None:
+    out = _run("entries")
+    assert out["playing"] >= 1 and out["after"] >= 1 and out["still"]
 
 
 @pytest.mark.parametrize("how", ["key", "popstate"])
@@ -88,6 +103,7 @@ def test_a_phone_taking_over_is_told_and_the_tv_comes_back_to_the_same_screen() 
     # The app's screens are out of the page while the film plays.
     assert out["during"]["page"] == "tv-page" and not out["during"]["up"]
     assert out["page"] == "is-app" and out["up"] and out["top"] == "detail"
+    assert out["focused"] and out["refocused"] == out["focused"]
 
 
 def test_a_film_the_tv_started_itself_brings_no_toast() -> None:

@@ -89,6 +89,8 @@ html.tv-page .tva { display: none; }
 .ov .top, .ov .bot { -webkit-transition: -webkit-transform .45s cubic-bezier(.2, .8, .2, 1); transition: transform .45s cubic-bezier(.2, .8, .2, 1); }
 .ov.hide .top { -webkit-transform: translateY(-28px); transform: translateY(-28px); }
 .ov.hide .bot { -webkit-transform: translateY(28px); transform: translateY(28px); }
+/* The Audio & subtitles panel stands over the controls: they go while it is open. */
+.ov.tk-on .bot { opacity: 0; }
 .top { position: absolute; left: 0; right: 0; top: 0; padding: 70px 110px 120px; background: linear-gradient(rgba(0, 0, 0, .85), rgba(0, 0, 0, .6) 60%, rgba(0, 0, 0, 0)); }
 /* The skip note's widest, "Skipping credits in 5 · Press to cancel", its right margin and a gap. */
 .top.noted { padding-right: 830px; }
@@ -215,9 +217,9 @@ body:after { content: ''; position: absolute; left: 0; top: 0; width: 100%; heig
 .pz.gone { -webkit-animation: sink .35s cubic-bezier(.2, .8, .2, 1) forwards; animation: sink .35s cubic-bezier(.2, .8, .2, 1) forwards; }
 @-webkit-keyframes sink { to { opacity: 0; -webkit-transform: translateY(16px); } }
 @keyframes sink { to { opacity: 0; transform: translateY(16px); } }
-/* Audio & subtitles: a panel of glass that slides in from the right, its tint near solid, since
-   nothing blurs over a film and the controls under it must not show through. */
-.tk { position: absolute; right: 70px; top: 70px; bottom: 70px; width: 980px; padding: 50px 54px; border-radius: 44px; pointer-events: auto; color: #fff; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; background: #1d1d1f; background: rgba(28, 28, 32, .97); border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 30px 80px rgba(0, 0, 0, .55); -webkit-transition: opacity .25s cubic-bezier(.2, .8, .2, 1), -webkit-transform .25s cubic-bezier(.32, .72, 0, 1); transition: opacity .25s cubic-bezier(.2, .8, .2, 1), transform .25s cubic-bezier(.32, .72, 0, 1); }
+/* Audio & subtitles: a panel that slides in from the right, its tint solid, since nothing blurs
+   over a film and nothing under it may show through. */
+.tk { position: absolute; right: 70px; top: 70px; bottom: 70px; width: 980px; padding: 50px 54px; border-radius: 44px; pointer-events: auto; color: #fff; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; background: #1c1c20; border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 30px 80px rgba(0, 0, 0, .55); -webkit-transition: opacity .25s cubic-bezier(.2, .8, .2, 1), -webkit-transform .25s cubic-bezier(.32, .72, 0, 1); transition: opacity .25s cubic-bezier(.2, .8, .2, 1), transform .25s cubic-bezier(.32, .72, 0, 1); }
 .tk.is-in { opacity: 0; -webkit-transform: translateX(80px); transform: translateX(80px); -webkit-transition: none; transition: none; }
 .tk.is-out { opacity: 0; -webkit-transform: translateX(60px); transform: translateX(60px); -webkit-transition-duration: .2s; transition-duration: .2s; -webkit-transition-timing-function: cubic-bezier(.4, 0, 1, 1); transition-timing-function: cubic-bezier(.4, 0, 1, 1); }
 .tk h2 { font-size: 48px; line-height: 56px; font-weight: 700; }

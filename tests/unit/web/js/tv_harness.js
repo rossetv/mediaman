@@ -171,6 +171,7 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
   const fireWin = (type, e) => (winOn[type] || []).slice().forEach((fn) => fn(e || {}));
   if (app) {
     ctx.history = {
+      get state() { return hist.entries[hist.at]; },
       pushState(state) { hist.entries.length = hist.at + 1; hist.entries.push(state); hist.at += 1; },
       back() { hist.backs += 1; if (hist.at > 0) later(() => { hist.at -= 1; fireWin('popstate', { state: hist.entries[hist.at] }); }, 5); },
     };
@@ -949,9 +950,36 @@ const PLAYER = {
     return { open: t.panel() !== null, said: t.panel().querySelector('.tk-k').textContent };
   },
   async whose() {
+    const said = (t) => t.panel().querySelector('.tk-k').textContent;
     const other = await panelOpen({ by: 'tobias' });
-    const own = await panelOpen();
-    return { other: other.panel().querySelector('.tk-k').textContent, own: own.panel().querySelector('.tk-k').textContent };
+    const own = await panelOpen({ season: null, episode: null, episode_title: null });
+    const episode = await panelOpen({}, { id: 1, name: 'maren', display_name: 'Maren K' });
+    return { other: said(other), own: said(own), episode: said(episode) };
+  },
+  // While the panel is open the controls under it are gone; they are back once it closes.
+  async under() {
+    const t = await panelOpen();
+    const open = t.ov();
+    t.press(BACK);
+    await t.step(50);
+    return { open, closed: t.ov() };
+  },
+  // A Back key the page took, which the browser turns into history.back() as well, is one Back.
+  async backOnce() {
+    const t = await inApp();
+    const before = t.ov();
+    const e = t.press(BACK);
+    t.win.history.back();
+    await t.step(50);
+    return { before, after: t.ov(), prevented: Boolean(e.prevented) };
+  },
+  // While a film is up there is history to go back in, before and after a browser's Back.
+  async entries() {
+    const t = await inApp();
+    const playing = t.hist.at;
+    t.win.history.back();
+    await t.step(2000);
+    return { playing, after: t.hist.at, still: !t.video.paused };
   },
   // Back closes the panel and nothing else; a browser's own Back, as webOS sends it, too.
   async back(how) {
@@ -990,13 +1018,14 @@ const PLAYER = {
     await t.step(50);
     t.win.TV.screen.push('detail', { ref: 'r9' });
     await t.step(300);
+    const focused = t.focused();
     const toast = t.appDoc.getElementById('tvx-toast');
     t.now = film({ by: 'tobias', title: 'Dune <Part Two>', via });
     await t.step(1100);
     const during = { toast: toast.className, said: toast.innerHTML, page: t.appDoc.documentElement.className, up: t.up() };
     t.now = null;
     await t.step(1100);
-    return { during, page: t.appDoc.documentElement.className, up: t.up(), top: t.top() };
+    return { during, page: t.appDoc.documentElement.className, up: t.up(), top: t.top(), focused, refocused: t.focused() };
   },
 };
 
