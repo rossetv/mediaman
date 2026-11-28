@@ -70,11 +70,10 @@ def _apart(css: str, head: str) -> tuple[str, str]:
 def test_the_app_css_keeps_the_tv_floor() -> None:
     css = re.sub(r"/\*.*?\*/", "", (STATIC / "css/tv-app.css").read_text(), flags=re.S)
     assert not re.search(r"grid|(?<![\w-])(gap|inset)\s*:|rgba?\([^)]*/", css)
-    # Custom properties and blur only where the browser knows them, after literals that stand without.
+    # Custom properties only where the browser knows them, after literals that stand without.
     tokens, plain = _apart(css, "@supports (--a: 0)")
     assert "var(" in tokens and "var(" not in plain
-    blur, plain = _apart(css, "@supports ((-webkit-backdrop-filter")
-    assert "backdrop-filter:" in blur and "backdrop-filter" not in plain
+    assert "backdrop-filter" not in css  # weak TVs cannot afford blur over rows
     still, _ = _apart(css, "@media (prefers-reduced-motion: reduce)")
     assert re.search(r"\.is-f[^{]*\{[^}]*transform: none", still)
 

@@ -92,28 +92,25 @@ html.tv-still.is-app, html.tv-still.is-app * { cursor: none; }
   .tva .is-f, .tvx .is-f { box-shadow: var(--g-ring); }
 }
 
-/* ── a dialog, the one glass that may blur: nothing scrolls behind it ── */
+/* ── a dialog: a dark scrim and a solid panel, no blur, so the page behind never reads through ── */
 
-.tvx-dim { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: rgba(0, 0, 0, .42);
+.tvx-dim { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: rgba(0, 0, 0, .74);
   display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-align: center; -webkit-align-items: center; align-items: center;
   -webkit-box-pack: center; -webkit-justify-content: center; justify-content: center;
   -webkit-animation: tvx-fade .25s cubic-bezier(.2, .8, .2, 1) both; animation: tvx-fade .25s cubic-bezier(.2, .8, .2, 1) both; }
 .tvx-dim.is-out { -webkit-animation: tvx-gone .2s cubic-bezier(.4, 0, 1, 1) both; animation: tvx-gone .2s cubic-bezier(.4, 0, 1, 1) both; }
 .tvx-dlg { width: 1000px; padding: 56px 60px 50px; border-radius: 40px; text-align: center;
-  background: rgba(28, 28, 32, .94); border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3);
+  background: rgb(24, 24, 28); border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3);
   -webkit-animation: tvx-rise .25s cubic-bezier(.32, .72, 0, 1) both; animation: tvx-rise .25s cubic-bezier(.32, .72, 0, 1) both; }
 .tvx-dlg h2 { margin: 0; font-size: 52px; font-weight: 700; }
 .tvx-dlg p { margin: 16px 0 0; font-size: 30px; color: rgba(255, 255, 255, .86); }
 .tvx-btns { display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-pack: center; -webkit-justify-content: center; justify-content: center; margin-top: 44px; }
-.tvx-btn { height: 76px; padding: 0 48px; margin: 0 11px; border-radius: 980px; font-size: 30px; font-weight: 700; background: rgba(255, 255, 255, .15); }
+.tvx .tvx-btn { margin: 0 22px; }
+.tvx-btn { height: 76px; padding: 0 48px; border-radius: 980px; font-size: 30px; font-weight: 700; background: rgba(255, 255, 255, .15); }
 @supports (--a: 0) {
-  .tvx-dim { background: var(--g-dim); }
-  .tvx-dlg { background: var(--g-solid); border-color: var(--g-edge); border-top-color: var(--g-lit); }
+  .tvx-dlg { border-color: var(--g-edge); border-top-color: var(--g-lit); }
   .tvx-dlg p { color: var(--g-t2); }
   .tvx-btn { border-radius: var(--r-pill); background: var(--g-s4); }
-}
-@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
-  .tvx-dlg { background: rgba(28, 28, 32, .52); -webkit-backdrop-filter: blur(30px) saturate(2) brightness(.5); backdrop-filter: blur(30px) saturate(2) brightness(.5); }
 }
 
 /* ── a toast, dropped from the top; solid, since it may show over a film ── */
