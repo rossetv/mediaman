@@ -597,7 +597,8 @@
     if (asking || ended) return;
     if (!(isOpen || hasBar)) return;
     var idle = !play() && !(gone && elsewhere().length) || isCast() && !elsewhere().length;
-    if (idle && !(hasBar && (asker || inApp))) return;
+    // Nothing plays: a TV's ask or its app is watched for only while the page is seen.
+    if (idle && (!(hasBar && (asker || inApp)) || isHidden())) return;
     var every = idle ? (asker ? ASKED_MS : APP_MS) : isOpen && !gone ? OPEN_MS : BAR_MS;
     timer = setTimeout(tick, isHidden() ? HIDDEN_MS : Math.max(every, wait || 0));
   }
