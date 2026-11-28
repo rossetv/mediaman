@@ -81,7 +81,6 @@
   .tv-ask-q { color: var(--g-t2); }
   .tv-s-btn { border-radius: var(--r-pill); }
   .tva .tv-s-field input.is-f:focus, .tva .tv-sc.is-f .tv-sc-pic { box-shadow: var(--g-ring); }
-  .tv-s-field input:focus { box-shadow: inset 0 0 0 3px var(--g-focus); }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -19,6 +19,17 @@
   <p class="sr-only" role="status" data-mini-status></p>
 </section>
 
+{# While a TV's Search asks its phones for the words: what is typed here, or dictated with the phone
+   keyboard's own mic, shows on the TV as it is typed. #}
+<section class="tv-ask" id="tv-ask" aria-labelledby="tv-ask-title" hidden>
+  <div class="tv-ask__head">
+    <span class="tv-ask__ico">{{ icon("i-tv") }}</span>
+    <p class="tv-ask__t"><b id="tv-ask-title" data-ask-title></b><span data-ask-who></span></p>
+    <button type="button" class="player-btn tv-ask__close" data-ask-close aria-label="Close">{{ icon("i-xmark") }}</button>
+  </div>
+  <input type="search" class="tv-ask__in" data-ask-text maxlength="200" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Type a title, or use your keyboard’s mic">
+</section>
+
 <div class="tv-rem" id="tv-remote" role="dialog" aria-modal="true" aria-labelledby="tv-rem-title" tabindex="-1" hidden>
   {# A tap on the page beside the card closes it. #}
   <div class="tv-rem__veil" data-veil aria-hidden="true"></div>
