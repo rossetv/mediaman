@@ -195,6 +195,18 @@ def test_a_chosen_person_who_leaves_the_tv_is_gone_on_the_next_request_and_the_t
     assert tv.post("settings", {"auto_skip": False}).status_code == 200
 
 
+def test_a_chosen_person_removed_while_the_tv_was_off_for_long_is_still_told_as_gone(
+    tv, home, person, monkeypatch, plex, clock
+):
+    admin = person("ann", role="admin")
+    clock.now += 2 * 3600
+    _restart(monkeypatch, plex, clock)
+    assert admin.delete(f"/api/tvs/{home}/people/amy").status_code == 200
+    clock.now += 2 * 3600
+    resp = tv.post("settings", {"auto_skip": False})
+    assert (resp.status_code, resp.json()["error"]) == (409, "viewer_gone")
+
+
 def test_a_person_unpaired_by_a_trigger_stops_being_chosen(tv, home, conn):
     conn.execute(
         "DELETE FROM tv_people WHERE user_id = (SELECT id FROM admin_users WHERE username = 'amy')"

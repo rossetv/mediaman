@@ -102,12 +102,18 @@ def viewer(conn: sqlite3.Connection, tv_id: int) -> tuple[int, str] | None:
     return (row[0], row[1]) if row is not None else None
 
 
+def viewer_gone(conn: sqlite3.Connection, tv_id: int) -> bool:
+    """Whether the person chosen on the TV was unpaired from it, and nobody chosen since."""
+    row = conn.execute("SELECT viewer_gone FROM tvs WHERE id = ?", (tv_id,)).fetchone()
+    return bool(row and row[0])
+
+
 def set_viewer(conn: sqlite3.Connection, tv: Tv, user_id: int) -> bool:
     """Choose *user_id* on *tv*; False where they are not one of its people, or it is no longer the
     TV it was."""
     with conn:
         chosen = conn.execute(
-            "UPDATE tvs SET viewer_id = ?1 WHERE id = ?2 AND token_hash IS ?3"
+            "UPDATE tvs SET viewer_id = ?1, viewer_gone = 0 WHERE id = ?2 AND token_hash IS ?3"
             " AND EXISTS (SELECT 1 FROM tv_people p WHERE p.tv_id = ?2 AND p.user_id = ?1)",
             (user_id, tv.id, tv.token_hash),
         )

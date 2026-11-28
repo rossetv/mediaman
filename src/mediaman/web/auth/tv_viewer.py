@@ -24,7 +24,6 @@ from starlette.responses import Response
 from mediaman.core.audit import security_event
 from mediaman.db import get_db
 from mediaman.services.rate_limit import ActionRateLimiter, RateLimiter, get_client_ip
-from mediaman.services.tv.players import get_players
 from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.repository import tv as repo
 from mediaman.web.responses import respond_err
@@ -127,7 +126,7 @@ def device_viewer(request: Request, x_tv_token: Token = "") -> Viewer | Response
         return held
     chosen = repo.viewer(get_db(), held.id)
     if chosen is None:
-        gone = get_players().viewer_gone(held.token_hash or "")
+        gone = repo.viewer_gone(get_db(), held.id)
         return respond_err("viewer_gone" if gone else "no_viewer", status=409)
     user_id, username = chosen
     return Viewer(replace(held, owner=username, owner_id=user_id), username, user_id)

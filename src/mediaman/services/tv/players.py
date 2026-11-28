@@ -177,8 +177,6 @@ class _Tv:
     #: Since when "type on your phone" is asked for, and what was typed.
     search_at: float | None = None
     search_text: str = ""
-    #: Whether the person chosen on the TV was unpaired from it since.
-    viewer_gone: bool = False
 
 
 class Players:
@@ -643,15 +641,6 @@ class Players:
         with self._lock:
             tv = self._tv(token_hash)
             return self._searching(tv), tv.search_text
-
-    def set_viewer_gone(self, token_hash: str, gone: bool) -> None:
-        with self._lock:
-            self._tv(token_hash).viewer_gone = gone
-
-    def viewer_gone(self, token_hash: str) -> bool:
-        """Whether the person chosen on the TV was unpaired from it, and nobody chosen since."""
-        with self._lock:
-            return self._tv(token_hash).viewer_gone
 
     # ── the person ──
 
