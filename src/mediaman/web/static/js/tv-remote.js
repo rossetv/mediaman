@@ -54,7 +54,7 @@
   var GAP_APART_PX = 4;
   var DISMISSED = 'mm.tv.dismissed';
   var ASKED_MS = 5000; // while a TV asks for words, to see the ask end
-  var APP_MS = 10000; // while a TV shows the app, to see an ask come
+  var APP_MS = 1500; // while a TV shows the app, so that its ask shows here as it comes
   var TYPE_MS = 250; // typing at rest, before the words go to the TV
   var CAST = 'cast';
 
@@ -511,7 +511,11 @@
     asking = asking.filter(function (t) { return t.id !== askShut; });
     var was = asker;
     asker = (was && asking.filter(function (t) { return t.id === was.id; })[0]) || asking[0] || null;
-    if (!was || !asker || was.id !== asker.id) { typeSent = null; if (askText) askText.value = ''; }
+    // A new ask opens on the words typed for it so far.
+    if (!was || !asker || was.id !== asker.id) {
+      typeSent = asker ? asker.search_text || '' : null;
+      if (askText) askText.value = typeSent || '';
+    }
     renderAsk();
   }
 
