@@ -56,8 +56,15 @@ _CSRF_EXEMPT_ROUTES: tuple[tuple[str, re.Pattern[str]], ...] = (
     # POST /api/tv/device/... — a TV's own page.  Authorised by a token in
     # the X-TV-Token header, which a page of another origin cannot send
     # without a preflight that nothing answers; no cookie is read.  Old TV
-    # browsers send no Origin, or "null".
-    ("POST", re.compile(r"^/api/tv/device/(?:code|poll|ask|unpair)\Z")),
+    # browsers send no Origin, or "null".  Every write a TV makes is a POST
+    # named here.
+    (
+        "POST",
+        re.compile(
+            r"^/api/tv/device/"
+            r"(?:code|poll|ask|unpair|viewer|play|tracks|settings|search-ask)\Z"
+        ),
+    ),
 )
 
 
