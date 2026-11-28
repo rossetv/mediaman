@@ -101,7 +101,8 @@ def _must_change(tv, amy, home, conn):
 def _everywhere(tv, amy, home, conn):
     grant_recent_reauth(conn, amy.cookies["session_token"], "amy")
     assert amy.post("/api/users/sessions/revoke-others").status_code == 200
-    assert repo.find(conn, home) is not None
+    # Signing out everywhere unpairs every TV too: the last of its people, Amy unpairs it.
+    assert repo.find(conn, home) is None
 
 
 @pytest.mark.parametrize("end", [_unpair, _row_gone, _user_gone, _must_change, _everywhere])
