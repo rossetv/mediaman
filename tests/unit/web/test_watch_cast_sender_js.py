@@ -323,6 +323,13 @@ def test_a_stream_lost_again_at_once_is_not_opened_again(how: str) -> None:
     assert _run("revives")[how]["again"] == {"asked": 3, "now": None, "ended": [True]}
 
 
+@pytest.mark.parametrize("how", ["save", "error"])
+def test_a_stream_stopped_from_another_device_ends_the_cast_and_is_not_opened_again(
+    how: str,
+) -> None:
+    assert _run("revives")[f"stopped {how}"] == {"opened": 0, "now": None, "ended": [True]}
+
+
 def test_a_mediaman_that_does_not_come_back_or_refuses_lets_the_tv_go() -> None:
     out = _run("revives")
     assert (out["never"]["now"], out["never"]["ended"], out["never"]["timers"]) == (

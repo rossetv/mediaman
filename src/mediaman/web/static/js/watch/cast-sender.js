@@ -1023,9 +1023,9 @@
       if (!err || err.status !== 410 || p.followed || p.done || p.changing || id !== p.stream.stream_id) return;
       /* A page that was left as it put another stream on the TV: it is opened again. So is one
          mediaman lost as it restarted, or ended after a long pause, once. Else another start took
-         its place, and the TV cannot go on with it. */
+         its place, or somebody stopped it, and the TV cannot go on with it. */
       if (p.cut) reopen(p);
-      else if (err.error !== 'replaced' && now() - p.revived >= REVIVE_MS) revive(p);
+      else if (err.error !== 'replaced' && !stoppedOnPurpose(err) && now() - p.revived >= REVIVE_MS) revive(p);
       else goneBy(p, 'stopped', true);
     });
   }
@@ -1266,11 +1266,24 @@
     swap(p, function (stale) { return openAgain(p, stale); });
   }
 
+  function stoppedOnPurpose(err) { return !!err && !!err.data && err.data.reason === 'stopped'; }
+
   /* The TV lost the stream: mediaman restarted, or ended it after a long pause. It is opened again
-     where it stood, once. */
+     where it stood, once, unless the server says somebody stopped it. */
   function revive(p) {
+    var id = p.stream.stream_id;
     p.revived = now();
-    swap(p, function (stale) { return openAgain(p, stale, p.revived + REVIVE_MS); });
+    swap(p, function (stale) {
+      return limited(STOP_WAIT_MS, function (signal) {
+        return MM.api.post('/api/watch/progress', Object.assign({ stream_id: id }, body(p)), { signal: signal });
+      }).then(function () {}, function (err) {
+        if (stoppedOnPurpose(err)) throw err;
+      }).then(function () {
+        return stale() ? undefined : openAgain(p, stale, p.revived + REVIVE_MS);
+      }, function () {
+        if (!stale()) goneBy(p, 'stopped', true);
+      });
+    });
   }
 
   /* No player of this page follows what plays. */
