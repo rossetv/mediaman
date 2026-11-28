@@ -1,0 +1,173 @@
+"""The TV app's shell (static/js/tv/) run beside the real tv.js, under node, against a fake TV browser."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from tests.helpers.node_batch import run_node
+
+HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
+STATIC = Path(__file__).resolve().parents[3] / "src/mediaman/web/static"
+TEMPLATE = STATIC.parent / "templates" / "tv.html"
+APP_JS = sorted((STATIC / "js/tv").glob("*.js"))
+
+
+def _run(scenario: str, *args: str):
+    result = run_node(HARNESS, "app", scenario, *args, node_args=("--expose-internals",), timeout=60)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_every_file_of_the_app_is_es5() -> None:
+    out = _run("es5")
+    assert out == {f.name: "ES5" for f in APP_JS}
+
+
+def test_the_app_uses_nothing_an_old_tv_browser_lacks() -> None:
+    for f in APP_JS:
+        js = f.read_text()
+        for new in (
+            r"\bfetch\(",
+            r"\bPromise\b",
+            r"\.(closest|dataset|forEach|includes|matches|startsWith|endsWith|append|prepend)\b",
+            r"\b(Object\.(assign|entries|values)|Array\.from|URLSearchParams|AbortController)\b",
+        ):
+            assert not re.search(new, js), (f.name, new)
+
+
+def test_tv_html_loads_every_app_file_after_tv_js_with_no_inline_script_or_style() -> None:
+    html = TEMPLATE.read_text()
+    loaded = _run("files")
+    assert sorted(loaded) == sorted(f"js/tv/{f.name}" for f in APP_JS)
+    assert loaded[:3] == ["js/tv/api.js", "js/tv/focus.js", "js/tv/shell.js"]
+    assert html.index("/static/js/tv.js") < html.index("/static/js/tv/api.js")
+    for css in ("tv-app", "tv-rows", "tv-title", "tv-search", "tv-people"):
+        assert f"/static/css/{css}.css?v=" in html
+    assert "style=" not in html and not re.search(r"<script(?![^>]*\ssrc=)[^>]*>", html)
+
+
+def _apart(css: str, head: str) -> tuple[str, str]:
+    """What lies inside every at-rule starting with `head`, braces balanced, and what lies outside."""
+    inside, outside, at = "", "", 0
+    for m in re.finditer(re.escape(head), css):
+        depth, i = 0, css.index("{", m.start())
+        for j in range(i, len(css)):
+            depth += {"{": 1, "}": -1}.get(css[j], 0)
+            if depth == 0:
+                inside += css[i : j + 1]
+                outside += css[at : m.start()]
+                at = j + 1
+                break
+    return inside, outside + css[at:]
+
+
+def test_the_app_css_keeps_the_tv_floor() -> None:
+    css = re.sub(r"/\*.*?\*/", "", (STATIC / "css/tv-app.css").read_text(), flags=re.S)
+    assert not re.search(r"grid|(?<![\w-])(gap|inset)\s*:|rgba?\([^)]*/", css)
+    # Custom properties and blur only where the browser knows them, after literals that stand without.
+    tokens, plain = _apart(css, "@supports (--a: 0)")
+    assert "var(" in tokens and "var(" not in plain
+    blur, plain = _apart(css, "@supports ((-webkit-backdrop-filter")
+    assert "backdrop-filter:" in blur and "backdrop-filter" not in plain
+    still, _ = _apart(css, "@media (prefers-reduced-motion: reduce)")
+    assert re.search(r"\.is-f[^{]*\{[^}]*transform: none", still)
+
+
+def test_the_app_opens_over_the_idle_screen_only_after_tv_js_has_polled() -> None:
+    out = _run("opens")
+    assert out["before"] == {"up": False, "sent": ["poll"]}
+    assert (out["up"], out["top"], out["focused"]) == (True, "home", "h1")
+    # tv.js's own idle screen beneath can take no focus.
+    assert "is-app" in out["hidesTv"]
+    assert out["sent"] == ["poll", "app/home"]
+
+
+def test_with_no_home_screen_the_tv_keeps_its_idle_screen() -> None:
+    out = _run("noHome")
+    assert out["up"] == "tva" and "Living room is ready" in out["said"]
+
+
+def test_a_film_to_pick_up_comes_before_who_is_watching_and_home() -> None:
+    out = _run("coldOrder")
+    assert out["during"] == {"up": False, "log": []}
+    assert (out["up"], out["log"]) == (True, ["cold", "home"])
+    assert out["firstSent"] == "poll" and out["askBeforeHome"]
+
+
+def test_an_app_that_keeps_throwing_hands_the_tv_back_to_tv_js_which_polls_on() -> None:
+    out = _run("broken")
+    # Under the limit the app holds the keys: tv.js's buttons beneath are not pressed.
+    assert out["twice"] == {"up": True, "codes": 0}
+    assert out["up"] is False
+    assert out["codes"] == 1
+    assert out["pollsGoOn"] and out["loads"]
+
+
+def test_a_browser_below_the_floor_keeps_todays_screens() -> None:
+    assert _run("floor") == {"up": False, "codes": 1, "errors": []}
+
+
+def test_focus_moves_in_a_row_between_rows_remembers_its_place_and_takes_a_held_key_once_a_frame() -> None:
+    # Right; down lands under it; right; up lands where the row was left; up reaches the top bar;
+    # then three presses inside one frame move once.
+    assert _run("focus") == ["h1", "h2", "k2", "k3", "h2", "tva-back", "h3"]
+
+
+def test_the_pointer_focuses_what_it_moves_over_and_the_wheel_steps_once_a_notch() -> None:
+    out = _run("pointer")
+    assert out == {"hovered": "h3", "still": "h2", "moved": "h3", "wheeled": "k3", "flung": "k3", "after": "h3"}
+
+
+def test_back_goes_up_one_level_through_history_and_home_asks_before_leaving() -> None:
+    out = _run("back")
+    assert out["pushed"] == {"top": "detail", "entries": 2, "log": ["home", "detail r9"]}
+    # The key only asks history to go back: the screen moves as popstate comes, once.
+    assert out["pressed"] == {"top": "detail", "backs": 1}
+    assert out["popped"] == {"top": "home", "entries": 1, "focused": "h2"}
+    assert out["asked"]["top"] == "home" and out["asked"]["dialog"].startswith("Leave mediaman?")
+    assert (out["asked"]["entries"], out["asked"]["focused"]) == (2, "Stay")
+    assert out["stayed"] == {"dialog": False, "entries": 1, "focused": "h2", "up": True}
+    assert out["left"]["up"] is False and "is-app" not in out["left"]["html"]
+    assert "Living room is ready" in out["left"]["said"]
+    assert out["errors"] == []
+
+
+@pytest.mark.parametrize(("age", "top", "focused", "entries", "log"), [
+    ("30000", "detail", "d2", 2, ["home", "detail r9"]),
+    ("61000", "home", "h1", 1, ["cold", "home"]),
+])
+def test_a_reload_opens_again_on_the_same_screen_within_a_minute(age, top, focused, entries, log) -> None:
+    out = _run("restore", age)
+    assert out["marker"]["route"] == [{"name": "home", "args": {}}, {"name": "detail", "args": {"ref": "r9"}}]
+    # One history entry per level, pushed again; and no question of who watches on a reload.
+    assert (out["top"], out["focused"], out["entries"], out["log"]) == (top, focused, entries, log)
+    assert out["kept"] is None
+
+
+def test_a_film_takes_the_tv_over_the_app_which_is_where_it_was_as_the_film_ends() -> None:
+    out = _run("takeover")
+    assert out["playing"] == {"up": False, "shown": "load"}
+    assert (out["up"], out["top"], out["focused"], out["errors"]) == (True, "detail", "d2", [])
+
+
+def test_keys_are_known_by_code_first_then_by_name() -> None:
+    assert _run("keys") == ["back", "back", "back", "playpause", "playpause", "red", None]
+
+
+def test_a_field_keeps_delete_escape_and_enter_but_the_remotes_back_still_goes_back() -> None:
+    out = _run("typing")
+    assert (out["del"], out["esc"], out["enter"], out["backs"]) == (False, False, False, 0)
+    assert (out["back"], out["backsAfter"]) == (True, 1)
+
+
+def test_app_requests_carry_the_token_and_only_a_missing_viewer_goes_to_people() -> None:
+    out = _run("api")
+    assert out["home"] == {"method": "GET", "token": "tok"}
+    assert out["got"] == [404, [409, "viewer_gone"]] and out["keep"] == {"ref": "r1"}
+    assert out["log"] == ["home", "gone viewer_gone"]
+    # An app route's 404 never unpairs the TV.
+    assert out["token"] == "tok" and out["polled"] == "tok"
