@@ -1,0 +1,412 @@
+/**
+ * The TV app's shell: its screens, Back, the keys and the pointer, over tv.js.
+ *
+ * tv.js stays the page: it pairs, polls, resumes and plays. The app covers its idle screen alone
+ * ("<TV> is ready"), and only once a "home" screen is added, while window.MMTV says the idle
+ * screen is up; any other screen of tv.js (a code, a film, a wait) shows as it always has. A
+ * browser below the floor, or an app that throws MAX_ERRORS times, leaves tv.js as it is.
+ *
+ * For the other files of static/js/tv/:
+ *   TV.screen.add(name, {draw(el, args), back(), key(action, e), leave(el)})
+ *       draw fills the screen's element; back() and key() return true where they used the press.
+ *   TV.screen.push(name, args), TV.screen.pop(), TV.screen.root(name, args), TV.screen.top()
+ *       one history entry per level; pop() and the Back key go through history.back(), and only
+ *       popstate moves, so a Back is never taken twice.
+ *   TV.layer(el, {key}) and TV.close(then): a menu or panel over the screen, as a level of its own.
+ *   TV.focus.row(el, opts), see focus.js;  TV.api.get/post, see api.js.
+ *   TV.toast(words, isHtml), TV.dialog({title, text, buttons: [{label, go}], focus}), TV.esc(text).
+ *   TV.safe(fn): fn, its errors counted towards giving the app up.
+ *   TV.people.cold() (people.js), on a cold open: shows who is watching, or calls root('home').
+ *   TV.leave() hands the TV back to tv.js's screens; TV.enter() brings the app back.
+ */
+(function () {
+  'use strict';
+
+  var TV = window.TV = window.TV || {};
+  var MAX_ERRORS = 3;
+  var KEPT_ROUTE = 'mm-tv-route';  // the screens open as the page reloads, used within RESTORE_MS
+  var RESTORE_MS = 60000;
+  var DUR_MS = 250;                // as long as tv-app.css's slowest move
+  var WHEEL_MS = 260;              // one step per notch, so that a trackpad does not fly
+  var STILL_MS = 3000;             // the pointer hides after this long still
+  var TOAST_MS = 4000;
+  var BACK_WAIT_MS = 1000;         // a browser that never answers history.back() with popstate
+
+  var errors = 0, broken = false;
+
+  function fail() {
+    broken = true;
+    show(false);
+  }
+  TV.safe = function (fn) {
+    return function () {
+      if (broken) return undefined;
+      try { return fn.apply(this, arguments); } catch (e) {
+        errors += 1;
+        if (window.console && console.error) console.error(e);
+        if (errors >= MAX_ERRORS) fail();
+        return undefined;
+      }
+    };
+  };
+
+  TV.esc = function (text) {
+    return String(text === null || text === undefined ? '' : text).replace(/[&<>"']/g, function (c) {
+      return '&#' + c.charCodeAt(0) + ';';
+    });
+  };
+
+  var root = document.documentElement;
+  var app = document.getElementById('tva');
+  var stage = document.getElementById('tva-stage');
+  var shelf = document.getElementById('tva-screens');
+  var bar = document.getElementById('tva-bar');
+  var over = document.getElementById('tvx');
+  var toastNode = document.getElementById('tvx-toast');
+
+  /* What the app needs, which a TV from before it may lack: tv.js alone serves that TV. */
+  function floor() {
+    var probe = document.createElement('div');
+    var stored = true;
+    try { localStorage.getItem('mm-tv'); } catch (e) { stored = false; }
+    return Boolean(stored && app && stage && shelf && bar && over && window.MMTV && window.JSON && probe.classList &&
+      (window.requestAnimationFrame || window.webkitRequestAnimationFrame) && window.history && history.pushState &&
+      probe.getBoundingClientRect && probe.querySelectorAll && window.addEventListener &&
+      ('transform' in probe.style || 'webkitTransform' in probe.style));
+  }
+
+  /* ── showing the app over tv.js's idle screen ── */
+
+  var on = false, started = false, loaded = false, left = false;
+
+  function show(want) {
+    if (want === on) return;
+    on = want;
+    if (want) { app.className = 'tva on'; root.classList.add('is-app'); }
+    else { app.className = 'tva'; root.classList.remove('is-app'); }
+    app.setAttribute('aria-hidden', want ? 'false' : 'true');
+  }
+
+  function check() {
+    var want = loaded && !broken && !left && Boolean(screens.home) && window.MMTV.mode() === 'idle';
+    if (want && !started) start();
+    show(want && !broken);
+  }
+
+  TV.leave = function () { left = true; check(); };
+  TV.enter = function () { left = false; check(); };
+
+  /* ── screens, layers and history ── */
+
+  var screens = {};
+  var levels = [];           // {name, args, def, el, was} for a screen, {layer, key, then, was} over one
+  var backs = 0, backTimer = null, waiting = [];
+
+  function topLevel() { return levels[levels.length - 1]; }
+  function topScreen() {
+    for (var i = levels.length - 1; i >= 0; i--) if (!levels[i].layer) return levels[i];
+    return null;
+  }
+  function entry() { history.pushState({ mm: levels.length }, ''); }
+
+  function rescope() {
+    var top = topLevel();
+    TV.focus.scope(top.layer ? [top.layer] : [bar, top.el]);
+    var name = topScreen() ? topScreen().name : '';
+    tab('tva-home', name === 'home');
+    tab('tva-search', name === 'search');
+  }
+  function tab(id, lit) {
+    var node = document.getElementById(id);
+    if (node) node.className = lit ? 'tva-tab is-on' : 'tva-tab';
+  }
+
+  /* `how`: 'root' clears every level first; 'still' comes without moving in. */
+  function push(name, args, how) {
+    var def = screens[name];
+    if (!def) return;
+    if (backs > 0) { waiting.push(function () { push(name, args, how); }); return; }
+    var first = !levels.length;
+    if (how === 'root') while (levels.length) drop(true);
+    var under = topScreen();
+    var el = document.createElement('div');
+    el.className = how === 'still' || first ? 'tv-scr' : 'tv-scr is-in';
+    var level = { name: name, args: args || {}, def: def, el: el, was: TV.focus.current() };
+    shelf.appendChild(el);
+    levels.push(level);
+    if (how !== 'root' || first) entry();
+    def.draw(el, level.args);
+    rescope();
+    TV.focus.settle();
+    if (el.className === 'tv-scr is-in') {
+      void el.offsetWidth;
+      el.className = 'tv-scr';
+    }
+    if (under) {
+      var hid = under.el;
+      setTimeout(function () { if (topScreen() !== under) hid.className = 'tv-scr is-under'; }, how === 'still' ? 0 : DUR_MS);
+    }
+  }
+
+  /* The top level goes. `now`: at once, as the stack is cleared. */
+  function drop(now) {
+    var gone = levels.pop();
+    var node = gone.layer || gone.el;
+    if (gone.def && gone.def.leave) gone.def.leave(gone.el);
+    if (now || !node.parentNode) { if (node.parentNode) node.parentNode.removeChild(node); }
+    else {
+      node.className += ' is-out';
+      setTimeout(function () { if (node.parentNode) node.parentNode.removeChild(node); }, DUR_MS);
+    }
+    if (now || !levels.length) return;
+    var back = topScreen();
+    if (back && back.el.className !== 'tv-scr') back.el.className = 'tv-scr';
+    rescope();
+    if (gone.was) TV.focus.to(gone.was);
+    TV.focus.settle();
+    if (gone.then) gone.then();
+  }
+
+  function goBack() {
+    backs += 1;
+    clearTimeout(backTimer);
+    backTimer = setTimeout(TV.safe(function () { backs = 0; flush(); }), BACK_WAIT_MS);
+    history.back();
+  }
+  function flush() {
+    var now = waiting;
+    waiting = [];
+    for (var i = 0; i < now.length; i++) now[i]();
+  }
+
+  function popped() {
+    if (backs > 0) backs -= 1;
+    if (!backs) clearTimeout(backTimer);
+    var top = topLevel();
+    // The player, or another screen of tv.js, has Back to itself: the app's levels stay.
+    if (!on || !top) { entry(); flush(); return; }
+    if (!top.layer && top.def.back && top.def.back()) entry();
+    else if (levels.length > 1) drop(false);
+    else { entry(); askLeave(); }
+    flush();
+  }
+
+  function askLeave() {
+    TV.dialog({
+      title: 'Leave mediaman?',
+      text: 'The TV goes back to its remote-only screen. Phones can still play here.',
+      buttons: [{ label: 'Stay' }, { label: 'Leave', go: TV.leave }],
+    });
+  }
+
+  TV.screen = {
+    add: function (name, def) { screens[name] = def; },
+    push: function (name, args) { push(name, args); },
+    pop: function () { if (levels.length > 1) goBack(); },
+    root: function (name, args) { push(name, args, 'root'); },
+    top: function () { var s = topScreen(); return s ? s.name : null; },
+  };
+
+  TV.layer = function (el, opts) {
+    opts = opts || {};
+    if (backs > 0) { waiting.push(function () { TV.layer(el, opts); }); return; }
+    over.appendChild(el);
+    levels.push({ layer: el, key: opts.key, was: TV.focus.current() });
+    entry();
+    rescope();
+    TV.focus.settle(opts.focus);
+  };
+  /* The top layer goes, and `then` runs once it has. */
+  TV.close = function (then) {
+    var top = topLevel();
+    if (!top || !top.layer) return;
+    top.then = then;
+    goBack();
+  };
+
+  function element(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text) node.textContent = text;
+    return node;
+  }
+
+  TV.dialog = function (opts) {
+    var dim = element('div', 'tvx-dim');
+    var box = dim.appendChild(element('div', 'tvx-dlg'));
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    box.appendChild(element('h2', '', opts.title));
+    if (opts.text) box.appendChild(element('p', '', opts.text));
+    var row = TV.focus.row(box.appendChild(element('div', 'tvx-btns')));
+    for (var i = 0; i < opts.buttons.length; i++) {
+      var button = row.appendChild(element('button', 'tvx-btn', opts.buttons[i].label));
+      button.setAttribute('type', 'button');
+      button.setAttribute('data-f', '');
+      button.onclick = pressed(opts.buttons[i].go);
+    }
+    TV.layer(dim, { focus: opts.focus || 0 });
+  };
+  function pressed(go) {
+    return TV.safe(function () { TV.close(go); });
+  }
+
+  var toastTimer = null;
+  TV.toast = function (words, isHtml) {
+    if (!toastNode) return;
+    if (isHtml) toastNode.innerHTML = words; else toastNode.textContent = words;
+    toastNode.className = 'tvx-toast on';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toastNode.className = 'tvx-toast'; }, TOAST_MS);
+  };
+
+  /* ── keys ── */
+
+  var CODES = {
+    37: 'left', 38: 'up', 39: 'right', 40: 'down', 13: 'ok',
+    10009: 'back', 461: 'back', 27: 'back', 8: 'back',
+    415: 'play', 19: 'pause', 10252: 'playpause', 179: 'playpause', 413: 'stop', 178: 'stop',
+    412: 'rewind', 417: 'forward', 227: 'rewind', 228: 'forward',
+    10232: 'previous', 10233: 'next', 177: 'previous', 176: 'next',
+    403: 'red', 404: 'green', 405: 'yellow', 406: 'blue', 183: 'red', 184: 'green', 185: 'yellow', 186: 'blue',
+  };
+  // webOS names some keys "Unidentified" and Android TV browsers give some no code: the name is the other way.
+  var NAMES = {
+    ArrowLeft: 'left', Left: 'left', ArrowUp: 'up', Up: 'up', ArrowRight: 'right', Right: 'right',
+    ArrowDown: 'down', Down: 'down', Enter: 'ok', GoBack: 'back', BrowserBack: 'back', Escape: 'back', Esc: 'back',
+    MediaPlay: 'play', MediaPause: 'pause', MediaPlayPause: 'playpause', MediaStop: 'stop',
+    MediaRewind: 'rewind', MediaFastForward: 'forward', MediaTrackPrevious: 'previous', MediaTrackNext: 'next',
+    ColorF0Red: 'red', ColorF1Green: 'green', ColorF2Yellow: 'yellow', ColorF3Blue: 'blue',
+  };
+  var MOVES = { left: 1, right: 1, up: 1, down: 1 };
+
+  TV.keyOf = function (e) { return CODES[e.keyCode] || NAMES[e.key] || null; };
+
+  function typing(node) {
+    return Boolean(node) && /^(INPUT|TEXTAREA)$/.test(node.tagName || '');
+  }
+
+  function onKey(e) {
+    if (!on) return;
+    // tv.js's idle screen, under the app, is not pressed too.
+    if (e.stopPropagation) e.stopPropagation();
+    var what = TV.keyOf(e);
+    // A field keeps its own keys: delete and Escape edit it, Enter sends it, letters type.
+    if (typing(e.target) && (e.keyCode === 8 || e.keyCode === 27 || what === 'ok' || !what)) return;
+    if (!what) return;
+    if (e.preventDefault) e.preventDefault();
+    var top = topLevel();
+    var own = top && (top.layer ? top.key : top.def.key);
+    if (own && own(what, e)) return;
+    if (what === 'back') goBack();
+    else if (what === 'ok') { if (!e.repeat) TV.focus.ok(); }
+    else if (MOVES[what]) TV.focus.press(what);
+  }
+
+  /* ── the pointer ── */
+
+  var pointedAt = '', stillTimer = null, wheelAt = 0;
+
+  function onMove(e) {
+    if (!on) return;
+    // A page that moves under a pointer lying still is no move of the pointer's.
+    var at = e.clientX + ' ' + e.clientY;
+    if (at === pointedAt) return;
+    pointedAt = at;
+    root.classList.remove('tv-still');
+    clearTimeout(stillTimer);
+    stillTimer = setTimeout(function () { root.classList.add('tv-still'); }, STILL_MS);
+    var item = TV.focus.under(e.target);
+    if (item) TV.focus.to(item, 'pointer');
+  }
+  function onWheel(e) {
+    if (!on) return;
+    var step = e.deltaY || -(e.wheelDelta || 0);
+    if (e.preventDefault) e.preventDefault();
+    var at = Date.now();
+    if (!step || at - wheelAt < WHEEL_MS) return;
+    wheelAt = at;
+    TV.focus.press(step > 0 ? 'down' : 'up');
+  }
+
+  function fit() {
+    var scale = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
+    var move = 'translate(' + (window.innerWidth - 1920 * scale) / 2 + 'px,' + (window.innerHeight - 1080 * scale) / 2 + 'px) scale(' + scale + ')';
+    stage.style.webkitTransform = stage.style.transform = move;
+    over.style.webkitTransform = over.style.transform = move;
+  }
+
+  /* ── opening, and opening again where it was after a reload ── */
+
+  var restore = null;
+
+  function keptRoute() {
+    try {
+      var kept = JSON.parse(localStorage.getItem(KEPT_ROUTE) || 'null');
+      localStorage.removeItem(KEPT_ROUTE);
+      var age = Date.now() - (kept && kept.at);
+      return kept && kept.route && kept.route.length && age >= 0 && age < RESTORE_MS ? kept : null;
+    } catch (e) { return null; }
+  }
+
+  function keepRoute() {
+    if (!started) return;
+    var route = [];
+    for (var i = 0; i < levels.length; i++) if (!levels[i].layer) route.push({ name: levels[i].name, args: levels[i].args });
+    if (!route.length) return;
+    var top = topLevel();
+    try {
+      localStorage.setItem(KEPT_ROUTE, JSON.stringify({ route: route, f: top && !top.layer ? TV.focus.place() : -1, at: Date.now() }));
+    } catch (e) { /* It opens on Home. */ }
+  }
+
+  function start() {
+    started = true;
+    var route = restore && restore.route;
+    restore = restore && screens[route[0].name] ? restore : null;
+    if (restore) {
+      for (var i = 0; i < route.length && screens[route[i].name]; i++) push(route[i].name, route[i].args, i ? 'still' : 'root');
+      TV.focus.settle(restore.f);
+      restore = null;
+      return;
+    }
+    if (TV.people && TV.people.cold) TV.people.cold();
+    if (!levels.length) push('home', {}, 'root');
+  }
+
+  function wire() {
+    var go = function (id, fn) { var node = document.getElementById(id); if (node) node.onclick = TV.safe(fn); };
+    go('tva-back', goBack);
+    go('tva-home', function () { if (TV.screen.top() !== 'home' || levels.length > 1) push('home', {}, 'root'); });
+    go('tva-search', function () { if (screens.search && TV.screen.top() !== 'search') push('search'); });
+    go('tva-me', function () { if (TV.people && TV.people.menu) TV.people.menu(); });
+    TV.focus.row(bar);
+    document.addEventListener('keydown', TV.safe(onKey), true);
+    document.addEventListener('mousemove', TV.safe(onMove), false);
+    document.addEventListener('wheel', TV.safe(onWheel), false);
+    document.addEventListener('mousewheel', TV.safe(onWheel), false);
+    window.addEventListener('popstate', TV.safe(popped), false);
+    window.addEventListener('resize', fit, false);
+    window.addEventListener('pagehide', TV.safe(keepRoute), false);
+    window.addEventListener('beforeunload', TV.safe(keepRoute), false);
+    window.MMTV.onMode(TV.safe(check));
+    var ready = TV.safe(function () {
+      loaded = true;
+      var search = document.getElementById('tva-search');
+      if (search && !screens.search) search.setAttribute('hidden', '');
+      check();
+    });
+    if (document.readyState && document.readyState !== 'loading') ready();
+    else document.addEventListener('DOMContentLoaded', ready, false);
+    fit();
+  }
+
+  try {
+    if (floor()) {
+      restore = keptRoute();
+      wire();
+    }
+  } catch (e) {
+    fail();
+  }
+})();

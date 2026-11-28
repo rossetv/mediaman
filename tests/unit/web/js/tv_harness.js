@@ -12,13 +12,19 @@ const template = (name) => fs.readFileSync(path.join(WEB, '../templates', name),
 // What the stage holds as the page is opened.
 const STAGE = template('tv.html').match(/<main id="s">(.*?)<\/main>/s)[1]
   .replace(/\{% include "([^"]+)" %\}/g, (all, name) => template(name)).replace(/\{#.*?#\}/gs, '');
+// The TV app's own markup and files, as tv.html has them, in its order.
+const APP_MARKUP = template('tv.html').match(/<div id="tva".*?(?=\n\s*<script)/s)[0]
+  .replace(/\{% include "([^"]+)" %\}/g, (all, name) => template(name)).replace(/\{#.*?#\}/gs, '');
+const APP_FILES = template('tv.html').match(/\/static\/js\/tv\/[\w-]+\.js/g).map((src) => src.replace('/static/', ''));
+const { parse, appDocument } = require('./tv_dom');
 
 // `full`: the browser has the Fullscreen API and goes full screen a moment after it is asked;
 // 'refuse' is one that rejects the request, 'webkit' one with only the prefixed API and
 // 'webkitOld' one with only the older prefixed API, whose S is a capital. `version`: of the
 // scripts the page was loaded with; `base`: the address it is told to show. `audio`: the page has
 // watch/loudness.js and Web Audio, as Chromium has it, or as WebKit ('apple').
-function tv({ kept = null, plays = true, full = false, version, base = 'https://mediaman.example', audio = null } = {}) {
+// `app`: the TV app's files run too, after tv.js, then `app.script` (a test's own screens).
+function tv({ kept = null, plays = true, full = false, version, base = 'https://mediaman.example', audio = null, app = null } = {}) {
   const order = [];
   let time = 1e12;
   let timers = [];
@@ -96,9 +102,11 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
   const body = Object.assign(element(), { attrs: { 'data-base': base, 'data-hls': '/hls.js' } });
   if (version) body.attrs['data-v'] = version;
   const reloads = [];
+  const appDoc = app ? appDocument((e) => document.onclick && document.onclick(e)) : null;
+  if (appDoc) parse(appDoc, APP_MARKUP, appDoc.body);
   // What is drawn on the page is found by its id while it is drawn.
   const document = {
-    body, createElement: element, on: {},
+    body, createElement: (tag) => (appDoc ? appDoc.createElement(tag) : element()), on: {},
     addEventListener(k, fn) { (this.on[k] = this.on[k] || []).push(fn); },
     querySelector(selector) {
       if (selector === '.mid') return { outerHTML: STAGE };
@@ -107,6 +115,7 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     },
     getElementById(id) {
       if (FIXED.includes(id)) return nodes[id];
+      if (appDoc && !nodes.s.innerHTML.includes('id="' + id + '"')) return appDoc.getElementById(id);
       if (!nodes.s.innerHTML.includes('id="' + id + '"')) return null;
       return (nodes[id] = nodes[id] || Object.assign(classed(element()), { id, nodeType: 1, focus() { if (document.activeElement === this) return; document.activeElement = this; (document.on.focus || []).forEach((fn) => fn({ target: this })); } }));
     },
@@ -116,7 +125,7 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
   const changed = () => (document.on[prefixed ? 'webkitfullscreenchange' : 'fullscreenchange'] || []).forEach((fn) => fn({}));
   const inFull = { webkit: 'webkitFullscreenElement', webkitOld: 'webkitCurrentFullScreenElement' }[full] || 'fullscreenElement';
   const ask = { webkit: 'webkitRequestFullscreen', webkitOld: 'webkitRequestFullScreen' }[full] || 'requestFullscreen';
-  document.documentElement = element();
+  document.documentElement = appDoc ? appDoc.documentElement : element();
   if (full) {
     if (!prefixed) document.fullscreenEnabled = true;
     document[inFull] = null;
@@ -134,7 +143,7 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     getResponseHeader() { return this.retry || null; }
     abort() {}
     send(text) {
-      const call = { path: this.url.replace('/api/tv/device/', ''), token: this.headers['X-TV-Token'], body: JSON.parse(text) };
+      const call = { path: this.url.replace('/api/tv/device/', ''), token: this.headers['X-TV-Token'], body: JSON.parse(text), method: this.method };
       sent.push(call);
       const give = answers[call.path];
       const answer = typeof give === 'function' ? give(call) : give;
@@ -156,6 +165,27 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
   };
   ctx.window = ctx;
   const sound = audio && fakeAudio(ctx, audio);
+  // The browser the app needs: history that answers back() with popstate, frames, window events.
+  const hist = { entries: [null], at: 0, backs: 0 };
+  const winOn = {};
+  const fireWin = (type, e) => (winOn[type] || []).slice().forEach((fn) => fn(e || {}));
+  if (app) {
+    ctx.history = {
+      pushState(state) { hist.entries.length = hist.at + 1; hist.entries.push(state); hist.at += 1; },
+      back() { hist.backs += 1; if (hist.at > 0) later(() => { hist.at -= 1; fireWin('popstate', { state: hist.entries[hist.at] }); }, 5); },
+    };
+    ctx.addEventListener = (type, fn) => { (winOn[type] = winOn[type] || []).push(fn); };
+    ctx.requestAnimationFrame = (fn) => later(fn, 16);
+    ctx.console = { error: (e) => errors.push('app: ' + (e && e.message || e)), log() {} };
+  }
+  // A key as a browser sends it: the app's listeners on the way down first, then tv.js's.
+  const press = (code, more = {}) => {
+    let stopped = false;
+    const e = { keyCode: code, preventDefault() { this.prevented = true; }, stopPropagation() { stopped = true; }, ...more };
+    (document.on.keydown || []).forEach((fn) => fn(e));
+    if (!stopped) document.onkeydown(e);
+    return e;
+  };
   return {
     sent, answers, video, store, fullAsks, order, reloads, sound,
     leaveFull() { document[inFull] = null; changed(); },
@@ -166,8 +196,21 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
       const context = vm.createContext(ctx);
       if (audio) vm.runInContext(LOUDNESS, context);
       vm.runInContext(SOURCE, context);
+      if (app) {
+        APP_FILES.forEach((f) => vm.runInContext(fs.readFileSync(path.join(WEB, f), 'utf8'), context, { filename: f }));
+        if (app.script) vm.runInContext(app.script, context);
+        (document.on.DOMContentLoaded || []).forEach((fn) => fn({}));
+      }
       return this;
     },
+    appDoc, hist, errors, win: ctx, press, fireWin,
+    // A pointer's move over a node, at x, y.
+    hover(node, x, y = 0) {
+      const e = { target: node, clientX: x, clientY: y };
+      (document.on.mousemove || []).forEach((fn) => fn(e));
+      document.onmousemove(e);
+    },
+    wheelApp(deltaY) { (document.on.wheel || []).forEach((fn) => fn({ deltaY, preventDefault() {} })); },
     qr: (text) => ctx.window.MMTv.qr(text),
     // Steps the clock, and lets what was promised come.
     async step(ms) {
@@ -200,10 +243,11 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     wheel: () => document.onwheel && document.onwheel({}),
     // A key lets the page's sound start, and reaches what listens for it on the way down first.
     key(code) {
-      const e = { keyCode: code, preventDefault() {} };
       if (sound) sound.pressed = true;
+      if (appDoc) return press(code);
+      const e = { keyCode: code, preventDefault() {} };
       (document.on.keydown || []).forEach((fn) => fn(e));
-      document.onkeydown(e);
+      return document.onkeydown(e);
     },
     // A browser clicks the button that has the focus as Space is let go, if its press was not prevented.
     space(repeats = 0) {
@@ -574,6 +618,253 @@ async function loudPlays(how, loud) {
   return { first, next: t.sound.heard(), contexts: t.sound.contexts.length };
 }
 
+/* ── the TV app over tv.js ── */
+
+// A test's own screens: Home with two rows of cards, its second card opening a detail screen.
+const SCREENS = `
+  var log = window.log = [];
+  function rowOf(el, labels, opts) {
+    var r = document.createElement('div');
+    el.appendChild(r);
+    TV.focus.row(r, opts);
+    labels.forEach(function (label, i) {
+      var b = document.createElement('button');
+      b.setAttribute('data-f', '');
+      b.id = label;
+      b.box = { left: i * 300, top: 0, width: 240, height: 360 };
+      b.onclick = function () { log.push('ok ' + label); };
+      r.appendChild(b);
+    });
+  }
+  TV.screen.add('home', { draw: function (el) {
+    log.push('home');
+    TV.api.get('app/home');
+    rowOf(el, ['h1', 'h2', 'h3']);
+    rowOf(el, ['k1', 'k2', 'k3']);
+    document.getElementById('h2').onclick = function () { TV.screen.push('detail', { ref: 'r9' }); };
+  } });
+  TV.screen.add('detail', { draw: function (el, args) { log.push('detail ' + args.ref); rowOf(el, ['d1', 'd2']); } });
+`;
+const COLD = "TV.people = { cold: function () { log.push('cold'); TV.screen.root('home'); } };";
+const UP = 38, DOWN = 40;
+
+function app({ script = '', kept = 'tok' } = {}) {
+  const t = tv({ kept, app: { script: SCREENS + script } });
+  t.answers.poll = () => ready({ play: t.now || null });
+  t.answers['app/home'] = { rows: [] };
+  t.up = () => t.appDoc.getElementById('tva').className === 'tva on';
+  t.top = () => t.win.TV.screen.top();
+  t.focused = () => { const f = t.win.TV.focus.current(); return f && f.id; };
+  t.log = () => t.win.log;
+  return t;
+}
+// Opened, and on Home.
+async function opened(more) {
+  const t = app(more).run();
+  await t.step(50);
+  return t;
+}
+
+const APP = {
+  // tv.js polls before the app does anything; the app covers its idle screen once the poll is in.
+  async opens() {
+    const t = app().run();
+    const before = { up: t.up(), sent: t.sent.map((c) => c.path) };
+    await t.step(50);
+    return { before, up: t.up(), hidesTv: t.appDoc.documentElement.className, top: t.top(), focused: t.focused(), sent: t.sent.map((c) => c.path) };
+  },
+  // A screen file that is missing leaves tv.js's idle screen as it is.
+  async noHome() {
+    const t = tv({ kept: 'tok', app: { script: '' } });
+    t.answers.poll = ready();
+    t.run();
+    await t.step(50);
+    return { up: t.appDoc.getElementById('tva').className, said: t.says() };
+  },
+  // A film to pick up after a restart is picked up first: no question of who watches before then.
+  async coldOrder() {
+    const t = app({ script: COLD });
+    t.store['mm-tv-resume'] = JSON.stringify({ ticket: 'ticket-p1', id: 'p1', boot: 'a', title: 'Glass Orchard', paused: false });
+    t.answers.poll = () => ready({ boot: 'b', play: t.now || null, resume: t.now ? 'ticket-p1b' : null });
+    t.answers.ask = () => { t.now = film(); return { ok: true }; };
+    t.run();
+    await t.step(1500);
+    const during = { up: t.up(), log: t.log().slice() };
+    t.now = null;
+    await t.step(2000);
+    const sent = t.sent.map((c) => c.path);
+    return { during, up: t.up(), log: t.log(), askBeforeHome: sent.indexOf('ask') < sent.indexOf('app/home'), firstSent: sent[0] };
+  },
+  // An app that keeps throwing gives the TV back to tv.js, which never stopped polling.
+  async broken() {
+    const t = await opened({ script: "TV.screen.add('home', { draw: function () {}, key: function () { throw new Error('bad'); } });" +
+      "MMTV.onPoll(function () { throw new Error('worse'); }); MMTV.onPlayStart(function () { throw new Error('worst'); });" });
+    t.key(DOWN);
+    t.key(DOWN);
+    await t.step(10);
+    const twice = { up: t.up(), codes: t.paths('code').length };
+    t.key(DOWN);
+    await t.step(10);
+    const polls = t.paths('poll').length;
+    t.key(OK);
+    await t.step(3000);
+    const out = { twice, up: t.up(), codes: t.paths('code').length, pollsGoOn: t.paths('poll').length > polls };
+    // A file that throws as a film comes does not keep the film from loading.
+    t.now = film();
+    await t.step(1500);
+    out.loads = Boolean(t.video.attrs.src);
+    return out;
+  },
+  // A browser below the floor keeps today's screens.
+  async floor() {
+    const t = app();
+    delete t.win.history;
+    t.run();
+    await t.step(50);
+    t.key(OK);
+    await t.step(100);
+    return { up: t.up(), codes: t.paths('code').length, errors: t.errors };
+  },
+  async focus() {
+    const t = await opened();
+    const at = [t.focused()];
+    for (const k of [RIGHT, DOWN, RIGHT, UP, UP]) { t.key(k); await t.step(20); at.push(t.focused()); }
+    t.key(DOWN);
+    await t.step(20);
+    // A key held down: three presses inside one frame move once.
+    t.key(RIGHT); t.key(RIGHT); t.key(RIGHT);
+    await t.step(20);
+    at.push(t.focused());
+    return at;
+  },
+  async pointer() {
+    const t = await opened();
+    const node = (id) => t.appDoc.getElementById(id);
+    t.hover(node('h3'), 100, 100);
+    const hovered = t.focused();
+    t.key(LEFT);
+    await t.step(20);
+    // The page moved under a pointer that lay still.
+    t.hover(node('h3'), 100, 100);
+    const still = t.focused();
+    t.hover(node('h3'), 101, 100);
+    const moved = t.focused();
+    t.wheelApp(120);
+    await t.step(20);
+    const wheeled = t.focused();
+    t.wheelApp(120);
+    await t.step(20);
+    t.wheelApp(-120);
+    await t.step(20);
+    const flung = t.focused();
+    await t.step(300);
+    t.wheelApp(-120);
+    await t.step(20);
+    return { hovered, still, moved, wheeled, flung, after: t.focused() };
+  },
+  async back() {
+    const t = await opened();
+    const out = {};
+    t.key(RIGHT);
+    await t.step(20);
+    t.key(OK);
+    await t.step(20);
+    out.pushed = { top: t.top(), entries: t.hist.at, log: t.log().slice() };
+    t.key(BACK);
+    out.pressed = { top: t.top(), backs: t.hist.backs };
+    await t.step(50);
+    out.popped = { top: t.top(), entries: t.hist.at, focused: t.focused() };
+    t.key(461);
+    await t.step(50);
+    const dialog = t.appDoc.querySelector('.tvx-dlg');
+    out.asked = { top: t.top(), dialog: dialog && dialog.textContent, entries: t.hist.at, focused: t.win.TV.focus.current().textContent };
+    t.key(BACK);
+    await t.step(400);
+    out.stayed = { dialog: Boolean(t.appDoc.querySelector('.tvx-dlg')), entries: t.hist.at, focused: t.focused(), up: t.up() };
+    t.key(BACK);
+    await t.step(50);
+    t.key(RIGHT);
+    await t.step(20);
+    t.key(OK);
+    await t.step(400);
+    out.left = { up: t.up(), html: t.appDoc.documentElement.className, said: t.says() };
+    out.errors = t.errors;
+    return out;
+  },
+  // Restarted mid-browse: the page reloads, and opens again where it was if that was under a minute ago.
+  async restore(age) {
+    const first = await opened();
+    first.key(RIGHT);
+    await first.step(20);
+    first.key(OK);
+    await first.step(20);
+    first.key(RIGHT);
+    await first.step(20);
+    first.fireWin('pagehide');
+    const marker = JSON.parse(first.store['mm-tv-route']);
+    const t = app({ script: COLD });
+    t.store['mm-tv-route'] = JSON.stringify({ ...marker, at: 1e12 - Number(age) });
+    t.run();
+    await t.step(50);
+    return { marker: { route: marker.route, f: marker.f }, top: t.top(), focused: t.focused(), entries: t.hist.at, log: t.log(), kept: t.store['mm-tv-route'] || null };
+  },
+  // A phone's film takes the TV over the app, and the app is where it was as the film ends.
+  async takeover() {
+    const t = await opened();
+    t.key(RIGHT);
+    await t.step(20);
+    t.key(OK);
+    await t.step(20);
+    t.key(RIGHT);
+    await t.step(20);
+    t.now = film();
+    await t.step(1500);
+    const playing = { up: t.up(), shown: t.win.MMTV.mode() };
+    t.now = null;
+    await t.step(1500);
+    return { playing, up: t.up(), top: t.top(), focused: t.focused(), errors: t.errors };
+  },
+  async keys() {
+    const keyOf = (e) => t.win.TV.keyOf(e);
+    const t = await opened();
+    return [
+      { keyCode: 461, key: 'Unidentified' }, { keyCode: 0, key: 'GoBack' }, { keyCode: 10009 }, { keyCode: 179 },
+      { keyCode: 0, key: 'MediaPlayPause' }, { keyCode: 403 }, { keyCode: 65, key: 'a' },
+    ].map(keyOf);
+  },
+  // In a field, delete and Escape edit it and Enter sends it; the remote's Back still goes back.
+  async typing() {
+    const t = await opened();
+    const field = t.appDoc.createElement('input');
+    const used = (code) => { const e = t.press(code, { target: field }); return Boolean(e.prevented); };
+    const out = { del: used(8), esc: used(27), enter: used(13), backs: t.hist.backs };
+    out.back = used(10009);
+    out.backsAfter = t.hist.backs;
+    return out;
+  },
+  async api() {
+    const t = await opened({ script: "TV.people = { gone: function (why) { log.push('gone ' + why); } };" });
+    const home = t.last('app/home');
+    t.answers['app/title/x'] = [404, { ok: false, error: 'not_found' }];
+    t.answers['app/keep'] = [409, { ok: false, error: 'viewer_gone' }];
+    const got = [];
+    t.win.TV.api.get('app/title/x', (status) => got.push(status));
+    t.win.TV.api.post('app/keep', { ref: 'r1' }, (status, body) => got.push([status, body.error]));
+    await t.step(3000);
+    return { home: { method: home.method, token: home.token }, got, keep: t.last('app/keep').body, log: t.log(), token: t.store['mm-tv'], polled: t.last('poll').token };
+  },
+  // node's own copy of acorn reads every file of the app as ES5.
+  async es5() {
+    const acorn = require('internal/deps/acorn/acorn/dist/acorn');
+    const out = {};
+    for (const f of fs.readdirSync(path.join(WEB, 'js/tv'))) {
+      try { acorn.parse(fs.readFileSync(path.join(WEB, 'js/tv', f), 'utf8'), { ecmaVersion: 5 }); out[f] = 'ES5'; } catch (e) { out[f] = e.message; }
+    }
+    return out;
+  },
+  files: async () => APP_FILES,
+};
+
 // A title started from a phone with Reduce loud sounds on, as it plays before any key on the TV,
 // then after its remote's first key, and what the TV says.
 async function loudKey() {
@@ -594,6 +885,7 @@ async function loudKey() {
 }
 
 const scenarios = {
+  async app(name, arg) { return APP[name](arg); },
   async skip(name, arg) { return SKIPS[name](arg); },
   async loudKey() { return loudKey(); },
   async loud(how, loud) { return loudPlays(how, loud === 'on'); },
