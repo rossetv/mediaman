@@ -72,7 +72,9 @@
     'subscriber.removed': 'removed a subscriber', 'plex.linked': 'linked Plex',
     'plex.unlinked': 'unlinked Plex', 'plex.link_started': 'began to link Plex',
     'plex.link_failed': 'could not link Plex', 'session.destroy': 'ended a session',
-    'user.password_reset': 'reset the password of'
+    'user.password_reset': 'reset the password of',
+    'tv.app.play': 'played', 'tv.app.keep': 'kept', 'tv.app.request': 'asked for',
+    'tv.app.viewer': 'was picked as who is watching', 'tv.play_replaced': 'played over a title on a TV'
   };
   var NAMED = ['user.created', 'user.deleted', 'user.role_changed', 'user.email_updated', 'user.password_reset'];
   /* Filters, by the server's names for them. */
