@@ -250,13 +250,14 @@ const scenarios = {
     let used = '1 TB';
     p.ctx.MM.api = {
       get: (u) => (u === '/api/dashboard/stats'
-        ? Promise.resolve({ storage: { used, total: '4 TB', free: '3 TB', movies_pct: 25 } })
+        ? Promise.resolve({ storage: { used, total: '4 TB', free: '3 TB', total_bytes: 4e12, movies_pct: 25 } })
         : Promise.resolve({ libraries: [] })),
       messageOf: (e, w) => w,
     };
     const set = (day, time, zone) => { p.id('scan_day').value = day; p.id('scan_time').value = time; p.id('scan_timezone').value = zone; };
     const scan = () => p.id('ov-scan-big').textContent + ' ' + p.id('ov-scan-when').textContent;
-    const storage = () => [p.id('ov-storage-big').textContent.replace(/ /g, ' '), p.id('ov-storage-bar').children.length];
+    const storage = () => [p.id('ov-storage-big').textContent.replace(/ /g, ' '), p.id('ov-storage-bar').children.length,
+      p.id('ov-storage-chips').textContent.includes('Whole media folder')];
     const save = async (values, thresholds) => {
       savebar.getPayload({ values, disk: { libs: [], disk: {} } }, { disk: { disk: {} } });
       p.ctx.MM.settings.diskThresholds.fromServer({ plex_libraries: ['1'], disk_thresholds: thresholds });

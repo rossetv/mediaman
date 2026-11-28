@@ -188,9 +188,18 @@ def _title_of(record: Mapping[str, Any]) -> str:
     return _text(title or record.get("title") or "a download")
 
 
-def _fault_words(reason: str) -> str:
+def _said(record: Mapping[str, Any]) -> str:
+    """All the service says of *record*, paths and all: Activity is for admins alone."""
+    lines = [record.get("errorMessage")]
+    for message in record.get("statusMessages") or []:
+        if isinstance(message, Mapping) and isinstance(message.get("messages"), list):
+            lines.extend(message["messages"])
+    return " ".join(line for line in lines if isinstance(line, str))
+
+
+def _fault_words(reason: str, said: str) -> str:
     lower = reason.lower()
-    path = _QUOTED_PATH.search(reason)
+    path = _QUOTED_PATH.search(said)
     if "permission" in lower or "access to the path" in lower:
         return "no permission on " + (path.group(1) if path else "its folder")
     if "remote path mapping" in lower or "not a valid local path" in lower:
@@ -227,7 +236,7 @@ def _queue(svc: _Service) -> list[Finding]:
         key = f"{svc.id}:queue:setup:{download_id}"
         title = _title_of(rec)
         if mode == SETUP:
-            line = f"{svc.name} can't move {title} into your library: {_fault_words(reason)}."
+            line = f"{svc.name} can't move {title} into your library: {_fault_words(reason, _said(rec))}."
             out.append(Finding(key, line, needs_you=True, after=FAULT_AFTER))
             continue
         row = svc.rows.get(key)

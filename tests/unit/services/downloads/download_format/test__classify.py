@@ -241,13 +241,13 @@ class TestMapArrStatus:
 
 
 class TestMapEpisodeState:
-    def test_full_progress_returns_ready(self):
+    def test_a_completed_episode_still_in_the_queue_is_importing_not_ready(self):
         ep = {"progress": 100, "sizeleft": 0, "size": 500_000_000, "status": "completed"}
-        assert map_episode_state(ep) == "ready"
+        assert map_episode_state(ep) == "almost_ready"
 
-    def test_zero_sizeleft_nonzero_size_returns_ready(self):
-        ep = {"progress": 99, "sizeleft": 0, "size": 500_000_000, "status": "completed"}
-        assert map_episode_state(ep) == "ready"
+    def test_zero_sizeleft_nonzero_size_is_importing(self):
+        ep = {"progress": 99, "sizeleft": 0, "size": 500_000_000, "status": "downloading"}
+        assert map_episode_state(ep) == "almost_ready"
 
     def test_downloading_status_returns_downloading(self):
         ep = {"progress": 40, "sizeleft": 300, "size": 500_000_000, "status": "downloading"}
