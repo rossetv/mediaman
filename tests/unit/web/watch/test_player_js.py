@@ -3739,8 +3739,19 @@ def test_reduce_loud_sounds_builds_its_sound_once_crossfades_and_is_kept(markup)
 
 
 @pytest.mark.parametrize("browser", ["none", "apple"])
-def test_reduce_loud_sounds_is_not_offered_where_its_sound_would_not_be_heard(markup, browser):
-    assert run(markup, "loud_switch", plays=browser) == {"shown": False}
+def test_reduce_loud_sounds_says_it_is_unavailable_where_its_sound_would_not_be_heard(
+    markup, browser
+):
+    out = run(markup, "loud_switch", plays=browser)
+    assert out["shown"] is False
+    assert "Reduce loud sounds isn’t available on this device." in out["note"]
+
+
+@pytest.mark.parametrize("mode", ["tvs", "cast"])
+def test_reduce_loud_sounds_says_it_is_unavailable_while_casting(markup, mode):
+    out = elsewhere(markup, "away_loud", mode)
+    assert out["switch"] is False
+    assert "Reduce loud sounds isn’t available while casting." in out["note"]
 
 
 def test_reduce_loud_sounds_kept_on_leaves_the_video_as_it_comes_until_a_press(markup):

@@ -191,7 +191,8 @@
     var pathInput = document.createElement('input');
     pathInput.className = 'inp inp--mono';
     pathInput.type = 'text';
-    pathInput.placeholder = lib.type === 'show' ? '/media/tv' : '/media/movies';
+    // A sample path here read as one already saved.
+    pathInput.placeholder = 'Not set: using the whole media folder';
     pathInput.value = cfg.path || '';
     pathInput.setAttribute('aria-label', 'Filesystem path, ' + lib.title);
     pathInput.dataset.field = 'path';

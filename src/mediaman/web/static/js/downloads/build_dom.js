@@ -549,6 +549,7 @@
     var pill = row.querySelector('.dl-ep-status-pill');
     pill.className = 'dl-ep-status-pill ' + state;
     MM.dom.setText(pill, state === 'ready' ? 'Ready'
+      : state === 'almost_ready' ? 'Importing'
       : state === 'downloading' ? (ep.progress || 0) + '%'
       : state === 'queued' ? 'Queued'
       : state === 'needs_attention' ? 'Needs attention' : 'Searching');
