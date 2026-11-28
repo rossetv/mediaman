@@ -884,8 +884,125 @@ async function loudKey() {
   return { before, after: t.sound.heard(), saidBefore: said, saidAfter: t.says() };
 }
 
+
+/* ── the player's controls, its Audio & subtitles panel and a phone's take-over (test_tv_player*.py) ── */
+
+const TRACKS = {
+  audio_tracks: [{ id: '1', label: 'English', language: 'en', channels: 6, selected: true }, { id: '2', label: 'French', language: 'fr', channels: 2, selected: false }],
+  subtitle_tracks: [{ id: '31', label: 'English', language: 'en', hearing_impaired: true, selected: false }],
+  audio: '1', subtitle: null,
+};
+// A film playing on a TV whose app is open, the poll carrying its track lists and who is watching.
+async function inApp(more = {}, viewer = { id: 1, name: 'maren' }) {
+  const t = tv({ kept: 'tok', app: { script: SCREENS } });
+  t.answers.poll = () => ready({ viewer, play: t.now });
+  t.answers['app/home'] = { rows: [] };
+  t.now = film({ ...TRACKS, ...more });
+  t.run();
+  await t.step(50);
+  t.video.fire('loadedmetadata');
+  t.video.fire('playing');
+  await t.step(600);
+  t.panel = () => t.node('k').children.filter((n) => /^tk( |$)/.test(n.className || '') && !/is-out/.test(n.className)).pop() || null;
+  t.options = () => t.panel().querySelectorAll('.tk-o').map((o) => o.className + ' ' + o.textContent);
+  t.buttons = () => [...t.html().matchAll(/id="b\d">(.*?)<\/button>/g)].map((m) => m[1].replace(/<[^>]+>/g, '').replace(/&amp;/g, '&'));
+  return t;
+}
+// The panel opened from the controls: right twice from Pause, then OK.
+async function panelOpen(more, viewer) {
+  const t = await inApp(more, viewer);
+  t.press(RIGHT); t.press(RIGHT); t.press(OK);
+  return t;
+}
+
+const PLAYER = {
+  async controls() {
+    const full = await inApp({ next: NEXT });
+    const bare = await inApp({}, null);
+    return { full: full.buttons(), bare: bare.buttons() };
+  },
+  // Down to French, OK: the change goes to the server for this play, and the panel goes.
+  async pick() {
+    const t = await panelOpen();
+    t.answers.tracks = { ok: true, id: 5 };
+    const opened = t.options();
+    t.press(DOWN);
+    const moved = t.options();
+    const polls = t.paths('poll').length;
+    t.press(OK);
+    await t.step(600);
+    return { opened, moved, sent: t.paths('tracks').map((c) => c.body), gone: t.panel() === null, polled: t.paths('poll').length > polls, ov: t.ov() };
+  },
+  // Right to the subtitles, down past Off: the subtitles are sent as such.
+  async pickSubtitles() {
+    const t = await panelOpen();
+    t.answers.tracks = { ok: true, id: 6 };
+    t.press(RIGHT); t.press(DOWN); t.press(OK);
+    await t.step(50);
+    return t.paths('tracks').map((c) => c.body);
+  },
+  async refused() {
+    const t = await panelOpen();
+    t.answers.tracks = [409, { ok: false, error: 'track_unavailable' }];
+    t.press(DOWN); t.press(OK);
+    await t.step(50);
+    return { open: t.panel() !== null, said: t.panel().querySelector('.tk-k').textContent };
+  },
+  async whose() {
+    const other = await panelOpen({ by: 'tobias' });
+    const own = await panelOpen();
+    return { other: other.panel().querySelector('.tk-k').textContent, own: own.panel().querySelector('.tk-k').textContent };
+  },
+  // Back closes the panel and nothing else; a browser's own Back, as webOS sends it, too.
+  async back(how) {
+    const t = await panelOpen();
+    if (how === 'popstate') t.fireWin('popstate'); else t.press(BACK);
+    await t.step(50);
+    return { gone: t.panel() === null, sent: t.paths('tracks').length, ov: t.ov(), held: t.held() };
+  },
+  async keys() {
+    const t = await inApp({ next: NEXT });
+    t.answers.ask = { ok: true };
+    const from = t.video.time;
+    t.press(227);
+    const back = from - t.video.sets[t.video.sets.length - 1];
+    t.press(0, { key: 'MediaTrackNext' });
+    await t.step(10);
+    return { back: Math.round(back), asked: t.paths('ask').map((c) => c.body.what) };
+  },
+  async popstate() {
+    const t = await inApp();
+    const before = t.ov();
+    t.fireWin('popstate');
+    return { before, after: t.ov(), playing: !t.video.paused };
+  },
+  // A click on the bar goes to that place in the film.
+  async seek() {
+    const t = await playing();
+    t.node('sb').getBoundingClientRect = () => ({ left: 110, width: 1700 });
+    t.win.document.onclick({ target: { nodeType: 1, parentNode: t.node('sb') }, clientX: 110 + 1700 * 0.25 });
+    return { to: t.video.sets[t.video.sets.length - 1], playing: !t.video.paused };
+  },
+  // A phone's film comes while the app is open on a screen: a toast says whose, the app's screens
+  // leave the page while it plays, and the TV is back on the same screen once it ends.
+  async takeover(via) {
+    const t = app().run();
+    await t.step(50);
+    t.win.TV.screen.push('detail', { ref: 'r9' });
+    await t.step(300);
+    const toast = t.appDoc.getElementById('tvx-toast');
+    t.now = film({ by: 'tobias', title: 'Dune <Part Two>', via });
+    await t.step(1100);
+    const during = { toast: toast.className, said: toast.innerHTML, page: t.appDoc.documentElement.className, up: t.up() };
+    t.now = null;
+    await t.step(1100);
+    return { during, page: t.appDoc.documentElement.className, up: t.up(), top: t.top() };
+  },
+};
+
 const scenarios = {
   async app(name, arg) { return APP[name](arg); },
+  async player(name, arg) { return PLAYER[name](arg); },
   async skip(name, arg) { return SKIPS[name](arg); },
   async loudKey() { return loudKey(); },
   async loud(how, loud) { return loudPlays(how, loud === 'on'); },
