@@ -1688,3 +1688,38 @@ class TestEmailBackdrop:
         )
 
         assert _fetch_suggestions_batch(conn, [row])[42].backdrop_url == wide
+
+
+class TestANotificationWaitingForMonthsExpires:
+    """One still unsent after 90 days is of a title that is not coming: it stops being checked."""
+
+    @staticmethod
+    def _days_old(days: int) -> str:
+        from datetime import datetime, timedelta
+
+        return (datetime.now(UTC) - timedelta(days=days)).isoformat()
+
+    def test_it_is_no_longer_claimed_to_be_checked(self, conn):
+        from mediaman.services.downloads._notification_claims import (
+            _claim_pending_notifications,
+        )
+
+        insert_download_notification(conn, tmdb_id=1, created_at=self._days_old(91))
+        young = insert_download_notification(conn, tmdb_id=2, created_at=self._days_old(89))
+
+        assert [r.id for r in _claim_pending_notifications(conn)] == [young]
+
+    def test_asking_for_the_title_again_starts_a_new_one(self, conn):
+        from mediaman.services.downloads.notifications import (
+            has_unsent_notification,
+            record_download_notification,
+        )
+
+        insert_download_notification(conn, tmdb_id=1, created_at=self._days_old(91))
+        asked = {"email": "user@example.com", "service": "radarr", "tmdb_id": 1}
+        assert not has_unsent_notification(conn, **asked)
+
+        record_download_notification(conn, title="Test Movie", media_type="movie", **asked)
+
+        assert has_unsent_notification(conn, **asked)
+        assert conn.execute("SELECT COUNT(*) FROM download_notifications").fetchone()[0] == 2
