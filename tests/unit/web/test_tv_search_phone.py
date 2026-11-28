@@ -32,3 +32,9 @@ def test_with_no_tv_in_the_app_and_nothing_playing_the_page_still_asks_once() ->
 
 def test_a_title_started_from_the_tv_by_someone_else_says_who_started_it_there() -> None:
     assert _run("startedOnTv").startswith("Started on the TV by Ana.")
+
+
+def test_a_tv_in_the_app_is_watched_for_only_while_the_page_is_seen() -> None:
+    out = _run("typeHidden")
+    assert out["whileHidden"] == 0
+    assert out["after"] >= 3

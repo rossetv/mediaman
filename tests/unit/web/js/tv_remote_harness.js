@@ -2151,6 +2151,19 @@ Object.assign(scenarios, {
     await p.pass(120000);
     return { box: p.seen('#tv-ask'), reads: p.reads().length };
   },
+  // A TV in the app is watched for only while the page is seen: hidden, no reads; seen again, they come back.
+  async typeHidden() {
+    const p = await page({ tvs: [browsing()] });
+    p.doc.hidden = true;
+    p.doc.listeners.visibilitychange.forEach((fn) => fn());
+    const was = p.reads().length;
+    await p.pass(120000);
+    const whileHidden = p.reads().length - was;
+    p.doc.hidden = false;
+    p.doc.listeners.visibilitychange.forEach((fn) => fn());
+    await p.pass(30000);
+    return { whileHidden, after: p.reads().length - was };
+  },
   // A title someone else started from the TV says so on the remote.
   async startedOnTv() {
     const p = await page({ tvs: [aTv({ play: aPlay({ mine: false, by: 'Ana', started_by: 'Ana', via: 'tv' }) })] });
