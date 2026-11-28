@@ -10,6 +10,9 @@ video::-webkit-media-controls { display: none !important; }
 #s, #o { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; -webkit-transform-origin: 0 0; transform-origin: 0 0; }
 #o { pointer-events: none; }
 #k { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; -webkit-transform-origin: 0 0; transform-origin: 0 0; pointer-events: none; }
+/* While a film, or any screen of this page's own, is up, the TV app's screens are out of the page:
+   a weak TV draws the film and nothing under it. */
+html.tv-page .tva { display: none; }
 
 /* One page gives way to the next. The old one's words swell a little and are gone at once; its
    ground holds while the new page fades up over it, then goes, so nothing dips between them. The
@@ -86,15 +89,32 @@ video::-webkit-media-controls { display: none !important; }
 .ov .top, .ov .bot { -webkit-transition: -webkit-transform .45s cubic-bezier(.2, .8, .2, 1); transition: transform .45s cubic-bezier(.2, .8, .2, 1); }
 .ov.hide .top { -webkit-transform: translateY(-28px); transform: translateY(-28px); }
 .ov.hide .bot { -webkit-transform: translateY(28px); transform: translateY(28px); }
+/* The Audio & subtitles panel stands over the controls: they go while it is open. */
+.ov.tk-on .bot { opacity: 0; }
 .top { position: absolute; left: 0; right: 0; top: 0; padding: 70px 110px 120px; background: linear-gradient(rgba(0, 0, 0, .85), rgba(0, 0, 0, .6) 60%, rgba(0, 0, 0, 0)); }
 /* The skip note's widest, "Skipping credits in 5 · Press to cancel", its right margin and a gap. */
 .top.noted { padding-right: 830px; }
-.bot { position: absolute; left: 0; right: 0; bottom: 0; padding: 140px 110px 70px; background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, .75) 45%, rgba(0, 0, 0, .92)); }
-.bar { position: relative; height: 10px; background: #5a5a5e; border-radius: 5px; }
-.bar .p { height: 10px; background: #2997ff; border-radius: 5px; }
-.bar i { position: absolute; top: 0; width: 4px; height: 10px; background: #000; }
-.tms { display: -webkit-flex; display: flex; -webkit-justify-content: space-between; justify-content: space-between; font-size: 32px; margin: 16px 0 34px; color: #dedee0; }
-.pz { font-size: 44px; font-weight: 700; margin-bottom: 34px; -webkit-animation: rise .5s cubic-bezier(.2, .8, .2, 1) backwards; animation: rise .5s cubic-bezier(.2, .8, .2, 1) backwards; }
+/* The controls: one bar of glass over the film, its tint solid, since nothing blurs over a film,
+   and its edge lit along the top. */
+.bot { position: absolute; left: 110px; right: 110px; bottom: 54px; padding: 34px 40px 28px; border-radius: 40px; background: #1c1c20; background: rgba(22, 22, 26, .82); border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 24px 70px rgba(0, 0, 0, .5); }
+.bar { position: relative; height: 12px; background: rgba(255, 255, 255, .25); border-radius: 6px; }
+/* A pointer finds the bar by a band well over and under it. */
+.bar:before { content: ''; position: absolute; left: 0; right: 0; top: -40px; bottom: -26px; }
+.bar .p { position: relative; height: 12px; background: #fff; border-radius: 6px; }
+.bar .p:after { content: ''; position: absolute; right: -14px; top: -8px; width: 28px; height: 28px; border-radius: 50%; background: #fff; box-shadow: 0 2px 10px rgba(0, 0, 0, .5); }
+.bar i { position: absolute; top: 0; width: 4px; height: 12px; background: #000; background: rgba(0, 0, 0, .55); }
+.tms { display: -webkit-flex; display: flex; -webkit-justify-content: space-between; justify-content: space-between; font-size: 26px; line-height: 32px; margin: 14px 0 0; color: #dbdbdc; }
+.ov .bs { -webkit-align-items: center; align-items: center; margin-top: 16px; }
+.ov .sp { -webkit-flex: 1; flex: 1; }
+.ov .b { height: 84px; padding: 0 30px; margin-right: 14px; border: 0; border-radius: 980px; background: transparent; font-size: 28px; line-height: 84px; font-weight: 700; white-space: nowrap; }
+.ov .b.f { background: #fff; color: #000; box-shadow: 0 0 0 3px #000, 0 0 0 7px #a6d2ff; -webkit-transform: scale(1.08); transform: scale(1.08); }
+.ov .b .i { width: 32px; height: 32px; margin-right: 14px; vertical-align: -6px; }
+/* Play and the steps of 10 s are their pictures alone, round; play the larger. */
+.ov #b0, .ov #b1, .ov #b2 { width: 84px; padding: 0; text-align: center; }
+.ov #b1 { width: 96px; height: 96px; line-height: 96px; }
+.ov #b0 .i, .ov #b1 .i, .ov #b2 .i { width: 54px; height: 54px; margin: 0; vertical-align: middle; }
+.i10 text { font-family: Arial, Helvetica, sans-serif; font-size: 7.5px; font-weight: 700; fill: currentColor; }
+.pz { font-size: 40px; font-weight: 700; margin-bottom: 26px; -webkit-animation: rise .5s cubic-bezier(.2, .8, .2, 1) backwards; animation: rise .5s cubic-bezier(.2, .8, .2, 1) backwards; }
 .pz .i { width: 44px; height: 44px; vertical-align: -7px; }
 /* Glass where nothing blurs: the tint at its solid weight, its edge lit along the top. */
 /* What a film starts under: big and bright enough to read from the sofa, over a larger orbit. */
@@ -106,9 +126,18 @@ video::-webkit-media-controls { display: none !important; }
 .start .av--s { width: 80px; height: 80px; }
 .start .av--s:before { width: 68px; height: 68px; line-height: 68px; font-size: 32px; }
 .start .av--s img { width: 68px; height: 68px; }
-.up { position: absolute; right: 110px; bottom: 90px; width: 800px; background: #1d1d1f; background: rgba(28, 28, 32, .94); border: 2px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3); border-radius: 28px; padding: 44px 48px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 30px 80px rgba(0, 0, 0, .55); }
-.up .bs { margin-top: 34px; }
-.up .t1 { font-size: 48px; line-height: 64px; }
+.up { position: absolute; right: 110px; bottom: 90px; width: 940px; background: #1d1d1f; background: rgba(28, 28, 32, .94); border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3); border-radius: 36px; padding: 40px 44px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 30px 80px rgba(0, 0, 0, .55); }
+.up .bs { margin-top: 30px; }
+.up .t1 { font-size: 44px; line-height: 56px; margin-top: 4px; }
+.up .t2 { font-size: 28px; line-height: 38px; color: #c4c4c6; }
+/* The player's cards ask in the app's buttons: pills of light glass, white and ringed with the focus. */
+.up .b, .stl .b { height: 80px; padding: 0 40px; margin-right: 16px; border: 0; border-radius: 980px; background: #3a3a3e; background: rgba(255, 255, 255, .15); font-size: 30px; line-height: 80px; font-weight: 700; }
+.up .b.f, .stl .b.f { background: #fff; color: #000; box-shadow: 0 0 0 3px #000, 0 0 0 7px #a6d2ff; -webkit-transform: scale(1.06); transform: scale(1.06); }
+/* Are you still watching: a card of glass over the film's darkened picture. */
+.stl .mid { left: 380px; right: 380px; top: 220px; bottom: 220px; padding: 0 70px; border-radius: 44px; background: #1d1d1f; background: rgba(28, 28, 32, .94); border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 30px 80px rgba(0, 0, 0, .55); }
+.stl .h { font-size: 64px; line-height: 76px; margin: 0 0 18px; }
+.stl .l { font-size: 32px; line-height: 46px; color: #dbdbdc; }
+.stl .bs { margin-top: 44px; }
 /* A wait: an eclipse. A dark disc, its corona breathing, two lights going round its rim at their
    own speeds, over an aurora of the app's blue that sways. Every layer is a gradient drawn once and
    moved by transform and opacity alone, so a weak TV keeps it smooth; where a gradient is not
@@ -159,7 +188,7 @@ body:after { content: ''; position: absolute; left: 0; top: 0; width: 100%; heig
 .d1 .top > div, .d1 .bot > div { -webkit-transform: translate(14px, -14px); transform: translate(14px, -14px); }
 .d3 .top > div, .d3 .bot > div { -webkit-transform: translate(-14px, -4px); transform: translate(-14px, -4px); }
 /* Level with the title, where burned-in subtitles never are; a label, not one of the buttons. */
-.sk { position: absolute; right: 110px; top: 74px; font-size: 34px; line-height: 40px; color: #fff; background: #000; background: rgba(28, 28, 32, .8); border: 2px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3); border-radius: 16px; padding: 14px 26px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 12px 40px rgba(0, 0, 0, .45); opacity: 0; -webkit-transform: translateY(-18px) scale(.96); transform: translateY(-18px) scale(.96); -webkit-transition: opacity .45s cubic-bezier(.2, .8, .2, 1), -webkit-transform .45s cubic-bezier(.2, .8, .2, 1); transition: opacity .45s cubic-bezier(.2, .8, .2, 1), transform .45s cubic-bezier(.2, .8, .2, 1); }
+.sk { position: absolute; right: 110px; top: 74px; font-size: 30px; line-height: 40px; font-weight: 700; color: #fff; background: #000; background: rgba(28, 28, 32, .86); border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3); border-radius: 30px; padding: 18px 34px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 12px 40px rgba(0, 0, 0, .45); opacity: 0; -webkit-transform: translateY(-18px) scale(.96); transform: translateY(-18px) scale(.96); -webkit-transition: opacity .45s cubic-bezier(.2, .8, .2, 1), -webkit-transform .45s cubic-bezier(.2, .8, .2, 1); transition: opacity .45s cubic-bezier(.2, .8, .2, 1), transform .45s cubic-bezier(.2, .8, .2, 1); }
 .sk.on { opacity: 1; -webkit-transform: none; transform: none; }
 .sk .i { fill: #2997ff; }
 /* A wait over the film: a glass pill with a small eclipse, in the corner across from the skip note
@@ -188,6 +217,31 @@ body:after { content: ''; position: absolute; left: 0; top: 0; width: 100%; heig
 .pz.gone { -webkit-animation: sink .35s cubic-bezier(.2, .8, .2, 1) forwards; animation: sink .35s cubic-bezier(.2, .8, .2, 1) forwards; }
 @-webkit-keyframes sink { to { opacity: 0; -webkit-transform: translateY(16px); } }
 @keyframes sink { to { opacity: 0; transform: translateY(16px); } }
+/* Audio & subtitles: a panel that slides in from the right, its tint solid, since nothing blurs
+   over a film and nothing under it may show through. */
+.tk { position: absolute; right: 70px; top: 70px; bottom: 70px; width: 980px; padding: 50px 54px; border-radius: 44px; pointer-events: auto; color: #fff; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; background: #1c1c20; border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 30px 80px rgba(0, 0, 0, .55); -webkit-transition: opacity .25s cubic-bezier(.2, .8, .2, 1), -webkit-transform .25s cubic-bezier(.32, .72, 0, 1); transition: opacity .25s cubic-bezier(.2, .8, .2, 1), transform .25s cubic-bezier(.32, .72, 0, 1); }
+.tk.is-in { opacity: 0; -webkit-transform: translateX(80px); transform: translateX(80px); -webkit-transition: none; transition: none; }
+.tk.is-out { opacity: 0; -webkit-transform: translateX(60px); transform: translateX(60px); -webkit-transition-duration: .2s; transition-duration: .2s; -webkit-transition-timing-function: cubic-bezier(.4, 0, 1, 1); transition-timing-function: cubic-bezier(.4, 0, 1, 1); }
+.tk h2 { font-size: 48px; line-height: 56px; font-weight: 700; }
+.tk-s { margin-top: 8px; font-size: 26px; line-height: 34px; color: #c4c4c6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tk-cols { display: -webkit-flex; display: flex; margin-top: 36px; }
+.tk-col { -webkit-flex: 1; flex: 1; min-width: 0; margin-right: 40px; }
+.tk-col:last-child { margin-right: 0; }
+.tk-col h3 { padding: 0 22px 14px; font-size: 24px; line-height: 28px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase; color: #c4c4c6; }
+/* Five options in view, with room for the focus ring; the list moves under it. */
+.tk-view { height: 536px; margin: 0 -10px; padding: 8px 10px; overflow: hidden; }
+.tk-list { -webkit-transition: -webkit-transform .2s cubic-bezier(.2, .8, .2, 1); transition: transform .2s cubic-bezier(.2, .8, .2, 1); }
+.tk-o { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; width: 100%; height: 96px; margin-bottom: 8px; padding: 0 22px; border: 0; border-radius: 20px; outline: none; background: transparent; color: #fff; font-family: inherit; font-size: 29px; font-weight: 600; text-align: left; cursor: pointer; -webkit-transition: -webkit-transform .2s cubic-bezier(.2, .8, .2, 1); transition: transform .2s cubic-bezier(.2, .8, .2, 1); }
+.tk-o.f { background: #fff; color: #000; box-shadow: 0 0 0 3px #000, 0 0 0 7px #a6d2ff; -webkit-transform: scale(1.03); transform: scale(1.03); }
+.tk-o.is-busy { opacity: .6; }
+/* The one chosen: a tick, drawn by two borders of a box turned on its corner. */
+.tk-tick { display: block; width: 24px; height: 12px; margin: -6px 22px 0 2px; -webkit-flex: none; flex: none; border: solid #64b4ff; border-width: 0 0 4px 4px; opacity: 0; -webkit-transform: rotate(-45deg); transform: rotate(-45deg); }
+.tk-o.on .tk-tick { opacity: 1; }
+.tk-o.f .tk-tick { border-color: #0a62c9; }
+.tk-n { -webkit-flex: 1; flex: 1; min-width: 0; line-height: 36px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tk-n small { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 24px; line-height: 30px; font-weight: 400; color: #c4c4c6; }
+.tk-o.f small { color: #4a4a4e; }
+.tk-k { position: absolute; left: 54px; right: 54px; bottom: 44px; padding-top: 22px; border-top: 1px solid rgba(255, 255, 255, .14); font-size: 24px; line-height: 32px; color: #c4c4c6; }
 @media (forced-colors: active) {
   .b.f, .bar .p { forced-color-adjust: none; background: Highlight; }
   .b.f { color: HighlightText; border-color: Highlight; }
@@ -241,5 +295,8 @@ body:after { content: ''; position: absolute; left: 0; top: 0; width: 100%; heig
   /* The eclipse holds still, its lights at the top and foot of the rim, and breathes. */
   .spin:before, .spin i, .spin i:before, .spin i:after { -webkit-animation: none; animation: none; }
   .pz.gone { display: none; -webkit-animation: none; animation: none; }
+  .ov .b.f, .up .b.f, .stl .b.f, .tk-o.f { -webkit-transform: none; transform: none; }
+  .tk-o, .tk-list { -webkit-transition: none; transition: none; }
+  .tk, .tk.is-in, .tk.is-out { -webkit-transform: none; transform: none; -webkit-transition: none; transition: none; }
   .spin--mark, .in .mid > .spin--mark, .mark path, .a1, .a2 { animation: none; }
 }
