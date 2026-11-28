@@ -23,6 +23,15 @@ def test_with_nothing_downloading_there_is_no_row(out) -> None:
     assert out["nothing"] == {"hidden": True, "inside": 0}
 
 
+def test_a_shows_card_says_which_seasons_are_coming_until_it_is_done(out) -> None:
+    assert out["seasons"] == {
+        "Two": "40% · 6 min left · Seasons 2–3",
+        "Gap": "Queued · Seasons 1–2, 5",
+        "One": "Looking for a copy · Season 4",
+        "Done": "Ready to watch",
+    }
+
+
 def test_each_state_is_told_in_words(out) -> None:
     assert out["states"]["lines"] == {
         "Down": "71% · 6 min left",
