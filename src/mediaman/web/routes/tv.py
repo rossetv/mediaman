@@ -64,11 +64,13 @@ from mediaman.web.auth.tv_viewer import Viewer, device_tv, device_viewer
 from mediaman.web.repository import avatars, track_choices
 from mediaman.web.repository import tv as repo
 from mediaman.web.repository.ratings import find_user_id
+from mediaman.web.repository.watch_library import is_poster_key_allowed, scanned_library_ids
 from mediaman.web.repository.watch_progress import get_progress
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.avatars import photo_answer
 from mediaman.web.routes.cast import _CastRequest
 from mediaman.web.routes.cast import _start as _start_cast
+from mediaman.web.routes.poster import _serve_art
 from mediaman.web.routes.watch.browse_api import api_watch_thumb
 from mediaman.web.routes.watch.image_api import is_tmdb_image, tmdb_image_response
 from mediaman.web.routes.watch.pages import resumable
@@ -1683,9 +1685,10 @@ def _img_tv(tv_id: int, kind: str, ref: str, k: str, secret_key: str) -> repo.Tv
     """The TV a picture's address was given to, where it names a picture that TV was told of."""
     if kind not in tv_viewer.IMG_KINDS or len(k) != 32:
         return None
-    if kind == "plex" and not (ref.isascii() and ref.isdigit() and len(ref) <= 18):
+    plex = kind in ("plex", "plex-art")
+    if plex and not (ref.isascii() and ref.isdigit() and len(ref) <= 18):
         return None
-    if kind != "plex" and not is_tmdb_image(kind.removeprefix("tmdb-"), ref):
+    if not plex and not is_tmdb_image(kind.removeprefix("tmdb-"), ref):
         return None
     held = repo.find(get_db(), tv_id)
     if held is None or held.token_hash is None:
@@ -1695,6 +1698,15 @@ def _img_tv(tv_id: int, kind: str, ref: str, k: str, secret_key: str) -> repo.Tv
 
 
 _IMG_CACHE = "private, max-age=86400"
+
+
+def _plex_art(request: Request, rating_key: str) -> Response:
+    """The wide backdrop Plex holds for a title of the scanned libraries; a plain 404 else."""
+    conn = get_db()
+    if not is_poster_key_allowed(conn, scanned_library_ids(conn), rating_key):
+        return Response(status_code=404)
+    art = _serve_art(request.app.state.config, rating_key, "private")
+    return art if art is not None else Response(status_code=404)
 
 
 @images.get("/api/tv/device/img/{tv_id}/{kind}/{ref}")
@@ -1709,6 +1721,8 @@ async def device_img(request: Request, tv_id: _TvId, kind: str, ref: str, k: str
         return limited
     if kind == "plex":
         answer = await run_in_threadpool(api_watch_thumb, request, ref, held.owner or "")
+    elif kind == "plex-art":
+        answer = await run_in_threadpool(_plex_art, request, ref)
     else:
         answer = await tmdb_image_response(kind.removeprefix("tmdb-"), ref, lambda: True)
     if answer.status_code == 200:

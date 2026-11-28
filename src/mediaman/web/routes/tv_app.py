@@ -14,6 +14,7 @@ import logging
 import re
 from collections.abc import Callable, Coroutine
 from typing import Annotated, Any
+from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -137,10 +138,11 @@ def _tmdb_kind(size: str) -> str:
 def _picture(request: Request, held: repo.Tv, value: str, *, named: bool) -> str | None:
     """This TV's address of the picture *value* names; None for one it has no address for."""
     if (plex := _PLEX_PICTURE.fullmatch(value)) is not None:
-        # The TV's picture of a Plex title is its poster, never its backdrop.
-        if "kind=" in (plex.group(2) or ""):
+        query = parse_qs(plex.group(2) or "")
+        if "source" in query:
             return None
-        return tv_viewer.img_url(request, held, "plex", plex.group(1))
+        kind = {None: "plex", "art": "plex-art"}.get(query.get("kind", [None])[0])
+        return tv_viewer.img_url(request, held, kind, plex.group(1)) if kind else None
     if (tmdb := _TMDB_PICTURE.fullmatch(value)) is not None:
         return tv_viewer.img_url(request, held, _tmdb_kind(tmdb.group(1)), tmdb.group(2))
     if named and (path := _TMDB_PATH.fullmatch(value)) is not None:
@@ -205,6 +207,11 @@ def _card(request: Request, held: repo.Tv, raw: dict[str, Any]) -> dict[str, Any
         "year": year if isinstance(year, int) and not isinstance(year, bool) else None,
         "kind": "show" if show else "movie",
         "poster": _picture(request, held, poster, named=True) if isinstance(poster, str) else None,
+        "backdrop": (
+            tv_viewer.img_url(request, held, "plex-art", ref.partition("-")[2])
+            if ref.startswith(("movie-", "show-"))
+            else None
+        ),
         "progress": pct / 100 if isinstance(pct, int | float) and pct else None,
         "state": state if state in ("downloading", "queued") else None,
     }
@@ -360,7 +367,17 @@ def app_title(request: Request, ref: str, viewer: _DeviceViewer) -> Response:
     viewer = _allowed(viewer, tv_viewer.READS)
     if isinstance(viewer, Response):
         return viewer
-    return _relay(request, viewer, api_watch_title(ref, request, username=viewer.username))
+    answer = api_watch_title(ref, request, username=viewer.username)
+    kind, _, key = ref.partition("-")
+    if (
+        answer.status_code == 200
+        and kind in ("movie", "show")
+        and not _body(answer).get("backdrop_url")
+    ):
+        # With no TMDB backdrop, Plex's own: the Watch page's banner shows it too.
+        backdrop = tv_viewer.img_url(request, viewer.tv, "plex-art", key)
+        return _relay(request, viewer, answer, backdrop_url=backdrop)
+    return _relay(request, viewer, answer)
 
 
 @router.get("/api/tv/device/app/title/{ref}/season/{number}")
