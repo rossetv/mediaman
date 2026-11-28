@@ -404,6 +404,14 @@ def test_what_a_phone_types_reaches_the_tv_while_it_asks(tv, home, bob):
     assert (tv.poll()["search_text"], tv.poll()["poll_ms"]) == (None, 3000)
 
 
+def test_a_phone_sees_the_words_typed_for_the_ask_so_far(tv, home, bob, clock):
+    tv.post("search-ask", {"on": True})
+    bob.post(f"/api/tvs/{home}/search", json={"text": "dune"})
+    assert _tv_of(bob, home)["search_text"] == "dune"
+    clock.now += 121
+    assert _tv_of(bob, home)["search_text"] == ""
+
+
 def test_asking_phones_to_type_runs_out(tv, home, bob, clock):
     tv.post("search-ask", {"on": True})
     clock.now += 121

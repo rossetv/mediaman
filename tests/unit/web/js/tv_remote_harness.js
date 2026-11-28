@@ -2123,7 +2123,7 @@ Object.assign(scenarios, {
     await p.pass(30000);
     const readsIdle = p.reads().length;
     p.api.tvs[0].search_asked = true;
-    await p.pass(10000);
+    await p.pass(2000);
     const box = { shown: p.seen('#tv-ask'), title: p.$('[data-ask-title]').textContent, who: p.$('[data-ask-who]').textContent };
     const field = p.$('[data-ask-text]');
     for (const text of ['d', 'du', 'dun']) { field.value = text; await p.on('[data-ask-text]', 'input'); await p.pass(100); }
@@ -2134,6 +2134,12 @@ Object.assign(scenarios, {
     p.api.tvs[0].search_asked = false;
     await p.pass(6000);
     return { before, readsIdle, box, whileTyping, sent, after: p.seen('#tv-ask'), toasts: p.toasts };
+  },
+  // The box opens on what was typed for the ask so far, which is not sent back.
+  async typeSeeded() {
+    const p = await page({ tvs: [browsing({ search_asked: true, search_text: 'the bl' })] });
+    await p.pass(1000);
+    return { value: p.$('[data-ask-text]').value, posts: p.api.calls.filter((c) => c.method === 'POST').length };
   },
   // Words sent after the ask ran out close the box and say so.
   async typeLate() {

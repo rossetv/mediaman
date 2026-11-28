@@ -693,6 +693,8 @@ class Players:
                 "play": shown,
                 "last": tv.last,
                 "search_asked": self._searching(tv),
+                # A phone's box opens on the words typed so far, from whichever phone typed them.
+                "search_text": tv.search_text,
             }
 
     def _position(self, play: Play) -> float:
