@@ -922,17 +922,19 @@ class TestRuns:
         held[0]()
         assert self._start(people["bob"]).status_code == 202
 
-    def test_a_person_holds_no_more_places_than_their_share_with_runs_they_stopped(
+    def test_runs_a_person_stopped_hold_back_their_question_only_at_everyones_cap(
         self, people, monkeypatch
     ):
         monkeypatch.setattr(assist.threading, "Thread", HeldThread)
         amy = people["amy"]
-        for n in range(repo.OWN_AT_ONCE):
+        for n in range(repo.AT_ONCE - 1):
             amy.delete(f"{BASE}/runs/{self._start(amy, f'question number {n}').json()['run_id']}")
 
-        again = self._start(amy)
+        assert self._start(amy, "the refined question").status_code == 202
+        assert self._start(people["bob"]).json()["error"] == "busy"
+        amy.delete(f"{BASE}/runs/{self._start(amy, 'the refined question').json()['run_id']}")
+        again = self._start(amy, "refined once more")
         assert (again.status_code, again.json()["error"]) == (409, "stopping")
-        assert self._start(people["bob"]).status_code == 202
 
     def test_the_answer_of_a_stopped_run_is_thrown_away_and_costs_none_of_the_day(
         self, amy, model, monkeypatch

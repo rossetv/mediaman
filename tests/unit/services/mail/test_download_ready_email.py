@@ -92,3 +92,16 @@ def test_the_button_is_a_thumb_tall_and_drawn_by_its_cell() -> None:
     cell, link = html.split('<a href="https://mm.example/watch"')
     assert "background:#0071e3" in cell.rsplit("<td", 1)[1]
     assert "padding:13px " in link and "line-height:20px" in link
+
+
+def test_a_wide_picture_that_fails_to_load_keeps_its_full_height() -> None:
+    """WebKit drops the height attributes' ratio from an image that failed, leaving a strip."""
+    import re
+
+    found = re.search(
+        r'<img class="pic"[^>]*width="(\d+)" height="(\d+)" style="([^"]*)"',
+        _render(backdrop_src="cid:backdrop"),
+    )
+    assert found
+    width, height, style = found.groups()
+    assert f"aspect-ratio:{width}/{height}" in style

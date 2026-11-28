@@ -20,6 +20,8 @@ from mediaman.services.downloads.strip import Answer, Strip, collect, payload
 
 _NOW = datetime(2026, 5, 4, 12, 0, tzinfo=UTC)
 _WHY = "No files found are eligible for import in /downloads/Alone.S12"
+# As it is shown: with no path on the server in it.
+_SHOWN = "No files found are eligible for import"
 
 
 def _sonarr_record(episode: int, **over: object) -> dict[str, object]:
@@ -103,7 +105,7 @@ class TestClassifier:
 
 class TestReason:
     def test_the_first_status_message_is_the_reason(self):
-        assert attention_reason(_sonarr_record(1)) == _WHY
+        assert attention_reason(_sonarr_record(1)) == _SHOWN
 
     def test_the_error_message_stands_in_only_where_there_is_no_status_message(self):
         assert attention_reason(_sonarr_record(1, statusMessages=[])) == (
@@ -129,7 +131,7 @@ class TestDownloadsPage:
         item = _downloads_item(cards[0])
         assert item["state"] == "needs_attention"
         assert item["state_label"] == "Needs attention"
-        assert item["attention"] == _WHY
+        assert item["attention"] == _SHOWN
         assert item["attention_hint"] == "Fix it in Sonarr: Activity → Queue"
         assert item["eta"] == ""
 
@@ -177,7 +179,7 @@ class TestStrip:
         shown = self._shown(admin=True)
         assert shown["state"] == "needs_attention"
         assert shown["percent"] == 0
-        assert shown["attention"] == _WHY
+        assert shown["attention"] == _SHOWN
         assert shown["attention_hint"] == "Fix it in Sonarr: Activity → Queue"
 
     def test_a_viewer_is_told_only_that_it_needs_attention(self):
