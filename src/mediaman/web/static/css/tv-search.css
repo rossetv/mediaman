@@ -1,5 +1,5 @@
-/* The TV app: search. The field, its keyboard and "Type on your phone" on the left; the AI row and
-   the results on the right. Nothing here blurs, since results scroll. The floor is tv-app.css's. */
+/* The TV app: search. The field, its keyboard and "Type on your phone" on the left; the phone's note,
+   the AI row and the results on the right. Nothing here blurs, since results scroll. The floor is tv-app.css's. */
 
 .tv-s-left { position: absolute; left: 96px; top: 172px; width: 690px; }
 .tv-s-right { position: absolute; left: 860px; right: 0; top: 160px; bottom: 0; overflow: hidden; }
@@ -20,14 +20,15 @@
 .tva .tv-s-field input.is-f:focus { box-shadow: 0 0 0 3px #000, 0 0 0 7px #a6d2ff; }
 
 .tv-s-hint { margin: 14px 4px 0; font-size: 24px; line-height: 1.3; color: rgba(255, 255, 255, .74); }
-.tv-s-phone { margin-top: 18px; }
+.tv-s-phone { margin: 0 96px 30px 0; font-size: 30px; line-height: 1.35; color: #fff; }
+.tv-s-phone[hidden] { display: none; }
 
 /* ── the keyboard: six keys a line, the last with Space, Delete and Clear ── */
 
-.tv-kb { margin-top: 26px; }
-.tv-kb-line { display: -webkit-box; display: -webkit-flex; display: flex; margin-bottom: 10px; }
+.tv-kb { margin-top: 22px; }
+.tv-kb-line { display: -webkit-box; display: -webkit-flex; display: flex; margin-bottom: 8px; }
 /* .tva's buttons have no margin: these keep theirs. */
-.tva .tv-k { width: 106px; height: 82px; padding: 0; margin-right: 10px; border-radius: 16px; background: #1c1c20; color: #e8e8ec;
+.tva .tv-k { width: 106px; height: 78px; padding: 0; margin-right: 10px; border-radius: 16px; background: #1c1c20; color: #e8e8ec;
   font-size: 34px; font-weight: 600; }
 .tva .tv-k:last-child { margin-right: 0; }
 .tv-k.is-word { font-size: 26px; }
@@ -50,11 +51,12 @@
 .tv-ask-q { color: rgba(255, 255, 255, .86); }
 .tva .tv-ask.is-f { -webkit-transform: scale(1.02); transform: scale(1.02); box-shadow: inset 0 0 0 2px rgba(191, 90, 242, .6), 0 0 0 3px #000, 0 0 0 7px #a6d2ff; }
 .tv-ask.is-busy .tv-ask-lead { -webkit-animation: tv-think 1.2s ease-in-out infinite; animation: tv-think 1.2s ease-in-out infinite; }
-.tv-ask.is-busy .tv-ask-lead:after { content: ' thinking…'; font-weight: 500; }
 
 /* ── results ── */
 
 .tv-s-results > * { -webkit-transition: opacity .25s; transition: opacity .25s; }
+/* Found for other words: dimmed till this search's answer comes. */
+.tv-s-results > .is-stale { opacity: .4; }
 .tv-s-results > .is-past { opacity: 0; }
 .tv-s-note { margin: 0 96px 30px 0; font-size: 30px; line-height: 1.35; color: rgba(255, 255, 255, .74); }
 .tv-sr { margin-bottom: 26px; -webkit-animation: tv-rise .25s cubic-bezier(.2, .8, .2, 1) backwards; animation: tv-rise .25s cubic-bezier(.2, .8, .2, 1) backwards; }
