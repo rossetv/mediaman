@@ -135,6 +135,11 @@ async function page(opts = {}) {
       tv.play = aPlay({ play_id: 'p8', state: 'starting' });
       return { tv: copy(tv) };
     }
+    // A TV's Search takes a phone's words only while it asks for them.
+    if (/\/search$/.test(url)) {
+      if (!tv.search_asked) throw new APIError('not_asked', 409);
+      return { ok: true };
+    }
     const id = ++api.commandId;
     if (opts.sheet && body.kind === 'stop' && !tv.play) throw new APIError('not_playing', 409);
     if (body.kind === 'stop') {
@@ -2104,5 +2109,67 @@ const scenarios = {
     return out;
   },
 };
+
+/* ── typing a TV's search from the phone ── */
+
+// Living room shows the app with nothing playing; Ana is chosen on it.
+const browsing = (more) => aTv({ play: null, viewer: { id: 2, name: 'Ana' }, search_asked: false, ...more });
+
+Object.assign(scenarios, {
+  // The TV asks: the box comes by itself, says who watches, and sends the words once typing rests.
+  async typeAsked() {
+    const p = await page({ tvs: [browsing()] });
+    const before = { box: p.seen('#tv-ask'), reads: p.reads().length };
+    await p.pass(30000);
+    const readsIdle = p.reads().length;
+    p.api.tvs[0].search_asked = true;
+    await p.pass(10000);
+    const box = { shown: p.seen('#tv-ask'), title: p.$('[data-ask-title]').textContent, who: p.$('[data-ask-who]').textContent };
+    const field = p.$('[data-ask-text]');
+    for (const text of ['d', 'du', 'dun']) { field.value = text; await p.on('[data-ask-text]', 'input'); await p.pass(100); }
+    const whileTyping = p.sent().length;
+    await p.pass(300);
+    const sent = p.api.calls.filter((c) => c.method === 'POST').map((c) => [c.url, c.body]);
+    // It runs out on the TV: the box goes as the page next hears of it.
+    p.api.tvs[0].search_asked = false;
+    await p.pass(6000);
+    return { before, readsIdle, box, whileTyping, sent, after: p.seen('#tv-ask'), toasts: p.toasts };
+  },
+  // Words sent after the ask ran out close the box and say so.
+  async typeLate() {
+    const p = await page({ tvs: [browsing({ search_asked: true })] });
+    p.api.tvs[0].search_asked = false;
+    const field = p.$('[data-ask-text]');
+    field.value = 'alien';
+    await p.on('[data-ask-text]', 'input');
+    await p.pass(300);
+    return { shown: p.seen('#tv-ask'), toasts: p.toasts };
+  },
+  // With nobody chosen on any TV, nothing playing and nothing asked, the page asks once only.
+  async typeIdle() {
+    const p = await page({ tvs: [aTv({ play: null, viewer: null, search_asked: false })] });
+    await p.pass(120000);
+    return { box: p.seen('#tv-ask'), reads: p.reads().length };
+  },
+  // A TV in the app is watched for only while the page is seen: hidden, no reads; seen again, they come back.
+  async typeHidden() {
+    const p = await page({ tvs: [browsing()] });
+    p.doc.hidden = true;
+    p.doc.listeners.visibilitychange.forEach((fn) => fn());
+    const was = p.reads().length;
+    await p.pass(120000);
+    const whileHidden = p.reads().length - was;
+    p.doc.hidden = false;
+    p.doc.listeners.visibilitychange.forEach((fn) => fn());
+    await p.pass(30000);
+    return { whileHidden, after: p.reads().length - was };
+  },
+  // A title someone else started from the TV says so on the remote.
+  async startedOnTv() {
+    const p = await page({ tvs: [aTv({ play: aPlay({ mine: false, by: 'Ana', started_by: 'Ana', via: 'tv' }) })] });
+    await p.open();
+    return p.$('[data-hint]').textContent;
+  },
+});
 
 scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => console.log(JSON.stringify(out)));
