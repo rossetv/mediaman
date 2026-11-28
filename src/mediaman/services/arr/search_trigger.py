@@ -78,6 +78,7 @@ from mediaman.services.arr.auto_abandon import maybe_auto_abandon
 from mediaman.services.arr.build import build_radarr_from_db, build_sonarr_from_db
 from mediaman.services.arr.fetcher import FetchResult, fetch_arr_queue_result
 from mediaman.services.arr.import_retry import retry_stuck_imports
+from mediaman.services.arr.self_care import searches_paused
 from mediaman.services.infra import ConfigDecryptError, SafeHTTPError
 
 logger = logging.getLogger(__name__)
@@ -426,11 +427,16 @@ def trigger_pending_searches(conn: sqlite3.Connection, secret_key: str) -> None:
     except Exception:  # rationale: scheduler must survive a failed retry pass
         logger.warning("import retry: pass failed", exc_info=True)
 
+    # A service whose library is nearly full could not import what a search finds.
+    paused = searches_paused(conn)
+    if paused:
+        logger.info("search.paused_low_disk services=%s", ",".join(sorted(paused)))
     now = time.time()
     for item in arr_items:
-        maybe_trigger_search(
-            conn, item, matched_nzb=False, secret_key=secret_key, searched=searched
-        )
+        if item["dl_id"].partition(":")[0] not in paused:
+            maybe_trigger_search(
+                conn, item, matched_nzb=False, secret_key=secret_key, searched=searched
+            )
         try:
             maybe_auto_abandon(conn, secret_key, item=item, now=now)
         except Exception:  # rationale: scheduler must survive a single bad row
@@ -440,7 +446,8 @@ def trigger_pending_searches(conn: sqlite3.Connection, secret_key: str) -> None:
 
     missing: set[str] | None = None
     try:
-        missing = _trigger_sonarr_partial_missing(conn, arr_items, secret_key, searched)
+        if "sonarr" not in paused:
+            missing = _trigger_sonarr_partial_missing(conn, arr_items, secret_key, searched)
     except (
         SafeHTTPError,
         requests.RequestException,
