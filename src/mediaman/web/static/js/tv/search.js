@@ -245,11 +245,6 @@
     var edited = TV.safe(function () { changed(s); });
     field.addEventListener('input', edited, false);
     field.addEventListener('search', edited, false);
-    field.addEventListener('keydown', TV.safe(function (e) {
-      if (e.keyCode !== 13) return;
-      if (e.preventDefault) e.preventDefault();
-      submit(s);
-    }), false);
     left.appendChild(element('p', 'tv-s-hint', 'Hold the mic button on your remote and speak'));
     TV.keyboard(left, function (what) { type(s, what); });
     var alt = TV.focus.row(left.appendChild(element('div', 'tv-s-alt')));
@@ -320,6 +315,15 @@
     }
     return false;
   }
+
+  /* Enter in the field submits. The shell's own key handler stops the key before the field is reached,
+     so it is heard here, on the document, as the shell hears it. */
+  document.addEventListener('keydown', TV.safe(function (e) {
+    var s = now;
+    if (!s || e.keyCode !== 13 || e.target !== s.field) return;
+    if (e.preventDefault) e.preventDefault();
+    submit(s);
+  }), true);
 
   TV.screen.add('search', {
     draw: draw,

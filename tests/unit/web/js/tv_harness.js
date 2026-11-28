@@ -2395,7 +2395,7 @@ const SEARCH = {
     await t.step(20);
     await t.input('dune');
     const before = t.searches();
-    t.field().listeners.keydown.forEach((fn) => fn({ keyCode: 13, preventDefault() {} }));
+    t.press(OK, { target: t.field() });
     await t.step(20);
     return { before, after: t.searches(), held: t.appDoc.activeElement === t.field(), cards: t.text('.tv-sc-t') };
   },
