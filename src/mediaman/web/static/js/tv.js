@@ -32,6 +32,7 @@
   // A wait shown this long darkens the film and takes its middle. Until then the pill alone says
   // so: a dropped Wi-Fi or a stream filling again is over long before, and is not worth more.
   var WAIT_LONG_MS = 60000;
+  var QUIET_MS = 30000;      // with no key for this long, the page may load itself anew
 
   var body = document.body;
   var stage = document.getElementById('s');
@@ -536,12 +537,17 @@
     renew(got);
   }
 
-  /* The page stays open through mediaman's updates: once nothing plays, it loads what is new. A
-     page that comes back as it was, from a cache, is not loaded again for the same version. */
+  /* The page stays open through mediaman's updates: once nothing plays, nothing is picked up, no
+     key has been pressed for a while and the app has nothing open, it loads what is new. A page
+     that comes back as it was, from a cache, is not loaded again for the same version. */
   function renew(got) {
-    if (!version || !got.v || got.v === version || got.play || mode !== 'idle') return;
+    if (!version || !got.v || got.v === version || got.play || mode !== 'idle' || shown !== 'idle') return;
+    // A film let go of through a long wait is still to be told to mediaman.
+    if (letGo || now() - keyAt < QUIET_MS || held()) return;
     if (remembered(KEPT_VERSION) === got.v) return;
     remember(KEPT_VERSION, got.v);
+    // The app keeps the screen it shows, to open on it again.
+    hook('reload');
     location.reload();
   }
 
@@ -1802,8 +1808,10 @@
   }
 
   /* Whether the press was for the light alone. */
+  var keyAt = -Infinity;     // of the last key or click this page was given
   function pressed() {
     active = true;
+    keyAt = now();
     if (codes > 1) codes = 1;
     return lights();
   }
@@ -2031,7 +2039,7 @@
 
   /* ── what the TV app's own files (static/js/tv/) are told, and may ask ── */
 
-  var heed = { poll: [], start: [], end: [], mode: [] };
+  var heed = { poll: [], start: [], end: [], mode: [], hold: [], reload: [] };
   function hook(kind, what) {
     for (var i = 0; i < heed[kind].length; i++) {
       // What another file throws never stops this page: it goes on as the remote-only screens.
@@ -2039,6 +2047,13 @@
     }
   }
   function listen(kind) { return function (fn) { heed[kind].push(fn); }; }
+  /* Whether a file of the app holds the page from loading itself anew. */
+  function held() {
+    for (var i = 0; i < heed.hold.length; i++) {
+      try { if (heed.hold[i]()) return true; } catch (e) { /* A broken file holds nothing up. */ }
+    }
+    return false;
+  }
 
   window.MMTv = { qr: qr };
   window.MMTV = {
@@ -2046,6 +2061,8 @@
     onPlayStart: listen('start'),    // fn(play), as a new play comes
     onPlayEnd: listen('end'),        // fn(play), as the play goes and nothing plays
     onMode: listen('mode'),          // fn(name), as the page shows another of its screens
+    holdReload: listen('hold'),      // fn() true while the app is in use: a new version waits
+    onReload: listen('reload'),      // fn(), just before the page loads itself anew for a new version
     mode: function () { return shown; },
     // Poll now; or 'pair' and 'unpair', as the idle screen's own buttons do.
     tell: function (what) {

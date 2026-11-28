@@ -3,7 +3,8 @@
  *
  * TV.people.cold() runs on a cold open, once tv.js has polled and settled any film to pick up:
  * with two or more people paired it asks who is watching, the face last picked on this TV in
- * focus (localStorage mm-tv-who); with one, it goes straight to Home. TV.people.menu() is the
+ * focus (localStorage mm-tv-who); with one, it goes straight to Home, as it does after a film
+ * the page opened on (one picked up after a restart) while someone is chosen. TV.people.menu() is the
  * top bar's avatar menu. TV.people.gone(error) is api.js's word that the chosen person is no
  * longer one of this TV's: the picker again, or the one person left, picked.
  * For settings.js: TV.people.face(person, className), TV.people.me(done), TV.people.choose().
@@ -26,6 +27,8 @@
   var waiting = false;       // a cold open came before the first poll was taken in
   var fixing = false;        // a person who left is being replaced
   var whoEl = null;          // the picker, while it is up
+  var opened = false;        // the app has opened on this page
+  var played = false;        // a film played on this page before the app opened
 
   function stored(key) {
     try { return localStorage.getItem(key); } catch (e) { return null; }
@@ -172,7 +175,7 @@
 
   function decide() {
     var count = (seen.people || []).length;
-    if (count >= 2) {
+    if (count >= 2 && !(played && seen.viewer)) {
       if (TV.screen.top() === 'who') refreshWho(); else TV.screen.root('who', { cold: true });
       return;
     }
@@ -281,8 +284,11 @@
     paintMe();
   }));
 
+  window.MMTV.onPlayStart(function () { if (!opened) played = true; });
+
   TV.people = {
     cold: function () {
+      opened = true;
       if (seen) decide();
       else { waiting = true; TV.screen.root('who', { cold: true }); }
     },
