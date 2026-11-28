@@ -72,6 +72,7 @@
       var first = s.el.querySelector('[data-f]');
       if (first) TV.focus.to(first);
     }
+    TV.screen.ready(s.el);
   }
 
   function row(s, low, heading, items) {
