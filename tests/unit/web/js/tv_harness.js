@@ -2344,7 +2344,8 @@ const SEARCH = {
   async opens() {
     const t = await onSearch();
     const f = t.field();
-    const out = { tab: t.appDoc.getElementById('tva-search').getAttribute('hidden'), top: t.top(), onField: t.win.TV.focus.current() === f,
+    const shelf = t.appDoc.getElementById('tva-screens').children;
+    const out = { tab: t.appDoc.getElementById('tva-search').getAttribute('hidden'), top: t.top(), shown: shelf[shelf.length - 1].className, onField: t.win.TV.focus.current() === f,
       inputmode: f.getAttribute('inputmode'), type: f.getAttribute('type'), heldBefore: t.appDoc.activeElement === f };
     t.key(OK);
     await t.step(20);

@@ -21,6 +21,8 @@ def _run(scenario: str):
 def test_the_tab_opens_search_whose_field_takes_the_browsers_focus_only_on_ok() -> None:
     out = _run("opens")
     assert (out["tab"], out["top"], out["onField"]) == (None, "search", True)
+    # Moved in, not left halfway.
+    assert out["shown"] == "tv-scr"
     assert (out["type"], out["inputmode"]) == ("search", "none")
     assert (out["heldBefore"], out["heldAfter"]) == (False, True)
     # Arrowing away lets it go, so a TV's own keyboard closes.
