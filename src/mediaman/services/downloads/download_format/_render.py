@@ -98,15 +98,15 @@ def build_item(
 
 def build_episode_summary(episodes: list[dict[str, object]]) -> str:
     total = len(episodes)
-    ready = sum(1 for e in episodes if e["state"] == "ready")
+    importing = sum(1 for e in episodes if e["state"] == "almost_ready")
     downloading = sum(1 for e in episodes if e["state"] == "downloading")
     queued = sum(1 for e in episodes if e["state"] == "queued")
     searching = sum(1 for e in episodes if e["state"] == "searching")
     held = sum(1 for e in episodes if e["state"] == "needs_attention")
 
     parts = []
-    if ready:
-        parts.append(f"{ready} of {total} episode{'s' if total != 1 else ''} ready")
+    if importing:
+        parts.append(f"{importing} episode{'s' if importing != 1 else ''} importing")
     if downloading:
         parts.append(f"{downloading} episode{'s' if downloading != 1 else ''} downloading")
     if queued:

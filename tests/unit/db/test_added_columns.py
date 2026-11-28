@@ -85,7 +85,7 @@ CREATE TABLE download_notifications (
     claimed_at TEXT
 );
 INSERT INTO download_notifications (email, title, media_type, service, created_at, tvdb_id)
-VALUES ('a@example.com', 'Show', 'tv', 'sonarr', '2020', 9);
+VALUES ('a@example.com', 'Show', 'tv', 'sonarr', strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now'), 9);
 """
 
 

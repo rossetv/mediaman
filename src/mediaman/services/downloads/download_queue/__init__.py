@@ -18,6 +18,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable, Collection
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import TYPE_CHECKING, cast
 
@@ -55,7 +56,7 @@ from mediaman.services.downloads.download_queue.queue import (
 from mediaman.services.downloads.download_queue.queue import (
     parse_nzb_queue as _parse_nzb_queue,
 )
-from mediaman.services.downloads.nzbget import NzbgetError
+from mediaman.services.downloads.nzbget import NzbgetClient, NzbgetError
 from mediaman.services.infra import ConfigDecryptError, SafeHTTPError
 
 if TYPE_CHECKING:
@@ -390,6 +391,10 @@ def _is_set_up(
         return True
 
 
+def _read_nzbget(client: NzbgetClient) -> tuple[dict[str, object], list[dict[str, object]]]:
+    return client.get_status(), client.get_queue()
+
+
 def build_downloads_response(
     conn: sqlite3.Connection, secret_key: str, *, steady: bool = True
 ) -> DownloadsResponse:
@@ -410,21 +415,23 @@ def build_downloads_response(
 
     global _last_hero
 
-    # 1. Fetch *arr queue
-    arr_result = fetch_arr_queue_result(conn, secret_key, steady=steady)
+    # 1. Fetch the *arr queues, and NZBGet's queue + status beside them, so one that hangs
+    # holds back none of the others.
+    nzb_client = build_nzbget_from_db(conn, secret_key)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        nzb_read = pool.submit(_read_nzbget, nzb_client) if nzb_client else None
+        arr_result = fetch_arr_queue_result(conn, secret_key, steady=steady)
     unreachable = list(arr_result.unreachable)
     refused = list(arr_result.refused)
     arr_base_urls_map = _arr_base_urls(conn, secret_key)
 
-    # 2. Fetch NZBGet queue + status
-    nzb_client = build_nzbget_from_db(conn, secret_key)
+    # 2. What NZBGet said
     nzb_queue: list[dict[str, object]] = []
     nzb_status: dict[str, object] = {}
 
-    if nzb_client:
+    if nzb_read:
         try:
-            nzb_status = nzb_client.get_status()
-            nzb_queue = nzb_client.get_queue()
+            nzb_status, nzb_queue = nzb_read.result()
         except (SafeHTTPError, requests.RequestException, NzbgetError) as exc:
             logger.warning("Failed to fetch NZBGet queue/status", exc_info=True)
             unreachable.append("NZBGet")
