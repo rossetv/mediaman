@@ -2437,6 +2437,24 @@ const SEARCH = {
     await t.step(2000);
     return { hidden, shown, asked: t.last('app/ask').body, rows: t.text('.tv-sr-h'), cards: t.text('.tv-sc-t'), errors: t.errors };
   },
+  // A row brought up under the top bar takes the rows above it away, rather than show them cut off.
+  async lifts() {
+    const t = await onSearch({
+      'app/search?q=abc&only=library': { library: [aCard('Abc')], elsewhere: [] },
+      'app/search?q=abc': { library: [aCard('Abc')], elsewhere: [aCard('Abcde')] },
+    });
+    await t.input('abc');
+    await t.step(700);
+    const [first, second] = t.appDoc.querySelectorAll('.tv-sr');
+    const place = (n, top) => Object.defineProperties(n, { offsetTop: { value: top }, offsetHeight: { value: 540 } });
+    place(first, 40);
+    place(second, 600);
+    t.win.TV.focus.to(second.querySelector('[data-f]'));
+    const past = () => [first, second].map((n) => n.classList.contains('is-past'));
+    const lifted = past();
+    t.win.TV.focus.to(first.querySelector('[data-f]'));
+    return { lifted, back: past() };
+  },
 };
 scenarios.search = (name, arg) => SEARCH[name](arg);
 

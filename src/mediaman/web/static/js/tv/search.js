@@ -84,6 +84,12 @@
     var top = box.offsetTop || 0;
     var y = top + (box.offsetHeight || 0) > SEEN_PX ? Math.max(0, top - UNDER_BAR_PX) : 0;
     s.right.style.webkitTransform = s.right.style.transform = y ? 'translateY(' + -y + 'px)' : '';
+    // What has scrolled up under the top bar goes, rather than show cut off.
+    var kids = s.right.children;
+    for (var i = 0; i < kids.length; i++) {
+      var past = y > 0 && (kids[i].offsetTop || 0) < y;
+      if (past) kids[i].classList.add('is-past'); else kids[i].classList.remove('is-past');
+    }
   }
 
   /* The focus in the results, as they change, goes to the first left, or back to the keys. */
