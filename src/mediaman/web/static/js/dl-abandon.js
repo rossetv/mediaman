@@ -51,7 +51,7 @@
   function shown(node) { return !!node && node.isConnected && node.getClientRects().length > 0; }
 
   /* The button that opened the dialog, else a control of its card, else the heading over
-     them; on the old Downloads page, its heading. */
+     them. */
   function refocus(was) {
     var card = was && was.trigger.closest('[data-dl-card]');
     var heading = document.querySelector('[data-dl-heading]');
@@ -59,7 +59,6 @@
       : shown(card) ? card.querySelector('a[href], button') : null;
     if (!to && shown(heading)) to = heading;
     if (to) to.focus({ preventScroll: true });
-    else if (MM.downloads && MM.downloads.buildDom) MM.downloads.buildDom.focusHeading();
   }
 
   function open(trigger) {

@@ -557,6 +557,29 @@ def test_a_library_left_out_is_named_with_what_to_check(
     assert item["badge_class"] == "badge-action-deleted"
 
 
+def test_a_library_whose_disk_could_not_be_read_says_it_was_scanned_anyway(
+    app_factory, authed_client, conn, tmp_path
+):
+    from mediaman.scanner.runner import _filter_libraries_by_disk
+
+    gone = tmp_path / "gone"
+    conn.execute(
+        "INSERT INTO settings (key, value, updated_at) VALUES ('disk_thresholds', ?, '2026')",
+        (json.dumps({"1": {"path": str(gone), "threshold": 80}}),),
+    )
+    _filter_libraries_by_disk(conn, ["1"], {"1": "Movies"})
+    conn.commit()
+    client = authed_client(app_factory(history_router, conn=conn), conn)
+
+    [item] = client.get("/api/history").json()["items"]
+
+    assert (item["action_label"], item["line_title"], item["summary"]) == (
+        "library scanned anyway",
+        "Movies",
+        f"Couldn't read the disk at {gone}",
+    )
+
+
 def test_what_a_fault_needs_is_not_cut():
     # A second line is cut to one line with an ellipsis; a fault's is not.
     assert style(".hx-l2", _HISTORY)["white-space"] == "nowrap"

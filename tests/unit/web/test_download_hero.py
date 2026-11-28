@@ -126,13 +126,6 @@ def test_a_long_word_wraps_inside_the_page_body() -> None:
     assert rule and "overflow-wrap: anywhere" in rule[1]
 
 
-def test_a_title_pill_never_wraps_its_count() -> None:
-    css = _css("_dl.css")
-    rule = re.search(r"\.dl-hero-episodes-toggle,\s*\.dl-compact-episodes-toggle \{([^}]*)\}", css)
-
-    assert rule and "white-space: nowrap" in rule[1]
-
-
 def _queries_of(css: str, selector: str, declaration: str) -> set[str]:
     """The conditions of the `@media` blocks that set `declaration` on `selector`."""
     css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)

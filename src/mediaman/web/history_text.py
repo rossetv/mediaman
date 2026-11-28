@@ -48,6 +48,8 @@ _QUOTED_TITLE_RE = re.compile(r"'([^'/\\][^']*)'")
 _DELETE_PREFIX = "delete_"
 #: Where an event of a delete folder, not of a title, keeps the folder.
 DELETE_ROOT_PREFIX = "_delete_root:"
+#: Events of a Plex library, not of a title, which they name in their own words.
+LIBRARY_ACTIONS = ("library_left_out", "library_disk_unread")
 
 
 def event_title(action: str, media_item_id: str, detail: str | None) -> str:
@@ -55,7 +57,7 @@ def event_title(action: str, media_item_id: str, detail: str | None) -> str:
     if (
         not detail
         or action.startswith("sec:")
-        or action == "library_left_out"
+        or action in LIBRARY_ACTIONS
         or media_item_id.startswith(DELETE_ROOT_PREFIX)
     ):
         return ""

@@ -444,7 +444,7 @@
 
     function hasTitle(item) {
       return !item.is_security && item.line_title && item.line_title !== 'Unknown' &&
-        item.action !== 'library_left_out' && item.action.indexOf('delete_root') !== 0;
+        ['library_left_out', 'library_disk_unread'].indexOf(item.action) === -1 && item.action.indexOf('delete_root') !== 0;
     }
 
     function rowOf(item) {

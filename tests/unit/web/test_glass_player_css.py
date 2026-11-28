@@ -17,6 +17,7 @@ REMOTE = "_tv_remote.css"
 PHONE = "(max-width: 699.98px)"
 FORCED = "(forced-colors: active)"
 SHORT_TOUCH = "(max-height: 500px) and (pointer: coarse)"
+SIDEWAYS = "(max-height: 520px) and (orientation: landscape)"
 # What opens over the picture, and the remote's own menu: one rule draws their glass.
 OPENED = [".player-menu", ".player-av", ".player-card", ".tv-po"]
 
@@ -338,13 +339,15 @@ def test_on_a_phone_the_remote_s_sheet_is_solid_so_the_page_s_glass_stays_under_
     assert drawn["backdrop-filter"] == drawn["-webkit-backdrop-filter"] == "none"
 
 
-def test_on_a_phone_the_chooser_sheet_hides_the_picture_and_controls_without_the_blur() -> None:
-    # Where the blur is not drawn, a thin tint leaves the video and the controls under its words.
-    drawn = style(".player-av", PLAYER, PHONE)["background"]
-    assert drawn == "rgb(var(--g-tint) / max(var(--g-a), .94))"
-    assert int(style(".player-av", PLAYER, PHONE)["z-index"]) > int(
-        style(".player-av", PLAYER)["z-index"]
-    )
+@pytest.mark.parametrize("phone", [PHONE, SIDEWAYS])
+def test_on_a_phone_the_chooser_sheet_is_solid_so_no_control_shows_under_its_words(
+    phone: str,
+) -> None:
+    # Through a tint the scrubber behind the foot read as the list running under it.
+    sheet = style(".player-av", PLAYER, phone)
+    assert sheet["background"] == "rgb(var(--g-tint))"
+    assert sheet["backdrop-filter"] == sheet["-webkit-backdrop-filter"] == "none"
+    assert int(sheet["z-index"]) > int(style(".player-av", PLAYER)["z-index"])
 
 
 def test_the_ask_card_dims_the_picture_plainly() -> None:
