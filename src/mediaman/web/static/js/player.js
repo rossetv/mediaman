@@ -4674,14 +4674,16 @@
   }) : null;
 
   /* Reduce loud sounds, where this browser can lead the video's sound through Web Audio. Its
-     sound does not follow the video to another device, so it plays as it comes while it is there. */
+     sound does not follow the video to another device, so it plays as it comes while it is there.
+     Where it cannot be had, the chooser says so in its place. */
   var LOUD_UNSAVED = 'Couldn’t keep Reduce loud sounds for next time. It stays as it is here.';
-  var LOUD_ELSEWHERE = 'Reduce loud sounds is off while the video plays on another device.';
+  var LOUD_ELSEWHERE = 'Reduce loud sounds isn’t available while casting.';
+  var LOUD_NOT_HERE = 'Reduce loud sounds isn’t available on this device.';
   var loud = MM.loudness ? MM.loudness.create(local, function () { loud = null; showTracks(); }) : null;
   var loudOn = false;       // the person's setting
   var loudPicked = false;   // changed on this page, over what the server said
   var remoteOn = false;     // the video's own Remote Playback
-  if (loud && local.remote && local.remote.addEventListener) {
+  if (MM.loudness && local.remote && local.remote.addEventListener) {
     ['connecting', 'connect', 'disconnect'].forEach(function (name) {
       local.remote.addEventListener(name, function () {
         remoteOn = name !== 'disconnect';
@@ -4692,8 +4694,9 @@
   }
 
   function loudState() {
-    if (!loud || away) return null;
-    return { on: loudOn, note: remoteOn ? LOUD_ELSEWHERE : null };
+    if (!MM.loudness) return null;
+    if (away || remoteOn) return { on: loudOn, note: LOUD_ELSEWHERE };
+    return { on: loudOn, note: loud ? null : LOUD_NOT_HERE };
   }
 
   /* Inside the press, which the context needs to start. */
