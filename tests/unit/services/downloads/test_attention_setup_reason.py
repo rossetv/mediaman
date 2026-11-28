@@ -54,3 +54,35 @@ def test_a_download_whose_client_is_unreachable_says_so_where_the_service_says_n
         attention_reason({"status": "downloadClientUnavailable"})
         == "Can't reach the download client"
     )
+
+
+@pytest.mark.parametrize(
+    ("said", "shown"),
+    [
+        (
+            "Import failed, path does not exist or is not accessible by Sonarr: "
+            "/downloads/complete/Alone Show/Alone.S13E01.mkv. Ensure the path exists",
+            "Import failed, path does not exist or is not accessible by Sonarr. "
+            "Ensure the path exists",
+        ),
+        (
+            "Access to the path '/tv/Alone (2015)/Season 13' is denied.",
+            "Access to the path is denied.",
+        ),
+        (
+            "No files found are eligible for import in /downloads/complete/Alone",
+            "No files found are eligible for import",
+        ),
+        ("[C:\\Media\\TV] is not a valid local path", "A folder is not a valid local path"),
+    ],
+)
+def test_the_reason_names_no_path_on_the_server(said, shown):
+    record = _held({"title": "x", "messages": [said]})
+
+    assert attention_reason(record) == shown
+
+
+def test_a_reason_with_no_path_is_left_as_the_service_said_it():
+    record = _held({"title": "x", "messages": ["Episode file/folder 1/2 at http://x/y"]})
+
+    assert attention_reason(record) == "Episode file/folder 1/2 at http://x/y"

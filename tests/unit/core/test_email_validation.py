@@ -23,7 +23,7 @@ def test_accepts_valid_addresses(address: str) -> None:
     "address",
     [
         "",
-        "rossetv",
+        "owner",
         "no-at-sign",
         "@no-local",
         "no-domain@",

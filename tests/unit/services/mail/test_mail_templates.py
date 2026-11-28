@@ -134,6 +134,16 @@ def test_no_picture_leaves_no_image_tag(mail: Callable[..., str]) -> None:
     assert '<img class="pic"' not in mail(pictures=False)
 
 
+def test_a_poster_that_fails_to_load_keeps_its_full_height_tile() -> None:
+    """WebKit drops the height attributes' ratio from an image that failed, leaving a strip."""
+    posters = re.findall(
+        r'<img class="pic"[^>]*width="(\d+)" height="(\d+)" style="([^"]*)"', _newsletter()
+    )
+    assert posters
+    for width, height, style in posters:
+        assert f"aspect-ratio:{width}/{height}" in style
+
+
 @every_mail
 def test_each_button_names_its_own_font(mail: Callable[..., str]) -> None:
     buttons = re.findall(r'<td[^>]*>(?=<a[^>]* style="display:block)', mail())
