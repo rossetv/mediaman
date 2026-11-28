@@ -105,19 +105,21 @@ html.tv-still.is-app, html.tv-still.is-app * { cursor: none; }
 .tvx-dlg h2 { margin: 0; font-size: 52px; font-weight: 700; }
 .tvx-dlg p { margin: 16px 0 0; font-size: 30px; color: rgba(255, 255, 255, .86); }
 .tvx-btns { display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-pack: center; -webkit-justify-content: center; justify-content: center; margin-top: 44px; }
-.tvx .tvx-btn { margin: 0 22px; }
-.tvx-btn { height: 76px; padding: 0 48px; border-radius: 980px; font-size: 30px; font-weight: 700; background: rgba(255, 255, 255, .15); }
+/* Narrow enough that four buttons (Keep's 7, 30 and 90 days, and Cancel) sit on one line. */
+.tvx .tvx-btn { margin: 0 10px; }
+.tvx-btn { height: 76px; padding: 0 36px; border-radius: 980px; font-size: 30px; font-weight: 700; white-space: nowrap; -webkit-flex-shrink: 0; flex-shrink: 0;
+  background: rgba(255, 255, 255, .15); }
 @supports (--a: 0) {
   .tvx-dlg { border-color: var(--g-edge); border-top-color: var(--g-lit); }
   .tvx-dlg p { color: var(--g-t2); }
   .tvx-btn { border-radius: var(--r-pill); background: var(--g-s4); }
 }
 
-/* ── a toast, dropped from the top; solid, since it may show over a film ── */
+/* ── a toast, risen from the foot, clear of the top bar; solid, since it may show over a film ── */
 
-.tvx-toast { position: absolute; left: 50%; top: 54px; max-width: 1400px; padding: 22px 44px; border-radius: 980px; font-size: 30px; white-space: nowrap; overflow: hidden;
+.tvx-toast { position: absolute; left: 50%; bottom: 54px; max-width: 1400px; padding: 22px 44px; border-radius: 980px; font-size: 30px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   background: rgba(28, 28, 32, .94); border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3);
-  opacity: 0; visibility: hidden; -webkit-transform: translate(-50%, -40px); transform: translate(-50%, -40px);
+  opacity: 0; visibility: hidden; -webkit-transform: translate(-50%, 40px); transform: translate(-50%, 40px);
   -webkit-transition: opacity .2s, visibility .2s, -webkit-transform .25s cubic-bezier(.32, .72, 0, 1);
   transition: opacity .2s, visibility .2s, transform .25s cubic-bezier(.32, .72, 0, 1); }
 .tvx-toast.on { opacity: 1; visibility: visible; -webkit-transform: translate(-50%, 0); transform: translate(-50%, 0); }
