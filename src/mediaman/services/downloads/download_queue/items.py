@@ -72,6 +72,7 @@ def build_episode_dicts(
             "state": map_episode_state(e),
             "progress": e.get("progress", 0),
             "is_pack_episode": e.get("is_pack_episode", False),
+            "season": e.get("season_number"),
         }
         for e in eps_raw
     ]

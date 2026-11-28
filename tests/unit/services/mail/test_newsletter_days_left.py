@@ -162,3 +162,22 @@ def test_a_list_too_long_for_one_mail_is_sent_in_short_rows_after_the_soonest(co
 
     assert sorted(cards) == [f"Title {number:03}" for number in range(len(cards))]
     assert 0 < len(cards) < 100
+
+
+def test_leaving_soon_is_listed_by_days_left_then_oldest_added(conn):
+    _queue(conn, "Later", days_into_grace=1)
+    _queue(conn, "Sooner New", days_into_grace=5)
+    _queue(conn, "Sooner Old", days_into_grace=5)
+    _queue(conn, "Sooner Unknown", days_into_grace=5)
+    with conn:
+        conn.execute("UPDATE media_items SET added_at = ? WHERE id = 'Later'", ("2020-01-01",))
+        conn.execute("UPDATE media_items SET added_at = ? WHERE id = 'Sooner New'", ("2024-01-01",))
+        conn.execute("UPDATE media_items SET added_at = ? WHERE id = 'Sooner Old'", ("2022-01-01",))
+        conn.execute("UPDATE media_items SET added_at = 'garbage' WHERE id = 'Sooner Unknown'")
+
+    assert list(_cards(conn, manual=True)) == [
+        "Sooner Old",
+        "Sooner New",
+        "Sooner Unknown",
+        "Later",
+    ]

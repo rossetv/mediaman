@@ -62,10 +62,14 @@ class TestBuildEpisodeDicts:
         assert result[0]["title"] == "Pilot"
 
     def test_state_derived_from_map_episode_state(self):
-        """Fully downloaded episode (progress=100) → state=='ready'."""
+        """Fully downloaded episode (progress=100), still in the queue → waiting to import."""
         eps = [_ep_entry(progress=100, sizeleft=0, size=500_000_000)]
         result = build_episode_dicts(eps)
-        assert result[0]["state"] == "ready"
+        assert result[0]["state"] == "almost_ready"
+
+    def test_carries_the_season_number_sonarr_gave(self):
+        eps = [_ep_entry() | {"season_number": 2}]
+        assert build_episode_dicts(eps)[0]["season"] == 2
 
     def test_pack_episode_flag_preserved(self):
         eps = [_ep_entry(is_pack=True)]

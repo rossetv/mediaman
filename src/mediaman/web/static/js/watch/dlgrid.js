@@ -179,6 +179,7 @@
     if (ep.is_pack_episode) return 'In pack';
     var state = ep.state || 'searching';
     if (state === 'ready') return 'Ready';
+    if (state === 'almost_ready') return 'Importing';
     if (state === 'downloading') return (ep.progress || 0) + '%';
     if (state === 'queued') return 'Queued';
     if (state === 'needs_attention') return 'Stuck';
@@ -393,6 +394,8 @@
       link.removeAttribute('href');
       link.removeAttribute('data-dl-open');
     }
+    // A long name is cut at two lines: whole under a pointer, and with a tap (see the click below).
+    node.querySelector('.dw__title').setAttribute('title', String(item.title || ''));
     fillFoot(node, item);
     return node;
   }
@@ -624,11 +627,16 @@
     if (!setUpIn(data)) return '';
     var soon = (data.upcoming || []).length;
     var bits = [];
-    if (items.length) bits.push(items.length + '\u00a0in\u00a0progress');
+    // Counted as the groups below are, so the head and the headings agree.
+    var n = { attention: 0, coming: 0, looking: 0 };
+    items.forEach(function (item) { n[groupOf(item)]++; });
+    if (n.attention) bits.push(n.attention + (n.attention === 1 ? '\u00a0needs\u00a0attention' : '\u00a0need\u00a0attention'));
+    if (n.coming) bits.push(n.coming + '\u00a0downloading');
+    if (n.looking) bits.push(n.looking + '\u00a0looking\u00a0for\u00a0a\u00a0copy');
     // In an outage nobody can tell that nothing downloads: an admin is told what does not
     // answer, a viewer only that some may be missing, or nothing where nothing is shown.
-    else if (!data.outage) bits.push('Nothing downloading');
-    else if (admin) bits.push(curly(data.outage));
+    if (!items.length && !data.outage) bits.push('Nothing downloading');
+    else if (!items.length && admin) bits.push(curly(data.outage));
     if (soon) bits.push(soon + '\u00a0coming\u00a0soon');
     if (ready) bits.push(ready + '\u00a0ready\u00a0to\u00a0watch');
     if (!admin && data.outage && items.length) bits.push('some may be missing');
@@ -1367,6 +1375,8 @@
     if (!card || !plainClick(e) || e.target.closest('a[href], button, [data-title-ref]') || (menu && menu.trigger())) return;
     var opener = card.querySelector('[data-title-ref]');
     if (opener) opener.click();
+    // One with no title to open shows its whole name, cut short at two lines, instead.
+    else card.classList.toggle('is-whole');
   });
 
   /* What was last pressed: the Profile hub's row opens it with a click of its own, after a tap. */

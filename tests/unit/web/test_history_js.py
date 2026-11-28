@@ -85,6 +85,13 @@ def test_the_next_page_is_asked_for_once_and_lists_no_event_twice() -> None:
     assert out["said"] == "2 more events, the last"
 
 
+def test_a_list_whose_oldest_event_is_today_ends_without_naming_today() -> None:
+    assert _run("endOfToday") == [
+        "That is everything.",
+        "That is everything, back to 24 November 2026.",
+    ]
+
+
 def test_a_next_page_that_fails_waits_for_the_button_and_then_goes_on_from_there() -> None:
     out = _run("moreFails")
     assert "did not load" in out["failed"]["text"]
@@ -147,7 +154,12 @@ def test_a_line_says_who_did_what_and_names_no_typed_name_or_address() -> None:
         "Sign-in failed for bob",
         "a subscriber · Label",
         "ana · Label",
-        "ana added the user eve (viewer)",
+        "ana added eve as a viewer",
+        "ana added root as an admin",
+        "ana entered their password again",
+        "ana cleared the leaving list",
+        "ana reset the password of eve",
+        "mediaman left Film 1 monitored: Sonarr/Radarr may download it again",
         "ana finished Show",
         "ana started Film",
         "ana watched 2 episodes of Show",

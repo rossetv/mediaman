@@ -42,11 +42,13 @@ from mediaman.services.downloads._notification_backoff import (
     _record_poll_attempt,
 )
 from mediaman.services.downloads._notification_claims import (
+    STILL_LIVE,
     STRANDED_CLAIM_GRACE_SECONDS,
     ClaimedNotificationRow,
     _claim_pending_notifications,
     _release_claim,
     _release_claims_bulk,
+    live_since,
     note_sent,
     reconcile_stranded_notifications,
     record_sent,
@@ -82,8 +84,8 @@ def record_download_notification(
     Radarr uses TMDB ids and Sonarr TVDB ids, so each goes in its own column. With a
     *season_number* the notification waits for that season alone. A request that
     already has an unsent notification gets no second one. *username* is the signed-in
-    person asking; an emailed link has none. Does not commit; the caller owns the
-    transaction.
+    person asking; an emailed link has none. One unsent for so long it expired counts for
+    nothing. Does not commit; the caller owns the transaction.
     """
     from mediaman.core.time import now_iso
 
@@ -95,10 +97,10 @@ def record_download_notification(
         "SELECT 1 FROM download_notifications "
         "WHERE email = ? COLLATE NOCASE AND service = ? AND notified != 1 "
         "AND season_number IS ? AND (tmdb_id = ? OR tvdb_id = ?) "
-        "AND (username IS NULL OR ? IS NULL OR username = ?))",
+        f"AND (username IS NULL OR ? IS NULL OR username = ?) AND {STILL_LIVE})",
         (
             *(email, title, media_type, tmdb_id, tvdb_id, service, season_number, now, username),
-            *(email, service, season_number, tmdb_id, tvdb_id, username, username),
+            *(email, service, season_number, tmdb_id, tvdb_id, username, username, live_since()),
         ),
     )
 
@@ -216,10 +218,10 @@ def has_unsent_notification(
         "AND season_number IS ? AND (tmdb_id = ? OR tvdb_id = ?) "
         "AND (username = ? OR (email = ? COLLATE NOCASE AND (? IS NULL OR (username IS NULL "
         "AND NOT EXISTS (SELECT 1 FROM admin_users u "
-        "WHERE u.email = ? COLLATE NOCASE AND u.username != ?))))) LIMIT 1",
+        f"WHERE u.email = ? COLLATE NOCASE AND u.username != ?))))) AND {STILL_LIVE} LIMIT 1",
         (
             *(service, season_number, tmdb_id, tvdb_id),
-            *(username, email, username, email, username),
+            *(username, email, username, email, username, live_since()),
         ),
     ).fetchone()
     return row is not None

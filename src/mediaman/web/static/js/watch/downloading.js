@@ -90,6 +90,14 @@
     return [item.percent + '%', typeof item.minutes_left === 'number' ? ' · ' + left(item.minutes_left) : ''];
   }
 
+  /* says(), with the seasons of a show it is of until it is done. */
+  function saysAll(item) {
+    var text = says(item);
+    var seasons = item.kind === 'show' && item.state !== 'ready' && Array.isArray(item.seasons) ? core.seasonsText(item.seasons) : '';
+    if (seasons) text[1] += (text[0] || text[1] ? ' · ' : '') + seasons;
+    return text;
+  }
+
   /* What comes of a download that needs attention: that mediaman mends it, said on its line, else
      where an admin fixes it; a viewer is told only that it waits for one. */
   function hintOf(item) {
@@ -182,7 +190,7 @@
     } else ['data-title-ref', 'data-title', 'data-kind'].forEach(function (name) { link.removeAttribute(name); });
     setScores(node, item);
     var line = node.querySelector('.dw__line');
-    var text = says(item);
+    var text = saysAll(item);
     setText(line.children[0], text[0]);
     setText(line.children[1], text[1]);
     var hint = hintOf(item);

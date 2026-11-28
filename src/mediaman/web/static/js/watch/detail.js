@@ -2035,6 +2035,13 @@
       .map(function (s) { return s.number; });
   }
 
+  /* *text*, with the seasons of a show that are on their way: "Queued · Seasons 2–3". */
+  function withSeasons(text, d) {
+    if (d.kind === 'movie') return text;
+    var which = core.seasonsText(allSeasons(d).filter(comes).map(function (s) { return s.number; }));
+    return which ? text + ' · ' + which : text;
+  }
+
   function statePill(cls, text, iconName, spinner) {
     var s = el('span', 'dl-state ' + cls);
     s.setAttribute('role', 'status');
@@ -2143,8 +2150,8 @@
         asking.setAttribute('data-ttl-asking', '');
         return;
       }
-      actions.appendChild(looked ? statePill('dl-state--queued', 'Looking for a copy', 'i-magnifying-glass')
-        : statePill('dl-state--queued', 'Queued', 'i-clock'));
+      actions.appendChild(looked ? statePill('dl-state--queued', withSeasons('Looking for a copy', d), 'i-magnifying-glass')
+        : statePill('dl-state--queued', withSeasons('Queued', d), 'i-clock'));
       followNote(under, !looked ? 'Waiting for a download slot. '
         : looked.state === 'stuck' ? window.MMWatch.downloading.line(looked) + '. ' : '');
       if (rec && d.download && d.download.notify === true) under.appendChild(emailHint(d));
@@ -2152,7 +2159,7 @@
     }
     if (k.state === 'downloading') {
       var pct = k.pct || 0;
-      actions.appendChild(statePill('dl-state--downloading', 'Downloading ' + pct + '%', null, true));
+      actions.appendChild(statePill('dl-state--downloading', withSeasons('Downloading ' + pct + '%', d), null, true));
       var box = el('div', 'dl-progress');
       var bar = el('progress', 'watch-bar watch-bar--banner');
       bar.max = 100;
@@ -2217,10 +2224,12 @@
       err.setAttribute('role', 'alert');
       err.appendChild(icon('i-circle-exclamation'));
       err.appendChild(el('span', '', k.error));
-      var again = button('ttl__retry', 'Try again');
-      again.setAttribute('data-ttl-act', 'retry');
-      again.addEventListener('click', submitDownload);
-      err.appendChild(again);
+      if (!k.errorFinal) {
+        var again = button('ttl__retry', 'Try again');
+        again.setAttribute('data-ttl-act', 'retry');
+        again.addEventListener('click', submitDownload);
+        err.appendChild(again);
+      }
       under.appendChild(err);
     }
   }
@@ -2480,6 +2489,8 @@
         sub.textContent = said;
         if (!first) core.fadeIn(sub);
       }
+      // Its two lines are read as one name otherwise: "Season 1 8 episodes".
+      chip.setAttribute('aria-label', seasonName(s) + (said ? ', ' + said : ''));
     });
     if (d.seasons_pending) wrap.classList.add('has-wait'); // their room is kept once the states are there
     var open = seasons.filter(function (s) { return canPick(d, s); });
@@ -2590,7 +2601,7 @@
     var line = out.appendChild(el('p', ask.bad ? 'ttl__error' : 'ttl__note ttl__note-ok'));
     line.appendChild(icon(ask.bad ? 'i-circle-exclamation' : 'i-circle-check'));
     line.appendChild(el('span', '', ask.text));
-    if (ask.failed && ask.failed.length) {
+    if (ask.failed && ask.failed.length && !ask.final) {
       var again = button('ttl__retry', 'Try again');
       again.setAttribute('data-ttl-act', 'ask-again');
       again.addEventListener('click', function () {
@@ -2718,12 +2729,16 @@
         return;
       }
       var said = err && err.data && err.data.seasons;
-      tookSeasons(c, numbers, said, err && err.status === 0 ? 'No answer came.' : MM.api.messageOf(err, 'That didn’t work.'), false);
+      tookSeasons(c, numbers, said, err && err.status === 0 ? 'No answer came.' : MM.api.messageOf(err, 'That didn’t work.'), false, refusedOutright(err));
     });
   }
 
-  /* What came of asking for *numbers*: each season's own result, or, without one, *ok* for all. */
-  function tookSeasons(c, numbers, results, text, ok) {
+  /* The Arr refused the request itself: asking the same again would be refused again. */
+  function refusedOutright(err) { return !!(err && err.data && err.data.retry === false); }
+
+  /* What came of asking for *numbers*: each season's own result, or, without one, *ok* for all.
+     *final*: the refusal would come again, so it is not offered again. */
+  function tookSeasons(c, numbers, results, text, ok, final) {
     var got = results || numbers.map(function (n) { return { number: n, result: ok ? 'asked' : 'failed' }; });
     var failed = [];
     var refused = false;
@@ -2740,7 +2755,7 @@
       else takenSeason(s);
     });
     var unnoted = got.some(function (one) { return one.result === 'unrecorded'; });
-    c.ask = { busy: false, text: text, bad: !ok || failed.length > 0 || refused, failed: failed, unnoted: unnoted };
+    c.ask = { busy: false, text: text, bad: !ok || failed.length > 0 || refused, failed: failed, unnoted: unnoted, final: !!final };
     if (c !== cur || !isOpen) {
       core.toast(text, c.ask.bad ? undefined : { variant: 'success' });
       return;
@@ -2850,7 +2865,7 @@
     var text = names(taken) + (taken.length === 1 ? ' is' : ' are') + ' asked for.' +
       (not.length ? ' Couldn’t add ' + names(not) + '.' : '');
     if (text === ask.text) return;
-    c.ask = { busy: false, text: text, bad: not.length > 0, failed: ask.failed };
+    c.ask = { busy: false, text: text, bad: not.length > 0, failed: ask.failed, final: ask.final };
     statusEl.textContent = text;
   }
 
@@ -2955,6 +2970,8 @@
         return;
       }
       k.error = "Couldn't add " + title + ': ' + (err && err.status === 0 ? 'No answer came.' : MM.api.messageOf(err, 'Something went wrong.'));
+      // The Arr refused the request itself: the same press would be refused again.
+      k.errorFinal = refusedOutright(err);
       redrawActions(ref);
       if (c === cur && isOpen) reveal(root.querySelector('[data-ttl-part="under"] .ttl__error'));
     });
@@ -3862,6 +3879,13 @@
     takeEpisodes(c, data);
     s.key = data.key;
     s.watched = data.watched;
+    addressSeason(c);
+  }
+
+  /* The address names the season on show, so a reload or Back from the player opens on it. */
+  function addressSeason(c) {
+    if (c !== cur || hashRef() !== c.ref || !/^show-/.test(c.ref) || hashSeason() === c.season) return;
+    address.replace('title', address.url({}, 'title=' + encodeURIComponent(c.ref) + '&season=' + c.season));
   }
 
   /* Draw season *s* in place of the one on show. *still*: what stays where it stands, the

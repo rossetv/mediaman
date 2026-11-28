@@ -1347,6 +1347,18 @@ const scenarios = {
     p.layer().open('storage', 'pop');
     return { ...again, left: p.doc.activeElement === p.doc.body };
   },
+  async pinHint() {
+    const p = await page();
+    const hint = () => p.one('.space-layer:not([inert]) .space-pin').textContent;
+    await p.click(p.$('meter'));
+    p.seg('movies').focus();
+    await settle();
+    const keyed = hint();
+    await p.fire(p.seg('tv'), 'pointerenter'); await p.run(70);
+    const hovered = hint();
+    await p.click(p.seg('tv'));
+    return { keyed, hovered, pinned: hint() };
+  },
   async segmentFocus() {
     const p = await page();
     await p.click(p.$('meter'));

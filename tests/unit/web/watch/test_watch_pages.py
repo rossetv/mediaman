@@ -1157,7 +1157,7 @@ class TestShowTitle:
             f"/watch/play/511?{_PLAY_FROM_TITLE}",
         )
         assert [e["number"] for e in season["episodes"]] == [1, 2]
-        assert season["episodes"][0]["href"] == f"/watch/play/521?{_PLAY_FROM_TITLE}"
+        assert season["episodes"][0]["href"] == f"/watch/play/521?{_PLAY_FROM_TITLE}%26season%3D2"
 
     def test_scheduled_season_shows_leaving(self, title, conn):
         _schedule(conn, "502", 3)

@@ -1566,7 +1566,8 @@ const scenarios = {
     p.run();
     p.ctx.MMWatch.detail.open('tmdb-tv-90', {});
     await settle();
-    return { chips: chipsOf(p), titles: p.ttl().querySelectorAll('.season-chip').map((c) => c.getAttribute('title')) };
+    const chips = p.ttl().querySelectorAll('.season-chip');
+    return { chips: chipsOf(p), titles: chips.map((c) => c.getAttribute('title')), names: chips.map((c) => c.getAttribute('aria-label')) };
   },
 
   // The status poll answers searching (gone from the Arr's queue) for a title held as queued:
@@ -1753,6 +1754,18 @@ const scenarios = {
     click(p.doc, p.q('[data-ttl-act="retry"]'));
     await settle();
     return { err, posts: p.posts.length, events: p.events };
+  },
+
+  // Radarr refused the request itself: the reason, with no Try again, as pressing again would be refused again.
+  async downloadRefused() {
+    const refused = new APIError(502, 'arr_failed', "Radarr didn't take it.");
+    refused.data.retry = false;
+    const p = load({ routes: { '/api/watch/title/tmdb-movie-77': MOVIE_DL }, posted: { '/api/search/download': refused } });
+    p.run();
+    await openCard(p, 'tmdb-movie-77');
+    click(p.doc, p.q('[data-ttl-act="primary"]'));
+    await settle();
+    return { text: p.text('.ttl__error'), retry: !!p.q('[data-ttl-act="retry"]') };
   },
 
   // The Arr says the title is already there: no error, no Try again, busy until the title's own reply
@@ -3143,6 +3156,18 @@ const scenarios = {
     await settle();
     out.redrawn = { scroll: line().scrollLeft, moves: moves.splice(0), started: started.length };
     return out;
+  },
+
+  // A season picked on a show's sheet is named in the address in place, with no entry of its own.
+  async seasonAddress() {
+    const eps = { ok: true, key: '301', episodes: [] };
+    const p = load({ routes: { '/api/watch/title/show-300': LIB_SHOW, '/api/watch/title/show-300/season/1': eps } });
+    p.run();
+    await openCard(p, 'show-300');
+    const opened = p.history.length;
+    click(p.doc, p.q('.watch-pill[data-season="1"]'));
+    await settle();
+    return { hash: p.loc.hash, moves: p.history.slice(opened) };
   },
 
   async viewerNoAdmin() {

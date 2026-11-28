@@ -682,6 +682,68 @@
     setBusy(key, true);
   }
 
+  /* Episodes of a show marked one after another from its list in Details, while the toast of
+     the last still shows, share one toast, which counts them and whose Undo undoes them all.
+     By the show's ref. */
+  var runs = {};
+
+  function showing(node) {
+    return !!node && node.isConnected !== false && !(node.classList && node.classList.contains('is-leaving'));
+  }
+
+  /* The run *mark*, of the show *ref*, joins; returns it. */
+  function joinRun(mark, watched, name, ref, done) {
+    var run = runs[ref];
+    if (!run || run.watched !== watched || !showing(toasts[run.key])) {
+      if (run) retire(run.key);
+      run = runs[ref] = { key: 'episodes:' + ref, watched: watched, items: [] };
+    }
+    run.items.push({ mark: mark, name: name, done: done });
+    return run;
+  }
+
+  /* A run is of no use once one of its episodes is marked again. */
+  function leaveRun(mark, ref) {
+    var run = runs[ref];
+    if (!run || !run.items.some(function (one) { return one.mark === mark; })) return;
+    retire(run.key);
+    delete offered[run.key];
+    delete runs[ref];
+  }
+
+  function tellRun(run, ref) {
+    var items = run.items.slice();
+    var n = items.length;
+    var what = n === 1 ? items[0].name : n + ' episodes';
+    offered[run.key] = { ref: ref, whole: false };
+    retire(run.key);
+    tell(run.key, 'Marked ' + what + ' as ' + (run.watched ? 'watched.' : 'not watched.'), {
+      variant: 'success',
+      dialog: detailsShown(),
+      action: { label: 'Undo', onClick: function () { undoRun(run, items, ref); } }
+    });
+  }
+
+  function undoRun(run, items, ref) {
+    if (runs[ref] === run) delete runs[ref];
+    delete offered[run.key];
+    if (items.length === 1) {
+      undoChange(items[0].mark, run.watched, items[0].name, ref, items[0].done);
+      return;
+    }
+    var left = items.length;
+    var undone = 0;
+    items.forEach(function (one) {
+      undoChange(one.mark, run.watched, one.name, ref, one.done, function (ok) {
+        if (ok) undone += 1;
+        left -= 1;
+        if (!left && undone) tell(run.key, 'Undone for ' + plural(undone, 'episode', 'episodes') + '.', { variant: 'info' });
+      });
+    });
+  }
+
+  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+
   function toastFailed(mark, err, name) {
     var why = err && err.status === 404 ? name + (/^tmdb-/.test(mark) ? ' can’t be found any more.' : ' is not in the library any more.')
       : err && err.status === 503 ? 'Couldn’t reach Plex to mark ' + name + '. Try again in a moment.'
@@ -704,6 +766,7 @@
     if (card && !inPanel) window.MMWatch.cardTools.close(card);
     started(mark);
     retireUndos(mark, ref);
+    leaveRun(mark, ref);
     send(mark, watched).then(function (data) { readFirst(mark, ref, function () {
       changes += 1;
       if (inPanel) window.MMWatch.cardTools.close(card);
@@ -713,11 +776,15 @@
       var shown = watched && showWatched(ref, mark, done);
       latest[ref] = done;
       var opts = { variant: 'success', dialog: detailsShown() };
-      if (data.changed) {
-        offered[mark] = { ref: ref, whole: !done.part };
-        opts.action = { label: 'Undo', onClick: function () { undoChange(mark, watched, name, ref, done); } };
+      if (data.changed && /^episode\//.test(mark) && ref && !card) {
+        tellRun(joinRun(mark, watched, name, ref, done), ref);
+      } else {
+        if (data.changed) {
+          offered[mark] = { ref: ref, whole: !done.part };
+          opts.action = { label: 'Undo', onClick: function () { undoChange(mark, watched, name, ref, done); } };
+        }
+        tell(mark, 'Marked ' + name + ' as ' + (watched ? 'watched.' : 'not watched.'), opts);
       }
-      tell(mark, 'Marked ' + name + ' as ' + (watched ? 'watched.' : 'not watched.'), opts);
       setBusy(mark, false);
       announce(mark, ref);
       var goOn = function () {
@@ -766,7 +833,8 @@
     refocus(controlOf(ref, done, true) || (done.beside && canFocus(done.beside) ? done.beside : core.spareFocus()));
   }
 
-  function undoChange(mark, watched, name, ref, done) {
+  /* *settled*, when given, is told whether it was undone, and tells it itself. */
+  function undoChange(mark, watched, name, ref, done, settled) {
     whenIdle(mark, function () {
       refocus(toggleOf(mark, done.card));
       started(mark);
@@ -776,7 +844,8 @@
         note(mark, data.watched);
         cardsOfMark(mark).forEach(function (card) { if (hasBadge(card) !== data.watched) setCard(card, data.watched); });
         withAttr(document, 'data-mark-toggle', mark).forEach(function (b) { setToggle(b, data.watched); });
-        tell(mark, 'Undone for ' + name + '.', { variant: 'info' });
+        if (settled) settled(true);
+        else tell(mark, 'Undone for ' + name + '.', { variant: 'info' });
         setBusy(mark, false);
         announce(mark, ref);
         if (!/^tmdb-/.test(mark)) follow(ref, after);
@@ -784,6 +853,7 @@
         toastFailed(mark, err, name);
         setBusy(mark, false);
         keepFocus(ref, done);
+        if (settled) settled(false);
       });
     });
   }
