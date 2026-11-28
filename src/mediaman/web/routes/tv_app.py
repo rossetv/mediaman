@@ -322,8 +322,9 @@ def app_row(request: Request, kind: str, viewer: _DeviceViewer, after: str = "")
 
 
 @router.get("/api/tv/device/app/search")
-def app_search(request: Request, viewer: _DeviceViewer, q: str = "") -> Response:
-    """The library's titles for *q*, then TMDB's others once *q* is long enough."""
+def app_search(request: Request, viewer: _DeviceViewer, q: str = "", only: str = "") -> Response:
+    """The library's titles for *q*, then TMDB's others once *q* is long enough; with *only*
+    "library", never TMDB's, as the TV asks on every key."""
     viewer = _allowed(viewer, tv_viewer.READS)
     if isinstance(viewer, Response):
         return viewer
@@ -332,13 +333,25 @@ def app_search(request: Request, viewer: _DeviceViewer, q: str = "") -> Response
         request, viewer.tv, _body(api_watch_search(q=term, username=viewer.username))["items"]
     )
     elsewhere: list[dict[str, Any]] = []
-    if len(term) >= _TMDB_MIN_CHARS:
+    if len(term) >= _TMDB_MIN_CHARS and only != "library":
         answer = api_watch_search_tmdb(request, q=term, username=viewer.username)
         if answer.status_code == 200:
             body = _body(answer)
             library += _cards(request, viewer.tv, body.get("held", []))
             elsewhere = _cards(request, viewer.tv, body.get("items", []))
     return respond_ok({"library": library, "elsewhere": elsewhere})
+
+
+def _asked(request: Request, viewer: Viewer, answer: Response) -> Response:
+    """An AI answer as the TV is given it: its titles the library holds, and the others, as
+    cards."""
+    body = _body(answer)
+    found = {
+        group: _cards(request, viewer.tv, body[group])
+        for group in ("owned", "others")
+        if isinstance(body, dict) and isinstance(body.get(group), list)
+    }
+    return _relay(request, viewer, answer, **found)
 
 
 @router.post("/api/tv/device/app/ask")
@@ -351,7 +364,7 @@ def app_ask(
     viewer = _allowed(viewer, tv_viewer.READS)
     if isinstance(viewer, Response):
         return viewer
-    return _relay(request, viewer, assist.api_ask(body, request, username=viewer.username))
+    return _asked(request, viewer, assist.api_ask(body, request, username=viewer.username))
 
 
 @router.get("/api/tv/device/app/ask/{run_id}")
@@ -359,7 +372,7 @@ def app_ask_run(request: Request, run_id: RowId, viewer: _DeviceViewer) -> Respo
     viewer = _allowed(viewer, tv_viewer.READS)
     if isinstance(viewer, Response):
         return viewer
-    return _relay(request, viewer, assist.api_run(run_id, request, username=viewer.username))
+    return _asked(request, viewer, assist.api_run(run_id, request, username=viewer.username))
 
 
 @router.get("/api/tv/device/app/title/{ref}")
