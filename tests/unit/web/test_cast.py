@@ -10,6 +10,7 @@ import defusedxml.ElementTree as ET
 import pytest
 from fastapi.testclient import TestClient
 from starlette.requests import Request
+from starlette.responses import Response
 
 from mediaman.config import Config
 from mediaman.db import get_db
@@ -229,6 +230,97 @@ def test_preflight_is_the_same_for_a_held_and_a_made_up_ticket(alice, tv):
     assert real.headers == made_up.headers
     assert "Range" in real.headers["access-control-allow-headers"]
     assert tv.options(_segment_url(url)).status_code == 204
+
+
+@pytest.fixture
+def posters(monkeypatch) -> dict[str, bytes]:
+    """Posters by key, as the poster code would serve them; any other key has none."""
+    held: dict[str, bytes] = {}
+
+    def serve(config, rating_key, scope):
+        if rating_key not in held:
+            return Response(status_code=404)
+        return Response(held[rating_key], media_type="image/jpeg")
+
+    monkeypatch.setattr(cast, "_serve_poster", serve)
+    return held
+
+
+def _poster_url(url: str) -> str:
+    return url.replace("index.m3u8", "poster")
+
+
+def test_a_tv_shows_the_poster_of_the_film_its_ticket_plays(alice, tv, posters):
+    posters["101"] = b"film poster"
+    resp = tv.get(_poster_url(_cast(alice)["url"]))
+    assert (resp.status_code, resp.content) == (200, b"film poster")
+    assert resp.headers["access-control-allow-origin"] == "*"
+    assert "access-control-allow-credentials" not in resp.headers
+
+
+def test_an_episodes_poster_is_its_shows(alice, tv, posters):
+    posters["555"] = b"show poster"
+    started = _cast(alice)
+    manager = plex_stream.get_stream_manager()
+    manager._streams[started["stream_id"]].info["show_rating_key"] = "555"
+    assert tv.get(_poster_url(started["url"])).content == b"show poster"
+
+
+def test_a_poster_is_refused_alike_for_a_made_up_an_ended_and_a_posterless_ticket(
+    alice, tv, posters
+):
+    never = tv.get(f"/api/cast/{'x' * 43}/index.m3u8")
+    no_poster = _cast(alice, "102")
+    ended = _cast(alice)
+    posters["101"] = b"film poster"
+    _stop(alice, None, None, ended)
+    for path in (
+        f"/api/cast/{'x' * 43}/poster",
+        _poster_url(ended["url"]),
+        _poster_url(no_poster["url"]),
+    ):
+        resp = tv.get(path)
+        assert (resp.status_code, resp.content) == (404, never.content)
+        assert resp.headers == never.headers
+
+
+def _progress(client, stream_id: str):
+    return client.post(
+        "/api/watch/progress", json={"stream_id": stream_id, "position_s": 5, "played_s": 1}
+    )
+
+
+def test_a_cast_stopped_from_another_device_is_said_to_be_stopped(alice, conn):
+    started = _cast(alice)
+    phone = TestClient(alice.app, headers=dict(alice.headers))
+    phone.cookies.set("session_token", create_session(conn, "alice"))
+    assert phone.post(f"/api/watch/stream/{started['stream_id']}/stop").status_code == 204
+    resp = _progress(alice, started["stream_id"])
+    assert resp.status_code == 410
+    assert (resp.json()["error"], resp.json().get("reason")) == ("gone", "stopped")
+
+
+def test_a_cast_stopped_after_the_reaper_ended_it_is_still_said_to_be_stopped(alice, clock):
+    started = _cast(alice)
+    _reaped(alice, None, clock, started)
+    alice.post(f"/api/watch/stream/{started['stream_id']}/stop")
+    assert _progress(alice, started["stream_id"]).json().get("reason") == "stopped"
+
+
+def test_a_cast_lost_in_a_restart_or_to_the_reaper_is_only_gone(alice, clock, monkeypatch):
+    reaped = _cast(alice, "101")
+    _reaped(alice, None, clock, reaped)
+    lost = _cast(alice, "102")
+    alice.post(f"/api/watch/stream/{lost['stream_id']}/stop")
+    restarted = StreamManager(lambda: (PLEX_URL, TOKEN), session=FakePlex(), clock=clock)
+    for stream_id, manager in (
+        (reaped["stream_id"], plex_stream.get_stream_manager()),
+        (lost["stream_id"], restarted),
+    ):
+        monkeypatch.setattr(plex_stream, "_manager", manager)
+        resp = _progress(alice, stream_id)
+        assert (resp.status_code, resp.json()["error"]) == (410, "gone")
+        assert "reason" not in resp.json()
 
 
 def test_starting_needs_a_session_and_is_not_open_to_other_origins(alice, tv):
