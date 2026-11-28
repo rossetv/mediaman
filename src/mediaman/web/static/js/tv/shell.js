@@ -12,6 +12,8 @@
  *   TV.screen.push(name, args), TV.screen.pop(), TV.screen.root(name, args), TV.screen.top()
  *       one history entry per level; pop() and the Back key go through history.back(), and only
  *       popstate moves, so a Back is never taken twice.
+ *   TV.screen.ready(el): a screen whose content comes late says it has come, so that the focus
+ *       kept through a reload lands on the very card or button it was on.
  *   TV.layer(el, {key}) and TV.close(then): a menu or panel over the screen, as a level of its own.
  *   TV.focus.row(el, opts), see focus.js;  TV.api.get/post, see api.js.
  *   TV.toast(words, isHtml), TV.dialog({title, text, buttons: [{label, go}], focus}), TV.esc(text).
@@ -31,6 +33,7 @@
   var STILL_MS = 3000;             // the pointer hides after this long still
   var TOAST_MS = 4000;
   var BACK_WAIT_MS = 1000;         // a browser that never answers history.back() with popstate
+  var QUIET_MS = 30000;            // with no key for this long, and nothing open, a new version may load
 
   var errors = 0, broken = false;
 
@@ -126,6 +129,7 @@
     var def = screens[name];
     if (!def) return;
     if (backs > 0) { waiting.push(function () { push(name, args, how); }); return; }
+    if (how !== 'still') awaited = null;
     var first = !levels.length;
     if (how === 'root') while (levels.length) drop(true);
     var under = topScreen();
@@ -150,6 +154,7 @@
 
   /* The top level goes. `now`: at once, as the stack is cleared. */
   function drop(now) {
+    awaited = null;
     var gone = levels.pop();
     var node = gone.layer || gone.el;
     if (gone.def && gone.def.leave) gone.def.leave(gone.el);
@@ -205,6 +210,12 @@
     pop: function () { if (levels.length > 1) goBack(); },
     root: function (name, args) { push(name, args, 'root'); },
     top: function () { var s = topScreen(); return s ? s.name : null; },
+    ready: function (el) {
+      if (!awaited || awaited.el !== el) return;
+      var kept = awaited;
+      awaited = null;
+      land(kept);
+    },
   };
 
   TV.layer = function (el, opts) {
@@ -288,6 +299,7 @@
 
   function onKey(e) {
     if (!on) return;
+    stirred();
     // tv.js's idle screen, under the app, is not pressed too.
     if (e.stopPropagation) e.stopPropagation();
     var what = TV.keyOf(e);
@@ -313,6 +325,7 @@
     var at = e.clientX + ' ' + e.clientY;
     if (at === pointedAt) return;
     pointedAt = at;
+    stirred();
     root.classList.remove('tv-still');
     clearTimeout(stillTimer);
     stillTimer = setTimeout(function () { root.classList.add('tv-still'); }, STILL_MS);
@@ -321,6 +334,7 @@
   }
   function onWheel(e) {
     if (!on) return;
+    stirred();
     var step = e.deltaY || -(e.wheelDelta || 0);
     if (e.preventDefault) e.preventDefault();
     var at = Date.now();
@@ -339,6 +353,27 @@
   /* ── opening, and opening again where it was after a reload ── */
 
   var restore = null;
+  var awaited = null;        // {el, f, ref}: where the focus goes once that screen's content has come
+  var stirredAt = -Infinity, asked = false;
+
+  /* Someone is at the app: a focus still to be put back would only take it from them. */
+  function stirred() {
+    stirredAt = Date.now();
+    awaited = null;
+  }
+
+  /* The focus on the card it was on, found by what it shows, nearest its old place; or on that place. */
+  function land(kept) {
+    var items = TV.focus.all(), best = null, off = Infinity;
+    for (var i = 0; kept.ref && i < items.length; i++) {
+      if (items[i].mmCard && String(items[i].mmCard.ref) === kept.ref && Math.abs(i - kept.f) < off) {
+        best = items[i];
+        off = Math.abs(i - kept.f);
+      }
+    }
+    if (best) TV.focus.to(best);
+    else TV.focus.settle(kept.f);
+  }
 
   function keptRoute() {
     try {
@@ -354,10 +389,25 @@
     var route = [];
     for (var i = 0; i < levels.length; i++) if (!levels[i].layer) route.push({ name: levels[i].name, args: levels[i].args });
     if (!route.length) return;
-    var top = topLevel();
+    var top = topLevel(), at = top && !top.layer ? TV.focus.current() : null;
+    var kept = { route: route, f: at ? TV.focus.place() : -1, at: Date.now() };
+    if (at && at.mmCard && at.mmCard.ref) kept.ref = String(at.mmCard.ref);
     try {
-      localStorage.setItem(KEPT_ROUTE, JSON.stringify({ route: route, f: top && !top.layer ? TV.focus.place() : -1, at: Date.now() }));
+      localStorage.setItem(KEPT_ROUTE, JSON.stringify(kept));
     } catch (e) { /* It opens on Home. */ }
+  }
+
+  /* Whether the app is in use, so that a new version waits: a key a moment ago, a menu or dialog
+     open, words in a field, or a phone asked to type. */
+  function busy() {
+    if (!on) return false;
+    if (asked || Date.now() - stirredAt < QUIET_MS) return true;
+    for (var i = 0; i < levels.length; i++) {
+      if (levels[i].layer) return true;
+      var fields = levels[i].el.querySelectorAll('input');
+      for (var j = 0; j < fields.length; j++) if (fields[j].value) return true;
+    }
+    return false;
   }
 
   function start() {
@@ -366,7 +416,9 @@
     restore = restore && screens[route[0].name] ? restore : null;
     if (restore) {
       for (var i = 0; i < route.length && screens[route[i].name]; i++) push(route[i].name, route[i].args, i ? 'still' : 'root');
-      TV.focus.settle(restore.f);
+      // Where the screen's content comes late, the focus lands again as it comes.
+      awaited = { el: topScreen().el, f: restore.f, ref: typeof restore.ref === 'string' ? restore.ref : null };
+      land(awaited);
       restore = null;
       return;
     }
@@ -390,6 +442,9 @@
     window.addEventListener('pagehide', TV.safe(keepRoute), false);
     window.addEventListener('beforeunload', TV.safe(keepRoute), false);
     window.MMTV.onMode(TV.safe(check));
+    window.MMTV.onPoll(TV.safe(function (got) { asked = Boolean(got && (got.search_asked || got.search_text)); }));
+    window.MMTV.holdReload(TV.safe(busy));
+    window.MMTV.onReload(TV.safe(keepRoute));
     var ready = TV.safe(function () {
       loaded = true;
       var search = document.getElementById('tva-search');

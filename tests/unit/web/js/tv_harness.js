@@ -2914,6 +2914,247 @@ const PEOPLE = {
 scenarios.people = (name, arg) => PEOPLE[name](arg);
 scenarios.home = (name, arg) => HOME[name](arg);
 
+/* ── HANDOVER: restarts, reloads and coming back to the same screen and card (test_tv_handover*.py) ── */
+
+const HANDOVER_HOME = () => ({
+  hero: cardOf('movie-101', { progress: 0.4 }),
+  rows: [
+    { id: 'continue', title: 'Continue watching', items: [cardOf('movie-101', { progress: 0.4 }), cardOf('movie-102', { progress: 0.1 })], after: null },
+    { id: 'movies', title: 'Films', items: ['103', '104', '105', '106'].map((k) => cardOf('movie-' + k)), after: null },
+  ],
+});
+const PHONE = 'tobias';
+
+// One mediaman for the real app: its run (boot) and version, its people, what plays, and the resume
+// state it keeps of each play, which a ticket picks up as it was: title, place, tracks and `via`.
+function handover({ who = [AMY], viewer = AMY, store = {}, version = 'aaa', script = '' } = {}) {
+  const t = tv({ kept: 'tok', version, app: { script: 'var toasts = window.toasts = []; var toast = TV.toast; TV.toast = function (w, h) { toasts.push(w); toast(w, h); };' + script } });
+  Object.assign(t.store, store);
+  const s = { boot: 'a', v: version, play: null, n: 0, who, viewer, asked: false, home: HANDOVER_HOME(), kept: {} };
+  const view = () => (s.viewer ? { id: s.viewer.id, name: s.viewer.name } : null);
+  const me = () => ({ ok: true, id: 1, name: 'Living room', people: s.who, viewer: view(), capabilities: {} });
+  const ticket = (p) => { s.kept['ticket-' + p.play_id] = p; return 'ticket-' + p.play_id; };
+  s.start = (more) => { s.n += 1; s.play = film({ play_id: 'p' + s.n, ...TRACKS, ...more }); return s.play; };
+  // mediaman restarts: nothing plays, and the TV picks up what did with its ticket.
+  s.restart = () => { s.boot += 'b'; s.play = null; };
+  t.answers.poll = () => ready({
+    boot: s.boot, v: s.v, people: s.who.map((p) => p.name), avatars: {}, viewer: view(), search_asked: s.asked,
+    play: s.play, resume: s.play ? ticket(s.play) : null,
+  });
+  t.answers.me = me;
+  t.answers.viewer = (call) => { s.viewer = s.who.filter((p) => p.id === call.body.user_id)[0]; return me(); };
+  t.answers['app/home'] = () => s.home;
+  t.answers['app/title/movie-101'] = () => MOVIE();
+  t.answers.play = (call) => {
+    s.start({ title: 'Glass Orchard', season: null, episode: null, episode_title: null, by: s.viewer.name, via: 'tv', subtitle: '31', rating_key: call.body.rating_key });
+    return { ok: true, id: s.n };
+  };
+  t.answers.tracks = (call) => {
+    const was = s.play;
+    s.start({ ...was, play_id: undefined, start_s: Math.round(t.video.time), ...call.body });
+    s.play.play_id = 'p' + s.n;
+    return { ok: true, id: s.n };
+  };
+  t.answers.ask = (call) => {
+    const was = s.kept[call.body.ticket];
+    if (call.body.what !== 'resume' || !was) return [409, { ok: false, error: 'stale' }];
+    s.start({ ...was, start_s: call.body.position_s, played_s: was.played_s });
+    s.play.play_id = 'p' + s.n;
+    return { ok: true };
+  };
+  t.s = s;
+  t.up = () => t.appDoc.getElementById('tva').className === 'tva on';
+  t.top = () => t.win.TV.screen.top();
+  t.focusedIs = () => { const f = t.win.TV.focus.current(); return f ? (f.mmCard ? f.mmCard.ref : f.textContent) : null; };
+  t.toasts = () => t.win.toasts;
+  t.win.location.reload = () => { t.reloads.push(t.store['mm-tv-route'] || null); };
+  // A film that has come with a poll, loaded and playing.
+  t.plays = async () => { await t.step(1100); t.video.fire('loadedmetadata'); t.video.fire('playing'); await t.step(600); };
+  t.keys = async (...codes) => { for (const c of codes) { t.key(c); await t.step(30); } };
+  return t;
+}
+// The same TV's page loaded anew, with what the page before it kept.
+function reloaded(first, more = {}) {
+  const t = handover({ ...more, store: { ...first.store } });
+  // Its clock goes on from the page before's, a second later.
+  t.jump(first.win.Date.now() + 1000 - t.win.Date.now());
+  Object.assign(t.s, { boot: first.s.boot, v: first.s.v, home: first.s.home, who: first.s.who, viewer: first.s.viewer });
+  return t;
+}
+
+const HANDOVER = {
+  // Picked on the TV, its audio changed in the player: a restart picks up the same play where it
+  // was, with its tracks and as the TV's own; it ends back on the title's button it was played from.
+  async restartMidPlay() {
+    const t = handover().run();
+    await t.step(50);
+    await t.keys(OK);
+    await t.step(50);
+    const button = t.focusedIs();
+    await t.keys(OK);
+    await t.plays();
+    t.press(RIGHT); t.press(RIGHT); t.press(OK);
+    t.press(DOWN); t.press(OK);
+    await t.plays();
+    await t.step(3000);
+    const at = Math.round(t.video.time);
+    t.s.restart();
+    await t.step(1100);
+    const asked = t.last('ask').body;
+    await t.plays();
+    const resumed = t.s.play;
+    // It plays on with its controls away: a first key brings them.
+    t.press(UP);
+    t.press(RIGHT); t.press(RIGHT); t.press(OK);
+    const panel = t.node('k').children.filter((n) => /^tk( |$)/.test(n.className || '') && !/is-out/.test(n.className)).pop();
+    const on = panel ? panel.querySelectorAll('.tk-o.on').map((o) => o.textContent) : [];
+    t.press(BACK);
+    await t.step(50);
+    const loaded = t.video.attrs.src;
+    t.s.play = null;
+    await t.step(1100);
+    return {
+      played: t.paths('play').map((c) => c.body.rating_key), tracks: t.paths('tracks').map((c) => c.body), at, asked,
+      resumed: { title: resumed.title, via: resumed.via, audio: resumed.audio, subtitle: resumed.subtitle, start: resumed.start_s, loaded: Boolean(loaded) },
+      on, toasts: t.toasts(), back: { up: t.up(), top: t.top(), button, focused: t.focusedIs() }, errors: t.errors,
+    };
+  },
+  // A page from before the app, its film lost to an update, loads as the app: the film is picked up
+  // first, the app shows only once it ends.
+  async oldPage() {
+    const lost = film({ play_id: 'p1', via: 'phone', by: PHONE, state: 'playing' });
+    const t = handover({ version: 'bbb', store: { 'mm-tv-resume': JSON.stringify({ ticket: 'ticket-p1', id: 'p1', boot: 'old', title: lost.title, paused: false }) } });
+    t.s.kept['ticket-p1'] = lost;
+    t.run();
+    await t.step(50);
+    const first = t.sent.map((c) => c.path);
+    await t.plays();
+    const during = { up: t.up(), playing: !t.video.paused, top: t.top() };
+    t.s.play = null;
+    await t.step(1100);
+    return { first, during, up: t.up(), top: t.top(), focused: t.focusedIs(), reloads: t.reloads.length, toasts: t.toasts(), errors: t.errors };
+  },
+  // Several people and a film to pick up: Who's watching waits until the film ends or stops, and
+  // then shows only where nobody is chosen.
+  async coldPicker(chosen) {
+    const lost = film({ play_id: 'p1', via: 'tv', by: 'amy', state: 'playing' });
+    const t = handover({ who: [AMY, BOB], viewer: chosen === 'chosen' ? AMY : null, store: { 'mm-tv-resume': JSON.stringify({ ticket: 'ticket-p1', id: 'p1', boot: 'old', title: lost.title, paused: false }) } });
+    t.s.kept['ticket-p1'] = lost;
+    t.run();
+    const seen = [];
+    for (let i = 0; i < 30; i += 1) {
+      await t.step(100);
+      if (i === 15) { t.video.fire('loadedmetadata'); t.video.fire('playing'); }
+      seen.push((t.up() ? 'up ' : '') + (t.top() || '-'));
+    }
+    const sent = t.sent.map((c) => c.path);
+    t.s.play = null;
+    await t.step(1100);
+    return { seen: [...new Set(seen)], asked: sent.indexOf('ask') >= 0, beforeMe: sent.indexOf('me') < 0 || sent.indexOf('ask') < sent.indexOf('me'), up: t.up(), top: t.top(), picks: t.appDoc.querySelectorAll('.tvp-pick').length };
+  },
+  // A new version reloads the page only once the app is idle; `how` is what is going on.
+  async version(how) {
+    const t = handover({ script: "TV.screen.add('search', { draw: function (el) { var f = document.createElement('input'); f.value = 'dun'; el.appendChild(f); TV.focus.row(el); } });" }).run();
+    await t.step(50);
+    await t.keys(OK);
+    await t.step(50);
+    if (how === 'search') t.win.TV.screen.push('search');
+    if (how === 'menu') t.win.TV.people.menu();
+    if (how === 'phone') t.s.asked = true;
+    if (how === 'playing') { await t.keys(OK); await t.plays(); }
+    // On tv.js's own idle screen, the app left, its keys count as the app's do.
+    if (how === 'left') t.win.TV.leave();
+    t.s.v = 'bbb';
+    await t.step(20000);
+    if (how === 'key' || how === 'left') await t.keys(RIGHT);
+    const early = t.reloads.length;
+    await t.step(25000);
+    const later = t.reloads.length;
+    await t.step(15000);
+    return { early, later, last: t.reloads.length, marker: t.reloads[0] ? JSON.parse(t.reloads[0]) : null };
+  },
+  // Reloaded idle on a title, on its second button: the page opens on that title and, once the title
+  // has come, on that button again.
+  async returnTitle() {
+    const first = handover().run();
+    await first.step(50);
+    await first.keys(OK);
+    await first.step(50);
+    await first.keys(RIGHT);
+    const was = first.focusedIs();
+    first.s.v = 'bbb';
+    await first.step(40000);
+    const t = reloaded(first, { version: 'bbb' });
+    t.run();
+    await t.step(50);
+    return { was, reloads: first.reloads.length, top: t.top(), focused: t.focusedIs(), entries: t.hist.at, reloadsAgain: t.reloads.length };
+  },
+  // Reloaded idle on Home, on a card of its second row: Home opens on that card once its rows have
+  // come, found by what it is where Continue watching gained a card meanwhile.
+  async returnHome(changed) {
+    const first = handover().run();
+    await first.step(50);
+    await first.keys(DOWN, RIGHT, RIGHT);
+    const was = first.focusedIs();
+    first.s.v = 'bbb';
+    await first.step(40000);
+    if (changed) first.s.home.rows[1].items.unshift(cardOf('movie-107'));
+    const t = reloaded(first, { version: 'bbb' });
+    t.run();
+    await t.step(50);
+    return { was, top: t.top(), focused: t.focusedIs(), moved: t.appDoc.querySelector('.tvh-rows').style.transform };
+  },
+  // A film played from a card of Home ends: Home's rows are read again where they are, the focus on
+  // the same card; where its card left Continue watching, on the one now in its place.
+  async afterFilm(which) {
+    const t = handover().run();
+    await t.step(50);
+    if (which === 'films') await t.keys(DOWN, RIGHT);
+    const card = t.win.TV.focus.current();
+    const ref = card.mmCard.ref;
+    await t.keys(PLAY);
+    await t.plays();
+    const during = t.up();
+    t.s.home = HANDOVER_HOME();
+    if (which === 'films') t.s.home.rows[0].items.unshift(cardOf(ref, { progress: 0.3 }));
+    else t.s.home.rows[0].items.shift();
+    t.s.home.rows[0].items.push(cardOf('movie-108', { progress: 0.9 }));
+    t.s.play = null;
+    await t.step(8000);
+    const rows = t.appDoc.querySelectorAll('.tvr-trk').map((trk) => trk.children.map((c) => c.mmCard.ref + (c.mmCard.progress ? ' ' + c.mmCard.progress : '')));
+    const bars = t.appDoc.querySelectorAll('.tvr-trk')[0].querySelectorAll('.tvc-bar i').map((i) => i.style.width);
+    return { ref, during, up: t.up(), focused: t.focusedIs(), same: t.win.TV.focus.current() === card, rows, bars, homes: t.paths('app/home').length, errors: t.errors };
+  },
+  // A phone's film over the app is told once: not again as it changes its tracks, goes to the next
+  // episode, or is picked up after a restart; a film the TV started is never told.
+  async toasts() {
+    const t = handover().run();
+    await t.step(50);
+    const said = [];
+    const mark = () => said.push(t.toasts().length);
+    t.s.start({ by: PHONE, via: 'phone' });
+    await t.plays(); mark();
+    t.s.start({ ...t.s.play, play_id: undefined, audio: '2', by: PHONE, via: 'phone' }); t.s.play.play_id = 'p' + t.s.n;
+    await t.plays(); mark();
+    t.s.start({ by: PHONE, via: 'phone', episode: 5 });
+    await t.plays(); mark();
+    await t.step(3000);
+    t.s.restart();
+    await t.step(1100);
+    await t.plays(); mark();
+    t.s.play = null;
+    await t.step(1100);
+    await t.keys(OK);
+    await t.step(50);
+    await t.keys(OK);
+    await t.plays(); mark();
+    t.s.start({ by: PHONE, via: 'phone', title: 'Dune' });
+    await t.plays(); mark();
+    return { said, words: t.toasts() };
+  },
+};
+scenarios.handover = (name, arg) => HANDOVER[name](arg);
+
 scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => {
   process.stdout.write(JSON.stringify(out));
 }, (e) => { console.error(e); process.exit(1); });
