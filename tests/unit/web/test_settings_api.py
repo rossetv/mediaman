@@ -514,6 +514,19 @@ class TestSettingsPutPersistsEveryDeclaredKey:
         ok = {"1": {"path": str(tmp_path), "threshold": 80}}
         assert client.put("/api/settings", json={"disk_thresholds": ok}).status_code == 200
 
+    def test_put_saves_what_has_no_limit_to_read_and_what_does_not_send_one(
+        self, app_factory, authed_client, conn, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(tmp_path))
+        gone = str(tmp_path / "gone")
+        insert_settings(conn, disk_thresholds=json.dumps({"1": {"path": gone, "threshold": 80}}))
+        client = _client(app_factory, authed_client, conn)
+
+        assert client.put("/api/settings", json={"grace_days": 20}).status_code == 200
+        empty = {"2": {"path": "", "threshold": 0}, "3": {"path": gone, "threshold": 0}}
+        assert client.put("/api/settings", json={"disk_thresholds": empty}).status_code == 200
+        assert client.get("/api/settings").json()["grace_days"] == 20
+
     @staticmethod
     def _put_thresholds(client):
         def put(thresholds, **others):
