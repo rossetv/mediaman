@@ -10,6 +10,8 @@
  *
  * Only the cards within LIVE of the row's focus hold their picture, so a long row costs a weak TV
  * little; TV.rows.wake(section, false) empties a whole row far from the focus.
+ * TV.rows.update(section, row) takes in the row as the server has it now: a card still there keeps
+ * its element, and so the focus, drawn anew with what it says now.
  * TV.rows.height(section) is the row's height in stage pixels, as tv-rows.css draws it.
  */
 (function () {
@@ -33,13 +35,17 @@
   function move(node, how) { node.style.webkitTransform = node.style.transform = how; }
 
   function card(data, state) {
-    var button = element('button', 'tvc' + (state.wide ? ' tvc-w' : '') + (data.state === 'downloading' ? ' tvc-dl' : ''));
+    var button = element('button', 'tvc' + (state.wide ? ' tvc-w' : ''));
     button.setAttribute('type', 'button');
     button.setAttribute('data-f', '');
-    button.setAttribute('aria-label', String(data.title || ''));
-    button.mmCard = data;
-    button.onclick = TV.safe(function () { if (state.opts.open) state.opts.open(data); });
+    button.onclick = TV.safe(function () { if (state.opts.open) state.opts.open(button.mmCard); });
+    dress(button, data);
     return button;
+  }
+  function dress(button, data) {
+    button.mmCard = data;
+    button.setAttribute('aria-label', String(data.title || ''));
+    if (data.state === 'downloading') button.classList.add('tvc-dl'); else button.classList.remove('tvc-dl');
   }
 
   /* The card's picture, words and marks, as it comes near the focus. */
@@ -146,5 +152,31 @@
     height: function (section) { return HEIGHT[section.mmRow.wide ? 'wide' : 'poster']; },
     /* The focusable cards of a row, in order. */
     cards: function (section) { return cards(section.mmRow); },
+    update: function (section, row) {
+      var state = section.mmRow, old = [], kept = {}, want = [], i;
+      for (i = 0; i < cards(state).length; i++) old.push(cards(state)[i]);
+      for (i = 0; i < old.length; i++) if (old[i].mmCard.ref && !kept[old[i].mmCard.ref]) kept[old[i].mmCard.ref] = old[i];
+      var items = row.items || [];
+      for (i = 0; i < items.length; i++) {
+        var data = items[i];
+        if (!data || typeof data !== 'object') continue;
+        var button = data.ref && kept[data.ref];
+        if (button) {
+          kept[data.ref] = null;
+          dress(button, data);
+          empty(button);
+        } else button = card(data, state);
+        want.push(button);
+      }
+      var was = old[state.at];
+      for (i = 0; i < old.length; i++) if (want.indexOf(old[i]) < 0) state.track.removeChild(old[i]);
+      for (i = 0; i < want.length; i++) state.track.appendChild(want[i]);
+      // The row's focus follows its card where that moved, or stays in its place where it went.
+      state.at = Math.max(0, Math.min(want.length - 1, want.indexOf(was) >= 0 ? want.indexOf(was) : state.at));
+      if (state.track.mmLast >= 0) state.track.mmLast = state.at;
+      state.after = row.after || null;
+      live(state);
+      slide(state, state.at, 'key');
+    },
   };
 })();

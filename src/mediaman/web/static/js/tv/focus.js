@@ -92,10 +92,16 @@
     if (next) to(landing(next, current, dir));
   }
 
+  /* Every focusable of the scope, in order. */
+  function every() {
+    var all = rows(), items = [];
+    for (var i = 0; i < all.length; i++) items = items.concat(itemsOf(all[i]));
+    return items;
+  }
+
   /* The focus on the `want`th focusable of the scope, or kept where it is, or on the first. */
   function settle(want) {
-    var all = rows(), items = [], i;
-    for (i = 0; i < all.length; i++) items = items.concat(itemsOf(all[i]));
+    var all = rows(), items = every(), i;
     if (want >= 0 && items[want]) { to(items[want]); return; }
     if (current && inScope(current) && indexOf(items, current) >= 0) return;
     // Below the top bar first, where there is anything below it.
@@ -115,16 +121,9 @@
     to: to,
     settle: settle,
     current: function () { return current && inScope(current) ? current : null; },
+    all: every,
     /* Its place among every focusable of the scope, or -1. */
-    place: function () {
-      var all = rows(), n = 0;
-      for (var i = 0; i < all.length; i++) {
-        var items = itemsOf(all[i]), at = indexOf(items, current);
-        if (at >= 0) return n + at;
-        n += items.length;
-      }
-      return -1;
-    },
+    place: function () { return indexOf(every(), current); },
     /* A key held down sends presses faster than a TV draws: one move per frame. */
     press: function (dir) {
       pending = dir;

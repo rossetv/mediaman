@@ -6,7 +6,8 @@
  * OK on a card opens its title screen; Play on a card in the library plays it on this TV. A row
  * that is not well formed is left out, never Home with it. After IDLE_MS with nothing pressed,
  * Home dims and drifts a little each DRIFT_MS against burn-in, as tv.js's own screens do; the
- * first press only wakes it.
+ * first press only wakes it. As a film ends or is stopped, the rows are read again and taken in
+ * where they are, the focus left on its card.
  */
 (function () {
   'use strict';
@@ -22,6 +23,8 @@
   var KIND = { movie: 'Film', show: 'Show' };
   var LOOKS = ['tv-rest', 'tv-d1', 'tv-d2', 'tv-d3'];
   var NO_VIEWER = { viewer_gone: 1, no_viewer: 1 };
+  // After a film, read twice: Plex may take a moment to know where it got to.
+  var AGAIN_MS = [1500, 6000];
 
   var home = null;               // the Home on the screen, while there is one
 
@@ -36,7 +39,8 @@
 
   /* ── the hero ── */
 
-  function heroText(h, card, kick) {
+  /* `still`: the same title, drawn again where it is, with no move. */
+  function heroText(h, card, kick, still) {
     var text = h.text;
     text.textContent = '';
     if (kick) text.appendChild(element('div', 'tvh-kick', kick));
@@ -47,6 +51,7 @@
     if (typeof card.progress === 'number' && card.progress > 0) {
       text.appendChild(element('div', 'tvh-bar')).appendChild(element('i')).style.width = Math.round(Math.min(1, card.progress) * 100) + '%';
     }
+    if (still) return;
     // The words rise in again, as the picture fades.
     text.className = 'tvh-txt';
     void text.offsetWidth;
@@ -97,6 +102,7 @@
   function hero(h, card, kick) {
     if (!card || h.heroCard === card || (h.heroCard && card.ref && h.heroCard.ref === card.ref)) return;
     h.heroCard = card;
+    h.heroKick = kick;
     heroArt(h, card.poster);
     heroText(h, card, kick);
   }
@@ -124,13 +130,23 @@
     for (var i = 0; i < h.sections.length; i++) TV.rows.wake(h.sections[i], Math.abs(i - at) <= NEAR);
   }
 
-  function opts(h, row, at) {
+  /* Which row a card is in, counted from the top: rows come and go as Home is read again. */
+  function rowOf(h, node) {
+    for (; node; node = node.parentNode) {
+      var at = h.sections.indexOf(node);
+      if (at >= 0) return at;
+    }
+    return 0;
+  }
+
+  function opts(h, row) {
     var title = String(row.title || '');
     return {
       wide: row.id === 'continue',
       chip: row.id === 'tonight' ? 'AI' : '',
       open: function (card) { if (card.ref) TV.screen.push('title', { ref: card.ref }); },
       onFocus: function (card, button, how) {
+        var at = rowOf(h, button);
         if (how !== 'pointer') scrollTo(h, at);
         wakeNear(h, at);
         follow(h, card, title);
@@ -185,21 +201,27 @@
     land(h, press);
   }
 
-  function drawn(h, got) {
-    h.msg.textContent = '';
-    h.msg.className = 'tvh-msg is-off';
+  /* The rows of an answer that are well formed and hold a card, each made by `make(row)`. */
+  function sections(got, make) {
     var kept = [];
     for (var i = 0; i < got.rows.length; i++) {
       var row = got.rows[i];
       try {
         if (!row || !Array.isArray(row.items)) continue;
-        var section = TV.rows.make(row, opts(h, row, kept.length));
+        var section = make(row);
         if (!TV.rows.cards(section).length) continue;
         kept.push({ section: section, row: row });
       } catch (e) {
         if (window.console && console.error) console.error(e);
       }
     }
+    return kept;
+  }
+
+  function drawn(h, got) {
+    h.msg.textContent = '';
+    h.msg.className = 'tvh-msg is-off';
+    var kept = sections(got, function (row) { return TV.rows.make(row, opts(h, row)); }), i;
     if (!kept.length) { emptied(h); return; }
     for (i = 0; i < kept.length; i++) {
       h.rows.appendChild(kept[i].section);
@@ -211,6 +233,58 @@
     var ofFirst = lead === first.mmCard || (lead.ref && lead.ref === first.mmCard.ref);
     hero(h, lead, ofFirst ? String(kept[0].row.title || '') : '');
     land(h, first);
+    TV.screen.ready(h.el);
+  }
+
+  /* Home read again: each row taken in where it is, a new one made, one now empty gone. */
+  function renewed(h, got) {
+    var was = TV.focus.current(), mine = was && h.el.contains(was) ? was : null;
+    var fromRow = mine ? rowOf(h, mine) : h.rowAt, byId = {}, i;
+    var fromAt = mine ? indexIn(TV.rows.cards(h.sections[fromRow]), mine) : 0;
+    for (i = 0; i < h.sections.length; i++) byId[h.sections[i].mmRow.id] = h.sections[i];
+    var kept = sections(got, function (row) {
+      var old = byId[String(row.id || '')];
+      if (!old) return TV.rows.make(row, opts(h, row));
+      byId[String(row.id || '')] = null;
+      TV.rows.update(old, row);
+      return old;
+    });
+    if (!kept.length) return;
+    var next = [];
+    for (i = 0; i < kept.length; i++) next.push(kept[i].section);
+    for (i = 0; i < h.sections.length; i++) if (next.indexOf(h.sections[i]) < 0) h.rows.removeChild(h.sections[i]);
+    for (i = 0; i < next.length; i++) h.rows.appendChild(next[i]);
+    var row = mine ? next.indexOf(h.sections[fromRow]) : -1;
+    h.sections = next;
+    if (mine && !h.el.contains(mine)) {
+      // Its card went: the one now in its place, in its row or the row now where that was.
+      var cards = TV.rows.cards(next[row >= 0 ? row : Math.min(fromRow, next.length - 1)]);
+      TV.focus.to(cards[Math.min(fromAt, cards.length - 1)]);
+    }
+    var now = TV.focus.current();
+    h.rowAt = -1;
+    scrollTo(h, now && h.el.contains(now) ? rowOf(h, now) : Math.min(Math.max(fromRow, 0), next.length - 1));
+    wakeNear(h, h.rowAt);
+    var same = h.heroCard && cardFor(next, h.heroCard.ref);
+    if (same) { h.heroCard = same; heroText(h, same, h.heroKick, true); }
+  }
+  function indexIn(list, item) {
+    for (var i = 0; i < list.length; i++) if (list[i] === item) return i;
+    return 0;
+  }
+  function cardFor(list, ref) {
+    for (var i = 0; ref && i < list.length; i++) {
+      var cards = TV.rows.cards(list[i]);
+      for (var j = 0; j < cards.length; j++) if (cards[j].mmCard.ref === ref) return cards[j].mmCard;
+    }
+    return null;
+  }
+
+  function reread(h) {
+    TV.api.get('app/home', function (status, got) {
+      // A Home that never drew its rows is left as it is, with its own way to try again.
+      if (!h.gone && h.sections.length && status === 200 && got && Array.isArray(got.rows)) renewed(h, got);
+    });
   }
 
   function load(h) {
@@ -289,6 +363,12 @@
     stir();
   }), false);
   if (window.MMTV && window.MMTV.onMode) window.MMTV.onMode(TV.safe(stir));
+  if (window.MMTV && window.MMTV.onPlayEnd) {
+    window.MMTV.onPlayEnd(TV.safe(function () {
+      var h = home;
+      for (var i = 0; h && i < AGAIN_MS.length; i++) setTimeout(TV.safe(function () { reread(h); }), AGAIN_MS[i]);
+    }));
+  }
 
   /* ── the screen ── */
 
