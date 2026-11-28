@@ -21,6 +21,8 @@ html.tv-page .tva { display: none; }
 .in > div { -webkit-animation: in .5s cubic-bezier(.2, .8, .2, 1); animation: in .5s cubic-bezier(.2, .8, .2, 1); }
 #o > div { -webkit-animation: fade .4s cubic-bezier(.4, 0, 1, 1) forwards; animation: fade .4s cubic-bezier(.4, 0, 1, 1) forwards; }
 #o .mid, #o .code, #o > .up, #o .ov > div { -webkit-animation: out .25s cubic-bezier(.2, .8, .2, 1) forwards; animation: out .25s cubic-bezier(.2, .8, .2, 1) forwards; }
+/* The still-watching card is placed by its transform: it fades alone. */
+#o .stl .mid { -webkit-animation-name: fade; animation-name: fade; }
 @-webkit-keyframes in { from { opacity: 0; } }
 @keyframes in { from { opacity: 0; } }
 @-webkit-keyframes out { to { opacity: 0; -webkit-transform: scale(1.04); } }
@@ -127,7 +129,8 @@ html.tv-page .tva { display: none; }
 .start .av--s { width: 80px; height: 80px; }
 .start .av--s:before { width: 68px; height: 68px; line-height: 68px; font-size: 32px; }
 .start .av--s img { width: 68px; height: 68px; }
-.up { position: absolute; right: 110px; bottom: 90px; width: 940px; background: #1d1d1f; background: rgba(28, 28, 32, .94); border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3); border-radius: 36px; padding: 40px 44px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 30px 80px rgba(0, 0, 0, .55); }
+/* As wide as what it says, within bounds. */
+.up { position: absolute; right: 110px; bottom: 90px; min-width: 560px; max-width: 940px; background: #1d1d1f; background: rgba(28, 28, 32, .94); border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3); border-radius: 36px; padding: 40px 44px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 30px 80px rgba(0, 0, 0, .55); }
 .up .bs { margin-top: 30px; }
 .up .t1 { font-size: 44px; line-height: 56px; margin-top: 4px; }
 .up .t2 { font-size: 28px; line-height: 38px; color: #c4c4c6; }
@@ -135,7 +138,8 @@ html.tv-page .tva { display: none; }
 .up .b, .stl .b { height: 80px; padding: 0 40px; margin-right: 32px; border: 0; border-radius: 980px; background: #3a3a3e; background: rgba(255, 255, 255, .15); font-size: 30px; line-height: 80px; font-weight: 700; }
 .up .b.f, .stl .b.f { background: #fff; color: #000; box-shadow: 0 0 0 3px #000, 0 0 0 7px #a6d2ff; -webkit-transform: scale(1.06); transform: scale(1.06); }
 /* Are you still watching: a card of glass over the film's darkened picture. */
-.stl .mid { left: 380px; right: 380px; top: 220px; bottom: 220px; padding: 0 70px; border-radius: 44px; background: #1d1d1f; background: rgba(28, 28, 32, .94); border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 30px 80px rgba(0, 0, 0, .55); }
+/* As large as what it says, in the middle; a still picture, so its transform is its own. */
+.stl .mid { left: 50%; right: auto; top: 50%; bottom: auto; max-width: 1160px; padding: 64px 80px; -webkit-transform: translate(-50%, -50%); transform: translate(-50%, -50%); border-radius: 44px; background: #1d1d1f; background: rgba(28, 28, 32, .94); border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 30px 80px rgba(0, 0, 0, .55); }
 .stl .h { font-size: 64px; line-height: 76px; margin: 0 0 18px; }
 .stl .l { font-size: 32px; line-height: 46px; color: #dbdbdc; }
 .stl .bs { margin-top: 44px; }

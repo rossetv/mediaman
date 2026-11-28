@@ -715,6 +715,10 @@ def _title(item: PlexItem) -> dict[str, Any]:
         "season": item.parent_index if episode else None,
         "episode": item.index if episode else None,
         "episode_title": item.title if episode else None,
+        # The show's title screen, which the TV's Episodes button opens.
+        "show_ref": f"show-{item.grandparent_rating_key}"
+        if episode and item.grandparent_rating_key
+        else None,
         "duration_s": item.duration_s,
         "markers": [asdict(m) for m in item.markers],
         "chapters": [asdict(c) for c in item.chapters],

@@ -3701,10 +3701,11 @@ Object.assign(PLAYER, {
   },
   async trackNames() {
     const t = await panelOpen({
-      audio_tracks: [{ id: '1', label: 'Track 1', language_name: 'Japanese', channels: 6, selected: true }, { id: '2', label: 'Track 2', language_name: null, channels: 2 }],
+      audio_tracks: [{ id: '1', label: 'Track 1', language_name: 'Japanese', channels: 6, selected: true }, { id: '2', label: 'Track 2', language_name: null, channels: 2 },
+        { id: '3', label: 'Français (AC3 Stereo)', language_name: 'French', channels: 2 }],
       audio: '1',
     });
-    return t.options().slice(0, 2);
+    return t.options().slice(0, 3);
   },
   // Plex refuses French: the picture starts again as the server tries it and goes back to English
   // (p2, then p3), and the refusal comes after; the panel stays open throughout and says so.
