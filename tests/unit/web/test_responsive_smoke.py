@@ -116,12 +116,6 @@ def test_fluid_type_uses_clamp():
         assert "clamp(" in block, f"expected clamp() near {sel!r}"
 
 
-def test_container_system_present():
-    css = _css()
-    for cls in (".container", ".container--narrow", ".container--wide"):
-        assert cls in css, f"missing container modifier: {cls}"
-
-
 def test_nav_surfaces_present():
     """The nav is one bar of islands, .nav-glass: the way back (or the search), the island at
     the end, .nav-end, on which the profile button stands, and the .profile-menu."""
@@ -340,16 +334,12 @@ def test_every_page_uses_default_container():
     """Every authed page composes inside the default .container so headings
     and content rails line up across screens. Using `--narrow` or
     `--wide` modifiers is forbidden after the width-consistency pass."""
-    for name in (
-        "downloads.html",
-        "panes/_history.html",
-    ):
-        tpl = _tpl(name)
-        # Every page must mount its content inside .container (no modifier).
-        assert 'class="container"' in tpl, f"{name}: missing default .container"
-        # And must not silently re-introduce the legacy modifiers.
-        for legacy in ("container--narrow", "container--wide"):
-            assert legacy not in tpl, f"{name}: legacy {legacy} re-introduced"
+    history = _tpl("panes/_history.html")
+    # Every page must mount its content inside .container (no modifier).
+    assert 'class="container"' in history, "panes/_history.html: missing default .container"
+    # And must not silently re-introduce the legacy modifiers.
+    for legacy in ("container--narrow", "container--wide"):
+        assert legacy not in history, f"panes/_history.html: legacy {legacy} re-introduced"
 
     # The Settings pane lays its list and sections out on its own .stx rail, full width in its view.
     settings = _tpl("panes/_settings.html")

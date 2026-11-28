@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 
@@ -329,6 +330,42 @@ def not_the_release(reason: str) -> bool:
     return _not_the_release_at(reason) >= 0
 
 
+# A path on the server: Unix, Windows or a share. Quoted or in brackets it is whole; bare, any
+# spaces in it are only between its parts.
+_ROOT = r"(?:[A-Za-z]:\\|\\\\|/(?=[^\s/]))"
+_PATH = re.compile(
+    rf"'{_ROOT}[^']*'|\"{_ROOT}[^\"]*\"|\[{_ROOT}[^\]]*\]"
+    rf"|(?<![\w/\\]){_ROOT}[^\s'\"\[\]]*(?:\s+[^\s'\"\[\]/\\]*[/\\][^\s'\"\[\]]*)*"
+)
+_LEFT_HANGING = re.compile(r"\s*(?::|\b(?:in|at|to|from|of|on|for))\s*(?=[.,;]|$)")
+
+
+def _path_out(found: re.Match[str]) -> str:
+    """What stands for a path *found* in a line: nothing where the sentence goes on without it,
+    else "a folder"; the stop after a bare one is kept."""
+    path = found.group()
+    stop = ""
+    if path[0] not in "'\"[":
+        kept = path.rstrip(".,;:")
+        if kept.endswith(")") and kept.count(")") > kept.count("("):
+            kept = kept[:-1]
+        stop = path[len(kept) :]
+    before = found.string[: found.start()].rstrip(" :").lower()
+    after = found.string[found.end() :]
+    goes_on = not stop and re.match(r"\s+\w", after) is not None
+    return (" a folder" if goes_on and not before.endswith("path") else "") + stop
+
+
+def _without_paths(text: str) -> str:
+    """*text* with the server's paths taken out, as a sentence a person reads."""
+    if not _PATH.search(text):
+        return text
+    text = _LEFT_HANGING.sub("", re.sub(r"\(\s*\)", "", _PATH.sub(_path_out, text)))
+    text = re.sub(r"\s+([.,;])", r"\1", " ".join(text.split())).lstrip(" .,;:")
+    text = re.sub(r"([.,;])\1+", r"\1", text)
+    return text[:1].upper() + text[1:]
+
+
 def attention_reason(item: _ArrLike) -> str:
     """What Radarr or Sonarr says is wrong with a queue record, as one short line of plain
     text: the first of its status messages, else its error message, that says its setup or a
@@ -346,7 +383,7 @@ def attention_reason(item: _ArrLike) -> str:
         elif message.get("title") != item.get("title"):
             said.append(message.get("title"))
     said.append(item.get("errorMessage"))
-    texts = [" ".join(line.split()) for line in said if isinstance(line, str)]
+    texts = [_without_paths(" ".join(line.split())) for line in said if isinstance(line, str)]
     texts = [text for text in texts if text]
     if not texts:
         unreachable = str(item.get("status") or "").lower() == "downloadclientunavailable"
@@ -359,7 +396,9 @@ def attention_reason(item: _ArrLike) -> str:
 
 
 def map_episode_state(ep: _ArrLike) -> str:
-    """Map a Sonarr episode entry to ready, downloading, queued, searching or needs_attention.
+    """Map a Sonarr episode entry to almost_ready, downloading, queued, searching or
+    needs_attention. One still in the queue is not in the library yet: a finished one is
+    waiting for Sonarr to import it.
 
     NZBGet transfers one NZB at a time, so paused, queued or delayed items with partial
     or zero progress are labelled queued; calling them downloading would overstate
@@ -384,7 +423,7 @@ def map_episode_state(ep: _ArrLike) -> str:
         return "searching"
     # A completed entry may report no size at all.
     if status == "completed" or progress == 100 or (sizeleft == 0 and size > 0):
-        return "ready"
+        return "almost_ready"
     if status == "downloading":
         return "downloading"
     if status in ("paused", "queued", "delay") or progress > 0:

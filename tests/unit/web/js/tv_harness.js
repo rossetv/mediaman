@@ -198,7 +198,13 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     leaving: () => nodes.o.held.map((n) => [n.id, n.style]),
     entering: () => nodes.s.className,
     wheel: () => document.onwheel && document.onwheel({}),
-    key: (code) => document.onkeydown({ keyCode: code, preventDefault() {} }),
+    // A key lets the page's sound start, and reaches what listens for it on the way down first.
+    key(code) {
+      const e = { keyCode: code, preventDefault() {} };
+      if (sound) sound.pressed = true;
+      (document.on.keydown || []).forEach((fn) => fn(e));
+      document.onkeydown(e);
+    },
     // A browser clicks the button that has the focus as Space is let go, if its press was not prevented.
     space(repeats = 0) {
       const at = document.activeElement;
@@ -568,8 +574,28 @@ async function loudPlays(how, loud) {
   return { first, next: t.sound.heard(), contexts: t.sound.contexts.length };
 }
 
+// A title started from a phone with Reduce loud sounds on, as it plays before any key on the TV,
+// then after its remote's first key, and what the TV says.
+async function loudKey() {
+  const t = tv({ kept: 'old', audio: 'chromium' });
+  t.answers.poll = () => ready({ play: t.now });
+  t.now = film({ reduce_loud: true });
+  t.run();
+  await t.step(50);
+  t.video.fire('loadedmetadata');
+  t.video.fire('playing');
+  t.video.fire('play');
+  await t.step(1000);
+  const before = t.sound.heard();
+  const said = t.says();
+  t.key(RIGHT);
+  await t.step(100);
+  return { before, after: t.sound.heard(), saidBefore: said, saidAfter: t.says() };
+}
+
 const scenarios = {
   async skip(name, arg) { return SKIPS[name](arg); },
+  async loudKey() { return loudKey(); },
   async loud(how, loud) { return loudPlays(how, loud === 'on'); },
   async rests(name) {
     const t = await left(name, 2000);
@@ -1879,6 +1905,41 @@ const scenarios = {
     await t.step(3000);
     seen.after = look();
     return seen;
+  },
+  // The line under a long wait, as mediaman's address answers with an error of its own, or as
+  // nothing at all is reached.
+  async waitLine(how) {
+    const t = await playing();
+    t.answers.poll = how === 'proxy' ? [502, null] : [0, null];
+    t.video.stuck = true;
+    await t.step(15000);
+    return t.node('nw').innerHTML.replace(/<[^>]+>/g, ' ').replace(/&rsquo;/g, '’').replace(/\s+/g, ' ').trim();
+  },
+  // A film stopped through a long wait, by `how`: OK on its Stop, a pointer's click, or Back. As
+  // mediaman answers again it still holds the film, or (`restart`) restarted meanwhile.
+  async waitStop(how, then) {
+    const t = await playing({}, 0);
+    t.answers.poll = () => ready({ play: t.now, resume: 'ticket', boot: 'b1' });
+    await t.step(20000);
+    t.answers.poll = [0, null];
+    t.answers.ask = { ok: true };
+    t.video.stuck = true;
+    await t.step(30000);
+    const early = { html: t.html(), back: (t.key(BACK), t.says()) };
+    await t.step(36000);
+    const long = { html: t.html(), held: t.held(), hidden: t.html().includes('aria-hidden') };
+    if (how === 'click') t.click('b0'); else t.key(how === 'back' ? BACK : OK);
+    await t.step(100);
+    const stopped = { says: t.says(), src: t.video.getAttribute('src'), place: t.store['mm-tv-place'] || null };
+    const polls = t.paths('poll').length;
+    if (then === 'restart') t.answers.poll = ready({ boot: 'b2' });
+    else t.answers.poll = () => (t.paths('ask').length ? ready({ boot: 'b1' }) : ready({ play: t.now, boot: 'b1' }));
+    await t.step(5000);
+    const reports = t.paths('poll').slice(polls).map((c) => c.body.report || null).filter(Boolean);
+    return {
+      early, long, stopped,
+      reports, asks: t.paths('ask').map((c) => c.body), after: t.says(), src: t.video.getAttribute('src'),
+    };
   },
   async lost() {
     const t = await playing();

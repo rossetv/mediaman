@@ -186,6 +186,9 @@ html.is-dl-moving .watch-page { overflow-anchor: none; }
 .dwx--ready .dw__text { padding-right: 52px; }
 /* The grid has room to say a long name whole, in two lines. */
 .dwx .dw__title { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+/* A tap on a card with no title to open shows the rest of a long name (watch/dlgrid.js). */
+.dwx.is-whole > .dw__link { height: auto; min-height: 104px; }
+.dwx.is-whole .dw__title { display: block; -webkit-line-clamp: unset; line-clamp: none; }
 /* What comes of one that needs attention is said on the line under it. */
 .dw.dwx .dw__fix { display: none; }
 
