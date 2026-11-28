@@ -263,13 +263,14 @@ def test_the_overview_shows_the_saved_schedule_and_storage() -> None:
     out = _run("overview")
     # the schedule the server has, not what the browser put back over it
     assert out["loaded"]["scan"] == "Mon, Thu 09:00 Timezone: Asia/Kolkata"
-    assert out["loaded"]["storage"] == ["Not configured", 0]
+    # with no path per library, the whole media folder, as the top bar shows it
+    assert out["loaded"]["storage"] == ["1 TB of 4 TB used · 3 TB free", 1, True]
     assert out["saved"]["scan"] == "Tuesday 10:00 Timezone: Europe/London"
-    assert out["saved"]["storage"] == ["1 TB of 4 TB used · 3 TB free", 1]
+    assert out["saved"]["storage"] == ["1 TB of 4 TB used · 3 TB free", 1, False]
     assert out["other"]["storage"][0].startswith("2 TB")
     # what the save sent, not what was chosen since
     assert out["during"]["scan"] == "Saturday 10:00 Timezone: Europe/London"
-    assert out["during"]["storage"] == ["Not configured", 0]
+    assert out["during"]["storage"] == ["2 TB of 4 TB used · 3 TB free", 1, True]
     # a blank day is no schedule: no weekday, time or timezone
     assert out["unscheduled"]["scan"].strip() == "Not scheduled"
     # nor the line on how often it runs, until a day is set again

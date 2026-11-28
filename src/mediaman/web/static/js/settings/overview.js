@@ -72,14 +72,18 @@
     var big   = document.getElementById('ov-storage-big');
     if (!bar || !chips || !big) return;
 
+    function addNote(text) {
+      var note = document.createElement('span');
+      note.style.color = 'var(--t3)';
+      note.textContent = text;
+      chips.appendChild(note);
+    }
+
     function renderUnconfigured() {
       big.textContent = 'Not configured';
       bar.replaceChildren();
       chips.replaceChildren();
-      var note = document.createElement('span');
-      note.style.color = 'var(--t3)';
-      note.textContent = 'Set library paths under Libraries & Paths to populate this view.';
-      chips.appendChild(note);
+      addNote('Set library paths under Libraries & Paths to populate this view.');
     }
 
     function renderStorage(s) {
@@ -129,15 +133,22 @@
     }
 
     var mine = ++storageAsked;
-    var entries = Object.keys(diskThresholds || {});
-    if (!entries.length) { renderUnconfigured(); return; }
+    // With no path per library the server reads the whole media folder, as the top bar does.
+    var wholeFolder = !Object.keys(diskThresholds || {}).length;
 
     MM.api.get('/api/dashboard/stats')
       .then(function (data) {
-        if (mine !== storageAsked || !data || !data.storage) return;
-        renderStorage(data.storage);
+        if (mine !== storageAsked) return;
+        var s = data && data.storage;
+        // A folder that could not be read says nothing worth showing.
+        if (wholeFolder && !(s && s.total_bytes)) { renderUnconfigured(); return; }
+        if (!s) return;
+        renderStorage(s);
+        if (wholeFolder) addNote('Whole media folder. Set a path per library for a breakdown.');
       })
-      .catch(function () { /* leave placeholder — network/backend hiccup */ });
+      .catch(function () {
+        if (mine === storageAsked && wholeFolder) renderUnconfigured();
+      });
   }
 
   // A field changed since the last save was sent shows something else than the server has.

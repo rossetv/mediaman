@@ -160,7 +160,9 @@ def test_downloads_are_grouped_needs_attention_first_with_their_counts(out) -> N
         ["Coming soon · 2", "Lanterns", "Orchard"],
     ]
     assert run["title"] == "Downloading"
-    assert run["count"] == "9 in progress · 2 coming soon"
+    assert run["count"] == (
+        "3 need attention · 3 downloading · 3 looking for a copy · 2 coming soon"
+    )
 
 
 def test_queued_rows_that_sat_under_up_next_on_the_old_page_wait_their_turn_under_downloading(
@@ -363,7 +365,7 @@ def test_an_outage_is_said_by_role(out) -> None:
         "Check the details for Radarr in Settings.",
         "/settings#setg-integrations",
     ]
-    assert states["outageViewer"]["count"] == "1 in progress · some may be missing"
+    assert states["outageViewer"]["count"] == "1 downloading · some may be missing"
     assert states["outageViewerNothing"]["empty"] == [
         "Downloads can’t be checked right now",
         "This page keeps trying.",
@@ -412,8 +414,8 @@ def test_stop_tracking_comes_after_the_poster_and_the_words(out) -> None:
 
 def test_an_episode_inside_a_pack_says_so(out) -> None:
     run = out["packEpisode"]
-    assert run["words"] == ["In pack", "30%"]
-    assert run["pack"] == [True, False]
+    assert run["words"] == ["In pack", "30%", "Importing"]
+    assert run["pack"] == [True, False, False]
 
 
 def test_one_failed_asking_is_no_news_two_are_told_and_each_asks_later(out) -> None:
@@ -505,7 +507,7 @@ def test_a_title_that_is_done_leads_the_grid_and_the_grid_says_it_showed_it(out)
     assert got["closed"] == 0
     assert got["told"] == ["radarr:Harbour"]
     # the head counts it beside what downloads
-    assert got["count"] == "1 in progress · 1 ready to watch"
+    assert got["count"] == "1 downloading · 1 ready to watch"
 
 
 def test_with_no_answer_yet_a_tap_sets_the_address_and_grows_into_placeholders_at_once(
@@ -594,7 +596,7 @@ def test_the_answer_fades_the_placeholders_out_where_they_stood_and_then_drops_t
         "going": 3,
         "outs": 3,
         "count": 0,
-        "countText": "2 in progress · 1 coming soon",
+        "countText": "2 downloading · 1 coming soon",
     }
     assert run["gone"] == 0
 
@@ -793,3 +795,10 @@ def test_a_title_mediaman_stopped_replacing_says_so_and_an_admin_may_have_it_try
         "/api/downloads/radarr%3AHarrow/resume",
         "/api/downloads/radarr%3ASaltings/try-again",
     ]
+
+
+def test_a_long_name_cut_short_can_be_read_whole_by_pointer_or_tap(out) -> None:
+    run = out["longTitle"]
+    assert run["hover"].endswith("on the Northern Coast")
+    assert (run["once"], run["twice"]) == (True, False)
+    assert run["titled"] is False, "a card that opens its title opens it instead"
