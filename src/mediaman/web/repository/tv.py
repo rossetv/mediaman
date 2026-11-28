@@ -91,6 +91,29 @@ def members(conn: sqlite3.Connection, tv_id: int) -> list[tuple[int, str]]:
     return [(row[0], row[1]) for row in rows]
 
 
+def viewer(conn: sqlite3.Connection, tv_id: int) -> tuple[int, str] | None:
+    """The id and name of the person chosen on the TV, while they are one of its people."""
+    row = conn.execute(
+        "SELECT u.id, u.username FROM tvs JOIN tv_people p ON p.tv_id = tvs.id"
+        " AND p.user_id = tvs.viewer_id JOIN admin_users u ON u.id = p.user_id"
+        f" WHERE tvs.id = ? AND {_PAIRED}",
+        (tv_id,),
+    ).fetchone()
+    return (row[0], row[1]) if row is not None else None
+
+
+def set_viewer(conn: sqlite3.Connection, tv: Tv, user_id: int) -> bool:
+    """Choose *user_id* on *tv*; False where they are not one of its people, or it is no longer the
+    TV it was."""
+    with conn:
+        chosen = conn.execute(
+            "UPDATE tvs SET viewer_id = ?1 WHERE id = ?2 AND token_hash IS ?3"
+            " AND EXISTS (SELECT 1 FROM tv_people p WHERE p.tv_id = ?2 AND p.user_id = ?1)",
+            (user_id, tv.id, tv.token_hash),
+        )
+    return chosen.rowcount > 0
+
+
 def shares_a_tv(conn: sqlite3.Connection, username: str, user_id: int) -> bool:
     """Whether *username* and the person *user_id* are paired with one TV."""
     row = conn.execute(

@@ -167,6 +167,7 @@ _ADDED_COLUMNS = (
     ("admin_users", "reduce_loud", "INTEGER NOT NULL DEFAULT 0"),
     ("tvs", "resume_state", "TEXT"),
     ("admin_users", "search_tonight", "INTEGER NOT NULL DEFAULT 1"),
+    ("tvs", "viewer_id", "INTEGER REFERENCES admin_users(id) ON DELETE SET NULL"),
 )
 
 # Not in SCHEMA, which runs before an older table has these columns.
@@ -185,6 +186,11 @@ CREATE INDEX IF NOT EXISTS idx_audit_log_actor_id_created
     ON audit_log(actor_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_log_action_created
     ON audit_log(action, created_at);
+CREATE TRIGGER IF NOT EXISTS tv_people_viewer_left
+AFTER DELETE ON tv_people
+BEGIN
+    UPDATE tvs SET viewer_id = NULL WHERE id = OLD.tv_id AND viewer_id = OLD.user_id;
+END;
 """
 
 

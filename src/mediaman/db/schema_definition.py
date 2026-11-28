@@ -157,6 +157,8 @@ CREATE TABLE IF NOT EXISTS tvs (
     resume_play_id TEXT,
     -- That play as the TV last told of it, as JSON: whose, which title, where, which tracks, when.
     resume_state TEXT,
+    -- The person chosen on the TV's own app; always one of its people (see tv_people_viewer_left).
+    viewer_id INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
     CHECK ((kind = 'page' AND owner_id IS NOT NULL AND token_hash IS NOT NULL)
         OR (kind = 'older' AND owner_id IS NULL AND token_hash IS NULL AND address IS NOT NULL))
 );
