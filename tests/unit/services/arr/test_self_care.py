@@ -116,6 +116,8 @@ def test_a_root_folder_low_on_space_is_told_by_size_or_share(conn, arrs):
     assert run(conn, NOON) == [
         "Your TV folder has 6 GB left; new episodes will stop importing soon.",
         "Your film folder /films/a has 40 GB left; new films will stop importing soon.",
+        "mediaman holds its own searches in Radarr until there is more room.",
+        "mediaman holds its own searches in Sonarr until there is more room.",
     ]
 
 
@@ -299,3 +301,40 @@ def test_a_card_of_a_show_sonarr_does_not_monitor_says_so(conn, arrs):
     assert searching["search_hint"] == UNMONITORED_HINT == "Not monitored in Sonarr"
     assert downloading["unmonitored"] is True and downloading["search_hint"] == ""
     assert "unmonitored" not in film
+
+
+def test_a_service_low_on_space_has_mediamans_own_searches_held_and_says_so(
+    conn, arrs, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from mediaman.services.arr import search_trigger as st
+
+    sonarr, radarr = arrs
+    sonarr.roots = [{"path": "/tv", "freeSpace": 2 * GB}]
+    radarr.roots = [{"path": "/films", "freeSpace": 500 * GB}]
+    said = run(conn, NOON)
+    assert "mediaman holds its own searches in Sonarr until there is more room." in said
+    assert not any("Radarr until" in line for line in said)
+
+    cards = [{"dl_id": "sonarr:Show", "arr_id": 3}, {"dl_id": "radarr:Film", "arr_id": 7}]
+    fetched = SimpleNamespace(cards=cards, unreachable=())
+    searched, partial = [], []
+    monkeypatch.setattr(st, "fetch_arr_queue_result", lambda *a, **k: fetched)
+    monkeypatch.setattr(st, "retry_stuck_imports", lambda *a: None)
+    monkeypatch.setattr(st, "maybe_auto_abandon", lambda *a, **k: None)
+    monkeypatch.setattr(
+        st, "maybe_trigger_search", lambda _c, item, **k: searched.append(item["dl_id"])
+    )
+    monkeypatch.setattr(
+        st, "_trigger_sonarr_partial_missing", lambda *a: partial.append(1) or set()
+    )
+    st.trigger_pending_searches(conn, "k")
+    assert (searched, partial) == (["radarr:Film"], [])
+
+    # Room again, the searches go on.
+    sonarr.roots[0]["freeSpace"] = 500 * GB
+    run(conn, NOON + timedelta(minutes=30))
+    searched.clear()
+    st.trigger_pending_searches(conn, "k")
+    assert (searched, partial) == (["sonarr:Show", "radarr:Film"], [1])

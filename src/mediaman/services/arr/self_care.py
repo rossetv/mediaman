@@ -176,6 +176,9 @@ def _disk(svc: _Service) -> list[Finding]:
         named = f"Your {svc.folder} folder" + (f" {path}" if len(roots) > 1 else "")
         line = f"{named} has {_gb(free)} left; {svc.items} will stop importing soon."
         out.append(Finding(f"{svc.id}:disk:{path}", line, needs_you=True))
+    if out:
+        line = f"mediaman holds its own searches in {svc.name} until there is more room."
+        out.append(Finding(f"{svc.id}:disk:paused", line))
     return out
 
 
@@ -447,6 +450,15 @@ def care_lines(conn: sqlite3.Connection) -> list[dict[str, object]]:
         " GROUP BY line ORDER BY MAX(needs_you) DESC, MIN(first_seen), line"
     )
     return [{"line": line, "needs_you": bool(needs)} for line, needs in rows]
+
+
+def searches_paused(conn: sqlite3.Connection) -> set[str]:
+    """The services, "radarr" or "sonarr", with a library folder the last pass found low on space."""
+    rows = conn.execute(
+        "SELECT DISTINCT substr(key, 1, instr(key, ':') - 1) FROM arr_care"
+        " WHERE key LIKE '%:disk:%' AND line IS NOT NULL AND needs_you = 1"
+    )
+    return {service for (service,) in rows}
 
 
 def unmonitored_series(conn: sqlite3.Connection) -> set[int]:
