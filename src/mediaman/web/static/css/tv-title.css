@@ -1,1 +1,159 @@
-/* The TV app: title. */
+/* The TV app: a title's screen and a person's (static/js/tv/title.js, person.js).
+
+   tv-app.css's floor: flex and never grid or gap, no custom properties outside @supports (--a: 0),
+   no blur on anything that scrolls. Motion is transform and opacity; a lifted shadow is a layer
+   that fades, never a box-shadow that moves. */
+
+/* ── the backdrop, still while the page moves over it ── */
+
+.tvt-art { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; background: #0b0d12; }
+.tvt-art img { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; object-fit: cover; opacity: 0;
+  -webkit-transition: opacity .4s cubic-bezier(.2, .8, .2, 1); transition: opacity .4s cubic-bezier(.2, .8, .2, 1); }
+.tvt-art.is-in img { opacity: 1; }
+.tvt-art:after { content: ''; position: absolute; left: 0; top: 0; width: 1920px; height: 1080px;
+  background: linear-gradient(90deg, rgba(0, 0, 0, .92), rgba(0, 0, 0, .66) 46%, rgba(0, 0, 0, .18) 82%), linear-gradient(0deg, #000, rgba(0, 0, 0, 0) 45%); }
+.tvt-art.is-calm { background: #000; background: radial-gradient(circle at 20% 10%, #1b2a44, #000 70%); }
+
+/* ── the page: the words, the buttons, then the rows ── */
+
+.tvt-page { position: absolute; left: 0; top: 0; width: 1920px; padding-bottom: 54px;
+  -webkit-transition: -webkit-transform .25s cubic-bezier(.32, .72, 0, 1); transition: transform .25s cubic-bezier(.32, .72, 0, 1); }
+.tvt-head { position: relative; min-height: 560px; padding: 190px 96px 0; width: 1500px;
+  -webkit-transition: opacity .25s cubic-bezier(.2, .8, .2, 1); transition: opacity .25s cubic-bezier(.2, .8, .2, 1);
+  -webkit-animation: tvt-rise .25s cubic-bezier(.2, .8, .2, 1) both; animation: tvt-rise .25s cubic-bezier(.2, .8, .2, 1) both; }
+.tvt-page.is-deep .tvt-head, .tvt-page.is-deep .tvt-who { opacity: .3; }
+.tvt-kick { font-size: 26px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: rgba(255, 255, 255, .86); }
+.tvt-name { max-width: 1250px; margin: 14px 0 18px; font-size: 84px; line-height: 1.04; font-weight: 700; letter-spacing: -.02em;
+  max-height: 175px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; word-wrap: break-word; }
+.tvt-name.is-long { font-size: 64px; max-height: 134px; }
+.tvt-meta { margin: 0; font-size: 28px; color: rgba(255, 255, 255, .86); }
+.tvt-meta span { display: inline-block; margin-right: 22px; vertical-align: middle; }
+.tvt-meta .tvt-cert { padding: 0 10px; font-size: 22px; font-weight: 700; line-height: 34px; border: 2px solid rgba(255, 255, 255, .6); border-radius: 6px; }
+.tvt-ov { margin: 18px 0 0; max-width: 1000px; font-size: 29px; line-height: 1.42; color: rgba(255, 255, 255, .86);
+  max-height: 124px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.tvt-note { margin: 16px 0 0; min-height: 36px; font-size: 27px; font-weight: 600; color: #ffd27a; }
+.tvt-note:empty { min-height: 0; margin: 0; }
+
+.tvt-bone { width: 760px; height: 30px; margin-top: 22px; border-radius: 15px; background: rgba(255, 255, 255, .1);
+  -webkit-animation: tvt-breathe 1.4s ease-in-out infinite alternate; animation: tvt-breathe 1.4s ease-in-out infinite alternate; }
+.tvt-bone.is-short { width: 480px; }
+
+/* ── buttons ── */
+
+.tvt-btns { display: -webkit-box; display: -webkit-flex; display: flex; -webkit-flex-wrap: wrap; flex-wrap: wrap; -webkit-box-align: center; -webkit-align-items: center; align-items: center; margin-top: 34px; }
+.tva .tvt-btn { height: 84px; padding: 0 44px; margin: 0 22px 16px 0; border-radius: 980px; font-size: 30px; font-weight: 600; white-space: nowrap;
+  background: rgba(255, 255, 255, .16); color: #fff; }
+.tvt-btn.is-pri { background: rgba(255, 255, 255, .92); color: #000; }
+.tvt-btn small { margin-left: 12px; font-size: 24px; font-weight: 500; opacity: .75; }
+.tva .tvt-btn.is-f { background: #fff; color: #000; }
+.tvt-state { display: inline-block; height: 84px; line-height: 84px; padding: 0 36px; margin: 0 22px 16px 0; border-radius: 980px; font-size: 28px; font-weight: 600;
+  color: #a6d2ff; background: rgba(41, 151, 255, .18); }
+.tvt-fail p { margin: 0; font-size: 32px; color: rgba(255, 255, 255, .86); max-width: 1000px; }
+
+/* ── rows ── */
+
+.tvt-sec { margin-top: 30px; }
+.tvt-sec.is-tabs { margin-top: 0; }
+.tvt-h { margin: 0 0 18px; padding: 0 96px; font-size: 36px; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tvt-strip { overflow: hidden; padding: 24px 96px 30px; margin: -24px 0 -30px; }
+.tvt-track { white-space: nowrap; -webkit-transition: -webkit-transform .25s cubic-bezier(.2, .8, .2, 1); transition: transform .25s cubic-bezier(.2, .8, .2, 1); }
+.tvt-wait { margin: 0; padding: 0 96px; height: 120px; font-size: 28px; color: rgba(255, 255, 255, .74); white-space: normal; }
+.tvt-track .tvt-wait { padding: 0; }
+
+.tvt-tabs { padding: 0 96px 26px; white-space: nowrap; overflow: hidden; }
+.tva .tvt-btn.tvt-tab { height: 64px; padding: 0 28px; margin: 0 12px 0 0; font-size: 26px; color: rgba(255, 255, 255, .86); }
+.tva .tvt-btn.tvt-tab.is-on { background: rgba(255, 255, 255, .92); color: #000; }
+.tva .tvt-btn.tvt-tab.is-f { background: #fff; color: #000; }
+.tvt-btn.tvt-tab.is-seen:after { content: ' \2713'; color: #30d158; }
+
+/* ── cards ── */
+
+.tva .tvt-card { position: relative; display: inline-block; vertical-align: top; width: 236px; margin-right: 26px; padding: 0; text-align: left;
+  background: none; white-space: normal; }
+.tvt-card.is-wide { width: 420px; }
+.tvt-card.is-face { width: 180px; text-align: center; }
+.tvt-pic { position: relative; display: block; width: 236px; height: 354px; overflow: hidden; border-radius: 14px; background: #1c1f26; }
+.tvt-card.is-wide .tvt-pic { width: 420px; height: 236px; }
+.tvt-card.is-face .tvt-pic { width: 180px; height: 180px; border-radius: 50%; background: #2a3448; background: linear-gradient(145deg, #3a4a63, #1a2233); }
+.tvt-pic img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0;
+  -webkit-transition: opacity .25s cubic-bezier(.2, .8, .2, 1); transition: opacity .25s cubic-bezier(.2, .8, .2, 1); }
+.tvt-pic.is-in img { opacity: 1; }
+/* What stands where a picture is missing: the title, or a face's initials. */
+.tvt-ph { position: absolute; left: 0; top: 0; width: 100%; height: 100%; padding: 20px; -webkit-box-sizing: border-box; box-sizing: border-box;
+  display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-align: center; -webkit-align-items: center; align-items: center;
+  -webkit-box-pack: center; -webkit-justify-content: center; justify-content: center; text-align: center;
+  font-size: 26px; font-weight: 600; color: rgba(255, 255, 255, .74); overflow: hidden; }
+.tvt-card.is-face .tvt-ph { font-size: 60px; font-weight: 700; color: #fff; padding: 0; }
+.tvt-pic.is-in .tvt-ph { visibility: hidden; }
+.tvt-cap { display: block; margin-top: 14px; font-size: 25px; font-weight: 600; line-height: 1.25; color: rgba(255, 255, 255, .86);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tvt-sub { display: block; font-size: 22px; color: rgba(255, 255, 255, .74); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tvt-card.is-face .tvt-cap { white-space: normal; max-height: 62px; }
+
+/* The focus: the card grows, the ring sits on its picture, and a shadow layer fades in under it. */
+.tva .tvt-card.is-f { box-shadow: none; z-index: 2; -webkit-transform: scale(1.08); transform: scale(1.08); }
+.tva .tvt-card.is-f .tvt-pic { box-shadow: 0 0 0 3px #000, 0 0 0 7px #a6d2ff; }
+.tva .tvt-card.is-face.is-f { -webkit-transform: none; transform: none; }
+.tva .tvt-card.is-face.is-f .tvt-pic { -webkit-transform: scale(1.1); transform: scale(1.1); }
+.tvt-card.is-face .tvt-pic { -webkit-transition: -webkit-transform .2s cubic-bezier(.2, .8, .2, 1); transition: transform .2s cubic-bezier(.2, .8, .2, 1); }
+.tvt-card:before { content: ''; position: absolute; left: 6%; right: 6%; top: 30px; height: 300px; border-radius: 14px; opacity: 0;
+  box-shadow: 0 30px 60px -12px rgba(0, 0, 0, .85); -webkit-transition: opacity .2s; transition: opacity .2s; }
+.tvt-card.is-wide:before { height: 190px; }
+.tvt-card.is-face:before { display: none; }
+.tvt-card.is-f:before { opacity: 1; }
+.tvt-card.is-f .tvt-cap { color: #fff; }
+
+.tvt-tick { position: absolute; z-index: 1; right: 12px; top: 12px; width: 40px; height: 40px; border-radius: 50%; background: rgba(0, 0, 0, .7); }
+.tvt-tick:after { content: '\2713'; display: block; line-height: 40px; text-align: center; font-size: 24px; font-weight: 700; color: #30d158; }
+.tvt-next { position: absolute; z-index: 1; left: 14px; top: 14px; padding: 4px 14px; border-radius: 980px; font-size: 20px; font-weight: 700; color: #000; background: #a6d2ff; }
+.tvt-bar { position: absolute; z-index: 1; left: 20px; right: 20px; bottom: 16px; height: 6px; overflow: hidden; border-radius: 3px; background: rgba(255, 255, 255, .3); }
+.tvt-bar i { display: block; height: 100%; background: #2997ff; -webkit-transform-origin: 0 0; transform-origin: 0 0; }
+
+/* ── the season choice ── */
+
+.tvt-chips { margin-top: 34px; white-space: normal; }
+.tvx .tvt-chip { height: 64px; padding: 0 28px; margin: 0 8px 14px; font-size: 26px; color: #fff; background: rgba(255, 255, 255, .15); }
+.tvx .tvt-chip.is-on { background: rgba(41, 151, 255, .9); }
+.tvx .tvt-chip.is-on:before { content: '\2713  '; }
+.tvx .tvt-chip.is-f { background: #fff; color: #000; }
+.tvt-pick .tvx-btns { margin-top: 26px; }
+
+/* ── a person ── */
+
+.tvt-who { display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-align: center; -webkit-align-items: center; align-items: center;
+  padding: 190px 96px 0; min-height: 300px; -webkit-transition: opacity .25s; transition: opacity .25s;
+  -webkit-animation: tvt-rise .25s cubic-bezier(.2, .8, .2, 1) both; animation: tvt-rise .25s cubic-bezier(.2, .8, .2, 1) both; }
+.tvt-face { position: relative; display: block; -webkit-flex-shrink: 0; flex-shrink: 0; width: 280px; height: 280px; margin-right: 60px; overflow: hidden; border-radius: 50%;
+  background: #2a3448; background: linear-gradient(145deg, #3a4a63, #1a2233); }
+.tvt-face img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; -webkit-transition: opacity .25s; transition: opacity .25s; }
+.tvt-face.is-in img { opacity: 1; }
+.tvt-face.is-in .tvt-ph { visibility: hidden; }
+.tvt-face .tvt-ph { font-size: 110px; font-weight: 700; color: #fff; padding: 0; }
+.tvt-words { -webkit-box-flex: 1; -webkit-flex: 1; flex: 1; min-width: 0; max-width: 1200px; }
+.tvt-words .tvt-name { margin: 10px 0 10px; }
+.tvt-words .tvt-ov { -webkit-line-clamp: 2; max-height: 84px; }
+.tvt-who + .tvt-low { margin-top: 50px; }
+
+@-webkit-keyframes tvt-rise { from { opacity: 0; -webkit-transform: translateY(24px); } to { opacity: 1; -webkit-transform: none; } }
+@keyframes tvt-rise { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
+@-webkit-keyframes tvt-breathe { from { opacity: .5; } to { opacity: 1; } }
+@keyframes tvt-breathe { from { opacity: .5; } to { opacity: 1; } }
+
+@supports (--a: 0) {
+  .tvt-page { transition: transform var(--dur-slow) var(--ease-push); }
+  .tvt-track { transition: transform var(--dur-slow) var(--ease-out); }
+  .tvt-btn, .tvt-state, .tvx .tvt-chip { border-radius: var(--r-pill); }
+  .tva .tvt-card.is-f .tvt-pic { box-shadow: var(--g-ring); }
+  .tvt-kick, .tvt-meta, .tvt-ov { color: var(--g-t2); }
+  .tvt-sub, .tvt-wait { color: var(--g-t3); }
+  .tvt-next { background: var(--g-focus); }
+}
+
+/* ── reduced motion: no growth, no slide, only short fades ── */
+
+@media (prefers-reduced-motion: reduce) {
+  .tvt-page, .tvt-track { -webkit-transition: none; transition: none; }
+  .tvt-head, .tvt-who { -webkit-animation: tvx-fade .15s both; animation: tvx-fade .15s both; }
+  .tva .tvt-card.is-f, .tva .tvt-card.is-face.is-f .tvt-pic { -webkit-transform: none; transform: none; }
+  .tvt-bone { -webkit-animation: none; animation: none; }
+}
