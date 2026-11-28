@@ -2781,6 +2781,148 @@ const scenarios = {
   },
 };
 
+/* ── the TV app's Search (static/js/tv/search.js, keyboard.js) ── */
+
+const aCard = (title, more) => ({ ref: 'r-' + title, rating_key: null, title, year: 2024, kind: 'movie', poster: '/img/' + title, progress: null, state: null, ...more });
+
+// On Search, opened from its tab; what a phone typed comes on the poll from t.asked and t.typed.
+async function onSearch(answers = {}) {
+  const t = app();
+  t.answers.poll = () => ready({ search_asked: Boolean(t.asked), search_text: t.asked ? t.typed || null : null });
+  t.answers.me = { ok: true, capabilities: { ai: false } };
+  Object.assign(t.answers, answers);
+  t.run();
+  // The browser's focus is the app's document's, as in a page.
+  Object.defineProperty(t.win.document, 'activeElement', { get: () => t.appDoc.activeElement, set(v) { t.appDoc.activeElement = v; }, configurable: true });
+  await t.step(50);
+  t.appDoc.getElementById('tva-search').click();
+  await t.step(50);
+  t.field = () => t.appDoc.querySelector('.tv-search input');
+  t.searches = () => t.sent.filter((c) => c.path.indexOf('app/search') === 0).map((c) => c.path);
+  t.text = (sel) => [...t.appDoc.querySelectorAll(sel)].map((n) => n.textContent);
+  t.go = async (...keys) => { for (const k of keys) { t.key(k); await t.step(20); } };
+  t.input = async (value) => { t.field().value = value; t.field().listeners.input.forEach((fn) => fn({})); await t.step(5); };
+  return t;
+}
+
+const SEARCH = {
+  // The tab opens Search on its field, which takes the browser's focus only on OK.
+  async opens() {
+    const t = await onSearch();
+    const f = t.field();
+    const shelf = t.appDoc.getElementById('tva-screens').children;
+    const out = { tab: t.appDoc.getElementById('tva-search').getAttribute('hidden'), top: t.top(), shown: shelf[shelf.length - 1].className, onField: t.win.TV.focus.current() === f,
+      inputmode: f.getAttribute('inputmode'), type: f.getAttribute('type'), heldBefore: t.appDoc.activeElement === f };
+    t.key(OK);
+    await t.step(20);
+    out.heldAfter = t.appDoc.activeElement === f;
+    await t.go(DOWN);
+    out.letGo = t.appDoc.activeElement !== f;
+    out.focused = t.win.TV.focus.current().textContent;
+    return out;
+  },
+  // The keyboard types: the library is asked at each key, TMDB once typing rests on three characters.
+  async keyboard() {
+    const t = await onSearch({
+      'app/search?q=a&only=library': { library: [aCard('Alpha')], elsewhere: [] },
+      'app/search?q=ab&only=library': { library: [aCard('Abba')], elsewhere: [] },
+      'app/search?q=abc&only=library': { library: [aCard('Abc')], elsewhere: [] },
+      'app/search?q=abc': { library: [aCard('Abc')], elsewhere: [aCard('Abcde'), aCard('Abcdef')] },
+    });
+    await t.go(DOWN);
+    t.key(OK); await t.step(100);
+    await t.go(RIGHT);
+    t.key(OK); await t.step(100);
+    await t.go(RIGHT);
+    t.key(OK); await t.step(100);
+    const typed = { value: t.field().value, searches: t.searches() };
+    await t.step(600);
+    const out = { typed, searches: t.searches(), rows: t.text('.tv-sr-h'), cards: t.text('.tv-sc-t') };
+    // Right off the end of the keys goes to the results, and left comes back to the key it left.
+    await t.go(RIGHT, RIGHT, RIGHT, RIGHT);
+    out.crossed = t.win.TV.focus.current().className;
+    await t.go(LEFT);
+    out.back = t.win.TV.focus.current().textContent;
+    // Delete, then Clear.
+    // Down to the last line (its first key, as the fake page has no layout), then Delete.
+    await t.go(DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, RIGHT);
+    t.key(OK); await t.step(20);
+    out.deleted = t.field().value;
+    await t.go(RIGHT);
+    t.key(OK); await t.step(20);
+    out.cleared = { value: t.field().value, rows: t.text('.tv-sr-h') };
+    out.errors = t.errors;
+    return out;
+  },
+  // Words dictated into the field search as they come; Enter asks TMDB at once and lets the field go.
+  async dictated() {
+    const t = await onSearch({ 'app/search?q=dune&only=library': { library: [], elsewhere: [] }, 'app/search?q=dune': { library: [], elsewhere: [aCard('Dune')] } });
+    t.key(OK);
+    await t.step(20);
+    await t.input('dune');
+    const before = t.searches();
+    t.press(OK, { target: t.field() });
+    await t.step(20);
+    return { before, after: t.searches(), held: t.appDoc.activeElement === t.field(), cards: t.text('.tv-sc-t') };
+  },
+  // "Type on your phone": the TV asks, a phone's words show as they come, and it stops as Search goes.
+  async phone() {
+    const t = await onSearch({ 'search-ask': { ok: true, search_asked: true }, 'app/search?q=ali&only=library': { library: [], elsewhere: [] } });
+    const phone = t.appDoc.querySelector('.tv-s-btn');
+    phone.click();
+    await t.step(20);
+    const asked = { body: t.last('search-ask').body, label: phone.textContent };
+    t.asked = true;
+    t.typed = 'ali';
+    await t.step(1100);
+    const typed = { value: t.field().value, searches: t.searches() };
+    // It runs out on the server: the TV stops saying it asks.
+    t.asked = false;
+    await t.step(1100);
+    const ranOut = phone.textContent;
+    phone.click();
+    await t.step(20);
+    t.key(BACK);
+    await t.step(400);
+    return { asked, typed, ranOut, top: t.top(), stopped: t.last('search-ask').body };
+  },
+  // The AI row shows where this TV may ask, and its answer, made in a run, comes as a row.
+  async ai() {
+    const t = await onSearch({
+      me: { ok: true, capabilities: { ai: true } },
+      'app/search?q=space%20films&only=library': { library: [], elsewhere: [] },
+      'app/search?q=space%20films': { library: [], elsewhere: [] },
+      'app/ask': [202, { ok: true, status: 'running', run_id: 5 }],
+      'app/ask/5': { ok: true, status: 'done', owned: [aCard('Moon')], others: [aCard('<b>Solaris</b>')] },
+    });
+    const hidden = t.appDoc.querySelector('.tv-ask').getAttribute('hidden') !== null;
+    await t.input('space films');
+    const ask = t.appDoc.querySelector('.tv-ask');
+    const shown = { hidden: ask.getAttribute('hidden') !== null, words: ask.textContent };
+    ask.click();
+    await t.step(2000);
+    return { hidden, shown, asked: t.last('app/ask').body, rows: t.text('.tv-sr-h'), cards: t.text('.tv-sc-t'), errors: t.errors };
+  },
+  // A row brought up under the top bar takes the rows above it away, rather than show them cut off.
+  async lifts() {
+    const t = await onSearch({
+      'app/search?q=abc&only=library': { library: [aCard('Abc')], elsewhere: [] },
+      'app/search?q=abc': { library: [aCard('Abc')], elsewhere: [aCard('Abcde')] },
+    });
+    await t.input('abc');
+    await t.step(700);
+    const [first, second] = t.appDoc.querySelectorAll('.tv-sr');
+    const place = (n, top) => Object.defineProperties(n, { offsetTop: { value: top }, offsetHeight: { value: 540 } });
+    place(first, 40);
+    place(second, 600);
+    t.win.TV.focus.to(second.querySelector('[data-f]'));
+    const past = () => [first, second].map((n) => n.classList.contains('is-past'));
+    const lifted = past();
+    t.win.TV.focus.to(first.querySelector('[data-f]'));
+    return { lifted, back: past() };
+  },
+};
+scenarios.search = (name, arg) => SEARCH[name](arg);
 /* ── the TV app's people: Who's watching, the avatar menu, Settings, leaving the app ── */
 
 const AMY = { id: 1, name: 'amy', avatar: '/api/tv/device/avatar/1/k1' };

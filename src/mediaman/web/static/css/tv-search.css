@@ -1,1 +1,96 @@
-/* The TV app: search. */
+/* The TV app: search. The field, its keyboard and "Type on your phone" on the left; the AI row and
+   the results on the right. Nothing here blurs, since results scroll. The floor is tv-app.css's. */
+
+.tv-s-left { position: absolute; left: 96px; top: 172px; width: 690px; }
+.tv-s-right { position: absolute; left: 860px; right: 0; top: 160px; bottom: 0; overflow: hidden; }
+.tv-s-results { padding: 12px 0 0 24px;
+  -webkit-transition: -webkit-transform .25s cubic-bezier(.2, .8, .2, 1); transition: transform .25s cubic-bezier(.2, .8, .2, 1); }
+
+/* ── the field ── */
+
+.tv-s-field input { display: block; width: 690px; height: 96px; margin: 0; padding: 0 30px 0 80px; border: 0; border-radius: 26px; outline: none;
+  background: #1c1c20 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5' fill='none' stroke='%23bdbdc2' stroke-width='2.4'/%3E%3Cpath d='M15.5 15.5L21 21' stroke='%23bdbdc2' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat 28px 50%;
+  background-size: 34px 34px; box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .14);
+  color: #fff; font-family: inherit; font-size: 36px; font-weight: 600; -webkit-appearance: none; appearance: none; }
+.tv-s-field input::-webkit-input-placeholder { color: rgba(255, 255, 255, .74); font-weight: 500; }
+.tv-s-field input::placeholder { color: rgba(255, 255, 255, .74); font-weight: 500; }
+.tv-s-field input::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }
+.tva .tv-s-field input.is-f { -webkit-transform: scale(1.02); transform: scale(1.02); }
+.tv-s-field input:focus { box-shadow: inset 0 0 0 3px #a6d2ff; }
+.tva .tv-s-field input.is-f:focus { box-shadow: 0 0 0 3px #000, 0 0 0 7px #a6d2ff; }
+
+.tv-s-hint { margin: 14px 4px 0; font-size: 24px; line-height: 1.3; color: rgba(255, 255, 255, .74); }
+.tv-s-phone { margin-top: 18px; }
+
+/* ── the keyboard: six keys a line, the last with Space, Delete and Clear ── */
+
+.tv-kb { margin-top: 26px; }
+.tv-kb-line { display: -webkit-box; display: -webkit-flex; display: flex; margin-bottom: 10px; }
+/* .tva's buttons have no margin: these keep theirs. */
+.tva .tv-k { width: 106px; height: 82px; padding: 0; margin-right: 10px; border-radius: 16px; background: #1c1c20; color: #e8e8ec;
+  font-size: 34px; font-weight: 600; }
+.tva .tv-k:last-child { margin-right: 0; }
+.tv-k.is-word { font-size: 26px; }
+.tv-k.is-w2 { width: 222px; }
+.tv-k.is-w3 { width: 338px; }
+.tv-k:active { -webkit-transform: scale(.94); transform: scale(.94); }
+.tva .tv-k.is-f { background: #fff; color: #000; position: relative; z-index: 2; -webkit-transform: scale(1.1); transform: scale(1.1); }
+
+.tv-s-alt { margin-top: 14px; }
+.tv-s-btn { height: 72px; padding: 0 30px; border-radius: 980px; background: #1c1c20; font-size: 26px; font-weight: 600; }
+.tva .tv-s-btn.is-f { background: #fff; color: #000; }
+
+/* ── the AI row ── */
+
+.tv-ask-row { margin-bottom: 30px; }
+.tv-ask { display: block; width: 964px; height: 100px; padding: 0 34px; border-radius: 26px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: 30px; background: #2a1e33; box-shadow: inset 0 0 0 2px rgba(191, 90, 242, .4); }
+.tv-ask[hidden] { display: none; }
+.tv-ask-lead { font-weight: 700; color: #e3c6ff; margin-right: 14px; }
+.tv-ask-q { color: rgba(255, 255, 255, .86); }
+.tva .tv-ask.is-f { -webkit-transform: scale(1.02); transform: scale(1.02); box-shadow: inset 0 0 0 2px rgba(191, 90, 242, .6), 0 0 0 3px #000, 0 0 0 7px #a6d2ff; }
+.tv-ask.is-busy .tv-ask-lead { -webkit-animation: tv-think 1.2s ease-in-out infinite; animation: tv-think 1.2s ease-in-out infinite; }
+.tv-ask.is-busy .tv-ask-lead:after { content: ' thinking…'; font-weight: 500; }
+
+/* ── results ── */
+
+.tv-s-results > * { -webkit-transition: opacity .25s; transition: opacity .25s; }
+.tv-s-results > .is-past { opacity: 0; }
+.tv-s-note { margin: 0 96px 30px 0; font-size: 30px; line-height: 1.35; color: rgba(255, 255, 255, .74); }
+.tv-sr { margin-bottom: 26px; -webkit-animation: tv-rise .25s cubic-bezier(.2, .8, .2, 1) backwards; animation: tv-rise .25s cubic-bezier(.2, .8, .2, 1) backwards; }
+.tv-sr-h { margin: 0 0 18px; font-size: 40px; font-weight: 700; }
+.tv-sr-track { white-space: nowrap; -webkit-transition: -webkit-transform .25s cubic-bezier(.2, .8, .2, 1); transition: transform .25s cubic-bezier(.2, .8, .2, 1); }
+.tva .tv-sc { display: inline-block; vertical-align: top; width: 240px; margin-right: 24px; padding: 0; background: none; text-align: left; white-space: normal; }
+.tv-sc-pic { position: relative; display: block; width: 240px; height: 360px; overflow: hidden; border-radius: 18px; background: #1c1c20; }
+.tv-sc-pic img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+/* Under the picture: the title, which shows where the picture is broken or missing. */
+.tv-sc-alt { position: absolute; left: 20px; right: 20px; top: 50%; -webkit-transform: translateY(-50%); transform: translateY(-50%);
+  font-size: 26px; font-weight: 600; text-align: center; color: rgba(255, 255, 255, .74); overflow: hidden; max-height: 136px; }
+.tv-sc-tag { position: absolute; left: 12px; bottom: 12px; padding: 4px 14px; border-radius: 980px; background: rgba(28, 28, 32, .94); font-size: 24px; font-weight: 600; }
+.tv-sc-t { display: block; margin-top: 26px; font-size: 26px; font-weight: 600; line-height: 1.25; max-height: 65px; overflow: hidden;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.tv-sc-y { display: block; margin-top: 4px; font-size: 24px; color: rgba(255, 255, 255, .74); }
+.tva .tv-sc.is-f { box-shadow: none; -webkit-transform: none; transform: none; }
+.tva .tv-sc.is-f .tv-sc-pic { box-shadow: 0 0 0 3px #000, 0 0 0 7px #a6d2ff; -webkit-transform: scale(1.08); transform: scale(1.08); }
+.tv-sc-pic { -webkit-transition: -webkit-transform .2s cubic-bezier(.2, .8, .2, 1); transition: transform .2s cubic-bezier(.2, .8, .2, 1); }
+
+@-webkit-keyframes tv-rise { from { opacity: 0; -webkit-transform: translateY(24px); } to { opacity: 1; -webkit-transform: none; } }
+@keyframes tv-rise { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
+@-webkit-keyframes tv-think { 50% { opacity: .5; } }
+@keyframes tv-think { 50% { opacity: .5; } }
+
+@supports (--a: 0) {
+  .tv-s-results, .tv-sr-track { transition: transform var(--dur-slow) var(--ease-out); }
+  .tv-sc-pic { transition: transform var(--dur) var(--ease-out); }
+  .tv-s-field input::placeholder, .tv-s-hint, .tv-s-note, .tv-sc-alt, .tv-sc-y { color: var(--g-t3); }
+  .tv-ask-q { color: var(--g-t2); }
+  .tv-s-btn { border-radius: var(--r-pill); }
+  .tva .tv-s-field input.is-f:focus, .tva .tv-sc.is-f .tv-sc-pic { box-shadow: var(--g-ring); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tv-s-results, .tv-s-results > *, .tv-sr-track, .tv-sc-pic { -webkit-transition: none; transition: none; }
+  .tv-sr { -webkit-animation: tvx-fade .15s backwards; animation: tvx-fade .15s backwards; }
+  .tva .tv-k.is-f, .tva .tv-sc.is-f .tv-sc-pic, .tva .tv-ask.is-f, .tva .tv-s-field input.is-f, .tv-k:active { -webkit-transform: none; transform: none; }
+  .tv-ask.is-busy .tv-ask-lead { -webkit-animation: none; animation: none; }
+}
