@@ -17,8 +17,8 @@ from mediaman.services.media_meta.plex_watch import PlexWatch
 from mediaman.services.rate_limit import ActionRateLimiter
 from mediaman.web.auth import tv_viewer
 from mediaman.web.repository.watch_progress import save_progress
+from mediaman.web.routes import poster, tv_app
 from mediaman.web.routes import tv as tv_routes
-from mediaman.web.routes import tv_app
 from mediaman.web.routes.search import download
 from mediaman.web.routes.users.sessions import router as sessions_router
 from mediaman.web.routes.watch import stream_api
@@ -103,6 +103,16 @@ def _watched_part(conn, user, key):
         played_s=1200,
         now=now_utc() - timedelta(minutes=10),
     )
+
+
+class _Request:
+    def __init__(self, app):
+        self.app = app
+
+
+def _held(tv):
+    """The TV as the routes see it."""
+    return tv_app.repo.find_by_token(tv_app.get_db(), tv_viewer.hash_token(tv.token))
 
 
 # ── refusals ──
@@ -221,25 +231,56 @@ def test_a_title_comes_with_none_of_the_sites_own_picture_addresses(tv, home, li
     assert any(s.startswith(f"/api/tv/device/img/{home}/") for s in strings)
 
 
-def test_tmdb_pictures_are_given_at_a_size_the_tv_may_load(tv, home, app):
-    held = tv_app.repo.find_by_token(
-        tv_app.get_db(), tv_viewer.hash_token(tv.token)
-    )  # the TV as the routes see it
-    request = type("R", (), {"app": app})()
+def test_tmdb_pictures_are_given_at_a_size_the_tv_may_load_and_plex_backdrops_as_art(tv, home, app):
     shown = tv_app._pictures(
-        request,
-        held,
+        _Request(app),
+        _held(tv),
         {
             "backdrop_url": "https://image.tmdb.org/t/p/original/a.jpg",
             "poster_url": "/api/watch/img/tmdb/w300/b.jpg",
             "profile_url": "https://elsewhere.example/c.jpg",
             "href": "/watch/movie/101",
+            "art_url": "/api/poster/101?kind=art",
+            "photo_url": "/api/poster/101?kind=art&source=tmdb",
         },
     )
+    assert f"/api/tv/device/img/{home}/plex-art/101?k=" in shown["art_url"]
+    # A page told to leave Plex's backdrop out gets none from the TV either.
+    assert shown["photo_url"] is None
     assert "/tmdb-w1280/a.jpg?" in shown["backdrop_url"]
     assert "/tmdb-w342/b.jpg?" in shown["poster_url"]
     assert shown["profile_url"] is None
     assert shown["href"] == "/watch/movie/101"
+
+
+def _plex_has_art(monkeypatch, tmp_path):
+    monkeypatch.setattr(poster, "_get_cache_dir", lambda data_dir: tmp_path)
+    monkeypatch.setattr(
+        poster, "_fetch_plex_art", lambda conn, key, base, token: (b"art", "image/jpeg")
+    )
+
+
+def test_a_library_cards_backdrop_is_plexs_art_served_to_the_tv_alone(
+    tv, home, library, conn, monkeypatch, tmp_path
+):
+    _plex_has_art(monkeypatch, tmp_path)
+    insert_media_item(conn, id="901", plex_rating_key="901", title="Elsewhere", plex_library_id=9)
+    conn.commit()
+    card = tv.get("app/row/movies").json()["items"][0]
+    resp = tv.client.get(card["backdrop"])
+    assert (resp.status_code, resp.content) == (200, b"art")
+    assert resp.headers["Cache-Control"] == "private, max-age=86400"
+    key = card["ref"].partition("-")[2]
+    assert tv.client.get(card["backdrop"].replace(f"/{key}?", "/901?")).status_code == 404
+    elsewhere = tv_viewer.img_url(_Request(tv.client.app), _held(tv), "plex-art", "901")
+    # A title outside the scanned libraries has no backdrop, even at an address made for it.
+    resp = tv.client.get(elsewhere)
+    assert resp.status_code == 404 and not resp.content
+
+
+def test_a_library_title_without_a_tmdb_backdrop_gets_plexs(tv, home, library):
+    title = tv.get("app/title/movie-101").json()
+    assert title["backdrop_url"].startswith(f"/api/tv/device/img/{home}/plex-art/101?k=")
 
 
 # ── keep ──

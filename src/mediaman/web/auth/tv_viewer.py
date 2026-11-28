@@ -38,9 +38,11 @@ PLAYS = ActionRateLimiter(max_in_window=30, window_seconds=60)
 REQUESTS = ActionRateLimiter(max_in_window=10, window_seconds=60)
 IMAGES = ActionRateLimiter(max_in_window=900, window_seconds=60)
 
-#: The kinds of picture a TV is given addresses for, and what names one: a Plex rating key, or a
-#: TMDB file name at the size the kind says.
-IMG_KINDS = frozenset({"plex", "tmdb-w185", "tmdb-w342", "tmdb-w500", "tmdb-w780", "tmdb-w1280"})
+#: The kinds of picture a TV is given addresses for, and what names one: a Plex rating key (its
+#: poster, or with "plex-art" its wide backdrop), or a TMDB file name at the size the kind says.
+IMG_KINDS = frozenset(
+    {"plex", "plex-art", "tmdb-w185", "tmdb-w342", "tmdb-w500", "tmdb-w780", "tmdb-w1280"}
+)
 
 #: Device routes that act as the TV alone, with no person's rights.
 TV_ONLY: frozenset[tuple[str, str]] = frozenset(
@@ -68,6 +70,7 @@ VIEWER_TWINS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
     ("POST", "/api/tv/device/search-ask"): (("POST", "/api/tvs/{tv_id}/search"),),
     ("GET", "/api/tv/device/img/{tv_id}/{kind}/{ref}"): (
         ("GET", "/api/watch/thumb/{rating_key}"),
+        ("GET", "/api/poster/{rating_key}"),
         ("GET", "/api/watch/img/tmdb/{size}/{name}"),
     ),
     ("GET", "/api/tv/device/app/home"): (
