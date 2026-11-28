@@ -1528,7 +1528,7 @@ const scenarios = {
   async loud_switch(p) {
     const sw = await loudPlays(p, false);
     const out = { shown: !!sw };
-    if (!sw) return out;
+    if (!sw) return Object.assign(out, { note: chooserState(p).note });
     out.before = { checked: sw.getAttribute('aria-checked'), heard: p.win.audio.heard() };
     const flip = async () => {
       p.win.audio.pressed = true;
@@ -1556,6 +1556,19 @@ const scenarios = {
     await settle();
     out.afterPress = p.win.audio.heard();
     return out;
+  },
+
+  /* Reduce loud sounds in the chooser while AirPlay ('tvs') or Google Cast ('cast') plays the
+     title, for a person who keeps it on. */
+  async away_loud(p) {
+    p.replies[0] = answer('best', TRACKS);
+    p.held.tracks = { remembered: false, remembered_subtitle_choice: null, defaults: { audio_lang: null, subtitle_lang: null, reduce_loud: true } };
+    await streamPlays(p, 30);
+    await settle();
+    if (p.win.serverPlays === 'tvs') await airPlays(p);
+    else await castPlays(p, true);
+    click(p.q('[data-tracks]').querySelector('[data-av-btn]'));
+    return { switch: !!box(p).querySelector('[data-av-loud]'), note: chooserState(p).note };
   },
 
   /* Switch quality while playing; the new stream starts and plays. */
@@ -7697,8 +7710,9 @@ function introState(p) {
   const [file, name, reduced, serverPlays] = process.argv.slice(2);
   const saved = reduced && reduced[0] === '{' ? JSON.parse(reduced) : null;
   const elsewhere = /^away_/.test(name) ? elsewhereOf(serverPlays) : null;
-  more = /^languages_/.test(name) ? ['watch/languages.js'] : /^loud_/.test(name) ? ['watch/loudness.js'] : [];
-  audioOf = /^loud_/.test(name) ? fakeAudio(serverPlays) : null;
+  const loudness = /(^|_)loud(_|$)/.test(name);
+  more = /^languages_/.test(name) ? ['watch/languages.js'] : loudness ? ['watch/loudness.js'] : [];
+  audioOf = loudness ? fakeAudio(serverPlays) : null;
   browserOf = BROWSERS[name.split('_')[0]] || null;
   const p = boot(fs.readFileSync(file, 'utf8'), reduced === 'reduced', saved, serverPlays, null, elsewhere);
   p.elsewhere = elsewhere;
