@@ -52,10 +52,15 @@
     return [name, more.join(' · ')];
   }
 
-  /* "Maren’s", from the person's display name where there is one, else their username. */
-  function whose(person) {
+  /* A person as the TV names them: their display name where there is one, else their username,
+     capitalised. */
+  function named(person) {
     var name = String(person.display_name || person.name);
-    return name.charAt(0).toUpperCase() + name.slice(1) + (/s$/i.test(name) ? '’' : '’s');
+    return name.charAt(0).toUpperCase() + name.slice(1);
+  }
+  function whose(person) {
+    var name = named(person);
+    return name + (/s$/i.test(name) ? '’' : '’s');
   }
 
   TV.tracks = {
@@ -231,7 +236,7 @@
     lastVia = play.via || null;
     // What the TV started, or what goes on from the same phone, needs no word.
     if (play.via === 'tv' || !play.by || !TV.toast || !(browsing || was === 'tv')) return;
-    TV.toast('<b>' + TV.esc(play.by) + '</b> sent <em>' + TV.esc(play.title) + '</em> from their phone', true);
+    TV.toast('<b>' + TV.esc(named({ name: play.by })) + '</b> sent <em>' + TV.esc(play.title) + '</em> from their phone', true);
   }
 
   if (window.MMTV) {
