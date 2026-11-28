@@ -24,18 +24,20 @@ def _reset_poster_module_state():
     """Reset poster.py module-level state between tests so suite
     ordering does not cause spurious failures (cache dir, GC counter,
     public-IP rate limiter)."""
-    from mediaman.services.rate_limit.instances import POSTER_PUBLIC_LIMITER
+    from mediaman.services.rate_limit.instances import POSTER_PUBLIC_LIMITER, POSTER_SIGNED_LIMITER
     from mediaman.web.routes.poster import cache as cache_mod
     from mediaman.web.routes.poster import fetch as fetch_mod
 
     cache_mod._cache_dir = None
     cache_mod._cache_gc_counter = 0
     POSTER_PUBLIC_LIMITER.reset()
+    POSTER_SIGNED_LIMITER.reset()
     fetch_mod._MISSING_POSTERS.clear()
     yield
     cache_mod._cache_dir = None
     cache_mod._cache_gc_counter = 0
     POSTER_PUBLIC_LIMITER.reset()
+    POSTER_SIGNED_LIMITER.reset()
     fetch_mod._MISSING_POSTERS.clear()
 
 
@@ -739,32 +741,40 @@ class TestPosterPublicRateLimit:
         cache_mod._cache_dir = None
         return TestClient(app), POSTER_PUBLIC_LIMITER
 
-    def test_unauthenticated_requests_within_allowance_succeed(self, tmp_path):
-        """First 60 requests (the documented allowance) must all return 200."""
+    def test_a_mail_opened_again_and_again_keeps_its_signed_posters(self, tmp_path):
+        """Well past the unsigned allowance of 60 a minute, signed posters are still served."""
         from mediaman.web.routes.poster import sign_poster_url
 
         client, _ = self._setup(tmp_path)
         signed = sign_poster_url("12345", self._KEY)
 
-        for i in range(60):
+        for i in range(100):
             r = client.get(signed)
-            assert r.status_code == 200, f"Request {i + 1}/60 expected 200 but got {r.status_code}"
+            assert r.status_code == 200, f"Request {i + 1} expected 200 but got {r.status_code}"
 
-    def test_unauthenticated_request_beyond_allowance_is_throttled(self, tmp_path):
-        """Request 61 (first beyond the 60/min cap) must return 429."""
-        from mediaman.web.routes.poster import sign_poster_url
-
+    def test_requests_without_a_valid_signature_beyond_allowance_are_throttled(self, tmp_path):
+        """Request 61 without a valid signature (first beyond the 60/min cap) returns 429."""
         client, _ = self._setup(tmp_path)
-        signed = sign_poster_url("12345", self._KEY)
 
         for i in range(60):
-            r = client.get(signed)
-            assert r.status_code == 200, (
-                f"Setup request {i + 1}/60 expected 200 but got {r.status_code}"
+            r = client.get("/api/poster/12345?sig=AAAAAAAA")
+            assert r.status_code == 401, (
+                f"Setup request {i + 1}/60 expected 401 but got {r.status_code}"
             )
 
-        r = client.get(signed)
-        assert r.status_code == 429
+        assert client.get("/api/poster/12345?sig=AAAAAAAA").status_code == 429
+        assert client.get("/api/poster/12345").status_code == 429
+
+    def test_signed_requests_beyond_their_own_allowance_are_throttled(self, tmp_path, monkeypatch):
+        from mediaman.services.rate_limit import RateLimiter
+        from mediaman.web.routes import poster as poster_mod
+        from mediaman.web.routes.poster import sign_poster_url
+
+        client, _ = self._setup(tmp_path)
+        monkeypatch.setattr(poster_mod, "_POSTER_SIGNED_LIMITER", RateLimiter(max_attempts=3))
+        signed = sign_poster_url("12345", self._KEY)
+
+        assert [client.get(signed).status_code for _ in range(4)] == [200, 200, 200, 429]
 
     def test_admin_bypasses_ip_cap(self, tmp_path):
         client, _ = self._setup(tmp_path)

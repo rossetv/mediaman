@@ -365,3 +365,40 @@ class TestFailedNzbgetPollStillDiffsArrEntries:
         assert self._poll([], [nzb]) == []
         assert self._poll([], []) == [nzb]
         assert self._poll([], []) == []
+
+
+def test_a_hung_nzbget_holds_back_no_reading_of_radarr_or_sonarr():
+    """NZBGet answers only once the arr queues have been read: read before them, it never would."""
+    import threading
+    from unittest.mock import MagicMock, patch
+
+    import mediaman.services.downloads.download_queue as dq
+    from mediaman.services.downloads.nzbget import NzbgetError
+
+    arr_read = threading.Event()
+
+    def hung_status():
+        if not arr_read.wait(timeout=2):
+            raise NzbgetError("NZBGet did not answer")
+        return {}
+
+    def read_arr(*_args, **_kwargs):
+        arr_read.set()
+        return FetchResult()
+
+    client = MagicMock()
+    client.get_status.side_effect = hung_status
+    client.get_queue.return_value = []
+    dq._reset_previous_queue()
+    with (
+        patch.object(dq, "fetch_arr_queue_result", side_effect=read_arr),
+        patch.object(dq, "_arr_base_urls", return_value={}),
+        patch.object(dq, "build_nzbget_from_db", return_value=client),
+        patch.object(dq, "_enrich_with_tmdb_ids"),
+        patch.object(dq, "record_verified_completions"),
+        patch.object(dq, "fetch_and_sync_recent_downloads", return_value=[]),
+    ):
+        answer = dq.build_downloads_response(MagicMock(), "k")
+    dq._reset_previous_queue()
+
+    assert answer["unreachable"] == []

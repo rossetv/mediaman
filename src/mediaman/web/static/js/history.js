@@ -55,19 +55,19 @@
     delete_awaiting_scan: ['waits to delete', 'scan', 'i-clock'],
     dry_run_skip: ['in a dry run, skipped', 'scan', 'i-rotate-right'],
     media_missing: ['could not find', 'scan', 'i-magnifying-glass'],
-    unmonitor_skipped: ['did not stop monitoring', 'scan', 'i-rotate-right'],
+    unmonitor_skipped: ['left', 'scan', 'i-rotate-right', 'monitored: Sonarr/Radarr may download it again'],
     library_left_out: ['did not scan', 'bad', 'i-triangle-exclamation']
   };
   /* A security event: what a person did, as a verb. What is not here reads by its label. */
   var DEEDS = {
-    'login.success': 'signed in', logout: 'signed out', 'user.created': 'added the user',
+    'login.success': 'signed in', logout: 'signed out', 'user.created': 'added',
     'user.deleted': 'deleted the user', 'user.role_changed': 'changed a role:',
     'user.email_updated': 'changed an email address', 'user.unlocked': 'unlocked a user',
     'password.changed': 'changed a password', 'password.force_changed': 'changed a password',
-    'reauth.granted': 'confirmed a password', 'reauth.failed': 'failed to confirm a password',
+    'reauth.granted': 'entered their password again', 'reauth.failed': 'failed to confirm a password',
     'session.revoke_one': 'signed out a device', 'session.revoke_all': 'ended all sessions',
     'settings.write': 'changed settings', 'scan.triggered': 'started a scan',
-    'scan.cleared': 'cleared a scan', 'library.sync': 'synced the library',
+    'scan.cleared': 'cleared the leaving list', 'library.sync': 'synced the library',
     'newsletter.sent': 'sent the newsletter', 'subscriber.added': 'added a subscriber',
     'subscriber.removed': 'removed a subscriber', 'plex.linked': 'linked Plex',
     'plex.unlinked': 'unlinked Plex', 'plex.link_started': 'began to link Plex',
@@ -383,11 +383,14 @@
         }
         if (!deed) out.label = item.line_title;
         else if (NAMED.indexOf(event) >= 0 && item.summary) { out.object = item.summary; out.sub = ''; }
+        var role = event === 'user.created' && /^(.*) \((\w+)\)$/.exec(item.summary);
+        if (role) { out.object = role[1]; out.after = 'as ' + (/^[aeiou]/.test(role[2]) ? 'an ' : 'a ') + role[2]; }
       } else if (act) {
         out.verb = act[0];
         out.kind = act[1];
         if (item.space_impact && out.sub === item.space_impact) out.sub += ' freed';
         out.icon = act[2];
+        out.after = act[3];
         if (item.action.indexOf('delete_root') === 0) out.object = 'delete folder';
       }
       return out;
@@ -414,6 +417,7 @@
       if (what.label) put(marked(data.admin ? 'span' : 'b', data.admin ? '· ' + what.label : what.label));
       else if (what.verb) put(marked(data.admin || what.object ? 'span' : 'b', data.admin ? what.verb : cap(what.verb)));
       if (what.object) put(marked('b', what.object));
+      if (what.after) put(marked('span', what.after));
       return line;
     }
 
@@ -547,7 +551,7 @@
       }
       if (!lastRow) return;
       var at = momentOf(lastRow);
-      more.appendChild(el('p', 'hx-end', filtered() || !at ? 'That is every match.' : 'That is everything, back to ' +
+      more.appendChild(el('p', 'hx-end', filtered() || !at ? 'That is every match.' : dayName(at)[0] === 'Today' ? 'That is everything.' : 'That is everything, back to ' +
         at.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) + '.'));
     }
 

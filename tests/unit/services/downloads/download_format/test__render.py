@@ -57,35 +57,30 @@ class TestBuildItem:
 
 
 class TestBuildEpisodeSummary:
-    def test_all_ready(self):
-        eps = [{"state": "ready"}, {"state": "ready"}]
-        result = build_episode_summary(eps)
-        assert "2 of 2 episodes ready" in result
+    def test_episodes_waiting_to_import_are_said_to_be_importing_not_ready(self):
+        eps = [{"state": "almost_ready"}, {"state": "almost_ready"}]
+        assert build_episode_summary(eps) == "2 episodes importing"
 
     def test_one_episode_is_one_episode(self):
-        assert build_episode_summary([{"state": "ready"}]) == "1 of 1 episode ready"
+        assert build_episode_summary([{"state": "almost_ready"}]) == "1 episode importing"
 
     def test_mixed_states(self):
         eps = [
-            {"state": "ready"},
+            {"state": "almost_ready"},
             {"state": "downloading"},
             {"state": "queued"},
             {"state": "searching"},
         ]
-        result = build_episode_summary(eps)
-        assert "1 of 4 episodes ready" in result
-        assert "downloading" in result
-        assert "queued" in result
-        assert "searching" in result
+        assert build_episode_summary(eps) == (
+            "1 episode importing · 1 episode downloading · 1 queued · 1 searching"
+        )
 
     def test_empty_episodes_returns_empty_string(self):
         assert build_episode_summary([]) == ""
 
     def test_all_searching(self):
         eps = [{"state": "searching"}, {"state": "searching"}]
-        result = build_episode_summary(eps)
-        assert "searching" in result
-        assert "ready" not in result
+        assert build_episode_summary(eps) == "2 searching"
 
     @pytest.mark.parametrize(
         ("count", "said"), [(1, "1 episode downloading"), (3, "3 episodes downloading")]
@@ -98,13 +93,8 @@ class TestBuildEpisodeSummary:
         assert build_episode_summary([{"state": "needs_attention"}] * count) == ""
 
     def test_some_that_need_attention_are_counted(self):
-        eps = [{"state": "ready"}, {"state": "needs_attention"}]
-        assert build_episode_summary(eps) == "1 of 2 episodes ready · 1 needs attention"
-
-    def test_parts_joined_by_separator(self):
-        eps = [{"state": "ready"}, {"state": "downloading"}]
-        result = build_episode_summary(eps)
-        assert " · " in result
+        eps = [{"state": "almost_ready"}, {"state": "needs_attention"}]
+        assert build_episode_summary(eps) == "1 episode importing · 1 needs attention"
 
 
 class TestSelectHero:
