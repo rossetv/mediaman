@@ -11,9 +11,7 @@ HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
 
 
 def _run(scenario: str):
-    result = run_node(
-        HARNESS, "search", scenario, node_args=("--expose-internals",), timeout=60
-    )
+    result = run_node(HARNESS, "search", scenario, node_args=("--expose-internals",), timeout=60)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
 
