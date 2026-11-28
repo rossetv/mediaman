@@ -9,6 +9,11 @@
   <link rel="icon" type="image/svg+xml" href="/static/icons/favicon.svg?v={{ static_v }}">
   <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png?v={{ static_v }}">
   <link rel="stylesheet" href="/static/css/tv.css?v={{ static_v }}">
+  <link rel="stylesheet" href="/static/css/tv-app.css?v={{ static_v }}">
+  <link rel="stylesheet" href="/static/css/tv-rows.css?v={{ static_v }}">
+  <link rel="stylesheet" href="/static/css/tv-title.css?v={{ static_v }}">
+  <link rel="stylesheet" href="/static/css/tv-search.css?v={{ static_v }}">
+  <link rel="stylesheet" href="/static/css/tv-people.css?v={{ static_v }}">
 </head>
 <body data-base="{{ base_url }}" data-v="{{ static_v }}" data-hls="/static/vendor/hls/hls.min.js?v={{ static_v }}">
   <video id="v" preload="auto" playsinline></video>
@@ -16,7 +21,30 @@
   <div id="o" aria-hidden="true"></div>
   <main id="s"><div class="mid"><div class="brand"><svg viewBox="0 -735 4210 970" role="img" aria-label="mediaman">{% include "_wordmark.html" %}</svg></div><div class="spin spin--mark"><svg class="mark" viewBox="7 12.25 50 40" fill="none" stroke-width="9.5" stroke-linecap="round" aria-hidden="true" focusable="false"><path class="a2 wm-man" stroke="#2997ff" d="M32 30.5a9.75 9.75 0 0 1 19.5 0V43.75"/><path class="a1" stroke="currentColor" d="M12.5 43.75V30.5a9.75 9.75 0 0 1 19.5 0V43.75"/></svg></div></div></main>
   <div id="k"><div class="sk" id="sk" role="status"></div><div class="nw" id="nw" role="status"></div></div>
+  <div id="tva" class="tva" aria-hidden="true"><div class="tva-stage" id="tva-stage">
+    <div class="tva-screens" id="tva-screens"></div>
+    <header class="tva-bar" id="tva-bar">
+      <button type="button" class="tva-back" id="tva-back" data-f aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 4l-8 8 8 8" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <svg class="tva-mark" viewBox="0 -735 4210 970" aria-hidden="true" focusable="false">{% include "_wordmark.html" %}</svg>
+      <nav class="tva-tabs" aria-label="mediaman"><button type="button" class="tva-tab" id="tva-home" data-f>Home</button><button type="button" class="tva-tab" id="tva-search" data-f>Search</button></nav>
+      <span class="tva-sp"></span>
+      <button type="button" class="tva-me" id="tva-me" data-f aria-label="Who is watching"></button>
+    </header>
+  </div></div>
+  <div id="tvx" class="tvx"><div class="tvx-toast" id="tvx-toast" role="status"></div></div>
   <script src="/static/js/watch/loudness.js?v={{ static_v }}"></script>
   <script src="/static/js/tv.js?v={{ static_v }}"></script>
+  <script src="/static/js/tv/api.js?v={{ static_v }}"></script>
+  <script src="/static/js/tv/focus.js?v={{ static_v }}"></script>
+  <script src="/static/js/tv/shell.js?v={{ static_v }}"></script>
+  <script src="/static/js/tv/rows.js?v={{ static_v }}"></script>
+  <script src="/static/js/tv/home.js?v={{ static_v }}"></script>
+  <script src="/static/js/tv/title.js?v={{ static_v }}"></script>
+  <script src="/static/js/tv/person.js?v={{ static_v }}"></script>
+  <script src="/static/js/tv/search.js?v={{ static_v }}"></script>
+  <script src="/static/js/tv/keyboard.js?v={{ static_v }}"></script>
+  <script src="/static/js/tv/tracks.js?v={{ static_v }}"></script>
+  <script src="/static/js/tv/people.js?v={{ static_v }}"></script>
+  <script src="/static/js/tv/settings.js?v={{ static_v }}"></script>
 </body>
 </html>
