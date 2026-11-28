@@ -28,6 +28,11 @@
     refused: 'mediaman couldn’t change that just now. Try again.',
     silent: 'mediaman isn’t answering. Try again in a moment.',
   };
+  /* Plex would not play the change, and what played goes on. */
+  var KEPT = {
+    audio: 'That audio can’t be played. Kept the one you had.',
+    subtitle: 'Those subtitles can’t be played. Kept the ones you had.',
+  };
 
   function element(tag, className, text) {
     var node = document.createElement(tag);
@@ -78,7 +83,7 @@
     box.appendChild(element('h2', '', 'Audio & subtitles'));
     box.appendChild(element('p', 'tk-s', play.title));
     var cols = box.appendChild(element('div', 'tk-cols'));
-    var columns = [], col = 0, busy = false, gone = false;
+    var columns = [], col = 0, busy = false, gone = false, playId = play.play_id;
 
     function column(head, kind, choices) {
       var node = cols.appendChild(element('div', 'tk-col'));
@@ -155,18 +160,23 @@
       if (item.on) { close(); return; }
       busy = true;
       paint();
-      var body = { play_id: play.play_id };
+      var body = { play_id: playId };
       body[item.kind] = item.id;
       TV.api.post('tracks', body, function (status, got) {
         busy = false;
-        if (gone) return;
-        if (status === 200 && got.ok !== false) {
+        var ok = status === 200 && got.ok !== false;
+        if (ok && !gone) {
           close();
           // The picture starts again with the change: the next poll carries it.
           if (window.MMTV) window.MMTV.tell();
-          return;
         }
-        say(WHY[got.error] || (status ? WHY.refused : WHY.silent));
+        if (ok) return;
+        var why = got.kept ? KEPT[item.kind] : WHY[got.error] || (status ? WHY.refused : WHY.silent);
+        // What played goes on as a new play: a change picked next is for that one.
+        if (got.kept && got.play_id) playId = got.play_id;
+        // The picture starting again may have closed the panel before the answer came.
+        if (gone) { if (TV.toast) TV.toast(why); return; }
+        say(why);
         paint();
       });
     }
