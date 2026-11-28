@@ -57,7 +57,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     ),
     "people": ("sec:user.",),
     "settings": ("sec:settings.", "sec:aes."),
-    "scans": ("sec:scan.", "sec:library.", "library_left_out", "scanned"),
+    "scans": ("sec:scan.", "sec:library.", "library_left_out", "library_disk_unread", "scanned"),
     "newsletter": ("sec:newsletter.", "sec:subscriber."),
 }
 #: The groups that can hold what a person who is no admin did.
@@ -952,7 +952,8 @@ def title_counts(
         rows += conn.execute(  # nosec B608
             "SELECT LOWER(name) AS k1, name, COUNT(*) AS n FROM ("
             f"SELECT {_TITLE} AS name FROM audit_log al {_JOINS} WHERE {where}"
-            " AND al.media_item_id != '_security' AND al.action != 'library_left_out'"
+            " AND al.media_item_id != '_security'"
+            " AND al.action NOT IN ('library_left_out', 'library_disk_unread')"
             # What keeps the title from being worked out again for each use of it.
             " LIMIT -1) WHERE name != '' AND name LIKE ? ESCAPE '\\' GROUP BY k1",
             (*where.params, _like(find)),

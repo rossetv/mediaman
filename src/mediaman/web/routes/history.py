@@ -25,6 +25,7 @@ from mediaman.services.plex_link import sync
 from mediaman.web.auth.middleware import get_current_admin, get_current_user, resolve_page_session
 from mediaman.web.history_text import (
     DELETE_ROOT_PREFIX,
+    LIBRARY_ACTIONS,
     event_title,
     hide_emails,
     redact_text,
@@ -131,6 +132,7 @@ ACTION_BADGE_CLASS = {
     "media_missing": "badge-action-scanned",
     "unmonitor_skipped": "badge-action-scanned",
     "library_left_out": "badge-action-deleted",
+    "library_disk_unread": "badge-action-deleted",
 }
 
 ACTION_LABELS = {
@@ -150,6 +152,7 @@ ACTION_LABELS = {
     "media_missing": "media missing",
     "unmonitor_skipped": "unmonitor skipped",
     "library_left_out": "library not scanned",
+    "library_disk_unread": "library scanned anyway",
     "delete_root_unavailable": "delete root unavailable",
     "delete_root_available": "delete root available",
     "delete_awaiting_scan": "waiting",
@@ -222,7 +225,7 @@ SECURITY_EVENT_LABELS = {
 }
 
 # The library a scan left out, whose name may hold a quote or a slash.
-_LEFT_OUT_RE = re.compile(r"Plex library '(.*)' was not scanned", re.S)
+_LEFT_OUT_RE = re.compile(r"Plex library '(.*)' was (?:not scanned|scanned anyway)", re.S)
 
 
 def _security_label(event: str) -> str:
@@ -258,7 +261,7 @@ def _build_item(r: AuditRow) -> dict[str, object]:
         if r.media_item_id.startswith(DELETE_ROOT_PREFIX):
             title = r.media_item_id[len(DELETE_ROOT_PREFIX) :]
             line_title = "Delete folder"
-        elif action == "library_left_out" and (library := _LEFT_OUT_RE.match(r.detail or "")):
+        elif action in LIBRARY_ACTIONS and (library := _LEFT_OUT_RE.match(r.detail or "")):
             title = redact_text(scrub_control(library.group(1)))
             line_title = hide_emails(title)
         action_label = ACTION_LABELS.get(action, action)

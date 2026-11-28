@@ -35,6 +35,7 @@ from mediaman.bootstrap.scan_jobs import SCHEDULE_SETTING_KEYS, reschedule_scan_
 from mediaman.core.audit import security_event
 from mediaman.core.time import now_iso
 from mediaman.db import get_db
+from mediaman.scanner.runner import read_disk_threshold
 from mediaman.services.arr.base import ArrError
 from mediaman.services.arr.build import build_plex_from_db
 from mediaman.services.infra import (
@@ -312,6 +313,34 @@ def _leaves_a_library_unlimited(
     return isinstance(selected, list) and not limited.issuperset(str(v) for v in selected)
 
 
+def _unreadable_paths(sent: dict[str, object]) -> list[dict[str, object]]:
+    """Return a refusal of each limit in *sent* whose disk this server finds it cannot read.
+
+    A path this page may not read is let through: the scanner may still read it.
+    """
+    refused: list[dict[str, object]] = []
+    for library, cfg in sent.items():
+        try:
+            limit = read_disk_threshold(cfg)
+        except ValueError:
+            continue
+        if limit is None:
+            continue
+        try:
+            unread = _read_safe_disk_usage(limit.path) is _MISSING
+        except OSError:
+            unread = True
+        if unread:
+            refused.append(
+                {
+                    "loc": ["body", f"dt-path-{library}"],
+                    "msg": "disk could not be read",
+                    "text": f"Couldn't read the disk at {limit.path}. Check the path.",
+                }
+            )
+    return refused
+
+
 @router.put("/api/settings")
 def api_update_settings(
     request: Request,
@@ -361,6 +390,14 @@ def api_update_settings(
                     status=409,
                     message="The stored disk thresholds can't be read, so scheduled scans skip every library. "
                     "Give every selected library a path and a Scan above limit, then save.",
+                )
+            refused = _unreadable_paths(body.disk_thresholds)
+            if refused:
+                return respond_err(
+                    "disk_path_unreadable",
+                    status=422,
+                    message=" ".join(str(r["text"]) for r in refused),
+                    detail=refused,
                 )
             thresholds = _merge_disk_thresholds(conn, body.disk_thresholds)
             if thresholds is None:

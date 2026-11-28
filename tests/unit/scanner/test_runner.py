@@ -257,6 +257,34 @@ class TestDiskThresholdFiltering:
 
         assert _filter_libraries_by_disk(conn, ["1"], {}) == (["1"], [])
 
+    def test_a_disk_that_cannot_be_read_is_scanned_and_told_in_the_history_at_each_scan(
+        self, conn, tmp_path
+    ):
+        gone = tmp_path / "gone"
+        _set_setting(conn, "disk_thresholds", {"1": {"path": str(gone), "threshold": 80}})
+
+        for _ in range(2):
+            assert _filter_libraries_by_disk(conn, ["1"], {"1": "Movies"}) == (["1"], [])
+
+        told = conn.execute(
+            "SELECT media_item_id, detail FROM audit_log WHERE action = 'library_disk_unread'"
+        ).fetchall()
+        assert [tuple(row) for row in told] == [
+            (
+                "_library:1",
+                f"Plex library 'Movies' was scanned anyway: couldn't read the disk at {gone}",
+            )
+        ] * 2
+
+    def test_a_scan_now_that_ignores_the_disk_tells_nothing_of_it(self, conn, tmp_path):
+        _set_setting(
+            conn, "disk_thresholds", {"1": {"path": str(tmp_path / "gone"), "threshold": 80}}
+        )
+
+        _filter_libraries_by_disk(conn, ["1"], {}, ignore_usage=True)
+
+        assert not conn.execute("SELECT 1 FROM audit_log").fetchall()
+
     def test_a_library_left_out_is_told_once_in_the_history(self, conn):
         _seed_plex_settings(conn, ["1", "2"])
         _set_setting(conn, "disk_thresholds", {"1": {"path": "/movies", "threshold": "x"}})
