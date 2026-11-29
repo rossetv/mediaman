@@ -230,11 +230,17 @@ def _start(manager: StreamManager, user: str = "alice", **kwargs) -> str:
     return manager.start(user, **args)
 
 
+def _whole(manager: StreamManager, read: SegmentRead, name: str) -> tuple[bytes, str]:
+    """A segment as the route serves it: its body read to its end."""
+    chunks, content_type = manager.segment(read, name)
+    return b"".join(chunks), content_type
+
+
 def _segment(manager: StreamManager, stream_id: str, user: str, name: str) -> tuple[bytes, str]:
     read = SegmentRead(stream_id, user)
     manager.claim_read(read)
     try:
-        return manager.segment(read, name)
+        return _whole(manager, read, name)
     finally:
         manager.release_read(read)
 
@@ -1587,7 +1593,7 @@ def test_a_read_ends_midway_once_its_stream_is_stopped_or_nobody_wants_it(manage
     _body_of(plex, chunks())
 
     with pytest.raises(StreamGone):
-        manager.segment(read, "00001.ts")
+        _whole(manager, read, "00001.ts")
 
 
 def test_an_unwanted_read_never_asks_plex(manager, plex):
@@ -1597,7 +1603,7 @@ def test_an_unwanted_read_never_asks_plex(manager, plex):
     asked = len(plex.calls)
 
     with pytest.raises(StreamGone):
-        manager.segment(read, "00001.ts")
+        _whole(manager, read, "00001.ts")
     assert len(plex.calls) == asked
 
 
@@ -1614,7 +1620,7 @@ def test_a_segment_that_trickles_in_is_given_up(manager, plex, clock):
     _body_of(plex, chunks())
 
     with pytest.raises(PlexUnavailable):
-        manager.segment(read, "00001.ts")
+        _whole(manager, read, "00001.ts")
 
 
 def test_a_start_that_fails_leaves_the_one_before_gone_and_not_replaced(manager, plex):
@@ -2051,7 +2057,7 @@ def test_cancelling_a_read_hangs_up_on_plex_whatever_it_waits_for(
 ):
     server, manager, stream_id = slow_plex([sent], cert if tls else None)
     read = SegmentRead(stream_id, "alice")
-    ended = _in_thread(lambda: manager.segment(read, "00001.ts"))
+    ended = _in_thread(lambda: _whole(manager, read, "00001.ts"))
     assert server.asked.acquire(timeout=5)
     if sent:
         # Past the headers, into the wait for the rest of the body.
@@ -2069,7 +2075,7 @@ def test_cancelling_a_read_hangs_up_on_plex_whatever_it_waits_for(
 def test_a_late_cancel_leaves_the_next_request_of_the_same_thread_alone(slow_plex):
     _, manager, stream_id = slow_plex([_answer(b"video"), _answer(CHILD_PLAYLIST.encode())])
     read = SegmentRead(stream_id, "alice")
-    assert manager.segment(read, "00001.ts")[0] == b"video"
+    assert _whole(manager, read, "00001.ts")[0] == b"video"
 
     read.cancel()
 
@@ -2079,9 +2085,9 @@ def test_a_late_cancel_leaves_the_next_request_of_the_same_thread_alone(slow_ple
 def test_a_late_cancel_leaves_another_readers_connection_alone(slow_plex):
     server, manager, stream_id = slow_plex([_answer(b"video"), _answer(b"some", length=8)])
     early = SegmentRead(stream_id, "alice")
-    assert manager.segment(early, "00001.ts")[0] == b"video"
+    assert _whole(manager, early, "00001.ts")[0] == b"video"
     assert server.asked.acquire(timeout=5)
-    later = _in_thread(lambda: manager.segment(SegmentRead(stream_id, "alice"), "00002.ts"))
+    later = _in_thread(lambda: _whole(manager, SegmentRead(stream_id, "alice"), "00002.ts"))
     assert server.asked.acquire(timeout=5)
 
     early.cancel()
@@ -2091,16 +2097,8 @@ def test_a_late_cancel_leaves_another_readers_connection_alone(slow_plex):
     assert later()[0] == b"somerest"
 
 
-@pytest.mark.parametrize(
-    "answer",
-    [
-        b"HTTP/1.1 500 No\r\nContent-Length: 9\r\n\r\nsome",
-        _answer(b"some", length=plex_stream._SEGMENT_MAX_BYTES + 1),
-    ],
-    ids=["not 200", "over the cap"],
-)
-def test_an_answer_given_up_on_is_hung_up(slow_plex, monkeypatch, answer):
-    server, manager, stream_id = slow_plex([answer])
+def test_an_answer_given_up_on_is_hung_up(slow_plex, monkeypatch):
+    server, manager, stream_id = slow_plex([b"HTTP/1.1 500 No\r\nContent-Length: 9\r\n\r\nsome"])
     real = manager._session.request
     # Held here, or its collection would hang up.
     responses = []
@@ -2111,7 +2109,7 @@ def test_an_answer_given_up_on_is_hung_up(slow_plex, monkeypatch, answer):
 
     monkeypatch.setattr(manager._session, "request", request)
     with pytest.raises(PlexUnavailable):
-        manager.segment(SegmentRead(stream_id, "alice"), "00001.ts")
+        _whole(manager, SegmentRead(stream_id, "alice"), "00001.ts")
 
     assert server.hung_up.acquire(timeout=2)
 
@@ -2821,7 +2819,7 @@ def test_cancelling_a_read_kills_its_ffmpeg_and_does_not_count_as_a_failure(
 
     leveller.on_level = cancelled_while_levelling
     with pytest.raises(StreamGone):
-        levelling.segment(read, "00000.ts")
+        _whole(levelling, read, "00000.ts")
 
     assert process.killed
     assert levelling.get(stream_id, "alice").loud == "on"
@@ -2912,3 +2910,74 @@ def test_a_tv_container_mediaman_does_not_know_is_refused(manager, plex):
     with pytest.raises(ValueError):
         _start(manager, quality="original", tv=plex_stream.TvTracks(container="mkv"))
     assert plex.calls == []
+
+
+class _Chunked(FakeResponse):
+    """A segment Plex sends in *chunks*, saying it is *length* bytes long."""
+
+    def __init__(self, chunks: list[bytes], length: int) -> None:
+        super().__init__(200)
+        self.headers["Content-Length"] = str(length)
+        self.chunks = chunks
+        self.closed = False
+
+    def iter_content(self, chunk_size: int = 65536):
+        yield from self.chunks
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _segments_are(plex, monkeypatch, answer: _Chunked) -> None:
+    real = plex.request
+
+    def request(method, url, **kwargs):
+        return answer if "/base/0000" in url else real(method, url, **kwargs)
+
+    monkeypatch.setattr(plex, "request", request)
+
+
+def test_a_segment_not_levelled_is_passed_on_as_plex_sends_it_whatever_its_size(
+    manager, plex, monkeypatch
+):
+    plex.decision = _decision()
+    stream_id = _start(manager, quality="original")
+    manager.playlist(stream_id, "alice")
+    answer = _Chunked([b"one", b"two", b"three"], length=500 * 1024 * 1024)
+    _segments_are(plex, monkeypatch, answer)
+
+    chunks, content_type = manager.segment(SegmentRead(stream_id, "alice"), "00000.ts")
+
+    assert (next(chunks), answer.closed) == (b"one", False)
+    assert list(chunks) == [b"two", b"three"]
+    assert (answer.closed, content_type) == (True, "video/mp2t")
+
+
+def test_a_levelled_originals_segment_may_be_bigger_than_a_conversions(
+    levelling, plex, monkeypatch
+):
+    plex.decision = _decision()
+    big = plex_stream._SEGMENT_MAX_BYTES + 1
+    original = _start(levelling, quality="original", level=True)
+    converted = _start(levelling, "bob", level=True)
+    for stream_id, user in ((original, "alice"), (converted, "bob")):
+        levelling.playlist(stream_id, user)
+    _segments_are(plex, monkeypatch, _Chunked([b"segment"], length=big))
+
+    assert _segment(levelling, original, "alice", "00000.ts")[0] == b"levelled segment"
+    with pytest.raises(PlexUnavailable):
+        _segment(levelling, converted, "bob", "00000.ts")
+
+
+def test_only_so_many_levelled_originals_are_read_at_once(levelling, plex, monkeypatch):
+    plex.decision = _decision()
+    monkeypatch.setattr(plex_stream, "WARM_UP_WAIT_SECONDS", 0.01)
+    stream_id = _start(levelling, quality="original", level=True)
+    levelling.playlist(stream_id, "alice")
+    for _ in range(plex_stream.MAX_LEVELLED_ORIGINAL_READS):
+        levelling._levelled_originals.acquire()
+
+    with pytest.raises(TooManyReads):
+        _segment(levelling, stream_id, "alice", "00000.ts")
+    levelling._levelled_originals.release()
+    assert _segment(levelling, stream_id, "alice", "00000.ts")[0].startswith(b"levelled")

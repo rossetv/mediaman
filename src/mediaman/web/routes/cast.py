@@ -28,7 +28,13 @@ from mediaman.core.time import now_utc, parse_iso_strict_utc
 from mediaman.db import get_db
 from mediaman.services.cast.tickets import TICKET_SECONDS, Recipe, Ticket, get_ticket_store
 from mediaman.services.cast.tracks import Pick
-from mediaman.services.media_meta.plex_quality import ORIGINAL, Decodes, TvQuality, tv_copy
+from mediaman.services.media_meta.plex_quality import (
+    ORIGINAL,
+    Decodes,
+    TvQuality,
+    too_big_to_level,
+    tv_copy,
+)
 from mediaman.services.media_meta.plex_stream import (
     StreamGone,
     StreamManager,
@@ -166,6 +172,18 @@ def _start(
         quality = (
             ORIGINAL if copy else "best" if body.quality in ("auto", ORIGINAL) else body.quality
         )
+        # Said so that the person knows how to have it.
+        original_why = (
+            "too_big_to_level"
+            if copy is None
+            and level
+            and decodes is not None
+            and body.quality == ORIGINAL
+            and not pick.burn
+            and too_big_to_level(item)
+            and tv_copy(item, decodes, level=False) is not None
+            else None
+        )
 
         def start(chosen: Pick) -> str:
             return manager.start(
@@ -249,6 +267,7 @@ def _start(
             "loud": loud,
             # Of a TV's original whose video Plex copies: what sort of video it is.
             "copied": copied,
+            "original_why": original_why,
             "markers": [asdict(m) for m in item.markers],
             "chapters": [asdict(c) for c in item.chapters],
             "previous": previous_of(plex, item),

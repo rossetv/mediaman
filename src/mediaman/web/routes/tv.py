@@ -1035,7 +1035,14 @@ def _take_stream(answer: Response, manager: StreamManager, held: repo.Tv, play: 
     until = manager.now() + TICKET_SECONDS
     tracks = {
         name: started[name]
-        for name in ("audio_tracks", "subtitle_tracks", "audio", "subtitle", "copied")
+        for name in (
+            "audio_tracks",
+            "subtitle_tracks",
+            "audio",
+            "subtitle",
+            "copied",
+            "original_why",
+        )
     }
     try:
         manager.allow(

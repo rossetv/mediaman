@@ -68,9 +68,11 @@ _CLASS_TOLERANCE = 0.9
 _RESOLUTION_CLASSES = {"4k": 2160, "1440": 1440, "1080": 1080, "720": 720, "480": 480, "sd": 480}
 
 _AUTO_MAX_KBPS = 8000
-# Segments of a copied video are as long as its keyframe spacing and are held whole in memory,
-# so a high bitrate would run past the segment size cap.
-_ORIGINAL_MAX_KBPS = 20000
+#: A segment whose sound is levelled is held whole; one that is not is passed on as it comes.
+LEVELLED_SEGMENT_MAX_BYTES = 96 * 1024 * 1024
+# Segments of a copied video are as long as its keyframe spacing, ten seconds at the most in
+# what Plex sends; a higher bitrate would run past the cap of a levelled one.
+_LEVELLED_ORIGINAL_MAX_KBPS = LEVELLED_SEGMENT_MAX_BYTES * 8 // 1000 // 10
 
 
 class QualityRow(TypedDict):
@@ -120,23 +122,33 @@ def _basic_rows() -> list[QualityRow]:
     ]
 
 
-def may_copy(item: PlexItem) -> bool:
-    """True when the item's video could be sent as it is; Plex's own decision has the last word."""
+def too_big_to_level(item: PlexItem) -> bool:
+    """Whether *item*'s video, sent as it is, is too big for its sound to be levelled."""
+    media = item.media
+    return media is not None and (media.bitrate_kbps or 0) > _LEVELLED_ORIGINAL_MAX_KBPS
+
+
+def may_copy(item: PlexItem, *, level: bool = False) -> bool:
+    """True when the item's video could be sent as it is to a browser, its sound levelled with
+    *level*; Plex's own decision has the last word."""
     media = item.media
     if media is None or not media.plain_h264 or item.subtitle_selected or not media.bitrate_kbps:
         return False
     height = _height_class(media)
-    return height is not None and height <= 1080 and media.bitrate_kbps <= _ORIGINAL_MAX_KBPS
+    return height is not None and height <= 1080 and not (level and too_big_to_level(item))
 
 
-def quality_rows(item: PlexItem, *, original: bool = False) -> list[QualityRow]:
-    """The choices for *item*; *original* is whether Plex said it would copy the video."""
+def quality_rows(
+    item: PlexItem, *, original: bool = False, level: bool = False
+) -> list[QualityRow]:
+    """The choices for *item*; *original* is whether Plex said it would copy the video, and
+    *level* whether its sound is to be levelled."""
     media = item.media
     height = _height_class(media) if media is not None else None
     if media is None or height is None or not media.bitrate_kbps:
         return _basic_rows()
     rows: list[QualityRow] = []
-    if original and may_copy(item):
+    if original and may_copy(item, level=level):
         rows.append(
             {
                 "id": ORIGINAL,
@@ -224,7 +236,7 @@ def tv_copy(item: PlexItem, decodes: Decodes, *, level: bool) -> TvCopy | None:
     With *level* the segments must be MPEG-TS, the only ones whose sound can be levelled.
     """
     media = item.media
-    if media is None or not media.bitrate_kbps or media.bitrate_kbps > _ORIGINAL_MAX_KBPS:
+    if media is None or not media.bitrate_kbps or (level and too_big_to_level(item)):
         return None
     height = _height_class(media)
     if height is None or (height > 1080 and not decodes.uhd):

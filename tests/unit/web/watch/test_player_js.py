@@ -181,6 +181,15 @@ def test_an_original_never_chosen_that_the_title_lacks_plays_as_automatic(markup
     assert (out["ticked"], out["pill"], out["saved"]) == (["auto"], "Auto · 1080p", None)
 
 
+def test_an_original_too_big_to_level_says_how_to_have_it(markup):
+    notes = run(markup, "quality_too_big", saved={"mediaman.watch.quality": None})
+    assert notes == ["Too big to level the sound — turn off Reduce loud sounds for Original."]
+    assert (
+        run(markup, "quality_no_original", saved={"mediaman.watch.quality": None})["ids"][0]
+        == "auto"
+    )
+
+
 def test_automatic_says_what_it_plays(markup):
     out = run(markup, "quality_menu", plays="720p-4000")
     assert out["auto"] == "720p · 4 Mbps"

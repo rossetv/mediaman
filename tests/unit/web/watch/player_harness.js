@@ -1749,6 +1749,13 @@ const scenarios = {
     return Object.assign(menuState(p), { starts: p.starts() });
   },
 
+  /* A title too big to level the sound of as it is, with the sound levelled. */
+  async quality_too_big(p) {
+    p.replies[0] = answer('1080p-8000', { qualities: [AUTO].concat(ROWS), original_why: 'too_big_to_level' });
+    await streamPlays(p, 30);
+    return p.q('[data-quality-menu]').querySelectorAll('.player-menu-note').map((n) => n.textContent);
+  },
+
   /* A saved choice the server has never heard of. */
   async quality_unknown(p) {
     p.replies[0] = { err: { status: 422 } };

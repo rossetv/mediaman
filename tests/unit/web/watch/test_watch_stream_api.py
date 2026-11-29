@@ -1324,3 +1324,57 @@ def test_the_question_about_the_title_ends_before_a_start_counts_as_hung(alice, 
     monkeypatch.setattr(PlexWatch, "get_item", item)
     assert _start(alice).status_code == 200
     assert 0 < asked[0] <= plex_stream.HUNG_START_SECONDS
+
+
+class _Breaking(FakeResponse):
+    """A segment Plex gives up on after its first *sent* chunks."""
+
+    def __init__(self, sent: list[bytes]) -> None:
+        super().__init__(200)
+        self.sent = sent
+
+    def iter_content(self, chunk_size: int = 65536):
+        yield from self.sent
+        raise requests.ConnectionError("reset")
+
+
+@pytest.mark.parametrize(
+    ("sent", "status", "body"), [([b"first "], 200, b"first "), ([], 502, None)]
+)
+def test_a_segment_plex_gives_up_on_ends_and_frees_its_read(
+    alice, plex, monkeypatch, sent, status, body
+):
+    stream_id = _stream(alice)
+    alice.get(f"/api/watch/stream/{stream_id}/index.m3u8")
+    real = plex.request
+
+    def request(method, url, **kwargs):
+        return _Breaking(sent) if url.endswith("/base/00000.ts") else real(method, url, **kwargs)
+
+    monkeypatch.setattr(plex, "request", request)
+
+    segment = alice.get(f"/api/watch/stream/{stream_id}/seg/00000.ts")
+
+    assert segment.status_code == status
+    if body is not None:
+        assert segment.content == body
+    assert plex_stream.get_stream_manager()._reads == set()
+
+
+@pytest.mark.parametrize(
+    ("level", "original", "why"), [(True, False, "too_big_to_level"), (False, True, None)]
+)
+def test_an_original_too_big_to_level_is_said_so_while_sound_is_levelled(
+    alice, conn, monkeypatch, level, original, why
+):
+    detailed = _item("400")
+    big = replace(detailed, media=replace(detailed.media, bitrate_kbps=90000))
+    monkeypatch.setattr(PlexWatch, "get_item", lambda self, key, marks: big)
+    track_choices.set_reduces_loud(conn, "alice", level)
+
+    body = _start(alice, "400", "original").json()
+
+    assert ("original" in [r["id"] for r in body["qualities"]], body["original_why"]) == (
+        original,
+        why,
+    )
