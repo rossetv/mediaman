@@ -360,6 +360,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
       if (held.progress && /\/progress$/.test(url)) return Promise.resolve(held.progress);
       if (held.keep && /\/keep$/.test(url)) return Promise.resolve(held.keep);
       if (elsewhere && /\/api\/(tvs|cast)\//.test(url)) return elsewhere.post(url, body, opts);
+      if (/\/api\/watch\/another-copy\//.test(url)) return held.copy ? Promise.reject(held.copy) : Promise.resolve({ quality: 'WEBDL-2160p' });
       if (!/\/api\/watch\/stream$/.test(url)) return Promise.resolve({});
       call.open = true;
       return new Promise((resolve, reject) => {
@@ -1768,6 +1769,20 @@ const scenarios = {
   refused_unplayable: (p) => refusedStart(p, 422, 'unplayable'),
   refused_unplayable_dolby_vision_5: (p) => refusedStart(p, 422, 'unplayable_dolby_vision_5'),
   refused_unreachable: (p) => refusedStart(p, 502, 'unreachable'),
+
+  /* A file whose Dolby Vision 5 picture cannot play here, and another copy asked for twice. */
+  async another_copy(p) {
+    const refused = await refusedStart(p, 422, 'unplayable_dolby_vision_5');
+    const press = async () => {
+      click(p.q('[data-message-acts]').querySelectorAll('button').find((b) => b.textContent === 'Get another copy'));
+      await settle();
+      return p.q('[data-message-line]').textContent;
+    };
+    const first = await press();
+    p.held.copy = { status: 409, error: 'already_asked' };
+    const again = await press();
+    return { refused, first, again, asked: p.calls.filter((c) => /another-copy/.test(c.url)).map((c) => c.url) };
+  },
 
   /* The choice that Automatic already plays is made the person's. */
   async quality_same(p) {

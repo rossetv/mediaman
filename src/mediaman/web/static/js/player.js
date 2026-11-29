@@ -224,10 +224,20 @@
     too_many_streams: { text: 'You have too many videos playing. Close one and try again.', retry: true },
     rate_limited: { text: 'Too many tries. Wait a moment and try again.', retry: true },
     unplayable: { text: "This file can't play here. Plex can't play this file.", retry: false },
+    /* With a line, said as a card that offers another copy. */
     unplayable_dolby_vision_5: {
-      text: "This file can't play here. Plex can't convert its picture (Dolby Vision Profile 5).",
+      text: "This file can't play here",
+      line: "Its picture (Dolby Vision Profile 5) can't play on this device, and Plex can't convert it. " +
+        'Get another copy finds one without Dolby Vision and swaps it in.',
       retry: false,
     },
+  };
+  /* What asking for another copy came to. */
+  var COPY_SAID = {
+    ok: 'Getting a copy without Dolby Vision. It will be ready under Downloads.',
+    already_asked: 'Another copy is already on its way. It will be ready under Downloads.',
+    no_other_copy: 'No other copy found right now.',
+    unreachable: "mediaman couldn't reach Radarr or Sonarr. Try again in a moment.",
   };
   /* Only a fault of the server's or of its answer is worth one more try. */
   var RETRY_STATUS = { 0: 1, 500: 1, 502: 1, 504: 1 };
@@ -1010,6 +1020,19 @@
     (card ? els.message : again ? els.retry : els.messageBack).focus();
   }
 
+  /* Radarr or Sonarr is asked for a copy of the title without Dolby Vision, to take this one's
+     place; what that came to is said on the card. */
+  function getAnotherCopy() {
+    var key = item.rating_key;
+    MM.api.post('/api/watch/another-copy/' + encodeURIComponent(key)).then(function () {
+      return COPY_SAID.ok;
+    }, function (err) {
+      return COPY_SAID[err && err.error] || MM.api.messageOf(err, "That didn't work. Try again.");
+    }).then(function (said) {
+      if (item.rating_key === key) els.messageLine.textContent = said;
+    });
+  }
+
   /* A choice of a message's, as [what it says, what it does]; the first stands out. */
   function addAct(act, n) {
     var btn = document.createElement('button');
@@ -1451,7 +1474,9 @@
           }
           starting = false;
           queuedPick = null;
-          showMessage(known ? known.text : MSG_FAILED, known && !known.retry ? null : retry);
+          if (known && known.line) {
+            showMessage(known.text, null, { line: known.line, acts: [['Get another copy', getAnotherCopy], ['Back', goBack]] });
+          } else showMessage(known ? known.text : MSG_FAILED, known && !known.retry ? null : retry);
         });
     }
     return attempt(0);

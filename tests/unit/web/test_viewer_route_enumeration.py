@@ -52,6 +52,7 @@ _VIEWER_MAY_REACH = {
     ("POST", "/api/watch/languages/{rating_key}/subtitles"),
     ("GET", "/api/watch/languages/{rating_key}/audio"),
     ("POST", "/api/watch/languages/{rating_key}/audio"),
+    ("POST", "/api/watch/another-copy/{rating_key}"),
     ("GET", "/api/account/playback"),
     ("PUT", "/api/account/playback"),
     ("GET", "/tv"),

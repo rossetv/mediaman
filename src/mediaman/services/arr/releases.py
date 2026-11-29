@@ -1,5 +1,6 @@
 """The copies of a title that Sonarr or Radarr find with an audio language: each release the
-service would take, with the languages it names, best first by the service's own score."""
+service would take, with the languages it names, best first by the service's own score. And
+the copy to take in place of a Dolby Vision file that cannot play or be converted."""
 
 from __future__ import annotations
 
@@ -63,36 +64,89 @@ def _int(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
+def _copy(release: Mapping[str, Any]) -> Copy | None:
+    """The release as a copy; None where the service would not download it, or its guid or
+    indexer is not one to send back."""
+    guid, indexer_id = release.get("guid"), _int(release.get("indexerId"))
+    if (
+        release.get("downloadAllowed") is False
+        or not isinstance(guid, str)
+        or not 0 < len(guid) <= _GUID_MAX
+        or indexer_id is None
+    ):
+        return None
+    indexer = release.get("indexer")
+    score = release.get("customFormatScore")
+    return Copy(
+        guid=guid,
+        indexer_id=indexer_id,
+        languages=_languages(release),
+        quality=_quality(release),
+        size_bytes=_int(release.get("size")),
+        age_days=_int(release.get("age")),
+        indexer=indexer[:_TEXT_MAX] if isinstance(indexer, str) else "",
+        score=score if isinstance(score, int) and not isinstance(score, bool) else 0,
+        season_pack=release.get("fullSeason") is True,
+    )
+
+
 def copies_with(releases: Iterable[Mapping[str, Any]], language: str) -> list[Copy]:
     """The releases that name *language* among their audio, best first. One the service
     rejects is left out: it would not take its place, as an upgrade, once downloaded."""
     found: list[Copy] = []
     for release in releases:
-        guid, indexer_id = release.get("guid"), _int(release.get("indexerId"))
-        languages = _languages(release)
-        if (
-            language not in languages
-            or release.get("rejected") is True
-            or release.get("downloadAllowed") is False
-            or not isinstance(guid, str)
-            or not 0 < len(guid) <= _GUID_MAX
-            or indexer_id is None
-        ):
+        if release.get("rejected") is True or language not in _languages(release):
             continue
-        indexer = release.get("indexer")
-        score = release.get("customFormatScore")
-        found.append(
-            Copy(
-                guid=guid,
-                indexer_id=indexer_id,
-                languages=languages,
-                quality=_quality(release),
-                size_bytes=_int(release.get("size")),
-                age_days=_int(release.get("age")),
-                indexer=indexer[:_TEXT_MAX] if isinstance(indexer, str) else "",
-                score=score if isinstance(score, int) and not isinstance(score, bool) else 0,
-                season_pack=release.get("fullSeason") is True,
-            )
-        )
+        copy = _copy(release)
+        if copy is not None:
+            found.append(copy)
     found.sort(key=lambda c: (-c.score, -len(c.languages), c.age_days or 0))
     return found[:COPIES_MAX]
+
+
+_DOLBY_VISION_RE = re.compile(r"\b(?:DV|DoVi|Dolby[ ._-]?Vision)\b", re.IGNORECASE)
+# A rejection for the file there now: the copy is taken in its place all the same.
+_FOR_THE_FILE_THERE_RE = re.compile(r"existing file|cutoff|upgrade", re.IGNORECASE)
+
+
+def _names_dolby_vision(release: Mapping[str, Any]) -> bool:
+    formats = release.get("customFormats")
+    names = [release.get("title"), _quality(release)] + [
+        f.get("name") for f in (formats if isinstance(formats, list) else []) if isinstance(f, dict)
+    ]
+    return any(isinstance(n, str) and _DOLBY_VISION_RE.search(n) for n in names)
+
+
+def _height(release: Mapping[str, Any]) -> int | None:
+    quality = release.get("quality")
+    inner = quality.get("quality") if isinstance(quality, dict) else None
+    return _int(inner.get("resolution")) if isinstance(inner, dict) else None
+
+
+def _takeable(release: Mapping[str, Any]) -> bool:
+    if release.get("rejected") is not True:
+        return True
+    rejections = release.get("rejections")
+    return (
+        isinstance(rejections, list)
+        and bool(rejections)
+        and all(isinstance(r, str) and _FOR_THE_FILE_THERE_RE.search(r) for r in rejections)
+    )
+
+
+def without_dolby_vision(releases: Iterable[Mapping[str, Any]], height: int | None) -> Copy | None:
+    """The release to download in place of a Dolby Vision file *height* lines high (None where
+    that is not known): the first in the service's own order that names no Dolby Vision, at
+    that height, else at 1080p."""
+    wanted = [None] if height is None else list(dict.fromkeys([height, 1080]))
+    found: dict[int | None, Copy] = {}
+    for release in releases:
+        at = None if height is None else _height(release)
+        if at not in wanted or at in found:
+            continue
+        if _names_dolby_vision(release) or not _takeable(release):
+            continue
+        copy = _copy(release)
+        if copy is not None:
+            found[at] = copy
+    return next((found[h] for h in wanted if h in found), None)
