@@ -486,9 +486,13 @@
         o.panel.style.transform = '';
       }
       if (shut && o.hold) {
-        // It carries on at the speed it was let go with, not slower, and not over longer than a close takes.
+        // It carries on at the speed it was let go with, then eases to a stop: the curve starts as steep as
+        // that speed, and the time is what the way left takes at it, kept between a flick and a slow close.
         var left = Math.max(0, (window.innerHeight || 800) - by);
-        o.panel.style.setProperty('--pull-ms', Math.round(Math.min(tokenMs('--dur', 200), Math.max(90, left / Math.max(speed, 0.9)))) + 'ms');
+        var ms = Math.min(420, Math.max(120, left / Math.max(speed, 0.5)));
+        var slope = Math.min(3, speed * ms / Math.max(left, 1));
+        o.panel.style.setProperty('--pull-ms', Math.round(ms) + 'ms');
+        o.panel.style.setProperty('--pull-ease', 'cubic-bezier(.3,' + (0.3 * slope).toFixed(3) + ',.4,1)');
       }
       if (shut) o.close();
     }
