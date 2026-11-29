@@ -62,14 +62,19 @@ def test_what_the_look_at_radarr_and_sonarr_found_is_said_once_a_line(
             ("sonarr:health:DownloadClientCheck", "Sonarr can't reach the download client.", 1),
             ("sonarr:queue:client", "Sonarr can't reach the download client.", 1),
             ("radarr:missing:7", "mediaman asked Radarr to look again.", 0),
+            ("radarr:missing:8", "mediaman will ask Radarr to look again.", 0),
+            ("sonarr:failing:3", "Sonarr keeps trying other copies.", 0),
             ("sonarr:unmonitored:4", None, 0),
         ],
     )
+    conn.execute("UPDATE arr_care SET tries = 1 WHERE key = 'radarr:missing:7'")
     conn.commit()
     body = authed_client(app_factory(router, conn=conn), conn).get("/api/activity").json()
     assert body["work"]["care"] == [
-        {"line": "Sonarr can't reach the download client.", "needs_you": True},
-        {"line": "mediaman asked Radarr to look again.", "needs_you": False},
+        {"line": "Sonarr can't reach the download client.", "needs_you": True, "by": None},
+        {"line": "Sonarr keeps trying other copies.", "needs_you": False, "by": "Sonarr"},
+        {"line": "mediaman asked Radarr to look again.", "needs_you": False, "by": "mediaman"},
+        {"line": "mediaman will ask Radarr to look again.", "needs_you": False, "by": None},
     ]
 
 

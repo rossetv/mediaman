@@ -215,7 +215,8 @@ def _disk(svc: _Service) -> list[Finding]:
         out.append(Finding(f"{svc.id}:disk:{path}", line, needs_you=True))
     if out:
         line = f"mediaman holds its own searches in {svc.name} until there is more room."
-        out.append(Finding(f"{svc.id}:disk:paused", line))
+        # tried marks that mediaman acted by holding its own searches, not that it sent a command.
+        out.append(Finding(f"{svc.id}:disk:paused", line, tried=True))
     return out
 
 
@@ -509,12 +510,22 @@ def look_after_arrs(
 
 
 def care_lines(conn: sqlite3.Connection) -> list[dict[str, object]]:
-    """What Activity says, each line once: those that need an admin first."""
+    """What Activity says, each line once: those that need an admin first.
+
+    *by* says who has the matter: "mediaman" once it has sent a command for it, the service's
+    name while that service keeps retrying on its own, otherwise None (still waiting).
+    """
     rows = conn.execute(
-        "SELECT line, MAX(needs_you) FROM arr_care WHERE line IS NOT NULL"
+        "SELECT line, MAX(needs_you), MAX(tries) > 0,"
+        " MAX(CASE WHEN key LIKE '%:failing:%' THEN substr(key, 1, instr(key, ':') - 1) END)"
+        " FROM arr_care WHERE line IS NOT NULL"
         " GROUP BY line ORDER BY MAX(needs_you) DESC, MIN(first_seen), line"
     )
-    return [{"line": line, "needs_you": bool(needs)} for line, needs in rows]
+    out: list[dict[str, object]] = []
+    for line, needs, acted, service in rows:
+        by = "mediaman" if acted else service.capitalize() if service else None
+        out.append({"line": line, "needs_you": bool(needs), "by": by})
+    return out
 
 
 def searches_paused(conn: sqlite3.Connection) -> set[str]:

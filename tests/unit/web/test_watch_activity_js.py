@@ -221,6 +221,8 @@ def test_needs_you_shows_only_what_waits_on_an_admin_and_says_when_nothing_does(
     indexer = "Sonarr can\u2019t reach any indexer, so nothing new will download."
     assert [indexer, "Needs you"] in out["all"]
     assert ["mediaman asked Radarr to look again.", "Done by mediaman"] in out["all"]
+    assert ["Sonarr keeps trying other copies.", "Sonarr is on it"] in out["all"]
+    assert ["mediaman will ask Radarr to look again.", "Waiting"] in out["all"]
     assert out["needs"] == [[indexer, "Needs you"]]
     assert out["checked"] == "true"
     assert out["calm"][0][0] == "Nothing needs you"
