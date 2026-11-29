@@ -293,7 +293,11 @@
 
   document.addEventListener('scroll', function () {
     say('is-touched', null);
-    if (open) place(open);
+    if (!open) return;
+    var at = thumbRect(open);
+    // Its thumb has scrolled out of sight: the levels do not stay pinned at the screen's edge.
+    if (at.bottom <= 0 || at.top >= window.innerHeight || at.right <= 0 || at.left >= (document.documentElement.clientWidth || window.innerWidth)) shut();
+    else place(open);
   }, true);
   // A title wrapped anew may have other words under the levels.
   window.addEventListener('resize', function () {
@@ -335,7 +339,11 @@
     over.appendChild(set.node);
     over.appendChild(column);
     card.appendChild(over);
-    open = { card: card, thumb: thumbOf(card), over: over, set: set, measure: measure, opened: performance.now(), timer: null };
+    open = { card: card, row: card.closest('.watch-row'), thumb: thumbOf(card), over: over, set: set, measure: measure, opened: performance.now(), timer: null };
+    // The card's hover lift settles after the levels first stand; they take their gap from where it ends.
+    var o = open;
+    o.settle = function (e) { if (e.target === card && e.propertyName === 'transform' && open === o) place(o); };
+    card.addEventListener('transitionend', o.settle);
     // In the top layer no card, row or edge of the page cuts it, and nothing stands over it.
     if (set.node.showPopover) {
       set.node.popover = 'manual';
@@ -356,8 +364,8 @@
   }
 
   /* Its row's heading takes no press meant for it. */
-  function lifted(card, on) {
-    var row = card.closest('.watch-row');
+  function lifted(card, on, kept) {
+    var row = card.closest('.watch-row') || kept;
     card.classList.toggle('is-lifted', on);
     if (row) row.classList.toggle('has-lifted', on);
   }
@@ -368,9 +376,13 @@
      layer they keep the place their CSS gives them in the card. */
   var GAP = 6;
 
+  function thumbRect(o) {
+    return (o.thumb && o.thumb.getClientRects().length ? o.thumb : o.card).getBoundingClientRect();
+  }
+
   function place(o) {
     var node = o.set.node;
-    var at = (o.thumb && o.thumb.getClientRects().length ? o.thumb : o.card).getBoundingClientRect();
+    var at = thumbRect(o);
     if (o.floats) {
       var css = getComputedStyle(node);
       var edge = function (side) { return parseFloat(css['scrollMargin' + side]) || 0; };
@@ -427,6 +439,7 @@
   }
 
   function remove(o) {
+    o.card.removeEventListener('transitionend', o.settle);
     o.set.destroy();
     o.over.remove();
   }
@@ -435,7 +448,7 @@
   function drop(o) {
     open = null;
     clearTimeout(o.timer);
-    lifted(o.card, false);
+    lifted(o.card, false, o.row);
     o.thumb.setAttribute('aria-expanded', 'false');
     remove(o);
   }

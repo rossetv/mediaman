@@ -47,6 +47,22 @@ def test_the_levels_follow_their_thumb_when_the_page_or_its_row_scrolls() -> Non
     assert _placed()["scrolled"]["at"] == {"top": 474 - 6 - 186, "left": 211 - 54}
 
 
+def test_the_levels_close_when_their_thumb_scrolls_out_of_sight_and_follow_it_in_sight() -> None:
+    out = _placed()
+    assert out["scrolled"]["shut"] is False
+    assert out["scrolledAway"]["shut"] and out["scrolledBelow"]["shut"]
+
+
+def test_the_levels_keep_their_gap_once_the_card_s_hover_lift_settles() -> None:
+    out = _placed()["settled"]
+    assert out["at"]["top"] == 371 - 6 - 186
+
+
+def test_a_row_keeps_no_lifted_mark_when_the_open_card_is_removed_from_it() -> None:
+    out = _placed()["removed"]
+    assert out["shut"] and not out["rowLifted"]
+
+
 def test_without_the_top_layer_the_levels_keep_their_place_in_the_card() -> None:
     out = _placed()["noTopLayer"]
     assert not out["topLayer"] and out["at"] is None
