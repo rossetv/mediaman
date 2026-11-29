@@ -300,7 +300,8 @@ def test_on_the_remote_s_card_a_control_is_a_veil_that_blurs_nothing() -> None:
     # The card fades its controls in as it opens: a blur of their own under a fading parent would
     # blur nothing, and over the card's glass it would be a second layer.
     for control in (
-        ".tv-rem .player-back",
+        ".tv-rem__round",
+        ".tv-rem__chip",
         ".tv-rem .player-pill:not(.player-pill--primary)::before",
     ):
         drawn = style(control, REMOTE)
@@ -492,16 +493,16 @@ def test_a_dead_pill_s_glass_fades_whether_it_or_its_wrap_is_dead(glass: str) ->
 
 
 def test_a_dead_stop_fades_its_red_rather_than_turning_white() -> None:
-    dead = ".tv-rem :is(.player-pill.is-dead, .is-dead .player-pill):not(.player-pill--primary)"
-    stop = next(
-        sel
+    # Stop is words on the glass, red, with no glass of its own: out of reach it fades as it is.
+    assert style(".tv-rem__danger", REMOTE)["color"] == "var(--danger-text)"
+    assert float(style(".tv-rem__quiet:disabled", REMOTE)["opacity"]) < 1
+    assert not any(
+        "color" in decls
         for _, selectors, decls in rules(REMOTE)
-        if "var(--danger-text)" in decls.get("color", "")
         for sel in selectors
-        if "tv-rem__danger" in sel and ".is-dead" in sel
+        if "tv-rem__danger" in sel and (".is-dead" in sel or ":disabled" in sel)
     )
-    assert _specificity(stop) > _specificity(dead)
-    assert "player-pill" in stop  # the generic rule's subject, so both meet the same element
+    assert "backdrop-filter" not in style(".tv-rem__quiet", REMOTE)
 
 
 @pytest.mark.parametrize(
@@ -563,31 +564,23 @@ def test_the_bar_s_lean_on_a_key_and_its_squeeze_on_a_press_wait_for_motion_to_b
 
 def test_on_a_phone_on_its_side_a_long_title_is_cut_short_beside_its_buttons() -> None:
     short = "(max-height: 520px)"
-    assert style(".tv-rem .player-top", REMOTE, short)["flex-wrap"] == "nowrap"
-    assert style(".tv-rem .player-titles", REMOTE, short)["min-width"] == "0"
+    assert style(".tv-rem__title", REMOTE, short)["white-space"] == "nowrap"
+    assert style(".tv-rem__titles", REMOTE, short)["min-width"] == "0"
 
 
 def test_as_the_card_grows_none_of_its_controls_can_be_pressed() -> None:
     assert style(".tv-rem.is-growing .tv-rem__card *", REMOTE)["pointer-events"] == "none"
 
 
-@pytest.mark.parametrize("media", [None, "(max-height: 520px)"])
-def test_where_the_bar_stood_the_card_has_its_play_controls_and_no_stop(media: str | None) -> None:
-    def order(sel: str) -> int:
-        found = style(sel, REMOTE)
-        if media and any(
-            sel in sels for where, sels, _ in rules(REMOTE) if media in " ".join(where)
-        ):
-            found = {**found, **style(sel, REMOTE, media)}
-        return int(found["order"])
-
-    stop = order(".tv-rem__end")
-    for control in (".tv-rem [data-back10]", ".tv-rem [data-play]", ".tv-rem [data-fwd10]"):
-        assert order(control) > stop, control
-    if media:
-        # On its side the volume shares the play controls' row, left of them, as the bar stood
-        # on the right.
-        assert stop < order(".tv-rem .player-volume") < order(".tv-rem [data-back10]")
+def test_the_card_is_read_as_it_is_drawn_and_stop_is_quiet_below_a_line() -> None:
+    # Nothing is moved by `order`, so the keys go through it top to bottom as it is seen.
+    assert not any("order" in decls for _, _, decls in rules(REMOTE))
+    page = (CSS_DIR.parents[1] / "templates" / "_tv_remote.html").read_text(encoding="utf-8")
+    at = [page.index(hook) for hook in ("data-close", "data-seek ", "data-prev", "data-play ", "data-next", "data-av", "data-stop")]
+    assert at == sorted(at)
+    # Where it plays from here on stands apart from the transport, as words on the glass.
+    assert style(".tv-rem__sess", REMOTE)["border-top"] == "1px solid var(--hair-strong)"
+    assert "background" not in style(".tv-rem__quiet", REMOTE)
 
 
 @pytest.mark.parametrize("media", [None, PHONE])
@@ -607,7 +600,7 @@ def test_the_title_page_s_language_sheet_is_the_chooser_s_glass_never_a_near_sol
 
 
 def test_on_the_remote_s_picture_a_long_title_takes_two_lines_before_it_is_cut() -> None:
-    title = style(".tv-rem .player-title", REMOTE)
+    title = style(".tv-rem__title", REMOTE)
     assert title["white-space"] == "normal"
     assert title["-webkit-line-clamp"] == "2"
     assert title["display"] == "-webkit-box" and title["-webkit-box-orient"] == "vertical"

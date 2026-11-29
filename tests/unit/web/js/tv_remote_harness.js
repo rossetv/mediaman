@@ -136,6 +136,13 @@ async function page(opts = {}) {
       tv.play = aPlay({ play_id: 'p8', state: 'starting' });
       return { tv: copy(tv) };
     }
+    // A title started as any is: it plays from where it is asked to.
+    if (/\/play$/.test(url)) {
+      api.plays = (api.plays || 0) + 1;
+      tv.play = aPlay({ play_id: 'started' + api.plays, rating_key: body.rating_key, position_s: body.position_s || 0, state: 'starting' });
+      tv.last = null;
+      return { tv: copy(tv) };
+    }
     // A TV's Search takes a phone's words only while it asks for them.
     if (/\/search$/.test(url)) {
       if (!tv.search_asked) throw new APIError('not_asked', 409);
@@ -150,6 +157,7 @@ async function page(opts = {}) {
     return { id, tv: copy(tv) };
   }
   const toasts = [];
+  const undos = []; // the Undo of each toast that offers one
   // Whether each toast was said over the remote, which places it under the remote's title.
   const overRemote = [];
   // A step is made later, as a browser makes it.
@@ -171,14 +179,24 @@ async function page(opts = {}) {
   if (opts.reloadedAt) { history.entries.push(opts.reloadedAt); history.index = 1; }
   const heardByPage = [];
   const session = {};
+  // The first remote ever opened says that the TV carries on; a page is one that has (`fresh`: not).
+  const local = opts.fresh ? {} : { 'mm.tv.hinted': '1' };
   const win = {
     listeners: {}, history,
     location: { href: '', pathname: opts.pathname || '/watch', search: '?q=1', hash: '', replace(to) { history.entries[history.index] = null; win.location.href = to; } }, innerWidth: 1000, innerHeight: 800, navigator: { onLine: true },
     visualViewport: { height: 800, offsetTop: 0, listeners: {}, addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); } },
     sessionStorage: { getItem: (k) => session[k] || null, setItem: (k, v) => { session[k] = v; } },
+    localStorage: { getItem: (k) => local[k] || null, setItem: (k, v) => { local[k] = v; }, removeItem: (k) => { delete local[k]; } },
     matchMedia: (q) => ({ matches: (!!opts.still && /reduced-motion/.test(q)) || (!!opts.mouse && /hover: hover/.test(q)) }),
     addEventListener(t, fn) { win.listeners[t] = fn; },
-    UIFeedback: { toast: (t) => { toasts.push(t); overRemote.push(doc.documentElement.classList.contains('has-tv-rem')); }, error: (t) => toasts.push('! ' + t) },
+    UIFeedback: {
+      toast: (t, o) => {
+        toasts.push(t);
+        overRemote.push(doc.documentElement.classList.contains('has-tv-rem'));
+        if (o && o.action) undos.push(o.action.onClick);
+      },
+      error: (t) => toasts.push('! ' + t),
+    },
     ModalA11y: { register() {}, onOpened() {}, onClosed() {} },
     MM: { api: { APIError: RealAPIError, get: (u, o) => call('GET', u, null, o), post: (u, b) => call('POST', u, b), put: (u, b) => call('PUT', u, b), delete: (u) => call('DELETE', u, null), messageOf: (e, f) => f } },
   };
@@ -231,7 +249,6 @@ async function page(opts = {}) {
     };
     let href = '';
     Object.defineProperty(win.location, 'href', { get: () => href, set: (to) => { href = to; api.calls.push({ method: 'GO', url: to }); } });
-    win.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
     win.removeEventListener = () => {};
     win.crypto = { getRandomValues: (a) => a };
   }
@@ -271,7 +288,7 @@ async function page(opts = {}) {
   vm.runInContext(fs.readFileSync(path.join(JS, 'tv-remote.js'), 'utf8'), ctx);
   await settle();
   const p = {
-    $, doc, win, api, pages, toasts, overRemote, history, heardByPage, cast,
+    $, doc, win, api, pages, toasts, undos, overRemote, history, heardByPage, cast,
     async step(by) { history.go(by); await p.pass(20); },
     trail: () => ({ at: history.index, entries: history.entries.length, open: p.isOpen(), menu: p.seen('[data-po]') }),
     seen: (sel) => !p.$(sel).hidden && !p.$(sel).classList.contains('is-leaving'),
@@ -312,6 +329,18 @@ async function page(opts = {}) {
     at: () => $('[data-elapsed]').textContent,
     bar: () => ({ shown: !$('#tv-mini').hidden && !$('#tv-mini').classList.contains('is-leaving'), says: $('[data-mini-say]').textContent }),
     card: () => ($('[data-card]').hidden || $('[data-card]').classList.contains('is-leaving') ? null : $('[data-card-title]').textContent),
+    // The one line under the picture.
+    line: () => $('[data-hint]').textContent,
+    // The words of what can be pressed in the panel, in order.
+    acts: () => doc.querySelectorAll('[data-card] button').filter((b) => !b.hidden).map((b) => b.textContent),
+    // The quality the More menu has ticked, read with it opened and closed again.
+    async quality() {
+      await p.press('[data-menu="more"]');
+      const on = p.$('[data-po-list] [aria-checked="true"] .player-menu-main');
+      await p.press('[data-po-close]');
+      await p.pass(200);
+      return on ? on.textContent : null;
+    },
     isOpen: () => !$('#tv-remote').hidden && !$('#tv-remote').classList.contains('is-leaving'),
     open: () => p.press('[data-open]'),
   };
@@ -369,7 +398,7 @@ function moving(p) {
   const box = (r) => () => ({ ...r, right: r.left + r.width, bottom: r.top + r.height });
   p.$('#tv-mini').getBoundingClientRect = box(BAR);
   p.$('[data-sheet]').getBoundingClientRect = box(CARD);
-  p.$('[data-hero]').setPointerCapture = () => {};
+  p.$('[data-sheet]').setPointerCapture = () => {};
   p.win.getComputedStyle = () => ({ getPropertyValue: (k) => ({ '--mini-lean': 'scale(1.016, 1.08)', '--mini-lean-part': 'scale(0.984, 0.926)' }[k] || ''), transform: 'matrix(0.5, 0, 0, 0.5, 10, 20)', opacity: '0.5', top: '300px' });
   const name = (el) => ['data-glass', 'data-veil', 'data-sheet', 'data-morph-art', 'data-title', 'data-mid', 'data-hero', 'id'].map((k) => el.hasAttribute(k) && (k === 'id' ? el.getAttribute('id') : k)).find(Boolean) || el.className;
   return {
@@ -445,13 +474,13 @@ const scenarios = {
   async doublePress() {
     const p = await page();
     await p.open();
-    await p.pass(450);
+    await p.pass(50);
     p.down();
-    await p.pass(150);
+    await p.pass(100);
     await p.press('[data-bring]', { detail: 2 });
     await p.press('[data-stop]', { detail: 2 });
-    const at600 = p.sent().map((b) => b.kind);
-    await p.pass(50);
+    const early = p.sent().map((b) => b.kind);
+    await p.pass(100);
     p.down();
     await p.press('[data-stop]', { detail: 1 });
     const late = p.sent().map((b) => b.kind);
@@ -463,7 +492,7 @@ const scenarios = {
     const k = await page();
     await k.open();
     await k.press('[data-stop]', { detail: 0 });
-    return { at600, late, at1s: q.sent().map((b) => b.kind), keyed: k.sent().map((b) => b.kind) };
+    return { early, late, at1s: q.sent().map((b) => b.kind), keyed: k.sent().map((b) => b.kind) };
   },
   // As it grows, a tap beside the card closes it, but not one where the bar stood.
   async tapBeside() {
@@ -526,7 +555,7 @@ const scenarios = {
     const p = await page();
     const mv = moving(p);
     const at = (sel, prop) => { const a = mv.of(sel).find((x) => prop in x.frames[0]); return a && [a.how.delay, a.how.delay + a.how.duration]; };
-    const order = ['[data-mid]', '[data-elapsed]', '.player-volume', '[data-menu="quality"]', '.tv-rem__end', '[data-play]'];
+    const order = ['[data-play]', '.player-av-btn', '[data-vol]', '[data-sess]', '.tv-rem__times', '[data-mid]', '[data-menu="more"]'];
     await p.open();
     const open = { grows: at('[data-glass]', 'height'), rows: order.map((sel) => at(sel, 'opacity')), drawn: mv.of('[data-play]').find((x) => 'opacity' in x.frames[0]).frames[1].opacity };
     await mv.end();
@@ -597,11 +626,11 @@ const scenarios = {
       const mv = moving(p);
       await p.open();
       await mv.end();
-      await p.on('[data-hero]', 'pointerdown', { clientY: 300, timeStamp: 0, pointerType: by === 'mouse' ? 'mouse' : 'touch' });
+      await p.on('[data-sheet]', 'pointerdown', { clientY: 300, timeStamp: 0, pointerType: by === 'mouse' ? 'mouse' : 'touch' });
       const down = typeof by === 'number' ? by : 160;
-      await p.on('[data-hero]', 'pointermove', { clientY: 300 + down, timeStamp: 1000 });
+      await p.on('[data-sheet]', 'pointermove', { clientY: 300 + down, timeStamp: 1000 });
       const held = p.$('[data-sheet]').style.transform || '';
-      await p.on('[data-hero]', 'pointerup', { type: 'pointerup', clientY: 300 + down, timeStamp: 1000 });
+      await p.on('[data-sheet]', 'pointerup', { type: 'pointerup', clientY: 300 + down, timeStamp: 1000 });
       out[by] = { held, open: p.isOpen(), from: mv.of('[data-sheet]').map((a) => a.frames[0].transform) };
     }
     return out;
@@ -714,7 +743,7 @@ const scenarios = {
     Object.assign(p.api.tvs[0].play, { state: 'paused', paused_by: 'maren' });
     await p.pass(5000);
     out.paused = p.bar().says;
-    out.on = p.$('[data-on]').textContent;
+    out.on = p.$('[data-hint]').textContent;
     await p.press('#tv-remote [data-stop]');
     await p.pass(1000);
     out.toasts = p.toasts;
@@ -752,10 +781,18 @@ const scenarios = {
     await p.open();
     Object.assign(p.api.tvs[0], { on: false, lost_s: 11 });
     await p.pass(1100);
-    const out = { card: p.card(), focus: p.doc.activeElement.textContent, dead: p.$('[data-bottom]').inert, closeLives: !p.$('.player-top').inert };
+    const retry = () => !p.$('[data-retry]').hidden;
+    const out = { card: p.card(), line: p.line(), retry: retry(), dead: p.$('[data-play]').inert, closeLives: !p.$('[data-head]').inert };
+    // The server's count goes on as the TV stays away.
+    p.api.tvs[0].lost_s = 20;
+    await p.pass(1100);
+    out.later = { line: p.line(), retry: retry(), bar: p.bar().says };
+    const n = p.reads().length;
+    await p.press('[data-retry]');
+    out.asked = p.reads().length - n;
     Object.assign(p.api.tvs[0], { on: true, lost_s: null });
     await p.pass(1100);
-    out.back = { card: p.card(), dead: p.$('[data-bottom]').inert };
+    out.back = { card: p.card(), line: p.line(), dead: p.$('[data-play]').inert };
     return out;
   },
   async lostForGood() {
@@ -786,11 +823,11 @@ const scenarios = {
     p.api.tvs = [];
     p.api.gone = { reason: 'taken', last: aPlay({ position_s: 1268 }) };
     await p.pass(1100);
-    const out = { card: p.card(), hint: p.$('[data-hint]').textContent };
+    const out = { card: p.card(), hint: p.$('[data-card-line]').textContent };
     const n = p.reads().length;
     await p.pass(60000);
     out.asksOn = p.reads().length - n;
-    await p.pressText('Bring it here');
+    await p.pressText('Watch here');
     out.href = p.win.location.href;
     return out;
   },
@@ -905,7 +942,9 @@ const scenarios = {
     out.closing = marks();
     await p.pass(1000);
     out.closed = marks();
-    await p.press('[data-mini-stop]');
+    // Stopped by the TV's own remote: the bar goes at the next word of it.
+    p.api.tvs[0].play = null;
+    await p.pass(4100);
     out.stopping = marks();
     await p.pass(1000);
     out.stopped = marks();
@@ -913,9 +952,17 @@ const scenarios = {
   },
   async stop() {
     const p = await page();
-    await p.press('[data-mini-stop]');
+    await p.open();
     await p.pass(1000);
-    return { bar: p.bar().shown, toasts: p.toasts, sent: p.sent() };
+    await p.press('[data-stop]');
+    await p.pass(1000);
+    const out = { open: p.isOpen(), bar: p.bar().shown, toasts: p.toasts, sent: p.sent(), undo: p.undos.length };
+    // Undo plays it again where it was, with what it played with.
+    await p.undos[0]();
+    await p.pass(1000);
+    out.again = p.sent().slice(1);
+    out.back = p.bar().shown;
+    return out;
   },
   async bring() {
     const p = await page();
@@ -929,12 +976,12 @@ const scenarios = {
     p.api.fail = ['network_error', 0];
     p.win.navigator.onLine = false;
     await p.pass(1100);
-    const out = { once: p.card() };
+    const out = { once: p.line() };
     await p.pass(3100);
-    out.twice = p.card();
+    out.twice = p.line();
     p.api.fail = null;
     await p.pass(3100);
-    out.back = p.card();
+    out.back = p.line();
     return out;
   },
   async signedOut() {
@@ -983,7 +1030,7 @@ const scenarios = {
     p.api.tvs[0].play = aPlay({ state: 'upnext', upnext_in_s: 8, next: { season: 1, episode: 5, title: 'Windfall' } });
     await p.pass(1000);
     const out = { card: p.card(), line: p.$('[data-card-line]').textContent, focusKept: p.doc.activeElement === focus, status: p.$('[data-status]').textContent !== '',
-      acts: [...p.$('[data-card-actions]').children].map((b) => [b.textContent, b.classList.contains('player-pill--primary')]) };
+      acts: [...p.$('[data-card-actions]').children].map((b) => [b.textContent, b.classList.contains('is-main')]) };
     p.api.hold = [];
     await p.pass(0);
     await p.pressText('Play now');
@@ -997,7 +1044,7 @@ const scenarios = {
     p.api.tvs[0].play = aPlay({ state: 'still', still_since_s: 60, still_in_s: 540 });
     await p.pass(1100);
     const out = { card: p.card(), focus: p.doc.activeElement.textContent };
-    await p.pressText('Continue watching');
+    await p.pressText('Continue');
     out.sent = p.sent();
     return out;
   },
@@ -1106,7 +1153,7 @@ const scenarios = {
     await p.open();
     await p.openTracks();
     // What the chooser stands over is out of reach, and stays so as the remote hears the TV again.
-    const reach = () => ['[data-seek-row]', '[data-mid]', '[data-play]', '[data-menu="quality"]', '[data-next]'].map((sel) => p.$(sel).inert);
+    const reach = () => ['[data-seek-row]', '[data-mid]', '[data-play]', '[data-head]', '[data-fwd30]'].map((sel) => p.$(sel).inert);
     const out = { focus: p.doc.activeElement.textContent, under: reach() };
     const reads = p.reads().length;
     await p.pass(1200);
@@ -1121,7 +1168,7 @@ const scenarios = {
   async back() {
     const p = await page();
     await p.open();
-    await p.press('[data-menu="quality"]');
+    await p.press('[data-menu="more"]');
     const out = [p.trail()];
     await p.step(-1);
     out.push(p.trail());
@@ -1133,11 +1180,11 @@ const scenarios = {
   async closedOtherwise() {
     const p = await page();
     await p.open();
-    await p.press('[data-menu="quality"]');
+    await p.press('[data-menu="more"]');
     await p.pressText('Auto' + 'Up to 1080p');
     await p.pass(20);
     const out = [p.trail()];
-    await p.press('[data-menu="quality"]');
+    await p.press('[data-menu="more"]');
     p.api.tvs[0].play = aPlay({ play_id: 'p2' });
     await p.pass(1200);
     out.push(p.trail());
@@ -1224,13 +1271,13 @@ const scenarios = {
     await p.pass(1100);
     p.api.hang = true;
     await p.pass(11500);
-    const out = { card: p.card() };
+    const out = { card: p.card(), line: p.line() };
     const at = p.at();
     await p.pass(20000);
     out.stands = p.at() === at;
     p.api.hang = false;
     await p.pass(14000);
-    out.back = p.card();
+    out.back = p.line();
     return out;
   },
   async cutOff() {
@@ -1256,11 +1303,11 @@ const scenarios = {
       await p.pass(1100);
       Object.assign(p.api.tvs[0], { play: null, last: { reason, rating_key: '9001', title: 'x', position_s: name === 'still' ? 2870 : 2880, duration_s: 2880 } });
       await p.pass(1100);
-      const labels = p.doc.querySelectorAll('[data-card-actions] button').map((b) => b.textContent);
+      const labels = p.acts();
       p.api.calls.length = 0;
       await p.pressText(labels[0]);
       out[name] = { labels, sent: p.sent(), open: p.isOpen() };
-      if (labels.length > 1) { await p.pressText('Bring it here'); out[name].href = p.win.location.href; }
+      if (labels.length > 1) { await p.pressText('Watch here'); out[name].href = p.win.location.href; }
     }
     return out;
   },
@@ -1273,7 +1320,7 @@ const scenarios = {
       await p.pass(1100);
       out[error] = {
         line: p.$('[data-card-line]').textContent,
-        labels: p.doc.querySelectorAll('[data-card-actions] button').map((b) => b.textContent),
+        labels: p.acts(),
       };
     }
     return out;
@@ -1315,7 +1362,7 @@ const scenarios = {
     await p.open();
     Object.assign(p.api.tvs[0], { play: null, last: { ...aPlay({ position_s: 1268 }), reason: 'lost' } });
     await p.pass(1100);
-    await p.pressText('Try again');
+    await p.pressText('Resume on TV');
     return p.sent();
   },
   async lostOfTwo() {
@@ -1386,15 +1433,15 @@ const scenarios = {
     for (const still of [false, true]) {
       const p = await page({ still });
       await p.open();
-      const at = () => ['[data-po]', '[data-po-veil]', '[data-card]', '[data-dim]'].map((s) => (p.$(s).hidden ? 'gone' : p.seen(s) ? 'there' : 'leaving'));
-      await p.press('[data-menu="quality"]');
+      const at = () => ['[data-po]', '[data-po-veil]', '[data-card]'].map((s) => (p.$(s).hidden ? 'gone' : p.seen(s) ? 'there' : 'leaving'));
+      await p.press('[data-menu="more"]');
       await p.press('[data-po-close]');
       const menu = [at(), p.$('[data-po]').inert];
       await p.pass(200);
       menu.push(at());
-      await p.press('[data-menu="quality"]');
+      await p.press('[data-menu="more"]');
       await p.press('[data-po-close]');
-      await p.press('[data-menu="quality"]'); // again before it has gone
+      await p.press('[data-menu="more"]'); // again before it has gone
       await p.pass(200);
       menu.push(at()[0]);
       await p.press('[data-po-close]');
@@ -1428,12 +1475,12 @@ const scenarios = {
     const chapters = [{ title: 'One', start_s: 0, end_s: 9 }, { title: 'Two', start_s: 100, end_s: 200 }];
     const p = await page({ tvs: [aTv({ play: aPlay({ chapters, quality: 'low', next: { season: 1, episode: 5, title: 'x', rating_key: '2' } }) })] });
     await p.open();
-    const shown = () => ['[data-menu="chapters"]', '[data-av]', '[data-next]'].map((s) => !p.$(s).hidden).concat(p.$('[data-quality]').textContent, p.$('[data-play]').querySelector('use').getAttribute('href'));
-    const out = [shown()];
+    const shown = async () => ['[data-menu="chapters"]', '[data-av]', '[data-next]'].map((s) => !p.$(s).hidden).concat(await p.quality(), p.$('[data-play]').querySelector('use').getAttribute('href'));
+    const out = [await shown()];
     p.api.tvs = [];
     p.api.gone = { reason: 'taken', last: { reason: 'taken', rating_key: '9001', position_s: 1268, title: 'Glass Orchard', year: 2022, season: 1, episode: 4, episode_title: 'The Grafting Knife', duration_s: 2880 } };
     await p.pass(1100);
-    out.push(shown(), p.$('[data-hint]').textContent);
+    out.push(await shown(), p.$('[data-card-line]').textContent);
     return out;
   },
   async endFocus() {
@@ -1442,7 +1489,7 @@ const scenarios = {
       const p = await page();
       await p.open();
       p.$('[data-play]').focus();
-      if (from === 'upnext') p.api.tvs[0].play = aPlay({ state: 'upnext', upnext_in_s: 8 });
+      if (from === 'upnext') p.api.tvs[0].play = aPlay({ state: 'upnext', upnext_in_s: 8, next: NEXT });
       if (from === 'still') p.api.tvs[0].play = aPlay({ state: 'still', still_since_s: 60, still_in_s: 540 });
       if (from === 'waits') p.api.tvs[0].play = aPlay({ state: 'upnext', upnext_in_s: null });
       await p.pass(1100);
@@ -1460,10 +1507,10 @@ const scenarios = {
       await p.open();
       p.api.tvs[0].play = aPlay({ state: 'upnext', upnext_in_s: s, next: { season: 1, episode: 5, title: 'x' } });
       await p.pass(1100);
-      out.push([p.$('[data-hint]').textContent, p.$('[data-bottom]').contains(p.$('[data-card]'))]);
+      out.push([p.$('[data-card-line]').textContent, p.$('[data-ctl]').contains(p.$('[data-card]'))]);
       p.api.tvs[0].play = aPlay({ state: 'still', still_since_s: 60, still_in_s: 540 });
       await p.pass(1100);
-      out[out.length - 1].push(p.$('[data-bottom]').contains(p.$('[data-card]')));
+      out[out.length - 1].push(p.$('[data-ctl]').contains(p.$('[data-card]')));
     }
     return out;
   },
@@ -1522,9 +1569,9 @@ const scenarios = {
     }
     const p = await page({ tvs: [aTv()] });
     await p.open();
-    Object.assign(p.api.tvs[0], { on: false, lost_s: 11 });
+    Object.assign(p.api.tvs[0], { on: false, lost_s: 20 });
     await p.pass(1100);
-    out.live = p.$('[data-card-line]').textContent;
+    out.live = p.line();
     const q = await page({ tvs: [aTv()] });
     q.api.refuse = 'tv_off';
     await q.press('[data-mini-play]');
@@ -1538,7 +1585,8 @@ const scenarios = {
     const says = [p.bar().says];
     await p.pass(5100);
     says.push(p.bar().says);
-    const buttons = () => ['[data-mini-play]', '[data-mini-back]', '[data-mini-stop]', '[data-dismiss]'].filter((s) => !p.$(s).hidden);
+    // Drawn, and of those which can be pressed.
+    const buttons = () => ['[data-mini-play]', '[data-mini-back]', '[data-mini-fwd]', '[data-dismiss]'].filter((s) => !p.$(s).hidden && !p.$(s).disabled);
     const down = buttons();
     p.api.fail = null;
     await p.pass(5100);
@@ -1578,7 +1626,7 @@ const scenarios = {
   async statusCleared() {
     const p = await page();
     await p.open();
-    p.api.tvs[0].play = aPlay({ state: 'upnext', upnext_in_s: 8 });
+    p.api.tvs[0].play = aPlay({ state: 'upnext', upnext_in_s: 8, next: NEXT });
     await p.pass(1100);
     const said = p.$('[data-status]').textContent !== '';
     p.api.tvs[0].play = aPlay({ play_id: 'p2' });
@@ -1591,7 +1639,7 @@ const scenarios = {
     for (const [name, play] of [['still', { state: 'still', still_since_s: 60, still_in_s: 540 }], ['failed', { state: 'failed', error: 'tv' }]]) {
       const p = await page();
       await p.open();
-      p.api.tvs[0].play = aPlay({ state: 'upnext', upnext_in_s: 8 });
+      p.api.tvs[0].play = aPlay({ state: 'upnext', upnext_in_s: 8, next: NEXT });
       await p.pass(1100);
       p.api.tvs[0].play = aPlay(play);
       await p.pass(1100);
@@ -1625,18 +1673,23 @@ const scenarios = {
     out.asks = p.reads().length - reads;
     await p.open();
     const controls = ['[data-play]', '[data-back10]', '[data-seek-row]', '[data-bring]', '[data-stop]', '[data-volume]', '[data-mute]',
-      '[data-menu="chapters"]', '[data-av]', '[data-menu="quality"]', '[data-next]', '[data-no-volume]'];
+      '[data-menu="chapters"]', '[data-av]', '[data-menu="more"]', '[data-next]', '[data-vol]', '[data-prev]'];
     out.shown = controls.filter((c) => p.seen(c)).length;
     out.nextName = p.$('[data-next]').getAttribute('aria-label');
-    out.hint = p.$('[data-hint]').textContent;
+    // What the first remote ever opened says, of a series and of a film.
+    for (const [name, what] of [['hint', full], ['filmHint', aCast({ season: null, episode: null })]]) {
+      const f = await page({ tvs: [], cast: { now: what }, fresh: true });
+      await f.open();
+      out[name] = f.$('[data-hint]').textContent;
+    }
     out.subtitle = p.$('[data-subtitle]').textContent;
     await p.press('[data-play]');
-    out.paused = p.$('[data-on]').textContent;
+    out.paused = p.bar().says;
     Object.assign(p.cast.now, { paused: false, state: 'playing' });
     await p.pass(600);
-    out.byItsOwnRemote = p.$('[data-on]').textContent;
-    await p.press('[data-fwd10]');
-    await p.press('[data-fwd10]');
+    out.byItsOwnRemote = p.bar().says;
+    await p.press('[data-fwd30]');
+    await p.press('[data-fwd30]');
     await p.pass(400);
     out.at = p.at();
     p.cast.now.position_s = 1300;
@@ -1646,9 +1699,9 @@ const scenarios = {
     await p.on('[data-volume]', 'change', {});
     await p.press('[data-mute]');
     await p.pickTrack('English');
-    await p.press('[data-menu="quality"]');
+    await p.press('[data-menu="more"]');
     await p.pressText('720p4 Mbps');
-    out.quality = p.$('[data-quality]').textContent;
+    out.quality = await p.quality();
     await p.press('[data-next]');
     await p.pass(600);
     out.next = p.$('[data-subtitle]').textContent;
@@ -1656,7 +1709,8 @@ const scenarios = {
     out.sent = p.sent();
     const q = await page({ tvs: [], cast: { now: aCast({ can_volume: false, quality: null, season: null, episode: null }) } });
     await q.open();
-    out.least = controls.filter((c) => q.seen(c)).slice(5).join();
+    out.least = controls.filter((c) => !q.seen(c) || q.$(c).closest('[hidden]')).join();
+    out.more = await q.quality();
     out.film = q.$('[data-hint]').textContent;
     return out;
   },
@@ -1670,9 +1724,9 @@ const scenarios = {
   async castRefused() {
     const p = await page({ tvs: [], cast: { now: aCast(), refuse: 'too_many_streams' } });
     await p.open();
-    await p.press('[data-menu="quality"]');
+    await p.press('[data-menu="more"]');
     await p.pressText('720p4 Mbps');
-    return { toasts: p.toasts, on: p.$('[data-on]').textContent, quality: p.$('[data-quality]').textContent };
+    return { toasts: p.toasts, on: p.bar().says, quality: await p.quality() };
   },
   // A Chromecast in an intro: Skip is offered, and its count with no player open is cancelled.
   async castSkip() {
@@ -1699,11 +1753,11 @@ const scenarios = {
     Object.assign(p.cast.now, { state: 'upnext', upnext_in_s: 8, next: { rating_key: '9002', label: 'S1 · E5 — Windfall' } });
     p.cast.change(null);
     const out = { card: p.card(), line: p.$('[data-card-line]').textContent };
-    await p.pressText('Cancel');
+    await p.pressText('Not now');
     out.waits = p.card();
-    await p.pressText('Play now');
+    await p.pressText('Next episode');
     await p.pass(600);
-    out.playing = p.$('[data-on]').textContent;
+    out.playing = p.$('[data-hint]').textContent;
     Object.assign(p.cast.now, { state: 'still', still_in_s: 540 });
     p.cast.change(null);
     out.still = [p.card(), p.$('[data-card-line]').textContent.includes('in 9 minutes'), p.$('[data-card-line]').textContent.includes('since ' + p.clock(-60000))];
@@ -1712,16 +1766,20 @@ const scenarios = {
   },
   async castStop() {
     const p = await page({ tvs: [], cast: { now: aCast() } });
-    await p.press('[data-mini-stop]');
+    await p.open();
+    await p.pass(600);
+    await p.press('[data-stop]');
     await p.pass(600);
     const q = await page({ tvs: [], cast: { now: aCast() } });
     await q.open();
     await q.press('[data-bring]');
     await q.pass(600);
     const r = await page({ tvs: [], cast: { now: aCast(), saved: false } });
-    await r.press('[data-mini-stop]');
+    await r.open();
     await r.pass(600);
-    return { bar: p.bar().shown, toasts: p.toasts, did: [p.cast.did, q.cast.did], href: q.win.location.href, said: q.toasts, unsaved: r.toasts };
+    await r.press('[data-stop]');
+    await r.pass(600);
+    return { bar: p.bar().shown, toasts: p.toasts, undos: p.undos.length, did: [p.cast.did, q.cast.did], href: q.win.location.href, said: q.toasts, unsaved: r.toasts };
   },
   // The server takes its time over the place, with another TV playing.
   async castStopSlow() {
@@ -1731,7 +1789,7 @@ const scenarios = {
     await p.open();
     await p.press('[data-stop]');
     await p.pass(3000);
-    const out = { on: p.$('[data-on]').textContent, dead: p.$('[data-stop]').disabled, open: p.isOpen() };
+    const out = { on: p.$('[data-hint]').textContent, dead: p.$('[data-stop]').disabled, open: p.isOpen() };
     await p.press('[data-stop]');
     go();
     await p.pass(600);
@@ -1741,10 +1799,10 @@ const scenarios = {
   async castLost() {
     const p = await page({ tvs: [], cast: { now: aCast() } });
     await p.open();
-    const acts = () => p.$('[data-card-actions]').querySelectorAll('button').map((b) => b.textContent);
+    const acts = () => p.acts();
     const lost = (on) => { p.cast.now.lost = on; p.cast.change(null); };
     lost(true);
-    const out = { card: p.card(), acts: acts(), dead: p.$('[data-play]').inert, bar: [p.bar().says] };
+    const out = { card: p.card(), line: p.line(), retry: !p.$('[data-retry]').hidden, dead: p.$('[data-play]').inert, bar: [p.bar().says] };
     lost(false);
     out.back = p.card();
     out.bar.push(p.bar().says);
@@ -1857,7 +1915,7 @@ const scenarios = {
     a.p.api.tvs.push(other);
     a.host.started(other);
     await settle();
-    out.moved = a.p.$('[data-on]').textContent;
+    out.moved = a.p.$('[data-hint]').textContent;
     const f = await make();
     f.host.before({ id: 8 });
     Object.assign(f.p.api.tvs[0], { play: null });
@@ -1878,7 +1936,7 @@ const scenarios = {
     Object.assign(m.p.api.tvs[0], { play: null, last: { ...aPlay(), reason: 'moved' } });
     await m.p.pass(1100);
     m.p.cast.change(null);
-    out.besideMove = m.p.$('[data-on]').textContent;
+    out.besideMove = m.p.$('[data-hint]').textContent;
     const none = await page();
     await none.open();
     out.without = none.$('#tv-remote [data-play-on]').hidden;
@@ -1887,12 +1945,12 @@ const scenarios = {
     c.p.api.tvs.push(other);
     c.host.started(other);
     await settle();
-    out.fromCast = [c.p.cast.did, c.p.$('[data-on]').textContent];
+    out.fromCast = [c.p.cast.did, c.p.$('[data-hint]').textContent];
     const t = await make({ cast: { now: null } });
     t.p.cast.now = aCast();
     t.host.started({ id: 'cast', name: 'Den' });
     await settle();
-    out.toCast = [t.p.$('[data-on]').textContent, t.p.toasts];
+    out.toCast = [t.p.$('[data-hint]').textContent, t.p.toasts];
     const h = await make();
     h.host.here();
     await h.p.pass(600);
@@ -1945,7 +2003,7 @@ const scenarios = {
     await un.pass(300); await settle();
     const button = un.$('#tv-remote [data-play-on]');
     out.waits = {
-      did: un.did(), says: [un.$('[data-on]').textContent, un.$('[data-hint]').textContent], ring: un.seen('[data-ring]'),
+      did: un.did(), says: un.line(), ring: un.seen('[data-ring]'),
       dead: [un.$('[data-bring]').disabled, un.$('[data-stop]').disabled], focus: un.doc.activeElement === button, bar: un.bar().says,
     };
     await un.press('#tv-remote [data-play-on]');
@@ -2062,7 +2120,10 @@ const scenarios = {
   async noVolume() {
     const p = await page({ tvs: [aTv({ can_volume: false })] });
     await p.open();
-    return { slider: !p.$('[data-volume]').hidden, words: !p.$('[data-no-volume]').hidden };
+    const out = { slider: !p.$('[data-vol]').hidden };
+    await p.press('[data-menu="more"]');
+    out.words = p.$('[data-po-note]').textContent.includes('Volume: this TV sets it with its own remote.');
+    return out;
   },
   async opens() {
     const p = await page({ tvs: [aTv({ play: null })] });
@@ -2070,7 +2131,7 @@ const scenarios = {
     p.api.tvs.push(playroom);
     p.win.MM.tvRemote.open(playroom);
     await settle();
-    const given = { open: p.isOpen(), on: p.$('[data-on]').textContent };
+    const given = { open: p.isOpen(), on: p.$('[data-hint]').textContent };
     const q = await page();
     q.win.MM.tvRemote.open(7);
     await settle();
@@ -2203,6 +2264,119 @@ Object.assign(scenarios, {
     const p = await page({ tvs: [aTv({ play: aPlay({ mine: false, by: 'Ana', started_by: 'Ana', via: 'tv' }) })] });
     await p.open();
     return p.$('[data-hint]').textContent;
+  },
+});
+
+// The episodes either side, the skips' sum, the keys, and the first remote's word.
+const BEFORE = { rating_key: '9000', season: 1, episode: 3, title: 'Seeds' };
+Object.assign(scenarios, {
+  // Previous and Next from the remote: each starts its episode, says which, and Undo goes back.
+  async episodes() {
+    const out = {};
+    for (const [name, sel] of [['previous', '[data-prev]'], ['next', '[data-next]'], ['previousKey', 'P'], ['nextKey', 'N']]) {
+      const p = await page({ tvs: [aTv({ play: aPlay({ previous: BEFORE, next: NEXT, subtitle: 'off', quality: 'low', autoplay: false }) })] });
+      await p.open();
+      await p.pass(1000);
+      if (sel.length === 1) p.key('[data-seek]', sel); else await p.press(sel);
+      await p.pass(1000);
+      const posts = () => p.api.calls.filter((c) => c.method === 'POST').map((c) => [c.url, c.body]);
+      out[name] = { posts: posts(), toasts: p.toasts };
+      await p.undos[0]();
+      await p.pass(1000);
+      out[name].undone = posts().slice(1);
+    }
+    return out;
+  },
+  // What the transport offers of the episodes either side, as the play is a film, the first
+  // episode, someone else's or one not steerable now.
+  async episodeButtons() {
+    const out = {};
+    const plays = {
+      both: aPlay({ previous: BEFORE, next: NEXT }),
+      first: aPlay({ previous: null, next: NEXT }),
+      film: aPlay({ season: null, episode: null, episode_title: null }),
+      theirs: aPlay({ previous: BEFORE, next: NEXT, mine: false, by: 'maren' }),
+      buffering: aPlay({ previous: BEFORE, next: NEXT, state: 'buffering' }),
+    };
+    for (const [name, play] of Object.entries(plays)) {
+      const p = await page({ tvs: [aTv({ play })] });
+      await p.open();
+      const of = (sel) => [p.$(sel).classList.contains('is-away') ? 'away' : p.$(sel).inert ? 'dead' : 'live', p.$(sel).getAttribute('aria-label')];
+      out[name] = { prev: of('[data-prev]'), next: of('[data-next]') };
+      await p.press('[data-prev]');
+      await p.pass(1000);
+      out[name].sent = p.api.calls.filter((c) => c.method === 'POST').length;
+    }
+    return out;
+  },
+  // On a Chromecast the episode before is the sender's own to start, and Undo goes on to the one left.
+  async castPrevious() {
+    const p = await page({ tvs: [], cast: { now: aCast({ previous: BEFORE, next: { rating_key: '9002', label: 'S1 · E5 — Windfall' } }) } });
+    await p.open();
+    await p.pass(600);
+    const label = p.$('[data-prev]').getAttribute('aria-label');
+    await p.press('[data-prev]');
+    await p.pass(600);
+    const out = { label, did: p.cast.did.slice(), toasts: p.toasts, sent: p.sent() };
+    await p.undos[0]();
+    await p.pass(600);
+    out.undone = p.cast.did.slice(out.did.length);
+    return out;
+  },
+  // Presses in a row add up, said over the bar, and start again after a rest.
+  async skipSum() {
+    const p = await page();
+    await p.open();
+    const sum = () => [p.$('[data-sum]').textContent, p.$('[data-sum]').classList.contains('is-on')];
+    for (let i = 0; i < 3; i++) await p.press('[data-fwd30]');
+    const out = { forward: sum() };
+    await p.pass(2000);
+    await p.press('[data-back10]');
+    await p.press('[data-back10]');
+    out.back = sum();
+    await p.pass(2000);
+    out.sent = p.sent().map((b) => b.position_s);
+    return out;
+  },
+  // M mutes the TV, and ? opens More with the keys in it.
+  async keys() {
+    const p = await page({ mouse: true });
+    await p.open();
+    p.key('[data-seek]', 'm');
+    await p.pass(400);
+    const out = { sent: p.sent().map((b) => b.kind) };
+    p.key('[data-seek]', '?');
+    out.more = [p.seen('[data-po]'), p.$('[data-po-title]').textContent, !p.$('[data-po-keys]').hidden];
+    return out;
+  },
+  // The first remote ever opened says that the TV carries on, for a while; the next does not.
+  async hintOnce() {
+    const p = await page({ fresh: true });
+    await p.open();
+    const out = { first: p.line() };
+    await p.pass(7000);
+    out.after = p.line();
+    await p.press('[data-close]');
+    await p.pass(1000);
+    await p.open();
+    out.again = p.line();
+    return out;
+  },
+  // A finger drawn up the bar opens the remote; one on its buttons does not.
+  async lift() {
+    const out = {};
+    for (const [name, target] of [['bar', '[data-open]'], ['button', '[data-mini-play]']]) {
+      const p = await page();
+      const bar = p.$('#tv-mini');
+      const fire = (type, y) => (bar.listeners[type] || []).forEach((fn) => fn({ pointerType: 'touch', pointerId: 1, clientY: y, target: p.$(target) }));
+      fire('pointerdown', 800);
+      fire('pointermove', 790);
+      const early = p.isOpen();
+      fire('pointermove', 760);
+      await settle();
+      out[name] = [early, p.isOpen()];
+    }
+    return out;
   },
 });
 
