@@ -155,7 +155,7 @@ class TestPatchOwnEmail:
 
     def test_patch_email_writes_audit_row_on_rate_limit(self, app_factory, authed_client, conn):
         client = _ticketed_client(app_factory, authed_client, conn)
-        for _ in range(_USER_MGMT_LIMITER._max_in_window):
+        for _ in range(_USER_MGMT_LIMITER._max_attempts):
             _USER_MGMT_LIMITER.check("admin")
         resp = client.patch("/api/users/me/email", json={"email": "ops@example.com"})
         assert resp.status_code == 429

@@ -19,7 +19,7 @@ from mediaman.services import watch_catalog as catalog
 from mediaman.services.infra import SafeHTTPError, disk_cache
 from mediaman.services.media_meta.plex_watch import PlexUnavailable
 from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.watch_catalog import _arr, _discover, _library, _season
 from mediaman.web.auth.session_store import create_session
 from mediaman.web.repository.watch_progress import MarkTarget, mark_watched
@@ -361,7 +361,7 @@ class TestSearchTmdb:
     ):
         cache = DictCache()
         monkeypatch.setattr(_discover, "_cache", lambda: cache)
-        monkeypatch.setattr(catalog_api, "_QUERY_LIMITER", ActionRateLimiter(1, 60))
+        monkeypatch.setattr(catalog_api, "_QUERY_LIMITER", RateLimiter(1, 60, key="actor"))
 
         codes = [
             viewer.get("/api/watch/search/tmdb", params={"q": q}).status_code
@@ -441,7 +441,7 @@ class TestDiscover:
 class TestDiscoverPages:
     @pytest.fixture(autouse=True)
     def _limiter(self, monkeypatch):
-        monkeypatch.setattr(catalog_api, "_PAGE_LIMITER", ActionRateLimiter(60, 60))
+        monkeypatch.setattr(catalog_api, "_PAGE_LIMITER", RateLimiter(60, 60, key="actor"))
 
     @pytest.fixture
     def pages(self, tmdb, monkeypatch):
@@ -524,7 +524,7 @@ class TestDiscoverPages:
     def test_past_the_limit_only_a_page_tmdb_must_answer_is_refused_and_search_is_not(
         self, viewer, pages, arr, monkeypatch
     ):
-        monkeypatch.setattr(catalog_api, "_PAGE_LIMITER", ActionRateLimiter(1, 60))
+        monkeypatch.setattr(catalog_api, "_PAGE_LIMITER", RateLimiter(1, 60, key="actor"))
         pages["/movie/popular"] = {"results": [{"id": 5}], "total_pages": 9}
         pages["/search/multi"] = {"results": []}
 
@@ -627,7 +627,7 @@ class TestLibraryTitle:
     def test_a_title_asked_for_before_it_is_opened_is_refused_past_its_limit_and_an_open_is_not(
         self, viewer, no_tmdb, arr, plex, monkeypatch
     ):
-        monkeypatch.setattr(catalog_api, "_AHEAD_LIMITER", ActionRateLimiter(1, 60))
+        monkeypatch.setattr(catalog_api, "_AHEAD_LIMITER", RateLimiter(1, 60, key="actor"))
 
         codes = [viewer.get("/api/watch/title/movie-100?ahead=1").status_code for _ in range(2)]
 
@@ -1215,7 +1215,7 @@ class TestTmdbTitle:
     ):
         cache = DictCache()
         monkeypatch.setattr(_discover, "_cache", lambda: cache)
-        monkeypatch.setattr(catalog_api, "_QUERY_LIMITER", ActionRateLimiter(1, 60))
+        monkeypatch.setattr(catalog_api, "_QUERY_LIMITER", RateLimiter(1, 60, key="actor"))
 
         codes = [
             viewer.get(f"/api/watch/title/{ref}").status_code
@@ -1228,7 +1228,7 @@ class TestTmdbTitle:
         self, viewer, tmdb, arr, monkeypatch
     ):
         monkeypatch.setattr(_discover, "_cache", lambda: DictCache())
-        monkeypatch.setattr(catalog_api, "_QUERY_LIMITER", ActionRateLimiter(1, 60))
+        monkeypatch.setattr(catalog_api, "_QUERY_LIMITER", RateLimiter(1, 60, key="actor"))
 
         ahead = viewer.get("/api/watch/title/tmdb-movie-12?ahead=1").status_code
         opened = viewer.get("/api/watch/title/tmdb-movie-11").status_code
@@ -1240,7 +1240,7 @@ class TestTmdbTitle:
     ):
         cache = DictCache()
         monkeypatch.setattr(_discover, "_cache", lambda: cache)
-        monkeypatch.setattr(catalog_api, "_TITLE_DAY_LIMITER", ActionRateLimiter(1, 60))
+        monkeypatch.setattr(catalog_api, "_TITLE_DAY_LIMITER", RateLimiter(1, 60, key="actor"))
 
         ahead = viewer.get("/api/watch/title/tmdb-movie-12?ahead=1").status_code
         opened = viewer.get("/api/watch/title/tmdb-movie-13").status_code
@@ -1252,8 +1252,8 @@ class TestTmdbTitle:
         self, viewer, tmdb, arr, monkeypatch
     ):
         monkeypatch.setattr(_discover, "_cache", lambda: DictCache())
-        monkeypatch.setattr(catalog_api, "_QUERY_LIMITER", ActionRateLimiter(0, 60))
-        monkeypatch.setattr(catalog_api, "_TITLE_DAY_LIMITER", ActionRateLimiter(1, 60))
+        monkeypatch.setattr(catalog_api, "_QUERY_LIMITER", RateLimiter(0, 60, key="actor"))
+        monkeypatch.setattr(catalog_api, "_TITLE_DAY_LIMITER", RateLimiter(1, 60, key="actor"))
 
         opened = viewer.get("/api/watch/title/tmdb-movie-13").status_code
         ahead = viewer.get("/api/watch/title/tmdb-movie-12?ahead=1").status_code
@@ -1263,7 +1263,7 @@ class TestTmdbTitle:
     def test_the_ahead_limit_counts_the_person_whatever_address_they_give(
         self, viewer, tmdb, arr, monkeypatch
     ):
-        monkeypatch.setattr(catalog_api, "_AHEAD_LIMITER", ActionRateLimiter(1, 60))
+        monkeypatch.setattr(catalog_api, "_AHEAD_LIMITER", RateLimiter(1, 60, key="actor"))
 
         codes = [
             viewer.get(
@@ -1353,7 +1353,7 @@ class TestTmdbTitle:
     def test_the_ratings_of_a_title_tmdb_must_answer_are_refused_past_their_limit(
         self, viewer, tmdb, arr, monkeypatch
     ):
-        monkeypatch.setattr(catalog_api, "_RATINGS_LIMITER", ActionRateLimiter(1, 60))
+        monkeypatch.setattr(catalog_api, "_RATINGS_LIMITER", RateLimiter(1, 60, key="actor"))
 
         codes = [viewer.get("/api/watch/title/tmdb-movie-12/ratings").status_code for _ in range(2)]
 
@@ -1413,7 +1413,7 @@ class TestTmdbTitle:
     ):
         cache = DictCache()
         monkeypatch.setattr(_discover, "_cache", lambda: cache)
-        monkeypatch.setattr(catalog_api, "_RATINGS_LIMITER", ActionRateLimiter(1, 60))
+        monkeypatch.setattr(catalog_api, "_RATINGS_LIMITER", RateLimiter(1, 60, key="actor"))
         # Nothing is remembered of OMDb's answers, so only the limit can refuse the second ask.
         monkeypatch.setattr(catalog_api, "upsert_ratings_cache", lambda *_a, **_k: None)
         asked = []

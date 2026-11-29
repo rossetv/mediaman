@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 from mediaman.core.time import now_utc
 from mediaman.db import get_db
 from mediaman.services import watch_catalog as catalog
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.repository import seen_titles
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.ratings import RatedTitle
@@ -33,7 +33,7 @@ from mediaman.web.routes.watch.marks_api import undone
 router = APIRouter()
 
 # Per-person cap on marks set and taken back.
-_CHANGE_LIMITER = ActionRateLimiter(max_in_window=60, window_seconds=60, max_per_day=1000)
+_CHANGE_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, max_per_day=1000, key="actor")
 
 
 def _named(username: str, ref: str) -> RatedTitle | JSONResponse:

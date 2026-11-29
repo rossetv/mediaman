@@ -23,7 +23,7 @@ from starlette.responses import Response
 
 from mediaman.core.audit import security_event
 from mediaman.db import get_db
-from mediaman.services.rate_limit import ActionRateLimiter, RateLimiter, get_client_ip
+from mediaman.services.rate_limit import RateLimiter, get_client_ip
 from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.repository import tv as repo
 from mediaman.web.responses import respond_err
@@ -33,10 +33,10 @@ _TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{43}")
 # The TVs of a home share an address.
 FAILURE_LIMITER = RateLimiter(max_attempts=60, window_seconds=60)
 # Per TV token, over every device route of each kind; pictures per TV.
-READS = ActionRateLimiter(max_in_window=240, window_seconds=60)
-PLAYS = ActionRateLimiter(max_in_window=30, window_seconds=60)
-REQUESTS = ActionRateLimiter(max_in_window=10, window_seconds=60)
-IMAGES = ActionRateLimiter(max_in_window=900, window_seconds=60)
+READS = RateLimiter(max_attempts=240, window_seconds=60, key="actor")
+PLAYS = RateLimiter(max_attempts=30, window_seconds=60, key="actor")
+REQUESTS = RateLimiter(max_attempts=10, window_seconds=60, key="actor")
+IMAGES = RateLimiter(max_attempts=900, window_seconds=60, key="actor")
 
 #: The kinds of picture a TV is given addresses for, and what names one: a Plex rating key (its
 #: poster, or with "plex-art" its wide backdrop), or a TMDB file name at the size the kind says.
@@ -136,7 +136,7 @@ def paired(token: str) -> repo.Tv | None:
     return repo.find_by_token(get_db(), hash_token(token))
 
 
-def limited(limiter: ActionRateLimiter, key: str) -> Response | None:
+def limited(limiter: RateLimiter, key: str) -> Response | None:
     return None if limiter.check(key) else too_many(limiter.retry_after(key))
 
 

@@ -14,7 +14,7 @@ from mediaman.services.media_meta.plex_watch import (
     PlexWatch,
     SubtitleFound,
 )
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.routes.search import download
 from mediaman.web.routes.watch import languages_api, tracks_api
 
@@ -120,9 +120,9 @@ def app(app_factory, conn, monkeypatch, sonarr, manager):
     )
     conn.commit()
     for limiter in ("_LIMITER", "_COPY_SEARCH_LIMITER"):
-        monkeypatch.setattr(languages_api, limiter, ActionRateLimiter(60, 60))
-    monkeypatch.setattr(tracks_api, "_LIMITER", ActionRateLimiter(60, 60))
-    monkeypatch.setattr(download, "_DOWNLOAD_ADMIN_LIMITER", ActionRateLimiter(60, 60))
+        monkeypatch.setattr(languages_api, limiter, RateLimiter(60, 60, key="actor"))
+    monkeypatch.setattr(tracks_api, "_LIMITER", RateLimiter(60, 60, key="actor"))
+    monkeypatch.setattr(download, "_DOWNLOAD_ADMIN_LIMITER", RateLimiter(60, 60, key="actor"))
     monkeypatch.setattr(PlexWatch, "get_item", lambda self, key, marks=False: _item(key))
     monkeypatch.setattr(
         PlexWatch,
@@ -337,7 +337,7 @@ def test_a_copy_on_its_way_says_how_long_it_has_left(alice, sonarr):
     ],
 )
 def test_each_way_is_limited_per_person(alice, monkeypatch, limiter, module, ask):
-    monkeypatch.setattr(module, limiter, ActionRateLimiter(1, 60))
+    monkeypatch.setattr(module, limiter, RateLimiter(1, 60, key="actor"))
     ask(alice)
     assert ask(alice).status_code == 429
 

@@ -32,7 +32,7 @@ from mediaman.services.media_meta.plex_watch import (
     PlexUnavailable,
     is_in_libraries,
 )
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.scheduled_actions import (
     apply_keep_snooze,
     parse_execute_at,
@@ -68,11 +68,11 @@ _KEEP_LABELS: dict[int, str] = {
 }
 
 # Per-person cap on keeps; cheap DB writes, so the same burst the Library keep allows.
-_KEEP_LIMITER = ActionRateLimiter(max_in_window=60, window_seconds=60, max_per_day=500)
+_KEEP_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, max_per_day=500, key="actor")
 
 # Per-person cap on thumbnails fetched from Plex (a cached one is not counted), each of
 # which costs two Plex calls; sized for a page that shows a season of them at once.
-_THUMB_LIMITER = ActionRateLimiter(max_in_window=240, window_seconds=60)
+_THUMB_LIMITER = RateLimiter(max_attempts=240, window_seconds=60, key="actor")
 
 # How long after a Keep its Undo still works. The keep overwrites the deletion date, so the
 # old one is held here, in memory, for that long; after a restart the keep simply stays.

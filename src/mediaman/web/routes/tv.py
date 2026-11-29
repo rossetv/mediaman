@@ -42,7 +42,7 @@ from mediaman.services.media_meta.plex_stream import (
 )
 from mediaman.services.media_meta.plex_watch import PlexError, PlexItem, PlexWatch, is_in_libraries
 from mediaman.services.openai.client import get_openai_key
-from mediaman.services.rate_limit import ActionRateLimiter, RateLimiter, get_client_ip
+from mediaman.services.rate_limit import RateLimiter, get_client_ip
 from mediaman.services.tv.codes import CODE_SECONDS, get_codes
 from mediaman.services.tv.players import (
     Choice,
@@ -122,14 +122,14 @@ _CODE_LIMITER = RateLimiter(max_attempts=30, window_seconds=600)
 _POLL_LIMITER = RateLimiter(max_attempts=150, window_seconds=60)
 _ASK_LIMITER = RateLimiter(max_attempts=30, window_seconds=60)
 # Only wrong codes count: there are a million, and a hundred may be open.
-_WRONG_LIMITER = ActionRateLimiter(max_in_window=10, window_seconds=300)
+_WRONG_LIMITER = RateLimiter(max_attempts=10, window_seconds=300, key="actor")
 _WRONG_ADDRESS_LIMITER = RateLimiter(max_attempts=30, window_seconds=300)
-_ALL_WRONG_LIMITER = ActionRateLimiter(max_in_window=100, window_seconds=300)
+_ALL_WRONG_LIMITER = RateLimiter(max_attempts=100, window_seconds=300, key="actor")
 # One History line for the whole-server limit per trip: a pair attempt that passes it re-arms this.
-_ALL_WRONG_NOTED = ActionRateLimiter(max_in_window=1, window_seconds=300)
-_READ_LIMITER = ActionRateLimiter(max_in_window=240, window_seconds=60)
-_COMMAND_LIMITER = ActionRateLimiter(max_in_window=240, window_seconds=60)
-_CHANGE_LIMITER = ActionRateLimiter(max_in_window=60, window_seconds=60)
+_ALL_WRONG_NOTED = RateLimiter(max_attempts=1, window_seconds=300, key="actor")
+_READ_LIMITER = RateLimiter(max_attempts=240, window_seconds=60, key="actor")
+_COMMAND_LIMITER = RateLimiter(max_attempts=240, window_seconds=60, key="actor")
+_CHANGE_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, key="actor")
 
 _Username = Annotated[str, Depends(get_current_user)]
 _Token = Annotated[str, Header(alias="X-TV-Token")]
@@ -1285,7 +1285,7 @@ def _as(held: repo.Tv, username: str) -> repo.Tv:
     return replace(held, owner=username, owner_id=find_user_id(get_db(), username))
 
 
-def _limited(limiter: ActionRateLimiter, username: str) -> Response | None:
+def _limited(limiter: RateLimiter, username: str) -> Response | None:
     return None if limiter.check(username) else _too_many(limiter.retry_after(username))
 
 
@@ -1339,12 +1339,12 @@ def pair_tv(request: Request, body: _PairBody, username: _Username) -> Response:
     """Pair the TV that shows the code with the person."""
     session_hash = _session(request, username)
     address = get_client_ip(request)
-    limits: tuple[tuple[RateLimiter | ActionRateLimiter, str], ...] = (
+    limits: tuple[tuple[RateLimiter, str], ...] = (
         (_WRONG_LIMITER, username),
         (_WRONG_ADDRESS_LIMITER, address),
         (_ALL_WRONG_LIMITER, "all"),
     )
-    counted: list[tuple[RateLimiter | ActionRateLimiter, str, float]] = []
+    counted: list[tuple[RateLimiter, str, float]] = []
 
     def uncount() -> None:
         for limiter, who, at in counted:

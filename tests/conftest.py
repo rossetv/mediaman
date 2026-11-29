@@ -70,7 +70,7 @@ def _cheap_bcrypt(request, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _reset_rate_limiters():
-    """Reset every live RateLimiter / ActionRateLimiter before each test.
+    """Reset every live RateLimiter before each test.
 
     Module-level limiters (e.g. ``_KEEP_GET_LIMITER``) persist for the
     lifetime of the worker process.  Under ``pytest -n auto`` the order in

@@ -16,7 +16,7 @@ import pytest
 
 from mediaman.core.time import now_utc
 from mediaman.services.media_meta.plex_watch import PlexWatch
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth import tv_viewer
 from mediaman.web.repository.watch_progress import save_progress
 from mediaman.web.responses import respond_ok
@@ -148,7 +148,9 @@ def test_every_app_route_tells_the_tv_its_chosen_person_has_gone(tv, home, amy, 
 
 
 def test_reads_from_one_tv_are_limited(tv, home, monkeypatch):
-    monkeypatch.setattr(tv_viewer, "READS", ActionRateLimiter(max_in_window=1, window_seconds=60))
+    monkeypatch.setattr(
+        tv_viewer, "READS", RateLimiter(max_attempts=1, window_seconds=60, key="actor")
+    )
     assert tv.get("app/search?q=x").status_code == 200
     resp = tv.get("app/search?q=x")
     assert _err(resp) == (429, "rate_limited")
@@ -160,7 +162,9 @@ def test_reads_from_one_tv_are_limited(tv, home, monkeypatch):
     [r for r in _ROUTES if r[1].split("/")[1] not in ("keep", "unkeep", "request")],
 )
 def test_every_read_route_is_held_to_the_read_limit(tv, home, monkeypatch, method, path, body):
-    monkeypatch.setattr(tv_viewer, "READS", ActionRateLimiter(max_in_window=1, window_seconds=60))
+    monkeypatch.setattr(
+        tv_viewer, "READS", RateLimiter(max_attempts=1, window_seconds=60, key="actor")
+    )
     assert _call(tv, method, path, body).status_code != 429
     assert _err(_call(tv, method, path, body)) == (429, "rate_limited")
 
@@ -424,7 +428,9 @@ def test_a_keep_from_the_tv_is_the_chosen_persons_and_is_logged(tv, home, librar
     ],
 )
 def test_keeps_from_one_tv_are_held_to_the_write_limit(tv, home, library, monkeypatch, path, body):
-    monkeypatch.setattr(tv_app, "_KEEPS", ActionRateLimiter(max_in_window=1, window_seconds=60))
+    monkeypatch.setattr(
+        tv_app, "_KEEPS", RateLimiter(max_attempts=1, window_seconds=60, key="actor")
+    )
     tv.post("app/unkeep", {"media_item_id": "101"})
     assert _err(tv.post(path, body)) == (429, "rate_limited")
     # Reads keep their own limit.
@@ -511,7 +517,7 @@ def test_a_show_request_tells_what_became_of_its_seasons(
 
 def test_the_persons_own_request_limit_applies_on_the_tv(tv, home, monkeypatch):
     _arr_answers(monkeypatch, "added")
-    limiter = ActionRateLimiter(max_in_window=1, window_seconds=60)
+    limiter = RateLimiter(max_attempts=1, window_seconds=60, key="actor")
     monkeypatch.setattr(download, "_DOWNLOAD_ADMIN_LIMITER", limiter)
     limiter.check("amy")
     resp = tv.post("app/request", _DUNE)
@@ -526,7 +532,7 @@ def test_a_request_the_download_service_will_not_take_is_refused(tv, home):
 
 def test_requests_from_one_tv_are_limited(tv, home, monkeypatch):
     monkeypatch.setattr(
-        tv_viewer, "REQUESTS", ActionRateLimiter(max_in_window=1, window_seconds=60)
+        tv_viewer, "REQUESTS", RateLimiter(max_attempts=1, window_seconds=60, key="actor")
     )
     tv.post("app/request", _DUNE)
     assert _err(tv.post("app/request", {**_DUNE, "tmdb_id": 2})) == (429, "rate_limited")

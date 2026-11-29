@@ -7,7 +7,6 @@ import time
 import pytest
 
 from mediaman.services.rate_limit import (
-    ActionRateLimiter,
     RateLimiter,
     get_client_ip,
     trusted_proxies,
@@ -153,7 +152,7 @@ class TestRateLimiterEviction:
                 )
 
 
-class TestActionRateLimiterSlidingDay:
+class TestRateLimiterSlidingDay:
     """The 24h cap must be a true sliding window — no midnight cliff bypass."""
 
     def test_burst_around_24h_boundary_does_not_double_dip(self, monkeypatch):
@@ -175,7 +174,7 @@ class TestActionRateLimiterSlidingDay:
 
         monkeypatch.setattr(time, "monotonic", fake_monotonic)
 
-        limiter = ActionRateLimiter(max_in_window=100, window_seconds=1.0, max_per_day=5)
+        limiter = RateLimiter(max_attempts=100, window_seconds=1.0, max_per_day=5, key="actor")
 
         # Burn the daily quota — one hit per second so hits age out one-by-one.
         for i in range(5):
@@ -218,7 +217,7 @@ class TestActionRateLimiterSlidingDay:
 
         monkeypatch.setattr(time, "monotonic", fake_monotonic)
 
-        limiter = ActionRateLimiter(max_in_window=100, window_seconds=1.0, max_per_day=3)
+        limiter = RateLimiter(max_attempts=100, window_seconds=1.0, max_per_day=3, key="actor")
 
         # Spend the entire daily quota.
         for _ in range(3):
@@ -235,7 +234,7 @@ class TestActionRateLimiterSlidingDay:
         clock = [1000.0]
         monkeypatch.setattr(time, "monotonic", lambda: clock[0])
 
-        limiter = ActionRateLimiter(max_in_window=2, window_seconds=10.0, max_per_day=100)
+        limiter = RateLimiter(max_attempts=2, window_seconds=10.0, max_per_day=100, key="actor")
         assert limiter.check("alice") is True
         assert limiter.check("alice") is True
         assert limiter.check("alice") is False  # burst cap
@@ -245,11 +244,25 @@ class TestActionRateLimiterSlidingDay:
 
     def test_no_daily_cap_skips_log(self):
         """``max_per_day=0`` (the default) means the daily log isn't allocated."""
-        limiter = ActionRateLimiter(max_in_window=5, window_seconds=60)
+        limiter = RateLimiter(max_attempts=5, window_seconds=60, key="actor")
         for _ in range(5):
             assert limiter.check("bob") is True
         # Internal: no daily log created when feature disabled.
         assert limiter._daily == {}
+
+    def test_actors_whose_tries_aged_out_are_dropped(self, monkeypatch):
+        clock = [1000.0]
+        monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+        limiter = RateLimiter(max_attempts=5, window_seconds=60, max_per_day=10, key="actor")
+        for i in range(300):
+            limiter.check(f"actor-{i}")
+
+        clock[0] += 2 * 86_400.0
+        for _ in range(300):
+            limiter.check("still-here")
+
+        assert set(limiter._attempts) == {"still-here"}
+        assert set(limiter._daily) == {"still-here"}
 
 
 class TestCatchAllTrustedProxy:

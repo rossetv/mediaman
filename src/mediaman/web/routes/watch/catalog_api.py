@@ -51,7 +51,7 @@ from mediaman.services.openai.recommendations.repository import (
 )
 from mediaman.services.openai.recommendations.taste import disliked_titles
 from mediaman.services.openai.recommendations.user_picks import fetch_pick
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.scheduled_actions import parse_execute_at
 from mediaman.services.scheduled_actions.days_left import days_left
 from mediaman.web.auth.middleware import get_current_admin, get_current_user
@@ -113,18 +113,18 @@ REF_RE = re.compile(
 _SHELF_IDS = frozenset(shelf[0] for shelf in catalog.SHELVES)
 # Pages of discover rows TMDB is asked for, apart from the query limit so a long scroll does
 # not use up the day's searches. The day's cap is each of the three lists to its end.
-_PAGE_LIMITER = ActionRateLimiter(max_in_window=60, window_seconds=60, max_per_day=1500)
+_PAGE_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, max_per_day=1500, key="actor")
 # Titles whose ratings OMDb is asked for, apart from the query limit (and as tight) so that
 # opening a title, which counts there, is not counted twice.
-_RATINGS_LIMITER = ActionRateLimiter(max_in_window=30, window_seconds=60, max_per_day=200)
+_RATINGS_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, max_per_day=200, key="actor")
 # Films whose collection TMDB is asked for, apart from the query limit (and as tight) for the
 # same reason.
-_COLLECTION_LIMITER = ActionRateLimiter(max_in_window=30, window_seconds=60, max_per_day=200)
+_COLLECTION_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, max_per_day=200, key="actor")
 # Titles a preview asks for before they are opened: most never are, and each can cost Plex a call.
-_AHEAD_LIMITER = ActionRateLimiter(max_in_window=20, window_seconds=60, max_per_day=600)
+_AHEAD_LIMITER = RateLimiter(max_attempts=20, window_seconds=60, max_per_day=600, key="actor")
 # Titles TMDB is asked for in a day, opened or asked for ahead alike, so asking ahead is no way
 # round the query limit's day; only an open counts against its minute.
-_TITLE_DAY_LIMITER = ActionRateLimiter(max_in_window=200, window_seconds=24 * 60 * 60)
+_TITLE_DAY_LIMITER = RateLimiter(max_attempts=200, window_seconds=24 * 60 * 60, key="actor")
 # A worker thread waits for the answer.
 _TMDB_TIMEOUT_S = 3.0
 _RATINGS_TTL = timedelta(days=30)

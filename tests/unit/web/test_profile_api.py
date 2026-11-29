@@ -91,7 +91,7 @@ def test_a_viewer_signs_out_their_other_devices_and_nobody_else_s(client, conn):
 def test_other_devices_stay_signed_in_until_the_password_is_confirmed(client, conn):
     other = create_session(conn, "viewer")
 
-    for _ in range(_SESSIONS_REVOKE_LIMITER._max_in_window + 1):
+    for _ in range(_SESSIONS_REVOKE_LIMITER._max_attempts + 1):
         resp = client.post("/api/users/sessions/revoke-others")
 
     assert (resp.status_code, resp.json()["reauth_required"]) == (403, True)

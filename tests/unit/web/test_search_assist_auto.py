@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 
 from mediaman.core.time import now_utc
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.routes.search import assist
 from tests.helpers.factories import insert_settings
 from tests.unit.web.test_search_assist import (  # noqa: F401  (fixtures)
@@ -257,7 +257,7 @@ class TestDifferentPicks:
 class TestStopping:
     def test_a_question_asked_after_one_was_stopped_starts_at_once(self, amy, model, monkeypatch):
         monkeypatch.setattr(assist.threading, "Thread", HeldThread)
-        monkeypatch.setattr(assist, "_ASK_LIMITER", ActionRateLimiter(2, 60))
+        monkeypatch.setattr(assist, "_ASK_LIMITER", RateLimiter(2, 60, key="actor"))
         run = amy.post(f"{BASE}/ask", json={"q": Q}).json()["run_id"]
         amy.delete(f"{BASE}/runs/{run}")
 

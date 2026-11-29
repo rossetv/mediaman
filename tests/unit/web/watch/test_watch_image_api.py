@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.services.infra import SafeHTTPError, disk_cache
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.session_store import create_session
 from mediaman.web.routes.watch import image_api
 from tests.helpers.factories import insert_admin_user
@@ -111,7 +111,7 @@ def test_an_image_tmdb_does_not_have_is_kept_by_the_browser(client, upstream):
 
 
 def test_cache_hits_are_not_rate_limited_but_fetches_are(client, upstream, monkeypatch):
-    monkeypatch.setattr(image_api, "_IMG_LIMITER", ActionRateLimiter(1, 60))
+    monkeypatch.setattr(image_api, "_IMG_LIMITER", RateLimiter(1, 60, key="actor"))
 
     hits = [client.get("/api/watch/img/tmdb/w342/a.jpg").status_code for _ in range(3)]
     other = client.get("/api/watch/img/tmdb/w342/b.jpg").status_code
@@ -124,7 +124,7 @@ def test_cache_hits_are_not_rate_limited_but_fetches_are(client, upstream, monke
 def test_a_refused_fetch_says_when_to_ask_again_and_is_kept_by_no_cache(
     client, upstream, monkeypatch
 ):
-    monkeypatch.setattr(image_api, "_IMG_LIMITER", ActionRateLimiter(1, 60))
+    monkeypatch.setattr(image_api, "_IMG_LIMITER", RateLimiter(1, 60, key="actor"))
     client.get("/api/watch/img/tmdb/w342/a.jpg")
 
     resp = client.get("/api/watch/img/tmdb/w342/b.jpg")

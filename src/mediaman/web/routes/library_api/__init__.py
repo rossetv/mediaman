@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 from mediaman.core.time import now_utc
 from mediaman.db import get_db
 from mediaman.services.arr.build import build_radarr_from_db, build_sonarr_from_db
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.scheduled_actions import resolve_keep_decision
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.middleware import get_current_admin
@@ -81,10 +81,11 @@ router.include_router(_delete_router)
 # Per-admin cap on keep/unkeep toggles.  These are cheap DB writes with no
 # downstream Arr round-trip, so a generous burst cap is fine: 60 per minute
 # / 500 per day per actor.
-_KEEP_LIMITER = ActionRateLimiter(
-    max_in_window=60,
+_KEEP_LIMITER = RateLimiter(
+    max_attempts=60,
     window_seconds=60,
     max_per_day=500,
+    key="actor",
 )
 
 

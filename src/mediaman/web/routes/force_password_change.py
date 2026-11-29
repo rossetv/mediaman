@@ -20,7 +20,7 @@ from starlette.responses import Response
 
 from mediaman.core.audit import security_event
 from mediaman.db import get_db
-from mediaman.services.rate_limit import ActionRateLimiter, get_client_ip
+from mediaman.services.rate_limit import RateLimiter, get_client_ip
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.middleware import LANDING_PATH, resolve_page_session
 from mediaman.web.auth.password_hash import change_password
@@ -40,11 +40,13 @@ router = APIRouter()
 # inside change_password() throttles bcrypt-grade brute force. This cap is
 # a thin extra layer that slows down a stolen-session attacker enough that
 # the operator notices the audit-log noise first.
-_FORCE_CHANGE_LIMITER = ActionRateLimiter(max_in_window=5, window_seconds=60, max_per_day=20)
+_FORCE_CHANGE_LIMITER = RateLimiter(max_attempts=5, window_seconds=60, max_per_day=20, key="actor")
 #: Per-IP companion to _FORCE_CHANGE_LIMITER. Caps source-of-traffic
 #: just like the per-user bucket so a single attacker network cannot cycle
 #: through usernames to evade the per-user cap.
-_FORCE_CHANGE_IP_LIMITER = ActionRateLimiter(max_in_window=5, window_seconds=60, max_per_day=20)
+_FORCE_CHANGE_IP_LIMITER = RateLimiter(
+    max_attempts=5, window_seconds=60, max_per_day=20, key="actor"
+)
 
 
 def _resolve_session(request: Request) -> tuple[str, None] | tuple[None, RedirectResponse]:
@@ -68,7 +70,7 @@ class _Refusal(NamedTuple):
     locked: bool = False
 
 
-def _throttled(limiter: ActionRateLimiter, actor: str) -> _Refusal:
+def _throttled(limiter: RateLimiter, actor: str) -> _Refusal:
     return _Refusal(f"Too many attempts. Try again in {_wait_text(limiter.retry_after(actor))}.")
 
 

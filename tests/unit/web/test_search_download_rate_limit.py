@@ -83,7 +83,7 @@ class TestSearchDownloadRateLimit:
         assert resp.status_code != 429
 
     def test_eleventh_admin_request_in_window_returns_429(self, authed_client):
-        cap = _DOWNLOAD_ADMIN_LIMITER._max_in_window
+        cap = _DOWNLOAD_ADMIN_LIMITER._max_attempts
 
         mock_radarr = MagicMock()
         mock_radarr.get_movie_by_tmdb.return_value = None

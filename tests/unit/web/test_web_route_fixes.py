@@ -159,7 +159,7 @@ class TestKeepShowRateLimited:
         _insert_season(conn, "s1", "show1")
         client = _kept_show_app(conn)
 
-        # Exhaust the burst window: max_in_window=60, window_seconds=60
+        # Exhaust the burst window: max_attempts=60, window_seconds=60
         for _ in range(60):
             _KEEP_SHOW_LIMITER.check("admin")
 

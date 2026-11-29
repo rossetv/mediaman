@@ -12,7 +12,7 @@ from starlette.responses import Response
 from mediaman.core.audit import security_event
 from mediaman.db import get_db
 from mediaman.services.plex_link import repository as plex_links
-from mediaman.services.rate_limit import ActionRateLimiter, get_client_ip
+from mediaman.services.rate_limit import RateLimiter, get_client_ip
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.login_lockout import admin_unlock_with_audit
 from mediaman.web.auth.middleware import get_current_admin, get_current_user
@@ -79,7 +79,7 @@ class _UpdateRoleBody(BaseModel):
 
 def _reserve(
     request: Request,
-    limiter: ActionRateLimiter,
+    limiter: RateLimiter,
     admin: str,
     session_token: str | None,
     action: str,

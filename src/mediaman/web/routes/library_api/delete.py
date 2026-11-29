@@ -25,7 +25,7 @@ from mediaman.services.arr._types import RadarrMovie, SonarrSeries
 from mediaman.services.arr.base import ArrClient, ArrError
 from mediaman.services.arr.match import verify_movie, verify_season
 from mediaman.services.infra import SafeHTTPError
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.middleware import get_current_admin
 from mediaman.web.repository.delete_intents import (
@@ -54,10 +54,11 @@ router = APIRouter()
 # Per-admin cap on delete triggers.  Each call initiates an Arr delete which
 # may trigger a rename/move on disk; tighter than keep: 20 per minute /
 # 300 per day per actor.
-_DELETE_LIMITER = ActionRateLimiter(
-    max_in_window=20,
+_DELETE_LIMITER = RateLimiter(
+    max_attempts=20,
     window_seconds=60,
     max_per_day=300,
+    key="actor",
 )
 
 

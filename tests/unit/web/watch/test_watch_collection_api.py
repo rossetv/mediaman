@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from mediaman.services import watch_catalog as catalog
 from mediaman.services.infra import SafeHTTPError, disk_cache
 from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.watch_catalog import _arr, _collection, _library
 from mediaman.web.auth.session_store import create_session
 from mediaman.web.routes.watch import catalog_api, pages
@@ -39,7 +39,7 @@ def _fresh_state(monkeypatch, tmp_path):
     monkeypatch.setattr(_library, "_held", {})
     monkeypatch.setattr(_library, "sync", True)
     monkeypatch.setattr(catalog_api, "now_utc", lambda: NOW)
-    monkeypatch.setattr(catalog_api, "_COLLECTION_LIMITER", ActionRateLimiter(60, 60))
+    monkeypatch.setattr(catalog_api, "_COLLECTION_LIMITER", RateLimiter(60, 60, key="actor"))
     queue = [{"tmdbId": 13, "hasFile": False, "monitored": True}]
     radarr = SimpleNamespace(get_movies=lambda: queue, get_queue=list)
     monkeypatch.setattr(_arr.arr_build, "build_radarr_from_db", lambda *_: radarr)
@@ -320,7 +320,7 @@ def test_details_held_from_before_the_collection_are_read_anew_for_that_film(vie
 
 
 def test_past_the_limit_only_a_collection_tmdb_must_answer_is_refused(viewer, tmdb, monkeypatch):
-    monkeypatch.setattr(catalog_api, "_COLLECTION_LIMITER", ActionRateLimiter(1, 60))
+    monkeypatch.setattr(catalog_api, "_COLLECTION_LIMITER", RateLimiter(1, 60, key="actor"))
     held = _ask(viewer)
 
     assert _ask(viewer) == held

@@ -1,5 +1,5 @@
 """User-management routes package, assembled from .crud (list, create, delete, unlock),
-.sessions, .passwords, .reauth and .rate_limits (all ActionRateLimiter instances).
+.sessions, .passwords, .reauth and .rate_limits (all RateLimiter instances).
 
 The combined router is exported here, and the rate limiters are re-exported so tests can
 keep resetting them via mediaman.web.routes.users.

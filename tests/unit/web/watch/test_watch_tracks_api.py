@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.services.cast.tracks import Remembered
 from mediaman.services.media_meta.plex_watch import PlexItem, PlexItemNotFound, PlexWatch
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.repository import track_choices
 from mediaman.web.routes import tv
 from mediaman.web.routes.watch import tracks_api
@@ -52,7 +52,7 @@ def app(app_factory, conn, monkeypatch):
             (key, value),
         )
     conn.commit()
-    monkeypatch.setattr(tracks_api, "_LIMITER", ActionRateLimiter(60, 60))
+    monkeypatch.setattr(tracks_api, "_LIMITER", RateLimiter(60, 60, key="actor"))
     monkeypatch.setattr(PlexWatch, "get_item", lambda self, key, marks=False: _item(key))
     monkeypatch.setattr(
         PlexWatch,
@@ -334,7 +334,7 @@ def test_every_language_has_a_name_in_itself(alice):
 
 
 def test_the_routes_that_ask_plex_are_rate_limited_per_person(alice, bob, monkeypatch):
-    monkeypatch.setattr(tracks_api, "_LIMITER", ActionRateLimiter(2, 60))
+    monkeypatch.setattr(tracks_api, "_LIMITER", RateLimiter(2, 60, key="actor"))
     assert alice.get("/api/watch/tracks/201").status_code == 200
     assert alice.put("/api/watch/tracks/201", json={"audio": "12"}).status_code == 200
 

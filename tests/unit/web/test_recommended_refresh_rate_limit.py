@@ -314,7 +314,7 @@ class TestDownloadActionRateLimit:
             created_at="2026-01-01T00:00:00",
         )
 
-        max_in_window = _rec_api._DOWNLOAD_ACTION_LIMITER._max_in_window
+        max_in_window = _rec_api._DOWNLOAD_ACTION_LIMITER._max_attempts
 
         from mediaman.services.infra import SafeHTTPError
 
@@ -398,7 +398,7 @@ class TestOnDemandShareToken:
         conn = app.state.db
         rec_id = self._insert_suggestion(conn)
 
-        max_in_window = _rec_api._SHARE_TOKEN_LIMITER._max_in_window
+        max_in_window = _rec_api._SHARE_TOKEN_LIMITER._max_attempts
         for _ in range(max_in_window):
             r = authed_client.post(f"/api/recommended/{rec_id}/share-token")
             assert r.status_code != 429

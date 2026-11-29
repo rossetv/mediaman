@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from mediaman.db import get_db
 from mediaman.services.arr.base import ArrError, SeasonsNotListed
 from mediaman.services.infra import SafeHTTPError
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.middleware import get_current_admin
 from mediaman.web.responses import respond_err
@@ -33,10 +33,11 @@ router = APIRouter()
 # Per-admin cap on redownload triggers.  Each call makes an Arr lookup +
 # remonitor/add round-trip, so a tighter burst cap than the search
 # path: 20 per minute / 200 per day per actor.
-_REDOWNLOAD_LIMITER = ActionRateLimiter(
-    max_in_window=20,
+_REDOWNLOAD_LIMITER = RateLimiter(
+    max_attempts=20,
     window_seconds=60,
     max_per_day=200,
+    key="actor",
 )
 
 

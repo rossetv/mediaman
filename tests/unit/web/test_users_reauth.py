@@ -162,7 +162,7 @@ class TestReauthEndpoint:
 
         # Burn the burst cap directly via the limiter so we don't have
         # to fire 30 HTTP requests per test.
-        for _ in range(_REAUTH_LIMITER._max_in_window):
+        for _ in range(_REAUTH_LIMITER._max_attempts):
             _REAUTH_LIMITER.check("admin")
 
         resp = client.post("/api/auth/reauth", json={"password": "password1234"})
@@ -193,13 +193,13 @@ class TestChangePasswordThrottling:
         assert resp.status_code == 403
 
     def test_change_password_burst_throttled(self, app_factory, authed_client, conn):
-        """Per-actor cap: ``_PASSWORD_CHANGE_LIMITER._max_in_window``
+        """Per-actor cap: ``_PASSWORD_CHANGE_LIMITER._max_attempts``
         attempts in 60 s."""
         client, _ = _build(app_factory, authed_client, conn)
 
         # Burn the burst cap directly so we don't have to fire 30 HTTP
         # requests per test.
-        for _ in range(_PASSWORD_CHANGE_LIMITER._max_in_window):
+        for _ in range(_PASSWORD_CHANGE_LIMITER._max_attempts):
             _PASSWORD_CHANGE_LIMITER.check("admin")
 
         resp = client.post(

@@ -26,7 +26,7 @@ from mediaman.services.media_meta.plex_watch import (
     PlexWatch,
     is_in_libraries,
 )
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.repository import ratings, seen_titles
 from mediaman.web.repository import watch_library as lib
@@ -55,7 +55,7 @@ _KINDS = frozenset({"movie", "episode", "season", "show"})
 _DISMISS_REF_RE = re.compile(r"(movie|show)-([0-9]{1,18})")
 
 # Per-person cap on marks and dismissals together; a show's mark costs a Plex call a season.
-_MARK_LIMITER = ActionRateLimiter(max_in_window=60, window_seconds=60)
+_MARK_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, key="actor")
 
 
 def _episode_targets(

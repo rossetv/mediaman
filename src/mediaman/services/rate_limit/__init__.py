@@ -7,9 +7,8 @@ domain.
 Public surface
 --------------
 ``RateLimiter``
-    IP-bucketed sliding-window limiter for unauthenticated routes.
-``ActionRateLimiter``
-    Per-actor limiter for authenticated admin operations.
+    Sliding-window limiter, per network (``key="ip"``) or per actor
+    (``key="actor"``), with an optional rolling daily cap.
 ``get_client_ip``
     Real-IP extraction respecting trusted-proxy forwarded headers.
 ``peer_is_trusted``
@@ -31,13 +30,11 @@ from mediaman.services.rate_limit.ip_resolver import (
     trusted_proxies,
 )
 from mediaman.services.rate_limit.limiters import (
-    ActionRateLimiter,
     RateLimiter,
     reset_all_limiters,
 )
 
 __all__ = [
-    "ActionRateLimiter",
     "RateLimiter",
     "get_client_ip",
     "peer_is_trusted",

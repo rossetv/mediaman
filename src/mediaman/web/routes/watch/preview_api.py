@@ -20,7 +20,7 @@ from mediaman.services.media_meta.plex_watch import (
     PlexNotConfigured,
     PlexWatch,
 )
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.responses import respond_err
 from mediaman.web.routes.watch.stream_api import plex_failure, read_plex_credentials, stream_gone
@@ -30,7 +30,7 @@ router = APIRouter()
 _FRESH_S = 30 * 86400
 _HEADERS = {"Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff"}
 
-_LIMITER = ActionRateLimiter(max_in_window=120, window_seconds=60)
+_LIMITER = RateLimiter(max_attempts=120, window_seconds=60, key="actor")
 # Each miss holds a worker thread while Plex answers, and a drag along the bar makes many.
 _FETCH_SLOTS = threading.BoundedSemaphore(4)
 
