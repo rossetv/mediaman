@@ -135,6 +135,20 @@ def test_a_failing_ffmpeg_raises(tmp_path, mode):
         assert raised.value.code == 3
 
 
+#: Two segments of h264 and AAC stereo, cut by ffmpeg as Plex's transcoder cuts them.
+_SEGMENTS = Path(__file__).parents[3] / "fixtures" / "level"
+
+
+def test_segments_cut_by_ffmpeg_pass_the_checks_on_what_comes_back(tmp_path):
+    leveller, log = _fake(tmp_path)
+    first, second = ((_SEGMENTS / f"0000{n}.ts").read_bytes() for n in (0, 1))
+
+    out = leveller.level(second, leveller.level(first).tail)
+
+    assert out.data == second
+    assert len(_calls(log)) == 4
+
+
 def test_a_segment_it_cannot_read_never_reaches_ffmpeg(tmp_path):
     leveller, log = _fake(tmp_path)
 
