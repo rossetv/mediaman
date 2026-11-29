@@ -71,6 +71,8 @@
   /* Each person's own on a device several sign in on. */
   var ME = (document.getElementById('tv-mini') || { getAttribute: function () { return ''; } }).getAttribute('data-me');
   var QUALITY_KEY = 'mediaman.watch.quality' + (ME ? '.' + ME : '');
+  var FAILED_KEY = 'mediaman.watch.failed';  // sorts of original this browser could not decode, as "sort@ms"
+  var FAILED_KEPT_MS = 7 * 24 * 3600 * 1000; // a browser is updated, and may decode it then
   var VOLUME_KEY = 'mediaman.watch.volume';
   var MUTED_KEY = 'mediaman.watch.muted';
   var IDLE_MS = 3000;
@@ -420,6 +422,7 @@
   var quality = readSetting(QUALITY_KEY) || 'original';   // the person's choice
   var offered = null;        // whether the last start offered the title's original; null before one said
   var originalWhy = null;    // why the last start offered no original, where the person can change it
+  var copiedKind = null;     // the sort of video an original sent as this browser decodes it is
   var playOn = MM.playOn;    // the sheet, where the page has it
   var away = null;           // {way, play} while a way plays the title, {tv} while a TV does
   var attempt = null;        // a start elsewhere by a way: {way, wanted, opened}
@@ -792,6 +795,7 @@
     playing = data.quality || asked();
     var why = originalWhy;
     if (!away) {
+      copiedKind = data.copied || null;
       offered = (data.qualities || []).some(function (r) { return r.kind === 'original'; });
       originalWhy = data.original_why || null;
     }
@@ -1356,7 +1360,54 @@
     };
     if (away && subtitle !== null) body.subtitle = subtitle;
     if (away && audio !== null) body.audio = audio;
+    if (!away) body.decodes = decodes();
     return body;
+  }
+
+  /* What this browser says it decodes of the video Plex can send as it is, less the sorts that
+     did not play here. hls.js passes HEVC on in MP4 alone. */
+  var decodable = null;
+  function decodes() {
+    if (!decodable) {
+      var M = window.ManagedMediaSource || window.MediaSource || window.WebKitMediaSource;
+      var can = function (codecs) {
+        return codecs.some(function (codec) {
+          try { return Boolean(M && M.isTypeSupported && M.isTypeSupported('video/mp4; codecs="' + codec + '"')); } catch (e) { return false; }
+        });
+      };
+      var hevc = function (profile) { return ['hvc1.' + profile, 'hev1.' + profile]; };
+      var high = function (query) { return Boolean(window.matchMedia && window.matchMedia(query).matches); };
+      var level = 41;
+      [[42, '2A'], [51, '33'], [52, '34']].some(function (step) {
+        if (!can(['avc1.6400' + step[1]])) return true;
+        level = step[0];
+        return false;
+      });
+      decodable = {
+        h264_level: level,
+        hevc_mp4: can(hevc('1.6.L120.90')),
+        main10: can(hevc('2.4.L120.90')),
+        uhd: can(hevc('2.4.L153.90')),
+        hdr: high('(dynamic-range: high)') || high('(video-dynamic-range: high)'),
+        dv5: can(['dvh1.05.06', 'dvhe.05.06']),
+      };
+    }
+    var out = { failed: keptFailures().map(function (entry) { return entry.split('@')[0]; }) };
+    for (var name in decodable) out[name] = decodable[name];
+    return out;
+  }
+  function keptFailures() {
+    return (readSetting(FAILED_KEY) || '').split(' ').filter(function (entry) {
+      var at = Number(entry.split('@')[1]);
+      return entry && !isNaN(at) && Date.now() - at < FAILED_KEPT_MS;
+    });
+  }
+  /* The sort of original that plays, or did not, kept as one that does not or forgotten. */
+  function keepFailure(kind, failed) {
+    if (!kind) return;
+    var kept = keptFailures().filter(function (entry) { return entry.split('@')[0] !== kind; });
+    if (failed) kept.push(kind + '@' + Date.now());
+    saveSetting(FAILED_KEY, kept.slice(-32).join(' '));
   }
 
   /* Start a stream at `pos`; one retry before the error is shown. */
@@ -1820,8 +1871,13 @@
   function fatalError(data) {
     /* An original that has played is one this browser can play: only the picture
        itself failing says otherwise. */
-    var unplayable = data.type === Hls.ErrorTypes.MEDIA_ERROR || !originalPlayed;
-    if (playing === 'original' && !streamPlayed && unplayable) { leaveOriginal(); return; }
+    var undecodable = data.type === Hls.ErrorTypes.MEDIA_ERROR;
+    if (playing === 'original' && !streamPlayed && (undecodable || !originalPlayed)) {
+      // Only its picture failing says this browser does not decode that sort.
+      if (undecodable) keepFailure(copiedKind, true);
+      leaveOriginal();
+      return;
+    }
     /* Nothing above can play where the lowest step of Automatic's could not. */
     var lost = wants() === 'auto' && !streamPlayed && !lowerRows().length;
     if (mayRevert() && !lost) {
@@ -2156,6 +2212,7 @@
     if (streamId) {
       good = streamChoice;
       streamPlayed = true;
+      if (playing === 'original' && !originalPlayed) keepFailure(copiedKind, false);
       if (playing === 'original') originalPlayed = true;
       /* Its place from here on is this stream's to save. */
       unstopped.forEach(function (old) { if (old.key === item.rating_key) old.body = null; });

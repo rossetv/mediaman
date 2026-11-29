@@ -190,6 +190,33 @@ def test_an_original_too_big_to_level_says_how_to_have_it(markup):
     )
 
 
+def test_the_player_says_what_this_browser_decodes(markup):
+    out = run(markup, "original_decodes", plays="mediaError")
+    assert out["decodes"] == {
+        "failed": [],
+        "h264_level": 41,
+        "hevc_mp4": True,
+        "main10": True,
+        "uhd": False,
+        "hdr": False,
+        "dv5": False,
+    }
+
+
+@pytest.mark.parametrize(("how", "kept"), [("mediaError", True), ("networkError", False)])
+def test_an_original_whose_picture_fails_is_kept_as_one_this_browser_does_not_decode(
+    markup, how, kept
+):
+    out = run(markup, "original_decodes", plays=how)
+    assert out["next"] == "1080p-10000"
+    assert (out["kept"] or "").startswith("hevc-10@") is kept
+    assert out["failed"] == (["hevc-10"] if kept else [])
+
+
+def test_a_sort_kept_as_not_decoded_that_plays_is_kept_no_more(markup):
+    assert run(markup, "original_decodes_plays") == ""
+
+
 def test_automatic_says_what_it_plays(markup):
     out = run(markup, "quality_menu", plays="720p-4000")
     assert out["auto"] == "720p · 4 Mbps"
