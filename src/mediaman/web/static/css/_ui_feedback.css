@@ -239,7 +239,7 @@ html.page-bar { scrollbar-gutter: stable; }
 }
 
 /* Desktop: the stack sits bottom-right, where it never covers a page header's
-   controls (Clear all, Scan). The newest toast is the lowest. Settings' save bar, at the foot of
+   controls (Clear schedule, Scan). The newest toast is the lowest. Settings' save bar, at the foot of
    its pane while edits wait, lifts it clear. */
 @media (min-width: 700px) {
   .ui-toast-host {
