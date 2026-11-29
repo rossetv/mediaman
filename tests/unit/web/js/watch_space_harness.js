@@ -215,7 +215,7 @@ async function page(rows = ['1', '2', '3'].map((id) => row(id)), setup = () => {
       server.pages += 1;
       return server.holding === 'the page' ? new Promise((resolve) => server.held.push({ url, go: () => resolve(answer) })) : Promise.resolve(answer);
     },
-    UIFeedback: { toast: (message, opts) => { const t = { message, undo: !!(opts && opts.action), opts }; toasts.push(t); return t; }, dismiss(t) { t.dismissed = true; }, error: (message) => toasts.push({ message, error: true }), confirm: (o) => { confirms.push(o); return Promise.resolve(confirmed); }, dismissConfirm() {} },
+    UIFeedback: { toast: (message, opts) => { const t = { message, undo: !!(opts && opts.action), opts }; toasts.push(t); return t; }, dismiss(t) { t.dismissed = true; }, error: (message) => toasts.push({ message, error: true }), confirm: (o) => { confirms.push({ ...o, from: doc.activeElement }); return Promise.resolve(confirmed); }, dismissConfirm() {} },
     addEventListener(type, fn) { if (type === 'load') ready.push(fn); else (listening[type] = listening[type] || []).push(fn); },
   };
   ctx.window = ctx;
@@ -994,7 +994,16 @@ const scenarios = {
     const declined = { posts: p.posts().length, rows: p.rows() };
     p.confirm(true);
     await p.click(b);
-    return { button: { label: b.textContent, danger: b.classList.contains('btn--danger') }, asked: p.confirms[0], declined, posts: p.posts(), rows: p.rows(), toast: p.last().message, focused: p.doc.activeElement.className, meter: p.meter() };
+    return { button: { label: b.textContent, danger: b.classList.contains('btn--danger') }, asked: { confirmLabel: p.confirms[0].confirmLabel, confirmVariant: p.confirms[0].confirmVariant }, declined, posts: p.posts(), rows: p.rows(), toast: p.last().message, focused: p.doc.activeElement.className, meter: p.meter() };
+  },
+  // A press that gives the button no focus, as in Safari: the dialog still opens from it.
+  async clearPressedUnfocused() {
+    const p = await page();
+    await p.open();
+    const b = p.one('#space-scheduled .space-clear');
+    p.confirm(false);
+    await p.click(b);
+    return { from: p.confirms[0].from === b, focused: p.doc.activeElement === b };
   },
   // The page behind follows what is scheduled.
   async pageAfterClear() {

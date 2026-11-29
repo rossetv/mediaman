@@ -492,6 +492,10 @@ class TestScheduled:
         assert out["asked"]["confirmLabel"] == "Clear schedule"
         assert out["asked"].get("confirmVariant") != "danger"
 
+    def test_a_press_that_gave_no_focus_still_hands_the_clear_dialog_its_button(self):
+        # Escape gives the focus back to what had it as the dialog opened.
+        assert _run("clearPressedUnfocused") == {"from": True, "focused": True}
+
     def test_a_second_press_of_clear_all_sends_nothing_and_the_busy_button_keeps_the_focus(self):
         assert _run("clearBusy") == {
             "busy": {"disabled": False, "aria": "true", "said": "true", "focused": True},
