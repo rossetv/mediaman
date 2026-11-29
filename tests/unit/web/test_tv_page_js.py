@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from tests.helpers.node_batch import run_node
-from tests.unit.web._css import rules
+from tests.unit.web._css import contrast, px, rgb, rules, style
 
 HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
 STATIC = Path(__file__).resolve().parents[3] / "src/mediaman/web/static"
@@ -420,6 +420,40 @@ def test_the_motion_is_off_under_reduced_motion_and_colours_forced_keep_the_focu
     assert re.search(
         r"\.b\.f, \.bar \.p \{ forced-color-adjust: none; background: Highlight", forced
     )
+
+
+@pytest.mark.parametrize("selector", [".up", ".up .b.f", ".stl .b.f", ".ov .b.f"])
+def test_no_rule_for_a_card_or_a_focused_button_undoes_another(selector: str) -> None:
+    """A second rule setting the same thing, later in the sheet, quietly undoes the first."""
+    seen: list[str] = []
+    for where, sels, decls in rules("tv.css"):
+        if not where and selector in sels:
+            seen += decls
+    assert len(seen) == len(set(seen)), sorted(p for p in set(seen) if seen.count(p) > 1)
+
+
+def test_what_plays_is_read_over_a_white_frame_under_the_top_shade() -> None:
+    """The episode line of a title long enough for two lines sits lowest in the shade: it holds
+    4.5:1 there over the brightest picture a film can show."""
+    shade = style(".sc-t", "tv.css")
+    gradient = re.search(r"linear-gradient\((.*)\)$", shade["background"])[1]
+    stops = re.findall(r"rgba\([^)]*\)(?: ([\d.]+)%)?", gradient)
+    alphas = [rgb(c)[3] for c in re.findall(r"rgba\([^)]*\)", gradient)]
+    at = [float(p) if p else (0.0 if i == 0 else 100.0) for i, p in enumerate(stops)]
+    line = style(".ov .t2", "tv.css")
+    bottom = (
+        px(style(".top", "tv.css")["top"])
+        + px(style(".ov .t1", "tv.css")["max-height"])
+        + px(line["margin-top"])
+        + px(line["line-height"])
+    )
+    where = bottom / px(shade["height"]) * 100
+    i = next(i for i in range(1, len(at)) if at[i] >= where)
+    alpha = alphas[i - 1] + (alphas[i] - alphas[i - 1]) * (where - at[i - 1]) / (at[i] - at[i - 1])
+    under = 255 * (1 - alpha)
+    *words, opacity = rgb(line["color"])
+    over = tuple(w * opacity + under * (1 - opacity) for w in words)
+    assert contrast(over, (under,) * 3) >= 4.5
 
 
 def test_the_controls_neither_lift_swell_nor_turn_under_reduced_motion() -> None:

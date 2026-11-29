@@ -962,13 +962,13 @@
     tick();
   }
   /* A place a person asked for: an intro or credits there are theirs to watch. Into the credits
-     that end an episode, the next one is offered, with no countdown. `from`: where the run of steps
-     it is part of began; the bubble over the bar says the time it went to and how far the run went. */
+     that end an episode, the next one is offered, with no countdown. `stepped`: a step of a run of
+     them, whose steps the bubble over the bar adds up; else the bubble says how far this one went. */
   var TIP_MS = 900;          // the bubble stays this long after the last step
-  var TIP_EDGE = 100;        // about half the bubble's width, in stage pixels
-  var tipping = false, tipTimer = null, run = 0;
-  function seekAsked(to, from) {
-    if (from === undefined) from = position() || 0;
+  var TIP_HALF = 100;        // half the bubble's width, where the browser cannot say
+  var tipping = false, tipTimer = null, run = 0, tipHalf = TIP_HALF;
+  function seekAsked(to, stepped) {
+    var from = position() || 0;
     var list = (play && play.markers) || [], last = null;
     for (var i = 0; i < list.length; i++) {
       if (to >= list[i].start_s && to < list[i].end_s) {
@@ -981,11 +981,17 @@
       if (entered) leaveMark();
       upCard = { play: play.play_id, until: 0, sought: last };
     }
-    run = Math.round(position() - from);
+    // A step cut short at either end of the film counts as far as it went.
+    if (stepped) strides.sum -= to - place;
+    run = Math.round(stepped ? strides.sum : place - from);
     tipping = true;
     clearTimeout(tipTimer);
     tipTimer = setTimeout(function () { tipping = false; hush(); }, TIP_MS);
     bar();
+    // The bubble's width, read once its words are in: bar() itself never reads the layout, so that a
+    // bar drawn anew is never laid out before it is placed.
+    var bubble = document.getElementById('tipb'), wide = bubble && bubble.offsetWidth;
+    if (wide && wide / 2 !== tipHalf) { tipHalf = wide / 2; bar(); }
     hush();
   }
   function endsIt(m) {
@@ -1325,24 +1331,28 @@
     var node = document.getElementById(id);
     if (node && node.innerHTML !== text) node.innerHTML = text;
   }
+  var BAR_W = 1680;          // the bar's width on the stage: tv.css sets it 120 px in from either side
   /* The bar, wherever the controls are drawn. Its fill and knob move by transform, which a TV's
      browser hands to its GPU, so that nothing is laid out again as the film plays. */
   function bar() {
     var fill = document.getElementById('pr');
     if (!fill || !play) return;
     var total = play.duration_s || video.duration || 0, at = position() || 0;
-    var line = document.getElementById('sb'), w = (line && line.offsetWidth) || 0;
-    var f = total ? Math.max(0, Math.min(1, at / total)) : 0;
+    var f = total ? Math.max(0, Math.min(1, at / total)) : 0, x = BAR_W * f;
     move(fill, 'scaleX(' + f.toFixed(4) + ')');
     move(document.getElementById('bf'), 'scaleX(' + (total ? Math.min(1, loadedTo() / total) : 0).toFixed(4) + ')');
-    move(document.getElementById('kn'), 'translateX(' + (w * f).toFixed(1) + 'px)');
-    // The bubble over the knob keeps whole inside the bar at either end.
-    move(document.getElementById('tip'), 'translateX(' + Math.max(TIP_EDGE, Math.min(w - TIP_EDGE, w * f)).toFixed(1) + 'px)');
+    move(document.getElementById('kn'), 'translateX(' + x.toFixed(1) + 'px)');
+    move(document.getElementById('tip'), 'translateX(' + x.toFixed(1) + 'px)');
     put('el', clock(at));
     put('re', total ? '−' + clock(total - at) : '');
     if (tipping) {
       put('tipt', clock(at));
       put('tipd', (run < 0 ? '−' : '+') + (Math.abs(run) >= 60 ? clock(Math.abs(run)) : Math.abs(run) + ' s'));
+      // The bubble keeps whole inside the bar at either end, its pointer still on the knob.
+      var bubble = document.getElementById('tipb'), tail = document.getElementById('tipa');
+      var shift = Math.max(tipHalf, Math.min(BAR_W - tipHalf, x)) - x;
+      if (bubble) bubble.style.marginLeft = shift.toFixed(1) + 'px';
+      if (tail) tail.style.marginLeft = (-10 - shift).toFixed(1) + 'px';
     }
   }
   function move(node, how) {
@@ -1516,9 +1526,9 @@
   function overlay(paused) {
     return '<div class="ov" id="ov"><div class="sc-p"></div><div class="sc-t"></div><div class="sc-b"></div>' +
       '<div class="top" id="tp">' + titles() + '</div><div class="bot" id="bt">' +
-      (paused ? '<div class="pz" id="pz"><div>' + (stopping ? glyph('stop') + stopping : blocked ? glyph('play') + 'Press OK to play' : glyph('pause') + 'Paused' + (play && play.paused_by && me && me.people && me.people.length > 1 ? ' by ' + face(play.paused_by, true) + esc(play.paused_by) : '')) + '</div></div>' : '') +
+      (paused ? '<div class="pz" id="pz"><div>' + (stopping ? glyph('stop') + stopping : blocked ? glyph('play') + 'Press OK to play' : glyph('pause') + 'Paused' + (play && play.paused_by && me && me.people && me.people.length > 1 ? '<span class="by"> by ' + face(play.paused_by, true) + esc(play.paused_by) + '</span>' : '')) + '</div></div>' : '') +
       '<div class="ln"><div class="bar" id="sb"><div class="rl"><b class="bf" id="bf"></b><b class="p" id="pr"></b>' + markNodes() + '</div>' +
-      '<div class="kn" id="kn"><b></b></div><div class="tip" id="tip" aria-hidden="true"><div><b id="tipt"></b><span id="tipd"></span></div></div></div>' +
+      '<div class="kn" id="kn"><b></b></div><div class="tip" id="tip" aria-hidden="true"><div id="tipb"><b id="tipt"></b><span id="tipd"></span><i id="tipa"></i></div></div></div>' +
       '<div class="tms"><span id="el"></span><span id="re"></span></div></div>' +
       controls(paused) + '</div></div>';
   }
@@ -1690,7 +1700,7 @@
         [[glyph('play') + 'Continue watching', 'k'], [glyph('stop') + 'Stop', 's']]).replace(BRAND, '') + '</div>';
     },
     ended: function () {
-      return art(true) + '<div class="mid">' + titles() + '<div class="sm">' + (askNote || 'That&rsquo;s the end.') + '</div>' + offer([['Play again', 'r'], ['Close', 's']]) + '</div>';
+      return art(true) + '<div class="mid end">' + titles() + '<div class="sm">' + (askNote || 'That&rsquo;s the end.') + '</div>' + offer([['Play again', 'r'], ['Close', 's']]) + '</div>';
     },
     err: function () {
       // Asked again, Plex would refuse the same tracks: the server plays the usual ones.
@@ -1743,17 +1753,20 @@
       var pausedLine = name === 'play' && shown === 'pause' && document.getElementById('pz');
       swap(name !== shown && !(FOCUS[name] && FOCUS[shown]));
       stage.innerHTML = html;
-      if (pausedLine) fadeOut(pausedLine);
-      // Controls drawn again, as a film pauses or plays on, start from how they were, so that they
-      // move into how they are now rather than cut: they come back in, and Play turns into Pause.
+      // Controls drawn again, as a film pauses or plays on, start from how they were (the overlay's
+      // state, the bar and the focus, all set before anything is laid out), so that they move into
+      // how they are now rather than cut: they come back in, and Play turns into Pause.
       var after = was && document.getElementById('ov');
-      if (after) { bar(); after.className = was; void after.offsetWidth; }
+      if (after) after.className = was;
+      if (pausedLine) fadeOut(pausedLine);
       room();
       watchFaces();
       drawn = html;
       dressed = '';
       focus = Math.min(kept, Math.max(0, buttons.length - 1));
+      if (after) bar();
       paint();
+      if (after) void after.offsetWidth;
       if (name === 'next' || name === 'credits') drain();
     }
     waiting(name);
@@ -1998,19 +2011,20 @@
     else if (what === 'e') { if (!stopping) backToApp(true); }
     else if (what === 'x') { if (mayLetGo()) letItGo(); }
     else if (what === 'p') { if (wanted) hold(); else go(); tell(); }
-    else if (what === 'b' || what === 'f') seekAsked(position() + (what === 'b' ? -1 : 1) * stride(what), strides.from);
+    else if (what === 'b' || what === 'f') seekAsked(position() + (what === 'b' ? -1 : 1) * stride(what), true);
     else if (what === 't') openTracks();
     show();
   }
 
   /* A step back or on held down, or pressed again and again, goes further: 10 s, then 30 s from the
-     fourth step, and 60 s from the eighth. `from`: where the run began. */
+     fourth step, and 60 s from the eighth. `sum`: the run's steps so far, back less than none. */
   var STRIDE_MS = 700;       // a step this soon after the last, the same way, is the same run
-  var strides = { what: '', n: 0, at: -Infinity, from: 0 };
+  var strides = { what: '', n: 0, at: -Infinity, sum: 0 };
   function stride(what) {
     var at = now(), n = strides.what === what && at - strides.at < STRIDE_MS ? strides.n + 1 : 1;
-    strides = { what: what, n: n, at: at, from: n === 1 ? position() || 0 : strides.from };
-    return strides.n >= 8 ? 60 : strides.n >= 4 ? 30 : 10;
+    var step = n >= 8 ? 60 : n >= 4 ? 30 : 10;
+    strides = { what: what, n: n, at: at, sum: (n === 1 ? 0 : strides.sum) + (what === 'b' ? -step : step) };
+    return step;
   }
 
   /* Whether the press was for the light alone. */
