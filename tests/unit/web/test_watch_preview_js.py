@@ -115,6 +115,8 @@ def test_a_card_in_the_open_detail_opens_its_preview_over_the_detail() -> None:
         "top": 120,
         "escClosed": True,
         "escTaken": True,
+        "pinch": False,
+        "underMenu": None,
     }
 
 

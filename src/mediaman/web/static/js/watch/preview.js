@@ -96,7 +96,7 @@
      cards. The detail covers the page's cards, not its own. */
   function covered(link) {
     return (detailOpen() && !(link && inDetail(link))) || document.documentElement.classList.contains('is-grid-moving') ||
-      !!document.querySelector('.modal-backdrop:not([hidden]), .ui-confirm-overlay, .watch-keep-menu.is-open, .play-on[open], #tv-remote:not([hidden])');
+      !!document.querySelector('.modal-backdrop:not([hidden]), .ui-confirm-overlay, .watch-keep-menu.is-open, .ttl-facts__menu.is-open, .play-on[open], #tv-remote:not([hidden])');
   }
 
   /* ── What a card says ── */
@@ -1464,7 +1464,7 @@
     var p = live;
     if (!p || !p.n.contains(e.target)) return 'page';
     if (Math.abs(dx) > Math.abs(dy)) return 'row';
-    if (detailOpen()) return 'detail';
+    if (detailOpen()) return e.ctrlKey || e.metaKey ? 'page' : 'detail'; // a pinch is the browser's zoom
     if (dy <= 0 || e.shiftKey || e.ctrlKey || e.metaKey || pinned(p) || (p.rating && lifted(p))) return 'page';
     return p.settledAt && now() - p.settledAt >= READY_MS ? 'card' : 'page';
   }

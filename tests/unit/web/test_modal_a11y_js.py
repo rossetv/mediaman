@@ -87,6 +87,10 @@ def test_tab_passes_over_what_a_closed_details_holds_and_goes_on_to_the_next_ent
     assert _run("closedDetails") == ["shut", "opened", "shown", "shut"]
 
 
+def test_a_cards_preview_is_in_reach_under_a_titles_page_and_no_dialog_over_it() -> None:
+    assert _run("previewLayer") == {"underTitle": False, "underDialog": True}
+
+
 def test_the_bar_of_a_tv_is_in_reach_under_a_titles_page_and_no_other_dialog() -> None:
     out = _run("tvBar")
     assert out["otherDialog"] is True
