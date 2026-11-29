@@ -2531,3 +2531,19 @@ def test_picking_original_has_the_tv_forget_only_the_sort_of_what_plays(tv, home
     assert answer["forget_failed"] is False
     held = players.get_players().decodes(tv_routes.hash_token(tv.token))
     assert held is not None and held.failed == frozenset({"h264"})
+
+
+@pytest.mark.parametrize("first", ["auto", "medium"])
+def test_original_picked_over_another_quality_sends_a_sort_that_failed_there_as_it_is(
+    tv, home, amy, hevc, first
+):
+    failed = {"hevc_ts": True, "failed": ["hevc"]}
+    tv.poll(decodes=failed)
+    _play(amy, home, quality=first)
+    tv.poll("playing", 30, decodes=failed)
+    assert tv.poll(decodes=failed)["play"]["copied"] is None
+
+    assert _command(amy, home, "quality", quality="original").status_code == 200
+
+    answer = tv.poll(decodes=failed)
+    assert (answer["play"]["copied"], answer["forget_failed"]) == ("hevc", "hevc")
