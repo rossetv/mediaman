@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 
 from mediaman.core.audit import log_audit
 from mediaman.core.deleted_media import DeletedMedia, fill_show_tvdb_id
+from mediaman.core.time import now_utc
 from mediaman.crypto import generate_poll_token, validate_download_token
 from mediaman.crypto.tokens import DownloadTokenPayload
 from mediaman.db import get_db
@@ -37,6 +38,7 @@ from mediaman.services.arr.state import (
     sonarr_fetches_series,
     sonarr_tracks_series,
 )
+from mediaman.services.downloads import requested
 from mediaman.services.downloads.notifications import (
     record_download_notification,
     record_notification_on_its_way,
@@ -665,6 +667,10 @@ def download_submit(request: Request, token: str) -> JSONResponse:
             result = _submit_to_sonarr(dl_payload, conn)
         # Phase 2 (success): the Arr submission completed — leave the
         # reservation row in place so the token cannot be replayed.
+        asker = actor or requested.owner_of(conn, dl_payload["email"])
+        if asker and tmdb_id and result.status_code < 400:
+            kind = "movie" if media_type == "movie" else "tv"
+            requested.record(conn, asker, kind, tmdb_id, now_utc())
         return result
 
     except SafeHTTPError as exc:

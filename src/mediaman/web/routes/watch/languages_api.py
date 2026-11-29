@@ -24,6 +24,7 @@ from starlette.responses import Response
 from urllib3.exceptions import NewConnectionError
 
 from mediaman.core.audit import log_audit
+from mediaman.core.time import now_utc
 from mediaman.db import get_db
 from mediaman.services import watch_catalog
 from mediaman.services.arr import ArrError
@@ -31,6 +32,7 @@ from mediaman.services.arr.base import ArrClient
 from mediaman.services.arr.build import build_radarr_from_db, build_sonarr_from_db
 from mediaman.services.arr.releases import Copy, copies_with
 from mediaman.services.cast.tracks import LANGUAGES, NATIVE_NAMES, Track
+from mediaman.services.downloads import requested
 from mediaman.services.infra import SafeHTTPError
 from mediaman.services.media_meta.plex_stream import get_stream_manager
 from mediaman.services.media_meta.plex_watch import PlexError, PlexItem, SubtitleFound
@@ -643,6 +645,13 @@ def get_copy(
         size_bytes=found.size_bytes,
     )
     name = item.grandparent_title or item.title
+    movie = item.type == "movie"
+    row = conn.execute(
+        "SELECT tmdb_id FROM media_items WHERE id = ?",
+        (item.rating_key if movie else item.parent_rating_key,),
+    ).fetchone()
+    if row and row["tmdb_id"]:
+        requested.record(conn, username, "movie" if movie else "tv", row["tmdb_id"], now_utc())
     with conn:
         log_audit(
             conn,

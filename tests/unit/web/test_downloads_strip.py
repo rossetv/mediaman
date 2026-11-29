@@ -593,3 +593,27 @@ def test_each_download_says_whether_the_person_asking_asked_for_it(services, vie
         "Ember Coast": True,
         "Dry Harbour": False,
     }
+
+
+def test_a_person_s_own_download_is_sent_past_the_row_s_limit(services, viewer, conn, monkeypatch):
+    monkeypatch.setattr(strip, "MAX_ITEMS", 1)
+    asked_at = now_utc()
+    requested.record(conn, "guest", "movie", 11, asked_at)
+    items = _get(viewer).json()["items"]
+    assert [(i["title"], i["mine"]) for i in items] == [
+        ("Dry Harbour", False),
+        ("Ember Coast", True),
+    ]
+    assert items[1]["asked_at"] == asked_at.isoformat()
+
+
+def test_a_film_not_out_yet_keeps_its_request_open(services, viewer, conn):
+    radarr = services[0]
+    soon = _movie(13, "Lanterns", isAvailable=False)
+    radarr.get_movies.return_value = [*radarr.get_movies.return_value, soon]
+    requested.record(conn, "guest", "movie", 13, now_utc() - timedelta(hours=1))
+    assert _get(viewer).json()["soon"] == 1
+    open_requests = conn.execute(
+        "SELECT COUNT(*) FROM user_download_requests WHERE done_at IS NULL"
+    ).fetchone()[0]
+    assert open_requests == 1

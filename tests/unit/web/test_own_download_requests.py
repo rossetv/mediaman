@@ -74,3 +74,14 @@ def test_a_recommendation_asked_for_is_the_asker_s_and_one_refused_is_not(conn):
         assert client.post(f"/api/recommended/{unknown}/download").json()["ok"] is False
     rows = conn.execute("SELECT media_type, tmdb_id FROM user_download_requests").fetchall()
     assert [tuple(r) for r in rows] == [("movie", 27205)]
+
+
+def test_pressing_download_on_a_title_already_on_its_way_makes_it_the_asker_s_too(
+    authed_client, app
+):
+    radarr = MagicMock()
+    radarr.get_movie_by_tmdb.return_value = {"id": 3, "monitored": True, "hasFile": False}
+    with patch(f"{_MODULE}.build_radarr_from_db", return_value=radarr):
+        reply = authed_client.post("/api/search/download", json=_valid_body(tmdb_id=7))
+    assert reply.status_code == 409
+    assert _asked(app) == [("admin", "movie", 7)]

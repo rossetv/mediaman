@@ -14,7 +14,7 @@ import re
 import secrets
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from hashlib import blake2b
@@ -350,10 +350,13 @@ def _shown(item: StripItem, *, admin: bool) -> dict[str, Any]:
     }
 
 
-def payload(answer: Answer, *, admin: bool = False) -> dict[str, Any]:
+def payload(
+    answer: Answer, *, admin: bool = False, keep: Collection[str] = ()
+) -> dict[str, Any]:
     """What a page is told: the same for an admin and a viewer, but that a viewer, as anyone
     not said to be an admin, is told of a service that does not answer only that downloads are
-    not available, and of one that needs attention not what Radarr or Sonarr says of it."""
+    not available, and of one that needs attention not what Radarr or Sonarr says of it. The
+    items of *keep*'s keys are told past the first MAX_ITEMS too."""
     stale = answer.age_s > STALE_S
     items: list[StripItem] = []
     for item in answer.strip.items:
@@ -368,7 +371,11 @@ def payload(answer: Answer, *, admin: bool = False) -> dict[str, Any]:
         "outage": VIEWER_OUTAGE
         if answer.strip.outage and not admin
         else answer.strip.outage or (STALE_LINE if stale else ""),
-        "items": [_shown(item, admin=admin) for item in items[:MAX_ITEMS]],
+        "items": [
+            _shown(item, admin=admin)
+            for n, item in enumerate(items)
+            if n < MAX_ITEMS or item.key in keep
+        ],
         "soon": answer.strip.soon,
         "age_ms": round(answer.age_s * 1000),
     }

@@ -9,7 +9,7 @@ for by anybody, so it is nobody's either.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta
 
 from mediaman.core.time import parse_iso_utc
@@ -38,10 +38,30 @@ def record(
         )
 
 
-def settle(conn: sqlite3.Connection, items: Iterable[StripItem], now: datetime) -> None:
+def owner_of(conn: sqlite3.Connection, email: str | None) -> str | None:
+    """The one person whose email is *email*; None when nobody's, or more than one person's."""
+    if not email:
+        return None
+    rows = conn.execute(
+        "SELECT username FROM admin_users WHERE email = ? COLLATE NOCASE", (email.strip(),)
+    ).fetchall()
+    return rows[0][0] if len(rows) == 1 else None
+
+
+def settle(
+    conn: sqlite3.Connection,
+    items: Iterable[StripItem],
+    now: datetime,
+    upcoming: Iterable[Mapping[str, object]] = (),
+) -> None:
     """Mark done each open request whose title *items*, everything the services list, no longer
-    has on its way; and forget those done longer ago than a finished download is shown."""
+    has on its way, nor *upcoming*, what Radarr and Sonarr wait for until it comes out; and
+    forget those done longer ago than a finished download is shown."""
     coming = {(_type_of(i), i.tmdb_id) for i in items if i.state != "ready" and i.tmdb_id}
+    for title in upcoming:
+        tmdb_id = title.get("tmdb_id")
+        if isinstance(tmdb_id, int) and tmdb_id:
+            coming.add(("movie" if title.get("media_type") == "movie" else "tv", tmdb_id))
     with conn:
         rows = conn.execute(
             "SELECT id, media_type, tmdb_id FROM user_download_requests"
@@ -56,9 +76,12 @@ def settle(conn: sqlite3.Connection, items: Iterable[StripItem], now: datetime) 
         )
 
 
-def mine(conn: sqlite3.Connection, username: str, items: Iterable[StripItem]) -> set[str]:
-    """The keys of *items* that *username* asked for: one on its way while their request is
-    open; one that is done, when it finished after they asked and before the request was done."""
+def mine(
+    conn: sqlite3.Connection, username: str, items: Iterable[StripItem]
+) -> dict[str, datetime]:
+    """The keys of *items* that *username* asked for, each with when they asked: one on its way
+    while their request is open; one that is done, when it finished after they asked and before
+    the request was done."""
     asked: dict[tuple[str, int], list[tuple[datetime, datetime | None]]] = {}
     for media_type, tmdb_id, at, done in conn.execute(
         "SELECT r.media_type, r.tmdb_id, r.requested_at, r.done_at FROM user_download_requests r"
@@ -69,16 +92,21 @@ def mine(conn: sqlite3.Connection, username: str, items: Iterable[StripItem]) ->
         if requested is not None:
             asked.setdefault((media_type, tmdb_id), []).append((requested, parse_iso_utc(done)))
 
-    def theirs(item: StripItem) -> bool:
+    def asked_at(item: StripItem) -> datetime | None:
         spans = asked.get((_type_of(item), item.tmdb_id or 0), [])
         if item.state != "ready":
-            return any(done is None for _, done in spans)
+            return max((at for at, done in spans if done is None), default=None)
         if item.finished_at is None:
-            return False
+            return None
         finished = item.finished_at
-        return any(
-            at.timestamp() <= finished and (done is None or finished <= done.timestamp())
-            for at, done in spans
+        return max(
+            (
+                at
+                for at, done in spans
+                if at.timestamp() <= finished and (done is None or finished <= done.timestamp())
+            ),
+            default=None,
         )
 
-    return {item.key for item in items if item.tmdb_id and theirs(item)}
+    found = {item.key: asked_at(item) for item in items if item.tmdb_id}
+    return {key: at for key, at in found.items() if at is not None}
