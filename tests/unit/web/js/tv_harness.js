@@ -4359,6 +4359,16 @@ scenarios.lostChange = async (kind = 'subtitles') => {
 /* ── edges, and what each screen shows where something is missing ── */
 
 Object.assign(APP, {
+  // A direction held at a row's end: twenty presses nudge by 12 px once, not twenty times over.
+  async nudgeHeld() {
+    const t = await opened();
+    t.win.getComputedStyle = (el) => ({ transform: el.style.transform || 'matrix(1.06, 0, 0, 1.06, 0, 0)', transitionDuration: '0.2s' });
+    const look = () => t.appDoc.getElementById('h1').style.transform;
+    for (let i = 0; i < 20; i++) { t.key(LEFT); await t.step(20); }
+    const held = look();
+    await t.step(200);
+    return { held, after: look() };
+  },
   // At a row's start, and past the last row, the focused item nudges that way and back, over its own
   // look; with no transition (reduced motion) it stays still.
   async nudge(calm) {
@@ -4493,6 +4503,29 @@ Object.assign(SEARCH, {
   },
 });
 Object.assign(scenarios, {
+  // Silent until a key, then the phone says unmute (the note goes), and a next film that starts silent says it again.
+  async hushedNotes() {
+    const t = tv({ kept: 'old' });
+    t.video.refuse = 'sound';
+    t.answers.poll = () => ready({ play: film() });
+    t.run();
+    await t.step(2500);
+    const shown = () => t.node('sk').className;
+    const first = shown();
+    // Another note took the place and faded, leaving the film silent with nothing said.
+    t.node('sk').className = 'sk';
+    // A browser answers play() with a promise.
+    const plain = t.video.play;
+    t.video.play = function () { return plain.call(this) || Promise.resolve(); };
+    t.answers.poll = () => ready({ play: film({ play_id: 'p2', url: '/api/cast/u/index.m3u8' }) });
+    await t.step(2500);
+    await t.step(1500);
+    const next = { note: shown(), text: t.node('sk').innerHTML.replace(/<[^>]+>/g, '') };
+    t.answers.poll = () => ready({ play: film({ play_id: 'p2', url: '/api/cast/u/index.m3u8' }), commands: [{ id: 21, kind: 'mute', muted: false }] });
+    await t.step(1500);
+    const afterMute = { muted: t.video.muted, note: shown() };
+    return { first, next, afterMute };
+  },
   // A browser that starts a film only silent before a key: it plays so, says how to have sound, and
   // the next key brings it back as it does its own work.
   async soundAtKey() {

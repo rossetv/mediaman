@@ -110,11 +110,16 @@
     // Under reduced motion it has no transition, and would jump: it stays still.
     var slow = look && parseFloat(look.transitionDuration || look.webkitTransitionDuration) > 0;
     if (!slow) return;
-    var own = look.transform || look.webkitTransform;
+    // While a nudge is pending the computed transform holds it: the look under it is the one kept.
+    if (item.mmBump === undefined || item.mmOwn === undefined) item.mmOwn = look.transform || look.webkitTransform;
+    var own = item.mmOwn;
     var by = 'translate(' + SHIFT[dir][0] * BUMP_PX + 'px,' + SHIFT[dir][1] * BUMP_PX + 'px)';
     item.style.webkitTransform = item.style.transform = by + (own && own !== 'none' ? ' ' + own : '');
     clearTimeout(item.mmBump);
-    item.mmBump = setTimeout(function () { item.style.webkitTransform = item.style.transform = ''; }, BUMP_MS);
+    item.mmBump = setTimeout(function () {
+      item.style.webkitTransform = item.style.transform = '';
+      item.mmBump = item.mmOwn = undefined;
+    }, BUMP_MS);
   }
 
   /* Every focusable of the scope, in order. */

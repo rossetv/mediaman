@@ -289,6 +289,12 @@ def test_a_press_with_nowhere_to_go_nudges_the_focus_that_way_and_back_over_its_
     assert out["errors"] == []
 
 
+def test_a_direction_held_at_a_rows_end_nudges_once_and_settles_back() -> None:
+    out = _run("nudgeHeld")
+    assert out["held"] == "translate(-12px,0px) matrix(1.06, 0, 0, 1.06, 0, 0)"
+    assert out["after"] == ""
+
+
 def test_under_reduced_motion_a_press_with_nowhere_to_go_moves_nothing() -> None:
     out = _run("nudge", "calm")
     assert (out["left"]["look"], out["down"]["look"]) == ("", "")
