@@ -1950,11 +1950,11 @@ const scenarios = {
       p.video.fire('pause');
       p.now = film({ state: 'paused', paused_by: 'maren' });
       await p.step(2500);
-      return { says: p.says(), pictures: p.pictures().map((x) => x.src) };
+      return { says: p.says(), pictures: p.pictures().map((x) => x.src), chip: (p.html().match(/<div class="pz" id="pz">.*?<\/div><\/div>/) || [''])[0] };
     };
     const alone = await paused(['maren']);
     const both = await paused(['maren', 'tobias']);
-    return { code, alone: alone.says, both: both.says, pictured: both.pictures };
+    return { code, alone: alone.says, both: both.says, pictured: both.pictures, chips: [alone.chip, both.chip] };
   },
   // The code for a second person, then that person joins, then OK goes on to the page it was on.
   async joinFades() {

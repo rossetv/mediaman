@@ -93,7 +93,8 @@ html.tv-page .tva { display: none; }
 .ov { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; opacity: 1; -webkit-transition: opacity .25s cubic-bezier(.2, .8, .2, 1); transition: opacity .25s cubic-bezier(.2, .8, .2, 1); }
 .ov.hide { opacity: 0; -webkit-transition: opacity .3s cubic-bezier(.4, 0, 1, 1); transition: opacity .3s cubic-bezier(.4, 0, 1, 1); }
 .sc-t, .sc-b { position: absolute; left: 0; right: 0; }
-.sc-t { top: 0; height: 380px; background: -webkit-linear-gradient(rgba(0, 0, 0, .8), rgba(0, 0, 0, .66) 40%, rgba(0, 0, 0, .6) 76%, rgba(0, 0, 0, 0)); background: linear-gradient(rgba(0, 0, 0, .8), rgba(0, 0, 0, .66) 40%, rgba(0, 0, 0, .6) 76%, rgba(0, 0, 0, 0)); }
+/* Eased out to nothing, so that no edge of it shows over a bright picture. */
+.sc-t { top: 0; height: 480px; background: -webkit-linear-gradient(rgba(0, 0, 0, .8), rgba(0, 0, 0, .66) 168px, rgba(0, 0, 0, .58) 288px, rgba(0, 0, 0, .3) 384px, rgba(0, 0, 0, .1) 442px, rgba(0, 0, 0, 0)); background: linear-gradient(rgba(0, 0, 0, .8), rgba(0, 0, 0, .66) 168px, rgba(0, 0, 0, .58) 288px, rgba(0, 0, 0, .3) 384px, rgba(0, 0, 0, .1) 442px, rgba(0, 0, 0, 0)); }
 .sc-b { bottom: 0; height: 560px; background: -webkit-linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, .24) 30%, rgba(0, 0, 0, .62) 62%, rgba(0, 0, 0, .86)); background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, .24) 30%, rgba(0, 0, 0, .62) 62%, rgba(0, 0, 0, .86)); }
 /* Paused, the film darkens a little more, so the words hold over any picture. */
 .sc-p { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: rgba(0, 0, 0, .26); opacity: 0; -webkit-transition: opacity .3s cubic-bezier(.2, .8, .2, 1); transition: opacity .3s cubic-bezier(.2, .8, .2, 1); }
