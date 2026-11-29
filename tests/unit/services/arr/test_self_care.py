@@ -213,6 +213,7 @@ def test_a_title_failing_more_than_five_times_in_a_day_is_told(conn, arrs):
     ]
     # Sonarr is mending it itself: an admin is called only once it has gone on for days.
     assert care_lines(conn)[0]["needs_you"] is False
+    assert care_lines(conn)[0]["by"] == "Sonarr"
     sonarr.history = [failed(1, h - 48) for h in range(6)]
     run(conn, NOON + timedelta(days=2))
     told = care_lines(conn)[0]
@@ -329,6 +330,8 @@ def test_a_service_low_on_space_has_mediamans_own_searches_held_and_says_so(
     said = run(conn, NOON)
     assert "mediaman holds its own searches in Sonarr until there is more room." in said
     assert not any("Radarr until" in line for line in said)
+    held = [c for c in care_lines(conn) if "holds its own searches" in str(c["line"])]
+    assert [c["by"] for c in held] == ["mediaman"]
 
     cards = [{"dl_id": "sonarr:Show", "arr_id": 3}, {"dl_id": "radarr:Film", "arr_id": 7}]
     fetched = SimpleNamespace(cards=cards, unreachable=())
@@ -421,7 +424,7 @@ def test_once_three_scans_have_not_imported_a_download_an_admin_is_told(conn, ar
     for n in range(1, 5):
         said = run(conn, NOON + timedelta(hours=1, minutes=30 * n))
     assert len(sonarr.sent) == 3
-    assert care_lines(conn) == [{"line": said[0], "needs_you": True}]
+    assert care_lines(conn) == [{"line": said[0], "needs_you": True, "by": "mediaman"}]
     assert "Show" in said[0] and "3 times" in said[0]
 
 

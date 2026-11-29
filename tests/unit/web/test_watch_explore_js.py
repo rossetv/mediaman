@@ -74,3 +74,14 @@ def test_a_category_page_s_chip_shows_its_short_name_and_its_heading_the_full_on
     assert out["linked"]["later"] == ["Sci-fi"]
     assert out["short"]["title"] == "Science Fiction"
     assert out["none"]["chip"] == "Drama"
+
+
+def test_the_tab_names_the_open_genre_or_person_and_its_full_name_once_it_arrives() -> None:
+    assert _run("tabHeading") == {
+        "genre": "Drama",
+        "placeholder": "Sci Fi X",
+        "retitled": ["Sci Fi X", "Science Fiction"],
+        "person": "Mara",
+        "unnamed": "",
+        "named": "Mara Ellison",
+    }

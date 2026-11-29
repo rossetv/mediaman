@@ -10,6 +10,8 @@
  *     open(value, how), close(how),  // how: 'start', 'pop', 'push' or 'replace'
  *     under,           // true: opened by the address a page was loaded at, it gets
  *                      // an entry of the page without it under it, for Back to land on
+ *     heading(value)   // optional: what the browser tab says while the layer is open
+ *                      // on top, or null for the page's own title
  *     leave(to)        // asked before Back or Forward changes its value to *to*: true
  *                      // lets the step go; a Promise<boolean> holds it until it says
  *   });
@@ -39,6 +41,8 @@
   var KEY_MS = 500; // focus this soon after a key was moved by it
   var TAKES = ['wheel', 'touchstart', 'pointerdown', 'mousedown', 'click', 'keydown']; // the person takes over
 
+  var SITE = ' \u00B7 Mediaman';
+  var pageTitle = document.title; // what the tab says with nothing open
   var layers = []; // lowest first
   var values = {}; // what each open layer is open at, by name
   var started = false;
@@ -133,6 +137,7 @@
       values[l.name] = now;
       if (l.name !== except && call(l, 'open', [now, how])) placed = true;
     });
+    retitle();
     return placed;
   }
 
@@ -140,6 +145,17 @@
     layers.push(def);
     layers.sort(function (a, b) { return a.depth - b.depth; });
     if (started) route('start', null);
+  }
+
+  /* The tab says what is open on top, as "<name> · Mediaman", else the page's own title. */
+  function retitle() {
+    var said = null;
+    layers.slice().reverse().some(function (l) {
+      if (value(l.name) === null || !l.heading) return false;
+      try { said = l.heading(value(l.name)); } catch (err) { said = null; }
+      return !!said;
+    });
+    document.title = said ? said + SITE : pageTitle;
   }
 
   function top() {
@@ -676,6 +692,7 @@
     back: back,
     close: close,
     top: top,
+    retitle: retitle,
     value: value,
     putRowsBack: putRowsBack,
     hold: hold,

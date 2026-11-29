@@ -192,7 +192,7 @@
 
   /* ── The page ── */
 
-  var open = null; // what is open: { kind, id, host, list, turn, timer }
+  var open = null; // what is open: { kind, id, host, title, list, turn, timer }
 
   function stage() { return watch.search.stage; }
 
@@ -382,7 +382,7 @@
     var f = frame();
     var known = genre(want.id);
     var name = nameOf(want.id);
-    var mine = { kind: 'genre', id: want.id, host: f.host, turn: 0, timer: null };
+    var mine = { kind: 'genre', id: want.id, host: f.host, title: f.title, turn: 0, timer: null };
     var filter = { id: want.id, type: want.type, sort: want.sort, where: want.where, decade: want.decade };
     var bars = {};
     var say = speaker();
@@ -453,7 +453,7 @@
       if (reply.tmdb_configured === false) { mine.list.stop(); notSetUp(f); reveal(); return; }
       if (reply.genre) {
         var shown = reply.genre.short || reply.genre.name;
-        if (reply.genre.name !== f.title.textContent) f.title.textContent = reply.genre.name;
+        if (reply.genre.name !== f.title.textContent) { f.title.textContent = reply.genre.name; address.retitle(); }
         if (shown !== chip) { chip = shown; stage().token({ icon: icon(want.id), name: shown }); }
       }
       if (reply.genre) settleTypes(reply.genre);
@@ -555,6 +555,7 @@
     stage().rise(f.facts, 60);
     stage().rise(filters, 80);
     open = mine;
+    address.retitle();
     mine.list = watch.grid.list(f.host, {
       title: name, cards: [], next: 1, fetchPage: patient(mine, pages(Object.assign({}, filter))), empty: NO_FIT, say: say.grid
     });
@@ -831,7 +832,7 @@
     drop();
     var f = frame();
     var id = String(who.person_id);
-    var mine = { kind: 'person', id: id, host: f.host, turn: 0, timer: null };
+    var mine = { kind: 'person', id: id, host: f.host, title: f.title, turn: 0, timer: null };
     var photo = stage().face(who.profile_url, who.name);
     var heads = {};
     var say = speaker();
@@ -853,6 +854,7 @@
         var was = f.facts.textContent;
         f.node.classList.remove('is-unknown');
         f.title.textContent = p.name;
+        address.retitle();
         f.facts.textContent = [p.job, reply.total && reply.in_library + ' in your library, ' + more + ' more'].filter(Boolean).join(' · ');
         if (f.facts.textContent !== was) fadeIn(f.facts);
       });
@@ -962,6 +964,7 @@
     stage().grow(photo, from);
     stage().rise(f.text, 60);
     open = mine;
+    address.retitle();
     // Who they are comes with the first page of their titles, which may start below the fold: it is asked for at once.
     var told = null;
     var earlyFailed = false;
@@ -1005,6 +1008,7 @@
   address.layer({
     name: 'explore',
     depth: 20,
+    heading: function () { return open && open.title.textContent; },
     params: ['genre', 'type', 'sort', 'where', 'decade', 'person'],
     read: function (here) {
       var at = readAddress(here.params);

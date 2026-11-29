@@ -27,7 +27,7 @@ function load(data, frames, still = true) {
     addEventListener: () => {},
     MM: { api: { get: (url) => Promise.resolve(replies[url]) } },
     MMWatch: {
-      address: { layer(def) { layers.push(def); }, push() {}, replace() {}, back() {}, url: () => '/', top: () => 'explore' },
+      address: { layer(def) { layers.push(def); }, push() {}, replace() {}, back() {}, retitle() {}, url: () => '/', top: () => 'explore' },
     },
   };
   ctx.window = ctx;
@@ -196,6 +196,43 @@ Object.assign(scenarios, {
       linked: await chip({ id: 'science-fiction', name: 'Science Fiction', short: 'Sci-fi', types: ['movie', 'tv'] }, false),
       none: await chip({ id: 'drama', name: 'Drama', types: ['movie', 'tv'] }, true),
     };
+  },
+});
+
+Object.assign(scenarios, {
+  // What the tab is named after: the open page's own heading, the full name once it arrives.
+  async tabHeading() {
+    const heading = (p) => p.layers.filter((l) => l.name === 'explore')[0].heading();
+    const genre = { id: 'drama', name: 'Drama', types: ['movie', 'tv'] };
+    const g = load({ can_download: { movie: true, show: true } });
+    g.ctx.MM.api.get = (url) => Promise.resolve(url === '/api/watch/explore' ? { tmdb_configured: true, genres: [genre], decades: [], library: {}, people: [] } : { tmdb_configured: true, genre, items: [], total: 0, in_library: 0, next_page: null });
+    await g.ctx.MMWatch.explore.categories();
+    g.ctx.MMWatch.explore.openGenre('drama', {}, null);
+    const out = { genre: heading(g) };
+    const u = load({ can_download: { movie: true, show: true } });
+    u.ctx.MM.api.get = (url) => Promise.resolve({ tmdb_configured: true, genre: { id: 'sci-fi-x', name: 'Science Fiction', types: ['movie', 'tv'] }, items: [], total: 0, in_library: 0, next_page: null });
+    const seen = [];
+    u.ctx.MMWatch.address.retitle = () => seen.push(heading(u));
+    u.ctx.MMWatch.explore.openGenre('sci-fi-x', {}, null);
+    out.placeholder = heading(u);
+    await u.lists[0].fetchPage(1);
+    await settle();
+    out.retitled = seen;
+    const p = load({ can_download: { movie: true, show: true } });
+    p.replies['/api/watch/person/9001'] = { tmdb_configured: true, person: { person_id: 9001, name: 'Mara Ellison', job: 'Actor' },
+      items: [TITLE(1, true)], total: 1, in_library: 1, next_page: null };
+    p.ctx.MMWatch.explore.openPerson({ person_id: 9001, name: 'Mara' }, null);
+    out.person = heading(p);
+    const q = load({ can_download: { movie: true, show: true } });
+    const el = q.ctx.MMWatch.core.el;
+    q.ctx.MMWatch.search.stage.face = () => { const face = el('span'); face.appendChild(el('span')); return face; };
+    q.replies['/api/watch/person/9001'] = p.replies['/api/watch/person/9001'];
+    q.ctx.MMWatch.explore.openPerson({ person_id: 9001 }, null);
+    out.unnamed = heading(q);
+    await q.lists[0].fetchPage(1);
+    await settle();
+    out.named = heading(q);
+    return out;
   },
 });
 

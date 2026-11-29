@@ -391,6 +391,7 @@
     if (d) {
       cur.data = d;
       cur.title = d.title || cur.title;
+      address.retitle();
       cur.kind = d.kind;
       if (full && ref === cur.pickRef) takePick(cur, full);
       else if (opts.preview && (opts.preview.why || opts.preview.reason)) cur.pick = { reason: opts.preview.why || opts.preview.reason, because: [], early: true };
@@ -914,6 +915,7 @@
       if (old) c.picks = null;
       c.data = data;
       c.title = data.title || c.title;
+      if (c === cur) address.retitle();
       learn(c.ref, data);
       takeDownload(c.ref, data.download, true);
       settleHero();
@@ -4358,6 +4360,7 @@
     params: [],
     hash: true,
     read: hashRef,
+    heading: function () { return cur && cur.title; },
     // Back with a question open over the title takes the question away, and only that.
     leave: function () {
       return window.UIFeedback && window.UIFeedback.dismissConfirm && window.UIFeedback.dismissConfirm() ? Promise.resolve(false) : null;
