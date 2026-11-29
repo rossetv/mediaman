@@ -744,10 +744,11 @@
   }
 
   /* Said once, over the film, while its sound stays unlevelled; none is known till it streams.
-     It waits for another note to go, as there is room for one. */
+     It waits for another note to go, as there is room for one. A server that cannot level at all
+     says so in Settings, and not over every film. */
   function sayLoud() {
     if (!play) return;
-    var broken = play.loud === 'unavailable' || play.loud === 'failed';
+    var broken = play.loud === 'failed';
     if (!broken) {
       if (play.loud) loudSaid = false;
       return;
@@ -838,7 +839,7 @@
   var canVolume = null;
   // Whether the play was told that its sound could not be levelled.
   var loudSaid = false;
-  var LOUD_BROKEN = 'Reduce loud sounds isn’t working right now. The sound plays as it comes.';
+  var LOUD_BROKEN = 'Reduce loud sounds isn’t working on this video. The sound plays as normal.';
 
   function native() {
     return Boolean(video.canPlayType && (video.canPlayType('application/vnd.apple.mpegurl') || video.canPlayType('application/x-mpegURL')));
