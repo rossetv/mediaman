@@ -1779,7 +1779,7 @@ const scenarios = {
       return p.q('[data-message-line]').textContent;
     };
     const first = await press();
-    p.held.copy = { status: 409, error: 'already_asked' };
+    p.held.copy = { status: 502, error: 'removed_not_requested' };
     const again = await press();
     return { refused, first, again, asked: p.calls.filter((c) => /another-copy/.test(c.url)).map((c) => c.url) };
   },

@@ -1007,7 +1007,7 @@ def test_a_file_plex_cannot_play_says_why_and_offers_no_try_again() -> None:
     said = _run("failsWith", "unplayable_dolby_vision_5")
     assert "Dolby Vision Profile 5" in said
     # The TV asks for nothing itself: the person's phone, signed in, does.
-    assert "phone" in said and "Get another copy" in said
+    assert "phone" in said and "Get another copy" in said and "removes" in said
     assert "Try again" not in said
     assert "Try again" in _run("failsWith", "unreachable")
 

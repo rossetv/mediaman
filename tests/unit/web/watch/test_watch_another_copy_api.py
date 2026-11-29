@@ -5,7 +5,13 @@ from __future__ import annotations
 import defusedxml.ElementTree as ET
 import pytest
 
-from mediaman.services.media_meta.plex_watch import PlexItem, PlexMedia, PlexWatch
+from mediaman.services.infra import SafeHTTPError
+from mediaman.services.media_meta.plex_watch import (
+    PlexItem,
+    PlexItemNotFound,
+    PlexMedia,
+    PlexWatch,
+)
 from mediaman.services.rate_limit import ActionRateLimiter
 from mediaman.web.middleware.csrf import CSRFOriginMiddleware
 from mediaman.web.routes.search import download
@@ -15,7 +21,9 @@ PLEX_URL = "http://plex-lan.example.test:32400"
 DV5 = PlexMedia(part_id="601", resolution="4k", dovi_profile=5)
 
 
-def _item(key: str) -> PlexItem:
+def _item(key: str, gone: set[str]) -> PlexItem:
+    if key in gone:
+        raise PlexItemNotFound("Item not found in Plex")
     if key == "201":
         return PlexItem("episode", key, "Ep", "", None, 1500, "1", None, False,
                         index=7, parent_index=1, parent_rating_key="210",
@@ -39,19 +47,42 @@ class FakeArr:
     def __init__(self) -> None:
         self.releases = [_release("dv", "Film.2160p.DV"), _release("hdr10", "Film.2160p.HDR10")]
         self.searched: list[dict] = []
-        self.grabbed: list[str] = []
         self.queue: list[dict] = []
+        # What was changed in the service, in order.
+        self.done: list[tuple] = []
+        self.has_file = True
+        self.delete_fails: Exception | None = None
+        self.grab_fails: Exception | None = None
+
+    def get_movie_by_id(self, movie_id):
+        movie = {"id": movie_id, "hasFile": self.has_file}
+        return movie | ({"movieFile": {"id": 801}} if self.has_file else {})
 
     def get_episodes(self, series_id):
-        return [{"id": 9001, "seasonNumber": 1, "episodeNumber": 7}]
+        file = {"episodeFileId": 802, "hasFile": True} if self.has_file else {"hasFile": False}
+        return [{"id": 9001, "seasonNumber": 1, "episodeNumber": 7, **file}]
 
     def find_releases(self, **ids):
         self.searched.append(ids)
         return self.releases
 
+    def delete_movie_file(self, file_id):
+        self._delete(file_id)
+
+    def delete_episode_files(self, ids):
+        self._delete(*ids)
+
+    def _delete(self, *ids):
+        if self.delete_fails:
+            raise self.delete_fails
+        self.done.append(("delete", *ids))
+        self.has_file = False
+
     def grab_release(self, guid, indexer_id):
+        if self.grab_fails:
+            raise self.grab_fails
         # The service lists a grab in its queue only a while later.
-        self.grabbed.append(guid)
+        self.done.append(("grab", guid))
 
     def get_queue(self):
         return self.queue
@@ -63,7 +94,13 @@ def arr():
 
 
 @pytest.fixture
-def app(app_factory, conn, monkeypatch, arr):
+def gone():
+    """The titles Plex no longer has."""
+    return set()
+
+
+@pytest.fixture
+def app(app_factory, conn, monkeypatch, arr, gone):
     for key, value in (("plex_url", PLEX_URL), ("plex_token", "tok"), ("plex_libraries", '["1"]')):
         conn.execute(
             "INSERT INTO settings (key, value, encrypted, updated_at)"
@@ -85,7 +122,8 @@ def app(app_factory, conn, monkeypatch, arr):
     monkeypatch.setattr(another_copy_api, "_SEARCH_LIMITER", ActionRateLimiter(60, 60))
     monkeypatch.setattr(download, "_DOWNLOAD_ADMIN_LIMITER", ActionRateLimiter(60, 60))
     monkeypatch.setattr(another_copy_api, "_asked", {})
-    monkeypatch.setattr(PlexWatch, "get_item", lambda self, key, marks=False: _item(key))
+    monkeypatch.setattr(another_copy_api, "_removed", {})
+    monkeypatch.setattr(PlexWatch, "get_item", lambda self, key, marks=False: _item(key, gone))
     monkeypatch.setattr(
         PlexWatch, "_metadata", lambda self, key, query="": (None, ET.fromstring("<Video/>"))
     )
@@ -106,29 +144,80 @@ def _ask(client, key="401", origin="http://testserver"):
 
 
 def _requests(conn):
-    return conn.execute(
+    rows = conn.execute(
         "SELECT u.username, r.media_type, r.tmdb_id FROM user_download_requests r"
         " JOIN admin_users u ON u.id = r.user_id"
     ).fetchall()
+    return [tuple(r) for r in rows]
 
 
-def test_a_film_gets_the_best_copy_without_dolby_vision_as_the_person_s_request(alice, arr, conn):
+def _said(conn, media_id):
+    rows = conn.execute(
+        "SELECT action, actor FROM audit_log WHERE media_item_id = ? ORDER BY id", (media_id,)
+    ).fetchall()
+    return [tuple(r) for r in rows]
+
+
+def test_the_dolby_vision_file_is_removed_through_radarr_before_the_copy_is_grabbed(
+    alice, arr, conn
+):
     resp = _ask(alice)
 
     assert resp.status_code == 200, resp.text
     assert arr.searched == [{"movieId": 55}]
-    assert arr.grabbed == ["hdr10"]
-    assert [tuple(r) for r in _requests(conn)] == [("alice", "movie", 603)]
-    said = conn.execute(
-        "SELECT action, actor FROM audit_log WHERE media_item_id = '401'"
-    ).fetchall()
-    assert [tuple(r) for r in said] == [("downloaded", "alice")]
+    assert arr.done == [("delete", 801), ("grab", "hdr10")]
+    assert _requests(conn) == [("alice", "movie", 603)]
+    assert _said(conn, "401") == [("delete_replaced", "alice"), ("downloaded", "alice")]
 
 
-def test_an_episode_is_searched_for_by_itself_in_sonarr(alice, arr, conn):
+def test_an_episode_s_file_is_removed_and_replaced_through_sonarr(alice, arr, conn):
     assert _ask(alice, "201").status_code == 200
     assert arr.searched == [{"episodeId": 9001}]
-    assert [tuple(r) for r in _requests(conn)] == [("alice", "tv", 700)]
+    assert arr.done == [("delete", 802), ("grab", "hdr10")]
+    assert _requests(conn) == [("alice", "tv", 700)]
+
+
+def test_a_file_the_service_will_not_remove_is_kept_and_nothing_is_grabbed(alice, arr, conn):
+    arr.delete_fails = SafeHTTPError(500, "boom", "http://radarr.test/api/v3/moviefile/801")
+
+    resp = _ask(alice)
+
+    assert resp.status_code == 502
+    assert resp.json()["error"] == "not_removed"
+    assert arr.done == []
+    assert _said(conn, "401") == [] and _requests(conn) == []
+    # Nothing changed, so it may be asked for again at once.
+    arr.delete_fails = None
+    assert _ask(alice).status_code == 200
+
+
+def test_a_grab_that_fails_once_the_file_is_gone_is_said_and_can_be_asked_again(
+    alice, arr, conn, gone
+):
+    arr.grab_fails = SafeHTTPError(400, "no", "http://radarr.test/api/v3/release")
+
+    failed = _ask(alice)
+
+    assert failed.status_code == 502
+    assert failed.json()["error"] == "removed_not_requested"
+    assert arr.done == [("delete", 801)]
+    # Plex may have let go of the title with its file; the copy is asked for all the same.
+    gone.add("401")
+    arr.grab_fails = None
+    again = _ask(alice)
+
+    assert again.status_code == 200, again.text
+    assert arr.done == [("delete", 801), ("grab", "hdr10")]
+    assert _requests(conn) == [("alice", "movie", 603)]
+
+
+def test_a_title_whose_file_is_already_gone_but_plex_still_says_dolby_vision_is_asked_for(
+    alice, arr
+):
+    arr.has_file = False
+
+    assert _ask(alice).status_code == 200
+    assert arr.done == [("grab", "hdr10")]
 
 
 def test_a_second_press_while_the_copy_is_on_its_way_grabs_nothing_more(alice, arr):
@@ -137,24 +226,24 @@ def test_a_second_press_while_the_copy_is_on_its_way_grabs_nothing_more(alice, a
 
     assert again.status_code == 409
     assert again.json()["error"] == "already_asked"
-    assert arr.grabbed == ["hdr10"]
+    assert arr.done == [("delete", 801), ("grab", "hdr10")]
 
 
 def test_a_copy_the_service_is_downloading_already_is_not_asked_for_again(alice, arr):
     arr.queue.append({"movieId": 55, "trackedDownloadState": "downloading"})
 
     assert _ask(alice).json()["error"] == "already_asked"
-    assert arr.searched == [] and arr.grabbed == []
+    assert arr.searched == [] and arr.done == []
 
 
-def test_where_every_copy_has_dolby_vision_nothing_is_grabbed_or_recorded(alice, arr, conn):
+def test_where_every_copy_has_dolby_vision_nothing_is_removed_grabbed_or_recorded(alice, arr, conn):
     arr.releases = arr.releases[:1]
 
     resp = _ask(alice)
 
     assert resp.status_code == 404
     assert resp.json()["error"] == "no_other_copy"
-    assert arr.grabbed == [] and _requests(conn) == []
+    assert arr.done == [] and _requests(conn) == []
     # Nothing is on its way, so a later press looks again.
     arr.releases.append(_release("hdr10", "Film.2160p.HDR10"))
     assert _ask(alice).status_code == 200
@@ -162,7 +251,7 @@ def test_where_every_copy_has_dolby_vision_nothing_is_grabbed_or_recorded(alice,
 
 def test_a_file_without_dolby_vision_is_not_replaced(alice, arr):
     assert _ask(alice, "402").json()["error"] == "not_dolby_vision"
-    assert arr.searched == []
+    assert arr.searched == [] and arr.done == []
 
 
 def test_nobody_signed_out_may_ask(app, arr):

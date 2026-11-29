@@ -116,6 +116,13 @@ class TestArrClientRadarr:
         delete_call = _find_call(fake_http, "DELETE")
         assert "/api/v3/movie/42?" in delete_call[1]
 
+    def test_a_movie_file_is_deleted_alone_leaving_the_movie(
+        self, client, fake_http, fake_response
+    ):
+        fake_http.queue("DELETE", fake_response(content=b""))
+        client.delete_movie_file(7)
+        assert _find_call(fake_http, "DELETE")[1].endswith("/api/v3/moviefile/7")
+
     def test_remonitor_movie(self, client, fake_http, fake_response):
         fake_http.queue(
             "GET", fake_response(json_data={"id": 1, "title": "Test", "monitored": False})

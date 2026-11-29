@@ -86,7 +86,7 @@
     not_set_up: 'Plex isn’t set up.',
     unplayable: 'Plex can’t play this file.',
     unplayable_dolby_vision_5: 'Its picture (Dolby Vision Profile 5) can’t play on the TV, and Plex can’t convert it. ' +
-      'Get another copy finds one without Dolby Vision and swaps it in.',
+      'Get another copy removes this copy now and finds one without Dolby Vision, which arrives under Downloads.',
   };
   // What no try can mend: no Try again is offered for it.
   var FOR_GOOD = { unplayable: 1, unplayable_dolby_vision_5: 1 };
@@ -105,12 +105,14 @@
     not_set_up: 'Plex isn’t set up.',
     unplayable: 'This file can’t play here. Plex can’t play this file.',
     unplayable_dolby_vision_5: 'This file can’t play here: its picture (Dolby Vision Profile 5) can’t play on this device, ' +
-      'and Plex can’t convert it. Get another copy finds one without Dolby Vision and swaps it in.',
+      'and Plex can’t convert it. Get another copy removes this copy now and finds one without Dolby Vision, which arrives under Downloads.',
   };
   var COPY_SAID = {
     already_asked: 'Another copy is already on its way. It will be ready under Downloads.',
-    no_other_copy: 'No other copy found right now.',
-    unreachable: 'mediaman couldn’t reach Radarr or Sonarr. Try again in a moment.',
+    no_other_copy: 'No other copy found right now. Nothing changed.',
+    unreachable: 'mediaman couldn’t reach Radarr or Sonarr. Nothing changed. Try again in a moment.',
+    not_removed: 'Radarr or Sonarr couldn’t remove this copy, so nothing changed. Try again in a moment.',
+    removed_not_requested: 'The old copy was removed but the new one couldn’t be requested — try again.',
   };
   var STILL_S = 600; // that a question waits
   // Why a TV is no longer the person's, as a 410 says.
@@ -686,10 +688,10 @@
     tick();
   }
 
-  /* Radarr or Sonarr is asked for a copy of the title without Dolby Vision, to take this one's place. */
+  /* Radarr or Sonarr removes the title's file and is asked for a copy without Dolby Vision in its place. */
   function anotherCopy(key) {
     return MM.api.post('/api/watch/another-copy/' + encodeURIComponent(key)).then(function () {
-      say('Getting a copy without Dolby Vision. It will be ready under Downloads.');
+      say('This copy was removed. One without Dolby Vision is on its way and will be ready under Downloads.');
     }, function (err) {
       say(COPY_SAID[err && err.error] || MM.api.messageOf(err, 'That didn’t work. Try again.'));
     });

@@ -691,3 +691,17 @@ def test_a_page_is_read_through_an_index(db, name, index):
     ]
     assert any(index in plan for plan in plans), plans
     assert not any(plan.startswith("SCAN al") and "INDEX" not in plan for plan in plans), plans
+
+
+def test_a_file_removed_for_another_copy_reads_as_a_deletion_by_the_person(db):
+    _event(
+        db,
+        "delete_replaced",
+        actor="ana",
+        detail="Deleted 'Film' by ana to replace its Dolby Vision copy",
+    )
+    [event] = _read(db, "root", Filters(action="deletions")).entries
+    item = _build_item(event)
+
+    assert (item["title"], item["action_label"]) == ("Film", "deleted for another copy")
+    assert item["badge_class"] == "badge-action-deleted"
