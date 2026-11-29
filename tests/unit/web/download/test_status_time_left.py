@@ -1,0 +1,113 @@
+"""The time left a title's sheet shows of a running download is NZBGet's, as the downloads strip
+says it; Radarr's or Sonarr's own figure stands only where NZBGet does not hold the download."""
+
+from __future__ import annotations
+
+from unittest.mock import MagicMock, patch
+
+from mediaman.core.format import time_left
+from mediaman.services.downloads.download_format import eta_minutes
+from mediaman.web.routes.download.status import _radarr_status, _sonarr_status
+
+_PATH = "mediaman.web.routes.download.status"
+_REMAIN_MB = 600
+_RATE = 1024 * 1024  # 10 minutes of 600 MB at 1 MB/s
+_NZBGET_SAYS = time_left(eta_minutes(_REMAIN_MB, _RATE))
+
+
+def _radarr_queue(download_id: str = "abc") -> list[dict]:
+    return [
+        {
+            "movie": {"tmdbId": 42, "title": "Dune"},
+            "size": 1000,
+            "sizeleft": 500,
+            "status": "downloading",
+            "trackedDownloadState": "downloading",
+            "trackedDownloadStatus": "ok",
+            "timeleft": "05:00:00",
+            "downloadId": download_id,
+        }
+    ]
+
+
+def _sonarr_queue() -> list[dict]:
+    return [
+        {
+            "series": {"id": 7, "title": "Alone", "tmdbId": 42},
+            "episode": {"seasonNumber": 1, "episodeNumber": 1},
+            "size": 1000,
+            "sizeleft": 500,
+            "status": "downloading",
+            "trackedDownloadState": "downloading",
+            "trackedDownloadStatus": "ok",
+            "timeleft": "05:00:00",
+            "downloadId": "ABC",
+        }
+    ]
+
+
+def _nzbget(nzb_id_param: str = "abc") -> MagicMock:
+    client = MagicMock()
+    client.get_status.return_value = {"DownloadRate": _RATE}
+    client.get_queue.return_value = [
+        {
+            "NZBID": 1,
+            "NZBName": "Dune.2021.1080p",
+            "Status": "DOWNLOADING",
+            "FileSizeMB": 1000,
+            "RemainingSizeMB": _REMAIN_MB,
+            "Parameters": [{"Name": "drone", "Value": nzb_id_param}],
+        }
+    ]
+    return client
+
+
+def _radarr(queue: list[dict]) -> MagicMock:
+    client = MagicMock()
+    client.get_movie_by_tmdb.return_value = {"id": 1, "title": "Dune"}
+    client.get_queue.return_value = queue
+    return client
+
+
+def _sonarr(queue: list[dict]) -> MagicMock:
+    client = MagicMock()
+    client.get_queue.return_value = queue
+    return client
+
+
+def test_radarr_sheet_shows_nzbget_time_left(conn, secret_key):
+    with (
+        patch(f"{_PATH}.build_radarr_from_db", return_value=_radarr(_radarr_queue())),
+        patch(f"{_PATH}.build_nzbget_from_db", return_value=_nzbget()),
+    ):
+        item = _radarr_status(conn, secret_key, 42)
+    assert item["eta"] == _NZBGET_SAYS != time_left(300)
+    assert item["minutes_left"] == 10
+
+
+def test_radarr_sheet_falls_back_to_radarr_when_nzbget_lacks_it(conn, secret_key):
+    with (
+        patch(f"{_PATH}.build_radarr_from_db", return_value=_radarr(_radarr_queue("other"))),
+        patch(f"{_PATH}.build_nzbget_from_db", return_value=_nzbget("abc")),
+    ):
+        item = _radarr_status(conn, secret_key, 42)
+    assert item["eta"] == time_left(300)
+
+
+def test_radarr_sheet_falls_back_when_nzbget_is_not_set_up(conn, secret_key):
+    with (
+        patch(f"{_PATH}.build_radarr_from_db", return_value=_radarr(_radarr_queue())),
+        patch(f"{_PATH}.build_nzbget_from_db", return_value=None),
+    ):
+        item = _radarr_status(conn, secret_key, 42)
+    assert item["eta"] == time_left(300)
+
+
+def test_sonarr_sheet_shows_nzbget_time_left(conn, secret_key):
+    with (
+        patch(f"{_PATH}.build_sonarr_from_db", return_value=_sonarr(_sonarr_queue())),
+        patch(f"{_PATH}.build_nzbget_from_db", return_value=_nzbget()),
+    ):
+        item = _sonarr_status(conn, secret_key, 42)
+    assert item["eta"] == _NZBGET_SAYS
+    assert item["minutes_left"] == 10
