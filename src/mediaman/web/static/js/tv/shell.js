@@ -436,7 +436,8 @@
     if (!started) return;
     var route = [];
     for (var i = 0; i < levels.length; i++) if (!levels[i].layer) route.push({ name: levels[i].name, args: levels[i].args });
-    if (!route.length) return;
+    // Who is watching is asked anew on a cold open, from the poll: a picker put back has no faces.
+    if (!route.length || route[0].name === 'who') return;
     var top = topLevel(), at = top && !top.layer ? TV.focus.current() : null;
     var kept = { route: route, f: at ? TV.focus.place() : -1, at: Date.now() };
     if (at && at.mmCard && at.mmCard.ref) kept.ref = String(at.mmCard.ref);

@@ -933,6 +933,31 @@ const APP = {
     t.win.TV.screen.ready(t.win.slowEl);
     return { during, ready: t.focused(), errors: t.errors };
   },
+  // The page goes while Who's watching is up: nothing is kept, so the next opens cold.
+  async keepWho() {
+    const t = peopleApp().run();
+    await t.step(50);
+    const top = t.top();
+    t.fireWin('pagehide');
+    return { top, kept: t.store['mm-tv-route'] || null };
+  },
+  // A route that ends on Who's watching, as an older page kept it, opens on the picker with its faces.
+  async restoreWho(people) {
+    const t = peopleApp({ who: people === 'one' ? [AMY] : [AMY, BOB] });
+    t.store['mm-tv-route'] = JSON.stringify({ route: [{ name: 'who', args: { cold: true } }], f: -1, at: 1e12 - 1000 });
+    t.run();
+    await t.step(1100);
+    return { top: t.top(), picks: t.picks(), focused: t.focused() !== null, errors: t.errors };
+  },
+  // A reload onto Home after the person watching was removed: Home's 409 brings the picker, saying who left.
+  async restoreGone() {
+    const t = peopleApp({ who: [BOB, CY], viewer: null });
+    t.answers['app/home'] = [409, { ok: false, error: 'no_viewer' }];
+    t.store['mm-tv-route'] = JSON.stringify({ route: [{ name: 'home', args: {} }], f: -1, at: 1e12 - 1000 });
+    t.run();
+    await t.step(1100);
+    return { top: t.top(), picks: t.picks(), focused: t.focused() !== null, errors: t.errors };
+  },
 };
 
 /* ── the title and person screens (static/js/tv/title.js, person.js) ── */
