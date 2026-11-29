@@ -1282,6 +1282,16 @@ const scenarios = {
     await p.pass(2500);
     out.started = seen(p);
     out.said = p.toasts.slice();
+    // Saved again, and the TV is slow: its new play loads for 8 s.
+    await p.press('[data-av-loud]');
+    await p.pass(600);
+    p.api.tvs[0].play = aPlay({ play_id: 'p3', state: 'loading', audio: '61', audio_tracks: AUDIO });
+    await p.pass(8000);
+    out.slow = Object.assign(seen(p), { said: p.toasts.slice(out.said.length) });
+    p.api.tvs[0].play = aPlay({ play_id: 'p3', audio: '61', audio_tracks: AUDIO });
+    await p.pass(2500);
+    out.slowStarted = Object.assign(seen(p), { said: p.toasts.slice(out.said.length) });
+    out.said = p.toasts.slice();
     // Saved again, and the TV never plays again.
     await p.press('[data-av-loud]');
     await p.pass(600);
