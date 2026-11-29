@@ -34,7 +34,7 @@ class TestMeter:
         assert out["busy"] is False
 
     def test_the_leaving_soon_row_says_the_same_count_and_the_size(self):
-        assert _run("meter")["link"] == "3 · 30 GB to reclaim"
+        assert _run("meter")["link"] == "3 titles · 30 GB to reclaim"
 
     def test_says_each_state_in_its_name(self):
         out = _run("meterStates")
@@ -270,7 +270,7 @@ class TestStorage:
 
     def test_an_unknown_size_is_never_called_nothing(self):
         assert _run("noSize") == {
-            "link": "1 · size not known",
+            "link": "1 title · size not known",
             "linkName": "Manage scheduled deletions: 1 title, size not known",
             "after": "1 scheduled title, size not known",
             "said": "Scheduled titles have no size yet1 title, size not known. Keep any you want to stay."
@@ -283,8 +283,8 @@ class TestStorage:
     def test_a_sum_that_lacks_a_size_is_said_to_be_the_least_it_can_be(self):
         out = _run("someSizesNotKnown")
         assert out["leaving"] == {
-            "closed": "2 · at least 10 GB to reclaim",
-            "link": "2 · at least 10 GB to reclaim",
+            "closed": "2 titles · at least 10 GB to reclaim",
+            "link": "2 titles · at least 10 GB to reclaim",
             "after": "2 scheduled titles will free at least 10 GB",
             "said": "At least 1.4 TB once the scheduled titles go2 titles, at least 10 GB. "
             "Keep any you want to stay.See what is scheduled",
@@ -292,8 +292,8 @@ class TestStorage:
         }
         # Only the list's own sum counts what is no longer leaving.
         assert out["overdue"]["head"] == "1 title, 1 overdue · at least 10 GB to reclaim"
-        assert out["overdue"]["closed"] == "1 · 10 GB to reclaim"
-        assert out["overdue"]["link"] == "1 · 10 GB to reclaim"
+        assert out["overdue"]["closed"] == "1 title · 10 GB to reclaim"
+        assert out["overdue"]["link"] == "1 title · 10 GB to reclaim"
         assert out["overdue"]["after"] == "1 scheduled title will free 10 GB"
 
     def test_types_scaled_to_fit_what_is_used_claim_no_share_of_the_disk(self):
@@ -344,7 +344,7 @@ class TestScheduled:
             "posts": [["POST", "/api/watch/keep", {"media_item_id": "2", "days": 30}]],
             "toast": {"message": "Kept Film 2 for 30 days.", "undo": True},
             "meter": "1.4 TB free2 leaving",
-            "link": "2 · 20 GB to reclaim",
+            "link": "2 titles · 20 GB to reclaim",
             "card": ["1"],
         }
         assert out["undone"] == {
@@ -374,12 +374,12 @@ class TestScheduled:
             "undo": False,
         }
 
-    def test_forever_goes_by_the_admins_route_and_offers_no_undo(self):
+    def test_forever_goes_by_the_watch_keep_and_offers_an_undo(self):
         assert _run("keepForever") == {
             "rows": ["2", "3"],
-            "posts": [["FORM", "/api/media/1/keep", {"duration": "forever"}]],
+            "posts": [["POST", "/api/watch/keep", {"media_item_id": "1", "days": "forever"}]],
             "toast": "Kept Film 1 forever.",
-            "undo": False,
+            "undo": True,
         }
 
     def test_a_title_whose_day_has_come_goes_by_the_admins_route_and_says_a_deletion_runs(self):
@@ -486,6 +486,16 @@ class TestScheduled:
         assert out["focused"] == "space-empty"
         assert out["meter"] == "1.4 TB free"
 
+    def test_clearing_the_schedule_is_not_dressed_as_a_deletion(self):
+        out = _run("clear")
+        assert out["button"] == {"label": "Clear schedule", "danger": False}
+        assert out["asked"]["confirmLabel"] == "Clear schedule"
+        assert out["asked"].get("confirmVariant") != "danger"
+
+    def test_a_press_that_gave_no_focus_still_hands_the_clear_dialog_its_button(self):
+        # Escape gives the focus back to what had it as the dialog opened.
+        assert _run("clearPressedUnfocused") == {"from": True, "focused": True}
+
     def test_a_second_press_of_clear_all_sends_nothing_and_the_busy_button_keeps_the_focus(self):
         assert _run("clearBusy") == {
             "busy": {"disabled": False, "aria": "true", "said": "true", "focused": True},
@@ -577,7 +587,7 @@ class TestThePageBehind:
             "rows": ["leaving", "recent"],
             "cards": ["9"],
             "started": ["watch-row__viewport", "leaving"],
-            "link": "1 · 10 GB to reclaim",
+            "link": "1 title · 10 GB to reclaim",
         }
 
     @pytest.mark.parametrize("what", ["cards", "row"])
@@ -759,11 +769,11 @@ class TestDeleted:
 
 
 def test_an_expired_session_goes_to_sign_in_without_showing_a_failure_first():
-    assert _run("expired") == {"to": "/login", "meter": "true"}
+    assert _run("expired") == {"to": "/login?out=expired", "meter": "true"}
 
 
 def test_a_session_that_ends_meanwhile_sends_a_scan_its_polls_and_a_clear_to_sign_in():
-    gone = {"to": "/login", "toasts": 0, "rows": 3}
+    gone = {"to": "/login?out=expired", "toasts": 0, "rows": 3}
     assert _run("expiredActions") == {"scan": gone, "clear": gone, "poll": gone}
 
 

@@ -82,7 +82,12 @@ def login_page(request: Request, out: str = Query(default="")) -> HTMLResponse:
     return templates.TemplateResponse(
         request,
         "login.html",
-        {"error": None, "signed_out": out == "1", "dropped": out == "safety"},
+        {
+            "error": None,
+            "signed_out": out == "1",
+            "dropped": out == "safety",
+            "expired": out == "expired",
+        },
     )
 
 

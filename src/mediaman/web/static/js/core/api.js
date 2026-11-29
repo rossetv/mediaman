@@ -121,12 +121,12 @@
     return Object.prototype.hasOwnProperty.call(SENT_TO, to.pathname) ? to.pathname : '';
   }
 
-  /* Sign-in, and back to this page after it; the browser keeps the hash over the redirects.
-   * A path starting // or /\ would read as another host, so it is not kept. */
+  /* Sign-in, which says the session ended, and back to this page after it; the browser keeps
+   * the hash over the redirects. A path starting // or /\ would read as another host, so it is not kept. */
   function loginUrl() {
     var here = window.location.pathname + (window.location.search || '');
     var keep = here !== '/' && /^\/(?![\/\\])/.test(here);
-    return '/login' + (keep ? '?next=' + encodeURIComponent(here) : '') +
+    return '/login?out=expired' + (keep ? '&next=' + encodeURIComponent(here) : '') +
       (window.location.hash || '');
   }
 

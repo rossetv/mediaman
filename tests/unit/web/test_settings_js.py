@@ -45,6 +45,11 @@ def test_discard_puts_back_the_last_saved_values() -> None:
     assert out["afterSaveDiscard"] == {"value": "http://c", "flag": True}
 
 
+def test_discard_asks_from_its_button_even_when_the_press_gave_it_no_focus() -> None:
+    # Escape on the question gives the focus back to what had it as it opened.
+    assert _run("savebar")["askedFromDiscard"] == [True, True, True]
+
+
 def test_the_pages_room_for_the_bar_follows_the_bars_height() -> None:
     assert _run("saveBarHeight") == [{"--save-bar": "61px"}, {"--save-bar": "258px"}]
 
@@ -368,7 +373,7 @@ def test_an_admin_changes_someones_email_in_their_row() -> None:
     }
     assert out["again"] == out["forgotten"] == "new@x.example"
     assert out["removed"] == {
-        "sub": "No email · joined 2 Jan 2026",
+        "sub": "Joined 2 Jan 2026",
         "sent": ["/api/users/2/email", ""],
         "errors": [],
     }
@@ -1045,3 +1050,9 @@ def test_a_path_whose_disk_cannot_be_read_is_marked_with_the_servers_words_until
     text = "Couldn\u2019t read the disk at /gone. Check the path."
     assert (out["says"], out["invalid"], out["reason"]) == (text, "true", text)
     assert out["afterEdit"] == {"invalid": None, "reason": None}
+
+
+def test_the_storage_legend_names_other_only_when_something_is_outside_the_libraries() -> None:
+    out = _run("storageLegend")
+    assert [c.split(" ")[0] for c in out["none"]] == ["Movies", "TV", "Anime"]
+    assert out["some"][-1] == "Other 10 GB (0.1%)"

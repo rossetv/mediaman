@@ -96,8 +96,9 @@ def test_a_phone_s_tv_bar_is_off_the_home_indicator_and_what_stands_over_it_rise
 def test_the_storage_panel_and_its_toasts_keep_clear_of_a_sideways_phone_s_notch() -> None:
     space = CSS / "_watch_space.css"
     panel = _of(".space__panel", sheet=space)
+    nav_h = _nav_h(SIDEWAYS, False)
     for side in ("top", "right", "bottom"):
-        assert _px(_last(side, panel), SIDEWAYS) >= max(12, SIDEWAYS[side])
+        assert _px(_last(side, panel), SIDEWAYS, nav_h=nav_h) >= max(12, SIDEWAYS[side])
     toast = _of("html.has-space body .ui-toast-host", WIDE, space)
     assert _px(_last("left", toast), SIDEWAYS) >= SIDEWAYS["left"]
 

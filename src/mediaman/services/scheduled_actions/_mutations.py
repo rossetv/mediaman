@@ -4,7 +4,7 @@
 used by both the display layer and the mutation layer.  The two ``apply_*``
 functions issue guarded UPDATEs that atomically check action / delete_status /
 token_used to prevent double-application of a keep decision;
-``revert_keep_snooze`` undoes a snooze under the same kind of guard.
+``revert_keep_snooze`` undoes either under the same kind of guard.
 
 All DB helpers take ``conn: sqlite3.Connection`` and never call
 ``conn.commit()`` — transaction boundaries belong to the caller.
@@ -103,19 +103,23 @@ def revert_keep_snooze(
     action_id: int,
     *,
     kept_until: str,
+    kept_at: str,
     execute_at: str,
     snoozed_at: str | None,
     snooze_duration: str | None,
     now: datetime,
+    kept_action: str = ACTION_SNOOZED,
 ) -> int:
-    """Undo a snooze written by ``apply_keep_snooze``, putting the deletion back.
+    """Undo a keep written by ``apply_keep_snooze`` or ``apply_keep_forever``,
+    putting the deletion back.
 
-    *kept_until* is the ``execute_at`` the snooze wrote; *execute_at*,
+    *kept_action*, *kept_until* and *kept_at* are the ``action``,
+    ``execute_at`` and ``snoozed_at`` the keep wrote (a forever keep leaves
+    the date as it was, so its time tells it from a later one); *execute_at*,
     *snoozed_at* and *snooze_duration* are the values it replaced.  The row
-    must still be that snooze (``action='snoozed'`` with *kept_until* as its
-    date) and its deletion still pending, and the old date must not have
-    passed.  ``token_used`` goes back to 0, which is what it was: the snooze
-    only applies to a row whose emailed keep link is unused.  Returns the
+    must still be that keep and its deletion still pending, and the old date
+    must not have passed.  ``token_used`` goes back to 0, which is what it
+    was: both keeps only apply to a row whose emailed keep link is unused.  Returns the
     rowcount (0 means nothing was undone — caller should respond 409).
     """
     old_date = parse_iso_strict_utc(execute_at)
@@ -124,7 +128,7 @@ def revert_keep_snooze(
     cursor = conn.execute(
         "UPDATE scheduled_actions SET action=?, token_used=0, "
         "execute_at=?, snoozed_at=?, snooze_duration=? "
-        "WHERE id=? AND action=? AND execute_at=? "
+        "WHERE id=? AND action=? AND execute_at=? AND snoozed_at=? "
         "AND (delete_status IS NULL OR delete_status='pending')",
         (
             ACTION_SCHEDULED_DELETION,
@@ -132,8 +136,9 @@ def revert_keep_snooze(
             snoozed_at,
             snooze_duration,
             action_id,
-            ACTION_SNOOZED,
+            kept_action,
             kept_until,
+            kept_at,
         ),
     )
     return cursor.rowcount
@@ -143,23 +148,24 @@ def apply_keep_forever(
     conn: sqlite3.Connection,
     action_id: int,
     now: datetime,
+    *,
+    expected_execute_at: str | None = None,
 ) -> int:
     """Apply a forever-keep to a ``scheduled_deletion`` row.
 
-    Same guards as ``apply_keep_snooze``: action, delete_status,
-    token_used and files left all checked atomically.  Returns the rowcount (0 means nothing happened — caller should respond 409).
+    Same guards as ``apply_keep_snooze``, *expected_execute_at* included:
+    action, delete_status, token_used and files left all checked atomically.
+    Returns the rowcount (0 means nothing happened — caller should respond 409).
     """
-    cursor = conn.execute(
+    sql = (
         "UPDATE scheduled_actions SET action=?, token_used=1, "
         "snoozed_at=?, snooze_duration=? "
         "WHERE id=? AND action='scheduled_deletion' "
         "AND (delete_status IS NULL OR delete_status='pending') "
-        f"AND token_used=0 AND {_HAS_FILES_LEFT}",
-        (
-            ACTION_PROTECTED_FOREVER,
-            now.isoformat(),
-            "forever",
-            action_id,
-        ),
+        f"AND token_used=0 AND {_HAS_FILES_LEFT}"
     )
-    return cursor.rowcount
+    params: list[object] = [ACTION_PROTECTED_FOREVER, now.isoformat(), "forever", action_id]
+    if expected_execute_at is not None:
+        sql += " AND execute_at = ?"
+        params.append(expected_execute_at)
+    return conn.execute(sql, params).rowcount

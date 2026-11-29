@@ -197,15 +197,18 @@ def get_optional_admin_from_token(
     return resolve_cached_session(request, conn, session_token)
 
 
-def _login_path(request: Request) -> str:
+def _login_path(request: Request, *, refused: bool = False) -> str:
     """The sign-in address that leads back to the page *request* asked for.
 
-    It says why when the session was just dropped for safety (``out=safety``).
+    It says why when the session was just dropped for safety (``out=safety``), or when
+    the session cookie sent was *refused* otherwise (``out=expired``).
     The address's hash never reaches the server: the browser carries it over each redirect.
     """
     params: dict[str, str] = {}
     if getattr(request.state, _FINGERPRINT_DROP_ATTR, False) is True:
         params["out"] = "safety"
+    elif refused:
+        params["out"] = "expired"
     if request.method == "GET":
         target = quote(request.scope["path"], safe="/:@!$&'()*+,;=~")
         query = request.scope.get("query_string", b"").decode("latin-1")
@@ -231,7 +234,7 @@ def resolve_page_session(
     conn = get_db()
     username = resolve_cached_session(request, conn, token)
     if username is None:
-        return RedirectResponse(_login_path(request), status_code=302)
+        return RedirectResponse(_login_path(request, refused=True), status_code=302)
     return username, conn
 
 

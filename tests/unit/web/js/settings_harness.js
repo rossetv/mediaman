@@ -349,7 +349,8 @@ const scenarios = {
     h.ctx.MM.api = { put: () => Promise.resolve({ status: 'saved' }), messageOf: () => 'x' };
     h.ctx.MM.reauth = { run: (f) => f() };
     let confirmed = true;
-    h.ctx.UIFeedback.confirm = () => Promise.resolve(confirmed);
+    const askedFromDiscard = [];
+    h.ctx.UIFeedback.confirm = () => { askedFromDiscard.push(h.doc.activeElement === discard); return Promise.resolve(confirmed); };
     h.load('settings/savebar.js');
     h.ctx.MM.settings.savebar.init({});
     const edit = (v, c) => { input.value = v; box.checked = c; input.fire('input'); };
@@ -371,7 +372,7 @@ const scenarios = {
     edit('http://e', false);
     discard.fire('click');
     await h.flush();
-    return { dirty, afterDiscard, afterSaveDiscard, afterSave: { value: input.value === 'http://e' ? 'kept' : input.value, flag: box.checked } };
+    return { dirty, askedFromDiscard, afterDiscard, afterSaveDiscard, afterSave: { value: input.value === 'http://e' ? 'kept' : input.value, flag: box.checked } };
   },
 
   // The page is told the bar's height when it shows, and again each time the bar is resized.
@@ -2828,6 +2829,24 @@ const scenarios = {
       fold: body.classList.contains('setg-fold'), wrapped: field.parentNode.className === 'setg-fold-inner' && field.parentNode.parentNode === body,
       open, closing, closed: { hidden: body.hidden, expanded: fold.getAttribute('aria-expanded') },
     };
+  },
+  // The storage legend, with and without anything outside the libraries.
+  async storageLegend() {
+    const legend = async (otherBytes) => {
+      const h = build();
+      ['ov-storage-bar', 'ov-storage-chips', 'ov-storage-big'].forEach((id) => h.add('div', { id }));
+      const storage = {
+        used: '3 TB', total: '8 TB', free: '5 TB', total_bytes: 8,
+        movies_label: '2 TB', movies_pct: 25, tv_label: '1 TB', tv_pct: 12.5, anime_label: '0 B', anime_pct: 0,
+        other_bytes: otherBytes, other_label: otherBytes ? '10 GB' : '0 B', other_pct: otherBytes ? 0.1 : 0,
+      };
+      h.ctx.MM.api = { get: () => Promise.resolve({ storage }) };
+      h.load('settings/overview.js');
+      h.ctx.MM.settings.overview.init({ diskThresholds: { movies: 80 } });
+      await h.flush();
+      return h.doc.getElementById('ov-storage-chips').children.map((c) => c.textContent);
+    };
+    return { none: await legend(0), some: await legend(10) };
   },
 };
 

@@ -82,7 +82,7 @@
 @media (max-width: 900px) { .setg-pg .ov-status { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 520px) { .setg-pg .ov-status { grid-template-columns: 1fr; } }
 .setg-pg .ov-status-item {
-  display: flex; align-items: center; gap: 10px;
+  display: flex; align-items: flex-start; gap: 10px;
   padding: 6px 0; min-width: 0;
 }
 .setg-pg .ov-status-item .glyph {
@@ -378,6 +378,7 @@
 .setg-pg .usr-row .usr-meta { flex: 1; min-width: 0; }
 .setg-pg .usr-row .usr-name { font-size: 14px; font-weight: 500; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; overflow-wrap: anywhere; }
 .setg-pg .usr-row .usr-sub { font-size: 11.5px; color: var(--t3); margin-top: 3px; overflow-wrap: anywhere; }
+.setg-pg .usr-row .usr-joined { white-space: nowrap; }
 .setg-pg .usr-row .usr-actions { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; flex-shrink: 0; white-space: nowrap; }
 .usr-plex { display: flex; width: fit-content; flex-wrap: wrap; align-items: center; gap: 0 4px; margin-top: 5px; font-size: 12px; color: var(--t2); }
 .usr-plex > span { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: var(--r-pill); background: var(--rgba-overlay-md); font-weight: 500; }
@@ -581,8 +582,9 @@
 .setg-pg .tv-empty { padding: 26px 20px; text-align: center; font-size: 14px; line-height: 1.5; color: var(--t2); }
 .setg-pg .tv-empty b { display: block; color: var(--t1); font-weight: 600; font-size: 15px; }
 .setg-pg .tv-empty .btn { margin-top: 12px; }
-/* The pair row's words start where the TV names do, past their 38px icon and its gap. */
-.setg-pg .tv-pair > :first-child { padding-left: 52px; }
+/* The pair row's words start where the TV names do, past their 38px icon and its gap;
+   with no TV listed there is nothing to line up with. */
+.setg-pg .tv-pair:has(+ #tv-list-wrap > .tv-list) > :first-child { padding-left: 52px; }
 .setg-pg .tv-pair + #tv-list-wrap { border-top: 1px solid var(--hair); }
 .setg-pg .tv-pair-at { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
 /* Where focus lands once the last TV is unpaired; the words, not a control, so no ring. */

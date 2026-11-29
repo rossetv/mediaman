@@ -57,9 +57,9 @@ class TestPageSessionBinding:
         assert resp.status_code == 302
         assert resp.headers["location"] == "/login?out=safety&next=%2Flibrary"
 
-        # The session is gone now, so the next refusal is a plain one.
+        # The session is gone now, so the next refusal says only that it ended.
         again = client.get("/library", follow_redirects=False)
-        assert again.headers["location"] == "/login?next=%2Flibrary"
+        assert again.headers["location"] == "/login?out=expired&next=%2Flibrary"
 
     def test_library_redirects_when_no_cookie(self, app_factory, conn, templates_stub):
         app = app_factory(library_router, conn=conn, state_extras={"templates": templates_stub})

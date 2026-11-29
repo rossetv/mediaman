@@ -924,7 +924,9 @@
       p.busy = false;
       if (!sheet || sheet.pairing !== p) return;
       draw();
-      focusKey(p.tv ? 'play' : p.take ? 'unsay' : 'code');
+      focusKey(p.tv ? 'name' : p.take ? 'unsay' : 'code');
+      /* The name is a suggestion: what is typed takes its place. */
+      if (p.tv) sheet.node.querySelector('[data-key="name"]').select();
     });
   }
 
@@ -955,12 +957,18 @@
     input.setAttribute('aria-label', 'TV name');
     input.setAttribute('maxlength', '40');
     input.setAttribute('data-key', 'name');
+    input.setAttribute('enterkeyhint', 'go');
     input.value = p.name;
     box.appendChild(input);
     var why = el('p', 'play-on__why' + (p.bad ? ' is-bad' : ''), p.why || repeats(p));
     why.setAttribute('role', 'status');
     box.appendChild(why);
     input.addEventListener('input', function () { p.name = input.value; paint(); });
+    input.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' || e.isComposing) return;
+      e.preventDefault();
+      playOnPaired(p);
+    });
     addKeyed(box, 'play', 'btn btn--primary', 'Play on this TV', function () { playOnPaired(p); });
     paint();
   }

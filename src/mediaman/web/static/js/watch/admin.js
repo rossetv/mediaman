@@ -20,6 +20,9 @@
   var toArray = core.toArray;
 
   var KEEP_DAYS = { '7 days': 7, '30 days': 30, '90 days': 90 };
+
+  /* The days the Watch keep takes for a keep length: forever is an admin's. */
+  function watchDays(duration) { return duration === 'forever' ? 'forever' : KEEP_DAYS[duration]; }
   var REMOVE_ALL_LABEL = 'Remove all keeps';
 
   /* The item ids with a keep, remove keep or delete in flight; a second
@@ -164,10 +167,8 @@
 
   /* A movie (or a lone season) is kept at once. An item that was neither kept
      nor scheduled can be put back by removing the keep; one that was
-     scheduled is kept for 7, 30 or 90 days through the Watch keep, whose
-     undo brings its deletion date back. Keeping a scheduled item forever
-     replaces its deletion and no route can bring the date back, so that,
-     like changing an existing keep, has no undo. */
+     scheduled is kept through the Watch keep, whose undo brings its deletion
+     date back. Changing an existing keep has no undo. */
   function keep(wrapper, duration) {
     var w = info(wrapper);
     if (w.isTv) {
@@ -188,10 +189,9 @@
     retireToast(id);
     var detail = { action: 'keep', id: id, showRk: '' };
     emit('busy', detail);
-    var days = KEEP_DAYS[duration];
-    var viaWatch = !w.kept && w.deletion && !!days;
+    var viaWatch = !w.kept && w.deletion && !!watchDays(duration);
     var request = viaWatch
-      ? MM.api.post('/api/watch/keep', { media_item_id: id, days: days })
+      ? MM.api.post('/api/watch/keep', { media_item_id: id, days: watchDays(duration) })
       : keepAsRead(id, duration, w.keep);
     return request.then(function (data) {
       delete _busy[id];
@@ -772,17 +772,17 @@
     return 'Removed the keep on ' + title + (dropped.length ? ', ' + listNames(dropped) : ' for new seasons') + '.';
   }
 
-  function viaWatch(s, duration) { return !!s.leaving && !s.kept && !!KEEP_DAYS[duration]; }
+  function viaWatch(s, duration) { return !!s.leaving && !s.kept && !!watchDays(duration); }
 
-  /* A season that leaves is kept for 7, 30 or 90 days through the Watch keep,
-     whose undo brings its date back; see keep(). */
+  /* A season that leaves is kept through the Watch keep, whose undo brings its
+     date back; see keep(). */
   function keepSeason(s, duration) {
-    if (viaWatch(s, duration)) return MM.api.post('/api/watch/keep', { media_item_id: s.id, days: KEEP_DAYS[duration] });
+    if (viaWatch(s, duration)) return MM.api.post('/api/watch/keep', { media_item_id: s.id, days: watchDays(duration) });
     return keepAsRead(s.id, duration, s.keep);
   }
 
-  /* Undo for seasons that had no keep before; null when one had its deletion
-     replaced for good. made: the keeps this save wrote, by season. */
+  /* Undo for seasons that had no keep before; null when one cannot be put
+     back. made: the keeps this save wrote, by season. */
   function seasonsUndo(c, duration, state, chainKey, made) {
     if (!c.fresh) return null;
     if (!c.keeps.every(function (s) { return viaWatch(s, duration) || (!s.leaving && made[s.id]); })) return null;

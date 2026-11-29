@@ -367,7 +367,7 @@
     }
     link.textContent = '';
     var freed = reclaimable(stats.scheduled.leaving_bytes, stats.scheduled.leaving_size, 'leaving');
-    add(link, document.createTextNode(leaving() + ' · ' + freed), MM.dom.icon('i-chevron-right'));
+    add(link, document.createTextNode(plural(leaving(), 'title') + ' · ' + freed), MM.dom.icon('i-chevron-right'));
     link.setAttribute('aria-label', 'Manage scheduled deletions: ' + plural(leaving(), 'title') + ', ' + freed);
   }
 
@@ -1557,7 +1557,7 @@
         : connectPlex());
       return;
     }
-    var clear = el('button', 'btn btn--sm btn--danger', 'Clear all');
+    var clear = el('button', 'btn btn--sm btn--secondary space-clear', 'Clear schedule');
     clear.type = 'button';
     clear.addEventListener('click', function () { clearScheduled(clear); });
     var list = el('ul', 'space-list');
@@ -1803,11 +1803,12 @@
 
   async function clearScheduled(b) {
     if (b.getAttribute('aria-disabled') === 'true') return;
+    // Safari gives a pressed button no focus, and the dialog hands the focus back to what had it.
+    if (document.activeElement !== b) b.focus({ preventScroll: true });
     var proceed = await window.UIFeedback.confirm({
-      title: 'Clear all scheduled deletions?',
+      title: 'Clear the schedule?',
       body: 'Nothing is deleted now. Items will be re-evaluated on the next scan and may be rescheduled.',
-      confirmLabel: 'Clear all',
-      confirmVariant: 'danger'
+      confirmLabel: 'Clear schedule'
     });
     if (!proceed) return;
     // aria-disabled, not disabled, so the focus the dialog hands back stays on the button.

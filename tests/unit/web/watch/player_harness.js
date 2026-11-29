@@ -161,6 +161,7 @@ class Element extends Node {
   }
   closest(sel) { let n = this; while (n instanceof Element) { if (n.matches(sel)) return n; n = n.parentNode; } return null; }
   focus() { doc.activeElement = this; fire(this, 'focusin', { bubbles: true }); }
+  select() {}
   blur() { if (doc.activeElement === this) doc.activeElement = doc.body; }
   get offsetWidth() { return 200; }
   getClientRects() { return this.closest('[hidden]') ? [] : [{}]; }

@@ -201,14 +201,10 @@ def test_a_title_page_sends_back_the_keep_it_was_given() -> None:
     ]
 
 
-def test_keeping_a_scheduled_movie_forever_offers_no_undo_that_would_lose_its_date() -> None:
+def test_keeping_a_scheduled_movie_forever_goes_by_the_watch_keep_and_offers_its_undo() -> None:
     out = _run("keepForeverScheduled")
-    assert out["call"] == [
-        "postForm",
-        "/api/media/m1/keep",
-        {"duration": "forever", "read_action": "none"},
-    ]
-    assert (out["toast"], out["undo"]) == ("Kept Copperline forever.", False)
+    assert out["call"] == ["post", WATCH_KEEP, {"media_item_id": "m1", "days": "forever"}]
+    assert (out["toast"], out["undo"]) == ("Kept Copperline forever.", True)
 
 
 def test_remove_all_keeps_says_removing_on_its_own_button_with_no_note() -> None:
@@ -322,7 +318,7 @@ def test_a_season_keep_is_undone_by_what_made_it_and_not_once_it_was_removed() -
     out = _run("keepUndoRetired")
     assert out["dismissed"] is True
     assert out["sent"] == [[WATCH_KEEP, 30, "s3"], ["/api/media/s3/unprotect", "", ""]]
-    assert out["forever"] == [[["/api/media/s3/keep", "forever", ""]], False]
+    assert out["forever"] == [[[WATCH_KEEP, "forever", "s3"]], True]
     assert out["unscheduled"] == [
         ["/api/media/s2/keep", "forever", ""],
         ["/api/media/s2/unprotect", "", ""],
