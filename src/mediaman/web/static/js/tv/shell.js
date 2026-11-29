@@ -16,7 +16,7 @@
  *   TV.screen.ready(el): a screen whose content comes late says it has come, so that the focus
  *       kept through a reload lands on the very card or button it was on. A screen pushed with
  *       nothing to focus yet holds the focus off the top bar until then, so that OK pressed again
- *       as it loads is not Back.
+ *       as it loads is not Back; nor is an OK on what it then focuses, for OK_HOLD_MS.
  *   TV.layer(el, {key}) and TV.close(then): a menu or panel over the screen, as a level of its own.
  *   TV.focus.row(el, opts), see focus.js;  TV.api.get/post, see api.js.
  *   TV.toast(words, isHtml), TV.dialog({title, text, buttons: [{label, go}], focus}), TV.esc(text).
@@ -38,6 +38,7 @@
   var BACK_WAIT_MS = 1000;         // a browser that never answers history.back() with popstate
   var BACK_TWICE_MS = 1000;        // a popstate of no Back of the app's this soon after a Back key is that key again
   var QUIET_MS = 30000;            // with no key for this long, and nothing open, a new version may load
+  var OK_HOLD_MS = 300;            // an OK this soon on what a pushed screen gave the focus to is the press that opened it, twice
 
   var errors = 0, broken = false;
 
@@ -109,6 +110,7 @@
   var levels = [];           // {name, args, def, el, was} for a screen, {layer, key, then, was} over one
   var backs = 0, backTimer = null, waiting = [];
   var backKeyAt = -Infinity;
+  var took = { on: null, at: -Infinity };  // where and when the focus came onto a pushed screen's content
 
   function topLevel() { return levels[levels.length - 1]; }
   function topScreen() {
@@ -151,7 +153,7 @@
     var under = topScreen();
     var el = document.createElement('div');
     el.className = how === 'still' || first ? 'tv-scr' : 'tv-scr is-in';
-    var level = { name: name, args: args || {}, def: def, el: el, was: TV.focus.current() };
+    var level = { name: name, args: args || {}, def: def, el: el, was: TV.focus.current(), pushed: !how };
     shelf.appendChild(el);
     levels.push(level);
     if (how !== 'root' || first) entry();
@@ -162,6 +164,7 @@
     var now = TV.focus.current(), inside = firstIn(el);
     if (inside && !(now && el.contains(now))) TV.focus.to(inside);
     else if (!inside && (how === 'root' || first)) TV.focus.settle();
+    taken(level);
     if (el.className === 'tv-scr is-in') {
       void el.offsetWidth;
       el.className = 'tv-scr';
@@ -172,6 +175,17 @@
       var hid = under.el;
       setTimeout(function () { if (topScreen() !== under) hid.className = 'tv-scr is-under'; }, how === 'still' ? 0 : DUR_MS);
     }
+  }
+
+  /* A pushed screen's content has the focus, for the first time: OK is held off for a moment. */
+  function taken(level) {
+    var now = TV.focus.current();
+    if (!level.pushed || level.taken || !now || !level.el.contains(now)) return;
+    level.taken = true;
+    took = { on: now, at: Date.now() };
+  }
+  function held() {
+    return TV.focus.current() === took.on && Date.now() - took.at < OK_HOLD_MS;
   }
 
   /* The top level goes. `now`: at once, as the stack is cleared. */
@@ -241,14 +255,13 @@
     root: function (name, args) { push(name, args, 'root'); },
     top: function () { var s = topScreen(); return s ? s.name : null; },
     ready: function (el) {
+      var top = topScreen();
       if (awaited && awaited.el === el) {
         var kept = awaited;
         awaited = null;
         land(kept);
-        return;
-      }
-      var top = topScreen();
-      if (top && top.el === el && !TV.focus.current()) TV.focus.settle();
+      } else if (top && top.el === el && !TV.focus.current()) TV.focus.settle();
+      if (top && top.el === el) taken(top);
     },
   };
 
@@ -346,7 +359,7 @@
     var own = top && (top.layer ? top.key : top.def.key);
     if (own && own(what, e)) return;
     if (what === 'back') goBack();
-    else if (what === 'ok') { if (!e.repeat) TV.focus.ok(); }
+    else if (what === 'ok') { if (!e.repeat && !held()) TV.focus.ok(); }
     else if (MOVES[what]) TV.focus.press(what);
   }
 
@@ -473,8 +486,15 @@
     TV.focus.row(bar, { entry: entryTab });
     document.addEventListener('keydown', TV.safe(onKey), true);
     document.addEventListener('mousemove', TV.safe(onMove), false);
-    document.addEventListener('wheel', TV.safe(onWheel), false);
-    document.addEventListener('mousewheel', TV.safe(onWheel), false);
+    // A wheel listener on the document is passive unless it says not, and its preventDefault is ignored.
+    var active = false;
+    try {
+      var probe = Object.defineProperty({}, 'passive', { get: function () { active = { passive: false }; return false; } });
+      window.addEventListener('mm-probe', null, probe);
+      window.removeEventListener('mm-probe', null, probe);
+    } catch (e) { /* An older browser takes a boolean alone. */ }
+    document.addEventListener('wheel', TV.safe(onWheel), active);
+    document.addEventListener('mousewheel', TV.safe(onWheel), active);
     window.addEventListener('popstate', TV.safe(popped), false);
     window.addEventListener('resize', fit, false);
     window.addEventListener('pagehide', TV.safe(keepRoute), false);

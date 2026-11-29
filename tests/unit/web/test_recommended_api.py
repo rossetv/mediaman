@@ -211,6 +211,7 @@ class TestDownloadRecommendationAdminEmail:
             resp = client.post(f"/api/recommended/{sid}/download")
 
         assert resp.status_code == 200
+        assert resp.json()["message"] == "Asked for Severance"
         row = conn.execute(
             "SELECT email, username FROM download_notifications WHERE tmdb_id = 136315"
         ).fetchone()
@@ -390,7 +391,7 @@ class TestDownloadRecommendationAsksTheArrFirst:
         resp = self._post(conn, "movie", 27205, radarr)
 
         assert resp.status_code == 200
-        assert resp.json() == {"ok": True, "message": "'Inception' is asked for"}
+        assert resp.json() == {"ok": True, "message": "Asked for Inception"}
         radarr.remonitor_movie.assert_called_once_with(4)
         radarr.add_movie.assert_not_called()
         row = conn.execute("SELECT downloaded_at FROM suggestions").fetchone()

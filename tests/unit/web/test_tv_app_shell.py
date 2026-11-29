@@ -198,6 +198,24 @@ def test_a_second_ok_while_a_pushed_screen_loads_presses_nothing_until_it_is_rea
     assert out["ready"] == "s1" and out["errors"] == []
 
 
+def test_ok_pressed_twice_on_a_card_opens_its_screen_and_presses_nothing_on_it() -> None:
+    out = _run("doubleOk")
+    assert out["soon"] == {"top": "detail", "log": ["home", "detail r9"]}
+    # A moment on, OK is a press of its own.
+    assert out["later"][-1] == "ok d1"
+    # The same where the screen's content came as it was ready.
+    assert out["ready"] == {"focused": "s1", "log": ["home", "detail r9", "ok d1"]}
+    assert out["last"][-1] == "ok s1" and out["errors"] == []
+
+
+@pytest.mark.parametrize(("old", "given"), [(False, {"passive": False}), (True, False)])
+def test_the_wheel_is_listened_for_as_not_passive_where_the_browser_knows_the_word(
+    old: bool, given: object
+) -> None:
+    out = _run("wheelActive", *(("old",) if old else ()))
+    assert out == {"wheel": given, "mousewheel": given}
+
+
 def test_a_pushed_screen_fades_in_only_once_the_one_under_has_faded() -> None:
     out = _run("fade")
     assert out["pushing"] == ["tv-scr is-going", "tv-scr"]

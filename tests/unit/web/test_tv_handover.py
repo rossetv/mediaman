@@ -104,6 +104,12 @@ def test_after_a_film_that_left_continue_watching_the_focus_takes_the_card_in_it
     assert out["errors"] == []
 
 
+def test_after_a_film_a_row_that_came_late_keeps_what_it_showed() -> None:
+    out = _run("afterFilm", "late")
+    assert out["rows"][0] == ["movie-101 0.4", "movie-102 0.1"]
+    assert out["focused"] == "movie-101" and out["errors"] == []
+
+
 def test_a_phone_taking_over_is_told_once_and_the_tvs_own_play_never() -> None:
     out = _run("toasts")
     # Sent over the app; its tracks, its next episode, a restart; the TV's own; a phone over it.

@@ -81,17 +81,18 @@ html.tv-still.is-app, html.tv-still.is-app * { cursor: none; }
 .tva-sp { -webkit-box-flex: 1; -webkit-flex: 1; flex: 1; }
 .tva-me { width: 76px; height: 76px; padding: 0; border-radius: 50%; overflow: hidden; background: #1d5c9e; font-size: 32px; font-weight: 700; }
 .tva-me img { display: block; width: 100%; height: 100%; }
-/* Nobody's face while who is watching is asked: a head and shoulders. */
-.tva-me.is-anon { position: relative; background: #3a3a40; }
-.tva-me.is-anon:before, .tva-me.is-anon:after { content: ''; position: absolute; left: 50%; background: rgba(255, 255, 255, .74); }
-.tva-me.is-anon:before { top: 15px; width: 26px; height: 26px; margin-left: -13px; border-radius: 50%; }
-.tva-me.is-anon:after { top: 46px; width: 46px; height: 40px; margin-left: -23px; border-radius: 23px 23px 0 0; }
+/* Nobody chosen, or nobody's face while who is watching is asked: a head and shoulders. people.js
+   empties the button then, and the page comes with it empty. */
+.tva-me:empty { position: relative; background: #3a3a40; }
+.tva-me:empty:before, .tva-me:empty:after { content: ''; position: absolute; left: 50%; background: rgba(255, 255, 255, .74); }
+.tva-me:empty:before { top: 15px; width: 26px; height: 26px; margin-left: -13px; border-radius: 50%; }
+.tva-me:empty:after { top: 46px; width: 46px; height: 40px; margin-left: -23px; border-radius: 23px 23px 0 0; }
 @supports (--a: 0) {
   .tva-back, .tva-tabs { background: var(--g-solid); }
   .tva-tabs { border-color: var(--g-edge); border-top-color: var(--g-lit); border-radius: var(--r-pill); }
   .tva-tab { border-radius: var(--r-pill); color: var(--g-t2); }
   .tva-tab.is-on { background: var(--g-s4); }
-  .tva-me.is-anon:before, .tva-me.is-anon:after { background: var(--g-t3); }
+  .tva-me:empty:before, .tva-me:empty:after { background: var(--g-t3); }
 }
 
 /* ── the focus: a ring with a black gap, so it reads on a white poster, and a little growth ── */
