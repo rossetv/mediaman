@@ -33,30 +33,20 @@ This package decomposes the former single ``client.py`` along the seam the
 ``services-infra`` audit named:
 
 * ``_errors`` — the ``SafeHTTPError`` exception type.
-* ``_request`` — the single-attempt transport (``_dispatch``) and the
-  per-call SSRF / dispatch indirection helpers, plus the timeout / size-cap
-  defaults.
+* ``_request`` — the single-attempt transport (``_dispatch``), the
+  SSRF helper, and the timeout / size-cap defaults.
 * ``_core`` — the ``SafeHTTPClient`` class, its verb methods, and the
   ``_request`` orchestration.
 
-This module is the public barrel: ``SafeHTTPClient``, ``SafeHTTPError``, and
-the patch-seam names (``_dispatch``, ``resolve_safe_outbound_url``, ``time``)
-are re-exported here so every name resolves from
-``mediaman.services.infra.http.client`` itself.
+This module is the public barrel for ``SafeHTTPClient`` and
+``SafeHTTPError``.
 
-Patchability note
------------------
-``_dispatch`` and ``resolve_safe_outbound_url`` are resolved at call time
-through the ``mediaman.services.infra.http.client`` module namespace (via
-``sys.modules``) rather than via a static import binding.  This is required
-so that ``monkeypatch.setattr(http_client, "_dispatch", ...)`` in tests
-intercepts the actual transport call — otherwise pytest's monkeypatch would
-change the name in the wrong module dict and the original function would still
-be invoked.  The same applies to ``resolve_safe_outbound_url``.  Both names
-are re-exported below (and ``sys.modules`` resolves ``_HTTP_CLIENT_MODULE`` to
-*this* package module), so the dynamic lookup in ``_request`` finds the
-patched object.  ``time`` is re-exported for the same reason — tests patch
-``http_client.time.sleep`` and the retry loop sleeps on the shared module.
+Test seams
+----------
+``SafeHTTPClient`` reads ``_dispatch`` and ``resolve_safe_outbound_url`` from
+``_core``'s globals on every call, so tests patch them on ``_core``.
+``time`` is re-exported because tests patch ``http_client.time.sleep`` and
+the retry loop sleeps on the shared module.
 """
 
 from __future__ import annotations
@@ -69,13 +59,8 @@ from mediaman.services.infra.http.client._errors import SafeHTTPError
 from mediaman.services.infra.http.client._request import (
     _DEFAULT_MAX_BYTES,
     _DEFAULT_TIMEOUT_SECONDS,
-    _HTTP_CLIENT_MODULE,
     _USER_AGENT,
     _build_user_agent,
-    _dispatch,
-    _invoke_dispatch,
-    _resolve_outbound,
-    resolve_safe_outbound_url,
 )
 
 logger = logging.getLogger(__name__)
@@ -83,13 +68,8 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "_DEFAULT_MAX_BYTES",
     "_DEFAULT_TIMEOUT_SECONDS",
-    "_HTTP_CLIENT_MODULE",
     "_USER_AGENT",
     "SafeHTTPClient",
     "SafeHTTPError",
     "_build_user_agent",
-    "_dispatch",
-    "_invoke_dispatch",
-    "_resolve_outbound",
-    "resolve_safe_outbound_url",
 ]
