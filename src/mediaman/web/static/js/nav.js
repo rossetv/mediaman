@@ -4,9 +4,11 @@
  * outside, focus moving away and the sheet's Close button close it. Below 700 px it
  * is a bottom sheet: the rest of the page is inert and does not scroll under it. The
  * fade is CSS; the open state changes at once, and a closed menu is inert while it fades.
- * The button also says how what is downloading stands, and its number how many titles are ready
- * that this person has not seen yet: in Downloading, or by opening the title. What was seen is
- * kept in this browser, by the download's key, while the title is still ready. */
+ * The button's label and the menu's first line say how many of this person's own requests are
+ * ready that they have not seen yet: in Downloading, or by opening the title. What was seen is
+ * kept in this browser, by the download's key, while the title is still ready.
+ * Beside the button, the download chip shows while one of their own downloads (a ring round an
+ * arrow) or is looked for (a magnifier); it opens a list of them, and says when one is ready. */
 (function () {
   'use strict';
 
@@ -177,12 +179,6 @@
   }
 
   document.addEventListener('click', function (e) {
-    // The number leads where the ring does, not to the menu.
-    if (e.target.closest && e.target.closest('.profile-count.is-on')) {
-      e.preventDefault();
-      ringLink.click();
-      return;
-    }
     var button = buttonOf(e.target);
     if (button && pane) {
       window.MM.you.go('profile');
@@ -300,31 +296,9 @@
 
   var button = document.querySelector('.profile-btn');
   var name = button.getAttribute('aria-label');
-  var ring = button.querySelector('.profile-ring');
-  var count = button.querySelector('.profile-count');
-  // The ring is a link of its own beside the face: a link inside a button is not valid. It sits over
-  // the ring, only while something downloads, and the face stays the profile button.
-  var slot = document.createElement('span');
-  slot.className = 'profile-slot';
-  button.parentNode.insertBefore(slot, button);
-  slot.appendChild(button);
-  var ringLink = document.createElement('a');
-  ringLink.className = 'profile-dl';
-  ringLink.setAttribute('href', '/?dl=1');
-  ringLink.setAttribute('data-dl-open', '');
-  ringLink.setAttribute('tabindex', '0'); // Safari leaves out links that say nothing of it
-  ringLink.setAttribute('hidden', '');
-  slot.appendChild(ringLink);
   if (pane) {
     button.setAttribute('aria-haspopup', 'dialog');
     button.setAttribute('aria-controls', 'you');
-  }
-
-  function tone(node, state) {
-    var sum = state.summary;
-    node.classList.toggle('is-lost', !!state.lost);
-    node.classList.toggle('is-ready', !state.lost && !sum.active && sum.ready > 0);
-    node.classList.toggle('is-waiting', !state.lost && !sum.active && !sum.ready);
   }
 
   // Kept for each person, since people share a browser.
@@ -356,9 +330,12 @@
     try { window.localStorage.setItem(SEEN_KEY, JSON.stringify(keys)); } catch (e) { /* not kept */ }
   }
 
-  function readyOf(state) {
-    return (state.items || []).filter(function (item) { return item.state === 'ready' && item.playable !== false; });
+  // Only what this person asked for: everybody's is on Watch and Downloads.
+  function ownOf(state) {
+    return (state.items || []).filter(function (item) { return item.mine === true; });
   }
+
+  function playable(item) { return item.state === 'ready' && item.playable !== false; }
 
   // The title open now, by the address the Watch page gives it, or its own page's.
   function isOpenNow(item) {
@@ -369,10 +346,10 @@
     return !!item.href && item.href.indexOf('#') < 0 && item.href === window.location.pathname;
   }
 
-  /* How many of what is ready have not been seen. Only those the answer lists are counted, since
-     Downloading shows no more than that. */
+  /* How many of this person's own that are ready have not been seen. Only those the answer lists
+     are counted, since Downloading shows no more than that. */
   function unseenOf(state) {
-    var ready = readyOf(state);
+    var ready = ownOf(state).filter(playable);
     var keys = ready.map(function (item) { return item.key; });
     var now = seen.concat(ready.filter(isOpenNow).map(function (item) { return item.key; }));
     // An answer that lists nothing while some are there says nothing of what is no longer ready.
@@ -380,8 +357,7 @@
     if (listed) now = now.filter(function (key) { return keys.indexOf(key) >= 0; });
     now = now.filter(function (key, i) { return now.indexOf(key) === i; });
     if (now.join('\n') !== seen.join('\n')) keepSeen(now);
-    var fresh = keys.filter(function (key) { return seen.indexOf(key) < 0; }).length;
-    return fresh;
+    return keys.filter(function (key) { return seen.indexOf(key) < 0; }).length;
   }
 
   function see(keys) {
@@ -397,53 +373,268 @@
   // A title opened on Watch changes the address with no event of its own.
   document.addEventListener('click', function () { window.setTimeout(looked, 0); });
 
+  /* ── The download chip: only while one of this person's own is on its way ── */
+
+  var chipSlot = document.querySelector('.dl-chip-slot');
+  var chip = chipSlot && chipSlot.querySelector('.dl-chip');
+  var pop = document.getElementById('dl-pop');
+  var popList = pop && pop.querySelector('.dl-pop__list');
+  var READY_MS = 10000; // how long the chip says one is ready
+  var COMING = ['downloading', 'almost_ready', 'queued', 'needs_attention', 'finding_copy'];
+  var LOOKING = ['searching', 'stuck'];
+  var before = null; // key -> whether it was ready to play, as the last answer had it
+  var moment = null; // the one just ready, while the chip says so
+  var momentTimer = null;
+  var popHeld = false;
+
+  // Only an address of this site: what the answer says is opened as a link.
+  function safeHref(href) {
+    return typeof href === 'string' && href.charAt(0) === '/' && href.charAt(1) !== '/' && href.charAt(1) !== '\\' ? href : '/?dl=1';
+  }
+
+  /* As the Watch row words it: "under a minute left", "20 min left", "1 h 5 min left". */
+  function left(minutes) {
+    if (minutes < 1) return 'under a minute left';
+    if (minutes < 60) return minutes + ' min left';
+    return Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + minutes % 60 + ' min' : '') + ' left';
+  }
+
+  function lineOf(item) {
+    if (item.state === 'ready') return playable(item) ? 'Ready to watch' : item.line || 'In your library soon';
+    if (item.state === 'almost_ready') return item.line || 'Almost ready';
+    if (item.state === 'needs_attention') return item.fixing || item.line || 'Needs attention';
+    if (item.state === 'finding_copy') return 'Finding another copy';
+    if (item.state === 'queued') return item.line || 'Waiting to download';
+    if (item.state === 'stuck') return 'Searching… no copy found yet' + (item.line ? ' · ' + item.line : '');
+    if (item.state === 'searching') return 'Searching… no copy found yet';
+    return item.percent + '%' + (typeof item.minutes_left === 'number' ? ' · ' + left(item.minutes_left) : '');
+  }
+
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text) node.textContent = text;
+    return node;
+  }
+
+  function itemOf(item) {
+    var row = el('a', 'dl-pop__item');
+    row.setAttribute('href', safeHref(item.href));
+    var art = row.appendChild(el('span', 'dl-pop__poster'));
+    if (item.poster_url && safeHref(item.poster_url) === item.poster_url) {
+      var img = art.appendChild(document.createElement('img'));
+      img.alt = '';
+      img.loading = 'lazy';
+      img.src = item.poster_url;
+    }
+    var text = row.appendChild(el('span', 'dl-pop__text'));
+    text.appendChild(el('span', 'dl-pop__name', item.title));
+    var look = LOOKING.indexOf(item.state) >= 0;
+    text.appendChild(el('span', 'dl-pop__line' + (look ? ' is-looking' : playable(item) ? ' is-ready' : ''), lineOf(item)));
+    if (item.state === 'downloading') {
+      var bar = text.appendChild(el('span', 'dl-pop__bar'));
+      bar.appendChild(el('i')).style.width = Math.max(0, Math.min(100, item.percent || 0)) + '%';
+    }
+    if (playable(item)) {
+      var play = row.appendChild(el('span', 'dl-pop__play'));
+      if (window.MM && window.MM.dom) play.appendChild(window.MM.dom.icon('i-play'));
+      play.appendChild(document.createTextNode('Play'));
+    }
+    return row;
+  }
+
+  function fillPop(own) {
+    if (!popList) return;
+    var was = document.activeElement && popList.contains(document.activeElement) ? Array.prototype.indexOf.call(popList.children, document.activeElement) : -1;
+    popList.textContent = '';
+    own.forEach(function (item) { popList.appendChild(itemOf(item)); });
+    if (was >= 0) (popList.children[Math.min(was, popList.children.length - 1)] || pop.querySelector('.dl-pop__all')).focus({ preventScroll: true });
+  }
+
+  function popOpen() { return !!pop && pop.hasAttribute('open'); }
+
+  function openPop() {
+    if (!pop || popOpen()) return;
+    if (isOpen()) close(false);
+    fillPop(shown ? ownOf(shown) : []);
+    pop.inert = false;
+    pop.setAttribute('open', '');
+    chip.setAttribute('aria-expanded', 'true');
+    if (phone.matches) {
+      popHeld = true;
+      window.MM.inertPage.hold(pop);
+      document.body.style.overflow = 'hidden';
+    }
+    (popList.querySelector('a') || pop.querySelector('.dl-pop__all')).focus({ preventScroll: true });
+  }
+
+  function closePop(returnFocus) {
+    if (!popOpen()) return;
+    pop.removeAttribute('open');
+    pop.inert = true;
+    chip.setAttribute('aria-expanded', 'false');
+    if (popHeld) {
+      popHeld = false;
+      window.MM.inertPage.release(pop);
+      document.body.style.overflow = '';
+    }
+    if (returnFocus && chipSlot.classList.contains('is-on')) chip.focus({ preventScroll: true });
+  }
+
+  function go(href) { window.location.assign(safeHref(href)); }
+
+  if (chip && pop) {
+    chip.addEventListener('click', function (e) {
+      if (moment && e.target.closest && e.target.closest('.dl-chip__play')) { go(moment.href); return; }
+      if (popOpen()) closePop(true); else openPop();
+    });
+    pop.addEventListener('click', function (e) {
+      // The sheet's dim is the box round its panel.
+      if (e.target === pop || (e.target.closest && e.target.closest('.dl-pop__close'))) closePop(true);
+      else if (e.target.closest && e.target.closest('a')) closePop(false);
+    });
+    document.addEventListener('pointerdown', function (e) {
+      if (popOpen() && !pop.contains(e.target) && !chip.contains(e.target)) closePop(false);
+    }, true);
+    document.addEventListener('focusin', function (e) {
+      if (popOpen() && !pop.contains(e.target) && !chip.contains(e.target)) closePop(false);
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape' || e.defaultPrevented || !popOpen()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      closePop(true);
+    }, true);
+    phone.addEventListener('change', function () { closePop(false); });
+    window.addEventListener('pageshow', function () { closePop(false); });
+  }
+
+  function drawChip(own) {
+    if (!chip) return;
+    var going = own.filter(function (item) { return COMING.indexOf(item.state) >= 0; });
+    var looking = own.filter(function (item) { return LOOKING.indexOf(item.state) >= 0; });
+    var kind = moment ? 'ready' : going.length ? 'dl' : looking.length ? 'look' : '';
+    var active = going.filter(function (item) { return item.state === 'downloading' || item.state === 'almost_ready'; });
+    var percent = active.length ? Math.round(active.reduce(function (sum, item) { return sum + (item.percent || 0); }, 0) / active.length) : 0;
+    var words = '';
+    if (kind === 'ready') words = moment.title + ' is ready to watch';
+    else if (kind === 'dl') {
+      var what = going.length === 1 ? going[0].title : going.length + ' of yours';
+      words = active.length ? 'Downloading ' + what + ', ' + percent + '%' : 'Waiting to download ' + what;
+      if (looking.length) words += '; still searching for ' + looking.length;
+    } else if (kind === 'look') words = 'Searching for ' + (looking.length === 1 ? looking[0].title : looking.length + ' of yours') + ', no copy found yet';
+    ['ready', 'dl', 'look'].forEach(function (k) { chip.classList.toggle('is-' + k, kind === k); });
+    chip.querySelector('.dl-chip__name').textContent = moment ? moment.title : '';
+    // A little at least, so the ring shows it has begun.
+    chip.style.setProperty('--dl-p', String(kind === 'dl' && active.length ? Math.max(percent, 4) : 0));
+    var on = !!kind;
+    // A chip about to go takes the focus with it: it goes on to the profile button beside it, once
+    // the list is closed, as the phone's sheet holds the rest of the page inert while open.
+    var focus = document.activeElement;
+    var had = !on && focus && (chip.contains(focus) || (pop && pop.contains(focus)));
+    if (!on) closePop(false);
+    if (had) button.focus({ preventScroll: true });
+    chipSlot.classList.toggle('is-on', on);
+    chip.tabIndex = on ? 0 : -1;
+    if (on) {
+      chip.setAttribute('aria-label', words + '. Your downloads');
+      chip.setAttribute('title', words);
+      chipSlot.style.width = chip.offsetWidth + 'px';
+    } else {
+      chip.removeAttribute('title');
+      chip.removeAttribute('aria-label');
+      chipSlot.style.width = '';
+      closePop(false);
+    }
+    if (popOpen()) fillPop(own);
+  }
+
+  function endMoment() {
+    window.clearTimeout(momentTimer);
+    moment = null;
+    if (shown) drawDownloads(shown);
+  }
+
+  var DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+  /* When they asked, by the day: "today", "yesterday", "on Tuesday" within the week, else
+     "on 3 November"; "" when not known. */
+  function askedOn(iso) {
+    var at = new Date(typeof iso === 'string' ? iso : NaN);
+    if (isNaN(at.getTime())) return '';
+    var now = new Date(Date.now());
+    var day = function (d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
+    var ago = Math.round((day(now) - day(at)) / 86400000);
+    if (ago <= 0) return 'today';
+    if (ago === 1) return 'yesterday';
+    if (ago < 7) return 'on ' + DAYS[at.getDay()];
+    return 'on ' + at.getDate() + ' ' + MONTHS[at.getMonth()];
+  }
+
+  /* The ready toast as the bar shows it: the title's poster, when they asked for it, and a way to
+     close it besides Play. */
+  function dressToast(node, item) {
+    var feedback = window.UIFeedback;
+    var words = node && node.querySelector && node.querySelector('.ui-toast__msg');
+    if (!words) return;
+    node.classList.add('ui-toast--ready');
+    var play = node.querySelector('.ui-toast__action');
+    if (play && window.MM && window.MM.dom) play.insertBefore(window.MM.dom.icon('i-play'), play.firstChild);
+    if (item.poster_url && safeHref(item.poster_url) === item.poster_url) {
+      var img = el('img', 'ui-toast__poster');
+      img.alt = '';
+      img.src = item.poster_url;
+      node.insertBefore(img, node.firstChild);
+    }
+    var when = askedOn(item.asked_at);
+    if (when) words.appendChild(el('span', 'ui-toast__sub', 'You asked for it ' + when));
+    var shut = node.appendChild(el('button', 'ui-toast__close'));
+    shut.type = 'button';
+    shut.setAttribute('aria-label', 'Close');
+    if (window.MM && window.MM.dom) shut.appendChild(window.MM.dom.icon('i-xmark'));
+    shut.addEventListener('click', function () { if (feedback.dismiss) feedback.dismiss(node); });
+  }
+
+  /* One of this person's own that this tab saw on its way and that is now ready: the chip says
+     so for a while, and a toast offers to play it. */
+  function noticeReady(state) {
+    if (state.lost) return;
+    var own = ownOf(state);
+    var now = {};
+    own.forEach(function (item) { now[item.key] = playable(item); });
+    var done = before ? own.filter(function (item) { return now[item.key] && before[item.key] === false; }) : [];
+    before = now;
+    var item = done[0];
+    if (!item) return;
+    window.clearTimeout(momentTimer);
+    moment = { title: item.title, href: item.href };
+    momentTimer = window.setTimeout(endMoment, READY_MS);
+    var feedback = window.UIFeedback;
+    if (feedback) {
+      dressToast(feedback.toast(item.title + ' is ready', {
+        variant: 'success',
+        action: { label: 'Play', onClick: function () { go(item.href); } }
+      }), item);
+    }
+  }
+
   function drawDownloads(state) {
     shown = state;
     var fresh = unseenOf(state);
-    // A finished download is kept for a day: once seen, or past the few that Downloading lists,
-    // the ring no longer counts it.
-    var old = Array.isArray(state.items) && state.items.length ? state.summary.ready - fresh : 0;
-    var sum = Object.assign({}, state.summary, { total: state.summary.total - old, ready: state.summary.ready - old });
-    state = Object.assign({}, state, { summary: sum });
-    var going = sum.total - sum.ready;
-    // Downloading lists no more than the answer holds, so a count past that is not shown there.
-    var ready = Array.isArray(state.items) && state.items.length ? fresh : sum.ready;
-    var words = fresh ? fresh + ' ready to watch'
-      : sum.active ? going + (sum.waiting ? ' in progress' : ' downloading')
-      : sum.waiting ? sum.waiting + ' waiting to download'
-      : ready + ' ready to watch';
-    var also = !fresh && going && ready ? ', ' + ready + ' ready to watch' : '';
     var told = fresh > 0 && !state.lost;
-    button.setAttribute('aria-label', name + (!sum.total ? '' : state.lost ? ', downloads not updating' : ', ' + words + also));
-
-    ringLink.toggleAttribute('hidden', !sum.total);
-    if (sum.total) {
-      ringLink.setAttribute('aria-label', state.lost ? 'Downloads not updating'
-        : sum.active && !told ? 'Downloading, ' + sum.percent + '%' : words);
-    }
-    if (told) {
-      count.textContent = fresh;
-      count.setAttribute('title', words);
-      ringLink.setAttribute('title', words);
-    } else ringLink.removeAttribute('title');
+    var words = fresh + ' ready to watch';
+    button.setAttribute('aria-label', name + (told ? ', ' + words : ''));
     readyLine.toggleAttribute('hidden', !told);
     if (told) readyWords.textContent = words;
-
-    var was = ring.classList.contains('is-on');
-    ring.classList.toggle('is-on', sum.total > 0);
-    count.classList.toggle('is-on', told);
-    if (!sum.total) return; // as it was, while it fades
-
-    tone(ring, state);
-    // A little at least, or the ring would be a plain circle.
-    if (!was) ring.classList.add('is-set'); // not round from where it last stood
-    ring.style.setProperty('--ring', Math.max(sum.percent, 6));
-    if (!was) {
-      void ring.offsetWidth;
-      ring.classList.remove('is-set');
-    }
+    drawChip(state.signedOut ? [] : ownOf(state));
   }
-  if (window.MM && window.MM.downloading) window.MM.downloading.subscribe(drawDownloads);
+  if (window.MM && window.MM.downloading) {
+    window.MM.downloading.subscribe(function (state) {
+      noticeReady(state);
+      drawDownloads(state);
+    });
+  }
 
   // A changed picture is loaded before it takes the place of the one on show; the last change wins.
   var newest = null;

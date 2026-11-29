@@ -189,12 +189,20 @@ def test_one_button_at_every_width_names_the_person_and_opens_the_menu():
     assert re.search(rf'id="{controlled}" role="menu"', html)
 
 
-def test_the_ring_and_the_count_are_read_to_nobody_and_the_menu_has_no_downloads_note():
+def test_the_download_chip_is_an_icon_named_by_its_label_that_opens_a_named_list():
     html = _render("viewer")
 
-    for part in ("profile-ring", "profile-count"):
-        assert re.search(rf'<span class="{part}" aria-hidden="true"></span>', html)
-    assert "profile-note" not in html
+    chip = re.search(r'<button[^>]*class="dl-chip"[^>]*>(.*?)</button>', html, re.S)
+    # out of the tab order until nav.js shows it for one of the person's own downloads
+    assert 'tabindex="-1"' in chip.group(0)
+    assert 'aria-haspopup="dialog"' in chip.group(0)
+    # no words on it while something downloads or is looked for: only the ready moment's
+    assert re.sub(r"<[^>]+>", "", chip.group(1)).split() == ["Ready:Play"]
+    controlled = re.search(r'aria-controls="([^"]+)"', chip.group(0)).group(1)
+    pop = re.search(rf'<div class="dl-pop" id="{controlled}"[^>]*>', html).group(0)
+    assert 'role="dialog"' in pop and "inert" in pop
+    assert re.search(r'id="dl-pop-title">Your downloads<', html)
+    assert "profile-ring" not in html and "profile-count" not in html
 
 
 def test_the_phone_sheet_s_close_button_is_named_and_is_no_menu_item():

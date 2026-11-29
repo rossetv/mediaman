@@ -592,3 +592,14 @@ def test_the_queue_is_read_once_however_many_copies_are_followed(alice, sonarr, 
 
     assert len(copies) == 3
     assert len(reads) == 1
+
+
+def test_a_copy_in_another_language_is_the_asker_s_download(alice, sonarr, conn):
+    conn.execute("UPDATE media_items SET tmdb_id = 555 WHERE id = '210'")
+    conn.commit()
+    assert _ask_episode(alice).status_code == 200
+    rows = conn.execute(
+        "SELECT u.username, r.media_type, r.tmdb_id FROM user_download_requests r"
+        " JOIN admin_users u ON u.id = r.user_id"
+    ).fetchall()
+    assert [tuple(r) for r in rows] == [("alice", "tv", 555)]
