@@ -2362,6 +2362,17 @@ Object.assign(scenarios, {
     out.again = p.line();
     return out;
   },
+  // The bubble over a dragged bar says how far it moves, back or on.
+  async dragBy() {
+    const p = await page();
+    await p.open();
+    const by = () => p.$('[data-bubble-by]').textContent;
+    await p.on('[data-seek]', 'pointerdown', { clientX: 500 });
+    const out = [by()];
+    await p.on('[data-seek]', 'pointermove', { clientX: 300 });
+    out.push(by());
+    return out;
+  },
   // A finger drawn up the bar opens the remote; one on its buttons does not.
   async lift() {
     const out = {};
