@@ -817,6 +817,13 @@ const scenarios = {
     await w.clock.advance(6 * 3600 * 1000 + 1);
     const late = await open(w, { player: true });
     out.old = { found: late.way.again(), scripts: late.scripts, holds: late.sender.holds('101') };
+    // The server's answer says when its ticket ends.
+    for (const [name, wait] of [['ticketLives', 500], ['ticketOver', 601]]) {
+      const t = world();
+      (await casting(t, { expires_in_s: 600 })).close();
+      await t.clock.advance(wait * 1000);
+      out[name] = (await open(t, { player: true })).way.again() !== null;
+    }
     return out;
   },
   // The TV is not found in time, though it plays on; a page opened later finds it.
@@ -1186,6 +1193,18 @@ const scenarios = {
     w.tv.media[0].say('IDLE', { idleReason: 'FINISHED' });
     await settle();
     return { early, played, now, paused, kept, beacon, last: places(page).pop(), record: RECORD in w.storage, ended: w.tv.ended, nowhere: page.sender.now(), timers: w.clock.waiting() };
+  },
+  async pausedSeek() {
+    const w = world();
+    (await casting(w)).close();
+    const page = await open(w);
+    await w.clock.advance(1000);
+    w.tv.media[0].say('PAUSED');
+    await w.clock.advance(1000);
+    const before = places(page).length;
+    page.sender.seek(400);
+    await w.clock.advance(2000);
+    return places(page).slice(before);
   },
   async keeperControls() {
     const w = world();

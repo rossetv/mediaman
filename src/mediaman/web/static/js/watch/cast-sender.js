@@ -38,7 +38,7 @@
   var BEAT_MS = 5000;
   /* A page in the background hardly runs: it counts as there for this long after its last beat. */
   var ALIVE_MS = 90000;
-  /* As long as a ticket plays. */
+  /* As long as a ticket plays, where the server's answer does not say. */
   var RECORD_MS = 6 * 60 * 60 * 1000;
   /* Pages look for a TV by themselves until it was not found so often. */
   var MISSES = 3;
@@ -205,7 +205,7 @@
   function readRecord() {
     var rec = readStored(RECORD);
     var mine = rec && rec.account === account && typeof rec.stream === 'string';
-    return mine && now() - rec.at < RECORD_MS ? rec : null;
+    return mine && now() < rec.until ? rec : null;
   }
 
   /* Another page that is open has it. */
@@ -222,6 +222,7 @@
       account: account,
       session: p.session.getSessionId(),
       stream: p.stream.stream_id,
+      until: p.stream.until,
       key: p.title.rating_key,
       place: p.at(),
       played: p.played,
@@ -585,7 +586,12 @@
       p.played = 0;
       p.keep = null;
     }
-    p.stream = { stream_id: stream.stream_id, url: new URL(stream.url, global.location.href).href };
+    p.stream = {
+      stream_id: stream.stream_id,
+      url: new URL(stream.url, global.location.href).href,
+      /* The ticket in its address ends then, and the TV can play nothing of it after. */
+      until: now() + (stream.expires_in_s ? stream.expires_in_s * 1000 : RECORD_MS),
+    };
     if (stream.title) p.title = stream.title;
     if (stream.keep !== undefined) takeKept(p, stream.keep);
     p.place = stream.position_s || 0;
@@ -941,7 +947,7 @@
     }
     var said = plays && ms.media.metadata || {};
     var p = makePlay(session, kept.title || { rating_key: rec.key, title: said.seriesTitle || said.title || '', subtitle: said.subtitle || '' }, followed);
-    p.stream = { stream_id: rec.stream };
+    p.stream = { stream_id: rec.stream, until: rec.until };
     p.keep = kept.keep || null;
     p.played = Number(rec.played) || 0;
     p.auto = Number(rec.auto) || 0;
@@ -1005,13 +1011,15 @@
     if (p.saving || p.lost !== null || p.changing || !p.ms) return;
     var due = 0;
     if (p.saved && p.saved.paused === p.paused) due = p.paused ? KEEP_ALIVE_MS : SAVE_MS;
+    /* Moved while paused: nothing else would save it for a minute. */
+    if (p.paused && p.saved && Math.abs(p.at() - p.saved.at) > MOVED_S) due = 0;
     if (!p.saved || now() - p.saved.t >= due) savePlace(p);
   }
 
   function savePlace(p) {
     var id = p.stream.stream_id;
     p.saving = true;
-    p.saved = { t: now(), paused: p.paused };
+    p.saved = { t: now(), paused: p.paused, at: p.at() };
     MM.api.post('/api/watch/progress', Object.assign({ stream_id: id }, body(p))).then(function () {
       p.saving = false;
       if (id === p.stream.stream_id) p.cut = false;
@@ -1202,6 +1210,7 @@
     return load(p, {
       stream_id: data.stream_id,
       url: data.url,
+      expires_in_s: data.expires_in_s,
       position_s: about ? about.start_s : p.at(),
       saved_s: about ? null : p.savedAt,
       duration_s: data.duration_s,

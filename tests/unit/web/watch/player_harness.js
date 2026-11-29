@@ -6412,7 +6412,7 @@ const scenarios = {
     way.play.lost = true;
     fire(way.media, 'waiting');
     await settle();
-    const out = { lost: awayState(p), inert: p.q('[data-play]').inert, starts: p.starts().length };
+    const out = { lost: awayState(p), inert: p.q('[data-play]').inert, starts: p.starts().length, twice: p.q('[data-away-end]').style.visibility !== 'hidden' };
     out.endInert = [p.q('[data-away-end]').inert, p.q('[data-next-btn]').inert];
     out.focus = doc.activeElement === p.q('[data-message]');
     if (how === 'keys') {
@@ -6450,6 +6450,7 @@ const scenarios = {
     if (how === 'stop') { click(act(p, 'Stop')); await settle(); }
     out.after = awayState(p);
     out.inertAfter = p.q('[data-play]').inert;
+    out.twiceAfter = p.q('[data-away-end]').style.visibility !== 'hidden';
     out.stops = way.stops;
     out.startsAfter = p.starts().length;
     return out;
@@ -6742,6 +6743,7 @@ const scenarios = {
     doc.body.appendChild(b);
     const out = { key: b.getAttribute('data-play-on-key'), label: b.getAttribute('aria-label'), isOn: b.classList.contains('is-on') };
     if (how === 'refused') p.elsewhere.castFails.push(() => p.elsewhere.refuse(429, 'too_many_streams'));
+    if (how === 'plain') p.elsewhere.languages = true;
     if (how === 'noTake') { const open = way.start; way.start = (what) => open(what).then(() => { throw Object.assign(new Error(), { code: 'failed', say: { title: 'The TV didn’t start', line: 'Choose it again.' } }); }); }
     p.tick(5000);
     await settle();
@@ -6770,7 +6772,7 @@ const scenarios = {
     const asked = p.elsewhere.starts()[0];
     out.asked = { key: asked.rating_key, quality: asked.quality, asked_s: asked.asked_s };
     out.stream = way.stream && { at: way.stream.position_s, url: way.stream.url, title: way.stream.title.title };
-    out.kept = way.kept && { next: way.kept.next, tracks: way.kept.given.subtitle_tracks.length };
+    out.kept = way.kept && { next: way.kept.next, tracks: way.kept.given.subtitle_tracks.length, audio: way.kept.audio, given: way.kept.given.audio, audios: (way.kept.given.audio_tracks || []).length };
     out.says = said();
     out.ended = p.calls.filter((c) => /\/api\/watch\/stream\/c1\/stop$/.test(c.url)).length;
     return out;

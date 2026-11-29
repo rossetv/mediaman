@@ -4638,12 +4638,14 @@
     root.classList.toggle('is-lost', lost);
     root.querySelectorAll('[data-away-idle]').forEach(function (el) { el.inert = opening() || lost || over; });
     els.awayEnd.inert = lost;
+    /* The card that says so has the same buttons. */
+    els.awayEnd.style.visibility = lost ? 'hidden' : '';
     showLost(lost);
     if (!on) return;
     var says = begins ? 'Starting on ' : ended ? 'Finished on ' : paused ? 'Paused on ' : 'Playing on ';
     if (failed) says = 'Couldn’t play on ';
-    if (lost || over) says = 'Was playing on ';
-    setText(els.awayOn, says + awayName());
+    if (over) says = 'Was playing on ';
+    setText(els.awayOn, lost && !over ? awayName() + ' isn’t answering' : says + awayName());
     var hint = 'You can lock or close this device. The TV carries on.';
     if (lost || over) hint = position() || anew === null ? 'Your place is saved at ' + fmt(position()) + '.' : 'Your place is kept.';
     else if (failed) hint = 'Your place is kept.';
