@@ -153,13 +153,14 @@ class Play:
     via: str = "phone"
     #: A seek the TV was sent and has not taken yet: the command's id, and where to.
     sought: tuple[int, float] | None = None
-    #: What a restart lost of a change of its tracks: "subtitles", "audio" or "quality".
+    #: What a restart lost of a change of its tracks, till the TV has played it and said so:
+    #: "subtitles", "audio", "subtitles_audio" or "quality".
     unchanged: str | None = None
 
     @property
-    def reach_s(self) -> float:
-        """The furthest place the TV may be at: a seek it was sent may take it ahead."""
-        return self.position_s if self.sought is None else max(self.position_s, self.sought[1])
+    def place_s(self) -> float:
+        """Where the TV was last asked to be: a seek it was sent and has not taken, else where it is."""
+        return self.position_s if self.sought is None else self.sought[1]
 
 
 @dataclass
@@ -321,9 +322,10 @@ class Players:
             play.state, play.error = "failed", "tv"
             return
         was = play.state
-        if play.sought is not None and tv.acked >= play.sought[0]:
-            play.sought = None
         if report.state != "loading":
+            # Not before the TV says where it is: its place till then is from before the seek.
+            if play.sought is not None and tv.acked >= play.sought[0]:
+                play.sought = None
             play.position_s, play.placed, play.reported_at = report.position_s, True, now
             play.played_s = max(play.played_s, report.played_s)
         if report.state == "ended":
@@ -334,6 +336,7 @@ class Players:
             play.paused_by = None
         if play.state == "playing":
             play.paused = play.renewed = False
+            play.unchanged = None
         paused = report.state == "paused" and was != "paused"
         if paused or (report.state == "playing" and now - play.saved_at >= SAVE_SECONDS):
             self._put_aside(play, end=False)
