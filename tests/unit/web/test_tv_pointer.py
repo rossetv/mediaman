@@ -105,3 +105,38 @@ def test_rows_passed_take_no_pointer_and_arrows_show_only_in_pointer_mode() -> N
     assert style(".tva .tvr-pg", "tv-rows.css")["visibility"] == "hidden"
     shown = style("html.tv-ptr .tvr.can-l .tvr-pg-l", "tv-rows.css")
     assert shown["visibility"] == "inherit"
+
+
+def test_a_titles_row_stays_still_under_a_pointer_and_its_arrows_page_it_as_homes_do() -> None:
+    out = _run("titleRow")
+    assert out["hovered"] == {"x": "translateX(0px)", "sides": ["can-r"], "focused": "Person 3"}
+    # A pointer drifting a pixel at a time still rests: a page of eight faces, the focus on the first whole.
+    assert out["paged"] == {
+        "x": "translateX(-1648px)",
+        "sides": ["can-l", "can-r"],
+        "focused": "Person 9",
+    }
+    assert out["end"] == {
+        "x": "translateX(-2366px)",
+        "sides": ["can-l"],
+        "focused": "Person 13",
+        "lit": 1,
+    }
+    assert out["clicked"]["x"] == "translateX(-618px)" and out["clicked"]["focused"] == "Person 11"
+    assert out["errors"] == []
+
+
+def test_a_pointer_hidden_at_the_foot_stops_scrolling_the_screen() -> None:
+    out = _run("edgeHides")
+    assert out["shown"] == 4
+    assert out["later"] == 4 and out["hidden"] is True
+
+
+def test_a_pointer_resting_at_the_foot_moves_nothing_in_a_panel_over_the_screen() -> None:
+    assert _run("edgeLayer") == {"before": "m1", "after": "m1", "errors": []}
+
+
+def test_a_titles_arrows_sit_over_its_pictures_and_show_only_in_pointer_mode() -> None:
+    assert style(".tvt-strip", "tv-title.css")["position"] == "relative"
+    shown = style("html.tv-ptr .tvt-strip.can-r .tvr-pg-r", "tv-title.css")
+    assert shown["visibility"] == "inherit"

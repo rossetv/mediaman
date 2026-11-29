@@ -15,6 +15,8 @@
  * TV.rows.update(section, row) takes in the row as the server has it now: a card still there keeps
  * its element, and so the focus, drawn anew with what it says now.
  * TV.rows.height(section) is the row's height in stage pixels, as tv-rows.css draws it.
+ * TV.rows.pager(holder, track, measure, paged) gives the title and person screens' rows the same
+ * pointer arrows and paging: {x, shift(x)}, the track moved by shift() alone.
  */
 (function () {
   'use strict';
@@ -95,44 +97,64 @@
   }
 
   function step(state) { return CARD[state.wide ? 'wide' : 'poster'] + SPACE; }
-  function most(state) { return Math.max(0, cards(state).length * step(state) - SPACE - WIDTH); }
 
-  /* The track at `x`; whether it moved. The arrows show where there is more each way. */
-  function shift(state, x) {
-    x = Math.max(0, Math.min(most(state), x));
-    var moved = x !== state.x;
-    state.x = x;
-    if (moved) move(state.track, 'translateX(' + -x + 'px)');
-    if (x > 0) state.section.classList.add('can-l'); else state.section.classList.remove('can-l');
-    if (x < most(state)) state.section.classList.add('can-r'); else state.section.classList.remove('can-r');
-    return moved;
+  function indexOf(list, item) {
+    for (var i = 0; i < list.length; i++) if (list[i] === item) return i;
+    return -1;
+  }
+
+  /* The sideways place of `track`, a row of cards of one width, with an arrow for a pointer at each
+     end of `holder` where there is more that way. measure() gives [the step from card to card, a
+     card's width]; paged(first, whole) hears of each page: the first card that shows whole, and how
+     many do. A focus of the row's that a page takes out of sight comes to the nearest card that
+     shows whole. */
+  function pager(holder, track, measure, paged) {
+    var p = { x: 0 };
+    function all() { return track.children || track.childNodes; }
+    function most() {
+      var m = measure(), count = all().length;
+      return count ? Math.max(0, (count - 1) * m[0] + m[1] - WIDTH) : 0;
+    }
+    /* The track at `x`; whether it moved. */
+    p.shift = function (x) {
+      var end = most();
+      x = Math.max(0, Math.min(end, x));
+      var moved = x !== p.x;
+      p.x = x;
+      if (moved) move(track, 'translateX(' + -x + 'px)');
+      if (x > 0) holder.classList.add('can-l'); else holder.classList.remove('can-l');
+      if (x < end) holder.classList.add('can-r'); else holder.classList.remove('can-r');
+      return moved;
+    };
+    /* A page along the row, as many cards as show whole; whether it moved. */
+    function page(dir) {
+      var m = measure(), size = m[0];
+      if (!(size > 0)) return false;
+      var whole = Math.max(1, Math.floor((WIDTH - m[1]) / size) + 1);
+      if (!p.shift((Math.round(p.x / size) + dir * whole) * size)) return false;
+      var first = Math.ceil(p.x / size), cards = all();
+      paged(first, whole);
+      var at = indexOf(cards, TV.focus.current());
+      if (at >= 0 && (at < first || at >= first + whole)) {
+        TV.focus.to(cards[Math.max(first, Math.min(first + whole - 1, cards.length - 1, at))], 'pointer');
+      }
+      return true;
+    }
+    holder.appendChild(arrow(page, -1));
+    holder.appendChild(arrow(page, 1));
+    return p;
   }
 
   /* Sideways, the focus in the second slot. */
-  function slide(state, at) { shift(state, (at - 1) * step(state)); }
+  function slide(state, at) { state.pager.shift((at - 1) * step(state)); }
 
-  /* A page along the row, as many cards as show whole; whether it moved. */
-  function page(state, dir) {
-    var size = step(state), whole = Math.max(1, Math.floor((WIDTH + SPACE) / size));
-    if (!shift(state, (Math.round(state.x / size) + dir * whole) * size)) return false;
-    var first = Math.ceil(state.x / size), all = cards(state);
-    state.look = first + Math.floor(whole / 2);
-    live(state);
-    more(state);
-    // A focus of this row's that went out of sight comes to the nearest card that shows whole.
-    if (TV.focus.current() === all[state.at] && (state.at < first || state.at >= first + whole)) {
-      TV.focus.to(all[Math.max(first, Math.min(first + whole - 1, all.length - 1, state.at))], 'pointer');
-    }
-    return true;
-  }
-
-  function arrow(state, dir) {
+  function arrow(page, dir) {
     var button = element('button', 'tvr-pg ' + (dir < 0 ? 'tvr-pg-l' : 'tvr-pg-r'));
     button.setAttribute('type', 'button');
     button.setAttribute('tabindex', '-1');
     button.setAttribute('aria-label', dir < 0 ? 'Earlier in the row' : 'Later in the row');
-    button.mmPage = TV.safe(function () { return page(state, dir); });
-    button.onclick = TV.safe(function () { page(state, dir); });
+    button.mmPage = TV.safe(function () { return page(dir); });
+    button.onclick = TV.safe(function () { page(dir); });
     button.appendChild(element('i')).innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="' +
       (dir < 0 ? 'M15 4l-8 8 8 8' : 'M9 4l8 8-8 8') + '" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
     return button;
@@ -149,7 +171,7 @@
       add(state, got.items);
       state.after = got.after || null;
       live(state);
-      shift(state, state.x);
+      state.pager.shift(state.pager.x);
     });
   }
 
@@ -169,13 +191,16 @@
       var head = section.appendChild(element('h2', 'tvr-h', String(row.title || '')));
       if (opts.chip) head.appendChild(element('span', 'tvr-chip', opts.chip));
       var track = section.appendChild(element('div', 'tvr-vp')).appendChild(element('div', 'tvr-trk'));
-      var state = { id: String(row.id || ''), opts: opts, wide: Boolean(opts.wide), track: track, at: 0, x: 0, look: -1,
-        after: row.after || null, asking: false, retryAt: 0, awake: false, section: section };
+      var state = { id: String(row.id || ''), opts: opts, wide: Boolean(opts.wide), track: track, at: 0, look: -1,
+        after: row.after || null, asking: false, retryAt: 0, awake: false };
       section.mmRow = state;
-      section.appendChild(arrow(state, -1));
-      section.appendChild(arrow(state, 1));
+      state.pager = pager(section, track, function () { return [step(state), CARD[state.wide ? 'wide' : 'poster']]; }, function (first, whole) {
+        state.look = first + Math.floor(whole / 2);
+        live(state);
+        more(state);
+      });
       add(state, row.items || []);
-      shift(state, 0);
+      state.pager.shift(0);
       TV.focus.row(track, { onFocus: function (item, at, how) { focused(state, item, at, how); } });
       return section;
     },
@@ -185,6 +210,8 @@
       state.awake = on;
       live(state);
     },
+    /* For another screen's row of cards: see pager() above. */
+    pager: pager,
     height: function (section) { return HEIGHT[section.mmRow.wide ? 'wide' : 'poster']; },
     /* The focusable cards of a row, in order. */
     cards: function (section) { return cards(section.mmRow); },

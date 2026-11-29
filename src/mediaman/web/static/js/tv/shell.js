@@ -405,7 +405,11 @@
     if (moved) pointer(true);
     root.classList.remove('tv-still');
     clearTimeout(stillTimer);
-    stillTimer = setTimeout(function () { root.classList.add('tv-still'); }, STILL_MS);
+    stillTimer = setTimeout(function () {
+      root.classList.add('tv-still');
+      // A pointer hidden at the top or foot no longer scrolls the screen.
+      if (aimed === upward || aimed === downward) aim(null);
+    }, STILL_MS);
     var item = TV.focus.under(e.target);
     if (item) TV.focus.to(item, 'pointer');
     aim(pointing ? pagerOf(e.target) || edgeOf(e.clientY) : null);
@@ -418,7 +422,9 @@
   function scroller(dir) {
     return function () {
       var top = topLevel();
-      if (top && !top.layer && top.def.scroll) return top.def.scroll(dir);
+      // Over a dialog or a panel, the top and foot are the screen's under it: they do nothing.
+      if (!top || top.layer) return false;
+      if (top.def.scroll) return top.def.scroll(dir);
       TV.focus.press(dir > 0 ? 'down' : 'up');
       return true;
     };
@@ -433,12 +439,16 @@
 
   /* What the pointer rests on acts after REST_MS still, then each REPEAT_MS while it has further to go. */
   function aim(act) {
+    // A motion remote drifts a pixel or two all the time: still on the same thing, its wait goes on.
+    if (act === aimed) return;
     clearTimeout(aimTimer);
     aimed = act;
     if (act) aimTimer = setTimeout(again, REST_MS);
   }
   var again = TV.safe(function () {
     if (aimed && aimed() !== false) aimTimer = setTimeout(again, REPEAT_MS);
+    // With nothing further to go, a later move there may try again.
+    else aimed = null;
   });
   /* A click on a row's arrow pages at once: the rest that would page too waits a turn. */
   function onDown(e) {
