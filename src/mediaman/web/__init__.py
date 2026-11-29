@@ -80,14 +80,14 @@ def register_security_middleware(app: FastAPI) -> None:
     app.add_middleware(CSRFOriginMiddleware)
     app.add_middleware(Obscure405Middleware)
     # BodySizeLimit must be added BEFORE SecurityHeaders so that
-    # SecurityHeaders (BaseHTTPMiddleware) is outermost of the two.
+    # SecurityHeaders is outermost of the two.
     # Starlette's add_middleware is LIFO — last added is outermost.
     # With this ordering the execution chain is:
     #   SecurityHeaders → TrustedHost → BodySizeLimit → Obscure405 → CSRF → ForcePasswordChange
     #     → ViewerGuard
-    # SecurityHeaders wraps BodySizeLimit via call_next, so 413 responses
-    # (emitted directly by BodySizeLimit's raw ASGI send) are captured by
-    # BaseHTTPMiddleware and have the security headers added before egress.
+    # SecurityHeaders wraps the send of everything inside it, so 413 responses
+    # (emitted directly by BodySizeLimit's raw ASGI send) have the security
+    # headers added before egress.
     app.add_middleware(BodySizeLimitMiddleware)
 
     raw_allowed_hosts = os.environ.get("MEDIAMAN_ALLOWED_HOSTS", "")

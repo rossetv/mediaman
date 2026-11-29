@@ -15,7 +15,6 @@ allowlisted prefix: it matches no allowlisted route and is refused.
 from __future__ import annotations
 
 from fastapi.routing import iter_route_contexts
-from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.routing import Match
@@ -23,6 +22,7 @@ from starlette.routing import Match
 from mediaman.db import get_db
 from mediaman.web.auth.middleware import LANDING_PATH, resolve_cached_session
 from mediaman.web.auth.password_hash import get_user_role
+from mediaman.web.middleware._asgi import AnswerFirstMiddleware
 
 #: ``(method, path template)`` pairs a viewer may reach. The public token
 #: pages, login, logout, health and force-password-change need no session
@@ -204,36 +204,36 @@ def _viewer_may_reach(method: str, template: str | None) -> bool:
     return template.startswith(_VIEWER_PREFIXES)
 
 
-class ViewerGuardMiddleware(BaseHTTPMiddleware):
+class ViewerGuardMiddleware(AnswerFirstMiddleware):
     """Put the session's user and role on the request; refuse non-admins off the allowlist."""
 
-    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+    async def answer(self, request: Request) -> Response | None:
         token = request.cookies.get("session_token")
         if not token:
-            return await call_next(request)
+            return None
 
         if is_ticket_route(request):
-            return await call_next(request)
+            return None
 
         template = _matched_template(request)
         # Static files render nothing role-dependent; skip the session lookup.
         if template is not None and template.startswith("/static/"):
-            return await call_next(request)
+            return None
 
         try:
             conn = get_db()
         except RuntimeError:
-            return await call_next(request)
+            return None
         username = resolve_cached_session(request, conn, token)
         if username is None:
-            return await call_next(request)
+            return None
 
         role = "admin" if get_user_role(conn, username) == "admin" else "viewer"
         request.state.username = username
         request.state.user_role = role
 
         if role == "admin" or _viewer_may_reach(request.method, template):
-            return await call_next(request)
+            return None
 
         path = request.url.path
         if request.method == "GET" and not (path == "/api" or path.startswith("/api/")):

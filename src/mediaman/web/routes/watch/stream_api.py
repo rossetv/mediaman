@@ -640,7 +640,13 @@ async def _rest_of(first: bytes, chunks: Iterator[bytes]) -> AsyncIterator[bytes
         # Its status is sent: the answer is broken off, so that the player never takes what
         # came of it for the whole segment, and asks for it again.
         logger.info("watch.stream: a segment ended part way (%s)", type(exc).__name__)
-        raise
+        raise SegmentBrokenOff from None
+
+
+class SegmentBrokenOff(Exception):
+    """Breaks off a segment's answer part way; said already, so the server says no more."""
+
+    said = True
 
 
 @router.get("/api/watch/stream/{stream_id}/seg/{name}")

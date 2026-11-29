@@ -14,9 +14,11 @@ import os
 import secrets
 from functools import partial
 
-from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
+from starlette.datastructures import MutableHeaders
+from starlette.middleware.base import RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import Response
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 logger = logging.getLogger(__name__)
 
@@ -209,7 +211,7 @@ def _should_emit_hsts(request: Request) -> bool:
     return request.url.scheme == "https"
 
 
-class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+class SecurityHeadersMiddleware:
     """Attach security response headers to every HTTP response.
 
     Adds clickjacking, MIME-type-sniffing, referrer-leak, CSP, and
@@ -224,58 +226,77 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     browser accepts the marked inline blocks.
     """
 
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        request = Request(scope, receive)
+        nonce, google_cast = _begin(request)
+
+        async def sending(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                _secure(request, MutableHeaders(scope=message), nonce, google_cast)
+            await send(message)
+
+        await self.app(scope, receive, sending)
+
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
-        """Attach security headers to every response and inject a per-request CSP nonce.
-
-        Generates a fresh ``secrets.token_urlsafe(16)`` nonce, stores it on
-        ``request.state.csp_nonce`` for use in Jinja templates, and weaves it
-        into the outbound ``Content-Security-Policy`` header. Also sets HSTS,
-        X-Frame-Options, X-Content-Type-Options, Referrer-Policy, and a
-        ``Cache-Control: no-store`` header on authenticated API responses to
-        prevent reverse-proxy caching of user data.
-        """
-        # 16 random bytes → 22 base64url chars: enough entropy that an
-        # attacker cannot brute-force the nonce within the lifetime of
-        # a single response, but short enough not to bloat every inline
-        # block by more than a couple of dozen characters.
-        nonce = secrets.token_urlsafe(16)
-        request.state.csp_nonce = nonce
-        google_cast = _google_cast_allowed(request)
-        # Templates put the script that asks for Google's on the page only where this is true.
-        request.state.google_cast = google_cast
-        request.state.google_cast_account = partial(_cast_account, request)
-
+        """Give *call_next*'s response the headers, as for a response made outside the
+        middleware's reach."""
+        nonce, google_cast = _begin(request)
         response = await call_next(request)
-        path = request.url.path
-        if path.startswith(_LINK_PAGES):
-            response.headers.setdefault("Referrer-Policy", "no-referrer")
-            response.headers.setdefault("X-Robots-Tag", "noindex")
-        for name, value in _STATIC_HEADERS.items():
-            response.headers.setdefault(name, value)
-        response.headers.setdefault(
-            "Content-Security-Policy", _build_csp(nonce, google_cast=google_cast)
-        )
-        # Hide server banner (FastAPI/uvicorn leaks nothing sensitive,
-        # but there's no reason to advertise). ``setdefault`` for
-        # consistency with every other header here — a handler that
-        # deliberately set its own ``Server`` value is left untouched.
-        response.headers.setdefault("Server", "mediaman")
-        # Cache-Control: no-store, private on every authenticated response
-        # (API, auth, and HTML pages) so a misconfigured reverse proxy /
-        # CDN cannot serve one user's data to another.  ``/static/`` files
-        # are public and set their own caching headers; a refusal there has
-        # none, and is checked again so a file that comes later is seen.
-        # ``setdefault`` means any handler that deliberately sets its own
-        # Cache-Control is left untouched (e.g. poster proxy endpoints
-        # that want a longer cache lifetime).
-        response.headers.setdefault(
-            "Cache-Control", "no-cache" if path.startswith("/static/") else "no-store, private"
-        )
-        if _should_emit_hsts(request):
-            header = (
-                _HSTS_HEADER_PRELOAD
-                if os.environ.get("MEDIAMAN_HSTS_PRELOAD", "").lower() == "true"
-                else _HSTS_HEADER
-            )
-            response.headers.setdefault("Strict-Transport-Security", header)
+        _secure(request, response.headers, nonce, google_cast)
         return response
+
+
+def _begin(request: Request) -> tuple[str, bool]:
+    """Mint the request's CSP nonce and say on its state what templates need; the nonce, and
+    whether Google's Cast may load."""
+    # 16 random bytes → 22 base64url chars: enough entropy that an
+    # attacker cannot brute-force the nonce within the lifetime of
+    # a single response, but short enough not to bloat every inline
+    # block by more than a couple of dozen characters.
+    nonce = secrets.token_urlsafe(16)
+    request.state.csp_nonce = nonce
+    google_cast = _google_cast_allowed(request)
+    # Templates put the script that asks for Google's on the page only where this is true.
+    request.state.google_cast = google_cast
+    request.state.google_cast_account = partial(_cast_account, request)
+    return nonce, google_cast
+
+
+def _secure(request: Request, headers: MutableHeaders, nonce: str, google_cast: bool) -> None:
+    """Put the security headers on *headers*, leaving any the response set itself."""
+    path = request.url.path
+    if path.startswith(_LINK_PAGES):
+        headers.setdefault("Referrer-Policy", "no-referrer")
+        headers.setdefault("X-Robots-Tag", "noindex")
+    for name, value in _STATIC_HEADERS.items():
+        headers.setdefault(name, value)
+    headers.setdefault("Content-Security-Policy", _build_csp(nonce, google_cast=google_cast))
+    # Hide server banner (FastAPI/uvicorn leaks nothing sensitive,
+    # but there's no reason to advertise). ``setdefault`` for
+    # consistency with every other header here — a handler that
+    # deliberately set its own ``Server`` value is left untouched.
+    headers.setdefault("Server", "mediaman")
+    # Cache-Control: no-store, private on every authenticated response
+    # (API, auth, and HTML pages) so a misconfigured reverse proxy /
+    # CDN cannot serve one user's data to another.  ``/static/`` files
+    # are public and set their own caching headers; a refusal there has
+    # none, and is checked again so a file that comes later is seen.
+    # ``setdefault`` means any handler that deliberately sets its own
+    # Cache-Control is left untouched (e.g. poster proxy endpoints
+    # that want a longer cache lifetime).
+    headers.setdefault(
+        "Cache-Control", "no-cache" if path.startswith("/static/") else "no-store, private"
+    )
+    if _should_emit_hsts(request):
+        header = (
+            _HSTS_HEADER_PRELOAD
+            if os.environ.get("MEDIAMAN_HSTS_PRELOAD", "").lower() == "true"
+            else _HSTS_HEADER
+        )
+        headers.setdefault("Strict-Transport-Security", header)
