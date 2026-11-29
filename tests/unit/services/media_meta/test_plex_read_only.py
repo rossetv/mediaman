@@ -16,6 +16,7 @@ from requests.structures import CaseInsensitiveDict
 
 from mediaman.services.cast.tracks import tracks_of
 from mediaman.services.infra.http.client import _core as http_core
+from mediaman.services.media_meta import _plex_session as plex_session
 from mediaman.services.media_meta import held_selections, plex_stream
 from mediaman.services.media_meta import plex as plex_module
 from mediaman.services.media_meta.plex import PlexClient
@@ -187,7 +188,7 @@ def plex(monkeypatch) -> _Plex:
 
     monkeypatch.setattr(requests.Session, "request", request)
     allow = lambda url, **kwargs: (True, None, None)  # noqa: E731
-    for module in (http_core, plex_module, plex_stream):
+    for module in (http_core, plex_module, plex_session, plex_stream):
         monkeypatch.setattr(module, "resolve_safe_outbound_url", allow)
     return fake
 
