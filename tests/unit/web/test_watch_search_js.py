@@ -1342,7 +1342,7 @@ def test_a_chip_narrows_the_answer_and_pressed_again_gives_all_of_it_back() -> N
 
 def test_a_film_of_an_answer_queued_from_its_page_says_so_on_its_card() -> None:
     out = _run("askDownload")
-    assert out["before"] == [["Ready"], ["Download"]]
+    assert out["before"] == [["Ready"], []]
     assert out["queued"] == [["Ready"], ["Queued"]]
     # the card follows the page's word alone: nothing is read or posted for it
     assert out["calls"] == []
@@ -1661,7 +1661,7 @@ def test_an_answer_offers_no_download_of_a_kind_that_cannot_be_downloaded() -> N
     out = _run("askNoDownload")
     assert out["films"] == [["Ready", ""], "2 titles · 1 ready to watch"]
     assert out["shows"] == [
-        ["Ready", "", "Download"],
+        ["Ready", "", ""],
         "3 titles · 1 ready to watch, 1 to download",
     ]
 
