@@ -158,7 +158,8 @@
 .profile-btn:active { transform: scale(.97); }
 /* Inside its edge: the island fills to the button, and past it the ring would lie on the page. */
 .profile-btn:focus-visible { outline-offset: -2px; border-radius: var(--r-pill); }
-.profile-btn-name { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A long name is cut short, so it never squeezes the search field. */
+.profile-btn-name { max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .profile-btn > .ico { font-size: 10px; transition: transform var(--dur) var(--ease-out); }
 .profile-btn[aria-expanded="true"] > .ico { transform: rotate(180deg); }
 
@@ -193,10 +194,9 @@
   .profile-btn:focus-visible::before,
   .space-meter:hover::before,
   .space-meter:focus-visible::before { opacity: 1; transform: none; }
-  /* The ring a shade brighter, the picture's edge lit. */
-  .profile-btn:hover .profile-ring { filter: brightness(1.3) saturate(1.15); }
+  /* The picture's edge lit. */
   .profile-btn:hover .avatar { outline-color: color-mix(in srgb, var(--t1) 45%, transparent); }
-  /* The picture and its ring come forward; the chevron points down. */
+  /* The picture comes forward; the chevron points down. */
   .profile-btn:hover .profile-ava,
   .profile-btn:focus-visible .profile-ava { transform: scale(1.07); }
   .profile-btn:hover:not([aria-expanded="true"]) > .ico { transform: translateY(2px); }
@@ -208,10 +208,7 @@
   .profile-btn::before { inset: -1px; }
   .profile-btn-name,
   .profile-btn > .ico { display: none; }
-  /* The keyboard's ring takes the button's edge, where the download ring reaches: that draws in,
-     with the island's glass between them, so the light ring never lies on the blue one. */
   .profile-btn:focus-visible .profile-ava { transform: none; }
-  .profile-btn:focus-visible .profile-ring { inset: -3px; }
 }
 
 /* Initials on one of six colours, each with at least 4.5:1 under the white letters. */
@@ -248,71 +245,194 @@
 .avatar--pic img.is-new { animation: avatar-in var(--dur-slow) var(--ease-out); }
 @keyframes avatar-in { from { opacity: 0; transform: scale(.92); } }
 
-/* Round the picture, how far what downloads is; on it, how many are ready. Their width is out of
-   the layout, so neither moves the bar as it comes or goes. */
-@property --ring { syntax: "<number>"; inherits: true; initial-value: 0; }
 .profile-ava { position: relative; display: grid; flex: none; }
-.profile-ring {
-  position: absolute;
-  inset: -5px;
-  border-radius: 50%;
-  background: conic-gradient(var(--ring-tone, var(--accent)) calc(var(--ring) * 1%), var(--rgba-overlay-lg) 0);
-  -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
-  mask: radial-gradient(closest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
-  opacity: 0;
-  transform: scale(.86);
-  pointer-events: none;
-  transition: opacity var(--dur-slow) var(--ease-out), transform var(--dur-slow) var(--ease-out), --ring var(--dur-slow) var(--ease-out), filter var(--dur) var(--ease-out);
-}
-.profile-ring.is-set { transition: opacity var(--dur-slow) var(--ease-out), transform var(--dur-slow) var(--ease-out), filter var(--dur) var(--ease-out); }
-.profile-ring.is-on { opacity: 1; transform: none; }
-.profile-ring.is-ready { --ring-tone: var(--success); }
-.profile-ring.is-waiting { --ring-tone: var(--warning); }
-.profile-ring.is-lost { --ring-tone: var(--t3); }
-/* The ring's own link: 44px round, only the band round the picture, so the picture stays the
-   profile button's. It sits where the avatar does, at the button's start. */
-.profile-slot { position: relative; display: inline-flex; flex: none; }
-.profile-dl {
-  position: absolute;
-  left: 0;
-  top: 50%;
-  width: 44px;
-  height: 44px;
-  margin-top: -22px;
-  border-radius: 50%;
-  clip-path: path(evenodd, "M22 0a22 22 0 1 0 0 44a22 22 0 1 0 0-44zM22 6a16 16 0 1 1 0 32a16 16 0 1 1 0-32z");
-}
-.profile-dl[hidden] { display: none; }
-.profile-dl:focus-visible { outline: 2px solid var(--t1); outline-offset: -2px; }
-.profile-count {
-  position: absolute;
-  right: -9px;
-  bottom: -7px;
-  box-sizing: content-box;
-  min-width: 9px;
-  height: 15px;
-  padding: 0 3px;
-  border: 2px solid var(--scrim);
+
+/* The download chip: an icon only, there while one of this person's own requests downloads (an
+   arrow in a ring that fills) or is looked for (a magnifier in a turning arc). Its slot opens to
+   the chip's width and fades, so the bar beside it eases aside; closed, it takes no room. */
+.dl-chip-slot {
+  display: inline-flex;
+  flex: none;
+  width: 0;
+  margin-left: -4px;
+  overflow: hidden;
   border-radius: var(--r-pill);
-  background: color-mix(in srgb, var(--success) 55%, var(--scrim));
-  color: var(--t1);
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 15px;
-  text-align: center;
   opacity: 0;
-  transform: scale(0);
-  pointer-events: none;
-  /* Going, it shrinks away whole, and only then is gone. */
-  transition: transform var(--dur) var(--ease-exit), opacity 0s linear var(--dur);
+  visibility: hidden;
+  transition: width var(--dur) var(--ease-out), margin var(--dur) var(--ease-out),
+              opacity var(--dur) var(--ease-out), visibility 0s linear var(--dur);
 }
-.profile-count.is-on {
+.dl-chip-slot.is-on {
+  margin-left: 0;
   opacity: 1;
-  transform: none;
-  pointer-events: auto;
-  cursor: pointer;
-  transition: transform var(--dur) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
+  visibility: visible;
+  transition: width var(--dur) var(--ease-out), margin var(--dur) var(--ease-out),
+              opacity var(--dur) var(--ease-out);
 }
+.dl-chip {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex: none;
+  width: max-content;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  font-size: 13px;
+  color: var(--t2);
+  white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.dl-chip::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--t1) 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--t1) 12%, transparent);
+  border-top-color: color-mix(in srgb, var(--t1) 22%, transparent);
+  opacity: 0;
+  transform: scale(.9, .82);
+  pointer-events: none;
+  transition: opacity var(--dur) var(--ease-out), transform var(--dur-slow) var(--ease-out);
+}
+.dl-chip[aria-expanded="true"],
+.dl-chip.is-ready { color: var(--t1); }
+.dl-chip[aria-expanded="true"]::before,
+.dl-chip:active::before { opacity: 1; transform: none; }
+.dl-chip:active { transform: scale(.97); }
+.dl-chip:focus-visible { outline-offset: -2px; border-radius: var(--r-pill); }
+@media (hover: hover) {
+  .dl-chip:hover { color: var(--t1); }
+  .dl-chip:hover::before,
+  .dl-chip:focus-visible::before { opacity: 1; transform: none; }
+}
+.dl-chip__icon { position: relative; display: grid; place-items: center; width: 24px; height: 24px; flex: none; }
+.dl-chip.is-ready .dl-chip__icon { display: none; }
+.dl-chip__icon > .ico { grid-area: 1 / 1; font-size: 11px; transition: opacity var(--dur) var(--ease-out); }
+.dl-chip__look,
+.dl-chip.is-look .dl-chip__down { opacity: 0; }
+.dl-chip.is-look .dl-chip__look { opacity: 1; }
+.dl-chip__ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.dl-chip__ring circle { fill: none; stroke-width: 2.2; }
+.dl-chip__track { stroke: color-mix(in srgb, var(--t1) 22%, transparent); }
+.dl-chip__fill {
+  stroke: var(--g-accent);
+  stroke-linecap: round;
+  stroke-dasharray: 100;
+  stroke-dashoffset: calc(100 - var(--dl-p, 0));
+  transition: stroke-dashoffset var(--dur-slow) var(--ease-out), stroke var(--dur) var(--ease-out);
+}
+/* Looked for: a short arc turns, in the colour of waiting. */
+.dl-chip.is-look .dl-chip__fill { stroke: var(--g-warning-text); stroke-dashoffset: 72; transform-box: fill-box; transform-origin: 50% 50%; animation: dl-chip-turn 1.4s linear infinite; }
+@keyframes dl-chip-turn { to { transform: rotate(360deg); } }
+/* Ready: a tick, the title and a Play, for a few seconds (nav.js). */
+.dl-chip__ready { display: none; align-items: center; gap: 8px; }
+.dl-chip.is-ready .dl-chip__ready { display: inline-flex; animation: dl-chip-say var(--dur) var(--ease-out); }
+@keyframes dl-chip-say { from { opacity: 0; transform: translateY(3px); } }
+.dl-chip__ok {
+  box-sizing: content-box;
+  padding: 4px;
+  border-radius: 50%;
+  font-size: 8px;
+  color: #fff;
+  background: color-mix(in srgb, var(--success) 70%, #000);
+}
+.dl-chip__said { color: var(--t2); }
+.dl-chip__name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: var(--t1); }
+.dl-chip__play {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  margin-right: -4px;
+  padding: 0 11px 0 9px;
+  border-radius: var(--r-pill);
+  background: var(--t1);
+  color: #000;
+  font-size: 12px;
+  font-weight: 600;
+}
+.dl-chip__play > .ico { font-size: 9px; }
+
+/* What the chip opens: glass under the bar, as the profile menu is. */
+.dl-pop {
+  position: fixed;
+  z-index: calc(var(--z-nav) + 1);
+  top: calc(var(--nav-h) + 4px);
+  right: var(--pad);
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(-6px) scale(.97);
+  transform-origin: 100% 0;
+  transition: transform var(--dur-fast) var(--ease-out), visibility 0s linear var(--dur-fast);
+}
+.dl-pop[open] { visibility: visible; pointer-events: auto; transform: none; transition: transform var(--dur) var(--ease-out); }
+.dl-pop__panel {
+  width: 340px;
+  max-height: calc(100vh - var(--nav-h) - 16px);
+  max-height: calc(100dvh - var(--nav-h) - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  opacity: 0;
+  background: var(--g-regular);
+  -webkit-backdrop-filter: var(--g-filter);
+  backdrop-filter: var(--g-filter);
+  border: 1px solid var(--g-edge);
+  border-top-color: var(--g-lit);
+  border-radius: var(--r-lg);
+  box-shadow: var(--g-inset), var(--g-shadow);
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.dl-pop[open] .dl-pop__panel { opacity: 1; transition: opacity var(--dur) var(--ease-out); }
+.dl-pop__head { display: flex; align-items: center; gap: 12px; padding: 6px 4px 2px 10px; }
+.dl-pop__title { margin: 0 auto 0 0; font-size: 14px; font-weight: 600; color: var(--t1); }
+.dl-pop__all { display: inline-flex; align-items: center; min-height: 32px; padding: 0 6px; border-radius: var(--r-sm); font-size: 13px; color: var(--g-accent-text); }
+.dl-pop__all:focus-visible { outline-offset: -2px; }
+.dl-pop__close { display: none; }
+.dl-pop__list { display: grid; gap: 2px; padding-top: 4px; }
+.dl-pop__item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  color: var(--t1);
+  transition: background var(--dur-fast) var(--ease-out);
+}
+.dl-pop__item:hover,
+.dl-pop__item:focus-visible { background: var(--s3); }
+.dl-pop__item:focus-visible { outline-offset: -2px; }
+.dl-pop__poster { flex: none; width: 34px; height: 51px; overflow: hidden; border-radius: 5px; background: var(--s3); }
+.dl-pop__poster > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.dl-pop__text { flex: 1; min-width: 0; }
+.dl-pop__name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; line-height: 1.3; }
+.dl-pop__line { display: block; margin-top: 2px; font-size: 13px; line-height: 1.35; color: var(--t2); font-variant-numeric: tabular-nums; }
+.dl-pop__line.is-looking { color: var(--g-warning-text); }
+.dl-pop__line.is-ready { color: color-mix(in srgb, var(--success) 45%, var(--t1)); }
+.dl-pop__bar { display: block; height: 3px; margin-top: 7px; overflow: hidden; border-radius: 3px; background: var(--rgba-overlay-lg); }
+.dl-pop__bar > i { display: block; height: 100%; border-radius: inherit; background: var(--g-accent); transition: width var(--dur-slow) var(--ease-out); }
+.dl-pop__play {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 13px 0 11px;
+  border-radius: var(--r-pill);
+  background: var(--t1);
+  color: #000;
+  font-size: 13px;
+  font-weight: 600;
+}
+.dl-pop__play > .ico { font-size: 10px; }
+.dl-pop__foot { margin: 4px 0 0; padding: 8px 10px 6px; border-top: 1px solid var(--hair); font-size: 12px; line-height: 1.4; color: var(--t3); }
 
 /* Profile menu. Closed: invisible and out of the tab order once the fade-out
    ends. One step above the nav surfaces and page dropdowns. */
@@ -459,6 +579,37 @@
   .profile-item { min-height: 50px; font-size: 16px; gap: 14px; }
   .profile-item > .ico { font-size: 17px; }
   .profile-who-name { font-size: 16px; }
+
+  /* The chip's list is a sheet too, with a way to close it, as the page under it is inert. */
+  .dl-pop {
+    inset: 0;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    transform: none;
+    padding: 0 8px max(8px, env(safe-area-inset-bottom, 0px));
+    transition: background-color var(--dur-fast) var(--ease-out), visibility 0s linear var(--dur-fast);
+  }
+  .dl-pop[open] { background-color: var(--g-dim); transition: background-color var(--dur) var(--ease-out); }
+  .dl-pop__panel {
+    width: 100%;
+    max-width: 520px;
+    max-height: calc(100dvh - 24px);
+    padding: 8px 12px;
+    transform: translateY(24px);
+    transition: transform var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
+  }
+  .dl-pop[open] .dl-pop__panel { transform: none; transition: transform var(--dur) var(--ease-out), opacity var(--dur) var(--ease-out); }
+  .dl-pop__title { font-size: 16px; }
+  .dl-pop__all { min-height: 44px; font-size: 14px; }
+  .dl-pop__close { display: grid; place-items: center; width: 44px; height: 44px; margin-right: -8px; border-radius: 50%; font-size: 16px; color: var(--t2); }
+  .dl-pop__close:active { background: var(--s3); color: var(--t1); }
+  .dl-pop__name { font-size: 15px; }
+  /* Ready, on a phone: the tick and the word; the toast names the title. */
+  .dl-chip__colon,
+  .dl-chip__name,
+  .dl-chip__play { display: none; }
+  .dl-chip__said { color: var(--t1); font-weight: 600; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -468,10 +619,20 @@
   /* An item whose own visibility eased would not take the focus yet. */
   .profile-menu *,
   .profile-btn > .ico,
-  .nav-back > .ico,
-  .profile-ring { transition: none; }
-  .profile-count,
-  .profile-count.is-on { transform: none; transition: opacity var(--dur) var(--ease-out); }
+  .nav-back > .ico { transition: none; }
+  /* The chip and its list only fade; the arc stands still. */
+  .dl-chip-slot { transition: opacity var(--dur) var(--ease-out), visibility 0s linear var(--dur); }
+  .dl-chip-slot.is-on { transition: opacity var(--dur) var(--ease-out); }
+  .dl-chip,
+  .dl-chip::before,
+  .dl-chip:active,
+  .dl-pop,
+  .dl-pop[open],
+  .dl-pop__panel { transform: none; }
+  .dl-chip.is-look .dl-chip__fill,
+  .dl-chip.is-ready .dl-chip__ready { animation: none; }
+  .dl-chip__fill,
+  .dl-pop__bar > i { transition: none; }
   .nav-glass .brand { transition: none; }
   .nav-back:hover > .ico { transform: none; }
   /* The pill still lights, but nothing grows. */
@@ -481,7 +642,8 @@
   .profile-btn:focus-visible .profile-ava,
   .profile-btn:hover:not([aria-expanded="true"]) > .ico { transform: none; }
   .profile-menu,
-  .profile-panel { transform: none; }
+  .profile-panel,
+  .dl-pop__panel { transform: none; }
   .avatar--pic img.is-new { animation: none; }
 }
 
@@ -492,8 +654,8 @@
   .profile-btn.on .avatar,
   .profile-btn[aria-expanded="true"] .avatar { outline-color: Highlight; }
   .profile-sep { background: CanvasText; }
-  .profile-ring { forced-color-adjust: none; background: conic-gradient(Highlight calc(var(--ring) * 1%), GrayText 0); }
-  .profile-count { border-color: Canvas; background: Highlight; color: HighlightText; forced-color-adjust: none; }
+  .dl-chip__fill { stroke: Highlight; }
+  .dl-chip__track { stroke: GrayText; }
 }
 
 /* Where glass cannot be drawn, or is not wanted, the glass tokens turn solid (_tokens.css). */
@@ -554,8 +716,6 @@
 @keyframes mm-lift-out { to { opacity: 0; transform: translateY(-4px); } }
 @keyframes mm-drop-move { from { transform: translateY(-6px); } }
 @keyframes mm-lift-move { to { transform: translateY(-4px); } }
-@keyframes mm-ring-fill { from { --ring: 0; } }
-@keyframes mm-ring-empty { to { --ring: 0; } }
 /* A panel folding into the avatar: --fx, --fy and --fs are its way there, measured by nav.js. */
 @keyframes mm-fold { 0% { transform: none; opacity: 1; } 60% { opacity: 1; } 100% { transform: translate(var(--fx), var(--fy)) scale(var(--fs)); opacity: 0; } }
 @media (prefers-reduced-motion: no-preference) {
@@ -565,8 +725,6 @@
   /* Late by --dur-fast, with the name, so its outline does not stand empty before what it holds. */
   html.is-arriving .nav-glass .nav-end { animation: mm-fade-in var(--dur-slow) var(--dur-fast) var(--ease-out) backwards; }
   html.is-arriving .nav-glass .profile-ava .avatar { animation: mm-pop-in calc(var(--dur) * 1.5) var(--ease-spring, var(--ease-out)) backwards; }
-  html.is-arriving .nav-glass .profile-ring { animation: mm-ring-fill calc(var(--dur) * 1.5) var(--dur-fast) var(--ease-out) backwards; }
-  html.is-arriving .nav-glass .profile-count { animation: mm-pop-in var(--dur) calc(var(--dur) * 1.75) var(--ease-spring, var(--ease-out)) backwards; }
   html.is-arriving .nav-glass :is(.profile-btn-name, .profile-btn > .ico) { animation: mm-fade-in var(--dur) var(--dur-fast) var(--ease-out) backwards; }
   html.is-arriving .nav-glass .space-meter { animation: mm-fade-in var(--dur) var(--dur-fast) var(--ease-out) backwards; }
   /* The search field moves as one, but fades its glass and what is on it: glass under a fading
@@ -575,12 +733,11 @@
   html.is-arriving .nav-glass .watch-search::before,
   html.is-arriving .nav-glass .watch-search > * { animation: mm-fade-in var(--dur-slow) calc(var(--dur) * .5) var(--ease-out) backwards; }
 
-  /* The menu folds back into the avatar (a plain fade where the avatar is out of sight), the ring
-     empties, the badge and the picture shrink out, the name follows and the bar goes. */
+  /* The menu folds back into the avatar (a plain fade where the avatar is out of sight), the download
+     chip fades, the picture shrinks out, the name follows and the bar goes. */
   html.is-leaving .profile-menu[open] .profile-panel { transform-origin: 0 0; animation: mm-fold calc(var(--dur) * 1.5) calc(var(--dur) * .7) var(--ease-out) both; }
   html.is-leaving.is-leaving-flat .profile-menu[open] .profile-panel { animation: mm-out calc(var(--dur) * 1.5) calc(var(--dur) * .7) var(--ease-out) both; }
-  html.is-leaving .nav-glass .profile-count { animation: mm-pop-out var(--dur-fast) calc(var(--dur) * 1.9) var(--ease-out) both; }
-  html.is-leaving .nav-glass .profile-ring { animation: mm-ring-empty var(--dur-slow) calc(var(--dur) * 1.9) var(--ease-out) both, mm-out var(--dur-fast) calc(var(--dur) * 3) var(--ease-out) both; }
+  html.is-leaving .nav-glass .dl-chip-slot { animation: mm-out var(--dur-fast) calc(var(--dur) * 1.9) var(--ease-out) both; }
   html.is-leaving .nav-glass .profile-ava .avatar { animation: mm-pop-out var(--dur-slow) calc(var(--dur) * 2.35) var(--ease-out) both; }
   html.is-leaving .nav-glass :is(.profile-btn-name, .profile-btn > .ico) { animation: mm-out var(--dur) calc(var(--dur) * 2.8) var(--ease-out) both; }
   html.is-leaving .nav-glass .space-meter { animation: mm-out var(--dur) calc(var(--dur) * 2.5) var(--ease-out) both; }

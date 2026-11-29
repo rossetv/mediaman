@@ -1,5 +1,5 @@
 """What is downloading, short enough for every page to ask for: the Watch page's row and the
-header's ring.
+header's download chip.
 
 One answer is shared by everybody and held for a few seconds, since making one asks Radarr,
 Sonarr and NZBGet. What a service that does not answer had in hand stays as it last was, as

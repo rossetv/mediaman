@@ -1,5 +1,5 @@
 /* What is downloading, asked for once per tab for whoever shows it: the
- * Watch page's row and the header's ring. On MM.downloading:
+ * Watch page's row and the header's download chip. On MM.downloading:
  *
  *   subscribe(fn)  fn({ summary, items, outage, lost }) now, when something
  *                  is known, and on every answer; returns what ends it.
