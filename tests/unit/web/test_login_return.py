@@ -154,12 +154,12 @@ def test_a_session_that_ends_on_an_open_page_keeps_its_address_and_hash():
     href = urlsplit(_run(pathname="/", search="?view=list&q=a%26b", hash="#title=movie-1"))
 
     assert href.path == "/login"
-    assert parse_qs(href.query) == {"next": ["/?view=list&q=a%26b"]}
+    assert parse_qs(href.query) == {"out": ["expired"], "next": ["/?view=list&q=a%26b"]}
     assert href.fragment == "title=movie-1"
 
 
 def test_a_session_that_ends_on_the_landing_page_needs_no_address():
-    assert _run(pathname="/", search="", hash="") == "/login"
+    assert _run(pathname="/", search="", hash="") == "/login?out=expired"
 
 
 @pytest.mark.parametrize("pathname", ["/", "/watch/show/Caf%C3%A9"])
@@ -167,16 +167,18 @@ def test_a_page_that_is_refused_while_open_keeps_its_address_and_hash(pathname):
     href = urlsplit(_run(JUMP_HARNESS, pathname=pathname, search="?a=1%262", hash="#title=movie-1"))
 
     assert href.path == "/login"
-    assert parse_qs(href.query) == {"next": [pathname + "?a=1%262"]}
+    assert parse_qs(href.query) == {"out": ["expired"], "next": [pathname + "?a=1%262"]}
     assert href.fragment == "title=movie-1"
 
 
 def test_a_refused_page_keeps_no_address_that_would_read_as_another_host():
-    assert _run(JUMP_HARNESS, pathname="//evil.example/x", search="", hash="") == "/login"
+    assert (
+        _run(JUMP_HARNESS, pathname="//evil.example/x", search="", hash="") == "/login?out=expired"
+    )
 
 
 def test_the_rows_of_the_landing_page_need_no_address():
-    assert _run(JUMP_HARNESS, pathname="/", search="", hash="") == "/login"
+    assert _run(JUMP_HARNESS, pathname="/", search="", hash="") == "/login?out=expired"
 
 
 def test_the_rows_keep_a_page_holding_unsaved_edits_when_the_session_runs_out():

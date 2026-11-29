@@ -74,7 +74,7 @@ def test_an_expired_session_keeps_unsaved_edits_and_otherwise_signs_in_back_to_t
     out = _run("expired")
     assert out["edited"]["href"] == "/?you=settings/general"
     assert any("expired" in m for m in out["edited"]["said"])
-    assert out["clean"]["href"] == "/login?next=%2F%3Fyou%3Dsettings%2Fgeneral"
+    assert out["clean"]["href"] == "/login?out=expired&next=%2F%3Fyou%3Dsettings%2Fgeneral"
 
 
 def test_a_window_widened_with_a_section_open_brings_the_section_list_back_beside_it() -> None:
