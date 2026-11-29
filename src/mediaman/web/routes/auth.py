@@ -292,6 +292,6 @@ def logout(request: Request) -> Response:
         actor=username,
         ip=client_ip,
     )
-    redirect_response = RedirectResponse("/login", status_code=302)
+    redirect_response = RedirectResponse("/login?out=1", status_code=302)
     _clear_session_cookie(redirect_response, secure=secure)
     return redirect_response
