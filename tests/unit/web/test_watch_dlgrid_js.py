@@ -712,11 +712,20 @@ def test_a_ready_card_gets_its_play_once_the_library_catches_up(out) -> None:
 
 
 def test_a_ready_title_leaves_once_opened_and_stays_gone_after_a_reload(out) -> None:
-    assert out["readyOpened"] == {
-        "before": ["Harbour", "Cinder"],
-        "after": ["Cinder"],
-        "again": ["Cinder"],
-    }
+    got = out["readyOpened"]
+    assert (got["before"], got["after"], got["again"]) == (
+        ["Harbour", "Cinder"],
+        ["Cinder"],
+        ["Cinder"],
+    )
+
+
+def test_a_title_that_finishes_again_after_it_was_opened_is_ready_to_watch_again(out) -> None:
+    assert out["readyOpened"]["redone"] == ["Harbour", "Cinder"]
+
+
+def test_two_tabs_opening_different_titles_both_are_remembered(out) -> None:
+    assert out["readyOpened"]["kept"] == ["radarr:Cinder", "radarr:Harbour"]
 
 
 def test_a_ready_card_with_its_play_asks_no_more(out) -> None:

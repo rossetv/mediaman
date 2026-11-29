@@ -1100,9 +1100,9 @@ const scenarios = {
   // A ready title leaves the page once the person has opened or played it, and stays gone on a reload.
   async readyOpened() {
     const store = {};
-    const done = (t) => row(t, { state: 'ready', percent: 100, ready_seconds: 600, playable: true, ref: 'movie-' + t.length });
-    const page = async () => {
-      const p = load({ store, strip: [strip([done('Harbour'), done('Cinder')])], all: [all([])], preview: {} });
+    const done = (t, at) => row(t, { state: 'ready', percent: 100, ready_seconds: 600, playable: true, ref: 'movie-' + t.length, finished_at: at });
+    const page = async (harbourAt = 100) => {
+      const p = load({ store, strip: [strip([done('Harbour', harbourAt), done('Cinder', 100)])], all: [all([])], preview: {} });
       await p.step(1100);
       p.click(p.q('#elsewhere'));
       await p.step(400);
@@ -1115,7 +1115,16 @@ const scenarios = {
     await p.step(400);
     const after = titles(p);
     const again = titles(await page());
-    return { before, after, again };
+    // The same title finishing again later is on offer again.
+    const redone = titles(await page(500));
+    // Two tabs open at once, each opening another title: neither write takes the other's out.
+    Object.keys(store).forEach((k) => { delete store[k]; });
+    const one = await page();
+    const two = await page();
+    one.click(one.card('Harbour').querySelector('.dw__link'));
+    two.click(two.card('Cinder').querySelector('.dw__link'));
+    const kept = Object.keys(JSON.parse(store[Object.keys(store)[0]])).sort();
+    return { before, after, again, redone, kept };
   },
   // A card turns ready before the library has the title: its Play comes once the library does,
   // asked again at most every 10 s, and no more once it has one or the card has gone.

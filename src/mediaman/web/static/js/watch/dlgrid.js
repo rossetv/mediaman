@@ -425,19 +425,33 @@
     var who = document.querySelector('.profile-btn-name');
     return 'mm:dl-opened:' + (who ? who.textContent.trim() : '');
   })();
-  var opened = (function () {
+  /* { key: when it finished }: a title that downloads again finishes later, and is on offer again. */
+  function openedList() {
     try {
       var kept = JSON.parse(window.localStorage.getItem(openedKey));
-      return Array.isArray(kept) ? kept : [];
-    } catch (e) { return []; }
-  })();
+      return kept && typeof kept === 'object' && !Array.isArray(kept) ? kept : {};
+    } catch (e) { return {}; }
+  }
 
-  function wasOpened(key) { return opened.indexOf(key) >= 0; }
+  var opened = openedList();
 
-  function markOpened(key) {
-    if (!key || wasOpened(key)) return;
-    opened = opened.concat(key).slice(-100);
-    try { window.localStorage.setItem(openedKey, JSON.stringify(opened)); } catch (e) { /* not kept */ }
+  function finishedOf(item) {
+    var at = Number(item.finished_at);
+    return at > 0 && isFinite(at) ? at : 0;
+  }
+
+  function wasOpened(item) { return Object.prototype.hasOwnProperty.call(opened, item.key) && finishedOf(item) <= opened[item.key]; }
+
+  function markOpened(key, finished) {
+    if (!key) return;
+    // Read again, so that another tab's is not written over.
+    var all = openedList();
+    if (Object.prototype.hasOwnProperty.call(all, key) && all[key] >= finished) { opened = all; return; }
+    delete all[key];
+    all[key] = finished;
+    Object.keys(all).slice(0, -100).forEach(function (old) { delete all[old]; });
+    opened = all;
+    try { window.localStorage.setItem(openedKey, JSON.stringify(all)); } catch (e) { /* not kept */ }
     if (isOpen) draw();
   }
 
@@ -479,6 +493,7 @@
     var node = bigCard('ready:' + item.key, item);
     node.classList.add('dwx--ready');
     node.setAttribute('data-ready-key', item.key);
+    node.setAttribute('data-ready-at', String(finishedOf(item)));
     setSay(footOf(node).querySelector('.dwx__say'), ['', readyWords(item)], false);
     askPlay(node, item);
     return node;
@@ -787,7 +802,7 @@
     var data = last;
     var items = data ? (data.hero ? [data.hero] : []).concat(data.queue || []) : [];
     var upcoming = data && setUpIn(data) ? data.upcoming || [] : [];
-    var ready = watch.downloading.items().filter(function (item) { return item.state === 'ready' && item.playable !== false && !wasOpened(item.key); });
+    var ready = watch.downloading.items().filter(function (item) { return item.state === 'ready' && item.playable !== false && !wasOpened(item); });
     var waiting = !data && !lost;
     var held = skeletonsHeld();
     // Placeholders still growing out of the row land before the answer takes their place.
@@ -1384,7 +1399,7 @@
     }
     if (!dom || !dom.section.contains(e.target)) return;
     var done = e.target.closest('[data-ready-key]');
-    if (done && plainClick(e) && !e.target.closest('button')) markOpened(done.getAttribute('data-ready-key'));
+    if (done && plainClick(e) && !e.target.closest('button')) markOpened(done.getAttribute('data-ready-key'), Number(done.getAttribute('data-ready-at')) || 0);
     if (e.target.closest('[data-dl-back]') && plainClick(e)) {
       e.preventDefault();
       address.back('dl');
