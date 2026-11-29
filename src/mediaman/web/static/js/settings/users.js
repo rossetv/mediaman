@@ -185,10 +185,15 @@
 
       function isAdmin(user) { return user.role !== 'viewer'; }
 
+      // With no email the date says it alone, so the line fits beside the role and actions.
       function paintSub(user, sub) {
-        var emailPart = user.email ? user.email : 'No email';
         var joined = new Date(user.created_at || NaN);
-        sub.textContent = isNaN(joined) ? emailPart : emailPart + ' · joined ' + dayOf(joined);
+        if (isNaN(joined)) { sub.textContent = user.email || 'No email'; return; }
+        sub.textContent = user.email ? user.email + ' · ' : '';
+        var day = document.createElement('span');
+        day.className = 'usr-joined';
+        day.textContent = (user.email ? 'joined ' : 'Joined ') + dayOf(joined);
+        sub.appendChild(day);
       }
 
       function dayOf(date) {
