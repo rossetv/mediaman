@@ -172,10 +172,14 @@ def _start(
         quality = (
             ORIGINAL if copy else "best" if body.quality in ("auto", ORIGINAL) else body.quality
         )
-        # The sort the TV said it could not play, which picking Original has it try again.
+        # The sort the TV said it could not play, which picking Original has it try again:
+        # known whatever quality plays, as Original may be picked over any.
         failed = (
             tv_copy(item, replace(decodes, failed=frozenset()), level=level)
-            if copy is None and decodes is not None and body.quality == ORIGINAL and not pick.burn
+            if decodes is not None
+            and decodes.failed
+            and not pick.burn
+            and tv_copy(item, decodes, level=level) is None
             else None
         )
         # Said so that the person knows how to have it.
