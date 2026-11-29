@@ -1087,6 +1087,15 @@ def test_a_browser_that_starts_films_only_silent_plays_muted_and_the_next_key_br
     assert (out["muted"], out["note"]) == (False, "sk")
 
 
+def test_the_sound_note_goes_when_the_phone_unmutes_and_comes_back_for_a_next_film_that_starts_silent() -> (
+    None
+):
+    out = _run("hushedNotes")
+    assert out["first"] != "sk"
+    assert (out["afterMute"]["muted"], out["afterMute"]["note"]) == (False, "sk")
+    assert out["next"]["note"] != "sk" and out["next"]["text"] == "Press any key for sound"
+
+
 def test_steps_back_and_on_grow_as_they_are_held_and_start_at_10_s_again_after_a_pause() -> None:
     out = _run("strides")
     assert out["run"] == [10, 10, 10, 30, 30, 30, 30, 60, 60]

@@ -782,7 +782,7 @@
     else if (c.kind === 'pause') hold();
     else if (c.kind === 'seek') seekAsked(c.position_s);
     else if (c.kind === 'volume') setVolume(c.level);
-    else if (c.kind === 'mute') { video.muted = c.muted; hushed = false; }
+    else if (c.kind === 'mute') { unhush(); video.muted = c.muted; }
   }
 
   /* ── the video ── */
@@ -886,7 +886,10 @@
     if (overAt !== null) return;
     var promise = video.play();
     if (promise && promise.then) {
-      promise.then(null, function (e) {
+      promise.then(function () {
+        // A film that starts while the sound is still held back says so again.
+        if (mine === loaded) soundNote();
+      }, function (e) {
         if (mine !== loaded || !e || e.name !== 'NotAllowedError') return;
         if (video.muted) needsKey(); else silently(mine);
       });
