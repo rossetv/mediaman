@@ -1075,10 +1075,12 @@ def test_what_the_open_field_covers_can_have_the_focus() -> None:
         r"([^{}]*(?:space-meter|nav-end|brand)[^{}]*) \{([^}]*)\}", sheet.read_text()
     )
     hidden = [body for _, body in rules if "opacity: 0" in body]
-    assert len(hidden) == 2 and not [body for body in hidden if "visibility" in body]
+    # the wide open field's meter, a laptop's meter under the focused field, and the brand's glass
+    assert len(hidden) == 3 and not [body for body in hidden if "visibility" in body]
     # Faded, never hidden, and a pointer passes through the whole of each to the field.
     letting = {sel.strip() for sel, body in rules if "pointer-events: none" in body}
     assert ".wbar.is-wide-open .space-meter" in letting
+    assert ".wbar:has(> .watch-search.is-focus) > .nav-end > .space-meter" in letting
     assert ".wbar:has(> .watch-search.is-focus) > :is(.brand, .nav-end)" in letting
 
 
@@ -1340,7 +1342,7 @@ def test_a_chip_narrows_the_answer_and_pressed_again_gives_all_of_it_back() -> N
 
 def test_a_film_of_an_answer_queued_from_its_page_says_so_on_its_card() -> None:
     out = _run("askDownload")
-    assert out["before"] == [["Ready"], ["Download"]]
+    assert out["before"] == [["Ready"], []]
     assert out["queued"] == [["Ready"], ["Queued"]]
     # the card follows the page's word alone: nothing is read or posted for it
     assert out["calls"] == []
@@ -1659,7 +1661,7 @@ def test_an_answer_offers_no_download_of_a_kind_that_cannot_be_downloaded() -> N
     out = _run("askNoDownload")
     assert out["films"] == [["Ready", ""], "2 titles · 1 ready to watch"]
     assert out["shows"] == [
-        ["Ready", "", "Download"],
+        ["Ready", "", ""],
         "3 titles · 1 ready to watch, 1 to download",
     ]
 

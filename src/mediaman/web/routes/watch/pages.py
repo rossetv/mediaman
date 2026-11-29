@@ -1052,7 +1052,7 @@ def watch_page(
             "picks_on": picks_on,
             "asked_waiting": set_up and asked_waiting,
             # How many cards the Downloading row opens with, so their room is kept from the start.
-            "downloading_held": len(downloading["items"]) if downloading else 0,
+            "downloading_held": sum(i["mine"] for i in downloading["items"]) if downloading else 0,
             "dl_open": dl_open,
             "downloads_on": downloads_on["movie"] or downloads_on["show"],
             "downloading": listed,

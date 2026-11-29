@@ -700,19 +700,12 @@
     title.after(el('span', 'sr-only', 'AI pick'));
   }
 
-  /* A poster card as every row has, marked Ready or Download. */
-  function card(t, can) {
+  /* A poster card as every row has, marked Ready where it is held. */
+  function card(t) {
     var search = window.MMWatch.search;
     var node = isHeld(t) ? search.heldCard(Object.assign({}, t, { ref: refOf(t) }), true) : search.tmdbCard(t);
     if (t.in_library && t.kind === 'show' && t.season_count) {
       core.caption(node.querySelector('.watch-card__sub'), 'TV · ' + t.season_count + (t.season_count === 1 ? ' season' : ' seasons'));
-    }
-    var poster = node.querySelector('.watch-card__poster');
-    if (!isHeld(t) && can[t.kind] !== false && !poster.querySelector('.watch-badge--state')) {
-      var badge = el('span', 'watch-badge watch-badge--state watch-badge--get');
-      badge.appendChild(MM.dom.icon('i-arrow-down'));
-      badge.appendChild(document.createTextNode('Download'));
-      poster.appendChild(badge);
     }
     markPick(node, t);
     addWhy(node, t);
@@ -749,12 +742,12 @@
 
   /* The one grid: the picks, and while the AI looks, outlines where the rest will land, so nothing
      on the page moves when they come. A card drawn already stays, and is only given its why. */
-  function gridRows(item, phase, can) {
+  function gridRows(item, phase) {
     var shown = phase === 'thinking' || phase === 'answer' ? picks(item) : [];
     var rows = shown.map(function (t) {
       return {
         key: refOf(t), sig: JSON.stringify(t), keepFocus: true,
-        make: function () { return card(t, can); },
+        make: function () { return card(t); },
         update: function (node) { markPick(node, t); addWhy(node, t); }
       };
     });
@@ -809,8 +802,8 @@
     host.parentNode.insertBefore(status, host);
     var inside = host.appendChild(el('div', 'ask__in'));
     var v = { host: host, item: null, draw: draw, row: row, show: show, hide: hide };
-    var drawn = null; // what *inside* holds: { item, phase, shape, part, grid, head, ... }
     var can = opts.can || {};
+    var drawn = null; // what *inside* holds: { item, phase, shape, part, grid, head, ... }
     views.push(v);
 
     /* *inside* holds *nodes*, with *part*, the titles, among them. What stays is not taken off the
@@ -973,7 +966,7 @@
 
     function drawGrid(item) {
       if (!drawn || !drawn.grid) return;
-      window.MMWatch.search.glide(drawn.grid, gridRows(item, drawn.phase, can), null, STAGGER_MS);
+      window.MMWatch.search.glide(drawn.grid, gridRows(item, drawn.phase), null, STAGGER_MS);
     }
 
     /* One quiet line where the answer would be: why there is none, and the way on. */

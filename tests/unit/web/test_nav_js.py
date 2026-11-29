@@ -28,7 +28,7 @@ def test_the_avatar_opens_the_menu_on_its_first_item_and_closes_it_again() -> No
         "open": True,
         "expanded": "true",
         "focused": "account",
-        "inert": ["already-inert"],
+        "inert": ["dl-pop", "already-inert"],
     }
     assert out["closed"] == {"open": False, "expanded": "false", "focused": "button"}
 
@@ -89,13 +89,13 @@ def test_a_press_outside_focus_leaving_back_and_a_followed_link_close_the_menu()
 def test_the_phone_sheet_holds_the_page_still_and_out_of_reach_until_it_closes() -> None:
     out = _run("sheet")
     assert out["held"] == {
-        "inert": ["top", "main", "already-inert"],
+        "inert": ["top", "dl-pop", "main", "already-inert"],
         "scrolls": False,
         "focused": "account",
     }
     assert out["freed"] == {
         "open": False,
-        "inert": ["profile-menu", "already-inert"],
+        "inert": ["profile-menu", "dl-pop", "already-inert"],
         "scrolls": True,
         "focused": "button",
     }
@@ -105,16 +105,16 @@ def test_a_dialog_over_the_phone_sheet_keeps_the_page_out_of_reach_as_the_sheet_
     assert _run("dialogOverSheet") == {
         "over": {
             "open": False,
-            "inert": ["top", "profile-menu", "main", "already-inert"],
+            "inert": ["top", "profile-menu", "dl-pop", "main", "already-inert"],
         },
-        "freed": ["already-inert"],
+        "freed": ["dl-pop", "already-inert"],
     }
 
 
 def test_the_phone_sheet_has_a_button_that_closes_it() -> None:
     assert _run("closeButton") == {
         "open": False,
-        "inert": ["profile-menu", "already-inert"],
+        "inert": ["profile-menu", "dl-pop", "already-inert"],
         "scrolls": True,
         "focused": "button",
     }
@@ -129,7 +129,7 @@ def test_giving_the_focus_back_to_a_button_in_the_bar_never_scrolls_the_page() -
 def test_outgrowing_the_phone_layout_closes_the_sheet_and_gives_the_avatar_the_focus() -> None:
     assert _run("resize") == {
         "open": False,
-        "inert": ["profile-menu", "already-inert"],
+        "inert": ["profile-menu", "dl-pop", "already-inert"],
         "scrolls": True,
         "focused": "button",
     }
@@ -164,43 +164,6 @@ def test_with_reduced_motion_nothing_in_the_menu_is_still_hidden_when_it_takes_t
     assert any(".profile-menu *" in head for head in still)
 
 
-def test_the_ring_and_the_count_say_how_what_is_downloading_stands_with_no_note_in_the_menu() -> (
-    None
-):
-    out = _run("downloads")
-    name = "Profile menu, robin"
-    assert out["none"] == {"name": name, "ring": [], "count": None}
-    told = {
-        key: (o["name"].removeprefix(name), o["ring"], o["filled"], o["count"])
-        for key, o in out.items()
-        if key not in ("none", "over")
-    }
-    assert told == {
-        "one": (", 1 downloading", ["is-on"], 42, None),
-        "many": (", 4 in progress", ["is-on"], 40, None),
-        "mixed": (", 1 ready to watch", ["is-on"], 57, "1"),
-        "ready": (", 1 ready to watch", ["is-on", "is-ready"], 100, "1"),
-        "waiting": (", 3 waiting to download", ["is-on", "is-waiting"], 6, None),
-        # What it last was is not told as what it is.
-        "lost": (", downloads not updating", ["is-on", "is-lost"], 57, None),
-        "found": (", 4 in progress", ["is-on"], 40, None),
-        # once seen, what is ready is no longer told: it stays a day, and the ring is for what is new
-        "seenMixed": (", 3 in progress", ["is-on"], 57, None),
-        "seenDownloading": (", 1 downloading", ["is-on"], 30, None),
-        "seenWaiting": (", 1 waiting to download", ["is-on", "is-waiting"], 6, None),
-    }
-    # nothing is left once the last one has gone
-    over = out["over"]
-    assert (over["name"], over["count"]) == (name, None)
-    assert "is-on" not in over["ring"]
-
-
-def test_the_label_counts_only_the_ready_titles_downloading_lists_that_are_new() -> None:
-    out = _run("cappedReady")
-    assert out["mixed"].endswith(", 1 downloading")
-    assert out["ready"] == "Profile menu, robin"
-
-
 def test_on_watch_the_profile_button_opens_the_pane_and_never_the_menu() -> None:
     assert _run("onWatch") == {
         "went": ["profile"],
@@ -227,10 +190,6 @@ def test_the_second_tap_of_a_double_tap_on_the_picture_presses_nothing_in_the_sh
         "desktop": False,
         "open": True,
     }
-
-
-def test_a_ring_that_comes_back_does_not_sweep_round_from_where_it_last_stood() -> None:
-    assert _run("ringComesBack") == {"eased": [False, True, False, True], "left": False}
 
 
 def test_the_phone_sheet_stands_clear_of_the_home_bar_and_the_top_of_the_screen() -> None:
@@ -297,99 +256,183 @@ def test_the_page_is_marked_while_the_focus_is_in_the_bar_and_only_then() -> Non
     assert _run("barFocus") == [True, True, False, False, False, True]
 
 
-def test_the_ring_is_a_link_of_its_own_beside_the_face_while_something_downloads() -> None:
-    out = _run("ringLink")
-    sibling = {"tag": "a", "inButton": False, "sibling": True, "href": "/?dl=1"}
-    # off, there is only the profile button
-    assert out["off"]["hidden"] is True
-    assert {**out["on"], "label": None, "hidden": None} == {
-        **sibling,
-        "label": None,
-        "hidden": None,
+def test_the_chip_shows_only_while_one_of_the_person_s_own_is_on_its_way() -> None:
+    out = _run("chip")
+    # somebody else's download, or an answer that marks nothing as anybody's, shows no chip
+    for off in ("theirsOnly", "readyOnly", "oldAnswer"):
+        assert (out[off]["on"], out[off]["tab"]) == (False, -1)
+    one = out["one"]
+    assert (one["on"], one["kind"], one["tab"], one["fill"]) == (True, "dl", 0, "40")
+    # it opens to the chip's own width, so the bar eases aside
+    assert one["width"] == "20px"
+    assert out["two"]["fill"] == "50"
+    assert out["looking"]["kind"] == "look"
+    # downloading wins over searching when both are on their way
+    assert out["both"]["kind"] == "dl"
+    # a queued one is not drawn as begun
+    assert (out["queued"]["kind"], out["queued"]["fill"]) == ("dl", "0")
+
+
+def test_the_chip_s_icon_has_its_words_in_its_label_and_tooltip() -> None:
+    out = _run("chip")
+    assert out["one"]["title"] == "Downloading Ta, 40%"
+    assert out["one"]["label"] == "Downloading Ta, 40%. Your downloads"
+    assert out["two"]["title"] == "Downloading 2 of yours, 50%"
+    assert out["queued"]["title"] == "Waiting to download Ta"
+    assert out["looking"]["title"] == "Searching for Tc, no copy found yet"
+    assert out["both"]["title"].endswith("; still searching for 1")
+    assert out["theirsOnly"]["label"] is None
+
+
+def test_the_chip_opens_a_list_of_the_person_s_own_alone() -> None:
+    out = _run("pop")
+    assert out["opened"] == {
+        "open": True,
+        "inert": False,
+        "expanded": "true",
+        "focused": "dl-pop__item",
     }
-    assert out["on"]["hidden"] is False
-    assert out["on"]["label"] == "Downloading, 89%"
-    assert out["waiting"] == "2 waiting to download"
-    assert out["ready"] == "2 ready to watch"
-    assert out["lost"] == "Downloads not updating"
-    assert out["focused"] is True
-    assert out["gone"] is True
+    assert out["rows"] == [
+        {"text": "Dune40% · 18 min left", "href": "/#title=tmdb-movie-1"},
+        # an address off this site is never followed
+        {"text": "Past LivesSearching… no copy found yet", "href": "/?dl=1"},
+        {"text": "ArrivalReady to watchPlay", "href": "/watch/movie/9"},
+    ]
 
 
-def test_a_tap_on_the_face_opens_the_pane_and_a_tap_on_the_ring_leaves_it_to_the_link() -> None:
-    out = _run("ringLink")
-    assert out["face"] == ["profile"]
-    assert out["menuAfterFace"] is False
-    # the link's own press is not taken by the menu or the pane
-    assert out["ring"] == []
-    assert out["ringPrevented"] is False
+def test_the_list_closes_on_escape_a_press_outside_and_once_nothing_of_theirs_is_left() -> None:
+    out = _run("pop")
+    closed = {"open": False, "inert": True, "expanded": "false"}
+    assert out["escaped"] == {**closed, "focused": "chip"}
+    assert {k: out["outside"][k] for k in closed} == closed
+    assert {k: out["nothingMine"][k] for k in closed} == closed
 
 
-def test_the_ring_link_covers_the_ring_and_a_thumb_s_width_but_leaves_the_face_to_its_button() -> (
-    None
-):
+def test_one_of_theirs_that_becomes_ready_is_told_by_the_chip_and_a_toast_offering_play() -> None:
+    out = _run("readyMoment")
+    # nothing is told of what was ready already, or of somebody else's
+    assert out["firstReady"] == {"kind": None, "toasts": 0}
+    assert out["theirs"] == 0
+    assert out["moment"] == {
+        "kind": "ready",
+        "name": "Dune",
+        "label": "Dune is ready to watch. Your downloads",
+        "toast": [["Dune is ready", "Play"]],
+    }
+    # the chip's Play and the toast's open the title, not the list
+    assert out["played"] == ["/#title=tmdb-movie-1"]
+    assert out["popAfterPlay"] is False
+    assert out["toastPlayed"] == ["/#title=tmdb-movie-1"] * 2
+    # after a while the chip goes, with nothing else of theirs on its way
+    assert out["after"] == {"kind": None, "on": False}
+
+
+def test_the_ready_toast_shows_the_poster_when_they_asked_and_closes() -> None:
+    out = _run("readyMoment")
+    assert out["toastDrawn"] == {
+        "poster": "/api/watch/img/tmdb/w342/p.jpg",
+        "asked": "You asked for it on Wednesday",
+        "close": "Close",
+        # Play as the chip's, its icon before the word
+        "play": ["svg", "Play"],
+    }
+    assert out["closed"] is True
+
+
+def test_the_ready_toast_has_no_coloured_edge_of_its_own() -> None:
+    rule = re.search(r"\n\.ui-toast\.ui-toast--ready\s*\{([^}]*)\}", NAV_CSS.read_text()).group(1)  # type: ignore[union-attr]
+    # over the success toast's green edge and tint
+    assert "border-left: 1px solid var(--g-edge)" in rule and "background-image: none" in rule
+
+
+def test_on_a_phone_the_ready_chip_is_its_tick_and_the_meter_keeps_its_figure() -> None:
     css = NAV_CSS.read_text()
-    rule = re.search(r"\.profile-dl\s*\{([^}]*)\}", css).group(1)
-    assert "width: 44px" in rule and "height: 44px" in rule
-    # a ring-shaped area: the picture inside it is still the profile button's
-    assert "clip-path: path(evenodd" in rule
+    phone = css[css.index("/* Ready, on a phone:") :]
+    phone = phone[: phone.index("\n}\n")]
+    assert ".dl-chip__said," in phone
+    shown = re.search(r"\.space-meter > \.space-meter__free \{([^}]*)\}", phone).group(1)  # type: ignore[union-attr]
+    assert "display: inline" in shown
+    hidden = re.search(r"([^{}]*)\{ display: none; \}\s*$", phone).group(1)  # type: ignore[union-attr]
+    assert ".space-meter__bar" in hidden and ".space-meter__free" not in hidden
 
 
-def test_the_number_counts_only_what_is_ready_and_not_yet_seen() -> None:
+def test_the_ready_toast_says_by_the_day_when_they_asked() -> None:
+    # just after midnight: ten minutes before was yesterday; within the week its day's name
+    assert _run("askedDays") == [
+        "You asked for it today",
+        "You asked for it yesterday",
+        "You asked for it on Monday",
+        "You asked for it on 13 November",
+        None,
+    ]
+
+
+def test_a_chip_that_goes_with_its_phone_sheet_open_hands_the_focus_to_the_profile_button() -> None:
+    assert _run("chipGoesFromTheSheet") == {
+        "opened": {"open": True, "inert": True},
+        "open": False,
+        "pageInert": False,
+        "focused": "button",
+    }
+
+
+def test_a_chip_that_goes_while_focused_hands_the_focus_to_the_profile_button() -> None:
+    assert _run("chipGoesWithFocus") == {
+        "fromChip": "button",
+        "listOpen": True,
+        "fromList": "button",
+        # focus elsewhere on the page stays where it is
+        "elsewhere": "elsewhere",
+    }
+
+
+def test_the_menu_counts_only_the_person_s_own_ready_titles_not_yet_seen() -> None:
     out = _run("unseen")
-    # two of three are new; one only added to the library and one downloading are not counted
-    assert out["first"]["count"] == "2"
-    assert out["first"]["badge"] == "2 ready to watch"
-    assert out["first"]["ring"] == "2 ready to watch"
-    assert out["first"]["name"].endswith(", 2 ready to watch")
-    assert out["first"]["menu"] == "2 ready to watch"
+    # two of three are new; one only added to the library, one downloading and one of
+    # somebody else's are not counted
+    assert out["first"] == {
+        "name": "Profile menu, robin, 2 ready to watch",
+        "menu": "2 ready to watch",
+    }
     # what is no longer ready is forgotten
     assert out["pruned"] == ["radarr::1"]
 
 
 def test_opening_a_title_or_seeing_it_in_downloading_takes_it_off_the_count() -> None:
     out = _run("unseen")
-    assert out["opened"]["count"] == "1"
-    shown = out["shown"]
-    assert (shown["count"], shown["menu"]) == (None, None)
-    # with nothing new, the ring tells what still downloads
-    assert shown["ring"] == "Downloading, 50%"
+    assert out["opened"]["menu"] == "1 ready to watch"
+    assert out["shown"] == {"name": "Profile menu, robin", "menu": None}
     assert out["kept"] == ["radarr::1", "radarr::2", "radarr::3"]
-    assert out["newTab"] is False
 
 
 def test_what_one_person_has_seen_leaves_the_count_of_another_on_the_same_browser() -> None:
-    assert _run("unseen")["otherPerson"] == "3"
-
-
-def test_ready_titles_the_strip_does_not_list_are_never_counted() -> None:
-    out = _run("unlisted")
-    assert out["count"] is None
-    assert out["name"] == "Profile menu, robin"
+    assert _run("unseen")["otherPerson"] == "3 ready to watch"
 
 
 def test_a_browser_that_refuses_its_storage_still_counts_and_forgets_what_was_seen() -> None:
-    assert _run("noStorage") == {"first": "2", "seen": "1"}
-
-
-def test_a_tap_on_the_number_follows_the_ring_s_link_and_opens_no_menu() -> None:
-    assert _run("badgeTap") == {"followed": ["/?dl=1"], "went": [], "open": False}
+    assert _run("noStorage") == {"first": "2 ready to watch", "seen": "1 ready to watch"}
 
 
 def test_the_menu_line_of_what_is_ready_is_reached_only_while_it_shows() -> None:
     assert _run("readyKeys") == {"hidden": "account", "shown": "profile-ready", "href": "/?dl=1"}
 
 
-def test_the_number_scales_out_on_the_exit_curve_and_only_fades_with_reduced_motion() -> None:
+def test_the_chip_eases_in_on_its_width_and_with_reduced_motion_only_fades() -> None:
     css = NAV_CSS.read_text()
-    rest = re.search(r"\n\.profile-count\s*\{([^}]*)\}", css).group(1)
-    assert "scale(0)" in rest
-    assert "transform var(--dur) var(--ease-exit)" in rest
+    rest = re.search(r"\n\.dl-chip-slot\s*\{([^}]*)\}", css).group(1)  # type: ignore[union-attr]
+    assert "width: 0" in rest and "opacity: 0" in rest
+    assert "width var(--dur) var(--ease-out)" in rest
     calm = css[css.index("@media (prefers-reduced-motion: reduce)") :]
     calm = calm[: calm.index("\n}\n")]
-    # the same whether it comes or goes
-    rule = re.search(r"\.profile-count,\s*\.profile-count\.is-on\s*\{([^}]*)\}", calm).group(1)
-    assert "transform: none" in rule and "opacity var(--dur)" in rule
+    rule = re.search(r"\n  \.dl-chip-slot\s*\{([^}]*)\}", calm).group(1)  # type: ignore[union-attr]
+    assert "width" not in rule and "opacity var(--dur)" in rule
+    # the searching arc stands still
+    assert re.search(r"\.dl-chip\.is-look \.dl-chip__fill,[^{]*\{\s*animation: none", calm)
+
+
+def test_a_long_name_on_the_profile_button_is_cut_short() -> None:
+    rule = re.search(r"\n\.profile-btn-name\s*\{([^}]*)\}", NAV_CSS.read_text()).group(1)  # type: ignore[union-attr]
+    assert "max-width: 14ch" in rule and "text-overflow: ellipsis" in rule
 
 
 SIGNED_OUT = "/login?out=1"
