@@ -2724,9 +2724,10 @@
   /* A step of the volume from the keys, shown on the slider for a moment even where it has no room. */
   var nudgeTimer = null;
   function stepVolume(delta) {
-    var level = Math.round(((video.muted ? 0 : video.volume) + delta) * 100) / 100;
-    video.volume = Math.min(1, Math.max(0, level));
-    video.muted = false;
+    var level = Math.min(1, Math.max(0, Math.round((video.volume + delta) * 100) / 100));
+    video.volume = level;
+    /* Muted, the step starts from the level that was set aside; nothing shows as unmuted at 0. */
+    video.muted = level === 0;
     var control = els.volume.parentNode;
     control.classList.add('is-nudged');
     clearTimeout(nudgeTimer);
@@ -3068,7 +3069,9 @@
       else if (shown(els.keys)) hideKeys();
       else if (skipCount) keepSkip();
       else if (shown(els.rate) && (!upnextOpen() || els.rate.contains(document.activeElement))) endRating();
-      else hideUpnext();
+      else if (upnextOpen()) hideUpnext();
+      /* Full screen ends by the browser's own Escape; outside it, Escape is the Back arrow. */
+      else if (!fullscreenElement()) stepBack(false);
       return;
     }
     if (menuOpen()) {
@@ -4004,16 +4007,24 @@
   root.addEventListener('click', function (e) {
     var link = e.target.closest('[data-back]');
     if (!link || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    stepBack(e);
+  });
+
+  /* What the Back arrow does: *e* is its click, or false where a key asks for the same. */
+  function stepBack(e) {
     dropRating();
     if (stopsOnLeaving()) {
-      e.preventDefault();
+      if (e) e.preventDefault();
       els.leaveCard.showModal();
       return;
     }
-    if (cameFrom !== backHref) return;
-    e.preventDefault();
+    if (cameFrom !== backHref) {
+      if (!e) window.location.href = backHref;
+      return;
+    }
+    if (e) e.preventDefault();
     goBack();
-  });
+  }
 
   /* ---- playing elsewhere ----------------------------------------------- */
 
