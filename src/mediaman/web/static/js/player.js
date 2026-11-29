@@ -195,6 +195,7 @@
     quiet: 'It’s back, but hasn’t said what it plays. If it does within 10 minutes, it carries on by itself.',
   };
   var NOTE_QUALITY = 'Original sends the picture as it is where the TV can play it, else converts it. Converted is smoother on weak Wi-Fi, up to 1080p. Changing quality restarts the picture where you are.';
+  var NOTE_TOO_BIG = 'Too big to level the sound — turn off Reduce loud sounds for Original.';
   var CAST_URL = '/api/cast/stream';
   /* What a TV can be given, as rows of the quality menu; a Chromecast is never given the original. */
   var TV_ROWS = [
@@ -405,6 +406,7 @@
   var countdownTimer = null; // runs while the next-episode card counts down
   var quality = readSetting(QUALITY_KEY) || 'original';   // the person's choice
   var offered = null;        // whether the last start offered the title's original; null before one said
+  var originalWhy = null;    // why the last start offered no original, where the person can change it
   var playOn = MM.playOn;    // the sheet, where the page has it
   var away = null;           // {way, play} while a way plays the title, {tv} while a TV does
   var attempt = null;        // a start elsewhere by a way: {way, wanted, opened}
@@ -617,6 +619,7 @@
       list.appendChild(btn);
     });
     if (away) addNote(els.qualityMenu, NOTE_QUALITY);
+    else if (originalWhy === 'too_big_to_level') addNote(els.qualityMenu, NOTE_TOO_BIG);
     if (showHref) addAutoplayRow();
     showQuality();
     fadeEnds(list);
@@ -774,10 +777,14 @@
   /* What the server's answer to a start says about the qualities. */
   function takeQualities(data) {
     playing = data.quality || asked();
-    if (!away) offered = (data.qualities || []).some(function (r) { return r.kind === 'original'; });
+    var why = originalWhy;
+    if (!away) {
+      offered = (data.qualities || []).some(function (r) { return r.kind === 'original'; });
+      originalWhy = data.original_why || null;
+    }
     if (asked() === 'auto' && wants() === 'auto') autoTop = playing;
     if (data.qualities && data.qualities.length &&
-        JSON.stringify(data.qualities) !== JSON.stringify(rows)) {
+        (JSON.stringify(data.qualities) !== JSON.stringify(rows) || why !== originalWhy)) {
       rows = data.qualities;
       buildQualityMenu();
     } else {

@@ -92,11 +92,10 @@ def test_original_comes_first_once_plex_says_it_copies_the_video():
         (None, False),
         (_media(plain=False), False),
         (_media(3840, 2160), False),
-        (_media(kbps=20001), False),
         (_media(kbps=None), False),
         (_media(), True),
     ],
-    ids=["no media", "not plain h264", "4K", "too high a bitrate", "no bitrate", "subtitle chosen"],
+    ids=["no media", "not plain h264", "4K", "no bitrate", "subtitle chosen"],
 )
 def test_original_is_not_offered_for(media, subtitle):
     item = _item(media, subtitle=subtitle)
@@ -197,8 +196,11 @@ UHD = {"width": 3840, "height": 2160}
             False,
             ("mpegts", "hevc-10-hdr"),
         ),
-        # Segments of a copy are held whole: a bitrate past the cap is converted.
-        (_video(kbps=20001), EVERYTHING, False, None),
+        # A levelled segment is held whole: past what fits, the sound of a copy cannot be levelled.
+        (_video(**UHD, kbps=80000), EVERYTHING, False, ("mpegts", "hevc-4k")),
+        (_video(**UHD, kbps=80000), EVERYTHING, True, ("mpegts", "hevc-4k")),
+        (_video(**UHD, kbps=81000), EVERYTHING, True, None),
+        (_video(**UHD, kbps=200000), EVERYTHING, False, ("mpegts", "hevc-4k")),
         (_video("av1"), EVERYTHING, False, None),
         (_item(None), EVERYTHING, False, None),
     ],
@@ -212,3 +214,10 @@ def test_a_sort_of_video_that_did_not_play_on_the_tv_is_not_sent_as_it_is_again(
     failed = Decodes(hevc_ts=True, failed=frozenset({"hevc"}))
     assert tv_copy(_video(), failed, level=False) is None
     assert tv_copy(_video("h264"), failed, level=False) is not None
+
+
+def test_an_original_too_big_to_level_is_not_offered_while_sound_is_levelled():
+    item = _item(_media(kbps=90000))
+    assert "original" in _ids(item.media, original=True)
+    assert "original" not in [r["id"] for r in quality_rows(item, original=True, level=True)]
+    assert may_copy(item) and not may_copy(item, level=True)

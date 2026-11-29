@@ -1606,7 +1606,10 @@
       var rows = cast && !what.quality ? [] : QUALITIES.filter(function (q) { return !cast || q[0] !== 'original'; }).map(function (q) {
         var on = (what.quality || (cast ? 'auto' : 'original')) === q[0];
         // Null once the stream has started without its video as it is.
-        var side = on && q[0] === 'original' && what.copied === null ? 'Converted for this TV' : q[2];
+        var side = q[2];
+        if (on && q[0] === 'original' && what.copied === null) {
+          side = what.original_why === 'too_big_to_level' ? 'Too big to level the sound — turn off Reduce loud sounds for Original' : 'Converted for this TV';
+        }
         return [q[1], side, on, function () { if (!on && steers) start({ kind: 'quality', quality: q[0] }); }];
       });
       return { title: 'More', group: rows.length ? 'Quality on ' + name() : '', rows: rows, stack: true, dead: !steers,

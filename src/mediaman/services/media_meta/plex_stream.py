@@ -53,7 +53,11 @@ from mediaman.services.infra.http.streaming import (
 )
 from mediaman.services.media_meta import held_selections
 from mediaman.services.media_meta.plex_level import Leveller
-from mediaman.services.media_meta.plex_quality import ORIGINAL, QUALITY_PRESETS
+from mediaman.services.media_meta.plex_quality import (
+    LEVELLED_SEGMENT_MAX_BYTES,
+    ORIGINAL,
+    QUALITY_PRESETS,
+)
 from mediaman.services.media_meta.plex_watch import (
     _RATING_KEY_RE,
     PlexError,
@@ -89,6 +93,10 @@ _ADD_POLL_SECONDS = 1.0
 REAP_PING_BUDGET_SECONDS = 60.0
 SHUTDOWN_BUDGET_SECONDS = 5.0
 _SEGMENT_MAX_BYTES = 32 * 1024 * 1024
+_SEGMENT_CHUNK_BYTES = 256 * 1024
+# A levelled original's segment is held twice over, as Plex sent it and as levelled: two at once
+# take 384 MiB, which the container's 1 GiB has room for beside the rest.
+MAX_LEVELLED_ORIGINAL_READS = 2
 _PLAYLIST_MAX_BYTES = 4 * 1024 * 1024
 #: How long a segment read waits for the segment before it to be levelled, to warm up from it.
 WARM_UP_WAIT_SECONDS = 2.0
@@ -568,6 +576,7 @@ class StreamManager:
         self._lock = threading.Lock()
         # Wakes a segment read waiting for the segment before it to be levelled.
         self._levelled = threading.Condition(self._lock)
+        self._levelled_originals = threading.BoundedSemaphore(MAX_LEVELLED_ORIGINAL_READS)
         self._streams: dict[str, _Stream] = {}
         # Plex session ids handed out and not yet stopped, including ones whose Plex session is
         # still opening and so not yet in ``_streams``; the startup tidy must leave them alone.
@@ -944,11 +953,13 @@ class StreamManager:
         with self._lock:
             self._reads.discard(read)
 
-    def segment(self, read: SegmentRead, name: str) -> tuple[bytes, str]:
-        """Fetch one segment whole and return ``(body, content_type)``.
+    def segment(self, read: SegmentRead, name: str) -> tuple[Iterator[bytes], str]:
+        """Open one segment and return ``(body, content_type)``.
 
-        Raises ``ValueError`` for a name that is not a plain segment file name, and
-        ``StreamGone`` once the stream ends or the read is cancelled.
+        One whose sound is levelled is read whole first; any other is passed on as Plex sends it.
+        Raises ``ValueError`` for a name that is not a plain segment file name, ``StreamGone``
+        once the stream ends or the read is cancelled, and ``TooManyReads`` while as many
+        levelled originals are being read as there is room for.
         """
         content_type = segment_type(name)
         stream = self._touch(read.stream_id, read.user, read=True, by_tv=read.by_tv)
@@ -961,22 +972,66 @@ class StreamManager:
                 raise StreamGone("the segment is no longer wanted")
 
         still_wanted()
-        _reading.read = read
+        deadline = self._clock() + SEGMENT_DEADLINE_SECONDS
+        levels = name.endswith(".ts") and stream.loud == "on" and self._leveller is not None
+        if not levels:
+            _reading.read = read
+            try:
+                response, go_on = self._send(
+                    base, token, path, op="segment", deadline=deadline, check=still_wanted
+                )
+            finally:
+                _reading.read = None
+            return self._chunks(response, go_on, still_wanted), content_type
+        big = stream.quality == ORIGINAL
+        if big:
+            self._wait_for_room()
         try:
-            body = self._get(
-                base,
-                token,
-                path,
-                op="segment",
-                max_bytes=_SEGMENT_MAX_BYTES,
-                deadline=self._clock() + SEGMENT_DEADLINE_SECONDS,
-                check=still_wanted,
-            )
+            _reading.read = read
+            try:
+                body = self._get(
+                    base,
+                    token,
+                    path,
+                    op="segment",
+                    max_bytes=LEVELLED_SEGMENT_MAX_BYTES if big else _SEGMENT_MAX_BYTES,
+                    deadline=deadline,
+                    check=still_wanted,
+                )
+            finally:
+                _reading.read = None
+            return iter([self._level(stream, read, int(name[:-3]), body)]), content_type
         finally:
-            _reading.read = None
-        if name.endswith(".ts"):
-            body = self._level(stream, read, int(name[:-3]), body)
-        return body, content_type
+            if big:
+                self._levelled_originals.release()
+
+    def _wait_for_room(self) -> None:
+        """Wait a while for room to read a levelled original's segment; ``TooManyReads`` else."""
+        if not self._levelled_originals.acquire(timeout=WARM_UP_WAIT_SECONDS):
+            raise TooManyReads("too many levelled segments are being read")
+
+    @staticmethod
+    def _chunks(
+        response: requests.Response, go_on: Callable[[], None], still_wanted: Callable[[], None]
+    ) -> Iterator[bytes]:
+        """*response*'s body as it comes, closed once read or given up."""
+        failure = ""
+        try:
+            encoding = (response.headers.get("Content-Encoding", "") or "").strip().lower()
+            if encoding and encoding != "identity":
+                logger.warning("plex_stream: segment got an encoded body")
+                raise PlexUnavailable("Plex sent an unusable response")
+            for chunk in _CheckedBody(response, go_on).iter_content(_SEGMENT_CHUNK_BYTES):
+                if chunk:
+                    yield chunk
+        except requests.RequestException as exc:
+            failure = type(exc).__name__
+        finally:
+            response.close()
+        if failure:
+            still_wanted()
+            logger.warning("plex_stream: segment could not reach Plex (%s)", failure)
+            raise PlexUnavailable("Plex could not be reached")
 
     def _level(self, stream: _Stream, read: SegmentRead, number: int, body: bytes) -> bytes:
         """Segment *number* of *stream*, *body* as Plex sent it, levelled where the stream is.
@@ -1825,22 +1880,22 @@ class StreamManager:
         finally:
             _reading.read = read
 
-    def _get(
+    def _send(
         self,
         base: str,
         token: str,
         path: str,
         *,
         op: str,
-        max_bytes: int,
         params: Mapping[str, str] | None = None,
         extra_headers: Mapping[str, str] | None = None,
         timeout: tuple[float, float] = _TIMEOUT,
         deadline: float | None = None,
         check: Callable[[], None] = lambda: None,
         method: str = "GET",
-    ) -> bytes:
-        """Ask for *path* on Plex with the token in a header only, inside a DNS pin, body capped.
+    ) -> tuple[requests.Response, Callable[[], None]]:
+        """Ask for *path* on Plex with the token in a header only, inside a DNS pin; return the
+        answer, its body unread, and what to run before each chunk of it.
 
         With a *deadline* (on the manager's clock) the call is refused once it has passed, and
         its timeouts never run beyond it, nor the reading of the body. *check* runs before each
@@ -1893,21 +1948,61 @@ class StreamManager:
                     allow_redirects=False,
                     timeout=timeout,
                 )
-                try:
-                    if response.status_code != 200:
-                        logger.warning("plex_stream: %s answered HTTP %s", op, response.status_code)
-                        raise _Answered(f"Plex answered HTTP {response.status_code}")
-                    body = cast(requests.Response, _CheckedBody(response, go_on))
-                    return _read_capped(body, max_bytes)
-                finally:
-                    response.close()
+        except requests.RequestException as exc:
+            failure = type(exc).__name__
+        else:
+            if response.status_code == 200:
+                return response, go_on
+            response.close()
+            logger.warning("plex_stream: %s answered HTTP %s", op, response.status_code)
+            raise _Answered(f"Plex answered HTTP {response.status_code}")
+        # Outside the handler, so that what is raised here does not hold the requests error.
+        still_wanted()
+        logger.warning("plex_stream: %s could not reach Plex (%s)", op, failure)
+        raise PlexUnavailable("Plex could not be reached")
+
+    def _get(
+        self,
+        base: str,
+        token: str,
+        path: str,
+        *,
+        op: str,
+        max_bytes: int,
+        params: Mapping[str, str] | None = None,
+        extra_headers: Mapping[str, str] | None = None,
+        timeout: tuple[float, float] = _TIMEOUT,
+        deadline: float | None = None,
+        check: Callable[[], None] = lambda: None,
+        method: str = "GET",
+    ) -> bytes:
+        """As ``_send``, with the body read whole, up to *max_bytes*."""
+        response, go_on = self._send(
+            base,
+            token,
+            path,
+            op=op,
+            params=params,
+            extra_headers=extra_headers,
+            timeout=timeout,
+            deadline=deadline,
+            check=check,
+            method=method,
+        )
+        try:
+            try:
+                return _read_capped(
+                    cast(requests.Response, _CheckedBody(response, go_on)), max_bytes
+                )
+            finally:
+                response.close()
         except requests.RequestException as exc:
             failure = type(exc).__name__
         except (_SizeCapExceeded, _ContentTypeMismatch):
             logger.warning("plex_stream: %s got an oversized or encoded body", op)
             raise PlexUnavailable("Plex sent an unusable response") from None
-        # Outside the handler, so that what is raised here does not hold the requests error.
-        still_wanted()
+        check()
+        _check_start()
         logger.warning("plex_stream: %s could not reach Plex (%s)", op, failure)
         raise PlexUnavailable("Plex could not be reached")
 

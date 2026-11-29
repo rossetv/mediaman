@@ -14,7 +14,7 @@ import contextlib
 import logging
 import sqlite3
 from collections import Counter
-from collections.abc import Callable, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
 from dataclasses import asdict
 from typing import Annotated, Any
 from xml.etree.ElementTree import Element
@@ -22,8 +22,8 @@ from xml.etree.ElementTree import Element
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from starlette.concurrency import run_in_threadpool
-from starlette.responses import Response
+from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
+from starlette.responses import Response, StreamingResponse
 
 from mediaman.core.scrub_filter import register_secret
 from mediaman.core.time import now_utc, parse_iso_strict_utc
@@ -38,6 +38,7 @@ from mediaman.services.media_meta.plex_quality import (
     may_copy,
     quality_rows,
     resolve_quality,
+    too_big_to_level,
     without_original,
 )
 from mediaman.services.media_meta.plex_stream import (
@@ -207,9 +208,11 @@ def _credits_start(item: PlexItem) -> float | None:
     return max(starts, default=None)
 
 
-def _may_play_original(manager: StreamManager, item: PlexItem, username: str) -> bool:
+def _may_play_original(
+    manager: StreamManager, item: PlexItem, username: str, *, level: bool
+) -> bool:
     media = item.media
-    if media is None or not may_copy(item):
+    if media is None or not may_copy(item, level=level):
         return False
     return manager.copies_video(item.rating_key, f"{media.part_id}:{media.part_size}", username)
 
@@ -388,9 +391,16 @@ def _start(
                 "part_size": item.media.part_size,
                 "count": item.preview_count,
             }
+        level = track_choices.reduces_loud(conn, username)
         # A burned subtitle is drawn into a new picture, so the video is never copied.
-        original = not pick.burn and _may_play_original(manager, item, username)
-        rows = quality_rows(item, original=original)
+        original = not pick.burn and _may_play_original(manager, item, username, level=level)
+        rows = quality_rows(item, original=original, level=level)
+        # Said so that the person knows how to have it.
+        original_why = (
+            "too_big_to_level"
+            if level and not pick.burn and may_copy(item) and too_big_to_level(item)
+            else None
+        )
         quality = resolve_quality(rows, body.quality)
 
         def start(chosen: Pick) -> str:
@@ -405,7 +415,7 @@ def _start(
                 # Plex was asked about the title first, and that may have taken long.
                 asked_ago=body.asked_s + manager.now() - began,
                 tracks=Tracks(chosen.audio, chosen.subtitle, seen),
-                level=track_choices.reduces_loud(conn, username),
+                level=level,
             )
 
         try:
@@ -448,6 +458,7 @@ def _start(
             "airplay": airplay,
             "quality": quality,
             "qualities": rows,
+            "original_why": original_why,
             "audio": pick.audio,
             "subtitle": pick.subtitle,
             "audio_tracks": audio,
@@ -519,9 +530,12 @@ async def _read_segment(
     try:
         await _claim_read(manager, read)
         try:
-            body, content_type = await run_in_threadpool(manager.segment, read, name)
-        finally:
+            chunks, content_type = await run_in_threadpool(manager.segment, read, name)
+            # Its first bytes, or its failure, come before the answer's status is sent.
+            first = await run_in_threadpool(next, chunks, b"")
+        except BaseException:
             manager.release_read(read)
+            raise
     except TooManyReads:
         refused = respond_err("rate_limited", status=429)
         refused.headers["Retry-After"] = str(_RETRY_AFTER_SECONDS)
@@ -529,8 +543,27 @@ async def _read_segment(
     except PlexError as exc:
         return plex_failure(exc)
     finally:
+        # The answer itself ends on a disconnect from here on.
         watch.cancel()
-    return Response(body, media_type=content_type)
+    return StreamingResponse(_rest_of(manager, read, first, chunks), media_type=content_type)
+
+
+async def _rest_of(
+    manager: StreamManager, read: SegmentRead, first: bytes, chunks: Iterator[bytes]
+) -> AsyncIterator[bytes]:
+    """A segment's body from its first bytes on; its read slot is given back as it ends."""
+    try:
+        if first:
+            yield first
+        async for chunk in iterate_in_threadpool(chunks):
+            yield chunk
+    except (PlexError, StreamGone) as exc:
+        # Its status is sent: the body ends short, and the player asks for it again.
+        logger.info("watch.stream: a segment ended part way (%s)", type(exc).__name__)
+    finally:
+        # Hangs up on Plex where the body was not read to its end.
+        read.cancel()
+        manager.release_read(read)
 
 
 @router.get("/api/watch/stream/{stream_id}/seg/{name}")

@@ -119,6 +119,10 @@ async function page(opts = {}) {
       if (method === 'GET') return { remembered: false, ...api.kept };
       return { audio: (body && body.audio) || null, subtitle: body && body.subtitle !== 'off' ? (body && body.subtitle) || null : null, remembered: method !== 'DELETE', ...api.plays };
     }
+    if (url.startsWith('/api/watch/another-copy/')) {
+      if (api.copyRefused) throw new APIError(api.copyRefused, 409);
+      return { quality: 'WEBDL-2160p' };
+    }
     if (/^\/api\/(cast|watch)\//.test(url)) return { stream_id: 'c1', url: '/c1' };
     const tv = api.tvs.find((t) => url.startsWith('/api/tvs/' + t.id) && !(api.goneIds || []).includes(t.id));
     if (!tv) throw new APIError(api.gone ? api.gone.reason : 'not_found', api.gone ? 410 : 404, (api.gone && api.gone.data) || { last: api.gone && api.gone.last });
@@ -1362,6 +1366,32 @@ const scenarios = {
     }
     return out;
   },
+  // A TV that cannot show a Dolby Vision 5 picture offers another copy, on its card and where a
+  // press is refused for it.
+  async anotherCopy() {
+    const p = await page();
+    await p.open();
+    p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable_dolby_vision_5' });
+    await p.pass(1100);
+    const labels = p.acts();
+    const asked = () => p.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).map((c) => c.url);
+    await p.pressText('Get another copy');
+    p.api.copyRefused = 'already_asked';
+    await p.pressText('Get another copy');
+    const card = { labels, asked: asked(), toasts: p.toasts.slice() };
+
+    const q = await page();
+    await q.open();
+    q.api.tvs[0].play = aPlay({ state: 'failed', error: 'unreachable' });
+    await q.pass(1100);
+    q.api.refuse = 'unplayable_dolby_vision_5';
+    await q.press('[data-card-actions] button');
+    const refused = q.toasts.slice();
+    q.api.copyRefused = 'no_other_copy';
+    q.undos[q.undos.length - 1]();
+    await settle();
+    return { card, refused, offered: q.api.calls.filter((c) => c.url.startsWith('/api/watch/another-copy/')).map((c) => c.url), after: q.toasts.slice(refused.length) };
+  },
   // The sheet from the remote, laid over the foot of its card, beside the same sheet opened by
   // another page's button with a host of its own.
   async sheetAsDrawn() {
@@ -1433,6 +1463,24 @@ const scenarios = {
       out[error] = p.$('.play-on').textContent;
     }
     return out;
+  },
+  // The sheet: a TV that refused a file whose Dolby Vision 5 picture cannot play, and another copy
+  // asked for from there.
+  async sheetAnotherCopy() {
+    const p = await page({ sheet: true, tvs: [aTv(), aTv({ id: 8, kind: 'page', name: 'Bedroom', play: null })] });
+    await p.open();
+    await p.press('#tv-remote [data-play-on]');
+    p.api.refuse = 'unplayable_dolby_vision_5';
+    await p.press('.play-on [data-key="tv-8"]');
+    await p.pass(300); await settle();
+    const offered = !!p.$('.play-on [data-key="another"]');
+    if (offered) await p.press('.play-on [data-key="another"]');
+    await settle();
+    return {
+      offered,
+      asked: p.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).map((c) => c.url),
+      said: p.$('.play-on').textContent,
+    };
   },
   async midway() {
     const p = await page();
@@ -2538,6 +2586,7 @@ async function qualityRows(opts) {
 scenarios.qualities = async () => ({
   never: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: undefined }) })] }),
   converted: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: 'original', copied: null }) })] }),
+  tooBig: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: 'original', copied: null, original_why: 'too_big_to_level' }) })] }),
   cast: await qualityRows({ tvs: [], cast: { now: aCast({ quality: 'auto' }) } }),
 });
 

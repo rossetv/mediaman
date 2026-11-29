@@ -939,6 +939,22 @@ def test_a_file_plex_cannot_play_is_said_with_no_try_again_unlike_an_outage() ->
     assert "Try again" in out["unreachable"]["labels"]
 
 
+def test_a_dolby_vision_5_file_the_tv_cannot_show_offers_another_copy_from_the_card() -> None:
+    card = _run("anotherCopy")["card"]
+    assert card["labels"][0] == "Get another copy"
+    assert "Try again" not in card["labels"]
+    assert card["asked"] == ["/api/watch/another-copy/9001"] * 2
+    assert "Downloads" in card["toasts"][0]
+    assert "already on its way" in card["toasts"][1]
+
+
+def test_a_press_refused_for_a_dolby_vision_5_picture_offers_another_copy_of_that_title() -> None:
+    out = _run("anotherCopy")
+    assert "Dolby Vision Profile 5" in out["refused"][-1]
+    assert out["offered"] == ["/api/watch/another-copy/9001"]
+    assert out["after"] == ["No other copy found right now."]
+
+
 def test_no_chromecast_answering_says_so_in_one_line_that_comes_in_once() -> None:
     out = _run("sheetNoCast")
     assert out["looking"] == ["Looking for TVs…", ""]
@@ -951,6 +967,14 @@ def test_a_tv_that_cannot_start_a_file_plex_cannot_play_offers_no_try_again() ->
     assert "Dolby Vision Profile 5" in out["unplayable_dolby_vision_5"]
     assert "Try again" not in out["unplayable_dolby_vision_5"]
     assert "Try again" in out["unreachable"]
+
+
+def test_a_tv_that_refuses_a_dolby_vision_5_file_offers_another_copy_in_the_sheet() -> None:
+    out = _run("sheetAnotherCopy")
+    assert out["offered"]
+    assert out["asked"] == ["/api/watch/another-copy/9001"]
+    assert "Getting another copy" in out["said"]
+    assert "Downloads" in out["said"]
 
 
 # The bar's box and the card's, as the harness lays them out.
@@ -1238,5 +1262,7 @@ def test_original_heads_a_tvs_qualities_as_the_default_and_a_cast_has_none() -> 
     assert out["never"][0] == ["OriginalAs it is, where the TV plays it", True]
     assert [ticked for _, ticked in out["never"][1:]] == [False] * 4
     assert out["converted"][0] == ["OriginalConverted for this TV", True]
+    too_big = "Too big to level the sound — turn off Reduce loud sounds for Original"
+    assert out["tooBig"][0] == ["Original" + too_big, True]
     assert not any(text.startswith("Original") for text, _ in out["cast"])
     assert out["cast"][0] == ["AutoConverted, smoother on weak Wi-Fi", True]
