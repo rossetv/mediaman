@@ -1803,6 +1803,8 @@
 
   async function clearScheduled(b) {
     if (b.getAttribute('aria-disabled') === 'true') return;
+    // Safari gives a pressed button no focus, and the dialog hands the focus back to what had it.
+    if (document.activeElement !== b) b.focus({ preventScroll: true });
     var proceed = await window.UIFeedback.confirm({
       title: 'Clear the schedule?',
       body: 'Nothing is deleted now. Items will be re-evaluated on the next scan and may be rescheduled.',
