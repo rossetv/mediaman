@@ -219,9 +219,13 @@
   function copySaid(s, out, ask) {
     var next = { id: s.id, title: out.title, line: [out.line], bad: !out.coming, seen: true };
     if (out.coming) next.downloads = true;
-    else if (out.retry) {
+    else if (out.playAgain && s.playAgain) {
+      next.again = s.playAgain;
+      next.againLabel = 'Try playing again';
+    } else if (out.retry) {
       next.another = ask;
       next.anotherLabel = 'Try again';
+      next.deleted = !!out.deleted;
     }
     return next;
   }
@@ -230,30 +234,50 @@
      Vision in its place; what that came to is said where the refusal *s* was. */
   function anotherCopy(s, key, title, ask) {
     if (s.asking) return;
+    // The copy deleted already, asking again only asks for the new one: there is nothing to ask.
+    var asked = sheet && sheet.node.querySelector('[data-key="another"]');
+    if (asked) s.width = asked.offsetWidth;
+    if (s.deleted) { replace(s, key, title, ask); return; }
     // The sheet is modal: the question is asked in it, where the refusal was.
     var q = MM.anotherCopy.question(title);
-    say = { id: s.id, title: q.title, line: [q.body], seen: true, question: { no: function () { say = s; draw(); }, yes: function () { replace(s, key, title, ask); } } };
+    var no = function () {
+      say = s;
+      draw();
+      var asked = sheet && sheet.node.querySelector('[data-key="another"]');
+      if (asked) asked.focus({ preventScroll: true });
+    };
+    say = { id: s.id, title: q.title, line: [q.body], seen: true, question: { no: no, yes: function () { replace(s, key, title, ask); } } };
     draw();
     // A stray second press lands on No.
-    var no = sheet && sheet.node.querySelector('[data-key="no"]');
-    if (no) no.focus({ preventScroll: true });
+    var cancel = sheet && sheet.node.querySelector('[data-key="no"]');
+    if (cancel) cancel.focus({ preventScroll: true });
   }
 
   function replace(s, key, title, ask) {
     say = s;
     MM.anotherCopy.ask(key, title, function () {
       s.asking = true;
-      if (sheet && say === s) draw();
+      if (sheet && say === s) {
+        draw();
+        // The sheet holds the focus while the button cannot.
+        sheet.node.focus({ preventScroll: true });
+      }
     }, true).then(function (out) {
       s.asking = false;
       if (!out) {
         if (sheet && say === s) draw();
         return;
       }
+      // The sheet closed meanwhile: what came of it is a toast.
+      if (!sheet) {
+        if (global.UIFeedback) {
+          global.UIFeedback.toast(out.title + (/[.!?]$/.test(out.title) ? ' ' : '. ') + out.line, out.coming ? {} : { variant: 'error' });
+        }
+        return;
+      }
       if (say !== s) return;
       say = copySaid(s, out, ask);
-      if (sheet) draw();
-      else if (global.UIFeedback) global.UIFeedback.toast(out.title + '. ' + out.line);
+      draw();
     });
   }
 
@@ -289,6 +313,7 @@
       line: [line + (left || UNCHANGED)],
       bad: true,
       again: FOR_GOOD[code] ? null : function () { startTv(tv, false); },
+      playAgain: function () { startTv(tv, false); },
     }, code, key, short(tv));
   }
 
@@ -597,14 +622,17 @@
     }
     if (s.another) {
       var label = s.asking ? 'Asking…' : s.anotherLabel || 'Get another copy';
-      addKeyed(box, 'another', 'btn btn--primary btn--sm', label, s.another).disabled = !!s.asking;
+      var b = addKeyed(box, 'another', 'btn btn--primary btn--sm', label, s.another);
+      b.disabled = !!s.asking;
+      // Waiting, it keeps its width, so that nothing beside it moves.
+      if (s.asking && s.width) b.style.minWidth = s.width + 'px';
     }
     if (s.downloads) {
       addKeyed(box, 'downloads', 'btn btn--secondary btn--sm', 'Open Downloads', function () {
         global.location.href = MM.anotherCopy.DOWNLOADS;
       });
     }
-    if (s.again) addKeyed(box, 'again', 'btn btn--secondary btn--sm', 'Try again', s.again);
+    if (s.again) addKeyed(box, 'again', 'btn btn--secondary btn--sm', s.againLabel || 'Try again', s.again);
     if (s.take) {
       addKeyed(box, 'unsay', 'btn btn--ghost btn--sm', 'Cancel', function () { say = null; draw(); });
       addKeyed(box, 'take', s.shared ? 'btn btn--primary btn--sm' : 'btn btn--danger btn--sm', s.shared ? 'Play mine instead' : 'Play here anyway', s.take);
@@ -1073,7 +1101,9 @@
       /* What else on the page ends with Escape may have taken the dialog's own. */
       if (e.key === 'Escape') {
         e.preventDefault();
-        close();
+        // A question asked in the sheet is answered no, back to what asked it.
+        if (say && say.question) say.question.no();
+        else close();
       }
     });
     node.addEventListener('close', closed);

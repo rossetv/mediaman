@@ -1034,9 +1034,14 @@
     (card ? els.message : again ? els.retry : els.messageBack).focus();
   }
 
-  /* A Dolby Vision Profile 5 file: another copy is offered, or said to be on its way already. */
-  function offerCopy() {
+  /* A Dolby Vision Profile 5 file: another copy is offered, or said to be on its way already.
+     *again* starts the title again, where the copy turns out to play. */
+  var copyOut = null;        // what asking for another copy last came to
+  var copyPlayAgain = null;
+  function offerCopy(again) {
     var key = item.rating_key;
+    copyOut = null;
+    copyPlayAgain = again;
     MM.anotherCopy.state(key).then(function (was) {
       if (item.rating_key !== key) return;
       showCopy(was.coming ? MM.anotherCopy.COMING : null, was.tried);
@@ -1046,7 +1051,10 @@
   /* The card of another copy: offered, as a retry where one asked for never came, or what asking
      for it came to. */
   function showCopy(out, tried) {
-    if (out && out.coming) {
+    copyOut = out;
+    if (out && out.playAgain) {
+      showMessage(out.title, null, { line: out.line, acts: [['Try playing again', function () { copyPlayAgain(); }], ['Back', goBack]] });
+    } else if (out && out.coming) {
       showMessage(out.title, null, { line: out.line, acts: [['Open Downloads', openDownloads], ['Back', goBack]] });
     } else if (!out || out.retry) {
       showMessage(out ? out.title : START_ERRORS.unplayable_dolby_vision_5.text, null, {
@@ -1062,12 +1070,17 @@
   function askCopy(e) {
     var key = item.rating_key;
     var btn = e && e.currentTarget;
+    // The copy deleted already, asking again only asks for the new one: there is nothing to ask.
     MM.anotherCopy.ask(key, item.title, function () {
       if (!btn) return;
+      btn.style.minWidth = btn.offsetWidth + 'px';
+      // The card holds the focus while its button cannot.
+      els.message.focus();
       btn.disabled = true;
       btn.textContent = 'Asking…';
-    }).then(function (out) {
+    }, !!(copyOut && copyOut.deleted)).then(function (out) {
       if (out && item.rating_key === key) showCopy(out);
+      else if (btn && btn.isConnected) btn.focus();
     });
   }
 
@@ -1561,7 +1574,7 @@
           }
           starting = false;
           queuedPick = null;
-          if (known && known.copy) offerCopy();
+          if (known && known.copy) offerCopy(retry);
           else showMessage(known ? known.text : MSG_FAILED, known && !known.retry ? null : retry);
         });
     }
@@ -3167,6 +3180,8 @@
   var finePointer = window.matchMedia('(pointer: fine)');
   document.addEventListener('keydown', function (e) {
     keysUsed = true;
+    // A question of the page's, open or on its way out, has the keys: its Escape is its own.
+    if (e.defaultPrevented || document.querySelector('.ui-confirm-overlay')) return;
     if (!e.repeat) {
       heldOn = e.target;
     } else if (e.key === 'Enter' && (e.target !== heldOn || e.target === els.play)) {

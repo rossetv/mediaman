@@ -1219,6 +1219,19 @@ const scenarios = {
     return out;
   },
 
+  /* Escape while a question of the page is open, or on its way out: the question's alone. */
+  async escape_on_question(p) {
+    await streamPlays(p, 100);
+    const home = p.win.location.href;
+    const overlay = doc.body.appendChild(doc.createElement('div'));
+    overlay.className = 'ui-confirm-overlay is-leaving';
+    key('Escape');
+    const left = p.win.location.href !== home;
+    overlay.remove();
+    key('Escape');
+    return { leftWithQuestion: left, leftAfter: p.win.location.href !== home };
+  },
+
   /* The list of keys, opened by ? and closed by ? and by Escape. */
   async keys_sheet(p) {
     await streamPlays(p, 100);
@@ -1843,7 +1856,7 @@ const scenarios = {
     const failed = await press('Get another copy');
     p.held.copy = null;
     const done = await press('Try again');
-    return { refused, offered, declined, failed, done, confirm: p.confirms[0], asked: p.calls.filter((c) => /another-copy/.test(c.url)).length };
+    return { refused, offered, declined, failed, done, confirm: p.confirms[0], confirms: p.confirms.length, asked: p.calls.filter((c) => /another-copy/.test(c.url)).length };
   },
 
   /* What each answer that a retry cannot mend says. */

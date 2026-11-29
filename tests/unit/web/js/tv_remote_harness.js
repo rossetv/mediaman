@@ -168,6 +168,7 @@ async function page(opts = {}) {
   const toasts = [];
   const undos = []; // the Undo of each toast that offers one
   const actionLabels = []; // the label of each toast's action
+  const toastKinds = []; // the variant of each toast
   const confirms = []; // what each question asked
   const pageState = {};
   // Whether each toast was said over the remote, which places it under the remote's title.
@@ -204,11 +205,17 @@ async function page(opts = {}) {
     UIFeedback: {
       toast: (t, o) => {
         toasts.push(t);
+        toastKinds.push((o && o.variant) || 'info');
         overRemote.push(doc.documentElement.classList.contains('has-tv-rem'));
         if (o && o.action) { undos.push(o.action.onClick); actionLabels.push(o.action.label); }
       },
       error: (t) => toasts.push('! ' + t),
-      confirm: (o) => { confirms.push(o); return Promise.resolve(pageState.confirmAnswer !== false); },
+      confirm: (o) => {
+        confirms.push(o);
+        if (!pageState.confirmHeld) return Promise.resolve(pageState.confirmAnswer !== false);
+        return new Promise((r) => { pageState.answer = r; });
+      },
+      dismissConfirm: () => { const was = !!pageState.answer; if (was) { pageState.answer(false); pageState.answer = null; } pageState.dismissed = (pageState.dismissed || 0) + 1; return was; },
     },
     ModalA11y: { register() {}, onOpened() {}, onClosed() {} },
     MM: { api: { APIError: RealAPIError, get: (u, o) => call('GET', u, null, o), post: (u, b) => call('POST', u, b), put: (u, b) => call('PUT', u, b), delete: (u) => call('DELETE', u, null), messageOf: (e, f) => f } },
@@ -302,8 +309,9 @@ async function page(opts = {}) {
   vm.runInContext(fs.readFileSync(path.join(JS, 'tv-remote.js'), 'utf8'), ctx);
   await settle();
   const p = {
-    $, doc, win, api, pages, toasts, undos, overRemote, history, heardByPage, cast, confirms, actionLabels,
+    $, doc, win, api, pages, toasts, undos, overRemote, history, heardByPage, cast, confirms, actionLabels, toastKinds,
     set confirmAnswer(yes) { pageState.confirmAnswer = yes; },
+    pageState,
     async step(by) { history.go(by); await p.pass(20); },
     trail: () => ({ at: history.index, entries: history.entries.length, open: p.isOpen(), menu: p.seen('[data-po]') }),
     seen: (sel) => !p.$(sel).hidden && !p.$(sel).classList.contains('is-leaving'),
@@ -1410,6 +1418,67 @@ const scenarios = {
     }
     return out;
   },
+  // Back while the question is open: it is put away, and nothing is asked for.
+  async anotherCopyBack() {
+    const p = await page();
+    await p.open();
+    p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable_dolby_vision_5' });
+    await p.pass(1100);
+    p.pageState.confirmHeld = true;
+    await p.pressText('Get another copy');
+    await p.step(-1);
+    await settle();
+    return { dismissed: p.pageState.dismissed || 0, open: !!p.pageState.answer,
+      asked: p.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).length };
+  },
+  // The remote closed while another copy is asked for: what came of it is a toast.
+  async anotherCopyClosed() {
+    const p = await page();
+    await p.open();
+    p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable_dolby_vision_5' });
+    await p.pass(1100);
+    p.api.copyHold = [];
+    await p.pressText('Get another copy');
+    await p.press('[data-close]');
+    await p.pass(400);
+    p.api.copyRefused = 'no_other_copy';
+    p.api.copyHold.splice(0).forEach((r) => r());
+    await settle();
+    return { toasts: p.toasts };
+  },
+  // Escape on the question asked in the sheet: back to the refusal, the sheet still open.
+  async sheetQuestionEscape() {
+    const q = await page({ sheet: true, tvs: [aTv(), aTv({ id: 8, kind: 'page', name: 'Bedroom', play: null })] });
+    await q.open();
+    await q.press('#tv-remote [data-play-on]');
+    q.api.refuse = 'unplayable_dolby_vision_5';
+    await q.press('.play-on [data-key="tv-8"]');
+    await q.pass(300); await settle();
+    await q.press('.play-on [data-key="another"]');
+    const node = q.$('.play-on');
+    const e = { key: 'Escape', target: node, preventDefault() {}, stopPropagation() {} };
+    (node.listeners.keydown || []).forEach((fn) => fn(e));
+    await settle();
+    return { open: !!q.$('.play-on') && q.$('.play-on').open !== false, offered: !!q.$('.play-on [data-key="another"]'), asking: !!q.$('.play-on [data-key="yes"]'),
+      focus: q.doc.activeElement && q.doc.activeElement.getAttribute('data-key') };
+  },
+  // The sheet closed while it asks: what came of it is a toast.
+  async sheetAnotherCopyClosed() {
+    const q = await page({ sheet: true, tvs: [aTv(), aTv({ id: 8, kind: 'page', name: 'Bedroom', play: null })] });
+    await q.open();
+    await q.press('#tv-remote [data-play-on]');
+    q.api.refuse = 'unplayable_dolby_vision_5';
+    await q.press('.play-on [data-key="tv-8"]');
+    await q.pass(300); await settle();
+    q.api.copyHold = [];
+    await q.press('.play-on [data-key="another"]');
+    await q.press('.play-on [data-key="yes"]');
+    q.win.MM.playOn.close();
+    await q.pass(400);
+    q.api.copyHold.splice(0).forEach((r) => r());
+    await settle();
+    return { toasts: q.toasts };
+  },
   // One asked for before that never came: the card and the sheet offer to try again.
   async anotherCopyTried() {
     const p = await page();
@@ -1461,7 +1530,8 @@ const scenarios = {
     q.api.copyRefused = 'removed_not_requested';
     q.undos[q.undos.length - 1]();
     await settle();
-    return { refused, label: q.actionLabels[q.actionLabels.length - 1], confirms: q.confirms.length,
+    return { refused, label: q.actionLabels[0], confirms: q.confirms.length,
+      afterKind: q.toastKinds[q.toastKinds.length - 1], afterAction: q.actionLabels.length > 1 ? q.actionLabels[q.actionLabels.length - 1] : null,
       asked: q.api.calls.filter((c) => c.url.startsWith('/api/watch/another-copy/') && c.method === 'POST').length,
       after: q.toasts.slice(refused.length) };
   },
