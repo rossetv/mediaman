@@ -1231,3 +1231,47 @@ def test_a_finger_drawn_up_the_bar_opens_the_remote_but_not_from_its_buttons() -
 def test_a_dragged_bar_says_how_far_it_moves_from_where_it_was() -> None:
     # From 20:00 of 48:00, to its middle and then to 14:24.
     assert _run("dragBy") == ["+4:00", "−5:36"]
+
+
+def test_the_remote_sheet_shows_reduce_loud_sounds_saves_a_press_and_puts_it_back_on_a_refusal() -> (
+    None
+):
+    out = _run("tracksLoud")
+    assert out["absent"] is True
+    assert out["initial"] == "false"
+    assert "Quieter explosions, clearer speech" in out["sub"]
+    assert out["stored"] == "true"
+    assert out["after"] == "true"
+    assert out["saved"] == [{"reduce_loud": True}]
+    assert out["failed"]["on"] == "false"
+    assert out["failed"]["toasts"] == ["! Couldn’t change Reduce loud sounds. Try again."]
+
+
+def test_a_press_of_reduce_loud_starts_the_picture_at_once_and_a_press_meanwhile_is_ignored() -> (
+    None
+):
+    out = _run("tracksLoudMore")
+    assert out["starting"].startswith("Starting on")
+    assert out["tv"]["saved"] == [{"reduce_loud": True}]
+
+
+def test_a_save_of_reduce_loud_starts_a_chromecast_again_once() -> None:
+    out = _run("tracksLoudMore")
+    assert out["cast"]["saved"] == [{"reduce_loud": True}]
+    assert [d[0] for d in out["cast"]["did"]] == ["start"]
+
+
+def test_reduce_loud_is_not_offered_over_another_persons_play_and_is_known_before_the_sheet_opens() -> (
+    None
+):
+    out = _run("tracksLoudMore")
+    assert out["theirs"] is True
+    assert out["askedBeforeSheet"] is True
+
+
+def test_a_failed_save_of_reduce_loud_ends_the_starting_and_goes_back_with_one_message() -> None:
+    out = _run("tracksLoudMore")["failed"]
+    assert out["saved"] == [{"reduce_loud": True}]
+    assert out["on"] == "false"
+    assert not out["line"].startswith("Starting on")
+    assert out["toasts"] == ["! Couldn’t change Reduce loud sounds. Try again."]
