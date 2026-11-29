@@ -7,8 +7,15 @@
  * browser below the floor, or an app that throws MAX_ERRORS times, leaves tv.js as it is.
  *
  * For the other files of static/js/tv/:
- *   TV.screen.add(name, {draw(el, args), back(), key(action, e), leave(el)})
+ *   TV.screen.add(name, {draw(el, args), back(), key(action, e), leave(el), scroll(dir)})
  *       draw fills the screen's element; back() and key() return true where they used the press.
+ *       scroll(dir), where a screen has it, moves it a step up (-1) or down (1) without the focus, for
+ *       a pointer resting at the top or foot, and returns false where it could not; elsewhere that
+ *       moves the focus as Up or Down does.
+ *   Pointer mode (html.tv-ptr) comes with a real move of a pointer and goes at the next arrow key:
+ *       what the pointer is over takes the focus, a click is OK, Back shows above the first level,
+ *       and a pointer resting on an element with an mmPage() (rows.js's arrows) calls it in turn.
+ *       Its first use on a TV shows a tip, once, on how to switch the remote to arrows.
  *       The Home tab, pressed on Home, calls Home's back() as well.
  *   TV.screen.push(name, args), TV.screen.pop(), TV.screen.root(name, args), TV.screen.top()
  *       one history entry per level; pop() and the Back key go through history.back(), and only
@@ -34,6 +41,11 @@
   var DUR_MS = 250;                // as long as tv-app.css's slowest move
   var WHEEL_MS = 260;              // one step per notch, so that a trackpad does not fly
   var STILL_MS = 3000;             // the pointer hides after this long still
+  var REST_MS = 400;               // the pointer rests this long on a row's arrow, or a screen's top or foot, before it scrolls
+  var REPEAT_MS = 700;             // and scrolls on this often while it stays there
+  var EDGE = 32;                   // stage pixels from the top or the foot where a resting pointer scrolls the screen
+  var TIP = 'mm-tv-tip';           // the pointer's tip was shown on this TV
+  var TIP_MS = 20000;
   var TOAST_MS = 4000;
   var BACK_WAIT_MS = 1000;         // a browser that never answers history.back() with popstate
   var BACK_TWICE_MS = 1000;        // a popstate of no Back of the app's this soon after a Back key is that key again
@@ -121,8 +133,13 @@
 
   function rescope() {
     var top = topLevel();
+    // What a pointer rested on belongs to the level it was over.
+    aim(null);
     TV.focus.scope(top.layer ? [top.layer] : [bar, top.el]);
-    var name = topScreen() ? topScreen().name : '';
+    var name = topScreen() ? topScreen().name : '', count = 0;
+    for (var i = 0; i < levels.length; i++) if (!levels[i].layer) count += 1;
+    // A pointer is shown Back only where it goes back a level, not where it asks to leave.
+    bar.className = count > 1 ? 'tva-bar' : 'tva-bar is-root';
     tab('tva-home', name === 'home');
     tab('tva-search', name === 'search');
   }
@@ -208,7 +225,8 @@
       back.el.className = 'tv-scr is-back';
     }
     rescope();
-    if (gone.was) TV.focus.to(gone.was);
+    // Back under a pointer, the focus returns without sliding its row, as a pointer moves it.
+    if (gone.was) TV.focus.to(gone.was, pointing ? 'pointer' : 'key');
     TV.focus.settle();
     if (gone.then) gone.then();
   }
@@ -354,6 +372,9 @@
     if (typing(e.target) && (e.keyCode === 8 || e.keyCode === 27 || what === 'ok' || !what)) return;
     if (!what) return;
     if (e.preventDefault) e.preventDefault();
+    // A key may move what lies under a resting pointer (Back on Home takes it to the first row).
+    aim(null);
+    if (MOVES[what]) { pointer(false); root.classList.add('tv-still'); }
     if (what === 'back') backKeyAt = Date.now();
     var top = topLevel();
     var own = top && (top.layer ? top.key : top.def.key);
@@ -365,20 +386,116 @@
 
   /* ── the pointer ── */
 
-  var pointedAt = '', stillTimer = null, wheelAt = 0;
+  var pointedAt = '', stillTimer = null, wheelAt = 0, pointing = false;
+  var aimed = null, aimTimer = null, tipNode = null, tipTimer = null;
+
+  function pointer(want) {
+    if (want === pointing) return;
+    pointing = want;
+    if (want) { root.classList.add('tv-ptr'); tip(); return; }
+    root.classList.remove('tv-ptr');
+    aim(null);
+    untip();
+  }
 
   function onMove(e) {
     if (!on) return;
-    // A page that moves under a pointer lying still is no move of the pointer's.
+    // A page that moves under a pointer lying still is no move of the pointer's; nor is the first
+    // a browser tells of, where the pointer merely is as the page loads.
     var at = e.clientX + ' ' + e.clientY;
     if (at === pointedAt) return;
+    var moved = pointedAt !== '';
     pointedAt = at;
     stirred();
+    if (moved) pointer(true);
     root.classList.remove('tv-still');
     clearTimeout(stillTimer);
-    stillTimer = setTimeout(function () { root.classList.add('tv-still'); }, STILL_MS);
+    stillTimer = setTimeout(function () {
+      root.classList.add('tv-still');
+      // A pointer hidden at the top or foot no longer scrolls the screen.
+      if (aimed === upward || aimed === downward) aim(null);
+    }, STILL_MS);
     var item = TV.focus.under(e.target);
     if (item) TV.focus.to(item, 'pointer');
+    aim(pointing ? pagerOf(e.target) || edgeOf(e.clientY) : null);
+  }
+
+  function pagerOf(node) {
+    for (; node && node.nodeType === 1; node = node.parentNode) if (node.mmPage) return node.mmPage;
+    return null;
+  }
+  function scroller(dir) {
+    return function () {
+      var top = topLevel();
+      // Over a dialog or a panel, the top and foot are the screen's under it: they do nothing.
+      if (!top || top.layer) return false;
+      if (top.def.scroll) return top.def.scroll(dir);
+      var was = TV.focus.current();
+      TV.focus.move(dir > 0 ? 'down' : 'up');
+      return TV.focus.current() !== was;
+    };
+  }
+  var upward = scroller(-1), downward = scroller(1);
+  /* The screen's top or foot, in stage pixels, where the pointer is at `y`. */
+  function edgeOf(y) {
+    var scale = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
+    var at = (y - (window.innerHeight - 1080 * scale) / 2) / scale;
+    return at < EDGE ? upward : at > 1080 - EDGE ? downward : null;
+  }
+
+  /* What the pointer rests on acts after REST_MS still, then each REPEAT_MS while it has further to go. */
+  function aim(act) {
+    // A motion remote drifts a pixel or two all the time: still on the same thing, its wait goes on.
+    if (act === aimed) return;
+    clearTimeout(aimTimer);
+    aimed = act;
+    if (act) aimTimer = setTimeout(again, REST_MS);
+  }
+  var again = TV.safe(function () {
+    var top = topLevel();
+    // A dialog or panel over the screen holds what is under it still.
+    // With nothing further to go, it waits until the pointer leaves: a drift there does not try again.
+    if (aimed && !(top && top.layer) && aimed() !== false) aimTimer = setTimeout(again, REPEAT_MS);
+  });
+  /* A click on a row's arrow pages at once: the rest that would page too waits a turn. */
+  function onDown(e) {
+    if (!aimed || pagerOf(e.target) !== aimed) return;
+    clearTimeout(aimTimer);
+    aimTimer = setTimeout(again, REPEAT_MS);
+  }
+
+  function tipWords() {
+    var agent = (window.navigator && window.navigator.userAgent) || '';
+    var lead = 'Tip: to move from poster to poster with the arrows, ';
+    if (/Tizen/i.test(agent)) return lead + 'press the Yellow button or turn on link mode in the browser’s settings.';
+    if (/Web0S|webOS/i.test(agent)) return lead + 'press any arrow on the remote.';
+    if (/TV ?Bro/i.test(agent)) return lead + 'turn on direct navigation in TV Bro’s menu.';
+    return 'Tip: switch your remote to arrow mode to move from poster to poster.';
+  }
+  /* Once on this TV, as a pointer is first used. */
+  function tip() {
+    try {
+      if (localStorage.getItem(TIP)) return;
+      localStorage.setItem(TIP, '1');
+    } catch (e) { return; }
+    tipNode = element('div', 'tvx-tip');
+    tipNode.setAttribute('role', 'status');
+    tipNode.appendChild(element('p', 'tvx-tip-t', tipWords()));
+    var ok = tipNode.appendChild(element('button', 'tvx-tip-x', 'Got it'));
+    ok.setAttribute('type', 'button');
+    ok.onclick = TV.safe(untip);
+    over.appendChild(tipNode);
+    void tipNode.offsetWidth;
+    tipNode.className = 'tvx-tip on';
+    tipTimer = setTimeout(TV.safe(untip), TIP_MS);
+  }
+  function untip() {
+    clearTimeout(tipTimer);
+    if (!tipNode) return;
+    var gone = tipNode;
+    tipNode = null;
+    gone.className = 'tvx-tip';
+    setTimeout(function () { if (gone.parentNode) gone.parentNode.removeChild(gone); }, DUR_MS);
   }
   function onWheel(e) {
     if (!on) return;
@@ -436,7 +553,8 @@
     if (!started) return;
     var route = [];
     for (var i = 0; i < levels.length; i++) if (!levels[i].layer) route.push({ name: levels[i].name, args: levels[i].args });
-    if (!route.length) return;
+    // Who is watching is asked anew on a cold open, from the poll: a picker put back has no faces.
+    if (!route.length || route[0].name === 'who') return;
     var top = topLevel(), at = top && !top.layer ? TV.focus.current() : null;
     var kept = { route: route, f: at ? TV.focus.place() : -1, at: Date.now() };
     if (at && at.mmCard && at.mmCard.ref) kept.ref = String(at.mmCard.ref);
@@ -486,6 +604,9 @@
     TV.focus.row(bar, { entry: entryTab });
     document.addEventListener('keydown', TV.safe(onKey), true);
     document.addEventListener('mousemove', TV.safe(onMove), false);
+    document.addEventListener('mousedown', TV.safe(onDown), false);
+    // A pointer that leaves the page rests on nothing.
+    document.addEventListener('mouseout', TV.safe(function (e) { if (!e.relatedTarget) aim(null); }), false);
     // A wheel listener on the document is passive unless it says not, and its preventDefault is ignored.
     var active = false;
     try {

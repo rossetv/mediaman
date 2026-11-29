@@ -614,7 +614,9 @@ class StreamManager:
         that starts and *asked_ago* is how many seconds ago its person asked it to play: 0 for
         a press, more for what the player does by itself, such as trying again after a drop.
         A start asked for before another page's raises ``StreamReplaced`` and touches nothing.
-        One with no *page* was asked for as it came, and always starts.
+        One with no *page* was asked for as it came, and always starts. One whose *page* is ""
+        names none, and with an *asked_ago* of ``math.inf`` gives way to every page that names
+        itself, whenever that asks.
 
         A failed start is retried once with a fresh session, since Plex intermittently refuses
         a start right after another one for the same item. An original that Plex would not copy
@@ -643,7 +645,9 @@ class StreamManager:
                 if later is not None:
                     raise StreamReplaced("another page was asked to play the item since", later)
             order = next(self._starts)
-            dropped = self._replace_same_item(user, rating_key, order)
+            # A TV's stream plays on until the one for its new tracks has started: Plex may
+            # refuse them, and the TV would start its picture over for nothing.
+            dropped = {} if tv is not None else self._replace_same_item(user, rating_key, order)
             self._opening[(item, order)] = (page or "", asked)
         try:
             for session_id in dropped.values():
@@ -688,7 +692,7 @@ class StreamManager:
         asked = quality
         base, token = creds
         with self._lock:
-            ended = self._make_room(user)
+            ended = self._make_room(user, sparing=rating_key)
         for stream in ended:
             self._call_quietly("stop", stream.session_id)
         deadline = self._clock() + START_DEADLINE_SECONDS
@@ -789,15 +793,18 @@ class StreamManager:
         self._replaced.update((sid, (now, (user, rating_key), order)) for sid in ids)
         return {sid: self._streams.pop(sid).session_id for sid in ids}
 
-    def _make_room(self, user: str) -> list[_Stream]:
+    def _make_room(self, user: str, sparing: str | None = None) -> list[_Stream]:
         """Make room for a new stream of *user*'s; the lock must be held.
 
+        *user*'s streams of the item *sparing* names, which the new one replaces, take no room.
         At *user*'s limit, their stream silent longest is ended as reaped, if nothing fetches it
         any more; the ended are returned, to stop on Plex. Raises ``TooManyStreams`` if a new
         stream would still pass a limit.
         """
         now = self._clock()
         own = [(sid, s) for sid, s in self._streams.items() if s.user == user]
+        spared = [sid for sid, s in own if s.rating_key == sparing]
+        own = [(sid, s) for sid, s in own if sid not in spared]
         ending: list[str] = []
         if len(own) >= MAX_STREAMS_PER_USER:
             silent = [
@@ -809,7 +816,7 @@ class StreamManager:
             if not silent:
                 raise TooManyStreams(f"at most {MAX_STREAMS_PER_USER} streams can be open at once")
             ending = [min(silent)[1]]
-        if len(self._streams) - len(ending) >= MAX_STREAMS_TOTAL:
+        if len(self._streams) - len(spared) - len(ending) >= MAX_STREAMS_TOTAL:
             raise TooManyStreams("too many streams are open")
         return self._end(ending, now)
 
@@ -940,6 +947,16 @@ class StreamManager:
             if stream is None or stream.user != user:
                 raise self._gone(stream_id, user)
             return self._info(stream, stream.last_access)
+
+    def plays(self, user: str, rating_key: str) -> bool:
+        """Whether *user* has a stream of the item, or one on its way."""
+        item = (user, rating_key)
+        with self._lock:
+            return (
+                any(s.item == item for s in self._streams.values())
+                or any(i == item for i, _ in self._opening)
+                or any((s.user, s.rating_key) == item and not s.unwanted for s in self._starting)
+            )
 
     def allow(self, stream_id: str, user: str, allowed: Callable[[], bool]) -> None:
         """Have the reaper stop the stream once *allowed* says no; raises ``StreamGone``."""
