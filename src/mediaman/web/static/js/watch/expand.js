@@ -351,6 +351,7 @@
       name: 'grid',
       depth: 10,
       params: ['all', 'sort', 'type'],
+      heading: function (value) { return titles[value.split(' ')[0]]; },
       read: function (here) { return readGrid(here.params); },
       open: function (value, how) {
         var at = value.split(' ');

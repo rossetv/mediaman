@@ -21,6 +21,7 @@ Object.defineProperty(Node.prototype, 'inert', {
 Object.defineProperty(Node.prototype, 'clientWidth', { get() { return 300; } });
 Object.defineProperty(Node.prototype, 'clientHeight', { get() { return 100; } });
 Object.defineProperty(Node.prototype, 'offsetWidth', { get() { return 300; } });
+Object.defineProperty(Node.prototype, 'offsetHeight', { get() { return 40; }, configurable: true });
 Object.defineProperty(Node.prototype, 'offsetLeft', { get() { return 0; } });
 Node.prototype.getBoundingClientRect = function () { return { top: 0, bottom: 100, left: 0, right: 300, width: 300, height: 100 }; };
 Node.prototype.replaceChildren = function (...kids) { this.textContent = ''; kids.forEach((k) => this.appendChild(k)); };
@@ -303,6 +304,25 @@ const scenarios = {
     return { mid, left, right: tip.style.transform };
   },
 
+  // A card taller than its graph is moved up only as far as the visible pane needs, and never above it.
+  async tipFits() {
+    const p = await page();
+    await p.open();
+    await p.click(p.one('#space-activity [data-period="1h"]'));
+    const box = p.one('#space-activity .act-res .act-chart');
+    const tip = p.one('#space-activity .act-res .act-tip');
+    const pane = p.one('#space-activity');
+    const rect = (top, bottom) => ({ top, bottom, left: 0, right: 300, width: 300, height: bottom - top });
+    box.getBoundingClientRect = () => rect(300, 364);
+    const at = async (paneTop, paneBottom, h) => {
+      pane.getBoundingClientRect = () => rect(paneTop, paneBottom);
+      Object.defineProperty(tip, 'offsetHeight', { value: h, configurable: true });
+      await p.pointer(box, 'pointermove', 100);
+      return tip.style.top;
+    };
+    return { roomy: await at(0, 800, 170), tight: await at(0, 400, 170), tall: await at(280, 400, 170) };
+  },
+
   // Away from today, a 24 h tooltip says the day as well as the time.
   async day() {
     const p = await page();
@@ -408,10 +428,11 @@ const scenarios = {
     const care = [{ line: 'Sonarr can’t reach any indexer, so nothing new will download.', needs_you: true },
       { line: 'mediaman asked Radarr to look again.', needs_you: false, by: 'mediaman' },
       { line: 'Sonarr keeps trying other copies.', needs_you: false, by: 'Sonarr' },
-      { line: 'mediaman will ask Radarr to look again.', needs_you: false, by: null }];
+      { line: 'mediaman will ask Radarr to look again.', needs_you: false, by: null },
+      { line: 'Plex has Show but it is still waiting in Sonarr’s queue.', needs_you: false, by: null }];
     const p = await page({ live: { work: { searching: {}, fixing: 0, scanning: false, ai: null, care } } });
     await p.open();
-    const rows = () => p.doc.querySelectorAll('#space-activity .act-work').map((li) => [li.querySelector('b').textContent, li.querySelector('small').textContent]);
+    const rows = () => p.doc.querySelectorAll('#space-activity .act-work').map((li) => [li.querySelector('b').textContent, (li.querySelector('small') || { textContent: '' }).textContent]);
     const all = rows();
     await p.click(p.one('#space-activity [data-show="needs"]'));
     const needs = rows();

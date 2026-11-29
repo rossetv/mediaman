@@ -2,8 +2,9 @@
  * watching; everybody's is in Downloading, which its heading opens. A card
  * fills with colour as its title comes in; one that is done says so for a
  * minute, then its poster goes to the front of Recently added. With nothing
- * downloading it stays, where downloads are set up, as one slim card that
- * opens Downloading. Its heading opens it too (watch/dlgrid.js).
+ * of theirs downloading the row is not there; while downloads cannot be read it
+ * stays as one slim card that opens Downloading. Its heading opens it too
+ * (watch/dlgrid.js).
  * Needs downloading.js, watch/core.js and watch/rows-load.js.
  */
 (function () {
@@ -42,7 +43,7 @@
   var scroller = null;
   var words = null; // { name, count, link, note }
   var cards = {}; // by key: { node, item, timer }
-  // A finished download is told of for a day, but on this row its card stays for a minute.
+  // A finished download is told of for an hour, but on this row its card stays for a minute.
   var CARD_S = 60;
   var landed = {}; // keys of what went to Recently added, until it downloads again
   var last = null; // the answer on show
@@ -54,12 +55,6 @@
   var staying = new WeakSet(); // the rows that do not snap while at their start
   var calm = null; // the slim card while nothing downloads
   var soon = 0; // how many titles are coming soon, as the downloads last said
-  var setUp = (function () {
-    try {
-      var can = JSON.parse(core.byId('watch-page-data').textContent).can_download || {};
-      return !!(can.movie || can.show);
-    } catch (e) { return false; }
-  })();
 
   // Outside the row, which is not there to be read out when it has nothing.
   var said = el('p', 'sr-only');
@@ -363,8 +358,8 @@
     var there = {};
     list.forEach(function (item) { there[item.key] = true; });
     var going = Object.keys(cards).filter(function (key) { return !there[key]; });
-    // With nothing left the row goes, unless downloads are set up: then it stays as its slim card.
-    var whole = !list.length && !setUp;
+    // With nothing left the row goes, unless the downloads cannot be read: then it stays as its slim card.
+    var whole = !list.length && !(state.lost || state.outage);
     // Before the rest is put in order round them, and so that the focus goes to none of them.
     if (!whole) going.forEach(function (key) { cards[key].node.classList.add('is-leaving'); });
     function letGo() {
@@ -381,7 +376,7 @@
     var isNew = !inner || !slot.classList.contains('is-open');
     if (!inner) buildRow();
     if (!list.length) {
-      showCalm(isNew, !!(state.lost || state.outage), own.length < state.items.length);
+      showCalm(isNew);
       tellSoon();
       letGo();
       sole();
@@ -415,17 +410,15 @@
 
   /* *down*: what downloads cannot be told, so nobody is told that nothing downloads. *others*:
      somebody else's downloads, which this row does not show. */
-  function showCalm(isNew, down, others) {
+  function showCalm(isNew) {
     if (!calm) buildCalm(isNew);
-    calm.classList.toggle('is-down', down);
-    var idle = others ? 'Nothing of yours downloading' : 'Nothing downloading';
-    setText(calm.querySelector('.dw__title'), down ? 'Downloads not updating' : idle);
+    calm.classList.add('is-down');
+    setText(calm.querySelector('.dw__title'), 'Downloads not updating');
     var mark = calm.querySelector('.dw__calm-ico');
-    var glyph = down ? 'i-triangle-exclamation' : 'i-check';
-    if (mark.getAttribute('data-icon') !== glyph) {
+    if (mark.getAttribute('data-icon') !== 'i-triangle-exclamation') {
       mark.textContent = '';
-      mark.appendChild(icon(glyph));
-      mark.setAttribute('data-icon', glyph);
+      mark.appendChild(icon('i-triangle-exclamation'));
+      mark.setAttribute('data-icon', 'i-triangle-exclamation');
     }
   }
 

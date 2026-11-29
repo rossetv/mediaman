@@ -144,14 +144,14 @@ const scenarios = {
     await p.step(10);
     return Object.fromEntries(p.cards().map((t) => [t, p.line(t)]));
   },
-  // Only what this person asked for, as the row's heading says; with none of theirs, its slim
-  // card says so rather than that nothing downloads.
+  // Only what this person asked for, as the row's heading says; with none of theirs, the row goes.
   async ownOnly() {
     const p = load([answer([item('Mine'), item('Theirs', { mine: false }), item('Unmarked', { mine: undefined })]), answer([item('Theirs', { mine: false })])], { setUp: true });
     await p.step(10);
     const out = { cards: p.cards(), heading: p.heading(), label: p.slot.querySelector('.dlx__mine').textContent };
     await p.step(6000);
-    out.none = p.slot.querySelector('.dw--calm .dw__title').textContent;
+    out.none = { hidden: p.slot.hidden, calm: !!p.slot.querySelector('.dw--calm') };
+    await p.step(0);
     return out;
   },
   async nothing() {
@@ -591,13 +591,19 @@ const scenarios = {
     await p.step(20000);
     return { soon, then: p.asks - before };
   },
-  async calmSoon() {
-    const p = load([{ ...answer([]), soon: 2 }, { ...answer([]), soon: 0 }], { setUp: true });
-    const calmLine = () => p.slot.querySelector('.dw--calm .dw__line').textContent;
+  // Nothing of theirs downloading, downloads set up: the row is not there, then is again at once.
+  async emptyRow() {
+    const p = load([answer([]), answer([item('Mine')])], { setUp: true });
     await p.step(10);
-    const first = calmLine();
+    const first = { hidden: p.slot.hidden, calm: !!p.slot.querySelector('.dw--calm') };
     await p.step(600000);
-    return { first, after: calmLine(), asked: [...new Set(p.urls)] };
+    return { first, then: { hidden: p.slot.hidden, cards: p.cards() } };
+  },
+  // The downloads cannot be read and none of theirs is there: the row stays to say so.
+  async emptyRowDown() {
+    const p = load([answer([], 'Radarr is not answering')]);
+    await p.step(10);
+    return { hidden: p.slot.hidden, calm: !!p.slot.querySelector('.dw--calm') };
   },
   async drawn() {
     const p = load([answer([item('Later')])], { drawn: answer([item('A')]) });

@@ -108,7 +108,7 @@ class TestLogout:
 
         resp = client.post("/api/auth/logout", follow_redirects=False)
         assert resp.status_code == 302
-        assert "/login" in resp.headers["location"]
+        assert resp.headers["location"] == "/login?out=1"
 
     def test_logout_invalidates_session(self, _app, conn):
         """After logout the session token is destroyed in the DB."""

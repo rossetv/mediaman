@@ -1976,6 +1976,7 @@
       name: 'preview',
       depth: 40,
       params: [],
+      heading: function () { return live && ((live.data && live.data.title) || live.card.title); },
       read: function (here) { return here.entry === 'preview' ? 'on' : null; },
       // Forward to a preview that is gone: on through.
       open: function () { if (!live) watch.address.back('preview'); },

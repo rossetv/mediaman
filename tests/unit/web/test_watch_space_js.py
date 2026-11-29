@@ -875,3 +875,7 @@ class TestSeeAll:
 
     def test_keeps_the_focus_when_the_panel_is_brought_up_to_date(self):
         assert "space-all" in _run("focusKept")
+
+
+def test_the_storage_pane_opens_with_a_row_to_downloads() -> None:
+    assert _run("downloadsRow") == {"href": "/?dl=1", "text": "Downloads", "first": True}

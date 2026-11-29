@@ -2027,3 +2027,10 @@ def test_a_favourite_tile_s_second_line_has_room_to_stand_whole_on_the_narrowest
     cell = (252 - gap) / 2
     room = cell - 2 * px(tile["padding"].split()[1]) - px(tile["gap"]) - px(icon["width"])
     assert room >= 89
+
+
+def test_the_tab_names_a_search_and_a_like_page_and_follows_the_words() -> None:
+    out = _run("tabNames")
+    assert out["search"] == "Search: har · Mediaman"
+    assert out["typed"] == "Search: harbour · Mediaman"
+    assert out["like"] == "Like Nine Locks · Mediaman"

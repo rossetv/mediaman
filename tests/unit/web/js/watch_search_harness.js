@@ -3997,6 +3997,19 @@ scenarios.aiNoTitle = async () => {
   return out;
 };
 
+// What the browser tab says while a search or a "like" page is open, and after the words change.
+scenarios.tabNames = async () => {
+  const p = await asking({}, {});
+  await p.search('har');
+  const out = { search: p.doc.title };
+  await p.search('harbour');
+  out.typed = p.doc.title;
+  const like = await asking({}, {});
+  like.ctx.MMWatch.search.like('movie-1', 'Nine Locks', ''); await settle();
+  out.like = like.doc.title;
+  return out;
+};
+
 const name = process.argv[2];
 if (!scenarios[name]) { console.error('unknown scenario ' + name); process.exit(2); }
 scenarios[name]().then((out) => console.log(JSON.stringify(out)), (err) => { console.error(err.stack); process.exit(1); });

@@ -156,6 +156,7 @@ function load(opts) {
     addEventListener: (t, fn) => { (listeners[t] = listeners[t] || []).push(fn); },
     removeEventListener: (t, fn) => { listeners[t] = (listeners[t] || []).filter((f) => f !== fn); },
     sessionStorage: { getItem: () => null, setItem() {} },
+    localStorage: { getItem: (k) => (k in (o.store || {}) ? o.store[k] : null), setItem(k, v) { if (o.store) o.store[k] = String(v); } },
     history: {
       scrollRestoration: 'auto',
       get state() { const s = tab.entries[tab.index].state; return s === null ? null : JSON.parse(JSON.stringify(s)); },
@@ -279,6 +280,14 @@ async function race(late) {
 }
 
 const scenarios = {
+  // Downloading opened from the Profile pane leaves it, so that it is not left over the grid.
+  async fromProfile() {
+    const p = load({ url: '/?you=profile', strip: [strip(USUAL())], all: [USUAL_ALL()] });
+    await p.step(1100);
+    p.click(p.q('#elsewhere'));
+    await p.step(400);
+    return { at: p.at(), open: p.open() };
+  },
   async opensFromTheRow() {
     const p = load({ strip: [strip(USUAL())], all: [USUAL_ALL()] });
     await p.step(1100);
@@ -525,9 +534,6 @@ const scenarios = {
         heading: slot.querySelector('.row-open') && slot.querySelector('.row-open').getAttribute('aria-label') };
     };
     const withSoon = of(soon);
-    soon.click(soon.q('#watch-downloading .dw__link'));
-    await soon.step(400);
-    const opened = { at: soon.at(), open: soon.open() };
     const none = load({ all: [all([])] });
     await none.step(1100);
     const unset = load({ canDownload: { movie: false, show: false } });
@@ -537,7 +543,7 @@ const scenarios = {
     await back.step(5000);
     const down = load({ strip: [{ ...strip([]), outage: "Can't reach Sonarr", soon: 2 }], all: [all([])] });
     await down.step(1100);
-    return { withSoon, opened, none: of(none), unset: of(unset), afterLast: of(back), outage: of(down), asked: none.asks.all };
+    return { withSoon, none: of(none), unset: of(unset), afterLast: of(back), outage: of(down), asked: none.asks.all };
   },
   // The banner runs up under the bar by its own top margin; with the grid alone in its place that
   // margin is gone, so the grid grows to where it will stand, below the bar.
@@ -1090,6 +1096,35 @@ const scenarios = {
     await p.step(2000);
     out.askedOnce = p.asks.preview === asked;
     return out;
+  },
+  // A ready title leaves the page once the person has opened or played it, and stays gone on a reload.
+  async readyOpened() {
+    const store = {};
+    const done = (t, at) => row(t, { state: 'ready', percent: 100, ready_seconds: 600, playable: true, ref: 'movie-' + t.length, finished_at: at });
+    const page = async (harbourAt = 100) => {
+      const p = load({ store, strip: [strip([done('Harbour', harbourAt), done('Cinder', 100)])], all: [all([])], preview: {} });
+      await p.step(1100);
+      p.click(p.q('#elsewhere'));
+      await p.step(400);
+      return p;
+    };
+    const titles = (p) => p.qa('#watch-dl .dwx--ready .dw__title').map((n) => p.text(n));
+    const p = await page();
+    const before = titles(p);
+    p.click(p.card('Harbour').querySelector('.dw__link'));
+    await p.step(400);
+    const after = titles(p);
+    const again = titles(await page());
+    // The same title finishing again later is on offer again.
+    const redone = titles(await page(500));
+    // Two tabs open at once, each opening another title: neither write takes the other's out.
+    Object.keys(store).forEach((k) => { delete store[k]; });
+    const one = await page();
+    const two = await page();
+    one.click(one.card('Harbour').querySelector('.dw__link'));
+    two.click(two.card('Cinder').querySelector('.dw__link'));
+    const kept = Object.keys(JSON.parse(store[Object.keys(store)[0]])).sort();
+    return { before, after, again, redone, kept };
   },
   // A card turns ready before the library has the title: its Play comes once the library does,
   // asked again at most every 10 s, and no more once it has one or the card has gone.
