@@ -56,7 +56,8 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     canPlayType: () => (plays ? 'maybe' : ''),
     // Its picture is gone as it is loaded anew, and its size is known again with its metadata.
     load() { this.paused = true; this.time = 0; this.videoWidth = this.videoHeight = 0; },
-    play() { this.calls.push('play'); order.push('play'); if (this.refuse) return Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' })); this.paused = false; return undefined; },
+    // `refuse`: true refuses every play() before a key; 'sound' only one with sound, as most browsers do.
+    play() { this.calls.push('play'); order.push('play'); if (this.refuse && !(this.refuse === 'sound' && this.muted)) return Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' })); this.paused = false; return undefined; },
     pause() { this.calls.push('pause'); this.paused = true; },
     fire(type) { if (type === 'loadedmetadata') Object.assign(this, { videoWidth: 1920, videoHeight: 800 }); (this.on[type] || []).forEach((fn) => fn({})); },
   });
@@ -3700,7 +3701,10 @@ Object.assign(APP, {
     await t.step(300);
     t.key(BACK);
     await t.step(10);
-    return shelf();
+    const tab = () => t.appDoc.getElementById('tva-home').className;
+    const popping = { shelf: shelf(), home: tab() };
+    await t.step(150);
+    return { popping, home: tab() };
   },
   // A show whose seasons are all still downloading, with nothing to play or ask for.
   async titleComing(status = 'downloading') {
@@ -4351,6 +4355,184 @@ scenarios.lostChange = async (kind = 'subtitles') => {
   await t.step(600);
   return { before, shown: said, again: written.filter((w) => w.includes('changed')).length };
 };
+
+/* ── edges, and what each screen shows where something is missing ── */
+
+Object.assign(APP, {
+  // At a row's start, and past the last row, the focused item nudges that way and back, over its own
+  // look; with no transition (reduced motion) it stays still.
+  async nudge(calm) {
+    const t = await opened();
+    t.win.getComputedStyle = () => ({ transform: 'matrix(1.06, 0, 0, 1.06, 0, 0)', transitionDuration: calm ? '0s' : '0.2s, 0.2s' });
+    const look = (id) => t.appDoc.getElementById(id).style.transform;
+    t.key(LEFT);
+    await t.step(20);
+    const left = { focused: t.focused(), look: look('h1') };
+    await t.step(200);
+    const after = look('h1');
+    t.key(DOWN);
+    await t.step(20);
+    t.key(DOWN);
+    await t.step(20);
+    return { left, after, down: { focused: t.focused(), look: look('k1') }, errors: t.errors };
+  },
+  // A show of one season: no tab to choose it, its heading over the episodes, and Down from the
+  // buttons lands on an episode.
+  async titleOneSeason() {
+    const one = SHOW().seasons.slice(0, 1);
+    const t = await titled(SHOW({ seasons: one, season_count: 1 }), 'show-5');
+    t.key(DOWN);
+    await t.step(20);
+    return { tabs: t.labels('.tvt-tab'), heading: t.labels('.is-eps .tvt-h'), focused: t.win.TV.focus.current().textContent };
+  },
+  // A season changed to while its episodes load: the words stand at the row's start, its arrows gone,
+  // and the tabs page under a pointer as a row of cards does.
+  async titleSeasonLoads() {
+    const eps = [];
+    for (let n = 1; n <= 10; n++) eps.push(EPISODE(n));
+    const t = await titled(SHOW({ episodes: eps }), 'show-5');
+    const doc = t.appDoc;
+    const track = doc.querySelector('.is-eps .tvt-track');
+    track.children.forEach((c, i) => Object.defineProperties(c, { offsetLeft: { value: i * 446 }, offsetWidth: { value: 420 } }));
+    t.win.TV.focus.to(track.children[7]);
+    const slid = track.mmPager.x;
+    t.answers['app/title/show-5/season/2'] = slow({ ok: true, episodes: [EPISODE(1)] }, 5000);
+    t.win.TV.focus.to(doc.querySelectorAll('.tvt-tab')[1]);
+    await t.step(400);
+    const strip = track.parentNode;
+    return {
+      slid: slid > 0, loading: track.textContent, x: track.mmPager.x, look: track.style.transform,
+      arrows: /can-[lr]/.test(strip.className), tabArrows: doc.querySelectorAll('.is-tabs .tvr-pg').length,
+    };
+  },
+  // Episodes with no picture: the words in its place are not said again under it.
+  async titleNoPicture() {
+    const t = await titled(SHOW({ episodes: [EPISODE(1), EPISODE(2, { title: null }), EPISODE(3, { thumb_url: '/api/tv/device/img/1/e3?k=a' })] }), 'show-5');
+    return t.appDoc.querySelectorAll('.is-eps .tvt-card').map((c) => ({
+      none: c.querySelector('.tvt-pic').classList.contains('is-none'),
+      lines: c.querySelectorAll('.tvt-cap, .tvt-sub').map((n) => [n.textContent, n.classList.contains('is-same')]),
+    }));
+  },
+  // A title scrolled down to its cast: the page is deep, under one veil.
+  async titleVeiled() {
+    const t = await titled(MOVIE());
+    Object.defineProperties(t.appDoc.querySelector('.is-cast'), { offsetTop: { value: 900 }, offsetHeight: { value: 300 } });
+    t.win.TV.focus.to(t.appDoc.querySelector('.is-cast .tvt-card'));
+    const screens = t.appDoc.querySelectorAll('.tv-scr');
+    const top = screens[screens.length - 1];
+    return { veils: top.querySelectorAll('.tvt-veil').length, deep: top.querySelector('.tvt-page').classList.contains('is-deep') };
+  },
+  // A person's age goes in brackets after the year they were born.
+  async personBorn() {
+    const t = await opened();
+    t.answers['app/person/7'] = { ok: true, tmdb_configured: true, total: 0, person: { name: 'Ana Lund', job: 'Acting', birthday: '1958-02-01', age: 68 }, items: [] };
+    t.win.TV.screen.push('person', { id: 7, name: 'Ana Lund' });
+    await t.step(400);
+    return t.appDoc.querySelectorAll('.tvt-meta').map((n) => n.textContent);
+  },
+});
+Object.assign(PEOPLE, {
+  // Settings' two columns: Down at the foot of one stays there, Left and Right cross to the row level
+  // with the focus, and Up from the top of the right one goes to the top bar.
+  async settingsColumns() {
+    const t = peopleApp();
+    t.answers.settings = { ok: true, auto_skip: true, reduce_loud: false };
+    t.run();
+    await t.step(50);
+    t.win.TV.screen.push('settings');
+    await t.step(300);
+    const doc = t.appDoc;
+    const named = (text) => doc.querySelectorAll('[data-f]').filter((n) => n.textContent.indexOf(text) === 0)[0];
+    const place = (text, top) => { named(text).parentNode.box = { left: 0, top, width: 800, height: 90 }; };
+    place('Switch person', 390); place('Skip intros', 588); place('Reduce loud', 716); place('Pair another', 468); place('Leave the app', 638);
+    const now = () => { const f = t.win.TV.focus.current(); return f && f.textContent; };
+    const go = async (k) => { t.key(k); await t.step(20); return now(); };
+    t.win.TV.focus.to(named('Reduce loud'));
+    const out = { down: await go(DOWN), right: await go(RIGHT), next: await go(RIGHT), end: await go(RIGHT), left: await go(LEFT), cross: await go(LEFT) };
+    t.win.TV.focus.to(named('Pair another'));
+    out.up = await go(UP);
+    return out;
+  },
+  // Cold, with two people: Up on the picker leaves the focus on the faces, and the top bar's tabs
+  // and avatar wait; OK picks the face.
+  async whoAlone() {
+    const t = peopleApp({ store: { 'mm-tv-who': '2' } }).run();
+    await t.step(50);
+    t.key(UP);
+    await t.step(20);
+    const up = { focused: t.win.TV.focus.current().textContent, bar: t.appDoc.getElementById('tva-bar').className };
+    t.key(OK);
+    await t.step(50);
+    return { up, top: t.top(), chose: (t.last('viewer') || {}).body || null, bar: t.appDoc.getElementById('tva-bar').className };
+  },
+});
+Object.assign(HOME, {
+  // A card with no poster, or one that fails to load: the title stands in its place, and its caption goes.
+  async noPicture() {
+    const answer = HOME_ROWS();
+    answer.rows[4].items[0].poster = null;
+    const t = await homeOpened({ answer });
+    const [bare, broken, whole] = t.cardsIn(2);
+    broken.querySelector('img').onerror();
+    return [bare, broken, whole].map((c) => c.querySelector('.tvc-pic').classList.contains('is-none'));
+  },
+});
+Object.assign(SEARCH, {
+  // A result with no poster, or one that fails to load: the title stands in its place alone.
+  async noPicture() {
+    const t = await onSearch({ 'app/search?q=dune&only=library': { library: [], elsewhere: [] },
+      'app/search?q=dune': { library: [], elsewhere: [aCard('Dune', { poster: null }), aCard('Dune Two'), aCard('Dune Three')] } });
+    t.key(OK);
+    await t.step(20);
+    await t.input('dune');
+    t.press(OK, { target: t.field() });
+    await t.step(600);
+    const cards = t.appDoc.querySelectorAll('.tv-sc');
+    cards[1].querySelector('img').onerror();
+    return cards.map((c) => c.querySelector('.tv-sc-pic').classList.contains('is-none'));
+  },
+});
+Object.assign(scenarios, {
+  // A browser that starts a film only silent before a key: it plays so, says how to have sound, and
+  // the next key brings it back as it does its own work.
+  async soundAtKey() {
+    const t = tv({ kept: 'old' });
+    t.video.refuse = 'sound';
+    t.answers.poll = () => ready({ play: film() });
+    t.run();
+    await t.step(2500);
+    const before = { muted: t.video.muted, state: t.last('poll').body.report.state, note: t.node('sk').innerHTML.replace(/<[^>]+>/g, ''), said: t.says() };
+    t.video.refuse = false;
+    t.key(RIGHT);
+    await t.step(50);
+    return { before, muted: t.video.muted, note: t.node('sk').className };
+  },
+  // Steps back or on pressed in a run, or held, grow; one after a pause is 10 s again.
+  async strides() {
+    const t = await playing({ duration_s: 9000, start_s: 4000 });
+    t.video.duration = 9000;
+    // How far each press moved the film from where it was.
+    const steps = async (n, press) => {
+      const out = [];
+      for (let i = 0; i < n; i++) {
+        const at = t.video.time, from = t.video.sets.length;
+        press(i);
+        out.push(t.video.sets.length > from ? Math.round(t.video.sets[t.video.sets.length - 1] - at) : 0);
+        await t.step(100);
+      }
+      return out;
+    };
+    const run = await steps(9, () => t.key(417));
+    await t.step(1500);
+    const again = await steps(1, () => t.key(417));
+    await t.step(1500);
+    // OK held on Back 10, the first button.
+    for (let i = 0; i < 6; i++) t.key(LEFT);
+    await t.step(1500);
+    const held = await steps(4, (i) => t.win.document.onkeydown({ keyCode: OK, repeat: i > 0, preventDefault() {} }));
+    return { run, again, held };
+  },
+});
 
 scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => {
   process.stdout.write(JSON.stringify(out));
