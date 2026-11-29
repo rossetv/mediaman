@@ -4059,6 +4059,22 @@ Object.assign(PLAYER, {
   },
 });
 
+/* A title with a cast of twenty laid out as a TV would, pushed over Home: the cast's strip. */
+async function castTitle(t) {
+  // Cards as tv-title.css draws them: their width, and 26 px to the next.
+  const WIDE = { face: 180, wide: 420, poster: 236 };
+  const make = t.appDoc.createElement;
+  t.appDoc.createElement = (tag) => Object.defineProperties(make(tag), {
+    offsetWidth: { get() { const m = /\bis-(face|wide|poster)\b/.exec(this.className); return m ? WIDE[m[1]] : 0; } },
+    offsetLeft: { get() { return this.parentNode ? this.parentNode.children.indexOf(this) * (this.offsetWidth + 26) : 0; } },
+  });
+  const cast = Array.from({ length: 20 }, (_, i) => ({ person_id: i + 1, name: 'Person ' + (i + 1), character: 'Role', profile_url: '/img/p' + i }));
+  t.answers['app/title/movie-101'] = MOVIE({ cast });
+  t.win.TV.screen.push('title', { ref: 'movie-101' });
+  await t.step(400);
+  return t.appDoc.querySelector('.is-cast .tvt-strip');
+}
+
 /* ── a pointer in the TV app: pointer mode, Back, the tip, a row's arrows and the screen's edges ── */
 
 const pointing = (t) => t.appDoc.documentElement.classList.contains('tv-ptr');
@@ -4167,18 +4183,7 @@ const POINTER = {
   // it does not slide under the pointer, and its arrows page it as Home's rows do.
   async titleRow() {
     const t = await opened();
-    // Cards as tv-title.css draws them: their width, and 26 px to the next.
-    const WIDE = { face: 180, wide: 420, poster: 236 };
-    const make = t.appDoc.createElement;
-    t.appDoc.createElement = (tag) => Object.defineProperties(make(tag), {
-      offsetWidth: { get() { const m = /\bis-(face|wide|poster)\b/.exec(this.className); return m ? WIDE[m[1]] : 0; } },
-      offsetLeft: { get() { return this.parentNode ? this.parentNode.children.indexOf(this) * (this.offsetWidth + 26) : 0; } },
-    });
-    const cast = Array.from({ length: 20 }, (_, i) => ({ person_id: i + 1, name: 'Person ' + (i + 1), character: 'Role', profile_url: '/img/p' + i }));
-    t.answers['app/title/movie-101'] = MOVIE({ cast });
-    t.win.TV.screen.push('title', { ref: 'movie-101' });
-    await t.step(400);
-    const strip = t.appDoc.querySelector('.is-cast .tvt-strip');
+    const strip = await castTitle(t);
     const cards = strip.querySelector('.tvt-track').children;
     const focused = () => { const f = t.win.TV.focus.current(); return f && f.querySelector('.tvt-cap').textContent; };
     const at = () => ({ x: strip.querySelector('.tvt-track').style.transform, sides: ['can-l', 'can-r'].filter((c) => strip.classList.contains(c)), focused: focused() });
@@ -4218,6 +4223,92 @@ const POINTER = {
     t.hover(body, 900, 1070);
     await t.step(2500);
     return { before, after: t.focused(), errors: t.errors };
+  },
+  // Back pressed with the pointer resting on a row's arrow: the row behind the dialog Back opens
+  // pages no further, even as the pointer drifts on that arrow, nor does a screen Back closed.
+  async restBehind() {
+    const t = await homeOpened();
+    const films = t.find('.tvr')[2];
+    const trk = films.querySelector('.tvr-trk');
+    const right = films.querySelector('.tvr-pg-r');
+    t.hover(trk.children[2], 700, 600);
+    t.hover(right, 1900, 600);
+    await t.step(450);
+    const paged = trk.style.transform;
+    t.key(BACK);
+    await t.step(3000);
+    const behind = trk.style.transform;
+    t.hover(right, 1901, 600);
+    await t.step(3000);
+    return { paged, dialog: t.find('.tvx-dlg').length, behind, drifted: trk.style.transform, errors: t.errors };
+  },
+  async restPopped() {
+    const t = await opened();
+    const strip = await castTitle(t);
+    const x = () => strip.querySelector('.tvt-track').style.transform;
+    const right = strip.querySelector('.tvr-pg-r');
+    t.hover(right, 1900, 600);
+    t.hover(right, 1901, 600);
+    await t.step(450);
+    const paged = x();
+    t.key(BACK);
+    await t.step(3000);
+    return { paged, top: t.top(), x: x(), errors: t.errors };
+  },
+  // Home's rows laid out across the stage: a rest at the foot that takes the focused row out of
+  // sight brings the focus to the row scrolled to, on the card nearest across; the next arrow goes on from there.
+  async edgeFocus() {
+    const t = await homeOpened({ answer: { hero: cardOf('c1'), rows: [
+      { id: 'continue', title: 'Continue watching', items: [cardOf('c1', { progress: 0.4 }), cardOf('c2', { progress: 0.5 })], after: null },
+      { id: 'films', title: 'Films', items: cardsOf('f', 30), after: null },
+      { id: 'shows', title: 'Shows', items: cardsOf('s', 20), after: null },
+    ] } });
+    [[0, 420, 448], [1, 240, 268], [2, 240, 268]].forEach(([row, width, step]) => {
+      t.cardsIn(row).forEach((card, i) => { card.box = { left: 96 + i * step, top: 0, width, height: 300 }; });
+    });
+    const body = t.appDoc.body;
+    t.hover(t.cardsIn(0)[1], 700, 800);
+    t.hover(t.cardsIn(0)[1], 701, 800);
+    const before = t.focusedRef();
+    t.hover(body, 900, 1070);
+    await t.step(450);
+    const rested = { deep: t.find('.tvh')[0].className, focused: t.focusedRef() };
+    t.hover(body, 900, 500);
+    await t.step(3500);
+    t.key(RIGHT);
+    await t.step(300);
+    return { before, rested, keyed: { deep: t.find('.tvh')[0].className, focused: t.focusedRef() }, errors: t.errors };
+  },
+  // A dialog closed under a pointer gives the focus back to its card with no slide of its row or of Home.
+  async dialogBack() {
+    const t = await homeOpened();
+    const films = t.find('.tvr')[2];
+    const trk = films.querySelector('.tvr-trk');
+    t.hover(trk.children[5], 900, 700);
+    t.hover(trk.children[5], 901, 700);
+    const before = { focused: t.focusedRef(), x: trk.style.transform, deep: t.find('.tvh')[0].className };
+    t.win.TV.dialog({ title: 'Sure?', buttons: [{ label: 'Stay' }] });
+    await t.step(50);
+    t.find('.tvx-btn')[0].click();
+    await t.step(300);
+    return { before, after: { focused: t.focusedRef(), x: trk.style.transform, deep: t.find('.tvh')[0].className }, errors: t.errors };
+  },
+  // A pointer resting at the top of a screen with no scroll of its own walks the focus up to the
+  // top bar, then stops trying.
+  async edgeStops() {
+    const t = await opened();
+    t.win.TV.screen.push('detail', { ref: 'r9' });
+    await t.step(300);
+    const focus = t.win.TV.focus;
+    let tries = 0;
+    const press = focus.press, move = focus.move;
+    focus.press = (d) => { tries += 1; press(d); };
+    focus.move = (d) => { tries += 1; move(d); };
+    const body = t.appDoc.body;
+    t.hover(body, 900, 500);
+    t.hover(body, 900, 5);
+    await t.step(2500);
+    return { focused: t.focused(), tries, errors: t.errors };
   },
 };
 scenarios.appPointer = (name, arg) => POINTER[name](arg);
