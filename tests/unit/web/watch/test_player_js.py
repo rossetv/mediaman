@@ -553,10 +553,25 @@ def test_m_mutes_and_the_arrows_step_the_volume_and_show_it_on_the_slider(markup
     assert out["later"]["nudged"] is False
     assert out["muted"]["muted"] is True
     assert out["mutedTitle"] == "Unmute (M)"
-    # Muted, the slider stands at nothing: up is a step from there.
-    assert out["upFromMuted"] == {"volume": 0.05, "muted": False, "text": "5%", "nudged": True}
+    # Muted, the step starts from the level that was set aside.
+    assert out["upFromMuted"] == {"volume": 0.9, "muted": False, "text": "90%", "nudged": True}
     assert out["mutedAgain"] is True
     assert out["top"] == 1
+
+
+def test_the_arrows_after_mute_unmute_to_the_old_level_and_never_sit_unmuted_at_nothing(markup):
+    out = run(markup, "volume_after_mute")
+    assert out["upAtFull"] == {"volume": 1, "muted": False}
+    assert out["downFromMuted"] == {"volume": 0.45, "muted": False}
+    assert out["toNothing"] == {"volume": 0, "muted": True}
+
+
+def test_escape_closes_a_panel_first_then_leaves_like_the_back_arrow_but_not_from_full_screen(markup):
+    out = run(markup, "escape_leaves")
+    assert out["panelOpenAfter"] is False
+    assert out["leftWithPanel"] is False
+    assert out["leftInFullscreen"] is False
+    assert out["leftOutside"] is True
 
 
 def test_the_arrows_up_and_down_stay_the_seek_bar_s_and_the_menu_s_own(markup):

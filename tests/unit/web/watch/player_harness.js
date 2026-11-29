@@ -1171,6 +1171,42 @@ const scenarios = {
     return out;
   },
 
+  /* The arrows after Mute start from the level that was set aside, and never leave the player unmuted at nothing. */
+  async volume_after_mute(p) {
+    await streamPlays(p, 100);
+    const look = () => { fire(p.video, 'volumechange'); return { volume: p.video.volume, muted: p.video.muted }; };
+    const out = {};
+    key('m');
+    key('ArrowUp');
+    out.upAtFull = look();
+    p.video.volume = 0.5;
+    key('m');
+    key('ArrowDown');
+    out.downFromMuted = look();
+    p.video.volume = 0.05;
+    key('ArrowDown');
+    out.toNothing = look();
+    return out;
+  },
+
+  /* Escape on the page of the player: its panel first, then the Back arrow; full screen is the browser's. */
+  async escape_leaves(p) {
+    await streamPlays(p, 100);
+    const home = p.win.location.href;
+    const out = {};
+    press(p.q('[data-quality-btn]'));
+    key('Escape');
+    out.panelOpenAfter = !gone(p.q('[data-quality-menu]'));
+    out.leftWithPanel = p.win.location.href !== home;
+    doc.fullscreenElement = p.root;
+    key('Escape');
+    out.leftInFullscreen = p.win.location.href !== home;
+    doc.fullscreenElement = null;
+    key('Escape');
+    out.leftOutside = p.win.location.href !== home;
+    return out;
+  },
+
   /* The list of keys, opened by ? and closed by ? and by Escape. */
   async keys_sheet(p) {
     await streamPlays(p, 100);
