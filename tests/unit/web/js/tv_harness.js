@@ -4312,7 +4312,7 @@ const POINTER = {
     return { before, after: { focused: t.focusedRef(), x: trk.style.transform, deep: t.find('.tvh')[0].className }, errors: t.errors };
   },
   // A pointer resting at the top of a screen with no scroll of its own walks the focus up to the
-  // top bar, then stops trying.
+  // top bar, then stops trying, though it drifts a pixel at a time.
   async edgeStops() {
     const t = await opened();
     t.win.TV.screen.push('detail', { ref: 'r9' });
@@ -4324,8 +4324,7 @@ const POINTER = {
     focus.move = (d) => { tries += 1; move(d); };
     const body = t.appDoc.body;
     t.hover(body, 900, 500);
-    t.hover(body, 900, 5);
-    await t.step(2500);
+    for (let i = 0; i < 25; i += 1) { t.hover(body, 900 + (i % 2), 5); await t.step(100); }
     return { focused: t.focused(), tries, errors: t.errors };
   },
 };

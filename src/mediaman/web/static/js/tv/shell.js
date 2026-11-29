@@ -454,9 +454,8 @@
   var again = TV.safe(function () {
     var top = topLevel();
     // A dialog or panel over the screen holds what is under it still.
+    // With nothing further to go, it waits until the pointer leaves: a drift there does not try again.
     if (aimed && !(top && top.layer) && aimed() !== false) aimTimer = setTimeout(again, REPEAT_MS);
-    // With nothing further to go, a later move there may try again.
-    else aimed = null;
   });
   /* A click on a row's arrow pages at once: the rest that would page too waits a turn. */
   function onDown(e) {
