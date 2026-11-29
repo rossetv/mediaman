@@ -123,6 +123,8 @@ _ASK_LIMITER = RateLimiter(max_attempts=30, window_seconds=60)
 _WRONG_LIMITER = ActionRateLimiter(max_in_window=10, window_seconds=300)
 _WRONG_ADDRESS_LIMITER = RateLimiter(max_attempts=30, window_seconds=300)
 _ALL_WRONG_LIMITER = ActionRateLimiter(max_in_window=100, window_seconds=300)
+# One History line for the whole-server limit per window it stays tripped.
+_ALL_WRONG_NOTED = ActionRateLimiter(max_in_window=1, window_seconds=300)
 _READ_LIMITER = ActionRateLimiter(max_in_window=240, window_seconds=60)
 _COMMAND_LIMITER = ActionRateLimiter(max_in_window=240, window_seconds=60)
 _CHANGE_LIMITER = ActionRateLimiter(max_in_window=60, window_seconds=60)
@@ -198,6 +200,8 @@ class _PlayOn(_Body):
     asked_s: _Seconds = 0
     #: Whether to end what someone else plays on the TV.
     confirm: bool = False
+    #: The play that must still be on the TV for this to start: an Undo of a step names that step's play.
+    over: _PlayId | None = None
 
 
 class _Command(_Body):
@@ -1256,6 +1260,19 @@ def _shown(held: repo.Tv) -> dict[str, Any]:
     }
 
 
+def _note_all_wrong_tripped(username: str, address: str) -> None:
+    """Write the server-wide wrong-code limit tripping to History, once until it has cleared."""
+    if _ALL_WRONG_NOTED.reserve("all") is None:
+        return
+    security_event(
+        get_db(),
+        event="tv.pairing_locked",
+        actor=username,
+        ip=address,
+        detail={"reason": "too many wrong pairing codes across the server"},
+    )
+
+
 @router.post("/api/tvs/pair")
 def pair_tv(request: Request, body: _PairBody, username: _Username) -> Response:
     """Pair the TV that shows the code with the person."""
@@ -1276,6 +1293,8 @@ def pair_tv(request: Request, body: _PairBody, username: _Username) -> Response:
         at = limiter.reserve(who)
         if at is None:
             uncount()
+            if limiter is _ALL_WRONG_LIMITER:
+                _note_all_wrong_tripped(username, address)
             return _too_many(limiter.retry_after(who), "too_many_tries")
         counted.append((limiter, who, at))
     wrong = respond_err("wrong_code", status=404)
@@ -1497,6 +1516,7 @@ def play_on_tv(request: Request, tv_id: _TvId, body: _PlayBody, username: _Usern
         choice,
         start_s=_not_behind_saved(held, username, body.rating_key, body.position_s),
         asked_s=body.asked_s,
+        over=body.over,
         asked_by=session_hash,
         asker=username,
     )
