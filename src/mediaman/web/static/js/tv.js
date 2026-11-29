@@ -59,6 +59,13 @@
       return '&#' + c.charCodeAt(0) + ';';
     });
   }
+  /* The first letters of a name's first `most` words (one where not given), as a picture stands
+     in for a face it lacks; '?' for no name. */
+  function initials(name, most) {
+    var words = String(name === null || name === undefined ? '' : name).split(/\s+/), out = '';
+    for (var i = 0; i < words.length && out.length < (most || 1); i++) if (words[i]) out += words[i].charAt(0).toUpperCase();
+    return out || '?';
+  }
   function clock(s) {
     s = Math.max(0, Math.floor(s || 0));
     var h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60;
@@ -775,7 +782,7 @@
     else if (c.kind === 'pause') hold();
     else if (c.kind === 'seek') seekAsked(c.position_s);
     else if (c.kind === 'volume') setVolume(c.level);
-    else if (c.kind === 'mute') video.muted = c.muted;
+    else if (c.kind === 'mute') { video.muted = c.muted; hushed = false; }
   }
 
   /* ── the video ── */
@@ -790,6 +797,7 @@
   var puts = 0, putAt = 0;   // times it was put there, and when last
   var begunThere = false;    // whether it has played since it was first put there
   var blocked = false;       // the browser wants a key first
+  var hushed = false;        // muted by the page itself, so that the browser let it start: sound comes at a key
   var counted = 0;           // seconds played
   var stalled = false;
   var keptAt = 0;
@@ -879,10 +887,37 @@
     var promise = video.play();
     if (promise && promise.then) {
       promise.then(null, function (e) {
-        if (mine === loaded && e && e.name === 'NotAllowedError') needsKey();
+        if (mine !== loaded || !e || e.name !== 'NotAllowedError') return;
+        if (video.muted) needsKey(); else silently(mine);
       });
     }
     show();
+  }
+  /* A browser that starts a film only after a key may start it silent: it plays so, and its sound
+     comes back at the next key. Where even that is refused, OK is asked for. */
+  function silently(mine) {
+    video.muted = hushed = true;
+    var again = video.play();
+    if (!again || !again.then) { soundNote(); return; }
+    again.then(function () { if (mine === loaded) soundNote(); }, function () {
+      if (mine !== loaded) return;
+      video.muted = hushed = false;
+      needsKey();
+    });
+  }
+  var SOUND_NOTE = 'Press any key for sound';
+  function soundNote() {
+    if (!hushed) return;
+    note(SOUND_NOTE, undefined, undefined, glyph('audio'));
+    // It stays until the key it asks for.
+    clearTimeout(noteTimer);
+  }
+  /* The key or click that a browser counts as someone being there: the sound the page took away comes back. */
+  function unhush() {
+    if (!hushed) return;
+    hushed = false;
+    video.muted = false;
+    if (noteText === SOUND_NOTE) hideNote();
   }
   function needsKey() {
     blocked = ready = true;
@@ -1333,7 +1368,7 @@
      The letter is drawn from an attribute, so the words of the page stay the person's name. */
   function face(name, small) {
     var url = me && me.avatars && me.avatars[name];
-    return '<span class="av' + (small ? ' av--s' : '') + '" data-l="' + esc(String(name).charAt(0).toUpperCase()) + '">' +
+    return '<span class="av' + (small ? ' av--s' : '') + '" data-l="' + esc(initials(name)) + '">' +
       (url ? '<img src="' + esc(url) + '" alt="">' : '') + '</span>';
   }
   var FACES_MAX = 7;         // in a row on the TV, the last of them standing for any more
@@ -1894,9 +1929,19 @@
     else if (what === 'e') { if (!stopping) backToApp(true); }
     else if (what === 'x') { if (mayLetGo()) letItGo(); }
     else if (what === 'p') { if (wanted) hold(); else go(); tell(); }
-    else if (what === 'b' || what === 'f') seekAsked(position() + (what === 'b' ? -10 : 10));
+    else if (what === 'b' || what === 'f') seekAsked(position() + (what === 'b' ? -1 : 1) * stride(what));
     else if (what === 't') openTracks();
     show();
+  }
+
+  /* A step back or on held down, or pressed again and again, goes further: 10 s, then 30 s from the
+     fourth step, and 60 s from the eighth. */
+  var STRIDE_MS = 700;       // a step this soon after the last, the same way, is the same run
+  var strides = { what: '', n: 0, at: -Infinity };
+  function stride(what) {
+    var at = now();
+    strides = { what: what, n: strides.what === what && at - strides.at < STRIDE_MS ? strides.n + 1 : 1, at: at };
+    return strides.n >= 8 ? 60 : strides.n >= 4 ? 30 : 10;
   }
 
   /* Whether the press was for the light alone. */
@@ -1952,6 +1997,7 @@
   }
 
   document.onkeydown = function (e) {
+    unhush();
     var key = codeOf(e);
     var isBack = key === 10009 || key === 461 || key === 27 || key === 8;
     pressedKey(e, key, isBack);
@@ -1980,7 +2026,8 @@
       if (shown === 'play') wake();
     } else if (key === 13 || key === 32) {
       if (shown === 'play') wake();
-      if (buttons[focus] && !e.repeat) act(buttons[focus][1]);
+      // A step back or on, held, steps on; any other button is pressed once.
+      if (buttons[focus] && (!e.repeat || /^[bf]$/.test(buttons[focus][1]))) act(buttons[focus][1]);
     } else used = key === 38 || key === 40;
     if (used) e.preventDefault();
   }
@@ -2010,6 +2057,7 @@
   };
   // A remote that points sends a click at OK, and no key.
   document.onclick = function (e) {
+    unhush();
     clicked(e);
     goFull();
   };
@@ -2172,6 +2220,8 @@
     holdReload: listen('hold'),      // fn() true while the app is in use: a new version waits
     onReload: listen('reload'),      // fn(), just before the page loads itself anew for a new version
     mode: function () { return shown; },
+    esc: esc,                        // text made safe for markup
+    initials: initials,              // (name, most): what stands for a face with no picture
     // Poll now; or 'pair' and 'unpair', as the idle screen's own buttons do.
     tell: function (what) {
       if (what === 'pair') act('n');
