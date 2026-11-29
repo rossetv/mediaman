@@ -323,18 +323,26 @@ class TicketStore:
         """Forget *user*'s tickets for *stream_id*, so that a restart starts none of them again.
 
         Return the streams those of them started again after a restart play, in its place.
+        A database error is let be, so that the stop goes on: those held are forgotten all
+        the same.
         """
         with self._writing:
-            conn = self._conn()
+            conn: sqlite3.Connection | None = None
             kept: set[str] = set()
-            if conn is not None:
-                kept = {
-                    row[0]
-                    for row in conn.execute(
-                        "SELECT token_hash FROM cast_tickets WHERE stream_id = ? AND username = ?",
-                        (stream_id, user),
-                    )
-                }
+            try:
+                conn = self._conn()
+                if conn is not None:
+                    kept = {
+                        row[0]
+                        for row in conn.execute(
+                            "SELECT token_hash FROM cast_tickets"
+                            " WHERE stream_id = ? AND username = ?",
+                            (stream_id, user),
+                        )
+                    }
+            except sqlite3.Error:
+                logger.warning("cast: kept tickets of a stopped stream could not be read")
+                conn = None
             with self._lock:
                 keys = [
                     key
@@ -342,15 +350,18 @@ class TicketStore:
                     if t.user == user and (t.stream_id == stream_id or key in kept)
                 ]
                 dropped = [self._tickets.pop(key) for key in keys]
-            if conn is not None:
-                with conn:
-                    conn.executemany(
-                        "DELETE FROM cast_tickets WHERE token_hash = ?", [(k,) for k in keys]
-                    )
-                    conn.execute(
-                        "DELETE FROM cast_tickets WHERE stream_id = ? AND username = ?",
-                        (stream_id, user),
-                    )
+            try:
+                if conn is not None:
+                    with conn:
+                        conn.executemany(
+                            "DELETE FROM cast_tickets WHERE token_hash = ?", [(k,) for k in keys]
+                        )
+                        conn.execute(
+                            "DELETE FROM cast_tickets WHERE stream_id = ? AND username = ?",
+                            (stream_id, user),
+                        )
+            except sqlite3.Error:
+                logger.warning("cast: kept tickets of a stopped stream could not be forgotten")
         return [t.stream_id for t in dropped if t.stream_id != stream_id]
 
 
