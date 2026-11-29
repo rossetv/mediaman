@@ -1231,3 +1231,15 @@ def test_a_finger_drawn_up_the_bar_opens_the_remote_but_not_from_its_buttons() -
 def test_a_dragged_bar_says_how_far_it_moves_from_where_it_was() -> None:
     # From 20:00 of 48:00, to its middle and then to 14:24.
     assert _run("dragBy") == ["+4:00", "−5:36"]
+
+
+def test_the_remote_sheet_shows_reduce_loud_sounds_saves_a_press_and_puts_it_back_on_a_refusal() -> None:
+    out = _run("tracksLoud")
+    assert out["absent"] is True
+    assert out["initial"] == "false"
+    assert "Quieter explosions, clearer speech" in out["sub"]
+    assert out["stored"] == "true"
+    assert out["after"] == "true"
+    assert out["saved"] == [{"reduce_loud": True}]
+    assert out["failed"]["on"] == "false"
+    assert out["failed"]["toasts"] == ["! Couldn’t change Reduce loud sounds. Try again."]
