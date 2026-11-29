@@ -139,6 +139,19 @@ _Seconds = Annotated[float, Field(ge=0, le=1e6, allow_inf_nan=False)]
 _Subtitle = Annotated[str, Field(pattern=r"^(off|[0-9]{1,18})$")]
 
 
+def _try_original_again(key: str) -> None:
+    """Picked, the original of what plays is tried again where its sort did not play on the TV
+    before; of every sort, where nothing plays."""
+    players = get_players()
+    try:
+        playing: Play | None = players.current(key)
+    except NotPlaying:
+        playing = None
+    kind = playing.tracks.get("original_failed") if playing is not None else None
+    if playing is None or isinstance(kind, str):
+        players.try_copies_again(key, kind)
+
+
 def _kept_quality(held: repo.Tv, username: str) -> str:
     """The quality *username* last chose on the TV; the original before they have chosen."""
     return repo.quality(get_db(), held.id, username) or ORIGINAL
@@ -177,6 +190,8 @@ class _Poll(_Body):
     active: bool = False
     report: _ReportIn | None = None
     decodes: DecodesIn | None = None
+    #: The TV has forgotten the sorts it was told to forget it kept as failing.
+    forgot: bool = False
 
 
 class _Ask(_Body):
@@ -438,7 +453,7 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
     # Once polled, as a TV first met is kept only once it has been seen: a restart's resume
     # just below starts with it.
     if body.decodes is not None:
-        players.note_decodes(key, body.decodes.decodes())
+        players.note_decodes(key, body.decodes.decodes(), settled=body.forgot)
     _carry_out(players)
     if play is None and report is not None and _server_resume(request, held, report):
         play, commands = players.poll(key, ack=body.ack, active=False, report=None)
@@ -526,7 +541,8 @@ def device_ask(request: Request, body: _AskBody, x_tv_token: _Token = "") -> Res
     if not _ASK_LIMITER.check(key):
         return _too_many(_ASK_LIMITER.retry_after(key))
     if body.decodes is not None:
-        get_players().note_decodes(key, body.decodes.decodes())
+        # What failed as the TV asks is of now, whatever it was told to forget before.
+        get_players().note_decodes(key, body.decodes.decodes(), settled=True)
     if body.what == "resume":
         done = _resume(request, held, body)
     else:
@@ -1028,6 +1044,7 @@ def _take_stream(answer: Response, manager: StreamManager, held: repo.Tv, play: 
             "subtitle",
             "copied",
             "original_why",
+            "original_failed",
         )
     }
     try:
@@ -1640,8 +1657,7 @@ def _run(
             return missing
         repo.set_quality(get_db(), held.id, asker, quality)
         if quality == ORIGINAL:
-            # Picked, the original is tried again of whatever sort did not play here before.
-            get_players().try_copies_again(held.token_hash or "")
+            _try_original_again(held.token_hash or "")
         return _change_play(
             request,
             held,

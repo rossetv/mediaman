@@ -4624,15 +4624,17 @@ scenarios.copies = async (name, arg, more) => ({
     await t.step(12000);
     return { asks: asks(t), kept: t.store['mm-tv-failed'] || null };
   },
-  // Original was picked for this TV: the poll says to forget what it keeps.
-  async forget() {
-    const t = await copied({}, { 'mm-tv-failed': 'hevc-mp4@' + (1e12 - DAY) });
+  // Original was picked for this TV: the poll says to forget a sort (`sort`) or every sort.
+  async forget(how) {
+    const t = await copied({}, { 'mm-tv-failed': 'hevc-mp4@' + (1e12 - DAY) + ' h264@' + (1e12 - DAY) });
     const before = t.last('poll').body.decodes.failed;
-    t.answers.poll = () => ready({ play: t.now, forget_failed: true });
+    t.answers.poll = () => ready({ play: t.now, forget_failed: how === 'sort' ? 'hevc-mp4' : true });
     await t.step(1500);
     t.answers.poll = () => ready({ play: t.now });
-    await t.step(1500);
-    return { before, after: t.last('poll').body.decodes.failed, kept: t.store['mm-tv-failed'] || null };
+    const polled = t.paths('poll').length;
+    await t.step(3500);
+    const after = t.paths('poll').slice(polled).map((c) => [c.body.decodes.failed, Boolean(c.body.forgot)]);
+    return { before, after, kept: t.store['mm-tv-failed'] || null };
   },
   // A converted play that errors is loaded again, as before.
   async convertedError() {

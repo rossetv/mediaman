@@ -172,6 +172,12 @@ def _start(
         quality = (
             ORIGINAL if copy else "best" if body.quality in ("auto", ORIGINAL) else body.quality
         )
+        # The sort the TV said it could not play, which picking Original has it try again.
+        failed = (
+            tv_copy(item, replace(decodes, failed=frozenset()), level=level)
+            if copy is None and decodes is not None and body.quality == ORIGINAL and not pick.burn
+            else None
+        )
         # Said so that the person knows how to have it.
         original_why = (
             "too_big_to_level"
@@ -268,6 +274,7 @@ def _start(
             # Of a TV's original whose video Plex copies: what sort of video it is.
             "copied": copied,
             "original_why": original_why,
+            "original_failed": failed.kind if failed is not None else None,
             "markers": [asdict(m) for m in item.markers],
             "chapters": [asdict(c) for c in item.chapters],
             "previous": previous_of(plex, item),

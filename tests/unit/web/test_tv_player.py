@@ -311,5 +311,11 @@ def test_a_converted_stream_that_errors_is_loaded_again_and_nothing_is_kept() ->
     assert _copies("convertedError") == {"asks": [], "kept": None}
 
 
-def test_a_tv_told_to_forget_the_sorts_it_kept_as_failing_says_none_after() -> None:
-    assert _copies("forget") == {"before": ["hevc-mp4"], "after": [], "kept": None}
+@pytest.mark.parametrize(("how", "left"), [("sort", ["h264"]), ("all", [])])
+def test_a_tv_told_to_forget_a_sort_it_kept_as_failing_says_once_that_it_forgot(how, left) -> None:
+    out = _copies("forget", how)
+    assert out["before"] == ["hevc-mp4", "h264"]
+    # The first poll after says so; those after it do not.
+    assert out["after"][0] == [left, True]
+    assert all(entry == [left, False] for entry in out["after"][1:])
+    assert len(out["after"]) > 1
