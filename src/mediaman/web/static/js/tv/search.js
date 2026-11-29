@@ -45,10 +45,15 @@
     button.setAttribute('data-f', '');
     var pic = button.appendChild(element('span', 'tv-sc-pic'));
     pic.appendChild(element('span', 'tv-sc-alt', c.title || ''));
-    if (c.poster) {
+    // Where the picture is missing, the title stands in its place, and is not said again under it.
+    if (!c.poster) pic.classList.add('is-none');
+    else {
       var img = document.createElement('img');
       img.setAttribute('alt', '');
-      img.onerror = function () { if (img.parentNode) img.parentNode.removeChild(img); };
+      img.onerror = function () {
+        if (img.parentNode) img.parentNode.removeChild(img);
+        pic.classList.add('is-none');
+      };
       img.src = c.poster;
       pic.appendChild(img);
     }
