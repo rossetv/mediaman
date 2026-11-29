@@ -1231,3 +1231,12 @@ def test_a_finger_drawn_up_the_bar_opens_the_remote_but_not_from_its_buttons() -
 def test_a_dragged_bar_says_how_far_it_moves_from_where_it_was() -> None:
     # From 20:00 of 48:00, to its middle and then to 14:24.
     assert _run("dragBy") == ["+4:00", "−5:36"]
+
+
+def test_original_heads_a_tvs_qualities_as_the_default_and_a_cast_has_none() -> None:
+    out = _run("qualities")
+    assert out["never"][0] == ["OriginalAs it is, where the TV plays it", True]
+    assert [ticked for _, ticked in out["never"][1:]] == [False] * 4
+    assert out["converted"][0] == ["OriginalConverted for this TV", True]
+    assert not any(text.startswith("Original") for text, _ in out["cast"])
+    assert out["cast"][0] == ["AutoConverted, smoother on weak Wi-Fi", True]
