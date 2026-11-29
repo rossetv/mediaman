@@ -1140,3 +1140,8 @@ def test_only_the_first_remote_says_the_tv_carries_on_and_only_for_a_while() -> 
 
 def test_a_finger_drawn_up_the_bar_opens_the_remote_but_not_from_its_buttons() -> None:
     assert _run("lift") == {"bar": [False, True], "button": [False, False]}
+
+
+def test_a_dragged_bar_says_how_far_it_moves_from_where_it_was() -> None:
+    # From 20:00 of 48:00, to its middle and then to 14:24.
+    assert _run("dragBy") == ["+4:00", "−5:36"]

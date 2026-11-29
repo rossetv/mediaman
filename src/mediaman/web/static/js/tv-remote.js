@@ -1138,7 +1138,7 @@
     if (p.state === 'failed') return { text: 'Couldn’t play on ' + n, tone: 'bad', ico: 'dot' };
     if (p.state === 'still') return { text: 'Paused · waiting for you' };
     if (p.state === 'upnext') return { text: 'Finished' + (p.episode_title ? ' · ' + p.episode_title : '') };
-    if (p.state === 'ended') return { text: 'Finished on ' + n };
+    if (p.state === 'ended') return { text: '' };
     if (isLoading(p)) return { text: p.replaced ? tookOver(p) + '. ' + keptIn(p.replaced) : 'Starting on ' + n + '…', ico: 'spin' };
     if (p.state === 'buffering') return { text: 'Buffering on ' + n + '…', ico: 'spin' };
     if (isPaused() && p.paused_by) return { text: 'Paused by ' + p.paused_by + ' on ' + n };
@@ -1811,6 +1811,9 @@
     els.bubbleTitle.textContent = c ? c.title : '';
     els.bubbleTitle.hidden = !c;
     els.bubbleTime.textContent = fmt(t);
+    // How far a drag moves it, from where it was.
+    var by = drag ? t - drag.from : null;
+    els.bubbleBy.textContent = by == null || Math.abs(by) < 1 ? '' : (by < 0 ? '−' : '+') + fmt(Math.abs(by));
     var w = els.seek.getBoundingClientRect().width;
     var b = els.bubble.offsetWidth;
     els.bubble.style.transform = 'translateX(' + Math.round(Math.max(-40, Math.min(w - b + 40, t / d * w - b / 2))) + 'px)';
@@ -1827,7 +1830,7 @@
   els.seek.addEventListener('pointerdown', function (e) {
     if (e.button || !canSteer() || !duration()) return;
     dropKeySeek();
-    drag = { t: timeAt(e.clientX) };
+    drag = { t: timeAt(e.clientX), from: position() };
     els.seek.setPointerCapture(e.pointerId);
     els.seek.classList.add('is-dragging');
     bubble(drag.t);
