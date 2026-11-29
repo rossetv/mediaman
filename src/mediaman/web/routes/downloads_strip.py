@@ -1,4 +1,4 @@
-"""What is downloading, as the Watch page's row and the header's ring show it."""
+"""What is downloading, as the Watch page's row and the header's chip show it."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from mediaman.db import get_db
 from mediaman.services import watch_catalog as catalog
 from mediaman.services.arr.finding_copy import fixing_words
 from mediaman.services.arr.import_retry import stopped_words
-from mediaman.services.downloads import strip
+from mediaman.services.downloads import requested, strip
 from mediaman.services.downloads.download_queue import build_downloads_response
 from mediaman.services.downloads.download_queue.items import DownloadsResponse
 from mediaman.services.downloads.strip import Answer, Strip, StripItem
@@ -66,10 +66,17 @@ def payload_for(
 ) -> dict[str, Any]:
     """What a page is told, with *username*'s own marks of what is ready, for its card in
     Recently added, and what critics scored each title as the ratings cache holds it: as the
-    row's cards have them, and as /api/downloads gives them, as title_ref and scores."""
-    shown = strip.payload(answer, admin=get_user_role(conn, username) == "admin")
+    row's cards have them, and as /api/downloads gives them, as title_ref and scores. Each
+    item says whether *username* asked for it (mine) and when (asked_at), for the top bar and
+    the row, which show only those: all of them, however many others there are."""
+    asked = requested.mine(conn, username, answer.strip.items)
+    admin = get_user_role(conn, username) == "admin"
+    shown = strip.payload(answer, admin=admin, keep=asked.keys())
     scored(conn, shown["items"])
     for item in shown["items"]:
+        at = asked.get(item["key"])
+        item["mine"] = at is not None
+        item["asked_at"] = at.isoformat() if at else None
         rated = "rt" in item or "imdb" in item
         item.update(
             title_ref=item["ref"],
@@ -124,8 +131,12 @@ def with_retrying(conn: sqlite3.Connection, data: DownloadsResponse) -> Download
 
 def _make(conn: sqlite3.Connection, secret_key: str, before: Strip) -> Strip:
     data = with_retrying(conn, build_downloads_response(conn, secret_key))
-    items = strip.collect(data, before.items, now_utc())
+    now = now_utc()
+    items = strip.collect(data, before.items, now)
     titled = tuple(_with_titles(conn, secret_key, items))
+    # A service that does not answer lists nothing: what it holds is not done.
+    if not data["unreachable"]:
+        requested.settle(conn, titled, now, data["upcoming"])
     return Strip(titled, data["outage"], len(data["upcoming"]))
 
 
