@@ -241,6 +241,7 @@
     not_removed: "Radarr or Sonarr couldn't remove this copy, so nothing changed. Try again in a moment.",
     removed_not_requested: "The old copy was removed but the new one couldn't be requested — try again.",
   };
+  var COPY_LOST = 'No answer came back. The copy may still be on its way: look under Downloads in a moment.';
   /* Only a fault of the server's or of its answer is worth one more try. */
   var RETRY_STATUS = { 0: 1, 500: 1, 502: 1, 504: 1 };
 
@@ -1024,15 +1025,28 @@
 
   /* Radarr or Sonarr removes the title's file and is asked for a copy without Dolby Vision in its
      place; what that came to is said on the card. */
-  function getAnotherCopy() {
+  var askingCopy = false;
+  function getAnotherCopy(e) {
+    if (askingCopy) return;
+    askingCopy = true;
+    var btn = e && e.currentTarget;
+    if (btn) btn.disabled = true;
     var key = item.rating_key;
     MM.api.post('/api/watch/another-copy/' + encodeURIComponent(key)).then(function () {
       return COPY_SAID.ok;
     }, function (err) {
-      return COPY_SAID[err && err.error] || MM.api.messageOf(err, "That didn't work. Try again.");
+      if (copyLost(err)) return COPY_LOST;
+      return COPY_SAID[err.error] || MM.api.messageOf(err, "That didn't work. Try again.");
     }).then(function (said) {
+      askingCopy = false;
+      if (btn) btn.disabled = false;
       if (item.rating_key === key) els.messageLine.textContent = said;
     });
+  }
+  /* No answer, or none of the server's: the file may have gone and the copy been asked for. */
+  function copyLost(err) {
+    return !err || err.name === 'AbortError' || err.error === 'network_error' ||
+      (!COPY_SAID[err.error] && !(err.status >= 400 && err.status < 500));
   }
 
   /* A choice of a message's, as [what it says, what it does]; the first stands out. */

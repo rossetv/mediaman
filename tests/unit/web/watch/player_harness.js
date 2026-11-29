@@ -360,7 +360,10 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
       if (held.progress && /\/progress$/.test(url)) return Promise.resolve(held.progress);
       if (held.keep && /\/keep$/.test(url)) return Promise.resolve(held.keep);
       if (elsewhere && /\/api\/(tvs|cast)\//.test(url)) return elsewhere.post(url, body, opts);
-      if (/\/api\/watch\/another-copy\//.test(url)) return held.copy ? Promise.reject(held.copy) : Promise.resolve({ quality: 'WEBDL-2160p' });
+      if (/\/api\/watch\/another-copy\//.test(url)) {
+        const answer = () => held.copy ? Promise.reject(held.copy) : Promise.resolve({ asked: 1 });
+        return held.copyHold ? new Promise((r) => held.copyHold.push(r)).then(answer) : answer();
+      }
       if (!/\/api\/watch\/stream$/.test(url)) return Promise.resolve({});
       call.open = true;
       return new Promise((resolve, reject) => {
@@ -1782,6 +1785,22 @@ const scenarios = {
     p.held.copy = { status: 502, error: 'removed_not_requested' };
     const again = await press();
     return { refused, first, again, asked: p.calls.filter((c) => /another-copy/.test(c.url)).map((c) => c.url) };
+  },
+
+  /* Another copy pressed twice while the first is unanswered, and an answer that never came. */
+  async another_copy_held(p) {
+    await refusedStart(p, 422, 'unplayable_dolby_vision_5');
+    const btn = () => p.q('[data-message-acts]').querySelectorAll('button').find((b) => b.textContent === 'Get another copy');
+    p.held.copyHold = [];
+    click(btn());
+    await settle();
+    const held = btn().disabled;
+    click(btn());
+    await settle();
+    p.held.copy = { status: 0, error: 'network_error' };
+    p.held.copyHold.splice(0).forEach((r) => r());
+    await settle();
+    return { held, after: btn().disabled, asked: p.calls.filter((c) => /another-copy/.test(c.url)).length, line: p.q('[data-message-line]').textContent };
   },
 
   /* The choice that Automatic already plays is made the person's. */

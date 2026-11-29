@@ -15,8 +15,8 @@ import re
 import sqlite3
 import threading
 import time
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Any, Literal
 
@@ -72,14 +72,20 @@ class _Copying:
     media_id: str  # of media_items: the film, or the episode's season
     height: int | None
     target: _Target
+    #: Of an episode, every episode its file held, where that is known.
+    episode_ids: tuple[int, ...] = ()
 
 
 #: How long the file's removal lets another copy be asked for without the title in Plex, which
 #: may let go of it with its file.
 _REMOVED_FOR = timedelta(days=14)
 # The ids a removal's History line ends with, to ask for its copy again from: the service's
-# film or series, the season and episode, and the file's height.
-_REMOVED_RE = re.compile(r"\[rk:(\d+)\] \[(radarr|sonarr):(\d+)(?::(\d+):(\d+))? h:(\d*)\]$")
+# film or series, the season and the episodes the file held, and the file's height.
+_REMOVED_RE = re.compile(
+    r"\[rk:(\d+)\] \[(radarr|sonarr):(\d+)(?::(\d+):(\d+(?:,\d+)*))? h:(\d*)\]$"
+)
+# How Radarr and Sonarr name a Dolby Vision picture they read from the file.
+_DOLBY_VISION_RE = re.compile(r"\b(?:DV|DoVi|Dolby[ ._-]?Vision)\b", re.IGNORECASE)
 
 
 def _height(item: PlexItem) -> int | None:
@@ -90,8 +96,10 @@ def _height(item: PlexItem) -> int | None:
     return int(resolution) if resolution.isdecimal() else None
 
 
-def _is_dolby_vision(item: PlexItem) -> bool:
-    return item.media is not None and item.media.dovi_profile is not None
+def _is_profile_5(item: PlexItem) -> bool:
+    """Whether Plex reads the picture as Dolby Vision Profile 5, which has no HDR10 or SDR base
+    for a player without Dolby Vision to show."""
+    return item.media is not None and item.media.dovi_profile == 5
 
 
 def _copying(item: PlexItem, target: _Target) -> _Copying:
@@ -119,56 +127,84 @@ def _removed_here(conn: sqlite3.Connection, rating_key: str) -> _Copying | None:
     found = _REMOVED_RE.search(row["detail"] or "") if row else None
     if found is None or found[1] != rating_key:
         return None
-    _, service, arr_id, season, episode, height = found.groups()
+    _, service, arr_id, season, episodes, height = found.groups()
     name = title_from_audit_detail(row["detail"])
+    at = int(height) if height else None
     if service == "radarr":
-        target = _Target("radarr", int(arr_id))
-    elif season is not None and episode is not None:
-        target = _Target("sonarr", int(arr_id), int(season), int(episode))
-    else:
+        return _Copying("movie", name, row["media_item_id"], at, _Target("radarr", int(arr_id)))
+    if season is None or episodes is None:
         return None
-    kind: Literal["movie", "episode"] = "movie" if service == "radarr" else "episode"
-    return _Copying(kind, name, row["media_item_id"], int(height) if height else None, target)
+    ids = tuple(int(e) for e in episodes.split(","))
+    target = _Target("sonarr", int(arr_id), int(season), ids[0])
+    return _Copying("episode", name, row["media_item_id"], at, target, ids)
 
 
-def _on_its_way(queue: list[dict[str, Any]] | None, target: _Target) -> bool:
+def _on_its_way(queue: list[dict[str, Any]] | None, service: str, arr_id: int) -> bool:
     if queue is None:
         return False
-    if target.service == "radarr":
-        return any(e.get("movieId") == target.arr_id and not _failed(e) for e in queue)
-    return any(e.get("episodeId") == target.episode_id and not _failed(e) for e in queue)
+    field = "movieId" if service == "radarr" else "episodeId"
+    return any(e.get(field) == arr_id and not _failed(e) for e in queue)
 
 
-def _claim(key: tuple[str, int]) -> bool:
-    """Whether *key* is this press's to ask for: none other was asked for a moment ago."""
+def _claim(keys: Sequence[tuple[str, int]]) -> list[tuple[str, int]]:
+    """Those of *keys* that are this press's to ask for: none was asked for a moment ago."""
     now = time.monotonic()
     with _asked_lock:
         for old in [k for k, until in _asked.items() if until <= now]:
             del _asked[old]
-        if key in _asked:
-            return False
-        _asked[key] = now + _ASKED_FOR_S
-        return True
+        free = [k for k in keys if k not in _asked]
+        for k in free:
+            _asked[k] = now + _ASKED_FOR_S
+        return free
 
 
-def _let_go(key: tuple[str, int]) -> None:
+def _let_go(keys: Sequence[tuple[str, int]]) -> None:
     with _asked_lock:
-        _asked.pop(key, None)
+        for k in keys:
+            _asked.pop(k, None)
 
 
-def _file_id(client: ArrClient, target: _Target) -> int | None:
-    """The id of the service's file of the film or episode; None where it has none."""
-    if target.service == "radarr":
-        movie = client.get_movie_by_id(target.arr_id)
-        file = movie.get("movieFile")
-        found = file.get("id") if movie.get("hasFile") and isinstance(file, dict) else None
-    else:
-        episode: Mapping[str, Any] = next(
-            (e for e in client.get_episodes(target.arr_id) if e.get("id") == target.episode_id),
-            {},
-        )
-        found = episode.get("episodeFileId") if episode.get("hasFile") else None
+@dataclass(frozen=True)
+class _File:
+    id: int
+    dolby_vision: bool  # as the service read the file
+    episode_ids: tuple[int, ...] = ()  # of an episode file, every episode it holds
+
+
+def _reads_dolby_vision(file: Mapping[str, Any]) -> bool:
+    info = file.get("mediaInfo")
+    if not isinstance(info, Mapping):
+        return False
+    named = (info.get("videoDynamicRangeType"), info.get("videoDynamicRange"))
+    return any(isinstance(n, str) and _DOLBY_VISION_RE.search(n) for n in named)
+
+
+def _file_id(found: object) -> int | None:
     return found if isinstance(found, int) and not isinstance(found, bool) and found > 0 else None
+
+
+def _file(client: ArrClient, target: _Target) -> _File | None:
+    """The service's file of the film or episode; None where it has none."""
+    if target.service == "radarr":
+        movie: Mapping[str, Any] = client.get_movie_by_id(target.arr_id)
+        file = movie.get("movieFile")
+        if not movie.get("hasFile") or not isinstance(file, Mapping):
+            return None
+        file_id = _file_id(file.get("id"))
+        return None if file_id is None else _File(file_id, _reads_dolby_vision(file))
+    episodes: list[Mapping[str, Any]] = list(client.get_episodes(target.arr_id))
+    episode = next((e for e in episodes if e.get("id") == target.episode_id), {})
+    file_id = _file_id(episode.get("episodeFileId")) if episode.get("hasFile") else None
+    if file_id is None:
+        return None
+    files: list[Mapping[str, Any]] = list(client.get_episode_files(target.arr_id))
+    record = next((f for f in files if f.get("id") == file_id), {})
+    held = tuple(
+        e["id"]
+        for e in episodes
+        if e.get("hasFile") and e.get("episodeFileId") == file_id and isinstance(e.get("id"), int)
+    )
+    return _File(file_id, _reads_dolby_vision(record), held)
 
 
 def _remove(client: ArrClient, target: _Target, file_id: int) -> None:
@@ -178,13 +214,24 @@ def _remove(client: ArrClient, target: _Target, file_id: int) -> None:
         client.delete_episode_files([file_id])
 
 
+def _covers(releases: list[dict[str, Any]], guid: str) -> set[int]:
+    """The episodes Sonarr maps the release *guid* to."""
+    release = next((r for r in releases if r.get("guid") == guid), {})
+    mapped = release.get("mappedEpisodeInfo")
+    return {
+        e["id"]
+        for e in (mapped if isinstance(mapped, list) else [])
+        if isinstance(e, dict) and isinstance(e.get("id"), int)
+    }
+
+
 def _note_removed(
     conn: sqlite3.Connection, username: str, rating_key: str, copying: _Copying
 ) -> None:
     t = copying.target
-    where = f"{t.service}:{t.arr_id}" + (
-        f":{t.season_number}:{t.episode_id}" if t.service == "sonarr" else ""
-    )
+    where = f"{t.service}:{t.arr_id}"
+    if t.service == "sonarr":
+        where += f":{t.season_number}:" + ",".join(str(e) for e in copying.episode_ids)
     with conn:
         log_audit(
             conn,
@@ -223,14 +270,13 @@ def _client(request: Request, conn: sqlite3.Connection, movie: bool) -> ArrClien
 
 
 def _what(
-    request: Request, conn: sqlite3.Connection, rating_key: str
-) -> tuple[_Copying, ArrClient, bool] | Response:
-    """What to ask a copy of, its service, and whether its file was removed here before: then
-    Plex may no longer have the title, and its file is never removed again."""
+    request: Request, conn: sqlite3.Connection, rating_key: str, before: _Copying | None
+) -> tuple[_Copying, ArrClient] | Response:
+    """What to ask a copy of, and its service. A title whose file was removed here *before* is
+    asked for as it was then where Plex no longer reads it as Dolby Vision Profile 5."""
     title = _title(request, conn, rating_key)
     item = None if isinstance(title, Response) else title[0]
-    if item is None or not _is_dolby_vision(item):
-        before = _removed_here(conn, rating_key)
+    if item is None or not _is_profile_5(item):
         if before is None:
             if isinstance(title, Response):
                 return title
@@ -238,7 +284,7 @@ def _what(
         client = _client(request, conn, before.kind == "movie")
         if client is None:
             return respond_err("not_set_up", status=503)
-        return before, client, True
+        return before, client
     client = _client(request, conn, item.type == "movie")
     if client is None:
         return respond_err("not_set_up", status=503)
@@ -249,7 +295,33 @@ def _what(
         return respond_err("unreachable", status=502)
     if target is None:
         return respond_err("not_in_arr", status=404)
-    return _copying(item, target), client, False
+    copying = _copying(item, target)
+    if before is not None and target.service == "sonarr":
+        copying = replace(copying, episode_ids=before.episode_ids)
+    return copying, client
+
+
+def _choose(
+    client: ArrClient, copying: _Copying, wanted: list[int]
+) -> list[tuple[str, int, list[int]]] | None:
+    """The releases to grab, as (guid, indexer, the ids they are for), so that every one of
+    *wanted* has a copy; None where one of them has none."""
+    service = copying.target.service
+    chosen: list[tuple[str, int, list[int]]] = []
+    covered: set[int] = set()
+    for arr_id in wanted:
+        if arr_id in covered:
+            continue
+        ids = {"movieId": arr_id} if service == "radarr" else {"episodeId": arr_id}
+        releases = client.find_releases(**ids)
+        found = without_dolby_vision(releases, copying.height)
+        if found is None:
+            return None
+        mine = sorted(({arr_id} | _covers(releases, found.guid)) & set(wanted))
+        if found.guid not in [c[0] for c in chosen]:
+            chosen.append((found.guid, found.indexer_id, mine))
+        covered.update(mine)
+    return chosen
 
 
 @router.post("/api/watch/another-copy/{rating_key}")
@@ -257,8 +329,9 @@ def get_another_copy(
     request: Request, rating_key: str, username: str = Depends(get_current_user)
 ) -> Response:
     """Remove the film's or episode's Dolby Vision file through Radarr or Sonarr and download the
-    best copy without Dolby Vision in its place; ``no_other_copy``, with nothing removed, where
-    the service finds none."""
+    best copy without Dolby Vision in its place, of every episode the file holds; nothing is
+    removed where the service finds no copy, nor where it does not read the file as Dolby
+    Vision."""
     limited = _check_rate_limits(username, request)
     if limited is not None:
         return limited
@@ -267,56 +340,73 @@ def get_another_copy(
     if not _valid_key(rating_key):
         return respond_err("not_found", status=404)
     conn = get_db()
-    what = _what(request, conn, rating_key)
+    before = _removed_here(conn, rating_key)
+    what = _what(request, conn, rating_key, before)
     if isinstance(what, Response):
         return what
-    copying, client, removed_before = what
+    copying, client = what
     target = copying.target
-    arr_id = target.arr_id if target.service == "radarr" else target.episode_id
-    assert arr_id is not None  # an episode is found in Sonarr by its id
-    key = (target.service, arr_id)
-    if not _claim(key):
-        return respond_err("already_asked", status=409)
-    if _on_its_way(_queue(client), target):
-        _let_go(key)
-        return respond_err("already_asked", status=409)
-    ids = {"movieId": arr_id} if target.service == "radarr" else {"episodeId": arr_id}
+    service = target.service
     try:
-        file_id = _file_id(client, target)
-        # A file there since the removal is the copy that came: it is not taken away.
-        if removed_before and file_id is not None:
-            _let_go(key)
-            return respond_err("not_dolby_vision", status=409)
-        found = without_dolby_vision(client.find_releases(**ids), copying.height)
+        file = _file(client, target)
     except _ARR_FAILURES:
-        _let_go(key)
+        logger.warning("watch.another_copy: the service could not be read", exc_info=True)
+        return respond_err("unreachable", status=502)
+    # A file there since this removed the last one is the copy that came, whatever Plex says.
+    if before is not None and file is not None:
+        return respond_err("already_asked", status=409)
+    if file is not None and not file.dolby_vision:
+        return respond_err("not_dolby_vision", status=409)
+    if service == "radarr":
+        wanted = [target.arr_id]
+    elif file is not None and file.episode_ids:
+        wanted = list(file.episode_ids)
+    else:
+        assert target.episode_id is not None  # an episode is found in Sonarr by its id
+        wanted = list(copying.episode_ids or (target.episode_id,))
+    copying = replace(copying, episode_ids=tuple(wanted) if service == "sonarr" else ())
+    queue = _queue(client)
+    keys = _claim([(service, i) for i in wanted if not _on_its_way(queue, service, i)])
+    # A file goes only where none of its episodes is already on its way.
+    if not keys or (file is not None and len(keys) < len(wanted)):
+        _let_go(keys)
+        return respond_err("already_asked", status=409)
+    wanted = [i for _, i in keys]
+    try:
+        chosen = _choose(client, copying, wanted)
+    except _ARR_FAILURES:
+        _let_go(keys)
         logger.warning("watch.another_copy: the release search failed", exc_info=True)
         return respond_err("unreachable", status=502)
-    if found is None:
-        _let_go(key)
+    if chosen is None:
+        _let_go(keys)
         return respond_err("no_other_copy", status=404)
-    if file_id is not None:
+    if file is not None:
         try:
-            _remove(client, target, file_id)
+            _remove(client, target, file.id)
         except _ARR_FAILURES:
             # Not grabbed, so the file left, if it did, is found gone on the next press.
-            _let_go(key)
+            _let_go(keys)
             logger.warning("watch.another_copy: the file could not be removed", exc_info=True)
             return respond_err("not_removed", status=502)
         _note_removed(conn, username, rating_key, copying)
         watch_catalog.invalidate()
-    try:
-        client.grab_release(found.guid, found.indexer_id)
-    except _ARR_FAILURES as exc:
-        if _refused(exc):
-            _let_go(key)
-            logger.warning("watch.another_copy: the copy could not be asked for", exc_info=True)
-            removed = file_id is not None or removed_before
-            return respond_err("removed_not_requested" if removed else "unreachable", status=502)
-        # The service had the ask but no answer came back in time: kept as asked.
-        logger.warning(
-            "watch.another_copy: the copy was asked for without an answer", exc_info=True
-        )
+    for asked, (guid, indexer_id, _) in enumerate(chosen):
+        try:
+            client.grab_release(guid, indexer_id)
+        except _ARR_FAILURES as exc:
+            if _refused(exc):
+                logger.warning("watch.another_copy: the copy could not be asked for", exc_info=True)
+                _let_go([(service, i) for _, _, rest in chosen[asked:] for i in rest])
+                if asked:
+                    _record(conn, username, copying)
+                removed = file is not None or before is not None
+                error = "removed_not_requested" if removed else "unreachable"
+                return respond_err(error, status=502)
+            # The service had the ask but no answer came back in time: kept as asked.
+            logger.warning(
+                "watch.another_copy: the copy was asked for without an answer", exc_info=True
+            )
     _record(conn, username, copying)
     watch_catalog.invalidate()
-    return respond_ok({"quality": found.quality})
+    return respond_ok({"asked": len(chosen)})
