@@ -330,6 +330,7 @@
 
   var asking = false;
   var pairings = 0;          // counts up as this TV is paired or unpairs itself
+  var pairingInApp = false;  // whether the code shown was asked for in the app
 
   function newCode(ranOut) {
     if (asking) return;
@@ -684,6 +685,7 @@
     }
     if (mode === 'conn' || mode === 'unpair' || mode === 'taken' || mode === 'code' || mode === 'restarted' || mode === 'resuming') mode = 'idle';
     resuming = askAgain = null;
+    if (!was) cameFrom(next);
     if (!was || was.play_id !== next.play_id) {
       unload();
       rouse();
@@ -694,6 +696,7 @@
       breaks = 0;
       skipped = {};
       upCard = null;
+      goingBack = null;
       if (loud && (next.reduce_loud || loud.on())) loud.set(Boolean(next.reduce_loud));
       hook('start', next);
     }
@@ -896,13 +899,25 @@
     atPlace();
     tick();
   }
-  /* A place a person asked for: an intro or credits there are theirs to watch. */
+  /* A place a person asked for: an intro or credits there are theirs to watch. Into the credits
+     that end an episode, the next one is offered, with no countdown. */
   function seekAsked(to) {
-    var list = (play && play.markers) || [];
+    var list = (play && play.markers) || [], last = null;
     for (var i = 0; i < list.length; i++) {
-      if (to >= list[i].start_s && to < list[i].end_s) skipped[list[i].start_s] = true;
+      if (to >= list[i].start_s && to < list[i].end_s) {
+        skipped[list[i].start_s] = true;
+        if (endsIt(list[i])) last = list[i];
+      }
     }
     seek(to);
+    if (last && hasNext() && wanted && !upCard) {
+      if (entered) leaveMark();
+      upCard = { play: play.play_id, until: 0, sought: last };
+    }
+  }
+  function endsIt(m) {
+    var end = video.duration || (play && play.duration_s) || 0;
+    return m.kind === 'credits' && (m.final || Boolean(end) && m.end_s >= end - 1);
   }
   function setVolume(level) {
     video.volume = level;
@@ -1088,14 +1103,16 @@
     // A seek, a stop or another play ends a count; a pause, the card, which comes again as it plays.
     if (entered && (!play || entered.play !== play.play_id || !there || video.seeking)) leaveMark();
     if (upCard && !wanted) dropCard();
+    // Out of the credits it was offered in, the card goes.
+    var sought = upCard && upCard.sought, at = video.currentTime;
+    if (sought && there && !video.seeking && (at < sought.start_s || at >= sought.end_s)) dropCard();
     if (!play || !play.auto_skip || !loaded || !ready || !there || !wanted || video.seeking || overAt !== null || broken || reloadDue) return;
     var t = video.currentTime, list = play.markers || [];
-    var end = video.duration || play.duration_s || 0;
     var goesOn = !!play.next && play.next.season != null;
     for (var i = 0; i < list.length; i++) {
       var m = list[i];
       if (t < m.start_s || t >= m.end_s - 1 || skipped[m.start_s]) continue;
-      var last = m.kind === 'credits' && (m.final || (end && m.end_s >= end - 1));
+      var last = endsIt(m);
       if (last && !goesOn) continue;
       var name = m.kind === 'intro' ? 'intro' : 'credits';
       if (!entered || entered.m.start_s !== m.start_s || t < entered.at) entered = timed(m, last, name, t);
@@ -1157,11 +1174,11 @@
   }
 
   /* Its number ticks where a reader is not read; the seconds are said once, as the note comes.
-     "Press" is any key a remote has for it: Back, or OK with the controls hidden. */
+     OK with the controls hidden keeps it, as Back does. */
   function countNote(name, left) {
     var n = Math.ceil(left);
     var spoken = n + (n === 1 ? ' second' : ' seconds');
-    if (!note('Skipping ' + name + ' in <span aria-hidden="true"></span><span class="sr">' + spoken + '. Press to cancel.</span><span aria-hidden="true"> · Press to cancel</span><i class="dr"></i>', n, 'Skipping ' + name)) return;
+    if (!note('Skipping ' + name + ' in <span aria-hidden="true"></span><span class="sr">' + spoken + '. Press OK to watch it.</span><span aria-hidden="true"> · Press OK to watch it</span><i class="dr"></i>', n, 'Skipping ' + name)) return;
     var bar = document.getElementById('sk').getElementsByTagName('i')[0];
     if (!bar) return;
     bar.style.webkitAnimationDuration = bar.style.animationDuration = entered.count + 's';
@@ -1262,6 +1279,7 @@
   var ICONS = {
     play: 'M7 4l13 8-13 8z', pause: 'M6 4h4v16H6zM14 4h4v16h-4z', back: 'M11 5v14l-9-7zM22 5v14l-9-7z',
     fwd: 'M2 5v14l9-7zM13 5v14l9-7z', step: 'M4 4v16l12-8zM17 4h3v16h-3z', stop: 'M5 5h14v14H5z',
+    eps: 'M3 5h4v4H3zM9 6h12v2H9zM3 10h4v4H3zM9 11h12v2H9zM3 15h4v4H3zM9 16h12v2H9z',
   };
   function glyph(name) { return '<svg class="i" viewBox="0 0 24 24"><path d="' + ICONS[name] + '"/></svg>'; }
   // A frame with lines in it: its hole is cut by the rule, not drawn.
@@ -1349,8 +1367,8 @@
     of = play.play_id + ' ' + of;
     if (upLine.of !== of) {
       var n = nextLeft(until);
-      upLine = { of: of, html: '<span aria-hidden="true">Next episode in <span id="inn">' + n + '</span> &middot; Press to cancel</span>' +
-        '<span class="sr">Next episode in ' + n + (n === 1 ? ' second' : ' seconds') + '. Press to cancel.</span><i class="dr" id="ndr"></i>', left: n };
+      upLine = { of: of, html: '<span aria-hidden="true">Next episode in <span id="inn">' + n + '</span></span>' +
+        '<span class="sr">Next episode in ' + n + (n === 1 ? ' second' : ' seconds') + '.</span><i class="dr" id="ndr"></i>', left: n };
     }
     return upLine.html;
   }
@@ -1395,14 +1413,52 @@
       [tenGlyph(true) + '<span class="sr">Forward 10 seconds</span>', 'f']];
     if (tracksOffered()) list.push([subsGlyph() + 'Audio &amp; subtitles', 't']);
     if (hasNext()) list.push([glyph('step') + 'Next episode', 'k']);
+    if (episodesOffered()) list.push([glyph('eps') + 'Episodes', 'e']);
     list.push([glyph('stop') + 'Stop', 's']);
     return offer(list, 3);
   }
   function hasNext() { return Boolean(play && play.next) && play.next.season !== null && play.next.season !== undefined; }
 
+  /* ── Back to the app: the screen the film was started from, or Home ── */
+
+  var fromApp = false;       // whether the app was on screen as what plays began
+  var fromTitle = false;     // and on the title screen it was played from
+  var goingBack = null;      // {title}: a film stopped by Back or Episodes, the app to show once it has gone
+
+  function app() { return window.TV && window.TV.screen && window.TV.enter ? window.TV : null; }
+  function inApp() { return Boolean(root) && (' ' + root.className + ' ').indexOf(' is-app ') >= 0; }
+  function cameFrom(next) {
+    fromApp = inApp();
+    fromTitle = fromApp && next.via === 'tv' && Boolean(app()) && app().screen.top() === 'title';
+  }
+  /* An episode's show opens where the app knows it: the title screen it was played from, or the
+     show's own, where the play names it. */
+  function episodesOffered() {
+    return play.season !== null && play.season !== undefined && Boolean(app()) && (fromTitle || Boolean(play.show_ref));
+  }
+  /* The film stops, its place kept; once it has gone the app shows where it was, or its Home where
+     it was not on screen, and with `episodes` the show's title screen over that. */
+  function backToApp(episodes) {
+    goingBack = { title: episodes && !fromTitle ? { ref: play.show_ref, title: play.title } : null };
+    ask('stop');
+  }
+  function backInApp() {
+    var to = goingBack, a = app();
+    goingBack = null;
+    if (!to || !a) return;
+    try {
+      if (!fromApp) {
+        var opened = a.screen.top() !== null;
+        a.enter();
+        if (opened) a.screen.root('home');
+      }
+      if (to.title) a.screen.push('title', to.title);
+    } catch (e) { /* The app's own screen stays. */ }
+  }
+
   /* ── Audio & subtitles: a panel of the app's (tv/tracks.js), over the film ── */
 
-  var panel = null;          // while it is open: {id, key(action), has(node), close()}
+  var panel = null;          // while it is open: {id, kept, key(action), has(node), close(), busy()}
   var PANEL_KEYS = { 37: 'left', 38: 'up', 39: 'right', 40: 'down', 13: 'ok', 32: 'ok' };
   var BACK_TWICE_MS = 1000;  // a browser's popstate this soon after a Back key is that key again
   var backAt = -Infinity;
@@ -1416,6 +1472,14 @@
       panel = window.TV.tracks.open(play, me.viewer, function () { panel = null; wake(); });
     } catch (e) { panel = null; }
     hush();
+  }
+  /* The panel stays over the film it is for, and as the picture starts again with a change it
+     sent: Plex may refuse the change, and the panel says so once what played goes on. */
+  var RESTARTING = { play: 1, pause: 1, load: 1, soon: 1, buf: 1 };
+  function panelStays(name) {
+    if (!play) return false;
+    if (play.play_id === panel.id) { panel.kept = false; return Boolean(RESTARTING[name]); }
+    return Boolean(panel.kept || panel.busy()) && (Boolean(RESTARTING[name]) || name === 'err');
   }
   /* What the panel's file throws closes the panel, and the film goes on. */
   function toPanel(fn) {
@@ -1443,7 +1507,9 @@
       var all = everyone().map(esc);
       // Past two, the names under the faces say who.
       var head = all.length > 2 ? 'You can all play here' : all.length > 1 ? all[0] + ' and ' + all[1] + ' can play here' : 'Connected to ' + all[0];
-      return page('<div class="hello">' + middle(head, (all.length > 1 ? 'Each of you can start, pause and stop what plays on ' + esc(me.name) + '.' : 'This TV is now called ' + esc(me.name) + '.') + '<br>Press OK on the TV&rsquo;s remote once, so films can start with sound.',
+      // Someone paired from the app has pressed the TV's keys already, which lets films start with sound.
+      var sound = pairingInApp ? '' : '<br>Press OK on the TV&rsquo;s remote once, so films can start with sound.';
+      return page('<div class="hello">' + middle(head, (all.length > 1 ? 'Each of you can start, pause and stop what plays on ' + esc(me.name) + '.' : 'This TV is now called ' + esc(me.name) + '.') + sound,
         [['OK', 'i']], faces()) + '</div>');
     },
     idle: function () {
@@ -1457,7 +1523,7 @@
       return page(middle('Unpair this TV?', who, [['Keep it', 'i'], ['Unpair', 'o']]));
     },
     out: function () {
-      return page(middle('Signed out', 'This TV was unpaired. Nothing of yours is left on it.<br>Pair it again to watch.', [['Pair this TV', 'n']]));
+      return page(middle('This TV was unpaired', 'Nothing of yours is left on it.<br>Pair it again to watch.', [['Pair this TV', 'n']]));
     },
     taken: function () { return page(middle('Someone else has this TV now', 'The film stopped. Its place is kept.', [], SPIN)); },
     resuming: function () {
@@ -1545,7 +1611,7 @@
 
   function show() {
     var name = which(), from = shown;
-    if (panel && (!FOCUS[name] || !play || play.play_id !== panel.id)) toPanel(function (p) { p.close(); });
+    if (panel && !panelStays(name)) toPanel(function (p) { p.close(); });
     var html = PAGES[name]();
     if (html !== drawn) {
       // With no countdown, nothing comes by itself: Play now is the press to make.
@@ -1575,6 +1641,7 @@
       pageUp(name !== 'idle');
       if (play) keepEntry();
       hook('mode', name);
+      if (name === 'idle') backInApp();
       rouse();
       // A film that comes back from a wait plays on as it was, its controls away.
       if (name === 'play' && from === 'buf') { clearTimeout(hideTimer); hidden = true; }
@@ -1686,6 +1753,8 @@
     clearTimeout(leftTimer);
     leaving.innerHTML = '';
     stage.className = 'in';
+    // The idle page the app covered is not seen: it would show through the fade as the app goes.
+    if (shown === 'idle' && inApp()) return;
     // The nodes themselves, with what was set on them; their ids are the new page's.
     while (stage.firstChild) leaving.appendChild(stage.firstChild);
     var nodes = leaving.getElementsByTagName('*');
@@ -1780,7 +1849,12 @@
   /* ── keys ── */
 
   function act(what) {
-    if (what === 'n') { codes = 0; mode = 'code'; newCode(false); }
+    if (what === 'n') {
+      if (shown === 'idle') pairingInApp = inApp();
+      codes = 0;
+      mode = 'code';
+      newCode(false);
+    }
     else if (what === 'a') { begin(); }
     else if (what === 'i') { mode = token ? 'idle' : mode; }
     else if (what === 'u') mode = 'unpair';
@@ -1800,6 +1874,7 @@
     else if (what === 'c') ask('cancel');
     else if (what === 'r') { tries = 0; ask('again'); }
     else if (what === 's') ask('stop');
+    else if (what === 'e') { if (!stopping) backToApp(true); }
     else if (what === 'x') { if (mayLetGo()) letItGo(); }
     else if (what === 'p') { if (wanted) hold(); else go(); tell(); }
     else if (what === 'b' || what === 'f') seekAsked(position() + (what === 'b' ? -10 : 10));
@@ -1824,7 +1899,10 @@
   function back() {
     if (shown === 'play' && keepMark()) return true;
     if (shown === 'play' && !hidden) { hidden = true; hush(); return true; }
+    // With the controls away, or a film paused, Back is for the app; a TV without it shows them.
+    if ((shown === 'play' || shown === 'pause') && app()) { if (!stopping) backToApp(false); return true; }
     if (shown === 'play') { wake(); return true; }
+    if (shown === 'still') { act('k'); return true; }
     if (shown === 'unpair' || (token && (shown === 'code' || shown === 'press' || shown === 'slow'))) { act('i'); return true; }
     if (shown === 'next') { act('c'); return true; }
     if (shown === 'credits') { act('w'); return true; }

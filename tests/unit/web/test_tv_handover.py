@@ -108,4 +108,4 @@ def test_a_phone_taking_over_is_told_once_and_the_tvs_own_play_never() -> None:
     out = _run("toasts")
     # Sent over the app; its tracks, its next episode, a restart; the TV's own; a phone over it.
     assert out["said"] == [1, 1, 1, 1, 1, 2]
-    assert out["words"][1] == "<b>Tobias</b> sent <em>Dune</em> from their phone"
+    assert out["words"][1] == "<b>tobias</b> sent <em>Dune</em> from their phone"
