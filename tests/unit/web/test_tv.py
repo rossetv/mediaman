@@ -9,6 +9,7 @@ import re
 import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor, wait
+from types import SimpleNamespace
 
 import defusedxml.ElementTree as ET
 import pytest
@@ -34,6 +35,7 @@ from mediaman.services.media_meta.plex_watch import (
     PlexUnavailable,
     PlexWatch,
 )
+from mediaman.services.rate_limit import limiters
 from mediaman.services.tv import codes, players
 from mediaman.services.tv.codes import CODE_SECONDS, PairingCodes
 from mediaman.services.tv.players import HOLD_SECONDS, Players
@@ -336,6 +338,34 @@ def test_the_server_wide_wrong_code_limit_is_written_to_history_once(person, con
         assert person(f"q{n}").post("/api/tvs/pair", json={"code": "x"}).status_code == 429
     rows = conn.execute("SELECT detail FROM audit_log WHERE action = 'sec:tv.pairing_locked'")
     assert len(rows.fetchall()) == 1
+
+
+def test_the_server_wide_limit_tripping_again_after_it_cleared_is_written_again(
+    person, conn, monkeypatch
+):
+    addresses = (f"203.{n // 250}.{n % 250}.1" for n in range(10_000))
+    monkeypatch.setattr(tv_routes, "get_client_ip", lambda request: next(addresses))
+    clock = [1000.0]
+    monkeypatch.setattr(limiters, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    def fill(prefix: str) -> None:
+        for n in range(10):
+            guesser = person(f"{prefix}{n}")
+            for _ in range(10):
+                guesser.post("/api/tvs/pair", json={"code": "x"})
+
+    def refused(name: str) -> bool:
+        return person(name).post("/api/tvs/pair", json={"code": "x"}).status_code == 429
+
+    fill("a")
+    # The first trip is met late, so its History line outlasts the wrong codes that caused it.
+    clock[0] += 250
+    assert refused("a-first")
+    clock[0] += 60
+    fill("b")
+    assert refused("b-second")
+    rows = conn.execute("SELECT detail FROM audit_log WHERE action = 'sec:tv.pairing_locked'")
+    assert len(rows.fetchall()) == 2
 
 
 def test_right_codes_count_towards_no_limit(app, amy):
