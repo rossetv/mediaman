@@ -24,7 +24,12 @@ from mediaman.services.media_meta.plex_stream import (
     TV_IDLE_TIMEOUT_SECONDS,
     StreamManager,
 )
-from mediaman.services.media_meta.plex_watch import PlexItemNotFound, PlexWatch
+from mediaman.services.media_meta.plex_watch import (
+    PlexEpisode,
+    PlexItemNotFound,
+    PlexUnavailable,
+    PlexWatch,
+)
 from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.auth.password_hash import (
     change_password,
@@ -718,6 +723,48 @@ def test_a_start_answers_the_marks_the_player_draws_and_skips_by(alice):
         ("The boat", 0.0),
         ("The shore", 3000.0),
     ]
+
+
+@pytest.fixture
+def episodes(monkeypatch):
+    """Title 101 as an episode, whose episode before is 100 until Plex fails (`fails`)."""
+    state = {"fails": False}
+
+    def metadata(self, key, query=""):
+        text = ITEM.replace('type="movie"', 'type="episode" index="4" parentIndex="1"').replace(
+            'ratingKey="{key}"',
+            'ratingKey="{key}" parentRatingKey="90" grandparentRatingKey="80"',
+        )
+        root = ET.fromstring(text.format(key=key, section="1"))
+        return root, root[0]
+
+    def previous_episode(self, key):
+        if state["fails"]:
+            raise PlexUnavailable("no")
+        return PlexEpisode("100", 3, "Seeds", 2880, None, season_index=1)
+
+    monkeypatch.setattr(PlexWatch, "_metadata", metadata)
+    monkeypatch.setattr(PlexWatch, "previous_episode", previous_episode)
+    return state
+
+
+def test_a_start_of_an_episode_names_the_episode_before(alice, episodes):
+    assert _cast(alice)["previous"] == {
+        "rating_key": "100",
+        "season": 1,
+        "episode": 3,
+        "title": "Seeds",
+    }
+
+
+def test_a_start_goes_on_without_the_episode_before_where_plex_cannot_say(alice, episodes):
+    episodes["fails"] = True
+    assert _cast(alice)["previous"] is None
+
+
+def test_a_film_has_no_episode_before(alice, monkeypatch):
+    monkeypatch.setattr(PlexWatch, "previous_episode", lambda self, key: pytest.fail("asked"))
+    assert _cast(alice)["previous"] is None
 
 
 def test_without_a_choice_the_tracks_selected_in_plex_play(alice):

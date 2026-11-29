@@ -797,6 +797,22 @@ def _following(plex: PlexWatch, rating_key: str) -> tuple[Any, dict[str, Any] | 
     }
 
 
+def _preceding(plex: PlexWatch, rating_key: str) -> dict[str, Any] | None:
+    """The episode before, where Plex can say."""
+    try:
+        episode = plex.previous_episode(rating_key)
+    except PlexError:
+        return None
+    if episode is None:
+        return None
+    return {
+        "rating_key": episode.rating_key,
+        "season": episode.season_index,
+        "episode": episode.index,
+        "title": episode.title,
+    }
+
+
 def _look_up_next(plex: PlexWatch, key: str, play: Play) -> Future[None]:
     """Find what follows, for the play to learn."""
 
@@ -804,6 +820,16 @@ def _look_up_next(plex: PlexWatch, key: str, play: Play) -> Future[None]:
         get_players().set_next(key, play.id, *_following(plex, play.rating_key))
 
     return _LOOKUPS.submit(look)
+
+
+def _look_up_previous(plex: PlexWatch, key: str, play: Play) -> None:
+    """Find the episode before, for the play to learn; apart, so a wait for what follows is not
+    held up by it."""
+
+    def look() -> None:
+        get_players().set_previous(key, play.id, _preceding(plex, play.rating_key))
+
+    _LOOKUPS.submit(look)
 
 
 def _start_on(
@@ -913,6 +939,7 @@ def _start_on(
         return answer
     if begun[0].next_state == "unknown":
         _look_up_next(plex[0], key, begun[0])
+        _look_up_previous(plex[0], key, begun[0])
     return command[0]
 
 

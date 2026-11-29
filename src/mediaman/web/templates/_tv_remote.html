@@ -7,13 +7,15 @@
     <span class="tv-mini__pic">{{ icon("i-tv") }}<img data-mini-art alt="" hidden></span>
     <span class="tv-mini__t">
       <b data-mini-title></b>
-      <span>{{ icon("i-tv") }}<em data-mini-say></em></span>
+      <span><i class="tv-dot" data-mini-dot aria-hidden="true"></i><em data-mini-say></em></span>
     </span>
   </button>
   <button type="button" class="player-btn tv-mini__other" data-other hidden></button>
-  <button type="button" class="player-btn player-btn--skip" data-mini-back aria-label="Back 10 seconds">{{ icon("i-back-10") }}</button>
+  <button type="button" class="player-btn player-btn--skip tv-mini__wide" data-mini-back aria-label="Back 10 seconds">{{ icon("i-back-10") }}</button>
   <button type="button" class="player-btn" data-mini-play aria-label="Pause">{{ icon("i-pause") }}<span class="player-btn-ring" aria-hidden="true" hidden></span></button>
-  <button type="button" class="player-btn" data-mini-stop aria-label="Stop the TV">{{ icon("i-stop") }}</button>
+  <button type="button" class="player-btn player-btn--skip tv-mini__wide" data-mini-fwd aria-label="Forward 30 seconds">{{ icon("i-forward-30") }}</button>
+  <button type="button" class="player-btn" data-mini-next aria-label="Next episode">{{ icon("i-forward-step") }}</button>
+  <button type="button" class="player-btn tv-mini__wide tv-mini__up" data-mini-up aria-label="Open the remote">{{ icon("i-chevron-down") }}</button>
   <button type="button" class="player-btn" data-dismiss aria-label="Dismiss" hidden>{{ icon("i-xmark") }}</button>
   <div class="tv-mini__bar" aria-hidden="true"><i data-mini-bar></i></div>
   <p class="sr-only" role="status" data-mini-status></p>
@@ -30,88 +32,99 @@
   <input type="search" class="tv-ask__in" data-ask-text maxlength="200" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Type or say a title">
 </section>
 
+{# Top to bottom as it is read and tabbed through: the way down, where it plays and more; the picture;
+   one line of what is going on; the seek bar; the transport, settings and volume, or in their place
+   what the play waits for; then, apart, where it plays from here on. #}
 <div class="tv-rem" id="tv-remote" role="dialog" aria-modal="true" aria-labelledby="tv-rem-title" tabindex="-1" hidden>
   {# A tap on the page beside the card closes it. #}
   <div class="tv-rem__veil" data-veil aria-hidden="true"></div>
   <div class="tv-rem__card" data-sheet>
     <div class="tv-rem__glass" data-glass aria-hidden="true"></div>
+    <div class="tv-rem__grab" aria-hidden="true"></div>
+    <div class="tv-rem__head" data-head>
+      <button type="button" class="tv-rem__round" data-close aria-label="Minimise" title="Minimise (Esc)">{{ icon("i-chevron-down") }}</button>
+      <button type="button" class="tv-rem__chip" data-play-on aria-haspopup="dialog" aria-expanded="false" title="Where it plays">
+        <i class="tv-dot" data-chip-dot aria-hidden="true"></i>
+        <svg class="ico tv-rem__chip-ico" aria-hidden="true" focusable="false"><use data-chip-ico href="#play-on-tv"/></svg>
+        <span data-chip-name></span>{{ icon("i-chevron-down", "tv-rem__caret") }}
+      </button>
+      <button type="button" class="tv-rem__round" data-menu="more" aria-haspopup="dialog" aria-expanded="false" aria-label="More" title="Quality and keys">{{ icon("i-ellipsis") }}</button>
+    </div>
+
     <div class="tv-rem__hero" data-hero>
       <div class="tv-rem__art" data-morph-art aria-hidden="true">{{ icon("i-tv") }}<img data-art alt="" hidden><span class="tv-rem__shade"></span><span class="tv-rem__ring" data-ring hidden></span></div>
-      <div class="tv-rem__grab" aria-hidden="true"></div>
-      <div class="player-top">
-        <button type="button" class="player-back" data-close aria-label="Back to the page">{{ icon("i-chevron-down") }}</button>
-        <div class="player-titles">
-          <h2 class="player-title" id="tv-rem-title" data-title></h2>
-          <p class="player-subtitle" data-subtitle hidden></p>
-        </div>
-        <button type="button" class="player-back tv-rem__play-on" data-play-on
-                aria-haspopup="dialog" aria-expanded="false" aria-label="Play on a TV" title="Play on a TV">
-          <svg class="ico ico--tv" aria-hidden="true" focusable="false"><use href="#play-on-tv"/></svg>
-        </button>
+      <div class="tv-rem__titles">
+        <h2 class="tv-rem__title" id="tv-rem-title" data-title></h2>
+        <p class="tv-rem__sub" data-subtitle hidden></p>
       </div>
     </div>
 
+    {# One line, of one height whatever it says: a chapter, or why it waits. #}
     <div class="tv-rem__mid" data-mid>
-      <div class="tv-rem__say" role="status">
-        <p class="tv-rem__on">{{ icon("i-tv") }}<span data-on></span></p>
-        <p class="tv-rem__hint" data-hint></p>
-      </div>
-      {# While an intro or credits play on a TV that does not skip them by itself; its place stays,
-         so nothing around it moves as it comes and goes. #}
-      <div class="tv-rem__skip-slot"><button type="button" class="player-pill player-pill--primary tv-rem__skip" data-skip hidden><span data-skip-text></span>{{ icon("i-forward-step") }}</button></div>
+      <p class="tv-rem__say" role="status" data-say><span class="tv-rem__say-ico" data-say-ico aria-hidden="true"></span><span data-hint></span><button type="button" class="tv-rem__act" data-retry hidden>Try again</button></p>
     </div>
 
-    <div class="player-bottom" data-bottom>
-      <div class="player-seek-row" data-seek-row>
-        <span class="player-time" data-elapsed>0:00</span>
-        <div class="player-seek" data-seek role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
-          <div class="player-seek-track">
-            <div class="player-seek-played" data-played></div>
-            <div class="player-marks" data-marks aria-hidden="true"></div>
-            <div class="player-seek-hover" data-seek-hover hidden></div>
-            <div class="player-seek-thumb" data-thumb></div>
-          </div>
-          <div class="player-bubble" data-bubble aria-hidden="true" hidden>
-            <div class="player-bubble-text">
-              <span class="player-bubble-title" data-bubble-title></span>
-              <span class="player-bubble-time" data-bubble-time></span>
-            </div>
+    <div class="tv-rem__seek" data-seek-row>
+      <div class="player-seek" data-seek role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
+        <div class="player-seek-track">
+          <div class="player-seek-played" data-played></div>
+          <div class="player-marks" data-marks aria-hidden="true"></div>
+          <div class="player-seek-hover" data-seek-hover hidden></div>
+        </div>
+        <div class="player-seek-thumb" data-thumb></div>
+        <div class="player-bubble" data-bubble aria-hidden="true" hidden>
+          <div class="player-bubble-text">
+            <span class="player-bubble-time" data-bubble-time></span>
+            <span class="player-bubble-title"><span data-bubble-title></span><em data-bubble-by></em></span>
           </div>
         </div>
-        <span class="player-time" data-remaining></span>
+        <span class="tv-rem__sum" data-sum aria-hidden="true"></span>
       </div>
+      <div class="tv-rem__times"><span data-elapsed>0:00</span><span data-remaining></span></div>
+    </div>
 
-      <div class="player-controls">
-        <button type="button" class="player-btn" data-play data-live aria-label="Pause" title="Pause (Space)">{{ icon("i-pause") }}<span class="player-btn-ring" aria-hidden="true" hidden></span></button>
-        <button type="button" class="player-btn player-btn--skip" data-back10 data-live aria-label="Back 10 seconds" title="Back 10 seconds (←)">{{ icon("i-back-10") }}</button>
-        <button type="button" class="player-btn player-btn--skip" data-fwd10 data-live aria-label="Forward 10 seconds" title="Forward 10 seconds (→)">{{ icon("i-forward-10") }}</button>
-        <span class="tv-rem__brk b1"></span>
-        <div class="player-volume" data-live>
-          <button type="button" class="player-btn" data-mute aria-label="Mute the TV">{{ icon("i-volume-high") }}</button>
+    {# The controls, and in their place, at their height, what the play waits for. #}
+    <div class="tv-rem__ctl" data-ctl>
+      <div class="tv-rem__live" data-bottom>
+        {# While an intro or credits play on a TV that does not skip them by itself; its place stays,
+           so nothing around it moves as it comes and goes. #}
+        <div class="tv-rem__skip-slot"><button type="button" class="tv-rem__skip" data-skip hidden><span data-skip-text></span>{{ icon("i-forward-step") }}</button></div>
+        <div class="tv-rem__tp">
+          <button type="button" class="tv-rem__btn tv-rem__btn--ep" data-prev data-live aria-label="Previous episode" title="Previous episode (P)">{{ icon("i-forward-step", "tv-rem__flip") }}</button>
+          <button type="button" class="tv-rem__btn" data-back10 data-live aria-label="Back 10 seconds" title="Back 10 seconds (←)">{{ icon("i-back-10") }}</button>
+          <button type="button" class="tv-rem__btn tv-rem__play" data-play data-live aria-label="Pause" title="Pause (Space)">{{ icon("i-pause") }}<span class="player-btn-ring" aria-hidden="true" hidden></span></button>
+          <button type="button" class="tv-rem__btn" data-fwd30 data-live aria-label="Forward 30 seconds" title="Forward 30 seconds (→)">{{ icon("i-forward-30") }}</button>
+          <button type="button" class="tv-rem__btn tv-rem__btn--ep" data-next data-live aria-label="Next episode" title="Next episode (N)">{{ icon("i-forward-step") }}</button>
+        </div>
+        <div class="tv-rem__tools">
+          <div class="player-menu-wrap player-av-wrap" data-av hidden></div>
+          <button type="button" class="player-pill tv-rem__pill" data-menu="chapters" data-live aria-haspopup="dialog" aria-expanded="false">{{ icon("i-list") }}<span>Chapters</span></button>
+        </div>
+        <div class="tv-rem__vol" data-vol data-live>
+          <button type="button" class="tv-rem__btn" data-mute aria-label="Mute the TV" title="Mute (M)">{{ icon("i-volume-high") }}</button>
           <input type="range" class="player-volume-slider" data-volume min="0" max="100" step="1" value="100" aria-label="TV volume">
-          <span class="tv-rem__vol-no" data-no-volume hidden>Volume: use the TV’s own remote.</span>
-        </div>
-        <span class="tv-rem__brk b2"></span>
-        <button type="button" class="player-pill opt" data-menu="chapters" data-live aria-haspopup="dialog" aria-expanded="false">{{ icon("i-list") }}<span class="player-chapter-name" data-chapter></span><span class="only-s">Chapters</span></button>
-        <div class="player-menu-wrap player-av-wrap" data-av hidden></div>
-        <button type="button" class="player-pill opt" data-menu="quality" data-live aria-haspopup="dialog" aria-expanded="false"><span class="sr-only">Quality: </span><span data-quality></span></button>
-        <button type="button" class="player-pill opt" data-next data-live aria-label="Next episode">{{ icon("i-forward-step") }}Next</button>
-        <span class="tv-rem__brk b3"></span>
-        <div class="tv-rem__end">
-          <button type="button" class="player-pill player-pill--primary" data-again hidden>{{ icon("i-rotate-right") }}Play again</button>
-          <button type="button" class="player-pill player-pill--primary" data-bring>Stop and bring it here</button>
-          <button type="button" class="player-pill tv-rem__danger" data-stop>Stop</button>
         </div>
       </div>
+      <div class="tv-rem__panel" data-card hidden>
+        <div class="tv-rem__next" data-card-next hidden>
+          <span class="tv-rem__next-pic"><img data-card-pic alt="" hidden></span>
+          <span class="tv-rem__next-t"><small>Up next</small><b data-card-what></b><span data-card-when></span></span>
+        </div>
+        <h3 class="tv-rem__panel-title" id="tv-card-title" data-card-title></h3>
+        <p class="tv-rem__panel-line" id="tv-card-line" data-card-line></p>
+        <div class="tv-rem__acts" data-card-actions></div>
+        <button type="button" class="tv-rem__link" data-card-link hidden></button>
+      </div>
     </div>
+
+    {# Where it plays from here on: quiet, below a line, never beside the transport. #}
+    <div class="tv-rem__sess" data-sess>
+      <button type="button" class="tv-rem__quiet" data-bring><svg class="ico" aria-hidden="true" focusable="false"><use data-bring-ico href="#i-phone"/></svg><span data-bring-text>Watch on this phone</span></button>
+      <button type="button" class="tv-rem__quiet tv-rem__danger" data-stop>{{ icon("i-stop") }}<span>Stop on TV</span></button>
+    </div>
+    <p class="tv-rem__keys" aria-hidden="true"><kbd>Space</kbd> play · <kbd>←</kbd><kbd>→</kbd> skip · <span data-keys-ep><kbd>P</kbd><kbd>N</kbd> episode · </span><kbd>?</kbd> all keys</p>
   </div>
 
-  <div class="tv-rem__dim" data-dim hidden></div>
-  <div class="player-card" data-card hidden>
-    <p class="player-card-title" id="tv-card-title" data-card-title></p>
-    <p class="player-card-line" id="tv-card-line" data-card-line></p>
-    <div class="player-card-actions" data-card-actions></div>
-  </div>
   <p class="sr-only" role="status" data-status></p>
 
   <div class="tv-po-veil" data-po-veil hidden></div>
@@ -120,7 +133,20 @@
       <span id="tv-po-title" data-po-title></span>
       <button type="button" data-po-close aria-label="Close">{{ icon("i-xmark") }}</button>
     </div>
+    <p class="tv-po__group" data-po-group hidden></p>
     <div role="menu" aria-labelledby="tv-po-title" data-po-list></div>
-    <p class="tv-po__note" data-po-note hidden></p>
+    <p class="tv-po__note" data-po-note hidden>{{ icon("i-volume-high") }}<span>Volume: this TV sets it with its own remote.</span></p>
+    <div class="tv-po__keys" data-po-keys hidden>
+      <p class="tv-po__group">Keys</p>
+      <dl>
+        <dt><kbd>Space</kbd></dt><dd>Play or pause</dd>
+        <dt><kbd>←</kbd></dt><dd>Back 10 s</dd>
+        <dt><kbd>→</kbd></dt><dd>Forward 30 s</dd>
+        <dt><kbd>N</kbd></dt><dd>Next episode</dd>
+        <dt><kbd>P</kbd></dt><dd>Previous episode</dd>
+        <dt><kbd>M</kbd></dt><dd>Mute the TV</dd>
+        <dt><kbd>Esc</kbd></dt><dd>Minimise</dd>
+      </dl>
+    </div>
   </div>
 </div>
