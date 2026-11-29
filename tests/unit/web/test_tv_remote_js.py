@@ -63,8 +63,9 @@ def test_a_drag_the_browser_takes_away_seeks_nothing() -> None:
 
 def test_arrows_pressed_in_a_row_are_one_seek() -> None:
     out = _run("arrows")
-    assert out["at"] == "20:40"
-    assert out["sent"] == [{"kind": "seek", "position_s": 1240, "play_id": "p1"}]
+    # Four presses forward, of 30 s each.
+    assert out["at"] == "22:00"
+    assert out["sent"] == [{"kind": "seek", "position_s": 1320, "play_id": "p1"}]
 
 
 def test_a_dragged_volume_sends_the_newest_once_the_last_is_answered() -> None:
@@ -85,7 +86,9 @@ def test_the_remotes_back_never_says_the_tv_keeps_playing_while_it_is_paused() -
 def test_anothers_film_is_named_as_theirs_and_their_pause_as_by_them() -> None:
     out = _run("anothers")
     assert out["says"] == "maren’s · on Living room"
-    assert out["bring"] is True and "maren’s Continue watching" in out["hint"]
+    # It can still be watched here: their place is kept as it stops.
+    assert out["bring"] is False and "maren’s Continue watching" in out["hint"]
+    assert out["sub"].endswith(" · maren’s")
     assert out["paused"] == "Paused by maren"
 
 
@@ -99,7 +102,8 @@ def test_a_refused_pause_is_taken_back_and_said() -> None:
     assert _run("refused") == {"says": "Playing on Living room", "toast": 1}
 
 
-USUAL_HINT = "You can lock or close this device. The TV carries on."
+# With no chapter the line under the picture says nothing of a play that goes on.
+USUAL_HINT = ""
 
 
 @pytest.mark.parametrize("why", ["not_playing", "stale"])
@@ -107,7 +111,8 @@ def test_a_pause_refused_as_the_tv_changes_streams_is_sent_once_more_and_not_sai
     out = _run("refusedAMoment", why)
     assert out["first"] == 1
     assert out["sent"] == ["p1", "p1"]
-    assert out["hint"] == USUAL_HINT and out["toasts"] == []
+    # The pause shows as it was asked for, with nothing said of the refusal.
+    assert out["hint"] == "Paused" and out["toasts"] == []
 
 
 def test_a_pause_sent_again_goes_to_the_new_stream_of_the_same_title() -> None:
@@ -134,18 +139,23 @@ def test_a_pause_the_tv_never_takes_is_not_shown_for_ever() -> None:
     assert _run("unheard") == "Playing on Living room"
 
 
-def test_a_tv_that_stops_answering_leaves_only_the_way_out_until_it_is_back() -> None:
+def test_a_tv_that_stops_answering_is_said_on_its_line_and_offers_try_again_after_a_while() -> None:
     out = _run("lost")
-    assert out["card"] == "Living room stopped answering"
-    assert out["focus"] == "Try again"
-    assert out["dead"] is True
-    assert out["closeLives"] is True
-    assert out["back"] == {"card": None, "dead": False}
+    # A line, not a wall: what is drawn stays, out of reach, and the way out lives.
+    assert (out["card"], out["line"], out["retry"]) == (None, "Reconnecting to Living room…", False)
+    assert (out["dead"], out["closeLives"]) == (True, True)
+    assert out["later"] == {
+        "line": "Living room isn’t answering · 0:20",
+        "retry": True,
+        "bar": "Living room isn’t answering",
+    }
+    assert out["asked"] == 1
+    assert out["back"] == {"card": None, "line": USUAL_HINT, "dead": False}
 
 
 def test_a_play_that_ended_with_its_tv_stays_on_the_bar_until_it_is_dismissed() -> None:
     out = _run("lostForGood")
-    assert out["bar"] == {"shown": True, "says": "Lost Living room. Tap to see why."}
+    assert out["bar"] == {"shown": True, "says": "Stopped on Living room · tap to resume"}
     assert out["dismissed"] is False
 
 
@@ -216,11 +226,49 @@ def test_play_on_too_tall_for_the_room_by_its_button_takes_the_screens_height_in
     assert out["200"] == {"full": False, "bottom": "68px", "maxHeight": "318px"}
 
 
-def test_stop_takes_the_bar_away_and_says_so_once() -> None:
+def test_play_on_from_the_remote_lists_this_device_last_with_its_place_and_says_what_moving_does() -> (
+    None
+):
+    out = _run("sheetAsDrawn")
+    assert out["remote"]["rows"] == [
+        ["tv-7", "Living room", "Playing now"],
+        ["cast", "Chromecast", "TVs with Chromecast or Google Cast"],
+        ["here", "This laptop", "Goes on from 20:00 here"],
+    ]
+    assert out["remote"]["foot"] == "Your place moves with it. The TV you leave stops."
+    # Over the foot of the card (470 to 970 wide, down to 760 of 900), not by its button over the picture.
+    assert out["remote"]["at"] == {
+        "left": "540px",
+        "top": "auto",
+        "bottom": "152px",
+        "maxHeight": "620px",
+    }
+
+
+def test_play_on_opened_by_another_page_keeps_this_device_first_pairing_and_its_place_by_the_button() -> (
+    None
+):
+    out = _run("sheetAsDrawn")["other"]
+    assert out["rows"] == [
+        ["here", "This device", "Bring it back here"],
+        ["tv-7", "Living room", "Playing here now"],
+        ["cast", "Chromecast", "TVs with Chromecast or Google Cast"],
+        ["pair", "Pair a TV", "With the code it shows"],
+    ]
+    assert out["foot"] is None
+    assert out["at"] == {"left": "420px", "top": "106px", "bottom": "", "maxHeight": "620px"}
+
+
+def test_stop_takes_the_bar_away_says_so_once_and_undo_plays_it_again_where_it_was() -> None:
     out = _run("stop")
-    assert out["bar"] is False
-    assert len(out["toasts"]) == 1
+    assert (out["open"], out["bar"]) == (False, False)
+    assert out["toasts"] == ["Stopped. Your place is saved at 20:00."]
     assert out["sent"] == [{"kind": "stop", "play_id": "p1"}]
+    assert out["undo"] == 1
+    assert out["again"] == [
+        {"rating_key": "9001", "position_s": 1200, "quality": "auto", "autoplay": True}
+    ]
+    assert out["back"] is True
 
 
 def test_bringing_it_here_stops_the_tv_first_and_then_opens_the_player() -> None:
@@ -231,7 +279,11 @@ def test_bringing_it_here_stops_the_tv_first_and_then_opens_the_player() -> None
 
 
 def test_one_failed_request_says_nothing_and_a_lasting_one_does_until_it_is_back() -> None:
-    assert _run("offline") == {"once": None, "twice": "This device is offline", "back": None}
+    assert _run("offline") == {
+        "once": USUAL_HINT,
+        "twice": "This device is offline. The TV keeps playing.",
+        "back": USUAL_HINT,
+    }
 
 
 def test_a_poll_that_finds_the_session_gone_asks_before_leaving_unsaved_edits() -> None:
@@ -262,11 +314,10 @@ def test_nothing_is_asked_for_after_signing_out() -> None:
 
 def test_the_next_episode_is_offered_without_taking_the_focus_and_starts_once() -> None:
     out = _run("upnext")
-    assert out["card"].startswith("Next episode in ")
-    assert out["card"].endswith(" · Press to cancel")
-    # Cancel is first and the main one: to watch on, the person need only wait.
-    assert out["acts"] == [["Cancel", True], ["Play now", False]]
-    assert out["line"] == "S1 · E5 · Windfall"
+    assert out["card"] == "Next episode in 8 s"
+    # Play now is the main one, as waiting is: Not now is beside it.
+    assert out["acts"] == [["Play now", True], ["Not now", False]]
+    assert out["line"] == "S1 E5 · Windfall. Starts by itself on Living room."
     assert out["focusKept"] is True
     assert out["status"] is True
     assert out["sent"] == [{"kind": "next", "play_id": "p1"}]
@@ -274,8 +325,12 @@ def test_the_next_episode_is_offered_without_taking_the_focus_and_starts_once() 
 
 def test_still_watching_is_answered_from_the_remote() -> None:
     out = _run("still")
-    assert out["card"] == "Are you still watching?"
-    assert out["focus"] == "Continue watching"
+    assert out["card"] == "Still watching?"
+    assert (
+        out["line"]
+        == "Living room paused at the end of The Grafting Knife. It stops by itself in 9 minutes and keeps your place."
+    )
+    assert out["focus"] == "Continue"
     assert out["sent"] == [{"kind": "next", "play_id": "p1"}]
 
 
@@ -346,7 +401,12 @@ def test_a_tv_that_is_not_answering_stands_still_and_takes_no_presses() -> None:
 
 def test_a_request_that_never_ends_is_said_stops_the_clock_and_is_asked_again() -> None:
     out = _run("hang")
-    assert out == {"card": "mediaman isn’t answering", "stands": True, "back": None}
+    assert out == {
+        "card": None,
+        "line": "Can’t reach mediaman. The TV keeps playing.",
+        "stands": True,
+        "back": USUAL_HINT,
+    }
 
 
 def test_an_answer_cut_off_in_its_body_takes_nothing_away() -> None:
@@ -361,7 +421,7 @@ def test_at_the_end_what_follows_is_offered_and_never_the_last_second_again() ->
         ("lost", "Play next episode"),
         ("unseen", "Play next episode"),
     ):
-        assert out[case]["labels"] == [label, "Bring it here", "Close"], case
+        assert out[case]["labels"] == [label, "Watch here", "Close"], case
         assert out[case]["sent"] == on, case
         assert out[case]["href"] == "/watch/play/9002?resume=1", case
     for case in ("none", "unknown"):
@@ -394,20 +454,21 @@ def test_a_tv_lost_under_the_open_remote_still_finds_another_that_began_meanwhil
     assert _run("beganMeanwhile") == "1/2"
 
 
-def test_a_play_button_draws_its_ring_or_its_icon_and_never_both() -> None:
+def test_a_play_button_draws_its_ring_or_its_icon_and_the_cards_its_ring_round_it() -> None:
     out = _run("waiting")
-    assert out["waits"] == [["player-btn-ring"], ["player-btn-ring"]]
+    # The bar's small button gives way to its ring; the card's keeps its icon inside the ring.
+    assert out["waits"] == [["player-btn-ring"], ["ico", "player-btn-ring"]]
     assert out["plays"] == [["ico"], ["ico"]]
 
 
 def test_what_closes_leaves_with_motion_out_of_reach_and_at_once_under_reduced_motion() -> None:
     out = _run("leaves")
-    gone = ["gone"] * 4
-    asks = ["gone", "gone", "there", "there"]
-    assert out["moves"]["menu"] == [["leaving", "leaving", "gone", "gone"], True, gone, "there"]
+    gone = ["gone"] * 3
+    asks = ["gone", "gone", "there"]
+    assert out["moves"]["menu"] == [["leaving", "leaving", "gone"], True, gone, "there"]
     assert out["moves"]["card"] == [
         asks,
-        ["gone", "gone", "leaving", "leaving"],
+        ["gone", "gone", "leaving"],
         True,
         asks,
         False,
@@ -433,10 +494,10 @@ def test_at_the_end_the_focus_goes_to_play_again() -> None:
 
 def test_up_next_stands_over_the_controls_and_says_whether_the_tv_goes_on_by_itself() -> None:
     counted, waits = _run("upnextHint")
-    assert "carries on" in counted[0]
-    assert "carries on" not in waits[0]
-    # in the block of the controls, so that it is anchored to its top; a card that asks is not
-    assert counted[1:] == waits[1:] == [True, False]
+    assert "Starts by itself" in counted[0]
+    assert "Starts by itself" not in waits[0]
+    # In the place of the controls, at their height, as is what asks.
+    assert counted[1:] == waits[1:] == [True, True]
 
 
 def test_closed_by_a_mouse_that_gives_no_focus_the_bar_has_it() -> None:
@@ -462,10 +523,9 @@ def test_a_paired_tv_says_why_it_stopped_in_words_of_pairing_and_of_its_browser(
         "unpaired": "Living room was unpaired. It was unpaired in Settings, or in your Profile, "
         "or on the TV. To use it again, pair it.",
         "signed_out": "Living room stopped. You signed out everywhere, which ends what plays on a TV.",
-        "lost": "Living room stopped answering. It was off, asleep or away from its browser "
-        "for 2 minutes, so it stopped at 20:00.",
-        "live": "It may be off, asleep or away from its browser. If it comes back within 2 minutes, "
-        "it carries on by itself.",
+        "lost": "Living room stopped answering. It was off or away for 2 minutes, so it stopped. "
+        "Your place is saved at 20:00.",
+        "live": "Living room isn’t answering · 0:20",
         "off": "! The TV isn’t answering. Check it still shows mediaman.",
     }
 
@@ -475,7 +535,7 @@ def test_the_bar_says_that_mediaman_is_out_of_reach_and_offers_nothing_it_cannot
     assert out["says"] == ["Playing on Living room", "Can’t reach mediaman"]
     assert out["down"] == []
     assert out["back"] == "Playing on Living room"
-    assert out["up"] == ["[data-mini-play]", "[data-mini-back]", "[data-mini-stop]"]
+    assert out["up"] == ["[data-mini-play]", "[data-mini-back]", "[data-mini-fwd]"]
 
 
 def test_a_restart_of_mediaman_is_said_with_the_place_and_a_way_to_go_on_from_it() -> None:
@@ -487,7 +547,7 @@ def test_a_restart_of_mediaman_is_said_with_the_place_and_a_way_to_go_on_from_it
     assert out["bar"] is False
     assert out["toasts"] == ["mediaman restarted. " + said]
     assert out["same"] == []
-    assert out["both"].startswith("Lost")
+    assert out["both"].startswith("Stopped on")
 
 
 def test_a_remote_opened_at_the_end_begins_on_play_again() -> None:
@@ -511,16 +571,16 @@ def test_a_chromecast_has_the_bar_and_the_remote_of_what_it_can_do_without_a_req
     assert out["title"] == "Glass Orchard · S1 E4"
     assert out["asks"] == 0
     assert out["subtitle"] == "S1 · E4 · The Grafting Knife"
-    # all of the remote's controls, and no word that there is no volume
-    assert out["shown"] == 11
+    # all of the remote's controls
+    assert out["shown"] == 13
     assert out["nextName"] == "Next episode, S1 · E5 — Windfall"
     assert out["paused"] == "Paused on Den"
     assert out["byItsOwnRemote"] == "Playing on Den"
-    assert (out["at"], out["follows"]) == ("20:20", "21:40")
+    assert (out["at"], out["follows"]) == ("21:00", "21:40")
     assert (out["quality"], out["next"]) == ("720p", "S1 · E5 · The Grafting Knife")
     assert out["did"] == [
         "pause",
-        ["seek", 1220],
+        ["seek", 1260],
         ["volume", 0.7],
         ["mute", True],
         ["start", {"subtitle": "11"}],
@@ -528,13 +588,17 @@ def test_a_chromecast_has_the_bar_and_the_remote_of_what_it_can_do_without_a_req
         ["start", {"next": True}],
     ]
     assert out["sent"] == []
-    assert out["least"] == "[data-no-volume]"
+    # A film with no volume of its own and no quality to choose: no row of either, nor chapters.
+    assert out["least"] == '[data-volume],[data-mute],[data-menu="chapters"],[data-av],[data-vol]'
+    assert out["more"] is None
 
 
 def test_of_a_series_on_a_chromecast_no_more_is_promised_than_the_episode() -> None:
     out = _run("cast")
-    assert out["hint"] == "You can leave this page. Keep mediaman open for the next episode."
-    assert out["film"] == "You can leave this page. The TV carries on."
+    assert out["hint"] == "You can lock this laptop. Keep this tab open for the next episode."
+    assert out["filmHint"] == "You can lock this laptop. The TV carries on."
+    # Said by the first remote only.
+    assert out["film"] == ""
 
 
 def test_a_press_on_pause_does_not_start_a_chromecast_its_own_remote_has_paused() -> None:
@@ -551,19 +615,21 @@ def test_a_refused_change_on_a_chromecast_is_said_and_leaves_what_plays() -> Non
 def test_the_next_episode_on_a_chromecast_is_offered_and_the_question_after_three() -> None:
     out = _run("castUpnext")
     assert (out["card"], out["line"]) == (
-        "Next episode in 8 s · Press to cancel",
-        "S1 · E5 — Windfall",
+        "Next episode in 8 s",
+        "S1 · E5 — Windfall. Starts by itself on Den.",
     )
-    assert out["waits"] == "Next episode"
+    assert out["waits"] == "Finished"
     assert out["playing"] == "Playing on Den"
-    assert out["still"] == ["Are you still watching?", True, True]
+    assert out["still"] == ["Still watching?", True, True]
     assert out["did"] == ["cancel", ["start", {"next": True}]]
 
 
-def test_a_chromecast_is_stopped_from_the_bar_and_brought_here_from_the_remote() -> None:
+def test_a_chromecast_is_stopped_and_brought_here_from_the_remote() -> None:
     out = _run("castStop")
     assert out["bar"] is False
     assert out["toasts"] == ["Stopped. Your place is saved at 20:00."]
+    # Its session is let go of with the stop: nothing is offered back.
+    assert out["undos"] == 0
     assert out["did"] == [["stop"], ["stop"]]
     assert out["href"] == "/watch/play/9001?resume=1"
     assert out["said"] == []
@@ -579,16 +645,21 @@ def test_a_stop_that_takes_long_leaves_the_remote_on_what_is_being_stopped() -> 
 
 def test_a_lost_chromecast_may_come_back_and_past_that_is_offered_here() -> None:
     out = _run("castLost")
-    assert (out["card"], out["dead"]) == ("Den stopped answering", True)
-    assert out["acts"] == ["Bring it here", "Stop"]
+    # Chrome looks for it meanwhile, with nothing to try again: the line and the bar say so until
+    # it is found.
+    assert (out["card"], out["line"], out["retry"], out["dead"]) == (
+        None,
+        "Reconnecting to Den…",
+        False,
+        True,
+    )
     assert out["back"] is None
-    # Chrome looks for it meanwhile, and the bar says so until it is found.
     assert out["bar"] == ["Reconnecting to Den…", "Playing on Den"]
     title, line, acts = out["over"]
-    assert title == "Den stopped answering"
+    assert title == "Den went off the network"
     assert "21:08" in line
-    assert acts == ["Bring it here", "Close"]
-    assert out["hidden"] == {"shown": True, "says": "Lost Den. Tap to see why."}
+    assert acts == ["Watch here", "Close"]
+    assert out["hidden"] == {"shown": True, "says": "Stopped on Den · tap to see why"}
     assert out["dismissed"] == [False, True]
 
 
@@ -681,7 +752,7 @@ def test_a_chromecast_that_is_starting_is_waited_for_once_it_is_chosen() -> None
 def test_the_remote_says_it_waits_and_takes_no_second_press() -> None:
     assert _called_off()["waits"] == {
         "did": [START],
-        "says": ["Bringing it here", "Stopping the TV that was starting."],
+        "says": "Stopping the TV that was starting.",
         "ring": True,
         "dead": [True, True],
         "focus": True,
@@ -703,7 +774,7 @@ def test_a_tv_that_cannot_set_its_volume_gets_words_and_no_slider() -> None:
 
 def test_the_remote_opens_on_a_tv_given_whole_or_by_id() -> None:
     out = _run("opens")
-    assert out["given"] == {"open": True, "on": "Starting on Playroom"}
+    assert out["given"] == {"open": True, "on": "Starting on Playroom…"}
     assert out["byId"] is True
 
 
@@ -933,11 +1004,15 @@ def test_a_sheet_pulled_down_far_closes_and_a_short_pull_springs_back() -> None:
 
 def test_a_press_begun_before_the_card_settled_stops_nothing_and_a_later_one_does() -> None:
     assert _run("doublePress") == {
-        "at600": [],
+        "early": [],
         "late": ["stop"],
         "at1s": ["stop"],
         "keyed": ["stop"],
     }
+
+
+def test_a_slow_double_tap_on_the_bar_presses_nothing_on_the_card_it_opens() -> None:
+    assert _run("slowDoubleTap") == {"early": [], "open": True, "late": ["stop"], "minimised": True}
 
 
 def test_as_the_card_grows_a_tap_beside_it_closes_it_but_not_one_where_the_bar_stood() -> None:
@@ -990,13 +1065,15 @@ def test_the_glass_is_drawn_before_the_bar_goes_and_one_title_is_always_there() 
     assert film["bar"][0] < film["title"][1] and film["title"][0] < film["bar"][1]
 
 
-def test_the_rest_comes_in_row_by_row_once_the_glass_is_most_of_the_way_and_goes_first() -> None:
+def test_the_rest_comes_in_row_by_row_from_the_foot_up_the_transport_soon_and_goes_first() -> None:
     out = _run("rows")
     opening, closing = out["open"], out["close"]
     starts = [row[0] for row in opening["rows"]]
-    # Top to bottom, each after the last, none before a quarter of the glass's own growing.
+    # The transport first, then up from the foot, each after the last, once the glass has begun.
     assert starts == sorted(set(starts))
-    assert starts[0] >= opening["grows"][1] / 4
+    assert starts[0] >= opening["grows"][1] / 10
+    # Play is all there within the first 40% of the glass's growing, about 200 ms.
+    assert opening["rows"][0][1] <= opening["grows"][1] * 0.4
     # Each comes in to how the page draws it (here half-faint), never to full and then back.
     assert opening["drawn"] == "0.5"
     # Closing, every row is gone within the first eighth of the glass's going, long before it fades.
@@ -1011,7 +1088,7 @@ def test_a_click_with_no_press_before_it_acts_once_the_card_has_settled() -> Non
 def test_a_title_too_long_for_the_bar_s_room_does_not_travel_into_it() -> None:
     out = _run("longTitle")
     assert any(t.startswith("translate(") and "scale(" in t for t in out["short"])
-    assert out["long"] == ["translateY(14px)"]
+    assert out["long"] == ["translateY(12px)"]
 
 
 def test_closed_with_the_mouse_still_on_the_bar_the_bar_swells_again() -> None:
@@ -1022,7 +1099,7 @@ def test_closed_with_the_mouse_still_on_the_bar_the_bar_swells_again() -> None:
 
 def test_a_card_that_follows_the_next_episode_leaves_no_old_countdown_in_the_status() -> None:
     out = _run("statusFollows")
-    assert out["still"]["card"] == "Are you still watching?"
+    assert out["still"]["card"] == "Still watching?"
     assert out["failed"]["card"].startswith("This can’t play on")
     assert "Next episode" not in out["still"]["status"]
     assert "Next episode" not in out["failed"]["status"]
@@ -1046,3 +1123,81 @@ def test_the_search_box_stands_above_a_phone_s_keyboard_and_goes_back_with_it() 
     # The page scrolled under the keyboard: what it covers is the same.
     assert out["scrolled"] == ["300px", True]
     assert out["down"] == ["0px", False]
+
+
+KEPT = {"quality": "low", "autoplay": False, "subtitle": "off"}
+LEFT = ["/api/tvs/7/play", {"rating_key": "9001", "position_s": 1200, **KEPT}]
+
+
+@pytest.mark.parametrize("how", ["previous", "previousKey"])
+def test_the_previous_episode_starts_from_its_beginning_keeping_what_plays_and_undo_goes_back(
+    how: str,
+) -> None:
+    out = _run("episodes")[how]
+    assert out["posts"] == [["/api/tvs/7/play", {"rating_key": "9000", "position_s": 0, **KEPT}]]
+    assert out["toasts"] == ["Previous: S1 E3 · Seeds"]
+    assert out["undone"] == [LEFT]
+
+
+@pytest.mark.parametrize("how", ["next", "nextKey"])
+def test_the_next_episode_is_said_and_undo_plays_the_one_left_where_it_was(how: str) -> None:
+    out = _run("episodes")[how]
+    assert out["posts"] == [["/api/tvs/7/commands", {"kind": "next", "play_id": "p1"}]]
+    assert out["toasts"] == ["Next: S1 E5 · Windfall"]
+    assert out["undone"] == [LEFT]
+
+
+def test_the_episodes_either_side_are_offered_only_where_there_is_one_to_start() -> None:
+    out = _run("episodeButtons")
+    assert out["both"]["prev"] == ["live", "Previous episode, S1 E3, Seeds"]
+    assert out["both"]["next"] == ["live", "Next episode, S1 E5, Windfall"]
+    # The first episode has none before; a film keeps their places with neither drawn.
+    assert (out["first"]["prev"][0], out["first"]["sent"]) == ("dead", 0)
+    assert (out["film"]["prev"][0], out["film"]["next"][0], out["film"]["sent"]) == (
+        "away",
+        "away",
+        0,
+    )
+    # Someone else's show goes on as theirs: nothing is started over it from before.
+    assert (out["theirs"]["prev"][0], out["theirs"]["sent"]) == ("dead", 0)
+    # A stream that buffers can still be stepped from.
+    assert (out["buffering"]["prev"][0], out["buffering"]["sent"]) == ("live", 1)
+
+
+def test_the_previous_episode_on_a_chromecast_is_started_by_it_and_undo_goes_on_again() -> None:
+    out = _run("castPrevious")
+    assert out["label"] == "Previous episode, S1 E3, Seeds"
+    assert out["did"] == [["start", {"previous": True}]]
+    assert (out["toasts"], out["sent"]) == (["Previous: S1 E3 · Seeds"], [])
+    # Undo goes back to the episode left, where it was left, not to its start.
+    assert [(d[0], d[1].get("next"), round(d[1].get("position_s", 0))) for d in out["undone"]] == [
+        ("start", True, 1200)
+    ]
+
+
+def test_skips_in_a_row_are_summed_over_the_bar_and_a_rest_starts_a_new_sum() -> None:
+    out = _run("skipSum")
+    assert out["forward"] == ["+1:30", True]
+    assert out["back"] == ["−0:20", True]
+    assert out["sent"] == [1290, 1270]
+
+
+def test_m_mutes_the_tv_and_a_question_mark_opens_more_with_the_keys() -> None:
+    assert _run("keys") == {"sent": ["mute"], "more": [True, "More", True]}
+
+
+def test_only_the_first_remote_says_the_tv_carries_on_and_only_for_a_while() -> None:
+    assert _run("hintOnce") == {
+        "first": "You can lock this laptop. The TV carries on.",
+        "after": USUAL_HINT,
+        "again": USUAL_HINT,
+    }
+
+
+def test_a_finger_drawn_up_the_bar_opens_the_remote_but_not_from_its_buttons() -> None:
+    assert _run("lift") == {"bar": [False, True], "button": [False, False]}
+
+
+def test_a_dragged_bar_says_how_far_it_moves_from_where_it_was() -> None:
+    # From 20:00 of 48:00, to its middle and then to 14:24.
+    assert _run("dragBy") == ["+4:00", "−5:36"]

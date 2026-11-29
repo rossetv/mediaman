@@ -733,6 +733,7 @@ def test_a_play_that_is_left_shows_at_once_with_all_a_remote_needs() -> None:
         "audio_id": None,
         "audio_tracks": [],
         "next": {"rating_key": "102", "label": "S1 · E5 — Windfall"},
+        "previous": None,
         "upnext_in_s": None,
         "still_in_s": None,
         "skip_in_s": None,
@@ -799,6 +800,29 @@ def test_the_next_episode_ends_the_one_before_at_its_place_and_knows_what_follow
     assert out["now"][6] == {"rating_key": "103", "label": "S1 · E6"}
     # Its own played time, at its own place.
     assert out["saves"] == [["st2", 30.5, 0], ["st2", 40.5, 10]]
+
+
+def test_the_previous_episode_starts_from_its_beginning_and_knows_the_one_before_it() -> None:
+    out = _run("other")["previous"]
+    assert out["opened"][0]["rating_key"] == "100"
+    assert out["loads"][0][1] == 0
+    assert out["now"][6] == {"rating_key": "101", "label": "S1 · E4"}
+    assert out["previous"] is None
+
+
+def test_an_episode_asked_for_at_a_place_starts_there_and_keeps_the_one_before() -> None:
+    out = _run("other")["nextAt"]
+    assert out["loads"][0][1] == 75
+    assert out["previous"] == {"rating_key": "99", "season": 1, "episode": 2, "title": "Roots"}
+
+
+def test_with_no_episode_before_none_is_started() -> None:
+    out = _run("other")["noPrevious"]
+    assert (out["answer"]["code"], out["loads"], out["now"][:2]) == (
+        "failed",
+        [],
+        ["st1", "playing"],
+    )
 
 
 @pytest.mark.parametrize(

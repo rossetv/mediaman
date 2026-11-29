@@ -7,7 +7,8 @@
  *   MM.castSender.over()       how the last such play went by itself, or null
  *   MM.castSender.on(fn)       called as that may have changed, with what over() says as it goes
  *   MM.castSender.play(), .pause(), .toggle(), .seek(s), .setVolume(0..1), .setMuted(bool)
- *   MM.castSender.start({quality} | {subtitle, audio} | {next: true})   another stream on the same TV
+ *   MM.castSender.start({quality} | {subtitle, audio} | {next: true} | {previous: true})
+ *                              another stream on the same TV; an episode's own position_s, if given
  *   MM.castSender.cancel()     the next episode does not begin by itself
  *   MM.castSender.stop()       a promise of {position_s, saved}
  *   MM.castSender.holds(key)   whether this browser plays the title on a TV
@@ -1083,6 +1084,7 @@
       audio_id: given.audio || null,
       audio_tracks: given.audio_tracks || [],
       next: keep.next || null,
+      previous: keep.previous || null,
       upnext_in_s: waits(p, 'upnext'),
       still_in_s: waits(p, 'still'),
       skip_in_s: skipIn(p),
@@ -1155,10 +1157,12 @@
     });
   }
 
-  /* Put another stream on the TV: another quality or subtitle where it stands, or the next episode. */
+  /* Put another stream on the TV: another quality or subtitle where it stands, or the next or the
+     previous episode; the previous one from its start, as a paired TV's. */
   function goOn(p, change) {
     var keep = p.keep || {};
-    if (p.lost !== null || (change.next ? !keep.next : !!p.wait)) return Promise.reject(refusal('failed', NOT_TAKEN));
+    var step = change.next ? keep.next : change.previous ? keep.previous : null;
+    if (p.lost !== null || (change.next || change.previous ? !step : !!p.wait)) return Promise.reject(refusal('failed', NOT_TAKEN));
     var asked = {
       quality: change.quality || keep.quality || 'auto',
       /* A subtitle of null asks for the person's own choice, kept on the server. */
@@ -1166,18 +1170,20 @@
       audio: change.audio || keep.audio || null,
     };
     /* A track is one film's own. */
-    if (change.next && asked.subtitle !== 'off') asked.subtitle = null;
-    if (change.next) asked.audio = null;
+    if (step && asked.subtitle !== 'off') asked.subtitle = null;
+    if (step) asked.audio = null;
     return swap(p, function (stale) {
-      var page = change.next ? readPage(keep.next.rating_key) : Promise.resolve(null);
+      var page = step ? readPage(step.rating_key) : Promise.resolve(null);
       return page.then(function (about) {
         if (stale()) throw refusal('superseded');
+        if (about && typeof change.position_s === 'number') about.start_s = change.position_s;
+        else if (about && change.previous) about.start_s = 0;
         return openStream(about ? about.title.rating_key : p.title.rating_key, asked.quality, asked.subtitle, asked.audio).then(function (data) {
           return put(p, stale, data, about, asked);
         });
       }).catch(function (err) {
         /* What was refused may have ended the stream that plays. */
-        var old = !stale() && !change.next && bringBack(p, stale);
+        var old = !stale() && !step && bringBack(p, stale);
         return Promise.resolve(old).then(function () { throw err; });
       });
     });
@@ -1236,6 +1242,7 @@
         markers: data.markers || [],
         chapters: data.chapters || [],
         next: next,
+        previous: data.previous || null,
         auto_skip: autoSkip,
       };
       noteKept(p);
