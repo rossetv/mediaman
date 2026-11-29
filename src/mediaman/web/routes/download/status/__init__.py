@@ -30,19 +30,13 @@ from mediaman.services.downloads.download_format import (
     attention_reason,
     build_item,
     map_queue_state,
-    map_state,
 )
 from mediaman.services.downloads.download_format._types import DownloadItem
-from mediaman.services.downloads.download_queue.queue import (
-    _card_state,
-    _remain_mb,
-    parse_nzb_queue,
-)
-from mediaman.services.downloads.download_queue.queue import _eta as _nzbget_eta
+from mediaman.services.downloads.download_queue.queue import parse_nzb_queue, time_left_for
 from mediaman.services.downloads.notifications import requested_tvdb_id
 from mediaman.services.downloads.nzbget import NzbgetError
 from mediaman.services.downloads.strip import WAITING_LINE
-from mediaman.services.infra import SafeHTTPError
+from mediaman.services.infra import ConfigDecryptError, SafeHTTPError
 from mediaman.services.rate_limit import RateLimiter, get_client_ip
 from mediaman.web.auth.middleware import get_optional_admin
 from mediaman.web.auth.password_hash import get_user_role
@@ -142,12 +136,14 @@ def _downloader_time_left(
     if item["state"] not in ("downloading", "queued") or not ids:
         return item
     try:
-        client = build_nzbget_from_db(conn, secret_key)
+        # A short wait, so a hung NZBGet leaves the sheet on Radarr's or Sonarr's figure at once.
+        client = build_nzbget_from_db(conn, secret_key, timeout=(2, 3))
         if client is None:
             return item
         status, queue = client.get_status(), client.get_queue()
-    except (SafeHTTPError, requests.RequestException, NzbgetError):
-        logger.warning("NZBGet unreadable for the time left of a download", exc_info=True)
+    except (SafeHTTPError, requests.RequestException, NzbgetError, ConfigDecryptError) as exc:
+        # Debug, no traceback: every poll of an outage would otherwise log one.
+        logger.debug("NZBGet unreadable for the time left of a download: %s", type(exc).__name__)
         return item
     nzbs = [
         nzb
@@ -157,9 +153,7 @@ def _downloader_time_left(
     if not nzbs:
         return item
     rate = status.get("DownloadRate", 0)
-    eta, minutes = _nzbget_eta(
-        _card_state(nzbs, map_state), _remain_mb(nzbs), rate if isinstance(rate, int) else 0
-    )
+    eta, minutes = time_left_for(nzbs, rate if isinstance(rate, int) else 0)
     return {**item, "eta": eta, "minutes_left": minutes}
 
 
