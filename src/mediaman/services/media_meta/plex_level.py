@@ -216,6 +216,15 @@ class Leveller:
         return bytes(out)
 
 
+def tail_of(segment: bytes) -> tuple[bytes, ...]:
+    """The last input frames of *segment* as it is, the warm-up for the segment after it; none
+    where it cannot be read."""
+    try:
+        return ts_audio.parse(segment).audio.frames[-WARM_UP_FRAMES:]
+    except TsAudioError:
+        return ()
+
+
 def _matching(frames: Sequence[bytes], adts: ts_audio.Adts) -> tuple[bytes, ...]:
     """*frames*, if they are whole ADTS frames of *adts*'s format; else none."""
     if not frames:
