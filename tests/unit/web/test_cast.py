@@ -1068,6 +1068,7 @@ def kept(monkeypatch, clock):
     """Casts kept in the database, as mediaman keeps them."""
     monkeypatch.setattr(tickets, "_store", TicketStore(clock=clock, db=get_db))
     monkeypatch.setattr(cast, "_RETRY_AT", {})
+    monkeypatch.setattr(cast, "_MISSING", set())
     monkeypatch.setattr(cast, "_REVIVING", set())
 
 
@@ -1412,27 +1413,47 @@ def test_a_tv_whose_cast_may_no_longer_play_is_refused_while_the_database_fails(
     assert tv.get(_segment_url(started["url"])).status_code == 404
 
 
-def _not_in_plex(monkeypatch, conn):
+def _not_in_plex(monkeypatch) -> None:
     def gone(self, key, query=""):
         raise PlexItemNotFound("Item not found in Plex")
 
     monkeypatch.setattr(PlexWatch, "_metadata", gone)
 
 
-def _unknown_quality(monkeypatch, conn):
-    conn.execute("UPDATE cast_tickets SET quality = 'bogus'")
-    conn.commit()
-
-
-@pytest.mark.parametrize("never", [_not_in_plex, _unknown_quality])
-def test_a_cast_that_can_never_start_again_is_refused_and_forgotten(
-    alice, tv, conn, clock, kept, monkeypatch, never
+def test_a_cast_kept_with_a_quality_no_start_takes_is_refused_and_forgotten(
+    alice, tv, conn, clock, kept, monkeypatch
 ):
     url = _cast(alice)["url"]
     _restart(monkeypatch, clock)
-    never(monkeypatch, conn)
+    conn.execute("UPDATE cast_tickets SET quality = 'bogus'")
+    conn.commit()
     assert tv.get(_segment_url(url)).status_code == 404
     assert _kept_rows(conn) == 0
+
+
+def test_a_title_plex_does_not_find_again_a_little_later_is_refused_and_forgotten(
+    alice, tv, conn, clock, kept, monkeypatch
+):
+    url = _cast(alice)["url"]
+    _restart(monkeypatch, clock)
+    _not_in_plex(monkeypatch)
+    assert tv.get(_segment_url(url)).status_code == 503
+    assert _kept_rows(conn) == 1
+    clock.now += 10
+    assert tv.get(_segment_url(url)).status_code == 404
+    assert _kept_rows(conn) == 0
+
+
+def test_a_title_plex_does_not_find_while_it_starts_goes_on_once_found(
+    alice, tv, conn, clock, kept, monkeypatch
+):
+    url = _cast(alice)["url"]
+    _restart(monkeypatch, clock)
+    with monkeypatch.context() as starting:
+        _not_in_plex(starting)
+        assert tv.get(_segment_url(url)).status_code == 503
+    clock.now += 10
+    assert tv.get(_segment_url(url)).status_code == 200
 
 
 def test_stopping_a_cast_after_a_restart_saves_where_the_tv_got_to(
@@ -1466,3 +1487,65 @@ def test_a_stop_ends_the_cast_while_the_database_fails(alice, conn, clock, kept)
     _failing_deletes(conn)
     assert alice.post(f"/api/watch/stream/{started['stream_id']}/stop").status_code == 204
     assert not plex_stream.get_stream_manager().plays("alice", "101")
+
+
+def test_a_stop_ends_the_stream_when_its_place_cannot_be_saved(alice, conn, clock):
+    started = _cast(alice)
+    conn.execute(
+        "CREATE TRIGGER no_progress BEFORE INSERT ON watch_progress"
+        " BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END"
+    )
+    conn.commit()
+    stop = alice.post(
+        f"/api/watch/stream/{started['stream_id']}/stop", json={"position_s": 1234, "played_s": 0}
+    )
+    assert stop.status_code == 204
+    assert not plex_stream.get_stream_manager().plays("alice", "101")
+
+
+def test_a_cast_that_cannot_be_held_again_is_ended_and_the_tv_told_to_ask_again(
+    alice, tv, conn, clock, kept, monkeypatch
+):
+    url = _cast(alice)["url"]
+    _restart(monkeypatch, clock)
+    conn.execute(
+        "CREATE TRIGGER no_update BEFORE UPDATE ON cast_tickets"
+        " BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END"
+    )
+    conn.commit()
+    resp = tv.get(_segment_url(url))
+    assert (resp.status_code, resp.headers.get("retry-after")) == (503, "10")
+    assert not plex_stream.get_stream_manager().plays("alice", "101")
+
+
+def _locked(*args, **kwargs):
+    raise sqlite3.OperationalError("database is locked")
+
+
+@pytest.mark.parametrize(
+    ("restarted", "reads"), [(False, (cast, "_may_still_watch")), (True, (TicketStore, "kept"))]
+)
+def test_a_tv_read_the_database_cannot_answer_is_told_to_ask_again(
+    alice, tv, conn, clock, kept, monkeypatch, restarted, reads
+):
+    url = _cast(alice)["url"]
+    if restarted:
+        _restart(monkeypatch, clock)
+    monkeypatch.setattr(*reads, _locked)
+    resp = tv.get(_segment_url(url))
+    assert (resp.status_code, resp.headers.get("retry-after")) == (503, "10")
+    assert resp.headers["access-control-allow-origin"] == "*"
+
+
+def test_a_cast_that_lost_its_stream_as_it_started_again_is_forgotten(
+    alice, tv, conn, clock, kept, monkeypatch
+):
+    url = _cast(alice)["url"]
+    again = _restart(monkeypatch, clock)
+    read = _while_the_cast_starts_again(
+        lambda: tv.get(_segment_url(url)).status_code,
+        _hold_in_plex_start(again),
+        lambda: _watch(alice),
+    )
+    assert read == [404]
+    assert _kept_rows(conn) == 0

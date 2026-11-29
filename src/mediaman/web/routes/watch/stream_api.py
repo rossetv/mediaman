@@ -554,7 +554,11 @@ def stop_stream(
                 stream = _stopped_stream(manager, known, username)
             except StreamGone:
                 continue
-            _save(stream, username, final.position_s, final.played_s)
+            try:
+                _save(stream, username, final.position_s, final.played_s)
+            except sqlite3.Error:
+                # The stream ends all the same: a stop must never leave it running.
+                logger.warning("watch: the place a stream stopped at could not be saved")
             break
     for known in (stream_id, *revived):
         with contextlib.suppress(StreamGone):
