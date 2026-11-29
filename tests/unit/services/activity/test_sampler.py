@@ -356,3 +356,36 @@ def test_a_docker_address_that_cannot_be_read_is_docker_down(conn, secret_key, s
     write_settings(conn, body_dict=body, allowed_keys=list(body), secret_key=secret_key, now="x")
     r = sampler.read(conn, secret_key, now=1000.0)
     assert r.sources == {"plex": "ok", "nzbget": "ok", "docker": "down"}
+
+
+def test_a_container_too_slow_to_answer_is_told_once_with_how_many_and_not_as_a_proxy_fault(
+    conn, secret_key, fake_http, fake_response, own, caplog
+):
+    class OneSlow(Stack):
+        def __call__(self, method, url, **kwargs):
+            if f"/containers/{SONARR_ID}/stats" in url:
+                import requests
+
+                self.calls.append(url)
+                self.released.wait(10)
+                raise requests.ConnectionError("cut")
+            return super().__call__(method, url, **kwargs)
+
+    stack = OneSlow(fake_response)
+    fake_http.handler(stack)
+    configure(conn, secret_key)
+    sampler = Sampler(read_own=own, cores=lambda: 10, budget=0.5)
+    # The package logger's own level, not the root's: another test may have left it at INFO.
+    with caplog.at_level("DEBUG", logger="mediaman"):
+        r = sampler.read(conn, secret_key, now=1000.0)
+        stack.released.set()
+        until = time.monotonic() + 5
+        while time.monotonic() < until and not any(
+            "transport error" in rec.getMessage() for rec in caplog.records
+        ):
+            time.sleep(0.01)
+    assert r.sources["docker"] == "down"
+    down = [rec.getMessage() for rec in caplog.records if "source_down" in rec.getMessage()]
+    assert len(down) == 1 and "1 of 4 containers" in down[0]
+    cut = [rec for rec in caplog.records if "transport error" in rec.getMessage()]
+    assert cut and all(rec.levelname == "DEBUG" for rec in cut)

@@ -2,7 +2,8 @@
 
 A ticket reads its own stream's playlist, segments and poster and nothing else. Whatever a ticket is
 refused for, the answer is the same 404 (429 once an address fails too often), so that a stranger
-learns nothing from it. Any origin may read the ticket routes, since a TV's player runs on its
+learns nothing from it. Only a good ticket whose stream is being started again after a restart is
+answered 503 meanwhile. Any origin may read the ticket routes, since a TV's player runs on its
 maker's; none may send credentials.
 """
 
@@ -10,9 +11,11 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import sqlite3
+import threading
 from collections.abc import Callable, Coroutine
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from functools import partial
 from typing import Any
 
@@ -21,8 +24,9 @@ from pydantic import Field
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response
 
+from mediaman.core.time import now_utc, parse_iso_strict_utc
 from mediaman.db import get_db
-from mediaman.services.cast.tickets import TICKET_SECONDS, Ticket, get_ticket_store
+from mediaman.services.cast.tickets import TICKET_SECONDS, Recipe, Ticket, get_ticket_store
 from mediaman.services.cast.tracks import Pick
 from mediaman.services.media_meta.plex_quality import TvQuality
 from mediaman.services.media_meta.plex_stream import (
@@ -36,11 +40,10 @@ from mediaman.services.media_meta.plex_stream import (
     seen_in,
     segment_type,
 )
-from mediaman.services.media_meta.plex_watch import PlexError, is_in_libraries
+from mediaman.services.media_meta.plex_watch import PlexError, PlexItemNotFound, is_in_libraries
 from mediaman.services.rate_limit import RateLimiter, get_client_ip
 from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.auth.middleware import get_current_user
-from mediaman.web.auth.password_hash import user_must_change_password
 from mediaman.web.repository.tv import is_paired
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.poster import _serve_poster
@@ -161,16 +164,17 @@ def _start(
                 tv=TvTracks(audio=chosen.audio, subtitle=chosen.subtitle, seen=seen),
             )
 
+        started = pick
         try:
             stream_id = start(pick)
         except TrackUnavailable:
-            asked = Pick(body.audio, subtitle)
-            if asked == pick:
+            started = Pick(body.audio, subtitle)
+            if started == pick:
                 raise
             # Tracks only the person's defaults or their choice for the title named: what
             # Plex selects plays rather than nothing.
             logger.warning("cast: Plex would not play the tracks picked")
-            stream_id = start(asked)
+            stream_id = start(started)
             pick = Pick(body.audio or selected(audio), subtitle)
     except TooManyStreams:
         return respond_err("too_many_streams", status=429)
@@ -181,14 +185,23 @@ def _start(
     except PlexError as exc:
         return plex_failure(exc)
     store = get_ticket_store()
-    token = store.issue(stream_id, username, session_hash, live=stream_lives)
+    # A person's Cast is started again after a restart; a paired TV starts its own again.
+    recipe = Recipe(body.rating_key, quality, started.audio, started.subtitle) if check else None
+    try:
+        token = store.issue(stream_id, username, session_hash, live=stream_lives, recipe=recipe)
+    except sqlite3.Error:
+        logger.warning("cast: a Cast could not be kept", exc_info=True)
+        with contextlib.suppress(StreamGone):
+            manager.end(stream_id, username)
+        return respond_err("unavailable", status=503)
     ticket = store.read(token)
     try:
         if ticket is None:
             raise StreamGone("stream is gone")
         manager.allow(stream_id, username, partial(_holds, token))
-        # After `allow`, so that the reaper sees what ends the session from here on.
-        if check and not _is_good(ticket):
+        # After `allow`, so that the reaper sees what ends the session from here on. Here the
+        # session must not have run out; later, only its being ended stops the stream.
+        if check and not (session_lasts(get_db(), session_hash) and _is_good(ticket)):
             store.drop(token)
             manager.end(stream_id, username)
             return respond_err("not_authenticated", status=401)
@@ -218,12 +231,28 @@ def _may_still_watch(conn: sqlite3.Connection, ticket: Ticket) -> bool:
     and its user are still good.
 
     Signing out, a new password and removing the user each end the session; unpairing and the
-    last two each end the pairing.
+    last two each end the pairing. A session that only ran out leaves the stream to play on.
     """
-    return (
-        session_lasts(conn, ticket.session_hash)
-        or is_paired(conn, ticket.session_hash, ticket.user)
-    ) and not user_must_change_password(conn, ticket.user)
+    user = conn.execute(
+        "SELECT must_change_password FROM admin_users WHERE username = ?", (ticket.user,)
+    ).fetchone()
+    if user is None or user["must_change_password"]:
+        return False
+    return _session_holds(conn, ticket) or is_paired(conn, ticket.session_hash, ticket.user)
+
+
+def _session_holds(conn: sqlite3.Connection, ticket: Ticket) -> bool:
+    """Whether the ticket's session is there, or is gone only as it ran out."""
+    row = conn.execute(
+        "SELECT expires_at FROM admin_sessions WHERE token_hash = ?", (ticket.session_hash,)
+    ).fetchone()
+    if row is None:
+        return ticket.session_ends is not None and now_utc().timestamp() >= ticket.session_ends
+    ends = parse_iso_strict_utc(row["expires_at"])
+    get_ticket_store().note_session_ends(
+        ticket.session_hash, None if ends is None else ends.timestamp()
+    )
+    return True
 
 
 def _is_good(ticket: Ticket) -> bool:
@@ -231,15 +260,194 @@ def _is_good(ticket: Ticket) -> bool:
 
 
 def _holds(token: str) -> bool:
-    """Whether the ticket *token* is still good, read again since a sign-in may have moved it."""
-    ticket = get_ticket_store().read(token)
-    return ticket is not None and _is_good(ticket)
+    """Whether the ticket *token* is still good, read again since a sign-in may have moved it.
+
+    One that is not is forgotten, so that a restart does not start its stream again.
+    """
+    store = get_ticket_store()
+    ticket = store.read(token)
+    good = ticket is not None and _is_good(ticket)
+    if not good:
+        store.drop(token)
+    return good
+
+
+# A kept Cast's title, as its user's, while its stream is started again, so that the TV's reads
+# that come together after a restart start one stream between them; and, after a start that
+# failed, when it may be tried again.
+_REVIVING: set[tuple[str, str]] = set()
+_RETRY_AT: dict[tuple[str, str], float] = {}
+# Titles Plex did not find at the last try, as it may not while it starts itself.
+_MISSING: set[tuple[str, str]] = set()
+_REVIVING_LOCK = threading.Lock()
+_RETRY_SECONDS = 10.0
+
+
+def _revived(request: Request, token: str) -> Ticket | Response | None:
+    """The ticket *token* of a Cast that played as mediaman restarted, its stream started again
+    with the same title, quality and tracks; None where there is none to go on with.
+
+    The TV reads its segments by their place in the title, so the new stream goes on from
+    wherever the TV is. While the stream starts, or a little after a start that failed, the
+    answer is a 503 that says when to ask again, as a 404 may end the TV's play for good.
+    """
+    store = get_ticket_store()
+    kept = store.kept(token)
+    if kept is None:
+        # Another read may have started it again meanwhile.
+        return store.read(token)
+    ticket, recipe = kept
+    if not _may_still_watch(get_db(), ticket):
+        store.drop(token)
+        return None
+    title = (ticket.user, recipe.rating_key)
+    now = get_stream_manager().now()
+    with _REVIVING_LOCK:
+        wait = _RETRY_AT.get(title, now) - now
+        if title in _REVIVING or wait > 0:
+            return _busy(wait)
+        _RETRY_AT.pop(title, None)
+        _REVIVING.add(title)
+    try:
+        return _revive(request, token, ticket, recipe)
+    finally:
+        with _REVIVING_LOCK:
+            _REVIVING.discard(title)
+
+
+def _revive(
+    request: Request, token: str, ticket: Ticket, recipe: Recipe
+) -> Ticket | Response | None:
+    store = get_ticket_store()
+    manager = get_stream_manager()
+    held = store.read(token)
+    if held is not None:
+        return held
+    if manager.plays(ticket.user, recipe.rating_key):
+        # The person has played the title anew since, and that stream is the one to keep.
+        store.drop(token)
+        return None
+    title = (ticket.user, recipe.rating_key)
+    try:
+        stream_id = _start_again(request, ticket.user, recipe)
+    except PlexItemNotFound as exc:
+        with _REVIVING_LOCK:
+            # Plex finds nothing for a little while it starts: only a second miss is for good.
+            missed = title in _MISSING
+            _MISSING.add(title)
+        if not missed:
+            return _retry_later(title, exc)
+        _forget_missing(title)
+        store.drop(token)
+        return None
+    except (ValueError, StreamReplaced):
+        # Kept with what no start takes, or a page asked to play the title meanwhile.
+        _forget_missing(title)
+        store.drop(token)
+        return None
+    except (PlexError, TooManyStreams, TrackUnavailable, StreamGone) as exc:
+        _forget_missing(title)
+        return _retry_later(title, exc)
+    _forget_missing(title)
+    if stream_id is None:
+        store.drop(token)
+        return None
+    held = replace(ticket, stream_id=stream_id)
+    try:
+        if not store.restore(token, held):
+            # Ended while it started: by a sign-out, or a new password.
+            manager.end(stream_id, ticket.user)
+            return None
+        manager.allow(stream_id, ticket.user, partial(_holds, token))
+    except StreamGone:
+        # A later start of the title took its place meanwhile.
+        store.drop(token)
+        return None
+    except sqlite3.Error as exc:
+        # Not held, so the reaper would never check it: a read a little later starts it again.
+        with contextlib.suppress(StreamGone):
+            manager.end(stream_id, ticket.user)
+        return _retry_later(title, exc)
+    logger.info("cast: a Cast goes on after a restart")
+    return held
+
+
+def _forget_missing(title: tuple[str, str]) -> None:
+    with _REVIVING_LOCK:
+        _MISSING.discard(title)
+
+
+def _retry_later(title: tuple[str, str], exc: Exception) -> Response:
+    """The answer to a start of *title* that failed, which a read a little later tries again."""
+    logger.warning("cast: a Cast could not start again after a restart (%s)", type(exc).__name__)
+    now = get_stream_manager().now()
+    with _REVIVING_LOCK:
+        for done, at in list(_RETRY_AT.items()):
+            if at <= now:
+                del _RETRY_AT[done]
+        _RETRY_AT[title] = now + _RETRY_SECONDS
+    return _busy(_RETRY_SECONDS)
+
+
+def _busy(retry_after: float) -> Response:
+    response = _for_tv(respond_err("unavailable", status=503))
+    response.headers["Retry-After"] = str(max(1, math.ceil(retry_after)))
+    return response
+
+
+def _start_again(request: Request, user: str, recipe: Recipe) -> str | None:
+    """Start the stream *recipe* names for a TV, as `_start` did; None where the title may not
+    play any more."""
+    conn = get_db()
+    plex = _open_plex(request, conn)
+    item = plex.get_item(recipe.rating_key, marks=True)
+    if item.type not in ("movie", "episode") or not is_in_libraries(
+        item, _scanned_library_ids(conn)
+    ):
+        return None
+    manager = get_stream_manager()
+    chosen = Pick(recipe.audio, recipe.subtitle)
+    # Asked for before any page, so that a page that plays the title meanwhile keeps it.
+    try:
+        return manager.start(
+            user,
+            recipe.rating_key,
+            recipe.quality,
+            chosen.burn,
+            _progress_info(item),
+            tv=TvTracks(audio=chosen.audio, subtitle=chosen.subtitle),
+            page="",
+            asked_ago=math.inf,
+        )
+    except TrackUnavailable:
+        # What Plex selects plays rather than nothing.
+        logger.warning("cast: Plex would not play the tracks a Cast went on with")
+        return manager.start(
+            user,
+            recipe.rating_key,
+            recipe.quality,
+            False,
+            _progress_info(item),
+            tv=TvTracks(),
+            page="",
+            asked_ago=math.inf,
+        )
 
 
 def _read_ticket(request: Request, token: str) -> Ticket | Response:
     """The one way a ticket is read; the answer to give, where it may not be."""
+    try:
+        return _checked_ticket(request, token)
+    except sqlite3.Error as exc:
+        logger.warning("cast: a TV's ticket could not be checked (%s)", type(exc).__name__)
+        return _busy(_RETRY_SECONDS)
+
+
+def _checked_ticket(request: Request, token: str) -> Ticket | Response:
     store = get_ticket_store()
-    ticket = store.read(token)
+    ticket = store.read(token) or _revived(request, token)
+    if isinstance(ticket, Response):
+        return ticket
     if ticket is not None and not _is_good(ticket):
         # A player's stream an AirPlay TV reads outlives its ticket: an old address ends nothing.
         if ticket.holds_stream or not store.expired(ticket):

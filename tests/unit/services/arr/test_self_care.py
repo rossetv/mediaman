@@ -12,7 +12,7 @@ from mediaman.services.arr import self_care
 from mediaman.services.arr.self_care import care_lines, look_after_arrs, unmonitored_series
 
 NOON = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
-GB = 1000**3
+GB = 2**30
 
 
 class StubArr:
@@ -114,25 +114,31 @@ def test_a_root_folder_low_on_space_is_told_by_size_or_share(conn, arrs):
         {"path": "/films/b", "freeSpace": 400 * GB, "totalSpace": 1000 * GB},
     ]
     assert run(conn, NOON) == [
-        "Your TV folder has 6 GB left; new episodes will stop importing soon.",
-        "Your film folder /films/a has 40 GB left; new films will stop importing soon.",
+        "Your TV folder has 6.0 GB left; new episodes will stop importing soon.",
+        "Your film folder /films/a has 40.0 GB left; new films will stop importing soon.",
         "mediaman holds its own searches in Radarr until there is more room.",
         "mediaman holds its own searches in Sonarr until there is more room.",
     ]
 
 
 def _blocked(
-    state: str = "importBlocked", message: str = "Access to the path '/tv/Show' is denied."
+    state: str = "importBlocked",
+    message: str = "Access to the path '/tv/Show' is denied.",
+    tracked: str = "warning",
 ) -> dict:
     return {
         "status": "completed",
         "trackedDownloadState": state,
-        "trackedDownloadStatus": "warning",
+        "trackedDownloadStatus": tracked,
         "statusMessages": [{"title": "x", "messages": [message]}] if message else [],
         "downloadId": "ABC",
         "outputPath": "/downloads/Show.S01",
         "series": {"title": "Show"},
     }
+
+
+def _cleared() -> dict:
+    return _blocked(state="importPending", message="", tracked="ok")
 
 
 def test_a_setup_fault_is_told_after_an_hour_and_scanned_at_most_three_times_once_cleared(
@@ -145,7 +151,7 @@ def test_a_setup_fault_is_told_after_an_hour_and_scanned_at_most_three_times_onc
         "Sonarr can't move Show into your library: no permission on /tv/Show."
     ]
     assert sonarr.sent == []
-    sonarr.queue = [_blocked(state="importPending", message="")]
+    sonarr.queue = [_cleared()]
     for n in range(1, 6):
         run(conn, NOON + timedelta(hours=1, minutes=30 * n))
     assert (
@@ -170,7 +176,7 @@ def test_a_fault_that_clears_before_it_was_told_is_left_to_the_service(conn, arr
     sonarr, _ = arrs
     sonarr.queue = [_blocked()]
     run(conn, NOON)
-    sonarr.queue = [_blocked(state="importPending", message="")]
+    sonarr.queue = [_cleared()]
     run(conn, NOON + timedelta(minutes=30))
     assert sonarr.sent == []
 
@@ -202,8 +208,15 @@ def test_a_title_failing_more_than_five_times_in_a_day_is_told(conn, arrs):
     sonarr.history = [failed(1, h) for h in range(6)] + [failed(2, h) for h in range(5)]
     sonarr.history += [failed(2, 30), failed(2, 31)]  # yesterday's
     assert run(conn, NOON) == [
-        "Show 1 downloads keep failing to unpack (6 today); Sonarr keeps trying other copies."
+        "Downloads of Show 1 keep failing to unpack (6 in the last 24 hours);"
+        " Sonarr keeps trying other copies."
     ]
+    # Sonarr is mending it itself: an admin is called only once it has gone on for days.
+    assert care_lines(conn)[0]["needs_you"] is False
+    sonarr.history = [failed(1, h - 48) for h in range(6)]
+    run(conn, NOON + timedelta(days=2))
+    told = care_lines(conn)[0]
+    assert told["needs_you"] is True and "2 days" in told["line"]
 
 
 def _in_plex(conn, *, radarr_id=None, sonarr_id=None):
@@ -338,3 +351,170 @@ def test_a_service_low_on_space_has_mediamans_own_searches_held_and_says_so(
     searched.clear()
     st.trigger_pending_searches(conn, "k")
     assert (searched, partial) == (["sonarr:Show", "radarr:Film"], [1])
+
+
+def test_a_setup_warning_from_an_indexer_or_download_client_is_not_told_as_unreachable(conn, arrs):
+    sonarr, _ = arrs
+    sonarr.health = [
+        {
+            "source": "IndexerRssCheck",
+            "type": "warning",
+            "message": "No indexers available with RSS sync enabled",
+        },
+        {
+            "source": "DownloadClientSortingCheck",
+            "type": "warning",
+            "message": "Download client SABnzbd has TV sorting enabled",
+        },
+        {"source": "IndexerStatusCheck", "type": "warning", "message": "Indexers unavailable: A"},
+        {"source": "DownloadClientStatusCheck", "type": "error", "message": "All unavailable"},
+    ]
+    run(conn, NOON)
+    said = run(conn, NOON + timedelta(hours=1))
+    unreachable = [line for line in said if "can't reach" in line]
+    assert len(unreachable) == 2
+    assert any("RSS sync" in line for line in said)
+    assert any("TV sorting" in line for line in said)
+
+
+def test_a_big_disk_with_a_small_share_but_plenty_of_room_is_not_low(conn, arrs):
+    sonarr, _ = arrs
+    sonarr.roots = [{"path": "/tv"}]
+    sonarr.disks = [{"path": "/", "freeSpace": 400 * GB, "totalSpace": 10_000 * GB}]
+    assert run(conn, NOON) == []
+    assert self_care.searches_paused(conn) == set()
+
+
+def test_a_folder_is_not_measured_against_a_disk_whose_path_only_starts_the_same(conn, arrs):
+    sonarr, _ = arrs
+    sonarr.roots = [{"path": "/data2/tv", "freeSpace": 20 * GB}]
+    sonarr.disks = [{"path": "/data", "freeSpace": 9000 * GB, "totalSpace": 100_000 * GB}]
+    assert run(conn, NOON) == []
+
+
+def test_a_title_missing_in_radarr_is_said_to_be_looked_at_again_only_when_it_was_asked(conn, arrs):
+    _, radarr = arrs
+    for movie_id in range(1, 9):
+        _in_plex(conn, radarr_id=movie_id)
+        radarr.movies.append(
+            {"id": movie_id, "title": f"F{movie_id}", "monitored": True, "hasFile": False}
+        )
+    said = run(conn, NOON)
+    asked = [line for line in said if "asked Radarr" in line]
+    assert len(asked) == len(radarr.sent) == self_care.COMMANDS_PER_PASS
+    assert len(said) == 8
+
+
+def test_a_fault_seen_a_hair_under_the_hour_at_the_second_pass_is_told_then(conn, arrs):
+    sonarr, _ = arrs
+    sonarr.queue = [_blocked()]
+    run(conn, NOON)
+    assert run(conn, NOON + timedelta(minutes=59, seconds=59)) != []
+
+
+def test_once_three_scans_have_not_imported_a_download_an_admin_is_told(conn, arrs):
+    sonarr, _ = arrs
+    sonarr.queue = [_blocked()]
+    run(conn, NOON)
+    run(conn, NOON + timedelta(hours=1))
+    sonarr.queue = [_cleared()]
+    for n in range(1, 5):
+        said = run(conn, NOON + timedelta(hours=1, minutes=30 * n))
+    assert len(sonarr.sent) == 3
+    assert care_lines(conn) == [{"line": said[0], "needs_you": True}]
+    assert "Show" in said[0] and "3 times" in said[0]
+
+
+def test_a_cleared_fault_now_failed_is_left_to_the_stuck_import_retries(conn, arrs):
+    sonarr, _ = arrs
+    sonarr.queue = [_blocked()]
+    run(conn, NOON)
+    run(conn, NOON + timedelta(hours=1))
+    sonarr.queue = [_blocked(message="No files found are eligible for import")]
+    run(conn, NOON + timedelta(hours=1, minutes=30))
+    assert sonarr.sent == []
+
+
+def test_an_owner_is_told_what_to_do_once_an_import_or_a_download_has_been_stuck_for_long(
+    conn, arrs
+):
+    sonarr, _ = arrs
+    sonarr.queue = [_blocked()]
+    run(conn, NOON)
+    run(conn, NOON + timedelta(hours=1))
+    sonarr.queue = [_cleared()]
+    for n in range(1, 5):
+        said = run(conn, NOON + timedelta(hours=1, minutes=30 * n))
+    assert "Import it by hand in Sonarr's Activity" in said[0]
+
+
+def _failures(count, *, hours_ago=0, series_id=1):
+    return [
+        {
+            "date": (NOON - timedelta(hours=hours_ago + h)).isoformat(),
+            "seriesId": series_id,
+            "series": {"title": f"Show {series_id}"},
+            "data": {"message": "No seeders"},
+        }
+        for h in range(count)
+    ]
+
+
+def test_a_title_failing_for_two_days_is_told_what_to_do_next(conn, arrs):
+    sonarr, _ = arrs
+    sonarr.history = _failures(6, hours_ago=48)
+    run(conn, NOON - timedelta(days=2))
+    sonarr.history = _failures(6)
+    said = run(conn, NOON)
+    assert "for 2 days" in said[0]
+    assert "Pick a different release in Sonarr, or remove the title." in said[0]
+
+
+def test_a_title_that_dips_to_a_few_failures_keeps_its_clock(conn, arrs):
+    sonarr, _ = arrs
+    sonarr.history = _failures(6)
+    run(conn, NOON)
+    sonarr.history = _failures(3)
+    assert run(conn, NOON + timedelta(hours=12)) == []
+    sonarr.history = _failures(6, hours_ago=-48)
+    assert run(conn, NOON + timedelta(days=2))[0].count("for 2 days") == 1
+    assert care_lines(conn)[0]["needs_you"] is True
+
+
+def test_a_title_with_no_failure_for_a_day_starts_its_clock_again(conn, arrs):
+    sonarr, _ = arrs
+    sonarr.history = _failures(6)
+    run(conn, NOON)
+    sonarr.history = []
+    run(conn, NOON + timedelta(hours=12))
+    assert conn.execute("SELECT COUNT(*) FROM arr_care").fetchone()[0] == 0
+
+
+def test_a_long_health_message_is_cut_on_a_word_and_the_line_ends_properly(conn, arrs):
+    sonarr, _ = arrs
+    message = " ".join(f"word{n}" for n in range(60))
+    sonarr.health = [{"source": "IndexerRssCheck", "type": "warning", "message": message}]
+    run(conn, NOON)
+    line = run(conn, NOON + timedelta(minutes=30))[0]
+    shown = line.split("check: ", 1)[1]
+    assert shown.endswith("…") and not shown.endswith(" …")
+    assert shown[:-1].split()[-1] in message.split()
+    sonarr.health = [{"source": "IndexerRssCheck", "type": "warning", "message": "Short one"}]
+    run(conn, NOON + timedelta(hours=1))
+    assert run(conn, NOON + timedelta(hours=2))[0].endswith("Short one.")
+
+
+def test_a_folder_with_no_room_at_all_is_said_to_have_no_space_left(conn, arrs):
+    sonarr, _ = arrs
+    sonarr.roots = [{"path": "/tv", "freeSpace": 0}]
+    assert run(conn, NOON)[0].startswith("Your TV folder has no space left;")
+
+
+def test_a_windows_drive_is_matched_with_either_slash_and_any_case_of_its_letter(conn, arrs):
+    assert self_care._on("d:\\TV\\Shows", "D:\\")
+    assert self_care._on("D:/tv", "d:\\")
+    assert not self_care._on("D:\\TV2", "D:\\TV")
+    sonarr, _ = arrs
+    sonarr.roots = [{"path": "d:\\tv"}]
+    sonarr.disks = [{"path": "D:\\", "freeSpace": 5 * GB, "totalSpace": 100 * GB}]
+    assert "Your TV folder has 5.0 GB left" in run(conn, NOON)[0]
