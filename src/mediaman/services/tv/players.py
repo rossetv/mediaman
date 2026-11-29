@@ -139,6 +139,8 @@ class Play:
     error: str | None = None
     next_state: NextState = "unknown"
     next_item: Mapping[str, Any] | None = None
+    #: The episode before this one, once looked up; None for a film, the first or a special.
+    previous_item: Mapping[str, Any] | None = None
     upnext_at: float | None = None
     still_at: float | None = None
     #: Who paused it from their phone or computer, while it stays paused.
@@ -553,6 +555,12 @@ class Players:
                 if state == "end" and play.state in ("upnext", "still"):
                     play.state, play.upnext_at, play.still_at = "ended", None, None
 
+    def set_previous(self, token_hash: str, play_id: str, item: Mapping[str, Any] | None) -> None:
+        with self._lock:
+            play = self._tv(token_hash).play
+            if play is not None and play.id == play_id:
+                play.previous_item = item
+
     def due_next(self, token_hash: str, play_id: str) -> Play:
         """What plays, where its countdown has run out; raises ``Stale`` where it has not."""
         with self._lock:
@@ -743,6 +751,7 @@ class Players:
             "next": play.next_item
             if play.next_item is not None or play.next_state == "end"
             else {"season": None, "episode": None, "title": None},
+            "previous": play.previous_item,
             "upnext_in_s": None if upnext is None else max(0.0, upnext - now),
             "still_in_s": None if still is None else max(0.0, still + STILL_SECONDS - now),
             "error": play.error,

@@ -241,6 +241,45 @@ def test_next_episode_is_none_after_the_last_episode() -> None:
     assert watch.next_episode("201") is None
 
 
+def test_previous_episode_is_the_nearest_before_in_the_season() -> None:
+    routes = _show_routes()
+    routes["/library/metadata/103"] = _container(
+        '<Video ratingKey="103" type="episode" index="3" parentIndex="1" parentRatingKey="11" '
+        'grandparentRatingKey="10" title="x"/>'
+    )
+    watch, _ = _watch(routes)
+    prev = watch.previous_episode("103")
+    assert prev is not None
+    assert (prev.rating_key, prev.season_index, prev.index) == ("102", 1, 2)
+
+
+def test_previous_episode_crosses_back_to_the_last_of_the_season_before() -> None:
+    routes = _show_routes()
+    routes["/library/metadata/200"] = _container(
+        '<Video ratingKey="200" type="episode" index="1" parentIndex="2" parentRatingKey="12" '
+        'grandparentRatingKey="10" title="x"/>'
+    )
+    watch, _ = _watch(routes)
+    prev = watch.previous_episode("200")
+    assert prev is not None
+    assert (prev.rating_key, prev.season_index, prev.index) == ("102", 1, 2)
+
+
+def test_previous_episode_is_none_before_the_first_episode() -> None:
+    routes = _show_routes()
+    routes["/library/metadata/101"] = _container(
+        '<Video ratingKey="101" type="episode" index="1" parentIndex="1" parentRatingKey="11" '
+        'grandparentRatingKey="10" title="x"/>'
+    )
+    watch, _ = _watch(routes)
+    assert watch.previous_episode("101") is None
+
+
+def test_previous_episode_is_none_for_a_special() -> None:
+    watch, _ = _watch(_next_routes("102", 0, "11"))
+    assert watch.previous_episode("102") is None
+
+
 def test_missing_item_maps_to_not_found() -> None:
     err = SafeHTTPError(404, "", f"{BASE}/library/metadata/9?X-Plex-Token={TOKEN}")
     watch, _ = _watch({"/library/metadata/9": err})

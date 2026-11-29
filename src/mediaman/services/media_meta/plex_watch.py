@@ -492,6 +492,28 @@ class PlexWatch:
                     return following[0]
         return None
 
+    def previous_episode(self, episode_rating_key: str) -> PlexEpisode | None:
+        """The episode before this one, crossing back a season; None before the first."""
+        current = self.get_item(episode_rating_key)
+        if (
+            current.type != "episode"
+            or not current.parent_rating_key
+            or not current.grandparent_rating_key
+        ):
+            raise PlexItemNotFound("Item not found in Plex")
+        if current.parent_index == 0:
+            # Specials sit outside the show's regular run, so nothing comes before them.
+            return None
+        for ep in reversed(self.get_season_episodes(current.parent_rating_key)):
+            if ep.index < (current.index or 0):
+                return ep
+        for season in reversed(self._seasons(current.grandparent_rating_key)):
+            if season.index < (current.parent_index or 0):
+                earlier = self.get_season_episodes(season.rating_key)
+                if earlier:
+                    return earlier[-1]
+        return None
+
     def episode_parts(self, season_key: str) -> dict[str, str]:
         """The file (part id) in Plex of each episode of the season, by the episode's key."""
         _, nodes = self._children(_check_key(season_key))
