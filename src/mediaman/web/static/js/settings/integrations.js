@@ -218,8 +218,8 @@
     window.UIFeedback.error(message);
   }
 
-  /* The session ended, or is no admin's any more: to sign-in, unless that would lose
-     edits. A 401 gets here only then, and MM.api has told the person. */
+  /* The session ended (to sign-in) or is no admin's any more (home, still signed in),
+     unless that would lose edits. A 401 gets here only then, and MM.api has told the person. */
   function picksLoggedOut(err) {
     if (!err || (err.status !== 401 && err.status !== 403)) return false;
     if (MM.api.hasUnsavedChanges()) {
@@ -228,7 +228,7 @@
       // A redirected read has been told by MM.api already.
       if (err.status === 403 && !(err.data && err.data.redirect)) window.UIFeedback.error('You are no longer signed in as an admin.');
     } else {
-      window.location.href = MM.api.loginUrl();
+      window.location.href = err.status === 403 ? '/' : MM.api.loginUrl();
     }
     return true;
   }
