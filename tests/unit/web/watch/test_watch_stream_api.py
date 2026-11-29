@@ -1523,4 +1523,4 @@ def test_an_original_the_browser_kept_as_failing_is_offered_and_not_played(
 
     assert (answer["quality"], answer["copied"]) == ("1080p-8000", None)
     assert answer["original_failed"] == "hevc-10-hdr-mp4"
-    assert [r["id"] for r in answer["qualities"]][0] == "original"
+    assert answer["qualities"][0]["id"] == "original"
