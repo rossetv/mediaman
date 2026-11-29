@@ -269,6 +269,7 @@
       endDrag(false);
       dropKeySeek();
       closeMenu();
+      endLoudStart();
     }
     if (p) {
       if (p.replaced && before && before.play_id !== p.play_id) say(tookOver(p) + ' on ' + name() + '. ' + keptIn(p.replaced));
@@ -1672,7 +1673,8 @@
 
   function heardKept(key, data) {
     if (!data || typeof data.remembered !== 'boolean') return false;
-    keptFor[key] = { remembered: data.remembered, subtitle: data.remembered_subtitle_choice || null, defaults: data.defaults || (keptFor[key] || {}).defaults || null, loud: (data.defaults || {}).reduce_loud };
+    keptFor[key] = { remembered: data.remembered, subtitle: data.remembered_subtitle_choice || null, defaults: data.defaults || (keptFor[key] || {}).defaults || null };
+    heardLoud(data.defaults);
     return true;
   }
 
@@ -1682,14 +1684,23 @@
       audio: p.audio || null, subtitle: p.subtitle && p.subtitle !== 'off' ? p.subtitle : null,
       audio_tracks: p.audio_tracks || [], subtitle_tracks: p.subtitle_tracks || [],
       remembered: !!kept.remembered, defaults: kept.defaults || null,
-      loud: typeof kept.loud === 'boolean' ? { on: kept.loud } : null,
+      loud: p.mine !== false && typeof loudOn === 'boolean' ? { on: loudOn } : null,
       title: p.title, series: episode(p), on: name(),
     }, change || {});
   }
 
   /* What the TV plays, or played; a pick only while it may be steered. */
+  var loudAsked = false;
   function showTracks(what, steers) {
     if (!chooser) return;
+    // The switch is there when the sheet opens, not after it: asked once, as soon as a title plays.
+    if (what && what.rating_key != null && loudOn === null && !loudAsked) {
+      loudAsked = true;
+      var key = String(what.rating_key);
+      MM.api.get(tracksUrl(key)).then(function (data) {
+        if (heardKept(key, data)) showTracks(play(), canSteer());
+      }, function () { /* not known: the switch waits for the sheet */ });
+    }
     chooser.set(what ? trackState(what) : null);
     avWrap.inert = !steers;
     avWrap.classList.toggle('is-dead', !steers);
@@ -1699,26 +1710,80 @@
 
   function tracksUrl(key) { return '/api/watch/tracks/' + encodeURIComponent(key); }
 
-  /* Kept for the title, then the TV or Chromecast starts the picture again where it is, with what
-     the server says now plays for the person. Only a change to tracks it cannot play goes back to
-     what was; on any other failure the choice stays, for the next start. */
   var LOUD_UNSAVED = 'Couldn’t change Reduce loud sounds. Try again.';
+  var LOUD_WAIT_MS = 350;  // quick presses make one save
+  var LOUD_START_MS = 6000; // that the picture starting again is waited for at most
+  var loudOn = null;        // the person's setting as shown; null until the server has said
+  var loudSaved = null;     // as the server last confirmed it
+  var loudPress = 0;
+  var loudTimer = null;
+  var loudBusy = false;
+  var loudStart = null;     // {id, timer} while a TV started again is waited for
 
-  /* The server levels the sound of the stream it starts, and starts the TV's again itself. */
+  function endLoudStart() {
+    if (!loudStart) return;
+    clearTimeout(loudStart.timer);
+    delete starting[loudStart.id];
+    loudStart = null;
+    render();
+  }
+
+  /* The setting is the person's, so what any answer says holds for every title. A press not yet
+     answered stays as it was pressed. */
+  function heardLoud(defaults) {
+    if (!defaults || typeof defaults.reduce_loud !== 'boolean') return;
+    loudSaved = defaults.reduce_loud;
+    if (!loudTimer && !loudBusy) loudOn = loudSaved;
+  }
+
+  /* The server levels the sound of the stream it starts, and starts a paired TV's again itself;
+     a Chromecast is started again here. */
   function pickLoud(on) {
     var p = play();
-    var kept = p && keptFor[String(p.rating_key)];
-    if (!kept) return;
-    var was = kept.loud;
-    kept.loud = on;
+    if (!p) return;
+    loudOn = on;
+    loudPress++;
     showTracks(p, canSteer());
-    MM.api.put('/api/account/playback', { reduce_loud: on }).then(null, function () {
-      kept.loud = was;
+    clearTimeout(loudTimer);
+    loudTimer = setTimeout(saveLoud, LOUD_WAIT_MS);
+  }
+
+  function saveLoud() {
+    loudTimer = null;
+    var on = loudOn;
+    var press = loudPress;
+    var id = tv && tv.id;
+    var p = play();
+    loudBusy = true;
+    MM.api.put('/api/account/playback', { reduce_loud: on }).then(function () {
+      loudBusy = false;
+      loudSaved = on;
+      // Pressed again meanwhile: that value is saved next, and starts the picture once.
+      if (loudPress !== press) { loudTimer = setTimeout(saveLoud, 0); return; }
+      if (!p || !tv || tv.id !== id || p.mine === false || !canSteer()) return;
+      starting[id] = true;
+      if (isCast()) {
+        render();
+        return postCast(restartWith(p, 'loud', trackState(p))).then(null, function (err) { refuse(err || {}); }).then(function () {
+          delete starting[id];
+          render();
+          schedule();
+        });
+      }
+      loudStart = { id: id, timer: setTimeout(endLoudStart, LOUD_START_MS) };
+      render();
+    }, function () {
+      loudBusy = false;
+      if (loudPress !== press) { loudTimer = setTimeout(saveLoud, 0); return; }
+      loudOn = loudSaved;
       showTracks(play(), canSteer());
       global.UIFeedback.error(LOUD_UNSAVED);
     });
   }
 
+  /* Kept for the title, then the TV or Chromecast starts the picture again where it is, with what
+     the server says now plays for the person. Only a change to tracks it cannot play goes back to
+     what was; on any other failure the choice stays, for the next start. */
   function pickTracks(change) {
     var p = play();
     if (!p || !canSteer()) return;

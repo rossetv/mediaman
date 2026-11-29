@@ -1243,3 +1243,25 @@ def test_the_remote_sheet_shows_reduce_loud_sounds_saves_a_press_and_puts_it_bac
     assert out["saved"] == [{"reduce_loud": True}]
     assert out["failed"]["on"] == "false"
     assert out["failed"]["toasts"] == ["! Couldn’t change Reduce loud sounds. Try again."]
+
+
+def test_a_save_of_reduce_loud_starts_a_chromecast_again_and_a_paired_tv_shows_it_starting() -> None:
+    out = _run("tracksLoudMore")
+    assert out["cast"]["saved"] == [{"reduce_loud": True}]
+    assert out["cast"]["did"] and out["cast"]["did"][0][0] == "start"
+    assert out["tv"]["line"].startswith("Starting on")
+    assert out["tv"]["saved"] == [{"reduce_loud": True}]
+
+
+def test_reduce_loud_is_not_offered_over_another_persons_play_and_is_known_before_the_sheet_opens() -> None:
+    out = _run("tracksLoudMore")
+    assert out["theirs"] is True
+    assert out["askedBeforeSheet"] is True
+
+
+def test_quick_presses_of_reduce_loud_make_one_save_and_one_failure_message() -> None:
+    out = _run("tracksLoudMore")
+    assert out["quick"] == [{"reduce_loud": False}]
+    assert out["quickFailed"]["saved"] == [{"reduce_loud": True}]
+    assert out["quickFailed"]["on"] == "false"
+    assert out["quickFailed"]["toasts"] == ["! Couldn’t change Reduce loud sounds. Try again."]

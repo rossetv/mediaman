@@ -1183,6 +1183,44 @@ const scenarios = {
     out.failed = { on: sw(p).getAttribute('aria-checked'), toasts: p.toasts, saved: saved(p) };
     return out;
   },
+  /* More of Reduce loud sounds: a Chromecast, another person's play, a paired TV starting again, quick presses. */
+  async tracksLoudMore() {
+    const sw = (p) => p.$('[data-av-loud]');
+    const saved = (p) => p.api.calls.filter((c) => c.url === '/api/account/playback').map((c) => c.body);
+    const defaults = (loud) => ({ defaults: { audio_lang: null, subtitle_lang: null, reduce_loud: loud } });
+    const open = async (page0, fail) => {
+      page0.api.kept = defaults(false);
+      page0.api.loudFail = fail;
+      await page0.open();
+      const asked = page0.reads().some((u) => /\/api\/watch\/tracks\//.test(u));
+      await page0.openTracks();
+      await page0.pass(50);
+      return Object.assign(page0, { asked });
+    };
+    const out = {};
+    let p = await open(await page({ tvs: [], cast: { now: aCast({ audio_id: '61', audio_tracks: AUDIO }) } }));
+    await p.press('[data-av-loud]');
+    await p.pass(600);
+    out.cast = { did: p.cast.did, saved: saved(p) };
+    p = await open(await page({ tvs: [aTv({ play: aPlay({ audio: '61', audio_tracks: AUDIO, mine: false }) })] }));
+    out.theirs = !sw(p);
+    p = await open(await page({ tvs: [aTv({ play: aPlay({ audio: '61', audio_tracks: AUDIO }) })] }));
+    out.askedBeforeSheet = p.asked;
+    await p.press('[data-av-loud]');
+    await p.pass(600);
+    out.tv = { line: p.line(), saved: saved(p) };
+    p = await open(await page({ tvs: [aTv({ play: aPlay({ audio: '61', audio_tracks: AUDIO }) })] }));
+    await p.press('[data-av-loud]');
+    await p.pass(100);
+    await p.press('[data-av-loud]');
+    await p.pass(600);
+    out.quick = saved(p);
+    p = await open(await page({ tvs: [aTv({ play: aPlay({ audio: '61', audio_tracks: AUDIO }) })] }), true);
+    for (let i = 0; i < 3; i++) { await p.press('[data-av-loud]'); await p.pass(50); }
+    await p.pass(800);
+    out.quickFailed = { on: sw(p).getAttribute('aria-checked'), toasts: p.toasts, saved: saved(p) };
+    return out;
+  },
   /* Use my defaults, from the remote of a title with a choice kept for it. */
   async tracksDefaults() {
     const out = {};
