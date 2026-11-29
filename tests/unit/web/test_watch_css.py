@@ -739,6 +739,8 @@ def test_a_tv_search_box_stands_on_the_keyboard_and_the_small_bar_does_not() -> 
     assert "--kbd" not in _of(".tv-ask", sheet=REMOTE)
 
 
-def test_a_sheet_closed_by_its_button_eases_out_like_any_exit_and_one_pulled_follows_its_own_curve() -> None:
+def test_a_sheet_closed_by_its_button_eases_out_like_any_exit_and_one_pulled_follows_its_own_curve() -> (
+    None
+):
     phone = _of(".ttl.is-leaving .ttl__sheet", "max-width: 699.98px", DETAIL)
     assert "animation-timing-function: var(--pull-ease, var(--ease-exit))" in phone

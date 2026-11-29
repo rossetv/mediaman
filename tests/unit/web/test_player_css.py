@@ -354,7 +354,11 @@ def test_a_language_view_s_middle_scrolls_and_its_answer_stays_at_the_foot() -> 
 
 def test_on_a_phone_a_track_row_with_one_line_is_shorter_than_one_with_two() -> None:
     css = _text("_player.css")
-    phone = css[css.index("@media (max-width: 699.98px)", css.index(".player-av-col > .player-menu-title") - 3000) :]
+    phone = css[
+        css.index(
+            "@media (max-width: 699.98px)", css.index(".player-av-col > .player-menu-title") - 3000
+        ) :
+    ]
     one = _rule(phone, ".player-av-row")
     two = _rule(phone, ".player-av-row:has(> .player-av-text > .player-av-sub)")
     assert "min-height: 48px" in one and "min-height: 56px" in two
