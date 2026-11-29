@@ -43,7 +43,7 @@
   var scroller = null;
   var words = null; // { name, count, link, note }
   var cards = {}; // by key: { node, item, timer }
-  // A finished download is told of for a day, but on this row its card stays for a minute.
+  // A finished download is told of for an hour, but on this row its card stays for a minute.
   var CARD_S = 60;
   var landed = {}; // keys of what went to Recently added, until it downloads again
   var last = null; // the answer on show
