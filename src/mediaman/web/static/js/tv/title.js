@@ -123,7 +123,8 @@
     });
     TV.focus.row(track, {
       onFocus: function (item, at, how) {
-        page.reach(section);
+        // A page moved under a pointer would bring another row under it.
+        if (how !== 'pointer') page.reach(section);
         slide(track, item, how);
         wake(track, at);
       },
@@ -296,7 +297,7 @@
     if (d.overview) head.appendChild(node('p', 'tvt-ov', d.overview));
     s.note = head.appendChild(node('p', 'tvt-note'));
     s.note.setAttribute('role', 'status');
-    s.btns = TV.focus.row(head.appendChild(node('div', 'tvt-btns')), { onFocus: function () { s.page.reach(null); } });
+    s.btns = TV.focus.row(head.appendChild(node('div', 'tvt-btns')), { onFocus: function (item, at, how) { if (how !== 'pointer') s.page.reach(null); } });
 
     var low = s.page.node.appendChild(node('div', 'tvt-low'));
     var shown = [];
@@ -445,7 +446,7 @@
     var holder = low.appendChild(node('section', 'tvt-sec is-tabs')).appendChild(node('div', 'tvt-strip'));
     var tabs = TV.focus.row(holder.appendChild(node('div', 'tvt-track tvt-tabs')), {
       onFocus: function (item, at, how) {
-        s.page.reach(s.eps.section);
+        if (how !== 'pointer') s.page.reach(s.eps.section);
         slide(tabs, item, how);
         clearTimeout(s.rest);
         // A pointer paging the tabs, or resting on one, picks no season: a click or OK does.

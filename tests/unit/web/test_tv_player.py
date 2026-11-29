@@ -199,6 +199,19 @@ def test_a_pointer_held_over_a_long_track_list_moves_neither_the_focus_nor_the_l
     assert out["lit"] == [out["was"]] == [4] and out["shifts"] == [0]
 
 
+def test_a_drifting_pointer_takes_no_option_from_the_one_keys_moved_to() -> None:
+    out = _run("pickerHeld", "keyed")
+    assert out["errors"] == []
+    # Two down from the fifth, its list moved by the keys and by nothing after.
+    assert out["lit"] == [out["was"]] == [6] and out["shifts"] == [416]
+
+
+def test_a_drifting_pointer_neither_takes_the_controls_focus_nor_keeps_them_up() -> None:
+    out = _run("controlsHeld")
+    assert (out["over"], out["keyed"], out["seen"]) == ([1], [0], ["0"])
+    assert "hide" in out["ov"]
+
+
 def test_pairing_another_person_from_the_app_asks_for_no_press_to_unlock_sound() -> None:
     said = _run("pairedInApp")
     assert "Each of you can start, pause and stop" in said
