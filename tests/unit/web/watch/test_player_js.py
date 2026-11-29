@@ -217,6 +217,12 @@ def test_an_original_whose_picture_fails_is_kept_as_one_this_browser_does_not_de
     assert out["failed"] == (["hevc-10"] if kept else [])
 
 
+def test_an_original_kept_as_failing_here_stays_offered_and_picked_is_tried_again(markup):
+    out = run(markup, "original_failed_here", saved={"mediaman.watch.quality": None})
+    assert (out["ids"][0], out["ticked"], out["notes"]) == ("original", ["auto"], [])
+    assert (out["asked"], out["failed"], out["kept"]) == ("original", [], "")
+
+
 def test_a_sort_kept_as_not_decoded_that_plays_is_kept_no_more(markup):
     assert run(markup, "original_decodes_plays") == ""
 

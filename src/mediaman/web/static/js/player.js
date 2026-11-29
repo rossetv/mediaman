@@ -409,6 +409,7 @@
   var offered = null;        // whether the last start offered the title's original; null before one said
   var originalWhy = null;    // why the last start offered no original, where the person can change it
   var copiedKind = null;     // the sort of video an original sent as this browser decodes it is
+  var originalFailed = null; // the sort of the title's original, kept as one this browser did not play
   var playOn = MM.playOn;    // the sheet, where the page has it
   var away = null;           // {way, play} while a way plays the title, {tv} while a TV does
   var attempt = null;        // a start elsewhere by a way: {way, wanted, opened}
@@ -724,7 +725,13 @@
   }
 
   function chooseQuality(value) {
-    var same = value === quality && !override;
+    /* Picked, an original kept as one that did not play here is tried again. */
+    var again = value === 'original' && originalFailed;
+    if (again) {
+      keepFailure(originalFailed, false);
+      originalFailed = offered = null;
+    }
+    var same = !again && value === quality && !override;
     pressedPlay();
     /* Even the same one: a saved choice the server does not know may stand in its place. */
     setQuality(value);
@@ -786,7 +793,9 @@
     var why = originalWhy;
     if (!away) {
       copiedKind = data.copied || null;
-      offered = (data.qualities || []).some(function (r) { return r.kind === 'original'; });
+      originalFailed = data.original_failed || null;
+      // Offered after it failed here, it plays only once picked.
+      offered = !originalFailed && (data.qualities || []).some(function (r) { return r.kind === 'original'; });
       originalWhy = data.original_why || null;
     }
     if (asked() === 'auto' && wants() === 'auto') autoTop = playing;

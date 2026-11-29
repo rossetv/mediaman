@@ -1775,6 +1775,20 @@ const scenarios = {
     };
   },
 
+  /* The title's original is of a sort kept as one this browser did not play: offered, then picked. */
+  async original_failed_here(p) {
+    p.replies[0] = answer('1080p-8000', { original_failed: 'hevc-10' });
+    p.replies.push(answer('original', { copied: 'hevc-10' }));
+    await streamPlays(p, 30);
+    const menu = menuState(p);
+    const notes = p.q('[data-quality-menu]').querySelectorAll('.player-menu-note').map((n) => n.textContent);
+    p.storage['mediaman.watch.failed'] = 'hevc-10@' + (p.win.Date.now() - 1000);
+    click(p.q('[data-quality="original"]'));
+    await settle();
+    const again = startCalls(p).pop().body;
+    return { ids: menu.ids, ticked: menu.ticked, notes, asked: again.quality, failed: again.decodes.failed, kept: p.storage['mediaman.watch.failed'] };
+  },
+
   /* A sort kept as one this browser does not decode plays: it is kept no more. */
   async original_decodes_plays(p) {
     p.storage['mediaman.watch.failed'] = 'hevc-10@' + (p.win.Date.now() - 1000);
