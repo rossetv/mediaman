@@ -25,10 +25,6 @@
 .tva-me { position: relative; line-height: 76px; text-align: center; color: #fff; }
 .tva-me img { position: absolute; left: 0; top: 0; object-fit: cover; }
 .tva-me img.gone { display: none; }
-/* Nobody chosen yet: a figure, head and shoulders. */
-.tva-me:empty:before, .tva-me:empty:after { content: ''; position: absolute; left: 50%; background: rgba(255, 255, 255, .86); }
-.tva-me:empty:before { top: 17px; width: 22px; height: 22px; margin-left: -11px; border-radius: 50%; }
-.tva-me:empty:after { top: 43px; width: 40px; height: 20px; margin-left: -20px; border-radius: 20px 20px 0 0; }
 
 /* ── Who's watching ── */
 

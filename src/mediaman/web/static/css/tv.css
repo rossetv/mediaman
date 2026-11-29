@@ -140,7 +140,7 @@ html.tv-page .tva { display: none; }
 /* Are you still watching: a card of glass over the film's darkened picture. */
 /* As large as what it says, in the middle; a still picture, so its transform is its own. */
 .stl .mid { left: 50%; right: auto; top: 50%; bottom: auto; max-width: 1160px; padding: 64px 80px; -webkit-transform: translate(-50%, -50%); transform: translate(-50%, -50%); border-radius: 44px; background: #1d1d1f; background: rgba(28, 28, 32, .94); border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 30px 80px rgba(0, 0, 0, .55); }
-.stl .h { font-size: 64px; line-height: 76px; margin: 0 0 18px; }
+.stl .h { font-size: 64px; line-height: 76px; margin: 0 0 30px; }
 .stl .l { font-size: 32px; line-height: 46px; color: #dbdbdc; }
 .stl .bs { margin-top: 44px; }
 /* A wait: an eclipse. A dark disc, its corona breathing, two lights going round its rim at their

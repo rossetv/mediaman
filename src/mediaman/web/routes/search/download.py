@@ -267,7 +267,7 @@ def _submit_movie(
             f"Added '{body.title}' to Radarr by {actor}",
             actor=actor,
         )
-    return JSONResponse({"ok": True, "message": f"'{body.title}' is asked for"})
+    return JSONResponse({"ok": True, "message": f"Asked for {body.title}"})
 
 
 def _resolve_tvdb_id(
@@ -368,7 +368,7 @@ def _submit_tv(
             f"Added '{body.title}' to Sonarr by {actor}",
             actor=actor,
         )
-    return JSONResponse({"ok": True, "message": f"'{body.title}' is asked for"})
+    return JSONResponse({"ok": True, "message": f"Asked for {body.title}"})
 
 
 @router.post("/api/search/download")

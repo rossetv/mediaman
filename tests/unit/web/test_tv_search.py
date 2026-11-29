@@ -84,12 +84,14 @@ def test_ask_hidden_under_the_focus_hands_the_focus_to_what_is_left() -> None:
     assert _run("askHides") == {"hidden": True, "focused": "field"}
 
 
-def test_phone_typing_keeps_the_tvs_words_till_a_phone_types_and_says_so_on_the_right() -> None:
+def test_phone_typing_keeps_the_tvs_words_till_a_phone_types_and_says_so_without_moving_results() -> (
+    None
+):
     assert _run("phoneKeeps") == {
         "sent": {"on": True, "text": "dun"},
         "kept": "dun",
-        "noteOnRight": True,
-        "shown": True,
+        "still": True,
+        "hint": "Type in mediaman on a phone paired with this TV",
     }
 
 

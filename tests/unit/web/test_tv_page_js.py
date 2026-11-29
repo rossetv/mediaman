@@ -634,6 +634,11 @@ def test_still_watching_is_answered_on_the_tv() -> None:
     assert "It stops in 9 minutes" in out["said"] and out["ask"] == "next"
 
 
+def test_still_watching_leaves_room_under_its_heading() -> None:
+    (margin,) = [d["margin"] for w, s, d in rules("tv.css") if not w and ".stl .h" in s]
+    assert int(margin.split()[2].removesuffix("px")) >= 28
+
+
 def test_a_stream_that_ended_is_asked_for_again_twice_and_then_by_a_key() -> None:
     out = _run("goneTwice")
     assert out["byItself"] == 2 and "Try again" in out["said"]

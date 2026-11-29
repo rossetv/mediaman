@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 from collections.abc import Callable, Coroutine
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from typing import Annotated, Any
@@ -70,6 +71,12 @@ _LIBRARY_ROWS = {"recent": "Recently added", "movies": "Movies", "tv": "TV", "an
 # Home waits this long for its rows, made side by side; one still being made is left to come later.
 _ROW_DEADLINE_S = 4.0
 _HOME_ROWS = ThreadPoolExecutor(max_workers=16, thread_name_prefix="tv-home")
+# A person's row still being made, by (username, row id): a Home opened meanwhile waits on it, so a
+# row that hangs holds one thread of the pool, never one more for each Home opened.
+_MAKING: dict[tuple[str, str], Future[tuple[Any, str | None]]] = {}
+_MAKING_LOCK = threading.Lock()
+# Per TV token: keeps and their undo are writes, held to fewer than the reads.
+_KEEPS = ActionRateLimiter(max_in_window=30, window_seconds=60)
 
 _PLEX_PICTURE = re.compile(r"/api/(?:poster|watch/thumb)/([0-9]{1,18})(?:\?(.*))?")
 _TMDB_PICTURE = re.compile(
@@ -260,6 +267,24 @@ def _row_page(
     return None, body.get("items", []), body.get("next")
 
 
+def _making(key: tuple[str, str], make: Callable[[], Any]) -> Future[tuple[Any, str | None]]:
+    """The row *key* being made: the one still running for it, or one begun now."""
+    with _MAKING_LOCK:
+        running = _MAKING.get(key)
+        if running is not None and not running.done():
+            return running
+        future: Future[tuple[Any, str | None]] = _HOME_ROWS.submit(make)
+        _MAKING[key] = future
+
+    def forget(done: Future[tuple[Any, str | None]]) -> None:
+        with _MAKING_LOCK:
+            if _MAKING.get(key) is done:
+                del _MAKING[key]
+
+    future.add_done_callback(forget)
+    return future
+
+
 def _rows(request: Request, username: str) -> list[tuple[str, str, Callable[[], Any]]]:
     """Home's rows, in order: (id, title, what makes its cards and where they end)."""
 
@@ -294,23 +319,20 @@ def _rows(request: Request, username: str) -> list[tuple[str, str, Callable[[], 
 @router.get("/api/tv/device/app/home")
 def app_home(request: Request, viewer: _DeviceViewer) -> Response:
     """Home's rows in one answer, made side by side. A row that fails or is empty is left out;
-    one not made within ``_ROW_DEADLINE_S`` is left out too, or, where app/row can page it, sent
-    empty and ``pending`` for the TV to fetch from there. Home never fails or waits for one."""
+    one not made within ``_ROW_DEADLINE_S`` is sent empty and ``pending``, for the TV to fetch
+    from app/row. Home never fails or waits for one."""
     viewer = _allowed(viewer, tv_viewer.READS)
     if isinstance(viewer, Response):
         return viewer
     made = _rows(request, viewer.username)
-    futures: list[Future[tuple[Any, str | None]]] = [_HOME_ROWS.submit(make) for _, _, make in made]
+    futures = [_making((viewer.username, row_id), make) for row_id, _, make in made]
     wait(futures, timeout=_ROW_DEADLINE_S)
     rows: list[dict[str, Any]] = []
     for (row_id, title, _make), future in zip(made, futures, strict=True):
         # A late row is not waited for: one still queued is dropped, one begun ends on its own.
         if future.cancel() or not future.done():
             logger.warning("tv.app.home row=%s late", row_id)
-            if row_id == "next" or row_id in _LIBRARY_ROWS:
-                rows.append(
-                    {"id": row_id, "title": title, "items": [], "after": None, "pending": True}
-                )
+            rows.append({"id": row_id, "title": title, "items": [], "after": None, "pending": True})
             continue
         try:
             raws, after = future.result()
@@ -326,12 +348,17 @@ def app_home(request: Request, viewer: _DeviceViewer) -> Response:
 
 @router.get("/api/tv/device/app/row/{kind}")
 def app_row(request: Request, kind: str, viewer: _DeviceViewer, after: str = "") -> Response:
-    """More of a row of Home that pages: the cards past *after*."""
+    """A row of Home: the cards past *after* of one that pages, or the whole of one that does not,
+    as Home sent it pending."""
     viewer = _allowed(viewer, tv_viewer.READS)
     if isinstance(viewer, Response):
         return viewer
     if kind != "next" and kind not in _LIBRARY_ROWS:
-        return respond_err("not_found", status=404)
+        whole = {row_id: make for row_id, _, make in _rows(request, viewer.username)}.get(kind)
+        if whole is None:
+            return respond_err("not_found", status=404)
+        raws, _end = whole()
+        return respond_ok({"items": _cards(request, viewer.tv, raws), "after": None})
     refusal, raws, end = _row_page(request, viewer.username, kind, after)
     if refusal is not None:
         return _relay(request, viewer, refusal)
@@ -444,7 +471,7 @@ def app_keep(
     request: Request, viewer: _DeviceViewer, body: Annotated[_Keep, Depends(_read(_Keep))]
 ) -> Response:
     """Keep a movie or season that is leaving, as the person may on Watch."""
-    viewer = _allowed(viewer, tv_viewer.READS)
+    viewer = _allowed(viewer, _KEEPS)
     if isinstance(viewer, Response):
         return viewer
     answer = api_watch_keep(body, username=viewer.username)
@@ -461,7 +488,7 @@ def app_unkeep(
     request: Request, viewer: _DeviceViewer, body: Annotated[_Unkeep, Depends(_read(_Unkeep))]
 ) -> Response:
     """Undo the person's keep of the last few minutes."""
-    viewer = _allowed(viewer, tv_viewer.READS)
+    viewer = _allowed(viewer, _KEEPS)
     if isinstance(viewer, Response):
         return viewer
     return _relay(request, viewer, api_watch_unkeep(body, username=viewer.username))

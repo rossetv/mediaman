@@ -195,7 +195,7 @@ def test_one_failing_row_never_fails_home(tv, home, library, monkeypatch):
     assert "movies" in [row["id"] for row in resp.json()["rows"]]
 
 
-def test_a_slow_row_never_holds_up_home_and_one_that_pages_comes_later(
+def test_a_slow_row_never_holds_up_home_and_comes_later_from_app_row(
     tv, home, library, monkeypatch
 ):
     release = threading.Event()
@@ -225,9 +225,30 @@ def test_a_slow_row_never_holds_up_home_and_one_that_pages_comes_later(
         "after": None,
         "pending": True,
     }
-    assert "recommended" not in by_id
+    assert by_id["recommended"]["pending"] is True
     assert by_id["movies"]["items"] and "pending" not in by_id["movies"]
     assert tv.get("app/row/next").status_code == 200
+    assert tv.get("app/row/recommended").json() == {"ok": True, "items": [], "after": None}
+
+
+def test_a_row_still_being_made_is_not_begun_again_by_the_next_home(tv, home, library, monkeypatch):
+    release = threading.Event()
+    began: list[int] = []
+
+    def hangs(*args, **kwargs):
+        began.append(1)
+        release.wait(10)
+        return respond_ok({"items": []})
+
+    monkeypatch.setattr(tv_app, "_ROW_DEADLINE_S", 0.2)
+    monkeypatch.setattr(tv_app, "api_watch_next", hangs)
+    try:
+        for _ in range(3):
+            rows = {row["id"]: row for row in tv.get("app/home").json()["rows"]}
+            assert rows["next"]["pending"] is True
+    finally:
+        release.set()
+    assert len(began) == 1
 
 
 def test_a_row_pages_on_from_where_it_ended(tv, home, library):
@@ -385,6 +406,14 @@ def test_a_keep_from_the_tv_is_the_chosen_persons_and_is_logged(tv, home, librar
     assert _err(tv.post("app/unkeep", {"media_item_id": "101"})) == (409, "too_late")
 
 
+def test_keeps_from_one_tv_are_held_to_the_write_limit(tv, home, library, monkeypatch):
+    monkeypatch.setattr(tv_app, "_KEEPS", ActionRateLimiter(max_in_window=1, window_seconds=60))
+    tv.post("app/unkeep", {"media_item_id": "101"})
+    assert _err(tv.post("app/keep", {"media_item_id": "101", "days": 7})) == (429, "rate_limited")
+    # Reads keep their own limit.
+    assert tv.get("app/search?q=x").status_code == 200
+
+
 def test_an_app_write_refuses_a_field_it_does_not_know(tv, home):
     resp = tv.post("app/keep", {"media_item_id": "101", "days": 7, "admin": True})
     assert resp.status_code == 422
@@ -411,6 +440,8 @@ def test_a_request_is_queued_and_logged(tv, home, conn, monkeypatch):
     _arr_answers(monkeypatch, "added")
     resp = tv.post("app/request", _DUNE)
     assert (resp.status_code, resp.json()["outcome"]) == (200, "queued")
+    # The words the TV's toast shows.
+    assert resp.json()["message"] == "Asked for Dune"
     (detail,) = conn.execute(
         "SELECT detail FROM audit_log WHERE action = 'sec:tv.app.request' AND actor = 'amy'"
     ).fetchone()
