@@ -1548,6 +1548,7 @@ const scenarios = {
     await q.pass(300); await settle();
     q.api.copyHold = [];
     await q.press('.play-on [data-key="another"]');
+    await q.press('.play-on [data-key="yes"]');
     const b = q.$('.play-on [data-key="another"]');
     const held = [b.textContent, b.disabled];
     b.disabled = false;
@@ -1571,12 +1572,20 @@ const scenarios = {
     await p.pass(300); await settle();
     const offered = !!p.$('.play-on [data-key="another"]');
     const refused = p.$('.play-on').textContent;
-    if (offered) await p.press('.play-on [data-key="another"]');
+    let question = null;
+    if (offered) {
+      await p.press('.play-on [data-key="another"]');
+      question = { text: p.$('.play-on__say').textContent, focus: p.doc.activeElement && p.doc.activeElement.getAttribute('data-key') };
+      await p.press('.play-on [data-key="no"]');
+      question.asked = p.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).length;
+      await p.press('.play-on [data-key="another"]');
+      await p.press('.play-on [data-key="yes"]');
+    }
     await settle();
     return {
       offered,
       refused,
-      confirm: p.confirms[0] || null,
+      question,
       asked: p.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).map((c) => c.url),
       said: p.$('.play-on').textContent,
       downloads: !!p.$('.play-on [data-key="downloads"]'),
