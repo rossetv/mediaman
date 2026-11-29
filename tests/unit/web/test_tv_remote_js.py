@@ -277,6 +277,10 @@ def test_stop_takes_the_bar_away_says_so_once_and_undo_plays_it_again_where_it_w
     assert out["back"] is True
 
 
+def test_undo_of_a_stop_refused_as_the_tv_was_used_since_does_not_say_something_plays() -> None:
+    assert _run("undoStopStale")["toasts"] == ["! Something else has played on the TV since."]
+
+
 def test_bringing_it_here_stops_the_tv_first_and_then_opens_the_player() -> None:
     out = _run("bring")
     assert [b["kind"] for b in out["sent"]] == ["stop"]

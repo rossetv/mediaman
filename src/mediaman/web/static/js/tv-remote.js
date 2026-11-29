@@ -91,6 +91,7 @@
     tv_off: 'The TV isn’t answering. Check it still shows mediaman.',
     in_use: 'Someone else is watching on that TV.',
     stale: 'Something else plays on the TV now.',
+    stale_after: 'Something else has played on the TV since.',
     not_playing: 'Nothing is playing on the TV now.',
     no_next: 'There is no next episode.',
     too_many_streams: 'You’re watching on three screens, the most at once. Stop one, then try again.',
@@ -824,7 +825,10 @@
       hear(data.tv, at);
       render();
       tick();
-    }, refuse);
+    }, function (err) {
+      // An undo of a stop that finds the TV used since: nothing may be playing now.
+      refuse(after && err.error === 'stale' ? { error: 'stale_after' } : err);
+    });
   }
 
   function stop(then) {

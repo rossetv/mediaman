@@ -989,6 +989,18 @@ const scenarios = {
     out.back = p.bar().shown;
     return out;
   },
+  // Undo of a stop, refused because the TV has been used since: it does not say something plays.
+  async undoStopStale() {
+    const p = await page();
+    await p.open();
+    await p.pass(1000);
+    await p.press('[data-stop]');
+    await p.pass(1000);
+    p.api.refuse = 'stale';
+    await p.undos[0]();
+    await p.pass(1000);
+    return { toasts: p.toasts.slice(1) };
+  },
   async bring() {
     const p = await page();
     await p.open();

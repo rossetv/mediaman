@@ -72,6 +72,11 @@ def test_the_tip_goes_with_a_click_anywhere_a_new_screen_or_a_film(how) -> None:
     assert out["shown"] == 1 and out["left"] == 0 and out["errors"] == []
 
 
+def test_a_click_in_the_tips_first_moments_leaves_it_up_to_be_read() -> None:
+    out = _run("tipGoes", "early")
+    assert out["shown"] == 1 and out["left"] == 1
+
+
 def test_a_card_a_pointer_focuses_moves_its_row_only_once_part_of_it_lies_off_the_stage() -> None:
     out = _run("rowEdge")
     assert out["whole"] == "" and out["errors"] == []
