@@ -83,7 +83,7 @@
 
   function me(done) {
     TV.api.get('me', function (status, got) {
-      if (status === 200 && got.people) known = got;
+      if (status === 200 && got.people) { known = got; paintMe(); }
       done(status === 200 && got.people ? got : null);
     });
   }
