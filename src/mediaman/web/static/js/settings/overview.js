@@ -116,8 +116,8 @@
         { bg: 'var(--orange)',        label: 'Movies',   val: s.movies_label, pct: s.movies_pct },
         { bg: 'var(--accent)',        label: 'TV Shows', val: s.tv_label,     pct: s.tv_pct     },
         { bg: 'var(--purple)',        label: 'Anime',    val: s.anime_label,  pct: s.anime_pct  },
-        { bg: 'rgba(255,255,255,.3)', label: 'Other',    val: s.other_label,  pct: s.other_pct  },
       ];
+      if (s.other_bytes) legend.push({ bg: 'rgba(255,255,255,.3)', label: 'Other', val: s.other_label, pct: s.other_pct });
       legend.forEach(function (item) {
         var row = document.createElement('span');
         var dot = document.createElement('span');

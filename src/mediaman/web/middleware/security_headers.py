@@ -31,10 +31,9 @@ logger = logging.getLogger(__name__)
 # result ``script-src`` carries no ``'unsafe-inline'`` fallback, so a stored
 # XSS in a Jinja ``|safe`` interpolation cannot execute script content.
 #
-# ``style-src`` keeps ``'unsafe-inline'`` for now because several
-# templates still use ``style="display:none"`` inline attributes
-# Migrating those to CSS classes is a separate cleanup pass; until it
-# lands the fallback prevents a CSP violation on every page render.
+# ``style-src`` has no ``'unsafe-inline'``: a ``<style>`` block needs the
+# nonce. Inline ``style=""`` attributes, which templates and scripts still
+# set, are allowed by ``style-src-attr`` alone (see ``_build_csp``).
 #
 # Templates expose the nonce via ``request.state.csp_nonce`` (set by
 # `SecurityHeadersMiddleware`).  Any future inline ``<script>``

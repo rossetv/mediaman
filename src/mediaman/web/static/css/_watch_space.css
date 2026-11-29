@@ -143,7 +143,8 @@ html.has-space .watch-keep-menu { z-index: calc(var(--z-modal) + 1); }
   --accent-text: var(--g-accent-text);
   --danger-text: var(--g-danger-text);
   position: absolute;
-  top: max(12px, env(safe-area-inset-top, 0px));
+  /* Under the top bar, so the meter that opened it stays in sight. */
+  top: calc(var(--nav-h) + 4px);
   right: max(12px, env(safe-area-inset-right, 0px));
   bottom: max(12px, env(safe-area-inset-bottom, 0px));
   width: min(520px, calc(100vw - 24px));

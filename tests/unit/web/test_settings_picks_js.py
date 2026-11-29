@@ -82,11 +82,13 @@ def test_it_is_off_without_a_stored_key_or_with_recommendations_off_and_says_why
 
 def test_a_session_that_ends_goes_to_sign_in_at_once_but_not_over_unsaved_edits() -> None:
     out = _run("loggedOut")
-    login = "/login?next=%2Fsettings"
-    for clean in (out["clean"], out["demoted"], out["pressClean"]):
+    login = "/login?out=expired&next=%2Fsettings"
+    for clean in (out["clean"], out["pressClean"]):
         assert (clean["href"], clean["said"]) == (login, [])
+    # An account that is no admin now is still signed in: home, never a sign-in that says it ended.
+    for demoted in (out["demoted"], out["demotedOdd"]):
+        assert (demoted["href"], demoted["said"]) == ("/", [])
     assert (out["clean"]["polls"], out["demoted"]["polls"]) == (1, 1)
-    assert out["demotedOdd"]["href"] == "/login"
     for kept in (out["edits"], out["demotedEdits"], out["press"]):
         assert (kept["href"], len(kept["said"]), kept["text"]) == ("/settings", 1, NAME)
         assert kept["polls"] <= 1
