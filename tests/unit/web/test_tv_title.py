@@ -204,3 +204,8 @@ def test_a_show_still_downloading_with_nothing_to_play_opens_on_its_state_not_on
 
 def test_a_show_whose_seasons_are_only_asked_for_opens_on_its_state_not_on_the_cast() -> None:
     assert _run("titleComing", "asked") == {"focused": "tvt-state", "text": "Asked for"}
+
+
+def test_a_row_heading_leaves_room_for_the_ring_of_the_card_under_it_as_home_does() -> None:
+    (margin,) = [d["margin"] for w, s, d in rules("tv-title.css") if not w and ".tvt-h" in s]
+    assert px(margin.split()[2]) >= 28
