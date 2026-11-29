@@ -944,7 +944,8 @@ def test_a_dolby_vision_5_file_the_tv_cannot_show_offers_another_copy_from_the_c
     assert card["labels"][0] == "Get another copy"
     assert "Try again" not in card["labels"]
     assert card["asked"] == ["/api/watch/another-copy/9001"] * 2
-    assert "Downloads" in card["toasts"][0]
+    assert "removes this copy now" in card["line"]
+    assert "removed" in card["toasts"][0] and "Downloads" in card["toasts"][0]
     assert "already on its way" in card["toasts"][1]
 
 
@@ -952,7 +953,9 @@ def test_a_press_refused_for_a_dolby_vision_5_picture_offers_another_copy_of_tha
     out = _run("anotherCopy")
     assert "Dolby Vision Profile 5" in out["refused"][-1]
     assert out["offered"] == ["/api/watch/another-copy/9001"]
-    assert out["after"] == ["No other copy found right now."]
+    # The file went but no copy was asked for: said plainly, with nothing to undo.
+    [after] = out["after"]
+    assert "old copy was removed" in after and "try again" in after
 
 
 def test_no_chromecast_answering_says_so_in_one_line_that_comes_in_once() -> None:
@@ -973,8 +976,8 @@ def test_a_tv_that_refuses_a_dolby_vision_5_file_offers_another_copy_in_the_shee
     out = _run("sheetAnotherCopy")
     assert out["offered"]
     assert out["asked"] == ["/api/watch/another-copy/9001"]
-    assert "Getting another copy" in out["said"]
-    assert "Downloads" in out["said"]
+    assert "removes this copy now" in out["refused"]
+    assert "removed" in out["said"] and "Downloads" in out["said"]
 
 
 # The bar's box and the card's, as the harness lays them out.

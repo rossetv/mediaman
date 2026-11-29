@@ -228,16 +228,18 @@
     unplayable_dolby_vision_5: {
       text: "This file can't play here",
       line: "Its picture (Dolby Vision Profile 5) can't play on this device, and Plex can't convert it. " +
-        'Get another copy finds one without Dolby Vision and swaps it in.',
+        'Get another copy removes this copy now and finds one without Dolby Vision, which arrives under Downloads.',
       retry: false,
     },
   };
   /* What asking for another copy came to. */
   var COPY_SAID = {
-    ok: 'Getting a copy without Dolby Vision. It will be ready under Downloads.',
+    ok: 'This copy was removed. One without Dolby Vision is on its way and will be ready under Downloads.',
     already_asked: 'Another copy is already on its way. It will be ready under Downloads.',
-    no_other_copy: 'No other copy found right now.',
-    unreachable: "mediaman couldn't reach Radarr or Sonarr. Try again in a moment.",
+    no_other_copy: 'No other copy found right now. Nothing changed.',
+    unreachable: "mediaman couldn't reach Radarr or Sonarr. Nothing changed. Try again in a moment.",
+    not_removed: "Radarr or Sonarr couldn't remove this copy, so nothing changed. Try again in a moment.",
+    removed_not_requested: "The old copy was removed but the new one couldn't be requested — try again.",
   };
   /* Only a fault of the server's or of its answer is worth one more try. */
   var RETRY_STATUS = { 0: 1, 500: 1, 502: 1, 504: 1 };
@@ -1020,7 +1022,7 @@
     (card ? els.message : again ? els.retry : els.messageBack).focus();
   }
 
-  /* Radarr or Sonarr is asked for a copy of the title without Dolby Vision, to take this one's
+  /* Radarr or Sonarr removes the title's file and is asked for a copy without Dolby Vision in its
      place; what that came to is said on the card. */
   function getAnotherCopy() {
     var key = item.rating_key;

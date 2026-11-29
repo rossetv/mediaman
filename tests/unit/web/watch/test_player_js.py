@@ -3711,10 +3711,12 @@ def test_a_dolby_vision_5_file_that_cannot_play_offers_another_copy_not_try_agai
     message = out["refused"]["message"]
     assert out["refused"]["starts"] == ["1080p-8000"]
     assert "Dolby Vision Profile 5" in message["line"]
+    assert "removes this copy now" in message["line"]
     assert message["acts"] == ["Get another copy", "Back"]
     assert message["button"] is None
-    assert "Downloads" in out["first"]
-    assert "already on its way" in out["again"]
+    assert "removed" in out["first"] and "Downloads" in out["first"]
+    # The file went but no copy was asked for: said plainly, and the button is still there.
+    assert "old copy was removed" in out["again"] and "try again" in out["again"]
     assert out["asked"] == [out["asked"][0]] * 2
     assert out["asked"][0].startswith("/api/watch/another-copy/")
 
