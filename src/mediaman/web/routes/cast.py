@@ -58,6 +58,7 @@ from mediaman.web.routes.watch.stream_api import (
     _StreamRoute,
     pick_tracks,
     plex_failure,
+    previous_of,
     selected,
     session_lasts,
     stream_lives,
@@ -222,6 +223,7 @@ def _start(
             "subtitle_tracks": subtitles,
             "markers": [asdict(m) for m in item.markers],
             "chapters": [asdict(c) for c in item.chapters],
+            "previous": previous_of(plex, item),
         }
     )
 
