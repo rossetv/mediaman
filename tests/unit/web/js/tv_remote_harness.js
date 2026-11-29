@@ -1218,7 +1218,7 @@ const scenarios = {
     const p = await page();
     await p.open();
     await p.press('[data-menu="more"]');
-    await p.pressText('Auto' + 'Up to 1080p');
+    await p.pressText('Auto' + 'Converted, smoother on weak Wi-Fi');
     await p.pass(20);
     const out = [p.trail()];
     await p.press('[data-menu="more"]');

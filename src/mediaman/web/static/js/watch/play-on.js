@@ -1062,13 +1062,6 @@
     try { return global.localStorage.getItem('mediaman.watch.' + key); } catch (e) { return null; }
   }
 
-  /* The quality kept for the player, as one of those a TV can be given. */
-  function savedQuality() {
-    var height = parseInt((/^([0-9]+)p-/.exec(saved('quality') || '') || [])[1], 10);
-    if (!height) return /^(best|medium|low)$/.test(saved('quality') || '') ? saved('quality') : 'auto';
-    return height >= 1080 ? 'best' : height >= 720 ? 'medium' : 'low';
-  }
-
   function castNow(key) {
     var sender = MM.castSender;
     var plays = sender && sender.now && sender.now();
@@ -1096,7 +1089,8 @@
       open(b, {
         what: function () {
           return {
-            rating_key: key, quality: savedQuality(), autoplay: saved('autoplay') !== 'false',
+            // With no quality a TV plays what this person last chose on it.
+            rating_key: key, autoplay: saved('autoplay') !== 'false',
             asked_s: Math.max(0, now() - pressed) / 1000,
           };
         },

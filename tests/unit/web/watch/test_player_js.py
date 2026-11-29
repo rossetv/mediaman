@@ -150,7 +150,8 @@ def test_a_refused_quality_goes_back_to_the_one_that_played_and_keeps_the_frame(
 @pytest.mark.parametrize(
     ("stored", "plays", "ticked", "pill"),
     [
-        (None, "1080p-8000", "auto", "Auto · 1080p"),
+        # Never chosen: the original, where it is offered.
+        (None, "original", "original", "Original · 1080p"),
         ("auto", "720p-4000", "auto", "Auto · 720p"),
         ("original", "original", "original", "Original · 1080p"),
         ("1080p-10000", "1080p-10000", "1080p-10000", "1080p · 10 Mbps"),
@@ -165,14 +166,19 @@ def test_a_refused_quality_goes_back_to_the_one_that_played_and_keeps_the_frame(
 def test_the_menu_lists_what_the_server_offers_and_ticks_what_plays(
     markup, stored, plays, ticked, pill
 ):
-    saved = {"mediaman.watch.quality": stored} if stored else None
-    out = run(markup, "quality_menu", saved=saved, plays=plays)
-    offered = ["auto", "original", "1080p-10000", "1080p-8000", "720p-4000", "480p-1500"]
+    out = run(markup, "quality_menu", saved={"mediaman.watch.quality": stored}, plays=plays)
+    offered = ["original", "auto", "1080p-10000", "1080p-8000", "720p-4000", "480p-1500"]
     assert out["ids"] == offered
     assert (out["ticked"], out["pill"]) == ([ticked], pill)
-    assert out["starts"] == [stored or "auto"]
+    assert out["starts"] == [stored or "original"]
     # What plays in its place never replaces the choice.
     assert out["saved"] == stored
+
+
+def test_an_original_never_chosen_that_the_title_lacks_plays_as_automatic(markup):
+    out = run(markup, "quality_no_original", saved={"mediaman.watch.quality": None})
+    assert out["starts"] == ["original"]
+    assert (out["ticked"], out["pill"], out["saved"]) == (["auto"], "Auto · 1080p", None)
 
 
 def test_automatic_says_what_it_plays(markup):
@@ -207,7 +213,7 @@ def test_automatic_steps_down_when_playback_keeps_stalling_and_not_for_seeks(mar
     assert out["afterTwo"]["starts"] == ["auto", "720p-4000"]
     assert out["afterTwo"]["ticked"] == ["auto"]
     assert out["afterTwo"]["pill"] == "Auto · 720p"
-    assert out["afterTwo"]["saved"] is None
+    assert out["afterTwo"]["saved"] == "auto"
     assert out["shortWait"] == ["auto", "720p-4000"]
     assert out["longWait"] == out["atTheBottom"] == ["auto", "720p-4000", "480p-1500"]
 
@@ -349,7 +355,7 @@ def test_a_picked_quality_never_changes_by_itself(markup):
 def test_a_refused_step_goes_back_without_a_word(markup):
     out = run(markup, "auto_refused")
     assert out["starts"] == ["auto", "720p-4000", "auto"]
-    assert (out["ticked"], out["saved"], out["toasts"]) == (["auto"], None, [])
+    assert (out["ticked"], out["saved"], out["toasts"]) == (["auto"], "auto", [])
 
 
 def test_cancel_waits_for_the_card_to_leave_then_returns_focus(markup):
@@ -464,8 +470,9 @@ def test_volume_and_mute_carry_to_the_next_video(markup):
     )
     start = out["start"]
     assert (start["volume"], start["muted"], start["mute"]) == (0.6, True, "Unmute")
-    assert out["unmuted"] == {"mediaman.watch.volume": "0.25", "mediaman.watch.muted": "false"}
-    assert out["muted"] == {"mediaman.watch.volume": "0.25", "mediaman.watch.muted": "true"}
+    kept = {"mediaman.watch.quality": "auto", "mediaman.watch.volume": "0.25"}
+    assert out["unmuted"] == {**kept, "mediaman.watch.muted": "false"}
+    assert out["muted"] == {**kept, "mediaman.watch.muted": "true"}
 
 
 @pytest.mark.parametrize("stored", ["loud", "7", "-1", "", "NaN"])
@@ -1618,7 +1625,7 @@ def test_a_start_that_does_not_reach_mediaman_is_tried_again_where_it_stood(mark
     out = run(markup, "start_dropped", plays=how)
     assert out["first"] == {"message": None, "held": True, "notice": True}
     assert (3 <= out["tries"] <= 8, out["waiting"], out["at"]) == (True, None, 105)
-    assert out["back"] == {"message": None, "notice": False, "quality": None, "toasts": 0}
+    assert out["back"] == {"message": None, "notice": False, "quality": "auto", "toasts": 0}
     assert (out["late"], out["frame"]) == (LOST, True)
     assert out["online"] == {"starts": 1, "message": None, "notice": False}
 
@@ -2493,7 +2500,8 @@ def test_with_nothing_to_play_on_there_is_no_button(markup):
 def test_a_tv_is_given_the_place_and_nothing_is_started_here_while_it_plays(markup):
     out = elsewhere(markup, "away_tv")
     assert out["stopped"] == [{"position_s": 30, "played_s": 0}]
-    assert out["play"] == {"url": "/api/tvs/5/play", "key": "501", "at": 30, "quality": "auto"}
+    # The TV plays what was last chosen on it.
+    assert out["play"] == {"url": "/api/tvs/5/play", "key": "501", "at": 30}
     assert out["sheet"] is False
     assert out["state"]["says"] == "Playing on Living room"
     # Keys, controls, a connection that comes back, the page cache and time: none starts it here.
@@ -2565,9 +2573,8 @@ def test_a_titles_own_button_plays_it_on_a_tv_at_its_saved_place(markup):
     saved = {"mediaman.watch.quality": "720p-4000", "mediaman.watch.autoplay": "false"}
     out = run(markup, "away_title", saved=saved, plays="tvs")
     assert out["rows"] == ["close", "here", "tv-5", "tv-7", "airplay", "tv-6", "pair"]
-    assert out["play"] == [
-        {"rating_key": "501", "quality": "medium", "autoplay": False, "asked_s": 0}
-    ]
+    # This device's own quality stays here: the TV plays what was last chosen on it.
+    assert out["play"] == [{"rating_key": "501", "autoplay": False, "asked_s": 0}]
     assert out["opened"] == 5
     assert (out["on"], out["went"]) == ("true", "/watch/play/501?resume=1")
 
@@ -2799,8 +2806,8 @@ def test_a_choice_for_the_tv_restarts_it_there_and_is_not_kept_for_here(markup):
     out = elsewhere(markup, "away_choices")
     assert out["qualities"] == ["auto", "best", "medium", "low"]
     assert out["quality"] == [[200, False]]
-    assert out["asked"] == [["auto", None], ["low", None], ["low", "off"]]
-    assert (out["saved"], out["local"]) == (None, 1)
+    assert out["asked"] == [[None, None], ["low", None], ["low", "off"]]
+    assert (out["saved"], out["local"]) == ("auto", 1)
     assert out["here"]["start"] == "auto"
     assert "original" in out["here"]["qualities"]
     assert (out["here"]["tracks"], out["here"]["stops"]) == (True, 1)
