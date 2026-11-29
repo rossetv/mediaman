@@ -23,7 +23,8 @@ TICKET_SECONDS = 6 * 3600.0
 
 _TICKET_RE = re.compile(r"[A-Za-z0-9_-]{43}")
 
-_TABLE = """
+_SCHEMA = (
+    """
 CREATE TABLE IF NOT EXISTS cast_tickets (
     token_hash TEXT PRIMARY KEY,
     username TEXT NOT NULL,
@@ -36,7 +37,10 @@ CREATE TABLE IF NOT EXISTS cast_tickets (
     subtitle TEXT,
     boot TEXT NOT NULL
 )
-"""
+""",
+    "CREATE INDEX IF NOT EXISTS idx_cast_tickets_session ON cast_tickets (session_hash)",
+    "CREATE INDEX IF NOT EXISTS idx_cast_tickets_expires ON cast_tickets (expires_at)",
+)
 
 
 def _hash(token: str) -> str:
@@ -90,7 +94,8 @@ class TicketStore:
         if self._db is None:
             return None
         conn = self._db()
-        conn.execute(_TABLE)
+        for statement in _SCHEMA:
+            conn.execute(statement)
         return conn
 
     def issue(
@@ -237,6 +242,23 @@ class TicketStore:
         if conn is not None:
             with conn:
                 conn.execute("DELETE FROM cast_tickets WHERE token_hash = ?", (_hash(token),))
+
+    def drop_stream(self, stream_id: str, user: str) -> None:
+        """Forget *user*'s tickets for *stream_id*, so that a restart starts none of them again."""
+        with self._lock:
+            keys = [
+                key
+                for key, t in self._tickets.items()
+                if t.stream_id == stream_id and t.user == user
+            ]
+            for key in keys:
+                del self._tickets[key]
+        conn = self._conn() if keys else None
+        if conn is not None:
+            with conn:
+                conn.executemany(
+                    "DELETE FROM cast_tickets WHERE token_hash = ?", [(k,) for k in keys]
+                )
 
 
 _store = TicketStore(db=get_db)
