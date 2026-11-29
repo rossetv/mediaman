@@ -1109,6 +1109,8 @@ class StreamManager:
                 raise StreamGone("the segment is no longer wanted") from None
             kind = getattr(exc, "kind", type(exc).__name__)
             # The next segment warms up from this one as it plays, so its join does not click.
+            # Levelled sound lags one AAC frame and this does not, so a join to a levelled
+            # neighbour drops or repeats a frame: lining them up would mean rewriting Plex's TS.
             tail = tail_of(body)
             with self._levelled:
                 if stream.loud != "on":
