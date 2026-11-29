@@ -700,6 +700,13 @@ const scenarios = {
     await p.click(again);
     return { was, free: p.one('.space-fig__n').textContent, focused: p.focused() };
   },
+  // The way to Downloads: the first thing in the Storage pane, and nothing of the head.
+  async downloadsRow() {
+    const p = await page();
+    await p.click(p.$('meter'));
+    const row = p.one('#space-storage > a[data-dl-open]');
+    return { href: row && row.getAttribute('href'), text: row && row.textContent, first: p.one('#space-storage').firstElementChild === row };
+  },
   async noPaths() {
     const p = await page(undefined, (s) => { s.storage = storage({ readable: false, disks: [] }); });
     const meter = [p.meter(), p.$('meter').getAttribute('aria-label')];
