@@ -28,7 +28,7 @@ from mediaman.core.time import now_utc, parse_iso_strict_utc
 from mediaman.db import get_db
 from mediaman.services.cast.tickets import TICKET_SECONDS, Recipe, Ticket, get_ticket_store
 from mediaman.services.cast.tracks import Pick
-from mediaman.services.media_meta.plex_quality import TvQuality
+from mediaman.services.media_meta.plex_quality import ORIGINAL, Decodes, TvQuality, tv_copy
 from mediaman.services.media_meta.plex_stream import (
     StreamGone,
     StreamManager,
@@ -129,9 +129,13 @@ def _start(
     began: float,
     *,
     check: bool = False,
+    decodes: Decodes | None = None,
 ) -> Response:
     """*check* refuses what the session no longer holds once it has started; a TV's start has
     checks of its own.
+
+    An original goes to a TV as it is where *decodes*, what the TV says it plays, takes it; else,
+    as everything goes to a Cast, converted to what every TV plays.
     """
     conn = get_db()
     try:
@@ -152,7 +156,16 @@ def _start(
         pick = pick_tracks(
             conn, username, item, audio, subtitles, audio_id=body.audio, subtitle=body.subtitle
         )
-        quality = "best" if body.quality == "auto" else body.quality
+        level = track_choices.reduces_loud(conn, username)
+        # A burned subtitle is drawn into a new picture, so the video is never copied.
+        copy = (
+            tv_copy(item, decodes, level=level)
+            if decodes is not None and body.quality == ORIGINAL and not pick.burn
+            else None
+        )
+        quality = (
+            ORIGINAL if copy else "best" if body.quality in ("auto", ORIGINAL) else body.quality
+        )
 
         def start(chosen: Pick) -> str:
             return manager.start(
@@ -161,10 +174,16 @@ def _start(
                 quality,
                 chosen.burn,
                 _progress_info(item),
+                fallback="best",
                 page=body.page,
                 asked_ago=body.asked_s + manager.now() - began,
-                tv=TvTracks(audio=chosen.audio, subtitle=chosen.subtitle, seen=seen),
-                level=track_choices.reduces_loud(conn, username),
+                tv=TvTracks(
+                    audio=chosen.audio,
+                    subtitle=chosen.subtitle,
+                    seen=seen,
+                    container=copy.container if copy else "mpegts",
+                ),
+                level=level,
             )
 
         started = pick
@@ -202,7 +221,9 @@ def _start(
         if ticket is None:
             raise StreamGone("stream is gone")
         manager.allow(stream_id, username, partial(_holds, token))
-        loud = manager.peek(stream_id, username).loud
+        playing = manager.peek(stream_id, username)
+        loud = playing.loud
+        copied = copy.kind if copy is not None and playing.quality == ORIGINAL else None
         # After `allow`, so that the reaper sees what ends the session from here on. Here the
         # session must not have run out; later, only its being ended before its set end stops the
         # stream.
@@ -226,6 +247,8 @@ def _start(
             "audio_tracks": audio,
             "subtitle_tracks": subtitles,
             "loud": loud,
+            # Of a TV's original whose video Plex copies: what sort of video it is.
+            "copied": copied,
             "markers": [asdict(m) for m in item.markers],
             "chapters": [asdict(c) for c in item.chapters],
             "previous": previous_of(plex, item),

@@ -12,7 +12,7 @@ import re
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import date
-from typing import Literal
+from typing import Any, Literal
 from xml.etree.ElementTree import Element, ParseError
 
 import defusedxml.ElementTree as ET
@@ -84,6 +84,15 @@ class PlexMedia:
     part_size: str = ""
     has_previews: bool = False
     part_duration_ms: int | None = None
+    #: Of the first video track, as Plex names them: "h264", "hevc", ...
+    video_codec: str = ""
+    bit_depth: int | None = None
+    #: An HDR10 or HLG transfer.
+    hdr: bool = False
+    #: Dolby Vision's profile, where the video has it.
+    dovi_profile: int | None = None
+    #: The video's level as Plex gives it; of H.264, ten times the level: 41 for 4.1.
+    video_level: int | None = None
 
 
 @dataclass(frozen=True)
@@ -257,7 +266,20 @@ def _media(node: Element) -> PlexMedia | None:
         part_size=(part.get("size") or "") if part is not None else "",
         has_previews=part is not None and "sd" in (part.get("indexes") or "").split(","),
         part_duration_ms=_int(part.get("duration")) if part is not None else None,
+        **_video_traits(videos[0] if videos else None),
     )
+
+
+def _video_traits(video: Element | None) -> dict[str, Any]:
+    if video is None:
+        return {}
+    return {
+        "video_codec": (video.get("codec") or "").lower(),
+        "bit_depth": _int(video.get("bitDepth")),
+        "hdr": (video.get("colorTrc") or "").lower() in _HDR_TRANSFERS,
+        "dovi_profile": _int(video.get("DOVIProfile")) if video.get("DOVIPresent") == "1" else None,
+        "video_level": _int(video.get("level")),
+    }
 
 
 def _span(node: Element, duration_s: int) -> tuple[float, float] | None:

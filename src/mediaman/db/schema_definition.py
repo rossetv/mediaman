@@ -171,6 +171,8 @@ CREATE TABLE IF NOT EXISTS tv_people (
     tv_id INTEGER NOT NULL REFERENCES tvs(id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
     paired_at TEXT NOT NULL,
+    -- The quality this person last chose on this TV; NULL plays the original where it can.
+    quality TEXT,
     PRIMARY KEY (tv_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_tv_people_user ON tv_people(user_id);

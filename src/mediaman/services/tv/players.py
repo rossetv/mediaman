@@ -14,6 +14,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from mediaman.services.media_meta.plex_quality import Decodes
+
 #: A TV that polls this rarely has stopped answering.
 ANSWER_SECONDS = 10.0
 #: A play goes on if its TV answers again within this.
@@ -194,6 +196,8 @@ class _Tv:
     #: Since when "type on your phone" is asked for, and what was typed.
     search_at: float | None = None
     search_text: str = ""
+    #: What its browser last said it decodes; None before it has said.
+    decodes: Decodes | None = None
 
 
 class Players:
@@ -483,6 +487,14 @@ class Players:
                 tv.resume_held = False
 
     # ── what plays ──
+
+    def note_decodes(self, token_hash: str, decodes: Decodes) -> None:
+        with self._lock:
+            self._tv(token_hash).decodes = decodes
+
+    def decodes(self, token_hash: str) -> Decodes | None:
+        with self._lock:
+            return self._tv(token_hash).decodes
 
     def current(self, token_hash: str, play_id: str | None = None) -> Play:
         """What plays on the TV; raises ``NotPlaying`` or, unless it is *play_id*, ``Stale``."""

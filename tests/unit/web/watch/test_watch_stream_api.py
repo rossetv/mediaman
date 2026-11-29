@@ -865,7 +865,7 @@ def test_start_says_what_the_title_offers(alice):
     body = _start(alice, "400", "auto").json()
 
     assert body["quality"] == "1080p-8000"
-    assert [r["id"] for r in body["qualities"]][:3] == ["auto", "original", "1080p-10000"]
+    assert [r["id"] for r in body["qualities"]][:3] == ["original", "auto", "1080p-10000"]
     assert body["markers"] == [{"kind": "intro", "start_s": 5.0, "end_s": 65.5, "final": False}]
     assert body["chapters"] == [{"title": "One", "start_s": 0.0, "end_s": 600.0}]
     assert body["previews"] == {"interval_s": 5, "count": 1200}
@@ -886,13 +886,13 @@ def test_the_start_answer_holds_nothing_of_plex(alice, plex):
         assert secret not in text
 
 
-def test_an_original_plex_stops_copying_plays_the_best_conversion_and_is_taken_off(alice, plex):
+def test_an_original_plex_stops_copying_plays_as_automatic_and_is_taken_off(alice, plex):
     assert _start(alice, "400", "original").json()["quality"] == "original"
     plex.video_decision = "transcode"
 
     body = _start(alice, "400", "original").json()
 
-    assert body["quality"] == "1080p-10000"
+    assert body["quality"] == "1080p-8000"
     assert "original" not in [r["id"] for r in body["qualities"]]
 
 
