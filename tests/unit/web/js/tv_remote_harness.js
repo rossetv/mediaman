@@ -149,6 +149,8 @@ async function page(opts = {}) {
       return { ok: true };
     }
     const id = ++api.commandId;
+    // The next episode is a new play, unless the TV is made to keep the old one.
+    if (body.kind === 'next' && tv.play && !api.keepsPlay) tv.play = aPlay({ ...tv.play, play_id: 'next' + id, rating_key: '9002', position_s: 0 });
     if (opts.sheet && body.kind === 'stop' && !tv.play) throw new APIError('not_playing', 409);
     if (body.kind === 'stop') {
       tv.last = { ...tv.play, reason: 'stopped' };
@@ -2354,6 +2356,33 @@ Object.assign(scenarios, {
       out[name].undone = posts().slice(1);
     }
     return out;
+  },
+  // A poll that starts after the step overtakes its answer: Undo still names the play the step started.
+  async undoOvertaken() {
+    const p = await page({ tvs: [aTv({ play: aPlay({ previous: BEFORE, next: NEXT }) })] });
+    await p.open();
+    await p.pass(1000);
+    p.api.hold = [];
+    await p.press('[data-next]');
+    await p.pass(5000);
+    const polled = p.api.calls.filter((c) => c.method === 'GET').length;
+    p.api.hold.forEach((release) => release());
+    p.api.hold = null;
+    await p.pass(1000);
+    const offered = p.undos.length;
+    if (offered) await p.undos[0]();
+    await p.pass(1000);
+    return { offered, polled: polled > 1, undone: p.api.calls.filter((c) => c.method === 'POST').slice(1).map((c) => [c.url, c.body]) };
+  },
+  // A step whose answer shows the play it left is offered no Undo.
+  async undoOfNothing() {
+    const p = await page({ tvs: [aTv({ play: aPlay({ previous: BEFORE, next: NEXT }) })] });
+    await p.open();
+    await p.pass(1000);
+    p.api.keepsPlay = true;
+    await p.press('[data-next]');
+    await p.pass(1000);
+    return { toasts: p.toasts, undos: p.undos.length };
   },
   // What the transport offers of the episodes either side, as the play is a film, the first
   // episode, someone else's or one not steerable now.

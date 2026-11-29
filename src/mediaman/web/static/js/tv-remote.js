@@ -736,7 +736,7 @@
     body.play_id = p.play_id;
     starting[id] = true;
     render();
-    post(body).then(function () { if (then) then(); }, refuse).then(function () {
+    post(body).then(function (data) { if (then) then(data); }, refuse).then(function () {
       delete starting[id];
       render();
       schedule();
@@ -775,13 +775,15 @@
     if (!to || !to.rating_key || !canSteer() || by < 0 && p.mine === false) return;
     var was = { id: tv.id, key: p.rating_key, at: position(), p: p };
     var said = (by > 0 ? 'Next: ' : 'Previous: ') + (to.season != null ? code(to) + (to.title ? ' · ' + to.title : '') : to.label || to.title || '');
-    function offered() {
-      // Undo is for the play this step started, and no other.
-      var started = play();
-      var over = started ? started.play_id : null;
+    function offered(data) {
+      // Undo is for the play this step started, and no other: the step's own answer names it.
+      var cast = was.id === CAST;
+      var started = cast ? play() : data && data.tv && data.tv.play;
+      var over = started && started.play_id !== p.play_id ? started.play_id : null;
       var key = started ? started.rating_key : null;
+      if (!cast && !over) return;
       say(said, function () {
-        if (was.id !== CAST) { giveBack(was, over); return; }
+        if (!cast) { giveBack(was, over); return; }
         // A Chromecast goes back a step: the episode left knows its place.
         var current = tv && tv.id === CAST ? play() : null;
         if (current && current.rating_key === key) start({ kind: by > 0 ? 'previous' : 'next', position_s: was.at });
@@ -800,7 +802,7 @@
     render();
     MM.api.post(LIST + '/' + encodeURIComponent(id) + '/play', body).then(function (data) {
       if (tv && tv.id === id && data.tv) hear(data.tv, at);
-      if (then) then();
+      if (then) then(data);
     }, refuse).then(function () {
       delete starting[id];
       render();

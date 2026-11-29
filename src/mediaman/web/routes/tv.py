@@ -123,7 +123,7 @@ _ASK_LIMITER = RateLimiter(max_attempts=30, window_seconds=60)
 _WRONG_LIMITER = ActionRateLimiter(max_in_window=10, window_seconds=300)
 _WRONG_ADDRESS_LIMITER = RateLimiter(max_attempts=30, window_seconds=300)
 _ALL_WRONG_LIMITER = ActionRateLimiter(max_in_window=100, window_seconds=300)
-# One History line for the whole-server limit per window it stays tripped.
+# One History line for the whole-server limit per trip: a pair attempt that passes it re-arms this.
 _ALL_WRONG_NOTED = ActionRateLimiter(max_in_window=1, window_seconds=300)
 _READ_LIMITER = ActionRateLimiter(max_in_window=240, window_seconds=60)
 _COMMAND_LIMITER = ActionRateLimiter(max_in_window=240, window_seconds=60)
@@ -1297,6 +1297,8 @@ def pair_tv(request: Request, body: _PairBody, username: _Username) -> Response:
                 _note_all_wrong_tripped(username, address)
             return _too_many(limiter.retry_after(who), "too_many_tries")
         counted.append((limiter, who, at))
+        if limiter is _ALL_WRONG_LIMITER:
+            _ALL_WRONG_NOTED.reset()
     wrong = respond_err("wrong_code", status=404)
     code = "".join(body.code.split())
     asked = get_codes().look(code) if _CODE_RE.fullmatch(code) else None

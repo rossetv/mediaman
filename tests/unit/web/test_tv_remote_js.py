@@ -1126,6 +1126,8 @@ def test_the_search_box_stands_above_a_phone_s_keyboard_and_goes_back_with_it() 
 
 
 KEPT = {"quality": "low", "autoplay": False, "subtitle": "off"}
+
+
 def _left(over: str) -> list:
     return ["/api/tvs/7/play", {"rating_key": "9001", "position_s": 1200, **KEPT, "over": over}]
 
@@ -1145,7 +1147,7 @@ def test_the_next_episode_is_said_and_undo_plays_the_one_left_where_it_was(how: 
     out = _run("episodes")[how]
     assert out["posts"] == [["/api/tvs/7/commands", {"kind": "next", "play_id": "p1"}]]
     assert out["toasts"] == ["Next: S1 E5 · Windfall"]
-    assert out["undone"] == [_left("p1")]
+    assert out["undone"] == [_left("next1")]
 
 
 def test_the_episodes_either_side_are_offered_only_where_there_is_one_to_start() -> None:
@@ -1174,6 +1176,17 @@ def test_the_previous_episode_on_a_chromecast_is_started_by_it_and_undo_goes_on_
     assert [(d[0], d[1].get("next"), round(d[1].get("position_s", 0))) for d in out["undone"]] == [
         ("start", True, 1200)
     ]
+
+
+def test_undo_names_the_play_the_step_started_though_a_poll_overtook_its_answer() -> None:
+    out = _run("undoOvertaken")
+    assert out["polled"]
+    assert out["offered"] == 1
+    assert [body["over"] for _url, body in out["undone"]] == ["next1"]
+
+
+def test_a_step_whose_answer_shows_no_new_play_is_offered_no_undo() -> None:
+    assert _run("undoOfNothing") == {"toasts": [], "undos": 0}
 
 
 def test_undo_of_a_step_does_nothing_but_say_so_where_something_else_plays_now() -> None:
