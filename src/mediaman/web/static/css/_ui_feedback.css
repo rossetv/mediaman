@@ -42,7 +42,8 @@
   --accent-text: var(--g-accent-text);
   --danger-text: var(--g-danger-text);
   pointer-events: auto;
-  background-color: var(--g-thin);
+  /* Blurred and near solid: a toast reads over any page, not as see-through glass. */
+  background-color: rgb(var(--g-tint) / max(.94, var(--g-a)));
   -webkit-backdrop-filter: var(--g-filter);
   backdrop-filter: var(--g-filter);
   border: 1px solid var(--g-edge);

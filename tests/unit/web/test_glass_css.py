@@ -211,10 +211,20 @@ def test_a_menu_and_a_toast_are_glass_with_the_same_filter_in_every_engine(
     selector: str, sheet: str, fill: str
 ) -> None:
     drawn = style(selector, sheet)
-    assert drawn[fill] in ("var(--g-thin)", "var(--g-regular)")
+    solid = "rgb(var(--g-tint) / max(.94, var(--g-a)))"
+    assert drawn[fill] in ("var(--g-thin)", "var(--g-regular)", solid)
     # Safari reads only the prefixed one; a different value would be another material there.
     assert drawn["backdrop-filter"] == drawn["-webkit-backdrop-filter"] == "var(--g-filter)"
     assert drawn["border-top-color"] == "var(--g-lit)"
+
+
+def test_a_toast_is_solid_enough_to_read_over_any_page_in_both_themes() -> None:
+    fill = style(".ui-toast", TOASTS)["background-color"]
+    assert fill == "rgb(var(--g-tint) / max(.94, var(--g-a)))"
+    # Over white and over black the words keep their contrast at the tint's own weight.
+    for page in (WHITE, BLACK):
+        glass = _glass_over(page, 0.94, filtered=True)
+        assert contrast(_on(_resolve(style(".ui-toast", TOASTS)["color"]), glass), glass) >= 4.5
 
 
 def test_the_glass_weights_share_one_tint_and_no_text_weight_is_thinner_than_52() -> None:
