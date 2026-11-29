@@ -30,10 +30,13 @@ Node.prototype.getBoundingClientRect = function () {
   return this.thumbBox || box.call(this);
 };
 
-function open(thumbBox, { topLayer = true, moveTo } = {}) {
+let watch = null;
+function open(thumbBox, { topLayer = true, moveTo, settleTo, removeCard } = {}) {
   const doc = makeDocument();
   doc.documentElement.clientWidth = 390;
-  doc.body.appendChild(build(doc, ['article', { class: 'watch-card', 'data-tmdb-ref': 'tmdb-movie-10' },
+  const row = build(doc, ['section', { class: 'watch-row' }]);
+  doc.body.appendChild(row);
+  row.appendChild(build(doc, ['article', { class: 'watch-card', 'data-tmdb-ref': 'tmdb-movie-10' },
     ['a', { class: 'watch-card__link' }, ['span', { class: 'watch-card__title' }, 'Fieldwork']],
     ['div', { class: 'card-tools' }, ['button', { class: 'card-tool card-tool--thumb', 'data-card-rate': '' }]]]));
   const ctx = {
@@ -46,7 +49,7 @@ function open(thumbBox, { topLayer = true, moveTo } = {}) {
     requestAnimationFrame: (fn) => fn(),
     performance: { now: () => 1e6 },
     IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
-    MutationObserver: class { observe() {} disconnect() {} },
+    MutationObserver: class { constructor(fn) { watch = fn; } observe() {} disconnect() {} },
     MM: { api: { get: () => Promise.resolve({ ratings: {} }), put: () => Promise.resolve({}) } },
     innerHeight: 844,
     innerWidth: 390,
@@ -68,7 +71,20 @@ function open(thumbBox, { topLayer = true, moveTo } = {}) {
     thumb.thumbBox = moveTo;
     (doc.listeners.scroll || []).forEach((fn) => fn({ target: doc }));
   }
-  return { at: placed(levels), from: [levels.style['--ox'], levels.style['--oy']], topLayer: shown };
+  if (settleTo) {
+    thumb.thumbBox = settleTo;
+    const card = doc.querySelector('.watch-card');
+    (card.listeners.transitionend || []).forEach((fn) => fn({ target: card, propertyName: 'opacity' }));
+    (card.listeners.transitionend || []).forEach((fn) => fn({ target: card, propertyName: 'transform' }));
+  }
+  if (removeCard) {
+    doc.querySelector('.watch-card').remove();
+    watch([]);
+  }
+  return {
+    shut: thumb.getAttribute('aria-expanded') === 'false',
+    rowLifted: row.classList.contains('has-lifted'),
+    at: placed(levels), from: [levels.style['--ox'], levels.style['--oy']], topLayer: shown };
 }
 
 const thumbAt = (left, top) => ({ left, top, right: left + 30, bottom: top + 28, width: 30, height: 28 });
@@ -79,5 +95,9 @@ process.stdout.write(JSON.stringify({
   offLeft: open(thumbAt(-15, 374)),
   offRight: open(thumbAt(370, 374)),
   scrolled: open(thumbAt(281, 374), { moveTo: thumbAt(181, 474) }),
+  scrolledAway: open(thumbAt(281, 374), { moveTo: thumbAt(281, -60) }),
+  scrolledBelow: open(thumbAt(281, 374), { moveTo: thumbAt(281, 900) }),
+  settled: open(thumbAt(281, 374), { settleTo: thumbAt(281, 371) }),
+  removed: open(thumbAt(281, 374), { removeCard: true }),
   noTopLayer: open(thumbAt(281, 374), { topLayer: false }),
 }));
