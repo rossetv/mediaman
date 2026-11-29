@@ -818,7 +818,11 @@ def test_an_episode_asked_for_at_a_place_starts_there_and_keeps_the_one_before()
 
 def test_with_no_episode_before_none_is_started() -> None:
     out = _run("other")["noPrevious"]
-    assert (out["answer"]["code"], out["loads"], out["now"][:2]) == ("failed", [], ["st1", "playing"])
+    assert (out["answer"]["code"], out["loads"], out["now"][:2]) == (
+        "failed",
+        [],
+        ["st1", "playing"],
+    )
 
 
 @pytest.mark.parametrize(

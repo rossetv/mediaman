@@ -577,7 +577,18 @@ def test_the_card_is_read_as_it_is_drawn_and_stop_is_quiet_below_a_line() -> Non
     # Nothing is moved by `order`, so the keys go through it top to bottom as it is seen.
     assert not any("order" in decls for _, _, decls in rules(REMOTE))
     page = (CSS_DIR.parents[1] / "templates" / "_tv_remote.html").read_text(encoding="utf-8")
-    at = [page.index(hook) for hook in ("data-close", "data-seek ", "data-prev", "data-play ", "data-next", "data-av", "data-stop")]
+    at = [
+        page.index(hook)
+        for hook in (
+            "data-close",
+            "data-seek ",
+            "data-prev",
+            "data-play ",
+            "data-next",
+            "data-av",
+            "data-stop",
+        )
+    ]
     assert at == sorted(at)
     # Where it plays from here on stands apart from the transport, as words on the glass.
     assert style(".tv-rem__sess", REMOTE)["border-top"] == "1px solid var(--hair-strong)"

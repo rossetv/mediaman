@@ -226,7 +226,9 @@ def test_play_on_too_tall_for_the_room_by_its_button_takes_the_screens_height_in
     assert out["200"] == {"full": False, "bottom": "68px", "maxHeight": "318px"}
 
 
-def test_play_on_from_the_remote_lists_this_device_last_with_its_place_and_says_what_moving_does() -> None:
+def test_play_on_from_the_remote_lists_this_device_last_with_its_place_and_says_what_moving_does() -> (
+    None
+):
     out = _run("sheetAsDrawn")
     assert out["remote"]["rows"] == [
         ["tv-7", "Living room", "Playing now"],
@@ -235,10 +237,17 @@ def test_play_on_from_the_remote_lists_this_device_last_with_its_place_and_says_
     ]
     assert out["remote"]["foot"] == "Your place moves with it. The TV you leave stops."
     # Over the foot of the card (470 to 970 wide, down to 760 of 900), not by its button over the picture.
-    assert out["remote"]["at"] == {"left": "540px", "top": "auto", "bottom": "152px", "maxHeight": "620px"}
+    assert out["remote"]["at"] == {
+        "left": "540px",
+        "top": "auto",
+        "bottom": "152px",
+        "maxHeight": "620px",
+    }
 
 
-def test_play_on_opened_by_another_page_keeps_this_device_first_pairing_and_its_place_by_the_button() -> None:
+def test_play_on_opened_by_another_page_keeps_this_device_first_pairing_and_its_place_by_the_button() -> (
+    None
+):
     out = _run("sheetAsDrawn")["other"]
     assert out["rows"] == [
         ["here", "This device", "Bring it back here"],
@@ -317,7 +326,10 @@ def test_the_next_episode_is_offered_without_taking_the_focus_and_starts_once() 
 def test_still_watching_is_answered_from_the_remote() -> None:
     out = _run("still")
     assert out["card"] == "Still watching?"
-    assert out["line"] == "Living room paused at the end of The Grafting Knife. It stops by itself in 9 minutes and keeps your place."
+    assert (
+        out["line"]
+        == "Living room paused at the end of The Grafting Knife. It stops by itself in 9 minutes and keeps your place."
+    )
     assert out["focus"] == "Continue"
     assert out["sent"] == [{"kind": "next", "play_id": "p1"}]
 
@@ -635,7 +647,12 @@ def test_a_lost_chromecast_may_come_back_and_past_that_is_offered_here() -> None
     out = _run("castLost")
     # Chrome looks for it meanwhile, with nothing to try again: the line and the bar say so until
     # it is found.
-    assert (out["card"], out["line"], out["retry"], out["dead"]) == (None, "Reconnecting to Den…", False, True)
+    assert (out["card"], out["line"], out["retry"], out["dead"]) == (
+        None,
+        "Reconnecting to Den…",
+        False,
+        True,
+    )
     assert out["back"] is None
     assert out["bar"] == ["Reconnecting to Den…", "Playing on Den"]
     title, line, acts = out["over"]
@@ -1136,7 +1153,11 @@ def test_the_episodes_either_side_are_offered_only_where_there_is_one_to_start()
     assert out["both"]["next"] == ["live", "Next episode, S1 E5, Windfall"]
     # The first episode has none before; a film keeps their places with neither drawn.
     assert (out["first"]["prev"][0], out["first"]["sent"]) == ("dead", 0)
-    assert (out["film"]["prev"][0], out["film"]["next"][0], out["film"]["sent"]) == ("away", "away", 0)
+    assert (out["film"]["prev"][0], out["film"]["next"][0], out["film"]["sent"]) == (
+        "away",
+        "away",
+        0,
+    )
     # Someone else's show goes on as theirs: nothing is started over it from before.
     assert (out["theirs"]["prev"][0], out["theirs"]["sent"]) == ("dead", 0)
     # A stream that buffers can still be stepped from.
@@ -1149,7 +1170,9 @@ def test_the_previous_episode_on_a_chromecast_is_started_by_it_and_undo_goes_on_
     assert out["did"] == [["start", {"previous": True}]]
     assert (out["toasts"], out["sent"]) == (["Previous: S1 E3 · Seeds"], [])
     # Undo goes back to the episode left, where it was left, not to its start.
-    assert [(d[0], d[1].get("next"), round(d[1].get("position_s", 0))) for d in out["undone"]] == [("start", True, 1200)]
+    assert [(d[0], d[1].get("next"), round(d[1].get("position_s", 0))) for d in out["undone"]] == [
+        ("start", True, 1200)
+    ]
 
 
 def test_skips_in_a_row_are_summed_over_the_bar_and_a_rest_starts_a_new_sum() -> None:
