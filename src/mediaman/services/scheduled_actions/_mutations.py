@@ -103,6 +103,7 @@ def revert_keep_snooze(
     action_id: int,
     *,
     kept_until: str,
+    kept_at: str,
     execute_at: str,
     snoozed_at: str | None,
     snooze_duration: str | None,
@@ -112,8 +113,9 @@ def revert_keep_snooze(
     """Undo a keep written by ``apply_keep_snooze`` or ``apply_keep_forever``,
     putting the deletion back.
 
-    *kept_action* and *kept_until* are the ``action`` and ``execute_at`` the
-    keep wrote (a forever keep leaves the date as it was); *execute_at*,
+    *kept_action*, *kept_until* and *kept_at* are the ``action``,
+    ``execute_at`` and ``snoozed_at`` the keep wrote (a forever keep leaves
+    the date as it was, so its time tells it from a later one); *execute_at*,
     *snoozed_at* and *snooze_duration* are the values it replaced.  The row
     must still be that keep and its deletion still pending, and the old date
     must not have passed.  ``token_used`` goes back to 0, which is what it
@@ -126,7 +128,7 @@ def revert_keep_snooze(
     cursor = conn.execute(
         "UPDATE scheduled_actions SET action=?, token_used=0, "
         "execute_at=?, snoozed_at=?, snooze_duration=? "
-        "WHERE id=? AND action=? AND execute_at=? "
+        "WHERE id=? AND action=? AND execute_at=? AND snoozed_at=? "
         "AND (delete_status IS NULL OR delete_status='pending')",
         (
             ACTION_SCHEDULED_DELETION,
@@ -136,6 +138,7 @@ def revert_keep_snooze(
             action_id,
             kept_action,
             kept_until,
+            kept_at,
         ),
     )
     return cursor.rowcount
