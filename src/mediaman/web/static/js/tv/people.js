@@ -58,7 +58,7 @@
   /* A person's picture over their letter, which shows where there is none or it fails to load. */
   function face(person, className) {
     var disc = element('span', 'tvp-av' + (className ? ' ' + className : ''));
-    disc.setAttribute('data-l', String(person.name || '?').charAt(0).toUpperCase());
+    disc.setAttribute('data-l', window.MMTV.initials(person.name));
     disc.setAttribute('aria-hidden', 'true');
     if (person.avatar) {
       var picture = element('img');
@@ -99,7 +99,7 @@
     var key = now ? now.id + ' ' + now.name + ' ' + (now.avatar || '') : '';
     if (node.mmShows === key) return;
     node.mmShows = key;
-    node.textContent = now ? String(now.name).charAt(0).toUpperCase() : '';
+    node.textContent = now ? window.MMTV.initials(now.name) : '';
     if (now && now.avatar) {
       var picture = element('img');
       picture.setAttribute('alt', '');
@@ -167,6 +167,8 @@
   }
 
   TV.screen.add('who', {
+    // Home or Search from here would go on as whoever watched last, never asked.
+    alone: true,
     draw: function (el, args) {
       // The shell owns the screen's own classes, which move it in.
       whoEl = el.appendChild(element('div', 'tvp-who'));

@@ -23,7 +23,9 @@ doc.body.appendChild(build(doc, ['main', {},
       ['div', { class: 'login-body' },
         ...msg,
         ['div', { class: 'login-msg is-wait', id: 'login-down', role: 'alert', hidden: '' }, ['svg', {}], ['span', {}, 'Could not reach mediaman.']],
+        ['div', { class: 'login-msg is-wait', id: 'login-empty', role: 'alert', hidden: '' }, ['svg', {}], ['span', {}, 'Enter your username and password.']],
         ['form', { class: 'login-form', method: 'post', 'data-submit-guard': '' },
+          ['div', { class: 'login-field' }, ['div', { class: 'login-box' }, ['input', { id: 'username', type: 'text' }]]],
           ['div', { class: 'login-field' }, ['div', { class: opts.refused ? 'login-box is-bad' : 'login-box' },
             ['div', { class: 'pwd-box' }, ['input', { id: 'password', type: 'password' }]]]],
           ['button', { class: 'login-btn', type: 'submit' }, ['span', { class: 'btn-label' }, 'Sign in'],
@@ -31,7 +33,10 @@ doc.body.appendChild(build(doc, ['main', {},
             ['span', { class: 'btn-hold', 'aria-hidden': 'true' }, 'Opening your library…']],
           ['p', { class: 'sr-only', id: 'login-said', role: 'status' }]]]]]]));
 doc.getElementById('login-down').hidden = true;
-const refused = doc.querySelector('.login-msg:not(#login-down)');
+doc.getElementById('login-empty').hidden = true;
+doc.getElementById('username').value = opts.username === undefined ? 'rosa' : opts.username;
+doc.getElementById('password').value = opts.password === undefined ? 'secret' : opts.password;
+const refused = doc.querySelector('.login-msg:not(#login-down):not(#login-empty)');
 if (refused) refused.hidden = false;
 
 // Layout as the browser would give it: a shown line pushes the form down and the centred card up.
@@ -104,6 +109,13 @@ if (scenario === 'offlineTwice') {
   frame();
   out.again = line() !== first && line().textContent === first.textContent && !doc.getElementById('login-down').hidden;
   out.focused = doc.activeElement.id;
+}
+if (scenario === 'empty') {
+  out.sent = submit();
+  out.line = !doc.getElementById('login-empty').hidden;
+  out.focused = doc.activeElement && doc.activeElement.id;
+  out.busy = form.hasAttribute('data-busy');
+  out.flag = store.has('mm.arrive');
 }
 if (scenario === 'hold') {
   submit();

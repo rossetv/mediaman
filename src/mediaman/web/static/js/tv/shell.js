@@ -7,8 +7,9 @@
  * browser below the floor, or an app that throws MAX_ERRORS times, leaves tv.js as it is.
  *
  * For the other files of static/js/tv/:
- *   TV.screen.add(name, {draw(el, args), back(), key(action, e), leave(el), scroll(dir)})
+ *   TV.screen.add(name, {draw(el, args), back(), key(action, e), leave(el), scroll(dir), alone})
  *       draw fills the screen's element; back() and key() return true where they used the press.
+ *       alone: true keeps the focus off the top bar, whose tabs and avatar hide while it is up.
  *       scroll(dir), where a screen has it, moves it a step up (-1) or down (1) without the focus, for
  *       a pointer resting at the top or foot, and returns false where it could not; elsewhere that
  *       moves the focus as Up or Down does.
@@ -39,6 +40,7 @@
   var KEPT_ROUTE = 'mm-tv-route';  // the screens open as the page reloads, used within RESTORE_MS
   var RESTORE_MS = 60000;
   var DUR_MS = 250;                // as long as tv-app.css's slowest move
+  var FADE_MS = 100;               // as long as tv-app.css's fade of a screen going
   var WHEEL_MS = 260;              // one step per notch, so that a trackpad does not fly
   var STILL_MS = 3000;             // the pointer hides after this long still
   var REST_MS = 400;               // the pointer rests this long on a row's arrow, or a screen's top or foot, before it scrolls
@@ -70,11 +72,7 @@
     };
   };
 
-  TV.esc = function (text) {
-    return String(text === null || text === undefined ? '' : text).replace(/[&<>"']/g, function (c) {
-      return '&#' + c.charCodeAt(0) + ';';
-    });
-  };
+  TV.esc = window.MMTV && window.MMTV.esc;
 
   var root = document.documentElement;
   var app = document.getElementById('tva');
@@ -131,15 +129,22 @@
   }
   function entry() { history.pushState({ mm: levels.length }, ''); }
 
-  function rescope() {
-    var top = topLevel();
+  /* `late`: the top bar says where the app is only once the screen going has faded. */
+  function rescope(late) {
+    var top = topLevel(), under = topScreen();
     // What a pointer rested on belongs to the level it was over.
     aim(null);
-    TV.focus.scope(top.layer ? [top.layer] : [bar, top.el]);
-    var name = topScreen() ? topScreen().name : '', count = 0;
+    // A screen `alone` keeps the focus off the top bar, whose tabs would leave it unanswered.
+    TV.focus.scope(top.layer ? [top.layer] : under && under.def.alone ? [top.el] : [bar, top.el]);
+    clearTimeout(barTimer);
+    if (late) barTimer = setTimeout(TV.safe(lightBar), FADE_MS); else lightBar();
+  }
+  var barTimer = null;
+  function lightBar() {
+    var under = topScreen(), name = under ? under.name : '', count = 0;
     for (var i = 0; i < levels.length; i++) if (!levels[i].layer) count += 1;
     // A pointer is shown Back only where it goes back a level, not where it asks to leave.
-    bar.className = count > 1 ? 'tva-bar' : 'tva-bar is-root';
+    bar.className = 'tva-bar' + (count > 1 ? '' : ' is-root') + (under && under.def.alone ? ' is-alone' : '');
     tab('tva-home', name === 'home');
     tab('tva-search', name === 'search');
   }
@@ -185,7 +190,7 @@
     if (el.className === 'tv-scr is-in') {
       void el.offsetWidth;
       el.className = 'tv-scr';
-      // The screen under fades first, so that the two are never seen through each other.
+      // The screen under fades fast as this one comes, so that the two are hardly seen through each other.
       if (under) under.el.className = 'tv-scr is-going';
     }
     if (under) {
@@ -219,12 +224,12 @@
     if (now || !levels.length) return;
     var back = topScreen();
     if (back && back.el.className !== 'tv-scr') {
-      // It fades in only once the one going has faded, as on a push: never both at once.
+      // It fades in from nothing as the one going fades, as on a push.
       back.el.className = 'tv-scr is-hid';
       void back.el.offsetWidth;
       back.el.className = 'tv-scr is-back';
     }
-    rescope();
+    rescope(true);
     // Back under a pointer, the focus returns without sliding its row, as a pointer moves it.
     if (gone.was) TV.focus.to(gone.was, pointing ? 'pointer' : 'key');
     TV.focus.settle();

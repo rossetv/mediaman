@@ -59,7 +59,8 @@
     if (track.title && track.title !== name) more.push(track.title);
     if (audio && CHANNELS[track.channels]) more.push(CHANNELS[track.channels]);
     if (track.forced) more.push('Forced');
-    if (track.hearing_impaired) more.push('For the deaf and hard of hearing');
+    // Short enough to fit the column's line beside a title and Forced.
+    if (track.hearing_impaired) more.push('Hard of hearing');
     if (track.commentary) more.push('Commentary');
     return [name, more.join(' · ')];
   }

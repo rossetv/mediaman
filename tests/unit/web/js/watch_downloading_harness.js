@@ -23,7 +23,7 @@ Node.prototype.remove = function () {
 
 const item = (title, over) => ({
   key: 'radarr:' + title, title, kind: 'movie', state: 'downloading', percent: 40, minutes_left: 14, line: '', held: false,
-  ready_seconds: null, ref: 'tmdb-movie-' + title.length, href: '/watch#title=tmdb-movie-' + title.length,
+  ready_seconds: null, mine: true, ref: 'tmdb-movie-' + title.length, href: '/watch#title=tmdb-movie-' + title.length,
   poster_url: '/api/poster/1', art_url: '', ...over,
 });
 const ready = (title, seconds = 60, over) => item(title, { state: 'ready', percent: 100, minutes_left: null, ready_seconds: seconds, ...over });
@@ -143,6 +143,16 @@ const scenarios = {
     ])]);
     await p.step(10);
     return Object.fromEntries(p.cards().map((t) => [t, p.line(t)]));
+  },
+  // Only what this person asked for, as the row's heading says; with none of theirs, its slim
+  // card says so rather than that nothing downloads.
+  async ownOnly() {
+    const p = load([answer([item('Mine'), item('Theirs', { mine: false }), item('Unmarked', { mine: undefined })]), answer([item('Theirs', { mine: false })])], { setUp: true });
+    await p.step(10);
+    const out = { cards: p.cards(), heading: p.heading(), label: p.slot.querySelector('.dlx__mine').textContent };
+    await p.step(6000);
+    out.none = p.slot.querySelector('.dw--calm .dw__title').textContent;
+    return out;
   },
   async nothing() {
     const p = load([answer([])]);

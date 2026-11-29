@@ -171,7 +171,18 @@ html.is-grid-moving .card-tool { pointer-events: none; }
 .card-over__b[aria-pressed="true"]::before { background: var(--t1); }
 .card-over__b[aria-busy="true"] > .ico { transform: scaleY(.06); transition: transform var(--dur-fast) var(--ease-out) var(--dur); }
 
-.rate--lift { --rate-bg: var(--s2); position: absolute; z-index: 1; right: 5px; bottom: 5px; display: block; width: 44px; height: min(180px, 100% - 10px); max-width: none; }
+.rate--lift { --rate-bg: var(--s2); position: absolute; z-index: 1; right: 5px; bottom: 5px; display: block; width: 54px; height: min(186px, 100% - 10px); max-width: none; }
+/* In the top layer, where watch/card-tools.js places it by its thumb, kept this far from the screen's edges. */
+.rate--lift[popover] {
+  position: fixed;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  background: none;
+  color: inherit;
+  scroll-margin: max(8px, env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
+}
 .rate--lift .rate__set {
   --gap: 0px;
   position: absolute;
@@ -181,19 +192,20 @@ html.is-grid-moving .card-tool { pointer-events: none; }
   width: auto;
   padding: 4px;
   border-color: var(--hair-strong);
-  border-radius: 22px;
+  border-radius: 27px;
   background: color-mix(in srgb, var(--s2) 92%, transparent);
   -webkit-backdrop-filter: blur(14px) saturate(1.5);
   backdrop-filter: blur(14px) saturate(1.5);
   box-shadow: var(--shadow-card);
-  clip-path: inset(100% 0 0 round 22px);
+  opacity: 0;
   visibility: hidden;
-  transition: clip-path var(--dur) var(--ease-out), visibility 0s var(--dur);
+  /* It grows out of its thumb, and goes back into it quicker than it came. */
+  transform: scale(.5);
+  transform-origin: var(--ox, 50%) var(--oy, 100%);
+  transition: opacity var(--dur-fast) var(--ease-exit), transform var(--dur-fast) var(--ease-exit), visibility 0s var(--dur-fast);
 }
-.rate--lift.is-open .rate__set { clip-path: inset(0 round 22px); visibility: visible; transition: clip-path var(--dur-spring) var(--ease-spring, var(--ease-out)), visibility 0s; }
-/* Past its edges, for the ring and the sparks. */
-.rate--lift.is-open .rate__set:has(.pop) { clip-path: inset(-30px round 22px); transition: none; }
-.rate--lift .rate__b { flex: 1; width: auto; min-height: 0; height: auto; border-radius: 18px; }
+.rate--lift.is-open .rate__set { opacity: 1; visibility: visible; transform: none; transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-slow) var(--ease-pop), visibility 0s; }
+.rate--lift .rate__b { flex: 1; width: auto; min-height: 0; height: auto; border-radius: 22px; }
 .rate--lift .rate__b:nth-of-type(1) { --i: 3; }
 .rate--lift .rate__b:nth-of-type(2) { --i: 2; }
 .rate--lift .rate__b:nth-of-type(3) { --i: 1; }
@@ -214,7 +226,7 @@ html.is-grid-moving .card-tool { pointer-events: none; }
   right: 4px;
   top: 4px;
   height: calc((100% - 8px) / 4);
-  border-radius: 18px;
+  border-radius: 22px;
   background: var(--wash);
   opacity: 0;
   transform: translateY(calc(var(--at, 1) * 100%));
@@ -226,7 +238,7 @@ html.is-grid-moving .card-tool { pointer-events: none; }
 .rate__puck.is-down.is-double { --wash: var(--wash-0); }
 .rate--lift.has-at .rate__puck { opacity: 1; }
 /* Its content box is the room for the words of the name, which the query below measures in their own size. */
-.rate__name { position: absolute; right: calc(100% + 7px); top: 0; height: 100%; width: calc(100cqi - 62px); padding-inline: 8px; container-type: inline-size; font-size: 12px; pointer-events: none; }
+.rate__name { position: absolute; right: calc(100% + 7px); top: 0; height: 100%; width: calc(100cqi - 66px); padding-inline: 8px; container-type: inline-size; font-size: 12px; pointer-events: none; }
 .rate__name > span {
   position: absolute;
   right: 0;
@@ -259,7 +271,7 @@ html.is-grid-moving .card-tool { pointer-events: none; }
 }
 /* Beside the levels of a small poster, for the longest word of a name; of the smallest, for none. */
 @container (max-width: 132px) {
-  .card-over .rate__name { right: calc(100% + 3px); width: max(52px, 100cqi - 57px); padding-inline: clamp(2px, (100cqi - 100px) / 4, 8px); font-size: 11px; }
+  .card-over .rate__name { right: calc(100% + 3px); width: max(52px, 100cqi - 65px); padding-inline: clamp(2px, (100cqi - 100px) / 4, 8px); font-size: 11px; }
 }
 @container (max-width: 104px) {
   .card-over .rate__name { display: none; }
@@ -283,11 +295,11 @@ html.is-grid-moving .card-tool { pointer-events: none; }
   .card-tool::after { top: -10px; bottom: -10px; }
   .watch-row.has-lifted > .watch-row__head :is(.row-open, .space-row-link)::after { pointer-events: none; }
   /* Four of 44px. A short poster's stand past its top: in a row, which cuts them there, past its foot too. */
-  .card-over > .rate--lift { --h: max(184px, min(200px, 150cqi - 8px)); --top: calc(150cqi - var(--h) - 4px); right: 4px; top: var(--top); bottom: auto; width: 46px; height: var(--h); }
+  .card-over > .rate--lift { --h: max(186px, min(200px, 150cqi - 8px)); --top: calc(150cqi - var(--h) - 4px); right: 4px; top: var(--top); bottom: auto; height: var(--h); }
   .watch-row__scroll > .watch-card > .card-over > .rate--lift { --top: max(-5px, 150cqi - var(--h) - 4px); }
   .card-over .rate__b::after { content: ""; position: absolute; inset: 0 -5px; }
   .card-over .rate__b.pop.is-up.is-double::after { inset: auto; }
-  .card-over .rate__name { right: calc(100% + 4px); top: calc(7px - min(0px, var(--top))); width: max(min(50px, 100cqi - 57px), 100cqi - 62px); padding-inline: 0; font-size: clamp(11px, 10.2cqi, 13px); }
+  .card-over .rate__name { right: calc(100% + 4px); top: calc(7px - min(0px, var(--top))); width: max(min(50px, 100cqi - 65px), 100cqi - 70px); padding-inline: 0; font-size: clamp(11px, 10.2cqi, 13px); }
   .card-over .rate__name > span { position: static; display: block; translate: none; width: auto; max-width: none; padding-block: 0; background: none; box-shadow: none; text-align: left; font-weight: 700; line-height: 1.2; }
   /* Back only once the level's name over it has gone. */
   .watch-card__poster > .watch-badge { transition: opacity var(--dur-fast) var(--ease-out) var(--dur-fast); }
@@ -324,8 +336,10 @@ html.is-grid-moving .card-tool { pointer-events: none; }
   .card-barend > i { animation: bar-end calc(var(--dur) * 2.2) var(--ease-out) backwards; }
 }
 @media (prefers-reduced-motion: reduce) {
-  /* At once, so that the focus can go to a level. */
-  .rate--lift .rate__set { transition: none !important; }
+  /* At once, so that the focus can go to a level: it neither grows nor shrinks, but fades in and out whole. */
+  .rate--lift .rate__set { transition: none !important; opacity: 1; visibility: visible; transform: none; }
+  .rate--lift { opacity: 0; transition: opacity var(--dur-fast) linear !important; }
+  .rate--lift.is-open { opacity: 1; }
   .card-lights,
   .watch-badge--unwatched,
   .card-barend { display: none; }

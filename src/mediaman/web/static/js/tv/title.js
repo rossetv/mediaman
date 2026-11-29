@@ -65,10 +65,12 @@
     return made;
   }
 
-  /* The screen's content, moved up just enough to show the focused row whole. */
+  /* The screen's content, moved up just enough to show the focused row whole; a veil over it, under
+     the top bar, hides what has moved up there. */
   function Page(el) {
     this.y = 0;
     this.node = el.appendChild(node('div', 'tvt-page'));
+    el.appendChild(node('div', 'tvt-veil'));
   }
   Page.prototype.reach = function (section) {
     var y = this.y;
@@ -149,7 +151,8 @@
     wake(track, at);
   }
 
-  /* A card: a picture of `shape` ('poster', 'wide' or 'face'), loaded when near the focus. */
+  /* A card: a picture of `shape` ('poster', 'wide' or 'face'), loaded when near the focus. Where
+     there is no picture, `alt` stands in its place, and the line under it saying the same goes. */
   function card(track, shape, src, alt, cap, sub, go) {
     var made = track.appendChild(node('button', 'tvt-card is-' + shape));
     made.setAttribute('type', 'button');
@@ -158,16 +161,13 @@
     pic.appendChild(node('span', 'tvt-ph', alt));
     made.mmPic = pic;
     made.mmSrc = usable(src);
-    made.appendChild(node('span', 'tvt-cap', cap));
-    if (sub) made.appendChild(node('span', 'tvt-sub', sub));
+    if (!made.mmSrc) pic.classList.add('is-none');
+    var said = made.appendChild(node('span', 'tvt-cap', cap));
+    var more = sub ? made.appendChild(node('span', 'tvt-sub', sub)) : null;
+    var same = alt === cap ? said : alt === sub ? more : null;
+    if (same) same.classList.add('is-same');
     made.onclick = TV.safe(go);
     return made;
-  }
-
-  function initials(name) {
-    var words = String(name || '').split(/\s+/), out = '';
-    for (var i = 0; i < words.length && out.length < 2; i++) if (words[i]) out += words[i].charAt(0).toUpperCase();
-    return out;
   }
 
   /* A title's card, opening it. */
@@ -212,7 +212,7 @@
 
   TV.detail = {
     node: node, button: button, Page: Page, strip: strip, ready: ready, card: card, titleCard: titleCard,
-    initials: initials, show: show, usable: usable, unplaced: unplaced, trouble: trouble, failed: failed,
+    show: show, usable: usable, unplaced: unplaced, trouble: trouble, failed: failed,
     plural: plural,
   };
 
@@ -296,6 +296,7 @@
     head.appendChild(facts(d));
     if (d.overview) head.appendChild(node('p', 'tvt-ov', d.overview));
     s.note = head.appendChild(node('p', 'tvt-note'));
+    s.note.setAttribute('role', 'status');
     s.btns = TV.focus.row(head.appendChild(node('div', 'tvt-btns')), { onFocus: function () { s.page.reach(null); } });
 
     var low = s.page.node.appendChild(node('div', 'tvt-low'));
@@ -429,9 +430,21 @@
 
   /* ── seasons and episodes ── */
 
+  /* A show's seasons as tabs over its episodes; one season alone needs no tab, only its heading. */
   function seasons(s, low, shown, d) {
-    var section = low.appendChild(node('section', 'tvt-sec is-tabs'));
-    var tabs = TV.focus.row(section.appendChild(node('div', 'tvt-strip')).appendChild(node('div', 'tvt-track tvt-tabs')), {
+    s.tabs = null;
+    s.season = null;
+    var picked = shown[0], at = 0;
+    for (var i = 0; i < shown.length; i++) if (shown[i].selected) { picked = shown[i]; at = i; }
+    if (shown.length > 1) tabsOf(s, low, shown, at);
+    s.eps = strip(s.page, low, '', 'is-eps');
+    s.seasons[picked.number] = d.episodes || [];
+    choose(s, picked);
+  }
+
+  function tabsOf(s, low, shown, at) {
+    var holder = low.appendChild(node('section', 'tvt-sec is-tabs')).appendChild(node('div', 'tvt-strip'));
+    var tabs = TV.focus.row(holder.appendChild(node('div', 'tvt-track tvt-tabs')), {
       onFocus: function (item, at, how) {
         s.page.reach(s.eps.section);
         slide(tabs, item, how);
@@ -440,17 +453,25 @@
       },
     });
     s.tabs = tabs;
-    s.season = null;
-    var picked = shown[0], at = 0;
     for (var i = 0; i < shown.length; i++) {
       var tab = button(tabs, shown[i].name || (shown[i].number ? 'Season ' + shown[i].number : 'Specials'), '', chooser(s, shown[i]), shown[i].watched ? 'tvt-tab is-seen' : 'tvt-tab');
       tab.mmNumber = shown[i].number;
-      if (shown[i].selected) { picked = shown[i]; at = i; }
     }
+    // A pointer pages the tabs as it does a row of cards.
+    tabs.mmPager = TV.rows.pager(holder, tabs, function () { return spread(tabs); }, function () {});
+    tabs.mmPager.shift(0);
     if (at > 0) slide(tabs, tabs.children[at], 'key');
-    s.eps = strip(s.page, low, '', 'is-eps');
-    s.seasons[picked.number] = d.episodes || [];
-    choose(s, picked);
+  }
+
+  /* [the mean step from tab to tab, and what is left for the last], so that a page of tabs, which
+     differ in width, ends where the last one does. */
+  function spread(track) {
+    var tabs = track.children, n = tabs.length;
+    if (!n) return [0, 0];
+    var first = tabs[0].offsetLeft || 0, last = tabs[n - 1];
+    var whole = (last.offsetLeft || 0) + (last.offsetWidth || 0) - first;
+    var step = n > 1 ? ((last.offsetLeft || 0) - first) / (n - 1) : whole;
+    return [step, whole - (n - 1) * step];
   }
 
   function chooser(s, season) {
@@ -460,7 +481,7 @@
   function choose(s, season) {
     if (!season || s.season === season.number) return;
     s.season = season.number;
-    var tabs = s.tabs.children;
+    var tabs = s.tabs ? s.tabs.children : [];
     for (var i = 0; i < tabs.length; i++) tabs[i].classList[tabs[i].mmNumber === season.number ? 'add' : 'remove']('is-on');
     var heading = s.eps.section.querySelector('.tvt-h') || s.eps.section.insertBefore(node('h2', 'tvt-h'), s.eps.section.firstChild);
     heading.textContent = (season.name || 'Season ' + season.number) + (season.episode_count ? ' · ' + plural(season.episode_count, 'episode', 'episodes') : '');
@@ -468,6 +489,8 @@
     else {
       s.eps.track.textContent = '';
       s.eps.track.appendChild(node('p', 'tvt-wait', 'Loading the episodes…'));
+      // The last season's row may have been slid along: the words stand at its start.
+      ready(s.eps.track, 0);
       TV.api.get('app/title/' + encodeURIComponent(s.args.ref) + '/season/' + season.number, function (status, got) {
         if (s.gone || s.season !== season.number) return;
         if (status === 200 && got.ok !== false) {
@@ -500,7 +523,7 @@
     var going = ep.state === 'in_progress';
     var said = going && ep.minutes_left ? minutes(ep.minutes_left) + ' left' : ep.watched ? 'Watched' : ep.minutes ? minutes(ep.minutes) : '';
     var label = (ep.number !== null && ep.number !== undefined ? 'E' + ep.number : 'Special') + (said ? ' · ' + said : '');
-    var made = card(track, 'wide', ep.thumb_url, label, ep.title || label, label, function () {
+    var made = card(track, 'wide', ep.thumb_url, label, ep.title || label, ep.title ? label : '', function () {
       if (ep.key) play(s, String(ep.key), going ? null : 0);
     });
     if (ep.watched) made.mmPic.appendChild(node('span', 'tvt-tick'));
@@ -523,7 +546,7 @@
   }
 
   function face(track, who) {
-    return card(track, 'face', who.profile || who.profile_url, initials(who.name), who.name, who.character, function () {
+    return card(track, 'face', who.profile || who.profile_url, window.MMTV.initials(who.name, 2), who.name, who.character, function () {
       TV.screen.push('person', { id: who.person_id, name: who.name });
     });
   }
@@ -670,8 +693,8 @@
           for (var i = s.leaving.length - 1; i >= 0; i--) if (s.leaving[i] === item) s.leaving.splice(i, 1);
           s.undo = got.undo ? item : null;
           s.kept = { season: item.season, days: days };
-          TV.toast('Kept for ' + days + ' days.');
-          if (!s.gone) actions(s);
+          // The title's note says so where it is still on screen.
+          if (s.gone) TV.toast('Kept for ' + days + ' days.'); else actions(s);
           return;
         }
         TV.toast(status === 409 ? 'It was kept already.' : status === 404 ? 'It is not leaving any more.'

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from tests.helpers.node_batch import run_node
+from tests.unit.web._css import style
 
 HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
 
@@ -132,3 +133,8 @@ def test_back_comes_to_the_field_first_and_search_opens_again_on_the_last_words(
     assert out["left"] == "home"
     assert out["again"] == {"value": "abc", "rows": ["In your library", "Not in your library"]}
     assert out["other"] == ""
+
+
+def test_a_result_with_no_poster_or_a_broken_one_shows_its_title_once() -> None:
+    assert _run("noPicture") == [True, True, False]
+    assert style(".tv-sc-pic.is-none ~ .tv-sc-t", "tv-search.css")["visibility"] == "hidden"
