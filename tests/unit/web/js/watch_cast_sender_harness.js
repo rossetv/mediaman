@@ -405,7 +405,7 @@ const scenarios = {
   async signIn() {
     const out = {};
     for (const kind of ['player', 'keeper']) {
-      for (const signedIn of [false, true]) {
+      for (const [label, signedIn, search] of [['out', false, '?out=1'], ['in', true, '?out=1'], ['expired', false, '?next=%2F']]) {
         const w = world();
         const first = await casting(w);
         first.play.keep({ quality: 'low' });
@@ -415,11 +415,11 @@ const scenarios = {
         const before = Object.keys(w.storage).length;
         const local = { removeItem: (k) => { delete w.storage[k]; } };
         const document = { getElementById: (id) => (id === 'tv-remote' && signedIn ? {} : null) };
-        vm.runInNewContext(fs.readFileSync(path.join(JS, 'signed-out.js'), 'utf8'), { window: { document, sessionStorage: local, localStorage: local } });
+        vm.runInNewContext(fs.readFileSync(path.join(JS, 'signed-out.js'), 'utf8'), { window: { document, location: { search }, sessionStorage: local, localStorage: local } });
         if (Object.keys(w.storage).length !== before) page.listeners.storage({ key: RECORD, newValue: null });
         const posts = places(page);
         await w.clock.advance(6000);
-        out[kind + (signedIn ? ' in' : ' out')] = { stored: Object.keys(w.storage).length, gone: first.gone, ended: w.tv.ended, posts, now: !!page.sender.now() };
+        out[kind + ' ' + label] = { stored: Object.keys(w.storage).length, gone: first.gone, ended: w.tv.ended, posts, now: !!page.sender.now() };
       }
     }
     return out;
