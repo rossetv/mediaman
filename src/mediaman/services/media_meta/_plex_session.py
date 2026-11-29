@@ -4,16 +4,13 @@ from __future__ import annotations
 
 import logging as _logging
 import re as _re
-import sys as _sys
 from typing import Any
 
 import requests as http_requests
 
 from mediaman.services.infra import (
     SafeHTTPError,
-)
-from mediaman.services.infra import (
-    resolve_safe_outbound_url as _resolve_safe_outbound_url_default,
+    resolve_safe_outbound_url,
 )
 
 # rationale: pin is not re-exported via mediaman.services.infra — the DNS-pinning
@@ -23,37 +20,19 @@ from mediaman.services.infra.http import pin
 
 _logger = _logging.getLogger(__name__)
 
-# Name of the parent module — used to look up the potentially-monkeypatched
-# ``resolve_safe_outbound_url`` at call time so test fixtures that patch
-# ``mediaman.services.media_meta.plex.resolve_safe_outbound_url`` continue
-# to work even though this class lives in a sub-module.
-_PLEX_MODULE_NAME = "mediaman.services.media_meta.plex"
-
 
 def _resolve_safe_outbound_url(
     url: str,
     *,
     allowed_hosts: frozenset[str] | None = None,
 ) -> tuple[bool, str | None, tuple[str, ...] | None]:
-    """Call resolve_safe_outbound_url through the parent plex module's namespace when it is
-    imported.
-
-    Tests that monkeypatch plex.resolve_safe_outbound_url then affect this path without
-    a circular import. allowed_hosts of None means deny-list-only validation.
-    """
-    plex_mod = _sys.modules.get(_PLEX_MODULE_NAME)
-    fn = (
-        getattr(plex_mod, "resolve_safe_outbound_url", _resolve_safe_outbound_url_default)
-        if plex_mod is not None
-        else _resolve_safe_outbound_url_default
-    )
+    """Run the SSRF guard on *url*; an ``allowed_hosts`` of None means deny-list only."""
     # Preserve compatibility with monkeypatches that take ``url`` only:
     # only thread ``allowed_hosts`` through when the caller actually
-    # supplied a set. A ``None`` allowlist is the deny-list-only default
-    # and equivalent to omitting the kwarg.
+    # supplied a set.
     if allowed_hosts is None:
-        return fn(url)
-    return fn(url, allowed_hosts=allowed_hosts)
+        return resolve_safe_outbound_url(url)
+    return resolve_safe_outbound_url(url, allowed_hosts=allowed_hosts)
 
 
 # Matches X-Plex-Token query parameter values so they can be redacted from
