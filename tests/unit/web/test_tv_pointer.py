@@ -88,10 +88,10 @@ def test_a_row_stays_still_under_a_pointer_and_its_arrows_page_it_rested_on_or_c
     assert out["clicked"]["x"] == "translateX(-1608px)" and out["errors"] == []
 
 
-def test_a_pointer_resting_at_the_foot_or_top_of_home_scrolls_it_a_row_leaving_the_focus() -> None:
+def test_a_pointer_resting_at_the_foot_or_top_of_home_scrolls_it_a_row_the_focus_kept_in_sight() -> None:
     out = _run("edges")
     assert out["soon"] == "tvh"
-    assert out["down"] == {"deep": "tvh is-deep", "focused": "c1"}
+    assert out["down"] == {"deep": "tvh is-deep", "focused": "d1"}
     assert (out["still"], out["up"], out["focused"], out["errors"]) == (
         "tvh is-deep",
         "tvh",
@@ -140,3 +140,34 @@ def test_a_titles_arrows_sit_over_its_pictures_and_show_only_in_pointer_mode() -
     assert style(".tvt-strip", "tv-title.css")["position"] == "relative"
     shown = style("html.tv-ptr .tvt-strip.can-r .tvr-pg-r", "tv-title.css")
     assert shown["visibility"] == "inherit"
+
+
+def test_a_row_rested_on_pages_no_further_once_back_opens_a_dialog_over_it() -> None:
+    out = _run("restBehind")
+    assert out["paged"] == "translateX(-1608px)" and out["dialog"] == 1
+    # Neither the rest under way nor a drift back onto the arrow pages it behind the dialog.
+    assert (out["behind"], out["drifted"], out["errors"]) == (out["paged"], out["paged"], [])
+
+
+def test_a_screen_closed_by_back_leaves_its_rested_row_where_it_was() -> None:
+    out = _run("restPopped")
+    assert out["paged"] == "translateX(-1648px)"
+    assert (out["top"], out["x"], out["errors"]) == ("home", out["paged"], [])
+
+
+def test_a_rest_at_homes_foot_brings_a_focus_it_hides_to_the_row_in_view_nearest_across() -> None:
+    out = _run("edgeFocus")
+    assert out["before"] == "c2"
+    assert out["rested"] == {"deep": "tvh is-deep", "focused": "f3"}
+    # The pointer hidden, the next arrow moves on in the row in view, and Home stays down.
+    assert out["keyed"] == {"deep": "tvh is-deep", "focused": "f4"} and out["errors"] == []
+
+
+def test_a_dialog_closed_under_a_pointer_gives_the_focus_back_with_nothing_sliding() -> None:
+    out = _run("dialogBack")
+    assert out["before"] == {"focused": "f6", "x": "", "deep": "tvh"}
+    assert out["after"] == out["before"] and out["errors"] == []
+
+
+def test_a_pointer_resting_at_the_top_stops_once_the_focus_can_go_no_higher() -> None:
+    assert _run("edgeStops") == {"focused": "tva-home", "tries": 2, "errors": []}

@@ -133,6 +133,8 @@
 
   function rescope() {
     var top = topLevel();
+    // What a pointer rested on belongs to the level it was over.
+    aim(null);
     TV.focus.scope(top.layer ? [top.layer] : [bar, top.el]);
     var name = topScreen() ? topScreen().name : '', count = 0;
     for (var i = 0; i < levels.length; i++) if (!levels[i].layer) count += 1;
@@ -223,7 +225,8 @@
       back.el.className = 'tv-scr is-back';
     }
     rescope();
-    if (gone.was) TV.focus.to(gone.was);
+    // Back under a pointer, the focus returns without sliding its row, as a pointer moves it.
+    if (gone.was) TV.focus.to(gone.was, pointing ? 'pointer' : 'key');
     TV.focus.settle();
     if (gone.then) gone.then();
   }
@@ -425,8 +428,9 @@
       // Over a dialog or a panel, the top and foot are the screen's under it: they do nothing.
       if (!top || top.layer) return false;
       if (top.def.scroll) return top.def.scroll(dir);
-      TV.focus.press(dir > 0 ? 'down' : 'up');
-      return true;
+      var was = TV.focus.current();
+      TV.focus.move(dir > 0 ? 'down' : 'up');
+      return TV.focus.current() !== was;
     };
   }
   var upward = scroller(-1), downward = scroller(1);
@@ -446,7 +450,9 @@
     if (act) aimTimer = setTimeout(again, REST_MS);
   }
   var again = TV.safe(function () {
-    if (aimed && aimed() !== false) aimTimer = setTimeout(again, REPEAT_MS);
+    var top = topLevel();
+    // A dialog or panel over the screen holds what is under it still.
+    if (aimed && !(top && top.layer) && aimed() !== false) aimTimer = setTimeout(again, REPEAT_MS);
     // With nothing further to go, a later move there may try again.
     else aimed = null;
   });
