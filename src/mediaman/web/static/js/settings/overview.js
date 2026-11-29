@@ -118,6 +118,8 @@
         { bg: 'var(--purple)',        label: 'Anime',    val: s.anime_label,  pct: s.anime_pct  },
       ];
       if (s.other_bytes) legend.push({ bg: 'rgba(255,255,255,.3)', label: 'Other', val: s.other_label, pct: s.other_pct });
+      // Types that add up to more than is used are drawn to fit it: their shares are not real.
+      var shares = !(s.movies_bytes + s.tv_bytes + s.anime_bytes > s.used_bytes);
       legend.forEach(function (item) {
         var row = document.createElement('span');
         var dot = document.createElement('span');
@@ -126,7 +128,7 @@
         row.appendChild(dot);
         row.appendChild(document.createTextNode(item.label + ' '));
         var b = document.createElement('b');
-        b.textContent = item.val + ' (' + item.pct + '%)';
+        b.textContent = shares ? item.val + ' (' + item.pct + '%)' : item.val;
         row.appendChild(b);
         chips.appendChild(row);
       });

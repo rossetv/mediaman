@@ -2832,13 +2832,14 @@ const scenarios = {
   },
   // The storage legend, with and without anything outside the libraries.
   async storageLegend() {
-    const legend = async (otherBytes) => {
+    const legend = async (otherBytes, bytes) => {
       const h = build();
       ['ov-storage-bar', 'ov-storage-chips', 'ov-storage-big'].forEach((id) => h.add('div', { id }));
       const storage = {
         used: '3 TB', total: '8 TB', free: '5 TB', total_bytes: 8,
         movies_label: '2 TB', movies_pct: 25, tv_label: '1 TB', tv_pct: 12.5, anime_label: '0 B', anime_pct: 0,
         other_bytes: otherBytes, other_label: otherBytes ? '10 GB' : '0 B', other_pct: otherBytes ? 0.1 : 0,
+        ...bytes,
       };
       h.ctx.MM.api = { get: () => Promise.resolve({ storage }) };
       h.load('settings/overview.js');
@@ -2846,7 +2847,11 @@ const scenarios = {
       await h.flush();
       return h.doc.getElementById('ov-storage-chips').children.map((c) => c.textContent);
     };
-    return { none: await legend(0), some: await legend(10) };
+    const counted = { used_bytes: 3, movies_bytes: 2, tv_bytes: 1, anime_bytes: 0 };
+    return {
+      none: await legend(0), some: await legend(10),
+      counted: await legend(0, counted), overCounted: await legend(0, { ...counted, tv_bytes: 4 }),
+    };
   },
 };
 
