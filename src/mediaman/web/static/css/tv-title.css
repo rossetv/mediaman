@@ -141,6 +141,14 @@
 .tvt-words .tvt-ov { -webkit-line-clamp: 2; max-height: 84px; }
 .tvt-who + .tvt-low { margin-top: 50px; }
 
+/* ── a pointer: Home's arrows (tv-rows.css) at the ends of a row of cards, as tall as its pictures ── */
+
+.tvt-strip { position: relative; }
+.tva .tvt-strip .tvr-pg { top: 24px; height: 354px; }
+.tva .is-eps .tvr-pg { height: 236px; }
+.tva .is-cast .tvr-pg { height: 180px; }
+html.tv-ptr .tvt-strip.can-l .tvr-pg-l, html.tv-ptr .tvt-strip.can-r .tvr-pg-r { opacity: 1; visibility: inherit; }
+
 @-webkit-keyframes tvt-rise { from { opacity: 0; -webkit-transform: translateY(24px); } to { opacity: 1; -webkit-transform: none; } }
 @keyframes tvt-rise { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
 @-webkit-keyframes tvt-breathe { from { opacity: .5; } to { opacity: 1; } }

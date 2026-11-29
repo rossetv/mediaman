@@ -172,8 +172,8 @@
       whoEl = el.appendChild(element('div', 'tvp-who'));
       whoCold = Boolean(args.cold);
       paintMe();
-      // Before the first poll there is nothing to say: decide() comes within the same task.
-      if (args.cold && !seen) return;
+      // Before the first poll there is nothing to say: the poll's decide() draws it.
+      if (args.cold && !seen) { waiting = true; return; }
       if (known) fillWho(whoEl, people());
       refreshWho();
     },
