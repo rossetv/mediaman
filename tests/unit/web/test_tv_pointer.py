@@ -66,6 +66,20 @@ def test_the_first_pointer_use_shows_a_tip_once_in_the_tvs_own_words(agent, word
     assert (out["dismissed"], out["again"], out["kept"]) == ([], [], "1")
 
 
+@pytest.mark.parametrize("how", ["click", "screen", "film"])
+def test_the_tip_goes_with_a_click_anywhere_a_new_screen_or_a_film(how) -> None:
+    out = _run("tipGoes", how)
+    assert out["shown"] == 1 and out["left"] == 0 and out["errors"] == []
+
+
+def test_a_card_a_pointer_focuses_moves_its_row_only_once_part_of_it_lies_off_the_stage() -> None:
+    out = _run("rowEdge")
+    assert out["whole"] == "" and out["errors"] == []
+    # The seventh card ends at 1848 of the 1728 the stage shows: the row slides 120, no more.
+    assert out["cut"]["x"] == "translateX(-120px)"
+    assert out["back"] == "translateX(0px)"
+
+
 def test_an_arrow_key_puts_the_tip_away() -> None:
     assert _run("tipKey") == 0
 

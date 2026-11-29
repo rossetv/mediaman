@@ -4064,6 +4064,24 @@ const POINTER = {
     t.hover(body, 40, 500);
     return { before, shown, dismissed, again: tip(), kept: t.store['mm-tv-tip'] };
   },
+  // The tip goes with a click anywhere, with the app going under a film, and does not come in a film.
+  async tipGoes(how) {
+    const t = await opened();
+    const tips = () => t.appDoc.querySelectorAll('.tvx-tip').length;
+    t.hover(t.appDoc.body, 10, 500);
+    t.hover(t.appDoc.body, 20, 500);
+    const shown = tips();
+    if (how === 'click') {
+      (t.win.document.on.mousedown || []).forEach((fn) => fn({ target: t.appDoc.getElementById('h3') }));
+    } else if (how === 'film') {
+      t.now = film();
+      await t.step(1500);
+    } else {
+      t.appDoc.getElementById('h2').click();
+    }
+    await t.step(300);
+    return { shown, left: tips(), errors: t.errors };
+  },
   // An arrow key puts the tip away.
   async tipKey() {
     const t = await opened();
@@ -4098,6 +4116,23 @@ const POINTER = {
     const off = { focused: t.focusedRef(), x: at().x };
     films.querySelector('.tvr-pg-l').click();
     return { start, hovered, soon, rested, twice, off, clicked: at(), errors: t.errors };
+  },
+  // A card a pointer focuses stays where it is while whole, and the row moves just far enough once part of it lies outside the stage.
+  async rowEdge() {
+    const t = await homeOpened();
+    const films = t.find('.tvr')[2];
+    const trk = films.querySelector('.tvr-trk');
+    const cards = trk.children;
+    const x = () => trk.style.transform;
+    t.hover(cards[5], 900, 600);
+    t.hover(cards[5], 901, 600);
+    const whole = x();
+    t.hover(cards[6], 1700, 600);
+    t.hover(cards[6], 1701, 600);
+    const cut = { x: x(), focused: t.focusedRef() };
+    t.hover(cards[0], 200, 600);
+    t.hover(cards[0], 201, 600);
+    return { whole, cut, back: x(), errors: t.errors };
   },
   // A pointer resting at the foot brings Home's next row up, and at the top takes it back, the focus where it was.
   async edges() {
@@ -4348,6 +4383,26 @@ Object.assign(APP, {
       slid: slid > 0, loading: track.textContent, x: track.mmPager.x, look: track.style.transform,
       arrows: /can-[lr]/.test(strip.className), tabArrows: doc.querySelectorAll('.is-tabs .tvr-pg').length,
     };
+  },
+  // The tabs paged by a pointer leave the season chosen; a click on one chooses it.
+  async titleTabsPaged() {
+    const t = await titled(SHOW(), 'show-5');
+    const doc = t.appDoc;
+    const tabs = doc.querySelectorAll('.tvt-tab');
+    tabs.forEach((tab, i) => Object.defineProperties(tab, { offsetLeft: { value: i * 1000 }, offsetWidth: { value: 900 } }));
+    const on = () => doc.querySelector('.tvt-tab.is-on').textContent;
+    t.win.TV.focus.to(tabs[0]);
+    await t.step(1000);
+    const before = on();
+    doc.querySelector('.is-tabs .tvr-pg-r').click();
+    await t.step(1500);
+    const paged = { on: on(), x: tabs[0].parentNode.mmPager.x, focused: t.win.TV.focus.current().textContent };
+    t.hover(tabs[1], 500, 400);
+    await t.step(1500);
+    const hovered = on();
+    tabs[1].click();
+    await t.step(300);
+    return { before, paged, hovered, clicked: on(), errors: t.errors };
   },
   // Episodes with no picture: the words in its place are not said again under it.
   async titleNoPicture() {
