@@ -248,6 +248,12 @@ const scenarios = {
     };
   },
 
+  async plexDown() {
+    const p = await page({ live: { sources: { plex: 'down', nzbget: 'ok', docker: 'ok' }, sessions: [] } });
+    await p.open();
+    return p.text('.act-say');
+  },
+
   async reduced() {
     const p = await page();
     await p.open();
