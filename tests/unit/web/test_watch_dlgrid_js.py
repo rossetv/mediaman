@@ -308,13 +308,10 @@ def test_it_asks_every_2_s_while_open_and_seen_and_stops_when_closed(out) -> Non
     assert run["closed"] == 0
 
 
-def test_with_nothing_downloading_the_row_stays_as_a_slim_card_that_opens_it(out) -> None:
+def test_with_nothing_downloading_the_row_is_not_there_whatever_is_coming_soon(out) -> None:
     run = out["slimRow"]
-    assert run["withSoon"]["cards"] == [["Nothing downloading", "2 coming soon"]]
-    assert (run["withSoon"]["href"], run["withSoon"]["opens"]) == ("/?dl=1", True)
-    assert run["opened"] == {"at": "/?dl=1", "open": True}
-    assert run["none"]["cards"] == [["Nothing downloading", ""]]
-    assert run["afterLast"]["cards"] == [["Nothing downloading", ""]]
+    for name in ("withSoon", "none", "afterLast"):
+        assert (run[name]["hidden"], run[name]["cards"]) == (True, []), name
 
 
 def test_in_an_outage_the_slim_row_never_says_nothing_downloads(out) -> None:
@@ -332,9 +329,7 @@ def test_a_tap_or_click_opens_it_with_no_ring_and_a_key_press_with_one(out) -> N
     assert run["linkKey"] == {"open": True, "on": "watch-dl-title", "quiet": False}
 
 
-def test_the_slim_row_learns_what_is_coming_soon_from_the_strip_without_asking_for_more(
-    out,
-) -> None:
+def test_the_row_asks_nothing_more_of_the_downloads_for_what_is_coming_soon(out) -> None:
     assert out["slimRow"]["asked"] == 0
 
 
@@ -716,6 +711,23 @@ def test_a_ready_card_gets_its_play_once_the_library_catches_up(out) -> None:
     assert run["late"] == {"play": True, "asks": 1}
 
 
+def test_a_ready_title_leaves_once_opened_and_stays_gone_after_a_reload(out) -> None:
+    got = out["readyOpened"]
+    assert (got["before"], got["after"], got["again"]) == (
+        ["Harbour", "Cinder"],
+        ["Cinder"],
+        ["Cinder"],
+    )
+
+
+def test_a_title_that_finishes_again_after_it_was_opened_is_ready_to_watch_again(out) -> None:
+    assert out["readyOpened"]["redone"] == ["Harbour", "Cinder"]
+
+
+def test_two_tabs_opening_different_titles_both_are_remembered(out) -> None:
+    assert out["readyOpened"]["kept"] == ["radarr:Cinder", "radarr:Harbour"]
+
+
 def test_a_ready_card_with_its_play_asks_no_more(out) -> None:
     assert out["readyPlayLate"]["after"] == 1
 
@@ -802,3 +814,7 @@ def test_a_long_name_cut_short_can_be_read_whole_by_pointer_or_tap(out) -> None:
     assert run["hover"].endswith("on the Northern Coast")
     assert (run["once"], run["twice"]) == (True, False)
     assert run["titled"] is False, "a card that opens its title opens it instead"
+
+
+def test_opened_from_the_profile_pane_the_address_leaves_the_pane(out) -> None:
+    assert out["fromProfile"] == {"at": "/?dl=1", "open": True}

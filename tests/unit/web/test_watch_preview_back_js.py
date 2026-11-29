@@ -24,6 +24,13 @@ def test_a_preview_opened_by_a_finger_takes_one_history_entry(out) -> None:
     assert (out["opened"]["open"], out["opened"]["entries"], out["opened"]["index"]) == (True, 2, 1)
 
 
+def test_the_tab_names_the_open_preview_and_goes_back_with_it(out) -> None:
+    tab = out["tabNamed"]
+    assert tab["open"]["named"]
+    assert tab["open"]["tab"] == tab["open"]["named"] + " · Mediaman"
+    assert tab["after"] == tab["before"]
+
+
 def test_back_closes_the_preview_and_stays_on_the_page(out) -> None:
     assert out["backClosesIt"] == {"entries": 2, "index": 0, "open": False, "url": "/watch"}
 

@@ -173,15 +173,15 @@ def test_such_a_release_is_not_held_while_nzbget_is_away_and_keeps_its_card_when
     assert (ready.key, ready.state, ready.title) == (before[0].key, "ready", strip.UNNAMED)
 
 
-def test_a_finished_one_is_ready_for_a_day_and_then_gone():
+def test_a_finished_one_is_ready_for_an_hour_and_then_gone():
     def items(seconds_ago):
         return collect(_data(recent=[_done("radarr:Ember Coast", seconds_ago)]), (), _NOW)
 
     [ready] = items(20)
-    assert (ready.state, ready.percent, ready.ready_seconds) == ("ready", 100, 24 * 3600 - 20)
-    [hours_on] = items(23 * 3600)
+    assert (ready.state, ready.percent, ready.ready_seconds) == ("ready", 100, 3600 - 20)
+    [hours_on] = items(59 * 60)
     assert hours_on.state == "ready"
-    assert items(24 * 3600) == []
+    assert items(3600) == []
 
 
 def test_a_finished_one_keeps_its_place_and_the_title_it_was_known_by():

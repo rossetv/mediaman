@@ -188,6 +188,15 @@ const scenarios = {
     await hold(h, 700);
     return state(h);
   },
+  async tabNamed() {
+    const h = load();
+    const before = String(h.doc.title);
+    await hold(h, 700);
+    const open = { tab: h.doc.title, named: h.pv().querySelector('.pv__title').textContent };
+    h.ctx.history.go(-1);
+    await h.pass(600);
+    return { before, open, after: String(h.doc.title) };
+  },
   async backClosesIt() {
     const h = load();
     await hold(h, 700);
