@@ -29,7 +29,7 @@ from mediaman.services.arr.state import (
 )
 from mediaman.services.downloads.download_format import extract_poster_url, next_movie_release
 from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.repository import asked
 from mediaman.web.repository import watch_library as lib
@@ -43,7 +43,7 @@ from mediaman.web.routes.watch.pages import movie_subtitle, poster_url, resumabl
 router = APIRouter()
 
 # The page asks again when it is come back to and, while something downloads, once a minute.
-_LIMITER = ActionRateLimiter(max_in_window=60, window_seconds=60)
+_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, key="actor")
 
 _LIMIT = 200
 # A file Plex does not list by then is not one the library will hold.

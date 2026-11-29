@@ -147,7 +147,7 @@ def _unticketed_save(client, conn) -> tuple[int, str]:
 
 
 def test_a_save_that_asks_for_the_password_first_takes_one_try(client, conn, monkeypatch) -> None:
-    monkeypatch.setattr(SETTINGS_WRITE_LIMITER, "_max_in_window", 3)
+    monkeypatch.setattr(SETTINGS_WRITE_LIMITER, "_max_attempts", 3)
     for _ in range(3):
         assert _unticketed_save(client, conn) == (403, "reauth_required")
         grant_recent_reauth(conn, client.cookies["session_token"], "admin")

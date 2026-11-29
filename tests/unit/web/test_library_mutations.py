@@ -1523,7 +1523,7 @@ class TestMediaKeepRateLimit:
         app = _app(app_factory, conn)
         client = authed_client(app, conn)
 
-        cap = _KEEP_LIMITER._max_in_window
+        cap = _KEEP_LIMITER._max_attempts
         for i in range(cap):
             r = client.post("/api/media/m1/keep", data={"duration": "forever"})
             assert r.status_code != 429, f"Rate limit fired early on iteration {i}"

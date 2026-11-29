@@ -352,14 +352,6 @@ def resume_state(conn: sqlite3.Connection, token_hash: str) -> dict[str, Any] | 
     return state if isinstance(state, dict) and state.get("play_id") == row[0] else None
 
 
-def resume_play(conn: sqlite3.Connection, token_hash: str) -> str | None:
-    """The play the TV holding the token may go on with after a restart."""
-    row = conn.execute(
-        "SELECT resume_play_id FROM tvs WHERE token_hash = ?", (token_hash,)
-    ).fetchone()
-    return row[0] if row is not None else None
-
-
 def mark_seen(conn: sqlite3.Connection, tv_id: int, now: datetime) -> None:
     with conn:
         conn.execute("UPDATE tvs SET last_seen_at = ? WHERE id = ?", (now.isoformat(), tv_id))

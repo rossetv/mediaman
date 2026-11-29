@@ -15,7 +15,7 @@ from mediaman.core.time import now_utc
 from mediaman.services import watch_catalog as catalog
 from mediaman.services.infra import disk_cache
 from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.watch_catalog import _arr, _library
 from mediaman.web.auth.session_store import create_session
 from mediaman.web.repository import asked, ratings
@@ -55,7 +55,7 @@ def _fresh(monkeypatch):
     monkeypatch.setattr(_library, "_tvdb", {})
     monkeypatch.setattr(_library, "_held", {})
     monkeypatch.setattr(asked, "_shown", {})
-    monkeypatch.setattr(asked_api, "_LIMITER", ActionRateLimiter(60, 60))
+    monkeypatch.setattr(asked_api, "_LIMITER", RateLimiter(60, 60, key="actor"))
     monkeypatch.setattr(TmdbClient, "from_db", classmethod(lambda *_a, **_k: _NoTmdb()))
     yield
     catalog.invalidate()
@@ -804,7 +804,7 @@ class TestOnce:
         assert _body(aoife) == {"ok": True, "items": [], "complete": True}
 
     def test_asking_too_often_is_refused(self, aoife, monkeypatch):
-        monkeypatch.setattr(asked_api, "_LIMITER", ActionRateLimiter(1, 60))
+        monkeypatch.setattr(asked_api, "_LIMITER", RateLimiter(1, 60, key="actor"))
 
         assert aoife.get("/api/watch/asked").status_code == 200
         assert aoife.get("/api/watch/asked").status_code == 429

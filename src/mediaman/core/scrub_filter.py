@@ -289,10 +289,12 @@ class AccessLogFilter(logging.Filter):
         return True
 
 
-#: The requests a TV, the health check and a stream make every second or so, by method and path.
+#: The requests a TV, the health check, a stream and an open page's downloads strip make
+#: over and over, by method and path.
 _ROUTINE_REQUEST_RE = re.compile(
     r"POST /api/tv/device/poll"
     r"|(?:GET|HEAD) /(?:healthz|api/tvs/[^/]+|api/cast/[^/]+/seg/[^/]+)"
+    r"|GET /api/downloads/strip"
 )
 
 

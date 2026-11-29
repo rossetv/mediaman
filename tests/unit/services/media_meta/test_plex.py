@@ -11,6 +11,7 @@ import requests as http_requests
 from plexapi.library import Library
 
 from mediaman.services.infra import SafeHTTPError, SSRFRefused
+from mediaman.services.media_meta import _plex_session as plex_session
 from mediaman.services.media_meta import plex as plex_module
 from mediaman.services.media_meta.plex import (
     PlexClient,
@@ -482,7 +483,7 @@ class TestSafePlexSession:
         """A URL that fails the SSRF guard must raise SafeHTTPError
         before any HTTP attempt."""
         monkeypatch.setattr(
-            plex_module,
+            plex_session,
             "resolve_safe_outbound_url",
             lambda url: (False, None, None),
         )
@@ -507,7 +508,7 @@ class TestSafePlexSession:
         X-Plex-Token into cloud metadata.
         """
         monkeypatch.setattr(
-            plex_module,
+            plex_session,
             "resolve_safe_outbound_url",
             lambda url: (True, "h.example", ("203.0.113.1",)),
         )
@@ -531,7 +532,7 @@ class TestSafePlexSession:
     def test_caps_oversize_response_via_content_length(self, monkeypatch):
         """A response with Content-Length > 16 MiB must be rejected."""
         monkeypatch.setattr(
-            plex_module,
+            plex_session,
             "resolve_safe_outbound_url",
             lambda url: (True, "h.example", ("203.0.113.1",)),
         )
@@ -551,7 +552,7 @@ class TestSafePlexSession:
     def test_caps_streamed_oversize_response(self, monkeypatch):
         """A server lying about / omitting Content-Length is still capped."""
         monkeypatch.setattr(
-            plex_module,
+            plex_session,
             "resolve_safe_outbound_url",
             lambda url: (True, "h.example", ("203.0.113.1",)),
         )
@@ -572,7 +573,7 @@ class TestSafePlexSession:
     def test_normalises_int_timeout_to_tuple(self, monkeypatch):
         """plexapi often passes a single int timeout — we coerce to (5, 30)."""
         monkeypatch.setattr(
-            plex_module,
+            plex_session,
             "resolve_safe_outbound_url",
             lambda url: (True, "h.example", ("203.0.113.1",)),
         )
@@ -595,7 +596,7 @@ class TestSafePlexSession:
     def test_honours_caller_supplied_tuple_timeout(self, monkeypatch):
         """If the caller already passed a (connect, read) tuple, keep it."""
         monkeypatch.setattr(
-            plex_module,
+            plex_session,
             "resolve_safe_outbound_url",
             lambda url: (True, "h.example", ("203.0.113.1",)),
         )
@@ -622,7 +623,7 @@ class TestSafePlexSession:
         from mediaman.services.infra.http import dns_pinning as _dns_pinning
 
         monkeypatch.setattr(
-            plex_module,
+            plex_session,
             "resolve_safe_outbound_url",
             lambda url: (True, "pinme.example", ("203.0.113.42",)),
         )
@@ -648,7 +649,7 @@ class TestSafePlexSession:
         """When the URL contains a token, the SSRF refusal message must
         not echo it back."""
         monkeypatch.setattr(
-            plex_module,
+            plex_session,
             "resolve_safe_outbound_url",
             lambda url: (False, None, None),
         )

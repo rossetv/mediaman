@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.services.infra import disk_cache
 from mediaman.services.media_meta.plex_watch import PlexWatch
-from mediaman.services.rate_limit import ActionRateLimiter, RateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.tv import players
 from mediaman.web.auth import tv_viewer
 from mediaman.web.auth.reauth import grant_recent_reauth
@@ -332,7 +332,9 @@ def test_unpairing_a_token_that_names_no_tv_is_limited_like_every_refusal(tv, mo
 
 
 def test_plays_from_one_tv_are_limited(tv, home, monkeypatch):
-    monkeypatch.setattr(tv_viewer, "PLAYS", ActionRateLimiter(max_in_window=1, window_seconds=60))
+    monkeypatch.setattr(
+        tv_viewer, "PLAYS", RateLimiter(max_attempts=1, window_seconds=60, key="actor")
+    )
     tv.poll()
     assert tv.post("play", {"rating_key": "101"}).status_code == 200
     resp = tv.post("play", {"rating_key": "101"})

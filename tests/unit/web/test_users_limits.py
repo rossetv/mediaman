@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.services.rate_limit import ActionRateLimiter, limiters
+from mediaman.services.rate_limit import RateLimiter, limiters
 from mediaman.services.rate_limit.instances import NEWSLETTER_LIMITER, SUBSCRIBER_WRITE_LIMITER
 from mediaman.web.auth.password_hash import LastAdminError
 from mediaman.web.auth.reauth import grant_recent_reauth, revoke_reauth
@@ -58,7 +58,7 @@ def send(app_factory, authed_client, conn):
     return _build
 
 
-def _spend(limiter: ActionRateLimiter, actor: str = "admin") -> None:
+def _spend(limiter: RateLimiter, actor: str = "admin") -> None:
     while limiter.check(actor):
         pass
 
@@ -122,15 +122,15 @@ def test_tries_without_a_recent_password_check_leave_the_action_s_own_and_have_t
     send, now, limiter, method, path, body
 ):
     sent = send(reauth=False)
-    tries = _UNTICKETED_LIMITER._max_in_window
+    tries = _UNTICKETED_LIMITER._max_attempts
 
     answers = [sent(method, path, json=body) for _ in range(tries + 1)]
 
     assert {r.json()["error"] for r in answers[:tries]} == {"reauth_required"}
     assert answers[-1].status_code == 429
     assert "in 1 minute." in answers[-1].json()["message"]
-    assert [limiter.check("admin") for _ in range(limiter._max_in_window + 1)] == (
-        [True] * limiter._max_in_window + [False]
+    assert [limiter.check("admin") for _ in range(limiter._max_attempts + 1)] == (
+        [True] * limiter._max_attempts + [False]
     )
 
 
@@ -145,7 +145,7 @@ def test_a_flood_without_a_recent_password_check_takes_nothing_from_one_with_it(
     send, conn, limiter, method, path, body
 ):
     sent = send(reauth=False)
-    for _ in range(_UNTICKETED_LIMITER._max_in_window + 1):
+    for _ in range(_UNTICKETED_LIMITER._max_attempts + 1):
         assert sent(method, path, json=body).status_code in (403, 429)
 
     grant_recent_reauth(conn, sent.token, "admin")
@@ -230,7 +230,7 @@ def test_asking_whether_an_address_belongs_to_someone_else_counts(send):
 
     answers = [
         sent("PATCH", "/api/users/me/email", json={"email": "casey@example.com"}).status_code
-        for _ in range(_USER_MGMT_LIMITER._max_in_window + 1)
+        for _ in range(_USER_MGMT_LIMITER._max_attempts + 1)
     ]
 
     assert answers[-2:] == [400, 429]
@@ -242,7 +242,7 @@ def test_a_wrong_current_password_counts(send):
 
     answers = [
         sent("POST", "/api/users/change-password", json=body).status_code
-        for _ in range(_PASSWORD_CHANGE_LIMITER._max_in_window + 1)
+        for _ in range(_PASSWORD_CHANGE_LIMITER._max_attempts + 1)
     ]
 
     assert answers[-2:] == [403, 429]
@@ -323,7 +323,7 @@ def test_a_wait_is_said_in_the_unit_that_suits_it_and_never_too_short(send, now,
 
 
 def test_the_wait_after_the_day_s_last_try_is_until_the_first_is_a_day_old(now):
-    limiter = ActionRateLimiter(max_in_window=2, window_seconds=60, max_per_day=3)
+    limiter = RateLimiter(max_attempts=2, window_seconds=60, max_per_day=3, key="actor")
     for _ in range(3):
         assert limiter.check("a")
         now[0] += 100
@@ -336,7 +336,7 @@ def test_the_wait_after_the_day_s_last_try_is_until_the_first_is_a_day_old(now):
 
 
 def test_taking_a_try_back_frees_that_one_and_no_other(now):
-    limiter = ActionRateLimiter(max_in_window=2, window_seconds=60, max_per_day=2)
+    limiter = RateLimiter(max_attempts=2, window_seconds=60, max_per_day=2, key="actor")
     early = limiter.reserve("a")
     now[0] += 50
     assert limiter.check("a")

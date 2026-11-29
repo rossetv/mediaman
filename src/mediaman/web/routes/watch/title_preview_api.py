@@ -40,7 +40,7 @@ from mediaman.services.openai.recommendations.repository import (
 )
 from mediaman.services.openai.recommendations.taste import disliked_titles
 from mediaman.services.openai.recommendations.user_picks import fetch_pick
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.auth.password_hash import get_user_role
 from mediaman.web.repository import seen_titles
@@ -98,7 +98,7 @@ _SEASON_FIELDS = ("number", "in_library")
 _DOWNLOAD_FIELDS = ("state", "pct", "request")
 
 # Apart from the query limit, so resting on cards cannot use up anyone's searches.
-_LIMITER = ActionRateLimiter(max_in_window=40, window_seconds=60, max_per_day=2000)
+_LIMITER = RateLimiter(max_attempts=40, window_seconds=60, max_per_day=2000, key="actor")
 
 # The card waits for the answer, and a worker thread with it.
 _PLEX_TIMEOUT = (1.0, 2.0)

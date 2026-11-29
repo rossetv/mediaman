@@ -287,5 +287,6 @@ mediaman does not start on a database too old for it. The error names the image 
 | `/readyz` answers 503 | The key is not the one of this database, or the scheduler has not started |
 | Nothing is deleted | `MEDIAMAN_DELETE_ROOTS` is not set, or one of its folders is refused; the log says which |
 | The video stalls behind a proxy | It buffers: see [Https](#https-and-a-reverse-proxy) |
+| One person's wrong passwords stop every device signing in, and the log says every client comes from one address | All devices arrive as that address. If it is your proxy, put it in `MEDIAMAN_TRUSTED_PROXIES`; with no proxy, and mediaman in a container on a bridge network, run it with `network_mode: host` |
 
 `/healthz` answers 200 while the process runs.

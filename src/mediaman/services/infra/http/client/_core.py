@@ -7,9 +7,8 @@ low-level transport, the per-call SSRF / dispatch indirection helpers, and
 the timeout / size-cap defaults live in ``_request``; the error type
 lives in ``_errors``.
 
-``_dispatch`` and ``resolve_safe_outbound_url`` are resolved at call time
-through the ``mediaman.services.infra.http.client`` package namespace (via
-``sys.modules``) — see ``_request`` for why that seam has to be dynamic.
+``_dispatch`` and ``resolve_safe_outbound_url`` are read from this module's
+globals on every call, so tests patch them here.
 """
 
 from __future__ import annotations
@@ -25,12 +24,13 @@ from mediaman.services.infra.http.client._request import (
     _DEFAULT_MAX_BYTES,
     _DEFAULT_TIMEOUT_SECONDS,
     _USER_AGENT,
-    _invoke_dispatch,
+    _dispatch,
     _resolve_outbound,
 )
 from mediaman.services.infra.http.dns_pinning import ensure_hook_installed, pin
 from mediaman.services.infra.http.retry import _RETRY_BACKOFFS, dispatch_loop
 from mediaman.services.infra.http.streaming import _read_capped
+from mediaman.services.infra.url_safety import resolve_safe_outbound_url
 
 
 class SafeHTTPClient:
@@ -246,12 +246,6 @@ class SafeHTTPClient:
     ) -> requests.Response:
         """Dispatch a single HTTP call with all the safety machinery.
 
-        ``_dispatch`` and ``resolve_safe_outbound_url`` are resolved at call
-        time from the ``http_client`` module namespace (via ``sys.modules``)
-        so that ``monkeypatch.setattr(http_client, "_dispatch", ...)`` in
-        tests correctly intercepts the transport call.  See the module
-        docstring for the rationale.
-
         Args:
             method: HTTP verb (``"GET"``, ``"POST"``, …).
             path_or_url: Absolute URL or a path resolved against ``base_url``.
@@ -268,10 +262,10 @@ class SafeHTTPClient:
         ensure_hook_installed()
         url = self._resolve_url(path_or_url)
 
-        # SSRF re-validation on every call (re-resolves DNS — the rebind
-        # defence). ``_resolve_outbound`` performs the ``sys.modules`` lookup
-        # of the guard so tests can patch it; see its docstring.
-        safe, hostname, pinned_ips = _resolve_outbound(url, self._allowed_hosts)
+        # SSRF re-validation on every call (re-resolves DNS — the rebind defence).
+        safe, hostname, pinned_ips = _resolve_outbound(
+            resolve_safe_outbound_url, url, self._allowed_hosts
+        )
         if not safe:
             raise SafeHTTPError(
                 status_code=0,
@@ -285,7 +279,7 @@ class SafeHTTPClient:
         attempts = 1 + (len(_RETRY_BACKOFFS) if retry else 0)
 
         def _dispatch_fn() -> requests.Response:
-            return _invoke_dispatch(
+            return _dispatch(
                 caller,
                 method,
                 url,

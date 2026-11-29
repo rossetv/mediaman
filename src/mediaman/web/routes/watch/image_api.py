@@ -21,7 +21,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response
 
 from mediaman.services.infra import SafeHTTPClient, SafeHTTPError, disk_cache
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.routes.poster.cache import ALLOWED_IMAGE_MIMES
 
@@ -51,7 +51,7 @@ _FETCHES = ThreadPoolExecutor(max_workers=16, thread_name_prefix="tmdb-image")
 _FETCH_WAIT_S = 10.0
 
 # Scrolling a genre grid quickly asks for some 360 posters never fetched before in a minute.
-_IMG_LIMITER = ActionRateLimiter(max_in_window=600, window_seconds=60)
+_IMG_LIMITER = RateLimiter(max_attempts=600, window_seconds=60, key="actor")
 
 
 def _failed(status_code: int) -> Response:
