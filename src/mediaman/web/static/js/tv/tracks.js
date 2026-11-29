@@ -148,7 +148,9 @@
       return false;
     }
 
-    function paint() {
+    /* `held`: the lists stay where they are, as under a pointer, which would otherwise find the
+       next option slid under it and walk down the list. */
+    function paint(held) {
       for (var c = 0; c < columns.length; c++) {
         var at = columns[c], items = at.items;
         for (var r = 0; r < items.length; r++) {
@@ -158,7 +160,8 @@
         }
         // The focused option is kept in view, two from the top where the list goes on; a column
         // the focus has left shows the one ticked in it.
-        var shift = Math.max(0, Math.min((c === col ? at.row : ticked(at)) - 2, items.length - ROWS)) * ROW_PX;
+        var shift = held ? at.shift || 0 : Math.max(0, Math.min((c === col ? at.row : ticked(at)) - 2, items.length - ROWS)) * ROW_PX;
+        at.shift = shift;
         at.list.style.webkitTransform = at.list.style.transform = shift ? 'translateY(' + -shift + 'px)' : '';
         // A fade at an edge with more beyond it.
         at.view.className = 'tk-view' + (shift ? ' is-up' : '') + (shift < (items.length - ROWS) * ROW_PX ? ' is-down' : '');
@@ -184,13 +187,13 @@
 
     function say(words) { line.textContent = words; }
 
-    function pick(item) {
+    function pick(item, held) {
       if (busy || gone) return;
       col = item.col;
       columns[col].row = item.row;
       if (item.on) { close(); return; }
       busy = true;
-      paint();
+      paint(held);
       var body = { play_id: playId };
       body[item.kind] = item.id;
       TV.api.post('tracks', body, function (status, got) {
@@ -208,12 +211,12 @@
         // The picture starting again may have closed the panel before the answer came.
         if (gone) { if (TV.toast) TV.toast(why); return; }
         say(why);
-        paint();
+        paint(held);
       });
     }
 
     function clicked(item) {
-      return function () { pick(item); };
+      return function () { pick(item, true); };
     }
 
     function key(action) {
@@ -232,17 +235,14 @@
       for (; node && node !== box; node = node.parentNode) if (node.mmItem) return node.mmItem;
       return null;
     }
-    // Hover is focus, as everywhere on the TV; a pointer that has not moved moves nothing.
-    var pointedAt = '';
+    // Hover is focus, as everywhere on the TV; a pointer that has not gone anywhere moves nothing.
     box.onmousemove = function (e) {
-      var where = e.clientX + ' ' + e.clientY;
-      if (where === pointedAt) return;
-      pointedAt = where;
+      if (window.MMTV && !window.MMTV.moved(e)) return;
       var item = itemAt(e.target);
       if (!item || (item.col === col && item.row === columns[col].row)) return;
       col = item.col;
       columns[col].row = item.row;
-      paint();
+      paint(true);
     };
 
     function has(node) {

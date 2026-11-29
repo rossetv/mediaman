@@ -24,10 +24,13 @@ def _run(scenario: str, *args: str):
 
 def test_pointer_mode_comes_with_a_real_move_and_goes_at_an_arrow_key() -> None:
     out = _run("mode")
-    assert out["first"] == {"on": False, "focused": "h3"}
+    # Where the pointer merely is as the page loads takes nothing.
+    assert out["first"] == {"on": False, "focused": out["first"]["was"], "was": out["first"]["was"]}
     assert out["moved"] == {"on": True, "focused": "h2"}
     # The arrow moves the focus as ever, and the pointer hides.
     assert out["keyed"] == {"on": False, "still": True, "focused": "h1"}
+    # A few pixels from where the pointer lay at the key is a drift; real travel takes the focus.
+    assert out["drifted"] == {"on": False, "focused": "h1"}
     assert out["again"] == {"on": True, "focused": "h3"} and out["errors"] == []
 
 
@@ -77,12 +80,47 @@ def test_a_click_in_the_tips_first_moments_leaves_it_up_to_be_read() -> None:
     assert out["shown"] == 1 and out["left"] == 1
 
 
-def test_a_card_a_pointer_focuses_moves_its_row_only_once_part_of_it_lies_off_the_stage() -> None:
-    out = _run("rowEdge")
-    assert out["whole"] == "" and out["errors"] == []
-    # The seventh card ends at 1848 of the 1728 the stage shows: the row slides 120, no more.
-    assert out["cut"]["x"] == "translateX(-120px)"
-    assert out["back"] == "translateX(0px)"
+@pytest.mark.parametrize("where", ["home", "title", "tabs", "search"])
+@pytest.mark.parametrize("how", ["still", "drift"])
+def test_a_pointer_held_over_a_card_cut_at_a_rows_end_moves_neither_the_focus_nor_the_row(
+    where, how
+) -> None:
+    out = _run("heldAtEdge", f"{where}:{how}")
+    assert out["cut"] == [True, True] and out["errors"] == []
+    for end in ("right", "left"):
+        assert out[end]["focus"] == [out[end]["was"]], end
+        assert out[end]["xs"] == [out["start"]], end
+
+
+@pytest.mark.parametrize("where", ["home", "title", "tabs", "search"])
+def test_a_drifting_pointer_takes_no_focus_from_the_card_keys_moved_it_to(where) -> None:
+    out = _run("heldAtEdge", f"{where}:keyed")
+    assert out["errors"] == []
+    for end in ("right", "left"):
+        assert out[end]["focus"] == [out[end]["was"]], end
+        assert len(out[end]["xs"]) == 1, end
+
+
+@pytest.mark.parametrize("where", ["home", "title"])
+def test_a_drifting_pointer_over_a_card_an_arrow_paged_under_it_leaves_the_focus_where_it_is(
+    where,
+) -> None:
+    out = _run("heldAtEdge", f"{where}:paged")
+    assert out["errors"] == []
+    for end in ("right", "left"):
+        assert out[end]["focus"] == [out[end]["was"]], end
+
+
+def test_a_pointer_drifting_at_a_screens_foot_scrolls_it_a_few_times_and_then_stops() -> None:
+    assert _run("edgeDrift") == {"scrolls": 3, "errors": []}
+
+
+def test_a_pointer_drifting_on_a_rows_arrow_pages_it_a_few_times_and_then_stops() -> None:
+    assert _run("arrowDrift") == {"pages": 3, "errors": []}
+
+
+def test_home_rests_under_a_pointer_that_only_drifts() -> None:
+    assert _run("homeDrift") == {"resting": True, "errors": []}
 
 
 def test_an_arrow_key_puts_the_tip_away() -> None:
@@ -149,8 +187,9 @@ def test_a_titles_row_stays_still_under_a_pointer_and_its_arrows_page_it_as_home
 
 def test_a_pointer_hidden_at_the_foot_stops_scrolling_the_screen() -> None:
     out = _run("edgeHides")
-    assert out["shown"] == 4
-    assert out["later"] == 4 and out["hidden"] is True
+    # Three scrolls for the one move, then none, though the pointer stays at the foot.
+    assert out["shown"] == 3
+    assert out["later"] == 3 and out["hidden"] is True
 
 
 def test_a_pointer_resting_at_the_foot_moves_nothing_in_a_panel_over_the_screen() -> None:

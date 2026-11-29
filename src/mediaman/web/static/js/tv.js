@@ -2129,12 +2129,26 @@
     wake();
     return true;
   }
-  var pointedAt = '';
+  /* A motion remote drifts a few pixels all the time, and a page that changes under a pointer
+     tells of a move too: the pointer counts as moved only once it has gone TRAVEL stage pixels
+     from where it last did, or from where it lay at the last key. Each listener of the page asks
+     of the same event, and the first answer holds for them all. */
+  var TRAVEL = 20, settledAt = null, lastAt = null, askedOf = null, travelledAnswer = false;
+  function travelled(e) {
+    if (e === askedOf) return travelledAnswer;
+    askedOf = e;
+    lastAt = [e.clientX, e.clientY];
+    var far = TRAVEL * (Math.min(window.innerWidth / 1920, window.innerHeight / 1080) || 1);
+    var dx = settledAt ? e.clientX - settledAt[0] : 0, dy = settledAt ? e.clientY - settledAt[1] : 0;
+    travelledAnswer = Boolean(settledAt) && dx * dx + dy * dy >= far * far;
+    if (travelledAnswer || !settledAt) settledAt = lastAt;
+    return travelledAnswer;
+  }
+  // What lies under the pointer as a key moves the focus is not the pointer's until it moves; first
+  // of all, as the app's own keys go no further.
+  document.addEventListener('keydown', function () { if (lastAt) settledAt = lastAt; }, true);
   document.onmousemove = function (e) {
-    // A page that changes under a pointer that lies still tells of a move too.
-    var at = e.clientX + ' ' + e.clientY;
-    if (at === pointedAt) return;
-    pointedAt = at;
+    if (!travelled(e)) return;
     pointed();
     if (shown === 'play') wake();
     moveTo(buttonAt(e.target));
@@ -2240,6 +2254,7 @@
     holdReload: listen('hold'),      // fn() true while the app is in use: a new version waits
     onReload: listen('reload'),      // fn(), just before the page loads itself anew for a new version
     mode: function () { return shown; },
+    moved: travelled,                // (mousemove event) whether the pointer itself went somewhere
     esc: esc,                        // text made safe for markup
     initials: initials,              // (name, most): what stands for a face with no picture
     // Poll now; or 'pair' and 'unpair', as the idle screen's own buttons do.
