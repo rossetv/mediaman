@@ -776,10 +776,16 @@
     var was = { id: tv.id, key: p.rating_key, at: position(), p: p };
     var said = (by > 0 ? 'Next: ' : 'Previous: ') + (to.season != null ? code(to) + (to.title ? ' · ' + to.title : '') : to.label || to.title || '');
     function offered() {
+      // Undo is for the play this step started, and no other.
+      var started = play();
+      var over = started ? started.play_id : null;
+      var key = started ? started.rating_key : null;
       say(said, function () {
-        if (was.id !== CAST) { giveBack(was); return; }
+        if (was.id !== CAST) { giveBack(was, over); return; }
         // A Chromecast goes back a step: the episode left knows its place.
-        if (tv && tv.id === CAST && play()) start({ kind: by > 0 ? 'previous' : 'next', position_s: was.at });
+        var current = tv && tv.id === CAST ? play() : null;
+        if (current && current.rating_key === key) start({ kind: by > 0 ? 'previous' : 'next', position_s: was.at });
+        else if (current) global.UIFeedback.error(REFUSED.stale);
       });
     }
     if (by > 0 || isCast()) start({ kind: by > 0 ? 'next' : 'previous' }, offered);
@@ -802,10 +808,13 @@
     });
   }
 
-  /* What was left plays again where it was, {id, key, at, p}, on the TV it played on. */
-  function giveBack(was) {
+  /* What was left plays again where it was, {id, key, at, p}, on the TV it played on; with *over*,
+     only while that play is still the one on it. */
+  function giveBack(was, over) {
     var at = now();
-    MM.api.post(LIST + '/' + encodeURIComponent(was.id) + '/play', playBody(was.p, was.key, was.at)).then(function (data) {
+    var body = playBody(was.p, was.key, was.at);
+    if (over) body.over = over;
+    MM.api.post(LIST + '/' + encodeURIComponent(was.id) + '/play', body).then(function (data) {
       if (!data.tv) return;
       if (!tv || tv.id !== was.id) { tv = null; heardAt = 0; gone = null; }
       hear(data.tv, at);

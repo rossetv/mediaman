@@ -2391,6 +2391,33 @@ Object.assign(scenarios, {
     out.undone = p.cast.did.slice(out.did.length);
     return out;
   },
+  // Undo of a step is for the play the step started: it names it, and where something else plays
+  // by then, says so and starts nothing.
+  async undoAfterChange() {
+    const out = {};
+    const p = await page({ tvs: [aTv({ play: aPlay({ previous: BEFORE, next: NEXT }) })] });
+    await p.open();
+    await p.pass(1000);
+    await p.press('[data-next]');
+    await p.pass(1000);
+    p.api.refuse = 'stale';
+    await p.undos[0]();
+    await p.pass(1000);
+    out.tv = p.toasts.slice(1);
+    const c = await page({ tvs: [], cast: { now: aCast({ previous: BEFORE, next: NEXT }) } });
+    await c.open();
+    await c.pass(600);
+    await c.press('[data-prev]');
+    await c.pass(600);
+    const did = c.cast.did.length;
+    c.cast.now.rating_key = '777';
+    c.cast.change(null);
+    await c.pass(2000);
+    await c.undos[0]();
+    await c.pass(600);
+    out.cast = { toasts: c.toasts.slice(1), started: c.cast.did.length - did };
+    return out;
+  },
   // Presses in a row add up, said over the bar, and start again after a rest.
   async skipSum() {
     const p = await page();
