@@ -132,6 +132,15 @@ def test_a_paired_tvs_code_is_for_another_person_and_a_pause_is_named_only_when_
     assert out["pictured"] == ["/static/avatars/avatar-05.svg"]
 
 
+def test_who_paused_a_shared_tv_is_said_more_quietly_than_that_it_is_paused() -> None:
+    alone, both = _run("shared")["chips"]
+    assert '<span class="by">' not in alone
+    assert re.search(
+        r'<span class="by"> by <span class="av av--s"[^>]*>.*</span>maren</span>', both
+    )
+    assert style(".pz .by", "tv.css")["font-weight"] == "400"
+
+
 def test_the_tv_names_and_shows_who_started_the_film_not_whose_tv_it_is() -> None:
     out = _run("starter")
     assert "tobias is starting it" in out["says"] and "maren is starting it" not in out["says"]
@@ -422,7 +431,7 @@ def test_the_motion_is_off_under_reduced_motion_and_colours_forced_keep_the_focu
     )
 
 
-@pytest.mark.parametrize("selector", [".up", ".up .b.f", ".stl .b.f", ".ov .b.f"])
+@pytest.mark.parametrize("selector", [".up", ".up .b.f", ".stl .b.f", ".ov .b.f", ".end .b.f"])
 def test_no_rule_for_a_card_or_a_focused_button_undoes_another(selector: str) -> None:
     """A second rule setting the same thing, later in the sheet, quietly undoes the first."""
     seen: list[str] = []
@@ -432,14 +441,23 @@ def test_no_rule_for_a_card_or_a_focused_button_undoes_another(selector: str) ->
     assert len(seen) == len(set(seen)), sorted(p for p in set(seen) if seen.count(p) > 1)
 
 
+def test_the_wait_s_pill_is_solid_enough_to_read_over_any_picture() -> None:
+    *_, alpha = rgb(style(".nw", "tv.css")["background"])
+    assert alpha >= 0.9
+
+
 def test_what_plays_is_read_over_a_white_frame_under_the_top_shade() -> None:
     """The episode line of a title long enough for two lines sits lowest in the shade: it holds
     4.5:1 there over the brightest picture a film can show."""
     shade = style(".sc-t", "tv.css")
     gradient = re.search(r"linear-gradient\((.*)\)$", shade["background"])[1]
-    stops = re.findall(r"rgba\([^)]*\)(?: ([\d.]+)%)?", gradient)
+    tall = px(shade["height"])
+    stops = re.findall(r"rgba\([^)]*\)(?: ([\d.]+)(px|%))?", gradient)
     alphas = [rgb(c)[3] for c in re.findall(r"rgba\([^)]*\)", gradient)]
-    at = [float(p) if p else (0.0 if i == 0 else 100.0) for i, p in enumerate(stops)]
+    at = [
+        float(n) * (tall / 100 if unit == "%" else 1) if n else (0.0 if i == 0 else tall)
+        for i, (n, unit) in enumerate(stops)
+    ]
     line = style(".ov .t2", "tv.css")
     bottom = (
         px(style(".top", "tv.css")["top"])
@@ -447,9 +465,9 @@ def test_what_plays_is_read_over_a_white_frame_under_the_top_shade() -> None:
         + px(line["margin-top"])
         + px(line["line-height"])
     )
-    where = bottom / px(shade["height"]) * 100
-    i = next(i for i in range(1, len(at)) if at[i] >= where)
-    alpha = alphas[i - 1] + (alphas[i] - alphas[i - 1]) * (where - at[i - 1]) / (at[i] - at[i - 1])
+    i = next(i for i in range(1, len(at)) if at[i] >= bottom)
+    alpha = alphas[i - 1] + (alphas[i] - alphas[i - 1]) * (bottom - at[i - 1]) / (at[i] - at[i - 1])
+    assert alpha >= 0.58
     under = 255 * (1 - alpha)
     *words, opacity = rgb(line["color"])
     over = tuple(w * opacity + under * (1 - opacity) for w in words)
