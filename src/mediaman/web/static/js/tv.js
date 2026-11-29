@@ -962,8 +962,13 @@
     tick();
   }
   /* A place a person asked for: an intro or credits there are theirs to watch. Into the credits
-     that end an episode, the next one is offered, with no countdown. */
-  function seekAsked(to) {
+     that end an episode, the next one is offered, with no countdown. `from`: where the run of steps
+     it is part of began; the bubble over the bar says the time it went to and how far the run went. */
+  var TIP_MS = 900;          // the bubble stays this long after the last step
+  var TIP_EDGE = 100;        // about half the bubble's width, in stage pixels
+  var tipping = false, tipTimer = null, run = 0;
+  function seekAsked(to, from) {
+    if (from === undefined) from = position() || 0;
     var list = (play && play.markers) || [], last = null;
     for (var i = 0; i < list.length; i++) {
       if (to >= list[i].start_s && to < list[i].end_s) {
@@ -976,6 +981,12 @@
       if (entered) leaveMark();
       upCard = { play: play.play_id, until: 0, sought: last };
     }
+    run = Math.round(position() - from);
+    tipping = true;
+    clearTimeout(tipTimer);
+    tipTimer = setTimeout(function () { tipping = false; hush(); }, TIP_MS);
+    bar();
+    hush();
   }
   function endsIt(m) {
     var end = video.duration || (play && play.duration_s) || 0;
@@ -1314,13 +1325,38 @@
     var node = document.getElementById(id);
     if (node && node.innerHTML !== text) node.innerHTML = text;
   }
+  /* The bar, wherever the controls are drawn. Its fill and knob move by transform, which a TV's
+     browser hands to its GPU, so that nothing is laid out again as the film plays. */
   function bar() {
-    if (shown !== 'play' && shown !== 'pause') return;
-    var total = play.duration_s || video.duration || 0, at = position() || 0;
     var fill = document.getElementById('pr');
-    if (fill) fill.style.width = (total ? Math.min(100, at / total * 100) : 0) + '%';
+    if (!fill || !play) return;
+    var total = play.duration_s || video.duration || 0, at = position() || 0;
+    var line = document.getElementById('sb'), w = (line && line.offsetWidth) || 0;
+    var f = total ? Math.max(0, Math.min(1, at / total)) : 0;
+    move(fill, 'scaleX(' + f.toFixed(4) + ')');
+    move(document.getElementById('bf'), 'scaleX(' + (total ? Math.min(1, loadedTo() / total) : 0).toFixed(4) + ')');
+    move(document.getElementById('kn'), 'translateX(' + (w * f).toFixed(1) + 'px)');
+    // The bubble over the knob keeps whole inside the bar at either end.
+    move(document.getElementById('tip'), 'translateX(' + Math.max(TIP_EDGE, Math.min(w - TIP_EDGE, w * f)).toFixed(1) + 'px)');
     put('el', clock(at));
-    put('re', total ? '-' + clock(total - at) : '');
+    put('re', total ? '−' + clock(total - at) : '');
+    if (tipping) {
+      put('tipt', clock(at));
+      put('tipd', (run < 0 ? '−' : '+') + (Math.abs(run) >= 60 ? clock(Math.abs(run)) : Math.abs(run) + ' s'));
+    }
+  }
+  function move(node, how) {
+    if (node) node.style.webkitTransform = node.style.transform = how;
+  }
+  /* How far the browser holds the film from where it is: the bar's lighter stretch. */
+  function loadedTo() {
+    var held = video.buffered, at = video.currentTime;
+    try {
+      for (var i = 0; held && i < held.length; i++) {
+        if (held.start(i) <= at + 1 && at <= held.end(i)) return held.end(i);
+      }
+    } catch (e) { /* A browser that cannot say has nothing shown. */ }
+    return 0;
   }
 
   /* ── pages ── */
@@ -1351,7 +1387,7 @@
     audio: 'M5 9h4l5-5v16l-5-5H5zM16.5 8.2l1.4-1.4a7.3 7.3 0 010 10.4l-1.4-1.4a5.3 5.3 0 000-7.6z',
     quality: 'M3 6h18v2H3zM3 11h18v2H3zM3 16h18v2H3zM14 4h3v6h-3zM6 9h3v6H6zM12 14h3v6h-3z',
   };
-  function glyph(name) { return '<svg class="i" viewBox="0 0 24 24"><path d="' + ICONS[name] + '"/></svg>'; }
+  function glyph(name, kind) { return '<svg class="i' + (kind ? ' ' + kind : '') + '" viewBox="0 0 24 24"><path d="' + ICONS[name] + '"/></svg>'; }
   // A frame with lines in it: its hole is cut by the rule, not drawn.
   var SUBS = 'M2 5h20v14H2zM4 7v10h16V7zM6 13h5v2H6zM12.5 13H18v2h-5.5zM6 10h8v2H6zM15.5 10H18v2h-2.5z';
   function subsGlyph() { return '<svg class="i" viewBox="0 0 24 24"><path fill-rule="evenodd" d="' + SUBS + '"/></svg>'; }
@@ -1438,9 +1474,13 @@
     if (upLine.of !== of) {
       var n = nextLeft(until);
       upLine = { of: of, html: '<span aria-hidden="true">Next episode in <span id="inn">' + n + '</span></span>' +
-        '<span class="sr">Next episode in ' + n + (n === 1 ? ' second' : ' seconds') + '.</span><i class="dr" id="ndr"></i>', left: n };
+        '<span class="sr">Next episode in ' + n + (n === 1 ? ' second' : ' seconds') + '.</span>', left: n };
     }
     return upLine.html;
+  }
+  /* Play now fills as the countdown runs out, where there is one. */
+  function playNow(until) {
+    return [(until && !askNote ? '<span class="cd" aria-hidden="true"><i id="ndr"></i></span>' : '') + 'Play now', 'k'];
   }
   function marks() {
     var total = play.duration_s, at = [], left = [], i;
@@ -1470,16 +1510,24 @@
       if (node) node.style.left = left[i];
     }
   }
+  /* No box: shade from the top and the bottom edge, so the film shows through in the middle and
+     the words sit on dark. The "Paused" chip stands over the bar, which it never moves; the bubble
+     over the knob says where a seek goes. */
   function overlay(paused) {
-    return '<div class="ov" id="ov"><div class="top" id="tp">' + titles() + '</div><div class="bot" id="bt">' +
-      (paused ? '<div class="pz" id="pz">' + (stopping ? glyph('stop') + stopping : blocked ? glyph('play') + 'Press OK to play' : glyph('pause') + 'Paused' + (play && play.paused_by && me && me.people && me.people.length > 1 ? ' by ' + face(play.paused_by, true) + esc(play.paused_by) : '')) + '</div>' : '') +
-      '<div class="bar" id="sb"><div class="p" id="pr"></div>' + markNodes() + '</div><div class="tms"><span id="el"></span><span id="re"></span></div>' +
+    return '<div class="ov" id="ov"><div class="sc-p"></div><div class="sc-t"></div><div class="sc-b"></div>' +
+      '<div class="top" id="tp">' + titles() + '</div><div class="bot" id="bt">' +
+      (paused ? '<div class="pz" id="pz"><div>' + (stopping ? glyph('stop') + stopping : blocked ? glyph('play') + 'Press OK to play' : glyph('pause') + 'Paused' + (play && play.paused_by && me && me.people && me.people.length > 1 ? ' by ' + face(play.paused_by, true) + esc(play.paused_by) : '')) + '</div></div>' : '') +
+      '<div class="ln"><div class="bar" id="sb"><div class="rl"><b class="bf" id="bf"></b><b class="p" id="pr"></b>' + markNodes() + '</div>' +
+      '<div class="kn" id="kn"><b></b></div><div class="tip" id="tip" aria-hidden="true"><div><b id="tipt"></b><span id="tipd"></span></div></div></div>' +
+      '<div class="tms"><span id="el"></span><span id="re"></span></div></div>' +
       controls(paused) + '</div></div>';
   }
-  /* Play and the steps of 10 s at the left, by their pictures; what else there is at the right. */
+  /* Play and the steps of 10 s at the left, by their pictures; what else there is at the right.
+     Play holds both its pictures, which turn into each other as the film pauses or plays. */
   function controls(paused) {
     var list = [[tenGlyph(false) + '<span class="sr">Back 10 seconds</span>', 'b'],
-      [glyph(paused ? 'play' : 'pause') + '<span class="sr">' + (paused ? 'Play' : 'Pause') + '</span>', 'p'],
+      [glyph('pause', 'i-pause') + glyph('play', 'i-play') +
+        '<span class="sr">' + (paused ? 'Play' : 'Pause') + '</span>', 'p'],
       [tenGlyph(true) + '<span class="sr">Forward 10 seconds</span>', 'f']];
     if (tracksOffered()) list.push([subsGlyph() + 'Audio &amp; subtitles', 't']);
     if (hasNext()) list.push([glyph('step') + 'Next episode', 'k']);
@@ -1628,13 +1676,13 @@
       var after = play.next || {};
       // Cancel comes first and has the focus: whoever wants the next episode need only wait.
       return art() + '<div class="up"><div class="t2" id="in">' + nextLine(endsAt, play.state) + '</div><div class="t1">' + (episode(after, after.title) || esc(play.title)) + '</div>' +
-        (askNote && '<div class="t2">' + askNote + '</div>') + offer([['Cancel', 'c'], ['Play now', 'k']]) + '</div>';
+        (askNote && '<div class="t2">' + askNote + '</div>') + offer([['Cancel', 'c'], playNow(endsAt)]) + '</div>';
     },
     /* Over the last credits, which play on under it: no picture of its own. */
     credits: function () {
       var after = play.next || {};
       return '<div class="up"><div class="t2" id="in">' + nextLine(upCard.until, 'credits') + '</div><div class="t1">' + episode(after, after.title) + '</div>' +
-        (askNote && '<div class="t2">' + askNote + '</div>') + offer([['Watch credits', 'w'], ['Play now', 'k']]) + '</div>';
+        (askNote && '<div class="t2">' + askNote + '</div>') + offer([['Watch credits', 'w'], playNow(upCard.until)]) + '</div>';
     },
     still: function () {
       var minutes = Math.max(1, Math.ceil((play.still_in_s || 0) / 60));
@@ -1691,14 +1739,15 @@
       // The overlay of a film that pauses or plays on is the same place.
       if (FOCUS[name] && FOCUS[shown]) kept = focus;
       var before = document.getElementById('ov');
-      var tucked = Boolean(before) && before.className === 'ov hide';
+      var was = before ? before.className : '';
       var pausedLine = name === 'play' && shown === 'pause' && document.getElementById('pz');
       swap(name !== shown && !(FOCUS[name] && FOCUS[shown]));
       stage.innerHTML = html;
-      // Controls that were away come back in as a film is paused, rather than appear at once.
-      var after = tucked && document.getElementById('ov');
-      if (after) { after.className = 'ov hide'; void after.offsetWidth; }
       if (pausedLine) fadeOut(pausedLine);
+      // Controls drawn again, as a film pauses or plays on, start from how they were, so that they
+      // move into how they are now rather than cut: they come back in, and Play turns into Pause.
+      var after = was && document.getElementById('ov');
+      if (after) { bar(); after.className = was; void after.offsetWidth; }
       room();
       watchFaces();
       drawn = html;
@@ -1803,7 +1852,7 @@
     setTimeout(function () { if (line.parentNode) line.parentNode.removeChild(line); }, LEAVE_MS);
   }
 
-  /* The countdown's bar runs down over what is left of it as it is drawn. */
+  /* Play now fills over what is left of the countdown as it is drawn. */
   function drain() {
     var node = document.getElementById('ndr');
     if (node) node.style.webkitAnimationDuration = node.style.animationDuration = upLine.left + 's';
@@ -1859,7 +1908,7 @@
   function hush() {
     var node = document.getElementById('ov');
     // The panel is over the controls: they go while it is open, so that none shows through it.
-    if (node) node.className = (hidden && shown === 'play' ? 'ov hide' : 'ov') + (panel ? ' tk-on' : '');
+    if (node) node.className = (hidden && shown === 'play' ? 'ov hide' : 'ov') + (shown === 'pause' ? ' paused' : '') + (tipping ? ' seeking' : '') + (panel ? ' tk-on' : '');
   }
 
   // What plays, waits for a film or counts down; the rest are still pictures.
@@ -1949,18 +1998,18 @@
     else if (what === 'e') { if (!stopping) backToApp(true); }
     else if (what === 'x') { if (mayLetGo()) letItGo(); }
     else if (what === 'p') { if (wanted) hold(); else go(); tell(); }
-    else if (what === 'b' || what === 'f') seekAsked(position() + (what === 'b' ? -1 : 1) * stride(what));
+    else if (what === 'b' || what === 'f') seekAsked(position() + (what === 'b' ? -1 : 1) * stride(what), strides.from);
     else if (what === 't') openTracks();
     show();
   }
 
   /* A step back or on held down, or pressed again and again, goes further: 10 s, then 30 s from the
-     fourth step, and 60 s from the eighth. */
+     fourth step, and 60 s from the eighth. `from`: where the run began. */
   var STRIDE_MS = 700;       // a step this soon after the last, the same way, is the same run
-  var strides = { what: '', n: 0, at: -Infinity };
+  var strides = { what: '', n: 0, at: -Infinity, from: 0 };
   function stride(what) {
-    var at = now();
-    strides = { what: what, n: strides.what === what && at - strides.at < STRIDE_MS ? strides.n + 1 : 1, at: at };
+    var at = now(), n = strides.what === what && at - strides.at < STRIDE_MS ? strides.n + 1 : 1;
+    strides = { what: what, n: n, at: at, from: n === 1 ? position() || 0 : strides.from };
     return strides.n >= 8 ? 60 : strides.n >= 4 ? 30 : 10;
   }
 

@@ -106,6 +106,27 @@ def test_a_click_on_the_bar_goes_to_that_place() -> None:
     assert _run("seek") == {"to": 720, "playing": True}
 
 
+def test_the_seek_bubble_says_where_a_run_of_steps_went_and_how_far_in_all() -> None:
+    out = _run("seekBubble")
+    # 10 + 10 + 10 + 30 + 30: the fourth step of a run is 30 s.
+    assert out["on"]["ov"] == "ov seeking" and out["on"]["run"] == "+1:30"
+    minutes, seconds = out["from"].split(":")
+    assert out["on"]["to"] == "{}:{:02d}".format(*divmod(int(minutes) * 60 + int(seconds) + 90, 60))
+    assert out["gone"] == "ov"
+    # A new run, back, counts from where it began, with a true minus sign.
+    assert out["back"]["run"] == "−10 s" and out["back"]["ov"] == "ov seeking"
+
+
+def test_the_bar_shows_what_the_browser_holds_from_where_the_film_plays() -> None:
+    out = _run("buffered")
+    assert out["held"] == "scaleX(0.1500)"  # 432 of 2880 s
+    assert out["elsewhere"] == "scaleX(0.0000)"
+
+
+def test_the_time_left_has_a_true_minus_sign() -> None:
+    assert _run("buffered")["left"].startswith("−")
+
+
 def test_a_phone_taking_over_is_told_and_the_tv_comes_back_to_the_same_screen() -> None:
     out = _run("takeover", "phone")
     assert out["during"]["toast"] == "tvx-toast on"

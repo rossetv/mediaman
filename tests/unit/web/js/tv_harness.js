@@ -1254,6 +1254,35 @@ const PLAYER = {
     t.fireWin('popstate');
     return { before, after: t.ov(), playing: !t.video.paused };
   },
+  // A run of steps on with Forward 10, then a step back with Back 10 a while after: the bubble over
+  // the bar as each run ends, and once it has gone.
+  async seekBubble() {
+    const t = await playing();
+    const bubble = () => ({ ov: t.ov(), to: t.text('tipt'), run: t.text('tipd') });
+    const from = t.text('el');
+    t.key(RIGHT);
+    for (let i = 0; i < 5; i += 1) t.key(OK);
+    const on = bubble();
+    await t.step(1000);
+    const gone = t.ov();
+    t.key(LEFT);
+    t.key(LEFT);
+    t.key(OK);
+    return { from, on, gone, back: bubble() };
+  },
+  // The bar's lighter stretch: how far the browser holds the film from where it plays.
+  async buffered() {
+    const t = await playing();
+    const out = {};
+    t.video.buffered = { length: 2, start: (i) => [0, 90][i], end: (i) => [40, 432][i] };
+    await t.step(500);
+    out.held = t.style('bf').transform;
+    out.left = t.text('re');
+    t.video.buffered = { length: 1, start: () => 600, end: () => 700 };
+    await t.step(500);
+    out.elsewhere = t.style('bf').transform;
+    return out;
+  },
   // A click on the bar goes to that place in the film.
   async seek() {
     const t = await playing();
@@ -2301,7 +2330,7 @@ const scenarios = {
     t.now = film({ chapters: t.now.chapters, state: 'upnext', url: null });
     for (let i = 0; i < 12 && !t.left(); i += 1) await t.step(100);
     const styles = t.leaving().map((n) => n[1]);
-    return { width: styles.map((x) => x.width).filter(Boolean), left: styles.map((x) => x.left).filter(Boolean), ids: t.leaving().filter((n) => n[0]).length };
+    return { moved: styles.map((x) => x.transform).filter(Boolean), left: styles.map((x) => x.left).filter(Boolean), ids: t.leaving().filter((n) => n[0]).length };
   },
   async pointer() {
     const t = tv({ kept: 'old' });
