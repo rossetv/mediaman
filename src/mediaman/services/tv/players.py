@@ -11,7 +11,7 @@ import secrets
 import threading
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from mediaman.services.media_meta.plex_quality import Decodes
@@ -491,6 +491,16 @@ class Players:
     def note_decodes(self, token_hash: str, decodes: Decodes) -> None:
         with self._lock:
             self._tv(token_hash).decodes = decodes
+
+    def try_copies_again(self, token_hash: str) -> None:
+        """Let the next start send the original of every sort the TV said did not play on it.
+
+        The TV keeps its own, and forgets a sort once it plays.
+        """
+        with self._lock:
+            tv = self._tv(token_hash)
+            if tv.decodes is not None:
+                tv.decodes = replace(tv.decodes, failed=frozenset())
 
     def decodes(self, token_hash: str) -> Decodes | None:
         with self._lock:

@@ -13,7 +13,8 @@
   var KEPT_PLACE = 'mm-tv-place';
   var KEPT_RESUME = 'mm-tv-resume';
   var KEPT_VERSION = 'mm-tv-version';  // of the scripts this page last loaded itself anew for
-  var KEPT_FAILED = 'mm-tv-failed';    // the sorts of original video that did not play here
+  var KEPT_FAILED = 'mm-tv-failed';    // the sorts of original video that did not play here, as "sort@ms"
+  var FAILED_KEPT_MS = 7 * 24 * 3600 * 1000;  // a TV's browser is updated, and may play it then
   var MAX_CODES = 12;        // shown by themselves, with no key pressed
   var RESTARTED_MS = 8000;
   var LOST_AFTER = 8000;
@@ -873,29 +874,47 @@
     return out;
   }
   function failedCopies() {
-    return (remembered(KEPT_FAILED) || '').split(' ').filter(Boolean);
+    return keptFailures().map(function (entry) { return entry.split('@')[0]; });
+  }
+  function keptFailures() {
+    return (remembered(KEPT_FAILED) || '').split(' ').filter(function (entry) {
+      var at = Number(entry.split('@')[1]);
+      return entry && at && now() - at < FAILED_KEPT_MS;
+    });
+  }
+  function keepFailures(kept) {
+    remember(KEPT_FAILED, kept.slice(-32).join(' '));
   }
 
-  /* An original that does not play here plays converted, once, from where it is; the TV keeps
-     that this sort of video did not play. One that played a while was no fault of its sort. */
+  /* An original whose picture this browser cannot decode plays converted, once, from where it
+     is; the TV keeps that this sort of video did not play. One that played a while was no fault
+     of its sort. */
   var convertedOf = null;
   function copyFailed() {
     if (!play || !play.copied || convertedOf === play.play_id || counted - countedAtLoad > 30) return false;
     convertedOf = play.play_id;
-    var failed = failedCopies();
-    if (failed.indexOf(play.copied) === -1) remember(KEPT_FAILED, failed.concat(play.copied).slice(-32).join(' '));
+    var kind = play.copied;
+    keepFailures(keptFailures().filter(function (entry) { return entry.split('@')[0] !== kind; }).concat(kind + '@' + now()));
     ask('again', true);
     return true;
   }
-  /* Its sound may play on with no picture, or its segments come with nothing shown of them. */
-  function showsNothing() {
-    if (ready) {
-      if (counted - countedAtLoad < 2) return false;
-      var shown = video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality().totalVideoFrames : video.videoWidth;
-      return !shown;
-    }
-    var got = video.buffered;
-    return Boolean(got && got.length && got.end(got.length - 1) > place + 2);
+  /* A sort that plays is no longer kept as one that does not. */
+  var playedOf = null;
+  function copyPlays() {
+    if (!play || !play.copied || playedOf === play.play_id) return;
+    playedOf = play.play_id;
+    var kind = play.copied;
+    var kept = keptFailures();
+    var left = kept.filter(function (entry) { return entry.split('@')[0] !== kind; });
+    if (left.length !== kept.length) keepFailures(left);
+  }
+  /* Frames shown, where the browser counts them; else whether it knows the picture's size. */
+  function frames() {
+    return video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality().totalVideoFrames : video.videoWidth;
+  }
+  /* What a browser gives of a picture it cannot decode: an error of decoding or of the format. */
+  function undecodable() {
+    return Boolean(video.error && (video.error.code === 3 || video.error.code === 4));
   }
 
   function unload() {
@@ -937,7 +956,11 @@
       return;
     }
     var h = hls = new window.Hls({ enableWorker: false, startPosition: place, maxBufferLength: 30 });
-    h.on(window.Hls.Events.ERROR, function (event, data) { if (h === hls && data.fatal) broke(); });
+    h.on(window.Hls.Events.ERROR, function (event, data) {
+      if (h !== hls || !data.fatal) return;
+      if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && copyFailed()) return;
+      broke();
+    });
     h.on(window.Hls.Events.MANIFEST_PARSED, function () { if (h === hls) start(); });
     h.loadSource(url);
     h.attachMedia(video);
@@ -1083,7 +1106,6 @@
   /* The stream stopped. Try once more when the server next answers, and say so if that fails. */
   function broke() {
     if (!loaded || broken || reloadDue || overAt !== null) return;
-    if (copyFailed()) return;
     var from = position();
     if (!ready && byHls === false && sources()) byHls = true;
     breaks += 1;
@@ -1163,7 +1185,7 @@
     if (loaded && ready) finish();
   });
   video.addEventListener('error', function () {
-    if (!hls && video.getAttribute('src')) broke();
+    if (!hls && video.getAttribute('src') && !(undecodable() && copyFailed())) broke();
   });
 
   /* Where the film is, kept on the TV itself: mediaman may be away when it is wanted. */
@@ -1196,7 +1218,11 @@
       // Some browsers stop short of the end and never say so.
       if (stalled && at - movedAt > 5000 && video.duration && time > video.duration - 3) finish();
       else if (wanted && at - movedAt > BROKEN_MS) broke();
-      else if (wanted && play.copied && at - loadedAt > COPY_WAIT_MS && showsNothing()) copyFailed();
+      else if (play.copied && ready && wanted && counted - countedAtLoad >= 2) {
+        // Its sound may play on with no picture.
+        if (frames()) copyPlays();
+        else if (at - loadedAt > COPY_WAIT_MS) copyFailed();
+      }
       // A minute of play is worth more tries.
       if (counted - (play.played_s || 0) > 60) { breaks = 0; }
       if (ready && wanted && there && time - play.start_s > 60) tries = 0;

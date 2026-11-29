@@ -2432,3 +2432,52 @@ def test_a_quality_chosen_on_a_tv_is_what_that_person_plays_there_next(tv, home,
     assert _tv_of(amy, home)["play"]["quality"] == "original"
     _play(amy, home, rating_key="102")
     assert _tv_of(amy, home)["play"]["quality"] == "low"
+
+
+def test_picking_original_tries_again_a_sort_that_did_not_play_on_the_tv(tv, home, amy, hevc):
+    failed = {"hevc_ts": True, "failed": ["hevc"]}
+    tv.poll(decodes=failed)
+    _play(amy, home)
+    tv.poll("playing", 30)
+    assert tv.poll()["play"]["copied"] is None
+
+    assert _command(amy, home, "quality", quality="original").status_code == 200
+
+    assert tv.poll()["play"]["copied"] == "hevc"
+
+
+def _resumed(tv, play_id, decodes) -> dict:
+    report = {"play_id": play_id, "state": "playing", "position_s": 905, "played_s": 60}
+    resp = tv.post("poll", {"ack": tv.ack, "report": report, "decodes": decodes})
+    assert resp.status_code == 200, resp.text
+    return resp.json()["play"]
+
+
+def test_a_tvs_original_comes_back_as_it_is_after_a_restart(
+    tv, home, amy, monkeypatch, hevc, clock
+):
+    decodes = {"hevc_ts": True}
+    tv.poll(decodes=decodes)
+    lost = _playing_then_restart(tv, home, amy, monkeypatch, hevc, clock)
+
+    play = _resumed(tv, lost, decodes)
+
+    assert (play["start_s"], play["copied"]) == (905, "hevc")
+    assert _tv_of(amy, home)["play"]["quality"] == "original"
+
+
+def test_a_quality_picked_on_the_tv_comes_back_after_a_restart(
+    tv, home, amy, monkeypatch, hevc, clock
+):
+    decodes = {"hevc_ts": True}
+    tv.poll(decodes=decodes)
+    _play(amy, home)
+    tv.poll("playing", 30)
+    assert _command(amy, home, "quality", quality="low").status_code == 200
+    play_id = tv.poll("playing", 900)["play"]["play_id"]
+    _restart(monkeypatch, hevc, clock)
+
+    play = _resumed(tv, play_id, decodes)
+
+    assert (play["start_s"], play["copied"]) == (905, None)
+    assert _tv_of(amy, home)["play"]["quality"] == "low"
