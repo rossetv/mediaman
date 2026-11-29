@@ -4,6 +4,7 @@ a phone taking the TV over, run through the real tv.js and tv/tracks.js against 
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -104,6 +105,64 @@ def test_a_browsers_own_back_reaches_the_player() -> None:
 
 def test_a_click_on_the_bar_goes_to_that_place() -> None:
     assert _run("seek") == {"to": 720, "playing": True}
+
+
+def test_the_seek_bubble_says_where_a_run_of_steps_went_and_how_far_in_all() -> None:
+    out = _run("seekBubble")
+    # 10 + 10 + 10 + 30 + 30: the fourth step of a run is 30 s.
+    assert out["on"]["ov"] == "ov seeking" and out["on"]["run"] == "+1:30"
+    minutes, seconds = out["from"].split(":")
+    assert out["on"]["to"] == "{}:{:02d}".format(*divmod(int(minutes) * 60 + int(seconds) + 90, 60))
+    assert out["gone"] == "ov"
+    # A new run, back, counts from where it began, with a true minus sign.
+    assert out["back"]["run"] == "−10 s" and out["back"]["ov"] == "ov seeking"
+
+
+def test_a_run_s_total_is_its_steps_and_not_the_film_playing_on_between_them() -> None:
+    # 3 x 10 + 4 x 30 + 5 x 60, over almost five seconds of play.
+    assert _run("seekBubble")["long"] == "+7:30"
+
+
+def _number(value: str) -> float:
+    return float(re.search(r"-?[\d.]+", value)[0])
+
+
+@pytest.mark.parametrize("press", ["paused", "played"])
+def test_controls_drawn_anew_as_ok_pauses_or_plays_start_where_they_were(press: str) -> None:
+    """The bar, the knob and the focus are set before anything is laid out, so that none of them
+    moves in from nowhere: only the overlay's own state then changes."""
+    out = _run("pauseCarries")
+    done = out[press]
+    read = next(i for i, step in enumerate(done) if step.endswith(" read"))
+    first = {}
+    for step in done[:read]:
+        node, what, value = step.split(" ", 2)
+        first.setdefault((node, what), value)
+    assert abs(_number(first[("pr", "transform")]) - _number(out["before"]["pr"])) < 0.001
+    assert abs(_number(first[("kn", "transform")]) - _number(out["before"]["kn"])) < 1
+    assert first[("b1", "class")] == "b f"
+    # The overlay drawn anew is in the state it was in until that first layout.
+    assert first[("ov", "class")] == ("ov" if press == "paused" else "ov paused")
+
+
+def test_the_seek_bubble_stays_inside_the_bar_and_points_at_the_knob() -> None:
+    out = _run("bubbleEnds")
+    for end, inside in (("start", 120), ("end", 1680 - 120)):
+        knob = _number(out[end]["tip"])
+        bubble, tail = _number(out[end]["bubble"]), _number(out[end]["tail"])
+        # Half the bubble's width from the bar's end, its 20 px pointer centred over the knob.
+        assert knob + bubble == pytest.approx(inside), end
+        assert bubble + tail == -10, end
+
+
+def test_the_bar_shows_what_the_browser_holds_from_where_the_film_plays() -> None:
+    out = _run("buffered")
+    assert out["held"] == "scaleX(0.1500)"  # 432 of 2880 s
+    assert out["elsewhere"] == "scaleX(0.0000)"
+
+
+def test_the_time_left_has_a_true_minus_sign() -> None:
+    assert _run("buffered")["left"].startswith("−")
 
 
 def test_a_phone_taking_over_is_told_and_the_tv_comes_back_to_the_same_screen() -> None:

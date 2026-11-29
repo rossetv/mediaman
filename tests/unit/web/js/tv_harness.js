@@ -33,11 +33,23 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
   const sent = [];
   const answers = {};
   const nodes = {};
+  // Once `traceOn()`, what is done to each node drawn after, in turn: its classes, its styles, and
+  // each read of its layout.
+  const trace = [];
+  let tracing = false;
   // Each class a node was given, in turn.
   const classed = (node) => {
     let now = '';
     node.classes = [];
-    Object.defineProperty(node, 'className', { get: () => now, set(v) { now = v; node.classes.push(v); } });
+    Object.defineProperty(node, 'className', { get: () => now, set(v) { now = v; node.classes.push(v); if (node.traced) trace.push(node.id + ' class ' + v); } });
+    return node;
+  };
+  const traced = (node) => {
+    if (!tracing) return node;
+    const style = {};
+    node.traced = true;
+    node.style = new Proxy(style, { set(o, k, v) { o[k] = v; trace.push(node.id + ' ' + String(k) + ' ' + v); return true; } });
+    Object.defineProperty(node, 'offsetWidth', { get() { trace.push(node.id + ' read'); return 0; } });
     return node;
   };
   const element = () => ({
@@ -116,7 +128,7 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
       if (FIXED.includes(id)) return nodes[id];
       if (appDoc && !nodes.s.innerHTML.includes('id="' + id + '"')) return appDoc.getElementById(id);
       if (!nodes.s.innerHTML.includes('id="' + id + '"')) return null;
-      return (nodes[id] = nodes[id] || Object.assign(classed(element()), { id, nodeType: 1, focus() { if (document.activeElement === this) return; document.activeElement = this; (document.on.focus || []).forEach((fn) => fn({ target: this })); } }));
+      return (nodes[id] = nodes[id] || traced(Object.assign(classed(element()), { id, nodeType: 1, focus() { if (document.activeElement === this) return; document.activeElement = this; (document.on.focus || []).forEach((fn) => fn({ target: this })); } })));
     },
   };
   const fullAsks = [];
@@ -186,7 +198,8 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     return e;
   };
   return {
-    sent, answers, video, store, fullAsks, order, reloads,
+    sent, answers, video, store, fullAsks, order, reloads, trace,
+    traceOn() { tracing = true; },
     leaveFull() { document[inFull] = null; changed(); },
     // The TV goes to standby, or comes back from it.
     hide(hidden) { document.hidden = hidden; (document.on.visibilitychange || []).forEach((fn) => fn({})); },
@@ -1254,6 +1267,69 @@ const PLAYER = {
     t.fireWin('popstate');
     return { before, after: t.ov(), playing: !t.video.paused };
   },
+  // A run of steps on with Forward 10, then a step back with Back 10 a while after: the bubble over
+  // the bar as each run ends, and once it has gone.
+  async seekBubble() {
+    const t = await playing();
+    const bubble = () => ({ ov: t.ov(), to: t.text('tipt'), run: t.text('tipd') });
+    const from = t.text('el');
+    t.key(RIGHT);
+    for (let i = 0; i < 5; i += 1) t.key(OK);
+    const on = bubble();
+    // A longer run, with the film playing on between its steps.
+    await t.step(1000);
+    for (let i = 0; i < 12; i += 1) { t.key(OK); await t.step(400); }
+    const long = t.text('tipd');
+    await t.step(1000);
+    const gone = t.ov();
+    t.key(LEFT);
+    t.key(LEFT);
+    t.key(OK);
+    return { from, on, long, gone, back: bubble() };
+  },
+  // OK on Pause, then on Play: the controls drawn anew, and all that is done to them, in turn.
+  async pauseCarries() {
+    const t = await playing();
+    t.key(RIGHT);
+    t.key(LEFT);
+    const before = { pr: t.style('pr').transform, kn: t.style('kn').transform };
+    t.traceOn();
+    t.key(OK);
+    const paused = t.trace.splice(0);
+    t.key(OK);
+    return { before, paused, played: t.trace.splice(0) };
+  },
+  // The bubble's pointer near either end of the bar, the bubble 240 px wide.
+  async bubbleEnds() {
+    const t = await playing({ start_s: 0, played_s: 0 }, 0);
+    const out = {};
+    const place = () => ({ tip: t.style('tip').transform, bubble: t.style('tipb').marginLeft, tail: t.style('tipa').marginLeft });
+    t.key(RIGHT);
+    t.key(LEFT);
+    t.node('tipb').offsetWidth = 240;
+    t.key(LEFT);
+    t.key(OK);
+    out.start = place();
+    t.video.time = 2870;
+    t.key(RIGHT);
+    t.key(RIGHT);
+    t.key(OK);
+    out.end = place();
+    return out;
+  },
+  // The bar's lighter stretch: how far the browser holds the film from where it plays.
+  async buffered() {
+    const t = await playing();
+    const out = {};
+    t.video.buffered = { length: 2, start: (i) => [0, 90][i], end: (i) => [40, 432][i] };
+    await t.step(500);
+    out.held = t.style('bf').transform;
+    out.left = t.text('re');
+    t.video.buffered = { length: 1, start: () => 600, end: () => 700 };
+    await t.step(500);
+    out.elsewhere = t.style('bf').transform;
+    return out;
+  },
   // A click on the bar goes to that place in the film.
   async seek() {
     const t = await playing();
@@ -1874,11 +1950,11 @@ const scenarios = {
       p.video.fire('pause');
       p.now = film({ state: 'paused', paused_by: 'maren' });
       await p.step(2500);
-      return { says: p.says(), pictures: p.pictures().map((x) => x.src) };
+      return { says: p.says(), pictures: p.pictures().map((x) => x.src), chip: (p.html().match(/<div class="pz" id="pz">.*?<\/div><\/div>/) || [''])[0] };
     };
     const alone = await paused(['maren']);
     const both = await paused(['maren', 'tobias']);
-    return { code, alone: alone.says, both: both.says, pictured: both.pictures };
+    return { code, alone: alone.says, both: both.says, pictured: both.pictures, chips: [alone.chip, both.chip] };
   },
   // The code for a second person, then that person joins, then OK goes on to the page it was on.
   async joinFades() {
@@ -2301,7 +2377,7 @@ const scenarios = {
     t.now = film({ chapters: t.now.chapters, state: 'upnext', url: null });
     for (let i = 0; i < 12 && !t.left(); i += 1) await t.step(100);
     const styles = t.leaving().map((n) => n[1]);
-    return { width: styles.map((x) => x.width).filter(Boolean), left: styles.map((x) => x.left).filter(Boolean), ids: t.leaving().filter((n) => n[0]).length };
+    return { moved: styles.map((x) => x.transform).filter(Boolean), left: styles.map((x) => x.left).filter(Boolean), ids: t.leaving().filter((n) => n[0]).length };
   },
   async pointer() {
     const t = tv({ kept: 'old' });
