@@ -31,6 +31,7 @@ from mediaman.web.auth.password_hash import (
     set_must_change_password,
 )
 from mediaman.web.auth.session_store import create_session, destroy_session
+from mediaman.web.auth.session_store._writes import _cleanup_expired_with_commit
 from mediaman.web.middleware import viewer_guard
 from mediaman.web.routes import auth as auth_routes
 from mediaman.web.routes import cast
@@ -387,7 +388,6 @@ def _ran_out(client, conn, clock, started):
         _delete_user,
         _user_row_gone,
         _must_change,
-        _session_over,
         _stop,
         _start_anew,
         _reaped,
@@ -406,6 +406,20 @@ def test_a_ticket_ends_like_one_that_never_was(alice, tv, conn, clock, end):
         assert (resp.status_code, resp.content) == (404, never.content)
         assert resp.headers == never.headers
         assert tv.head(path).status_code == 404
+
+
+@pytest.mark.parametrize("how", ["cast", "airplay"])
+def test_a_tv_plays_on_past_the_end_of_the_session_that_started_it(alice, tv, conn, how):
+    url = _cast(alice)["url"] if how == "cast" else _watch(alice, airplay=True)["airplay"]
+    assert tv.get(url).status_code == 200
+    _session_over(alice, conn, None, None)
+    assert tv.get(url).status_code == 200
+    # The sweep of the sessions that ran out takes the row.
+    _cleanup_expired_with_commit(conn, "2026-01-01T00:00:00+00:00")
+    assert conn.execute("SELECT COUNT(*) FROM admin_sessions").fetchone()[0] == 0
+    plex_stream.get_stream_manager().reap()
+    for path in (url, _segment_url(url)):
+        assert tv.get(path).status_code == 200
 
 
 def test_a_ticket_does_not_come_back_when_its_user_may_watch_again(alice, tv, conn):
@@ -966,7 +980,7 @@ def test_a_player_that_does_not_airplay_gets_no_address_without_a_session(alice)
     assert _watch(alice)["airplay"] is None
 
 
-@pytest.mark.parametrize("end", [_sign_out, _session_over, _stop, _reaped, _ran_out])
+@pytest.mark.parametrize("end", [_sign_out, _stop, _reaped, _ran_out])
 def test_a_players_airplay_address_ends_with_its_stream_or_session(alice, tv, conn, clock, end):
     started = _watch(alice, airplay=True)
     url = started["airplay"]
@@ -1027,3 +1041,113 @@ def test_a_player_that_may_airplay_but_reads_alone_is_reaped_as_any_player(alice
     tv.head(started["airplay"])
     clock.now += IDLE_TIMEOUT_SECONDS + 1
     assert plex_stream.get_stream_manager().reap() == 1
+
+
+@pytest.fixture
+def kept(monkeypatch, clock):
+    """Casts kept in the database, as mediaman keeps them."""
+    monkeypatch.setattr(tickets, "_store", TicketStore(clock=clock, db=get_db))
+
+
+def _restart(monkeypatch, clock) -> FakePlex:
+    """A new run of mediaman on the same database, as after a kill: nothing held in memory."""
+    fake = FakePlex()
+    manager = StreamManager(lambda: (PLEX_URL, TOKEN), session=fake, clock=clock)
+    monkeypatch.setattr(plex_stream, "_manager", manager)
+    monkeypatch.setattr(tickets, "_store", TicketStore(clock=clock, db=get_db))
+    return fake
+
+
+def _starts(fake: FakePlex) -> int:
+    return sum(path == f"{TRANSCODE}/start.m3u8" for path, _ in fake.calls)
+
+
+def test_a_cast_goes_on_after_a_restart_with_the_same_title_quality_and_tracks(
+    alice, tv, conn, clock, kept, monkeypatch
+):
+    url = _cast(alice, audio="22", subtitle="32", quality="medium")["url"]
+    assert tv.get(_segment_url(url)).status_code == 200
+    again = _restart(monkeypatch, clock)
+    for path in (_segment_url(url), url, _segment_url(url)):
+        resp = tv.get(path)
+        assert resp.status_code == 200, path
+    assert resp.content == b"video bytes"
+    assert _starts(again) == 1
+    params = again.decision()
+    assert params["path"] == "/library/metadata/101"
+    assert (params["audioStreamID"], params["subtitleStreamID"]) == ("22", "32")
+    assert (params["subtitles"], params["videoResolution"]) == ("burn", "1280x720")
+    assert "X-Plex-Client-Profile-Extra" in params
+    assert _ticket(url) not in "\n".join(conn.iterdump())
+
+
+def test_a_cast_goes_on_after_more_than_one_restart(alice, tv, clock, kept, monkeypatch):
+    url = _cast(alice)["url"]
+    for _ in range(2):
+        again = _restart(monkeypatch, clock)
+        assert tv.get(_segment_url(url)).status_code == 200
+        assert _starts(again) == 1
+
+
+@pytest.mark.parametrize("end", [_sign_out, _stop, _must_change, _ran_out, _delete_user])
+def test_a_cast_that_ended_does_not_come_back_after_a_restart(
+    alice, tv, conn, clock, kept, monkeypatch, end
+):
+    started = _cast(alice)
+    end(alice, conn, clock, started)
+    tv.get(started["url"])
+    again = _restart(monkeypatch, clock)
+    assert tv.get(_segment_url(started["url"])).status_code == 404
+    assert _starts(again) == 0
+
+
+@pytest.mark.parametrize("end", [_sign_out, _must_change, _delete_user])
+def test_a_cast_ended_while_mediaman_was_down_does_not_come_back(
+    alice, tv, conn, clock, kept, monkeypatch, end
+):
+    started = _cast(alice)
+    again = _restart(monkeypatch, clock)
+    end(alice, conn, clock, started)
+    assert tv.get(_segment_url(started["url"])).status_code == 404
+    assert _starts(again) == 0
+    assert conn.execute("SELECT COUNT(*) FROM cast_tickets").fetchone()[0] == 0
+
+
+def test_a_cast_whose_session_ran_out_goes_on_after_a_restart(
+    alice, tv, conn, clock, kept, monkeypatch
+):
+    url = _cast(alice)["url"]
+    _session_over(alice, conn, clock, None)
+    assert tv.get(url).status_code == 200
+    _cleanup_expired_with_commit(conn, "2026-01-01T00:00:00+00:00")
+    _restart(monkeypatch, clock)
+    assert tv.get(_segment_url(url)).status_code == 200
+
+
+def test_a_cast_plex_cannot_start_again_is_tried_again_at_the_next_read(
+    alice, tv, clock, kept, monkeypatch
+):
+    url = _cast(alice)["url"]
+    again = _restart(monkeypatch, clock)
+    again.reads_fail = True
+    assert tv.get(_segment_url(url)).status_code == 404
+    again.reads_fail = False
+    assert tv.get(_segment_url(url)).status_code == 200
+
+
+def test_a_paired_tvs_own_stream_is_not_started_again_by_a_restart(app, tv, conn, clock, kept):
+    # The TV app starts its own play again after a restart; a second start would replace it.
+    request = Request({"type": "http", "app": app, "headers": [], "method": "GET", "path": "/"})
+    body = cast._CastRequest(rating_key="101")
+    manager = plex_stream.get_stream_manager()
+    cast._start(request, body, "alice", "tv-token-hash", manager, manager.now())
+    assert conn.execute("SELECT COUNT(*) FROM cast_tickets").fetchone()[0] == 0
+
+
+def test_a_kept_cast_that_was_stopped_is_not_started_again_without_a_restart(alice, tv, plex, kept):
+    started = _cast(alice)
+    _stop(alice, None, None, started)
+    before = _starts(plex)
+    for _ in range(2):
+        assert tv.get(_segment_url(started["url"])).status_code == 404
+    assert _starts(plex) == before
