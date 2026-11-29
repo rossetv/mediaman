@@ -290,7 +290,9 @@ def get_playback(username: str = Depends(get_current_user)) -> Response:
 
 
 @router.put("/api/account/playback")
-def set_playback(body: _Defaults, username: str = Depends(get_current_user)) -> Response:
+def set_playback(
+    request: Request, body: _Defaults, username: str = Depends(get_current_user)
+) -> Response:
     if not _LIMITER.check(username):
         return rate_limited()
     conn = get_db()
@@ -312,6 +314,10 @@ def set_playback(body: _Defaults, username: str = Depends(get_current_user)) -> 
         track_choices.set_defaults(conn, username, defaults)
     if "auto_skip" in sent:
         track_choices.set_skips_on_tv(conn, username, body.auto_skip)
-    if "reduce_loud" in sent:
+    if "reduce_loud" in sent and body.reduce_loud != track_choices.reduces_loud(conn, username):
         track_choices.set_reduces_loud(conn, username, body.reduce_loud)
+        # The TV routes import this module.
+        from mediaman.web.routes.tv import restart_for_loud
+
+        restart_for_loud(request, username)
     return _defaults_answer(conn, username, defaults)
