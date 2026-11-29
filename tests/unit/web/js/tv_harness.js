@@ -3632,6 +3632,36 @@ Object.assign(PEOPLE, {
       playback: t.appDoc.querySelectorAll('.tvs-h').map((n) => n.textContent)[1], swap: swap.getAttribute('hidden') === null,
     };
   },
+  // Settings, opened by a reload, keeps Switch person under the focus until `me` says who is here,
+  // and a switch flipped under the focus keeps its ring.
+  async settingsKeys() {
+    const t = peopleApp();
+    t.answers.settings = { ok: true, auto_skip: true, reduce_loud: false };
+    t.store['mm-tv-route'] = JSON.stringify({ route: [{ name: 'home', args: {} }, { name: 'settings', args: {} }], f: -1, at: 1e12 - 1000 });
+    const me = t.answers.me;
+    t.answers.me = () => [200, me(), null, 200];
+    t.run();
+    await t.step(100);
+    const first = t.win.TV.focus.current();
+    await t.step(200);
+    const skip = t.appDoc.querySelectorAll('.tvs-switch')[0];
+    t.win.TV.focus.to(skip);
+    skip.click();
+    await t.step(50);
+    return { first: first && first.textContent, ringed: skip.className.split(' ').indexOf('is-f') >= 0 };
+  },
+  // Someone else is chosen on another screen: Settings, asking `me`, shows them in the top bar too.
+  async chosenElsewhere() {
+    const t = peopleApp().run();
+    await t.step(50);
+    t.key(OK);
+    await t.step(50);
+    const before = t.appDoc.getElementById('tva-me').textContent;
+    t.viewer = BOB;
+    t.win.TV.screen.push('settings', {});
+    await t.step(50);
+    return { before, after: t.appDoc.getElementById('tva-me').textContent };
+  },
   // While the picker asks who is watching, the top bar shows nobody's face.
   async anon() {
     const t = peopleApp().run();

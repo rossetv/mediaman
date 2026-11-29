@@ -34,7 +34,9 @@
 
   /* A switch's look follows `on`; null while it is not known yet. */
   function shown(node, on) {
-    node.className = 'tvs-switch' + (on === null ? ' is-wait' : on ? ' is-on' : '');
+    // Classes, not className, so that the focus ring stays on a switch flipped under it.
+    node.classList[on === null ? 'add' : 'remove']('is-wait');
+    node.classList[on ? 'add' : 'remove']('is-on');
     node.setAttribute('aria-checked', on ? 'true' : 'false');
     node.mmOn = on;
   }
@@ -43,7 +45,7 @@
     var nodes = {};
     for (var i = 0; i < SWITCHES.length; i++) {
       var row = TV.focus.row(part.appendChild(element('div', 'tvs-row')));
-      var node = button(row, '', '', flip(SWITCHES[i]));
+      var node = button(row, 'tvs-switch', '', flip(SWITCHES[i]));
       node.setAttribute('role', 'switch');
       var words = node.appendChild(element('span', 'tvs-words'));
       words.appendChild(element('span', 'tvs-label', SWITCHES[i].label));
@@ -114,13 +116,13 @@
           name.textContent = now ? now.name : 'Nobody yet';
           playback.firstChild.textContent = now ? 'Playback for ' + now.name : 'Playback';
         }
-        // With one person paired there is nobody to switch to.
+        // With one person paired there is nobody to switch to; until `me` says, it stays.
         var alone = count < 2;
         if (alone === (swap.getAttribute('hidden') !== null)) return;
         if (alone) swap.setAttribute('hidden', ''); else swap.removeAttribute('hidden');
         if (alone && TV.focus.current() === swap) TV.focus.settle();
       }
-      signedIn(0);
+      signedIn();
 
       var here = section(right, 'People on this TV');
       var listed = here.appendChild(element('div', 'tvs-list'));

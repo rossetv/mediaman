@@ -130,6 +130,14 @@ def test_settings_opened_by_a_reload_says_who_is_signed_in_once_the_tv_knows() -
     assert out["playback"] == "Playback for amy" and out["swap"] is True
 
 
+def test_settings_opens_on_switch_person_and_a_flipped_switch_keeps_the_focus_ring() -> None:
+    assert _run("settingsKeys") == {"first": "Switch person", "ringed": True}
+
+
+def test_the_top_bar_follows_who_me_says_is_watching_without_waiting_for_a_poll() -> None:
+    assert _run("chosenElsewhere") == {"before": "A", "after": "B"}
+
+
 def test_with_one_person_paired_settings_offers_no_switch_person() -> None:
     assert _run("settingsReload", "one")["swap"] is False
 
