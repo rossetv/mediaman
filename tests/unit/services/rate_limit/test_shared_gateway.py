@@ -179,3 +179,23 @@ def test_the_local_network_addresses_are_read_from_the_route_table(tmp_path) -> 
     read = ip_resolver._read_local_network_addresses
     assert read(str(table)) == {DOCKER_NETWORK, OTHER_NETWORK}
     assert read(str(tmp_path / "missing")) == frozenset()
+
+
+def test_a_host_route_is_no_network_s_own_address(tmp_path) -> None:
+    table = tmp_path / "route"
+    table.write_text(
+        "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\n"
+        "wg0\t0200000A\t00000000\t0005\t0\t0\t0\tFFFFFFFF\n"
+        "eth1\t0475A8C0\t00000000\t0001\t0\t0\t0\tFEFFFFFF\n"
+        "eth0\t0061A8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\n"
+    )
+    assert ip_resolver._read_local_network_addresses(str(table)) == {DOCKER_NETWORK}
+
+
+def test_a_route_table_that_is_not_ascii_reads_as_no_networks(tmp_path) -> None:
+    table = tmp_path / "route"
+    table.write_bytes(
+        b"Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\n"
+        b"caf\xc3\xa9\t0061A8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\n"
+    )
+    assert ip_resolver._read_local_network_addresses(str(table)) == frozenset()
