@@ -77,11 +77,7 @@ def _ua_hash(user_agent: str) -> str:
 
 
 @router.get("/login", response_class=HTMLResponse)
-def login_page(
-    request: Request,
-    out: str = Query(default=""),
-    next_page: str = Query(default="", alias="next"),
-) -> HTMLResponse:
+def login_page(request: Request, out: str = Query(default="")) -> HTMLResponse:
     templates = cast(Jinja2Templates, request.app.state.templates)
     return templates.TemplateResponse(
         request,
@@ -90,8 +86,7 @@ def login_page(
             "error": None,
             "signed_out": out == "1",
             "dropped": out == "safety",
-            # A page to go back to: a page refused this browser's session, which has ended.
-            "expired": not out and safe_return_path(next_page) is not None,
+            "expired": out == "expired",
         },
     )
 
