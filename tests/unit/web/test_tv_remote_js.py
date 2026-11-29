@@ -266,7 +266,13 @@ def test_stop_takes_the_bar_away_says_so_once_and_undo_plays_it_again_where_it_w
     assert out["sent"] == [{"kind": "stop", "play_id": "p1"}]
     assert out["undo"] == 1
     assert out["again"] == [
-        {"rating_key": "9001", "position_s": 1200, "quality": "auto", "autoplay": True}
+        {
+            "rating_key": "9001",
+            "position_s": 1200,
+            "quality": "auto",
+            "autoplay": True,
+            "after": "p1",
+        }
     ]
     assert out["back"] is True
 
