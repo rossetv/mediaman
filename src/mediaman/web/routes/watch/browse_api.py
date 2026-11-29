@@ -87,6 +87,7 @@ class _Undo:
     action_id: int
     kept_action: str
     kept_until: str  # the execute_at the keep wrote
+    kept_at: str  # and its snoozed_at
     execute_at: str
     snoozed_at: str | None
     snooze_duration: str | None
@@ -216,6 +217,7 @@ def api_watch_keep(
                         kept_until=before["execute_at"]
                         if forever
                         else (now + timedelta(days=days)).isoformat(),
+                        kept_at=now.isoformat(),
                         execute_at=before["execute_at"],
                         snoozed_at=before["snoozed_at"],
                         snooze_duration=before["snooze_duration"],
@@ -278,6 +280,7 @@ def api_watch_unkeep(
             conn,
             undo.action_id,
             kept_until=undo.kept_until,
+            kept_at=undo.kept_at,
             execute_at=undo.execute_at,
             snoozed_at=undo.snoozed_at,
             snooze_duration=undo.snooze_duration,

@@ -126,3 +126,19 @@ def test_undo_leaves_a_forever_keep_changed_since_alone(client, conn, action_id)
 
     assert resp.status_code == 409
     assert _row(conn, action_id) == changed
+
+
+def test_undo_leaves_a_newer_forever_keep_of_the_same_date_alone(client, conn, action_id):
+    _keep_forever(client)
+    # Kept forever again a minute later, elsewhere, on the same row and date.
+    conn.execute(
+        "UPDATE scheduled_actions SET snoozed_at = ? WHERE id = ?",
+        ((NOW + timedelta(minutes=1)).isoformat(), action_id),
+    )
+    conn.commit()
+    newer = _row(conn, action_id)
+
+    resp = _undo(client)
+
+    assert resp.status_code == 409
+    assert _row(conn, action_id) == newer

@@ -39,6 +39,7 @@ def _revert(conn, action_id: int, *, now: datetime = NOW) -> int:
         conn,
         action_id,
         kept_until=KEPT_UNTIL,
+        kept_at=NOW.isoformat(),
         execute_at=OLD_DATE,
         snoozed_at=None,
         snooze_duration=None,
