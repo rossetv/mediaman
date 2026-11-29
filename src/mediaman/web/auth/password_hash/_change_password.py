@@ -357,6 +357,7 @@ def reset_password(
             )
     except _UserVanished:
         return False
+    get_ticket_store().drop_user(username)
     logger.info(
         "password.reset user=%s by=%s sessions_revoked=all",
         _sanitise_log_field(username),

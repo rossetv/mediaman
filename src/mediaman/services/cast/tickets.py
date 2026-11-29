@@ -51,6 +51,10 @@ _INDEXES = (
 )
 
 
+# Connections remembered as set up at most: setting one up again costs a few statements.
+_READY_HELD = 32
+
+
 def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
@@ -94,17 +98,21 @@ class TicketStore:
         self._wall = wall
         self._db = db
         self._lock = threading.Lock()
+        # Keeps the database in step with what is held, as ``_lock`` does memory, so that a write
+        # to a busy database holds up the other writes and never a read.
+        self._writing = threading.Lock()
         self._tickets: dict[str, Ticket] = {}
         # Tells a ticket kept by an earlier run of mediaman from one this run dropped.
         self._boot = secrets.token_hex(8)
-        # Connections the table is known to be set up on, by ``id``, as each is kept for good.
-        self._ready: set[int] = set()
+        # Connections the table is known to be set up on, by ``id``. Each is held, so that its
+        # ``id`` is not given to another while it is here.
+        self._ready: dict[int, sqlite3.Connection] = {}
 
     def _conn(self) -> sqlite3.Connection | None:
         if self._db is None:
             return None
         conn = self._db()
-        if id(conn) not in self._ready:
+        if self._ready.get(id(conn)) is not conn:
             conn.execute(_TABLE)
             columns = {row[1] for row in conn.execute("PRAGMA table_info(cast_tickets)")}
             if "stream_id" not in columns:
@@ -112,7 +120,9 @@ class TicketStore:
             for statement in _INDEXES:
                 conn.execute(statement)
             conn.commit()
-            self._ready.add(id(conn))
+            if len(self._ready) >= _READY_HELD:
+                self._ready.clear()
+            self._ready[id(conn)] = conn
         return conn
 
     def issue(
@@ -223,7 +233,7 @@ class TicketStore:
     def restore(self, token: str, ticket: Ticket) -> bool:
         """Hold the kept ticket *token* again, for the stream started again in its place; False,
         holding nothing, where it was dropped meanwhile."""
-        with self._lock:
+        with self._writing:
             conn = self._conn()
             if conn is not None:
                 with conn:
@@ -233,7 +243,8 @@ class TicketStore:
                     ).rowcount
                 if not kept:
                     return False
-            self._tickets[_hash(token)] = ticket
+            with self._lock:
+                self._tickets[_hash(token)] = ticket
         return True
 
     def expired(self, ticket: Ticket) -> bool:
@@ -274,16 +285,18 @@ class TicketStore:
                     (ends, session_hash),
                 )
 
-    def _drop(self, held: Callable[[Ticket], bool], where: str, args: tuple[str, ...]) -> None:
-        """Forget the tickets *held* picks and the kept ones *where* picks.
+    def _drop(self, held: Callable[[str, Ticket], bool], where: str, args: tuple[str, ...]) -> None:
+        """Forget the tickets *held* picks, by their hash and themselves, and the kept ones
+        *where* picks.
 
-        Under the lock, so that a ticket being started again is not held after it was dropped.
-        A database error is let be, as what ended the sessions has been done: the streams end
-        all the same, and a restart checks the sessions again before starting one.
+        A ticket being started again meanwhile is not held after it was dropped. A database
+        error is let be, as what is held is forgotten all the same: the streams end, and a
+        restart checks the sessions again before starting one.
         """
-        with self._lock:
-            for key in [key for key, t in self._tickets.items() if held(t)]:
-                del self._tickets[key]
+        with self._writing:
+            with self._lock:
+                for key in [key for key, t in self._tickets.items() if held(key, t)]:
+                    del self._tickets[key]
             try:
                 conn = self._conn()
                 if conn is not None:
@@ -293,44 +306,42 @@ class TicketStore:
                 logger.warning("cast: kept tickets could not be forgotten", exc_info=True)
 
     def drop(self, token: str) -> None:
-        key = _hash(token)
-        with self._lock:
-            self._tickets.pop(key, None)
-            conn = self._conn()
-            if conn is not None:
-                with conn:
-                    conn.execute("DELETE FROM cast_tickets WHERE token_hash = ?", (key,))
+        dropped = _hash(token)
+        self._drop(lambda key, t: key == dropped, "token_hash = ?", (dropped,))
 
     def drop_session(self, session_hash: str) -> None:
         """Forget the tickets of the session *session_hash*, which was ended."""
-        self._drop(lambda t: t.session_hash == session_hash, "session_hash = ?", (session_hash,))
+        self._drop(
+            lambda key, t: t.session_hash == session_hash, "session_hash = ?", (session_hash,)
+        )
 
     def drop_user(self, user: str) -> None:
         """Forget every ticket of *user*, whose sessions were all ended."""
-        self._drop(lambda t: t.user == user, "username = ?", (user,))
+        self._drop(lambda key, t: t.user == user, "username = ?", (user,))
 
     def drop_stream(self, stream_id: str, user: str) -> list[str]:
         """Forget *user*'s tickets for *stream_id*, so that a restart starts none of them again.
 
         Return the streams those of them started again after a restart play, in its place.
         """
-        conn = self._conn()
-        kept: set[str] = set()
-        if conn is not None:
-            kept = {
-                row[0]
-                for row in conn.execute(
-                    "SELECT token_hash FROM cast_tickets WHERE stream_id = ? AND username = ?",
-                    (stream_id, user),
-                )
-            }
-        with self._lock:
-            keys = [
-                key
-                for key, t in self._tickets.items()
-                if t.user == user and (t.stream_id == stream_id or key in kept)
-            ]
-            dropped = [self._tickets.pop(key) for key in keys]
+        with self._writing:
+            conn = self._conn()
+            kept: set[str] = set()
+            if conn is not None:
+                kept = {
+                    row[0]
+                    for row in conn.execute(
+                        "SELECT token_hash FROM cast_tickets WHERE stream_id = ? AND username = ?",
+                        (stream_id, user),
+                    )
+                }
+            with self._lock:
+                keys = [
+                    key
+                    for key, t in self._tickets.items()
+                    if t.user == user and (t.stream_id == stream_id or key in kept)
+                ]
+                dropped = [self._tickets.pop(key) for key in keys]
             if conn is not None:
                 with conn:
                     conn.executemany(

@@ -30,6 +30,7 @@ from mediaman.web.auth.password_hash import (
     change_password,
     create_user,
     delete_user,
+    reset_password,
     set_must_change_password,
 )
 from mediaman.web.auth.session_store import (
@@ -1315,3 +1316,146 @@ def test_a_cast_that_cannot_be_kept_is_stopped_rather_than_left_behind_an_error(
     resp = _start(alice)
     assert resp.status_code == 503
     assert not plex_stream.get_stream_manager().plays("alice", "101")
+
+
+def _while_the_cast_starts_again(read, hold, meanwhile) -> list[int]:
+    """Run *meanwhile* while the TV's *read* is held where *hold* blocks it, once."""
+    entered, release = threading.Event(), threading.Event()
+    calls: list[int] = []
+
+    def once() -> None:
+        calls.append(1)
+        if len(calls) == 1:
+            entered.set()
+            release.wait(5)
+
+    hold(once)
+    answers: list[int] = []
+    reader = threading.Thread(target=lambda: answers.append(read()))
+    reader.start()
+    try:
+        assert entered.wait(5)
+        meanwhile()
+    finally:
+        release.set()
+        reader.join(10)
+    return answers
+
+
+def _hold_in_plex_start(again):
+    def hold(once):
+        again.on_start = once
+
+    return hold
+
+
+def _hold_before_the_start(monkeypatch):
+    def hold(once):
+        real = cast.is_in_libraries
+
+        def held(*args):
+            once()
+            return real(*args)
+
+        monkeypatch.setattr(cast, "is_in_libraries", held)
+
+    return hold
+
+
+@pytest.mark.parametrize("where", ["before_the_start", "in_plex_start"])
+def test_a_page_that_casts_again_while_the_old_cast_starts_again_keeps_its_cast(
+    alice, tv, conn, clock, kept, monkeypatch, where
+):
+    old = _cast(alice)
+    again = _restart(monkeypatch, clock)
+    hold = (
+        _hold_in_plex_start(again)
+        if where == "in_plex_start"
+        else _hold_before_the_start(monkeypatch)
+    )
+    reopened: list = []
+    read = _while_the_cast_starts_again(
+        lambda: tv.get(_segment_url(old["url"])).status_code,
+        hold,
+        lambda: reopened.append(_start(alice, page="page-one-1", asked_s=30)),
+    )
+    assert reopened[0].status_code == 200, reopened[0].text
+    new = reopened[0].json()
+    assert read == [404]
+    assert _progress(alice, new["stream_id"]).status_code == 200
+    assert tv.get(_segment_url(new["url"])).status_code == 200
+
+
+def _failing_deletes(conn) -> None:
+    conn.execute(
+        "CREATE TRIGGER no_delete BEFORE DELETE ON cast_tickets"
+        " BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END"
+    )
+    conn.commit()
+
+
+def test_a_cast_that_may_no_longer_play_is_reaped_while_the_database_fails(
+    alice, conn, clock, kept
+):
+    _cast(alice)
+    _failing_deletes(conn)
+    set_must_change_password(conn, "alice", True)
+    assert plex_stream.get_stream_manager().reap() == 1
+
+
+def test_a_tv_whose_cast_may_no_longer_play_is_refused_while_the_database_fails(
+    alice, tv, conn, clock, kept
+):
+    started = _cast(alice)
+    _failing_deletes(conn)
+    set_must_change_password(conn, "alice", True)
+    assert tv.get(_segment_url(started["url"])).status_code == 404
+
+
+def _not_in_plex(monkeypatch, conn):
+    def gone(self, key, query=""):
+        raise PlexItemNotFound("Item not found in Plex")
+
+    monkeypatch.setattr(PlexWatch, "_metadata", gone)
+
+
+def _unknown_quality(monkeypatch, conn):
+    conn.execute("UPDATE cast_tickets SET quality = 'bogus'")
+    conn.commit()
+
+
+@pytest.mark.parametrize("never", [_not_in_plex, _unknown_quality])
+def test_a_cast_that_can_never_start_again_is_refused_and_forgotten(
+    alice, tv, conn, clock, kept, monkeypatch, never
+):
+    url = _cast(alice)["url"]
+    _restart(monkeypatch, clock)
+    never(monkeypatch, conn)
+    assert tv.get(_segment_url(url)).status_code == 404
+    assert _kept_rows(conn) == 0
+
+
+def test_stopping_a_cast_after_a_restart_saves_where_the_tv_got_to(
+    alice, tv, conn, clock, kept, monkeypatch
+):
+    started = _cast(alice)
+    _restart(monkeypatch, clock)
+    assert tv.get(_segment_url(started["url"])).status_code == 200
+    alice.post(
+        f"/api/watch/stream/{started['stream_id']}/stop", json={"position_s": 1234, "played_s": 0}
+    )
+    rows = conn.execute("SELECT username, position_s FROM watch_progress").fetchall()
+    assert [tuple(r) for r in rows] == [("alice", 1234)]
+
+
+def _admin_reset(client, conn, clock, started):
+    assert reset_password(conn, "alice", "another-long-pass-77", audit_actor="root")
+
+
+@pytest.mark.parametrize("end", [_sign_out_everywhere, _admin_reset, _delete_user])
+def test_ending_all_of_a_persons_sessions_forgets_their_kept_casts_at_once(
+    alice, conn, clock, kept, end
+):
+    started = _cast(alice)
+    end(alice, conn, clock, started)
+    assert _kept_rows(conn) == 0
