@@ -1459,3 +1459,10 @@ def test_ending_all_of_a_persons_sessions_forgets_their_kept_casts_at_once(
     started = _cast(alice)
     end(alice, conn, clock, started)
     assert _kept_rows(conn) == 0
+
+
+def test_a_stop_ends_the_cast_while_the_database_fails(alice, conn, clock, kept):
+    started = _cast(alice)
+    _failing_deletes(conn)
+    assert alice.post(f"/api/watch/stream/{started['stream_id']}/stop").status_code == 204
+    assert not plex_stream.get_stream_manager().plays("alice", "101")
