@@ -518,6 +518,25 @@ const scenarios = {
     out.elsewhere = p.focused();
     return out;
   },
+  // On a phone the list is a sheet over an inert page: the chip going takes the sheet with it, and
+  // the focus still reaches the profile button.
+  chipGoesFromTheSheet() {
+    let tell;
+    const p = page(true, { subscribe(fn) { tell = fn; } });
+    const own = Node.prototype.focus;
+    // As a browser does: nothing in an inert part of the page takes the focus.
+    Node.prototype.focus = function (o) { for (let n = this; n; n = n.parentNode) if (n.inert) return; own.call(this, o); };
+    try {
+      const one = { key: 'a', state: 'downloading', percent: 40, mine: true, title: 'Dune', href: '/' };
+      tell({ summary: { total: 1, active: 1, waiting: 0, ready: 0, percent: 40 }, items: [one] });
+      p.click('chip');
+      const opened = { open: p.$('dl-pop').hasAttribute('open'), inert: p.inert().includes('main') };
+      tell({ summary: { total: 0, active: 0, waiting: 0, ready: 0, percent: 0 }, items: [] });
+      return { opened, open: p.$('dl-pop').hasAttribute('open'), pageInert: p.inert().includes('main'), focused: p.focused() };
+    } finally {
+      Node.prototype.focus = own;
+    }
+  },
   // Nothing tells of downloads: the rest of the bar works.
   noDownloads() {
     const p = page(false);

@@ -528,9 +528,12 @@
     // A little at least, so the ring shows it has begun.
     chip.style.setProperty('--dl-p', String(kind === 'dl' && active.length ? Math.max(percent, 4) : 0));
     var on = !!kind;
-    // A chip about to go takes the focus with it: it goes on to the profile button beside it.
+    // A chip about to go takes the focus with it: it goes on to the profile button beside it, once
+    // the list is closed, as the phone's sheet holds the rest of the page inert while open.
     var focus = document.activeElement;
-    if (!on && focus && (chip.contains(focus) || (pop && pop.contains(focus)))) button.focus({ preventScroll: true });
+    var had = !on && focus && (chip.contains(focus) || (pop && pop.contains(focus)));
+    if (!on) closePop(false);
+    if (had) button.focus({ preventScroll: true });
     chipSlot.classList.toggle('is-on', on);
     chip.tabIndex = on ? 0 : -1;
     if (on) {
@@ -609,7 +612,7 @@
     momentTimer = window.setTimeout(endMoment, READY_MS);
     var feedback = window.UIFeedback;
     if (feedback) {
-      dressToast(feedback.toast(item.title + ' is ready to watch', {
+      dressToast(feedback.toast(item.title + ' is ready', {
         variant: 'success',
         action: { label: 'Play', onClick: function () { go(item.href); } }
       }), item);

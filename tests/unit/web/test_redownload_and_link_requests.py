@@ -104,3 +104,27 @@ def test_an_emailed_link_opened_signed_in_is_the_signed_in_person_s(
     with patch("mediaman.web.routes.download.submit.build_radarr_from_db", return_value=radarr):
         assert client.post(f"/download/{_emailed(secret_key, 'vera@example.com')}").is_success
     assert _rows(conn) == [("admin", "movie", 42)]
+
+
+def test_an_emailed_link_for_a_title_added_already_is_the_asker_s_too(
+    app_factory, authed_client, conn, secret_key
+):
+    client = authed_client(app_factory(submit_router, conn=conn), conn)
+    radarr = MagicMock()
+    radarr.get_movie_by_tmdb.return_value = {"id": 3, "monitored": True, "hasFile": False}
+    with patch("mediaman.web.routes.download.submit.build_radarr_from_db", return_value=radarr):
+        reply = client.post(f"/download/{_emailed(secret_key, 'vera@example.com')}")
+    assert reply.status_code == 409
+    assert _rows(conn) == [("admin", "movie", 42)]
+
+
+def test_an_emailed_link_still_asks_when_its_asker_cannot_be_noted(
+    app_factory, authed_client, conn, secret_key
+):
+    conn.execute("DROP TABLE user_download_requests")
+    client = authed_client(app_factory(submit_router, conn=conn), conn)
+    radarr = MagicMock()
+    radarr.get_movie_by_tmdb.return_value = None
+    with patch("mediaman.web.routes.download.submit.build_radarr_from_db", return_value=radarr):
+        assert client.post(f"/download/{_emailed(secret_key, 'vera@example.com')}").is_success
+    radarr.add_movie.assert_called_once()

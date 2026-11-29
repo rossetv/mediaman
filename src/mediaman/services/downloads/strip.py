@@ -350,9 +350,7 @@ def _shown(item: StripItem, *, admin: bool) -> dict[str, Any]:
     }
 
 
-def payload(
-    answer: Answer, *, admin: bool = False, keep: Collection[str] = ()
-) -> dict[str, Any]:
+def payload(answer: Answer, *, admin: bool = False, keep: Collection[str] = ()) -> dict[str, Any]:
     """What a page is told: the same for an admin and a viewer, but that a viewer, as anyone
     not said to be an admin, is told of a service that does not answer only that downloads are
     not available, and of one that needs attention not what Radarr or Sonarr says of it. The

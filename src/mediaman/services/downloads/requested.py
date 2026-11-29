@@ -8,12 +8,15 @@ for by anybody, so it is nobody's either.
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta
 
 from mediaman.core.time import parse_iso_utc
 from mediaman.services.downloads.strip import READY_S, StripItem
+
+logger = logging.getLogger(__name__)
 
 # Radarr and Sonarr take a while to list what was just asked for: a request is not done before.
 LISTED_WITHIN = timedelta(minutes=15)
@@ -27,7 +30,17 @@ def record(
     conn: sqlite3.Connection, username: str, media_type: str, tmdb_id: int, now: datetime
 ) -> None:
     """Note that *username* asked for the title ("movie" or "tv"); a second ask while the first
-    is open changes nothing."""
+    is open changes nothing. A note that cannot be written is logged and let go: the ask it
+    follows has been made."""
+    try:
+        _record(conn, username, media_type, tmdb_id, now)
+    except sqlite3.Error:
+        logger.warning("Failed to note a download request as %s's", username, exc_info=True)
+
+
+def _record(
+    conn: sqlite3.Connection, username: str, media_type: str, tmdb_id: int, now: datetime
+) -> None:
     with conn:
         conn.execute(
             "INSERT INTO user_download_requests (user_id, media_type, tmdb_id, requested_at)"
@@ -39,12 +52,17 @@ def record(
 
 
 def owner_of(conn: sqlite3.Connection, email: str | None) -> str | None:
-    """The one person whose email is *email*; None when nobody's, or more than one person's."""
+    """The one person whose email is *email*; None when nobody's, more than one person's, or it
+    cannot be read."""
     if not email:
         return None
-    rows = conn.execute(
-        "SELECT username FROM admin_users WHERE email = ? COLLATE NOCASE", (email.strip(),)
-    ).fetchall()
+    try:
+        rows = conn.execute(
+            "SELECT username FROM admin_users WHERE email = ? COLLATE NOCASE", (email.strip(),)
+        ).fetchall()
+    except sqlite3.Error:
+        logger.warning("Failed to read whose email a download link was sent to", exc_info=True)
+        return None
     return rows[0][0] if len(rows) == 1 else None
 
 

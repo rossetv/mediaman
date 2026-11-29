@@ -627,6 +627,18 @@ def _handle_already_exists_error(
     return respond_failure("The download service didn't take it", status=502)
 
 
+def _note_asker(
+    conn: sqlite3.Connection, actor: str | None, dl_payload: DownloadPayload, media_type: str
+) -> None:
+    """Note the title as asked for by whoever is signed in, else by the person the link was
+    sent to, where one is known."""
+    asker = actor or requested.owner_of(conn, dl_payload["email"])
+    tmdb_id = dl_payload["tmdb_id"]
+    if asker and tmdb_id:
+        kind = "movie" if media_type == "movie" else "tv"
+        requested.record(conn, asker, kind, tmdb_id, now_utc())
+
+
 @router.post("/download/{token}")
 def download_submit(request: Request, token: str) -> JSONResponse:
     """Trigger a download via Radarr or Sonarr.
@@ -667,14 +679,12 @@ def download_submit(request: Request, token: str) -> JSONResponse:
             result = _submit_to_sonarr(dl_payload, conn)
         # Phase 2 (success): the Arr submission completed — leave the
         # reservation row in place so the token cannot be replayed.
-        asker = actor or requested.owner_of(conn, dl_payload["email"])
-        if asker and tmdb_id and result.status_code < 400:
-            kind = "movie" if media_type == "movie" else "tv"
-            requested.record(conn, asker, kind, tmdb_id, now_utc())
+        if result.status_code < 400:
+            _note_asker(conn, actor, dl_payload, media_type)
         return result
 
     except SafeHTTPError as exc:
-        return _handle_already_exists_error(
+        answer = _handle_already_exists_error(
             exc,
             token,
             title,
@@ -684,6 +694,10 @@ def download_submit(request: Request, token: str) -> JSONResponse:
             config.secret_key,
             dl_payload["season"].season_number if dl_payload["season"] else None,
         )
+        # Added already: the title is on its way, and theirs to follow too.
+        if answer.status_code == 409:
+            _note_asker(conn, actor, dl_payload, media_type)
+        return answer
     except (requests.RequestException, ArrError, ValueError, sqlite3.Error) as exc:
         # ``ArrError`` covers the Arr-domain failures (``ArrConfigError`` from
         # missing root folder / quality profile, ``ArrUpstreamError`` from a
