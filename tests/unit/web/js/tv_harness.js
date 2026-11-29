@@ -3465,6 +3465,26 @@ const PEOPLE = {
     await t.step(50);
     return { read, skipped, loud: { body: t.last('settings').body, switches: switches(), toast: t.appDoc.getElementById('tvx-toast').textContent } };
   },
+
+  /* Settings on a server that cannot reduce loud sounds, for a person who has it on; then a press of it. */
+  async settingsLoudUnavailable() {
+    const t = peopleApp({ who: [AMY] });
+    t.answers.settings = (call) => ({ ok: true, auto_skip: true, reduce_loud: true, loud_available: false, ...call.body });
+    t.run();
+    await t.step(50);
+    t.win.TV.screen.push('settings');
+    await t.step(50);
+    const loud = t.appDoc.querySelectorAll('.tvs-switch')[1];
+    const sent = t.sent.filter((c) => c.path === 'settings').length;
+    loud.click();
+    await t.step(50);
+    return {
+      checked: loud.getAttribute('aria-checked'),
+      disabled: loud.getAttribute('aria-disabled'),
+      note: loud.querySelector('.tvs-note').textContent,
+      sent: t.sent.filter((c) => c.path === 'settings').length - sent,
+    };
+  },
 };
 scenarios.people = (name, arg) => PEOPLE[name](arg);
 scenarios.home = (name, arg) => HOME[name](arg);

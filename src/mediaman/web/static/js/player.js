@@ -23,7 +23,7 @@
  *                                     url, audio, subtitle, audio_tracks, subtitle_tracks, loud} (a stream
  *                                     for a TV; watch/play-on.js)
  *   GET  /api/watch/tracks/<key>      (whether a choice of tracks is kept for the title, and the defaults,
- *                                     with reduce_loud)
+ *                                     with reduce_loud and loud_available)
  *   PUT  /api/account/playback        {reduce_loud} (Reduce loud sounds, kept for the person; the server
  *                                     levels the sound of each stream started after)
  *   PUT  /api/watch/tracks/<key>      {audio} or {subtitle} (kept for the title; the stream starts again
@@ -2046,20 +2046,39 @@
   /* ---- playback ------------------------------------------------------- */
 
   var ownPlay = false;       // the play event to come is the page's own
+  var mutedToPlay = false;   // muted by the page so that it could start, not by the person
+  var MUTED_TO_PLAY = 'Playing without sound. Press Unmute to hear it.';
   function play() {
     wantPlaying = true;
     ownPlay = video.paused;
     var p = video.play();
     if (p && p.catch) {
       p.catch(function (err) {
-        /* Autoplay refused: wait for the person to press play. */
-        if (err && err.name === 'NotAllowedError') {
-          wantPlaying = false;
-          setLoading(false);
-          showPlayState();
+        if (!err || err.name !== 'NotAllowedError') return;
+        /* Sound refused until a press on this page, as Safari does on one opened from another:
+           it starts muted and says so. Refused even so, it waits for the person to press play. */
+        if (!video.muted && wantPlaying) {
+          mutedToPlay = true;
+          video.muted = true;
+          var again = video.play();
+          if (again && again.then) {
+            again.then(function () {
+              if (window.UIFeedback) window.UIFeedback.toast(MUTED_TO_PLAY, { variant: 'info' });
+            }, function () {
+              video.muted = false;
+              refused();
+            });
+            return;
+          }
         }
+        refused();
       });
     }
+  }
+  function refused() {
+    wantPlaying = false;
+    setLoading(false);
+    showPlayState();
   }
 
   /* Try again after an error. */
@@ -2333,6 +2352,9 @@
     if (hasPlayed) noteActivity();
     showVolume();
     if (away) return;
+    /* What the page muted to start is not the person's to keep. */
+    if (mutedToPlay && video.muted) return;
+    mutedToPlay = false;
     saveSetting(VOLUME_KEY, video.volume);
     saveSetting(MUTED_KEY, video.muted);
   });
@@ -4881,40 +4903,60 @@
      has it on, so it is the same here, on a TV and on a Chromecast. A change starts the stream
      again where it is. */
   var LOUD_UNSAVED = 'Couldn’t change Reduce loud sounds. Try again.';
-  var LOUD_BROKEN = 'Reduce loud sounds isn’t working right now. The sound plays as it comes.';
+  var LOUD_BROKEN = 'Reduce loud sounds isn’t working on this video. The sound plays as normal.';
   var loudOn = false;       // the person's setting
   var loudPicked = false;   // changed on this page, over what the server said
+  var loudBusy = false;     // a change is not answered yet: presses meanwhile do nothing
+  var loudAvailable = null; // whether this server can level at all; null until it has said
+  var loudHeard = null;     // what the stream last said of its sound
   var loudBroken = false;   // the stream said it could not level its sound, and that was said
 
-  function loudState() { return { on: loudOn }; }
+  function loudState() { return { on: loudOn, available: loudAvailable !== false, busy: loudBusy }; }
 
   function pickLoud(on) {
+    if (loudBusy || loudAvailable === false || on === loudOn) { showTracks(); return; }
     var was = loudOn;
     loudOn = on;
     loudPicked = true;
+    loudBusy = true;
     showTracks();
-    MM.api.put('/api/account/playback', { reduce_loud: on }).then(function () {
+    MM.api.put('/api/account/playback', { reduce_loud: on }).then(function (data) {
+      loudBusy = false;
+      if (data && data.loud_available === false) loudAvailable = false;
+      showTracks();
       /* A TV of mediaman's is started again by the server; with no stream, the next reads it. */
-      if (onTv() || !streamId && !starting) return;
+      if (onTv() || !streamId && !starting || loudAvailable === false) return;
       pressedPlay();
       trackHold = !away;
       restartStream(true);
     }, function () {
+      loudBusy = false;
       loudOn = was;
       showTracks();
       if (window.UIFeedback) window.UIFeedback.error(LOUD_UNSAVED);
     });
   }
 
+  /* With no word of it, the server is taken to level. */
   function takeLoud(defaults) {
+    loudAvailable = !defaults || defaults.loud_available !== false;
+    sayLoud();
     if (loudPicked || !defaults || typeof defaults.reduce_loud !== 'boolean') return;
     loudOn = defaults.reduce_loud;
   }
 
-  /* What a start or a save says of the stream's sound; said once while it stays so. */
+  /* What a start or a save says of the stream's sound. */
   function heardLoud(state) {
     if (typeof state !== 'string') return;
-    var broken = state === 'unavailable' || state === 'failed';
+    loudHeard = state;
+    sayLoud();
+  }
+
+  /* Said once while it stays so, once the server has said whether it can level at all: not where
+     the switch already says it cannot. */
+  function sayLoud() {
+    if (loudAvailable === null) return;
+    var broken = loudAvailable && (loudHeard === 'unavailable' || loudHeard === 'failed');
     if (broken && !loudBroken && window.UIFeedback) window.UIFeedback.toast(LOUD_BROKEN, { variant: 'info' });
     loudBroken = broken;
   }
@@ -4970,9 +5012,12 @@
     if (askedTracks === key) return;
     askedTracks = key;
     MM.api.get(tracksUrl(key)).then(function (data) {
-      if (!data || typeof data.remembered !== 'boolean') return;
+      if (!data || typeof data.remembered !== 'boolean') { takeLoud(null); return; }
       keptTracks(key, data);
-    }, function () { if (askedTracks === key) askedTracks = null; });
+    }, function () {
+      if (askedTracks === key) askedTracks = null;
+      takeLoud(null);
+    });
   }
 
   function keptTracks(key, data) {

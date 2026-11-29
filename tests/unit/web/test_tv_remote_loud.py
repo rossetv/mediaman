@@ -1,0 +1,23 @@
+"""Reduce loud sounds in a TV remote's Audio & subtitles sheet (static/js/tv-remote.js)."""
+
+from __future__ import annotations
+
+from tests.unit.web.test_tv_remote_js import _run
+
+
+def test_a_press_keeps_the_sheet_open_on_a_busy_switch_until_the_tv_plays_again() -> None:
+    out = _run("tracksLoudSheet")
+    assert out["saving"] == {"open": True, "checked": "true", "busy": "true"}
+    assert out["starting"] == {"open": True, "checked": "true", "busy": "true"}
+    # The new play loads before it can be steered: the sheet waits on it.
+    assert out["loading"] == {"open": True, "checked": "true", "busy": "true"}
+    assert out["started"] == {"open": True, "checked": "true", "busy": None}
+
+
+def test_on_a_server_that_cannot_level_the_remote_switch_is_off_says_why_and_sends_nothing() -> (
+    None
+):
+    out = _run("tracksLoudSheet", "unavailable")["unavailable"]
+    assert (out["checked"], out["disabled"], out["busy"]) == ("false", "true", None)
+    assert out["sub"] == "Not available on this server"
+    assert out["saved"] == 0

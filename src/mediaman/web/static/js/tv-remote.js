@@ -284,7 +284,8 @@
     } else if (before) {
       over(tv.last ? tv.last.reason : '', tv.last);
     }
-    if (loudStart && (!before || !p || before.play_id !== p.play_id)) endLoudStart();
+    // A new play shows loading first: the switch stays busy until it can be steered.
+    if (loudStart && (!p || p.play_id !== loudStart.from && ['playing', 'paused', 'buffering'].indexOf(p.state) !== -1)) endLoudStart();
   }
 
   /* What was shown plays no more. */
@@ -1820,7 +1821,7 @@
       audio: p.audio || null, subtitle: p.subtitle && p.subtitle !== 'off' ? p.subtitle : null,
       audio_tracks: p.audio_tracks || [], subtitle_tracks: p.subtitle_tracks || [],
       remembered: !!kept.remembered, defaults: kept.defaults || null,
-      loud: p.mine !== false && typeof loudOn === 'boolean' ? { on: loudOn } : null,
+      loud: p.mine !== false && typeof loudOn === 'boolean' ? { on: loudOn, available: loudAvailable, busy: loudBusy || !!loudStart } : null,
       title: p.title, series: episode(p), on: name(),
     }, change || {});
   }
@@ -1838,9 +1839,11 @@
       }, function () { /* not known: the switch waits for the sheet */ });
     }
     chooser.set(what ? trackState(what) : null);
-    avWrap.inert = !steers;
-    avWrap.classList.toggle('is-dead', !steers);
-    if (!steers) chooser.close(false);
+    // While Reduce loud sounds is saved and the picture starts again, the sheet stays open on its busy switch.
+    var held = steers || loudBusy || !!loudStart;
+    avWrap.inert = !held;
+    avWrap.classList.toggle('is-dead', !held);
+    if (!held) chooser.close(false);
     else if (chooser.isOpen()) underTracks(true);
   }
 
@@ -1851,6 +1854,7 @@
   var loudOn = null;        // the person's setting as shown; null until the server has said
   var loudSaved = null;     // as the server last confirmed it
   var loudBusy = false;     // a save is not answered yet
+  var loudAvailable = true; // whether this server can level at all, as it last said
   var loudStart = null;     // {id, timer} while a TV started again is waited for
 
   function endLoudStart() {
@@ -1864,16 +1868,17 @@
   /* The setting is the person's, so what any answer says holds for every title. */
   function heardLoud(defaults) {
     if (!defaults || typeof defaults.reduce_loud !== 'boolean') return;
+    loudAvailable = defaults.loud_available !== false;
     loudSaved = defaults.reduce_loud;
     if (!loudBusy) loudOn = loudSaved;
   }
 
-  /* As an audio pick: the picture shows it starting at once, and the sheet closes. The server
-     levels the sound of the stream it starts and starts a paired TV's again itself; a Chromecast
-     is started again here. */
+  /* The picture shows it starting at once, and the sheet stays open on the switch, busy until the
+     picture plays again. The server levels the sound of the stream it starts and starts a paired
+     TV's again itself; a Chromecast is started again here. */
   function pickLoud(on) {
     var p = play();
-    if (!p || loudBusy || on === loudSaved) return;
+    if (!p || loudBusy || loudStart || !loudAvailable || on === loudSaved) { render(); return; }
     var id = tv.id;
     loudBusy = true;
     loudOn = on;
@@ -1883,16 +1888,15 @@
       loudBusy = false;
       loudSaved = on;
       if (!tv || tv.id !== id || !canStart(p)) { delete starting[id]; render(); return; }
+      // Waited for until its new play shows, or at most so long.
+      loudStart = { id: id, from: p.play_id, timer: setTimeout(endLoudStart, LOUD_START_MS) };
+      render();
       if (isCast()) {
         return postCast(restartWith(p, 'loud', trackState(p))).then(null, function (err) { refuse(err || {}); }).then(function () {
-          delete starting[id];
-          render();
+          endLoudStart();
           schedule();
         });
       }
-      // A paired TV starts again by itself: waited for until its new play shows.
-      if (loudStart) clearTimeout(loudStart.timer);
-      loudStart = { id: id, timer: setTimeout(endLoudStart, LOUD_START_MS) };
     }, function () {
       loudBusy = false;
       loudOn = loudSaved;

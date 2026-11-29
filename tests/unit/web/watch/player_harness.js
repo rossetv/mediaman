@@ -1652,6 +1652,70 @@ const scenarios = {
   /* The same while AirPlay ('tvs') or Google Cast ('cast') plays the title. */
   async away_loud(p) { return this.loud_restarts(p); },
 
+  /* Reduce loud sounds pressed three times in a row before the first save answers, then once
+     the save has answered. */
+  async loud_quick(p) {
+    const sw = await loudPlays(p, false);
+    const starts = () => p.calls.filter((c) => /\/api\/watch\/stream$/.test(c.url)).length;
+    const before = starts();
+    p.held.put = 'later';
+    click(sw); click(sw); click(sw);
+    await settle();
+    const busy = { checked: sw.getAttribute('aria-checked'), busy: sw.getAttribute('aria-busy') };
+    p.held.release();
+    await settle();
+    const live = () => box(p).querySelector('[data-av-loud]');
+    const out = {
+      busy: busy,
+      kept: p.calls.filter((c) => c.url === '/api/account/playback').map((c) => c.body),
+      restarts: starts() - before,
+      after: { checked: live().getAttribute('aria-checked'), busy: live().getAttribute('aria-busy') },
+    };
+    p.held.put = null;
+    click(live());
+    await settle();
+    out.again = p.calls.filter((c) => c.url === '/api/account/playback').map((c) => c.body);
+    return out;
+  },
+
+  /* A page opened from another, where the browser refuses to start it with sound (`serverPlays`:
+     'sound'), or refuses it muted as well ('any'). */
+  async sound_refused(p) {
+    const v = p.video;
+    const own = v.play.bind(v);
+    v.play = function () {
+      if (p.win.serverPlays === 'any' || !this.muted) {
+        this.plays++;
+        return Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' }));
+      }
+      return own();
+    };
+    await streamPlays(p, 30);
+    await settle();
+    return { paused: v.paused, muted: v.muted, said: p.toasts.map((t) => t.text) };
+  },
+
+  /* Reduce loud sounds kept on, on a server that cannot level: the switch, and a press of it. */
+  async loud_unavailable(p) {
+    p.replies[0] = answer('best', Object.assign({ loud: 'unavailable' }, TRACKS));
+    p.held.tracks = { remembered: false, remembered_subtitle_choice: null,
+      defaults: { audio_lang: null, subtitle_lang: null, reduce_loud: true, loud_available: false } };
+    await streamPlays(p, 30);
+    await settle();
+    click(p.q('[data-tracks]').querySelector('[data-av-btn]'));
+    const sw = box(p).querySelector('[data-av-loud]');
+    click(sw);
+    await settle();
+    return {
+      checked: sw.getAttribute('aria-checked'),
+      disabled: sw.getAttribute('aria-disabled'),
+      on: sw.querySelector('.tog').classList.contains('on'),
+      sub: sw.querySelector('.player-av-sub').textContent,
+      kept: p.calls.filter((c) => c.url === '/api/account/playback').length,
+      said: p.toasts.map((t) => t.text),
+    };
+  },
+
   /* A stream that says, at its start and at each save, what became of its sound: `serverPlays`. */
   async loud_said(p) {
     const state = p.win.serverPlays;
