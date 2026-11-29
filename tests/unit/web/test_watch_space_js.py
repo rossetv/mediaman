@@ -374,12 +374,12 @@ class TestScheduled:
             "undo": False,
         }
 
-    def test_forever_goes_by_the_admins_route_and_offers_no_undo(self):
+    def test_forever_goes_by_the_watch_keep_and_offers_an_undo(self):
         assert _run("keepForever") == {
             "rows": ["2", "3"],
-            "posts": [["FORM", "/api/media/1/keep", {"duration": "forever"}]],
+            "posts": [["POST", "/api/watch/keep", {"media_item_id": "1", "days": "forever"}]],
             "toast": "Kept Film 1 forever.",
-            "undo": False,
+            "undo": True,
         }
 
     def test_a_title_whose_day_has_come_goes_by_the_admins_route_and_says_a_deletion_runs(self):

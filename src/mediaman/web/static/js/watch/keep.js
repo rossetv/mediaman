@@ -642,10 +642,10 @@
     return label ? label.replace(/^Keep /, '') : '';
   }
 
-  /* Watch's own Keep can be undone. Forever, and a title whose day has come
-     (data-keep-late), go by the admins' route, which has no Undo. */
-  function canUndo(trigger, days) {
-    return days !== FOREVER && !trigger.hasAttribute('data-keep-late');
+  /* Watch's own Keep, forever too, can be undone. A title whose day has come
+     (data-keep-late) goes by the admins' route, which has no Undo. */
+  function canUndo(trigger) {
+    return !trigger.hasAttribute('data-keep-late');
   }
 
   function send(id, days, undoable) {
@@ -699,7 +699,7 @@
     var id = trigger.getAttribute('data-watch-keep');
     if (busy[id]) return;
     var name = titleOf(trigger);
-    var undoable = canUndo(trigger, days);
+    var undoable = canUndo(trigger);
     var dialog = trigger.closest('.space__panel, #ttl');
     started(id);
     send(id, days, undoable).then(function (data) {
@@ -745,7 +745,7 @@
       var moveFocus = trigger ? focusLost(trigger) : false;
       var again = applyKept(id, days, trigger);
       if (moveFocus && again.focus) moveTo(again.focus);
-      tell(id, MM.api.messageOf(err, 'Could not undo' + (name ? ' for ' + name : '') + '. It stays kept for ' + days + ' days.'), { variant: 'error' });
+      tell(id, MM.api.messageOf(err, 'Could not undo' + (name ? ' for ' + name : '') + '. It stays kept ' + span(days) + '.'), { variant: 'error' });
       settled(id, false);
     });
   }
