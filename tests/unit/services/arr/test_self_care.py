@@ -433,3 +433,88 @@ def test_a_cleared_fault_now_failed_is_left_to_the_stuck_import_retries(conn, ar
     sonarr.queue = [_blocked(message="No files found are eligible for import")]
     run(conn, NOON + timedelta(hours=1, minutes=30))
     assert sonarr.sent == []
+
+
+def test_an_owner_is_told_what_to_do_once_an_import_or_a_download_has_been_stuck_for_long(
+    conn, arrs
+):
+    sonarr, _ = arrs
+    sonarr.queue = [_blocked()]
+    run(conn, NOON)
+    run(conn, NOON + timedelta(hours=1))
+    sonarr.queue = [_cleared()]
+    for n in range(1, 5):
+        said = run(conn, NOON + timedelta(hours=1, minutes=30 * n))
+    assert "Import it by hand in Sonarr's Activity" in said[0]
+
+
+def _failures(count, *, hours_ago=0, series_id=1):
+    return [
+        {
+            "date": (NOON - timedelta(hours=hours_ago + h)).isoformat(),
+            "seriesId": series_id,
+            "series": {"title": f"Show {series_id}"},
+            "data": {"message": "No seeders"},
+        }
+        for h in range(count)
+    ]
+
+
+def test_a_title_failing_for_two_days_is_told_what_to_do_next(conn, arrs):
+    sonarr, _ = arrs
+    sonarr.history = _failures(6, hours_ago=48)
+    run(conn, NOON - timedelta(days=2))
+    sonarr.history = _failures(6)
+    said = run(conn, NOON)
+    assert "for 2 days" in said[0]
+    assert "Pick a different release in Sonarr, or remove the title." in said[0]
+
+
+def test_a_title_that_dips_to_a_few_failures_keeps_its_clock(conn, arrs):
+    sonarr, _ = arrs
+    sonarr.history = _failures(6)
+    run(conn, NOON)
+    sonarr.history = _failures(3)
+    assert run(conn, NOON + timedelta(hours=12)) == []
+    sonarr.history = _failures(6, hours_ago=-48)
+    assert run(conn, NOON + timedelta(days=2))[0].count("for 2 days") == 1
+    assert care_lines(conn)[0]["needs_you"] is True
+
+
+def test_a_title_with_no_failure_for_a_day_starts_its_clock_again(conn, arrs):
+    sonarr, _ = arrs
+    sonarr.history = _failures(6)
+    run(conn, NOON)
+    sonarr.history = []
+    run(conn, NOON + timedelta(hours=12))
+    assert conn.execute("SELECT COUNT(*) FROM arr_care").fetchone()[0] == 0
+
+
+def test_a_long_health_message_is_cut_on_a_word_and_the_line_ends_properly(conn, arrs):
+    sonarr, _ = arrs
+    message = " ".join(f"word{n}" for n in range(60))
+    sonarr.health = [{"source": "IndexerRssCheck", "type": "warning", "message": message}]
+    run(conn, NOON)
+    line = run(conn, NOON + timedelta(minutes=30))[0]
+    shown = line.split("check: ", 1)[1]
+    assert shown.endswith("…") and not shown.endswith(" …")
+    assert shown[:-1].split()[-1] in message.split()
+    sonarr.health = [{"source": "IndexerRssCheck", "type": "warning", "message": "Short one"}]
+    run(conn, NOON + timedelta(hours=1))
+    assert run(conn, NOON + timedelta(hours=2))[0].endswith("Short one.")
+
+
+def test_a_folder_with_no_room_at_all_is_said_to_have_no_space_left(conn, arrs):
+    sonarr, _ = arrs
+    sonarr.roots = [{"path": "/tv", "freeSpace": 0}]
+    assert run(conn, NOON)[0].startswith("Your TV folder has no space left;")
+
+
+def test_a_windows_drive_is_matched_with_either_slash_and_any_case_of_its_letter(conn, arrs):
+    assert self_care._on("d:\\TV\\Shows", "D:\\")
+    assert self_care._on("D:/tv", "d:\\")
+    assert not self_care._on("D:\\TV2", "D:\\TV")
+    sonarr, _ = arrs
+    sonarr.roots = [{"path": "d:\\tv"}]
+    sonarr.disks = [{"path": "D:\\", "freeSpace": 5 * GB, "totalSpace": 100 * GB}]
+    assert "Your TV folder has 5.0 GB left" in run(conn, NOON)[0]

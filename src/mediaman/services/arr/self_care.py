@@ -102,7 +102,18 @@ class _Service:
 
 
 def _text(value: object) -> str:
-    return " ".join(str(value or "").split())[:_TEXT_MAX]
+    """*value* on one line, cut at a word with "…" when it runs past ``_TEXT_MAX``."""
+    text = " ".join(str(value or "").split())
+    if len(text) <= _TEXT_MAX:
+        return text
+    cut = text[: _TEXT_MAX - 1]
+    if " " in cut:
+        cut = cut.rsplit(" ", 1)[0]
+    return cut.rstrip(" ,;:-") + "…"
+
+
+def _ended(text: str) -> str:
+    return text if text.endswith((".", "!", "?", "…")) else text + "."
 
 
 def _ago(svc: _Service, at: str | None) -> timedelta | None:
@@ -134,9 +145,9 @@ def _health_line(svc: _Service, source: str, level: str, message: str) -> tuple[
     if source in _CLIENT_DOWN:
         return f"{svc.name} can't reach the download client; downloads are on hold.", FAULT_AFTER
     if source.startswith("Indexer"):
-        return f"{svc.name} has an indexer setting to check: {message}", HEALTH_AFTER
+        return f"{svc.name} has an indexer setting to check: {_ended(message)}", HEALTH_AFTER
     if source.startswith("DownloadClient"):
-        return f"{svc.name} has a download client setting to check: {message}", HEALTH_AFTER
+        return f"{svc.name} has a download client setting to check: {_ended(message)}", HEALTH_AFTER
     if source == "RootFolderCheck":
         return (
             f"{svc.name} can't find a library folder, so {svc.items} can't be imported.",
@@ -147,7 +158,7 @@ def _health_line(svc: _Service, source: str, level: str, message: str) -> tuple[
             f"{svc.name} can't find the download client's files, so {svc.items} can't be imported.",
             HEALTH_AFTER,
         )
-    return f"{svc.name} reports a problem: {message}", HEALTH_AFTER
+    return f"{svc.name} reports a problem: {_ended(message)}", HEALTH_AFTER
 
 
 def _health(svc: _Service) -> list[Finding]:
@@ -168,7 +179,14 @@ def _health(svc: _Service) -> list[Finding]:
 # ── Disk space ──
 
 
+def _slashed(path: str) -> str:
+    """*path* with forward slashes and a lower-case drive letter, so a Windows mount compares."""
+    path = path.replace("\\", "/")
+    return path[0].lower() + path[1:] if path[1:2] == ":" else path
+
+
 def _on(path: str, mount: str) -> bool:
+    path, mount = _slashed(path), _slashed(mount)
     return path == mount or path.startswith(mount.rstrip("/") + "/")
 
 
@@ -192,7 +210,8 @@ def _disk(svc: _Service) -> list[Finding]:
         if free >= LOW_BYTES and (share >= LOW_SHARE or free >= LOW_SHARE_BYTES):
             continue
         named = f"Your {svc.folder} folder" + (f" {path}" if len(roots) > 1 else "")
-        line = f"{named} has {format_bytes(int(free))} left; {svc.items} will stop importing soon."
+        left = "no space" if free < 2**20 else format_bytes(int(free))
+        line = f"{named} has {left} left; {svc.items} will stop importing soon."
         out.append(Finding(f"{svc.id}:disk:{path}", line, needs_you=True))
     if out:
         line = f"mediaman holds its own searches in {svc.name} until there is more room."
@@ -271,6 +290,7 @@ def _queue(svc: _Service) -> list[Finding]:
             line = (
                 f"mediaman asked {svc.name} to import {title} {SCANS_AT_MOST} times;"
                 f" it is still waiting in {svc.name}'s queue."
+                f" Import it by hand in {svc.name}'s Activity → Queue."
             )
             out.append(Finding(key, line, needs_you=True))
             continue
@@ -319,16 +339,20 @@ def _failing(svc: _Service) -> list[Finding]:
             unpacking[title_id] += 1
     out = []
     for title_id, n in counts.items():
-        if n <= FAILURES_OVER:
-            continue
         key = f"{svc.id}:failing:{title_id}"
         row = svc.rows.get(key)
+        if n <= FAILURES_OVER:
+            # A title that dips below the line keeps its clock until a whole day passes clean.
+            if row:
+                out.append(Finding(key, None))
+            continue
         lasted = (_ago(svc, row["first_seen"]) if row else None) or timedelta(0)
         how = " to unpack" if unpacking[title_id] * 2 > n else ""
         if lasted >= FAILING_NEEDS_YOU_AFTER:
             line = (
                 f"Downloads of {titles[title_id]} have kept failing{how} for {lasted.days} days"
                 f" ({n} in the last 24 hours); {svc.name} has not found a copy that works."
+                f" Pick a different release in {svc.name}, or remove the title."
             )
         else:
             line = (
