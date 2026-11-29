@@ -40,7 +40,7 @@ from mediaman.services.media_meta.plex_stream import (
     seen_in,
     segment_type,
 )
-from mediaman.services.media_meta.plex_watch import PlexError, is_in_libraries
+from mediaman.services.media_meta.plex_watch import PlexError, PlexItemNotFound, is_in_libraries
 from mediaman.services.rate_limit import RateLimiter, get_client_ip
 from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.auth.middleware import get_current_user
@@ -266,10 +266,10 @@ def _holds(token: str) -> bool:
     """
     store = get_ticket_store()
     ticket = store.read(token)
-    if ticket is not None and _is_good(ticket):
-        return True
-    store.drop(token)
-    return False
+    good = ticket is not None and _is_good(ticket)
+    if not good:
+        store.drop(token)
+    return good
 
 
 # A kept Cast's title, as its user's, while its stream is started again, so that the TV's reads
@@ -327,7 +327,11 @@ def _revive(
         return None
     try:
         stream_id = _start_again(request, ticket.user, recipe)
-    except (PlexError, TooManyStreams, TrackUnavailable, StreamGone, ValueError) as exc:
+    except (PlexItemNotFound, ValueError, StreamReplaced):
+        # Gone from Plex, kept with what no start takes, or a page asked to play it meanwhile.
+        store.drop(token)
+        return None
+    except (PlexError, TooManyStreams, TrackUnavailable, StreamGone) as exc:
         # Kept, so that a read a little later tries again.
         logger.warning(
             "cast: a Cast could not start again after a restart (%s)", type(exc).__name__
@@ -373,6 +377,7 @@ def _start_again(request: Request, user: str, recipe: Recipe) -> str | None:
         return None
     manager = get_stream_manager()
     chosen = Pick(recipe.audio, recipe.subtitle)
+    # Asked for before any page, so that a page that plays the title meanwhile keeps it.
     try:
         return manager.start(
             user,
@@ -381,12 +386,21 @@ def _start_again(request: Request, user: str, recipe: Recipe) -> str | None:
             chosen.burn,
             _progress_info(item),
             tv=TvTracks(audio=chosen.audio, subtitle=chosen.subtitle),
+            page="",
+            asked_ago=math.inf,
         )
     except TrackUnavailable:
         # What Plex selects plays rather than nothing.
         logger.warning("cast: Plex would not play the tracks a Cast went on with")
         return manager.start(
-            user, recipe.rating_key, recipe.quality, False, _progress_info(item), tv=TvTracks()
+            user,
+            recipe.rating_key,
+            recipe.quality,
+            False,
+            _progress_info(item),
+            tv=TvTracks(),
+            page="",
+            asked_ago=math.inf,
         )
 
 

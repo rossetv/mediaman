@@ -546,20 +546,28 @@ def stop_stream(
     the stream from stopping.
     """
     manager = get_stream_manager()
-    if final is not None:
-        with contextlib.suppress(StreamGone):
-            try:
-                stream = manager.get(stream_id, username)
-            except StreamGone:
-                stream = manager.reaped(stream_id, username)
-            _save(stream, username, final.position_s, final.played_s)
-    with contextlib.suppress(StreamGone):
-        manager.stop(stream_id, username)
     # A Cast started again after a restart plays as a stream the page never knew.
-    for revived in get_ticket_store().drop_stream(stream_id, username):
+    revived = get_ticket_store().drop_stream(stream_id, username)
+    if final is not None:
+        for known in (stream_id, *revived):
+            try:
+                stream = _stopped_stream(manager, known, username)
+            except StreamGone:
+                continue
+            _save(stream, username, final.position_s, final.played_s)
+            break
+    for known in (stream_id, *revived):
         with contextlib.suppress(StreamGone):
-            manager.stop(revived, username)
+            manager.stop(known, username)
     return Response(status_code=204)
+
+
+def _stopped_stream(manager: StreamManager, stream_id: str, username: str) -> StreamInfo:
+    """The stream, or what the reaper left of it; raises ``StreamGone``."""
+    try:
+        return manager.get(stream_id, username)
+    except StreamGone:
+        return manager.reaped(stream_id, username)
 
 
 def _save(stream: StreamInfo, username: str, position_s: float, played_s: float) -> bool:

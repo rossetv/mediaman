@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 
 import pytest
 
@@ -133,3 +134,62 @@ def test_a_table_an_older_mediaman_made_is_given_the_stream_and_stopped_by_it_af
     assert conn.execute("SELECT COUNT(*) FROM cast_tickets").fetchone()[0] == 1
     restarted.drop_stream("s1", "alice")
     assert conn.execute("SELECT COUNT(*) FROM cast_tickets").fetchone()[0] == 0
+
+
+def test_a_new_connection_at_a_freed_ones_address_is_set_up_too(clock, tmp_path):
+    held: list[sqlite3.Connection] = []
+    store = TicketStore(clock=clock, db=lambda: held[-1])
+    recipe = Recipe("101", "best", None, None)
+    for n in range(8):
+        # Only the newest is kept, so the one before is freed and its address may come back.
+        held[:] = [sqlite3.connect(tmp_path / f"{n}.db")]
+        store.issue("s1", "alice", "session", live=lambda t: True, recipe=recipe)
+        held[-1].close()
+
+
+def _failing_deletes(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        "CREATE TRIGGER no_delete BEFORE DELETE ON cast_tickets"
+        " BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END"
+    )
+
+
+def test_a_ticket_dropped_while_the_database_fails_is_forgotten_all_the_same(clock):
+    store, conn = _kept_store(clock)
+    token = store.issue(
+        "s1", "alice", "session", live=lambda t: True, recipe=Recipe("101", "best", None, None)
+    )
+    _failing_deletes(conn)
+    store.drop(token)
+    assert store.read(token) is None
+
+
+@pytest.mark.parametrize("drop", ["drop", "drop_user"])
+def test_a_ticket_is_read_while_another_is_being_dropped_from_a_busy_database(clock, drop):
+    conn = sqlite3.connect(":memory:", check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    store = TicketStore(clock=clock, db=lambda: conn)
+    recipe = Recipe("101", "best", None, None)
+    dropped = store.issue("s1", "bob", "session", live=lambda t: True, recipe=recipe)
+    read = store.issue("s2", "alice", "session", live=lambda t: True, recipe=recipe)
+    entered, release = threading.Event(), threading.Event()
+
+    def busy() -> int:
+        entered.set()
+        release.wait(5)
+        return 0
+
+    conn.create_function("busy", 0, busy)
+    conn.execute("CREATE TRIGGER slow BEFORE DELETE ON cast_tickets BEGIN SELECT busy(); END")
+    target = dropped if drop == "drop" else "bob"
+    dropping = threading.Thread(target=getattr(store, drop), args=(target,))
+    dropping.start()
+    try:
+        assert entered.wait(5)
+        reader = threading.Thread(target=store.read, args=(read,))
+        reader.start()
+        reader.join(1)
+        assert not reader.is_alive()
+    finally:
+        release.set()
+        dropping.join(5)

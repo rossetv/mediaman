@@ -614,7 +614,9 @@ class StreamManager:
         that starts and *asked_ago* is how many seconds ago its person asked it to play: 0 for
         a press, more for what the player does by itself, such as trying again after a drop.
         A start asked for before another page's raises ``StreamReplaced`` and touches nothing.
-        One with no *page* was asked for as it came, and always starts.
+        One with no *page* was asked for as it came, and always starts. One whose *page* is ""
+        names none, and with an *asked_ago* of ``math.inf`` gives way to every page that names
+        itself, whenever that asks.
 
         A failed start is retried once with a fresh session, since Plex intermittently refuses
         a start right after another one for the same item. An original that Plex would not copy
