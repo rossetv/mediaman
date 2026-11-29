@@ -22,3 +22,12 @@ def test_the_paused_chip_gives_way_to_the_seek_bubble() -> None:
     assert seeking["opacity"] == "0" and seeking["visibility"] == "hidden"
     still = style(".ov.paused.seeking .pz > div", "tv.css", "(prefers-reduced-motion: reduce)")
     assert still["transition"] == "none"
+
+
+def test_a_server_that_cannot_reduce_loud_sounds_puts_no_note_over_each_film() -> None:
+    result = run_node(
+        HARNESS, "loudBroken", "unavailable", node_args=("--expose-internals",), timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+    out = json.loads(result.stdout)
+    assert (out["first"]["shown"], out["polled"], out["again"]) == (False, 0, 0)
