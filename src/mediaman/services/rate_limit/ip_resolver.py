@@ -1,7 +1,8 @@
 """Client-IP resolution respecting trusted-proxy forwarded headers.
 
 Contains ``get_client_ip``, the XFF / X-Real-IP / CF-Connecting-IP parsing, and
-the trusted-proxy allowlist logic.
+the trusted-proxy allowlist logic., and the once-only warning given when every client
+arrives from this machine's network gateway.
 
 Cloudflare-specific note
 ------------------------
@@ -22,6 +23,7 @@ import functools
 import ipaddress
 import logging
 import os
+import threading
 from collections.abc import Mapping
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network
 from typing import Protocol
@@ -183,9 +185,80 @@ def cloudflare_proxies() -> list[IPv4Network | IPv6Network]:
 
 
 def clear_cache() -> None:
-    """Drop cached env-var parses. Tests call this after monkeypatch."""
+    """Drop cached env-var parses and start watching for a shared gateway again.
+
+    Tests call this after monkeypatch.
+    """
+    global _gateway_lookups, _gateway_watched
     _trusted_proxies_cached.cache_clear()
     _cloudflare_proxies_cached.cache_clear()
+    _default_gateway.cache_clear()
+    with _gateway_lock:
+        _gateway_lookups = 0
+        _gateway_watched = False
+
+
+def _read_default_gateway(route_table: str = "/proc/net/route") -> str | None:
+    """The IPv4 default gateway in a Linux route table, or None without one."""
+    try:
+        with open(route_table, encoding="ascii") as table:
+            for line in table:
+                fields = line.split()
+                if len(fields) > 2 and fields[1] == "00000000":
+                    # The kernel writes the address as little-endian hex.
+                    return str(IPv4Address(bytes.fromhex(fields[2])[::-1]))
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+@functools.lru_cache(maxsize=1)
+def _default_gateway() -> str | None:
+    return _read_default_gateway()
+
+
+# How many client lookups in a row from the gateway it takes to warn.
+_GATEWAY_LOOKUPS = 20
+_gateway_lock = threading.Lock()
+_gateway_lookups = 0
+_gateway_watched = False
+
+
+def _watch_for_shared_gateway(peer: str | None, trusted: bool) -> None:
+    """Warn once when the first clients all reach us from this machine's network gateway.
+
+    Behind a container network that rewrites source addresses (a Docker
+    bridge with its userland proxy, for one), every client arrives as the
+    gateway, so they all share one address and one set of rate limits.
+    """
+    global _gateway_lookups, _gateway_watched
+    if _gateway_watched or not peer:
+        return
+    try:
+        addr = unmap_ipv4(ipaddress.ip_address(peer))
+    except ValueError:
+        addr = None
+    if addr is not None and addr.is_loopback:
+        return
+    gateway = _default_gateway()
+    with _gateway_lock:
+        if _gateway_watched:
+            return
+        if trusted or addr is None or not addr.is_private or str(addr) != gateway:
+            _gateway_watched = True
+            return
+        _gateway_lookups += 1
+        if _gateway_lookups < _GATEWAY_LOOKUPS:
+            return
+        _gateway_watched = True
+    logger.warning(
+        "Every client so far has reached mediaman from %s, this machine's network "
+        "gateway, so they all share one address and one set of rate limits: one "
+        "person's failed sign-ins lock everyone out. If a reverse proxy sits at that "
+        "address, list it in MEDIAMAN_TRUSTED_PROXIES; otherwise run the container "
+        "with host networking so each client's own address reaches mediaman.",
+        gateway,
+    )
 
 
 def unmap_ipv4(addr: IPv4Address | IPv6Address) -> IPv4Address | IPv6Address:
@@ -227,7 +300,9 @@ def get_client_ip(
     """Extract the real client IP, respecting forwarded headers only from trusted proxies."""
     peer = request.client.host if request.client else None
     trusted = trusted_proxies()
-    if not peer_is_trusted(peer, trusted):
+    peer_trusted = peer_is_trusted(peer, trusted)
+    _watch_for_shared_gateway(peer, peer_trusted)
+    if not peer_trusted:
         return peer or _UNKNOWN_PEER
 
     # cf-connecting-ip is honoured ONLY when the peer is in the
