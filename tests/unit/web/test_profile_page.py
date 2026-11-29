@@ -479,3 +479,19 @@ def test_a_viewer_s_lone_history_is_a_row_and_an_admin_s_sits_beside_settings_as
     assert 'id="account-tile-history"' in html
     # the whole name is in reach when it is cut to two lines
     assert re.search(r'<h1 class="yo-name" title="[^"]+"', html)
+
+
+@pytest.mark.parametrize("role", ["admin", "viewer"])
+def test_a_viewer_reaches_downloads_from_their_profile_and_an_admin_from_the_storage_panel(
+    app_factory, authed_client, conn, role
+):
+    app = app_factory(account_router, conn=conn, state_extras={"templates": _TEMPLATES})
+
+    @app.middleware("http")
+    async def as_role(request, call_next):
+        request.state.user_role = role
+        return await call_next(request)
+
+    html = authed_client(app, conn).get("/account?pane=1").text
+    link = re.search(r'<a[^>]*href="/\?dl=1"[^>]*data-dl-open[^>]*>', html)
+    assert (link is not None) == (role == "viewer")

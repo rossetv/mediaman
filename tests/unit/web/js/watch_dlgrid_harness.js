@@ -280,6 +280,14 @@ async function race(late) {
 }
 
 const scenarios = {
+  // Downloading opened from the Profile pane leaves it, so that it is not left over the grid.
+  async fromProfile() {
+    const p = load({ url: '/?you=profile', strip: [strip(USUAL())], all: [USUAL_ALL()] });
+    await p.step(1100);
+    p.click(p.q('#elsewhere'));
+    await p.step(400);
+    return { at: p.at(), open: p.open() };
+  },
   async opensFromTheRow() {
     const p = load({ strip: [strip(USUAL())], all: [USUAL_ALL()] });
     await p.step(1100);

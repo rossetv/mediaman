@@ -643,3 +643,11 @@ a.space-item__title:hover { text-decoration: underline; text-decoration-color: v
     padding-bottom: 40px;
   }
 }
+.space__dl { flex: none; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
+.space__dl .icon, .space__dl svg { width: 16px; height: 16px; }
+@media (max-width: 699.98px) {
+  .space__head { gap: 2px; }
+  .space__tabs .space-tab { padding: 0 6px; }
+  .space__dl { justify-content: center; width: 40px; padding: 0; }
+  .space__dl-name { display: none; }
+}
