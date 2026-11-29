@@ -116,6 +116,14 @@ def test_signing_out_forgets_it_and_the_tv_and_its_stream_are_left_to_themselves
 
 
 @pytest.mark.parametrize("page", ["player", "keeper"])
+def test_the_sign_in_page_reached_by_an_expired_session_keeps_the_cast_for_the_same_person(
+    page: str,
+) -> None:
+    out = _run("signIn")[f"{page} expired"]
+    assert (out["stored"], out["gone"], out["ended"], out["posts"]) == (2, [], [], [])
+
+
+@pytest.mark.parametrize("page", ["player", "keeper"])
 def test_the_sign_in_page_opened_by_somebody_signed_in_changes_nothing(page: str) -> None:
     out = _run("signIn")[f"{page} in"]
     assert (out["stored"], out["gone"], out["ended"], out["posts"]) == (2, [], [], [])
