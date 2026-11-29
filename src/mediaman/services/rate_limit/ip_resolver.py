@@ -240,8 +240,10 @@ def _read_local_network_addresses(route_table: str = "/proc/net/route") -> froze
                     )
                 except ValueError:
                     continue
-                addresses.add(str(network.network_address))
-    except OSError:
+                # A /31 or /32 holds devices' own addresses and no network's.
+                if network.prefixlen < 31:
+                    addresses.add(str(network.network_address))
+    except (OSError, ValueError):
         return frozenset()
     return frozenset(addresses)
 
