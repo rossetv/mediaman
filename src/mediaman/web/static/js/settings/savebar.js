@@ -906,6 +906,8 @@
 
     if (discardBtn) discardBtn.addEventListener('click', function (e) {
       var fromKeyboard = e.detail === 0;
+      // Safari gives a pressed button no focus, and the dialog hands the focus back to what had it.
+      if (document.activeElement !== discardBtn) discardBtn.focus({ preventScroll: true });
       window.UIFeedback.confirm({
         title: 'Discard unsaved changes?',
         body: 'Every setting goes back to how it was last saved.',
