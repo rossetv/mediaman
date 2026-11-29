@@ -15,7 +15,7 @@ import logging
 import sqlite3
 from collections import Counter
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from typing import Annotated, Any
 from xml.etree.ElementTree import Element
 
@@ -421,12 +421,21 @@ def _start(
         # A burned subtitle is drawn into a new picture, so the video is never copied.
         original = not pick.burn and _may_play_original(manager, item, username, level=level)
         # Of more than plain H.264, what the browser says it decodes goes to it as it is.
+        decodes = body.decodes.decodes() if body.decodes is not None else None
         copy = (
-            tv_copy(item, body.decodes.decodes(), level=level)
-            if body.decodes is not None and not pick.burn and not original
+            tv_copy(item, decodes, level=level)
+            if decodes is not None and not pick.burn and not original
             else None
         )
-        rows = quality_rows(item, original=original or copy is not None)
+        # A sort this browser kept as one it could not play stays offered, not played: picked,
+        # the player forgets it and asks again.
+        failed = (
+            tv_copy(item, replace(decodes, failed=frozenset()), level=level)
+            if decodes is not None and copy is None and not pick.burn and not original
+            else None
+        )
+        rows = quality_rows(item, original=original or copy is not None or failed is not None)
+        playable = rows if original or copy is not None else without_original(rows)
         # Said so that the person knows how to have it.
         original_why = (
             "too_big_to_level"
@@ -439,7 +448,7 @@ def _start(
             )
             else None
         )
-        quality = resolve_quality(rows, body.quality)
+        quality = resolve_quality(playable, body.quality)
 
         def start(chosen: Pick) -> str:
             return manager.start(
@@ -485,6 +494,7 @@ def _start(
             quality, rows = playing.quality, without_original(rows)
     # Of an original sent as the browser said it decodes: what sort of video it is.
     copied = copy.kind if copy is not None and quality == ORIGINAL else None
+    original_failed = failed.kind if failed is not None else None
     airplay = None
     if body.airplay:
         # Bound to this one stream and this session: it ends with either, as a Cast's does. The
@@ -502,6 +512,8 @@ def _start(
             "qualities": rows,
             "original_why": original_why,
             "copied": copied,
+            # The sort of video the browser said it could not play, which it offers again.
+            "original_failed": original_failed,
             "audio": pick.audio,
             "subtitle": pick.subtitle,
             "audio_tracks": audio,
