@@ -381,6 +381,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
     put(url, body) {
       calls.push({ url: url, body: body });
       if (held.put === 'fails') return Promise.reject({ status: 502, error: 'unreachable' });
+      if (held.put === 'later') return new Promise((r) => { held.release = () => r({}); });
       return held.put === 'silent' ? new Promise(() => {}) : Promise.resolve(held.trackAnswer && /\/api\/watch\/tracks\//.test(url) ? held.trackAnswer : { media_type: 'movie', tmdb_id: 5 });
     },
     delete(url) {
@@ -1561,6 +1562,29 @@ const scenarios = {
     return out;
   },
 
+  /* Reduce loud sounds turned on here, and the title handed to one of mediaman's own TVs before
+     the save answers: kept, and nothing is started again, for the server starts the TV's picture. */
+  async away_loud_tv(p) {
+    p.elsewhere.plays.push(() => Promise.resolve({ tv: Object.assign({}, LIVING, { play: { play_id: 'p1', rating_key: '501', state: 'playing' } }) }));
+    const sw = await loudPlays(p, false);
+    p.held.put = 'later';
+    click(sw);
+    await settle();
+    await openSheet(p);
+    await pickRow(p, 'tv-5');
+    p.tick(6000);
+    await settle();
+    const starts = () => p.calls.filter((c) => /\/api\/watch\/stream$/.test(c.url) || /\/play$/.test(c.url)).length;
+    const before = starts();
+    p.held.release();
+    await settle();
+    return {
+      onTv: awayState(p).says,
+      kept: p.calls.filter((c) => c.url === '/api/account/playback').map((c) => c.body),
+      restarts: starts() - before,
+    };
+  },
+
   /* The same while AirPlay ('tvs') or Google Cast ('cast') plays the title. */
   async away_loud(p) { return this.loud_restarts(p); },
 
@@ -1576,6 +1600,7 @@ const scenarios = {
       atStart: atStart,
       saves: p.calls.filter((c) => /\/progress$/.test(c.url)).length,
       said: p.toasts.map((t) => t.text),
+      kinds: p.toasts.map((t) => t.kind),
     };
   },
 

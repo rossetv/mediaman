@@ -4720,7 +4720,7 @@
   var loudPicked = false;   // changed on this page, over what the server said
   var loudBroken = false;   // the stream said it could not level its sound, and that was said
 
-  function loudState() { return { on: loudOn, note: null }; }
+  function loudState() { return { on: loudOn }; }
 
   function pickLoud(on) {
     var was = loudOn;
@@ -4749,7 +4749,7 @@
   function heardLoud(state) {
     if (typeof state !== 'string') return;
     var broken = state === 'unavailable' || state === 'failed';
-    if (broken && !loudBroken && window.UIFeedback) window.UIFeedback.error(LOUD_BROKEN);
+    if (broken && !loudBroken && window.UIFeedback) window.UIFeedback.toast(LOUD_BROKEN, { variant: 'info' });
     loudBroken = broken;
   }
 
