@@ -236,6 +236,7 @@ def test_scan_watch_stream_and_cast_send_plex_only_reads_and_track_selections(pl
     watch.get_show("200")
     assert [e.title for e in watch.get_season_episodes("201")] == ["Pilot"]
     watch.next_episode("202")
+    watch.previous_episode("202")
     watch.fetch_image("/library/metadata/123/thumb/1")
     watch.fetch_preview("55", 1000)
     audio, _subtitles = tracks_of(watch.item_node("123"))

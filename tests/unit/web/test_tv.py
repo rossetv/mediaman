@@ -102,8 +102,14 @@ def plex(monkeypatch, clock) -> FakePlex:
             return None
         return PlexEpisode(str(int(key) + 1), 5, "Windfall", 2880, None, season_index=1)
 
+    def previous_episode(self, key):
+        if int(key) <= 501:
+            return None
+        return PlexEpisode(str(int(key) - 1), 3, "Seeds", 2880, None, season_index=1)
+
     monkeypatch.setattr(PlexWatch, "_metadata", metadata)
     monkeypatch.setattr(PlexWatch, "next_episode", next_episode)
+    monkeypatch.setattr(PlexWatch, "previous_episode", previous_episode)
     return fake
 
 
@@ -1922,6 +1928,41 @@ def test_the_remote_goes_on_to_the_next_episode_and_after_the_last_is_told(tv, h
     assert _tv_of(amy, home)["play"]["rating_key"] == "505"
     assert _command(amy, home, "next").json()["error"] == "no_next"
     assert tv.poll("ended", 2880)["play"]["state"] == "ended"
+
+
+def test_the_remote_is_told_the_episode_before_and_none_before_the_first_or_for_a_film(
+    tv, home, amy
+):
+    _play(amy, home, "503")
+    previous = _tv_of(amy, home)["play"]["previous"]
+    assert previous == {"rating_key": "502", "season": 1, "episode": 3, "title": "Seeds"}
+    _play(amy, home, "501")
+    assert _tv_of(amy, home)["play"]["previous"] is None
+    _play(amy, home, "101")
+    assert _tv_of(amy, home)["play"]["previous"] is None
+
+
+def test_the_episode_before_is_none_where_plex_could_not_say(tv, home, amy, monkeypatch):
+    def fails(self, key):
+        raise PlexUnavailable("no")
+
+    monkeypatch.setattr(PlexWatch, "previous_episode", fails)
+    assert _play(amy, home, "503").status_code == 200
+    play = _tv_of(amy, home)["play"]
+    assert (play["previous"], play["next"]["rating_key"]) == (None, "504")
+
+
+def test_starting_the_episode_before_keeps_the_place_left_and_not_its_subtitle_track(
+    tv, home, amy, conn, plex
+):
+    _play(amy, home, "503", subtitle="31")
+    tv.poll("playing", 600, 600)
+    previous = _tv_of(amy, home)["play"]["previous"]["rating_key"]
+    assert _play(amy, home, previous, position_s=0).status_code == 200
+    assert _tv_of(amy, home)["play"]["rating_key"] == "502"
+    assert tv.poll()["play"]["start_s"] == 0
+    assert get_progress(conn, "amy", ["503"])["503"].position_s == 600
+    assert "subtitleStreamID" not in plex.decision()
 
 
 def test_what_follows_is_asked_for_again_where_plex_could_not_say(
