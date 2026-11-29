@@ -41,7 +41,8 @@ jobs:
           pip install -e ".[dev]"
 
       - name: Install ffmpeg
-        # The real-ffmpeg test for "Reduce loud sounds" skips without it.
+        # The real-ffmpeg test for "Reduce loud sounds" skips without it. It needs
+        # a full ffmpeg to make sample segments; the image's minimal build can't.
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
 
       - name: Confirm node is available
@@ -229,8 +230,8 @@ jobs:
   # wall-clock cost is roughly one native build rather than amd64 +
   # emulated-arm64 in series. The win is the parallelism plus avoiding emulation
   # overhead. The builder stage installs no build toolchain (every pinned dep
-  # ships a prebuilt cp312 wheel for both arches); only the runtime stage has a
-  # small apt layer, for ffmpeg.
+  # ships a prebuilt cp312 wheel for both arches); the ffmpeg stage builds a minimal
+  # static ffmpeg from source.
   # The tests and other check jobs run ONCE as the shared gate below; neither
   # arch leg re-runs them.
   docker-build:
