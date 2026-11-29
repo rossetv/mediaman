@@ -528,6 +528,19 @@ def test_the_tv_sets_the_chosen_persons_playback_settings(tv, home, conn):
     assert tv.post("settings", {"auto_skip": "no"}).status_code == 422
 
 
+def test_reduce_loud_sounds_changed_on_the_tv_starts_what_plays_again_only_when_it_changes(
+    tv, home
+):
+    tv.post("play", {"rating_key": "101"})
+    was = tv.poll("playing", 300)["play"]["play_id"]
+    tv.post("settings", {"reduce_loud": False})
+    assert tv.poll()["play"]["play_id"] == was
+    tv.post("settings", {"reduce_loud": True})
+    play = tv.poll()["play"]
+    # No leveller here: a levelled stream is one that cannot be levelled.
+    assert (play["play_id"] != was, play["start_s"], play["loud"]) == (True, 300, "unavailable")
+
+
 def test_an_empty_settings_post_changes_nothing_and_returns_the_current_values(tv, home, conn):
     tv.post("settings", {"auto_skip": False})
     resp = tv.post("settings", {})

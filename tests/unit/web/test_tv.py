@@ -51,13 +51,13 @@ from mediaman.web.auth.session_store import (
     destroy_all_sessions_for,
     destroy_session,
 )
-from mediaman.web.repository import avatars
+from mediaman.web.repository import avatars, track_choices
 from mediaman.web.repository import tv as repo
 from mediaman.web.repository.track_choices import Defaults, set_defaults
 from mediaman.web.repository.watch_progress import get_progress, save_progress
 from mediaman.web.routes import tv as tv_routes
 from mediaman.web.routes import tv_page as tv_page_routes
-from mediaman.web.routes.watch import stream_api
+from mediaman.web.routes.watch import stream_api, tracks_api
 from tests.unit.services.avatars import photos
 from tests.unit.web.test_cast import PLEX_URL, TOKEN, Clock, FakePlex
 
@@ -149,7 +149,7 @@ def app(app_factory, conn, plex, lookups):
             (key, value),
         )
     conn.commit()
-    return app_factory(tv_routes.router, stream_api.router, conn=conn)
+    return app_factory(tv_routes.router, stream_api.router, tracks_api.router, conn=conn)
 
 
 @pytest.fixture
@@ -2274,3 +2274,54 @@ def test_a_tv_page_left_open_names_who_started_a_film_picked_up_after_a_restart(
     assert _resume(tv, ticket).status_code == 200
     ready = tv.poll()
     assert (ready["owner"], ready["play"]["by"]) == ("bob", "bob")
+
+
+# ── Reduce loud sounds ──
+# Without a leveller, as here, a levelled stream is one that cannot be levelled: "unavailable".
+
+
+def _reduce_loud(person, on: bool):
+    resp = person.put("/api/account/playback", json={"reduce_loud": on})
+    assert resp.status_code == 200, resp.text
+    return resp
+
+
+@pytest.mark.parametrize(("on", "loud"), [(False, "off"), (True, "unavailable")])
+def test_the_tvs_play_says_whether_its_stream_reduces_loud_sounds(tv, home, amy, conn, on, loud):
+    track_choices.set_reduces_loud(conn, "amy", on)
+    _play(amy, home)
+    assert tv.poll()["play"]["loud"] == loud
+
+
+def test_turning_reduce_loud_sounds_on_starts_the_persons_tv_play_again_where_it_was(tv, home, amy):
+    _play(amy, home)
+    was = tv.poll("paused", 900)["play"]["play_id"]
+    _reduce_loud(amy, True)
+    play = tv.poll()["play"]
+    assert (play["play_id"] != was, play["start_s"], play["paused"]) == (True, 900, True)
+    assert play["loud"] == "unavailable"
+
+
+def test_reduce_loud_sounds_saved_as_it_was_starts_nothing_again(tv, home, amy):
+    _play(amy, home)
+    was = tv.poll("playing", 900)["play"]["play_id"]
+    _reduce_loud(amy, False)
+    amy.put("/api/account/playback", json={"auto_skip": False})
+    assert tv.poll()["play"]["play_id"] == was
+
+
+def test_reduce_loud_sounds_of_one_person_leaves_anothers_play_on_a_shared_tv(tv, shared, amy, bob):
+    _play(bob, shared)
+    was = tv.poll("playing", 900)["play"]
+    _reduce_loud(amy, True)
+    play = tv.poll()["play"]
+    assert (play["play_id"], play["loud"]) == (was["play_id"], "off")
+
+
+def test_a_tv_started_again_after_a_restart_reduces_loud_sounds_as_its_person_asks(
+    tv, home, amy, conn, monkeypatch, plex, clock
+):
+    track_choices.set_reduces_loud(conn, "amy", True)
+    lost = _playing_then_restart(tv, home, amy, monkeypatch, plex, clock)
+    play = _still_showing(tv, lost, position_s=905)["play"]
+    assert (play["play_id"] != lost, play["start_s"], play["loud"]) == (True, 905, "unavailable")
