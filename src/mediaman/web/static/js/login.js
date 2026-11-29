@@ -15,6 +15,8 @@
   var card = page.querySelector('.login-card');
   var form = page.querySelector('.login-form');
   var down = d.getElementById('login-down');
+  var blank = d.getElementById('login-empty');
+  var user = d.getElementById('username');
   var pass = d.getElementById('password');
   var pbox = pass && pass.closest('.login-box');
   var said = d.getElementById('login-said');
@@ -52,7 +54,7 @@
     page.classList.add('is-room');
   }
 
-  var refused = page.querySelector('.login-msg:not(#login-down)');
+  var refused = page.querySelector('.login-msg:not(#login-down):not(#login-empty)');
   if (refused) {
     refused.hidden = true;
     makeRoom(function () { refused.hidden = false; });
@@ -78,6 +80,20 @@
   var holding = 0;
   // On the form itself, so it runs before submit-guard.js, which listens on the document.
   form.addEventListener('submit', function (e) {
+    var missing = user && !user.value.trim() ? user : pass && !pass.value ? pass : null;
+    if (missing) {
+      // Nothing is sent: the server would only call it a wrong password.
+      e.preventDefault();
+      e.stopPropagation();
+      makeRoom(function () {
+        if (refused) refused.hidden = true;
+        if (pbox) pbox.classList.remove('is-bad');
+        down.hidden = true;
+        blank.hidden = false;
+      });
+      missing.focus();
+      return;
+    }
     if (window.navigator.onLine === false) {
       // Nothing is sent, so the password stays in its field and the form is not marked busy.
       e.preventDefault();
@@ -86,6 +102,7 @@
       makeRoom(function () {
         if (refused) refused.hidden = true;
         if (pbox) pbox.classList.remove('is-bad');
+        blank.hidden = true;
         down.hidden = false;
       });
       if (again) {

@@ -200,6 +200,10 @@ html[data-page="watch"].is-bar-focus { scroll-padding-top: 0; }
   .wbar .watch-search { left: clamp(var(--l) + var(--wshut) / 2, 50%, var(--r) - var(--wshut) / 2); }
   .watch-search .watch-search__input, .watch-search__ph { font-size: 15px; }
 }
+/* On a laptop the open field spreads over the storage meter, which gives way while it has the focus. */
+@media (min-width: 1100px) and (max-width: 1399.98px) {
+  .wbar:has(> .watch-search.is-focus) > .nav-end > .space-meter { opacity: 0; pointer-events: none; transition: opacity var(--dur-fast) var(--ease-out); }
+}
 /* The open field takes the whole line. */
 @media (max-width: 1099.98px) {
   .wbar { --wopen: 100cqw; }

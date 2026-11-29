@@ -65,6 +65,10 @@ def test_a_source_that_does_not_answer_is_said_in_words():
     assert "Docker proxy" in out["quiet"]
 
 
+def test_the_line_names_what_runs_when_plex_does_not_answer():
+    assert _run("plexDown").endswith("aren’t counted. Downloads are running.")
+
+
 def test_with_reduced_motion_numbers_change_at_once_and_nothing_slides_in():
     out = _run("reduced")
     assert out == {"arriving": False, "frames": 0, "down": "300\u00a0MB/s"}
