@@ -51,6 +51,11 @@ RUN groupadd --gid 1000 mediaman \
     && useradd --uid 1000 --gid 1000 --no-create-home --shell /usr/sbin/nologin mediaman
 WORKDIR /app
 
+# ffmpeg levels the sound server-side for the "Reduce loud sounds" option.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY --from=builder /opt/venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
