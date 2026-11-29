@@ -28,7 +28,7 @@ def _redirect(to: str) -> dict:
 def test_a_read_redirected_to_sign_in_leads_there_and_back_to_the_page():
     out = _run(search="?tab=a%26b", answer=_redirect("/login?next=%2Fapi%2Fx"))
 
-    assert out["href"] == "/login?next=" + "%2Fsettings%3Ftab%3Da%2526b"
+    assert out["href"] == "/login?out=expired&next=" + "%2Fsettings%3Ftab%3Da%2526b"
     assert out["settled"] == "pending"
 
 
@@ -42,7 +42,7 @@ def test_a_read_redirected_to_the_password_change_leads_there():
 def test_a_read_answered_401_leads_to_sign_in():
     out = _run(answer={"status": 401, "body": {"detail": "Not authenticated"}})
 
-    assert out["href"] == "/login?next=%2Fsettings"
+    assert out["href"] == "/login?out=expired&next=%2Fsettings"
 
 
 @pytest.mark.parametrize(
@@ -88,7 +88,7 @@ def test_a_redirect_to_any_other_page_is_not_followed(url):
 def test_a_page_address_that_reads_as_another_host_is_not_kept_for_after_sign_in():
     out = _run(pathname="//evil.example/x", answer=_redirect("/login"))
 
-    assert out["href"] == "/login"
+    assert out["href"] == "/login?out=expired"
 
 
 def test_a_caller_that_leaves_by_itself_gets_the_failure_and_nothing_moves():
@@ -110,9 +110,9 @@ def test_a_write_that_ends_on_the_sign_in_page_is_not_sent_there():
 @pytest.mark.parametrize(
     ("answer", "href"),
     [
-        (_redirect("/login"), "/login?next=%2Fsettings"),
+        (_redirect("/login"), "/login?out=expired&next=%2Fsettings"),
         (_redirect("/force-password-change"), "/force-password-change"),
-        ({"status": 401, "body": {}}, "/login?next=%2Fsettings"),
+        ({"status": 401, "body": {}}, "/login?out=expired&next=%2Fsettings"),
     ],
 )
 def test_unsaved_edits_ask_first_and_a_yes_leaves(answer, href):
