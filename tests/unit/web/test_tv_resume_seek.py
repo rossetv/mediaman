@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from mediaman.web.routes import tv as tv_routes
 from tests.helpers.node_batch import run_node
 from tests.unit.web.test_tv import (  # noqa: F401
     Killed,
@@ -99,9 +100,90 @@ def test_a_resume_with_no_change_lost_says_nothing(tv, home, plex, monkeypatch, 
     assert _still_showing(tv, lost, position_s=305)["play"]["unchanged"] is None
 
 
-def test_the_tv_says_which_change_was_lost_once_the_film_plays() -> None:
-    result = run_node(HARNESS, "lostChange", node_args=("--expose-internals",), timeout=60)
+def _lost_change_shown(kind: str) -> dict:
+    result = run_node(HARNESS, "lostChange", kind, node_args=("--expose-internals",), timeout=60)
     assert result.returncode == 0, result.stderr
-    out = json.loads(result.stdout)
+    return json.loads(result.stdout)
+
+
+def test_the_tv_says_which_change_was_lost_once_the_film_plays() -> None:
+    out = _lost_change_shown("subtitles")
     assert out["before"] == "" and "Subtitles weren’t changed. Try again." in out["shown"]
     assert out["again"] == 1
+
+
+def test_each_lost_change_is_said_in_its_own_words_and_picture() -> None:
+    shown = {kind: _lost_change_shown(kind)["shown"] for kind in ("subtitles", "audio", "quality")}
+    both = _lost_change_shown("subtitles_audio")["shown"]
+    assert "Subtitles and audio weren’t changed." in both
+    assert (
+        "Audio wasn’t changed." in shown["audio"] and "Quality wasn’t changed." in shown["quality"]
+    )
+    pictures = {kind: said.split("</svg>")[0] for kind, said in shown.items()}
+    assert len(set(pictures.values())) == 3
+
+
+def test_a_lost_change_is_said_until_the_resumed_play_plays_and_then_no_more(
+    tv, home, plex, monkeypatch, clock
+):
+    old = _playing_at(tv, clock, 300)["play"]["play_id"]
+    kill_as_plex_decides(monkeypatch, plex, clock, tv)
+    with pytest.raises(Killed):
+        tv.post("tracks", {"play_id": old, "audio": "22"})
+    resumed = _still_showing(tv, old, state="paused", position_s=305)["play"]["play_id"]
+    # Paused, it has not been seen yet: it is said when the film plays.
+    assert (
+        _still_showing(tv, resumed, state="paused", position_s=305)["play"]["unchanged"] == "audio"
+    )
+    _still_showing(tv, resumed, position_s=306)
+    # A page loaded again later says it no more.
+    assert tv.poll()["play"]["unchanged"] is None
+
+
+def test_a_lost_change_of_subtitles_and_audio_says_both(tv, home, amy, plex, monkeypatch, clock):
+    old = _playing_at(tv, clock, 300)["play"]["play_id"]
+    kill_as_plex_decides(monkeypatch, plex, clock, tv)
+    with pytest.raises(Killed):
+        _command(amy, home, "subtitles", play_id=old, subtitle="31", audio="22")
+    assert _still_showing(tv, old, position_s=305)["play"]["unchanged"] == "subtitles_audio"
+
+
+@pytest.mark.parametrize(("at", "to"), [(100, 2000), (2000, 100)])
+def test_a_track_change_just_after_a_phones_seek_starts_where_it_was_sent(
+    tv, home, amy, clock, at, to
+):
+    playing = _playing_at(tv, clock, at)["play"]["play_id"]
+    assert _command(amy, home, "seek", position_s=to).status_code == 200
+    # The TV has not taken the seek when the change comes.
+    assert tv.post("tracks", {"play_id": playing, "audio": "22"}).status_code == 200
+    assert tv.poll()["play"]["start_s"] == to
+
+
+def test_a_track_change_plex_refuses_just_after_a_seek_plays_on_where_it_was_sent(
+    tv, home, amy, plex, clock
+):
+    playing = _playing_at(tv, clock, 100)["play"]["play_id"]
+    assert _command(amy, home, "seek", position_s=2000).status_code == 200
+    plex.knows_tracks = False
+    resp = tv.post("tracks", {"play_id": playing, "audio": "22"})
+    assert resp.json()["kept"] is True
+    assert tv.poll()["play"]["start_s"] == 2000
+
+
+def test_a_restart_before_the_tv_takes_a_seek_back_does_not_go_on_from_the_older_place(
+    tv, home, amy, plex, monkeypatch, clock
+):
+    lost = _playing_at(tv, clock, 2000)["play"]["play_id"]
+    assert _command(amy, home, "seek", position_s=100).status_code == 200
+    _restart(monkeypatch, plex, clock)
+    start = _still_showing(tv, lost, position_s=2001)["play"]["start_s"]
+    assert start <= 100 + tv_routes._RESUME_AHEAD_S
+
+
+def test_a_track_change_while_the_tv_loads_at_a_seeks_place_starts_there(tv, home, amy, clock):
+    playing = _playing_at(tv, clock, 100)["play"]["play_id"]
+    assert _command(amy, home, "seek", position_s=2000).status_code == 200
+    # The TV has taken the seek and loads there: it knows no place yet.
+    tv.poll("loading", 0)
+    assert tv.post("tracks", {"play_id": playing, "audio": "22"}).status_code == 200
+    assert tv.poll()["play"]["start_s"] == 2000

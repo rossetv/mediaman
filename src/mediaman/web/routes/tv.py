@@ -493,7 +493,7 @@ def _resume_state(players: Players, play: Play) -> dict[str, Any]:
         "user_id": play.user_id,
         "rating_key": play.rating_key,
         "play_id": play.id,
-        "place": play.reach_s,
+        "place": play.place_s,
         "quality": play.choice.quality,
         "subtitle": play.choice.subtitle,
         "audio": play.choice.audio,
@@ -525,10 +525,11 @@ def _lost_change(state: dict[str, Any]) -> str | None:
     was = state.get("was")
     if not isinstance(was, dict):
         return None
-    for name, said in (("subtitle", "subtitles"), ("audio", "audio"), ("quality", "quality")):
-        if was.get(name) != state.get(name):
-            return said
-    return None
+    names = (("subtitle", "subtitles"), ("audio", "audio"), ("quality", "quality"))
+    lost = [said for name, said in names if was.get(name) != state.get(name)]
+    if not lost:
+        return None
+    return "subtitles_audio" if lost[:2] == ["subtitles", "audio"] else lost[0]
 
 
 def _stands_for(state: dict[str, Any] | None, play_id: str | None) -> bool:
@@ -931,7 +932,7 @@ def _played_before(
         return was
     place = state.get("place")
     with contextlib.suppress(NotPlaying, Stale):
-        place = players.current(key, over).reach_s
+        place = players.current(key, over).place_s
     kept = {name: state.get(name) for name in ("quality", "subtitle", "audio")}
     return {"play_id": over, "place": place, **kept}
 
@@ -1033,7 +1034,7 @@ def _carry_on(
         held,
         play.rating_key,
         choice,
-        start_s=0 if over else play.position_s,
+        start_s=0 if over else play.place_s,
         # What nobody pressed must not take the title from where it was asked for since.
         asked_s=0 if pressed else players.now() - play.asked,
         over=play.id,
@@ -1093,7 +1094,7 @@ def _change_play(
         replace(held, owner=was.user, owner_id=was.user_id),
         was.rating_key,
         was.choice,
-        start_s=was.position_s,
+        start_s=was.place_s,
         over=failed.id,
         paused=_was_paused(was),
         asked_by=asked_by,

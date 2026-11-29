@@ -4036,10 +4036,10 @@ Object.assign(PLAYER, {
 
 // Picked up after a restart that lost a change of its subtitles: the TV says so once the film plays,
 // and once only, though it starts playing again.
-scenarios.lostChange = async () => {
+scenarios.lostChange = async (kind = 'subtitles') => {
   const t = tv({ kept: 'old' });
   t.answers.poll = () => ready({ play: t.now });
-  t.now = film({ unchanged: 'subtitles' });
+  t.now = film({ unchanged: kind });
   const sk = t.node('sk');
   const written = [];
   let shown = '';
