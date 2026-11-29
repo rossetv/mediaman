@@ -769,11 +769,11 @@ class TestDeleted:
 
 
 def test_an_expired_session_goes_to_sign_in_without_showing_a_failure_first():
-    assert _run("expired") == {"to": "/login", "meter": "true"}
+    assert _run("expired") == {"to": "/login?out=expired", "meter": "true"}
 
 
 def test_a_session_that_ends_meanwhile_sends_a_scan_its_polls_and_a_clear_to_sign_in():
-    gone = {"to": "/login", "toasts": 0, "rows": 3}
+    gone = {"to": "/login?out=expired", "toasts": 0, "rows": 3}
     assert _run("expiredActions") == {"scan": gone, "clear": gone, "poll": gone}
 
 

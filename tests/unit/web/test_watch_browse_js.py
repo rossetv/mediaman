@@ -176,7 +176,7 @@ def test_a_first_batch_without_a_date_says_latest_with_no_dangling_separator() -
 
 def test_a_session_lost_before_the_rows_load_goes_to_login_not_an_error() -> None:
     out = _run("loggedOutOnLoad")
-    assert out == {"href": "/login", "failed": 0}
+    assert out == {"href": "/login?out=expired", "failed": 0}
 
 
 def test_a_long_picks_menu_stays_on_screen_and_scrolls_to_the_focused_batch() -> None:
@@ -316,11 +316,11 @@ def test_a_refused_refresh_of_own_picks_says_why_and_keeps_the_focus() -> None:
     assert (out["few"]["button"], out["few"]["focus"]) == (None, "watch-row__scroll")
     assert out["running"]["button"] == "Refreshing…"
     assert (out["broken"]["button"], out["broken"]["toasts"]) == ("Refresh my picks", 1)
-    assert out["out"]["href"] == "/login"
+    assert out["out"]["href"] == "/login?out=expired"
 
 
 def test_a_session_lost_while_own_picks_are_made_goes_to_login() -> None:
-    assert _run("ownLoggedOut") == [["/login", 0, 0]] * 2
+    assert _run("ownLoggedOut") == [["/login?out=expired", 0, 0]] * 2
 
 
 def test_own_picks_being_made_when_the_page_loads_are_followed_to_their_end() -> None:
