@@ -325,6 +325,19 @@ def test_nobody_can_go_on_guessing_codes_from_many_addresses(person, monkeypatch
     assert person("another").post("/api/tvs/pair", json={"code": "x"}).status_code == 429
 
 
+def test_the_server_wide_wrong_code_limit_is_written_to_history_once(person, conn, monkeypatch):
+    addresses = (f"203.{n // 250}.{n % 250}.1" for n in range(10_000))
+    monkeypatch.setattr(tv_routes, "get_client_ip", lambda request: next(addresses))
+    for n in range(10):
+        guesser = person(f"p{n}")
+        for _ in range(10):
+            guesser.post("/api/tvs/pair", json={"code": "x"})
+    for n in range(3):
+        assert person(f"q{n}").post("/api/tvs/pair", json={"code": "x"}).status_code == 429
+    rows = conn.execute("SELECT detail FROM audit_log WHERE action = 'sec:tv.pairing_locked'")
+    assert len(rows.fetchall()) == 1
+
+
 def test_right_codes_count_towards_no_limit(app, amy):
     for _ in range(12):
         tv = Tv(app)
@@ -2004,6 +2017,18 @@ def test_a_plex_slow_to_say_what_follows_holds_neither_the_start_nor_for_long_th
         assert _command(amy, home, "next").status_code == 502
         told.set()
     assert tv.poll()["play"]["next"]["rating_key"] == "502"
+
+
+def test_a_play_over_what_no_longer_plays_is_refused_and_one_without_is_not(tv, home, amy):
+    _play(amy, home)
+    old = tv.poll()["play"]["play_id"]
+    _play(amy, home, "102")
+    refused = _play(amy, home, "103", over=old)
+    assert (refused.status_code, refused.json()["error"]) == (409, "stale")
+    assert _tv_of(amy, home)["play"]["rating_key"] == "102"
+    now = tv.poll()["play"]["play_id"]
+    assert _play(amy, home, "103", over=now).status_code == 200
+    assert _play(amy, home, "104").status_code == 200
 
 
 def test_either_screen_answers_still_watching(tv, home, amy, clock):
