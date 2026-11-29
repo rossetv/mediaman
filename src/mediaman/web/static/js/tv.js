@@ -1267,7 +1267,7 @@
     not_playing: 'This isn’t playing on the TV any more.<br>Start it again on your phone or computer.',
     not_found: 'Plex doesn’t have this one any more.<br>Choose something else.',
     too_many_streams: 'You’re watching on three screens, the most at once.<br>Stop one, then try again.',
-    track_unavailable: 'Plex can’t play the audio or subtitles chosen. Your place is kept.<br>Play it with the usual ones instead.',
+    track_unavailable: 'Plex can’t play the audio or subtitles chosen. Your place is kept.<br>Play it with your usual audio and subtitles instead?',
     rate_limited: 'Too many were started in a short time.<br>Wait a minute, then try again.',
     not_set_up: 'mediaman isn’t connected to Plex.<br>Ask an admin to check Settings.',
     superseded: 'Something else was started meanwhile.<br>Try again.',
