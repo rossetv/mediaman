@@ -6,10 +6,12 @@
  *   MM.anotherCopy.NOTE              the muted line under it: what the button does
  *   MM.anotherCopy.coming(key)       a promise of whether one was asked for lately; false where
  *                                    that cannot be told
- *   MM.anotherCopy.ask(key, title, started)  asks the person, then the server, calling started()
- *                                    once the person said yes: a promise of null where they said
- *                                    no or one is being asked for already, else of what came of
- *                                    it, {title, line, coming, retry}
+ *   MM.anotherCopy.question(title)   {title, body, yes, no} of what the person is asked first
+ *   MM.anotherCopy.ask(key, title, started, answered)  asks the person, unless they `answered`
+ *                                    yes already where the question could not be laid over, then
+ *                                    the server, calling started() once they said yes: a promise
+ *                                    of null where they said no or one is being asked for already,
+ *                                    else of what came of it, {title, line, coming, retry}
  *   MM.anotherCopy.DOWNLOADS         where what downloads is shown
  *   MM.anotherCopy.COMING            {title, line, coming} of one asked for before
  *
@@ -40,6 +42,15 @@
 
   var asking = {};
 
+  function question(title) {
+    return {
+      title: 'Replace this copy?',
+      body: 'This copy of ' + (title || 'this title') + ' is deleted now. One without Dolby Vision downloads in its place and shows under Downloads.',
+      yes: 'Replace copy',
+      no: 'Cancel',
+    };
+  }
+
   function said(err) {
     if (err && err.status === 429) return SAID.rate_limited;
     if (err && SAID[err.error]) return SAID[err.error];
@@ -60,16 +71,15 @@
         return !!(data && data.on_its_way);
       }, function () { return false; });
     },
-    ask: function (key, title, started) {
+    question: question,
+    ask: function (key, title, started, answered) {
       if (asking[key]) return Promise.resolve(null);
       asking[key] = true;
-      return global.UIFeedback.confirm({
-        title: 'Replace this copy?',
-        body: 'This copy of ' + (title || 'this title') + ' is deleted now. One without Dolby Vision downloads in its place and shows under Downloads.',
-        confirmLabel: 'Replace copy',
-        confirmVariant: 'danger',
-        cancelLabel: 'Cancel',
-      }).then(function (yes) {
+      var q = question(title);
+      var yes = answered ? Promise.resolve(true) : global.UIFeedback.confirm({
+        title: q.title, body: q.body, confirmLabel: q.yes, confirmVariant: 'danger', cancelLabel: q.no,
+      });
+      return yes.then(function (yes) {
         if (!yes) return null;
         if (started) started();
         return MM.api.post(URL + encodeURIComponent(key)).then(function () { return SAID.ok; }, said);

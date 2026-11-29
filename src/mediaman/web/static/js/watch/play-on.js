@@ -229,10 +229,22 @@
   /* Radarr or Sonarr deletes the copy of the title *key* and is asked for one without Dolby
      Vision in its place; what that came to is said where the refusal *s* was. */
   function anotherCopy(s, key, title, ask) {
+    if (s.asking) return;
+    // The sheet is modal: the question is asked in it, where the refusal was.
+    var q = MM.anotherCopy.question(title);
+    say = { id: s.id, title: q.title, line: [q.body], seen: true, question: { no: function () { say = s; draw(); }, yes: function () { replace(s, key, title, ask); } } };
+    draw();
+    // A stray second press lands on No.
+    var no = sheet && sheet.node.querySelector('[data-key="no"]');
+    if (no) no.focus({ preventScroll: true });
+  }
+
+  function replace(s, key, title, ask) {
+    say = s;
     MM.anotherCopy.ask(key, title, function () {
       s.asking = true;
       if (sheet && say === s) draw();
-    }).then(function (out) {
+    }, true).then(function (out) {
       s.asking = false;
       if (!out) {
         if (sheet && say === s) draw();
@@ -575,7 +587,12 @@
       box.appendChild(part.code ? el('code', '', part.code) : document.createTextNode(part));
     });
     if (s.note) box.appendChild(el('small', 'play-on__say-note', s.note));
-    if (s.again || s.take || s.another || s.downloads) box.appendChild(el('br'));
+    // A note stands on a line of its own already.
+    if ((s.again || s.take || s.another || s.downloads || s.question) && !s.note) box.appendChild(el('br'));
+    if (s.question) {
+      addKeyed(box, 'no', 'btn btn--ghost btn--sm', 'Cancel', s.question.no);
+      addKeyed(box, 'yes', 'btn btn--danger btn--sm', 'Replace copy', s.question.yes);
+    }
     if (s.another) {
       var label = s.asking ? 'Asking…' : s.anotherLabel || 'Get another copy';
       addKeyed(box, 'another', 'btn btn--primary btn--sm', label, s.another).disabled = !!s.asking;

@@ -1013,7 +1013,12 @@ def test_a_tv_that_refuses_a_dolby_vision_5_file_offers_another_copy_in_the_shee
     out = _run("sheetAnotherCopy")
     assert out["offered"]
     assert "deletes this copy" in out["refused"]
-    assert out["confirm"]["title"] == "Replace this copy?"
+    # Asked in the sheet, a modal the page's own question cannot lie over, No first.
+    question = out["question"]
+    assert question["text"].startswith("Replace this copy?")
+    assert "Replace copy" in question["text"]
+    assert question["focus"] == "no"
+    assert question["asked"] == 0
     assert out["asked"] == ["/api/watch/another-copy/9001"]
     assert "Another copy is on its way" in out["said"]
     assert out["downloads"]

@@ -708,7 +708,7 @@
     var c = copyOf(key);
     MM.anotherCopy.coming(key).then(function (coming) {
       if (coming || (c.out && c.out.coming)) {
-        say(MM.anotherCopy.COMING.title + ' of ' + title + '. ' + MM.anotherCopy.COMING.line);
+        say('Another copy of ' + title + ' is on its way. ' + MM.anotherCopy.COMING.line);
         return;
       }
       global.UIFeedback.toast(title + ' can’t play on ' + name() + ' (Dolby Vision).', {
