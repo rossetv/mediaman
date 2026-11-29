@@ -14,7 +14,7 @@ from fastapi.routing import APIRoute
 
 from mediaman.services.infra import disk_cache
 from mediaman.services.media_meta.plex_watch import PlexWatch
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import ActionRateLimiter, RateLimiter
 from mediaman.services.tv import players
 from mediaman.web.auth import tv_viewer
 from mediaman.web.auth.reauth import grant_recent_reauth
@@ -321,6 +321,13 @@ def test_a_play_whose_person_was_unpaired_as_it_started_is_stopped(tv, home, ple
     resp = tv.post("play", {"rating_key": "101"})
     assert (resp.status_code, resp.json()["error"]) == (409, "viewer_gone")
     assert tv.poll()["play"] is None
+
+
+def test_unpairing_a_token_that_names_no_tv_is_limited_like_every_refusal(tv, monkeypatch):
+    monkeypatch.setattr(tv_viewer, "FAILURE_LIMITER", RateLimiter(max_attempts=1))
+    assert tv.post("unpair", token="a" * 43).status_code == 200
+    resp = tv.post("unpair", token="a" * 43)
+    assert resp.status_code == 429 and resp.headers["Retry-After"]
 
 
 def test_plays_from_one_tv_are_limited(tv, home, monkeypatch):
