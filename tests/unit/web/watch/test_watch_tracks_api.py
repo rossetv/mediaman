@@ -87,7 +87,8 @@ def test_a_title_lists_its_tracks_and_what_plays_without_any_choice(alice):
     assert [t["language"] for t in body["audio_tracks"]] == ["en", "de"]
     assert [t["id"] for t in body["subtitle_tracks"]] == ["13", "14"]
     assert body["remembered"] is False
-    assert body["defaults"] == {
+    # Whether this server can reduce loud sounds has tests of its own.
+    assert {k: v for k, v in body["defaults"].items() if k != "loud_available"} == {
         "audio_lang": None,
         "subtitle_lang": None,
         "reduce_loud": False,
