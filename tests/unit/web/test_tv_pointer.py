@@ -149,6 +149,13 @@ def test_a_row_rested_on_pages_no_further_once_back_opens_a_dialog_over_it() -> 
     assert (out["behind"], out["drifted"], out["errors"]) == (out["paged"], out["paged"], [])
 
 
+def test_back_to_homes_first_row_leaves_a_row_rested_on_where_it_was() -> None:
+    out = _run("restHomeBack")
+    assert out["paged"] == "translateX(-1608px)"
+    assert (out["deep"], out["focused"]) == ("tvh", "c1")
+    assert (out["x"], out["errors"]) == (out["paged"], [])
+
+
 def test_a_screen_closed_by_back_leaves_its_rested_row_where_it_was() -> None:
     out = _run("restPopped")
     assert out["paged"] == "translateX(-1648px)"
