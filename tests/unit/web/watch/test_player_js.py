@@ -3697,17 +3697,26 @@ def test_the_defaults_open_beside_the_player_so_that_it_goes_on_playing(markup):
     assert run(markup, "tracks_one")["link"] == ["Change", "_blank"]
 
 
-@pytest.mark.parametrize(
-    ("error", "reason"),
-    [
-        ("unplayable", "Plex can't play this file."),
-        ("unplayable_dolby_vision_5", "Plex can't convert its picture (Dolby Vision Profile 5)."),
-    ],
-)
-def test_a_file_plex_cannot_play_is_said_once_with_no_try_again(markup, error, reason):
-    out = run(markup, f"refused_{error}", saved={"mediaman.watch.quality": "1080p-8000"})
+def test_a_file_plex_cannot_play_is_said_once_with_no_try_again(markup):
+    out = run(markup, "refused_unplayable", saved={"mediaman.watch.quality": "1080p-8000"})
     assert out["starts"] == ["1080p-8000"]
-    assert out["message"] == {"text": f"This file can't play here. {reason}", "button": None}
+    assert out["message"] == {
+        "text": "This file can't play here. Plex can't play this file.",
+        "button": None,
+    }
+
+
+def test_a_dolby_vision_5_file_that_cannot_play_offers_another_copy_not_try_again(markup):
+    out = run(markup, "another_copy", saved={"mediaman.watch.quality": "1080p-8000"})
+    message = out["refused"]["message"]
+    assert out["refused"]["starts"] == ["1080p-8000"]
+    assert "Dolby Vision Profile 5" in message["line"]
+    assert message["acts"] == ["Get another copy", "Back"]
+    assert message["button"] is None
+    assert "Downloads" in out["first"]
+    assert "already on its way" in out["again"]
+    assert out["asked"] == [out["asked"][0]] * 2
+    assert out["asked"][0].startswith("/api/watch/another-copy/")
 
 
 def test_plex_out_of_reach_is_still_said_with_try_again(markup):

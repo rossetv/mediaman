@@ -1409,7 +1409,8 @@
     not_set_up: 'mediaman isn’t connected to Plex.<br>Ask an admin to check Settings.',
     superseded: 'Something else was started meanwhile.<br>Try again.',
     unplayable: 'Plex can’t play this file.<br>Choose something else.',
-    unplayable_dolby_vision_5: 'Plex can’t convert its picture (Dolby Vision Profile 5).<br>Choose something else.',
+    unplayable_dolby_vision_5: 'Its picture (Dolby Vision Profile 5) can’t play on this TV, and Plex can’t convert it.<br>' +
+      'On your phone, Get another copy swaps in one that can.',
   };
   /* What no try can mend: the page offers no Try again for it. */
   var FOR_GOOD = { unplayable: 1, unplayable_dolby_vision_5: 1 };

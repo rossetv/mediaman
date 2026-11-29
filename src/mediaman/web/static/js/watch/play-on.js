@@ -80,7 +80,15 @@
     rate_limited: 'Too many tries. Wait a minute, then try again.',
     network_error: 'mediaman didn’t answer. Check that this device is online, then try again.',
     unplayable: 'This file can’t play here. Plex can’t play this file.',
-    unplayable_dolby_vision_5: 'This file can’t play here. Plex can’t convert its picture (Dolby Vision Profile 5).',
+    unplayable_dolby_vision_5: 'This file can’t play here: its picture (Dolby Vision Profile 5) can’t play on this device, ' +
+      'and Plex can’t convert it. Get another copy finds one without Dolby Vision and swaps it in.',
+  };
+  /* What asking for another copy came to: [title, line, whether it went wrong]. */
+  var COPY_SAID = {
+    ok: ['Getting another copy', 'One without Dolby Vision. It will be ready under Downloads.'],
+    already_asked: ['Another copy is already on its way', 'It will be ready under Downloads.'],
+    no_other_copy: ['No other copy found right now', '', true],
+    unreachable: ['Couldn’t ask for another copy', 'mediaman couldn’t reach Radarr or Sonarr. Try again in a moment.', true],
   };
   /* What no try can mend: no Try again is offered for it. */
   var FOR_GOOD = { unplayable: 1, unplayable_dolby_vision_5: 1 };
@@ -214,19 +222,39 @@
     };
   }
 
+  /* Radarr or Sonarr is asked for a copy of the title *key* without Dolby Vision, to take this
+     one's place; what that came to is said where *id*'s refusal was. */
+  function anotherCopy(id, key) {
+    return MM.api.post('/api/watch/another-copy/' + encodeURIComponent(key)).then(function () {
+      return COPY_SAID.ok;
+    }, function (err) {
+      return COPY_SAID[err && err.error] || ['Couldn’t ask for another copy', MM.api.messageOf(err, 'Try again in a moment.'), true];
+    }).then(function (said) {
+      say = { id: id, title: said[0], line: [said[1]], bad: !!said[2] };
+      if (sheet) draw();
+      else if (global.UIFeedback) global.UIFeedback.toast(said[0] + '. ' + said[1]);
+    });
+  }
+
+  /* A refusal of *code* for the title *key* that another copy could mend offers it. */
+  function offerCopy(s, code, key) {
+    if (code === 'unplayable_dolby_vision_5' && key) s.another = function () { anotherCopy(s.id, key); };
+    return s;
+  }
+
   /* What is said where `tv` did not start, and what that `left`. */
-  function refused(tv, err, left) {
+  function refused(tv, err, left, key) {
     var code = err && err.error;
     if (code === 'in_use') return busy(tv, err.data);
     var line = code === 'tv_off' ? 'It stopped answering. Check it still shows mediaman, then choose it again.'
       : err && err.data && err.data.message || FAILED[code] || 'Choose it again in a moment.';
-    return {
+    return offerCopy({
       id: idOf(tv),
       title: short(tv, 'It') + ' didn’t start',
       line: [line + (left || UNCHANGED)],
       bad: true,
       again: FOR_GOOD[code] ? null : function () { startTv(tv, false); },
-    };
+    }, code, key);
   }
 
   function overLimit() {
@@ -303,7 +331,7 @@
       wait = null;
       var left = host.failed && host.failed();
       if (err && err.error === 'too_many_streams') overLimit();
-      else if (!err || SILENT.indexOf(err.error) === -1) tell(refused(tv, err, left));
+      else if (!err || SILENT.indexOf(err.error) === -1) tell(refused(tv, err, left, host.what().rating_key));
       draw();
       look();
     }));
@@ -369,13 +397,13 @@
       if (code === 'too_many_streams') overLimit();
       else if (SILENT.indexOf(code) === -1) {
         var told = err && err.say;
-        tell({
+        tell(offerCopy({
           id: way.id,
           title: told ? told.title : way.label + ' didn’t start',
           line: [told ? told.line : (FAILED[code] || 'Choose it again in a moment.') + (err && err.left || UNCHANGED)],
           bad: true,
           again: FOR_GOOD[code] ? null : function () { startWay(way); },
-        });
+        }, code, host.what().rating_key));
       }
       draw();
     });
@@ -525,7 +553,8 @@
     s.line.forEach(function (part) {
       box.appendChild(part.code ? el('code', '', part.code) : document.createTextNode(part));
     });
-    if (s.again || s.take) box.appendChild(el('br'));
+    if (s.again || s.take || s.another) box.appendChild(el('br'));
+    if (s.another) addKeyed(box, 'another', 'btn btn--primary btn--sm', 'Get another copy', s.another);
     if (s.again) addKeyed(box, 'again', 'btn btn--secondary btn--sm', 'Try again', s.again);
     if (s.take) {
       addKeyed(box, 'unsay', 'btn btn--ghost btn--sm', 'Cancel', function () { say = null; draw(); });

@@ -85,7 +85,8 @@
     rate_limited: 'Too many tries. Wait a minute.',
     not_set_up: 'Plex isn’t set up.',
     unplayable: 'Plex can’t play this file.',
-    unplayable_dolby_vision_5: 'Plex can’t convert its picture (Dolby Vision Profile 5).',
+    unplayable_dolby_vision_5: 'Its picture (Dolby Vision Profile 5) can’t play on the TV, and Plex can’t convert it. ' +
+      'Get another copy finds one without Dolby Vision and swaps it in.',
   };
   // What no try can mend: no Try again is offered for it.
   var FOR_GOOD = { unplayable: 1, unplayable_dolby_vision_5: 1 };
@@ -103,7 +104,13 @@
     not_found: 'It is no longer in the library.',
     not_set_up: 'Plex isn’t set up.',
     unplayable: 'This file can’t play here. Plex can’t play this file.',
-    unplayable_dolby_vision_5: 'This file can’t play here. Plex can’t convert its picture (Dolby Vision Profile 5).',
+    unplayable_dolby_vision_5: 'This file can’t play here: its picture (Dolby Vision Profile 5) can’t play on this device, ' +
+      'and Plex can’t convert it. Get another copy finds one without Dolby Vision and swaps it in.',
+  };
+  var COPY_SAID = {
+    already_asked: 'Another copy is already on its way. It will be ready under Downloads.',
+    no_other_copy: 'No other copy found right now.',
+    unreachable: 'mediaman couldn’t reach Radarr or Sonarr. Try again in a moment.',
   };
   var STILL_S = 600; // that a question waits
   // Why a TV is no longer the person's, as a 410 says.
@@ -668,11 +675,24 @@
       : REFUSED[err.error] || MM.api.messageOf(err, 'That didn’t work. Try again.');
   }
 
-  function refuse(err) {
+  /* *key*, where given, is the title the press was for: one whose picture cannot play is offered
+     another copy. */
+  function refuse(err, key) {
     if (sentTo(err)) { away(sentTo(err)); return; }
     if (isGone(err)) { lostTv(err); render(); return; }
-    if (SILENT.indexOf(err.error) === -1) global.UIFeedback.error(refusal(err));
+    if (key && err.error === 'unplayable_dolby_vision_5') {
+      global.UIFeedback.toast(refusal(err), { variant: 'error', action: { label: 'Get another copy', onClick: function () { anotherCopy(key); } } });
+    } else if (SILENT.indexOf(err.error) === -1) global.UIFeedback.error(refusal(err));
     tick();
+  }
+
+  /* Radarr or Sonarr is asked for a copy of the title without Dolby Vision, to take this one's place. */
+  function anotherCopy(key) {
+    return MM.api.post('/api/watch/another-copy/' + encodeURIComponent(key)).then(function () {
+      say('Getting a copy without Dolby Vision. It will be ready under Downloads.');
+    }, function (err) {
+      say(COPY_SAID[err && err.error] || MM.api.messageOf(err, 'That didn’t work. Try again.'));
+    });
   }
 
   /* A press the TV refused: said on the open card, under what plays, else as any refusal. */
@@ -737,9 +757,10 @@
     if (!p || busy() || coming) return;
     var id = tv.id;
     body.play_id = p.play_id;
+    var key = body.kind === 'next' ? null : p.rating_key;
     starting[id] = true;
     render();
-    post(body).then(function (data) { if (then) then(data); }, refuse).then(function () {
+    post(body).then(function (data) { if (then) then(data); }, function (err) { refuse(err, key); }).then(function () {
       delete starting[id];
       render();
       schedule();
@@ -754,7 +775,7 @@
     starting[id] = true;
     render();
     MM.api.post(LIST + '/' + encodeURIComponent(id) + '/play', { rating_key: on.rating_key, position_s: on.position_s })
-      .then(function (data) { if (tv && tv.id === id) hear(data.tv, at); }, refuse)
+      .then(function (data) { if (tv && tv.id === id) hear(data.tv, at); }, function (err) { refuse(err, on.rating_key); })
       .then(function () {
         delete starting[id];
         render();
@@ -808,7 +829,7 @@
     MM.api.post(LIST + '/' + encodeURIComponent(id) + '/play', body).then(function (data) {
       if (tv && tv.id === id && data.tv) hear(data.tv, at);
       if (then) then(data);
-    }, refuse).then(function () {
+    }, function (err) { refuse(err, body.rating_key); }).then(function () {
       delete starting[id];
       render();
       schedule();
@@ -1446,7 +1467,8 @@
     if (p.state === 'failed') {
       return { key: 'failed' + p.error, title: 'This can’t play on ' + n, ask: true,
         line: (FAILED[p.error] || FAILED.tv) + ' Your place is kept.',
-        acts: (FOR_GOOD[p.error] ? [] : [['Try again', function () { start({ kind: 'again' }); }]]).concat([here]) };
+        acts: (p.error === 'unplayable_dolby_vision_5' ? [['Get another copy', function () { anotherCopy(p.rating_key); }]]
+          : FOR_GOOD[p.error] ? [] : [['Try again', function () { start({ kind: 'again' }); }]]).concat([here]) };
     }
     if (p.state === 'still') {
       var mins = p.still_in_s == null ? 10 : Math.max(1, Math.ceil(p.still_in_s / 60));
