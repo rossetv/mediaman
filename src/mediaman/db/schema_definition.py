@@ -691,6 +691,19 @@ CREATE TABLE IF NOT EXISTS download_notifications (
     username TEXT
 );
 
+-- What a person asked to download, for the top bar to show them their own. done_at: when the
+-- title stopped downloading; what downloads of it after that (an upgrade) is not theirs.
+CREATE TABLE IF NOT EXISTS user_download_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+    media_type TEXT NOT NULL CHECK (media_type IN ('movie', 'tv')),
+    tmdb_id INTEGER NOT NULL,
+    requested_at TEXT NOT NULL,
+    done_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_user_download_requests_title
+    ON user_download_requests(media_type, tmdb_id);
+
 CREATE TABLE IF NOT EXISTS recent_downloads (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     dl_id TEXT NOT NULL UNIQUE,

@@ -276,3 +276,15 @@ class TestTheLogSaysHowARetryEnded:
 
     def test_a_request_that_got_through_first_time_logs_nothing(self, caplog):
         assert self._drive([_response(status=200)], caplog) == []
+
+    def test_a_request_its_caller_cut_short_is_not_logged_as_a_failure(self, caplog):
+        import requests
+
+        from mediaman.services.infra.http.retry import failures_expected
+
+        with failures_expected(lambda: True):
+            self._drive([requests.ConnectionError()] * 3, caplog)
+        assert not [r for r in caplog.records if r.levelname == "WARNING"]
+        with failures_expected(lambda: False):
+            self._drive([requests.ConnectionError()] * 3, caplog)
+        assert [r for r in caplog.records if r.levelname == "WARNING"]

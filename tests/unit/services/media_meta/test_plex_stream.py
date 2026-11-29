@@ -1627,6 +1627,43 @@ def test_a_start_that_fails_leaves_the_one_before_gone_and_not_replaced(manager,
     assert not isinstance(caught.value, StreamReplaced)
 
 
+def test_a_tv_s_track_change_plex_refuses_leaves_its_stream_playing(manager, plex):
+    stream_id = _start(manager, tv=plex_stream.TvTracks())
+    session = plex.calls_to("start.m3u8")[0]["params"]["session"]
+    plex.decides_by_selection = True
+    plex.fail_puts = 1
+
+    with pytest.raises(plex_stream.TrackUnavailable):
+        _start(manager, tv=plex_stream.TvTracks(audio="7"))
+
+    assert manager.get(stream_id, "alice").rating_key == "123"
+    assert _segment(manager, stream_id, "alice", "00001.ts")
+    assert session not in [c["params"]["session"] for c in plex.calls_to("stop")]
+
+
+def test_a_tv_s_new_stream_replaces_the_old_once_it_has_started(manager, plex):
+    # At the limit, the stream it takes the place of leaves room for it.
+    for key in range(MAX_STREAMS_PER_USER - 1):
+        _start(manager, rating_key=str(key + 1))
+    first = _start(manager, tv=plex_stream.TvTracks())
+    session = plex.calls_to("start.m3u8")[-1]["params"]["session"]
+    real_open = manager._open_session
+    while_opening = []
+
+    def open_while_the_old_still_plays(*args):
+        while_opening.append(manager.get(first, "alice").rating_key)
+        return real_open(*args)
+
+    manager._open_session = open_while_the_old_still_plays
+    second = _start(manager, tv=plex_stream.TvTracks())
+
+    assert while_opening == ["123"]
+    with pytest.raises(StreamReplaced):
+        manager.get(first, "alice")
+    assert manager.get(second, "alice").rating_key == "123"
+    assert session in [c["params"]["session"] for c in plex.calls_to("stop")]
+
+
 def test_a_failed_start_never_hides_that_another_start_replaced_the_stream(manager, plex):
     stream_id = _start(manager)
     real_open = manager._open_session

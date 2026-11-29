@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from pydantic import Field
 
 from mediaman.core.audit import log_audit
+from mediaman.core.time import now_utc
 from mediaman.db import get_db
 from mediaman.services import watch_catalog
 from mediaman.services.arr import ArrError
@@ -21,6 +22,7 @@ from mediaman.services.arr.add_outcome import movie_add_landed, series_add_lande
 from mediaman.services.arr.base import ArrClient, SeasonsNotListed
 from mediaman.services.arr.build import build_radarr_from_db, build_sonarr_from_db
 from mediaman.services.arr.state import add_or_remonitor_movie, is_series_already_tracked
+from mediaman.services.downloads import requested
 from mediaman.services.downloads.notifications import record_download_notification as _record_dn
 from mediaman.services.infra import SafeHTTPError
 from mediaman.services.rate_limit import ActionRateLimiter, RateLimiter, get_client_ip
@@ -398,6 +400,9 @@ def api_download(
         raise
     if resp.status_code >= 400:
         _release_download(admin, body.tmdb_id, body.media_type, _dedup_token(body))
+    # A 409 says the title is on its way already: it is theirs to follow too.
+    if resp.status_code < 400 or resp.status_code == 409:
+        requested.record(conn, admin, body.media_type, body.tmdb_id, now_utc())
     # A 409 says the Arr holds the title, which the held view may not yet show.
     if resp.status_code < 400 or resp.status_code == 409:
         watch_catalog.invalidate()

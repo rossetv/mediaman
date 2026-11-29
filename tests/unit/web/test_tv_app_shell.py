@@ -167,6 +167,30 @@ def test_a_reload_opens_again_on_the_same_screen_within_a_minute(
     assert out["kept"] is None
 
 
+def test_a_reload_on_who_is_watching_keeps_no_route_and_opens_cold() -> None:
+    assert _run("keepWho") == {"top": "who", "kept": None}
+
+
+@pytest.mark.parametrize(
+    ("people", "top", "picks"), [("two", "who", ["amy", "bob"]), ("one", "home", [])]
+)
+def test_a_kept_route_on_who_is_watching_opens_on_its_faces_never_an_empty_screen(
+    people, top, picks
+) -> None:
+    out = _run("restoreWho", people)
+    assert (out["top"], out["picks"], out["focused"], out["errors"]) == (top, picks, True, [])
+
+
+def test_a_reload_onto_home_with_nobody_watching_any_more_asks_who_is_watching() -> None:
+    out = _run("restoreGone")
+    assert (out["top"], out["picks"], out["focused"], out["errors"]) == (
+        "who",
+        ["bob", "cy"],
+        True,
+        [],
+    )
+
+
 def test_a_film_takes_the_tv_over_the_app_which_is_where_it_was_as_the_film_ends() -> None:
     out = _run("takeover")
     assert out["playing"] == {"up": False, "shown": "load"}

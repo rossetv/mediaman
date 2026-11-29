@@ -794,6 +794,8 @@ const scenarios = {
       few: await at(MINE.few),
       noKeyViewer: await at(MINE.noKey),
       noKeyAdmin: await at(MINE.noKey, { admin: true }),
+      noTmdbAdmin: await at(MINE.noKey, { admin: true, tmdb: false }),
+      noTmdbViewer: await at(MINE.noKey, { tmdb: false }),
       refused: await at({ ...MINE.noKey, reason: 'unavailable' }),
       off: !!rec(off.doc).querySelector('.rec-line'),
     };

@@ -3233,7 +3233,9 @@ CARD = "It may be off or away from the network. If it comes back within 2 minute
 def test_a_way_whose_tv_does_not_answer_says_so_until_it_does(markup, how):
     out = elsewhere(markup, "away_lost_way", how)
     lost = out["lost"]
-    assert lost["says"] == "Was playing on Den"
+    assert lost["says"] == "Den isn’t answering"
+    # Its buttons are on the card alone while it is up.
+    assert (out["twice"], out["twiceAfter"]) == (False, True)
     assert lost["message"]["text"] == "Den stopped answering"
     assert (lost["message"]["line"], lost["message"]["acts"]) == (CARD, ["Bring it here", "Stop"])
     assert (out["inert"], out["inertAfter"], out["starts"]) == (True, False, 1)
@@ -3276,13 +3278,17 @@ def test_a_way_that_lets_go_of_a_silent_tv_says_it_may_still_play(markup):
     )
 
 
+def test_a_cast_from_the_player_lasts_as_long_as_the_server_keeps_it(markup):
+    assert elsewhere(markup, "away_cast_lasts", "cast") == 1800
+
+
 @pytest.mark.parametrize("how", ["again", "back"])
 def test_a_tv_that_does_not_answer_has_the_remotes_card(markup, how):
     out = elsewhere(markup, "away_lost_tv", how)
     lost = out["lost"]
     # Where the TV last said it was, not where it was started from.
     assert (lost["says"], lost["hint"]) == (
-        "Was playing on Living room",
+        "Living room isn’t answering",
         "Your place is saved at 0:40.",
     )
     assert lost["message"]["text"] == "Living room stopped answering"
@@ -3475,7 +3481,14 @@ def test_a_title_starts_a_cast_itself_at_its_saved_place(markup):
         "url": "http://mm/api/cast/T1/index.m3u8",
         "title": "The Long Coast",
     }
-    assert out["kept"] == {"next": {"rating_key": "502", "label": "S2 · E5"}, "tracks": 2}
+    # The audio that plays is listed beside it, and asked for again where the stream is.
+    assert out["kept"] == {
+        "next": {"rating_key": "502", "label": "S2 · E5"},
+        "tracks": 2,
+        "audio": "61",
+        "given": "61",
+        "audios": 3,
+    }
 
 
 def test_a_cast_refused_to_a_title_is_said_and_leaves_no_stream(markup):

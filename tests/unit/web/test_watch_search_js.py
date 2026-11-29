@@ -1075,10 +1075,12 @@ def test_what_the_open_field_covers_can_have_the_focus() -> None:
         r"([^{}]*(?:space-meter|nav-end|brand)[^{}]*) \{([^}]*)\}", sheet.read_text()
     )
     hidden = [body for _, body in rules if "opacity: 0" in body]
-    assert len(hidden) == 2 and not [body for body in hidden if "visibility" in body]
+    # the wide open field's meter, a laptop's meter under the focused field, and the brand's glass
+    assert len(hidden) == 3 and not [body for body in hidden if "visibility" in body]
     # Faded, never hidden, and a pointer passes through the whole of each to the field.
     letting = {sel.strip() for sel, body in rules if "pointer-events: none" in body}
     assert ".wbar.is-wide-open .space-meter" in letting
+    assert ".wbar:has(> .watch-search.is-focus) > .nav-end > .space-meter" in letting
     assert ".wbar:has(> .watch-search.is-focus) > :is(.brand, .nav-end)" in letting
 
 

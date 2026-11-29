@@ -48,6 +48,7 @@ from typing import Literal, TypedDict, cast
 
 from mediaman.core.time import now_utc, parse_iso_strict_utc
 from mediaman.crypto import generate_session_token
+from mediaman.services.cast.tickets import get_ticket_store
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth._session_fingerprint import (
     _client_fingerprint,
@@ -289,6 +290,7 @@ def destroy_session(
         # Audit-in-transaction (fail-closed): a logout whose audit row is
         # lost is an audit-coverage gap for a security-relevant event.
         security_event_or_raise(conn, event="session.destroy", actor=username, ip=ip)
+    get_ticket_store().drop_session(token_hash)
 
     logger.info("session.destroyed user=%s ip=%s", _sanitise_log_field(username or "-"), ip or "-")
 
@@ -332,6 +334,7 @@ def end_other_session(
             ip=ip,
             detail={"device": row["device_label"]} if row["device_label"] else None,
         )
+    get_ticket_store().drop_session(row["token_hash"])
     logger.info("session.revoke_one user=%s ip=%s", _sanitise_log_field(username), ip or "-")
     return "ended"
 
@@ -346,6 +349,7 @@ def destroy_all_sessions_for(conn: sqlite3.Connection, username: str) -> int:
     """
     with conn:
         cur = conn.execute("DELETE FROM admin_sessions WHERE username = ?", (username,))
+    get_ticket_store().drop_user(username)
     # rationale: best-effort reauth revocation — a failure here must not roll
     # back the bulk session delete that already committed, so we do not
     # re-raise; but a bulk purge leaving every reauth ticket alive is a

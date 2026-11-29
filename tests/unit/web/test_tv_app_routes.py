@@ -155,6 +155,16 @@ def test_reads_from_one_tv_are_limited(tv, home, monkeypatch):
     assert int(resp.headers["Retry-After"]) > 0
 
 
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [r for r in _ROUTES if r[1].split("/")[1] not in ("keep", "unkeep", "request")],
+)
+def test_every_read_route_is_held_to_the_read_limit(tv, home, monkeypatch, method, path, body):
+    monkeypatch.setattr(tv_viewer, "READS", ActionRateLimiter(max_in_window=1, window_seconds=60))
+    assert _call(tv, method, path, body).status_code != 429
+    assert _err(_call(tv, method, path, body)) == (429, "rate_limited")
+
+
 # ── home and rows ──
 
 
