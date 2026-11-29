@@ -2080,6 +2080,27 @@ def test_a_play_over_what_no_longer_plays_is_refused_and_one_without_is_not(tv, 
     assert _play(amy, home, "104").status_code == 200
 
 
+@pytest.mark.parametrize("since", ["playing", "stopped"])
+def test_a_play_after_a_stop_is_refused_once_anything_has_started_since(tv, home, amy, since):
+    _play(amy, home)
+    stopped = tv.poll()["play"]["play_id"]
+    assert _command(amy, home, "stop").status_code == 200
+    _play(amy, home, "102")
+    if since == "stopped":
+        assert _command(amy, home, "stop").status_code == 200
+    refused = _play(amy, home, "101", after=stopped)
+    assert (refused.status_code, refused.json()["error"]) == (409, "stale")
+
+
+def test_a_play_after_a_stop_starts_while_nothing_has_started_since(tv, home, amy):
+    _play(amy, home)
+    stopped = tv.poll()["play"]["play_id"]
+    assert _command(amy, home, "stop").status_code == 200
+    tv.poll()
+    assert _play(amy, home, "101", after=stopped).status_code == 200
+    assert _tv_of(amy, home)["play"]["rating_key"] == "101"
+
+
 def test_either_screen_answers_still_watching(tv, home, amy, clock):
     _play(amy, home, "501")
     for _ in range(3):

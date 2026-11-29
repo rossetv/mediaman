@@ -202,6 +202,9 @@ class _PlayOn(_Body):
     confirm: bool = False
     #: The play that must still be on the TV for this to start: an Undo of a step names that step's play.
     over: _PlayId | None = None
+    #: The play that must be the last to have ended on the TV, nothing having started since: an
+    #: Undo of a Stop names the play stopped.
+    after: _PlayId | None = None
 
 
 class _Command(_Body):
@@ -871,6 +874,7 @@ def _start_on(
     start_s: float | None = None,
     asked_s: float = 0,
     over: str | None = None,
+    after: str | None = None,
     by_itself: bool = False,
     paused: bool = False,
     renewed: bool = False,
@@ -882,7 +886,8 @@ def _start_on(
 ) -> int | Response:
     """Play a title on the TV, as its owner's stream; the command's id, or the refusal.
 
-    *start_s* None goes on from the saved place. With *over* it starts only while that plays.
+    *start_s* None goes on from the saved place. With *over* it starts only while that plays, and
+    with *after* only while that is the last play to have ended, with nothing started since.
     *asked_by* is the session that asks, where one does, and nothing starts once it has ended.
     """
     user, user_id, key = held.owner, held.owner_id, held.token_hash
@@ -936,7 +941,9 @@ def _start_on(
             unchanged=unchanged,
         )
         was = _played_before(conn, key, over, rating_key, players)
-        command.append(players.begin(key, play, over=over, by_itself=by_itself, pressed=pressed))
+        command.append(
+            players.begin(key, play, over=over, after=after, by_itself=by_itself, pressed=pressed)
+        )
         begun.append(play)
         state = _resume_state(players, play)
         repo.set_resume_play(conn, key, play.id, state if was is None else {**state, "was": was})
@@ -1545,6 +1552,7 @@ def play_on_tv(request: Request, tv_id: _TvId, body: _PlayBody, username: _Usern
         start_s=_not_behind_saved(held, username, body.rating_key, body.position_s),
         asked_s=body.asked_s,
         over=body.over,
+        after=body.after,
         asked_by=session_hash,
         asker=username,
     )
