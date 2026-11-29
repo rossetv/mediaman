@@ -2481,3 +2481,18 @@ def test_a_quality_picked_on_the_tv_comes_back_after_a_restart(
 
     assert (play["start_s"], play["copied"]) == (905, None)
     assert _tv_of(amy, home)["play"]["quality"] == "low"
+
+
+def test_original_picked_while_the_tv_is_idle_has_it_forget_the_sorts_it_kept_as_failing(
+    tv, home, amy, hevc
+):
+    failed = {"hevc_ts": True, "failed": ["hevc"]}
+    tv.poll(decodes=failed)
+    _command(amy, home, "quality", quality="original")
+
+    # Still told until the TV says it keeps none; what it says till then is not taken.
+    assert tv.poll(decodes=failed)["forget_failed"] is True
+    _play(amy, home)
+    answer = tv.poll(decodes=failed)
+    assert (answer["forget_failed"], answer["play"]["copied"]) == (True, "hevc")
+    assert tv.poll(decodes={"hevc_ts": True})["forget_failed"] is False

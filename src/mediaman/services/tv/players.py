@@ -198,6 +198,8 @@ class _Tv:
     search_text: str = ""
     #: What its browser last said it decodes; None before it has said.
     decodes: Decodes | None = None
+    #: Original was picked for it: it is to forget the sorts it keeps as failing, till it has.
+    forget_failed: bool = False
 
 
 class Players:
@@ -490,17 +492,27 @@ class Players:
 
     def note_decodes(self, token_hash: str, decodes: Decodes) -> None:
         with self._lock:
-            self._tv(token_hash).decodes = decodes
+            tv = self._tv(token_hash)
+            if tv.forget_failed and decodes.failed:
+                # Said before the TV heard that it is to forget them.
+                decodes = replace(decodes, failed=frozenset())
+            elif tv.forget_failed:
+                tv.forget_failed = False
+            tv.decodes = decodes
 
     def try_copies_again(self, token_hash: str) -> None:
-        """Let the next start send the original of every sort the TV said did not play on it.
-
-        The TV keeps its own, and forgets a sort once it plays.
-        """
+        """Let starts send the original of every sort the TV said did not play on it, and have
+        the TV forget them; see ``forgets_failed``."""
         with self._lock:
             tv = self._tv(token_hash)
+            tv.forget_failed = True
             if tv.decodes is not None:
                 tv.decodes = replace(tv.decodes, failed=frozenset())
+
+    def forgets_failed(self, token_hash: str) -> bool:
+        """Whether the TV is to forget the sorts it keeps as failing: until it says none."""
+        with self._lock:
+            return self._tv(token_hash).forget_failed
 
     def decodes(self, token_hash: str) -> Decodes | None:
         with self._lock:
