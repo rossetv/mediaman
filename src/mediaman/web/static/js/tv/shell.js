@@ -372,6 +372,8 @@
     if (typing(e.target) && (e.keyCode === 8 || e.keyCode === 27 || what === 'ok' || !what)) return;
     if (!what) return;
     if (e.preventDefault) e.preventDefault();
+    // A key may move what lies under a resting pointer (Back on Home takes it to the first row).
+    aim(null);
     if (MOVES[what]) { pointer(false); root.classList.add('tv-still'); }
     if (what === 'back') backKeyAt = Date.now();
     var top = topLevel();

@@ -4242,6 +4242,24 @@ const POINTER = {
     await t.step(3000);
     return { paged, dialog: t.find('.tvx-dlg').length, behind, drifted: trk.style.transform, errors: t.errors };
   },
+  // From a lower row, Back takes Home to its first row: a row rested on there pages no further.
+  async restHomeBack() {
+    const t = await homeOpened();
+    t.key(DOWN);
+    await t.step(50);
+    t.key(DOWN);
+    await t.step(50);
+    const films = t.find('.tvr')[2];
+    const trk = films.querySelector('.tvr-trk');
+    const right = films.querySelector('.tvr-pg-r');
+    t.hover(right, 1900, 600);
+    t.hover(right, 1901, 600);
+    await t.step(450);
+    const paged = trk.style.transform;
+    t.key(BACK);
+    await t.step(3000);
+    return { paged, deep: t.find('.tvh')[0].className, focused: t.focusedRef(), x: trk.style.transform, errors: t.errors };
+  },
   async restPopped() {
     const t = await opened();
     const strip = await castTitle(t);
