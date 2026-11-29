@@ -253,6 +253,14 @@ def _remain_mb(nzbs: Sequence[dict[str, object]]) -> float:
     return sum(float(r) for nzb in nzbs if isinstance(r := nzb["remain_mb"], int | float))
 
 
+def time_left_for(nzbs: Sequence[dict[str, object]], download_rate: int) -> tuple[str, int | None]:
+    """The time left of a card whose NZBGet downloads are *nzbs*, in words and in minutes, as
+    the downloads strip says it."""
+    from mediaman.services.downloads.download_format import map_state
+
+    return _eta(_card_state(nzbs, map_state), _remain_mb(nzbs), download_rate)
+
+
 def build_arr_items(
     conn: sqlite3.Connection,
     arr_items: list[ArrCard],
