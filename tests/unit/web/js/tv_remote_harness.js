@@ -1419,14 +1419,15 @@ const scenarios = {
     }
     return out;
   },
-  // Asked again, the same answer comes (`twice`), or the copy found there again is not replaced
-  // (`cancelled`): the card's button is itself again.
+  // Asked again, the same answer comes (`twice`, `removed`), the copy found there again is not
+  // replaced (`cancelled`), or the question is put away (`declined`): the card's button is itself
+  // again, with the focus.
   async anotherCopyAgain(how) {
     const p = await page();
     await p.open();
     p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable_dolby_vision_5' });
     await p.pass(1100);
-    p.api.copyRefused = how === 'twice' ? 'rate_limited' : 'removed_not_requested';
+    p.api.copyRefused = how === 'twice' || how === 'declined' ? 'rate_limited' : 'removed_not_requested';
     await p.pressText('Get another copy');
     await settle();
     const during = [];
@@ -1435,11 +1436,14 @@ const scenarios = {
       p.confirmAnswer = false;
       p.pageState.onConfirm = () => during.push([...p.$('[data-card-actions]').children].filter((b) => !b.hidden).map((b) => [b.textContent, b.disabled]));
     }
+    if (how === 'declined') p.confirmAnswer = false;
     const again = [...p.$('[data-card-actions]').children].filter((b) => b.textContent === 'Try again')[0];
+    again.focus();
     click(p.doc, again);
     await settle();
     return { acts: [...p.$('[data-card-actions]').children].filter((b) => !b.hidden).map((b) => [b.textContent, b.disabled]),
-      posts: p.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).map((c) => c.body), confirms: p.confirms.length, during };
+      posts: p.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).map((c) => c.body), confirms: p.confirms.length, during,
+      focus: p.doc.activeElement.textContent };
   },
   // Asking: the card holds the focus, so that a second Enter presses nothing.
   async anotherCopyAskingFocus() {

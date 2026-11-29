@@ -726,7 +726,12 @@
         return;
       }
       c.out = out;
+      var held = els.card.contains(document.activeElement);
       render();
+      // Pressed from the card and to be pressed again, its button takes the focus back: a second
+      // Enter asks again, and never starts it here.
+      var again = held && out.retry && onCopyCard(key) && els.cardActions.children[els.cardActions.children.length - 1];
+      if (again && !again.disabled) again.focus({ preventScroll: true });
       if (told || !onCopyCard(key)) sayCopy(out, key, title);
     });
   }
