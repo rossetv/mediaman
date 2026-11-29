@@ -119,6 +119,8 @@ html.tv-page .tva { display: none; }
 .pz { position: absolute; left: 0; bottom: 250px; }
 .pz > div { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; height: 60px; padding: 0 26px 0 20px; border-radius: 30px; background: #222226; background: rgba(24, 24, 28, .62); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2); font-size: 30px; line-height: 60px; font-weight: 700; white-space: nowrap; visibility: hidden; opacity: 0; -webkit-transform: translateY(12px); transform: translateY(12px); -webkit-transition: opacity .2s cubic-bezier(.4, 0, 1, 1), visibility 0s .2s, -webkit-transform .2s cubic-bezier(.4, 0, 1, 1); transition: opacity .2s cubic-bezier(.4, 0, 1, 1), visibility 0s .2s, transform .2s cubic-bezier(.4, 0, 1, 1); }
 .ov.paused .pz > div { visibility: visible; opacity: 1; -webkit-transform: none; transform: none; -webkit-transition: opacity .25s cubic-bezier(.2, .8, .2, 1), visibility 0s, -webkit-transform .3s cubic-bezier(.2, .8, .2, 1); transition: opacity .25s cubic-bezier(.2, .8, .2, 1), visibility 0s, transform .3s cubic-bezier(.2, .8, .2, 1); }
+/* The seek bubble rises where the chip is: it gives way while the bubble shows. */
+.ov.paused.seeking .pz > div { visibility: hidden; opacity: 0; -webkit-transition: opacity .15s cubic-bezier(.4, 0, 1, 1), visibility 0s .15s; transition: opacity .15s cubic-bezier(.4, 0, 1, 1), visibility 0s .15s; }
 .pz .i { -webkit-flex: none; flex: none; width: 30px; height: 30px; margin-right: 14px; }
 .pz .av--s { -webkit-flex: none; flex: none; width: 44px; height: 44px; padding: 2px; margin: 0 12px; }
 /* Who paused it is said more quietly than that it is paused. */
@@ -358,7 +360,7 @@ body:after { content: ''; position: absolute; left: 0; top: 0; width: 100%; heig
   .b.f { -webkit-transform: none; transform: none; }
   .sk .dr { display: none; -webkit-animation: none; animation: none; }
   /* The controls hold still: what they show changes at once, and nothing slides, swells or turns. */
-  .ov.hide, .ov.hide .top, .ov.hide .bot, .sc-p, .pz > div, .ov.paused .pz > div, .rl, .rl b, .rl .bf, .kn, .kn b, .tip > div, .ov.seeking .tip > div, .sk.on { -webkit-transition: none; transition: none; }
+  .ov.hide, .ov.hide .top, .ov.hide .bot, .sc-p, .pz > div, .ov.paused .pz > div, .ov.paused.seeking .pz > div, .rl, .rl b, .rl .bf, .kn, .kn b, .tip > div, .ov.seeking .tip > div, .sk.on { -webkit-transition: none; transition: none; }
   .ov .b, .up .b, .stl .b, .end .b, .ov .b:before, .up .b:before, .stl .b:before, .end .b:before, .ov .b:after, .up .b:after, .stl .b:after, .end .b:after, .ov .b:nth-child(2) .i { -webkit-transition: none; transition: none; }
   .ov.hide .top, .ov.hide .bot, .pz > div, .ov.seeking .rl, .ov.seeking .kn b, .ov .b:after, .up .b:after, .stl .b:after, .end .b:after, .ov .i-play, .ov.paused .i-pause, .ov .b.f:nth-child(-n+3) { -webkit-transform: none; transform: none; }
   .tip > div { -webkit-transform: translate(-50%, 0); transform: translate(-50%, 0); }
