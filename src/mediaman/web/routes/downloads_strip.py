@@ -1,4 +1,4 @@
-"""What is downloading, as the Watch page's row and the header's ring show it."""
+"""What is downloading, as the Watch page's row and the header's chip show it."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from mediaman.db import get_db
 from mediaman.services import watch_catalog as catalog
 from mediaman.services.arr.finding_copy import fixing_words
 from mediaman.services.arr.import_retry import stopped_words
-from mediaman.services.downloads import strip
+from mediaman.services.downloads import requested, strip
 from mediaman.services.downloads.download_queue import build_downloads_response
 from mediaman.services.downloads.download_queue.items import DownloadsResponse
 from mediaman.services.downloads.strip import Answer, Strip, StripItem
@@ -66,10 +66,13 @@ def payload_for(
 ) -> dict[str, Any]:
     """What a page is told, with *username*'s own marks of what is ready, for its card in
     Recently added, and what critics scored each title as the ratings cache holds it: as the
-    row's cards have them, and as /api/downloads gives them, as title_ref and scores."""
+    row's cards have them, and as /api/downloads gives them, as title_ref and scores. Each
+    item says whether *username* asked for it (mine), for the top bar, which shows only those."""
     shown = strip.payload(answer, admin=get_user_role(conn, username) == "admin")
     scored(conn, shown["items"])
+    asked = requested.mine(conn, username, answer.strip.items)
     for item in shown["items"]:
+        item["mine"] = item["key"] in asked
         rated = "rt" in item or "imdb" in item
         item.update(
             title_ref=item["ref"],
@@ -124,8 +127,12 @@ def with_retrying(conn: sqlite3.Connection, data: DownloadsResponse) -> Download
 
 def _make(conn: sqlite3.Connection, secret_key: str, before: Strip) -> Strip:
     data = with_retrying(conn, build_downloads_response(conn, secret_key))
-    items = strip.collect(data, before.items, now_utc())
+    now = now_utc()
+    items = strip.collect(data, before.items, now)
     titled = tuple(_with_titles(conn, secret_key, items))
+    # A service that does not answer lists nothing: what it holds is not done.
+    if not data["unreachable"]:
+        requested.settle(conn, titled, now)
     return Strip(titled, data["outage"], len(data["upcoming"]))
 
 
