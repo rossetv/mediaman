@@ -33,6 +33,7 @@ from mediaman.core.time import now_utc
 from mediaman.crypto import generate_tv_resume_ticket, validate_tv_resume_ticket
 from mediaman.db import close_db, get_db
 from mediaman.services.cast.tickets import TICKET_SECONDS
+from mediaman.services.media_meta import plex_stream
 from mediaman.services.media_meta.plex_quality import ORIGINAL, TvQuality
 from mediaman.services.media_meta.plex_stream import (
     StreamGone,
@@ -1959,6 +1960,7 @@ def device_settings(
         {
             "auto_skip": track_choices.skips_on_tv(conn, viewer.username),
             "reduce_loud": track_choices.reduces_loud(conn, viewer.username),
+            "loud_available": plex_stream.loud_available(),
         }
     )
 
