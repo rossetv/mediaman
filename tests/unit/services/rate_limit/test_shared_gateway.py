@@ -113,3 +113,69 @@ def test_the_default_gateway_is_read_from_the_route_table(tmp_path) -> None:
     )
     assert read_route_table(str(table)) == GATEWAY
     assert read_route_table(str(tmp_path / "missing")) is None
+
+
+DOCKER_GATEWAY = "192.168.97.1"
+DOCKER_NETWORK = "192.168.97.0"
+OTHER_NETWORK = "192.168.117.0"
+
+
+@pytest.fixture
+def docker_networks(monkeypatch):
+    monkeypatch.setattr(ip_resolver, "_read_default_gateway", lambda: DOCKER_GATEWAY)
+    monkeypatch.setattr(
+        ip_resolver,
+        "_read_local_network_addresses",
+        lambda: frozenset({DOCKER_NETWORK, OTHER_NETWORK}),
+    )
+    clear_cache()
+
+
+def test_clients_that_all_arrive_as_the_network_address_are_warned_of_once(
+    docker_networks, warnings
+) -> None:
+    _look_up(3 * ENOUGH, DOCKER_NETWORK)
+
+    (said,) = warnings()
+    assert DOCKER_NETWORK in said
+    assert "host networking" in said
+
+
+def test_clients_from_two_local_network_addresses_still_count_as_shared(
+    docker_networks, warnings
+) -> None:
+    for _ in range(ENOUGH):
+        get_client_ip(_request(DOCKER_NETWORK))
+        get_client_ip(_request(OTHER_NETWORK))
+
+    (said,) = warnings()
+    assert DOCKER_NETWORK in said
+    assert OTHER_NETWORK in said
+
+
+def test_a_device_after_the_network_address_means_no_warning(docker_networks, warnings) -> None:
+    get_client_ip(_request(DOCKER_NETWORK))
+    _look_up(3 * ENOUGH, "192.168.97.20")
+    _look_up(3 * ENOUGH, DOCKER_NETWORK)
+
+    assert warnings() == []
+
+
+def test_one_device_inside_the_local_network_gives_no_warning(docker_networks, warnings) -> None:
+    _look_up(3 * ENOUGH, "192.168.97.20")
+
+    assert warnings() == []
+
+
+def test_the_local_network_addresses_are_read_from_the_route_table(tmp_path) -> None:
+    table = tmp_path / "route"
+    table.write_text(
+        "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\n"
+        "eth0\t0061A8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\n"
+        "eth1\t0075A8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\n"
+        "eth0\t00000000\t0161A8C0\t0003\t0\t0\t0\t00000000\n"
+        "eth0\t0000000A\t0161A8C0\t0003\t0\t0\t0\t000000FF\n"
+    )
+    read = ip_resolver._read_local_network_addresses
+    assert read(str(table)) == {DOCKER_NETWORK, OTHER_NETWORK}
+    assert read(str(tmp_path / "missing")) == frozenset()

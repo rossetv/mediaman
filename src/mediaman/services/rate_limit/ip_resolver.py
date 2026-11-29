@@ -2,7 +2,8 @@
 
 Contains ``get_client_ip``, the XFF / X-Real-IP / CF-Connecting-IP parsing, and
 the trusted-proxy allowlist logic, and the once-only warning given when every
-client arrives from one address: the network gateway or an unlisted proxy.
+client arrives from one address: the network gateway, a local network's own
+address or an unlisted proxy.
 
 Cloudflare-specific note
 ------------------------
@@ -189,12 +190,13 @@ def clear_cache() -> None:
 
     Tests call this after monkeypatch.
     """
-    global _shared_peer, _shared_lookups, _shared_forwarded, _shared_watched
+    global _shared_lookups, _shared_forwarded, _shared_watched
     _trusted_proxies_cached.cache_clear()
     _cloudflare_proxies_cached.cache_clear()
     _default_gateway.cache_clear()
+    _local_network_addresses.cache_clear()
     with _shared_lock:
-        _shared_peer = None
+        _shared_peers.clear()
         _shared_lookups = 0
         _shared_forwarded = False
         _shared_watched = False
@@ -219,10 +221,40 @@ def _default_gateway() -> str | None:
     return _read_default_gateway()
 
 
+def _read_local_network_addresses(route_table: str = "/proc/net/route") -> frozenset[str]:
+    """The own addresses of the IPv4 networks a Linux route table reaches directly."""
+    addresses: set[str] = set()
+    try:
+        with open(route_table, encoding="ascii") as table:
+            for line in table:
+                fields = line.split()
+                if len(fields) < 8 or fields[2] != "00000000" or fields[7] == "00000000":
+                    continue
+                try:
+                    network = IPv4Network(
+                        (
+                            IPv4Address(bytes.fromhex(fields[1])[::-1]),
+                            str(IPv4Address(bytes.fromhex(fields[7])[::-1])),
+                        ),
+                        strict=False,
+                    )
+                except ValueError:
+                    continue
+                addresses.add(str(network.network_address))
+    except OSError:
+        return frozenset()
+    return frozenset(addresses)
+
+
+@functools.lru_cache(maxsize=1)
+def _local_network_addresses() -> frozenset[str]:
+    return _read_local_network_addresses()
+
+
 # How many client lookups in a row from one address it takes to warn.
 _SHARED_LOOKUPS = 20
 _shared_lock = threading.Lock()
-_shared_peer: str | None = None
+_shared_peers: list[str] = []
 _shared_lookups = 0
 _shared_forwarded = False
 _shared_watched = False
@@ -235,6 +267,13 @@ _SHARED_GATEWAY_WARNING = (
     "on a bridge network, run the container with host networking so each client's "
     "own address reaches it."
 )
+_SHARED_NETWORK_WARNING = (
+    "Every client so far has reached mediaman from %s, the own address of a network "
+    "it runs on rather than any device's, so they all share one address and one set "
+    "of rate limits: one person's failed sign-ins lock everyone out. If mediaman runs "
+    "in a container on a bridge network, run the container with host networking so "
+    "each client's own address reaches it."
+)
 _UNLISTED_PROXY_WARNING = (
     "Every client so far has reached mediaman from %s, which sends X-Forwarded-For "
     "but is not in MEDIAMAN_TRUSTED_PROXIES, so they all share one address and one "
@@ -246,12 +285,14 @@ _UNLISTED_PROXY_WARNING = (
 def _watch_for_shared_address(peer: str | None, trusted: bool, forwarded: bool) -> None:
     """Warn once when the first clients all reach us from one private address.
 
-    That address is the network gateway behind a container network that
-    rewrites source addresses (a Docker bridge with its userland proxy, for
+    That address is the network gateway, or a network's own address, behind a
+    container network that rewrites source addresses (a Docker bridge, for
     one), or a reverse proxy missing from the trusted list. Either way every
-    client shares one address and one set of rate limits.
+    client shares one address and one set of rate limits. A container on more
+    than one network can hand clients over as each network's own address, so
+    several of those still count as one shared address.
     """
-    global _shared_peer, _shared_lookups, _shared_forwarded, _shared_watched
+    global _shared_lookups, _shared_forwarded, _shared_watched
     if _shared_watched or not peer:
         return
     try:
@@ -261,19 +302,19 @@ def _watch_for_shared_address(peer: str | None, trusted: bool, forwarded: bool) 
     if addr is not None and addr.is_loopback:
         return
     gateway = _default_gateway()
+    networks = _local_network_addresses()
     with _shared_lock:
         if _shared_watched:
             return
         address = str(addr)
-        if (
-            trusted
-            or addr is None
-            or not addr.is_private
-            or (_shared_peer is not None and address != _shared_peer)
-        ):
+        if trusted or addr is None or not addr.is_private:
             _shared_watched = True
             return
-        _shared_peer = address
+        if address not in _shared_peers:
+            if _shared_peers and not all(seen in networks for seen in (*_shared_peers, address)):
+                _shared_watched = True
+                return
+            _shared_peers.append(address)
         _shared_lookups += 1
         _shared_forwarded = _shared_forwarded or forwarded
         if _shared_lookups < _SHARED_LOOKUPS:
@@ -281,12 +322,15 @@ def _watch_for_shared_address(peer: str | None, trusted: bool, forwarded: bool) 
         _shared_watched = True
         if _shared_forwarded:
             warning = _UNLISTED_PROXY_WARNING
-        elif address == gateway:
+        elif _shared_peers == [gateway]:
             warning = _SHARED_GATEWAY_WARNING
+        elif all(seen in networks for seen in _shared_peers):
+            warning = _SHARED_NETWORK_WARNING
         else:
             # One device on the network so far, which is no cause for alarm.
             return
-    logger.warning(warning, address)
+        shared = ", ".join(_shared_peers)
+    logger.warning(warning, shared)
 
 
 def unmap_ipv4(addr: IPv4Address | IPv6Address) -> IPv4Address | IPv6Address:
