@@ -42,7 +42,9 @@ from mediaman.services.media_meta.plex_quality import (
     without_original,
 )
 from mediaman.services.media_meta.plex_stream import (
+    SEGMENT_DEADLINE_SECONDS,
     FileUnplayable,
+    Segment,
     SegmentRead,
     StreamGone,
     StreamInfo,
@@ -529,11 +531,15 @@ async def _read_segment(
     watch = asyncio.create_task(_cancel_on_disconnect(request, read))
     try:
         await _claim_read(manager, read)
+        segment: Segment | None = None
         try:
-            chunks, content_type = await run_in_threadpool(manager.segment, read, name)
+            segment = await run_in_threadpool(manager.segment, read, name)
             # Its first bytes, or its failure, come before the answer's status is sent.
-            first = await run_in_threadpool(next, chunks, b"")
+            first = await run_in_threadpool(next, segment.chunks, b"")
         except BaseException:
+            read.cancel()
+            if segment is not None:
+                segment.close()
             manager.release_read(read)
             raise
     except TooManyReads:
@@ -545,25 +551,55 @@ async def _read_segment(
     finally:
         # The answer itself ends on a disconnect from here on.
         watch.cancel()
-    return StreamingResponse(_rest_of(manager, read, first, chunks), media_type=content_type)
+
+    def done() -> None:
+        # Hangs up on Plex where the body was not read to its end.
+        read.cancel()
+        segment.close()
+        manager.release_read(read)
+
+    return _SegmentResponse(_rest_of(first, segment.chunks), segment, done)
 
 
-async def _rest_of(
-    manager: StreamManager, read: SegmentRead, first: bytes, chunks: Iterator[bytes]
-) -> AsyncIterator[bytes]:
-    """A segment's body from its first bytes on; its read slot is given back as it ends."""
+class _SegmentResponse(StreamingResponse):
+    """A segment's answer, which gives back what its read holds once it has been sent, the
+    client has gone or the read has run out of time, whichever comes first."""
+
+    def __init__(
+        self, content: AsyncIterator[bytes], segment: Segment, done: Callable[[], None]
+    ) -> None:
+        length = {"Content-Length": str(segment.length)} if segment.length is not None else None
+        super().__init__(content, media_type=segment.content_type, headers=length)
+        self._give_back: Callable[[], None] | None = done
+
+    def _done(self) -> None:
+        # The timer and the answer's end both run on the event loop: one of them gives it back.
+        give_back, self._give_back = self._give_back, None
+        if give_back is not None:
+            give_back()
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        # A client that stops reading would hold its slot, and a Plex socket, for ever.
+        timer = asyncio.get_running_loop().call_later(SEGMENT_DEADLINE_SECONDS, self._done)
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            timer.cancel()
+            self._done()
+
+
+async def _rest_of(first: bytes, chunks: Iterator[bytes]) -> AsyncIterator[bytes]:
+    """A segment's body from its first bytes on."""
     try:
         if first:
             yield first
         async for chunk in iterate_in_threadpool(chunks):
             yield chunk
     except (PlexError, StreamGone) as exc:
-        # Its status is sent: the body ends short, and the player asks for it again.
+        # Its status is sent: the answer is broken off, so that the player never takes what
+        # came of it for the whole segment, and asks for it again.
         logger.info("watch.stream: a segment ended part way (%s)", type(exc).__name__)
-    finally:
-        # Hangs up on Plex where the body was not read to its end.
-        read.cancel()
-        manager.release_read(read)
+        raise
 
 
 @router.get("/api/watch/stream/{stream_id}/seg/{name}")

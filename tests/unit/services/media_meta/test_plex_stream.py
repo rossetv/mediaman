@@ -232,8 +232,11 @@ def _start(manager: StreamManager, user: str = "alice", **kwargs) -> str:
 
 def _whole(manager: StreamManager, read: SegmentRead, name: str) -> tuple[bytes, str]:
     """A segment as the route serves it: its body read to its end."""
-    chunks, content_type = manager.segment(read, name)
-    return b"".join(chunks), content_type
+    segment = manager.segment(read, name)
+    try:
+        return b"".join(segment.chunks), segment.content_type
+    finally:
+        segment.close()
 
 
 def _segment(manager: StreamManager, stream_id: str, user: str, name: str) -> tuple[bytes, str]:
@@ -2946,11 +2949,12 @@ def test_a_segment_not_levelled_is_passed_on_as_plex_sends_it_whatever_its_size(
     answer = _Chunked([b"one", b"two", b"three"], length=500 * 1024 * 1024)
     _segments_are(plex, monkeypatch, answer)
 
-    chunks, content_type = manager.segment(SegmentRead(stream_id, "alice"), "00000.ts")
+    segment = manager.segment(SegmentRead(stream_id, "alice"), "00000.ts")
 
-    assert (next(chunks), answer.closed) == (b"one", False)
-    assert list(chunks) == [b"two", b"three"]
-    assert (answer.closed, content_type) == (True, "video/mp2t")
+    assert (next(segment.chunks), answer.closed) == (b"one", False)
+    assert list(segment.chunks) == [b"two", b"three"]
+    assert (answer.closed, segment.content_type) == (True, "video/mp2t")
+    assert segment.length == 500 * 1024 * 1024
 
 
 def test_a_levelled_originals_segment_may_be_bigger_than_a_conversions(
@@ -2965,19 +2969,40 @@ def test_a_levelled_originals_segment_may_be_bigger_than_a_conversions(
     _segments_are(plex, monkeypatch, _Chunked([b"segment"], length=big))
 
     assert _segment(levelling, original, "alice", "00000.ts")[0] == b"levelled segment"
-    with pytest.raises(PlexUnavailable):
-        _segment(levelling, converted, "bob", "00000.ts")
+    # Too big to hold, it plays as it is rather than not at all.
+    assert _segment(levelling, converted, "bob", "00000.ts")[0] == b"segment"
 
 
-def test_only_so_many_levelled_originals_are_read_at_once(levelling, plex, monkeypatch):
+def test_a_segment_too_big_to_level_that_did_not_say_so_plays_unlevelled_whole(
+    levelling, plex, monkeypatch, caplog
+):
+    monkeypatch.setattr(plex_stream, "_SEGMENT_MAX_BYTES", 8)
+    stream_id = _start(levelling, level=True)
+    levelling.playlist(stream_id, "alice")
+    answer = _Chunked([b"12345", b"67890", b"ab"], length=0)
+    answer.headers.clear()
+    _segments_are(plex, monkeypatch, answer)
+
+    assert _segment(levelling, stream_id, "alice", "00000.ts")[0] == b"1234567890ab"
+    assert _segment(levelling, stream_id, "alice", "00001.ts")[0] == b"1234567890ab"
+    said = [r for r in caplog.records if "could not be levelled (too_big)" in r.getMessage()]
+    assert len(said) == 1
+
+
+def test_a_levelled_originals_room_is_held_until_its_segment_is_sent(levelling, plex, monkeypatch):
     plex.decision = _decision()
     monkeypatch.setattr(plex_stream, "WARM_UP_WAIT_SECONDS", 0.01)
     stream_id = _start(levelling, quality="original", level=True)
     levelling.playlist(stream_id, "alice")
-    for _ in range(plex_stream.MAX_LEVELLED_ORIGINAL_READS):
-        levelling._levelled_originals.acquire()
+    held = [
+        levelling.segment(SegmentRead(stream_id, "alice"), "00000.ts")
+        for _ in range(plex_stream.MAX_LEVELLED_ORIGINAL_READS)
+    ]
+    assert all(b"".join(h.chunks).startswith(b"levelled") for h in held)
 
-    with pytest.raises(TooManyReads):
-        _segment(levelling, stream_id, "alice", "00000.ts")
-    levelling._levelled_originals.release()
+    # Read but not yet sent, they still hold their room: the next plays as Plex sent it.
+    assert _segment(levelling, stream_id, "alice", "00000.ts")[0] == b"segment 00000.ts"
+    held[0].close()
+    held[0].close()
     assert _segment(levelling, stream_id, "alice", "00000.ts")[0].startswith(b"levelled")
+    held[1].close()

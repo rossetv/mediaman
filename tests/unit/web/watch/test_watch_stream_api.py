@@ -1338,27 +1338,77 @@ class _Breaking(FakeResponse):
         raise requests.ConnectionError("reset")
 
 
-@pytest.mark.parametrize(
-    ("sent", "status", "body"), [([b"first "], 200, b"first "), ([], 502, None)]
-)
-def test_a_segment_plex_gives_up_on_ends_and_frees_its_read(
-    alice, plex, monkeypatch, sent, status, body
-):
-    stream_id = _stream(alice)
-    alice.get(f"/api/watch/stream/{stream_id}/index.m3u8")
+def _segment_answer(plex, monkeypatch, answer) -> None:
     real = plex.request
 
     def request(method, url, **kwargs):
-        return _Breaking(sent) if url.endswith("/base/00000.ts") else real(method, url, **kwargs)
+        return answer if url.endswith("/base/00000.ts") else real(method, url, **kwargs)
 
     monkeypatch.setattr(plex, "request", request)
 
+
+def test_a_segment_plex_gives_up_on_part_way_is_broken_off_and_frees_its_read(
+    alice, plex, monkeypatch
+):
+    stream_id = _stream(alice)
+    alice.get(f"/api/watch/stream/{stream_id}/index.m3u8")
+    _segment_answer(plex, monkeypatch, _Breaking([b"first "]))
+
+    # Never a whole answer: the player would play what came as the segment.
+    with pytest.raises(plex_stream.PlexUnavailable):
+        alice.get(f"/api/watch/stream/{stream_id}/seg/00000.ts")
+    assert plex_stream.get_stream_manager()._reads == set()
+
+
+def test_a_segment_plex_gives_up_on_at_once_is_refused_and_frees_its_read(alice, plex, monkeypatch):
+    stream_id = _stream(alice)
+    alice.get(f"/api/watch/stream/{stream_id}/index.m3u8")
+    _segment_answer(plex, monkeypatch, _Breaking([]))
+
+    assert alice.get(f"/api/watch/stream/{stream_id}/seg/00000.ts").status_code == 502
+    assert plex_stream.get_stream_manager()._reads == set()
+
+
+def test_a_segment_says_the_length_plex_gave_it(alice, plex, monkeypatch):
+    stream_id = _stream(alice)
+    alice.get(f"/api/watch/stream/{stream_id}/index.m3u8")
+    answer = FakeResponse(200, b"video bytes")
+    answer.headers["Content-Length"] = "11"
+    _segment_answer(plex, monkeypatch, answer)
+
     segment = alice.get(f"/api/watch/stream/{stream_id}/seg/00000.ts")
 
-    assert segment.status_code == status
-    if body is not None:
-        assert segment.content == body
-    assert plex_stream.get_stream_manager()._reads == set()
+    assert (segment.headers["content-length"], segment.content) == ("11", b"video bytes")
+
+
+def test_a_segment_nobody_reads_gives_its_read_back_when_its_time_runs_out(monkeypatch):
+    monkeypatch.setattr(stream_api, "SEGMENT_DEADLINE_SECONDS", 0.05)
+    given_back = []
+    segment = plex_stream.Segment(iter([b"rest"]), "video/mp2t", None)
+    answer = stream_api._SegmentResponse(
+        stream_api._rest_of(b"first", segment.chunks), segment, lambda: given_back.append(1)
+    )
+    scope = {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.4"}, "method": "GET"}
+
+    async def receive():
+        await asyncio.sleep(3600)
+
+    async def send(message):
+        # A client that has stopped reading.
+        if message["type"] == "http.response.body":
+            await asyncio.sleep(3600)
+
+    async def main():
+        sending = asyncio.create_task(answer(scope, receive, send))
+        await asyncio.sleep(0.2)
+        held = list(given_back)
+        sending.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await sending
+        return held
+
+    assert asyncio.run(main()) == [1]
+    assert given_back == [1]
 
 
 @pytest.mark.parametrize(
