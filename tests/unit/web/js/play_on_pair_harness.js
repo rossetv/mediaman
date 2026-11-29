@@ -14,6 +14,7 @@ async function paired() {
   const create = doc.createElement;
   doc.createElement = (tag) => {
     const el = create(tag);
+    if (tag === 'input') el.select = () => { el.selected = true; };
     if (tag === 'dialog') {
       el.showModal = () => { el.open = true; };
       el.close = () => { el.open = false; };
@@ -65,7 +66,18 @@ async function paired() {
 const scenarios = {
   async focus() {
     const { doc } = await paired();
-    return { focus: doc.activeElement.getAttribute && doc.activeElement.getAttribute('data-key') };
+    const at = doc.activeElement;
+    return { focus: at.getAttribute && at.getAttribute('data-key'), selected: !!at.selected, value: at.value };
+  },
+  // A key that ends a word still being put together (Japanese, Chinese) is not a press of Go.
+  async composing() {
+    const { $, calls } = await paired();
+    const name = $('[data-key="name"]');
+    const before = calls.length;
+    const e = { key: 'Enter', isComposing: true, target: name, preventDefault() { this.prevented = true; }, stopPropagation() {} };
+    (name.listeners.keydown || []).forEach((fn) => fn(e));
+    await settle();
+    return { sent: calls.slice(before).filter((c) => c[0] !== 'GET'), prevented: !!e.prevented };
   },
   async enter() {
     const { $, calls } = await paired();

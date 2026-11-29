@@ -925,6 +925,8 @@
       if (!sheet || sheet.pairing !== p) return;
       draw();
       focusKey(p.tv ? 'name' : p.take ? 'unsay' : 'code');
+      /* The name is a suggestion: what is typed takes its place. */
+      if (p.tv) sheet.node.querySelector('[data-key="name"]').select();
     });
   }
 
@@ -963,7 +965,7 @@
     box.appendChild(why);
     input.addEventListener('input', function () { p.name = input.value; paint(); });
     input.addEventListener('keydown', function (e) {
-      if (e.key !== 'Enter') return;
+      if (e.key !== 'Enter' || e.isComposing) return;
       e.preventDefault();
       playOnPaired(p);
     });
