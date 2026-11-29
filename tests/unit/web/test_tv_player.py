@@ -54,6 +54,18 @@ def test_a_refused_change_keeps_the_panel_and_says_why() -> None:
     assert out["open"] and "isn’t there any more" in out["said"]
 
 
+def test_an_audio_plex_refused_is_said_with_the_old_one_kept_and_the_next_pick_goes_on() -> None:
+    out = _run("keptOld")
+    assert out["said"] == "That audio can’t be played. Kept the one you had."
+    assert out["options"][:2] == ["tk-o on English5.1", "tk-o f FrenchStereo"]
+    assert out["sent"][-1] == {"play_id": "p3", "audio": "2"}
+
+
+def test_a_refused_change_answered_after_the_panel_went_is_said_all_the_same() -> None:
+    out = _run("keptOld", "closed")
+    assert not out["open"] and out["toast"] == "That audio can’t be played. Kept the one you had."
+
+
 def test_the_panel_says_a_change_to_someone_elses_play_is_for_this_play_only() -> None:
     out = _run("whose")
     assert out["other"] == "For this play only. Tobias’ choices stay as they are."

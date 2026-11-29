@@ -1188,6 +1188,26 @@ const PLAYER = {
     await t.step(50);
     return { open: t.panel() !== null, said: t.panel().querySelector('.tk-k').textContent };
   },
+  // Plex refuses French and the server plays English on as play p3. `closed`: the panel went, as
+  // the picture starting again closes it, before the answer came.
+  async keptOld(closed) {
+    const t = await panelOpen();
+    t.answers.tracks = [409, { ok: false, error: 'track_unavailable', kept: true, play_id: 'p3' }];
+    t.press(DOWN);
+    t.press(OK);
+    if (closed) {
+      t.press(BACK);
+      await t.step(50);
+      return { open: t.panel() !== null, toast: t.node('tvx-toast').textContent };
+    }
+    await t.step(50);
+    const out = { said: t.panel().querySelector('.tk-k').textContent, options: t.options() };
+    t.answers.tracks = { ok: true, id: 7 };
+    t.press(OK);
+    await t.step(50);
+    out.sent = t.paths('tracks').map((c) => c.body);
+    return out;
+  },
   async whose() {
     const said = (t) => t.panel().querySelector('.tk-k').textContent;
     const other = await panelOpen({ by: 'tobias' });
