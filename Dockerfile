@@ -93,6 +93,15 @@ RUN ffmpeg -hide_banner -encoders | grep -qw aac \
     && ffmpeg -hide_banner -filters | grep -qw alimiter \
     && ffmpeg -hide_banner -filters | grep -qw aresample
 ENV PATH="/opt/venv/bin:$PATH"
+# The app's own leveller, with its exact ffmpeg arguments, levels two real segments (the second
+# warmed up by the first), or the build fails.
+RUN --mount=type=bind,source=tests/fixtures/level,target=/tmp/level \
+    python -c "import pathlib, sys; \
+from mediaman.services.media_meta.plex_level import find_leveller; \
+leveller = find_leveller() or sys.exit('no working ffmpeg'); \
+first, second = (pathlib.Path('/tmp/level', n).read_bytes() for n in ('00000.ts', '00001.ts')); \
+out = leveller.level(second, leveller.level(first).tail); \
+print('levelled two segments, the second', len(second), '->', len(out.data), 'bytes')"
 
 RUN mkdir -p /data && chown mediaman:mediaman /data
 VOLUME /data
