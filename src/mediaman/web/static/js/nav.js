@@ -528,6 +528,9 @@
     // A little at least, so the ring shows it has begun.
     chip.style.setProperty('--dl-p', String(kind === 'dl' && active.length ? Math.max(percent, 4) : 0));
     var on = !!kind;
+    // A chip about to go takes the focus with it: it goes on to the profile button beside it.
+    var focus = document.activeElement;
+    if (!on && focus && (chip.contains(focus) || (pop && pop.contains(focus)))) button.focus({ preventScroll: true });
     chipSlot.classList.toggle('is-on', on);
     chip.tabIndex = on ? 0 : -1;
     if (on) {
@@ -549,6 +552,45 @@
     if (shown) drawDownloads(shown);
   }
 
+  var DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+  /* When they asked, by the day: "today", "yesterday", "on Tuesday" within the week, else
+     "on 3 November"; "" when not known. */
+  function askedOn(iso) {
+    var at = new Date(typeof iso === 'string' ? iso : NaN);
+    if (isNaN(at.getTime())) return '';
+    var now = new Date(Date.now());
+    var day = function (d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
+    var ago = Math.round((day(now) - day(at)) / 86400000);
+    if (ago <= 0) return 'today';
+    if (ago === 1) return 'yesterday';
+    if (ago < 7) return 'on ' + DAYS[at.getDay()];
+    return 'on ' + at.getDate() + ' ' + MONTHS[at.getMonth()];
+  }
+
+  /* The ready toast as the bar shows it: the title's poster, when they asked for it, and a way to
+     close it besides Play. */
+  function dressToast(node, item) {
+    var feedback = window.UIFeedback;
+    var words = node && node.querySelector && node.querySelector('.ui-toast__msg');
+    if (!words) return;
+    node.classList.add('ui-toast--ready');
+    if (item.poster_url && safeHref(item.poster_url) === item.poster_url) {
+      var img = el('img', 'ui-toast__poster');
+      img.alt = '';
+      img.src = item.poster_url;
+      node.insertBefore(img, node.firstChild);
+    }
+    var when = askedOn(item.asked_at);
+    if (when) words.appendChild(el('span', 'ui-toast__sub', 'You asked for it ' + when));
+    var shut = node.appendChild(el('button', 'ui-toast__close'));
+    shut.type = 'button';
+    shut.setAttribute('aria-label', 'Close');
+    if (window.MM && window.MM.dom) shut.appendChild(window.MM.dom.icon('i-xmark'));
+    shut.addEventListener('click', function () { if (feedback.dismiss) feedback.dismiss(node); });
+  }
+
   /* One of this person's own that this tab saw on its way and that is now ready: the chip says
      so for a while, and a toast offers to play it. */
   function noticeReady(state) {
@@ -565,10 +607,10 @@
     momentTimer = window.setTimeout(endMoment, READY_MS);
     var feedback = window.UIFeedback;
     if (feedback) {
-      feedback.toast(item.title + ' is ready to watch', {
+      dressToast(feedback.toast(item.title + ' is ready to watch', {
         variant: 'success',
         action: { label: 'Play', onClick: function () { go(item.href); } }
-      });
+      }), item);
     }
   }
 

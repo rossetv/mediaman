@@ -1,6 +1,8 @@
 // Runs the real nav.js against the fake DOM and prints one scenario's outcome as JSON.
 // Usage: node nav_harness.js <scenario>
 'use strict';
+// Days are told in the time zone the page is in: one fixed here, as the clock is.
+process.env.TZ = 'UTC';
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -42,7 +44,10 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
   const images = [];
   function Image() { images.push(this); }
   const clock = { now: 1000000 };
-  const ctx = vm.createContext({ window: win, document: doc, Image, Date: { now: () => clock.now } });
+  class Clocked extends Date {
+    static now() { return clock.now; }
+  }
+  const ctx = vm.createContext({ window: win, document: doc, Image, Date: Clocked });
   ['modal-a11y.js', 'nav.js'].forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
 
   const fire = (type, target, extra) => {
@@ -424,7 +429,15 @@ const scenarios = {
     const timers = [];
     p.win.setTimeout = (fn, ms) => { timers.push({ fn, ms }); };
     const toasts = [];
-    p.win.UIFeedback = { toast: (msg, opts) => toasts.push({ msg, opts }) };
+    const dismissed = [];
+    p.win.UIFeedback = {
+      toast: (msg, opts) => {
+        const node = build(p.doc, ['div', { class: 'ui-toast' }, ['span', { class: 'ui-toast__msg' }, msg], ['button', { class: 'ui-toast__action' }, opts.action.label]]);
+        toasts.push({ msg, opts, node });
+        return node;
+      },
+      dismiss: (node) => dismissed.push(node),
+    };
     const went = [];
     p.win.location.assign = (url) => went.push(url);
     const film = (state, extra) => ({ key: 'a', state, mine: true, title: 'Dune', href: '/#title=tmdb-movie-1', percent: 90, playable: true, ...extra });
@@ -438,16 +451,70 @@ const scenarios = {
     at({ ...film('downloading'), key: 'x', mine: false });
     at({ ...film('ready'), key: 'x', mine: false });
     out.theirs = toasts.length;
-    at(film('downloading', { key: 'b' }));
-    at(film('ready', { key: 'b' }));
+    // Friday 20 November 2026 at noon, asked for on the Wednesday before
+    p.clock.now = Date.UTC(2026, 10, 20, 12);
+    const asked = { key: 'b', poster_url: '/api/watch/img/tmdb/w342/p.jpg', asked_at: '2026-11-18T09:30:00+00:00' };
+    at(film('downloading', asked));
+    at(film('ready', asked));
     out.moment = { kind: kind(), name: p.$('chip-name').textContent, label: p.$('chip').getAttribute('aria-label'), toast: toasts.map((t) => [t.msg, t.opts.action.label]) };
     p.click('chip-play');
     out.played = went.slice();
     out.popAfterPlay = p.$('dl-pop').hasAttribute('open');
     toasts[0].opts.action.onClick();
     out.toastPlayed = went.slice();
+    const told = toasts[0].node;
+    const poster = told.querySelector('.ui-toast__poster');
+    out.toastDrawn = {
+      poster: poster && poster.src,
+      asked: told.querySelector('.ui-toast__sub').textContent,
+      close: told.querySelector('.ui-toast__close').getAttribute('aria-label'),
+    };
+    told.querySelector('.ui-toast__close').click();
+    out.closed = dismissed.length === 1 && dismissed[0] === told;
     timers.filter((t) => t.ms === 10000).forEach((t) => t.fn());
     out.after = { kind: kind(), on: p.$('slot').classList.contains('is-on') };
+    return out;
+  },
+  // The ready toast says by the day when they asked: in the page's time zone, as the clock reads.
+  askedDays() {
+    let tell;
+    const p = page(false, { subscribe(fn) { tell = fn; } });
+    const said = [];
+    p.win.UIFeedback = {
+      toast: (msg) => {
+        const node = build(p.doc, ['div', {}, ['span', { class: 'ui-toast__msg' }, msg]]);
+        said.push(node);
+        return node;
+      },
+    };
+    p.clock.now = Date.UTC(2026, 10, 20, 0, 30); // just after midnight
+    ['2026-11-20T00:10:00+00:00', '2026-11-19T23:50:00+00:00', '2026-11-16T12:00:00+00:00', '2026-11-13T12:00:00+00:00', null].forEach((at, n) => {
+      const film = (state) => ({ key: 'k' + n, state, mine: true, title: 'T', href: '/', percent: 50, playable: true, asked_at: at });
+      tell({ summary: { total: 1, active: 1, waiting: 0, ready: 0, percent: 0 }, items: [film('downloading')] });
+      tell({ summary: { total: 1, active: 0, waiting: 0, ready: 1, percent: 0 }, items: [film('ready')] });
+    });
+    return said.map((node) => { const sub = node.querySelector('.ui-toast__sub'); return sub && sub.textContent; });
+  },
+  // The chip goes while it has the focus, or its list has: the focus goes on to the profile button.
+  chipGoesWithFocus() {
+    let tell;
+    const p = page(false, { subscribe(fn) { tell = fn; } });
+    const one = { key: 'a', state: 'downloading', percent: 40, mine: true, title: 'Dune', href: '/' };
+    const none = { summary: { total: 0, active: 0, waiting: 0, ready: 0, percent: 0 }, items: [] };
+    const some = { summary: { total: 1, active: 1, waiting: 0, ready: 0, percent: 40 }, items: [one] };
+    tell(some);
+    p.$('chip').focus();
+    tell(none);
+    const out = { fromChip: p.focused() };
+    tell(some);
+    p.click('chip');
+    out.listOpen = p.$('dl-pop').hasAttribute('open');
+    tell(none);
+    out.fromList = p.focused();
+    tell(some);
+    p.$('elsewhere').focus();
+    tell(none);
+    out.elsewhere = p.focused();
     return out;
   },
   // Nothing tells of downloads: the rest of the bar works.

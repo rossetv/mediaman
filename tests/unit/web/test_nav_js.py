@@ -327,6 +327,37 @@ def test_one_of_theirs_that_becomes_ready_is_told_by_the_chip_and_a_toast_offeri
     assert out["after"] == {"kind": None, "on": False}
 
 
+def test_the_ready_toast_shows_the_poster_when_they_asked_and_closes() -> None:
+    out = _run("readyMoment")
+    assert out["toastDrawn"] == {
+        "poster": "/api/watch/img/tmdb/w342/p.jpg",
+        "asked": "You asked for it on Wednesday",
+        "close": "Close",
+    }
+    assert out["closed"] is True
+
+
+def test_the_ready_toast_says_by_the_day_when_they_asked() -> None:
+    # just after midnight: ten minutes before was yesterday; within the week its day's name
+    assert _run("askedDays") == [
+        "You asked for it today",
+        "You asked for it yesterday",
+        "You asked for it on Monday",
+        "You asked for it on 13 November",
+        None,
+    ]
+
+
+def test_a_chip_that_goes_while_focused_hands_the_focus_to_the_profile_button() -> None:
+    assert _run("chipGoesWithFocus") == {
+        "fromChip": "button",
+        "listOpen": True,
+        "fromList": "button",
+        # focus elsewhere on the page stays where it is
+        "elsewhere": "elsewhere",
+    }
+
+
 def test_the_menu_counts_only_the_person_s_own_ready_titles_not_yet_seen() -> None:
     out = _run("unseen")
     # two of three are new; one only added to the library, one downloading and one of
