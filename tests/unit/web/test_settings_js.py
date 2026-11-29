@@ -45,6 +45,11 @@ def test_discard_puts_back_the_last_saved_values() -> None:
     assert out["afterSaveDiscard"] == {"value": "http://c", "flag": True}
 
 
+def test_discard_asks_from_its_button_even_when_the_press_gave_it_no_focus() -> None:
+    # Escape on the question gives the focus back to what had it as it opened.
+    assert _run("savebar")["askedFromDiscard"] == [True, True, True]
+
+
 def test_the_pages_room_for_the_bar_follows_the_bars_height() -> None:
     assert _run("saveBarHeight") == [{"--save-bar": "61px"}, {"--save-bar": "258px"}]
 

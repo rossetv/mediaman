@@ -349,7 +349,8 @@ const scenarios = {
     h.ctx.MM.api = { put: () => Promise.resolve({ status: 'saved' }), messageOf: () => 'x' };
     h.ctx.MM.reauth = { run: (f) => f() };
     let confirmed = true;
-    h.ctx.UIFeedback.confirm = () => Promise.resolve(confirmed);
+    const askedFromDiscard = [];
+    h.ctx.UIFeedback.confirm = () => { askedFromDiscard.push(h.doc.activeElement === discard); return Promise.resolve(confirmed); };
     h.load('settings/savebar.js');
     h.ctx.MM.settings.savebar.init({});
     const edit = (v, c) => { input.value = v; box.checked = c; input.fire('input'); };
@@ -371,7 +372,7 @@ const scenarios = {
     edit('http://e', false);
     discard.fire('click');
     await h.flush();
-    return { dirty, afterDiscard, afterSaveDiscard, afterSave: { value: input.value === 'http://e' ? 'kept' : input.value, flag: box.checked } };
+    return { dirty, askedFromDiscard, afterDiscard, afterSaveDiscard, afterSave: { value: input.value === 'http://e' ? 'kept' : input.value, flag: box.checked } };
   },
 
   // The page is told the bar's height when it shows, and again each time the bar is resized.
