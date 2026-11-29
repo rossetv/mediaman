@@ -87,8 +87,55 @@
     }
   }
 
+  /* The rows of `col` that have something to focus, top to bottom. */
+  function rowsIn(col) {
+    var found = col.querySelectorAll('.tv-row'), out = [];
+    for (var i = 0; i < found.length; i++) {
+      var items = found[i].querySelectorAll('[data-f]');
+      for (var j = 0; j < items.length; j++) if (items[j].getAttribute('hidden') === null) { out.push(found[i]); break; }
+    }
+    return out;
+  }
+  function middle(node) {
+    var box = node.getBoundingClientRect();
+    return box.top + box.height / 2;
+  }
+
+  /* The page is two columns: Up and Down keep to the focus's column, Up from its top going to the
+     top bar; Left and Right, with nothing further in the row, cross to the other column's row
+     level with it. Where there is nowhere to go, the focus nudges. */
+  function moveIn(el, what) {
+    var at = TV.focus.current(), cols = el.querySelectorAll('.tvs-col');
+    if (!at || cols.length < 2 || !el.contains(at)) return false;
+    var mine = cols[0].contains(at) ? 0 : 1, rows = rowsIn(cols[mine]), row = null, i;
+    for (i = 0; i < rows.length; i++) if (rows[i].contains(at)) row = rows[i];
+    if (!row) return false;
+    if (what === 'up' || what === 'down') {
+      var next = rows[rows.indexOf(row) + (what === 'down' ? 1 : -1)];
+      TV.focus.into(next || (what === 'up' ? document.getElementById('tva-bar') : null), what);
+      return true;
+    }
+    var items = row.querySelectorAll('[data-f]'), shown = [];
+    for (i = 0; i < items.length; i++) if (items[i].getAttribute('hidden') === null) shown.push(items[i]);
+    var place = shown.indexOf(at);
+    if (shown[place + (what === 'right' ? 1 : -1)]) return false;
+    var other = (what === 'right') === (mine === 0) ? rowsIn(cols[1 - mine]) : [], best = null, off = Infinity;
+    for (i = 0; i < other.length; i++) {
+      var gap = Math.abs(middle(other[i]) - middle(row));
+      if (gap < off) { off = gap; best = other[i]; }
+    }
+    TV.focus.into(best, what);
+    return true;
+  }
+
+  var shownIn = null;   // the settings screen's element
+
   TV.screen.add('settings', {
+    key: function (what) {
+      return Boolean(shownIn) && (what === 'up' || what === 'down' || what === 'left' || what === 'right') && moveIn(shownIn, what);
+    },
     draw: function (el) {
+      shownIn = el;
       var page = el.appendChild(element('div', 'tvs tvs-page'));
       page.appendChild(element('h1', 'tvs-title', 'Settings'));
       var cols = page.appendChild(element('div', 'tvs-cols'));

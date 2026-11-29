@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 
 from tests.helpers.node_batch import run_node
+from tests.unit.web._css import style
 
 HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
 CSS = Path(__file__).resolve().parents[3] / "src/mediaman/web/static/css/tv-people.css"
@@ -178,3 +179,26 @@ def test_when_the_person_watching_is_removed_a_toast_says_so_and_who_watches_now
     assert one["toast"] == "<b>amy</b> is no longer on this TV. <b>bob</b> is watching now."
     two = _run("removed", "two")
     assert (two["top"], two["toast"]) == ("who", "<b>amy</b> is no longer on this TV.")
+
+
+def test_who_is_watching_keeps_the_focus_off_the_top_bar_so_up_then_ok_still_picks() -> None:
+    out = _run("whoAlone")
+    assert out["up"] == {"focused": "bob", "bar": "tva-bar is-root is-alone"}
+    assert (out["top"], out["chose"], out["bar"]) == ("home", {"user_id": 2}, "tva-bar is-root")
+    hidden = style(".tva-bar.is-alone .tva-tabs", "tv-app.css")
+    assert hidden["visibility"] == "hidden"
+
+
+def test_settings_moves_within_a_column_and_crosses_to_the_row_level_with_the_focus() -> None:
+    out = _run("settingsColumns")
+    # Down at the foot of the left column stays there, not on the right column's top.
+    assert out["down"].startswith("Reduce loud sounds")
+    assert (out["right"], out["next"], out["end"], out["left"]) == (
+        "Leave the app",
+        "Unpair this TV",
+        "Unpair this TV",
+        "Leave the app",
+    )
+    assert out["cross"].startswith("Skip intros")
+    # Up from the right column's top goes to the top bar, not across to the left column.
+    assert out["up"] == "Home"
