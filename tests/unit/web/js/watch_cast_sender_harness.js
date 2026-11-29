@@ -1340,11 +1340,14 @@ const scenarios = {
     const run = async (name, setup, change, more) => {
       const w = world();
       const page = await casting(w, more);
-      page.play.keep({ quality: 'best', subtitle: 'off', next: { rating_key: '102', label: 'S1 · E5' }, chapters: [1] });
+      page.play.keep({ quality: 'best', subtitle: 'off', next: { rating_key: '102', label: 'S1 · E5' }, previous: { rating_key: '100', season: 1, episode: 3, title: 'Seeds' }, chapters: [1] });
       page.play.leave();
       await w.clock.advance(10000);
-      page.replies['/api/cast/stream'] = (body) => { page.opened = (page.opened || []).concat([body]); return Promise.resolve({ stream_id: 'st2', url: '/api/cast/ticket2/index.m3u8', duration_s: 2000, subtitle: null, subtitle_tracks: [{ id: '9', label: 'Polski' }], markers: [], chapters: [2] }); };
-      page.pages = { '/watch/play/102': { 'data-item': JSON.stringify({ rating_key: '102', title: 'Glass Orchard', subtitle: 'S1 · E5 — Windfall' }), 'data-next': JSON.stringify({ href: '/watch/play/103?from=x', label: 'S1 · E6' }), 'data-start-s': '30' } };
+      page.replies['/api/cast/stream'] = (body) => { page.opened = (page.opened || []).concat([body]); return Promise.resolve({ stream_id: 'st2', url: '/api/cast/ticket2/index.m3u8', duration_s: 2000, subtitle: null, subtitle_tracks: [{ id: '9', label: 'Polski' }], markers: [], chapters: [2], previous: body.rating_key === '100' ? null : { rating_key: '99', season: 1, episode: 2, title: 'Roots' } }); };
+      page.pages = {
+        '/watch/play/102': { 'data-item': JSON.stringify({ rating_key: '102', title: 'Glass Orchard', subtitle: 'S1 · E5 — Windfall' }), 'data-next': JSON.stringify({ href: '/watch/play/103?from=x', label: 'S1 · E6' }), 'data-start-s': '30' },
+        '/watch/play/100': { 'data-item': JSON.stringify({ rating_key: '100', title: 'Glass Orchard', subtitle: 'S1 · E3 — Seeds' }), 'data-next': JSON.stringify({ href: '/watch/play/101', label: 'S1 · E4' }), 'data-start-s': '30' },
+      };
       if (setup) setup(page, w);
       page.posts.length = 0;
       const going = refused(page.sender.start(change));
@@ -1357,6 +1360,7 @@ const scenarios = {
         during, answer, loads: w.tv.loads.slice(1).map((l) => [l.url.split('/')[5], l.at, l.autoplay, l.line]), opened: page.opened || [],
         now: now && [now.id, now.state, now.rating_key, now.quality, now.subtitle_id, now.chapters, now.next, now.subtitle_tracks.length], posts: places(page).filter((x) => x[0] !== 'progress'), ended: w.tv.ended,
         kept: w.storage[RECORD + '.kept'] ? JSON.parse(w.storage[RECORD + '.kept']).stream : null, busy: RECORD in w.storage && JSON.parse(w.storage[RECORD]).busy,
+        previous: now && now.previous,
       };
       return { w, page };
     };
@@ -1365,6 +1369,8 @@ const scenarios = {
     await run('audio', null, { subtitle: 'off', audio: '5' });
     // No subtitle named: the person's own, though "off" was asked for the stream before.
     await run('ownSubtitle', null, { subtitle: null, audio: '5' });
+    await run('previous', null, { previous: true });
+    await run('nextAt', null, { next: true, position_s: 75 });
     const n = await run('next', null, { next: true });
     n.page.posts.length = 0;
     await n.w.clock.advance(11000);
@@ -1394,6 +1400,7 @@ const scenarios = {
       };
     }, { quality: 'low' });
     await run('noTv', (page, w) => { w.tv.answers = false; }, { quality: 'low' });
+    await run('noPrevious', (page) => { page.play.keep({ quality: 'best', subtitle: 'off', next: { rating_key: '102', label: 'S1 · E5' }, previous: null }); }, { previous: true });
     await run('lost', (page) => { page.context.over('disconnected'); }, { quality: 'low' });
     return out;
   },

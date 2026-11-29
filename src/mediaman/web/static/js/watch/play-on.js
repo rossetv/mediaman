@@ -433,7 +433,7 @@
               audio: data.audio || null, audio_tracks: data.audio_tracks || [],
             },
             markers: data.markers || [], chapters: data.chapters || [],
-            next: told.next,
+            next: told.next, previous: data.previous || null,
           };
           about = {
             rating_key: what.rating_key, title: told.item.title, subtitle: told.item.subtitle,
