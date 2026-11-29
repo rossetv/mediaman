@@ -23,6 +23,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 from mediaman.services.media_meta import plex_stream
+from mediaman.services.media_meta.plex_level import LevelError, Levelled
 from mediaman.services.media_meta.plex_stream import (
     MAX_READS_PER_STREAM,
     MAX_READS_PER_USER,
@@ -2585,3 +2586,263 @@ def test_the_reaper_puts_the_selection_back_again_when_plex_selects_its_track_on
 
     assert plex.selection == ("7", "9")
     assert manager._adding == {}
+
+
+class FakeLeveller:
+    """Levels a segment by marking it; *on_level* runs inside each levelling."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[bytes, tuple[bytes, ...]]] = []
+        self.on_level = None
+        self.fails = False
+
+    def level(self, segment, warm_up=(), hold=None):
+        self.calls.append((segment, tuple(warm_up)))
+        if self.on_level:
+            self.on_level(segment, hold)
+        if self.fails:
+            raise LevelError("exit", 234)
+        return Levelled(b"levelled " + segment, (b"tail of " + segment,))
+
+
+@pytest.fixture
+def leveller() -> FakeLeveller:
+    return FakeLeveller()
+
+
+@pytest.fixture
+def levelling(plex, clock, leveller) -> StreamManager:
+    return StreamManager(lambda: (PLEX_URL, TOKEN), session=plex, clock=clock, leveller=leveller)
+
+
+_AUDIO_PARAMS = ("directStreamAudio", "audioChannelCount", "X-Plex-Client-Profile-Extra")
+
+
+def test_a_levelled_web_start_asks_for_aac_stereo_and_still_copies_the_video(levelling, plex):
+    _start(levelling, level=True)
+
+    params = plex.calls_to("decision")[-1]["params"]
+    assert params["directStream"] == "1"
+    assert params["directStreamAudio"] == "0"
+    assert params["audioChannelCount"] == "2"
+    assert "audioCodec=aac" in params["X-Plex-Client-Profile-Extra"]
+
+
+@pytest.mark.parametrize("level", [True, False])
+def test_a_tv_start_asks_plex_the_same_levelled_or_not(levelling, plex, level):
+    _start(levelling, tv=plex_stream.TvTracks(), level=level)
+
+    params = plex.calls_to("decision")[-1]["params"]
+    assert params["X-Plex-Client-Profile-Extra"] == plex_stream._TV_PROFILE
+
+
+def test_a_start_not_levelled_leaves_plex_its_own_audio(levelling, plex):
+    stream_id = _start(levelling)
+
+    params = plex.calls_to("decision")[-1]["params"]
+    assert not any(name in params for name in _AUDIO_PARAMS)
+    assert _segment(levelling, stream_id, "alice", "00000.ts")[0] == b"segment 00000.ts"
+    assert levelling.get(stream_id, "alice").loud == "off"
+
+
+def test_ts_segments_are_levelled_each_warmed_up_by_the_one_before(levelling, leveller):
+    stream_id = _start(levelling, level=True)
+
+    first = _segment(levelling, stream_id, "alice", "00000.ts")
+    second = _segment(levelling, stream_id, "alice", "00001.ts")
+
+    assert first == (b"levelled segment 00000.ts", "video/mp2t")
+    assert second[0] == b"levelled segment 00001.ts"
+    assert [warm for _, warm in leveller.calls] == [(), (b"tail of segment 00000.ts",)]
+    assert levelling.get(stream_id, "alice").loud == "on"
+
+
+@pytest.mark.parametrize("name", ["00001.vtt", "00001.m4s"])
+def test_segments_other_than_ts_pass_through_unlevelled(levelling, leveller, name):
+    stream_id = _start(levelling, level=True)
+
+    body, _ = _segment(levelling, stream_id, "alice", name)
+
+    assert body == f"segment {name}".encode()
+    assert leveller.calls == []
+
+
+def test_a_failed_levelling_serves_plex_bytes_and_the_stream_plays_on_unlevelled(
+    levelling, leveller, caplog
+):
+    stream_id = _start(levelling, level=True)
+    leveller.fails = True
+
+    with caplog.at_level(logging.WARNING):
+        body, _ = _segment(levelling, stream_id, "alice", "00000.ts")
+        leveller.fails = False
+        later, _ = _segment(levelling, stream_id, "alice", "00001.ts")
+
+    assert (body, later) == (b"segment 00000.ts", b"segment 00001.ts")
+    assert len(leveller.calls) == 1
+    assert levelling.get(stream_id, "alice").loud == "failed"
+    assert levelling.peek(stream_id, "alice").loud == "failed"
+    said = [r.getMessage() for r in caplog.records if "levelling" in r.getMessage()]
+    assert len(said) == 1
+    assert "exit" in said[0] and "234" in said[0]
+    assert TOKEN not in said[0] and "plex.test" not in said[0] and "/" not in said[0]
+
+
+def test_two_levellings_failing_at_once_are_logged_once(levelling, leveller, caplog):
+    stream_id = _start(levelling, level=True)
+    leveller.fails = True
+
+    def another_fails_meanwhile(segment, hold):
+        if segment == b"segment 00000.ts":
+            _segment(levelling, stream_id, "alice", "00005.ts")
+
+    leveller.on_level = another_fails_meanwhile
+    with caplog.at_level(logging.WARNING):
+        _segment(levelling, stream_id, "alice", "00000.ts")
+
+    assert len(leveller.calls) == 2
+    assert sum("levelling" in r.getMessage() for r in caplog.records) == 1
+
+
+@pytest.mark.parametrize(
+    "playlist",
+    [
+        CHILD_PLAYLIST.replace("#EXT-X-VERSION:3\n", '#EXT-X-VERSION:7\n#EXT-X-MAP:URI="0.mp4"\n'),
+        CHILD_PLAYLIST.replace(".ts", ".m4s"),
+    ],
+    ids=["init section", "fmp4 segments"],
+)
+def test_a_stream_whose_segments_are_not_ts_cannot_be_levelled(levelling, plex, leveller, playlist):
+    plex.child_playlist = playlist
+    stream_id = _start(levelling, level=True)
+
+    assert levelling.get(stream_id, "alice").loud == "unavailable"
+    _segment(levelling, stream_id, "alice", "00000.ts")
+    assert leveller.calls == []
+
+
+def test_without_a_leveller_a_levelled_start_is_unavailable(manager):
+    stream_id = _start(manager, level=True)
+
+    assert manager.peek(stream_id, "alice").loud == "unavailable"
+    assert _segment(manager, stream_id, "alice", "00000.ts")[0] == b"segment 00000.ts"
+
+
+def _stop(manager, stream_id, clock):
+    manager.stop(stream_id, "alice")
+
+
+def _reap(manager, stream_id, clock):
+    _reap_one_idle(manager, clock)
+
+
+def _replace(manager, stream_id, clock):
+    _start(manager, level=True)
+
+
+def _stop_all(manager, stream_id, clock):
+    manager.stop_all()
+
+
+@pytest.mark.parametrize("drop", [_stop, _reap, _replace, _stop_all])
+def test_a_stream_that_ends_keeps_nothing_of_its_levelling(levelling, clock, drop):
+    stream_id = _start(levelling, level=True)
+    _segment(levelling, stream_id, "alice", "00000.ts")
+    stream = levelling._streams[stream_id]
+    stream.levelling.add(7)
+    assert stream.tails
+
+    drop(levelling, stream_id, clock)
+
+    assert stream.tails == {} and stream.levelling == set()
+
+
+def test_a_segment_levelled_as_its_stream_ends_leaves_no_warm_up_behind(levelling, leveller):
+    stream_id = _start(levelling, level=True)
+    stream = levelling._streams[stream_id]
+    leveller.on_level = lambda segment, hold: levelling.stop(stream_id, "alice")
+
+    _segment(levelling, stream_id, "alice", "00000.ts")
+
+    assert stream.tails == {} and stream.levelling == set()
+
+
+class FakeProcess:
+    def __init__(self) -> None:
+        self.killed = False
+
+    def kill(self) -> None:
+        self.killed = True
+
+
+@pytest.mark.parametrize("cancel_first", [False, True])
+def test_cancelling_a_read_kills_its_ffmpeg_and_does_not_count_as_a_failure(
+    levelling, leveller, cancel_first
+):
+    stream_id = _start(levelling, level=True)
+    read = SegmentRead(stream_id, "alice")
+    process = FakeProcess()
+
+    def cancelled_while_levelling(segment, hold):
+        if cancel_first:
+            read.cancel()
+        hold(process)
+        if not cancel_first:
+            read.cancel()
+        assert process.killed
+        raise LevelError("exit", -9)
+
+    leveller.on_level = cancelled_while_levelling
+    with pytest.raises(StreamGone):
+        levelling.segment(read, "00000.ts")
+
+    assert process.killed
+    assert levelling.get(stream_id, "alice").loud == "on"
+
+
+def _level_in_turn(levelling, leveller, stream_id):
+    """Start levelling segment 0 in a thread and hold it there; return its release."""
+    release, holding = threading.Event(), threading.Event()
+
+    def hold_the_first(segment, hold):
+        if segment == b"segment 00000.ts":
+            holding.set()
+            assert release.wait(5)
+
+    leveller.on_level = hold_the_first
+    first = threading.Thread(
+        target=_segment, args=(levelling, stream_id, "alice", "00000.ts"), daemon=True
+    )
+    first.start()
+    assert holding.wait(5)
+    return release, first
+
+
+def test_a_segment_waits_for_the_one_before_it_to_be_levelled_and_warms_up_from_it(
+    levelling, leveller
+):
+    stream_id = _start(levelling, level=True)
+    release, first = _level_in_turn(levelling, leveller, stream_id)
+    second = threading.Thread(
+        target=_segment, args=(levelling, stream_id, "alice", "00001.ts"), daemon=True
+    )
+    second.start()
+    time.sleep(0.05)
+    release.set()
+    first.join(5)
+    second.join(5)
+
+    assert leveller.calls[1] == (b"segment 00001.ts", (b"tail of segment 00000.ts",))
+
+
+def test_a_segment_waits_only_so_long_for_the_one_before_it(levelling, leveller, monkeypatch):
+    monkeypatch.setattr(plex_stream, "WARM_UP_WAIT_SECONDS", 0.05)
+    stream_id = _start(levelling, level=True)
+    release, first = _level_in_turn(levelling, leveller, stream_id)
+
+    body, _ = _segment(levelling, stream_id, "alice", "00001.ts")
+    release.set()
+    first.join(5)
+
+    assert body == b"levelled segment 00001.ts"
+    assert leveller.calls[1] == (b"segment 00001.ts", ())
