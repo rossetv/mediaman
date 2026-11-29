@@ -303,6 +303,10 @@ def test_every_known_action_is_in_exactly_one_group(db):
     assert sorted(found) == sorted(known)
 
 
+def test_the_wrong_code_lockout_has_a_plain_label():
+    assert SECURITY_EVENT_LABELS["tv.pairing_locked"] == "TV pairing paused after many wrong codes"
+
+
 # --- pages ---
 
 

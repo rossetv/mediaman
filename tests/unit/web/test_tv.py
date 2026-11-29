@@ -9,6 +9,7 @@ import re
 import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor, wait
+from types import SimpleNamespace
 
 import defusedxml.ElementTree as ET
 import pytest
@@ -34,6 +35,7 @@ from mediaman.services.media_meta.plex_watch import (
     PlexUnavailable,
     PlexWatch,
 )
+from mediaman.services.rate_limit import limiters
 from mediaman.services.tv import codes, players
 from mediaman.services.tv.codes import CODE_SECONDS, PairingCodes
 from mediaman.services.tv.players import HOLD_SECONDS, Players
@@ -323,6 +325,47 @@ def test_nobody_can_go_on_guessing_codes_from_many_addresses(person, monkeypatch
         for _ in range(10):
             assert guesser.post("/api/tvs/pair", json={"code": "x"}).status_code == 404
     assert person("another").post("/api/tvs/pair", json={"code": "x"}).status_code == 429
+
+
+def test_the_server_wide_wrong_code_limit_is_written_to_history_once(person, conn, monkeypatch):
+    addresses = (f"203.{n // 250}.{n % 250}.1" for n in range(10_000))
+    monkeypatch.setattr(tv_routes, "get_client_ip", lambda request: next(addresses))
+    for n in range(10):
+        guesser = person(f"p{n}")
+        for _ in range(10):
+            guesser.post("/api/tvs/pair", json={"code": "x"})
+    for n in range(3):
+        assert person(f"q{n}").post("/api/tvs/pair", json={"code": "x"}).status_code == 429
+    rows = conn.execute("SELECT detail FROM audit_log WHERE action = 'sec:tv.pairing_locked'")
+    assert len(rows.fetchall()) == 1
+
+
+def test_the_server_wide_limit_tripping_again_after_it_cleared_is_written_again(
+    person, conn, monkeypatch
+):
+    addresses = (f"203.{n // 250}.{n % 250}.1" for n in range(10_000))
+    monkeypatch.setattr(tv_routes, "get_client_ip", lambda request: next(addresses))
+    clock = [1000.0]
+    monkeypatch.setattr(limiters, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    def fill(prefix: str) -> None:
+        for n in range(10):
+            guesser = person(f"{prefix}{n}")
+            for _ in range(10):
+                guesser.post("/api/tvs/pair", json={"code": "x"})
+
+    def refused(name: str) -> bool:
+        return person(name).post("/api/tvs/pair", json={"code": "x"}).status_code == 429
+
+    fill("a")
+    # The first trip is met late, so its History line outlasts the wrong codes that caused it.
+    clock[0] += 250
+    assert refused("a-first")
+    clock[0] += 60
+    fill("b")
+    assert refused("b-second")
+    rows = conn.execute("SELECT detail FROM audit_log WHERE action = 'sec:tv.pairing_locked'")
+    assert len(rows.fetchall()) == 2
 
 
 def test_right_codes_count_towards_no_limit(app, amy):
@@ -2004,6 +2047,18 @@ def test_a_plex_slow_to_say_what_follows_holds_neither_the_start_nor_for_long_th
         assert _command(amy, home, "next").status_code == 502
         told.set()
     assert tv.poll()["play"]["next"]["rating_key"] == "502"
+
+
+def test_a_play_over_what_no_longer_plays_is_refused_and_one_without_is_not(tv, home, amy):
+    _play(amy, home)
+    old = tv.poll()["play"]["play_id"]
+    _play(amy, home, "102")
+    refused = _play(amy, home, "103", over=old)
+    assert (refused.status_code, refused.json()["error"]) == (409, "stale")
+    assert _tv_of(amy, home)["play"]["rating_key"] == "102"
+    now = tv.poll()["play"]["play_id"]
+    assert _play(amy, home, "103", over=now).status_code == 200
+    assert _play(amy, home, "104").status_code == 200
 
 
 def test_either_screen_answers_still_watching(tv, home, amy, clock):
