@@ -1,5 +1,5 @@
-"""Watch JSON endpoints: title search, Keep for a set number of days (and its Undo),
-episode thumbnails.
+"""Watch JSON endpoints: title search, Keep for a set number of days or, for an admin,
+forever (and its Undo), episode thumbnails.
 
 Search and Keep read only items in the scanned libraries; a thumbnail is served
 only for a Plex item in one of them. Plex addresses and tokens never reach the
@@ -23,6 +23,7 @@ from pydantic import BaseModel
 from starlette.responses import Response
 
 from mediaman.core.audit import log_audit
+from mediaman.core.scheduled_action_kinds import ACTION_PROTECTED_FOREVER, ACTION_SNOOZED
 from mediaman.core.time import now_utc
 from mediaman.db import get_db
 from mediaman.services.infra import disk_cache
@@ -34,6 +35,7 @@ from mediaman.services.media_meta.plex_watch import (
 )
 from mediaman.services.rate_limit import ActionRateLimiter
 from mediaman.services.scheduled_actions import (
+    apply_keep_forever,
     apply_keep_snooze,
     parse_execute_at,
     revert_keep_snooze,
@@ -62,7 +64,8 @@ _THUMB_CACHE = "private, max-age=86400"
 _THUMB_FRESH_S = 7 * 86400
 _THUMB_STALE_S = 30 * 86400
 
-# Watch offers only the timed keeps, under the same labels the newsletter keep uses.
+# The timed keeps, under the same labels the newsletter keep uses; forever is an admin's.
+_FOREVER = "forever"
 _KEEP_LABELS: dict[int, str] = {
     days: label for label, days in VALID_KEEP_DURATIONS.items() if days is not None
 }
@@ -82,6 +85,7 @@ UNDO_WINDOW = timedelta(minutes=5)
 @dataclass(frozen=True, slots=True)
 class _Undo:
     action_id: int
+    kept_action: str
     kept_until: str  # the execute_at the keep wrote
     execute_at: str
     snoozed_at: str | None
@@ -145,7 +149,8 @@ def api_watch_keep(
     body: _KeepBody,
     username: str = Depends(get_current_user),
 ) -> JSONResponse:
-    """Keep a scheduled movie or season for 7, 30 or 90 days, as the newsletter keep does.
+    """Keep a scheduled movie or season for 7, 30 or 90 days, as the newsletter keep does,
+    or, for an admin, forever (``days`` is ``"forever"``).
 
     An admin, who may change it, is told the keep; a viewer only that it was made. ``undo``
     is whether the keep can be undone: not past the old date, which would then be due.
@@ -156,36 +161,48 @@ def api_watch_keep(
         )
     media_item_id = body.media_item_id
     days = body.days
+    forever = days == _FOREVER
     if (
         not isinstance(media_item_id, str)
         or not is_valid_key(media_item_id)
-        or isinstance(days, bool)
-        or not isinstance(days, int)
-        or days not in _KEEP_LABELS
+        or not (
+            forever
+            or (not isinstance(days, bool) and isinstance(days, int) and days in _KEEP_LABELS)
+        )
     ):
         return respond_err("invalid_request", status=400)
 
     conn = get_db()
+    admin = get_user_role(conn, username) == "admin"
+    if forever and not admin:
+        return respond_err("invalid_request", status=400)
     now = now_utc()
     pending = lib.pending_deletion(conn, lib.scanned_library_ids(conn), media_item_id)
     if pending is None:
         return respond_err("not_found", status=404)
 
-    duration = _KEEP_LABELS[days]
+    duration = _FOREVER if forever else _KEEP_LABELS[days]
     reply: dict[str, object] = {}
     with conn:
         before = conn.execute(
             "SELECT execute_at, snoozed_at, snooze_duration FROM scheduled_actions WHERE id = ?",
             (pending.action_id,),
         ).fetchone()
-        applied = before is not None and apply_keep_snooze(
-            conn,
-            action_id=pending.action_id,
-            duration=duration,
-            days=days,
-            now=now,
-            expected_execute_at=before["execute_at"],
-        )
+        if before is None:
+            applied = 0
+        elif forever:
+            applied = apply_keep_forever(
+                conn, pending.action_id, now, expected_execute_at=before["execute_at"]
+            )
+        else:
+            applied = apply_keep_snooze(
+                conn,
+                action_id=pending.action_id,
+                duration=duration,
+                days=days,
+                now=now,
+                expected_execute_at=before["execute_at"],
+            )
         if applied:
             undo = parse_execute_at(before["execute_at"], default=now) > now
             reply["undo"] = undo
@@ -195,7 +212,10 @@ def api_watch_keep(
                     media_item_id,
                     _Undo(
                         action_id=pending.action_id,
-                        kept_until=(now + timedelta(days=days)).isoformat(),
+                        kept_action=ACTION_PROTECTED_FOREVER if forever else ACTION_SNOOZED,
+                        kept_until=before["execute_at"]
+                        if forever
+                        else (now + timedelta(days=days)).isoformat(),
                         execute_at=before["execute_at"],
                         snoozed_at=before["snoozed_at"],
                         snooze_duration=before["snooze_duration"],
@@ -206,11 +226,11 @@ def api_watch_keep(
             log_audit(
                 conn,
                 media_item_id,
-                "snoozed",
-                f"Kept for {duration} by {username}",
+                "kept" if forever else "snoozed",
+                f"Kept {'forever' if forever else 'for ' + duration} by {username}",
                 actor=username,
             )
-            if get_user_role(conn, username) == "admin":
+            if admin:
                 keep = fetch_keeps(conn, [media_item_id], now.isoformat()).get(media_item_id)
                 reply["keep"] = asdict(keep) if keep else None
     if not applied:
@@ -262,6 +282,7 @@ def api_watch_unkeep(
             snoozed_at=undo.snoozed_at,
             snooze_duration=undo.snooze_duration,
             now=now,
+            kept_action=undo.kept_action,
         )
         if restored:
             log_audit(
