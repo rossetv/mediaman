@@ -1253,7 +1253,8 @@ const scenarios = {
     return out;
   },
   /* Reduce loud sounds pressed on a paired TV's remote: the sheet while it is saved, while the TV
-     starts again and once its new play shows; then a server that cannot level. */
+     starts again and once its new play shows; pressed again where the TV never plays again; then
+     a server that cannot level. */
   async tracksLoudSheet(which) {
     const sw = (p) => p.$('[data-av-loud]');
     const seen = (p) => ({ open: !!p.$('.player-av'), checked: sw(p) && sw(p).getAttribute('aria-checked'), busy: sw(p) && sw(p).getAttribute('aria-busy') });
@@ -1280,6 +1281,13 @@ const scenarios = {
     p.api.tvs[0].play = aPlay({ play_id: 'p2', audio: '61', audio_tracks: AUDIO });
     await p.pass(2500);
     out.started = seen(p);
+    out.said = p.toasts.slice();
+    // Saved again, and the TV never plays again.
+    await p.press('[data-av-loud]');
+    await p.pass(600);
+    out.waiting = seen(p);
+    await p.pass(6000);
+    out.late = Object.assign(seen(p), { said: p.toasts.slice(out.said.length) });
     }
     p = await page({ tvs: [aTv({ play: aPlay({ audio: '61', audio_tracks: AUDIO }) })] });
     p.api.kept = { defaults: { audio_lang: null, subtitle_lang: null, reduce_loud: true, loud_available: false } };
