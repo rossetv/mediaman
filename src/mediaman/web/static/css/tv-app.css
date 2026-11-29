@@ -44,7 +44,7 @@ html.tv-still.is-app, html.tv-still.is-app * { cursor: none; }
   }
 }
 
-/* ── screens: pushed in from the right, popped back to it; the one going fades before the other comes ── */
+/* ── screens: pushed in from the right, popped back to it; the one going fades fast as the other comes ── */
 
 .tv-scr { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; background: #000;
   -webkit-transition: -webkit-transform .25s cubic-bezier(.32, .72, 0, 1), opacity .25s cubic-bezier(.2, .8, .2, 1);
@@ -53,12 +53,11 @@ html.tv-still.is-app, html.tv-still.is-app * { cursor: none; }
 .tv-scr.is-out { opacity: 0; -webkit-transform: translateX(160px); transform: translateX(160px);
   -webkit-transition: -webkit-transform .25s cubic-bezier(.4, 0, 1, 1), opacity .1s linear; transition: transform .25s cubic-bezier(.4, 0, 1, 1), opacity .1s linear; }
 .tv-scr.is-under { visibility: hidden; }
-/* As a screen comes in, the one under fades out first and it fades in after: never both at once. */
+/* As a screen comes in, the one under is gone in a tenth of a second: the two are hardly seen through
+   each other, and the screen never dips to black between them. */
 .tv-scr.is-going { opacity: 0; -webkit-transition: opacity .1s linear; transition: opacity .1s linear; }
-.tv-scr.is-going ~ .tv-scr { -webkit-transition-delay: 0s, .1s; transition-delay: 0s, .1s; }
-/* As a screen is popped, the one under waits unseen for it to fade, then fades in. */
+/* As a screen is popped, the one under fades in from nothing as it goes. */
 .tv-scr.is-hid { opacity: 0; -webkit-transition: none; transition: none; }
-.tv-scr.is-back { -webkit-transition-delay: 0s, .1s; transition-delay: 0s, .1s; }
 @supports (--a: 0) {
   .tv-scr { transition: transform var(--dur-slow) var(--ease-push), opacity var(--dur-slow) var(--ease-out); }
   .tv-scr.is-in, .tv-scr.is-hid { transition: none; }
@@ -81,8 +80,8 @@ html.tv-still.is-app, html.tv-still.is-app * { cursor: none; }
 .tva-sp { -webkit-box-flex: 1; -webkit-flex: 1; flex: 1; }
 .tva-me { width: 76px; height: 76px; padding: 0; border-radius: 50%; overflow: hidden; background: #1d5c9e; font-size: 32px; font-weight: 700; }
 .tva-me img { display: block; width: 100%; height: 100%; }
-/* Nobody chosen, or nobody's face while who is watching is asked: a head and shoulders. people.js
-   empties the button then, and the page comes with it empty. */
+/* Nobody chosen: a head and shoulders. people.js empties the button then, and the page comes with
+   it empty. */
 .tva-me:empty { position: relative; background: #3a3a40; }
 .tva-me:empty:before, .tva-me:empty:after { content: ''; position: absolute; left: 50%; background: rgba(255, 255, 255, .74); }
 .tva-me:empty:before { top: 15px; width: 26px; height: 26px; margin-left: -13px; border-radius: 50%; }
@@ -110,6 +109,8 @@ html.tv-still.is-app, html.tv-still.is-app * { cursor: none; }
 .tva .tva-back { -webkit-transition: -webkit-transform .2s cubic-bezier(.2, .8, .2, 1), opacity .2s cubic-bezier(.2, .8, .2, 1), visibility .2s;
   transition: transform .2s cubic-bezier(.2, .8, .2, 1), opacity .2s cubic-bezier(.2, .8, .2, 1), visibility .2s; }
 html.tv-ptr .tva-bar.is-root .tva-back { opacity: 0; visibility: hidden; }
+/* Who is watching is answered first: the tabs and the avatar wait for it. */
+.tva-bar.is-alone .tva-tabs, .tva-bar.is-alone .tva-me { visibility: hidden; }
 
 .tvx-tip { position: absolute; left: 50%; bottom: 54px; width: 1320px; margin-left: -660px; padding: 26px 26px 26px 48px; border-radius: 48px;
   display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-align: center; -webkit-align-items: center; align-items: center;
@@ -180,9 +181,8 @@ html.tv-ptr .tva-bar.is-root .tva-back { opacity: 0; visibility: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .tv-scr, .tv-scr.is-out { -webkit-transform: none; transform: none; -webkit-transition: opacity .15s; transition: opacity .15s; }
   .tv-scr.is-in { -webkit-transform: none; transform: none; }
-  /* Fades alone, the one going still before the one coming. */
+  /* Fades alone, the one going the faster. */
   .tv-scr.is-out { -webkit-transition: opacity .1s linear; transition: opacity .1s linear; }
-  .tv-scr.is-going ~ .tv-scr, .tv-scr.is-back { -webkit-transition-delay: .1s; transition-delay: .1s; }
   .tva .is-f, .tvx .is-f { -webkit-transform: none; transform: none; }
   .tva [data-f], .tvx [data-f] { -webkit-transition: none; transition: none; }
   .tvx-dlg { -webkit-animation: tvx-fade .15s both; animation: tvx-fade .15s both; }

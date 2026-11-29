@@ -291,9 +291,20 @@
   });
   document.addEventListener('keydown', function (e) { if (e.key === 'Tab') say('is-touched', null); }, true);
 
-  document.addEventListener('scroll', function () { say('is-touched', null); }, true);
+  document.addEventListener('scroll', function () {
+    say('is-touched', null);
+    if (!open) return;
+    var at = thumbRect(open);
+    // Its thumb has scrolled out of sight: the levels do not stay pinned at the screen's edge.
+    if (at.bottom <= 0 || at.top >= window.innerHeight || at.right <= 0 || at.left >= (document.documentElement.clientWidth || window.innerWidth)) shut();
+    else place(open);
+  }, true);
   // A title wrapped anew may have other words under the levels.
-  window.addEventListener('resize', function () { if (open) open.measure(); });
+  window.addEventListener('resize', function () {
+    if (!open) return;
+    place(open);
+    open.measure();
+  });
 
   /* ── The levels, over the poster ── */
 
@@ -328,9 +339,20 @@
     over.appendChild(set.node);
     over.appendChild(column);
     card.appendChild(over);
-    open = { card: card, thumb: thumbOf(card), over: over, set: set, measure: measure, opened: performance.now(), timer: null };
-    void over.offsetWidth; // so that it rises
+    open = { card: card, row: card.closest('.watch-row'), thumb: thumbOf(card), over: over, set: set, measure: measure, opened: performance.now(), timer: null };
+    // The card's hover lift settles after the levels first stand; they take their gap from where it ends.
+    var o = open;
+    o.settle = function (e) { if (e.target === card && e.propertyName === 'transform' && open === o) place(o); };
+    card.addEventListener('transitionend', o.settle);
+    // In the top layer no card, row or edge of the page cuts it, and nothing stands over it.
+    if (set.node.showPopover) {
+      set.node.popover = 'manual';
+      set.node.showPopover();
+      open.floats = true;
+    }
     lifted(card, true);
+    place(open);
+    void over.offsetWidth; // so that it rises
     set.node.classList.add('is-open');
     measure();
     open.thumb.setAttribute('aria-expanded', 'true');
@@ -342,10 +364,41 @@
   }
 
   /* Its row's heading takes no press meant for it. */
-  function lifted(card, on) {
-    var row = card.closest('.watch-row');
+  function lifted(card, on, kept) {
+    var row = card.closest('.watch-row') || kept;
     card.classList.toggle('is-lifted', on);
     if (row) row.classList.toggle('has-lifted', on);
+  }
+
+  /* The levels rise from their thumb, their right edge on its own, or drop from it where the room
+     above is too short; they stay clear of the screen's edges and safe areas by the margins their
+     CSS gives as scroll-margin. They grow from the thumb's middle. In a browser without the top
+     layer they keep the place their CSS gives them in the card. */
+  var GAP = 6;
+
+  function thumbRect(o) {
+    return (o.thumb && o.thumb.getClientRects().length ? o.thumb : o.card).getBoundingClientRect();
+  }
+
+  function place(o) {
+    var node = o.set.node;
+    var at = thumbRect(o);
+    if (o.floats) {
+      var css = getComputedStyle(node);
+      var edge = function (side) { return parseFloat(css['scrollMargin' + side]) || 0; };
+      var w = node.offsetWidth;
+      var h = node.offsetHeight;
+      var room = document.documentElement.clientWidth || window.innerWidth;
+      var above = at.top - GAP - edge('Top');
+      var below = window.innerHeight - edge('Bottom') - at.bottom - GAP;
+      var up = above >= h || above >= below;
+      var top = Math.max(edge('Top'), Math.min(up ? at.top - GAP - h : at.bottom + GAP, window.innerHeight - edge('Bottom') - h));
+      var left = Math.max(edge('Left'), Math.min(at.right - w, room - edge('Right') - w));
+      node.style.inset = top + 'px auto auto ' + left + 'px';
+    }
+    var box = node.getBoundingClientRect();
+    node.style.setProperty('--ox', at.left + at.width / 2 - box.left + 'px');
+    node.style.setProperty('--oy', at.top + at.height / 2 - box.top + 'px');
   }
 
   /* With a mouse, a level's name stands over these; a touch screen's stands at the top, and only
@@ -386,6 +439,7 @@
   }
 
   function remove(o) {
+    o.card.removeEventListener('transitionend', o.settle);
     o.set.destroy();
     o.over.remove();
   }
@@ -394,7 +448,7 @@
   function drop(o) {
     open = null;
     clearTimeout(o.timer);
-    lifted(o.card, false);
+    lifted(o.card, false, o.row);
     o.thumb.setAttribute('aria-expanded', 'false');
     remove(o);
   }
@@ -406,19 +460,14 @@
     clearTimeout(o.timer);
     clearTimeout(leaving);
     var had = o.over.contains(document.activeElement);
-    // It folds from its own edge, not from where the sparks went.
-    var group = o.set.node.querySelector('.rate__set');
-    toArray(group.querySelectorAll('.pop')).forEach(function (b) { b.classList.remove('pop'); });
-    group.style.transition = 'none';
-    void group.offsetWidth;
-    group.style.transition = '';
+    toArray(o.set.node.querySelectorAll('.pop')).forEach(function (b) { b.classList.remove('pop'); });
     lifted(o.card, false);
     o.set.node.classList.remove('is-open');
     o.set.pointAt(null);
     o.over.setAttribute('inert', '');
     o.thumb.setAttribute('aria-expanded', 'false');
     if (focus || had) o.thumb.focus({ preventScroll: true });
-    setTimeout(function () { remove(o); }, core.reduceMotion() ? 0 : FOLD_MS);
+    setTimeout(function () { remove(o); }, FOLD_MS);
   }
 
   /* Until the mouse has left the card, its preview stays away. */

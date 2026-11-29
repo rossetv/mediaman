@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import JSONResponse
 
 from mediaman.core.audit import log_audit
-from mediaman.core.time import now_iso
+from mediaman.core.time import now_iso, now_utc
 from mediaman.crypto import generate_download_token
 from mediaman.db import get_db
 from mediaman.services import watch_catalog
@@ -26,6 +26,7 @@ from mediaman.services.arr.state import (
     radarr_holds_movie,
     sonarr_tracks_series,
 )
+from mediaman.services.downloads import requested
 from mediaman.services.downloads.notifications import record_download_notification
 from mediaman.services.infra import SafeHTTPError, get_string_setting
 from mediaman.services.openai.recommendations import user_picks
@@ -399,7 +400,7 @@ def _download(
     notify_email = get_user_email(conn, username)
     add = _add_rec_to_radarr if row.media_type == "movie" else _add_rec_to_sonarr
     try:
-        return add(
+        answer = add(
             conn,
             notify_email=notify_email,
             actor=username,
@@ -408,6 +409,11 @@ def _download(
             secret_key=request.app.state.config.secret_key,
             picks=picks,
         )
+        # A refusal is answered 200 here too: only its "ok" says it was asked for.
+        if json.loads(bytes(answer.body)).get("ok") is True:
+            media_type = "movie" if row.media_type == "movie" else "tv"
+            requested.record(conn, username, media_type, row.tmdb_id, now_utc())
+        return answer
 
     except SafeHTTPError as exc:
         logger.exception(

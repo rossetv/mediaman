@@ -1075,3 +1075,30 @@ def test_a_long_name_under_a_face_ends_in_an_ellipsis_within_two_lines() -> None
         "-webkit-box",
         "80px",
     )
+
+
+def test_a_browser_that_starts_films_only_silent_plays_muted_and_the_next_key_brings_the_sound() -> (
+    None
+):
+    out = _run("soundAtKey")
+    assert out["before"]["muted"] is True and out["before"]["state"] == "playing"
+    assert out["before"]["note"] == "Press any key for sound"
+    assert "Press OK to play" not in out["before"]["said"]
+    assert (out["muted"], out["note"]) == (False, "sk")
+
+
+def test_the_sound_note_goes_when_the_phone_unmutes_and_comes_back_for_a_next_film_that_starts_silent() -> (
+    None
+):
+    out = _run("hushedNotes")
+    assert out["first"] != "sk"
+    assert (out["afterMute"]["muted"], out["afterMute"]["note"]) == (False, "sk")
+    assert out["next"]["note"] != "sk" and out["next"]["text"] == "Press any key for sound"
+
+
+def test_steps_back_and_on_grow_as_they_are_held_and_start_at_10_s_again_after_a_pause() -> None:
+    out = _run("strides")
+    assert out["run"] == [10, 10, 10, 30, 30, 30, 30, 60, 60]
+    assert out["again"] == [10]
+    # OK held on Back 10 steps on, as the remote's own keys do.
+    assert out["held"] == [-10, -10, -10, -30]

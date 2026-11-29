@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 from tests.helpers.node_batch import run_node
+from tests.unit.web._css import style
 
 HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
 CSS = Path(__file__).resolve().parents[3] / "src/mediaman/web/static/css/tv-rows.css"
@@ -138,3 +139,8 @@ def test_the_rows_css_keeps_the_tv_floor() -> None:
         for part in re.split(r",(?![^(]*\))", moved):
             prop = part.split()[0]
             assert prop in {"transform", "-webkit-transform", "opacity", "visibility", "none"}, part
+
+
+def test_a_card_with_no_poster_or_a_broken_one_shows_its_title_once() -> None:
+    assert _run("noPicture") == [True, True, False]
+    assert style(".tvc-pic.is-none ~ .tvc-cap", "tv-rows.css")["visibility"] == "hidden"

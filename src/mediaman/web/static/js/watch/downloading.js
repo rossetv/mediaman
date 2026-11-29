@@ -1,4 +1,5 @@
-/* Watch page: the row of what is downloading, after Continue watching. A card
+/* Watch page: the row of what this person asked for that is downloading, after Continue
+ * watching; everybody's is in Downloading, which its heading opens. A card
  * fills with colour as its title comes in; one that is done says so for a
  * minute, then its poster goes to the front of Recently added. With nothing
  * downloading it stays, where downloads are set up, as one slim card that
@@ -229,6 +230,7 @@
     var end = tail.appendChild(el('span', 'row-open__end'));
     end.appendChild(el('span', 'row-open__total'));
     end.appendChild(icon('i-chevron-right'));
+    head.appendChild(el('span', 'dlx__mine', 'Only your requests'));
     var notes = section.appendChild(el('div', 'dlx__notes'));
     var note = notes.appendChild(el('div')).appendChild(el('p', 'dlx__note'));
     note.hidden = true;
@@ -283,8 +285,7 @@
 
   function heading(state, list) {
     var busy = !list.length || list.some(function (item) { return !playable(item); });
-    var gone = state.items.length - list.length;
-    var total = Math.max(list.length, state.summary.total - gone);
+    var total = list.length;
     var name = busy ? 'Downloading' : 'Ready';
     setText(words.name, name);
     setText(words.count, list.length ? String(total) : '');
@@ -350,10 +351,11 @@
   function draw(state) {
     last = state;
     soon = state.soon || 0;
+    var own = state.items.filter(function (item) { return item.mine === true; });
     var held = {};
-    state.items.forEach(function (item) { held[item.key] = true; });
+    own.forEach(function (item) { held[item.key] = true; });
     Object.keys(landed).forEach(function (key) { if (!held[key]) delete landed[key]; });
-    var list = state.items.filter(function (item) {
+    var list = own.filter(function (item) {
       if (item.state !== 'ready') delete landed[item.key];
       if (item.state === 'ready' && item.finished_at && Date.now() / 1000 - item.finished_at > CARD_S) return false;
       return !landed[item.key];
@@ -379,7 +381,7 @@
     var isNew = !inner || !slot.classList.contains('is-open');
     if (!inner) buildRow();
     if (!list.length) {
-      showCalm(isNew, !!(state.lost || state.outage));
+      showCalm(isNew, !!(state.lost || state.outage), own.length < state.items.length);
       tellSoon();
       letGo();
       sole();
@@ -411,11 +413,13 @@
 
   /* ── Nothing downloading ── */
 
-  /* *down*: what downloads cannot be told, so nobody is told that nothing downloads. */
-  function showCalm(isNew, down) {
+  /* *down*: what downloads cannot be told, so nobody is told that nothing downloads. *others*:
+     somebody else's downloads, which this row does not show. */
+  function showCalm(isNew, down, others) {
     if (!calm) buildCalm(isNew);
     calm.classList.toggle('is-down', down);
-    setText(calm.querySelector('.dw__title'), down ? 'Downloads not updating' : 'Nothing downloading');
+    var idle = others ? 'Nothing of yours downloading' : 'Nothing downloading';
+    setText(calm.querySelector('.dw__title'), down ? 'Downloads not updating' : idle);
     var mark = calm.querySelector('.dw__calm-ico');
     var glyph = down ? 'i-triangle-exclamation' : 'i-check';
     if (mark.getAttribute('data-icon') !== glyph) {

@@ -58,12 +58,16 @@
     button.mmLive = true;
     var data = button.mmCard, title = String(data.title || '');
     var pic = button.appendChild(element('span', 'tvc-pic'));
-    // Under the picture, and all there is where it is missing or broken.
+    // Under the picture, and all there is where it is missing or broken: the caption then goes.
     pic.appendChild(element('span', 'tvc-ph', title));
-    if (data.poster) {
+    if (!data.poster) pic.classList.add('is-none');
+    else {
       var img = element('img', 'tvc-img');
       img.alt = '';
-      img.onerror = function () { if (img.parentNode) img.parentNode.removeChild(img); };
+      img.onerror = function () {
+        if (img.parentNode) img.parentNode.removeChild(img);
+        pic.classList.add('is-none');
+      };
       img.src = String(data.poster);
       pic.appendChild(img);
     }
