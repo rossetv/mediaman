@@ -30,10 +30,10 @@ def test_the_answer_lands_where_its_outlines_stood_and_keeps_the_cards_already_d
     assert out["kept"] is True
 
 
-def test_a_title_downloaded_for_the_library_is_ready_to_watch_and_stands_with_it() -> None:
+def test_a_title_downloaded_for_the_library_is_ready_to_watch_and_one_not_in_it_wears_no_download_badge() -> None:
     out = _run("heldByDownload")
     assert out["cards"] == ["*Married at First Sight", "*Love Is Blind"]
-    assert out["badges"] == ["Ready", "Download"]
+    assert out["badges"] == ["Ready", ""]
     assert out["line"] == "2 titles · 1 ready to watch, 1 to download"
 
 
