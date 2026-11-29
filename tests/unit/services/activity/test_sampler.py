@@ -375,7 +375,8 @@ def test_a_container_too_slow_to_answer_is_told_once_with_how_many_and_not_as_a_
     fake_http.handler(stack)
     configure(conn, secret_key)
     sampler = Sampler(read_own=own, cores=lambda: 10, budget=0.5)
-    with caplog.at_level("DEBUG"):
+    # The package logger's own level, not the root's: another test may have left it at INFO.
+    with caplog.at_level("DEBUG", logger="mediaman"):
         r = sampler.read(conn, secret_key, now=1000.0)
         stack.released.set()
         until = time.monotonic() + 5
