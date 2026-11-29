@@ -284,7 +284,8 @@ form[data-busy][data-hold] .login-btn .btn-hold { opacity: 1; }
 .login-msg.is-wait { background: rgba(255,159,10,.1); border-color: rgba(255,159,10,.3); color: var(--orange); }
 
 /* A phone held sideways: the name beside the form, so the card fits without scrolling. */
-@media (max-height: 500px) and (orientation: landscape) {
+/* Wide as well as short: a near-square screen, as with a keyboard up, keeps one column. */
+@media (max-height: 500px) and (orientation: landscape) and (min-aspect-ratio: 4 / 3) {
   .login-page--signin { padding: 16px 24px; }
   .login-page--signin .login-card {
     display: grid;
