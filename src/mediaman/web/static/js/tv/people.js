@@ -273,7 +273,7 @@
     if (e.stopPropagation) e.stopPropagation();
     TV.enter();
   }), true);
-  document.addEventListener('mousemove', TV.safe(function () { if (away && hint.className === 'tvp-in') showHint(); }), false);
+  document.addEventListener('mousemove', TV.safe(function (e) { if (window.MMTV.moved(e) && away && hint.className === 'tvp-in') showHint(); }), false);
   window.MMTV.onMode(TV.safe(showHint));
 
   /* ── what each poll says ── */
