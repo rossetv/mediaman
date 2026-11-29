@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import importlib
+
 import defusedxml.ElementTree as ET
 import pytest
+from fastapi.testclient import TestClient
 
 from mediaman.services.infra import SafeHTTPError
 from mediaman.services.media_meta.plex_watch import (
@@ -119,14 +122,18 @@ def app(app_factory, conn, monkeypatch, arr, gone):
         " VALUES ('210', 'Show', 'tv_season', 1, 1, '210', 77, 700, datetime('now'), '/m', 1)"
     )
     conn.commit()
-    monkeypatch.setattr(another_copy_api, "_SEARCH_LIMITER", ActionRateLimiter(60, 60))
     monkeypatch.setattr(download, "_DOWNLOAD_ADMIN_LIMITER", ActionRateLimiter(60, 60))
-    monkeypatch.setattr(another_copy_api, "_asked", {})
-    monkeypatch.setattr(another_copy_api, "_removed", {})
     monkeypatch.setattr(PlexWatch, "get_item", lambda self, key, marks=False: _item(key, gone))
     monkeypatch.setattr(
         PlexWatch, "_metadata", lambda self, key, query="": (None, ET.fromstring("<Video/>"))
     )
+    return _started(app_factory, conn, monkeypatch, arr)
+
+
+def _started(app_factory, conn, monkeypatch, arr):
+    """The routes as a fresh mediaman has them, nothing held from before."""
+    monkeypatch.setattr(another_copy_api, "_SEARCH_LIMITER", ActionRateLimiter(60, 60))
+    monkeypatch.setattr(another_copy_api, "_asked", {})
     for name in ("build_radarr_from_db", "build_sonarr_from_db"):
         monkeypatch.setattr(another_copy_api, name, lambda conn, secret: arr)
     built = app_factory(another_copy_api.router, conn=conn)
@@ -211,6 +218,34 @@ def test_a_grab_that_fails_once_the_file_is_gone_is_said_and_can_be_asked_again(
     assert _requests(conn) == [("alice", "movie", 603)]
 
 
+def test_after_a_restart_the_copy_of_a_title_plex_let_go_of_is_still_asked_for(
+    app_factory, conn, monkeypatch, alice, arr, gone
+):
+    arr.grab_fails = SafeHTTPError(400, "no", "http://radarr.test/api/v3/release")
+    assert _ask(alice).json()["error"] == "removed_not_requested"
+    gone.add("401")
+    arr.grab_fails = None
+
+    importlib.reload(another_copy_api)
+    restarted = TestClient(_started(app_factory, conn, monkeypatch, arr), cookies=alice.cookies)
+    again = _ask(restarted)
+
+    assert again.status_code == 200, again.text
+    assert arr.done == [("delete", 801), ("grab", "hdr10")]
+
+
+def test_a_file_there_since_its_removal_is_never_removed_again(alice, arr, gone):
+    arr.grab_fails = SafeHTTPError(400, "no", "http://radarr.test/api/v3/release")
+    _ask(alice)
+    gone.add("401")
+    arr.grab_fails = None
+    # The copy came by some other way.
+    arr.has_file = True
+
+    assert _ask(alice).json()["error"] == "not_dolby_vision"
+    assert arr.done == [("delete", 801)]
+
+
 def test_a_title_whose_file_is_already_gone_but_plex_still_says_dolby_vision_is_asked_for(
     alice, arr
 ):
@@ -255,8 +290,6 @@ def test_a_file_without_dolby_vision_is_not_replaced(alice, arr):
 
 
 def test_nobody_signed_out_may_ask(app, arr):
-    from fastapi.testclient import TestClient
-
     assert _ask(TestClient(app)).status_code == 401
     assert arr.searched == []
 
