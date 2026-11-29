@@ -20,7 +20,11 @@ from fastapi.responses import JSONResponse
 from mediaman.crypto import generate_poll_token, validate_poll_token
 from mediaman.db import get_db
 from mediaman.services.arr import ArrError
-from mediaman.services.arr.build import build_radarr_from_db, build_sonarr_from_db
+from mediaman.services.arr.build import (
+    build_nzbget_from_db,
+    build_radarr_from_db,
+    build_sonarr_from_db,
+)
 from mediaman.services.arr.finding_copy import fixing_words, is_finding_copy
 from mediaman.services.downloads.download_format import (
     attention_reason,
@@ -28,9 +32,11 @@ from mediaman.services.downloads.download_format import (
     map_queue_state,
 )
 from mediaman.services.downloads.download_format._types import DownloadItem
+from mediaman.services.downloads.download_queue.queue import parse_nzb_queue, time_left_for
 from mediaman.services.downloads.notifications import requested_tvdb_id
+from mediaman.services.downloads.nzbget import NzbgetError
 from mediaman.services.downloads.strip import WAITING_LINE
-from mediaman.services.infra import SafeHTTPError
+from mediaman.services.infra import ConfigDecryptError, SafeHTTPError
 from mediaman.services.rate_limit import RateLimiter, get_client_ip
 from mediaman.web.auth.middleware import get_optional_admin
 from mediaman.web.auth.password_hash import get_user_role
@@ -121,6 +127,36 @@ _UNKNOWN_ITEM: DownloadItem = build_item(
 )
 
 
+def _downloader_time_left(
+    conn: sqlite3.Connection, secret_key: str, item: DownloadItem, download_ids: set[str]
+) -> DownloadItem:
+    """*item* with the time left NZBGet gives of its downloads, as the downloads strip says it;
+    Radarr's or Sonarr's own figure stays when NZBGet does not hold the item or cannot be read."""
+    ids = {i.lower() for i in download_ids if i}
+    if item["state"] not in ("downloading", "queued") or not ids:
+        return item
+    try:
+        # A short wait, so a hung NZBGet leaves the sheet on Radarr's or Sonarr's figure at once.
+        client = build_nzbget_from_db(conn, secret_key, timeout=(2, 3))
+        if client is None:
+            return item
+        status, queue = client.get_status(), client.get_queue()
+    except (SafeHTTPError, requests.RequestException, NzbgetError, ConfigDecryptError) as exc:
+        # Debug, no traceback: every poll of an outage would otherwise log one.
+        logger.debug("NZBGet unreadable for the time left of a download: %s", type(exc).__name__)
+        return item
+    nzbs = [
+        nzb
+        for nzb in parse_nzb_queue(queue, queue_paused=status.get("DownloadPaused") is True)
+        if isinstance(held := nzb["download_ids"], frozenset) and held & ids
+    ]
+    if not nzbs:
+        return item
+    rate = status.get("DownloadRate", 0)
+    eta, minutes = time_left_for(nzbs, rate if isinstance(rate, int) else 0)
+    return {**item, "eta": eta, "minutes_left": minutes}
+
+
 def _radarr_status(conn: sqlite3.Connection, secret_key: str, tmdb_id: int) -> DownloadItem:
     client = build_radarr_from_db(conn, secret_key)
     if not client:
@@ -147,6 +183,9 @@ def _radarr_status(conn: sqlite3.Connection, secret_key: str, tmdb_id: int) -> D
         # Nothing is tried again while another copy of the film still comes in.
         held = map_queue_state(states) == "needs_attention"
         key = f"radarr:{movie_id}" if isinstance(movie_id, int) and held else None
+        queued = _downloader_time_left(
+            conn, secret_key, queued, {str(q.get("downloadId") or "") for q in records}
+        )
         return _retrying(conn, queued, key, [attention_reason(q) for q in records])
 
     return _radarr_searching_item(
@@ -176,7 +215,12 @@ def _sonarr_status(
         )
         season = "" if season_number is None else season_number
         key = f"sonarr:{series_id}:{season}" if isinstance(series_id, int) else None
-        found = _sonarr_aggregate(series_title, ep_entries)
+        found = _downloader_time_left(
+            conn,
+            secret_key,
+            _sonarr_aggregate(series_title, ep_entries),
+            {e["download_id"] for e in ep_entries},
+        )
         return _retrying(conn, found, key, [e["attention"] for e in ep_entries])
 
     found = _sonarr_series_fallback(
