@@ -447,6 +447,7 @@
   }
 
   var PULL_PX = 120; // pulled this far down, a sheet closes
+  var RELEASE_MS = 80; // a flick is the speed over this last while
   var FLICK_PX_MS = 0.6; // or flicked down this fast, from 30 px on
   var GIVE_PX = 36; // pulled up, a sheet gives less the further it goes, and never this far
 
@@ -458,8 +459,11 @@
      left where it was let go, for its own close to take it on from there and put it back. */
   function sheetPull(o) {
     var pull = null;
-    function drag(by) {
+    function drag(by, t) {
       pull.by = by;
+      // Only the last moments tell how fast it is let go.
+      pull.seen.push({ by: by, t: t });
+      while (pull.seen.length > 2 && t - pull.seen[0].t > RELEASE_MS) pull.seen.shift();
       // Pulled up, it gives as a rubber band does: at first about half the way, then ever less.
       var give = by < 0 ? -GIVE_PX * (1 - 1 / (1 - by * 0.55 / GIVE_PX)) : by;
       o.panel.style.transform = 'translateY(' + Math.round(give) + 'px)';
@@ -469,23 +473,33 @@
     }
     function letGo(ended, t) {
       var by = pull.by;
-      var shut = ended && (by > PULL_PX || (by > 30 && by / Math.max(1, t - pull.t) > FLICK_PX_MS));
+      var from = pull.seen[0];
+      var last = pull.seen[pull.seen.length - 1];
+      // Over the last moments, so a slow pull ending in a flick is a flick, and one that stopped is not.
+      var speed = from === last ? by / Math.max(1, t - pull.t)
+        : t - last.t > RELEASE_MS ? 0 : (last.by - from.by) / Math.max(1, last.t - from.t);
+      var shut = ended && (by > PULL_PX || (by > 30 && speed > FLICK_PX_MS));
       pull = null;
       o.panel.classList.remove('is-dragged');
       if (!shut || !o.hold) {
         if (o.veil) o.veil.style.opacity = '';
         o.panel.style.transform = '';
       }
+      if (shut && o.hold) {
+        // It carries on at the speed it was let go with, not slower, and not over longer than a close takes.
+        var left = Math.max(0, (window.innerHeight || 800) - by);
+        o.panel.style.setProperty('--pull-ms', Math.round(Math.min(tokenMs('--dur', 200), Math.max(90, left / Math.max(speed, 0.9)))) + 'ms');
+      }
       if (shut) o.close();
     }
     function onDown(e) {
       if (!o.on() || e.button || (e.target.closest && e.target.closest('button'))) return;
-      pull = { id: e.pointerId, y: e.clientY, t: e.timeStamp, by: 0 };
+      pull = { id: e.pointerId, y: e.clientY, t: e.timeStamp, by: 0, seen: [{ by: 0, t: e.timeStamp }] };
       if (e.currentTarget.setPointerCapture) e.currentTarget.setPointerCapture(e.pointerId);
       o.panel.classList.add('is-dragged');
     }
     function onMove(e) {
-      if (pull && e.pointerId === pull.id) drag(e.clientY - pull.y);
+      if (pull && e.pointerId === pull.id) drag(e.clientY - pull.y, e.timeStamp);
     }
     function onUp(e) {
       if (pull && e.pointerId === pull.id) letGo(e.type === 'pointerup', e.timeStamp);
@@ -521,11 +535,11 @@
       if (!pull) {
         if (Math.abs(dy) < 8 && dx < 8) return;
         if (scrolled(tug.at, tug.top) || dx > dy) { tug = null; return; }
-        pull = { id: 'touch', y: tug.y, t: e.timeStamp, by: 0 };
+        pull = { id: 'touch', y: tug.y, t: e.timeStamp, by: 0, seen: [] };
         o.panel.classList.add('is-dragged');
       }
       e.preventDefault();
-      drag(Math.max(0, dy));
+      drag(Math.max(0, dy), e.timeStamp);
     }, { passive: false });
     function touchEnd(e) {
       var mine = tug && pull && pull.id === 'touch';

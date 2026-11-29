@@ -25,7 +25,7 @@ function parse(doc, html, into) {
       if (!['svg', 'use'].includes(hit[2])) {
         Object.defineProperty(el, 'hidden', { get: () => el.hasAttribute('hidden'), set: (on) => el.toggleAttribute('hidden', on) });
       }
-      el.style.setProperty = () => {};
+      el.style.setProperty = (k, v) => { if (k === '--kbd') el.style[k] = v; };
       top.appendChild(el);
       if (!hit[4] && !VOID.includes(hit[2])) stack.push(el);
     } else if (hit[5] && hit[5].trim()) top.appendChild(doc.createTextNode(hit[5]));
@@ -174,6 +174,7 @@ async function page(opts = {}) {
   const win = {
     listeners: {}, history,
     location: { href: '', pathname: opts.pathname || '/watch', search: '?q=1', hash: '', replace(to) { history.entries[history.index] = null; win.location.href = to; } }, innerWidth: 1000, innerHeight: 800, navigator: { onLine: true },
+    visualViewport: { height: 800, offsetTop: 0, listeners: {}, addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); } },
     sessionStorage: { getItem: (k) => session[k] || null, setItem: (k, v) => { session[k] = v; } },
     matchMedia: (q) => ({ matches: (!!opts.still && /reduced-motion/.test(q)) || (!!opts.mouse && /hover: hover/.test(q)) }),
     addEventListener(t, fn) { win.listeners[t] = fn; },
@@ -2155,6 +2156,17 @@ Object.assign(scenarios, {
     const p = await page({ tvs: [browsing({ search_asked: true, search_text: 'the bl' })] });
     await p.pass(1000);
     return { value: p.$('[data-ask-text]').value, posts: p.api.calls.filter((c) => c.method === 'POST').length };
+  },
+  // A phone's keyboard covers the window's foot: the box stands above it, and goes back with it.
+  async typeKeyboard() {
+    const p = await page({ tvs: [browsing({ search_asked: true })] });
+    const box = p.$('#tv-ask');
+    const keyboard = (height, top) => {
+      Object.assign(p.win.visualViewport, { height, offsetTop: top });
+      (p.win.visualViewport.listeners.resize || []).forEach((fn) => fn());
+      return [box.style['--kbd'], box.classList.contains('is-kbd')];
+    };
+    return { up: keyboard(500, 0), scrolled: keyboard(450, 50), down: keyboard(800, 0) };
   },
   // Words sent after the ask ran out close the box and say so.
   async typeLate() {

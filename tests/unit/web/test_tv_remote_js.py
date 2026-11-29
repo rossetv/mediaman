@@ -1036,3 +1036,11 @@ def test_a_chromecast_in_an_intro_is_offered_skip_and_its_own_count_can_be_cance
     assert out["pressed"] == [["seek", 150]]
     assert out["counting"] == ["Skipping intro in 4 · Cancel", True]
     assert out["kept"] == ["Skip intro", ["keepSkip"]]
+
+
+def test_the_search_box_stands_above_a_phone_s_keyboard_and_goes_back_with_it() -> None:
+    out = _run("typeKeyboard")
+    assert out["up"] == ["300px", True]
+    # The page scrolled under the keyboard: what it covers is the same.
+    assert out["scrolled"] == ["300px", True]
+    assert out["down"] == ["0px", False]
