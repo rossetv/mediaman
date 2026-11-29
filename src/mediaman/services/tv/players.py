@@ -236,7 +236,8 @@ class Players:
             for key, tv in self._tvs.items()
             if tv.play is not None or (tv.seen is not None and now - tv.seen < _FORGET_SECONDS)
         }
-        return self._tvs.setdefault(token_hash, _Tv())
+        # A TV first met, as after a restart, counts from now: the clock started long before.
+        return self._tvs.setdefault(token_hash, _Tv(active_at=now))
 
     def _settle(self, tv: _Tv) -> None:
         """Do what the time that has passed alone decides."""

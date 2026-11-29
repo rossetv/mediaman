@@ -1543,6 +1543,25 @@ def test_after_a_restart_the_server_starts_the_tv_again_as_it_was_with_nothing_p
     assert f"tv {shared}: server resume of 101 at 905s for bob" in caplog.text
 
 
+@pytest.mark.parametrize("how", ["server", "ticket"])
+def test_an_episode_started_again_after_a_restart_plays_on_into_the_next(
+    tv, home, amy, monkeypatch, plex, clock, how
+):
+    # The players' clock counts from the host's boot, hours before mediaman's.
+    clock.now += 10 * 3600
+    tv.poll()
+    assert _play(amy, home, "501").status_code == 200
+    ticket = tv.poll("playing", 900)["resume"]
+    lost = tv.poll()["play"]["play_id"]
+    _restart(monkeypatch, plex, clock)
+    if how == "server":
+        _still_showing(tv, lost, position_s=905)
+    else:
+        tv.poll()
+        assert _resume(tv, ticket, position_s=905).status_code == 200
+    assert tv.poll("ended", 2880)["play"]["state"] == "upnext"
+
+
 def test_a_tv_paused_as_mediaman_restarted_is_started_again_paused(
     tv, home, amy, monkeypatch, plex, clock
 ):
