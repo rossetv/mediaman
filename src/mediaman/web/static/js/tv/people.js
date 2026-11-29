@@ -29,6 +29,7 @@
   var whoEl = null;          // the picker, while it is up
   var opened = false;        // the app has opened on this page
   var played = false;        // a film played on this page before the app opened
+  var watching = null;       // the name of who was watching, as last known
 
   function stored(key) {
     try { return localStorage.getItem(key); } catch (e) { return null; }
@@ -82,19 +83,22 @@
 
   function me(done) {
     TV.api.get('me', function (status, got) {
-      if (status === 200 && got.people) known = got;
+      if (status === 200 && got.people) { known = got; paintMe(); }
       done(status === 200 && got.people ? got : null);
     });
   }
 
-  /* The top bar's avatar: the face of who is watching. */
+  /* The top bar's avatar: the face of who is watching; while the picker is up, nobody's. */
   function paintMe() {
     var node = document.getElementById('tva-me');
     if (!node) return;
     var now = viewer();
+    if (now) watching = now.name;
+    if (whoEl) now = null;
     var key = now ? now.id + ' ' + now.name + ' ' + (now.avatar || '') : '';
     if (node.mmShows === key) return;
     node.mmShows = key;
+    node.classList[now ? 'remove' : 'add']('is-anon');
     node.textContent = now ? String(now.name).charAt(0).toUpperCase() : '';
     if (now && now.avatar) {
       var picture = element('img');
@@ -165,12 +169,16 @@
     draw: function (el, args) {
       // The shell owns the screen's own classes, which move it in.
       whoEl = el.appendChild(element('div', 'tvp-who'));
+      paintMe();
       // Before the first poll there is nothing to say: decide() comes within the same task.
       if (args.cold && !seen) return;
       if (known) fillWho(el, people());
       refreshWho();
     },
-    leave: function (el) { if (whoEl && whoEl.parentNode === el) whoEl = null; },
+    leave: function (el) {
+      if (whoEl && whoEl.parentNode === el) whoEl = null;
+      paintMe();
+    },
   });
 
   function decide() {
@@ -299,10 +307,17 @@
     gone: function () {
       if (fixing) return;
       fixing = true;
+      var was = watching;
       me(function (got) {
         if (!got) { fixing = false; return; }
+        // Who left is told, and who watches now, where the TV moved on by itself.
+        var said = was ? '<b>' + TV.esc(was) + '</b> is no longer on this TV.' : '';
         if (got.people.length === 1) {
-          choose(got.people[0], function () { TV.screen.root('home'); }, function () { fixing = false; });
+          var next = got.people[0];
+          choose(next, function () {
+            TV.screen.root('home');
+            if (said && next.name !== was) TV.toast(said + ' <b>' + TV.esc(next.name) + '</b> is watching now.', true);
+          }, function () { fixing = false; });
           return;
         }
         fixing = false;
@@ -310,6 +325,7 @@
         if (got.people.length > 1) {
           if (TV.screen.top() === 'who') fillWho(whoEl, got.people);
           else TV.screen.root('who', {});
+          if (said) TV.toast(said, true);
         }
       });
     },

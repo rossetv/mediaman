@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests.helpers.node_batch import run_node
+from tests.unit.web._css import style
 
 HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
 STATIC = Path(__file__).resolve().parents[3] / "src/mediaman/web/static"
@@ -204,3 +205,26 @@ def test_a_pushed_screen_fades_in_only_once_the_one_under_has_faded() -> None:
     css = (STATIC / "css/tv-app.css").read_text()
     assert re.search(r"\.tv-scr\.is-going \{[^}]*opacity: 0", css)
     assert re.search(r"\.tv-scr\.is-going ~ \.tv-scr \{[^}]*transition-delay: 0s, \.1s", css)
+
+
+def test_one_webos_back_that_the_browser_also_sends_as_history_back_goes_up_one_level() -> None:
+    out = _run("backOnce")
+    # One level up, its entry kept, and no question of leaving.
+    assert out["once"] == {"top": "home", "entries": 1, "dialog": 0, "focused": "h2"}
+    # A press a second later is a press again.
+    assert out["again"] == {"top": "home", "dialog": 1} and out["errors"] == []
+
+
+def test_a_popped_screen_fades_before_the_one_under_fades_in_with_motion_or_without() -> None:
+    assert _run("popFade") == ["tv-scr is-back", "tv-scr is-out"]
+    reduced = "(prefers-reduced-motion: reduce)"
+    for media in (None, reduced):
+        going = style(".tv-scr.is-out", "tv-app.css", media)["transition"]
+        assert "opacity .1s" in going
+        for coming in (".tv-scr.is-back", ".tv-scr.is-going ~ .tv-scr"):
+            assert style(coming, "tv-app.css", media)["transition-delay"].endswith(".1s")
+    assert style(".tv-scr.is-hid", "tv-app.css") == {
+        "opacity": "0",
+        "-webkit-transition": "none",
+        "transition": "none",
+    }
