@@ -24,10 +24,11 @@ from typing import TYPE_CHECKING, Any
 
 import requests
 
+from mediaman.core.format import format_bytes
 from mediaman.core.time import now_utc, parse_iso_utc
 from mediaman.services.arr._transport import ArrError
 from mediaman.services.arr.build import build_radarr_from_db, build_sonarr_from_db
-from mediaman.services.arr.stuck_modes import SETUP, classify
+from mediaman.services.arr.stuck_modes import HEALTHY, SETUP, WAITING, classify
 from mediaman.services.downloads.download_format import attention_reason
 from mediaman.services.infra import ConfigDecryptError, SafeHTTPError
 
@@ -40,9 +41,16 @@ logger = logging.getLogger(__name__)
 HEALTH_AFTER = timedelta(minutes=20)
 # A setup fault or an unreachable download client is told after an hour.
 FAULT_AFTER = timedelta(hours=1)
-LOW_BYTES = 10 * 1000**3
+# Passes start a little apart from one run to the next: one a hair short of a wait still counts.
+_EARLY = timedelta(minutes=1)
+# A folder is low under 10 GB free, or under 5 percent of its disk while under 50 GB free:
+# a share alone would call 400 GB on a 10 TB disk low and hold every search.
+LOW_BYTES = 10 * 2**30
 LOW_SHARE = 0.05
+LOW_SHARE_BYTES = 50 * 2**30
 FAILURES_OVER = 5
+# A title Sonarr or Radarr keeps failing to fetch needs an admin once it has gone on this long.
+FAILING_NEEDS_YOU_AFTER = timedelta(days=2)
 SCANS_AT_MOST = 3
 REFRESHES_AT_MOST = 2
 REFRESH_EVERY = timedelta(days=1)
@@ -94,7 +102,18 @@ class _Service:
 
 
 def _text(value: object) -> str:
-    return " ".join(str(value or "").split())[:_TEXT_MAX]
+    """*value* on one line, cut at a word with "…" when it runs past ``_TEXT_MAX``."""
+    text = " ".join(str(value or "").split())
+    if len(text) <= _TEXT_MAX:
+        return text
+    cut = text[: _TEXT_MAX - 1]
+    if " " in cut:
+        cut = cut.rsplit(" ", 1)[0]
+    return cut.rstrip(" ,;:-") + "…"
+
+
+def _ended(text: str) -> str:
+    return text if text.endswith((".", "!", "?", "…")) else text + "."
 
 
 def _ago(svc: _Service, at: str | None) -> timedelta | None:
@@ -105,9 +124,15 @@ def _ago(svc: _Service, at: str | None) -> timedelta | None:
 # ── Health ──
 
 
+# The health checks that say a service can't reach its indexers or its download client; the
+# other Indexer* and DownloadClient* checks warn of a setting.
+_INDEXERS_DOWN = frozenset({"IndexerStatusCheck", "IndexerLongTermStatusCheck"})
+_CLIENT_DOWN = frozenset({"DownloadClientCheck", "DownloadClientStatusCheck"})
+
+
 def _health_line(svc: _Service, source: str, level: str, message: str) -> tuple[str, timedelta]:
     lower = message.lower()
-    if source.startswith("Indexer"):
+    if source in _INDEXERS_DOWN:
         if level == "error" or "all indexers" in lower:
             return (
                 f"{svc.name} can't reach any indexer, so nothing new will download.",
@@ -117,8 +142,12 @@ def _health_line(svc: _Service, source: str, level: str, message: str) -> tuple[
             f"{svc.name} can't reach some of its indexers, so it may find fewer copies.",
             HEALTH_AFTER,
         )
-    if source.startswith("DownloadClient"):
+    if source in _CLIENT_DOWN:
         return f"{svc.name} can't reach the download client; downloads are on hold.", FAULT_AFTER
+    if source.startswith("Indexer"):
+        return f"{svc.name} has an indexer setting to check: {_ended(message)}", HEALTH_AFTER
+    if source.startswith("DownloadClient"):
+        return f"{svc.name} has a download client setting to check: {_ended(message)}", HEALTH_AFTER
     if source == "RootFolderCheck":
         return (
             f"{svc.name} can't find a library folder, so {svc.items} can't be imported.",
@@ -129,7 +158,7 @@ def _health_line(svc: _Service, source: str, level: str, message: str) -> tuple[
             f"{svc.name} can't find the download client's files, so {svc.items} can't be imported.",
             HEALTH_AFTER,
         )
-    return f"{svc.name} reports a problem: {message}", HEALTH_AFTER
+    return f"{svc.name} reports a problem: {_ended(message)}", HEALTH_AFTER
 
 
 def _health(svc: _Service) -> list[Finding]:
@@ -150,8 +179,15 @@ def _health(svc: _Service) -> list[Finding]:
 # ── Disk space ──
 
 
-def _gb(size: float) -> str:
-    return "under 1 GB" if size < 1000**3 else f"{size / 1000**3:.0f} GB"
+def _slashed(path: str) -> str:
+    """*path* with forward slashes and a lower-case drive letter, so a Windows mount compares."""
+    path = path.replace("\\", "/")
+    return path[0].lower() + path[1:] if path[1:2] == ":" else path
+
+
+def _on(path: str, mount: str) -> bool:
+    path, mount = _slashed(path), _slashed(mount)
+    return path == mount or path.startswith(mount.rstrip("/") + "/")
 
 
 def _disk(svc: _Service) -> list[Finding]:
@@ -163,7 +199,7 @@ def _disk(svc: _Service) -> list[Finding]:
         if not path:
             continue
         # The disk a folder is on is the one whose mount point is the longest start of its path.
-        under = [d for d in disks if path.startswith(str(d.get("path") or "\0"))]
+        under = [d for d in disks if d.get("path") and _on(path, str(d["path"]))]
         disk = max(under, key=lambda d: len(str(d.get("path"))), default={})
         free = root.get("freeSpace")
         free = disk.get("freeSpace") if free is None else free
@@ -171,10 +207,11 @@ def _disk(svc: _Service) -> list[Finding]:
         if not isinstance(free, int | float) or isinstance(free, bool):
             continue
         share = free / total if isinstance(total, int | float) and total > 0 else 1.0
-        if free >= LOW_BYTES and share >= LOW_SHARE:
+        if free >= LOW_BYTES and (share >= LOW_SHARE or free >= LOW_SHARE_BYTES):
             continue
         named = f"Your {svc.folder} folder" + (f" {path}" if len(roots) > 1 else "")
-        line = f"{named} has {_gb(free)} left; {svc.items} will stop importing soon."
+        left = "no space" if free < 2**20 else format_bytes(int(free))
+        line = f"{named} has {left} left; {svc.items} will stop importing soon."
         out.append(Finding(f"{svc.id}:disk:{path}", line, needs_you=True))
     if out:
         line = f"mediaman holds its own searches in {svc.name} until there is more room."
@@ -245,10 +282,22 @@ def _queue(svc: _Service) -> list[Finding]:
         row = svc.rows.get(key)
         if row is None or not row["told_at"]:
             continue
+        if mode not in (HEALTHY, WAITING):
+            # A copy that failed, or is the wrong one, is import_retry's to remove: left alone.
+            out.append(Finding(key, None))
+            continue
+        if row["tries"] >= SCANS_AT_MOST:
+            line = (
+                f"mediaman asked {svc.name} to import {title} {SCANS_AT_MOST} times;"
+                f" it is still waiting in {svc.name}'s queue."
+                f" Import it by hand in {svc.name}'s Activity → Queue."
+            )
+            out.append(Finding(key, line, needs_you=True))
+            continue
         # Told of a fault that has since cleared: the service is asked to import it again.
         tried = False
         path = str(rec.get("outputPath") or "")
-        if row["tries"] < SCANS_AT_MOST and path:
+        if path:
             command = {
                 "name": scan,
                 "path": path,
@@ -290,14 +339,27 @@ def _failing(svc: _Service) -> list[Finding]:
             unpacking[title_id] += 1
     out = []
     for title_id, n in counts.items():
+        key = f"{svc.id}:failing:{title_id}"
+        row = svc.rows.get(key)
         if n <= FAILURES_OVER:
+            # A title that dips below the line keeps its clock until a whole day passes clean.
+            if row:
+                out.append(Finding(key, None))
             continue
+        lasted = (_ago(svc, row["first_seen"]) if row else None) or timedelta(0)
         how = " to unpack" if unpacking[title_id] * 2 > n else ""
-        line = (
-            f"{titles[title_id]} downloads keep failing{how} ({n} today); "
-            f"{svc.name} keeps trying other copies."
-        )
-        out.append(Finding(f"{svc.id}:failing:{title_id}", line, needs_you=True))
+        if lasted >= FAILING_NEEDS_YOU_AFTER:
+            line = (
+                f"Downloads of {titles[title_id]} have kept failing{how} for {lasted.days} days"
+                f" ({n} in the last 24 hours); {svc.name} has not found a copy that works."
+                f" Pick a different release in {svc.name}, or remove the title."
+            )
+        else:
+            line = (
+                f"Downloads of {titles[title_id]} keep failing{how} ({n} in the last 24 hours);"
+                f" {svc.name} keeps trying other copies."
+            )
+        out.append(Finding(key, line, needs_you=lasted >= FAILING_NEEDS_YOU_AFTER))
     return out
 
 
@@ -323,7 +385,10 @@ def _refresh(svc: _Service, title_id: int, title: str, command: Mapping[str, Any
         line = f"Plex has {title} but {svc.name} still lists it as missing; check where {svc.name} looks for it."
         return Finding(key, line, needs_you=True)
     tried = due and svc.send(command, f"Plex has {svc.id} {title_id}")
-    line = f"Plex has {title} but {svc.name} listed it as missing; mediaman asked {svc.name} to look again."
+    if tried or tries:
+        line = f"Plex has {title} but {svc.name} listed it as missing; mediaman asked {svc.name} to look again."
+    else:
+        line = f"Plex has {title} but {svc.name} lists it as missing; mediaman will ask {svc.name} to look again."
     return Finding(key, line, tried=tried)
 
 
@@ -381,7 +446,7 @@ def _settle(
         row = svc.rows.get(f.key)
         first = row["first_seen"] if row else now
         seen_for = _ago(svc, first) or timedelta(0)
-        line = f.line if seen_for >= f.after else None
+        line = f.line if seen_for >= f.after - _EARLY else None
         told = (row["told_at"] if row else None) or (now if line else None)
         tries = (row["tries"] if row else 0) + (1 if f.tried else 0)
         tried_at = now if f.tried else (row["tried_at"] if row else None)

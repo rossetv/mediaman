@@ -41,12 +41,14 @@ Invariants
 
 from __future__ import annotations
 
+import contextlib
 import email.utils
 import logging
 import math
 import random
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC
 from typing import Literal
@@ -86,6 +88,21 @@ _RETRYABLE_EXCEPTIONS: tuple[type[Exception], ...] = (
 
 #: Bytes of the response body to include in a ``SafeHTTPError`` for debugging.
 _BODY_SNIPPET_BYTES = 512
+
+# What ``failures_expected`` set on this thread.
+_expected = threading.local()
+
+
+@contextlib.contextmanager
+def failures_expected(when: Callable[[], bool]) -> Iterator[None]:
+    """Requests this thread makes inside log a transport error at debug level while *when*
+    says so: their caller cut them short on purpose and tells of it itself."""
+    before = getattr(_expected, "when", None)
+    _expected.when = when
+    try:
+        yield
+    finally:
+        _expected.when = before
 
 
 def _retry_after_seconds(value: str | None) -> float | None:
@@ -206,7 +223,9 @@ def _handle_transport_error(
     raises the ``make_error`` exception.
     """
     retry = attempt + 1 < attempts and (retry_transport_error is None or retry_transport_error(exc))
-    logger.warning(
+    expected: Callable[[], bool] | None = getattr(_expected, "when", None)
+    logger.log(
+        logging.DEBUG if expected is not None and expected() else logging.WARNING,
         "HTTP %s %s transport error: %s — %s",
         method,
         _safe_path(url),

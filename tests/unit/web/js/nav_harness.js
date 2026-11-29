@@ -1,6 +1,8 @@
 // Runs the real nav.js against the fake DOM and prints one scenario's outcome as JSON.
 // Usage: node nav_harness.js <scenario>
 'use strict';
+// Days are told in the time zone the page is in: one fixed here, as the clock is.
+process.env.TZ = 'UTC';
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -13,13 +15,16 @@ const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storage, menuless = false) {
   const doc = makeDocument();
   const button = ['button', { class: 'profile-btn', id: 'button', 'aria-expanded': 'false', 'aria-label': 'Profile menu, ' + who },
-    ['span', { class: 'avatar' }, 'R'], ['span', { class: 'profile-ring', id: 'ring' }], ['span', { class: 'profile-count', id: 'count' }],
-    ['span', { class: 'profile-btn-name' }, who]];
+    ['span', { class: 'avatar' }, 'R'], ['span', { class: 'profile-btn-name' }, who]];
+  const chip = ['span', { class: 'dl-chip-slot', id: 'slot' }, ['button', { class: 'dl-chip', id: 'chip', 'aria-expanded': 'false', tabindex: '-1' },
+    ['span', { class: 'dl-chip__name', id: 'chip-name' }], ['span', { class: 'dl-chip__play', id: 'chip-play' }, 'Play']]];
   const item = (id, tag) => [tag, { id, role: 'menuitem', href: '/' + id, tabindex: '-1' }, id];
-  doc.body.appendChild(build(doc, ['header', { id: 'top', class: 'nav-glass' }, ['a', { class: 'skip-link', id: 'skip', href: '#main-content' }, 'Skip'], button]));
+  doc.body.appendChild(build(doc, ['header', { id: 'top', class: 'nav-glass' }, ['a', { class: 'skip-link', id: 'skip', href: '#main-content' }, 'Skip'], chip, button]));
   doc.body.appendChild(build(doc, ['div', { id: 'profile-menu' },
     ['div', { id: 'panel', class: 'profile-panel' }, ['div', { class: 'profile-handle', id: 'handle' }], ['div', { class: 'profile-who' }, ['span', { class: 'avatar' }, 'R']], ['button', { class: 'profile-close', id: 'close' }, ['svg', { id: 'close-icon' }]],
     ['div', { id: 'profile-menu-items' }, item('account', 'a'), item('settings', 'a'), ['form', { id: 'out-form', action: '/api/auth/logout', method: 'post' }, item('logout', 'button')]]]]));
+  doc.body.appendChild(build(doc, ['div', { id: 'dl-pop' }, ['div', { class: 'dl-pop__panel' },
+    ['a', { class: 'dl-pop__all', id: 'pop-all', href: '/?dl=1' }, 'See on Watch'], ['button', { class: 'dl-pop__close', id: 'pop-close' }], ['div', { class: 'dl-pop__list', id: 'pop-list' }]]]));
   if (menuless) doc.getElementById('profile-menu').remove();
   doc.body.appendChild(build(doc, ['main', { id: 'main' }, ['div', { id: 'main-content', tabindex: '-1' }], ['button', { id: 'elsewhere' }, 'x'],
     ['div', { class: 'dlg__head' }, ['a', { id: 'dl-back', href: '/' }, 'Back']]]));
@@ -27,10 +32,11 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
   if (pane) doc.body.appendChild(build(doc, ['div', { id: 'you', hidden: '' }]));
   const $ = (id) => doc.getElementById(id);
   $('already-inert').inert = true;
+  $('dl-pop').inert = true; // as the page draws it, closed
   const media = { matches: isPhone, on: [], addEventListener(t, fn) { this.on.push(fn); } };
   const store = { ...stored };
   const localStorage = storage || { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
-  const win = { listeners: {}, scrollY: 0, location: { hash: '', pathname: '/' }, localStorage, setTimeout: (fn) => fn(), matchMedia: (q) => (/reduced-motion/.test(q) ? { matches: !!reduced } : media), addEventListener(t, fn) { const was = win.listeners[t]; win.listeners[t] = was ? (e) => { was(e); fn(e); } : fn; } };
+  const win = { listeners: {}, scrollY: 0, location: { hash: '', pathname: '/' }, localStorage, setTimeout: (fn) => fn(), clearTimeout: () => {}, matchMedia: (q) => (/reduced-motion/.test(q) ? { matches: !!reduced } : media), addEventListener(t, fn) { const was = win.listeners[t]; win.listeners[t] = was ? (e) => { was(e); fn(e); } : fn; } };
   win.MM = { dom: { icon: () => doc.createElement('svg') } };
   if (downloading) win.MM.downloading = downloading;
   if (pane) win.MM = { ...win.MM, you: pane };
@@ -38,7 +44,10 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
   const images = [];
   function Image() { images.push(this); }
   const clock = { now: 1000000 };
-  const ctx = vm.createContext({ window: win, document: doc, Image, Date: { now: () => clock.now } });
+  class Clocked extends Date {
+    static now() { return clock.now; }
+  }
+  const ctx = vm.createContext({ window: win, document: doc, Image, Date: Clocked });
   ['modal-a11y.js', 'nav.js'].forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
 
   const fire = (type, target, extra) => {
@@ -63,7 +72,7 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
 }
 
 // What is ready, as the strip lists it: *n* titles, each with a key of its own.
-const readyItems = (n) => Array.from({ length: n }, (_, i) => ({ key: 'radarr::r' + i, state: 'ready', playable: true }));
+const readyItems = (n) => Array.from({ length: n }, (_, i) => ({ key: 'radarr::r' + i, state: 'ready', playable: true, mine: true }));
 
 const scenarios = {
   // The focus comes into the bar, moves in it, and leaves it for the page, then for nothing.
@@ -291,79 +300,6 @@ const scenarios = {
       slowFar: run([[150, 300], [220, 300], [215, 300]], 10, false),
     };
   },
-  // Off, the ring is set where it begins; on, it eases from where it stands.
-  ringComesBack() {
-    let tell;
-    const p = page(false, { subscribe(fn) { tell = fn; } });
-    const eased = [];
-    p.$('ring').style.setProperty = () => eased.push(!p.$('ring').classList.contains('is-set'));
-    const at = (total, percent) => tell({ summary: { total, active: total, waiting: 0, ready: 0, percent } });
-    at(1, 40); at(1, 60); at(0, 0); at(1, 5); at(1, 9);
-    return { eased, left: p.$('ring').classList.contains('is-set') };
-  },
-  // What is downloading, as the button and the menu tell it.
-  downloads() {
-    let tell;
-    const p = page(false, { subscribe(fn) { tell = fn; } });
-    const set = {};
-    p.$('ring').style.setProperty = (k, v) => { set.ring = v; };
-    const on = (id) => ['is-on', 'is-ready', 'is-waiting', 'is-lost'].filter((c) => p.$(id).classList.contains(c));
-    const at = (active, waiting, ready, percent, lost) => {
-      tell({ summary: { total: active + waiting + ready, active, waiting, ready, percent }, lost: !!lost, items: readyItems(ready) });
-      return {
-        name: p.$('button').getAttribute('aria-label'), ring: on('ring'), filled: set.ring,
-        count: on('count').length ? p.$('count').textContent : null,
-      };
-    };
-    return { none: at(0, 0, 0, 0), one: at(1, 0, 0, 42), many: at(2, 2, 0, 40), mixed: at(2, 1, 1, 57), ready: at(0, 1, 1, 100), waiting: at(0, 3, 0, 0), lost: at(2, 1, 1, 57, true), found: at(2, 2, 0, 40), ...seenThen(), over: at(0, 0, 0, 0, true) };
-    // Once what is ready has been seen, it is told apart from what is still on its way.
-    function seenThen() {
-      p.fire('mm:ready-shown', p.doc, { detail: { keys: readyItems(2).map((item) => item.key) } });
-      return { seenDownloading: at(1, 0, 2, 30), seenMixed: at(2, 1, 1, 57), seenWaiting: at(0, 1, 1, 0) };
-    }
-  },
-  // The answer lists fewer titles than the summary counts: the label tells the listed ones.
-  cappedReady() {
-    let tell;
-    const p = page(false, { subscribe(fn) { tell = fn; } });
-    p.fire('mm:ready-shown', p.doc, { detail: { keys: readyItems(2).map((item) => item.key) } });
-    const items = [...readyItems(2), { key: 'sonarr::s0', state: 'downloading' }];
-    tell({ summary: { total: 4, active: 1, waiting: 0, ready: 3, percent: 30 }, lost: false, items });
-    const mixed = p.$('button').getAttribute('aria-label');
-    tell({ summary: { total: 3, active: 0, waiting: 0, ready: 3, percent: 100 }, lost: false, items: readyItems(2) });
-    return { mixed, ready: p.$('button').getAttribute('aria-label') };
-  },
-  // The ring is its own link beside the face, there only while something downloads.
-  ringLink() {
-    let tell;
-    const went = [];
-    const p = page(false, { subscribe(fn) { tell = fn; } }, false, { go: (to) => went.push(to) });
-    const link = () => p.doc.querySelector('[data-dl-open]');
-    const at = (active, waiting, ready, percent, lost) => tell({ summary: { total: active + waiting + ready, active, waiting, ready, percent }, lost: !!lost, items: readyItems(ready) });
-    const seen = () => { const l = link(); return l && { hidden: l.hasAttribute('hidden'), label: l.getAttribute('aria-label'), href: l.getAttribute('href'), tag: l.tagName.toLowerCase(), inButton: p.$('button').contains(l), sibling: l.parentNode === p.$('button').parentNode }; };
-    const out = { off: seen() };
-    at(2, 0, 0, 89);
-    out.on = seen();
-    at(0, 2, 0, 0);
-    out.waiting = seen().label;
-    at(0, 1, 2, 100);
-    out.ready = seen().label;
-    at(1, 0, 0, 40, true);
-    out.lost = seen().label;
-    const l = link();
-    l.focus();
-    out.focused = p.doc.activeElement === l;
-    p.click('button');
-    out.face = went.slice();
-    out.menuAfterFace = p.open();
-    went.length = 0;
-    const tap = p.fire('click', l, { button: 0 });
-    out.ring = went.slice();
-    out.ringPrevented = tap.prevented;
-    at(0, 0, 0, 0);
-    out.gone = seen().hidden;
-    return out;
-  },
   // On Watch the button opens the pane over it, and never the menu.
   onWatch() {
     const went = [];
@@ -373,20 +309,17 @@ const scenarios = {
     const arrow = p.key('ArrowDown');
     return { went, open: p.open(), arrowed: arrow.prevented, popup: p.$('button').getAttribute('aria-haspopup'), controls: p.$('button').getAttribute('aria-controls') };
   },
-  // Only what is ready and not seen yet is counted: seen in Downloading, or with its title opened.
+  // Only this person's own that are ready and not seen yet are counted: seen in Downloading, or with
+  // its title opened.
   unseen() {
     let tell;
-    const went = [];
     const stored = { 'mm:ready-seen:robin': JSON.stringify(['radarr::1', 'radarr::gone']) };
     const p = page(false, { subscribe(fn) { tell = fn; } }, false, null, stored);
-    const ready = (n) => ({ key: 'radarr::' + n, state: 'ready', playable: true, ref: 'tmdb-movie-' + n, tmdb_ref: 'tmdb-movie-' + n, href: '/#title=tmdb-movie-' + n });
-    const items = [ready(1), ready(2), ready(3), { key: 'radarr::4', state: 'ready', playable: false }, { key: 'radarr::5', state: 'downloading' }];
-    const state = { summary: { total: 5, active: 1, waiting: 1, ready: 3, percent: 50 }, items };
-    const link = () => p.doc.querySelector('[data-dl-open]');
+    const ready = (n) => ({ key: 'radarr::' + n, state: 'ready', playable: true, mine: true, ref: 'tmdb-movie-' + n, tmdb_ref: 'tmdb-movie-' + n, href: '/#title=tmdb-movie-' + n });
+    const items = [ready(1), ready(2), ready(3), { key: 'radarr::4', state: 'ready', playable: false, mine: true },
+      { key: 'radarr::5', state: 'downloading', mine: true }, { ...ready(6), mine: false }];
+    const state = { summary: { total: 6, active: 1, waiting: 1, ready: 4, percent: 50 }, items };
     const look = () => ({
-      count: p.$('count').classList.contains('is-on') ? p.$('count').textContent : null,
-      badge: p.$('count').getAttribute('title'),
-      ring: link().getAttribute('aria-label'),
       name: p.$('button').getAttribute('aria-label'),
       menu: p.$('profile-ready').hasAttribute('hidden') ? null : p.$('profile-ready').textContent,
     });
@@ -398,49 +331,23 @@ const scenarios = {
     p.fire('mm:ready-shown', p.doc, { detail: { keys: ['radarr::3'] } });
     out.shown = look();
     out.kept = JSON.parse(p.store['mm:ready-seen:robin']).sort();
-    // A new tab remembers it.
-    let again;
-    const q = page(false, { subscribe(fn) { again = fn; } }, false, null, p.store);
-    again(state);
-    out.newTab = q.$('count').classList.contains('is-on');
     // Somebody else signed in on this browser has seen none of it.
     let theirs;
     const r = page(false, { subscribe(fn) { theirs = fn; } }, false, null, p.store, 'sam');
     theirs(state);
-    out.otherPerson = r.$('count').classList.contains('is-on') ? r.$('count').textContent : null;
+    out.otherPerson = r.$('profile-ready').textContent;
     return out;
-  },
-  // Ready titles past what the strip lists are never counted: Downloading could not show them.
-  unlisted() {
-    let tell;
-    const p = page(false, { subscribe(fn) { tell = fn; } });
-    tell({ summary: { total: 25, active: 0, waiting: 0, ready: 25, percent: 100 }, items: readyItems(20) });
-    p.fire('mm:ready-shown', p.doc, { detail: { keys: readyItems(20).map((item) => item.key) } });
-    return { count: p.$('count').classList.contains('is-on') ? p.$('count').textContent : null, name: p.$('button').getAttribute('aria-label') };
   },
   // A browser that refuses its storage still counts, and still forgets what was seen in this tab.
   noStorage() {
     let tell;
     const refuse = () => { throw new Error('SecurityError'); };
     const p = page(false, { subscribe(fn) { tell = fn; } }, false, null, {}, 'robin', { getItem: refuse, setItem: refuse });
-    const state = { summary: { total: 2, active: 0, waiting: 0, ready: 2, percent: 100 }, items: readyItems(2) };
-    tell(state);
-    const count = () => (p.$('count').classList.contains('is-on') ? p.$('count').textContent : null);
-    const out = { first: count() };
+    tell({ summary: { total: 2, active: 0, waiting: 0, ready: 2, percent: 100 }, items: readyItems(2) });
+    const out = { first: p.$('profile-ready').textContent };
     p.fire('mm:ready-shown', p.doc, { detail: { keys: ['radarr::r0'] } });
-    out.seen = count();
+    out.seen = p.$('profile-ready').textContent;
     return out;
-  },
-  // A tap on the number goes where the ring leads, and opens neither the menu nor the pane.
-  badgeTap() {
-    let tell;
-    const went = [];
-    const p = page(false, { subscribe(fn) { tell = fn; } }, false, { go: (to) => went.push(to) });
-    tell({ summary: { total: 1, active: 0, waiting: 0, ready: 1, percent: 100 }, items: [{ key: 'radarr::1', state: 'ready', playable: true }] });
-    const followed = [];
-    p.doc.addEventListener('click', (e) => { if (e.target.hasAttribute && e.target.hasAttribute('data-dl-open')) followed.push(e.target.getAttribute('href')); });
-    p.click('count');
-    return { followed, went, open: p.open() };
   },
   // The menu's line of what is ready is passed over by the arrows while it is hidden.
   readyKeys() {
@@ -449,11 +356,186 @@ const scenarios = {
     p.click('button');
     const out = { hidden: p.focused() };
     p.click('button');
-    tell({ summary: { total: 1, active: 0, waiting: 0, ready: 1, percent: 100 }, items: [{ key: 'radarr::1', state: 'ready', playable: true }] });
+    tell({ summary: { total: 1, active: 0, waiting: 0, ready: 1, percent: 100 }, items: readyItems(1) });
     p.click('button');
     out.shown = p.focused();
     out.href = p.$('profile-ready').getAttribute('href');
     return out;
+  },
+  // The chip, as each answer leaves it: only this person's own count.
+  chip() {
+    let tell;
+    const p = page(false, { subscribe(fn) { tell = fn; } });
+    const mine = (key, state, extra) => ({ key, state, mine: true, title: 'T' + key, href: '/#title=tmdb-movie-' + key, percent: 0, ...extra });
+    const theirs = { key: 'x', state: 'downloading', percent: 70, mine: false, title: 'Theirs' };
+    const at = (...items) => {
+      tell({ summary: { total: items.length, active: 0, waiting: 0, ready: 0, percent: 0 }, items });
+      const chip = p.$('chip');
+      return {
+        on: p.$('slot').classList.contains('is-on'),
+        kind: ['dl', 'look', 'ready'].filter((k) => chip.classList.contains('is-' + k))[0] || null,
+        label: chip.getAttribute('aria-label'),
+        title: chip.getAttribute('title'),
+        tab: chip.tabIndex,
+        width: p.$('slot').style.width,
+        fill: chip.style['--dl-p'],
+      };
+    };
+    return {
+      theirsOnly: at(theirs),
+      one: at(theirs, mine('a', 'downloading', { percent: 40 })),
+      two: at(mine('a', 'downloading', { percent: 40 }), mine('b', 'downloading', { percent: 60 })),
+      queued: at(mine('a', 'queued')),
+      looking: at(mine('c', 'searching')),
+      both: at(mine('a', 'downloading', { percent: 40 }), mine('c', 'stuck')),
+      readyOnly: at(mine('a', 'ready', { playable: true })),
+      oldAnswer: at({ ...theirs, mine: undefined }),
+    };
+  },
+  // The chip opens a list of this person's own, and closes it as a menu closes.
+  pop() {
+    let tell;
+    const p = page(false, { subscribe(fn) { tell = fn; } });
+    const items = [
+      { key: 'a', state: 'downloading', percent: 40, minutes_left: 18, mine: true, title: 'Dune', href: '/#title=tmdb-movie-1' },
+      { key: 'b', state: 'searching', mine: true, title: 'Past Lives', href: '//evil.test/x' },
+      { key: 'c', state: 'ready', playable: true, mine: true, title: 'Arrival', href: '/watch/movie/9' },
+      { key: 'x', state: 'downloading', percent: 70, mine: false, title: 'Theirs' },
+    ];
+    tell({ summary: { total: 4, active: 2, waiting: 1, ready: 1, percent: 55 }, items });
+    const pop = p.$('dl-pop');
+    const state = () => ({ open: pop.hasAttribute('open'), inert: pop.inert, expanded: p.$('chip').getAttribute('aria-expanded'), focused: p.doc.activeElement && (p.doc.activeElement.id || p.doc.activeElement.className) });
+    p.click('chip');
+    const rows = p.$('pop-list').children;
+    const out = {
+      opened: state(),
+      rows: rows.map((r) => ({ text: r.textContent, href: r.getAttribute('href') })),
+    };
+    p.key('Escape');
+    out.escaped = state();
+    p.click('chip');
+    p.fire('pointerdown', p.$('elsewhere'));
+    out.outside = state();
+    p.click('chip');
+    tell({ summary: { total: 1, active: 1, waiting: 0, ready: 0, percent: 70 }, items: [items[3]] });
+    out.nothingMine = state();
+    return out;
+  },
+  // One of this person's own seen on its way and now ready: the chip says so for a while, and a
+  // toast offers to play it.
+  readyMoment() {
+    let tell;
+    const p = page(false, { subscribe(fn) { tell = fn; } });
+    const timers = [];
+    p.win.setTimeout = (fn, ms) => { timers.push({ fn, ms }); };
+    const toasts = [];
+    const dismissed = [];
+    p.win.UIFeedback = {
+      toast: (msg, opts) => {
+        const node = build(p.doc, ['div', { class: 'ui-toast' }, ['span', { class: 'ui-toast__msg' }, msg], ['button', { class: 'ui-toast__action' }, opts.action.label]]);
+        toasts.push({ msg, opts, node });
+        return node;
+      },
+      dismiss: (node) => dismissed.push(node),
+    };
+    const went = [];
+    p.win.location.assign = (url) => went.push(url);
+    const film = (state, extra) => ({ key: 'a', state, mine: true, title: 'Dune', href: '/#title=tmdb-movie-1', percent: 90, playable: true, ...extra });
+    const at = (...items) => tell({ summary: { total: items.length, active: 0, waiting: 0, ready: 0, percent: 0 }, items });
+    const kind = () => ['dl', 'look', 'ready'].filter((k) => p.$('chip').classList.contains('is-' + k))[0] || null;
+    const out = {};
+    // ready already on the first answer: nothing to announce
+    at(film('ready'));
+    out.firstReady = { kind: kind(), toasts: toasts.length };
+    // somebody else's that finishes says nothing
+    at({ ...film('downloading'), key: 'x', mine: false });
+    at({ ...film('ready'), key: 'x', mine: false });
+    out.theirs = toasts.length;
+    // Friday 20 November 2026 at noon, asked for on the Wednesday before
+    p.clock.now = Date.UTC(2026, 10, 20, 12);
+    const asked = { key: 'b', poster_url: '/api/watch/img/tmdb/w342/p.jpg', asked_at: '2026-11-18T09:30:00+00:00' };
+    at(film('downloading', asked));
+    at(film('ready', asked));
+    out.moment = { kind: kind(), name: p.$('chip-name').textContent, label: p.$('chip').getAttribute('aria-label'), toast: toasts.map((t) => [t.msg, t.opts.action.label]) };
+    p.click('chip-play');
+    out.played = went.slice();
+    out.popAfterPlay = p.$('dl-pop').hasAttribute('open');
+    toasts[0].opts.action.onClick();
+    out.toastPlayed = went.slice();
+    const told = toasts[0].node;
+    const poster = told.querySelector('.ui-toast__poster');
+    out.toastDrawn = {
+      poster: poster && poster.src,
+      asked: told.querySelector('.ui-toast__sub').textContent,
+      close: told.querySelector('.ui-toast__close').getAttribute('aria-label'),
+      play: told.querySelector('.ui-toast__action').childNodes.map((n) => (n.nodeType === 1 ? n.tagName.toLowerCase() : n.textContent)),
+    };
+    told.querySelector('.ui-toast__close').click();
+    out.closed = dismissed.length === 1 && dismissed[0] === told;
+    timers.filter((t) => t.ms === 10000).forEach((t) => t.fn());
+    out.after = { kind: kind(), on: p.$('slot').classList.contains('is-on') };
+    return out;
+  },
+  // The ready toast says by the day when they asked: in the page's time zone, as the clock reads.
+  askedDays() {
+    let tell;
+    const p = page(false, { subscribe(fn) { tell = fn; } });
+    const said = [];
+    p.win.UIFeedback = {
+      toast: (msg) => {
+        const node = build(p.doc, ['div', {}, ['span', { class: 'ui-toast__msg' }, msg]]);
+        said.push(node);
+        return node;
+      },
+    };
+    p.clock.now = Date.UTC(2026, 10, 20, 0, 30); // just after midnight
+    ['2026-11-20T00:10:00+00:00', '2026-11-19T23:50:00+00:00', '2026-11-16T12:00:00+00:00', '2026-11-13T12:00:00+00:00', null].forEach((at, n) => {
+      const film = (state) => ({ key: 'k' + n, state, mine: true, title: 'T', href: '/', percent: 50, playable: true, asked_at: at });
+      tell({ summary: { total: 1, active: 1, waiting: 0, ready: 0, percent: 0 }, items: [film('downloading')] });
+      tell({ summary: { total: 1, active: 0, waiting: 0, ready: 1, percent: 0 }, items: [film('ready')] });
+    });
+    return said.map((node) => { const sub = node.querySelector('.ui-toast__sub'); return sub && sub.textContent; });
+  },
+  // The chip goes while it has the focus, or its list has: the focus goes on to the profile button.
+  chipGoesWithFocus() {
+    let tell;
+    const p = page(false, { subscribe(fn) { tell = fn; } });
+    const one = { key: 'a', state: 'downloading', percent: 40, mine: true, title: 'Dune', href: '/' };
+    const none = { summary: { total: 0, active: 0, waiting: 0, ready: 0, percent: 0 }, items: [] };
+    const some = { summary: { total: 1, active: 1, waiting: 0, ready: 0, percent: 40 }, items: [one] };
+    tell(some);
+    p.$('chip').focus();
+    tell(none);
+    const out = { fromChip: p.focused() };
+    tell(some);
+    p.click('chip');
+    out.listOpen = p.$('dl-pop').hasAttribute('open');
+    tell(none);
+    out.fromList = p.focused();
+    tell(some);
+    p.$('elsewhere').focus();
+    tell(none);
+    out.elsewhere = p.focused();
+    return out;
+  },
+  // On a phone the list is a sheet over an inert page: the chip going takes the sheet with it, and
+  // the focus still reaches the profile button.
+  chipGoesFromTheSheet() {
+    let tell;
+    const p = page(true, { subscribe(fn) { tell = fn; } });
+    const own = Node.prototype.focus;
+    // As a browser does: nothing in an inert part of the page takes the focus.
+    Node.prototype.focus = function (o) { for (let n = this; n; n = n.parentNode) if (n.inert) return; own.call(this, o); };
+    try {
+      const one = { key: 'a', state: 'downloading', percent: 40, mine: true, title: 'Dune', href: '/' };
+      tell({ summary: { total: 1, active: 1, waiting: 0, ready: 0, percent: 40 }, items: [one] });
+      p.click('chip');
+      const opened = { open: p.$('dl-pop').hasAttribute('open'), inert: p.inert().includes('main') };
+      tell({ summary: { total: 0, active: 0, waiting: 0, ready: 0, percent: 0 }, items: [] });
+      return { opened, open: p.$('dl-pop').hasAttribute('open'), pageInert: p.inert().includes('main'), focused: p.focused() };
+    } finally {
+      Node.prototype.focus = own;
+    }
   },
   // Nothing tells of downloads: the rest of the bar works.
   noDownloads() {
