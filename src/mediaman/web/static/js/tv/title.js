@@ -4,13 +4,14 @@
  *
  * TV.screen.push('title', {ref, title}): `title` is shown while the title is asked for.
  * TV.detail holds what person.js draws with too: a page that scrolls to the focused row, rows of
- * cards that slide sideways, and pictures that load only near the focus.
+ * cards that slide sideways, and pictures that load only near the focus. As on Home (rows.js), a
+ * pointer moves the focus without sliding a row of cards, and pages it by the arrows at its ends.
  */
 (function () {
   'use strict';
 
   var TV = window.TV = window.TV || {};
-  if (!TV.screen || !TV.focus) return;
+  if (!TV.screen || !TV.focus || !TV.rows) return;
 
   var REST_MS = 300;          // focus rests this long on a season before its episodes are asked for
   var LIVE = 10;              // pictures loaded either side of the focus in a row
@@ -83,15 +84,17 @@
     this.node.className = y < 0 ? 'tvt-page is-deep' : 'tvt-page';
   };
 
-  /* The focused card at the second place of its row; under a pointer, only a card cut off moves it. */
+  /* The focused card at the second place of its row; under a pointer, only a tab cut off moves its
+     row, and a row of cards stays still. */
   function slide(track, item, how) {
-    var cards = track.children, x = track.mmX || 0;
+    var cards = track.children, x = track.mmPager ? -track.mmPager.x : track.mmX || 0;
     var left = item.offsetLeft || 0, width = item.offsetWidth || 0;
     if (how === 'pointer' && left + x >= 0 && left + width + x <= EDGE) return;
     var slot = cards.length > 1 ? (cards[1].offsetLeft || 0) - (cards[0].offsetLeft || 0) : 0;
     var last = cards[cards.length - 1];
     var most = Math.max(0, (last.offsetLeft || 0) + (last.offsetWidth || 0) - EDGE);
     x = -Math.min(most, Math.max(0, left - slot));
+    if (track.mmPager) { track.mmPager.shift(-x); return; }
     if (x === (track.mmX || 0)) return;
     track.mmX = x;
     move(track, 'translateX(' + x + 'px)');
@@ -112,20 +115,30 @@
   function strip(page, parent, heading, className) {
     var section = parent.appendChild(node('section', 'tvt-sec' + (className ? ' ' + className : '')));
     if (heading) section.appendChild(node('h2', 'tvt-h', heading));
-    var track = section.appendChild(node('div', 'tvt-strip')).appendChild(node('div', 'tvt-track'));
+    var holder = section.appendChild(node('div', 'tvt-strip'));
+    var track = holder.appendChild(node('div', 'tvt-track'));
+    track.mmPager = TV.rows.pager(holder, track, function () { return measure(track); }, function (first, whole) {
+      wake(track, first + Math.floor(whole / 2));
+    });
     TV.focus.row(track, {
       onFocus: function (item, at, how) {
         page.reach(section);
-        slide(track, item, how);
+        if (how !== 'pointer') slide(track, item, how);
         wake(track, at);
       },
     });
     return { section: section, track: track };
   }
 
+  /* [the step from card to card, a card's width], as laid out. */
+  function measure(track) {
+    var cards = track.children, width = cards.length ? cards[0].offsetWidth || 0 : 0;
+    return [cards.length > 1 ? (cards[1].offsetLeft || 0) - (cards[0].offsetLeft || 0) : width, width];
+  }
+
   /* After the cards are in: pictures near `at` load, and coming into the row lands on it. */
   function ready(track, at) {
-    track.mmX = 0;
+    track.mmPager.shift(0);
     move(track, 'translateX(0px)');
     if (at > 0 && track.children[at]) {
       track.mmLast = at;

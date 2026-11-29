@@ -321,7 +321,7 @@ def server_logs():
     """
     from uvicorn.config import LOGGING_CONFIG
 
-    names = ["uvicorn", "uvicorn.error", "uvicorn.access", "apscheduler"]
+    names = ["mediaman", "uvicorn", "uvicorn.error", "uvicorn.access", "apscheduler"]
     saved = {
         n: (
             list(logging.getLogger(n).handlers),

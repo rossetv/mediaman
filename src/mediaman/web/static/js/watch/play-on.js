@@ -427,7 +427,11 @@
           streamId = data.stream_id;
           if (!wanted()) throw cancelled();
           kept = {
-            quality: data.quality, subtitle: what.subtitle || null, played_s: 0, given: { subtitle: data.subtitle || null, subtitle_tracks: data.subtitle_tracks || [] },
+            quality: data.quality, subtitle: what.subtitle || null, audio: data.audio || null, played_s: 0,
+            given: {
+              subtitle: data.subtitle || null, subtitle_tracks: data.subtitle_tracks || [],
+              audio: data.audio || null, audio_tracks: data.audio_tracks || [],
+            },
             markers: data.markers || [], chapters: data.chapters || [],
             next: told.next,
           };
@@ -436,7 +440,7 @@
             duration_s: told.item.duration_s, image: told.image,
           };
           return {
-            stream_id: data.stream_id, url: global.location.origin + data.url, position_s: place,
+            stream_id: data.stream_id, url: global.location.origin + data.url, expires_in_s: data.expires_in_s, position_s: place,
             duration_s: data.duration_s, paused: false, title: about,
           };
         }).catch(function (err) {

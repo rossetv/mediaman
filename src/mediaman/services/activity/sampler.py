@@ -47,6 +47,7 @@ from mediaman.services.infra import (
     allowed_outbound_hosts,
     get_string_setting,
 )
+from mediaman.services.infra.http.retry import failures_expected
 from mediaman.services.media_meta.plex_watch import PlexError, PlexNotConfigured
 
 logger = logging.getLogger(__name__)
@@ -61,11 +62,20 @@ RETRY_AFTER = 10.0
 PLEX_MAX_BYTES = 2 * 1024 * 1024
 # Containers whose figures are asked for at once.
 DOCKER_AT_ONCE = 4
+# Seconds before the reading's end that Docker stops waiting for its containers.
+DOCKER_EARLY = 0.1
 _GIB = 1024**3
 
 
 class _TooSlow(Exception):
     pass
+
+
+def _run_cut[T](cut: Cutoff, deadline: float, fn: Callable[[], T]) -> T:
+    """*fn* under *cut*. A call it cuts once the reading's time is up is not logged as a
+    failure of its own: the reading tells that source down, once."""
+    with failures_expected(lambda: time.monotonic() >= deadline):
+        return cut.run(fn)
 
 
 # What a source may raise when it is down, slow, or answers with something it should not.
@@ -148,12 +158,15 @@ def _read_docker(proxy: DockerProxy, cut: Cutoff, deadline: float) -> list[Conta
     wanted = [(cid, app) for cid, app in proxy.containers() if app != "mediaman"]
     pool = ThreadPoolExecutor(max_workers=DOCKER_AT_ONCE, thread_name_prefix="activity-docker")
     try:
-        futures = [pool.submit(cut.run, lambda c=c, a=a: proxy.stats(c, a)) for c, a in wanted]
+        futures = [
+            pool.submit(_run_cut, cut, deadline, lambda c=c, a=a: proxy.stats(c, a))
+            for c, a in wanted
+        ]
         done, late = wait(futures, timeout=max(0.0, deadline - time.monotonic()))
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
     if late:
-        raise _TooSlow(f"{len(late)} of {len(futures)} containers")
+        raise _TooSlow(f"{len(late)} of {len(futures)} containers did not answer in time")
     return [f.result() for f in futures]
 
 
@@ -216,7 +229,11 @@ class Sampler:
 
     def _failed(self, source: str, at: float, why: BaseException) -> str:
         self._resting[source] = at + RETRY_AFTER
-        logger.warning("activity.source_down source=%s why=%s", source, type(why).__name__)
+        # Only _TooSlow's own words are logged: another error's may hold an address or a token.
+        detail = f" ({why})" if isinstance(why, _TooSlow) and str(why) else ""
+        logger.warning(
+            "activity.source_down source=%s why=%s%s", source, type(why).__name__, detail
+        )
         return "down"
 
     def _take(self, conn: sqlite3.Connection, secret_key: str, at: float) -> Reading:
@@ -264,10 +281,11 @@ class Sampler:
             sources["docker"] = "down"
         else:
             # Built in the job: an address it cannot read is that source down, as any failure.
+            # It stops a moment before the reading does, so it can say which containers were late.
             jobs["docker"] = lambda: _read_docker(
                 DockerProxy(docker_url, allowed_hosts=hosts, session=cutoff.session()),
                 cut,
-                deadline,
+                deadline - DOCKER_EARLY,
             )
 
         got = self._gather(jobs, cut, deadline, sources, at)
@@ -364,7 +382,9 @@ class Sampler:
         if not jobs:
             return {}
         pool = ThreadPoolExecutor(max_workers=len(jobs), thread_name_prefix="activity")
-        futures: dict[str, Future[object]] = {k: pool.submit(cut.run, fn) for k, fn in jobs.items()}
+        futures: dict[str, Future[object]] = {
+            k: pool.submit(_run_cut, cut, deadline, fn) for k, fn in jobs.items()
+        }
         try:
             wait(futures.values(), timeout=max(0.0, deadline - time.monotonic()))
         finally:
@@ -375,7 +395,7 @@ class Sampler:
         got: dict[str, object] = {}
         for source, future in futures.items():
             if not future.done():
-                sources[source] = self._failed(source, at, _TooSlow())
+                sources[source] = self._failed(source, at, _TooSlow("no answer in time"))
                 continue
             exc = future.exception()
             if exc is None:
