@@ -229,6 +229,19 @@ def test_a_season_that_loads_shows_its_words_at_the_rows_start_and_the_tabs_page
     assert out["tabArrows"] == 2
 
 
+def test_a_card_cut_off_under_a_still_pointer_moves_its_row_just_far_enough_and_once() -> None:
+    out = _run("titleEdge")
+    # The fifth episode ends at 2204 of the 1728 shown: 476 brings it whole, and no more moves.
+    assert (out["whole"], out["cut"], out["still"]) == (0, 476, 476) and out["errors"] == []
+
+
+def test_paging_the_season_tabs_by_pointer_does_not_change_the_season_but_a_click_does() -> None:
+    out = _run("titleTabsPaged")
+    assert out["errors"] == []
+    assert out["paged"]["x"] > 0 and out["paged"]["on"] == out["before"] == out["hovered"]
+    assert out["clicked"] != out["before"]
+
+
 def test_an_episode_with_no_picture_does_not_say_its_number_twice() -> None:
     bare, untitled, pictured = _run("titleNoPicture")
     assert bare == {"none": True, "lines": [["Episode 1", False], ["E1 · 50 min", True]]}

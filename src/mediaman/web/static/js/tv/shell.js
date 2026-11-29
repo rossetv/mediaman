@@ -48,6 +48,7 @@
   var EDGE = 32;                   // stage pixels from the top or the foot where a resting pointer scrolls the screen
   var TIP = 'mm-tv-tip';           // the pointer's tip was shown on this TV
   var TIP_MS = 20000;
+  var TIP_SEEN_MS = 3000;          // a click goes through the tip's first moments without putting it away: it may not have been read
   var TOAST_MS = 4000;
   var BACK_WAIT_MS = 1000;         // a browser that never answers history.back() with popstate
   var BACK_TWICE_MS = 1000;        // a popstate of no Back of the app's this soon after a Back key is that key again
@@ -103,6 +104,7 @@
     if (want) { app.className = 'tva on'; root.classList.add('is-app'); }
     else { app.className = 'tva'; root.classList.remove('is-app'); }
     app.setAttribute('aria-hidden', want ? 'false' : 'true');
+    if (!want) untip();
   }
 
   function check() {
@@ -134,6 +136,7 @@
     var top = topLevel(), under = topScreen();
     // What a pointer rested on belongs to the level it was over.
     aim(null);
+    untip();
     // A screen `alone` keeps the focus off the top bar, whose tabs would leave it unanswered.
     TV.focus.scope(top.layer ? [top.layer] : under && under.def.alone ? [top.el] : [bar, top.el]);
     clearTimeout(barTimer);
@@ -392,7 +395,7 @@
   /* ── the pointer ── */
 
   var pointedAt = '', stillTimer = null, wheelAt = 0, pointing = false;
-  var aimed = null, aimTimer = null, tipNode = null, tipTimer = null;
+  var aimed = null, aimTimer = null, tipNode = null, tipTimer = null, tipAt = 0;
 
   function pointer(want) {
     if (want === pointing) return;
@@ -464,6 +467,7 @@
   });
   /* A click on a row's arrow pages at once: the rest that would page too waits a turn. */
   function onDown(e) {
+    if (tipNode && Date.now() - tipAt >= TIP_SEEN_MS) untip();
     if (!aimed || pagerOf(e.target) !== aimed) return;
     clearTimeout(aimTimer);
     aimTimer = setTimeout(again, REPEAT_MS);
@@ -492,6 +496,7 @@
     over.appendChild(tipNode);
     void tipNode.offsetWidth;
     tipNode.className = 'tvx-tip on';
+    tipAt = Date.now();
     tipTimer = setTimeout(TV.safe(untip), TIP_MS);
   }
   function untip() {

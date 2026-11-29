@@ -86,12 +86,17 @@
     this.node.className = y < 0 ? 'tvt-page is-deep' : 'tvt-page';
   };
 
-  /* The focused card at the second place of its row; under a pointer, only a tab cut off moves its
-     row, and a row of cards stays still. */
+  /* The focused card at the second place of its row; under a pointer, a card cut off moves its row
+     just far enough to show it. */
   function slide(track, item, how) {
     var cards = track.children, x = track.mmPager ? -track.mmPager.x : track.mmX || 0;
     var left = item.offsetLeft || 0, width = item.offsetWidth || 0;
-    if (how === 'pointer' && left + x >= 0 && left + width + x <= EDGE) return;
+    if (how === 'pointer') {
+      // Only as far as shows the card whole, so a pointer lying still cannot walk the row.
+      if (left + x < 0) track.mmPager.shift(left);
+      else if (left + width + x > EDGE) track.mmPager.shift(left + width - EDGE);
+      return;
+    }
     var slot = cards.length > 1 ? (cards[1].offsetLeft || 0) - (cards[0].offsetLeft || 0) : 0;
     var last = cards[cards.length - 1];
     var most = Math.max(0, (last.offsetLeft || 0) + (last.offsetWidth || 0) - EDGE);
@@ -125,7 +130,7 @@
     TV.focus.row(track, {
       onFocus: function (item, at, how) {
         page.reach(section);
-        if (how !== 'pointer') slide(track, item, how);
+        slide(track, item, how);
         wake(track, at);
       },
     });
@@ -449,6 +454,8 @@
         s.page.reach(s.eps.section);
         slide(tabs, item, how);
         clearTimeout(s.rest);
+        // A pointer paging the tabs, or resting on one, picks no season: a click or OK does.
+        if (how === 'pointer') return;
         s.rest = setTimeout(TV.safe(function () { choose(s, shown[at]); }), REST_MS);
       },
     });

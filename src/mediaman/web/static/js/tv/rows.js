@@ -152,6 +152,14 @@
   /* Sideways, the focus in the second slot. */
   function slide(state, at) { state.pager.shift((at - 1) * step(state)); }
 
+  /* A card a pointer focuses stays still unless part of it lies outside the stage, where its ring
+     would be cut or the arrow cover it: then the row moves just far enough to show it whole. */
+  function nudge(state, at) {
+    var size = step(state), left = at * size, right = left + CARD[state.wide ? 'wide' : 'poster'], x = state.pager.x;
+    if (left < x) state.pager.shift(left);
+    else if (right > x + WIDTH) state.pager.shift(right - WIDTH);
+  }
+
   function arrow(page, dir) {
     var button = element('button', 'tvr-pg ' + (dir < 0 ? 'tvr-pg-l' : 'tvr-pg-r'));
     button.setAttribute('type', 'button');
@@ -183,6 +191,7 @@
     state.at = at;
     state.awake = true;
     if (how !== 'pointer') { state.look = -1; slide(state, at); }
+    else nudge(state, at);
     live(state);
     more(state);
     if (state.opts.onFocus) state.opts.onFocus(item.mmCard, item, how);
