@@ -198,11 +198,12 @@
   };
   var NOTE_QUALITY = 'Original sends the picture as it is where the TV can play it, else converts it. Converted is smoother on weak Wi-Fi, up to 1080p. Changing quality restarts the picture where you are.';
   var NOTE_TOO_BIG = 'Too big to level the sound — turn off Reduce loud sounds for Original.';
+  var NOTE_NO_ORIGINAL = 'Original isn’t available for this file.';
   var CAST_URL = '/api/cast/stream';
   /* What a TV can be given, as rows of the quality menu; a Chromecast is never given the original. */
   var TV_ROWS = [
     { id: 'original', kind: 'original', label: 'Original', detail: 'As it is' },
-    { id: 'auto', kind: 'auto', label: 'Auto', detail: 'Up to 1080p' },
+    { id: 'auto', kind: 'auto', label: 'Automatic', detail: 'Up to 1080p' },
     { id: 'best', kind: 'convert', label: '1080p', detail: '8 Mbps', height: 1080, bitrate_kbps: 8000 },
     { id: 'medium', kind: 'convert', label: '720p', detail: '4 Mbps', height: 720, bitrate_kbps: 4000 },
     { id: 'low', kind: 'convert', label: '480p', detail: '1.5 Mbps', height: 480, bitrate_kbps: 1500 },
@@ -226,24 +227,9 @@
     too_many_streams: { text: 'You have too many videos playing. Close one and try again.', retry: true },
     rate_limited: { text: 'Too many tries. Wait a moment and try again.', retry: true },
     unplayable: { text: "This file can't play here. Plex can't play this file.", retry: false },
-    /* With a line, said as a card that offers another copy. */
-    unplayable_dolby_vision_5: {
-      text: "This file can't play here",
-      line: "Its picture (Dolby Vision Profile 5) can't play on this device, and Plex can't convert it. " +
-        'Get another copy removes this copy now and finds one without Dolby Vision, which arrives under Downloads.',
-      retry: false,
-    },
+    /* Said as a card that offers another copy. */
+    unplayable_dolby_vision_5: { text: "This file can't play here", retry: false, copy: true },
   };
-  /* What asking for another copy came to. */
-  var COPY_SAID = {
-    ok: 'This copy was removed. One without Dolby Vision is on its way and will be ready under Downloads.',
-    already_asked: 'Another copy is already on its way. It will be ready under Downloads.',
-    no_other_copy: 'No other copy found right now. Nothing changed.',
-    unreachable: "mediaman couldn't reach Radarr or Sonarr. Nothing changed. Try again in a moment.",
-    not_removed: "Radarr or Sonarr couldn't remove this copy, so nothing changed. Try again in a moment.",
-    removed_not_requested: "The old copy was removed but the new one couldn't be requested — try again.",
-  };
-  var COPY_LOST = 'No answer came back. The copy may still be on its way: look under Downloads in a moment.';
   /* Only a fault of the server's or of its answer is worth one more try. */
   var RETRY_STATUS = { 0: 1, 500: 1, 502: 1, 504: 1 };
 
@@ -636,6 +622,7 @@
     });
     if (away) addNote(els.qualityMenu, NOTE_QUALITY);
     else if (originalWhy === 'too_big_to_level') addNote(els.qualityMenu, NOTE_TOO_BIG);
+    else if (rows.length && !rows.some(function (r) { return r.kind === 'original'; })) addNote(els.qualityMenu, NOTE_NO_ORIGINAL);
     if (showHref) addAutoplayRow();
     showQuality();
     fadeEnds(list);
@@ -714,11 +701,14 @@
       btn.setAttribute('aria-checked', ticked && ticked.id === id ? 'true' : 'false');
       if (id === 'auto') btn.querySelector('.player-menu-side').textContent = auto && now ? rowText(now) : '';
     });
-    var res = now ? (now.height ? now.height + 'p' : now.label) : 'Auto';
+    var res = now ? (now.height ? now.height + 'p' : now.label) : 'Automatic';
     var before = '';
     var after = '';
-    if (auto && now) before = 'Auto · ';
-    else if (now && now.kind === 'original' && now.height) before = 'Original · ';
+    // A narrow pill shows the middle alone: the original is named there, its height after.
+    if (now && now.kind === 'original') {
+      res = 'Original';
+      if (now.height) after = ' · ' + now.height + 'p';
+    } else if (auto && now) before = 'Automatic · ';
     else if (now && now.label !== res) before = now.label + ' · ';
     else if (now) after = ' · ' + now.detail;
     els.qualityBtn.querySelector('[data-quality-before]').textContent = before;
@@ -1012,6 +1002,14 @@
     els.retry.hidden = !again || !!card;
     els.messageLine.hidden = !card;
     els.messageLine.textContent = card ? card.line : '';
+    /* A card that asks something is read to its end. */
+    els.messageLine.classList.toggle('player-card-line--full', !!card);
+    if (card && card.note) {
+      var note = document.createElement('span');
+      note.className = 'player-card-note';
+      note.textContent = card.note;
+      els.messageLine.appendChild(note);
+    }
     els.messageBack.hidden = els.retry.parentNode.hidden = !!card;
     els.messageActs.hidden = !card;
     els.messageActs.textContent = '';
@@ -1027,31 +1025,43 @@
     (card ? els.message : again ? els.retry : els.messageBack).focus();
   }
 
-  /* Radarr or Sonarr removes the title's file and is asked for a copy without Dolby Vision in its
-     place; what that came to is said on the card. */
-  var askingCopy = false;
-  function getAnotherCopy(e) {
-    if (askingCopy) return;
-    askingCopy = true;
-    var btn = e && e.currentTarget;
-    if (btn) btn.disabled = true;
+  /* A Dolby Vision Profile 5 file: another copy is offered, or said to be on its way already. */
+  function offerCopy() {
     var key = item.rating_key;
-    MM.api.post('/api/watch/another-copy/' + encodeURIComponent(key)).then(function () {
-      return COPY_SAID.ok;
-    }, function (err) {
-      if (copyLost(err)) return COPY_LOST;
-      return COPY_SAID[err.error] || MM.api.messageOf(err, "That didn't work. Try again.");
-    }).then(function (said) {
-      askingCopy = false;
-      if (btn) btn.disabled = false;
-      if (item.rating_key === key) els.messageLine.textContent = said;
+    MM.anotherCopy.coming(key).then(function (coming) {
+      if (item.rating_key !== key) return;
+      showCopy(coming ? MM.anotherCopy.COMING : null);
     });
   }
-  /* No answer, or none of the server's: the file may have gone and the copy been asked for. */
-  function copyLost(err) {
-    return !err || err.name === 'AbortError' || err.error === 'network_error' ||
-      (!COPY_SAID[err.error] && !(err.status >= 400 && err.status < 500));
+
+  /* The card of another copy: offered, or what asking for it came to. */
+  function showCopy(out) {
+    if (out && out.coming) {
+      showMessage(out.title, null, { line: out.line, acts: [['Open Downloads', openDownloads], ['Back', goBack]] });
+    } else if (!out || out.retry) {
+      showMessage(out ? out.title : START_ERRORS.unplayable_dolby_vision_5.text, null, {
+        line: out ? out.line : MM.anotherCopy.why('in this browser'),
+        note: out ? '' : MM.anotherCopy.NOTE,
+        acts: [[out ? 'Try again' : 'Get another copy', askCopy], ['Back', goBack]],
+      });
+    } else {
+      showMessage(out.title, null, { line: out.line, acts: [['Back', goBack]] });
+    }
   }
+
+  function askCopy(e) {
+    var key = item.rating_key;
+    var btn = e && e.currentTarget;
+    MM.anotherCopy.ask(key, item.title, function () {
+      if (!btn) return;
+      btn.disabled = true;
+      btn.textContent = 'Asking…';
+    }).then(function (out) {
+      if (out && item.rating_key === key) showCopy(out);
+    });
+  }
+
+  function openDownloads() { window.location.href = MM.anotherCopy.DOWNLOADS; }
 
   /* A choice of a message's, as [what it says, what it does]; the first stands out. */
   function addAct(act, n) {
@@ -1541,9 +1551,8 @@
           }
           starting = false;
           queuedPick = null;
-          if (known && known.line) {
-            showMessage(known.text, null, { line: known.line, acts: [['Get another copy', getAnotherCopy], ['Back', goBack]] });
-          } else showMessage(known ? known.text : MSG_FAILED, known && !known.retry ? null : retry);
+          if (known && known.copy) offerCopy();
+          else showMessage(known ? known.text : MSG_FAILED, known && !known.retry ? null : retry);
         });
     }
     return attempt(0);
@@ -5106,6 +5115,7 @@
   });
 
   var playHost = {
+    title: function () { return item.title; },
     what: function () {
       return {
         rating_key: String(item.rating_key),

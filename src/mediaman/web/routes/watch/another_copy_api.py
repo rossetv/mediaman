@@ -76,6 +76,9 @@ class _Copying:
     episode_ids: tuple[int, ...] = ()
 
 
+# Ends the History line of a copy asked for, after its title's rating key.
+_ASKED_MARK = "[dv-copy]"
+
 #: How long the file's removal lets another copy be asked for without the title in Plex, which
 #: may let go of it with its file.
 _REMOVED_FOR = timedelta(days=14)
@@ -243,7 +246,7 @@ def _note_removed(
         )
 
 
-def _record(conn: sqlite3.Connection, username: str, copying: _Copying) -> None:
+def _record(conn: sqlite3.Connection, username: str, rating_key: str, copying: _Copying) -> None:
     try:
         row = conn.execute(
             "SELECT tmdb_id FROM media_items WHERE id = ?", (copying.media_id,)
@@ -259,7 +262,8 @@ def _record(conn: sqlite3.Connection, username: str, copying: _Copying) -> None:
             conn,
             copying.media_id,
             "downloaded",
-            f"Asked for a copy of '{copying.name}' without Dolby Vision by {username}",
+            f"Asked for a copy of '{copying.name}' without Dolby Vision by {username}"
+            f" [rk:{rating_key}] {_ASKED_MARK}",
             actor=username,
         )
 
@@ -322,6 +326,31 @@ def _choose(
             chosen.append((found.guid, found.indexer_id, mine))
         covered.update(mine)
     return chosen
+
+
+@router.get("/api/watch/another-copy/{rating_key}")
+def another_copy_state(
+    request: Request, rating_key: str, username: str = Depends(get_current_user)
+) -> Response:
+    """Whether a copy without Dolby Vision was asked for of the title lately, so that one whose
+    picture still cannot play says it is on its way rather than offer to remove it again."""
+    if not _valid_key(rating_key):
+        return respond_err("not_found", status=404)
+    since = (now_utc() - _REMOVED_FOR).isoformat()
+    try:
+        row = (
+            get_db()
+            .execute(
+                "SELECT 1 FROM audit_log WHERE action = 'downloaded' AND created_at >= ?"
+                " AND detail LIKE ? LIMIT 1",
+                (since, f"%[rk:{rating_key}] {_ASKED_MARK}"),
+            )
+            .fetchone()
+        )
+    except sqlite3.Error:
+        logger.warning("watch.another_copy: History could not be read", exc_info=True)
+        row = None
+    return respond_ok({"on_its_way": row is not None})
 
 
 @router.post("/api/watch/another-copy/{rating_key}")
@@ -399,7 +428,7 @@ def get_another_copy(
                 logger.warning("watch.another_copy: the copy could not be asked for", exc_info=True)
                 _let_go([(service, i) for _, _, rest in chosen[asked:] for i in rest])
                 if asked:
-                    _record(conn, username, copying)
+                    _record(conn, username, rating_key, copying)
                 removed = file is not None or before is not None
                 error = "removed_not_requested" if removed else "unreachable"
                 return respond_err(error, status=502)
@@ -407,6 +436,6 @@ def get_another_copy(
             logger.warning(
                 "watch.another_copy: the copy was asked for without an answer", exc_info=True
             )
-    _record(conn, username, copying)
+    _record(conn, username, rating_key, copying)
     watch_catalog.invalidate()
     return respond_ok({"asked": len(chosen)})

@@ -397,3 +397,22 @@ def test_a_file_one_of_whose_episodes_is_on_its_way_already_is_left(alice, arr):
 
     assert _ask(alice, "201").json()["error"] == "already_asked"
     assert arr.done == []
+
+
+def _on_its_way(client, key="401"):
+    resp = client.get(f"/api/watch/another-copy/{key}")
+    assert resp.status_code == 200, resp.text
+    return resp.json()["on_its_way"]
+
+
+def test_a_copy_is_said_to_be_on_its_way_only_once_it_was_asked_for(alice, arr):
+    assert _on_its_way(alice) is False
+    arr.grab_fails = SafeHTTPError(400, "no", "http://radarr.test/api/v3/release")
+    _ask(alice)
+    # The file went, but no copy is coming: another may still be asked for.
+    assert _on_its_way(alice) is False
+    arr.grab_fails = None
+    _ask(alice)
+
+    assert _on_its_way(alice) is True
+    assert _on_its_way(alice, "402") is False

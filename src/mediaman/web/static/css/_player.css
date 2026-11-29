@@ -728,6 +728,9 @@
   font-size: 14px;
   color: var(--t2);
 }
+.player-card-line--full { display: block; -webkit-line-clamp: none; }
+/* What a card's button does, under what it says. */
+.player-card-note { display: block; margin-top: 6px; font-size: 13px; color: var(--t3); }
 /* The picture of what follows, to the edges of its card. */
 .player-still {
   width: calc(100% + 2 * var(--card-x));
@@ -927,6 +930,8 @@
   .player:not(.is-away):has(.player-bubble:not([hidden], .is-leaving), .player-upnext:not([hidden], .is-leaving), .player-rate:not([hidden], .is-leaving, .player-rate--beside)) .player-chapters { visibility: hidden; }
   .player:not(.is-away):has(.player-bubble:not([hidden], .is-leaving), .player-upnext:not([hidden], .is-leaving), .player-rate:not([hidden], .is-leaving, .player-rate--beside)) .player-chapters .player-pill { color: transparent; }
   .player:not(.is-away):has(.player-bubble:not([hidden], .is-leaving), .player-upnext:not([hidden], .is-leaving), .player-rate:not([hidden], .is-leaving, .player-rate--beside)) .player-chapters .player-pill::before { opacity: 0; }
+  /* It shows through any menu or sheet laid over it: it goes while one is open. */
+  .player:has(.player-menu:not([hidden], [data-chapter-menu]), .player-av:not([hidden]), [aria-haspopup="dialog"][aria-expanded="true"]) .player-chapters { visibility: hidden; }
   .player-chapter-name { display: inline; max-width: min(200px, calc(100vw - 250px)); }
   .player-skip { right: 12px; bottom: calc(var(--player-foot) + 88px); padding: 0 14px; font-size: 14px; }
   .player-chapters .player-menu {

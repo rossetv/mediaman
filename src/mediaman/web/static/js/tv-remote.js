@@ -70,7 +70,7 @@
   /* A Chromecast is never sent the original: mediaman cannot know what it plays. */
   var QUALITIES = [
     ['original', 'Original', 'As it is, where the TV plays it'],
-    ['auto', 'Auto', 'Converted, smoother on weak Wi-Fi'],
+    ['auto', 'Automatic', 'Converted, smoother on weak Wi-Fi'],
     ['best', '1080p', '8 Mbps'],
     ['medium', '720p', '4 Mbps'],
     ['low', '480p', '1.5 Mbps'],
@@ -85,8 +85,7 @@
     rate_limited: 'Too many tries. Wait a minute.',
     not_set_up: 'Plex isn’t set up.',
     unplayable: 'Plex can’t play this file.',
-    unplayable_dolby_vision_5: 'Its picture (Dolby Vision Profile 5) can’t play on the TV, and Plex can’t convert it. ' +
-      'Get another copy removes this copy now and finds one without Dolby Vision, which arrives under Downloads.',
+    unplayable_dolby_vision_5: 'Its Dolby Vision picture can’t play on the TV, and Plex can’t convert it.',
   };
   // What no try can mend: no Try again is offered for it.
   var FOR_GOOD = { unplayable: 1, unplayable_dolby_vision_5: 1 };
@@ -104,17 +103,8 @@
     not_found: 'It is no longer in the library.',
     not_set_up: 'Plex isn’t set up.',
     unplayable: 'This file can’t play here. Plex can’t play this file.',
-    unplayable_dolby_vision_5: 'This file can’t play here: its picture (Dolby Vision Profile 5) can’t play on this device, ' +
-      'and Plex can’t convert it. Get another copy removes this copy now and finds one without Dolby Vision, which arrives under Downloads.',
+    unplayable_dolby_vision_5: 'Its Dolby Vision picture can’t play on the TV, and Plex can’t convert it.',
   };
-  var COPY_SAID = {
-    already_asked: 'Another copy is already on its way. It will be ready under Downloads.',
-    no_other_copy: 'No other copy found right now. Nothing changed.',
-    unreachable: 'mediaman couldn’t reach Radarr or Sonarr. Nothing changed. Try again in a moment.',
-    not_removed: 'Radarr or Sonarr couldn’t remove this copy, so nothing changed. Try again in a moment.',
-    removed_not_requested: 'The old copy was removed but the new one couldn’t be requested — try again.',
-  };
-  var COPY_LOST = 'No answer came back. The copy may still be on its way: look under Downloads in a moment.';
   var STILL_S = 600; // that a question waits
   // Why a TV is no longer the person's, as a 410 says.
   var UNPAIRED = ['removed', 'left', 'account'];
@@ -140,7 +130,7 @@
     bring: $('[data-bring]'), bringIco: $('[data-bring-ico]'), bringText: $('[data-bring-text]'),
     playOn: $('[data-play-on]'), chipDot: $('[data-chip-dot]'), chipIco: $('[data-chip-ico]'), chipName: $('[data-chip-name]'),
     stop: $('[data-stop]'), sess: $('[data-sess]'), card: $('[data-card]'), keysEp: $('[data-keys-ep]'),
-    cardTitle: $('[data-card-title]'), cardLine: $('[data-card-line]'), cardActions: $('[data-card-actions]'), cardLink: $('[data-card-link]'),
+    cardTitle: $('[data-card-title]'), cardLine: $('[data-card-line]'), cardNote: $('[data-card-note]'), cardActions: $('[data-card-actions]'), cardLink: $('[data-card-link]'),
     cardNext: $('[data-card-next]'), cardPic: $('[data-card-pic]'), cardWhat: $('[data-card-what]'), cardWhen: $('[data-card-when]'),
     status: $('[data-status]'), po: $('[data-po]'), poVeil: $('[data-po-veil]'), poTitle: $('[data-po-title]'),
     poList: $('[data-po-list]'), poNote: $('[data-po-note]'), poGroup: $('[data-po-group]'), poKeys: $('[data-po-keys]'),
@@ -683,33 +673,65 @@
   function refuse(err, key) {
     if (sentTo(err)) { away(sentTo(err)); return; }
     if (isGone(err)) { lostTv(err); render(); return; }
-    if (key && err.error === 'unplayable_dolby_vision_5') {
-      global.UIFeedback.toast(refusal(err), { variant: 'error', action: { label: 'Get another copy', onClick: function () { anotherCopy(key); } } });
-    } else if (SILENT.indexOf(err.error) === -1) global.UIFeedback.error(refusal(err));
+    if (key && err.error === 'unplayable_dolby_vision_5') refusedCopy(key);
+    else if (SILENT.indexOf(err.error) === -1) global.UIFeedback.error(refusal(err));
     tick();
   }
 
-  /* Radarr or Sonarr removes the title's file and is asked for a copy without Dolby Vision in its place. */
-  var askingCopy = false;
-  function anotherCopy(key, btn) {
-    if (askingCopy) return;
-    askingCopy = true;
-    if (btn) btn.disabled = true;
-    MM.api.post('/api/watch/another-copy/' + encodeURIComponent(key)).then(function () {
-      return 'This copy was removed. One without Dolby Vision is on its way and will be ready under Downloads.';
-    }, function (err) {
-      if (copyLost(err)) return COPY_LOST;
-      return COPY_SAID[err.error] || MM.api.messageOf(err, 'That didn’t work. Try again.');
-    }).then(function (said) {
-      askingCopy = false;
-      if (btn) btn.disabled = false;
-      say(said);
+  /* ── another copy of a Dolby Vision Profile 5 file ── */
+
+  var copies = {}; // by title: {asking, out} — what asking for another copy came to
+  function copyOf(key) {
+    if (!copies[key]) {
+      var c = copies[key] = { asking: false, out: null };
+      MM.anotherCopy.coming(key).then(function (coming) {
+        if (coming && !c.out) { c.out = MM.anotherCopy.COMING; render(); }
+      });
+    }
+    return copies[key];
+  }
+  function titleOf(p) { return p ? (episode(p) ? p.title + ' ' + code(p) : p.title) : ''; }
+  /* What asking came to is said on the card; *told*, as a toast besides, where there is none. */
+  function askCopy(key, title, told) {
+    var c = copyOf(key);
+    MM.anotherCopy.ask(key, title, function () { c.asking = true; render(); }).then(function (out) {
+      c.asking = false;
+      if (out) c.out = out;
+      if (out && told) say(out.title + '. ' + out.line);
+      render();
     });
   }
-  /* No answer, or none of the server's: the file may have gone and the copy been asked for. */
-  function copyLost(err) {
-    return !err || err.name === 'AbortError' || err.error === 'network_error' ||
-      (!COPY_SAID[err.error] && !(err.status >= 400 && err.status < 500));
+  /* A press refused for the title *key*: said in a toast that fixes it, or that a copy is coming. */
+  function refusedCopy(key) {
+    var p = about();
+    var title = p && p.rating_key === key ? titleOf(p) : 'This title';
+    var c = copyOf(key);
+    MM.anotherCopy.coming(key).then(function (coming) {
+      if (coming || (c.out && c.out.coming)) {
+        say(MM.anotherCopy.COMING.title + ' of ' + title + '. ' + MM.anotherCopy.COMING.line);
+        return;
+      }
+      global.UIFeedback.toast(title + ' can’t play on ' + name() + ' (Dolby Vision).', {
+        variant: 'error', action: { label: 'Fix…', onClick: function () { askCopy(key, title, true); } } });
+    });
+  }
+  function openDownloads() { global.location.href = MM.anotherCopy.DOWNLOADS; }
+  /* The card of a play that failed for its Dolby Vision picture. */
+  function copyCard(p, n, here) {
+    var c = copyOf(p.rating_key);
+    var out = c.out;
+    if (out && out.coming) {
+      return { key: 'copy-on' + p.rating_key + out.title, title: out.title, line: out.line, ask: true,
+        acts: [['Open Downloads', openDownloads], here] };
+    }
+    var label = c.asking ? 'Asking…' : out ? 'Try again' : 'Get another copy';
+    var offered = !out || out.retry;
+    return { key: 'copy' + p.rating_key + label + (out ? out.title + out.line : ''), ask: true,
+      title: out ? out.title : 'This can’t play on ' + n,
+      line: out ? out.line : MM.anotherCopy.why('on ' + n) + ' Your place is kept.',
+      note: out ? '' : MM.anotherCopy.NOTE,
+      // Watching here comes first: the button that deletes is never the one pressed by the way.
+      acts: [here].concat(offered ? [[label, function () { askCopy(p.rating_key, titleOf(p)); }, c.asking]] : []) };
   }
 
   /* A press the TV refused: said on the open card, under what plays, else as any refusal. */
@@ -942,6 +964,7 @@
           { rating_key: what().rating_key, position_s: what().position_s });
       },
       on: function () { return !play() || ['ended', 'failed'].indexOf(play().state) !== -1 ? null : isCast() ? CAST : 'tv-' + tv.id; },
+      title: function () { return titleOf(about()); },
       self: function () {
         var phone = device();
         return {
@@ -1481,11 +1504,11 @@
     if (!p || leaving || isOff() || isLost()) return null;
     // A press that was just made is being carried out.
     if (busy()) return null;
+    if (p.state === 'failed' && p.error === 'unplayable_dolby_vision_5') return copyCard(p, n, here);
     if (p.state === 'failed') {
       return { key: 'failed' + p.error, title: 'This can’t play on ' + n, ask: true,
         line: (FAILED[p.error] || FAILED.tv) + ' Your place is kept.',
-        acts: (p.error === 'unplayable_dolby_vision_5' ? [['Get another copy', function (e) { anotherCopy(p.rating_key, e.currentTarget); }]]
-          : FOR_GOOD[p.error] ? [] : [['Try again', function () { start({ kind: 'again' }); }]]).concat([here]) };
+        acts: (FOR_GOOD[p.error] ? [] : [['Try again', function () { start({ kind: 'again' }); }]]).concat([here]) };
     }
     if (p.state === 'still') {
       var mins = p.still_in_s == null ? 10 : Math.max(1, Math.ceil(p.still_in_s / 60));
@@ -1576,6 +1599,8 @@
     }
     MM.dom.setText(els.cardTitle, card.title);
     MM.dom.setText(els.cardLine, card.line);
+    MM.dom.setText(els.cardNote, card.note || '');
+    setHidden(els.cardNote, !card.note);
     if (key === cardKey) return;
     var refocus = els.card.contains(document.activeElement);
     cardKey = key;
@@ -1595,7 +1620,11 @@
       if (nx.season != null && nx.rating_key) els.cardPic.src = '/api/watch/thumb/' + encodeURIComponent(nx.rating_key);
     }
     els.cardActions.textContent = '';
-    card.acts.forEach(function (a, i) { els.cardActions.appendChild(act(a[0], a[1], i, card.upnext)); });
+    card.acts.forEach(function (a, i) {
+      var btn = act(a[0], a[1], i, card.upnext);
+      btn.disabled = !!a[2];
+      els.cardActions.appendChild(btn);
+    });
     if (card.upnext) countDown(p);
     linkFn = card.link ? card.link[1] : null;
     setHidden(els.cardLink, !card.link);
@@ -1647,7 +1676,7 @@
         // Null once the stream has started without its video as it is.
         var side = q[2];
         if (on && q[0] === 'original' && what.copied === null) {
-          side = what.original_why === 'too_big_to_level' ? 'Too big to level the sound — turn off Reduce loud sounds for Original' : 'Converted for this TV';
+          side = what.original_why === 'too_big_to_level' ? 'Too big to level — turn off Reduce loud sounds' : 'Converted for this TV';
         }
         return [q[1], side, on, function () { if (!on && steers) start({ kind: 'quality', quality: q[0] }); }];
       });
