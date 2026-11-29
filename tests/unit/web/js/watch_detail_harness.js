@@ -4155,9 +4155,10 @@ scenarios.pullToClose = async () => {
       const grab = p.q('.ttl__grab');
       const send = (type, y, t) => (grab.listeners[type] || []).forEach((fn) => fn({ type, pointerId: 1, button: 0, clientY: 100 + y, timeStamp: t, target: grab, currentTarget: grab }));
       send('pointerdown', 0, 0);
+      (o.path || []).forEach((m) => send('pointermove', m[0], m[1]));
       send('pointermove', o.grab[0], o.grab[1]);
       moved = sheet.style.transform;
-      send('pointerup', o.grab[0], o.grab[1]);
+      send('pointerup', o.grab[0], o.grab[1] + (o.rest || 0));
     } else {
       const at = p.q('.ttl__head');
       const touch = (type, y) => {
@@ -4172,8 +4173,10 @@ scenarios.pullToClose = async () => {
       touch('touchend', 400);
     }
     const left = sheet.style.transform;
+    const pace = sheet.style['--pull-ms'] || '';
+    const ease = sheet.style['--pull-ease'] || '';
     await settle();
-    const out = { kept, moved, left, open: p.loc.hash !== '', leaving: root.classList.contains('is-leaving') };
+    const out = { kept, moved, left, pace, ease, open: p.loc.hash !== '', leaving: root.classList.contains('is-leaving') };
     p.tick();
     out.after = sheet.style.transform;
     return out;
@@ -4184,6 +4187,8 @@ scenarios.pullToClose = async () => {
     short: await run({ grab: [60, 600] }),
     flick: await run({ grab: [60, 50] }),
     far: await run({ grab: [300, 900] }),
+    slowThenFlick: await run({ path: [[10, 400], [20, 800], [30, 1200], [40, 1260]], grab: [90, 1300] }),
+    stopped: await run({ path: [[10, 400], [20, 800], [30, 1200], [40, 1260]], grab: [90, 1300], rest: 300 }),
     wide: await run({ grab: [300, 900], wide: true }),
     grabScrolled: await run({ grab: [300, 900], scrolled: 40 }),
   };

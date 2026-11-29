@@ -23,6 +23,7 @@ import bcrypt
 from mediaman.core.time import now_iso
 from mediaman.scanner.repository.watch_credit import keep_credited_plays
 from mediaman.services.avatars import files as avatar_files
+from mediaman.services.cast.tickets import get_ticket_store
 from mediaman.web.auth._password_hash_helpers import (
     BCRYPT_ROUNDS,
     _LastUser,
@@ -445,6 +446,7 @@ def delete_user(
                 )
     except _LastUser:
         return False
+    get_ticket_store().drop_user(target_username)
     if photo is not None:
         avatar_files.remove(avatar_files.folder(conn), photo)
     # Best-effort cleanup of any reauth tickets the deleted user held —

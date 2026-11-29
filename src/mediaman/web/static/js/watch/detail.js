@@ -592,7 +592,8 @@
       lockPage(false);
     }
     root.classList.add(aside ? 'is-aside' : 'is-leaving');
-    leaving = afterAnimation(sheet, aside ? core.tokenMs('--dur-slow', 250) : core.tokenMs('--dur', 200), function () {
+    var flicked = parseFloat(sheet.style.getPropertyValue('--pull-ms'));
+    leaving = afterAnimation(sheet, aside ? core.tokenMs('--dur-slow', 250) : flicked || core.tokenMs('--dur', 200), function () {
       leaving = null;
       if (isOpen) return;
       // Set here, where it costs nothing, not where a page is drawn.
@@ -4338,6 +4339,8 @@
 
   function unpull() {
     sheet.style.transform = '';
+    sheet.style.removeProperty('--pull-ms');
+    sheet.style.removeProperty('--pull-ease');
     if (dim) dim.style.opacity = '';
   }
 
