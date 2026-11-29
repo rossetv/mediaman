@@ -529,6 +529,18 @@
     MM.dom.setText(askBox.querySelector('[data-ask-who]'), !who ? '' : (who === me ? 'You’re' : who + ' is') + ' watching on ' + asker.name);
   }
 
+  /* A phone's keyboard covers the window's foot, not the page's: the box stands above it. */
+  function fitAsk() {
+    var seen = window.visualViewport;
+    if (!askBox || !seen) return;
+    var covered = Math.max(0, Math.round(window.innerHeight - seen.height - seen.offsetTop));
+    askBox.style.setProperty('--kbd', covered + 'px');
+    askBox.classList.toggle('is-kbd', covered > 0);
+  }
+  if (askBox && window.visualViewport) {
+    ['resize', 'scroll'].forEach(function (type) { window.visualViewport.addEventListener(type, fitAsk); });
+  }
+
   /* The words go to the TV once typing rests, one request at a time, the newest last. */
   function sendWords() {
     if (typeSending || !asker || !askText) return;

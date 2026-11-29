@@ -56,6 +56,8 @@ class Node {
     this.listeners = {};
     this.style = {};
     Object.defineProperty(this.style, 'setProperty', { writable: true, value(k, v) { this[k] = v; } });
+    Object.defineProperty(this.style, 'getPropertyValue', { writable: true, value(k) { return this[k] || ''; } });
+    Object.defineProperty(this.style, 'removeProperty', { writable: true, value(k) { delete this[k]; } });
     this._text = '';
     this.inert = false;
   }

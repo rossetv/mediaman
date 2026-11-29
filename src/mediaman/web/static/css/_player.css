@@ -1476,7 +1476,8 @@
   .player-av-col { min-height: auto; }
   .player-av-col + .player-av-col { margin-top: 6px; padding-left: 0; border-left: 0; }
   .player-av-col > .player-menu-title { display: block; padding: 10px 12px 4px; }
-  .player-av-row { min-height: 56px; }
+  .player-av-row { min-height: 48px; }
+  .player-av-row:has(> .player-av-text > .player-av-sub) { min-height: 56px; }
   .player-av-foot { margin-top: 8px; }
 }
 @keyframes player-av-up { from { transform: translateY(100%); } }
@@ -1522,7 +1523,7 @@
   .player-av-col { min-height: auto; }
   .player-av-col + .player-av-col { margin-top: 4px; padding-left: 0; border-left: 0; }
   .player-av-col > .player-menu-title { display: block; padding: 8px 12px 2px; }
-  .player-av-row { min-height: 48px; padding-block: 4px; }
+  .player-av-row, .player-av-row:has(> .player-av-text > .player-av-sub) { min-height: 48px; padding-block: 4px; }
   .player-av-foot { margin-top: 4px; }
   .player .player-av.is-leaving, .tv-rem .player-av.is-leaving { animation: player-av-out var(--dur) var(--ease-exit) forwards; pointer-events: none; }
   .player-av-veil.is-leaving { animation: tv-fade-out var(--dur) var(--ease-exit) forwards; pointer-events: none; }

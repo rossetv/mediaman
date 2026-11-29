@@ -305,7 +305,7 @@ html.has-tv-remote { overflow: hidden; }
   z-index: calc(var(--z-nav) - 1);
   left: 0;
   right: 0;
-  bottom: max(16px, env(safe-area-inset-bottom));
+  bottom: calc(max(16px, env(safe-area-inset-bottom)) + var(--kbd, 0px));
   width: min(760px, calc(100% - 32px));
   margin-inline: auto;
   display: flex;
@@ -482,6 +482,8 @@ html.has-tv-remote .tv-mini { opacity: 0; }
 }
 /* Over the small bar, where both show. */
 html.has-tv-mini .tv-ask { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 74px); }
+/* The keyboard is over the small bar, so the box stands on the keyboard. */
+html.has-tv-mini .tv-ask.is-kbd { bottom: calc(16px + var(--kbd)); }
 .tv-ask__head { display: flex; align-items: center; gap: 10px; }
 .tv-ask__ico { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 9px; background: var(--g-s3); color: var(--g-accent-text); }
 .tv-ask__ico .ico { width: 18px; height: 18px; }

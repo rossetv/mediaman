@@ -1989,6 +1989,22 @@ def test_on_a_phone_the_sheet_at_its_top_pulled_down_far_or_flicked_closes_from_
         assert (out[way]["open"], out[way]["leaving"], out[way]["after"]) == (False, True, ""), way
 
 
+def test_a_slow_pull_ending_in_a_flick_closes_and_one_that_stopped_before_it_was_let_go_does_not() -> (
+    None
+):
+    out = _run("pullToClose")
+    assert (out["slowThenFlick"]["open"], out["slowThenFlick"]["leaving"]) == (False, True)
+    assert (out["stopped"]["open"], out["stopped"]["leaving"]) == (True, False)
+
+
+def test_a_flicked_sheet_carries_on_down_at_the_pace_it_was_let_go_with() -> None:
+    out = _run("pullToClose")
+    fast = int(out["slowThenFlick"]["pace"].removesuffix("ms"))
+    far = int(out["far"]["pace"].removesuffix("ms"))
+    assert 90 <= fast <= 200 and 90 <= far <= 200
+    assert out["short"]["pace"] == "" and out["stopped"]["pace"] == ""
+
+
 def test_a_sheet_scrolled_down_pulled_short_or_on_a_wide_screen_stays_open_and_goes_back() -> None:
     out = _run("pullToClose")
     assert out["scrolled"]["kept"] == [False, False, False]
