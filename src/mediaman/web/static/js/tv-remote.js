@@ -1647,7 +1647,7 @@
   /* ── audio and subtitles ── */
 
   var avWrap = $('[data-av]');
-  var chooser = MM.tracks ? MM.tracks.create({ wraps: [avWrap], opening: openTracks, closed: underTracks, pick: pickTracks }) : null;
+  var chooser = MM.tracks ? MM.tracks.create({ wraps: [avWrap], opening: openTracks, closed: underTracks, pick: pickTracks, loud: pickLoud }) : null;
 
   /* While it is open what is under it is out of reach, as under the remote's menus. */
   function underTracks(open) {
@@ -1672,7 +1672,7 @@
 
   function heardKept(key, data) {
     if (!data || typeof data.remembered !== 'boolean') return false;
-    keptFor[key] = { remembered: data.remembered, subtitle: data.remembered_subtitle_choice || null, defaults: data.defaults || (keptFor[key] || {}).defaults || null };
+    keptFor[key] = { remembered: data.remembered, subtitle: data.remembered_subtitle_choice || null, defaults: data.defaults || (keptFor[key] || {}).defaults || null, loud: data.reduce_loud };
     return true;
   }
 
@@ -1682,6 +1682,7 @@
       audio: p.audio || null, subtitle: p.subtitle && p.subtitle !== 'off' ? p.subtitle : null,
       audio_tracks: p.audio_tracks || [], subtitle_tracks: p.subtitle_tracks || [],
       remembered: !!kept.remembered, defaults: kept.defaults || null,
+      loud: typeof kept.loud === 'boolean' ? { on: kept.loud } : null,
       title: p.title, series: episode(p), on: name(),
     }, change || {});
   }
@@ -1701,6 +1702,23 @@
   /* Kept for the title, then the TV or Chromecast starts the picture again where it is, with what
      the server says now plays for the person. Only a change to tracks it cannot play goes back to
      what was; on any other failure the choice stays, for the next start. */
+  var LOUD_UNSAVED = 'Couldn’t change Reduce loud sounds. Try again.';
+
+  /* The server levels the sound of the stream it starts, and starts the TV's again itself. */
+  function pickLoud(on) {
+    var p = play();
+    var kept = p && keptFor[String(p.rating_key)];
+    if (!kept) return;
+    var was = kept.loud;
+    kept.loud = on;
+    showTracks(p, canSteer());
+    MM.api.put('/api/account/playback', { reduce_loud: on }).then(null, function () {
+      kept.loud = was;
+      showTracks(play(), canSteer());
+      global.UIFeedback.error(LOUD_UNSAVED);
+    });
+  }
+
   function pickTracks(change) {
     var p = play();
     if (!p || !canSteer()) return;
