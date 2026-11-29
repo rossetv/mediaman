@@ -447,6 +447,7 @@
   /* ── the poll ── */
 
   var loop = 0, pollTimer = null, polling = false, again = false, polledAt = 0;
+  var forgot = false;        // the sorts the poll was told to forget are forgotten, and not yet said
   var lastDone = 0, active = false;
 
   function heard() {
@@ -472,6 +473,7 @@
     if (!token || polling) return;
     var mine = loop;
     var data = { ack: lastDone, active: active, decodes: decodes() };
+    if (forgot) data.forgot = true;
     if (play && play.url && loaded === play.play_id) try { data.report = report(); } catch (e) { /* Nothing to report. */ }
     else if (letGo && letGo.held && letGo.report) data.report = letGo.report;
     active = false;
@@ -488,6 +490,7 @@
         return;
       }
       var wasAway = now() - heardAt > LOST_AFTER;
+      if (data.forgot) forgot = false;
       heard();
       // First, so that nothing a TV's browser throws below ends the polling.
       pollSoon(again ? 500 : got.poll_ms || 3000);
@@ -529,8 +532,13 @@
 
   function take(got, wasAway) {
     me = { name: got.name, owner: got.owner, people: got.people || [], avatars: got.avatars || {}, viewer: got.viewer || null };
-    // Original was picked for this TV: every sort is tried as it is again.
-    if (got.forget_failed) remember(KEPT_FAILED, null);
+    // Original was picked for this TV: the sort it names, or every sort, is tried as it is
+    // again, and the next poll says it was forgotten.
+    if (got.forget_failed) {
+      var kind = got.forget_failed;
+      keepFailures(kind === true ? [] : keptFailures().filter(function (entry) { return entry.split('@')[0] !== kind; }));
+      forgot = true;
+    }
     if (mode === 'boot') mode = 'idle';
     if (letGo) got = stillLetGo(got);
     var was = play;

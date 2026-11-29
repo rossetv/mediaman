@@ -2490,9 +2490,44 @@ def test_original_picked_while_the_tv_is_idle_has_it_forget_the_sorts_it_kept_as
     tv.poll(decodes=failed)
     _command(amy, home, "quality", quality="original")
 
-    # Still told until the TV says it keeps none; what it says till then is not taken.
+    # Still told until the TV says it forgot; what it says till then is not taken.
     assert tv.poll(decodes=failed)["forget_failed"] is True
     _play(amy, home)
     answer = tv.poll(decodes=failed)
     assert (answer["forget_failed"], answer["play"]["copied"]) == (True, "hevc")
-    assert tv.poll(decodes={"hevc_ts": True})["forget_failed"] is False
+    assert tv.poll(decodes={"hevc_ts": True}, forgot=True)["forget_failed"] is False
+
+
+def _picked_with_hevc_failing(tv, home, amy, more_failed=()) -> dict:
+    """Amy's HEVC title plays converted, the TV having kept HEVC as failing; Original is picked."""
+    failed = {"hevc_ts": True, "failed": ["hevc", *more_failed]}
+    tv.poll(decodes=failed)
+    _play(amy, home)
+    tv.poll("playing", 30, decodes=failed)
+    assert tv.poll(decodes=failed)["play"]["copied"] is None
+    assert _command(amy, home, "quality", quality="original").status_code == 200
+    return failed
+
+
+def test_an_original_picked_that_fails_at_once_plays_converted_and_is_not_tried_again(
+    tv, home, amy, hevc
+):
+    failed = _picked_with_hevc_failing(tv, home, amy)
+    assert tv.poll()["play"]["copied"] == "hevc"
+
+    # It fails before the TV has said it forgot: the failure is of now.
+    assert tv.ask("again", decodes=failed).status_code == 200
+
+    assert tv.poll(decodes=failed)["play"]["copied"] is None
+    assert tv.ask("again", decodes=failed).status_code == 200
+    assert tv.poll(decodes=failed)["play"]["copied"] is None
+
+
+def test_picking_original_has_the_tv_forget_only_the_sort_of_what_plays(tv, home, amy, hevc):
+    _picked_with_hevc_failing(tv, home, amy, more_failed=["h264"])
+
+    assert tv.poll(decodes={"hevc_ts": True, "failed": ["hevc", "h264"]})["forget_failed"] == "hevc"
+    answer = tv.poll(decodes={"hevc_ts": True, "failed": ["h264"]}, forgot=True)
+    assert answer["forget_failed"] is False
+    held = players.get_players().decodes(tv_routes.hash_token(tv.token))
+    assert held is not None and held.failed == frozenset({"h264"})
