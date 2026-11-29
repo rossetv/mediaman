@@ -87,7 +87,9 @@
     var track = element('div', 'tv-sr-track');
     box.appendChild(track);
     TV.focus.row(track, {
-      onFocus: function (item, at) {
+      onFocus: function (item, at, how) {
+        // A row or a page moved under a pointer would bring something else under it.
+        if (how === 'pointer') return;
         var x = -Math.max(0, at - 2) * CARD_PX;
         track.style.webkitTransform = track.style.transform = 'translateX(' + x + 'px)';
         lift(s, box);
@@ -332,7 +334,7 @@
     var right = s.right = side.appendChild(element('div', 'tv-s-results'));
     phone(s, false);
     s.note = right.appendChild(element('p', 'tv-s-note'));
-    s.askRow = TV.focus.row(right.appendChild(element('div', 'tv-ask-row')), { onFocus: function () { lift(s, s.askRow); } });
+    s.askRow = TV.focus.row(right.appendChild(element('div', 'tv-ask-row')), { onFocus: function (item, at, how) { if (how !== 'pointer') lift(s, s.askRow); } });
     var ask = s.ask = s.askRow.appendChild(element('button', 'tv-ask'));
     ask.setAttribute('type', 'button');
     ask.setAttribute('data-f', '');

@@ -235,12 +235,9 @@
       for (; node && node !== box; node = node.parentNode) if (node.mmItem) return node.mmItem;
       return null;
     }
-    // Hover is focus, as everywhere on the TV; a pointer that has not moved moves nothing.
-    var pointedAt = '';
+    // Hover is focus, as everywhere on the TV; a pointer that has not gone anywhere moves nothing.
     box.onmousemove = function (e) {
-      var where = e.clientX + ' ' + e.clientY;
-      if (where === pointedAt) return;
-      pointedAt = where;
+      if (window.MMTV && !window.MMTV.moved(e)) return;
       var item = itemAt(e.target);
       if (!item || (item.col === col && item.row === columns[col].row)) return;
       col = item.col;

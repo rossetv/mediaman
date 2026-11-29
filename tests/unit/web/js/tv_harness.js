@@ -681,6 +681,7 @@ const APP = {
   async pointer() {
     const t = await opened();
     const node = (id) => t.appDoc.getElementById(id);
+    t.hover(t.appDoc.body, 400, 100);
     t.hover(node('h3'), 100, 100);
     const hovered = t.focused();
     t.key(LEFT);
@@ -688,7 +689,7 @@ const APP = {
     // The page moved under a pointer that lay still.
     t.hover(node('h3'), 100, 100);
     const still = t.focused();
-    t.hover(node('h3'), 101, 100);
+    t.hover(node('h3'), 130, 100);
     const moved = t.focused();
     t.wheelApp(120);
     await t.step(20);
@@ -1142,6 +1143,9 @@ async function panelOpen(more, viewer) {
   return t;
 }
 
+// A motion remote held still: up to 5 px either way, all the time.
+const DRIFT = [0, 1, 3, 5, 2, 4, 0, -2, -5, -3, -1, -4];
+
 const PLAYER = {
   async controls() {
     const full = await inApp({ next: NEXT });
@@ -1448,6 +1452,7 @@ const HOME = {
     await t.step(20);
     t.key(DOWN);
     await t.step(20);
+    t.hover(t.appDoc.body, 900, 300);
     t.hover(t.appDoc.getElementById('tva-home'), 500, 40);
     t.key(OK);
     await t.step(50);
@@ -1545,7 +1550,7 @@ const scenarios = {
     const t = await left(by === 'command' || by === 'plays' ? 'pause' : by === 'closed' ? 'ended' : 'idle', -2000);
     const dimmed = t.look();
     if (by === 'key') t.key(RIGHT);
-    else if (by === 'pointer') t.point('b1', 5);
+    else if (by === 'pointer') { t.point('b1', 300); t.point('b1', 5); }
     else if (by === 'click') t.click('none');
     else if (by === 'wheel') t.wheel();
     else if (by === 'command') t.answers.poll = () => ready({ play: t.now, commands: [{ id: 8, kind: 'volume', level: 0.5 }] });
@@ -1619,6 +1624,7 @@ const scenarios = {
   async pointsThenClicks() {
     const t = await left('ended', -2000);
     t.answers.ask = { ok: true };
+    t.point('b0', 300);
     t.point('b0', 5);
     await t.step(1500);
     t.click('b0');
@@ -2304,6 +2310,8 @@ const scenarios = {
     await t.step(50);
     const look = () => [t.node('b0').className, t.node('b1').className, t.held()];
     const first = look();
+    // Where the pointer is first told of is only where it lies; from there it travels.
+    t.point('b1', 300);
     t.point('b1', 5);
     const over = look();
     // the page moves under a pointer that lies still
@@ -3936,14 +3944,33 @@ Object.assign(PLAYER, {
       hit(y).click();
       await t.step(100);
     }
+    // Keys take the focus on down the list, and the list with it, under a pointer left where it was.
+    if (how === 'keyed') { t.press(DOWN); t.press(DOWN); await t.step(100); }
     const was = lit(), seen = new Set([was]), shifts = new Set([shift()]);
     for (let i = 0; i < 300; i++) {
-      move(how === 'still' ? y : y + [1, 3, 2, -1, -3, 0][i % 6]);
+      move(how === 'still' ? y : y + DRIFT[i % DRIFT.length]);
       seen.add(lit());
       shifts.add(shift());
       await t.step(100);
     }
     return { was, lit: [...seen], shifts: [...shifts], errors: t.errors };
+  },
+  // The controls of a film that plays, a key having moved their focus off what a pointer lies on,
+  // which drifts there for 30 s: the focus stays, and the controls go as with nobody there.
+  async controlsHeld() {
+    const t = await playing();
+    const lit = () => [0, 1, 2, 3].filter((n) => t.node('b' + n) && / f( |$)/.test(t.node('b' + n).className));
+    t.point('b1', 300);
+    t.point('b1', 5);
+    const over = lit();
+    t.key(LEFT);
+    const keyed = lit(), seen = new Set([String(keyed)]);
+    for (let i = 0; i < 300; i++) {
+      t.point('b1', 5 + DRIFT[i % DRIFT.length]);
+      seen.add(String(lit()));
+      await t.step(100);
+    }
+    return { over, keyed, seen: [...seen], ov: t.ov() };
   },
   // Another person paired from the app's Settings: the TV's keys were pressed already.
   async pairedInApp() {
@@ -4049,19 +4076,23 @@ async function castTitle(t) {
 
 const pointing = (t) => t.appDoc.documentElement.classList.contains('tv-ptr');
 const POINTER = {
-  // The first move told of is only where the pointer is; a real move turns pointer mode on, an arrow off.
+  // The first move told of is only where the pointer is; a real move turns pointer mode on, an
+  // arrow off; after it, a drift from where the pointer lay at the key is nothing, real travel is.
   async mode() {
     const t = await opened();
     const node = (id) => t.appDoc.getElementById(id);
+    const was = t.focused();
     t.hover(node('h3'), 100, 500);
-    const first = { on: pointing(t), focused: t.focused() };
+    const first = { on: pointing(t), focused: t.focused(), was };
     t.hover(node('h2'), 400, 500);
     const moved = { on: pointing(t), focused: t.focused() };
     t.key(LEFT);
     await t.step(20);
     const keyed = { on: pointing(t), still: t.appDoc.documentElement.classList.contains('tv-still'), focused: t.focused() };
-    t.hover(node('h3'), 401, 500);
-    return { first, moved, keyed, again: { on: pointing(t), focused: t.focused() }, errors: t.errors };
+    t.hover(node('h3'), 405, 503);
+    const drifted = { on: pointing(t), focused: t.focused() };
+    t.hover(node('h3'), 430, 500);
+    return { first, moved, keyed, drifted, again: { on: pointing(t), focused: t.focused() }, errors: t.errors };
   },
   // Back is hidden from a pointer on the first level, where it would ask to leave; a click on it goes back.
   async back() {
@@ -4085,15 +4116,15 @@ const POINTER = {
     const body = t.appDoc.body;
     t.hover(body, 10, 500);
     const before = tip();
-    t.hover(body, 20, 500);
+    t.hover(body, 40, 500);
     const shown = tip();
     t.appDoc.querySelector('.tvx-tip-x').click();
     await t.step(300);
     const dismissed = tip();
     t.key(LEFT);
     await t.step(20);
-    t.hover(body, 30, 500);
-    t.hover(body, 40, 500);
+    t.hover(body, 100, 500);
+    t.hover(body, 140, 500);
     return { before, shown, dismissed, again: tip(), kept: t.store['mm-tv-tip'] };
   },
   // The tip goes with a click anywhere, with the app going under a film, and does not come in a film.
@@ -4101,7 +4132,7 @@ const POINTER = {
     const t = await opened();
     const tips = () => t.appDoc.querySelectorAll('.tvx-tip').length;
     t.hover(t.appDoc.body, 10, 500);
-    t.hover(t.appDoc.body, 20, 500);
+    t.hover(t.appDoc.body, 40, 500);
     const shown = tips();
     if (how === 'click' || how === 'early') {
       if (how === 'click') await t.step(3100);
@@ -4119,7 +4150,7 @@ const POINTER = {
   async tipKey() {
     const t = await opened();
     t.hover(t.appDoc.body, 10, 500);
-    t.hover(t.appDoc.body, 20, 500);
+    t.hover(t.appDoc.body, 40, 500);
     t.key(RIGHT);
     await t.step(300);
     return t.appDoc.querySelectorAll('.tvx-tip').length;
@@ -4153,15 +4184,25 @@ const POINTER = {
   // A pointer held over a card cut at a row's end, in the stage's margin, for 30 s, lying still or
   // drifting a pixel or three as a motion remote does: what is under it is found from where the
   // cards lie at each moment, as a browser finds it, and each moment is told of as a browser's
-  // mousemove after a layout change is; or drifting over what an arrow paged under it. Home's row,
-  // a title's episodes and its season tabs.
+  // mousemove after a layout change is; or drifting over what an arrow paged under it, or after
+  // keys moved the focus. Home's row, a title's episodes, its season tabs and Search's results,
+  // which lie from 700 across.
   async heldAtEdge(spec) {
     const [where, how] = spec.split(':');
-    let t, track, at;
+    let t, track, at, from = 96;
+    const shifted = () => -Number((track.style.transform.match(/-?[\d.]+/) || [0])[0]);
     if (where === 'home') {
       t = await homeOpened();
       track = t.find('.tvr')[2].querySelector('.tvr-trk');
-      at = () => -Number((track.style.transform.match(/-?[\d.]+/) || [0])[0]);
+      at = shifted;
+    } else if (where === 'search') {
+      const library = Array.from({ length: 12 }, (_, i) => aCard('T' + (i + 1)));
+      t = await onSearch({ 'app/search?q=dun&only=library': { library, elsewhere: [] }, 'app/search?q=dun': { library, elsewhere: [] } });
+      await t.input('dun');
+      await t.step(1500);
+      track = t.appDoc.querySelector('.tv-sr-track');
+      at = shifted;
+      from = 700;
     } else {
       const eps = [];
       for (let n = 1; n <= 14; n++) eps.push(EPISODE(n));
@@ -4174,19 +4215,20 @@ const POINTER = {
       at = () => track.mmPager.x;
     }
     const cards = track.children;
-    const left = (c) => (where === 'home' ? cards.indexOf(c) * 268 : c.offsetLeft);
-    const width = (c) => (where === 'home' ? 240 : c.offsetWidth);
+    const step = where === 'home' ? 268 : 264;
+    const left = (c) => (where === 'home' || where === 'search' ? cards.indexOf(c) * step : c.offsetLeft);
+    const width = (c) => (where === 'home' || where === 'search' ? 240 : c.offsetWidth);
     // The stage's 96 px margin shows what lies past either end of a row.
-    const hit = (x) => cards.find((c) => x - 96 + at() >= left(c) && x - 96 + at() < left(c) + width(c)) || track;
+    const hit = (x) => cards.find((c) => x - from + at() >= left(c) && x - from + at() < left(c) + width(c)) || track;
     t.win.document.elementFromPoint = (x) => hit(x);
     const focused = () => { const f = t.win.TV.focus.current(); return f && (f.mmCard ? f.mmCard.ref : f.textContent); };
     // Moved along by keys, so that cards are cut at both ends.
-    t.win.TV.focus.to(cards[2]);
+    t.win.TV.focus.to(cards[where === 'search' ? 4 : 2]);
     await t.step(1500);
     const start = at();
     // Paged, nearer the stage, as what slides under the pointer would otherwise sit across a gap.
-    const end = how === 'paged' ? 1840 : 1880;
-    const cut = [hit(end) !== track, hit(40) !== track];
+    const end = how === 'paged' ? 1840 : 1880, start2 = where === 'search' ? 740 : 40;
+    const cut = [hit(end) !== track, hit(start2) !== track];
     const held = async (x) => {
       t.hover(hit(600), 600, 300);
       t.hover(hit(x), x, 300);
@@ -4196,9 +4238,15 @@ const POINTER = {
         holder.querySelector(x > 960 ? '.tvr-pg-r' : '.tvr-pg-l').click();
         await t.step(100);
       }
+      if (how === 'keyed') {
+        t.key(x > 960 ? LEFT : RIGHT);
+        await t.step(100);
+        t.key(x > 960 ? LEFT : RIGHT);
+        await t.step(1500);
+      }
       const was = focused(), seen = new Set([was]), xs = new Set([at()]);
       for (let i = 0; i < 300; i++) {
-        const nx = how !== 'still' ? x + [1, 3, 2, -1, -3, 0][i % 6] : x, ny = how !== 'still' ? 300 + (i % 3) : 300;
+        const nx = how !== 'still' ? x + DRIFT[i % DRIFT.length] : x, ny = how !== 'still' ? 300 + DRIFT[(i + 3) % DRIFT.length] : 300;
         t.hover(hit(nx), nx, ny);
         seen.add(focused());
         xs.add(at());
@@ -4207,8 +4255,41 @@ const POINTER = {
       return { was, focus: [...seen], xs: [...xs] };
     };
     const right = await held(end);
-    const leftEnd = await held(40);
+    const leftEnd = await held(start2);
     return { start, cut, right, left: leftEnd, errors: t.errors };
+  },
+  // A pointer resting at the foot of a screen that scrolls, drifting all the while: it scrolls a
+  // few times for the move that took it there, then no more.
+  async edgeDrift() {
+    const t = await opened({ script: "TV.screen.add('ticker', { draw: function (el) { rowOf(el, ['x1', 'x2']); }, scroll: function (dir) { log.push('scroll ' + dir); return true; } });" });
+    t.win.TV.screen.push('ticker', {});
+    await t.step(300);
+    const body = t.appDoc.body;
+    t.hover(body, 900, 500);
+    t.hover(body, 900, 1070);
+    for (let i = 0; i < 300; i++) { t.hover(body, 900 + DRIFT[i % DRIFT.length], 1070 + DRIFT[(i + 3) % DRIFT.length]); await t.step(100); }
+    return { scrolls: t.log().filter((l) => /^scroll/.test(l)).length, errors: t.errors };
+  },
+  // A pointer resting on a long row's arrow, drifting all the while: it pages a few times, then no more.
+  async arrowDrift() {
+    const t = await homeOpened({ answer: { hero: cardOf('f1'), rows: [{ id: 'films', title: 'Films', items: cardsOf('f', 80), after: null }] } });
+    const films = t.find('.tvr')[0];
+    const trk = films.querySelector('.tvr-trk');
+    const right = films.querySelector('.tvr-pg-r');
+    t.hover(trk.children[2], 700, 600);
+    t.hover(right, 1900, 600);
+    const xs = new Set([trk.style.transform]);
+    for (let i = 0; i < 300; i++) { t.hover(right, 1900 + DRIFT[i % DRIFT.length], 600 + DRIFT[(i + 3) % DRIFT.length]); await t.step(100); xs.add(trk.style.transform); }
+    return { pages: xs.size - 1, errors: t.errors };
+  },
+  // Home under a pointer that drifts for eleven minutes, never pressed: it rests as if nobody were there.
+  async homeDrift() {
+    const t = await homeOpened();
+    const body = t.appDoc.body;
+    t.hover(body, 900, 500);
+    t.hover(body, 900, 600);
+    for (let i = 0; i < 660; i++) { t.hover(body, 900 + DRIFT[i % DRIFT.length], 600 + DRIFT[(i + 3) % DRIFT.length]); await t.step(1000); }
+    return { resting: /tv-rest/.test(t.appDoc.documentElement.className), errors: t.errors };
   },
   // A pointer resting at the foot brings Home's next row up, and at the top takes it back, the focus where it was.
   async edges() {
@@ -4301,8 +4382,8 @@ const POINTER = {
     const films = t.find('.tvr')[2];
     const trk = films.querySelector('.tvr-trk');
     const right = films.querySelector('.tvr-pg-r');
+    t.hover(right, 1860, 600);
     t.hover(right, 1900, 600);
-    t.hover(right, 1901, 600);
     await t.step(450);
     const paged = trk.style.transform;
     t.key(BACK);
@@ -4314,8 +4395,8 @@ const POINTER = {
     const strip = await castTitle(t);
     const x = () => strip.querySelector('.tvt-track').style.transform;
     const right = strip.querySelector('.tvr-pg-r');
+    t.hover(right, 1860, 600);
     t.hover(right, 1900, 600);
-    t.hover(right, 1901, 600);
     await t.step(450);
     const paged = x();
     t.key(BACK);
@@ -4334,8 +4415,8 @@ const POINTER = {
       t.cardsIn(row).forEach((card, i) => { card.box = { left: 96 + i * step, top: 0, width, height: 300 }; });
     });
     const body = t.appDoc.body;
+    t.hover(t.cardsIn(0)[1], 670, 800);
     t.hover(t.cardsIn(0)[1], 700, 800);
-    t.hover(t.cardsIn(0)[1], 701, 800);
     const before = t.focusedRef();
     t.hover(body, 900, 1070);
     await t.step(450);
@@ -4351,8 +4432,8 @@ const POINTER = {
     const t = await homeOpened();
     const films = t.find('.tvr')[2];
     const trk = films.querySelector('.tvr-trk');
+    t.hover(trk.children[5], 870, 700);
     t.hover(trk.children[5], 900, 700);
-    t.hover(trk.children[5], 901, 700);
     const before = { focused: t.focusedRef(), x: trk.style.transform, deep: t.find('.tvh')[0].className };
     t.win.TV.dialog({ title: 'Sure?', buttons: [{ label: 'Stay' }] });
     await t.step(50);
