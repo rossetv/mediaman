@@ -476,6 +476,9 @@ def app_keep(
     """Keep a movie or season that is leaving, as the person may on Watch."""
     if isinstance(viewer, Response):
         return viewer
+    # The TV offers only the timed keeps, whoever is chosen on it.
+    if isinstance(body.days, bool) or not isinstance(body.days, int):
+        return _relay(request, viewer, respond_err("invalid_request", status=400))
     answer = api_watch_keep(body, username=viewer.username)
     if answer.status_code == 200:
         item = str(body.media_item_id)
