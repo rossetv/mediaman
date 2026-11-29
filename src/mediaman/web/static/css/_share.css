@@ -174,7 +174,7 @@
 @media (max-width: 599.98px) {
   .share-act .watch-actions .btn--primary, .share-act .watch-actions .watch-btn--play { flex-basis: 100% !important; }
 }
-@media (max-height: 500px) and (orientation: landscape) {
+@media (max-height: 500px) and (orientation: landscape) and (min-aspect-ratio: 4 / 3) {
   .share-page .share-hero { min-height: 100vh; min-height: 100svh; padding-top: 64px; padding-bottom: 18px; }
   .share-hero .watch-banner__bg--art { inset: 0; height: 100%; aspect-ratio: auto; -webkit-mask-image: none; mask-image: none; }
   /* Over the poster's empty place too, so the buttons have room to share a line. */
