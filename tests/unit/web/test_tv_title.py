@@ -4,6 +4,7 @@ tv.js under node against a fake server."""
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -177,6 +178,8 @@ def test_a_leaving_film_is_kept_for_the_days_chosen_and_the_keep_can_be_undone()
     assert out["keep"] == [{"media_item_id": "m101", "days": 30}]
     assert "Undo keep" in out["kept"]["buttons"] and "Keep" not in out["kept"]["buttons"]
     assert out["kept"]["note"] == "Kept for 30 days"
+    # The note says it where the title is on screen: no toast over the cast says it again.
+    assert out["kept"]["said"] == ""
     assert out["unkeep"] == [{"media_item_id": "m101"}]
     assert out["after"][-1] == "Keep"
 
@@ -209,3 +212,49 @@ def test_a_show_whose_seasons_are_only_asked_for_opens_on_its_state_not_on_the_c
 def test_a_row_heading_leaves_room_for_the_ring_of_the_card_under_it_as_home_does() -> None:
     (margin,) = [d["margin"] for w, s, d in rules("tv-title.css") if not w and ".tvt-h" in s]
     assert px(margin.split()[2]) >= 28
+
+
+def test_a_show_of_one_season_has_no_tab_to_choose_it_and_down_goes_to_its_episodes() -> None:
+    out = _run("titleOneSeason")
+    assert out["tabs"] == [] and out["heading"] == ["Season 1 · 3 episodes"]
+    assert "Episode 2" in out["focused"]
+
+
+def test_a_season_that_loads_shows_its_words_at_the_rows_start_and_the_tabs_page_by_pointer() -> (
+    None
+):
+    out = _run("titleSeasonLoads")
+    assert out["slid"] and out["loading"] == "Loading the episodes…"
+    assert (out["x"], out["look"], out["arrows"]) == (0, "translateX(0px)", False)
+    assert out["tabArrows"] == 2
+
+
+def test_an_episode_with_no_picture_does_not_say_its_number_twice() -> None:
+    bare, untitled, pictured = _run("titleNoPicture")
+    assert bare == {"none": True, "lines": [["Episode 1", False], ["E1 · 50 min", True]]}
+    assert untitled == {"none": True, "lines": [["E2 · 50 min", True]]}
+    assert pictured["none"] is False
+    assert style(".tvt-pic.is-none ~ .is-same", "tv-title.css")["visibility"] == "hidden"
+
+
+def test_a_persons_age_follows_the_year_they_were_born_in_brackets() -> None:
+    assert _run("personBorn") == ["Born 1958 (68)"]
+
+
+def test_a_page_moved_up_under_the_top_bar_is_veiled_there_and_its_head_dimmed() -> None:
+    out = _run("titleVeiled")
+    assert out == {"veils": 1, "deep": True}
+    veil = style(".tvt-veil", "tv-title.css")
+    assert (
+        veil["opacity"] == "0"
+        and style(".tvt-page.is-deep ~ .tvt-veil", "tv-title.css")["opacity"] == "1"
+    )
+    # Opaque over all the top bar's height.
+    assert "#000 134px" in veil["background"] and px(veil["height"]) >= 130
+    reduced = "(prefers-reduced-motion: reduce)"
+    for head in (".tvt-head", ".tvt-who"):
+        assert float(style(f".tvt-page.is-deep {head}", "tv-title.css")["opacity"]) <= 0.3
+        # An animation that holds its end would hold the head's opacity at 1 over that rule.
+        for media in (None, reduced):
+            rise = style(head, "tv-title.css", media)["animation"]
+            assert not re.search(r"\b(both|forwards)\b", rise), (head, media, rise)
