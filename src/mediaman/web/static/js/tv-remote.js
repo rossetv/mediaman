@@ -269,7 +269,6 @@
       endDrag(false);
       dropKeySeek();
       closeMenu();
-      endLoudStart();
     }
     if (p) {
       if (p.replaced && before && before.play_id !== p.play_id) say(tookOver(p) + ' on ' + name() + '. ' + keptIn(p.replaced));
@@ -283,6 +282,7 @@
     } else if (before) {
       over(tv.last ? tv.last.reason : '', tv.last);
     }
+    if (loudStart && (!before || !p || before.play_id !== p.play_id)) endLoudStart();
   }
 
   /* What was shown plays no more. */
@@ -1711,13 +1711,10 @@
   function tracksUrl(key) { return '/api/watch/tracks/' + encodeURIComponent(key); }
 
   var LOUD_UNSAVED = 'Couldn’t change Reduce loud sounds. Try again.';
-  var LOUD_WAIT_MS = 350;  // quick presses make one save
   var LOUD_START_MS = 6000; // that the picture starting again is waited for at most
   var loudOn = null;        // the person's setting as shown; null until the server has said
   var loudSaved = null;     // as the server last confirmed it
-  var loudPress = 0;
-  var loudTimer = null;
-  var loudBusy = false;
+  var loudBusy = false;     // a save is not answered yet
   var loudStart = null;     // {id, timer} while a TV started again is waited for
 
   function endLoudStart() {
@@ -1728,58 +1725,49 @@
     render();
   }
 
-  /* The setting is the person's, so what any answer says holds for every title. A press not yet
-     answered stays as it was pressed. */
+  /* The setting is the person's, so what any answer says holds for every title. */
   function heardLoud(defaults) {
     if (!defaults || typeof defaults.reduce_loud !== 'boolean') return;
     loudSaved = defaults.reduce_loud;
-    if (!loudTimer && !loudBusy) loudOn = loudSaved;
+    if (!loudBusy) loudOn = loudSaved;
   }
 
-  /* The server levels the sound of the stream it starts, and starts a paired TV's again itself;
-     a Chromecast is started again here. */
+  /* As an audio pick: the picture shows it starting at once, and the sheet closes. The server
+     levels the sound of the stream it starts and starts a paired TV's again itself; a Chromecast
+     is started again here. */
   function pickLoud(on) {
     var p = play();
-    if (!p) return;
-    loudOn = on;
-    loudPress++;
-    showTracks(p, canSteer());
-    clearTimeout(loudTimer);
-    loudTimer = setTimeout(saveLoud, LOUD_WAIT_MS);
-  }
-
-  function saveLoud() {
-    loudTimer = null;
-    var on = loudOn;
-    var press = loudPress;
-    var id = tv && tv.id;
-    var p = play();
+    if (!p || loudBusy || on === loudSaved) return;
+    var id = tv.id;
     loudBusy = true;
+    loudOn = on;
+    starting[id] = true;
+    render();
     MM.api.put('/api/account/playback', { reduce_loud: on }).then(function () {
       loudBusy = false;
       loudSaved = on;
-      // Pressed again meanwhile: that value is saved next, and starts the picture once.
-      if (loudPress !== press) { loudTimer = setTimeout(saveLoud, 0); return; }
-      if (!p || !tv || tv.id !== id || p.mine === false || !canSteer()) return;
-      starting[id] = true;
+      if (!tv || tv.id !== id || !canStart(p)) { delete starting[id]; render(); return; }
       if (isCast()) {
-        render();
         return postCast(restartWith(p, 'loud', trackState(p))).then(null, function (err) { refuse(err || {}); }).then(function () {
           delete starting[id];
           render();
           schedule();
         });
       }
+      // A paired TV starts again by itself: waited for until its new play shows.
+      if (loudStart) clearTimeout(loudStart.timer);
       loudStart = { id: id, timer: setTimeout(endLoudStart, LOUD_START_MS) };
-      render();
     }, function () {
       loudBusy = false;
-      if (loudPress !== press) { loudTimer = setTimeout(saveLoud, 0); return; }
       loudOn = loudSaved;
-      showTracks(play(), canSteer());
+      delete starting[id];
+      render();
       global.UIFeedback.error(LOUD_UNSAVED);
     });
   }
+
+  // Another person's play is not started again by the server.
+  function canStart(p) { return p.mine !== false; }
 
   /* Kept for the title, then the TV or Chromecast starts the picture again where it is, with what
      the server says now plays for the person. Only a change to tracks it cannot play goes back to
