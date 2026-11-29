@@ -1,0 +1,29 @@
+"""Pairing a TV in the Play on sheet: play-on.js run under node against a fake DOM."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from tests.helpers.node_batch import run_node
+
+HARNESS = Path(__file__).parent / "js" / "play_on_pair_harness.js"
+
+
+def _run(scenario: str) -> dict:
+    result = run_node(HARNESS, scenario)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_a_tv_just_paired_gives_the_focus_to_its_name_not_to_play() -> None:
+    assert _run("focus") == {"focus": "name"}
+
+
+def test_enter_in_the_name_field_names_the_tv_and_plays_on_it() -> None:
+    out = _run("enter")
+    assert out["prevented"] is True
+    assert out["sent"] == [
+        ["PATCH", "/api/tvs/7", {"name": "Den"}],
+        ["POST", "/api/tvs/7/play", {"rating_key": "9001", "position_s": 0}],
+    ]
