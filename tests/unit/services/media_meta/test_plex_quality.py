@@ -98,9 +98,7 @@ def test_original_comes_first_once_plex_says_it_copies_the_video():
     ids=["no media", "not plain h264", "4K", "no bitrate", "subtitle chosen"],
 )
 def test_original_is_not_offered_for(media, subtitle):
-    item = _item(media, subtitle=subtitle)
-    assert may_copy(item) is False
-    assert "original" not in [r["id"] for r in quality_rows(item, original=True)]
+    assert may_copy(_item(media, subtitle=subtitle)) is False
 
 
 @pytest.mark.parametrize(
@@ -216,8 +214,6 @@ def test_a_sort_of_video_that_did_not_play_on_the_tv_is_not_sent_as_it_is_again(
     assert tv_copy(_video("h264"), failed, level=False) is not None
 
 
-def test_an_original_too_big_to_level_is_not_offered_while_sound_is_levelled():
+def test_an_original_too_big_to_level_may_not_be_sent_while_sound_is_levelled():
     item = _item(_media(kbps=90000))
-    assert "original" in _ids(item.media, original=True)
-    assert "original" not in [r["id"] for r in quality_rows(item, original=True, level=True)]
     assert may_copy(item) and not may_copy(item, level=True)

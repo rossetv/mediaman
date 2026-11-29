@@ -1428,3 +1428,34 @@ def test_an_original_too_big_to_level_is_said_so_while_sound_is_levelled(
         original,
         why,
     )
+
+
+def _hevc(monkeypatch) -> None:
+    detailed = _item("400")
+    hevc = replace(detailed.media, plain_h264=False, video_codec="hevc", bit_depth=10, hdr=True)
+    monkeypatch.setattr(
+        PlexWatch, "get_item", lambda self, key, marks: replace(detailed, media=hevc)
+    )
+
+
+@pytest.mark.parametrize(
+    ("decodes", "copied"),
+    [
+        ({"hevc_mp4": True, "main10": True, "hdr": True}, "hevc-10-hdr-mp4"),
+        ({"hevc_mp4": True, "main10": True}, None),
+        (None, None),
+    ],
+)
+def test_a_browser_that_decodes_the_video_is_sent_it_as_it_is(
+    alice, plex, monkeypatch, decodes, copied
+):
+    _hevc(monkeypatch)
+    body = {"rating_key": "400", "quality": "original", "decodes": decodes}
+
+    answer = alice.post("/api/watch/stream", json=body).json()
+
+    assert answer["copied"] == copied
+    assert ("original" in [r["id"] for r in answer["qualities"]]) is bool(copied)
+    decision = [c for c in plex.calls if c["path"].endswith("/decision")][-1]
+    profile = decision["params"].get("X-Plex-Client-Profile-Extra", "")
+    assert ("container=mp4&videoCodec=h264,hevc" in profile) is bool(copied)
