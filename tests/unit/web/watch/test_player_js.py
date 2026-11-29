@@ -566,7 +566,9 @@ def test_the_arrows_after_mute_unmute_to_the_old_level_and_never_sit_unmuted_at_
     assert out["toNothing"] == {"volume": 0, "muted": True}
 
 
-def test_escape_closes_a_panel_first_then_leaves_like_the_back_arrow_but_not_from_full_screen(markup):
+def test_escape_closes_a_panel_first_then_leaves_like_the_back_arrow_but_not_from_full_screen(
+    markup,
+):
     out = run(markup, "escape_leaves")
     assert out["panelOpenAfter"] is False
     assert out["leftWithPanel"] is False
