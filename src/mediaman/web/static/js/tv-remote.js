@@ -114,6 +114,7 @@
     not_removed: 'Radarr or Sonarr couldn’t remove this copy, so nothing changed. Try again in a moment.',
     removed_not_requested: 'The old copy was removed but the new one couldn’t be requested — try again.',
   };
+  var COPY_LOST = 'No answer came back. The copy may still be on its way: look under Downloads in a moment.';
   var STILL_S = 600; // that a question waits
   // Why a TV is no longer the person's, as a 410 says.
   var UNPAIRED = ['removed', 'left', 'account'];
@@ -689,12 +690,26 @@
   }
 
   /* Radarr or Sonarr removes the title's file and is asked for a copy without Dolby Vision in its place. */
-  function anotherCopy(key) {
-    return MM.api.post('/api/watch/another-copy/' + encodeURIComponent(key)).then(function () {
-      say('This copy was removed. One without Dolby Vision is on its way and will be ready under Downloads.');
+  var askingCopy = false;
+  function anotherCopy(key, btn) {
+    if (askingCopy) return;
+    askingCopy = true;
+    if (btn) btn.disabled = true;
+    MM.api.post('/api/watch/another-copy/' + encodeURIComponent(key)).then(function () {
+      return 'This copy was removed. One without Dolby Vision is on its way and will be ready under Downloads.';
     }, function (err) {
-      say(COPY_SAID[err && err.error] || MM.api.messageOf(err, 'That didn’t work. Try again.'));
+      if (copyLost(err)) return COPY_LOST;
+      return COPY_SAID[err.error] || MM.api.messageOf(err, 'That didn’t work. Try again.');
+    }).then(function (said) {
+      askingCopy = false;
+      if (btn) btn.disabled = false;
+      say(said);
     });
+  }
+  /* No answer, or none of the server's: the file may have gone and the copy been asked for. */
+  function copyLost(err) {
+    return !err || err.name === 'AbortError' || err.error === 'network_error' ||
+      (!COPY_SAID[err.error] && !(err.status >= 400 && err.status < 500));
   }
 
   /* A press the TV refused: said on the open card, under what plays, else as any refusal. */
@@ -1469,7 +1484,7 @@
     if (p.state === 'failed') {
       return { key: 'failed' + p.error, title: 'This can’t play on ' + n, ask: true,
         line: (FAILED[p.error] || FAILED.tv) + ' Your place is kept.',
-        acts: (p.error === 'unplayable_dolby_vision_5' ? [['Get another copy', function () { anotherCopy(p.rating_key); }]]
+        acts: (p.error === 'unplayable_dolby_vision_5' ? [['Get another copy', function (e) { anotherCopy(p.rating_key, e.currentTarget); }]]
           : FOR_GOOD[p.error] ? [] : [['Try again', function () { start({ kind: 'again' }); }]]).concat([here]) };
     }
     if (p.state === 'still') {

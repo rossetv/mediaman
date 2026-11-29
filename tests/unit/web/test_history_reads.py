@@ -705,3 +705,18 @@ def test_a_file_removed_for_another_copy_reads_as_a_deletion_by_the_person(db):
 
     assert (item["title"], item["action_label"]) == ("Film", "deleted for another copy")
     assert item["badge_class"] == "badge-action-deleted"
+
+
+def test_the_ids_a_removal_keeps_to_ask_again_are_not_shown_in_history(db):
+    stored = (
+        "Deleted 'Show S01E07' by ana to replace its Dolby Vision copy"
+        " [rk:201] [sonarr:77:1:9001,9002 h:2160]"
+    )
+    _event(db, "delete_replaced", actor="ana", detail=stored)
+    [event] = _read(db, "root", Filters(action="deletions")).entries
+    shown = json.dumps(_build_item(event))
+
+    assert "to replace its Dolby Vision copy" in shown
+    assert "[rk:" not in shown and "sonarr:77" not in shown
+    # Kept as it was, for the copy to be asked for again.
+    assert db.execute("SELECT detail FROM audit_log").fetchone()[0] == stored

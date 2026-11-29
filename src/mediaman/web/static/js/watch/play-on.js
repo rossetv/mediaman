@@ -92,6 +92,7 @@
     not_removed: ['Couldn’t remove this copy', 'Radarr or Sonarr didn’t remove it, so nothing changed. Try again in a moment.', true],
     removed_not_requested: ['The old copy was removed', 'But the new one couldn’t be requested — try again.', true],
   };
+  var COPY_LOST = ['No answer came back', 'The copy may still be on its way: look under Downloads in a moment.'];
   /* What no try can mend: no Try again is offered for it. */
   var FOR_GOOD = { unplayable: 1, unplayable_dolby_vision_5: 1 };
 
@@ -226,13 +227,19 @@
 
   /* Radarr or Sonarr removes the file of the title *key* and is asked for a copy without Dolby
      Vision in its place; what that came to is said where *id*'s refusal was. */
-  function anotherCopy(id, key) {
-    return MM.api.post('/api/watch/another-copy/' + encodeURIComponent(key)).then(function () {
+  function anotherCopy(s, key) {
+    if (s.asking) return;
+    s.asking = true;
+    if (sheet) draw();
+    MM.api.post('/api/watch/another-copy/' + encodeURIComponent(key)).then(function () {
       return COPY_SAID.ok;
     }, function (err) {
-      return COPY_SAID[err && err.error] || ['Couldn’t ask for another copy', MM.api.messageOf(err, 'Try again in a moment.'), true];
+      if (copyLost(err)) return COPY_LOST;
+      return COPY_SAID[err.error] || ['Couldn’t ask for another copy', MM.api.messageOf(err, 'Try again in a moment.'), true];
     }).then(function (said) {
-      say = { id: id, title: said[0], line: [said[1]], bad: !!said[2] };
+      s.asking = false;
+      if (say !== s) return;
+      say = { id: s.id, title: said[0], line: [said[1]], bad: !!said[2] };
       if (sheet) draw();
       else if (global.UIFeedback) global.UIFeedback.toast(said[0] + '. ' + said[1]);
     });
@@ -240,8 +247,13 @@
 
   /* A refusal of *code* for the title *key* that another copy could mend offers it. */
   function offerCopy(s, code, key) {
-    if (code === 'unplayable_dolby_vision_5' && key) s.another = function () { anotherCopy(s.id, key); };
+    if (code === 'unplayable_dolby_vision_5' && key) s.another = function () { anotherCopy(s, key); };
     return s;
+  }
+  /* No answer, or none of the server's: the file may have gone and the copy been asked for. */
+  function copyLost(err) {
+    return !err || err.name === 'AbortError' || err.error === 'network_error' ||
+      (!COPY_SAID[err.error] && !(err.status >= 400 && err.status < 500));
   }
 
   /* What is said where `tv` did not start, and what that `left`. */
@@ -556,7 +568,9 @@
       box.appendChild(part.code ? el('code', '', part.code) : document.createTextNode(part));
     });
     if (s.again || s.take || s.another) box.appendChild(el('br'));
-    if (s.another) addKeyed(box, 'another', 'btn btn--primary btn--sm', 'Get another copy', s.another);
+    if (s.another) {
+      addKeyed(box, 'another', 'btn btn--primary btn--sm', 'Get another copy', s.another).disabled = !!s.asking;
+    }
     if (s.again) addKeyed(box, 'again', 'btn btn--secondary btn--sm', 'Try again', s.again);
     if (s.take) {
       addKeyed(box, 'unsay', 'btn btn--ghost btn--sm', 'Cancel', function () { say = null; draw(); });
@@ -569,6 +583,7 @@
     var b = button(className, text, fn);
     b.setAttribute('data-key', key);
     box.appendChild(b);
+    return b;
   }
 
   function ring() { return el('span', 'play-on__ring'); }

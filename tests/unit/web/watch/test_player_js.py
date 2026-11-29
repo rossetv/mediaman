@@ -3876,3 +3876,12 @@ def test_where_the_person_skips_by_themselves_a_tv_of_airplay_or_cast_counts_dow
 
 def test_a_chromecast_is_left_knowing_the_person_skips_intros_and_credits_by_themselves(markup):
     assert elsewhere(markup, "away_auto_skip", "cast")["kept"] is True
+
+
+def test_another_copy_is_asked_for_once_however_often_it_is_pressed_and_a_lost_answer_says_so(
+    markup,
+):
+    out = run(markup, "another_copy_held", saved={"mediaman.watch.quality": "1080p-8000"})
+    assert (out["asked"], out["held"], out["after"]) == (1, True, False)
+    assert "may" in out["line"] and "Downloads" in out["line"]
+    assert "didn't work" not in out["line"]

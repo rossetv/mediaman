@@ -1269,3 +1269,15 @@ def test_original_heads_a_tvs_qualities_as_the_default_and_a_cast_has_none() -> 
     assert out["tooBig"][0] == ["Original" + too_big, True]
     assert not any(text.startswith("Original") for text, _ in out["cast"])
     assert out["cast"][0] == ["AutoConverted, smoother on weak Wi-Fi", True]
+
+
+def test_another_copy_is_asked_once_however_often_pressed_and_a_lost_answer_says_so() -> None:
+    out = {"card": _run("anotherCopyHeld"), "sheet": _run("sheetAnotherCopyHeld")}
+    for where in ("card", "sheet"):
+        assert out[where]["asked"] == 1
+        assert out[where]["held"] is True
+    assert out["card"]["after"] is False
+    # Removed and grabbed, perhaps, with no answer back: never said to have failed.
+    for said in (out["card"]["toast"], out["sheet"]["said"]):
+        assert "may" in said and "Downloads" in said
+        assert "didn’t work" not in said

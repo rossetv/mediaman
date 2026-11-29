@@ -120,7 +120,8 @@ async function page(opts = {}) {
       return { audio: (body && body.audio) || null, subtitle: body && body.subtitle !== 'off' ? (body && body.subtitle) || null : null, remembered: method !== 'DELETE', ...api.plays };
     }
     if (url.startsWith('/api/watch/another-copy/')) {
-      if (api.copyRefused) throw new APIError(api.copyRefused, 409);
+      if (api.copyHold) await new Promise((r) => { api.copyHold.push(r); });
+      if (api.copyRefused) throw new APIError(api.copyRefused, api.copyRefused === 'network_error' ? 0 : 409);
       return { quality: 'WEBDL-2160p' };
     }
     if (/^\/api\/(cast|watch)\//.test(url)) return { stream_id: 'c1', url: '/c1' };
@@ -1463,6 +1464,45 @@ const scenarios = {
       out[error] = p.$('.play-on').textContent;
     }
     return out;
+  },
+  // Another copy pressed twice while the first is unanswered, then an answer that never came, on
+  // the card and in the sheet.
+  async anotherCopyHeld() {
+    const p = await page();
+    await p.open();
+    p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable_dolby_vision_5' });
+    await p.pass(1100);
+    const asked = (q) => q.api.calls.filter((c) => c.url.startsWith('/api/watch/another-copy/')).length;
+    const btn = () => p.$('[data-card-actions] button');
+    p.api.copyHold = [];
+    await p.press('[data-card-actions] button');
+    const held = btn().disabled;
+    await p.press('[data-card-actions] button');
+    const card = { asked: asked(p), held };
+    p.api.copyRefused = 'network_error';
+    p.api.copyHold.splice(0).forEach((r) => r());
+    await settle();
+    Object.assign(card, { after: btn().disabled, toast: p.toasts[p.toasts.length - 1] });
+    return card;
+  },
+  async sheetAnotherCopyHeld() {
+    const asked = (q) => q.api.calls.filter((c) => c.url.startsWith('/api/watch/another-copy/')).length;
+    const q = await page({ sheet: true, tvs: [aTv(), aTv({ id: 8, kind: 'page', name: 'Bedroom', play: null })] });
+    await q.open();
+    await q.press('#tv-remote [data-play-on]');
+    q.api.refuse = 'unplayable_dolby_vision_5';
+    await q.press('.play-on [data-key="tv-8"]');
+    await q.pass(300); await settle();
+    q.api.copyHold = [];
+    await q.press('.play-on [data-key="another"]');
+    const sheetHeld = q.$('.play-on [data-key="another"]').disabled;
+    await q.press('.play-on [data-key="another"]');
+    const sheet = { asked: asked(q), held: sheetHeld };
+    q.api.copyRefused = 'network_error';
+    q.api.copyHold.splice(0).forEach((r) => r());
+    await settle();
+    sheet.said = q.$('.play-on').textContent;
+    return sheet;
   },
   // The sheet: a TV that refused a file whose Dolby Vision 5 picture cannot play, and another copy
   // asked for from there.
