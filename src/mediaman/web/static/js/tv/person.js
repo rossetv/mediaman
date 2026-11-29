@@ -38,7 +38,7 @@
   function top(s, name, photo) {
     var head = s.page.node.appendChild(D.node('div', 'tvt-who'));
     var pic = head.appendChild(D.node('span', 'tvt-face'));
-    pic.appendChild(D.node('span', 'tvt-ph', D.initials(name)));
+    pic.appendChild(D.node('span', 'tvt-ph', window.MMTV.initials(name, 2)));
     if (D.usable(photo)) D.show(pic, photo);
     var words = head.appendChild(D.node('div', 'tvt-words'));
     words.appendChild(D.node('h1', String(name || '').length > 28 ? 'tvt-name is-long' : 'tvt-name', name || ''));
@@ -48,7 +48,7 @@
   function lifeOf(p) {
     var born = p.birthday ? p.birthday.slice(0, 4) : '';
     if (p.deathday) return born ? born + ' – ' + p.deathday.slice(0, 4) : '';
-    return born ? 'Born ' + born + (p.age ? ' · ' + p.age : '') : '';
+    return born ? 'Born ' + born + (p.age ? ' (' + p.age + ')' : '') : '';
   }
 
   function fill(s, got) {

@@ -20,8 +20,14 @@
   -webkit-transition: -webkit-transform .25s cubic-bezier(.32, .72, 0, 1); transition: transform .25s cubic-bezier(.32, .72, 0, 1); }
 .tvt-head { position: relative; min-height: 560px; padding: 190px 96px 0; width: 1500px;
   -webkit-transition: opacity .25s cubic-bezier(.2, .8, .2, 1); transition: opacity .25s cubic-bezier(.2, .8, .2, 1);
-  -webkit-animation: tvt-rise .25s cubic-bezier(.2, .8, .2, 1) both; animation: tvt-rise .25s cubic-bezier(.2, .8, .2, 1) both; }
+  -webkit-animation: tvt-rise .25s cubic-bezier(.2, .8, .2, 1) backwards; animation: tvt-rise .25s cubic-bezier(.2, .8, .2, 1) backwards; }
+/* Moved up, the head dims, and the veil hides all of it under the top bar: nothing reads behind Back
+   or the logo. Its rise holds only its start (backwards): one that held its end would hold it at full. */
 .tvt-page.is-deep .tvt-head, .tvt-page.is-deep .tvt-who { opacity: .3; }
+.tvt-veil { position: absolute; left: 0; top: 0; width: 1920px; height: 148px; pointer-events: none; opacity: 0;
+  background: linear-gradient(#000 0, #000 134px, rgba(0, 0, 0, 0));
+  -webkit-transition: opacity .25s cubic-bezier(.2, .8, .2, 1); transition: opacity .25s cubic-bezier(.2, .8, .2, 1); }
+.tvt-page.is-deep ~ .tvt-veil { opacity: 1; }
 .tvt-kick { font-size: 26px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: rgba(255, 255, 255, .86); }
 .tvt-name { max-width: 1250px; margin: 14px 0 18px; font-size: 84px; line-height: 1.04; font-weight: 700; letter-spacing: -.02em;
   max-height: 175px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; word-wrap: break-word; }
@@ -61,6 +67,8 @@
 .tvt-track { white-space: nowrap; -webkit-transition: -webkit-transform .25s cubic-bezier(.2, .8, .2, 1); transition: transform .25s cubic-bezier(.2, .8, .2, 1); }
 .tvt-wait { margin: 0; padding: 0 96px; height: 120px; font-size: 28px; color: rgba(255, 255, 255, .74); white-space: normal; }
 .tvt-track .tvt-wait { padding: 0; }
+/* As tall as a row of episodes, so that what is under it stays put while they load. */
+.is-eps .tvt-track .tvt-wait { height: 308px; }
 
 /* The tabs slide as a row of cards does; the strip's padding keeps the focused tab's ring. */
 .is-tabs .tvt-strip { margin-bottom: -4px; }
@@ -93,6 +101,8 @@
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tvt-sub { display: block; font-size: 22px; color: rgba(255, 255, 255, .74); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tvt-card.is-face .tvt-cap { white-space: normal; max-height: 62px; }
+/* With no picture, the words standing in its place are not said again under it. */
+.tvt-pic.is-none ~ .is-same { visibility: hidden; }
 
 /* The focus: the card grows, the ring sits on its picture, and a shadow layer fades in under it. */
 .tva .tvt-card.is-f { box-shadow: none; z-index: 2; -webkit-transform: scale(1.08); transform: scale(1.08); }
@@ -129,7 +139,7 @@
 
 .tvt-who { display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-align: center; -webkit-align-items: center; align-items: center;
   padding: 190px 96px 0; min-height: 300px; -webkit-transition: opacity .25s; transition: opacity .25s;
-  -webkit-animation: tvt-rise .25s cubic-bezier(.2, .8, .2, 1) both; animation: tvt-rise .25s cubic-bezier(.2, .8, .2, 1) both; }
+  -webkit-animation: tvt-rise .25s cubic-bezier(.2, .8, .2, 1) backwards; animation: tvt-rise .25s cubic-bezier(.2, .8, .2, 1) backwards; }
 .tvt-face { position: relative; display: block; -webkit-flex-shrink: 0; flex-shrink: 0; width: 280px; height: 280px; margin-right: 60px; overflow: hidden; border-radius: 50%;
   background: #2a3448; background: linear-gradient(145deg, #3a4a63, #1a2233); }
 .tvt-face img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; -webkit-transition: opacity .25s; transition: opacity .25s; }
@@ -147,6 +157,7 @@
 .tva .tvt-strip .tvr-pg { top: 24px; height: 354px; }
 .tva .is-eps .tvr-pg { height: 236px; }
 .tva .is-cast .tvr-pg { height: 180px; }
+.tva .is-tabs .tvr-pg { height: 64px; }
 html.tv-ptr .tvt-strip.can-l .tvr-pg-l, html.tv-ptr .tvt-strip.can-r .tvr-pg-r { opacity: 1; visibility: inherit; }
 
 @-webkit-keyframes tvt-rise { from { opacity: 0; -webkit-transform: translateY(24px); } to { opacity: 1; -webkit-transform: none; } }
@@ -168,7 +179,7 @@ html.tv-ptr .tvt-strip.can-l .tvr-pg-l, html.tv-ptr .tvt-strip.can-r .tvr-pg-r {
 
 @media (prefers-reduced-motion: reduce) {
   .tvt-page, .tvt-track { -webkit-transition: none; transition: none; }
-  .tvt-head, .tvt-who { -webkit-animation: tvx-fade .15s both; animation: tvx-fade .15s both; }
+  .tvt-head, .tvt-who { -webkit-animation: tvx-fade .15s backwards; animation: tvx-fade .15s backwards; }
   .tva .tvt-card.is-f, .tva .tvt-card.is-face.is-f .tvt-pic { -webkit-transform: none; transform: none; }
   .tvt-bone { -webkit-animation: none; animation: none; }
 }
