@@ -683,9 +683,12 @@
   var copies = {}; // by title: {asking, out} — what asking for another copy came to
   function copyOf(key) {
     if (!copies[key]) {
-      var c = copies[key] = { asking: false, out: null };
-      MM.anotherCopy.coming(key).then(function (coming) {
-        if (coming && !c.out) { c.out = MM.anotherCopy.COMING; render(); }
+      var c = copies[key] = { asking: false, out: null, tried: false };
+      MM.anotherCopy.state(key).then(function (was) {
+        if (c.out) return;
+        if (was.coming) c.out = MM.anotherCopy.COMING;
+        c.tried = was.tried;
+        render();
       });
     }
     return copies[key];
@@ -706,8 +709,8 @@
     var p = about();
     var title = p && p.rating_key === key ? titleOf(p) : 'This title';
     var c = copyOf(key);
-    MM.anotherCopy.coming(key).then(function (coming) {
-      if (coming || (c.out && c.out.coming)) {
+    MM.anotherCopy.state(key).then(function (was) {
+      if (was.coming || (c.out && c.out.coming)) {
         say('Another copy of ' + title + ' is on its way. ' + MM.anotherCopy.COMING.line);
         return;
       }
@@ -724,7 +727,7 @@
       return { key: 'copy-on' + p.rating_key + out.title, title: out.title, line: out.line, ask: true,
         acts: [['Open Downloads', openDownloads], here] };
     }
-    var label = c.asking ? 'Asking…' : out ? 'Try again' : 'Get another copy';
+    var label = c.asking ? 'Asking…' : out || c.tried ? 'Try again' : 'Get another copy';
     var offered = !out || out.retry;
     return { key: 'copy' + p.rating_key + label + (out ? out.title + out.line : ''), ask: true,
       title: out ? out.title : 'This can’t play on ' + n,

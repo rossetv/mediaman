@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import importlib
+from datetime import timedelta
 
 import defusedxml.ElementTree as ET
 import pytest
 from fastapi.testclient import TestClient
 
+from mediaman.core.time import now_utc
 from mediaman.services.infra import SafeHTTPError
 from mediaman.services.media_meta.plex_watch import (
     PlexItem,
@@ -35,7 +37,9 @@ def _item(key: str, gone: set[str]) -> PlexItem:
         "402": PlexMedia(part_id="602", resolution="4k"),
         "403": PlexMedia(part_id="603", resolution="4k", dovi_profile=8),
     }.get(key, DV5)
-    return PlexItem("movie", key, "Film", "", 2020, 6000, "1", None, False, media=media)
+    # 404 is in a library this person cannot see.
+    library = "9" if key == "404" else "1"
+    return PlexItem("movie", key, "Film", "", 2020, 6000, library, None, False, media=media)
 
 
 def _release(guid: str, title: str, episodes: tuple[int, ...] = ()) -> dict:
@@ -60,6 +64,7 @@ class FakeArr:
         self.has_file = True
         # The file's dynamic range as the service read it.
         self.range = "DV"
+        self.file_id = 801
         # The episodes the episode file holds.
         self.in_file = (9001,)
         # Of an episode, what a search for it finds; any other finds `releases`.
@@ -68,11 +73,13 @@ class FakeArr:
         self.grab_fails: Exception | None = None
 
     def _media(self):
-        return {"mediaInfo": {"videoDynamicRangeType": self.range}}
+        # None: the service has not read the file yet.
+        return {} if self.range is None else {"mediaInfo": {"videoDynamicRangeType": self.range}}
 
     def get_movie_by_id(self, movie_id):
         movie = {"id": movie_id, "hasFile": self.has_file}
-        return movie | ({"movieFile": {"id": 801, **self._media()}} if self.has_file else {})
+        file = {"movieFile": {"id": self.file_id, **self._media()}}
+        return movie | (file if self.has_file else {})
 
     def get_episodes(self, series_id):
         out = []
@@ -405,14 +412,87 @@ def _on_its_way(client, key="401"):
     return resp.json()["on_its_way"]
 
 
+def _state(client, key="401"):
+    resp = client.get(f"/api/watch/another-copy/{key}")
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def _days_on(monkeypatch, days):
+    """The clock as it reads *days* after now."""
+    later = now_utc() + timedelta(days=days)
+    monkeypatch.setattr(another_copy_api, "now_utc", lambda: later)
+
+
 def test_a_copy_is_said_to_be_on_its_way_only_once_it_was_asked_for(alice, arr):
-    assert _on_its_way(alice) is False
+    assert _state(alice)["on_its_way"] is False
     arr.grab_fails = SafeHTTPError(400, "no", "http://radarr.test/api/v3/release")
     _ask(alice)
     # The file went, but no copy is coming: another may still be asked for.
-    assert _on_its_way(alice) is False
+    assert _state(alice)["on_its_way"] is False
     arr.grab_fails = None
     _ask(alice)
 
-    assert _on_its_way(alice) is True
-    assert _on_its_way(alice, "402") is False
+    assert _state(alice)["on_its_way"] is True
+    assert _state(alice, "402")["on_its_way"] is False
+
+
+def test_a_copy_is_on_its_way_while_the_service_downloads_it_however_long_ago_it_was_asked(
+    alice, arr, monkeypatch
+):
+    _ask(alice)
+    _days_on(monkeypatch, 5)
+    arr.queue.append({"movieId": 55, "trackedDownloadState": "downloading"})
+
+    assert _state(alice)["on_its_way"] is True
+
+
+def test_a_copy_neither_downloading_nor_come_days_on_is_offered_again_as_a_retry(
+    alice, arr, monkeypatch
+):
+    _ask(alice)
+    _days_on(monkeypatch, 3)
+
+    assert _state(alice) == {"ok": True, "on_its_way": False, "tried": True}
+
+
+def test_a_copy_that_has_come_is_no_longer_on_its_way(alice, arr):
+    _ask(alice)
+    arr.has_file, arr.file_id = True, 901
+
+    assert _state(alice)["on_its_way"] is False
+
+
+def test_whether_a_copy_is_coming_is_not_told_of_a_title_the_person_cannot_watch(alice):
+    assert alice.get("/api/watch/another-copy/404").status_code == 404
+
+
+def test_a_copy_that_came_with_dolby_vision_5_too_may_be_replaced_once_more(alice, arr):
+    assert _ask(alice).status_code == 200
+    # The copy that came is Profile 5 as well, as both Plex and Radarr read it.
+    arr.has_file, arr.file_id = True, 901
+    arr.releases = [_release("hdr10-b", "Film.2160p.HDR10.B")]
+    another_copy_api._asked.clear()
+
+    resp = _ask(alice)
+
+    assert resp.status_code == 200, resp.text
+    assert arr.done == [("delete", 801), ("grab", "hdr10"), ("delete", 901), ("grab", "hdr10-b")]
+
+
+def test_a_copy_that_came_and_plays_is_never_removed(alice, arr):
+    _ask(alice)
+    arr.has_file, arr.file_id, arr.range = True, 901, "HDR10"
+    another_copy_api._asked.clear()
+
+    assert _ask(alice).status_code == 409
+    assert arr.done == [("delete", 801), ("grab", "hdr10")]
+
+
+def test_a_file_the_service_has_not_read_yet_is_not_removed_and_says_so(alice, arr):
+    arr.range = None
+
+    resp = _ask(alice)
+
+    assert resp.json()["error"] == "dv_unknown"
+    assert arr.done == []

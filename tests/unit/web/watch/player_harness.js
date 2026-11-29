@@ -381,7 +381,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
         }).then(settled(resolve), settled(reject));
       });
     },
-    get: (url) => /\/api\/watch\/another-copy\//.test(url) ? Promise.resolve({ on_its_way: !!held.coming }) : (elsewhere && /\/api\/tvs/.test(url)) ? elsewhere.get(url) : (held.tracks && /\/api\/watch\/tracks\//.test(url)) ? Promise.resolve(held.tracks) : Promise.resolve({ ratings: { 'movie-501': { level: null, rateable: !held.unrateable }, 'show-77': { level: null, rateable: true } } }),
+    get: (url) => /\/api\/watch\/another-copy\//.test(url) ? Promise.resolve({ on_its_way: !!held.coming, tried: !!held.tried }) : (elsewhere && /\/api\/tvs/.test(url)) ? elsewhere.get(url) : (held.tracks && /\/api\/watch\/tracks\//.test(url)) ? Promise.resolve(held.tracks) : Promise.resolve({ ratings: { 'movie-501': { level: null, rateable: !held.unrateable }, 'show-77': { level: null, rateable: true } } }),
     put(url, body) {
       calls.push({ url: url, body: body });
       if (held.put === 'fails') return Promise.reject({ status: 502, error: 'unreachable' });
@@ -1809,6 +1809,7 @@ const scenarios = {
   async another_copy(p) {
     const coming = p.win.serverPlays;
     p.held.coming = coming === 'coming';
+    p.held.tried = coming === 'tried';
     const refused = await refusedStart(p, 422, 'unplayable_dolby_vision_5');
     await settle();
     const card = () => Object.assign(messageState(p), { note: (p.q('[data-message-line]').querySelector('.player-card-note') || { textContent: '' }).textContent,
@@ -1819,7 +1820,7 @@ const scenarios = {
       await settle();
       return card();
     };
-    if (coming === 'coming') return { offered, asked: p.calls.filter((c) => /another-copy/.test(c.url)).length };
+    if (coming === 'coming' || coming === 'tried') return { offered, asked: p.calls.filter((c) => /another-copy/.test(c.url)).length };
     p.held.confirmAnswer = false;
     await press('Get another copy');
     const declined = p.calls.filter((c) => /another-copy/.test(c.url)).length;

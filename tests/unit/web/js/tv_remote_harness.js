@@ -120,7 +120,7 @@ async function page(opts = {}) {
       return { audio: (body && body.audio) || null, subtitle: body && body.subtitle !== 'off' ? (body && body.subtitle) || null : null, remembered: method !== 'DELETE', ...api.plays };
     }
     if (url.startsWith('/api/watch/another-copy/')) {
-      if (method === 'GET') return { on_its_way: !!api.copyComing };
+      if (method === 'GET') return { on_its_way: !!api.copyComing, tried: !!api.copyTried };
       if (api.copyHold) await new Promise((r) => { api.copyHold.push(r); });
       const status = { network_error: 0, rate_limited: 429, no_other_copy: 404, not_in_arr: 404, not_set_up: 503 }[api.copyRefused];
       if (api.copyRefused) throw new APIError(api.copyRefused, status === undefined ? 409 : status);
@@ -1398,7 +1398,7 @@ const scenarios = {
   // What each answer to asking for another copy says on the card.
   async anotherCopyAnswers() {
     const out = {};
-    for (const error of ['no_other_copy', 'removed_not_requested', 'rate_limited', 'not_dolby_vision', 'not_in_arr', 'not_set_up']) {
+    for (const error of ['no_other_copy', 'removed_not_requested', 'rate_limited', 'not_dolby_vision', 'not_in_arr', 'not_set_up', 'dv_unknown']) {
       const p = await page();
       await p.open();
       p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable_dolby_vision_5' });
@@ -1409,6 +1409,25 @@ const scenarios = {
       out[error] = { title: p.$('[data-card-title]').textContent, line: p.$('[data-card-line]').textContent, labels: p.acts() };
     }
     return out;
+  },
+  // One asked for before that never came: the card and the sheet offer to try again.
+  async anotherCopyTried() {
+    const p = await page();
+    p.api.copyTried = true;
+    await p.open();
+    p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable_dolby_vision_5' });
+    await p.pass(1100);
+    await settle();
+    await p.pass(1100);
+    const card = p.acts();
+    const q = await page({ sheet: true, tvs: [aTv(), aTv({ id: 8, kind: 'page', name: 'Bedroom', play: null })] });
+    q.api.copyTried = true;
+    await q.open();
+    await q.press('#tv-remote [data-play-on]');
+    q.api.refuse = 'unplayable_dolby_vision_5';
+    await q.press('.play-on [data-key="tv-8"]');
+    await q.pass(300); await settle();
+    return { card, sheet: (q.$('.play-on [data-key="another"]') || { textContent: '' }).textContent };
   },
   // One asked for already: the card and a refused press say so, and offer nothing to delete.
   async anotherCopyComing() {

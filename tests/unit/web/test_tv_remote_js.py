@@ -975,6 +975,9 @@ def test_every_answer_to_another_copy_says_what_came_of_it_and_offers_a_retry_wh
     assert "Ask an admin" in out["not_set_up"]["line"]
     assert "Wait a minute" in out["rate_limited"]["line"]
     assert "old copy was removed" in out["removed_not_requested"]["line"]
+    # Not read yet is not "already plays": asked again once the service has read the file.
+    assert "can’t tell yet whether this copy is Dolby Vision" in out["dv_unknown"]["line"]
+    assert "Try again" in out["dv_unknown"]["labels"]
 
 
 def test_a_copy_asked_for_already_is_said_to_be_on_its_way_with_nothing_to_delete() -> None:
@@ -1333,3 +1336,9 @@ def test_another_copy_is_asked_once_however_often_pressed_and_a_lost_answer_says
     assert "Open Downloads" in out["card"]["labels"]
     assert out["card"]["toasts"] == 0
     assert "may still be on its way" in out["sheet"]["said"]
+
+
+def test_a_copy_asked_for_that_never_came_is_offered_again_as_a_retry() -> None:
+    out = _run("anotherCopyTried")
+    assert out["card"] == ["Watch here", "Try again"]
+    assert out["sheet"] == "Try again"
