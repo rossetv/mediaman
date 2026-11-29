@@ -553,7 +553,9 @@ def _px(value: str, narrow: bool, height: int) -> float:
     # No phone has a bar at its foot.
     for name, length in (("--nav-h", nav_h), ("--seen", "100dvh")):
         value = re.sub(rf"var\({name}(?:, [^()]+)?\)", length, value)
-    value = value.replace("var(--seen-top, 0px)", "0px").replace("calc", "")
+    # The keyboard is down here.
+    value = value.replace("var(--seen-top, 0px)", "0px").replace("var(--kbd, 0px)", "0px")
+    value = value.replace("calc", "")
     value = re.sub(r"([\d.]+)dvh", lambda m: str(float(m[1]) / 100 * height), value)
     return float(eval(value.replace("px", ""), {"__builtins__": {}, "min": min, "max": max}))
 
