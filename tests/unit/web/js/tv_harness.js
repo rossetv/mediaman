@@ -4071,7 +4071,8 @@ const POINTER = {
     t.hover(t.appDoc.body, 10, 500);
     t.hover(t.appDoc.body, 20, 500);
     const shown = tips();
-    if (how === 'click') {
+    if (how === 'click' || how === 'early') {
+      if (how === 'click') await t.step(3100);
       (t.win.document.on.mousedown || []).forEach((fn) => fn({ target: t.appDoc.getElementById('h3') }));
     } else if (how === 'film') {
       t.now = film();
@@ -4383,6 +4384,23 @@ Object.assign(APP, {
       slid: slid > 0, loading: track.textContent, x: track.mmPager.x, look: track.style.transform,
       arrows: /can-[lr]/.test(strip.className), tabArrows: doc.querySelectorAll('.is-tabs .tvr-pg').length,
     };
+  },
+  // Episodes under a pointer that lies still: a card cut off moves the row just far enough to show
+  // it, and the card then under the pointer is whole, so the row moves no more.
+  async titleEdge() {
+    const eps = [];
+    for (let n = 1; n <= 14; n++) eps.push(EPISODE(n));
+    const t = await titled(SHOW({ episodes: eps }), 'show-5');
+    const track = t.appDoc.querySelector('.is-eps .tvt-track');
+    track.children.forEach((c, i) => Object.defineProperties(c, { offsetLeft: { value: i * 446 }, offsetWidth: { value: 420 } }));
+    const cards = track.children;
+    t.hover(cards[2], 1000, 600);
+    t.hover(cards[2], 1001, 600);
+    const whole = track.mmPager.x;
+    t.hover(cards[4], 1500, 600);
+    const cut = track.mmPager.x;
+    t.hover(cards[4], 1501, 600);
+    return { whole, cut, still: track.mmPager.x, errors: t.errors };
   },
   // The tabs paged by a pointer leave the season chosen; a click on one chooses it.
   async titleTabsPaged() {
