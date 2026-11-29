@@ -10,9 +10,11 @@ from fastapi.responses import JSONResponse
 if TYPE_CHECKING:
     import sqlite3
 
+from mediaman.core.time import now_utc
 from mediaman.services.arr.add_outcome import series_add_landed
 from mediaman.services.arr.base import ArrClient, ArrError
 from mediaman.services.arr.state import season_on_disk
+from mediaman.services.downloads import requested
 from mediaman.services.infra import SafeHTTPError
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.password_hash import get_user_email
@@ -53,9 +55,11 @@ def _redownload_season(
             return respond_failure(f"{already_there(season_number, title)} in Sonarr", status=409)
         client.remonitor_season(int(series_id), season_number)
         message = f"Re-monitored {what} in Sonarr and started a search"
+        tmdb_id = existing.get("tmdbId")
     else:
+        tmdb_id = None
         try:
-            client.add_series_with_seasons(tvdb_id, title, [season_number])
+            tmdb_id = client.add_series_with_seasons(tvdb_id, title, [season_number]).get("tmdbId")
         except SafeHTTPError as exc:
             # A slow Sonarr can add the series after the request gave up waiting.
             if not series_add_landed(exc, client, tvdb_id):
@@ -78,6 +82,9 @@ def _redownload_season(
         tvdb_id=tvdb_id,
         season_number=season_number,
     )
+    # A series that landed late was not told back, nor its TMDB id.
+    if isinstance(tmdb_id, int) and tmdb_id > 0:
+        requested.record(conn, username, "tv", tmdb_id, now_utc())
     logger.info(
         "Re-downloaded '%s' season %s (tvdb=%s) via Sonarr by %s",
         _sanitise_log_field(title, 256),

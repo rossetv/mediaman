@@ -67,12 +67,16 @@ def payload_for(
     """What a page is told, with *username*'s own marks of what is ready, for its card in
     Recently added, and what critics scored each title as the ratings cache holds it: as the
     row's cards have them, and as /api/downloads gives them, as title_ref and scores. Each
-    item says whether *username* asked for it (mine), for the top bar, which shows only those."""
-    shown = strip.payload(answer, admin=get_user_role(conn, username) == "admin")
-    scored(conn, shown["items"])
+    item says whether *username* asked for it (mine) and when (asked_at), for the top bar and
+    the row, which show only those: all of them, however many others there are."""
     asked = requested.mine(conn, username, answer.strip.items)
+    admin = get_user_role(conn, username) == "admin"
+    shown = strip.payload(answer, admin=admin, keep=asked.keys())
+    scored(conn, shown["items"])
     for item in shown["items"]:
-        item["mine"] = item["key"] in asked
+        at = asked.get(item["key"])
+        item["mine"] = at is not None
+        item["asked_at"] = at.isoformat() if at else None
         rated = "rt" in item or "imdb" in item
         item.update(
             title_ref=item["ref"],
@@ -132,7 +136,7 @@ def _make(conn: sqlite3.Connection, secret_key: str, before: Strip) -> Strip:
     titled = tuple(_with_titles(conn, secret_key, items))
     # A service that does not answer lists nothing: what it holds is not done.
     if not data["unreachable"]:
-        requested.settle(conn, titled, now)
+        requested.settle(conn, titled, now, data["upcoming"])
     return Strip(titled, data["outage"], len(data["upcoming"]))
 
 
