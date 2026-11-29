@@ -352,12 +352,15 @@ def test_what_held_the_room_goes_when_nothing_downloads_any_more(out) -> None:
     assert out["heldRoomGone"] == {"hidden": True, "inside": 0, "open": False}
 
 
-def test_the_slim_row_says_what_is_coming_soon_from_the_strip_alone(out) -> None:
-    assert out["calmSoon"] == {
-        "first": "2 coming soon",
-        "after": "",
-        "asked": ["/api/downloads/strip"],
+def test_with_none_of_theirs_downloading_the_row_is_hidden_and_is_back_with_the_next(out) -> None:
+    assert out["emptyRow"] == {
+        "first": {"hidden": True, "calm": False},
+        "then": {"hidden": False, "cards": ["Mine"]},
     }
+
+
+def test_when_downloads_cannot_be_read_the_row_stays_to_say_so(out) -> None:
+    assert out["emptyRowDown"] == {"hidden": False, "calm": True}
 
 
 def test_a_download_shows_what_critics_scored_it_over_its_name(out) -> None:
@@ -375,6 +378,6 @@ def test_the_row_shows_only_what_this_person_asked_for_and_says_so(out) -> None:
         "cards": ["Mine"],
         "heading": "Downloading, 1, see all in Downloads",
         "label": "Only your requests",
-        # somebody else's downloading is not "nothing downloading"
-        "none": "Nothing of yours downloading",
+        # somebody else's downloading is none of theirs: the row goes
+        "none": {"hidden": True, "calm": False},
     }
