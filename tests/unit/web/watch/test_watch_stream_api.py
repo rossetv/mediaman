@@ -1510,3 +1510,17 @@ def test_a_segment_cut_short_reaches_a_client_of_the_real_server_cut_short(
     # Said once, as what it is, and no traceback of the server's.
     assert "a segment ended part way" in caplog.text
     assert "Exception in ASGI application" not in caplog.text
+
+
+def test_an_original_the_browser_kept_as_failing_is_offered_and_not_played(
+    alice, plex, monkeypatch
+):
+    _hevc(monkeypatch)
+    decodes = {"hevc_mp4": True, "main10": True, "hdr": True, "failed": ["hevc-10-hdr-mp4"]}
+    body = {"rating_key": "400", "quality": "original", "decodes": decodes}
+
+    answer = alice.post("/api/watch/stream", json=body).json()
+
+    assert (answer["quality"], answer["copied"]) == ("1080p-8000", None)
+    assert answer["original_failed"] == "hevc-10-hdr-mp4"
+    assert [r["id"] for r in answer["qualities"]][0] == "original"
