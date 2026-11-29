@@ -419,6 +419,28 @@
     return d === 1 ? 'yesterday' : d + ' days ago';
   }
 
+  /* The ready cards the person has opened or played, kept for each person since people share a
+     browser; a title that is done is on offer here only until then. */
+  var openedKey = (function () {
+    var who = document.querySelector('.profile-btn-name');
+    return 'mm:dl-opened:' + (who ? who.textContent.trim() : '');
+  })();
+  var opened = (function () {
+    try {
+      var kept = JSON.parse(window.localStorage.getItem(openedKey));
+      return Array.isArray(kept) ? kept : [];
+    } catch (e) { return []; }
+  })();
+
+  function wasOpened(key) { return opened.indexOf(key) >= 0; }
+
+  function markOpened(key) {
+    if (!key || wasOpened(key)) return;
+    opened = opened.concat(key).slice(-100);
+    try { window.localStorage.setItem(openedKey, JSON.stringify(opened)); } catch (e) { /* not kept */ }
+    if (isOpen) draw();
+  }
+
   function readyWords(item) {
     var at = Number(item.finished_at);
     var bytes = Number(item.size_bytes);
@@ -456,6 +478,7 @@
   function readyCardOf(item) {
     var node = bigCard('ready:' + item.key, item);
     node.classList.add('dwx--ready');
+    node.setAttribute('data-ready-key', item.key);
     setSay(footOf(node).querySelector('.dwx__say'), ['', readyWords(item)], false);
     askPlay(node, item);
     return node;
@@ -764,7 +787,7 @@
     var data = last;
     var items = data ? (data.hero ? [data.hero] : []).concat(data.queue || []) : [];
     var upcoming = data && setUpIn(data) ? data.upcoming || [] : [];
-    var ready = watch.downloading.items().filter(function (item) { return item.state === 'ready' && item.playable !== false; });
+    var ready = watch.downloading.items().filter(function (item) { return item.state === 'ready' && item.playable !== false && !wasOpened(item.key); });
     var waiting = !data && !lost;
     var held = skeletonsHeld();
     // Placeholders still growing out of the row land before the answer takes their place.
@@ -1360,6 +1383,8 @@
       return;
     }
     if (!dom || !dom.section.contains(e.target)) return;
+    var done = e.target.closest('[data-ready-key]');
+    if (done && plainClick(e) && !e.target.closest('button')) markOpened(done.getAttribute('data-ready-key'));
     if (e.target.closest('[data-dl-back]') && plainClick(e)) {
       e.preventDefault();
       address.back('dl');
