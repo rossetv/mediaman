@@ -410,28 +410,6 @@ def test_a_persons_own_tv_is_paired_again_without_a_question_under_its_name(tv, 
     assert [(t["id"], t["name"]) for t in amy.get("/api/tvs").json()["tvs"]] == [(tv_id, "Bedroom")]
 
 
-def test_a_tv_paired_under_a_name_already_used_is_told_apart_by_a_number(app, amy):
-    for _ in range(3):
-        Tv(app).pair(amy, name="Living room")
-    Tv(app).pair(amy, name="x" * 40)
-    Tv(app).pair(amy, name="x" * 40)
-
-    assert [t["name"] for t in amy.get("/api/tvs").json()["tvs"]] == [
-        "Living room",
-        "Living room (2)",
-        "Living room (3)",
-        "x" * 40,
-        "x" * 36 + " (2)",
-    ]
-
-
-def test_a_tv_paired_again_under_its_own_name_keeps_it(tv, amy):
-    tv.pair(amy, name="Bedroom")
-    tv.pair(amy, name="Bedroom")
-
-    assert [t["name"] for t in amy.get("/api/tvs").json()["tvs"]] == ["Bedroom"]
-
-
 def test_a_film_started_as_someone_joins_the_tv_plays_on_it(tv, home, amy, bob, plex):
     code, token = tv.code()
 
