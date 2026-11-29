@@ -106,7 +106,7 @@ def test_the_tvs_page_loads_nothing_but_its_own_files(app):
         *(f"/static/js/tv/{name}.js" for name in app_files),
     ]
     assert page.count("<script") == 14
-    assert page.count("<link") == 9
+    assert page.count("<link") == 10
     assert all(
         href.startswith("/static/") for href in re.findall(r'<link [^>]*href="([^"]+)', page)
     )
@@ -132,5 +132,5 @@ def test_the_tvs_page_names_every_icon_the_other_pages_name(app):
 
     base = (Path(_TEMPLATE_DIR) / "base.html").read_text()
 
-    assert len(icons(base)) == 3
+    assert len(icons(base)) == 4
     assert icons(TestClient(app).get("/tv").text) == icons(base)
