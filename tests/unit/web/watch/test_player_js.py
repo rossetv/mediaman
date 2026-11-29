@@ -3951,3 +3951,8 @@ def test_another_copy_is_asked_for_once_however_often_it_is_pressed_and_a_lost_a
     assert "Downloads" in out["line"]
     assert out["acts"] == ["Open Downloads", "Back"]
     assert out["toasts"] == 0
+
+
+def test_a_dolby_vision_5_file_whose_copy_never_came_offers_to_try_again(markup):
+    out = run(markup, "another_copy", saved={"mediaman.watch.quality": "1080p-8000"}, plays="tried")
+    assert out["offered"]["acts"] == ["Try again", "Back"]

@@ -266,10 +266,12 @@
     s.line = [MM.anotherCopy.why('on ' + where)];
     s.note = MM.anotherCopy.NOTE;
     s.another = function ask() { anotherCopy(say, key, title, ask); };
-    MM.anotherCopy.coming(key).then(function (coming) {
-      if (!coming || say !== s) return;
-      say = copySaid(s, MM.anotherCopy.COMING, null);
-      say.seen = false;
+    MM.anotherCopy.state(key).then(function (was) {
+      if (say !== s || !(was.coming || was.tried)) return;
+      if (was.coming) {
+        say = copySaid(s, MM.anotherCopy.COMING, null);
+        say.seen = false;
+      } else s.anotherLabel = 'Try again';
       draw();
     });
     return s;

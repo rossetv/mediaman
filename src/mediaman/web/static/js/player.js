@@ -1028,21 +1028,22 @@
   /* A Dolby Vision Profile 5 file: another copy is offered, or said to be on its way already. */
   function offerCopy() {
     var key = item.rating_key;
-    MM.anotherCopy.coming(key).then(function (coming) {
+    MM.anotherCopy.state(key).then(function (was) {
       if (item.rating_key !== key) return;
-      showCopy(coming ? MM.anotherCopy.COMING : null);
+      showCopy(was.coming ? MM.anotherCopy.COMING : null, was.tried);
     });
   }
 
-  /* The card of another copy: offered, or what asking for it came to. */
-  function showCopy(out) {
+  /* The card of another copy: offered, as a retry where one asked for never came, or what asking
+     for it came to. */
+  function showCopy(out, tried) {
     if (out && out.coming) {
       showMessage(out.title, null, { line: out.line, acts: [['Open Downloads', openDownloads], ['Back', goBack]] });
     } else if (!out || out.retry) {
       showMessage(out ? out.title : START_ERRORS.unplayable_dolby_vision_5.text, null, {
         line: out ? out.line : MM.anotherCopy.why('in this browser'),
         note: out ? '' : MM.anotherCopy.NOTE,
-        acts: [[out ? 'Try again' : 'Get another copy', askCopy], ['Back', goBack]],
+        acts: [[out || tried ? 'Try again' : 'Get another copy', askCopy], ['Back', goBack]],
       });
     } else {
       showMessage(out.title, null, { line: out.line, acts: [['Back', goBack]] });

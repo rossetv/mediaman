@@ -277,7 +277,7 @@
       card.appendChild(actions);
       overlay.appendChild(card);
       var letGo = window.MM.dom.holdPage();
-      document.body.appendChild(overlay);
+      toastHome().appendChild(overlay);
 
       var closed = false;
       function cleanup(result) {

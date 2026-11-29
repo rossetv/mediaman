@@ -4,8 +4,9 @@
  *   MM.anotherCopy.why(where)        what is said of the picture: where is "on Living Room",
  *                                    "in this browser"
  *   MM.anotherCopy.NOTE              the muted line under it: what the button does
- *   MM.anotherCopy.coming(key)       a promise of whether one was asked for lately; false where
- *                                    that cannot be told
+ *   MM.anotherCopy.state(key)        a promise of {coming, tried}: whether one asked for is on
+ *                                    its way, and whether one was asked for that is not; neither
+ *                                    where that cannot be told
  *   MM.anotherCopy.question(title)   {title, body, yes, no} of what the person is asked first
  *   MM.anotherCopy.ask(key, title, started, answered)  asks the person, unless they `answered`
  *                                    yes already where the question could not be laid over, then
@@ -34,6 +35,7 @@
     removed_not_requested: { title: FAILED, line: 'The old copy was removed but the new one couldn’t be requested — try again.', retry: true },
     rate_limited: { title: FAILED, line: 'Too many tries. Wait a minute, then try again.', retry: true },
     not_dolby_vision: { title: 'This copy already plays', line: 'Nothing changed.' },
+    dv_unknown: { title: FAILED, line: 'Radarr or Sonarr can’t tell yet whether this copy is Dolby Vision. Try again after it has scanned the file. Nothing changed.', retry: true },
     not_in_arr: { title: FAILED, line: 'Radarr or Sonarr doesn’t manage this title, so mediaman can’t swap it. Nothing changed.' },
     not_set_up: { title: FAILED, line: 'Radarr or Sonarr isn’t set up. Ask an admin.' },
   };
@@ -66,10 +68,10 @@
     why: function (where) {
       return 'Its Dolby Vision picture can’t play ' + where + ', and Plex can’t convert it.';
     },
-    coming: function (key) {
+    state: function (key) {
       return MM.api.get(URL + encodeURIComponent(key)).then(function (data) {
-        return !!(data && data.on_its_way);
-      }, function () { return false; });
+        return { coming: !!(data && data.on_its_way), tried: !!(data && data.tried) };
+      }, function () { return { coming: false, tried: false }; });
     },
     question: question,
     ask: function (key, title, started, answered) {

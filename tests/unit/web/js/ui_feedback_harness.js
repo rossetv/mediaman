@@ -214,6 +214,21 @@ function fullscreen() {
   return out;
 }
 
+/* A confirm asked while something is full screen, and one asked once that has ended. */
+function confirmFullscreen() {
+  const { doc, ui } = page();
+  const player = doc.body.appendChild(build(doc, ['div', { id: 'player' }]));
+  const where = () => { const o = doc.querySelector('.ui-confirm-overlay'); return o.parentNode === doc.body ? 'body' : o.parentNode.id; };
+  doc.fullscreenElement = player;
+  ui.confirm({ title: 'Replace this copy?' });
+  const out = { full: where() };
+  ui.dismissConfirm();
+  doc.fullscreenElement = null;
+  ui.confirm({ title: 'Replace this copy?' });
+  out.after = doc.querySelectorAll('.ui-confirm-overlay').map((o) => (o.parentNode === doc.body ? 'body' : o.parentNode.id)).pop();
+  return out;
+}
+
 /* The toasts still there after the ones named, an Undo among them where the name ends so. */
 function stays(names, phone) {
   const { doc, ui } = page(phone);
@@ -285,5 +300,5 @@ function leaving() {
   };
   return { yes: answer(1), no: answer(0) };
 }
-const scenarios = { leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
+const scenarios = { confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
 Promise.resolve(scenarios[process.argv[2]]()).then((out) => console.log(JSON.stringify(out)));
