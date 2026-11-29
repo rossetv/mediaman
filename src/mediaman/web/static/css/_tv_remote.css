@@ -350,7 +350,6 @@ html.has-tv-remote { overflow: hidden; }
     width: min(820px, calc(100% - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
     padding: 8px 14px 10px;
   }
-  .tv-rem__glass { grid-area: 1 / 1 / -1 / -1; }
   .tv-rem__grab, .tv-rem__keys, .tv-rem__art { display: none; }
   .tv-rem__head { grid-area: head; }
   .tv-rem__hero { grid-area: hero; aspect-ratio: auto; margin: 6px 0 0; }
