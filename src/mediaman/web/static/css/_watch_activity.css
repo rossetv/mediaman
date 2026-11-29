@@ -236,7 +236,7 @@
 .act-sub__val { align-self: start; font-size: 13px; line-height: 1.35; color: var(--t2); font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
 .act-sub__val.is-num { color: var(--t1); }
 .act-tag { flex: none; padding: 1px 7px; border-radius: var(--r-pill); background: var(--s3); font-size: 11px; font-weight: 500; line-height: 16px; color: var(--t2); }
-.act-tag--away { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--g-accent-text); box-shadow: var(--g-chip-floor); }
+.act-tag--away { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--g-accent-text); background-image: var(--g-chip-floor); }
 .act-line { display: block; height: 4px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--t1) 14%, transparent); overflow: hidden; }
 .act-line__fill { display: block; height: 100%; border-radius: inherit; background: var(--accent); transform: scaleX(var(--w, 0)); transform-origin: 0 50%; transition: transform 2s linear; }
 

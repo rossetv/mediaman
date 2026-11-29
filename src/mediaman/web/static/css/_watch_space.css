@@ -519,7 +519,7 @@ a.space-item__title:hover { text-decoration: underline; text-decoration-color: v
 .space-item__when > .ico { flex: none; font-size: 11px; }
 .space-item small.space-item__when--soon { color: color-mix(in srgb, var(--orange) 70%, var(--t1)); }
 .space-item .watch-keep { align-self: center; }
-.space-item .watch-keep::before { box-shadow: var(--g-chip-floor); }
+.space-item .watch-keep::before { background-image: var(--g-chip-floor); }
 .space-item--deleted .space-mini > img { filter: saturate(.35) brightness(.75); }
 .space-redo { min-width: 112px; }
 .space-redo.is-success { opacity: 1; }

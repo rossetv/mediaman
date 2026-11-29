@@ -49,8 +49,8 @@
 .yo-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 0; font: 700 clamp(20px, 6cqi, 26px)/1.15 var(--font-display); letter-spacing: -.02em; overflow-wrap: anywhere; }
 .yo-role { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; margin: 6px 0 0; font-size: 13px; color: var(--t3); }
 /* A tinted chip on glass takes a floor under its tint, so its coloured word holds over a white page. */
-.yo-role__pill { padding: 2px 9px; border-radius: var(--r-pill); font-size: 12px; font-weight: 600; color: var(--accent-text); background: var(--rgba-accent-bg); box-shadow: var(--g-chip-floor); }
-.yo-role__pill.is-admin { color: var(--orange); background: var(--rgba-orange-bg); }
+.yo-role__pill { padding: 2px 9px; border-radius: var(--r-pill); font-size: 12px; font-weight: 600; color: var(--accent-text); background: var(--rgba-accent-bg); background-image: var(--g-chip-floor); }
+.yo-role__pill.is-admin { color: var(--orange); background-color: var(--rgba-orange-bg); }
 .yo-mail { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .yo-hist { margin-top: 20px; }
 .yo-row__sub--one { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -148,7 +148,7 @@
 .me-txt { flex: 1 1 8.5em; min-width: 0; }
 .me-lbl { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 15px; overflow-wrap: anywhere; }
 .me-sub { margin-top: 2px; font-size: 13px; line-height: 1.35; color: var(--t3); overflow-wrap: anywhere; }
-.dev-here { padding: 1px 8px; border-radius: var(--r-pill); font-size: 11px; font-weight: 600; color: var(--accent-text); background: var(--rgba-accent-bg); box-shadow: var(--g-chip-floor); white-space: nowrap; }
+.dev-here { padding: 1px 8px; border-radius: var(--r-pill); font-size: 11px; font-weight: 600; color: var(--accent-text); background: var(--rgba-accent-bg); background-image: var(--g-chip-floor); white-space: nowrap; }
 .dev-sub { display: flex; flex-wrap: wrap; gap: 0 12px; }
 .dev-date { white-space: nowrap; }
 .dev .btn { flex: none; min-height: 32px; padding: 0 12px; border-radius: var(--r-pill); font-size: 13px; }

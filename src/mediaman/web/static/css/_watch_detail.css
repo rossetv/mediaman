@@ -267,7 +267,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl.is-trailer .ttl__genre { visibility: hidden; }
 .ttl__meta > .ttl__meta-skel { width: min(300px, 70%); height: 14px; }
 .ttl__meta > .ttl__meta-skel::before { content: none; }
-.ttl__cert { display: inline-flex; padding: 0 5px; border: 1px solid color-mix(in srgb, var(--t1) 40%, transparent); border-radius: var(--r-xxs); box-shadow: var(--g-chip-floor); font-size: 12px; line-height: 18px; font-weight: 600; }
+.ttl__cert { display: inline-flex; padding: 0 5px; border: 1px solid color-mix(in srgb, var(--t1) 40%, transparent); border-radius: var(--r-xxs); background-image: var(--g-chip-floor); background-repeat: no-repeat; font-size: 12px; line-height: 18px; font-weight: 600; }
 .ttl__meta > .ttl__cert { padding-left: 5px; }
 .ttl__meta > .ttl__cert::before { content: none; }
 
@@ -448,8 +448,8 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl__share::after { content: attr(data-widest); grid-area: 1 / 1; height: 0; overflow: hidden; visibility: hidden; padding-inline-start: calc(var(--share-icon) + var(--share-gap)); }
 .ttl__share[aria-disabled="true"] { cursor: progress; }
 /* Its see-through green lies on a dark floor, so the word holds over the glass on a light page. */
-.watch-btn--keep { background: var(--rgba-success-bg); box-shadow: var(--g-chip-floor); color: var(--success); min-height: 44px; padding-inline: 20px; font-size: 16px; font-weight: 600; }
-.watch-btn--keep:hover { background: color-mix(in srgb, var(--success) 22%, transparent); }
+.watch-btn--keep { background: var(--rgba-success-bg); background-image: var(--g-chip-floor); background-repeat: no-repeat; color: var(--success); min-height: 44px; padding-inline: 20px; font-size: 16px; font-weight: 600; }
+.watch-btn--keep:hover { background-color: color-mix(in srgb, var(--success) 22%, transparent); }
 .watch-btn--keep .watch-keep__chev { font-size: 10px; }
 .watch-btn--keep:focus-visible,
 .ttl__actions .btn:focus-visible,
@@ -538,13 +538,13 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl__ratings-wait { flex: 1 1 0; min-width: 0; height: calc(1lh + 8px); font-size: 12px; }
 
 /* Rating pills: each tint on a dark floor, as every see-through chip on glass. */
-.ttl-rating { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: var(--r-pill); box-shadow: var(--g-chip-floor); font-size: 12px; font-weight: 600; }
+.ttl-rating { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: var(--r-pill); background-image: var(--g-chip-floor); font-size: 12px; font-weight: 600; }
 .ttl-rating__icon { font-size: 12px; }
 .ttl-rating__words { position: relative; white-space: nowrap; }
-.ttl-rating--imdb { background: var(--rgba-warning-bg); color: var(--warning); }
-.ttl-rating--rt   { background: var(--rgba-danger-bg); color: var(--danger-text); }
-.ttl-rating--tmdb { background: var(--rgba-orange-bg); color: var(--orange); }
-.ttl-rating--meta { background: var(--rgba-success-bg); color: var(--success); }
+.ttl-rating--imdb { background-color: var(--rgba-warning-bg); color: var(--warning); }
+.ttl-rating--rt   { background-color: var(--rgba-danger-bg); color: var(--danger-text); }
+.ttl-rating--tmdb { background-color: var(--rgba-orange-bg); color: var(--orange); }
+.ttl-rating--meta { background-color: var(--rgba-success-bg); color: var(--success); }
 
 /* Download states take the primary button's place at its size. */
 .dl-state { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 44px; padding: 0 22px; border-radius: var(--r-pill); font-size: 16px; font-weight: 600; cursor: default; }
@@ -553,7 +553,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .dl-state--downloading { background: var(--rgba-accent-bg); color: var(--accent); font-variant-numeric: tabular-nums; }
 .dl-state--done { background: var(--rgba-success-bg); color: var(--success); }
 .dl-state--none { border: 1px solid var(--hair-strong); color: var(--t2); }
-.dl-state:not(.dl-state--none) { box-shadow: var(--g-chip-floor); }
+.dl-state:not(.dl-state--none) { background-image: var(--g-chip-floor); }
 .dl-progress { display: flex; flex-direction: column; gap: 8px; width: min(380px, 100%); }
 .dl-progress .watch-bar--banner { width: 100%; }
 .dl-progress .watch-bar--banner::-webkit-progress-value { background: var(--accent); }
@@ -712,7 +712,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 /* The dot ends the fact before it, so a line that wraps never begins with one, and the facts
    stay told apart where they share a line however narrow the phone. */
 .ttl .watch-ep__fact:not(:last-child)::after { content: "\00a0·"; }
-.ttl .watch-ep__state { order: 1; padding: 3px 10px; box-shadow: var(--g-chip-floor); font-weight: 600; }
+.ttl .watch-ep__state { order: 1; padding: 3px 10px; background-image: var(--g-chip-floor); font-weight: 600; }
 .ttl .watch-ep__about { grid-area: about; margin-top: 4px; font-size: 14px; color: var(--t2); overflow-wrap: anywhere; }
 
 /* Two lines, the second fading out where there is more, easing open to the whole text as the

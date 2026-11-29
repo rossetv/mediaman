@@ -161,18 +161,21 @@ CHIPS = [
 def test_a_tinted_chip_on_the_sheet_lies_on_a_dark_floor_and_its_words_hold_over_a_white_page(
     floored: str, looks: tuple[str, ...]
 ) -> None:
-    assert style(floored, DETAIL)["box-shadow"] == "var(--g-chip-floor)"
+    assert style(floored, DETAIL)["background-image"] == "var(--g-chip-floor)"
     scope = _sheet_scope()
     drawn = {k: v for look in looks for k, v in style(look, DETAIL).items()}
-    floor = _colour(re.search(r"rgb\(.+\)", token("--g-chip-floor"))[0], {})
-    under = _over(_colour(drawn["background"], scope), _over(floor, _white_glass()))
+    floor = _colour(re.search(r"rgb\([^)]*\)", token("--g-chip-floor"))[0], {})
+    under = _over(
+        _colour(drawn.get("background-color", drawn.get("background")), scope),
+        _over(floor, _white_glass()),
+    )
     words = _over(_colour(drawn["color"], scope), under)
     assert contrast(words, under) >= 4.5, (looks, round(contrast(words, under), 2))
 
 
 def test_the_other_chips_on_the_sheet_take_the_floor_too() -> None:
-    assert style(".ttl__cert", DETAIL)["box-shadow"] == "var(--g-chip-floor)"
-    assert style(".ttl .watch-ep__state", DETAIL)["box-shadow"] == "var(--g-chip-floor)"
+    assert style(".ttl__cert", DETAIL)["background-image"] == "var(--g-chip-floor)"
+    assert style(".ttl .watch-ep__state", DETAIL)["background-image"] == "var(--g-chip-floor)"
 
 
 @pytest.mark.parametrize(

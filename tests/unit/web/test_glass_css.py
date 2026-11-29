@@ -579,7 +579,7 @@ FLOORED = [
 
 @pytest.mark.parametrize(("chip", "sheet"), FLOORED)
 def test_a_tinted_chip_on_a_panel_has_a_floor_under_its_tint(chip: str, sheet: str) -> None:
-    assert style(chip, sheet)["box-shadow"] == "var(--g-chip-floor)"
+    assert style(chip, sheet)["background-image"] == "var(--g-chip-floor)"
 
 
 @pytest.mark.parametrize("brand", ["plex", "sonarr", "radarr", "mailgun", "openai", "tmdb", "omdb"])
@@ -892,7 +892,7 @@ def test_stuck_tools_hold_their_field_s_and_pills_words_over_the_cards_passing_u
         '.hx-tools.is-stuck :is(.hx-search input, .hx-group:not([aria-pressed="true"]), .hx-chip)',
         HISTORY,
     )
-    assert floored["box-shadow"] == "var(--g-chip-floor)"
+    assert floored["background-image"] == "var(--g-chip-floor)"
     card = _on(token("--g-s2"), _side_glass())
     floor = _on(re.search(r"rgb\([^)]*\)", token("--g-chip-floor"))[0], card)
     for control, words in ((".hx-search input", "--g-t3"), (".hx-group", "--g-t2")):
@@ -933,7 +933,7 @@ def test_a_stuck_day_head_holds_its_words_over_a_white_picture_blurred_under_it(
     card = _on(token("--g-s2"), _side_glass())
     bright = tuple(share * w + (1 - share) * c for w, c in zip(WHITE, card, strict=True))
     floor = re.fullmatch(
-        r"var\((--[\w-]+)\)", style(".hx-day__top.is-stuck", HISTORY)["box-shadow"]
+        r"var\((--[\w-]+)\)", style(".hx-day__top.is-stuck", HISTORY)["background-image"]
     )
     under = _on(re.search(r"rgb\([^)]*\)", token(floor[1]))[0], bright)
     for words in ("--t1", "--g-t3"):
@@ -1162,14 +1162,16 @@ def test_the_sign_in_card_s_link_is_a_word_lifted_for_glass() -> None:
 
 
 def test_a_state_chip_on_the_episodes_glass_has_a_dark_floor_under_its_tint() -> None:
-    assert style(".share-eps .dl-ep-status-pill", DL_PAGE)["box-shadow"] == "var(--g-chip-floor)"
+    assert (
+        style(".share-eps .dl-ep-status-pill", DL_PAGE)["background-image"] == "var(--g-chip-floor)"
+    )
 
 
 def test_the_ready_chip_on_the_episodes_glass_is_a_solid_green_with_words_that_hold() -> None:
     chip = style(".share-eps .dl-ep-status-pill.ready", DL_PAGE)
     fill = _colour(chip["background"], {})
     assert fill[3] == 1, "a see-through green turns dull under the chip's floor"
-    assert chip["box-shadow"] == "none", "the floor every chip takes would dull the green"
+    assert "background-image" not in chip, "the floor every chip takes would dull the green"
     assert contrast(_colour(chip["color"], {}), fill) >= 4.5
 
 
