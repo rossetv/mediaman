@@ -4,12 +4,12 @@ JSON API to close the pre-auth method-enumeration gap.
 
 from __future__ import annotations
 
-from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import Response
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 
-class Obscure405Middleware(BaseHTTPMiddleware):
+class Obscure405Middleware:
     """Replace 405 Method-Not-Allowed with 401 on auth-gated paths.
 
     FastAPI checks method-match before dependency resolution, so an
@@ -33,22 +33,34 @@ class Obscure405Middleware(BaseHTTPMiddleware):
     that time.
     """
 
-    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Convert 405 Method Not Allowed to 401 for ``/api/*`` routes.
 
         Prevents method enumeration by returning an indistinguishable 401
         response instead of the 405 that would reveal which HTTP methods are
         accepted. Also strips the ``Allow`` header that advertises accepted methods.
         """
-        response = await call_next(request)
-        if response.status_code == 405 and request.url.path.startswith("/api/"):
-            body = b'{"detail":"Not authenticated"}'
-            replaced = Response(
-                content=body,
-                status_code=401,
-                media_type="application/json",
-            )
-            # Keep the security headers the outer middleware will apply;
-            # drop the Allow header that leaked method info.
-            return replaced
-        return response
+        if scope["type"] != "http" or not Request(scope).url.path.startswith("/api/"):
+            await self.app(scope, receive, send)
+            return
+        replaced = False
+
+        async def sending(message: Message) -> None:
+            nonlocal replaced
+            if message["type"] == "http.response.start" and message["status"] == 405:
+                replaced = True
+                # Keep the security headers the outer middleware will apply;
+                # drop the Allow header that leaked method info.
+                answer = Response(
+                    content=b'{"detail":"Not authenticated"}',
+                    status_code=401,
+                    media_type="application/json",
+                )
+                await answer(scope, receive, send)
+            elif not replaced:
+                await send(message)
+
+        await self.app(scope, receive, sending)

@@ -1355,7 +1355,7 @@ def test_a_segment_plex_gives_up_on_part_way_is_broken_off_and_frees_its_read(
     _segment_answer(plex, monkeypatch, _Breaking([b"first "]))
 
     # Never a whole answer: the player would play what came as the segment.
-    with pytest.raises(plex_stream.PlexUnavailable):
+    with pytest.raises(stream_api.SegmentBrokenOff):
         alice.get(f"/api/watch/stream/{stream_id}/seg/00000.ts")
     assert plex_stream.get_stream_manager()._reads == set()
 
@@ -1459,3 +1459,54 @@ def test_a_browser_that_decodes_the_video_is_sent_it_as_it_is(
     decision = [c for c in plex.calls if c["path"].endswith("/decision")][-1]
     profile = decision["params"].get("X-Plex-Client-Profile-Extra", "")
     assert ("container=mp4&videoCodec=h264,hevc" in profile) is bool(copied)
+
+
+def test_a_segment_cut_short_reaches_a_client_of_the_real_server_cut_short(
+    app_factory, conn, alice, plex, monkeypatch, caplog
+):
+    import http.client
+    import socket
+
+    import uvicorn
+
+    from mediaman.core.scrub_filter import install_root_filter
+    from mediaman.web import register_security_middleware
+
+    install_root_filter()
+    stream_id = _stream(alice)
+    alice.get(f"/api/watch/stream/{stream_id}/index.m3u8")
+    _segment_answer(plex, monkeypatch, _Breaking([b"first "]))
+    served = app_factory(stream_api.router, conn=conn)
+    register_security_middleware(served)
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    server = uvicorn.Server(uvicorn.Config(served, log_config=None, lifespan="off"))
+    running = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+    running.start()
+    try:
+        for _ in range(200):
+            if server.started:
+                break
+            time.sleep(0.01)
+        client = http.client.HTTPConnection(*sock.getsockname(), timeout=5)
+        # By its address: in tests every name resolves to one outside.
+        client.sock = socket.socket()
+        client.sock.settimeout(5)
+        client.sock.connect(sock.getsockname())
+        client.request(
+            "GET",
+            f"/api/watch/stream/{stream_id}/seg/00000.ts",
+            headers={"Cookie": f"session_token={alice.cookies.get('session_token')}"},
+        )
+        answer = client.getresponse()
+        assert answer.status == 200
+        with pytest.raises(http.client.IncompleteRead):
+            answer.read()
+        client.close()
+    finally:
+        server.should_exit = True
+        running.join(5)
+        sock.close()
+    # Said once, as what it is, and no traceback of the server's.
+    assert "a segment ended part way" in caplog.text
+    assert "Exception in ASGI application" not in caplog.text

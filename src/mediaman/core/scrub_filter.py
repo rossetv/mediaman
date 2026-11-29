@@ -313,6 +313,14 @@ class RoutineAccessFilter(logging.Filter):
         return _ROUTINE_REQUEST_RE.fullmatch(f"{method} {path}") is None
 
 
+class SaidFilter(logging.Filter):
+    """Drop uvicorn's traceback of an exception raised, already said, only to break an answer off."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        exc = record.exc_info[1] if record.exc_info else None
+        return not getattr(exc, "said", False)
+
+
 _LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 
 
@@ -415,6 +423,8 @@ def _install_server_filters(scrub: ScrubFilter) -> None:
     error_logger = logging.getLogger("uvicorn.error")
     if scrub not in error_logger.filters:
         error_logger.addFilter(scrub)
+    if not any(isinstance(f, SaidFilter) for f in error_logger.filters):
+        error_logger.addFilter(SaidFilter())
 
     access_logger = logging.getLogger("uvicorn.access")
     if not any(isinstance(f, AccessLogFilter) for f in access_logger.filters):
