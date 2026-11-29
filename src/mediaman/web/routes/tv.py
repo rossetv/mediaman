@@ -33,7 +33,7 @@ from mediaman.core.time import now_utc
 from mediaman.crypto import generate_tv_resume_ticket, validate_tv_resume_ticket
 from mediaman.db import close_db, get_db
 from mediaman.services.cast.tickets import TICKET_SECONDS
-from mediaman.services.media_meta.plex_quality import TvQuality
+from mediaman.services.media_meta.plex_quality import ORIGINAL, Decodes, TvQuality
 from mediaman.services.media_meta.plex_stream import (
     StreamGone,
     StreamManager,
@@ -138,6 +138,11 @@ _Seconds = Annotated[float, Field(ge=0, le=1e6, allow_inf_nan=False)]
 _Subtitle = Annotated[str, Field(pattern=r"^(off|[0-9]{1,18})$")]
 
 
+def _kept_quality(held: repo.Tv, username: str) -> str:
+    """The quality *username* last chose on the TV; the original before they have chosen."""
+    return repo.quality(get_db(), held.id, username) or ORIGINAL
+
+
 def _clean_name(value: str) -> str:
     name = " ".join(value.split())
     if not name or not name.isprintable():
@@ -166,10 +171,29 @@ class _ReportIn(_Body):
     counted: bool = False
 
 
+class _DecodesIn(_Body):
+    """What the TV's browser says it decodes; see ``Decodes``."""
+
+    h264_level: int = Field(default=41, ge=30, le=62)
+    hevc_ts: bool = False
+    hevc_mp4: bool = False
+    main10: bool = False
+    uhd: bool = False
+    hdr: bool = False
+    dv5: bool = False
+    failed: list[Annotated[str, Field(pattern=r"^[a-z0-9-]{1,40}$")]] = Field(
+        default_factory=list, max_length=32
+    )
+
+    def decodes(self) -> Decodes:
+        return Decodes(**self.model_dump(exclude={"failed"}), failed=frozenset(self.failed))
+
+
 class _Poll(_Body):
     ack: int = Field(default=0, ge=0, le=2**53)
     active: bool = False
     report: _ReportIn | None = None
+    decodes: _DecodesIn | None = None
 
 
 class _Ask(_Body):
@@ -180,6 +204,7 @@ class _Ask(_Body):
     #: Of a ``resume``: the ticket the TV was last given, and where the TV got to.
     ticket: str = Field(default="", max_length=2048)
     position_s: _Seconds | None = None
+    decodes: _DecodesIn | None = None
 
 
 class _Pair(_Body):
@@ -194,7 +219,8 @@ class _Rename(_Body):
 
 class _PlayOn(_Body):
     rating_key: str = Field(pattern=r"^[0-9]{1,18}$")
-    quality: TvQuality = "auto"
+    #: None plays the quality the person last chose on the TV.
+    quality: TvQuality | None = None
     subtitle: _Subtitle | None = None
     position_s: _Seconds | None = None
     autoplay: bool = True
@@ -421,6 +447,8 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
     if not _POLL_LIMITER.check(key):
         return _too_many(_POLL_LIMITER.retry_after(key))
     players = get_players()
+    if body.decodes is not None:
+        players.note_decodes(key, body.decodes.decodes())
     _keep_alive(players, key)
     if players.due_stamp(key):
         repo.mark_seen(get_db(), held.id, now_utc())
@@ -511,6 +539,8 @@ def device_ask(request: Request, body: _AskBody, x_tv_token: _Token = "") -> Res
     key = hash_token(x_tv_token)
     if not _ASK_LIMITER.check(key):
         return _too_many(_ASK_LIMITER.retry_after(key))
+    if body.decodes is not None:
+        get_players().note_decodes(key, body.decodes.decodes())
     if body.what == "resume":
         done = _resume(request, held, body)
     else:
@@ -941,7 +971,7 @@ def _start_on(
             raise _not_signed_in()
         # What played counts among the owner's streams until it has ended.
         _carry_out(players)
-        answer = _start_cast(request, body, user, key, manager, began)
+        answer = _start_cast(request, body, user, key, manager, began, decodes=players.decodes(key))
         if answer.status_code == 200:
             answer = _take_stream(answer, manager, held, play)
         if answer.status_code == 200 and was is not None:
@@ -1004,7 +1034,8 @@ def _take_stream(answer: Response, manager: StreamManager, held: repo.Tv, play: 
     players = get_players()
     until = manager.now() + TICKET_SECONDS
     tracks = {
-        name: started[name] for name in ("audio_tracks", "subtitle_tracks", "audio", "subtitle")
+        name: started[name]
+        for name in ("audio_tracks", "subtitle_tracks", "audio", "subtitle", "copied")
     }
     try:
         manager.allow(
@@ -1530,7 +1561,8 @@ def play_on_tv(request: Request, tv_id: _TvId, body: _PlayBody, username: _Usern
     theirs = _others_play(held, username)
     if theirs is not None and not body.confirm:
         return respond_err("in_use", status=409, playing=True, **theirs)
-    choice = Choice(quality=body.quality, subtitle=body.subtitle, autoplay=body.autoplay)
+    quality = body.quality or _kept_quality(held, username)
+    choice = Choice(quality=quality, subtitle=body.subtitle, autoplay=body.autoplay)
     done = _start_on(
         request,
         held,
@@ -1613,6 +1645,7 @@ def _run(
         quality = body.quality
         if quality is None:
             return missing
+        repo.set_quality(get_db(), held.id, asker, quality)
         return _change_play(
             request,
             held,
@@ -1709,7 +1742,8 @@ class _DevicePlay(_Body):
     rating_key: str = Field(pattern=r"^[0-9]{1,18}$")
     #: None goes on from the saved place, 0 plays from the start.
     position_s: _Seconds | None = None
-    quality: TvQuality = "auto"
+    #: None plays the quality the person last chose on the TV.
+    quality: TvQuality | None = None
     audio: _Audio | None = None
     subtitle: _Subtitle | None = None
     #: Whether to end what someone else plays on the TV.
@@ -1810,7 +1844,8 @@ def device_play(request: Request, viewer: _DeviceViewer, body: _DevicePlayBody) 
     theirs = _others_play(viewer.tv, viewer.username)
     if theirs is not None and not body.confirm:
         return respond_err("in_use", status=409, playing=True, **theirs)
-    choice = Choice(quality=body.quality, subtitle=body.subtitle, audio=body.audio)
+    quality = body.quality or _kept_quality(viewer.tv, viewer.username)
+    choice = Choice(quality=quality, subtitle=body.subtitle, audio=body.audio)
     done = _start_on(
         request,
         viewer.tv,

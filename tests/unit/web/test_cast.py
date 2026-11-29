@@ -92,6 +92,8 @@ class FakePlex:
         self.reads_fail = False
         self.refusal = ""
         self.on_start = lambda: None
+        #: What the decision says of the video: "copy", "transcode", or nothing of it.
+        self.video_decision = ""
 
     def request(self, method, url, *, params=None, headers=None, **kwargs):
         path, params = urlsplit(url).path, dict(params or {})
@@ -99,10 +101,13 @@ class FakePlex:
         if path == f"{TRANSCODE}/decision":
             audio = params.get("audioStreamID", "21") if self.knows_tracks else "21"
             sub = params.get("subtitleStreamID", "31") if self.knows_tracks else "31"
+            video = (
+                self.video_decision and f'<Stream streamType="1" decision="{self.video_decision}"/>'
+            )
             return FakeResponse(
                 200,
-                f"<MediaContainer {self.refusal}>"
-                f'<Media><Stream id="{audio}" streamType="2" selected="1"/>'
+                f'<MediaContainer {self.refusal}><Media selected="1">{video}'
+                f'<Stream id="{audio}" streamType="2" selected="1"/>'
                 f'<Stream id="{sub}" streamType="3" decision="{self.subtitle_decision}"/></Media>'
                 "</MediaContainer>".encode(),
             )
@@ -854,7 +859,7 @@ def test_a_subtitle_plex_would_send_beside_the_picture_is_refused(alice, plex):
 
 @pytest.mark.parametrize(
     "body",
-    [{"quality": "original"}, {"quality": "1080p-20000"}, {"audio": "x"}, {"subtitle": "../1"}],
+    [{"quality": "4k"}, {"quality": "1080p-20000"}, {"audio": "x"}, {"subtitle": "../1"}],
 )
 def test_a_malformed_start_is_refused(alice, plex, body):
     assert _start(alice, **body).status_code == 422

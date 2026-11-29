@@ -177,6 +177,16 @@ _TV_PROFILE = "+".join(
         "&name=audio.channels&value=2&isRequired=true)",
     ]
 )
+# A TV's own video, copied as it is, with a TV's sound; nothing else is converted to.
+_TV_COPY_PROFILE = "+".join(
+    [
+        "add-transcode-target(type=videoProfile&context=streaming&protocol=hls"
+        "&container={container}&videoCodec=h264,hevc&audioCodec=aac&replace=true)",
+        "add-limitation(scope=videoAudioCodec&scopeName=aac&type=upperBound"
+        "&name=audio.channels&value=2&isRequired=true)",
+    ]
+)
+_TV_CONTAINERS = frozenset({"mpegts", "mp4"})
 # Only AAC audio can be levelled.
 _AAC_PROFILE = (
     "add-transcode-target-audio-codec(type=videoProfile&context=streaming"
@@ -306,6 +316,9 @@ class Tracks:
 @dataclass(frozen=True)
 class TvTracks(Tracks):
     """Marks a stream as one for a TV, with the tracks asked for."""
+
+    #: How the segments of an original are packaged for it: "mpegts" or "mp4".
+    container: str = "mpegts"
 
 
 class SegmentRead:
@@ -671,7 +684,8 @@ class StreamManager:
         restart; they count as replaced unless nothing could be started in their place. Of two
         starts of one item at the same time the later wins, and the other's id is returned as
         one already replaced.
-        With *tv* the video and audio are converted to what any TV plays. A track *tv* or
+        With *tv* the audio is converted to what any TV plays, and the video too unless the
+        quality is the original, which Plex sends as *tv*'s container says. A track *tv* or
         *tracks* names that Plex would not play raises ``TrackUnavailable``.
         With *level* the loud parts of its audio are made quieter, where that can be done.
         Raises ``ValueError`` for an unknown quality or a malformed rating key, and
@@ -679,6 +693,8 @@ class StreamManager:
         """
         if quality not in QUALITY_PRESETS and quality != ORIGINAL:
             raise ValueError(f"unknown quality {quality!r}")
+        if tv is not None and tv.container not in _TV_CONTAINERS:
+            raise ValueError(f"unknown container {tv.container!r}")
         if not _RATING_KEY_RE.fullmatch(rating_key):
             raise ValueError("rating key must be numeric")
         creds = self._creds()
@@ -787,7 +803,7 @@ class StreamManager:
                 raise
         stream_id = secrets.token_urlsafe(16)
         with self._lock:
-            if quality != asked:
+            if quality != asked and tv is None:
                 keep = COPY_VERDICT_KEEP_SECONDS if refused else COPY_FAILURE_KEEP_SECONDS
                 until = self._clock() + keep
                 for key in self._copies:
@@ -1929,7 +1945,13 @@ def _session_params(
     if quality != ORIGINAL:
         resolution, bitrate = QUALITY_PRESETS[quality]
         params |= {"videoResolution": resolution, "maxVideoBitrate": str(bitrate)}
-    if tv is not None:
+    if tv is not None and quality == ORIGINAL:
+        params |= {
+            "directStreamAudio": "0",
+            "audioChannelCount": "2",
+            "X-Plex-Client-Profile-Extra": _TV_COPY_PROFILE.format(container=tv.container),
+        }
+    elif tv is not None:
         params |= {
             "directStream": "0",
             "directStreamAudio": "0",

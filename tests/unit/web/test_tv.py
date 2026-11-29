@@ -7,6 +7,7 @@ import json
 import logging
 import re
 import sqlite3
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor, wait
 from types import SimpleNamespace
@@ -1910,7 +1911,7 @@ def test_a_restart_during_a_phones_change_goes_on_as_it_played(
     assert _resume(tv, killing["answer"]["resume"], position_s=75).status_code == 200
     assert tv.poll()["play"]["start_s"] == 75
     shown = _tv_of(amy, home)["play"]
-    assert (shown["subtitle"], shown["quality"]) == (None, "auto")
+    assert (shown["subtitle"], shown["quality"]) == (None, "original")
 
 
 def test_only_a_change_made_while_paused_is_loaded_paused(tv, home, amy, clock):
@@ -2365,3 +2366,69 @@ def test_a_tv_started_again_after_a_restart_reduces_loud_sounds_as_its_person_as
     lost = _playing_then_restart(tv, home, amy, monkeypatch, plex, clock)
     play = _still_showing(tv, lost, position_s=905)["play"]
     assert (play["play_id"] != lost, play["start_s"], play["loud"]) == (True, 905, "unavailable")
+
+
+HEVC = """<Media width="1920" height="1080" bitrate="9000"><Part id="7">
+ <Stream id="11" streamType="1" codec="hevc" bitDepth="8"/>
+ <Stream id="21" streamType="2" selected="1" displayTitle="English"/>
+ <Stream id="31" streamType="3" displayTitle="English"/></Part></Media>"""
+
+
+@pytest.fixture
+def hevc(monkeypatch, plex):
+    """The titles are HEVC, which Plex copies where the TV's profile lets it."""
+    monkeypatch.setattr(sys.modules[__name__], "MEDIA", HEVC)
+    plex.video_decision, plex.subtitle_decision = "copy", ""
+    return plex
+
+
+def _profile(plex) -> tuple[str, str]:
+    params = plex.decision()
+    return params["directStream"], params["X-Plex-Client-Profile-Extra"]
+
+
+def test_a_tv_that_says_it_decodes_the_video_is_sent_it_as_it_is(tv, home, amy, hevc):
+    tv.poll(decodes={"hevc_ts": True})
+    assert _play(amy, home).status_code == 200
+
+    assert tv.poll()["play"]["copied"] == "hevc"
+    direct, profile = _profile(hevc)
+    assert direct == "1"
+    assert "container=mpegts&videoCodec=h264,hevc" in profile
+    assert _tv_of(amy, home)["play"]["quality"] == "original"
+
+
+def test_a_tv_that_has_not_said_what_it_decodes_is_sent_what_every_tv_plays(tv, home, amy, hevc):
+    tv.poll()
+    assert _play(amy, home).status_code == 200
+
+    assert tv.poll()["play"]["copied"] is None
+    assert _profile(hevc) == ("0", plex_stream._TV_PROFILE)
+
+
+def test_an_original_the_tv_could_not_play_starts_again_converted_where_it_was(tv, home, amy, hevc):
+    tv.poll(decodes={"hevc_ts": True})
+    _play(amy, home)
+    tv.poll("playing", 40)
+
+    asked = tv.ask("again", decodes={"hevc_ts": True, "failed": ["hevc"]})
+
+    assert asked.status_code == 200
+    play = tv.poll()["play"]
+    assert (play["copied"], play["start_s"]) == (None, 40)
+    assert _profile(hevc) == ("0", plex_stream._TV_PROFILE)
+
+
+def test_a_quality_chosen_on_a_tv_is_what_that_person_plays_there_next(tv, home, amy, bob, hevc):
+    tv.poll(decodes={"hevc_ts": True})
+    _play(amy, home)
+    tv.poll("playing", 10)
+    assert _command(amy, home, "quality", quality="low").status_code == 200
+
+    _play(amy, home, rating_key="102")
+    assert _tv_of(amy, home)["play"]["quality"] == "low"
+    # Asked for, a quality plays without being kept.
+    _play(amy, home, rating_key="101", quality="original")
+    assert _tv_of(amy, home)["play"]["quality"] == "original"
+    _play(amy, home, rating_key="102")
+    assert _tv_of(amy, home)["play"]["quality"] == "low"

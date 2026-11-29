@@ -2873,3 +2873,42 @@ def test_a_segment_waits_only_so_long_for_the_one_before_it(levelling, leveller,
 
     assert body == b"levelled segment 00001.ts"
     assert leveller.calls[1] == (b"segment 00001.ts", ())
+
+
+@pytest.mark.parametrize("container", ["mpegts", "mp4"])
+def test_a_tvs_original_has_plex_copy_its_video_in_the_container_the_tv_plays(
+    manager, plex, container
+):
+    plex.decision = _decision()
+
+    stream_id = _start(
+        manager, quality="original", fallback="best", tv=plex_stream.TvTracks(container=container)
+    )
+
+    assert manager.get(stream_id, "alice").quality == "original"
+    params = plex.calls_to("decision")[-1]["params"]
+    assert params["directStream"] == "1"
+    assert not {"videoResolution", "maxVideoBitrate"} & params.keys()
+    profile = params["X-Plex-Client-Profile-Extra"]
+    assert f"container={container}&videoCodec=h264,hevc&audioCodec=aac" in profile
+    # The sound is a TV's, which also lets it be levelled.
+    assert (params["directStreamAudio"], params["audioChannelCount"]) == ("0", "2")
+
+
+def test_a_tvs_original_plex_would_not_copy_plays_as_every_tv_does(manager, plex):
+    plex.decision = _decision("transcode")
+
+    stream_id = _start(manager, quality="original", fallback="best", tv=plex_stream.TvTracks())
+
+    assert manager.get(stream_id, "alice").quality == "best"
+    last = plex.calls_to("start.m3u8")[-1]["params"]
+    assert (last["directStream"], last["X-Plex-Client-Profile-Extra"]) == (
+        "0",
+        plex_stream._TV_PROFILE,
+    )
+
+
+def test_a_tv_container_mediaman_does_not_know_is_refused(manager, plex):
+    with pytest.raises(ValueError):
+        _start(manager, quality="original", tv=plex_stream.TvTracks(container="mkv"))
+    assert plex.calls == []
