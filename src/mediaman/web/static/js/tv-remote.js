@@ -967,7 +967,7 @@
     var what = about();
     var title = what.title + (episode(what) ? ' · ' + code(what) : '');
     var line1 = coming ? 'Bringing it here' : gone ? (gone.reason === 'lost' ? 'Lost ' : 'Stopped on ') + name() + '. Tap to see why.'
-      : away ? 'Can’t reach mediaman' : isLost() ? 'Lost ' + name() + '. Tap to see why.'
+      : away ? 'Can’t reach mediaman' : isLost() ? (isCast() ? 'Reconnecting to ' + name() + '…' : 'Lost ' + name() + '. Tap to see why.')
         : p.state === 'failed' ? 'Can’t play on ' + name()
           : p.state === 'still' ? 'Still watching on ' + name() + '?'
             : p.state === 'ended' || p.state === 'upnext' ? 'Finished on ' + name()

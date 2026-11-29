@@ -1744,9 +1744,10 @@ const scenarios = {
     const acts = () => p.$('[data-card-actions]').querySelectorAll('button').map((b) => b.textContent);
     const lost = (on) => { p.cast.now.lost = on; p.cast.change(null); };
     lost(true);
-    const out = { card: p.card(), acts: acts(), dead: p.$('[data-play]').inert };
+    const out = { card: p.card(), acts: acts(), dead: p.$('[data-play]').inert, bar: [p.bar().says] };
     lost(false);
     out.back = p.card();
+    out.bar.push(p.bar().says);
     lost(true);
     p.cast.now.position_s = 1268;
     p.cast.end('lost');

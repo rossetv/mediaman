@@ -582,6 +582,8 @@ def test_a_lost_chromecast_may_come_back_and_past_that_is_offered_here() -> None
     assert (out["card"], out["dead"]) == ("Den stopped answering", True)
     assert out["acts"] == ["Bring it here", "Stop"]
     assert out["back"] is None
+    # Chrome looks for it meanwhile, and the bar says so until it is found.
+    assert out["bar"] == ["Reconnecting to Den…", "Playing on Den"]
     title, line, acts = out["over"]
     assert title == "Den stopped answering"
     assert "21:08" in line

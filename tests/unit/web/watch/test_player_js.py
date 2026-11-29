@@ -3278,6 +3278,10 @@ def test_a_way_that_lets_go_of_a_silent_tv_says_it_may_still_play(markup):
     )
 
 
+def test_a_cast_from_the_player_lasts_as_long_as_the_server_keeps_it(markup):
+    assert elsewhere(markup, "away_cast_lasts", "cast") == 1800
+
+
 @pytest.mark.parametrize("how", ["again", "back"])
 def test_a_tv_that_does_not_answer_has_the_remotes_card(markup, how):
     out = elsewhere(markup, "away_lost_tv", how)
