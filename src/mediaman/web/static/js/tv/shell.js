@@ -103,6 +103,7 @@
     if (want) { app.className = 'tva on'; root.classList.add('is-app'); }
     else { app.className = 'tva'; root.classList.remove('is-app'); }
     app.setAttribute('aria-hidden', want ? 'false' : 'true');
+    if (!want) untip();
   }
 
   function check() {
@@ -134,6 +135,7 @@
     var top = topLevel(), under = topScreen();
     // What a pointer rested on belongs to the level it was over.
     aim(null);
+    untip();
     // A screen `alone` keeps the focus off the top bar, whose tabs would leave it unanswered.
     TV.focus.scope(top.layer ? [top.layer] : under && under.def.alone ? [top.el] : [bar, top.el]);
     clearTimeout(barTimer);
@@ -464,6 +466,7 @@
   });
   /* A click on a row's arrow pages at once: the rest that would page too waits a turn. */
   function onDown(e) {
+    untip();
     if (!aimed || pagerOf(e.target) !== aimed) return;
     clearTimeout(aimTimer);
     aimTimer = setTimeout(again, REPEAT_MS);

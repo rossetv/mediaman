@@ -125,7 +125,7 @@
     TV.focus.row(track, {
       onFocus: function (item, at, how) {
         page.reach(section);
-        if (how !== 'pointer') slide(track, item, how);
+        slide(track, item, how);
         wake(track, at);
       },
     });
@@ -449,6 +449,8 @@
         s.page.reach(s.eps.section);
         slide(tabs, item, how);
         clearTimeout(s.rest);
+        // A pointer paging the tabs, or resting on one, picks no season: a click or OK does.
+        if (how === 'pointer') return;
         s.rest = setTimeout(TV.safe(function () { choose(s, shown[at]); }), REST_MS);
       },
     });
