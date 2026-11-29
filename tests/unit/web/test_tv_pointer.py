@@ -88,7 +88,9 @@ def test_a_row_stays_still_under_a_pointer_and_its_arrows_page_it_rested_on_or_c
     assert out["clicked"]["x"] == "translateX(-1608px)" and out["errors"] == []
 
 
-def test_a_pointer_resting_at_the_foot_or_top_of_home_scrolls_it_a_row_the_focus_kept_in_sight() -> None:
+def test_a_pointer_resting_at_the_foot_or_top_of_home_scrolls_it_a_row_the_focus_kept_in_sight() -> (
+    None
+):
     out = _run("edges")
     assert out["soon"] == "tvh"
     assert out["down"] == {"deep": "tvh is-deep", "focused": "d1"}
