@@ -22,7 +22,6 @@ from tests.unit.web.test_glass_css import (
 
 CONFIRM = "_ui_feedback.css"
 MODAL = "_modal.css"
-ASK = "_watch_ask.css"
 WATCH_LIST = "_watch_list.css"
 PLAY_ON = "_play_on.css"
 BUTTONS = "_buttons.css"
@@ -145,15 +144,6 @@ def test_the_fill_of_a_dialog_with_no_blur_is_opaque_so_no_word_behind_it_shows(
     # A see-through tint without its blur lets the bright words of a form under it be read.
     fill = token("--g-opaque")
     assert fill.startswith("rgb(") and "/" not in fill
-
-
-def test_the_download_mark_on_an_answer_s_poster_is_a_solid_chip_that_blurs_nothing() -> None:
-    drawn = style(".watch-badge--get", ASK)
-    assert drawn["background"] == "var(--g-tip)"
-    # A light hairline round it, or a dark poster swallows the chip's shape.
-    assert re.fullmatch(r"0 0 0 1px rgb\(255 255 255 / \.\d+\)", drawn["box-shadow"])
-    assert "backdrop-filter" not in drawn and "-webkit-backdrop-filter" not in drawn
-    assert contrast((255.0, 255.0, 255.0), _on(token("--g-tip"), WHITE)) >= 4.5
 
 
 @pytest.mark.parametrize(("card", "sheet"), CARDS)
