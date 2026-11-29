@@ -1578,6 +1578,7 @@
       window.MMWatch.search.stage.open(node, 'More like ' + name, { icon: likeFace(poster), name: 'Like ' + name });
       var item = ai.question('like', ref, name);
       ai.keepLike({ ref: ref, name: name, poster: poster, asked: asked });
+      address.retitle(); // the tab names the title now that it is kept
       if (asked && (item.state === 'new' || item.state === 'refused')) ai.start(item);
       place.show(item);
       var head = host.querySelector('.ask__row');
@@ -2699,6 +2700,7 @@
       name: 'search',
       depth: 30,
       params: ['q'],
+      heading: function (q) { return 'Search: ' + q; },
       read: function (here) {
         return (here.params.get('q') || '').trim() || null;
       },
@@ -2742,6 +2744,10 @@
       name: 'like',
       depth: 25,
       params: ['like'],
+      heading: function (ref) {
+        var was = ai && ai.keptLike(ref);
+        return was ? 'Like ' + was.name : null;
+      },
       read: function (here) {
         var ref = here.params.get('like');
         var other = ['q', 'genre', 'person', 'all'].some(function (key) { return here.params.get(key); });

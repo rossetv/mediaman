@@ -195,6 +195,15 @@ async function load(opts = {}) {
 }
 
 const scenarios = {
+  // The tab names the grid that is open by the heading the grid shows.
+  async tabName() {
+    const p = await load();
+    await p.scroll('movies', 0);
+    await p.open('movies');
+    await p.settle();
+    return { title: p.grid().title, tab: p.doc.title };
+  },
+
   // The heading opens the row's grid: its cards, then on from where the row stands; Back brings the rows.
   async library() {
     const p = await load();
