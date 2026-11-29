@@ -105,6 +105,30 @@ html.tv-still.is-app, html.tv-still.is-app * { cursor: none; }
   .tva .is-f, .tvx .is-f { box-shadow: var(--g-ring); }
 }
 
+/* ── a pointer: Back only where it goes back a level; a tip, once, on switching the remote to arrows ── */
+
+.tva .tva-back { -webkit-transition: -webkit-transform .2s cubic-bezier(.2, .8, .2, 1), opacity .2s cubic-bezier(.2, .8, .2, 1), visibility .2s;
+  transition: transform .2s cubic-bezier(.2, .8, .2, 1), opacity .2s cubic-bezier(.2, .8, .2, 1), visibility .2s; }
+html.tv-ptr .tva-bar.is-root .tva-back { opacity: 0; visibility: hidden; }
+
+.tvx-tip { position: absolute; left: 50%; bottom: 54px; width: 1320px; margin-left: -660px; padding: 26px 26px 26px 48px; border-radius: 48px;
+  display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-align: center; -webkit-align-items: center; align-items: center;
+  background: rgb(24, 24, 28); border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3);
+  box-shadow: 0 0 0 2px #000, 0 18px 48px rgba(0, 0, 0, .8); pointer-events: auto;
+  opacity: 0; visibility: hidden; -webkit-transform: translateY(40px); transform: translateY(40px);
+  -webkit-transition: opacity .2s cubic-bezier(.2, .8, .2, 1), visibility .2s, -webkit-transform .25s cubic-bezier(.2, .8, .2, 1);
+  transition: opacity .2s cubic-bezier(.2, .8, .2, 1), visibility .2s, transform .25s cubic-bezier(.2, .8, .2, 1); }
+.tvx-tip.on { opacity: 1; visibility: visible; -webkit-transform: none; transform: none; }
+.tvx-tip-t { -webkit-box-flex: 1; -webkit-flex: 1; flex: 1; margin: 0; font-size: 32px; font-weight: 600; line-height: 1.35; }
+.tvx .tvx-tip-x { -webkit-flex-shrink: 0; flex-shrink: 0; margin-left: 40px; height: 84px; padding: 0 44px; border-radius: 980px; font-size: 30px; font-weight: 700;
+  background: rgba(255, 255, 255, .15); }
+.tvx .tvx-tip-x:hover { background: #fff; color: #000; }
+@supports (--a: 0) {
+  .tvx-tip { border-color: var(--g-edge); border-top-color: var(--g-lit); }
+  .tvx .tvx-tip-x { border-radius: var(--r-pill); background: var(--g-s4); }
+  .tvx .tvx-tip-x:hover { background: #fff; }
+}
+
 /* ── a dialog: a dark scrim and a solid panel, no blur, so the page behind never reads through ── */
 
 .tvx-dim { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: rgba(0, 0, 0, .74);
@@ -163,5 +187,6 @@ html.tv-still.is-app, html.tv-still.is-app * { cursor: none; }
   .tva [data-f], .tvx [data-f] { -webkit-transition: none; transition: none; }
   .tvx-dlg { -webkit-animation: tvx-fade .15s both; animation: tvx-fade .15s both; }
   .tvx-dim { -webkit-animation-duration: .15s; animation-duration: .15s; }
+  .tvx-tip, .tvx-tip.on { -webkit-transform: none; transform: none; -webkit-transition: opacity .15s, visibility .15s; transition: opacity .15s, visibility .15s; }
   .tvx-toast, .tvx-toast.on { -webkit-transform: translate(-50%, 0); transform: translate(-50%, 0); -webkit-transition: opacity .15s, visibility .15s; transition: opacity .15s, visibility .15s; }
 }

@@ -553,7 +553,9 @@ def _px(value: str, narrow: bool, height: int) -> float:
     # No phone has a bar at its foot.
     for name, length in (("--nav-h", nav_h), ("--seen", "100dvh")):
         value = re.sub(rf"var\({name}(?:, [^()]+)?\)", length, value)
-    value = value.replace("var(--seen-top, 0px)", "0px").replace("calc", "")
+    # The keyboard is down here.
+    value = value.replace("var(--seen-top, 0px)", "0px").replace("var(--kbd, 0px)", "0px")
+    value = value.replace("calc", "")
     value = re.sub(r"([\d.]+)dvh", lambda m: str(float(m[1]) / 100 * height), value)
     return float(eval(value.replace("px", ""), {"__builtins__": {}, "min": min, "max": max}))
 
@@ -724,3 +726,21 @@ def test_the_stand_in_poster_of_the_home_hero_starts_below_the_bar_at_every_widt
         and any(":has(> .watch-banner__poster" in s for s in sels)
     ]
     assert stepped and "var(--banner-lift" in stepped[0]
+
+
+REMOTE = SHEET.with_name("_tv_remote.css")
+DETAIL = SHEET.with_name("_watch_detail.css")
+
+
+def test_a_tv_search_box_stands_on_the_keyboard_and_the_small_bar_does_not() -> None:
+    assert "var(--kbd" in _of(".tv-ask.is-kbd", sheet=REMOTE)
+    assert "var(--kbd" in _of("html.has-tv-mini .tv-ask.is-kbd", sheet=REMOTE)
+    assert "--kbd" not in _of(".tv-mini", sheet=REMOTE)
+    assert "--kbd" not in _of(".tv-ask", sheet=REMOTE)
+
+
+def test_a_sheet_closed_by_its_button_eases_out_like_any_exit_and_one_pulled_follows_its_own_curve() -> (
+    None
+):
+    phone = _of(".ttl.is-leaving .ttl__sheet", "max-width: 699.98px", DETAIL)
+    assert "animation-timing-function: var(--pull-ease, var(--ease-exit))" in phone

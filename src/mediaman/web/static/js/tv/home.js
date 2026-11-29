@@ -21,7 +21,7 @@
   var DRIFT_MS = 60000;
   var NEAR = 2;                  // rows either side of the focus whose pictures are kept
   // Stage lines, as tv-rows.css draws them: the first row's top, and where a lower row comes to.
-  var FIRST_LINE = 560, TOP_LINE = 170;
+  var FIRST_LINE = 560, TOP_LINE = 170, STAGE_HEIGHT = 1080;
   var KIND = { movie: 'Film', show: 'Show' };
   var LOOKS = ['tv-rest', 'tv-d1', 'tv-d2', 'tv-d3'];
   var NO_VIEWER = { viewer_gone: 1, no_viewer: 1 };
@@ -134,6 +134,26 @@
     }
     move(h.rows, 'translateY(' + (at ? TOP_LINE - FIRST_LINE - top : 0) + 'px)');
     h.box.className = at ? 'tvh is-deep' : 'tvh';
+  }
+
+  /* A focus that a scroll took out of sight comes to the row scrolled to, on its card nearest the
+     focus's place across, so that something shows the focus and the next arrow starts from there. */
+  function seen(h) {
+    var now = TV.focus.current();
+    if (!now || !h.el.contains(now)) return;
+    var at = rowOf(h, now), line = h.rowAt ? TOP_LINE : FIRST_LINE;
+    for (var i = h.rowAt; i < at; i++) line += TV.rows.height(h.sections[i]);
+    if (at === h.rowAt || (at > h.rowAt && line + TV.rows.height(h.sections[at]) <= STAGE_HEIGHT)) return;
+    var cards = TV.rows.cards(h.sections[h.rowAt]), x = middle(now), best = cards[0], least = Infinity;
+    for (i = 0; i < cards.length; i++) {
+      var off = Math.abs(middle(cards[i]) - x);
+      if (off < least) { least = off; best = cards[i]; }
+    }
+    TV.focus.to(best, 'pointer');
+  }
+  function middle(node) {
+    var box = node.getBoundingClientRect();
+    return box.left + box.width / 2;
   }
 
   function wakeNear(h, at) {
@@ -478,6 +498,17 @@
       if (!h || !h.rowAt || !h.sections.length) return false;
       var first = h.sections[0], all = TV.rows.cards(first), track = all[0] && all[0].parentNode;
       TV.focus.to(all[track && track.mmLast >= 0 && track.mmLast < all.length ? track.mmLast : 0]);
+      return true;
+    },
+    /* A row up or down for a pointer resting at the top or foot, the focus where it is. */
+    scroll: function (dir) {
+      var h = home;
+      if (!h || resting || !h.sections.length) return false;
+      var at = Math.max(0, Math.min(h.sections.length - 1, h.rowAt + dir));
+      if (at === h.rowAt) return false;
+      scrollTo(h, at);
+      wakeNear(h, at);
+      seen(h);
       return true;
     },
     leave: function () {

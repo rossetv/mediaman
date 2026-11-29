@@ -796,6 +796,22 @@ const scenarios = {
     await settle();
     return { stored, before, scripts: second.scripts.length, stream: found.stream, name: found.play.name, at: media.currentTime, calls: w.tv.calls, posts: second.posts, beacons: first.beacons };
   },
+  async untilless() {
+    const out = {};
+    for (const [name, ago] of [['fresh', 10000], ['old', 6 * 3600 * 1000]]) {
+      const w = world();
+      const first = await casting(w);
+      first.close();
+      const rec = JSON.parse(w.storage[RECORD]);
+      delete rec.until;
+      w.storage[RECORD] = JSON.stringify(rec);
+      await w.clock.advance(ago);
+      const second = await open(w, { player: true });
+      const found = await second.way.again();
+      out[name] = found ? found.stream.stream_id : null;
+    }
+    return out;
+  },
   async nothing() {
     const out = {};
     const page = await open(world(), { player: true });
@@ -817,6 +833,13 @@ const scenarios = {
     await w.clock.advance(6 * 3600 * 1000 + 1);
     const late = await open(w, { player: true });
     out.old = { found: late.way.again(), scripts: late.scripts, holds: late.sender.holds('101') };
+    // The server's answer says when its ticket ends.
+    for (const [name, wait] of [['ticketLives', 500], ['ticketOver', 601]]) {
+      const t = world();
+      (await casting(t, { expires_in_s: 600 })).close();
+      await t.clock.advance(wait * 1000);
+      out[name] = (await open(t, { player: true })).way.again() !== null;
+    }
     return out;
   },
   // The TV is not found in time, though it plays on; a page opened later finds it.
@@ -1187,6 +1210,18 @@ const scenarios = {
     await settle();
     return { early, played, now, paused, kept, beacon, last: places(page).pop(), record: RECORD in w.storage, ended: w.tv.ended, nowhere: page.sender.now(), timers: w.clock.waiting() };
   },
+  async pausedSeek() {
+    const w = world();
+    (await casting(w)).close();
+    const page = await open(w);
+    await w.clock.advance(1000);
+    w.tv.media[0].say('PAUSED');
+    await w.clock.advance(1000);
+    const before = places(page).length;
+    page.sender.seek(400);
+    await w.clock.advance(2000);
+    return places(page).slice(before);
+  },
   async keeperControls() {
     const w = world();
     (await casting(w)).close();
@@ -1201,6 +1236,26 @@ const scenarios = {
     await settle();
     await page.sender.stop();
     return { paused, calls: w.tv.calls, stop: page.posts.pop(), ended: w.tv.ended, told: told > 0, now: page.sender.now() };
+  },
+  async keeperLost() {
+    const out = {};
+    for (const how of ['player', 'keeper']) {
+      const w = world();
+      const player = await casting(w);
+      let page = player;
+      if (how === 'keeper') {
+        player.close();
+        page = await open(w);
+        await w.clock.advance(1000);
+      }
+      page.context.over('disconnected');
+      await settle();
+      const before = page.posts.length;
+      await (how === 'keeper' ? page.sender.stop() : page.play.stop());
+      await settle();
+      out[how] = { stops: page.posts.slice(before).map(([url]) => url), ended: w.tv.ended };
+    }
+    return out;
   },
   async keeperGone() {
     const out = {};

@@ -86,7 +86,6 @@ def tmdb(monkeypatch):
     monkeypatch.setattr(rating_routes.catalog, "details", fake.details)
     monkeypatch.setattr(routes, "now_utc", lambda: NOW)
     monkeypatch.setattr(card_marks, "now_utc", lambda: NOW)
-    monkeypatch.setattr(card_marks, "sync", True)
     monkeypatch.setattr(mark_undo, "_held", {})
     monkeypatch.setattr(marks_api, "now_utc", lambda: NOW)
     return fake
@@ -535,6 +534,9 @@ class TestCards:
         tmdb.asked, tmdb.held = [], False
 
         assert self._watched(conn, ("tv", 44))["watched"] is True
+        # The one worker thread has done the ask once its next job runs.
+        assert card_marks._pool is not None
+        card_marks._pool.submit(lambda: None).result(timeout=10)
         assert self._watched(conn, ("tv", 44))["watched"] is False
         assert tmdb.asked == [44]
 
