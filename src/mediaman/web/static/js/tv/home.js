@@ -447,14 +447,9 @@
     if (home) restTimer = setTimeout(TV.safe(rest), IDLE_MS);
   }
 
-  var pointedAt = '';
   document.addEventListener('keydown', TV.safe(stir), true);
-  document.addEventListener('mousemove', TV.safe(function (e) {
-    var at = e.clientX + ' ' + e.clientY;
-    if (at === pointedAt) return;
-    pointedAt = at;
-    stir();
-  }), false);
+  // A drift of a remote held still leaves Home to rest.
+  document.addEventListener('mousemove', TV.safe(function (e) { if (window.MMTV.moved(e)) stir(); }), false);
   if (window.MMTV && window.MMTV.onMode) window.MMTV.onMode(TV.safe(stir));
   if (window.MMTV && window.MMTV.onPlayEnd) {
     window.MMTV.onPlayEnd(TV.safe(function () {

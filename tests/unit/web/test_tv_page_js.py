@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from tests.helpers.node_batch import run_node
-from tests.unit.web._css import rules
+from tests.unit.web._css import contrast, px, rgb, rules, style
 
 HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
 STATIC = Path(__file__).resolve().parents[3] / "src/mediaman/web/static"
@@ -130,6 +130,15 @@ def test_a_paired_tvs_code_is_for_another_person_and_a_pause_is_named_only_when_
     assert "Paused" in out["alone"] and "Paused by" not in out["alone"]
     assert "Paused by maren" in out["both"]
     assert out["pictured"] == ["/static/avatars/avatar-05.svg"]
+
+
+def test_who_paused_a_shared_tv_is_said_more_quietly_than_that_it_is_paused() -> None:
+    alone, both = _run("shared")["chips"]
+    assert '<span class="by">' not in alone
+    assert re.search(
+        r'<span class="by"> by <span class="av av--s"[^>]*>.*</span>maren</span>', both
+    )
+    assert style(".pz .by", "tv.css")["font-weight"] == "400"
 
 
 def test_the_tv_names_and_shows_who_started_the_film_not_whose_tv_it_is() -> None:
@@ -393,7 +402,8 @@ def test_a_page_gives_way_to_the_next_and_a_page_that_stays_does_not_move() -> N
 
 def test_the_bar_of_a_film_that_leaves_stays_where_it_was() -> None:
     out = _run("barLeaves")
-    assert len(out["width"]) == 1 and 3 < float(out["width"][0].rstrip("%")) < 5
+    played = [float(m[7:-1]) for m in out["moved"] if m.startswith("scaleX(")]
+    assert any(0.03 < f < 0.05 for f in played), out["moved"]
     assert out["left"] == ["25.00%", "50.00%"]
     assert out["ids"] == 0
 
@@ -421,6 +431,65 @@ def test_the_motion_is_off_under_reduced_motion_and_colours_forced_keep_the_focu
     )
 
 
+@pytest.mark.parametrize("selector", [".up", ".up .b.f", ".stl .b.f", ".ov .b.f", ".end .b.f"])
+def test_no_rule_for_a_card_or_a_focused_button_undoes_another(selector: str) -> None:
+    """A second rule setting the same thing, later in the sheet, quietly undoes the first."""
+    seen: list[str] = []
+    for where, sels, decls in rules("tv.css"):
+        if not where and selector in sels:
+            seen += decls
+    assert len(seen) == len(set(seen)), sorted(p for p in set(seen) if seen.count(p) > 1)
+
+
+def test_the_wait_s_pill_is_solid_enough_to_read_over_any_picture() -> None:
+    *_, alpha = rgb(style(".nw", "tv.css")["background"])
+    assert alpha >= 0.9
+
+
+def test_what_plays_is_read_over_a_white_frame_under_the_top_shade() -> None:
+    """The episode line of a title long enough for two lines sits lowest in the shade: it holds
+    4.5:1 there over the brightest picture a film can show."""
+    shade = style(".sc-t", "tv.css")
+    gradient = re.search(r"linear-gradient\((.*)\)$", shade["background"])[1]
+    tall = px(shade["height"])
+    stops = re.findall(r"rgba\([^)]*\)(?: ([\d.]+)(px|%))?", gradient)
+    alphas = [rgb(c)[3] for c in re.findall(r"rgba\([^)]*\)", gradient)]
+    at = [
+        float(n) * (tall / 100 if unit == "%" else 1) if n else (0.0 if i == 0 else tall)
+        for i, (n, unit) in enumerate(stops)
+    ]
+    line = style(".ov .t2", "tv.css")
+    bottom = (
+        px(style(".top", "tv.css")["top"])
+        + px(style(".ov .t1", "tv.css")["max-height"])
+        + px(line["margin-top"])
+        + px(line["line-height"])
+    )
+    i = next(i for i in range(1, len(at)) if at[i] >= bottom)
+    alpha = alphas[i - 1] + (alphas[i] - alphas[i - 1]) * (bottom - at[i - 1]) / (at[i] - at[i - 1])
+    assert alpha >= 0.58
+    under = 255 * (1 - alpha)
+    *words, opacity = rgb(line["color"])
+    over = tuple(w * opacity + under * (1 - opacity) for w in words)
+    assert contrast(over, (under,) * 3) >= 4.5
+
+
+def test_the_controls_neither_lift_swell_nor_turn_under_reduced_motion() -> None:
+    """A focus that grows, a rail that swells and a picture that turns move whether or not a
+    transition carries them: under reduced motion each holds its shape. Only the seek bubble's
+    centring over the knob, which is where it is and not a move, stays."""
+    last: dict[str, tuple[bool, str]] = {}
+    for where, selectors, decls in rules("tv.css"):
+        reduced = "(prefers-reduced-motion: reduce)" in where
+        if (where and not reduced) or "transform" not in decls:
+            continue
+        for selector in selectors:
+            if ".ov" in selector:
+                last[selector] = (reduced, decls["transform"])
+    moving = {sel for sel, (_, held) in last.items() if held not in ("none", "translate(-50%, 0)")}
+    assert ".ov .b.f" in last and not moving, sorted(moving)
+
+
 def test_each_status_of_a_film_fades_into_the_next_and_none_cuts() -> None:
     for name, there, entering, left in _run("everyChangeFades"):
         assert there, name
@@ -431,7 +500,7 @@ def test_controls_that_were_away_come_back_in_as_a_film_is_paused() -> None:
     out = _run("pausedWhileHidden")
     assert out["before"] == "ov hide" and out["paused"]
     # Drawn hidden first, so that showing them is a fade and not a cut.
-    assert out["classes"][0] == "ov hide" and out["classes"][-1] == "ov"
+    assert out["classes"][0] == "ov hide" and out["classes"][-1] == "ov paused"
     # Played on, the line that said it was paused stays a moment to fade.
     assert out["line"] == "pz gone" and not out["said"]
 
@@ -608,10 +677,10 @@ def test_the_countdown_says_its_seconds_once_and_ticks_only_its_number() -> None
     assert (out["written"], out["count"], out["drain"]) == (0, "7", "9s")
 
 
-def test_the_countdowns_bar_does_not_drain_under_reduced_motion() -> None:
+def test_play_now_does_not_fill_under_reduced_motion() -> None:
     css = (STATIC / "css/tv.css").read_text()
     reduced = css[css.index("prefers-reduced-motion") :]
-    assert re.search(r"\.up \.dr[^{]*\{[^}]*display: none", reduced)
+    assert re.search(r"\.b \.cd i[^{]*\{[^}]*animation: none", reduced)
 
 
 def test_with_no_countdown_only_a_key_starts_the_next_episode_and_only_once() -> None:
@@ -1049,7 +1118,7 @@ def test_the_title_keeps_clear_of_the_skip_note_only_while_it_shows() -> None:
     out = _run("noteRoom")
     assert out["counting"] == {"note": True, "top": "top noted"}
     assert out["after"] == "top"
-    assert "padding-right" in _declared(".top.noted")
+    assert "right" in _declared(".top.noted")
 
 
 def test_the_wait_for_a_code_counts_down_and_says_seconds_under_a_minute() -> None:

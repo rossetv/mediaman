@@ -1404,3 +1404,47 @@ def test_a_retry_of_another_copy_that_changes_nothing_leaves_its_button_to_press
         assert not any(label == "Asking…" or disabled for label, disabled in acts)
     # A second Enter asks again, and never starts it here.
     assert out["focus"] == "Try again"
+
+
+def test_the_remote_sheet_shows_reduce_loud_sounds_saves_a_press_and_puts_it_back_on_a_refusal() -> (
+    None
+):
+    out = _run("tracksLoud")
+    assert out["absent"] is True
+    assert out["initial"] == "false"
+    assert "Quieter explosions, clearer speech" in out["sub"]
+    assert out["stored"] == "true"
+    assert out["after"] == "true"
+    assert out["saved"] == [{"reduce_loud": True}]
+    assert out["failed"]["on"] == "false"
+    assert out["failed"]["toasts"] == ["! Couldn’t change Reduce loud sounds. Try again."]
+
+
+def test_a_press_of_reduce_loud_starts_the_picture_at_once_and_a_press_meanwhile_is_ignored() -> (
+    None
+):
+    out = _run("tracksLoudMore")
+    assert out["starting"].startswith("Starting on")
+    assert out["tv"]["saved"] == [{"reduce_loud": True}]
+
+
+def test_a_save_of_reduce_loud_starts_a_chromecast_again_once() -> None:
+    out = _run("tracksLoudMore")
+    assert out["cast"]["saved"] == [{"reduce_loud": True}]
+    assert [d[0] for d in out["cast"]["did"]] == ["start"]
+
+
+def test_reduce_loud_is_not_offered_over_another_persons_play_and_is_known_before_the_sheet_opens() -> (
+    None
+):
+    out = _run("tracksLoudMore")
+    assert out["theirs"] is True
+    assert out["askedBeforeSheet"] is True
+
+
+def test_a_failed_save_of_reduce_loud_ends_the_starting_and_goes_back_with_one_message() -> None:
+    out = _run("tracksLoudMore")["failed"]
+    assert out["saved"] == [{"reduce_loud": True}]
+    assert out["on"] == "false"
+    assert not out["line"].startswith("Starting on")
+    assert out["toasts"] == ["! Couldn’t change Reduce loud sounds. Try again."]
