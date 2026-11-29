@@ -17,7 +17,17 @@ def _run(scenario: str) -> dict:
 
 
 def test_a_tv_just_paired_gives_the_focus_to_its_name_not_to_play() -> None:
-    assert _run("focus") == {"focus": "name"}
+    assert _run("focus")["focus"] == "name"
+
+
+def test_the_suggested_name_is_selected_so_typing_replaces_it() -> None:
+    out = _run("focus")
+    assert out["selected"] is True
+    assert out["value"] == "Living room"
+
+
+def test_enter_that_ends_a_composed_word_does_not_play() -> None:
+    assert _run("composing") == {"sent": [], "prevented": False}
 
 
 def test_enter_in_the_name_field_names_the_tv_and_plays_on_it() -> None:
