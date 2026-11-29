@@ -879,7 +879,7 @@
   function keptFailures() {
     return (remembered(KEPT_FAILED) || '').split(' ').filter(function (entry) {
       var at = Number(entry.split('@')[1]);
-      return entry && at && now() - at < FAILED_KEPT_MS;
+      return entry && !isNaN(at) && now() - at < FAILED_KEPT_MS;
     });
   }
   function keepFailures(kept) {

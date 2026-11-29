@@ -34,11 +34,13 @@ from mediaman.services.infra import SafeHTTPClient, allowed_outbound_hosts
 from mediaman.services.infra.settings_reader import get_setting, get_string_setting
 from mediaman.services.media_meta.plex_quality import (
     ORIGINAL,
+    Decodes,
     QualityId,
     may_copy,
     quality_rows,
     resolve_quality,
     too_big_to_level,
+    tv_copy,
     without_original,
 )
 from mediaman.services.media_meta.plex_stream import (
@@ -134,9 +136,31 @@ class _StartRequest(BaseModel):
     asked_s: float = Field(default=0, ge=0)
 
 
+class DecodesIn(BaseModel):
+    """What a browser says it decodes; see ``Decodes``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    h264_level: int = Field(default=41, ge=30, le=62)
+    hevc_ts: bool = False
+    hevc_mp4: bool = False
+    main10: bool = False
+    uhd: bool = False
+    hdr: bool = False
+    dv5: bool = False
+    failed: list[Annotated[str, Field(pattern=r"^[a-z0-9-]{1,40}$")]] = Field(
+        default_factory=list, max_length=32
+    )
+
+    def decodes(self) -> Decodes:
+        return Decodes(**self.model_dump(exclude={"failed"}), failed=frozenset(self.failed))
+
+
 class _WatchStartRequest(_StartRequest):
     #: Whether the player may hand the stream to an AirPlay TV, which reads it with no session.
     airplay: bool = False
+    #: What the browser decodes, which lets more than plain H.264 go to it as it is.
+    decodes: DecodesIn | None = None
 
 
 class _ProgressRequest(BaseModel):
@@ -396,11 +420,23 @@ def _start(
         level = track_choices.reduces_loud(conn, username)
         # A burned subtitle is drawn into a new picture, so the video is never copied.
         original = not pick.burn and _may_play_original(manager, item, username, level=level)
-        rows = quality_rows(item, original=original, level=level)
+        # Of more than plain H.264, what the browser says it decodes goes to it as it is.
+        copy = (
+            tv_copy(item, body.decodes.decodes(), level=level)
+            if body.decodes is not None and not pick.burn and not original
+            else None
+        )
+        rows = quality_rows(item, original=original or copy is not None)
         # Said so that the person knows how to have it.
         original_why = (
             "too_big_to_level"
-            if level and not pick.burn and may_copy(item) and too_big_to_level(item)
+            if level
+            and not pick.burn
+            and too_big_to_level(item)
+            and (
+                may_copy(item)
+                or (body.decodes is not None and tv_copy(item, body.decodes.decodes(), level=False))
+            )
             else None
         )
         quality = resolve_quality(rows, body.quality)
@@ -416,7 +452,9 @@ def _start(
                 page=body.page,
                 # Plex was asked about the title first, and that may have taken long.
                 asked_ago=body.asked_s + manager.now() - began,
-                tracks=Tracks(chosen.audio, chosen.subtitle, seen),
+                tracks=Tracks(
+                    chosen.audio, chosen.subtitle, seen, container=copy.container if copy else None
+                ),
                 level=level,
             )
 
@@ -445,6 +483,8 @@ def _start(
         loud = playing.loud
         if playing.quality != quality:
             quality, rows = playing.quality, without_original(rows)
+    # Of an original sent as the browser said it decodes: what sort of video it is.
+    copied = copy.kind if copy is not None and quality == ORIGINAL else None
     airplay = None
     if body.airplay:
         # Bound to this one stream and this session: it ends with either, as a Cast's does. The
@@ -461,6 +501,7 @@ def _start(
             "quality": quality,
             "qualities": rows,
             "original_why": original_why,
+            "copied": copied,
             "audio": pick.audio,
             "subtitle": pick.subtitle,
             "audio_tracks": audio,

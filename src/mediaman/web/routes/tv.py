@@ -33,7 +33,7 @@ from mediaman.core.time import now_utc
 from mediaman.crypto import generate_tv_resume_ticket, validate_tv_resume_ticket
 from mediaman.db import close_db, get_db
 from mediaman.services.cast.tickets import TICKET_SECONDS
-from mediaman.services.media_meta.plex_quality import ORIGINAL, Decodes, TvQuality
+from mediaman.services.media_meta.plex_quality import ORIGINAL, TvQuality
 from mediaman.services.media_meta.plex_stream import (
     StreamGone,
     StreamManager,
@@ -76,6 +76,7 @@ from mediaman.web.routes.watch.browse_api import api_watch_thumb
 from mediaman.web.routes.watch.image_api import is_tmdb_image, tmdb_image_response
 from mediaman.web.routes.watch.pages import resumable
 from mediaman.web.routes.watch.stream_api import (
+    DecodesIn,
     _gone_answer,
     _guarded_start,
     _open_plex,
@@ -171,29 +172,11 @@ class _ReportIn(_Body):
     counted: bool = False
 
 
-class _DecodesIn(_Body):
-    """What the TV's browser says it decodes; see ``Decodes``."""
-
-    h264_level: int = Field(default=41, ge=30, le=62)
-    hevc_ts: bool = False
-    hevc_mp4: bool = False
-    main10: bool = False
-    uhd: bool = False
-    hdr: bool = False
-    dv5: bool = False
-    failed: list[Annotated[str, Field(pattern=r"^[a-z0-9-]{1,40}$")]] = Field(
-        default_factory=list, max_length=32
-    )
-
-    def decodes(self) -> Decodes:
-        return Decodes(**self.model_dump(exclude={"failed"}), failed=frozenset(self.failed))
-
-
 class _Poll(_Body):
     ack: int = Field(default=0, ge=0, le=2**53)
     active: bool = False
     report: _ReportIn | None = None
-    decodes: _DecodesIn | None = None
+    decodes: DecodesIn | None = None
 
 
 class _Ask(_Body):
@@ -204,7 +187,7 @@ class _Ask(_Body):
     #: Of a ``resume``: the ticket the TV was last given, and where the TV got to.
     ticket: str = Field(default="", max_length=2048)
     position_s: _Seconds | None = None
-    decodes: _DecodesIn | None = None
+    decodes: DecodesIn | None = None
 
 
 class _Pair(_Body):

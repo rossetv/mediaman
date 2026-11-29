@@ -319,14 +319,14 @@ class Tracks:
     subtitle: str | None = None
     #: Plex's selection as the caller read it, which spares reading it again.
     seen: Seen | None = None
+    #: How the segments of an original are packaged, "mpegts" or "mp4", where the player said
+    #: it decodes more than plain H.264; None leaves it to Plex. A TV's are MPEG-TS unless said.
+    container: str | None = None
 
 
 @dataclass(frozen=True)
 class TvTracks(Tracks):
     """Marks a stream as one for a TV, with the tracks asked for."""
-
-    #: How the segments of an original are packaged for it: "mpegts" or "mp4".
-    container: str = "mpegts"
 
 
 class SegmentRead:
@@ -721,7 +721,8 @@ class StreamManager:
         starts of one item at the same time the later wins, and the other's id is returned as
         one already replaced.
         With *tv* the audio is converted to what any TV plays, and the video too unless the
-        quality is the original, which Plex sends as *tv*'s container says. A track *tv* or
+        quality is the original. An original whose *tv* or *tracks* names a container is
+        packaged so, with a TV's sound. A track *tv* or
         *tracks* names that Plex would not play raises ``TrackUnavailable``.
         With *level* the loud parts of its audio are made quieter, where that can be done.
         Raises ``ValueError`` for an unknown quality or a malformed rating key, and
@@ -729,8 +730,9 @@ class StreamManager:
         """
         if quality not in QUALITY_PRESETS and quality != ORIGINAL:
             raise ValueError(f"unknown quality {quality!r}")
-        if tv is not None and tv.container not in _TV_CONTAINERS:
-            raise ValueError(f"unknown container {tv.container!r}")
+        chosen = tv or tracks
+        if chosen is not None and chosen.container not in {*_TV_CONTAINERS, None}:
+            raise ValueError(f"unknown container {chosen.container!r}")
         if not _RATING_KEY_RE.fullmatch(rating_key):
             raise ValueError("rating key must be numeric")
         creds = self._creds()
@@ -2088,11 +2090,12 @@ def _session_params(
     if quality != ORIGINAL:
         resolution, bitrate = QUALITY_PRESETS[quality]
         params |= {"videoResolution": resolution, "maxVideoBitrate": str(bitrate)}
-    if tv is not None and quality == ORIGINAL:
+    copy_in = tracks.container if tracks is not None else None
+    if quality == ORIGINAL and (tv is not None or copy_in is not None):
         params |= {
             "directStreamAudio": "0",
             "audioChannelCount": "2",
-            "X-Plex-Client-Profile-Extra": _TV_COPY_PROFILE.format(container=tv.container),
+            "X-Plex-Client-Profile-Extra": _TV_COPY_PROFILE.format(container=copy_in or "mpegts"),
         }
     elif tv is not None:
         params |= {

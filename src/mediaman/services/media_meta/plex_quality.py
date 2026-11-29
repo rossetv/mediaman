@@ -138,17 +138,14 @@ def may_copy(item: PlexItem, *, level: bool = False) -> bool:
     return height is not None and height <= 1080 and not (level and too_big_to_level(item))
 
 
-def quality_rows(
-    item: PlexItem, *, original: bool = False, level: bool = False
-) -> list[QualityRow]:
-    """The choices for *item*; *original* is whether Plex said it would copy the video, and
-    *level* whether its sound is to be levelled."""
+def quality_rows(item: PlexItem, *, original: bool = False) -> list[QualityRow]:
+    """The choices for *item*; *original* is whether its video may be sent as it is."""
     media = item.media
     height = _height_class(media) if media is not None else None
     if media is None or height is None or not media.bitrate_kbps:
         return _basic_rows()
     rows: list[QualityRow] = []
-    if original and may_copy(item, level=level):
+    if original:
         rows.append(
             {
                 "id": ORIGINAL,
