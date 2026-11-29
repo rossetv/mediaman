@@ -89,6 +89,13 @@ def test_an_answer_on_its_way_when_the_tab_is_hidden_does_not_ask_again():
     assert _run("hidden") == {"asked": 0}
 
 
+def test_a_card_taller_than_its_graph_stays_inside_the_pane_so_every_row_shows():
+    out = _run("tipFits")
+    assert out["roomy"] == "6.0px"  # room below: it hangs from the top of its graph as usual
+    assert out["tight"] == "-76.0px"  # 300 + 64 high of a 400 pane: lifted until its foot fits
+    assert out["tall"] == "-14.0px"  # never above the pane's own top edge
+
+
 def test_the_crosshair_reads_the_slot_under_the_pointer_and_its_tip_turns_back_at_the_right():
     out = _run("slot")
     assert "140 MB/s" in out["mid"]["text"]  # slot 79, part way from 10 to 200 MB/s
@@ -220,9 +227,10 @@ def test_needs_you_shows_only_what_waits_on_an_admin_and_says_when_nothing_does(
     out = _run("needsYou")
     indexer = "Sonarr can\u2019t reach any indexer, so nothing new will download."
     assert [indexer, "Needs you"] in out["all"]
-    assert ["mediaman asked Radarr to look again.", "Done by mediaman"] in out["all"]
+    assert ["mediaman asked Radarr to look again.", "mediaman has tried a fix"] in out["all"]
     assert ["Sonarr keeps trying other copies.", "Sonarr is on it"] in out["all"]
     assert ["mediaman will ask Radarr to look again.", "Waiting"] in out["all"]
+    assert ["Plex has Show but it is still waiting in Sonarr\u2019s queue.", ""] in out["all"]
     assert out["needs"] == [[indexer, "Needs you"]]
     assert out["checked"] == "true"
     assert out["calm"][0][0] == "Nothing needs you"

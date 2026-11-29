@@ -119,7 +119,7 @@
   border-top: 1px dashed color-mix(in srgb, var(--t1) 16%, transparent);
   border-bottom: 1px dashed color-mix(in srgb, var(--t1) 16%, transparent);
 }
-.act-chart--stack { height: 64px; margin-top: 10px; border-radius: var(--r-xs); background: rgb(255 255 255 / .03); }
+.act-chart--stack { overflow: visible; clip-path: inset(-400px 0); height: 64px; margin-top: 10px; border-radius: var(--r-xs); background: rgb(255 255 255 / .03); }
 .act-fill-top { stop-color: var(--accent); stop-opacity: .4; }
 .act-fill-end { stop-color: var(--accent); stop-opacity: 0; }
 .act-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; overflow: visible; }
