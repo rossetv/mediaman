@@ -368,7 +368,7 @@ def test_an_admin_changes_someones_email_in_their_row() -> None:
     }
     assert out["again"] == out["forgotten"] == "new@x.example"
     assert out["removed"] == {
-        "sub": "No email · joined 2 Jan 2026",
+        "sub": "Joined 2 Jan 2026",
         "sent": ["/api/users/2/email", ""],
         "errors": [],
     }
@@ -1045,3 +1045,9 @@ def test_a_path_whose_disk_cannot_be_read_is_marked_with_the_servers_words_until
     text = "Couldn\u2019t read the disk at /gone. Check the path."
     assert (out["says"], out["invalid"], out["reason"]) == (text, "true", text)
     assert out["afterEdit"] == {"invalid": None, "reason": None}
+
+
+def test_the_storage_legend_names_other_only_when_something_is_outside_the_libraries() -> None:
+    out = _run("storageLegend")
+    assert [c.split(" ")[0] for c in out["none"]] == ["Movies", "TV", "Anime"]
+    assert out["some"][-1] == "Other 10 GB (0.1%)"
