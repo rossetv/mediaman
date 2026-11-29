@@ -894,6 +894,15 @@ const scenarios = {
     };
   },
 
+  async seasonUndone() {
+    const p = await keepDialog({ seasons: seasonsOf(null, null), seasonId: '' });
+    p.tick('s2', true);
+    await p.confirm();
+    p.toasts[0].action.onClick();
+    await settle();
+    return p.toasts.map((t) => t.message);
+  },
+
   async seasonUndoChangedMeanwhile() {
     const p = await keepDialog({ seasons: seasonsOf(null, null), seasonId: '' });
     p.tick('s2', true);
