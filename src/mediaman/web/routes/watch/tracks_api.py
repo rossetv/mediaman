@@ -11,7 +11,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Literal, Self
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 from starlette.responses import Response
 
@@ -291,7 +291,10 @@ def get_playback(username: str = Depends(get_current_user)) -> Response:
 
 @router.put("/api/account/playback")
 def set_playback(
-    request: Request, body: _Defaults, username: str = Depends(get_current_user)
+    request: Request,
+    body: _Defaults,
+    after: BackgroundTasks,
+    username: str = Depends(get_current_user),
 ) -> Response:
     if not _LIMITER.check(username):
         return rate_limited()
@@ -319,5 +322,6 @@ def set_playback(
         # The TV routes import this module.
         from mediaman.web.routes.tv import restart_for_loud
 
-        restart_for_loud(request, username)
+        # Starting new Plex sessions takes a while; the answer does not wait for them.
+        after.add_task(restart_for_loud, request, username)
     return _defaults_answer(conn, username, defaults)
