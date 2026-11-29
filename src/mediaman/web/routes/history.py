@@ -30,6 +30,7 @@ from mediaman.web.history_text import (
     hide_emails,
     redact_text,
     scrub_control,
+    shown_detail,
 )
 from mediaman.web.models import ACTION_PROTECTED_FOREVER, ACTION_SCHEDULED_DELETION, ACTION_SNOOZED
 from mediaman.web.repository import history as repo
@@ -123,6 +124,7 @@ ACTION_BADGE_CLASS = {
     "removed_show_keep": "badge-action-unprotected",
     "dry_run_skip": "badge-action-scanned",
     "delete_failed_permanent": "badge-action-deleted",
+    "delete_replaced": "badge-action-deleted",
     "delete_refused": "badge-action-deleted",
     "delete_root_unavailable": "badge-action-deleted",
     "delete_root_available": "badge-action-scanned",
@@ -149,6 +151,7 @@ ACTION_LABELS = {
     "delete_failed": "delete failed",
     "delete_failed_permanent": "delete failed",
     "delete_refused": "delete refused",
+    "delete_replaced": "deleted for another copy",
     "media_missing": "media missing",
     "unmonitor_skipped": "unmonitor skipped",
     "library_left_out": "library not scanned",
@@ -276,7 +279,7 @@ def _build_item(r: AuditRow) -> dict[str, object]:
         event_id=r.id,
         action=action,
         action_label=_security_label(action[4:]) if is_security else action_label,
-        detail=r.detail,
+        detail=shown_detail(action, r.detail),
         actor=r.actor,
         created_at=r.created_at,
         is_security=is_security,
@@ -293,7 +296,7 @@ def _build_item(r: AuditRow) -> dict[str, object]:
         "badge_class": badge,
         "detail": _security_detail(r.detail, r.actor)
         if is_security
-        else redact_text(scrub_control(r.detail)),
+        else redact_text(scrub_control(shown_detail(action, r.detail))),
         "space_impact": space_impact,
         "created_at": r.created_at,
         "title": title,

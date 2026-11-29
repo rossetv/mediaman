@@ -476,6 +476,7 @@ def _register_routers(app: FastAPI) -> None:
     from mediaman.web.routes.tv_app import router as tv_app_router
     from mediaman.web.routes.tv_page import router as tv_page_router
     from mediaman.web.routes.users import router as users_router
+    from mediaman.web.routes.watch.another_copy_api import router as watch_another_copy_api_router
     from mediaman.web.routes.watch.asked_api import router as watch_asked_api_router
     from mediaman.web.routes.watch.browse_api import router as watch_browse_api_router
     from mediaman.web.routes.watch.catalog_api import router as watch_catalog_api_router
@@ -541,6 +542,7 @@ def _register_routers(app: FastAPI) -> None:
     app.include_router(watch_title_preview_api_router)
     app.include_router(watch_tracks_api_router)
     app.include_router(watch_languages_api_router)
+    app.include_router(watch_another_copy_api_router)
 
 
 def _register_probes(app: FastAPI) -> None:

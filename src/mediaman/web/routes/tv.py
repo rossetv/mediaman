@@ -33,7 +33,7 @@ from mediaman.core.time import now_utc
 from mediaman.crypto import generate_tv_resume_ticket, validate_tv_resume_ticket
 from mediaman.db import close_db, get_db
 from mediaman.services.cast.tickets import TICKET_SECONDS
-from mediaman.services.media_meta.plex_quality import TvQuality
+from mediaman.services.media_meta.plex_quality import ORIGINAL, TvQuality
 from mediaman.services.media_meta.plex_stream import (
     StreamGone,
     StreamManager,
@@ -76,6 +76,7 @@ from mediaman.web.routes.watch.browse_api import api_watch_thumb
 from mediaman.web.routes.watch.image_api import is_tmdb_image, tmdb_image_response
 from mediaman.web.routes.watch.pages import resumable
 from mediaman.web.routes.watch.stream_api import (
+    DecodesIn,
     _gone_answer,
     _guarded_start,
     _open_plex,
@@ -138,6 +139,24 @@ _Seconds = Annotated[float, Field(ge=0, le=1e6, allow_inf_nan=False)]
 _Subtitle = Annotated[str, Field(pattern=r"^(off|[0-9]{1,18})$")]
 
 
+def _try_original_again(key: str) -> None:
+    """Picked, the original of what plays is tried again where its sort did not play on the TV
+    before; of every sort, where nothing plays."""
+    players = get_players()
+    try:
+        playing: Play | None = players.current(key)
+    except NotPlaying:
+        playing = None
+    kind = playing.tracks.get("original_failed") if playing is not None else None
+    if playing is None or isinstance(kind, str):
+        players.try_copies_again(key, kind)
+
+
+def _kept_quality(held: repo.Tv, username: str) -> str:
+    """The quality *username* last chose on the TV; the original before they have chosen."""
+    return repo.quality(get_db(), held.id, username) or ORIGINAL
+
+
 def _clean_name(value: str) -> str:
     name = " ".join(value.split())
     if not name or not name.isprintable():
@@ -170,6 +189,9 @@ class _Poll(_Body):
     ack: int = Field(default=0, ge=0, le=2**53)
     active: bool = False
     report: _ReportIn | None = None
+    decodes: DecodesIn | None = None
+    #: The TV has forgotten the sorts it was told to forget it kept as failing.
+    forgot: bool = False
 
 
 class _Ask(_Body):
@@ -180,6 +202,7 @@ class _Ask(_Body):
     #: Of a ``resume``: the ticket the TV was last given, and where the TV got to.
     ticket: str = Field(default="", max_length=2048)
     position_s: _Seconds | None = None
+    decodes: DecodesIn | None = None
 
 
 class _Pair(_Body):
@@ -194,7 +217,8 @@ class _Rename(_Body):
 
 class _PlayOn(_Body):
     rating_key: str = Field(pattern=r"^[0-9]{1,18}$")
-    quality: TvQuality = "auto"
+    #: None plays the quality the person last chose on the TV.
+    quality: TvQuality | None = None
     subtitle: _Subtitle | None = None
     position_s: _Seconds | None = None
     autoplay: bool = True
@@ -426,6 +450,10 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
         repo.mark_seen(get_db(), held.id, now_utc())
     report = Report(**body.report.model_dump()) if body.report is not None else None
     play, commands = players.poll(key, ack=body.ack, active=body.active, report=report)
+    # Once polled, as a TV first met is kept only once it has been seen: a restart's resume
+    # just below starts with it.
+    if body.decodes is not None:
+        players.note_decodes(key, body.decodes.decodes(), settled=body.forgot)
     _carry_out(players)
     if play is None and report is not None and _server_resume(request, held, report):
         play, commands = players.poll(key, ack=body.ack, active=False, report=None)
@@ -453,6 +481,7 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
             "viewer": _viewer_of(held),
             "search_asked": searching,
             "search_text": typed if searching else None,
+            "forget_failed": players.forgets_failed(key),
         }
     )
 
@@ -511,6 +540,9 @@ def device_ask(request: Request, body: _AskBody, x_tv_token: _Token = "") -> Res
     key = hash_token(x_tv_token)
     if not _ASK_LIMITER.check(key):
         return _too_many(_ASK_LIMITER.retry_after(key))
+    if body.decodes is not None:
+        # What failed as the TV asks is of now, whatever it was told to forget before.
+        get_players().note_decodes(key, body.decodes.decodes(), settled=True)
     if body.what == "resume":
         done = _resume(request, held, body)
     else:
@@ -941,7 +973,7 @@ def _start_on(
             raise _not_signed_in()
         # What played counts among the owner's streams until it has ended.
         _carry_out(players)
-        answer = _start_cast(request, body, user, key, manager, began)
+        answer = _start_cast(request, body, user, key, manager, began, decodes=players.decodes(key))
         if answer.status_code == 200:
             answer = _take_stream(answer, manager, held, play)
         if answer.status_code == 200 and was is not None:
@@ -1004,7 +1036,16 @@ def _take_stream(answer: Response, manager: StreamManager, held: repo.Tv, play: 
     players = get_players()
     until = manager.now() + TICKET_SECONDS
     tracks = {
-        name: started[name] for name in ("audio_tracks", "subtitle_tracks", "audio", "subtitle")
+        name: started[name]
+        for name in (
+            "audio_tracks",
+            "subtitle_tracks",
+            "audio",
+            "subtitle",
+            "copied",
+            "original_why",
+            "original_failed",
+        )
     }
     try:
         manager.allow(
@@ -1530,7 +1571,8 @@ def play_on_tv(request: Request, tv_id: _TvId, body: _PlayBody, username: _Usern
     theirs = _others_play(held, username)
     if theirs is not None and not body.confirm:
         return respond_err("in_use", status=409, playing=True, **theirs)
-    choice = Choice(quality=body.quality, subtitle=body.subtitle, autoplay=body.autoplay)
+    quality = body.quality or _kept_quality(held, username)
+    choice = Choice(quality=quality, subtitle=body.subtitle, autoplay=body.autoplay)
     done = _start_on(
         request,
         held,
@@ -1613,6 +1655,9 @@ def _run(
         quality = body.quality
         if quality is None:
             return missing
+        repo.set_quality(get_db(), held.id, asker, quality)
+        if quality == ORIGINAL:
+            _try_original_again(held.token_hash or "")
         return _change_play(
             request,
             held,
@@ -1709,7 +1754,8 @@ class _DevicePlay(_Body):
     rating_key: str = Field(pattern=r"^[0-9]{1,18}$")
     #: None goes on from the saved place, 0 plays from the start.
     position_s: _Seconds | None = None
-    quality: TvQuality = "auto"
+    #: None plays the quality the person last chose on the TV.
+    quality: TvQuality | None = None
     audio: _Audio | None = None
     subtitle: _Subtitle | None = None
     #: Whether to end what someone else plays on the TV.
@@ -1810,7 +1856,8 @@ def device_play(request: Request, viewer: _DeviceViewer, body: _DevicePlayBody) 
     theirs = _others_play(viewer.tv, viewer.username)
     if theirs is not None and not body.confirm:
         return respond_err("in_use", status=409, playing=True, **theirs)
-    choice = Choice(quality=body.quality, subtitle=body.subtitle, audio=body.audio)
+    quality = body.quality or _kept_quality(viewer.tv, viewer.username)
+    choice = Choice(quality=quality, subtitle=body.subtitle, audio=body.audio)
     done = _start_on(
         request,
         viewer.tv,

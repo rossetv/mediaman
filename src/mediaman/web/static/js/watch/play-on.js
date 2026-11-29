@@ -29,6 +29,7 @@
  *   started(tv)   optional: a TV plays it, or the way {id, name}
  *   startWay(way) optional: plays it by a way of the browser's; a promise. Without it a way plays
  *                 it by itself, with no page to follow it
+ *   title()       optional: the title's name, as a question about it says it
  *   here()        optional: bring it back to this device
  *   self()        optional: {name, icon, sub} of this device's row, which then comes last, below the
  *                 TVs; its sub is shown while something plays elsewhere. "Here" is then this device, so
@@ -80,7 +81,7 @@
     rate_limited: 'Too many tries. Wait a minute, then try again.',
     network_error: 'mediaman didn’t answer. Check that this device is online, then try again.',
     unplayable: 'This file can’t play here. Plex can’t play this file.',
-    unplayable_dolby_vision_5: 'This file can’t play here. Plex can’t convert its picture (Dolby Vision Profile 5).',
+    unplayable_dolby_vision_5: 'Its Dolby Vision picture can’t play there, and Plex can’t convert it.',
   };
   /* What no try can mend: no Try again is offered for it. */
   var FOR_GOOD = { unplayable: 1, unplayable_dolby_vision_5: 1 };
@@ -214,19 +215,111 @@
     };
   }
 
+  /* What is said where *s* was of another copy: what asking came to, or that one is coming. */
+  function copySaid(s, out, ask) {
+    var next = { id: s.id, title: out.title, line: [out.line], bad: !out.coming, seen: true };
+    if (out.coming) next.downloads = true;
+    else if (out.playAgain && s.playAgain) {
+      next.again = s.playAgain;
+      next.againLabel = 'Try playing again';
+    } else if (out.retry) {
+      next.another = ask;
+      next.anotherLabel = 'Try again';
+      next.deleted = !!out.deleted;
+    }
+    return next;
+  }
+
+  /* Radarr or Sonarr deletes the copy of the title *key* and is asked for one without Dolby
+     Vision in its place; what that came to is said where the refusal *s* was. */
+  function anotherCopy(s, key, title, ask) {
+    if (s.asking) return;
+    // The copy deleted already, asking again only asks for the new one: there is nothing to ask.
+    var asked = sheet && sheet.node.querySelector('[data-key="another"]');
+    if (asked) s.width = asked.offsetWidth;
+    if (s.deleted) { replace(s, key, title, ask); return; }
+    // The sheet is modal: the question is asked in it, where the refusal was.
+    var q = MM.anotherCopy.question(title);
+    var no = function () {
+      say = s;
+      draw();
+      var asked = sheet && sheet.node.querySelector('[data-key="another"]');
+      if (asked) asked.focus({ preventScroll: true });
+    };
+    say = { id: s.id, title: q.title, line: [q.body], seen: true, question: { no: no, yes: function () { replace(s, key, title, ask); } } };
+    draw();
+    // A stray second press lands on No.
+    var cancel = sheet && sheet.node.querySelector('[data-key="no"]');
+    if (cancel) cancel.focus({ preventScroll: true });
+  }
+
+  /* *answered* is whether the question was asked in the sheet; a toast's Try again has it asked
+     over the page, where the copy is not deleted yet. */
+  function replace(s, key, title, ask, answered) {
+    say = s;
+    MM.anotherCopy.ask(key, title, function () {
+      s.asking = true;
+      if (sheet && say === s) {
+        draw();
+        // The sheet holds the focus while the button cannot.
+        sheet.node.focus({ preventScroll: true });
+      }
+    }, { answered: answered !== false, deleted: !!s.deleted }).then(function (out) {
+      s.asking = false;
+      if (!out) {
+        if (sheet && say === s) draw();
+        return;
+      }
+      // The sheet closed meanwhile: what came of it is a toast.
+      if (!sheet) {
+        if (!global.UIFeedback) return;
+        var next = copySaid(s, out, ask);
+        global.UIFeedback.toast(out.title + (/[.!?]$/.test(out.title) ? ' ' : '. ') + out.line, out.coming ? {} : {
+          variant: 'error',
+          action: out.retry ? { label: 'Try again', onClick: function () { replace(next, key, title, ask, false); } } : null,
+        });
+        return;
+      }
+      if (say !== s) return;
+      say = copySaid(s, out, ask);
+      draw();
+    });
+  }
+
+  /* A refusal of *code* for the title *key* on *where* that another copy could mend offers it, or
+     says one is on its way. */
+  function offerCopy(s, code, key, where) {
+    if (code !== 'unplayable_dolby_vision_5' || !key) return s;
+    var host = sheet && sheet.host;
+    var title = host && host.title ? host.title() : '';
+    s.line = [MM.anotherCopy.why('on ' + where)];
+    s.note = MM.anotherCopy.NOTE;
+    s.another = function ask() { anotherCopy(say, key, title, ask); };
+    MM.anotherCopy.state(key).then(function (was) {
+      if (say !== s || !(was.coming || was.tried)) return;
+      if (was.coming) {
+        say = copySaid(s, MM.anotherCopy.COMING, null);
+        say.seen = false;
+      } else s.anotherLabel = 'Try again';
+      draw();
+    });
+    return s;
+  }
+
   /* What is said where `tv` did not start, and what that `left`. */
-  function refused(tv, err, left) {
+  function refused(tv, err, left, key) {
     var code = err && err.error;
     if (code === 'in_use') return busy(tv, err.data);
     var line = code === 'tv_off' ? 'It stopped answering. Check it still shows mediaman, then choose it again.'
       : err && err.data && err.data.message || FAILED[code] || 'Choose it again in a moment.';
-    return {
+    return offerCopy({
       id: idOf(tv),
       title: short(tv, 'It') + ' didn’t start',
       line: [line + (left || UNCHANGED)],
       bad: true,
       again: FOR_GOOD[code] ? null : function () { startTv(tv, false); },
-    };
+      playAgain: function () { startTv(tv, false); },
+    }, code, key, short(tv));
   }
 
   function overLimit() {
@@ -303,7 +396,7 @@
       wait = null;
       var left = host.failed && host.failed();
       if (err && err.error === 'too_many_streams') overLimit();
-      else if (!err || SILENT.indexOf(err.error) === -1) tell(refused(tv, err, left));
+      else if (!err || SILENT.indexOf(err.error) === -1) tell(refused(tv, err, left, host.what().rating_key));
       draw();
       look();
     }));
@@ -369,13 +462,13 @@
       if (code === 'too_many_streams') overLimit();
       else if (SILENT.indexOf(code) === -1) {
         var told = err && err.say;
-        tell({
+        tell(offerCopy({
           id: way.id,
           title: told ? told.title : way.label + ' didn’t start',
           line: [told ? told.line : (FAILED[code] || 'Choose it again in a moment.') + (err && err.left || UNCHANGED)],
           bad: true,
           again: FOR_GOOD[code] ? null : function () { startWay(way); },
-        });
+        }, code, host.what().rating_key, way.label));
       }
       draw();
     });
@@ -525,8 +618,26 @@
     s.line.forEach(function (part) {
       box.appendChild(part.code ? el('code', '', part.code) : document.createTextNode(part));
     });
-    if (s.again || s.take) box.appendChild(el('br'));
-    if (s.again) addKeyed(box, 'again', 'btn btn--secondary btn--sm', 'Try again', s.again);
+    if (s.note) box.appendChild(el('small', 'play-on__say-note', s.note));
+    // A note stands on a line of its own already.
+    if ((s.again || s.take || s.another || s.downloads || s.question) && !s.note) box.appendChild(el('br'));
+    if (s.question) {
+      addKeyed(box, 'no', 'btn btn--ghost btn--sm', 'Cancel', s.question.no);
+      addKeyed(box, 'yes', 'btn btn--danger btn--sm', 'Replace copy', s.question.yes);
+    }
+    if (s.another) {
+      var label = s.asking ? 'Asking…' : s.anotherLabel || 'Get another copy';
+      var b = addKeyed(box, 'another', 'btn btn--primary btn--sm', label, s.another);
+      b.disabled = !!s.asking;
+      // Waiting, it keeps its width, so that nothing beside it moves.
+      if (s.asking && s.width) b.style.minWidth = s.width + 'px';
+    }
+    if (s.downloads) {
+      addKeyed(box, 'downloads', 'btn btn--secondary btn--sm', 'Open Downloads', function () {
+        global.location.href = MM.anotherCopy.DOWNLOADS;
+      });
+    }
+    if (s.again) addKeyed(box, 'again', 'btn btn--secondary btn--sm', s.againLabel || 'Try again', s.again);
     if (s.take) {
       addKeyed(box, 'unsay', 'btn btn--ghost btn--sm', 'Cancel', function () { say = null; draw(); });
       addKeyed(box, 'take', s.shared ? 'btn btn--primary btn--sm' : 'btn btn--danger btn--sm', s.shared ? 'Play mine instead' : 'Play here anyway', s.take);
@@ -538,6 +649,7 @@
     var b = button(className, text, fn);
     b.setAttribute('data-key', key);
     box.appendChild(b);
+    return b;
   }
 
   function ring() { return el('span', 'play-on__ring'); }
@@ -994,7 +1106,9 @@
       /* What else on the page ends with Escape may have taken the dialog's own. */
       if (e.key === 'Escape') {
         e.preventDefault();
-        close();
+        // A question asked in the sheet is answered no, back to what asked it.
+        if (say && say.question) say.question.no();
+        else close();
       }
     });
     node.addEventListener('close', closed);
@@ -1062,13 +1176,6 @@
     try { return global.localStorage.getItem('mediaman.watch.' + key); } catch (e) { return null; }
   }
 
-  /* The quality kept for the player, as one of those a TV can be given. */
-  function savedQuality() {
-    var height = parseInt((/^([0-9]+)p-/.exec(saved('quality') || '') || [])[1], 10);
-    if (!height) return /^(best|medium|low)$/.test(saved('quality') || '') ? saved('quality') : 'auto';
-    return height >= 1080 ? 'best' : height >= 720 ? 'medium' : 'low';
-  }
-
   function castNow(key) {
     var sender = MM.castSender;
     var plays = sender && sender.now && sender.now();
@@ -1096,7 +1203,8 @@
       open(b, {
         what: function () {
           return {
-            rating_key: key, quality: savedQuality(), autoplay: saved('autoplay') !== 'false',
+            // With no quality a TV plays what this person last chose on it.
+            rating_key: key, autoplay: saved('autoplay') !== 'false',
             asked_s: Math.max(0, now() - pressed) / 1000,
           };
         },

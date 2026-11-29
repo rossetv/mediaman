@@ -311,3 +311,90 @@ def test_a_track_plex_gives_no_name_is_named_in_its_own_language_as_plex_names_o
 
 def test_a_file_that_listens_after_the_first_poll_is_given_it_at_once() -> None:
     assert _run("lateListener") == ["Living room"]
+
+
+def _copies(scenario: str, *args: str):
+    result = run_node(
+        HARNESS, "copies", scenario, *args, node_args=("--expose-internals",), timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_the_tv_tells_what_its_browser_decodes_less_what_did_not_play_on_it_lately() -> None:
+    assert _copies("told") == {
+        # A sort kept for more than a week is tried again.
+        "failed": ["h264-4k"],
+        "h264_level": 42,
+        "hevc_ts": False,
+        "hevc_mp4": True,
+        "main10": False,
+        "uhd": False,
+        "hdr": False,
+        "dv5": False,
+    }
+
+
+def test_an_original_the_browser_cannot_decode_is_asked_for_converted_once_and_kept() -> None:
+    out = _copies("error", "3")
+    [asked] = out["first"]
+    assert (asked["what"], asked["paused"], asked["decodes"]["failed"]) == (
+        "again",
+        False,
+        ["hevc-mp4"],
+    )
+    assert out["kept"].startswith("hevc-mp4@")
+    # Once: a second error of the same play is a stream's like any other.
+    assert out["after"] == 1
+    assert out["failed"] == ["hevc-mp4"]
+
+
+@pytest.mark.parametrize(
+    ("code", "when"),
+    [
+        ("2", "described"),
+        # A native player's word for a playlist that did not come, before any stream was read.
+        ("4", "early"),
+    ],
+)
+def test_an_original_that_fails_on_the_network_is_loaded_again_and_its_sort_not_kept(
+    code, when
+) -> None:
+    out = _copies("error", code, when)
+    assert (out["first"], out["kept"]) == ([], None)
+
+
+def test_a_format_refused_once_the_stream_was_read_is_kept_as_not_decoded() -> None:
+    out = _copies("error", "4", "described")
+    assert len(out["first"]) == 1
+    assert out["kept"].startswith("hevc-mp4@")
+
+
+def test_segments_that_come_with_nothing_played_are_no_fault_of_the_original() -> None:
+    assert _copies("buffered") == {"asks": [], "kept": None}
+
+
+@pytest.mark.parametrize(
+    ("what", "asked", "kept"),
+    [("silent", 1, True), ("picture", 0, False), ("converted", 0, True)],
+)
+def test_an_original_that_shows_no_picture_is_asked_for_converted_and_one_that_does_is_cleared(
+    what, asked, kept
+) -> None:
+    out = _copies("noPicture", what)
+    assert len(out["asks"]) == asked
+    assert out["kept"].startswith("hevc-mp4@") is kept
+
+
+def test_a_converted_stream_that_errors_is_loaded_again_and_nothing_is_kept() -> None:
+    assert _copies("convertedError") == {"asks": [], "kept": None}
+
+
+@pytest.mark.parametrize(("how", "left"), [("sort", ["h264"]), ("all", [])])
+def test_a_tv_told_to_forget_a_sort_it_kept_as_failing_says_once_that_it_forgot(how, left) -> None:
+    out = _copies("forget", how)
+    assert out["before"] == ["hevc-mp4", "h264"]
+    # The first poll after says so; those after it do not.
+    assert out["after"][0] == [left, True]
+    assert all(entry == [left, False] for entry in out["after"][1:])
+    assert len(out["after"]) > 1

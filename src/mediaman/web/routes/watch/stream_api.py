@@ -14,16 +14,16 @@ import contextlib
 import logging
 import sqlite3
 from collections import Counter
-from collections.abc import Callable, Coroutine
-from dataclasses import asdict
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
+from dataclasses import asdict, replace
 from typing import Annotated, Any
 from xml.etree.ElementTree import Element
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from starlette.concurrency import run_in_threadpool
-from starlette.responses import Response
+from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
+from starlette.responses import Response, StreamingResponse
 
 from mediaman.core.scrub_filter import register_secret
 from mediaman.core.time import now_utc, parse_iso_strict_utc
@@ -34,14 +34,19 @@ from mediaman.services.infra import SafeHTTPClient, allowed_outbound_hosts
 from mediaman.services.infra.settings_reader import get_setting, get_string_setting
 from mediaman.services.media_meta.plex_quality import (
     ORIGINAL,
+    Decodes,
     QualityId,
     may_copy,
     quality_rows,
     resolve_quality,
+    too_big_to_level,
+    tv_copy,
     without_original,
 )
 from mediaman.services.media_meta.plex_stream import (
+    SEGMENT_DEADLINE_SECONDS,
     FileUnplayable,
+    Segment,
     SegmentRead,
     StreamGone,
     StreamInfo,
@@ -131,9 +136,31 @@ class _StartRequest(BaseModel):
     asked_s: float = Field(default=0, ge=0)
 
 
+class DecodesIn(BaseModel):
+    """What a browser says it decodes; see ``Decodes``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    h264_level: int = Field(default=41, ge=30, le=62)
+    hevc_ts: bool = False
+    hevc_mp4: bool = False
+    main10: bool = False
+    uhd: bool = False
+    hdr: bool = False
+    dv5: bool = False
+    failed: list[Annotated[str, Field(pattern=r"^[a-z0-9-]{1,40}$")]] = Field(
+        default_factory=list, max_length=32
+    )
+
+    def decodes(self) -> Decodes:
+        return Decodes(**self.model_dump(exclude={"failed"}), failed=frozenset(self.failed))
+
+
 class _WatchStartRequest(_StartRequest):
     #: Whether the player may hand the stream to an AirPlay TV, which reads it with no session.
     airplay: bool = False
+    #: What the browser decodes, which lets more than plain H.264 go to it as it is.
+    decodes: DecodesIn | None = None
 
 
 class _ProgressRequest(BaseModel):
@@ -207,9 +234,11 @@ def _credits_start(item: PlexItem) -> float | None:
     return max(starts, default=None)
 
 
-def _may_play_original(manager: StreamManager, item: PlexItem, username: str) -> bool:
+def _may_play_original(
+    manager: StreamManager, item: PlexItem, username: str, *, level: bool
+) -> bool:
     media = item.media
-    if media is None or not may_copy(item):
+    if media is None or not may_copy(item, level=level):
         return False
     return manager.copies_video(item.rating_key, f"{media.part_id}:{media.part_size}", username)
 
@@ -388,10 +417,38 @@ def _start(
                 "part_size": item.media.part_size,
                 "count": item.preview_count,
             }
+        level = track_choices.reduces_loud(conn, username)
         # A burned subtitle is drawn into a new picture, so the video is never copied.
-        original = not pick.burn and _may_play_original(manager, item, username)
-        rows = quality_rows(item, original=original)
-        quality = resolve_quality(rows, body.quality)
+        original = not pick.burn and _may_play_original(manager, item, username, level=level)
+        # Of more than plain H.264, what the browser says it decodes goes to it as it is.
+        decodes = body.decodes.decodes() if body.decodes is not None else None
+        copy = (
+            tv_copy(item, decodes, level=level)
+            if decodes is not None and not pick.burn and not original
+            else None
+        )
+        # A sort this browser kept as one it could not play stays offered, not played: picked,
+        # the player forgets it and asks again.
+        failed = (
+            tv_copy(item, replace(decodes, failed=frozenset()), level=level)
+            if decodes is not None and copy is None and not pick.burn and not original
+            else None
+        )
+        rows = quality_rows(item, original=original or copy is not None or failed is not None)
+        playable = rows if original or copy is not None else without_original(rows)
+        # Said so that the person knows how to have it.
+        original_why = (
+            "too_big_to_level"
+            if level
+            and not pick.burn
+            and too_big_to_level(item)
+            and (
+                may_copy(item)
+                or (body.decodes is not None and tv_copy(item, body.decodes.decodes(), level=False))
+            )
+            else None
+        )
+        quality = resolve_quality(playable, body.quality)
 
         def start(chosen: Pick) -> str:
             return manager.start(
@@ -404,8 +461,10 @@ def _start(
                 page=body.page,
                 # Plex was asked about the title first, and that may have taken long.
                 asked_ago=body.asked_s + manager.now() - began,
-                tracks=Tracks(chosen.audio, chosen.subtitle, seen),
-                level=track_choices.reduces_loud(conn, username),
+                tracks=Tracks(
+                    chosen.audio, chosen.subtitle, seen, container=copy.container if copy else None
+                ),
+                level=level,
             )
 
         try:
@@ -433,6 +492,9 @@ def _start(
         loud = playing.loud
         if playing.quality != quality:
             quality, rows = playing.quality, without_original(rows)
+    # Of an original sent as the browser said it decodes: what sort of video it is.
+    copied = copy.kind if copy is not None and quality == ORIGINAL else None
+    original_failed = failed.kind if failed is not None else None
     airplay = None
     if body.airplay:
         # Bound to this one stream and this session: it ends with either, as a Cast's does. The
@@ -448,6 +510,10 @@ def _start(
             "airplay": airplay,
             "quality": quality,
             "qualities": rows,
+            "original_why": original_why,
+            "copied": copied,
+            # The sort of video the browser said it could not play, which it offers again.
+            "original_failed": original_failed,
             "audio": pick.audio,
             "subtitle": pick.subtitle,
             "audio_tracks": audio,
@@ -518,10 +584,17 @@ async def _read_segment(
     watch = asyncio.create_task(_cancel_on_disconnect(request, read))
     try:
         await _claim_read(manager, read)
+        segment: Segment | None = None
         try:
-            body, content_type = await run_in_threadpool(manager.segment, read, name)
-        finally:
+            segment = await run_in_threadpool(manager.segment, read, name)
+            # Its first bytes, or its failure, come before the answer's status is sent.
+            first = await run_in_threadpool(next, segment.chunks, b"")
+        except BaseException:
+            read.cancel()
+            if segment is not None:
+                segment.close()
             manager.release_read(read)
+            raise
     except TooManyReads:
         refused = respond_err("rate_limited", status=429)
         refused.headers["Retry-After"] = str(_RETRY_AFTER_SECONDS)
@@ -529,8 +602,63 @@ async def _read_segment(
     except PlexError as exc:
         return plex_failure(exc)
     finally:
+        # The answer itself ends on a disconnect from here on.
         watch.cancel()
-    return Response(body, media_type=content_type)
+
+    def done() -> None:
+        # Hangs up on Plex where the body was not read to its end.
+        read.cancel()
+        segment.close()
+        manager.release_read(read)
+
+    return _SegmentResponse(_rest_of(first, segment.chunks), segment, done)
+
+
+class _SegmentResponse(StreamingResponse):
+    """A segment's answer, which gives back what its read holds once it has been sent, the
+    client has gone or the read has run out of time, whichever comes first."""
+
+    def __init__(
+        self, content: AsyncIterator[bytes], segment: Segment, done: Callable[[], None]
+    ) -> None:
+        length = {"Content-Length": str(segment.length)} if segment.length is not None else None
+        super().__init__(content, media_type=segment.content_type, headers=length)
+        self._give_back: Callable[[], None] | None = done
+
+    def _done(self) -> None:
+        # The timer and the answer's end both run on the event loop: one of them gives it back.
+        give_back, self._give_back = self._give_back, None
+        if give_back is not None:
+            give_back()
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        # A client that stops reading would hold its slot, and a Plex socket, for ever.
+        timer = asyncio.get_running_loop().call_later(SEGMENT_DEADLINE_SECONDS, self._done)
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            timer.cancel()
+            self._done()
+
+
+async def _rest_of(first: bytes, chunks: Iterator[bytes]) -> AsyncIterator[bytes]:
+    """A segment's body from its first bytes on."""
+    try:
+        if first:
+            yield first
+        async for chunk in iterate_in_threadpool(chunks):
+            yield chunk
+    except (PlexError, StreamGone) as exc:
+        # Its status is sent: the answer is broken off, so that the player never takes what
+        # came of it for the whole segment, and asks for it again.
+        logger.info("watch.stream: a segment ended part way (%s)", type(exc).__name__)
+        raise SegmentBrokenOff from None
+
+
+class SegmentBrokenOff(Exception):
+    """Breaks off a segment's answer part way; said already, so the server says no more."""
+
+    said = True
 
 
 @router.get("/api/watch/stream/{stream_id}/seg/{name}")

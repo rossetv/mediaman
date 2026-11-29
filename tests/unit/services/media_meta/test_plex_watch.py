@@ -510,6 +510,27 @@ def test_only_eight_bit_sdr_progressive_h264_counts_as_plain(stream, plain) -> N
     assert media.plain_h264 is plain
 
 
+def test_the_first_video_tracks_codec_depth_hdr_and_dolby_vision_are_read() -> None:
+    first = (
+        '<Stream streamType="1" codec="HEVC" bitDepth="10" colorTrc="smpte2084" level="153"'
+        ' DOVIPresent="1" DOVIProfile="5"/>'
+    )
+    second = '<Stream streamType="1" codec="h264" bitDepth="8"/>'
+    watch, _ = _watch({"/library/metadata/7": _movie_with_streams(first + second)})
+    media = watch.get_item("7").media
+    assert media is not None
+    traits = (media.video_codec, media.bit_depth, media.hdr, media.dovi_profile, media.video_level)
+    assert traits == ("hevc", 10, True, 5, 153)
+
+
+def test_a_dolby_vision_profile_without_its_presence_is_not_taken() -> None:
+    stream = '<Stream streamType="1" codec="hevc" bitDepth="10" DOVIProfile="5"/>'
+    watch, _ = _watch({"/library/metadata/7": _movie_with_streams(stream)})
+    media = watch.get_item("7").media
+    assert media is not None
+    assert (media.dovi_profile, media.hdr) == (None, False)
+
+
 def test_a_preview_frame_is_read_from_the_frames_plex_already_made() -> None:
     frame = b"\xff\xd8\xff\xe0frame"
     watch, http = _watch({"/library/parts/31/indexes/sd/65000": _Resp(frame, "image/jpeg")})

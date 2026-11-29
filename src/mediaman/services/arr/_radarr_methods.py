@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 from typing import cast
 
+from mediaman.services.arr import _library_hold
 from mediaman.services.arr._transport import ArrUpstreamError
 from mediaman.services.arr._types import RadarrMovie
 
@@ -51,6 +52,15 @@ class _RadarrMixin:
         self._delete(  # type: ignore[attr-defined]
             f"/api/v3/movie/{movie_id}?deleteFiles=true&{self.spec.exclusion_param}=true"  # type: ignore[attr-defined]
         )
+
+    def delete_movie_file(self, movie_file_id: int) -> None:
+        """Delete one file of a movie from disk via Radarr; the movie stays, monitored as it was."""
+        self._require_movie("delete_movie_file")  # type: ignore[attr-defined]
+        try:
+            self._delete(f"/api/v3/moviefile/{int(movie_file_id)}")  # type: ignore[attr-defined]
+        finally:
+            # Whatever came of it: one that failed may have been carried out.
+            _library_hold.forget(self._url)  # type: ignore[attr-defined]
 
     def unmonitor_movie(self, movie_id: int, *, max_retries: int = 3) -> None:
         """Set ``monitored=False`` for *movie_id* in Radarr.

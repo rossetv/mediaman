@@ -150,8 +150,9 @@ def test_a_refused_quality_goes_back_to_the_one_that_played_and_keeps_the_frame(
 @pytest.mark.parametrize(
     ("stored", "plays", "ticked", "pill"),
     [
-        (None, "1080p-8000", "auto", "Auto · 1080p"),
-        ("auto", "720p-4000", "auto", "Auto · 720p"),
+        # Never chosen: the original, where it is offered.
+        (None, "original", "original", "Original · 1080p"),
+        ("auto", "720p-4000", "auto", "Automatic · 720p"),
         ("original", "original", "original", "Original · 1080p"),
         ("1080p-10000", "1080p-10000", "1080p-10000", "1080p · 10 Mbps"),
         # Not offered for this title: the nearest lower one.
@@ -165,14 +166,65 @@ def test_a_refused_quality_goes_back_to_the_one_that_played_and_keeps_the_frame(
 def test_the_menu_lists_what_the_server_offers_and_ticks_what_plays(
     markup, stored, plays, ticked, pill
 ):
-    saved = {"mediaman.watch.quality": stored} if stored else None
-    out = run(markup, "quality_menu", saved=saved, plays=plays)
-    offered = ["auto", "original", "1080p-10000", "1080p-8000", "720p-4000", "480p-1500"]
+    out = run(markup, "quality_menu", saved={"mediaman.watch.quality": stored}, plays=plays)
+    offered = ["original", "auto", "1080p-10000", "1080p-8000", "720p-4000", "480p-1500"]
     assert out["ids"] == offered
     assert (out["ticked"], out["pill"]) == ([ticked], pill)
-    assert out["starts"] == [stored or "auto"]
+    # A phone shows the middle of the pill alone: the original is named there.
+    if plays == "original":
+        assert out["narrow"] == "Original"
+    assert out["starts"] == [stored or "original"]
     # What plays in its place never replaces the choice.
     assert out["saved"] == stored
+
+
+def test_an_original_never_chosen_that_the_title_lacks_plays_as_automatic(markup):
+    out = run(markup, "quality_no_original", saved={"mediaman.watch.quality": None})
+    assert out["starts"] == ["original"]
+    assert (out["ticked"], out["pill"], out["saved"]) == (["auto"], "Automatic · 1080p", None)
+    assert out["notes"] == ["Original isn’t available for this file."]
+
+
+def test_an_original_too_big_to_level_says_how_to_have_it(markup):
+    notes = run(markup, "quality_too_big", saved={"mediaman.watch.quality": None})
+    assert notes == ["Too big to level the sound — turn off Reduce loud sounds for Original."]
+    assert (
+        run(markup, "quality_no_original", saved={"mediaman.watch.quality": None})["ids"][0]
+        == "auto"
+    )
+
+
+def test_the_player_says_what_this_browser_decodes(markup):
+    out = run(markup, "original_decodes", plays="mediaError")
+    assert out["decodes"] == {
+        "failed": [],
+        "h264_level": 41,
+        "hevc_mp4": True,
+        "main10": True,
+        "uhd": False,
+        "hdr": False,
+        "dv5": False,
+    }
+
+
+@pytest.mark.parametrize(("how", "kept"), [("mediaError", True), ("networkError", False)])
+def test_an_original_whose_picture_fails_is_kept_as_one_this_browser_does_not_decode(
+    markup, how, kept
+):
+    out = run(markup, "original_decodes", plays=how)
+    assert out["next"] == "1080p-10000"
+    assert (out["kept"] or "").startswith("hevc-10@") is kept
+    assert out["failed"] == (["hevc-10"] if kept else [])
+
+
+def test_an_original_kept_as_failing_here_stays_offered_and_picked_is_tried_again(markup):
+    out = run(markup, "original_failed_here", saved={"mediaman.watch.quality": None})
+    assert (out["ids"][0], out["ticked"], out["notes"]) == ("original", ["auto"], [])
+    assert (out["asked"], out["failed"], out["kept"]) == ("original", [], "")
+
+
+def test_a_sort_kept_as_not_decoded_that_plays_is_kept_no_more(markup):
+    assert run(markup, "original_decodes_plays") == ""
 
 
 def test_automatic_says_what_it_plays(markup):
@@ -206,8 +258,8 @@ def test_automatic_steps_down_when_playback_keeps_stalling_and_not_for_seeks(mar
     assert out["afterSeeks"] == out["afterOne"] == out["afterFarApart"] == ["auto"]
     assert out["afterTwo"]["starts"] == ["auto", "720p-4000"]
     assert out["afterTwo"]["ticked"] == ["auto"]
-    assert out["afterTwo"]["pill"] == "Auto · 720p"
-    assert out["afterTwo"]["saved"] is None
+    assert out["afterTwo"]["pill"] == "Automatic · 720p"
+    assert out["afterTwo"]["saved"] == "auto"
     assert out["shortWait"] == ["auto", "720p-4000"]
     assert out["longWait"] == out["atTheBottom"] == ["auto", "720p-4000", "480p-1500"]
 
@@ -349,7 +401,7 @@ def test_a_picked_quality_never_changes_by_itself(markup):
 def test_a_refused_step_goes_back_without_a_word(markup):
     out = run(markup, "auto_refused")
     assert out["starts"] == ["auto", "720p-4000", "auto"]
-    assert (out["ticked"], out["saved"], out["toasts"]) == (["auto"], None, [])
+    assert (out["ticked"], out["saved"], out["toasts"]) == (["auto"], "auto", [])
 
 
 def test_cancel_waits_for_the_card_to_leave_then_returns_focus(markup):
@@ -464,8 +516,9 @@ def test_volume_and_mute_carry_to_the_next_video(markup):
     )
     start = out["start"]
     assert (start["volume"], start["muted"], start["mute"]) == (0.6, True, "Unmute")
-    assert out["unmuted"] == {"mediaman.watch.volume": "0.25", "mediaman.watch.muted": "false"}
-    assert out["muted"] == {"mediaman.watch.volume": "0.25", "mediaman.watch.muted": "true"}
+    kept = {"mediaman.watch.quality": "auto", "mediaman.watch.volume": "0.25"}
+    assert out["unmuted"] == {**kept, "mediaman.watch.muted": "false"}
+    assert out["muted"] == {**kept, "mediaman.watch.muted": "true"}
 
 
 @pytest.mark.parametrize("stored", ["loud", "7", "-1", "", "NaN"])
@@ -1201,7 +1254,7 @@ def test_automatic_goes_on_from_the_step_it_had_come_to(markup, season):
     out = run(markup, "next_stepped", pages=season)
     # Down for this episode, so down for the next, and up again when that plays well.
     assert out["starts"] == ["auto", "720p-4000", "medium", "medium", "1080p-8000"]
-    assert (out["ticked"], out["pill"]) == (["auto"], "Auto · 720p")
+    assert (out["ticked"], out["pill"]) == (["auto"], "Automatic · 720p")
 
 
 def test_an_original_that_could_not_play_is_tried_anew_for_the_next_episode(markup, season):
@@ -1618,7 +1671,7 @@ def test_a_start_that_does_not_reach_mediaman_is_tried_again_where_it_stood(mark
     out = run(markup, "start_dropped", plays=how)
     assert out["first"] == {"message": None, "held": True, "notice": True}
     assert (3 <= out["tries"] <= 8, out["waiting"], out["at"]) == (True, None, 105)
-    assert out["back"] == {"message": None, "notice": False, "quality": None, "toasts": 0}
+    assert out["back"] == {"message": None, "notice": False, "quality": "auto", "toasts": 0}
     assert (out["late"], out["frame"]) == (LOST, True)
     assert out["online"] == {"starts": 1, "message": None, "notice": False}
 
@@ -2493,7 +2546,8 @@ def test_with_nothing_to_play_on_there_is_no_button(markup):
 def test_a_tv_is_given_the_place_and_nothing_is_started_here_while_it_plays(markup):
     out = elsewhere(markup, "away_tv")
     assert out["stopped"] == [{"position_s": 30, "played_s": 0}]
-    assert out["play"] == {"url": "/api/tvs/5/play", "key": "501", "at": 30, "quality": "auto"}
+    # The TV plays what was last chosen on it.
+    assert out["play"] == {"url": "/api/tvs/5/play", "key": "501", "at": 30}
     assert out["sheet"] is False
     assert out["state"]["says"] == "Playing on Living room"
     # Keys, controls, a connection that comes back, the page cache and time: none starts it here.
@@ -2565,9 +2619,8 @@ def test_a_titles_own_button_plays_it_on_a_tv_at_its_saved_place(markup):
     saved = {"mediaman.watch.quality": "720p-4000", "mediaman.watch.autoplay": "false"}
     out = run(markup, "away_title", saved=saved, plays="tvs")
     assert out["rows"] == ["close", "here", "tv-5", "tv-7", "airplay", "tv-6", "pair"]
-    assert out["play"] == [
-        {"rating_key": "501", "quality": "medium", "autoplay": False, "asked_s": 0}
-    ]
+    # This device's own quality stays here: the TV plays what was last chosen on it.
+    assert out["play"] == [{"rating_key": "501", "autoplay": False, "asked_s": 0}]
     assert out["opened"] == 5
     assert (out["on"], out["went"]) == ("true", "/watch/play/501?resume=1")
 
@@ -2799,8 +2852,8 @@ def test_a_choice_for_the_tv_restarts_it_there_and_is_not_kept_for_here(markup):
     out = elsewhere(markup, "away_choices")
     assert out["qualities"] == ["auto", "best", "medium", "low"]
     assert out["quality"] == [[200, False]]
-    assert out["asked"] == [["auto", None], ["low", None], ["low", "off"]]
-    assert (out["saved"], out["local"]) == (None, 1)
+    assert out["asked"] == [[None, None], ["low", None], ["low", "off"]]
+    assert (out["saved"], out["local"]) == ("auto", 1)
     assert out["here"]["start"] == "auto"
     assert "original" in out["here"]["qualities"]
     assert (out["here"]["tracks"], out["here"]["stops"]) == (True, 1)
@@ -3681,17 +3734,37 @@ def test_the_defaults_open_beside_the_player_so_that_it_goes_on_playing(markup):
     assert run(markup, "tracks_one")["link"] == ["Change", "_blank"]
 
 
-@pytest.mark.parametrize(
-    ("error", "reason"),
-    [
-        ("unplayable", "Plex can't play this file."),
-        ("unplayable_dolby_vision_5", "Plex can't convert its picture (Dolby Vision Profile 5)."),
-    ],
-)
-def test_a_file_plex_cannot_play_is_said_once_with_no_try_again(markup, error, reason):
-    out = run(markup, f"refused_{error}", saved={"mediaman.watch.quality": "1080p-8000"})
+def test_a_file_plex_cannot_play_is_said_once_with_no_try_again(markup):
+    out = run(markup, "refused_unplayable", saved={"mediaman.watch.quality": "1080p-8000"})
     assert out["starts"] == ["1080p-8000"]
-    assert out["message"] == {"text": f"This file can't play here. {reason}", "button": None}
+    assert out["message"] == {
+        "text": "This file can't play here. Plex can't play this file.",
+        "button": None,
+    }
+
+
+def test_a_dolby_vision_5_file_that_cannot_play_offers_another_copy_asked_about_first(markup):
+    out = run(markup, "another_copy", saved={"mediaman.watch.quality": "1080p-8000"})
+    offered = out["offered"]
+    assert offered["text"] == "This file can't play here"
+    assert offered["line"].startswith(
+        "Its Dolby Vision picture can’t play in this browser, and Plex can’t convert it."
+    )
+    assert "deletes this copy" in offered["note"]
+    # Read to its end: the card is never cut short of what its button does.
+    assert offered["full"] is True
+    assert offered["acts"] == ["Get another copy", "Back"]
+    assert out["declined"] == 0
+    assert out["confirm"]["title"] == "Replace this copy?"
+    assert out["confirm"]["confirmVariant"] == "danger"
+    # The file went but no copy was asked for: said plainly, and asked again with no question,
+    # the copy being gone already.
+    assert out["failed"]["text"] == "The old copy is deleted. The new one wasn’t requested."
+    assert out["failed"]["acts"] == ["Try again", "Back"]
+    assert out["confirms"] == 2
+    assert out["done"]["text"] == "Another copy is on its way"
+    assert out["done"]["acts"] == ["Open Downloads", "Back"]
+    assert out["asked"] == 2
 
 
 def test_plex_out_of_reach_is_still_said_with_try_again(markup):
@@ -3849,3 +3922,82 @@ def test_where_the_person_skips_by_themselves_a_tv_of_airplay_or_cast_counts_dow
 
 def test_a_chromecast_is_left_knowing_the_person_skips_intros_and_credits_by_themselves(markup):
     assert elsewhere(markup, "away_auto_skip", "cast")["kept"] is True
+
+
+def test_a_dolby_vision_5_file_whose_copy_is_on_its_way_says_so_with_nothing_to_delete(markup):
+    out = run(
+        markup, "another_copy", saved={"mediaman.watch.quality": "1080p-8000"}, plays="coming"
+    )
+    assert out["offered"]["text"] == "Another copy is on its way"
+    assert out["offered"]["acts"] == ["Open Downloads", "Back"]
+    assert out["asked"] == 0
+
+
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        ("not_in_arr", "doesn’t manage this title"),
+        ("not_set_up", "Ask an admin."),
+    ],
+)
+def test_an_answer_no_retry_can_mend_offers_none(markup, error, said):
+    out = run(
+        markup, "another_copy_final", saved={"mediaman.watch.quality": "1080p-8000"}, plays=error
+    )
+    assert said in out["line"]
+    assert out["acts"] == ["Back"]
+
+
+def test_another_copy_is_asked_for_once_however_often_it_is_pressed_and_a_lost_answer_says_so(
+    markup,
+):
+    out = run(markup, "another_copy_held", saved={"mediaman.watch.quality": "1080p-8000"})
+    assert (out["asked"], out["held"]) == (1, ["Asking…", True])
+    # Deleted and asked for, perhaps, with no answer back: never said to have failed.
+    assert out["text"] == "No answer came back"
+    assert "Downloads" in out["line"]
+    assert out["acts"] == ["Open Downloads", "Back"]
+    assert out["toasts"] == 0
+
+
+def test_a_dolby_vision_5_file_whose_copy_never_came_offers_to_try_again(markup):
+    out = run(markup, "another_copy", saved={"mediaman.watch.quality": "1080p-8000"}, plays="tried")
+    assert out["offered"]["acts"] == ["Try again", "Back"]
+
+
+def test_escape_on_a_question_answers_the_question_and_never_leaves_the_player(markup):
+    out = run(markup, "escape_on_question")
+    assert out == {"leftWithQuestion": False, "leftAfter": True}
+
+
+def test_a_copy_that_plays_after_all_is_played_again_not_swapped(markup):
+    out = run(
+        markup,
+        "another_copy_final",
+        saved={"mediaman.watch.quality": "1080p-8000"},
+        plays="not_dolby_vision",
+    )
+    assert "Plex sees no Dolby Vision in this copy" in out["line"]
+    assert out["acts"] == ["Try playing again", "Back"]
+
+
+def test_the_seek_bar_s_own_keys_bring_the_controls_back(markup):
+    out = run(markup, "seek_keys_show")
+    assert out == {"idleBefore": True, "idleAfter": False}
+
+
+def test_a_retry_once_the_copy_is_deleted_says_nothing_is_to_be_deleted_and_asks_if_one_came(
+    markup,
+):
+    out = run(markup, "another_copy_quiet", saved={"mediaman.watch.quality": "1080p-8000"})
+    # Asked about once, then quietly, then about the copy found there before it goes.
+    assert out["bodies"] == [None, {"nothing_to_delete": True}, None]
+    assert out["confirms"] == 2
+    assert out["text"] == "Another copy is on its way"
+
+
+def test_a_copy_found_again_and_not_replaced_leaves_another_copy_to_press_again(markup):
+    out = run(markup, "another_copy_cancelled")
+    for acts in [*out["during"], out["after"]]:
+        assert ["Try again", False] in acts
+        assert not any(label == "Asking…" or disabled for label, disabled in acts)

@@ -13,6 +13,8 @@
   var KEPT_PLACE = 'mm-tv-place';
   var KEPT_RESUME = 'mm-tv-resume';
   var KEPT_VERSION = 'mm-tv-version';  // of the scripts this page last loaded itself anew for
+  var KEPT_FAILED = 'mm-tv-failed';    // the sorts of original video that did not play here, as "sort@ms"
+  var FAILED_KEPT_MS = 7 * 24 * 3600 * 1000;  // a TV's browser is updated, and may play it then
   var MAX_CODES = 12;        // shown by themselves, with no key pressed
   var RESTARTED_MS = 8000;
   var LOST_AFTER = 8000;
@@ -22,6 +24,7 @@
   var PUT_AGAIN_MS = 1500;
   var GIVE_UP_MS = 4000;
   var BROKEN_MS = 45000;
+  var COPY_WAIT_MS = 10000;  // an original that has come but shows nothing by then does not play here
   var PAUSED_DIM_MS = 300000;
   var IDLE_DIM_MS = 600000;
   var MOVE_MS = 60000;
@@ -444,6 +447,7 @@
   /* ── the poll ── */
 
   var loop = 0, pollTimer = null, polling = false, again = false, polledAt = 0;
+  var forgot = false;        // the sorts the poll was told to forget are forgotten, and not yet said
   var lastDone = 0, active = false;
 
   function heard() {
@@ -468,7 +472,8 @@
   function poll() {
     if (!token || polling) return;
     var mine = loop;
-    var data = { ack: lastDone, active: active };
+    var data = { ack: lastDone, active: active, decodes: decodes() };
+    if (forgot) data.forgot = true;
     if (play && play.url && loaded === play.play_id) try { data.report = report(); } catch (e) { /* Nothing to report. */ }
     else if (letGo && letGo.held && letGo.report) data.report = letGo.report;
     active = false;
@@ -485,6 +490,7 @@
         return;
       }
       var wasAway = now() - heardAt > LOST_AFTER;
+      if (data.forgot) forgot = false;
       heard();
       // First, so that nothing a TV's browser throws below ends the polling.
       pollSoon(again ? 500 : got.poll_ms || 3000);
@@ -526,6 +532,13 @@
 
   function take(got, wasAway) {
     me = { name: got.name, owner: got.owner, people: got.people || [], avatars: got.avatars || {}, viewer: got.viewer || null };
+    // Original was picked for this TV: the sort it names, or every sort, is tried as it is
+    // again, and the next poll says it was forgotten.
+    if (got.forget_failed) {
+      var kind = got.forget_failed;
+      keepFailures(kind === true ? [] : keptFailures().filter(function (entry) { return entry.split('@')[0] !== kind; }));
+      forgot = true;
+    }
     if (mode === 'boot') mode = 'idle';
     if (letGo) got = stillLetGo(got);
     var was = play;
@@ -763,6 +776,7 @@
     }
     var wish = { play_id: id, what: what };
     if (what === 'again') wish.paused = Boolean(byItself) && !wanted;
+    if (convertedOf === id) wish.decodes = decodes();
     send('ask', token, wish, stop ? 10000 : 110000, function (status, got) {
       var same = play && play.play_id === id;
       // Gone on from credits counted down here, it waits for the next episode, not their card.
@@ -817,6 +831,7 @@
   var stalled = false;
   var keptAt = 0;
   var movedAt = 0, lastTime = 0, lastTick = now();
+  var loadedAt = 0, countedAtLoad = 0;   // when the stream was loaded, and what had played by then
   var breaks = 0, reloadDue = false, broken = false, overAt = null;
   var falteredAt = 0;
   var canVolume = null;
@@ -830,6 +845,90 @@
   function sources() {
     var M = window.MediaSource || window.WebKitMediaSource;
     return Boolean(M && M.isTypeSupported && M.isTypeSupported('video/mp4; codecs="avc1.42E01E,mp4a.40.2"'));
+  }
+
+  /* What the browser says it decodes of the video Plex can send as it is, less the sorts that did
+     not play here. hls.js makes MP4 of MPEG-TS itself, of H.264 alone. */
+  var decodable = null, decodableNatively = null;
+  function decodes() {
+    var own = byHls === null ? native() : !byHls;
+    if (decodableNatively !== own) {
+      var M = window.MediaSource || window.WebKitMediaSource;
+      var can = function (container, codecs) {
+        return codecs.some(function (codec) {
+          var type = 'video/' + container + '; codecs="' + codec + '"';
+          try { return own ? Boolean(video.canPlayType(type)) : Boolean(M && M.isTypeSupported && M.isTypeSupported(type)); } catch (e) { return false; }
+        });
+      };
+      var hevc = function (profile) { return ['hvc1.' + profile, 'hev1.' + profile]; };
+      var high = function (query) { return Boolean(window.matchMedia && window.matchMedia(query).matches); };
+      var level = 41;
+      [[42, '2A'], [51, '33'], [52, '34']].some(function (step) {
+        if (!can('mp4', ['avc1.6400' + step[1]])) return true;
+        level = step[0];
+        return false;
+      });
+      decodable = {
+        h264_level: level,
+        hevc_ts: own && can('mp2t', hevc('1.6.L120.90')),
+        hevc_mp4: can('mp4', hevc('1.6.L120.90')),
+        main10: can('mp4', hevc('2.4.L120.90')),
+        uhd: can('mp4', hevc('2.4.L153.90')),
+        hdr: high('(dynamic-range: high)') || high('(video-dynamic-range: high)'),
+        dv5: can('mp4', ['dvh1.05.06', 'dvhe.05.06']),
+      };
+      decodableNatively = own;
+    }
+    var out = { failed: failedCopies() };
+    for (var name in decodable) out[name] = decodable[name];
+    return out;
+  }
+  function failedCopies() {
+    return keptFailures().map(function (entry) { return entry.split('@')[0]; });
+  }
+  function keptFailures() {
+    return (remembered(KEPT_FAILED) || '').split(' ').filter(function (entry) {
+      var at = Number(entry.split('@')[1]);
+      return entry && !isNaN(at) && now() - at < FAILED_KEPT_MS;
+    });
+  }
+  function keepFailures(kept) {
+    remember(KEPT_FAILED, kept.slice(-32).join(' '));
+  }
+
+  /* An original whose picture this browser cannot decode plays converted, once, from where it
+     is; the TV keeps that this sort of video did not play. One that played a while was no fault
+     of its sort. */
+  var convertedOf = null;
+  function copyFailed() {
+    if (!play || !play.copied || convertedOf === play.play_id || counted - countedAtLoad > 30) return false;
+    convertedOf = play.play_id;
+    var kind = play.copied;
+    keepFailures(keptFailures().filter(function (entry) { return entry.split('@')[0] !== kind; }).concat(kind + '@' + now()));
+    ask('again', true);
+    return true;
+  }
+  /* A sort that plays is no longer kept as one that does not. */
+  var playedOf = null;
+  function copyPlays() {
+    if (!play || !play.copied || playedOf === play.play_id) return;
+    playedOf = play.play_id;
+    var kind = play.copied;
+    var kept = keptFailures();
+    var left = kept.filter(function (entry) { return entry.split('@')[0] !== kind; });
+    if (left.length !== kept.length) keepFailures(left);
+  }
+  /* Frames shown, where the browser counts them; else whether it knows the picture's size. */
+  function frames() {
+    return video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality().totalVideoFrames : video.videoWidth;
+  }
+  /* What a browser gives of a picture it cannot decode: an error of decoding, or of the format
+     once the stream's own was read. Before, a native player says the same of a playlist that
+     did not come. */
+  var described = null;      // the play whose stream's metadata the video has read
+  function undecodable() {
+    var code = video.error && video.error.code;
+    return code === 3 || (code === 4 && (ready || described === loaded));
   }
 
   function unload() {
@@ -850,7 +949,8 @@
     place = from || 0;
     puts = 0;
     begunThere = false;
-    movedAt = now();
+    movedAt = loadedAt = now();
+    countedAtLoad = counted;
     if (byHls === null) byHls = !native() && sources();
     if (byHls) loadHls(play.play_id, play.url);
     else {
@@ -870,7 +970,11 @@
       return;
     }
     var h = hls = new window.Hls({ enableWorker: false, startPosition: place, maxBufferLength: 30 });
-    h.on(window.Hls.Events.ERROR, function (event, data) { if (h === hls && data.fatal) broke(); });
+    h.on(window.Hls.Events.ERROR, function (event, data) {
+      if (h !== hls || !data.fatal) return;
+      if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && copyFailed()) return;
+      broke();
+    });
     h.on(window.Hls.Events.MANIFEST_PARSED, function () { if (h === hls) start(); });
     h.loadSource(url);
     h.attachMedia(video);
@@ -1083,6 +1187,7 @@
   }
 
   video.addEventListener('loadedmetadata', function () {
+    described = loaded;
     // What was put before the length was known may be lost.
     puts = 0;
     atPlace();
@@ -1112,7 +1217,7 @@
     if (loaded && ready) finish();
   });
   video.addEventListener('error', function () {
-    if (!hls && video.getAttribute('src')) broke();
+    if (!hls && video.getAttribute('src') && !(undecodable() && copyFailed())) broke();
   });
 
   /* Where the film is, kept on the TV itself: mediaman may be away when it is wanted. */
@@ -1145,6 +1250,11 @@
       // Some browsers stop short of the end and never say so.
       if (stalled && at - movedAt > 5000 && video.duration && time > video.duration - 3) finish();
       else if (wanted && at - movedAt > BROKEN_MS) broke();
+      else if (play.copied && ready && wanted && counted - countedAtLoad >= 2) {
+        // Its sound may play on with no picture.
+        if (frames()) copyPlays();
+        else if (at - loadedAt > COPY_WAIT_MS) copyFailed();
+      }
       // A minute of play is worth more tries.
       if (counted - (play.played_s || 0) > 60) { breaks = 0; }
       if (ready && wanted && there && time - play.start_s > 60) tries = 0;
@@ -1386,7 +1496,8 @@
     not_set_up: 'mediaman isn’t connected to Plex.<br>Ask an admin to check Settings.',
     superseded: 'Something else was started meanwhile.<br>Try again.',
     unplayable: 'Plex can’t play this file.<br>Choose something else.',
-    unplayable_dolby_vision_5: 'Plex can’t convert its picture (Dolby Vision Profile 5).<br>Choose something else.',
+    unplayable_dolby_vision_5: 'Its Dolby Vision picture can’t play on this TV, and Plex can’t convert it.<br>' +
+      'Choose ‘Get another copy’ on your phone or laptop to swap in one that plays.',
   };
   /* What no try can mend: the page offers no Try again for it. */
   var FOR_GOOD = { unplayable: 1, unplayable_dolby_vision_5: 1 };

@@ -68,7 +68,11 @@
   /* The best conversion Automatic starts with. */
   var AUTO_HEIGHT = 1080;
   var AUTO_KBPS = 8000;
-  var QUALITY_KEY = 'mediaman.watch.quality';
+  /* Each person's own on a device several sign in on. */
+  var ME = (document.getElementById('tv-mini') || { getAttribute: function () { return ''; } }).getAttribute('data-me');
+  var QUALITY_KEY = 'mediaman.watch.quality' + (ME ? '.' + ME : '');
+  var FAILED_KEY = 'mediaman.watch.failed';  // sorts of original this browser could not decode, as "sort@ms"
+  var FAILED_KEPT_MS = 7 * 24 * 3600 * 1000; // a browser is updated, and may decode it then
   var VOLUME_KEY = 'mediaman.watch.volume';
   var MUTED_KEY = 'mediaman.watch.muted';
   var IDLE_MS = 3000;
@@ -192,11 +196,14 @@
     way: 'It may be off or away from the network. If it comes back within 2 minutes, it carries on by itself.',
     quiet: 'It’s back, but hasn’t said what it plays. If it does within 10 minutes, it carries on by itself.',
   };
-  var NOTE_QUALITY = 'TVs get up to 1080p, in a form every TV can play. 4K and HDR stay on this device. Changing quality restarts the picture where you are.';
+  var NOTE_QUALITY = 'Original sends the picture as it is where the TV can play it, else converts it. Converted is smoother on weak Wi-Fi, up to 1080p. Changing quality restarts the picture where you are.';
+  var NOTE_TOO_BIG = 'Too big to level the sound — turn off Reduce loud sounds for Original.';
+  var NOTE_NO_ORIGINAL = 'Original isn’t available for this file.';
   var CAST_URL = '/api/cast/stream';
-  /* What a TV can be given, as rows of the quality menu. */
+  /* What a TV can be given, as rows of the quality menu; a Chromecast is never given the original. */
   var TV_ROWS = [
-    { id: 'auto', kind: 'auto', label: 'Auto', detail: 'Up to 1080p' },
+    { id: 'original', kind: 'original', label: 'Original', detail: 'As it is' },
+    { id: 'auto', kind: 'auto', label: 'Automatic', detail: 'Up to 1080p' },
     { id: 'best', kind: 'convert', label: '1080p', detail: '8 Mbps', height: 1080, bitrate_kbps: 8000 },
     { id: 'medium', kind: 'convert', label: '720p', detail: '4 Mbps', height: 720, bitrate_kbps: 4000 },
     { id: 'low', kind: 'convert', label: '480p', detail: '1.5 Mbps', height: 480, bitrate_kbps: 1500 },
@@ -220,10 +227,8 @@
     too_many_streams: { text: 'You have too many videos playing. Close one and try again.', retry: true },
     rate_limited: { text: 'Too many tries. Wait a moment and try again.', retry: true },
     unplayable: { text: "This file can't play here. Plex can't play this file.", retry: false },
-    unplayable_dolby_vision_5: {
-      text: "This file can't play here. Plex can't convert its picture (Dolby Vision Profile 5).",
-      retry: false,
-    },
+    /* Said as a card that offers another copy. */
+    unplayable_dolby_vision_5: { text: "This file can't play here", retry: false, copy: true },
   };
   /* Only a fault of the server's or of its answer is worth one more try. */
   var RETRY_STATUS = { 0: 1, 500: 1, 502: 1, 504: 1 };
@@ -247,6 +252,7 @@
   function readPage(el) {
     item = readJSON(el, 'data-item') || {};
     rows = readJSON(el, 'data-qualities') || [];
+    offered = null;
     leaving = readJSON(el, 'data-leaving');
     backHref = el.getAttribute('data-back-href') || '/';
     showHref = el.getAttribute('data-show-href') || '';
@@ -399,7 +405,11 @@
   var swapping = false;      // the old stream is torn down; its pause event is not the person's
   var dragging = false;
   var countdownTimer = null; // runs while the next-episode card counts down
-  var quality = readSetting(QUALITY_KEY) || 'auto';   // the person's choice
+  var quality = readSetting(QUALITY_KEY) || 'original';   // the person's choice
+  var offered = null;        // whether the last start offered the title's original; null before one said
+  var originalWhy = null;    // why the last start offered no original, where the person can change it
+  var copiedKind = null;     // the sort of video an original sent as this browser decodes it is
+  var originalFailed = null; // the sort of the title's original, kept as one this browser did not play
   var playOn = MM.playOn;    // the sheet, where the page has it
   var away = null;           // {way, play} while a way plays the title, {tv} while a TV does
   var attempt = null;        // a start elsewhere by a way: {way, wanted, opened}
@@ -569,7 +579,9 @@
 
   /* What a choice of quality comes to: the person's, and what stands in for it. */
   function choice() { return { quality: quality, override: override }; }
-  function asked() { return override || quality; }
+  function asked() { return override || wants(); }
+  /* The choice as it plays: an Original the title is not offered in plays as Automatic. */
+  function wants() { return quality === 'original' && offered === false ? 'auto' : quality; }
   function isNew() { return good.quality !== quality || good.override !== override; }
   function mayRevert() { return isNew() && reverts < MAX_REVERTS; }
 
@@ -610,6 +622,8 @@
       list.appendChild(btn);
     });
     if (away) addNote(els.qualityMenu, NOTE_QUALITY);
+    else if (originalWhy === 'too_big_to_level') addNote(els.qualityMenu, NOTE_TOO_BIG);
+    else if (rows.length && !rows.some(function (r) { return r.kind === 'original'; })) addNote(els.qualityMenu, NOTE_NO_ORIGINAL);
     if (showHref) addAutoplayRow();
     showQuality();
     fadeEnds(list);
@@ -681,18 +695,21 @@
   /* Tick the choice, or what stands in for it, and say on the pill what plays. */
   function showQuality() {
     var now = rowFor(playing || asked());
-    var auto = quality === 'auto' && findRow('auto');
+    var auto = wants() === 'auto' && findRow('auto');
     var ticked = auto || now;
     els.qualityMenu.querySelectorAll('[data-quality]').forEach(function (btn) {
       var id = btn.getAttribute('data-quality');
       btn.setAttribute('aria-checked', ticked && ticked.id === id ? 'true' : 'false');
       if (id === 'auto') btn.querySelector('.player-menu-side').textContent = auto && now ? rowText(now) : '';
     });
-    var res = now ? now.height + 'p' : 'Auto';
+    var res = now ? (now.height ? now.height + 'p' : now.label) : 'Automatic';
     var before = '';
     var after = '';
-    if (auto && now) before = 'Auto · ';
-    else if (now && now.kind === 'original') before = 'Original · ';
+    // A narrow pill shows the middle alone: the original is named there, its height after.
+    if (now && now.kind === 'original') {
+      res = 'Original';
+      if (now.height) after = ' · ' + now.height + 'p';
+    } else if (auto && now) before = 'Automatic · ';
     else if (now && now.label !== res) before = now.label + ' · ';
     else if (now) after = ' · ' + now.detail;
     els.qualityBtn.querySelector('[data-quality-before]').textContent = before;
@@ -708,7 +725,13 @@
   }
 
   function chooseQuality(value) {
-    var same = value === quality && !override;
+    /* Picked, an original kept as one that did not play here is tried again. */
+    var again = value === 'original' && originalFailed;
+    if (again) {
+      keepFailure(originalFailed, false);
+      originalFailed = offered = null;
+    }
+    var same = !again && value === quality && !override;
     pressedPlay();
     /* Even the same one: a saved choice the server does not know may stand in its place. */
     setQuality(value);
@@ -767,9 +790,17 @@
   /* What the server's answer to a start says about the qualities. */
   function takeQualities(data) {
     playing = data.quality || asked();
-    if (asked() === 'auto' && quality === 'auto') autoTop = playing;
+    var why = originalWhy;
+    if (!away) {
+      copiedKind = data.copied || null;
+      originalFailed = data.original_failed || null;
+      // Offered after it failed here, it plays only once picked.
+      offered = !originalFailed && (data.qualities || []).some(function (r) { return r.kind === 'original'; });
+      originalWhy = data.original_why || null;
+    }
+    if (asked() === 'auto' && wants() === 'auto') autoTop = playing;
     if (data.qualities && data.qualities.length &&
-        JSON.stringify(data.qualities) !== JSON.stringify(rows)) {
+        (JSON.stringify(data.qualities) !== JSON.stringify(rows) || why !== originalWhy)) {
       rows = data.qualities;
       buildQualityMenu();
     } else {
@@ -806,7 +837,7 @@
     if (noneSince !== null) noneSince = Date.now();
     stalled = true;
     if (lost || noneSince !== null) return;
-    if (quality !== 'auto' || !countSlow()) watchWait();
+    if (wants() !== 'auto' || !countSlow()) watchWait();
   }
 
   /* While the picture waits it is looked at every so often: a connection may be slow, or drop
@@ -853,7 +884,7 @@
   /* One step, or further where the connection measured slower than that. One
      that has played nothing has measured nothing: half of what is left. */
   function stepDown() {
-    if (away || quality !== 'auto' || starting || !streamId || airplayed()) return false;
+    if (away || wants() !== 'auto' || starting || !streamId || airplayed()) return false;
     var lower = lowerRows();
     if (!lower.length) return false;
     if (playedS - steppedUpAt <= UP_TRIAL_S) upAfter = Math.min(upAfter * 2, UP_AFTER_MAX_S);
@@ -866,7 +897,7 @@
   }
 
   function maybeStepUp() {
-    if (away || quality !== 'auto' || !autoTop || starting || swapping || menuOpen() || airplayed()) return;
+    if (away || wants() !== 'auto' || !autoTop || starting || swapping || menuOpen() || airplayed()) return;
     if (playedS - Math.max(steppedAt, stalledAt) < upAfter) return;
     if (duration() - video.currentTime < UP_LEFT_S) return;
     var converts = convertRows();
@@ -980,6 +1011,14 @@
     els.retry.hidden = !again || !!card;
     els.messageLine.hidden = !card;
     els.messageLine.textContent = card ? card.line : '';
+    /* A card that asks something is read to its end. */
+    els.messageLine.classList.toggle('player-card-line--full', !!card);
+    if (card && card.note) {
+      var note = document.createElement('span');
+      note.className = 'player-card-note';
+      note.textContent = card.note;
+      els.messageLine.appendChild(note);
+    }
     els.messageBack.hidden = els.retry.parentNode.hidden = !!card;
     els.messageActs.hidden = !card;
     els.messageActs.textContent = '';
@@ -994,6 +1033,66 @@
     /* No button of a card that came by itself: a press meant for the picture is not for it. */
     (card ? els.message : again ? els.retry : els.messageBack).focus();
   }
+
+  /* A Dolby Vision Profile 5 file: another copy is offered, or said to be on its way already.
+     *again* starts the title again, where the copy turns out to play. */
+  var copyOut = null;        // what asking for another copy last came to
+  var copyPlayAgain = null;
+  function offerCopy(again) {
+    var key = item.rating_key;
+    copyOut = null;
+    copyPlayAgain = again;
+    MM.anotherCopy.state(key).then(function (was) {
+      if (item.rating_key !== key) return;
+      showCopy(was.coming ? MM.anotherCopy.COMING : null, was.tried);
+    });
+  }
+
+  /* The card of another copy: offered, as a retry where one asked for never came, or what asking
+     for it came to. */
+  function showCopy(out, tried) {
+    copyOut = out;
+    if (out && out.playAgain) {
+      showMessage(out.title, null, { line: out.line, acts: [['Try playing again', function () { copyPlayAgain(); }], ['Back', goBack]] });
+    } else if (out && out.coming) {
+      showMessage(out.title, null, { line: out.line, acts: [['Open Downloads', openDownloads], ['Back', goBack]] });
+    } else if (!out || out.retry) {
+      showMessage(out ? out.title : START_ERRORS.unplayable_dolby_vision_5.text, null, {
+        line: out ? out.line : MM.anotherCopy.why('in this browser'),
+        note: out ? '' : MM.anotherCopy.NOTE,
+        acts: [[out || tried ? 'Try again' : 'Get another copy', askCopy], ['Back', goBack]],
+      });
+    } else {
+      showMessage(out.title, null, { line: out.line, acts: [['Back', goBack]] });
+    }
+  }
+
+  function askCopy(e) {
+    var key = item.rating_key;
+    var btn = e && e.currentTarget;
+    var label = btn && btn.textContent;
+    function restore() {
+      if (!btn) return;
+      btn.disabled = false;
+      btn.textContent = label;
+      btn.style.minWidth = '';
+    }
+    // The copy deleted already, asking again only asks for the new one: there is nothing to ask.
+    MM.anotherCopy.ask(key, item.title, function () {
+      if (!btn) return;
+      btn.style.minWidth = btn.offsetWidth + 'px';
+      // The card holds the focus while its button cannot.
+      els.message.focus();
+      btn.disabled = true;
+      btn.textContent = 'Asking…';
+    }, { deleted: !!(copyOut && copyOut.deleted), waits: restore }).then(function (out) {
+      if (out && item.rating_key === key) { showCopy(out); return; }
+      restore();
+      if (btn && btn.isConnected) btn.focus();
+    });
+  }
+
+  function openDownloads() { window.location.href = MM.anotherCopy.DOWNLOADS; }
 
   /* A choice of a message's, as [what it says, what it does]; the first stands out. */
   function addAct(act, n) {
@@ -1302,7 +1401,54 @@
     };
     if (away && subtitle !== null) body.subtitle = subtitle;
     if (away && audio !== null) body.audio = audio;
+    if (!away) body.decodes = decodes();
     return body;
+  }
+
+  /* What this browser says it decodes of the video Plex can send as it is, less the sorts that
+     did not play here. hls.js passes HEVC on in MP4 alone. */
+  var decodable = null;
+  function decodes() {
+    if (!decodable) {
+      var M = window.ManagedMediaSource || window.MediaSource || window.WebKitMediaSource;
+      var can = function (codecs) {
+        return codecs.some(function (codec) {
+          try { return Boolean(M && M.isTypeSupported && M.isTypeSupported('video/mp4; codecs="' + codec + '"')); } catch (e) { return false; }
+        });
+      };
+      var hevc = function (profile) { return ['hvc1.' + profile, 'hev1.' + profile]; };
+      var high = function (query) { return Boolean(window.matchMedia && window.matchMedia(query).matches); };
+      var level = 41;
+      [[42, '2A'], [51, '33'], [52, '34']].some(function (step) {
+        if (!can(['avc1.6400' + step[1]])) return true;
+        level = step[0];
+        return false;
+      });
+      decodable = {
+        h264_level: level,
+        hevc_mp4: can(hevc('1.6.L120.90')),
+        main10: can(hevc('2.4.L120.90')),
+        uhd: can(hevc('2.4.L153.90')),
+        hdr: high('(dynamic-range: high)') || high('(video-dynamic-range: high)'),
+        dv5: can(['dvh1.05.06', 'dvhe.05.06']),
+      };
+    }
+    var out = { failed: keptFailures().map(function (entry) { return entry.split('@')[0]; }) };
+    for (var name in decodable) out[name] = decodable[name];
+    return out;
+  }
+  function keptFailures() {
+    return (readSetting(FAILED_KEY) || '').split(' ').filter(function (entry) {
+      var at = Number(entry.split('@')[1]);
+      return entry && !isNaN(at) && Date.now() - at < FAILED_KEPT_MS;
+    });
+  }
+  /* The sort of original that plays, or did not, kept as one that does not or forgotten. */
+  function keepFailure(kind, failed) {
+    if (!kind) return;
+    var kept = keptFailures().filter(function (entry) { return entry.split('@')[0] !== kind; });
+    if (failed) kept.push(kind + '@' + Date.now());
+    saveSetting(FAILED_KEY, kept.slice(-32).join(' '));
   }
 
   /* Start a stream at `pos`; one retry before the error is shown. */
@@ -1436,7 +1582,8 @@
           }
           starting = false;
           queuedPick = null;
-          showMessage(known ? known.text : MSG_FAILED, known && !known.retry ? null : retry);
+          if (known && known.copy) offerCopy(retry);
+          else showMessage(known ? known.text : MSG_FAILED, known && !known.retry ? null : retry);
         });
     }
     return attempt(0);
@@ -1751,7 +1898,7 @@
       ifReached(function () {
         if (h !== hls) return;
         /* Also how a connection too slow to start at all shows. */
-        if (quality === 'auto' && data.details === Hls.ErrorDetails.FRAG_LOAD_TIMEOUT && countSlow()) return;
+        if (wants() === 'auto' && data.details === Hls.ErrorDetails.FRAG_LOAD_TIMEOUT && countSlow()) return;
         if (data.fatal) fatalError(data);
       }, function () {
         if (h === hls) loseLoads(h, data.details);
@@ -1764,10 +1911,15 @@
   function fatalError(data) {
     /* An original that has played is one this browser can play: only the picture
        itself failing says otherwise. */
-    var unplayable = data.type === Hls.ErrorTypes.MEDIA_ERROR || !originalPlayed;
-    if (playing === 'original' && !streamPlayed && unplayable) { leaveOriginal(); return; }
+    var undecodable = data.type === Hls.ErrorTypes.MEDIA_ERROR;
+    if (playing === 'original' && !streamPlayed && (undecodable || !originalPlayed)) {
+      // Only its picture failing says this browser does not decode that sort.
+      if (undecodable) keepFailure(copiedKind, true);
+      leaveOriginal();
+      return;
+    }
     /* Nothing above can play where the lowest step of Automatic's could not. */
-    var lost = quality === 'auto' && !streamPlayed && !lowerRows().length;
+    var lost = wants() === 'auto' && !streamPlayed && !lowerRows().length;
     if (mayRevert() && !lost) {
       revertQuality();
       restartStream(true);
@@ -2100,6 +2252,7 @@
     if (streamId) {
       good = streamChoice;
       streamPlayed = true;
+      if (playing === 'original' && !originalPlayed) keepFailure(copiedKind, false);
       if (playing === 'original') originalPlayed = true;
       /* Its place from here on is this stream's to save. */
       unstopped.forEach(function (old) { if (old.key === item.rating_key) old.body = null; });
@@ -3035,6 +3188,8 @@
   var finePointer = window.matchMedia('(pointer: fine)');
   document.addEventListener('keydown', function (e) {
     keysUsed = true;
+    // A question of the page's, open or on its way out, has the keys: its Escape is its own.
+    if (document.querySelector('.ui-confirm-overlay')) return;
     if (!e.repeat) {
       heldOn = e.target;
     } else if (e.key === 'Enter' && (e.target !== heldOn || e.target === els.play)) {
@@ -3334,14 +3489,14 @@
     var el = page.getElementById('player');
     if (!el) throw new Error('not a player page');
     var want = wantPlaying;
-    var stepped = quality === 'auto' && override;
+    var stepped = wants() === 'auto' && override;
     closeMenus(true);
     endDrag({ pointerType: 'touch' }, false);
     hideBubble();
     readPage(el);
     if (away) {
       here.rows = rows;
-      rows = TV_ROWS;
+      rows = awayRows();
       /* Tracks are the title's own; that there are to be none is not. */
       if (subtitle !== 'off') subtitle = null;
       audio = null;
@@ -4057,13 +4212,13 @@
   }
 
   /* The choice of quality, as one of those a TV can be given. */
+  /* What goes on elsewhere keeps its quality; a new start on a TV plays what was last chosen
+     on it, as this device's choice is this device's. */
   function tvQuality() {
-    if (away && away.play) return asked();
-    var row = quality === 'auto' || quality === 'original' ? null : rowFor(quality);
-    if (!row) return 'auto';
-    if (row.height >= AUTO_HEIGHT) return 'best';
-    return row.height >= 720 ? 'medium' : 'low';
+    return away && away.play ? asked() : undefined;
   }
+
+  function awayRows() { return onTv() ? TV_ROWS : TV_ROWS.slice(1); }
 
   /* What plays the title now is ended and its place saved, before something else is asked to play
      it. Settles with the place. */
@@ -4207,8 +4362,8 @@
     here = { rows: rows, quality: quality, override: override };
     quality = data.quality || 'auto';
     override = null;
-    rows = TV_ROWS;
     away = { way: way, play: elsewhere };
+    rows = awayRows();
     awayBefore = data.previous || null;
     good = streamChoice = choice();
     starting = false;
@@ -4993,6 +5148,7 @@
   });
 
   var playHost = {
+    title: function () { return item.title; },
     what: function () {
       return {
         rating_key: String(item.rating_key),

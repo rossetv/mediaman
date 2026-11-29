@@ -52,6 +52,20 @@ DELETE_ROOT_PREFIX = "_delete_root:"
 LIBRARY_ACTIONS = ("library_left_out", "library_disk_unread")
 
 
+# The ids a file removed for another copy, and the copy asked for, keep at the end of their text,
+# for the copy to be asked for again or said to be on its way: no words for a person.
+_REPLACED_IDS_RE = re.compile(
+    r"\s*\[rk:\d+\] \[(?:dv-copy(?: g:[0-9a-f,]*)?(?: t:[a-z]+:\d+:[\d,]+)?|(?:radarr|sonarr):[\d:,]+(?: f:\d+)? h:\d*)\]$"
+)
+
+
+def shown_detail(action: str, detail: str | None) -> str | None:
+    """An event's stored text as History shows it."""
+    if detail and action in ("delete_replaced", "downloaded"):
+        return _REPLACED_IDS_RE.sub("", detail)
+    return detail
+
+
 def event_title(action: str, media_item_id: str, detail: str | None) -> str:
     """The title an event's stored text names, as its line may show it; empty when none."""
     if (
