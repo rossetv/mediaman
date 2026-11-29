@@ -2046,8 +2046,18 @@
   /* ---- playback ------------------------------------------------------- */
 
   var ownPlay = false;       // the play event to come is the page's own
-  var pressNote = null;      // the note that asks for a press of Play, while it waits for one
+  var waitsForPress = false; // the browser would not start it: it waits for a press of Play
+  var pressNote = null;      // the note that says so, while it shows
   var UNTIL_PRESSED = 2147483647; // the longest a timer waits: the note goes with the play
+  /* Over the picture while it waits, where a thumb finds it on a phone as well. */
+  var startBtn = document.createElement('button');
+  startBtn.type = 'button';
+  startBtn.className = 'player-start';
+  startBtn.hidden = true;
+  setName(startBtn, 'Play', 'Space');
+  startBtn.appendChild(MM.dom.icon('i-play'));
+  startBtn.addEventListener('click', function () { togglePlay(true); });
+  video.parentNode.insertBefore(startBtn, video.nextSibling);
   function play() {
     wantPlaying = true;
     ownPlay = video.paused;
@@ -2064,14 +2074,26 @@
     wantPlaying = false;
     setLoading(false);
     showPlayState();
-    if (pressNote || !window.UIFeedback) return;
-    var at = position();
-    pressNote = window.UIFeedback.toast(at >= 1 ? 'Press Play to carry on from ' + fmt(at) + '.' : 'Press Play to start.',
-      { variant: 'info', duration: UNTIL_PRESSED });
+    waitsForPress = true;
+    startBtn.hidden = false;
+    sayPress();
   }
+  /* Where it would carry on from, said again as that moves; a note gone meanwhile comes back. */
+  function sayPress() {
+    if (!waitsForPress || !window.UIFeedback) return;
+    var at = position();
+    var text = at >= 1 ? 'Press Play to carry on from ' + fmt(at) + '.' : 'Press Play to start.';
+    if (pressNote && pressNote.isConnected && !pressNote.classList.contains('is-leaving')) {
+      if (pressNote.textContent !== text) pressNote.textContent = text;
+      return;
+    }
+    pressNote = window.UIFeedback.toast(text, { variant: 'info', duration: UNTIL_PRESSED });
+  }
+  onVideo('seeked', sayPress);
   onVideo('play', function () {
-    if (!pressNote) return;
-    window.UIFeedback.dismiss(pressNote);
+    waitsForPress = false;
+    startBtn.hidden = true;
+    if (pressNote) window.UIFeedback.dismiss(pressNote);
     pressNote = null;
   });
 

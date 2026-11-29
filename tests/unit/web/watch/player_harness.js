@@ -521,7 +521,11 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
     UIFeedback: {
       error(text) { toasts.push({ kind: 'error', text: text }); },
       toast(text, opts) {
-        const t = { kind: (opts && opts.variant) || 'toast', text: text, action: opts && opts.action, duration: opts && opts.duration };
+        const t = {
+          kind: (opts && opts.variant) || 'toast', text: text, action: opts && opts.action, duration: opts && opts.duration,
+          isConnected: true, classList: { contains: (c) => c === 'is-leaving' && !!t.gone },
+          get textContent() { return this.text; }, set textContent(v) { this.text = v; },
+        };
         toasts.push(t);
         return t;
       },
@@ -1701,11 +1705,23 @@ const scenarios = {
       controls: !p.root.classList.contains('is-idle') && p.root.classList.contains('is-paused'),
       said: p.toasts.filter((t) => !t.gone).map((t) => t.text),
     });
+    const big = () => p.q('.player-start');
     const out = { waiting: seen() };
-    allowed = true;
-    click(p.q('[data-play]'));
+    out.big = { shown: !big().hidden, label: big().getAttribute('aria-label') };
+    v.currentTime = 700;
+    fire(v, 'seeked');
     await settle();
-    out.pressed = seen();
+    out.seeked = seen().said;
+    // The note is taken away by something else: a move brings it back.
+    p.toasts.forEach((t) => { t.gone = true; t.isConnected = false; });
+    v.currentTime = 760;
+    fire(v, 'seeked');
+    await settle();
+    out.back = seen().said;
+    allowed = true;
+    click(big());
+    await settle();
+    out.pressed = Object.assign(seen(), { big: !big().hidden });
     return out;
   },
 
