@@ -262,7 +262,7 @@
         // The sheet holds the focus while the button cannot.
         sheet.node.focus({ preventScroll: true });
       }
-    }, true).then(function (out) {
+    }, { answered: true, deleted: !!s.deleted }).then(function (out) {
       s.asking = false;
       if (!out) {
         if (sheet && say === s) draw();
@@ -270,9 +270,12 @@
       }
       // The sheet closed meanwhile: what came of it is a toast.
       if (!sheet) {
-        if (global.UIFeedback) {
-          global.UIFeedback.toast(out.title + (/[.!?]$/.test(out.title) ? ' ' : '. ') + out.line, out.coming ? {} : { variant: 'error' });
-        }
+        if (!global.UIFeedback) return;
+        var next = copySaid(s, out, ask);
+        global.UIFeedback.toast(out.title + (/[.!?]$/.test(out.title) ? ' ' : '. ') + out.line, out.coming ? {} : {
+          variant: 'error',
+          action: out.retry ? { label: 'Try again', onClick: function () { replace(next, key, title, ask); } } : null,
+        });
         return;
       }
       if (say !== s) return;

@@ -1078,7 +1078,7 @@
       els.message.focus();
       btn.disabled = true;
       btn.textContent = 'Asking…';
-    }, !!(copyOut && copyOut.deleted)).then(function (out) {
+    }, { deleted: !!(copyOut && copyOut.deleted) }).then(function (out) {
       if (out && item.rating_key === key) showCopy(out);
       else if (btn && btn.isConnected) btn.focus();
     });
@@ -3181,7 +3181,7 @@
   document.addEventListener('keydown', function (e) {
     keysUsed = true;
     // A question of the page's, open or on its way out, has the keys: its Escape is its own.
-    if (e.defaultPrevented || document.querySelector('.ui-confirm-overlay')) return;
+    if (document.querySelector('.ui-confirm-overlay')) return;
     if (!e.repeat) {
       heldOn = e.target;
     } else if (e.key === 'Enter' && (e.target !== heldOn || e.target === els.play)) {

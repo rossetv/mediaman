@@ -55,7 +55,7 @@ LIBRARY_ACTIONS = ("library_left_out", "library_disk_unread")
 # The ids a file removed for another copy, and the copy asked for, keep at the end of their text,
 # for the copy to be asked for again or said to be on its way: no words for a person.
 _REPLACED_IDS_RE = re.compile(
-    r"\s*\[rk:\d+\] \[(?:dv-copy(?: g:[0-9a-f,]*)?|(?:radarr|sonarr):[\d:,]+(?: f:\d+)? h:\d*)\]$"
+    r"\s*\[rk:\d+\] \[(?:dv-copy(?: g:[0-9a-f,]*)?(?: t:[a-z]+:\d+:[\d,]+)?|(?:radarr|sonarr):[\d:,]+(?: f:\d+)? h:\d*)\]$"
 )
 
 

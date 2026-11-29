@@ -1367,3 +1367,25 @@ def test_what_another_copy_came_to_is_a_toast_once_the_sheet_has_closed() -> Non
 def test_escape_on_the_sheet_s_question_goes_back_to_the_refusal_and_keeps_the_sheet() -> None:
     out = _run("sheetQuestionEscape")
     assert out == {"open": True, "offered": True, "asking": False, "focus": "another"}
+
+
+def test_while_another_copy_is_asked_for_the_card_has_the_focus_and_enter_presses_nothing() -> None:
+    out = _run("anotherCopyAskingFocus")
+    assert out["focus"] is True
+    assert out["pressed"] == 0
+    assert ["Asking…", True] in out["label"]
+
+
+def test_a_copy_that_plays_after_all_is_said_shortly_and_played_again_from_its_toast() -> None:
+    out = _run("anotherCopyToastPlays")
+    assert out["said"] == "Plex sees no Dolby Vision in this copy."
+    assert out["label"] == "Try playing again"
+    assert out["sent"] == [{"kind": "again", "play_id": "p1"}]
+
+
+def test_a_toast_of_a_deleted_copy_from_the_closed_sheet_asks_for_it_again_quietly() -> None:
+    out = _run("sheetAnotherCopyClosedRetry")
+    assert out["label"] == "Try again"
+    assert out["asked"] == 1
+    assert out["quiet"] == {"nothing_to_delete": True}
+    assert "Another copy is on its way" in out["last"]

@@ -1418,6 +1418,41 @@ const scenarios = {
     }
     return out;
   },
+  // Asking: the card holds the focus, so that a second Enter presses nothing.
+  async anotherCopyAskingFocus() {
+    const p = await page();
+    await p.open();
+    p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable_dolby_vision_5' });
+    await p.pass(1100);
+    p.api.copyHold = [];
+    await p.pressText('Get another copy');
+    const at = p.doc.activeElement;
+    const calls = p.api.calls.length;
+    if (at && at.tagName === 'BUTTON') click(p.doc, at);
+    await settle();
+    const label = [...p.$('[data-card-actions]').children].map((b) => [b.textContent, b.disabled]);
+    return { focus: at && at.hasAttribute('data-card'), pressed: p.api.calls.length - calls, label };
+  },
+  // A press refused, and asked about: the copy plays after all, which is played again.
+  async anotherCopyToastPlays() {
+    const q = await page();
+    await q.open();
+    q.api.tvs[0].play = aPlay({ state: 'failed', error: 'unreachable' });
+    await q.pass(1100);
+    q.api.refuse = 'unplayable_dolby_vision_5';
+    await q.press('[data-card-actions] button');
+    await settle();
+    q.api.copyRefused = 'not_dolby_vision';
+    q.undos[q.undos.length - 1]();
+    await settle();
+    const said = q.toasts[q.toasts.length - 1];
+    const label = q.actionLabels[q.actionLabels.length - 1];
+    q.api.refuse = null;
+    q.api.calls.length = 0;
+    q.undos[q.undos.length - 1]();
+    await settle();
+    return { said, label, sent: q.sent() };
+  },
   // Back while the question is open: it is put away, and nothing is asked for.
   async anotherCopyBack() {
     const p = await page();
@@ -1461,6 +1496,31 @@ const scenarios = {
     await settle();
     return { open: !!q.$('.play-on') && q.$('.play-on').open !== false, offered: !!q.$('.play-on [data-key="another"]'), asking: !!q.$('.play-on [data-key="yes"]'),
       focus: q.doc.activeElement && q.doc.activeElement.getAttribute('data-key') };
+  },
+  // The sheet closed while it asks for a copy deleted already: the toast offers to try again.
+  async sheetAnotherCopyClosedRetry() {
+    const q = await page({ sheet: true, tvs: [aTv(), aTv({ id: 8, kind: 'page', name: 'Bedroom', play: null })] });
+    await q.open();
+    await q.press('#tv-remote [data-play-on]');
+    q.api.refuse = 'unplayable_dolby_vision_5';
+    await q.press('.play-on [data-key="tv-8"]');
+    await q.pass(300); await settle();
+    q.api.copyHold = [];
+    q.api.copyRefused = 'removed_not_requested';
+    await q.press('.play-on [data-key="another"]');
+    await q.press('.play-on [data-key="yes"]');
+    q.win.MM.playOn.close();
+    await q.pass(400);
+    q.api.copyHold.splice(0).forEach((r) => r());
+    await settle();
+    const label = q.actionLabels[q.actionLabels.length - 1];
+    q.api.copyHold = null;
+    q.api.copyRefused = null;
+    const before = q.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).length;
+    if (q.undos.length) q.undos[q.undos.length - 1]();
+    await settle();
+    const after = q.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/'));
+    return { label, asked: after.length - before, quiet: (after[after.length - 1] || {}).body || null, last: q.toasts[q.toasts.length - 1] };
   },
   // The sheet closed while it asks: what came of it is a toast.
   async sheetAnotherCopyClosed() {

@@ -3979,3 +3979,18 @@ def test_a_copy_that_plays_after_all_is_played_again_not_swapped(markup):
     )
     assert "Plex sees no Dolby Vision in this copy" in out["line"]
     assert out["acts"] == ["Try playing again", "Back"]
+
+
+def test_the_seek_bar_s_own_keys_bring_the_controls_back(markup):
+    out = run(markup, "seek_keys_show")
+    assert out == {"idleBefore": True, "idleAfter": False}
+
+
+def test_a_retry_once_the_copy_is_deleted_says_nothing_is_to_be_deleted_and_asks_if_one_came(
+    markup,
+):
+    out = run(markup, "another_copy_quiet", saved={"mediaman.watch.quality": "1080p-8000"})
+    # Asked about once, then quietly, then about the copy found there before it goes.
+    assert out["bodies"] == [None, {"nothing_to_delete": True}, None]
+    assert out["confirms"] == 2
+    assert out["text"] == "Another copy is on its way"
