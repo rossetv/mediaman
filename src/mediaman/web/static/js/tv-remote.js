@@ -883,6 +883,16 @@
           { rating_key: what().rating_key, position_s: what().position_s });
       },
       on: function () { return !play() || ['ended', 'failed'].indexOf(play().state) !== -1 ? null : isCast() ? CAST : 'tv-' + tv.id; },
+      self: function () {
+        var phone = device();
+        return {
+          name: 'This ' + phone, icon: phone === 'phone' ? 'i-phone' : 'i-laptop',
+          sub: what().next ? 'Goes on here' : 'Goes on from ' + fmt(position()) + ' here',
+        };
+      },
+      foot: 'Your place moves with it. The TV you leave stops.',
+      // Held sideways the phone's card is the screen: by its button, as elsewhere.
+      within: device() === 'laptop' ? els.sheet : null,
       before: function () {
         pressed = now();
         var at = what().next ? 0 : position();

@@ -30,6 +30,12 @@
  *   startWay(way) optional: plays it by a way of the browser's; a promise. Without it a way plays
  *                 it by itself, with no page to follow it
  *   here()        optional: bring it back to this device
+ *   self()        optional: {name, icon, sub} of this device's row, which then comes last, below the
+ *                 TVs; its sub is shown while something plays elsewhere. "Here" is then this device, so
+ *                 what plays is "Playing now"
+ *   foot          optional: a line said below the rows, in place of pairing a TV
+ *   within        optional: an element the sheet opens over the foot of, centred, rather than by its
+ *                 button, from 700 px wide
  *
  * The TVs are those of GET /api/tvs. Where mediaman has no such route there are none.
  *
@@ -571,12 +577,14 @@
     return global.innerWidth < 900 ? 'i-tablet' : 'i-laptop';
   }
 
+  function playingNow() { return sheet.host.self ? 'Playing now' : 'Playing here now'; }
+
   function tvRow(list, tv, on) {
     var id = idOf(tv);
     var here = on === id;
     row(list, {
       id: id, icon: TV_ICON, name: tv.name, on: here, starting: wait === id, off: !tv.on,
-      sub: here ? 'Playing here now' : wait === id ? 'Starting…' : about(tv),
+      sub: here ? playingNow() : wait === id ? 'Starting…' : about(tv),
     }, function () {
       if (here) { close(); return; }
       if (wait) return;
@@ -598,7 +606,7 @@
     sheet.none[way.id] = none;
     row(list, {
       id: way.id, icon: way.icon, name: way.label, on: here, starting: wait === way.id, looks: looks, off: none, more: !none, fresh: fresh,
-      sub: here ? 'Playing here now' : wait === way.id ? 'Starting…' : looks ? 'Looking for TVs…' : none ? 'No ' + way.label + ' found on this network' : way.sub,
+      sub: here ? playingNow() : wait === way.id ? 'Starting…' : looks ? 'Looking for TVs…' : none ? 'No ' + way.label + ' found on this network' : way.sub,
     }, function () {
       if (here) {
         close();
@@ -639,19 +647,24 @@
     list.setAttribute('role', 'list');
     body.appendChild(list);
     var free = !on && !wait;
-    row(list, {
-      id: 'here', icon: deviceIcon(), name: 'This device', on: free,
-      sub: on ? 'Bring it back here' : '',
-    }, function () {
-      close();
-      if ((on || wait) && host.here) host.here();
-    });
+    var self = host.self ? host.self() : null;
+    function hereRow() {
+      row(list, {
+        id: 'here', icon: self ? self.icon : deviceIcon(), name: self ? self.name : 'This device', on: free,
+        sub: on ? (self ? self.sub : 'Bring it back here') : '',
+      }, function () {
+        close();
+        if ((on || wait) && host.here) host.here();
+      });
+    }
+    if (!self) hereRow();
     if (!first || sheet.slow) {
       rowsOf(known, found).forEach(function (one) {
         if (one.tv) tvRow(list, one.tv, on);
         else wayRow(list, one.way, on);
       });
     }
+    if (self) hereRow();
 
     if (first) {
       var looks = el('div', 'play-on__wait');
@@ -677,6 +690,13 @@
     }
     if (absent) return;
     body.appendChild(el('div', 'play-on__rule'));
+    if (host.foot) {
+      var foot = el('p', 'play-on__note play-on__foot');
+      foot.appendChild(MM.dom.icon(TV_ICON));
+      foot.appendChild(el('span', '', host.foot));
+      body.appendChild(foot);
+      return;
+    }
     var more = el('ul', 'play-on__list');
     more.setAttribute('role', 'list');
     body.appendChild(more);
@@ -908,8 +928,19 @@
     s.left = s.top = s.bottom = s.maxHeight = '';
     sheet.node.classList.remove('is-full');
     if (global.innerWidth < 700) return;
-    var r = sheet.btn.getBoundingClientRect();
     var w = sheet.node.offsetWidth;
+    var within = sheet.host.within;
+    if (within && within.getClientRects().length) {
+      var box = within.getBoundingClientRect();
+      var tall = box.bottom - Math.max(12, box.top) - 24;
+      if (sheet.node.scrollHeight > tall) { sheet.node.classList.add('is-full'); return; }
+      s.left = Math.max(12, Math.min(global.innerWidth - w - 12, (box.left + box.right - w) / 2)) + 'px';
+      s.bottom = global.innerHeight - box.bottom + 12 + 'px';
+      s.top = 'auto';
+      s.maxHeight = Math.min(620, tall) + 'px';
+      return;
+    }
+    var r = sheet.btn.getBoundingClientRect();
     var left = sheet.btn.hasAttribute('data-play-on-left') ? r.left : r.right - w;
     s.left = Math.max(12, Math.min(global.innerWidth - w - 12, left)) + 'px';
     var above = r.top > global.innerHeight / 2;
