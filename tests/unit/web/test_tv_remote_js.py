@@ -1389,3 +1389,15 @@ def test_a_toast_of_a_deleted_copy_from_the_closed_sheet_asks_for_it_again_quiet
     assert out["asked"] == 1
     assert out["quiet"] == {"nothing_to_delete": True}
     assert "Another copy is on its way" in out["last"]
+
+
+@pytest.mark.parametrize("why", ["rate_limited", "dv_unknown"])
+def test_a_toast_of_a_copy_not_deleted_from_the_closed_sheet_asks_before_it_deletes(why) -> None:
+    assert _run("sheetAnotherCopyClosedAsks", why) == {"asked": 1, "posted": 0}
+
+
+@pytest.mark.parametrize("how", ["twice", "cancelled"])
+def test_a_retry_of_another_copy_that_changes_nothing_leaves_its_button_to_press_again(how) -> None:
+    acts = _run("anotherCopyAgain", how)["acts"]
+    assert ["Try again", False] in acts
+    assert not any(label == "Asking…" or disabled for label, disabled in acts)

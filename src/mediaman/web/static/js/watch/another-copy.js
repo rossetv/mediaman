@@ -13,7 +13,8 @@
  *                                    copy is how.deleted already, then the server, calling
  *                                    started() once they said yes: a promise of null where they
  *                                    said no or one is being asked for already, else of what came
- *                                    of it, {title, line, coming, retry}
+ *                                    of it, {title, line, coming, retry}; how.waits() is called
+ *                                    where a copy found there again is asked about after that
  *   MM.anotherCopy.DOWNLOADS         where what downloads is shown
  *   MM.anotherCopy.COMING            {title, line, coming} of one asked for before
  *
@@ -100,7 +101,13 @@
         return post({ nothing_to_delete: true }).then(null, function (err) {
           if (!err || err.error !== 'ask_first') return said(err);
           if (how.answered) return SAID.ask_first;
-          return confirm().then(function (again) { return again ? post().then(null, said) : null; });
+          // What *started* said of asking goes while the person is asked.
+          if (how.waits) how.waits();
+          return confirm().then(function (again) {
+            if (!again) return null;
+            if (started) started();
+            return post().then(null, said);
+          });
         });
       }).then(function (out) {
         delete asking[key];

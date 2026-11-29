@@ -1070,6 +1070,13 @@
   function askCopy(e) {
     var key = item.rating_key;
     var btn = e && e.currentTarget;
+    var label = btn && btn.textContent;
+    function restore() {
+      if (!btn) return;
+      btn.disabled = false;
+      btn.textContent = label;
+      btn.style.minWidth = '';
+    }
     // The copy deleted already, asking again only asks for the new one: there is nothing to ask.
     MM.anotherCopy.ask(key, item.title, function () {
       if (!btn) return;
@@ -1078,9 +1085,10 @@
       els.message.focus();
       btn.disabled = true;
       btn.textContent = 'Asking…';
-    }, { deleted: !!(copyOut && copyOut.deleted) }).then(function (out) {
-      if (out && item.rating_key === key) showCopy(out);
-      else if (btn && btn.isConnected) btn.focus();
+    }, { deleted: !!(copyOut && copyOut.deleted), waits: restore }).then(function (out) {
+      if (out && item.rating_key === key) { showCopy(out); return; }
+      restore();
+      if (btn && btn.isConnected) btn.focus();
     });
   }
 

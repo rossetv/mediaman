@@ -253,7 +253,9 @@
     if (cancel) cancel.focus({ preventScroll: true });
   }
 
-  function replace(s, key, title, ask) {
+  /* *answered* is whether the question was asked in the sheet; a toast's Try again has it asked
+     over the page, where the copy is not deleted yet. */
+  function replace(s, key, title, ask, answered) {
     say = s;
     MM.anotherCopy.ask(key, title, function () {
       s.asking = true;
@@ -262,7 +264,7 @@
         // The sheet holds the focus while the button cannot.
         sheet.node.focus({ preventScroll: true });
       }
-    }, { answered: true, deleted: !!s.deleted }).then(function (out) {
+    }, { answered: answered !== false, deleted: !!s.deleted }).then(function (out) {
       s.asking = false;
       if (!out) {
         if (sheet && say === s) draw();
@@ -274,7 +276,7 @@
         var next = copySaid(s, out, ask);
         global.UIFeedback.toast(out.title + (/[.!?]$/.test(out.title) ? ' ' : '. ') + out.line, out.coming ? {} : {
           variant: 'error',
-          action: out.retry ? { label: 'Try again', onClick: function () { replace(next, key, title, ask); } } : null,
+          action: out.retry ? { label: 'Try again', onClick: function () { replace(next, key, title, ask, false); } } : null,
         });
         return;
       }

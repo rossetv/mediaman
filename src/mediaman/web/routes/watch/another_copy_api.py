@@ -567,9 +567,6 @@ def get_another_copy(
         return respond_err("unreachable", status=502)
     if file is not None and file.dolby_vision is None:
         return respond_err("dv_unknown", status=409)
-    # A file came since the person was told there was nothing left to delete: asked first.
-    if file is not None and body is not None and body.nothing_to_delete:
-        return respond_err("ask_first", status=409)
     if service == "radarr":
         ids = {target.arr_id}
     else:
@@ -612,6 +609,11 @@ def get_another_copy(
     if chosen is None:
         _let_go(keys)
         return respond_err("no_other_copy", status=404)
+    # A file came since the person was told there was nothing left to delete: asked first, only
+    # where it would be deleted.
+    if file is not None and body is not None and body.nothing_to_delete:
+        _let_go(keys)
+        return respond_err("ask_first", status=409)
     if file is not None:
         try:
             _remove(client, target, file.id)

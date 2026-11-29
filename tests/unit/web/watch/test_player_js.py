@@ -3994,3 +3994,10 @@ def test_a_retry_once_the_copy_is_deleted_says_nothing_is_to_be_deleted_and_asks
     assert out["bodies"] == [None, {"nothing_to_delete": True}, None]
     assert out["confirms"] == 2
     assert out["text"] == "Another copy is on its way"
+
+
+def test_a_copy_found_again_and_not_replaced_leaves_another_copy_to_press_again(markup):
+    out = run(markup, "another_copy_cancelled")
+    for acts in [*out["during"], out["after"]]:
+        assert ["Try again", False] in acts
+        assert not any(label == "Asking…" or disabled for label, disabled in acts)
