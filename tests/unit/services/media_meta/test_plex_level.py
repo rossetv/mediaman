@@ -212,9 +212,7 @@ def test_no_leveller_without_ffmpeg(monkeypatch):
     assert plex_level.find_leveller() is None
 
 
-def test_ffmpeg_is_looked_for_in_the_images_place_and_runs_with_a_fixed_path(
-    tmp_path, monkeypatch
-):
+def test_ffmpeg_is_looked_for_in_the_images_place_and_runs_with_a_fixed_path(tmp_path, monkeypatch):
     looked_in: list[str] = []
     ran_with: list[dict[str, str]] = []
 

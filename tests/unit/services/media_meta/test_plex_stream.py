@@ -2684,9 +2684,7 @@ def test_a_failed_levelling_serves_plex_bytes_for_that_segment_only(levelling, l
     assert TOKEN not in said[0] and "plex.test" not in said[0] and "/" not in said[0]
 
 
-def test_three_levellings_failing_in_a_row_leave_the_stream_unlevelled(
-    levelling, leveller, caplog
-):
+def test_three_levellings_failing_in_a_row_leave_the_stream_unlevelled(levelling, leveller, caplog):
     stream_id = _start(levelling, level=True)
     leveller.fails = True
 
