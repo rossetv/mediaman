@@ -83,6 +83,7 @@ from mediaman.web.routes.watch.stream_api import (
     _scanned_library_ids,
     _StreamRoute,
     plex_failure,
+    previous_of,
 )
 from mediaman.web.routes.watch.tracks_api import _Choice as _TrackChoice
 from mediaman.web.routes.watch.tracks_api import set_tracks
@@ -830,22 +831,6 @@ def _following(plex: PlexWatch, rating_key: str) -> tuple[Any, dict[str, Any] | 
     }
 
 
-def _preceding(plex: PlexWatch, rating_key: str) -> dict[str, Any] | None:
-    """The episode before, where Plex can say."""
-    try:
-        episode = plex.previous_episode(rating_key)
-    except PlexError:
-        return None
-    if episode is None:
-        return None
-    return {
-        "rating_key": episode.rating_key,
-        "season": episode.season_index,
-        "episode": episode.index,
-        "title": episode.title,
-    }
-
-
 def _look_up_next(plex: PlexWatch, key: str, play: Play) -> Future[None]:
     """Find what follows, for the play to learn."""
 
@@ -855,12 +840,12 @@ def _look_up_next(plex: PlexWatch, key: str, play: Play) -> Future[None]:
     return _LOOKUPS.submit(look)
 
 
-def _look_up_previous(plex: PlexWatch, key: str, play: Play) -> None:
+def _look_up_previous(plex: PlexWatch, key: str, play: Play, item: PlexItem) -> None:
     """Find the episode before, for the play to learn; apart, so a wait for what follows is not
     held up by it."""
 
     def look() -> None:
-        get_players().set_previous(key, play.id, _preceding(plex, play.rating_key))
+        get_players().set_previous(key, play.id, previous_of(plex, item))
 
     _LOOKUPS.submit(look)
 
@@ -905,6 +890,7 @@ def _start_on(
     begun: list[Play] = []
     command: list[int] = []
     plex: list[PlexWatch] = []
+    items: list[PlexItem] = []
 
     def go(manager: StreamManager, began: float) -> Response:
         conn = get_db()
@@ -913,6 +899,7 @@ def _start_on(
             item = plex[0].get_item(rating_key, marks=True)
         except PlexError as exc:
             return plex_failure(exc)
+        items[:] = [item]
         if item.type not in ("movie", "episode") or not is_in_libraries(
             item, _scanned_library_ids(conn)
         ):
@@ -976,7 +963,7 @@ def _start_on(
         return answer
     if begun[0].next_state == "unknown":
         _look_up_next(plex[0], key, begun[0])
-        _look_up_previous(plex[0], key, begun[0])
+        _look_up_previous(plex[0], key, begun[0], items[0])
     return command[0]
 
 
