@@ -2527,4 +2527,18 @@ Object.assign(scenarios, {
   },
 });
 
+/* The rows of More's quality list: what each says, and whether it is ticked. */
+async function qualityRows(opts) {
+  const p = await page(opts);
+  await p.open();
+  await p.press('[data-menu="more"]');
+  return p.doc.querySelectorAll('[data-po-list] [aria-checked]').map((row) => [row.textContent.trim(), row.getAttribute('aria-checked') === 'true']);
+}
+
+scenarios.qualities = async () => ({
+  never: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: undefined }) })] }),
+  converted: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: 'original', copied: null }) })] }),
+  cast: await qualityRows({ tvs: [], cast: { now: aCast({ quality: 'auto' }) } }),
+});
+
 scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => console.log(JSON.stringify(out)));
