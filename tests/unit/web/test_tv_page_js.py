@@ -393,7 +393,8 @@ def test_a_page_gives_way_to_the_next_and_a_page_that_stays_does_not_move() -> N
 
 def test_the_bar_of_a_film_that_leaves_stays_where_it_was() -> None:
     out = _run("barLeaves")
-    assert len(out["width"]) == 1 and 3 < float(out["width"][0].rstrip("%")) < 5
+    played = [float(m[7:-1]) for m in out["moved"] if m.startswith("scaleX(")]
+    assert any(0.03 < f < 0.05 for f in played), out["moved"]
     assert out["left"] == ["25.00%", "50.00%"]
     assert out["ids"] == 0
 
@@ -421,6 +422,22 @@ def test_the_motion_is_off_under_reduced_motion_and_colours_forced_keep_the_focu
     )
 
 
+def test_the_controls_neither_lift_swell_nor_turn_under_reduced_motion() -> None:
+    """A focus that grows, a rail that swells and a picture that turns move whether or not a
+    transition carries them: under reduced motion each holds its shape. Only the seek bubble's
+    centring over the knob, which is where it is and not a move, stays."""
+    last: dict[str, tuple[bool, str]] = {}
+    for where, selectors, decls in rules("tv.css"):
+        reduced = "(prefers-reduced-motion: reduce)" in where
+        if (where and not reduced) or "transform" not in decls:
+            continue
+        for selector in selectors:
+            if ".ov" in selector:
+                last[selector] = (reduced, decls["transform"])
+    moving = {sel for sel, (_, held) in last.items() if held not in ("none", "translate(-50%, 0)")}
+    assert ".ov .b.f" in last and not moving, sorted(moving)
+
+
 def test_each_status_of_a_film_fades_into_the_next_and_none_cuts() -> None:
     for name, there, entering, left in _run("everyChangeFades"):
         assert there, name
@@ -431,7 +448,7 @@ def test_controls_that_were_away_come_back_in_as_a_film_is_paused() -> None:
     out = _run("pausedWhileHidden")
     assert out["before"] == "ov hide" and out["paused"]
     # Drawn hidden first, so that showing them is a fade and not a cut.
-    assert out["classes"][0] == "ov hide" and out["classes"][-1] == "ov"
+    assert out["classes"][0] == "ov hide" and out["classes"][-1] == "ov paused"
     # Played on, the line that said it was paused stays a moment to fade.
     assert out["line"] == "pz gone" and not out["said"]
 
@@ -608,10 +625,10 @@ def test_the_countdown_says_its_seconds_once_and_ticks_only_its_number() -> None
     assert (out["written"], out["count"], out["drain"]) == (0, "7", "9s")
 
 
-def test_the_countdowns_bar_does_not_drain_under_reduced_motion() -> None:
+def test_play_now_does_not_fill_under_reduced_motion() -> None:
     css = (STATIC / "css/tv.css").read_text()
     reduced = css[css.index("prefers-reduced-motion") :]
-    assert re.search(r"\.up \.dr[^{]*\{[^}]*display: none", reduced)
+    assert re.search(r"\.b \.cd i[^{]*\{[^}]*animation: none", reduced)
 
 
 def test_with_no_countdown_only_a_key_starts_the_next_episode_and_only_once() -> None:
@@ -1048,7 +1065,7 @@ def test_the_title_keeps_clear_of_the_skip_note_only_while_it_shows() -> None:
     out = _run("noteRoom")
     assert out["counting"] == {"note": True, "top": "top noted"}
     assert out["after"] == "top"
-    assert "padding-right" in _declared(".top.noted")
+    assert "right" in _declared(".top.noted")
 
 
 def test_the_wait_for_a_code_counts_down_and_says_seconds_under_a_minute() -> None:
