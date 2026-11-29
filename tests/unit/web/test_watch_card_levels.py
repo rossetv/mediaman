@@ -98,7 +98,9 @@ def test_the_levels_grow_from_their_thumb_and_go_back_quicker_than_they_came() -
     shut = style(".rate--lift .rate__set", CARDS)
     opened = style(".rate--lift.is-open .rate__set", CARDS)
     assert re.fullmatch(r"scale\(0?\.\d+\)", shut["transform"])
-    assert shut["transform-origin"].startswith("var(--ox") and "var(--oy" in shut["transform-origin"]
+    assert (
+        shut["transform-origin"].startswith("var(--ox") and "var(--oy" in shut["transform-origin"]
+    )
     assert (shut["opacity"], opened["opacity"], opened["transform"]) == ("0", "1", "none")
 
     def took(transition: str, prop: str) -> float:
