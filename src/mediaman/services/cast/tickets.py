@@ -9,6 +9,7 @@ stream again when the TV next reads it.
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import secrets
 import sqlite3
@@ -19,12 +20,13 @@ from dataclasses import dataclass, replace
 
 from mediaman.db import get_db
 
+logger = logging.getLogger(__name__)
+
 TICKET_SECONDS = 6 * 3600.0
 
 _TICKET_RE = re.compile(r"[A-Za-z0-9_-]{43}")
 
-_SCHEMA = (
-    """
+_TABLE = """
 CREATE TABLE IF NOT EXISTS cast_tickets (
     token_hash TEXT PRIMARY KEY,
     username TEXT NOT NULL,
@@ -35,11 +37,17 @@ CREATE TABLE IF NOT EXISTS cast_tickets (
     quality TEXT NOT NULL,
     audio TEXT,
     subtitle TEXT,
-    boot TEXT NOT NULL
+    boot TEXT NOT NULL,
+    stream_id TEXT
 )
-""",
+"""
+
+# Each after the table, and after a table made before ``stream_id`` was has it added.
+_INDEXES = (
     "CREATE INDEX IF NOT EXISTS idx_cast_tickets_session ON cast_tickets (session_hash)",
     "CREATE INDEX IF NOT EXISTS idx_cast_tickets_expires ON cast_tickets (expires_at)",
+    "CREATE INDEX IF NOT EXISTS idx_cast_tickets_title ON cast_tickets (username, rating_key)",
+    "CREATE INDEX IF NOT EXISTS idx_cast_tickets_stream ON cast_tickets (stream_id)",
 )
 
 
@@ -89,13 +97,22 @@ class TicketStore:
         self._tickets: dict[str, Ticket] = {}
         # Tells a ticket kept by an earlier run of mediaman from one this run dropped.
         self._boot = secrets.token_hex(8)
+        # Connections the table is known to be set up on, by ``id``, as each is kept for good.
+        self._ready: set[int] = set()
 
     def _conn(self) -> sqlite3.Connection | None:
         if self._db is None:
             return None
         conn = self._db()
-        for statement in _SCHEMA:
-            conn.execute(statement)
+        if id(conn) not in self._ready:
+            conn.execute(_TABLE)
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(cast_tickets)")}
+            if "stream_id" not in columns:
+                conn.execute("ALTER TABLE cast_tickets ADD COLUMN stream_id TEXT")
+            for statement in _INDEXES:
+                conn.execute(statement)
+            conn.commit()
+            self._ready.add(id(conn))
         return conn
 
     def issue(
@@ -110,7 +127,9 @@ class TicketStore:
     ) -> str:
         """Return a new ticket for *stream_id*, forgetting those that ran out or are not *live*.
 
-        One with a *recipe* is kept in the database too.
+        One with a *recipe* is kept in the database too, in place of the user's kept ones of the
+        same title; a database error then raises, and no ticket is given. Without one, the
+        database is only tidied, and an error there is let be.
         """
         token = secrets.token_urlsafe(32)
         expires = self._clock() + TICKET_SECONDS
@@ -122,31 +141,47 @@ class TicketStore:
             for key in ended:
                 self._tickets.pop(key, None)
             self._tickets[_hash(token)] = ticket
-        conn = self._conn()
-        if conn is not None:
-            with conn:
-                conn.executemany(
-                    "DELETE FROM cast_tickets WHERE token_hash = ?", [(k,) for k in ended]
-                )
-                conn.execute("DELETE FROM cast_tickets WHERE expires_at <= ?", (self._wall(),))
-                if recipe is not None:
-                    conn.execute(
-                        "INSERT INTO cast_tickets (token_hash, username, session_hash,"
-                        " expires_at, rating_key, quality, audio, subtitle, boot)"
-                        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (
-                            _hash(token),
-                            user,
-                            session_hash,
-                            self._wall() + TICKET_SECONDS,
-                            recipe.rating_key,
-                            recipe.quality,
-                            recipe.audio,
-                            recipe.subtitle,
-                            self._boot,
-                        ),
-                    )
+        try:
+            self._keep(token, ticket, ended, recipe)
+        except sqlite3.Error:
+            if recipe is not None:
+                with self._lock:
+                    self._tickets.pop(_hash(token), None)
+                raise
+            logger.warning("cast: tickets that ended could not be forgotten", exc_info=True)
         return token
+
+    def _keep(self, token: str, ticket: Ticket, ended: list[str], recipe: Recipe | None) -> None:
+        conn = self._conn()
+        if conn is None:
+            return
+        with conn:
+            conn.executemany("DELETE FROM cast_tickets WHERE token_hash = ?", [(k,) for k in ended])
+            conn.execute("DELETE FROM cast_tickets WHERE expires_at <= ?", (self._wall(),))
+            if recipe is None:
+                return
+            # A later Cast of the title replaces the stream an earlier one would start again.
+            conn.execute(
+                "DELETE FROM cast_tickets WHERE username = ? AND rating_key = ?",
+                (ticket.user, recipe.rating_key),
+            )
+            conn.execute(
+                "INSERT INTO cast_tickets (token_hash, username, session_hash,"
+                " expires_at, rating_key, quality, audio, subtitle, boot, stream_id)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    _hash(token),
+                    ticket.user,
+                    ticket.session_hash,
+                    self._wall() + TICKET_SECONDS,
+                    recipe.rating_key,
+                    recipe.quality,
+                    recipe.audio,
+                    recipe.subtitle,
+                    self._boot,
+                    ticket.stream_id,
+                ),
+            )
 
     def read(self, token: str) -> Ticket | None:
         """The ticket *token* stands for, or None.
@@ -185,17 +220,21 @@ class TicketStore:
         )
         return ticket, Recipe(row["rating_key"], row["quality"], row["audio"], row["subtitle"])
 
-    def restore(self, token: str, ticket: Ticket) -> None:
-        """Hold the kept ticket *token* again, for the stream started again in its place."""
+    def restore(self, token: str, ticket: Ticket) -> bool:
+        """Hold the kept ticket *token* again, for the stream started again in its place; False,
+        holding nothing, where it was dropped meanwhile."""
         with self._lock:
+            conn = self._conn()
+            if conn is not None:
+                with conn:
+                    kept = conn.execute(
+                        "UPDATE cast_tickets SET boot = ? WHERE token_hash = ?",
+                        (self._boot, _hash(token)),
+                    ).rowcount
+                if not kept:
+                    return False
             self._tickets[_hash(token)] = ticket
-        conn = self._conn()
-        if conn is not None:
-            with conn:
-                conn.execute(
-                    "UPDATE cast_tickets SET boot = ? WHERE token_hash = ?",
-                    (self._boot, _hash(token)),
-                )
+        return True
 
     def expired(self, ticket: Ticket) -> bool:
         return self._clock() >= ticket.expires
@@ -235,30 +274,73 @@ class TicketStore:
                     (ends, session_hash),
                 )
 
-    def drop(self, token: str) -> None:
-        with self._lock:
-            self._tickets.pop(_hash(token), None)
-        conn = self._conn()
-        if conn is not None:
-            with conn:
-                conn.execute("DELETE FROM cast_tickets WHERE token_hash = ?", (_hash(token),))
+    def _drop(self, held: Callable[[Ticket], bool], where: str, args: tuple[str, ...]) -> None:
+        """Forget the tickets *held* picks and the kept ones *where* picks.
 
-    def drop_stream(self, stream_id: str, user: str) -> None:
-        """Forget *user*'s tickets for *stream_id*, so that a restart starts none of them again."""
+        Under the lock, so that a ticket being started again is not held after it was dropped.
+        A database error is let be, as what ended the sessions has been done: the streams end
+        all the same, and a restart checks the sessions again before starting one.
+        """
+        with self._lock:
+            for key in [key for key, t in self._tickets.items() if held(t)]:
+                del self._tickets[key]
+            try:
+                conn = self._conn()
+                if conn is not None:
+                    with conn:
+                        conn.execute(f"DELETE FROM cast_tickets WHERE {where}", args)
+            except sqlite3.Error:
+                logger.warning("cast: kept tickets could not be forgotten", exc_info=True)
+
+    def drop(self, token: str) -> None:
+        key = _hash(token)
+        with self._lock:
+            self._tickets.pop(key, None)
+            conn = self._conn()
+            if conn is not None:
+                with conn:
+                    conn.execute("DELETE FROM cast_tickets WHERE token_hash = ?", (key,))
+
+    def drop_session(self, session_hash: str) -> None:
+        """Forget the tickets of the session *session_hash*, which was ended."""
+        self._drop(lambda t: t.session_hash == session_hash, "session_hash = ?", (session_hash,))
+
+    def drop_user(self, user: str) -> None:
+        """Forget every ticket of *user*, whose sessions were all ended."""
+        self._drop(lambda t: t.user == user, "username = ?", (user,))
+
+    def drop_stream(self, stream_id: str, user: str) -> list[str]:
+        """Forget *user*'s tickets for *stream_id*, so that a restart starts none of them again.
+
+        Return the streams those of them started again after a restart play, in its place.
+        """
+        conn = self._conn()
+        kept: set[str] = set()
+        if conn is not None:
+            kept = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT token_hash FROM cast_tickets WHERE stream_id = ? AND username = ?",
+                    (stream_id, user),
+                )
+            }
         with self._lock:
             keys = [
                 key
                 for key, t in self._tickets.items()
-                if t.stream_id == stream_id and t.user == user
+                if t.user == user and (t.stream_id == stream_id or key in kept)
             ]
-            for key in keys:
-                del self._tickets[key]
-        conn = self._conn() if keys else None
-        if conn is not None:
-            with conn:
-                conn.executemany(
-                    "DELETE FROM cast_tickets WHERE token_hash = ?", [(k,) for k in keys]
-                )
+            dropped = [self._tickets.pop(key) for key in keys]
+            if conn is not None:
+                with conn:
+                    conn.executemany(
+                        "DELETE FROM cast_tickets WHERE token_hash = ?", [(k,) for k in keys]
+                    )
+                    conn.execute(
+                        "DELETE FROM cast_tickets WHERE stream_id = ? AND username = ?",
+                        (stream_id, user),
+                    )
+        return [t.stream_id for t in dropped if t.stream_id != stream_id]
 
 
 _store = TicketStore(db=get_db)

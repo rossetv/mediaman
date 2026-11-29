@@ -100,3 +100,36 @@ def test_the_kept_tickets_are_looked_up_by_an_index(clock, lookup):
     _issue(store)
     plan = " ".join(row[3] for row in conn.execute("EXPLAIN QUERY PLAN " + lookup))
     assert "USING INDEX" in plan
+
+
+def test_the_table_is_set_up_once_per_connection(clock):
+    store, conn = _kept_store(clock)
+    statements: list[str] = []
+    conn.set_trace_callback(statements.append)
+    for _ in range(3):
+        store.issue(
+            "s1", "alice", "session", live=lambda t: True, recipe=Recipe("101", "best", None, None)
+        )
+    assert sum("CREATE TABLE" in s for s in statements) == 1
+
+
+def test_a_table_an_older_mediaman_made_is_given_the_stream_and_stopped_by_it_after_a_restart(
+    clock,
+):
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        "CREATE TABLE cast_tickets (token_hash TEXT PRIMARY KEY, username TEXT NOT NULL,"
+        " session_hash TEXT NOT NULL, session_ends REAL, expires_at REAL NOT NULL,"
+        " rating_key TEXT NOT NULL, quality TEXT NOT NULL, audio TEXT, subtitle TEXT,"
+        " boot TEXT NOT NULL)"
+    )
+    recipe = Recipe("101", "best", None, None)
+    TicketStore(clock=clock, db=lambda: conn).issue(
+        "s1", "alice", "session", live=lambda t: True, recipe=recipe
+    )
+    restarted = TicketStore(clock=clock, db=lambda: conn)
+    restarted.drop_stream("s1", "bob")
+    assert conn.execute("SELECT COUNT(*) FROM cast_tickets").fetchone()[0] == 1
+    restarted.drop_stream("s1", "alice")
+    assert conn.execute("SELECT COUNT(*) FROM cast_tickets").fetchone()[0] == 0

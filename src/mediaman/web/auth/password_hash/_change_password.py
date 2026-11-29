@@ -32,6 +32,7 @@ from typing import NamedTuple
 import bcrypt
 
 from mediaman.core.time import now_utc, parse_iso_strict_utc, parse_iso_utc
+from mediaman.services.cast.tickets import get_ticket_store
 from mediaman.web.auth._password_hash_helpers import (
     BCRYPT_ROUNDS,
     _get_dummy_hash,
@@ -309,6 +310,7 @@ def change_password(
             _sanitise_log_field(username),
         )
         return False
+    get_ticket_store().drop_user(username)
     if namespace:
         _clear_reauth_failure_counter(conn, namespace, username)
     logger.info("password.changed user=%s sessions_revoked=all", _sanitise_log_field(username))

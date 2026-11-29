@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import threading
 from urllib.parse import urlsplit
 
 import defusedxml.ElementTree as ET
@@ -24,13 +25,19 @@ from mediaman.services.media_meta.plex_stream import (
     StreamManager,
 )
 from mediaman.services.media_meta.plex_watch import PlexItemNotFound, PlexWatch
+from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.auth.password_hash import (
     change_password,
     create_user,
     delete_user,
     set_must_change_password,
 )
-from mediaman.web.auth.session_store import create_session, destroy_session
+from mediaman.web.auth.session_store import (
+    create_session,
+    destroy_all_sessions_for,
+    destroy_session,
+    end_other_session,
+)
 from mediaman.web.auth.session_store._writes import _cleanup_expired_with_commit
 from mediaman.web.middleware import viewer_guard
 from mediaman.web.routes import auth as auth_routes
@@ -1059,6 +1066,8 @@ def test_a_player_that_may_airplay_but_reads_alone_is_reaped_as_any_player(alice
 def kept(monkeypatch, clock):
     """Casts kept in the database, as mediaman keeps them."""
     monkeypatch.setattr(tickets, "_store", TicketStore(clock=clock, db=get_db))
+    monkeypatch.setattr(cast, "_RETRY_AT", {})
+    monkeypatch.setattr(cast, "_REVIVING", set())
 
 
 def _restart(monkeypatch, clock) -> FakePlex:
@@ -1147,14 +1156,20 @@ def test_a_cast_whose_session_ran_out_goes_on_after_a_restart(
     assert tv.get(_segment_url(url)).status_code == 200
 
 
-def test_a_cast_plex_cannot_start_again_is_tried_again_at_the_next_read(
+def test_a_cast_plex_cannot_start_again_is_tried_again_a_little_later(
     alice, tv, clock, kept, monkeypatch
 ):
     url = _cast(alice)["url"]
     again = _restart(monkeypatch, clock)
     again.reads_fail = True
-    assert tv.get(_segment_url(url)).status_code == 404
+    failed = tv.get(_segment_url(url))
+    assert (failed.status_code, failed.headers["retry-after"]) == (503, "10")
+    assert failed.headers["access-control-allow-origin"] == "*"
     again.reads_fail = False
+    tried = _starts(again)
+    assert tv.get(_segment_url(url)).status_code == 503
+    assert _starts(again) == tried
+    clock.now += 10
     assert tv.get(_segment_url(url)).status_code == 200
 
 
@@ -1174,3 +1189,129 @@ def test_a_kept_cast_that_was_stopped_is_not_started_again_without_a_restart(ali
     for _ in range(2):
         assert tv.get(_segment_url(started["url"])).status_code == 404
     assert _starts(plex) == before
+
+
+def _kept_rows(conn) -> int:
+    return conn.execute("SELECT COUNT(*) FROM cast_tickets").fetchone()[0]
+
+
+def test_a_cast_started_anew_after_a_restart_is_not_replaced_by_the_old_address(
+    alice, tv, conn, clock, kept, monkeypatch
+):
+    old = _cast(alice)
+    _restart(monkeypatch, clock)
+    new = _cast(alice)
+    assert tv.get(_segment_url(old["url"])).status_code == 404
+    assert tv.get(_segment_url(new["url"])).status_code == 200
+    assert _progress(alice, new["stream_id"]).status_code == 200
+
+
+def test_an_old_address_after_a_restart_leaves_the_persons_own_stream_of_the_title(
+    alice, tv, conn, clock, kept, monkeypatch
+):
+    old = _cast(alice)
+    _restart(monkeypatch, clock)
+    playing = _watch(alice)
+    assert tv.get(_segment_url(old["url"])).status_code == 404
+    assert _progress(alice, playing["stream_id"]).status_code == 200
+    assert _kept_rows(conn) == 0
+
+
+def _sign_out_everywhere(client, conn, clock, started):
+    destroy_all_sessions_for(conn, "alice")
+
+
+def _sign_out_from_elsewhere(client, conn, clock, started):
+    casting = hash_token(client.cookies["session_token"])
+    (public_id,) = conn.execute(
+        "SELECT public_id FROM admin_sessions WHERE token_hash = ?", (casting,)
+    ).fetchone()
+    other = create_session(conn, "alice")
+    assert end_other_session(conn, "alice", public_id, current_token=other) == "ended"
+
+
+@pytest.mark.parametrize(
+    "end", [_sign_out, _new_password, _sign_out_everywhere, _sign_out_from_elsewhere]
+)
+def test_ending_a_session_past_its_end_still_ends_its_cast(alice, tv, conn, clock, kept, end):
+    started = _cast(alice)
+    _session_over(alice, conn, clock, started)
+    assert tv.get(started["url"]).status_code == 200
+    end(alice, conn, clock, started)
+    assert tv.get(_segment_url(started["url"])).status_code == 404
+    assert _kept_rows(conn) == 0
+
+
+def test_a_cast_the_reaper_ended_does_not_come_back_past_its_sessions_end(
+    alice, tv, conn, clock, kept, monkeypatch
+):
+    started = _cast(alice)
+    set_must_change_password(conn, "alice", True)
+    assert plex_stream.get_stream_manager().reap() == 1
+    set_must_change_password(conn, "alice", False)
+    # The session is gone and its end passed: only the ending of the Cast tells it from one that
+    # ran out.
+    conn.execute("DELETE FROM admin_sessions")
+    conn.execute("UPDATE cast_tickets SET session_ends = 1")
+    conn.commit()
+    again = _restart(monkeypatch, clock)
+    assert tv.get(_segment_url(started["url"])).status_code == 404
+    assert _starts(again) == 0
+
+
+def test_stopping_a_cast_after_a_restart_ends_the_stream_started_again(
+    alice, tv, conn, clock, kept, monkeypatch
+):
+    started = _cast(alice)
+    _restart(monkeypatch, clock)
+    assert tv.get(_segment_url(started["url"])).status_code == 200
+    assert alice.post(f"/api/watch/stream/{started['stream_id']}/stop").status_code == 204
+    assert not plex_stream.get_stream_manager().plays("alice", "101")
+    assert tv.get(_segment_url(started["url"])).status_code == 404
+
+
+def test_stopping_a_cast_after_a_restart_before_the_tv_reads_keeps_it_from_coming_back(
+    alice, tv, conn, clock, kept, monkeypatch
+):
+    started = _cast(alice)
+    again = _restart(monkeypatch, clock)
+    _stop(alice, conn, clock, started)
+    assert tv.get(_segment_url(started["url"])).status_code == 404
+    assert _starts(again) == 0
+
+
+def test_a_read_while_the_cast_starts_again_is_told_at_once_to_ask_again(
+    alice, tv, clock, kept, monkeypatch
+):
+    url = _segment_url(_cast(alice)["url"])
+    again = _restart(monkeypatch, clock)
+    entered, release = threading.Event(), threading.Event()
+
+    def slow() -> None:
+        entered.set()
+        release.wait(5)
+
+    again.on_start = slow
+    first: list[int] = []
+    reader = threading.Thread(target=lambda: first.append(tv.get(url).status_code))
+    reader.start()
+    try:
+        assert entered.wait(5)
+        meanwhile = tv.get(url)
+    finally:
+        release.set()
+        reader.join(10)
+    assert (meanwhile.status_code, meanwhile.headers["retry-after"]) == (503, "1")
+    assert first == [200]
+    assert _starts(again) == 1
+
+
+def test_a_cast_that_cannot_be_kept_is_stopped_rather_than_left_behind_an_error(
+    alice, clock, monkeypatch
+):
+    broken = sqlite3.connect(":memory:", check_same_thread=False)
+    broken.execute(tickets._TABLE.replace("stream_id TEXT", "stream_id TEXT CHECK (0)"))
+    monkeypatch.setattr(tickets, "_store", TicketStore(clock=clock, db=lambda: broken))
+    resp = _start(alice)
+    assert resp.status_code == 503
+    assert not plex_stream.get_stream_manager().plays("alice", "101")
