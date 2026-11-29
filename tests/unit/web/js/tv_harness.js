@@ -4118,22 +4118,65 @@ const POINTER = {
     films.querySelector('.tvr-pg-l').click();
     return { start, hovered, soon, rested, twice, off, clicked: at(), errors: t.errors };
   },
-  // A card a pointer focuses stays where it is while whole, and the row moves just far enough once part of it lies outside the stage.
-  async rowEdge() {
-    const t = await homeOpened();
-    const films = t.find('.tvr')[2];
-    const trk = films.querySelector('.tvr-trk');
-    const cards = trk.children;
-    const x = () => trk.style.transform;
-    t.hover(cards[5], 900, 600);
-    t.hover(cards[5], 901, 600);
-    const whole = x();
-    t.hover(cards[6], 1700, 600);
-    t.hover(cards[6], 1701, 600);
-    const cut = { x: x(), focused: t.focusedRef() };
-    t.hover(cards[0], 200, 600);
-    t.hover(cards[0], 201, 600);
-    return { whole, cut, back: x(), errors: t.errors };
+  // A pointer held over a card cut at a row's end, in the stage's margin, for 30 s, lying still or
+  // drifting a pixel or three as a motion remote does: what is under it is found from where the
+  // cards lie at each moment, as a browser finds it, and each moment is told of as a browser's
+  // mousemove after a layout change is; or drifting over what an arrow paged under it. Home's row,
+  // a title's episodes and its season tabs.
+  async heldAtEdge(spec) {
+    const [where, how] = spec.split(':');
+    let t, track, at;
+    if (where === 'home') {
+      t = await homeOpened();
+      track = t.find('.tvr')[2].querySelector('.tvr-trk');
+      at = () => -Number((track.style.transform.match(/-?[\d.]+/) || [0])[0]);
+    } else {
+      const eps = [];
+      for (let n = 1; n <= 14; n++) eps.push(EPISODE(n));
+      const seasons = [];
+      for (let n = 1; n <= 6; n++) seasons.push({ number: n, name: 'Season ' + n, episode_count: 14, key: 's' + n, selected: n === 1, watched: false, in_library: true, status: 'held', askable: false });
+      t = await titled(SHOW({ episodes: eps, seasons, more_seasons: [] }), 'show-5');
+      track = t.appDoc.querySelector(where === 'tabs' ? '.tvt-tabs' : '.is-eps .tvt-track');
+      const [size, width] = where === 'tabs' ? [500, 460] : [446, 420];
+      track.children.forEach((c, i) => Object.defineProperties(c, { offsetLeft: { value: i * size }, offsetWidth: { value: width } }));
+      at = () => track.mmPager.x;
+    }
+    const cards = track.children;
+    const left = (c) => (where === 'home' ? cards.indexOf(c) * 268 : c.offsetLeft);
+    const width = (c) => (where === 'home' ? 240 : c.offsetWidth);
+    // The stage's 96 px margin shows what lies past either end of a row.
+    const hit = (x) => cards.find((c) => x - 96 + at() >= left(c) && x - 96 + at() < left(c) + width(c)) || track;
+    t.win.document.elementFromPoint = (x) => hit(x);
+    const focused = () => { const f = t.win.TV.focus.current(); return f && (f.mmCard ? f.mmCard.ref : f.textContent); };
+    // Moved along by keys, so that cards are cut at both ends.
+    t.win.TV.focus.to(cards[2]);
+    await t.step(1500);
+    const start = at();
+    // Paged, nearer the stage, as what slides under the pointer would otherwise sit across a gap.
+    const end = how === 'paged' ? 1840 : 1880;
+    const cut = [hit(end) !== track, hit(40) !== track];
+    const held = async (x) => {
+      t.hover(hit(600), 600, 300);
+      t.hover(hit(x), x, 300);
+      if (how === 'paged') {
+        let holder = track;
+        while (!holder.querySelector('.tvr-pg-r')) holder = holder.parentNode;
+        holder.querySelector(x > 960 ? '.tvr-pg-r' : '.tvr-pg-l').click();
+        await t.step(100);
+      }
+      const was = focused(), seen = new Set([was]), xs = new Set([at()]);
+      for (let i = 0; i < 300; i++) {
+        const nx = how !== 'still' ? x + [1, 3, 2, -1, -3, 0][i % 6] : x, ny = how !== 'still' ? 300 + (i % 3) : 300;
+        t.hover(hit(nx), nx, ny);
+        seen.add(focused());
+        xs.add(at());
+        await t.step(100);
+      }
+      return { was, focus: [...seen], xs: [...xs] };
+    };
+    const right = await held(end);
+    const leftEnd = await held(40);
+    return { start, cut, right, left: leftEnd, errors: t.errors };
   },
   // A pointer resting at the foot brings Home's next row up, and at the top takes it back, the focus where it was.
   async edges() {
@@ -4384,23 +4427,6 @@ Object.assign(APP, {
       slid: slid > 0, loading: track.textContent, x: track.mmPager.x, look: track.style.transform,
       arrows: /can-[lr]/.test(strip.className), tabArrows: doc.querySelectorAll('.is-tabs .tvr-pg').length,
     };
-  },
-  // Episodes under a pointer that lies still: a card cut off moves the row just far enough to show
-  // it, and the card then under the pointer is whole, so the row moves no more.
-  async titleEdge() {
-    const eps = [];
-    for (let n = 1; n <= 14; n++) eps.push(EPISODE(n));
-    const t = await titled(SHOW({ episodes: eps }), 'show-5');
-    const track = t.appDoc.querySelector('.is-eps .tvt-track');
-    track.children.forEach((c, i) => Object.defineProperties(c, { offsetLeft: { value: i * 446 }, offsetWidth: { value: 420 } }));
-    const cards = track.children;
-    t.hover(cards[2], 1000, 600);
-    t.hover(cards[2], 1001, 600);
-    const whole = track.mmPager.x;
-    t.hover(cards[4], 1500, 600);
-    const cut = track.mmPager.x;
-    t.hover(cards[4], 1501, 600);
-    return { whole, cut, still: track.mmPager.x, errors: t.errors };
   },
   // The tabs paged by a pointer leave the season chosen; a click on one chooses it.
   async titleTabsPaged() {
