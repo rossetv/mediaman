@@ -198,7 +198,7 @@ def _stream(manager: StreamManager, user: str, **tracks: Tracks) -> str:
     read = SegmentRead(stream_id, user)
     manager.claim_read(read)
     try:
-        b"".join(manager.segment(read, "00000.ts")[0])
+        b"".join(manager.segment(read, "00000.ts").chunks)
     finally:
         manager.release_read(read)
     return stream_id

@@ -543,6 +543,33 @@ class _CheckedBody:
             yield chunk
 
 
+@dataclass(frozen=True)
+class Segment:
+    """An open segment: its body as it comes, and what to do once it has been sent."""
+
+    chunks: Iterator[bytes]
+    content_type: str
+    #: In bytes, where Plex said it or it was read whole.
+    length: int | None
+    #: Gives back the room it holds; run once it has been sent or given up.
+    close: Callable[[], None] = lambda: None
+
+
+def _length(response: requests.Response) -> int | None:
+    declared = (response.headers.get("Content-Length") or "").strip()
+    return int(declared) if declared.isdigit() else None
+
+
+def _once(call: Callable[[], None]) -> Callable[[], None]:
+    done = threading.Lock()
+
+    def run() -> None:
+        if done.acquire(blocking=False):
+            call()
+
+    return run
+
+
 class StreamManager:
     """In-memory map of live streams, guarded by one lock and keyed by an opaque stream id.
 
@@ -953,13 +980,13 @@ class StreamManager:
         with self._lock:
             self._reads.discard(read)
 
-    def segment(self, read: SegmentRead, name: str) -> tuple[Iterator[bytes], str]:
-        """Open one segment and return ``(body, content_type)``.
+    def segment(self, read: SegmentRead, name: str) -> Segment:
+        """Open one segment.
 
-        One whose sound is levelled is read whole first; any other is passed on as Plex sends it.
-        Raises ``ValueError`` for a name that is not a plain segment file name, ``StreamGone``
-        once the stream ends or the read is cancelled, and ``TooManyReads`` while as many
-        levelled originals are being read as there is room for.
+        One whose sound is levelled is read whole first; any other is passed on as Plex sends it,
+        as is one too big to be held whole, or one of a levelled original while as many are held
+        as there is room for. Raises ``ValueError`` for a name that is not a plain segment file
+        name, and ``StreamGone`` once the stream ends or the read is cancelled.
         """
         content_type = segment_type(name)
         stream = self._touch(read.stream_id, read.user, read=True, by_tv=read.by_tv)
@@ -973,42 +1000,63 @@ class StreamManager:
 
         still_wanted()
         deadline = self._clock() + SEGMENT_DEADLINE_SECONDS
-        levels = name.endswith(".ts") and stream.loud == "on" and self._leveller is not None
-        if not levels:
+
+        def send() -> tuple[requests.Response, Callable[[], None]]:
             _reading.read = read
             try:
-                response, go_on = self._send(
+                return self._send(
                     base, token, path, op="segment", deadline=deadline, check=still_wanted
                 )
             finally:
                 _reading.read = None
-            return self._chunks(response, go_on, still_wanted), content_type
-        big = stream.quality == ORIGINAL
-        if big:
-            self._wait_for_room()
-        try:
-            _reading.read = read
-            try:
-                body = self._get(
-                    base,
-                    token,
-                    path,
-                    op="segment",
-                    max_bytes=LEVELLED_SEGMENT_MAX_BYTES if big else _SEGMENT_MAX_BYTES,
-                    deadline=deadline,
-                    check=still_wanted,
-                )
-            finally:
-                _reading.read = None
-            return iter([self._level(stream, read, int(name[:-3]), body)]), content_type
-        finally:
-            if big:
-                self._levelled_originals.release()
 
-    def _wait_for_room(self) -> None:
-        """Wait a while for room to read a levelled original's segment; ``TooManyReads`` else."""
-        if not self._levelled_originals.acquire(timeout=WARM_UP_WAIT_SECONDS):
-            raise TooManyReads("too many levelled segments are being read")
+        def passed_on(response: requests.Response, go_on: Callable[[], None]) -> Segment:
+            return Segment(
+                self._chunks(response, go_on, still_wanted), content_type, _length(response)
+            )
+
+        levels = name.endswith(".ts") and stream.loud == "on" and self._leveller is not None
+        if not levels:
+            return passed_on(*send())
+        big = stream.quality == ORIGINAL
+        if big and not self._levelled_originals.acquire(timeout=WARM_UP_WAIT_SECONDS):
+            self._unlevelled(stream, "no_room")
+            return passed_on(*send())
+        release = _once(self._levelled_originals.release if big else lambda: None)
+        try:
+            response, go_on = send()
+            cap = LEVELLED_SEGMENT_MAX_BYTES if big else _SEGMENT_MAX_BYTES
+            declared = _length(response)
+            if declared is not None and declared > cap:
+                release()
+                self._unlevelled(stream, "too_big")
+                return passed_on(response, go_on)
+            chunks = self._chunks(response, go_on, still_wanted)
+            held: list[bytes] = []
+            size = 0
+            for chunk in chunks:
+                held.append(chunk)
+                size += len(chunk)
+                if size > cap:
+                    # What came so far goes first, then the rest as Plex sends it.
+                    release()
+                    self._unlevelled(stream, "too_big")
+                    return Segment(itertools.chain(held, chunks), content_type, declared)
+            body = self._level(stream, read, int(name[:-3]), b"".join(held))
+        except BaseException:
+            release()
+            raise
+        return Segment(iter([body]), content_type, len(body), release)
+
+    def _unlevelled(self, stream: _Stream, kind: str) -> None:
+        """Say once of *stream* that a segment of it plays unlevelled, and why."""
+        with self._levelled:
+            new_kind = kind not in stream.level_failures_said
+            stream.level_failures_said.add(kind)
+        if new_kind:
+            logger.warning(
+                "plex_stream: a segment could not be levelled (%s); it plays unlevelled", kind
+            )
 
     @staticmethod
     def _chunks(
