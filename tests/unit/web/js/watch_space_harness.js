@@ -176,6 +176,7 @@ async function page(rows = ['1', '2', '3'].map((id) => row(id)), setup = () => {
   const pushed = [];
   let layer = null;
   let confirmed = true;
+  const confirms = [];
   const timers = [];
   const intervals = new Map();
   const ready = [];
@@ -214,7 +215,7 @@ async function page(rows = ['1', '2', '3'].map((id) => row(id)), setup = () => {
       server.pages += 1;
       return server.holding === 'the page' ? new Promise((resolve) => server.held.push({ url, go: () => resolve(answer) })) : Promise.resolve(answer);
     },
-    UIFeedback: { toast: (message, opts) => { const t = { message, undo: !!(opts && opts.action), opts }; toasts.push(t); return t; }, dismiss(t) { t.dismissed = true; }, error: (message) => toasts.push({ message, error: true }), confirm: () => Promise.resolve(confirmed), dismissConfirm() {} },
+    UIFeedback: { toast: (message, opts) => { const t = { message, undo: !!(opts && opts.action), opts }; toasts.push(t); return t; }, dismiss(t) { t.dismissed = true; }, error: (message) => toasts.push({ message, error: true }), confirm: (o) => { confirms.push(o); return Promise.resolve(confirmed); }, dismissConfirm() {} },
     addEventListener(type, fn) { if (type === 'load') ready.push(fn); else (listening[type] = listening[type] || []).push(fn); },
   };
   ctx.window = ctx;
@@ -257,6 +258,7 @@ async function page(rows = ['1', '2', '3'].map((id) => row(id)), setup = () => {
   const p = {
     doc, server, told, opened, shown, assigned, started, toasts, pushed, $, one, all, before, ctx,
     confirm(on) { confirmed = on; },
+    confirms,
     layer: () => layer,
     async click(node) { click(doc, node); await settle(); },
     async fire(node, type, extra) { (node.listeners[type] || []).forEach((fn) => fn({ pointerType: 'mouse', ...extra })); await settle(); },
@@ -985,14 +987,14 @@ const scenarios = {
   async clear() {
     const p = await page();
     await p.open();
-    const b = p.one('#space-scheduled .btn--danger');
+    const b = p.one('#space-scheduled .space-clear');
     p.confirm(false);
     b.focus();
     await p.click(b);
     const declined = { posts: p.posts().length, rows: p.rows() };
     p.confirm(true);
     await p.click(b);
-    return { declined, posts: p.posts(), rows: p.rows(), toast: p.last().message, focused: p.doc.activeElement.className, meter: p.meter() };
+    return { button: { label: b.textContent, danger: b.classList.contains('btn--danger') }, asked: p.confirms[0], declined, posts: p.posts(), rows: p.rows(), toast: p.last().message, focused: p.doc.activeElement.className, meter: p.meter() };
   },
   // The page behind follows what is scheduled.
   async pageAfterClear() {
@@ -1002,7 +1004,7 @@ const scenarios = {
     const kept = p.all('.watch-badge--leaving').length;
     p.told.length = 0;
     await p.open();
-    await p.click(p.one('#space-scheduled .btn--danger'));
+    await p.click(p.one('#space-scheduled .space-clear'));
     return { kept, cards: p.cards(), row: p.one('[data-row-id="leaving"]') !== null, badges: p.all('.watch-badge--leaving').length, told: p.told, asked: p.server.pages, inPanel: !!p.doc.activeElement.closest('#space') };
   },
   // Of a show's two leaving seasons one is no more on the list.
@@ -1054,7 +1056,7 @@ const scenarios = {
       return given.splice(0);
     };
     const added = await scan('9', '1', '8', '2');
-    await p.click(p.one('#space-scheduled .btn--danger'));
+    await p.click(p.one('#space-scheduled .space-clear'));
     return { added: added.sort(), row: await scan('7') };
   },
   // The page asked for is another: the session ended, or it moved.
@@ -1085,7 +1087,7 @@ const scenarios = {
   async rowAfterScan() {
     const p = await page(['1', '2'].map((id) => row(id)));
     await p.open();
-    await p.click(p.one('#space-scheduled .btn--danger'));
+    await p.click(p.one('#space-scheduled .space-clear'));
     const gone = p.one('[data-row-id="leaving"]') === null;
     p.server.rows = [row('9')];
     p.server.page = ['div', { class: 'watch-rows' }, leavingSection('9'), recentSection()];
@@ -1099,7 +1101,7 @@ const scenarios = {
     const go = async (gone, ids) => {
       const p = await page(['1', '2'].map((id) => row(id)));
       await p.open();
-      if (gone) await p.click(p.one('#space-scheduled .btn--danger'));
+      if (gone) await p.click(p.one('#space-scheduled .space-clear'));
       cutCards(p.all('.watch-card'), p.doc);
       p.server.rows = ids.map((id) => row(id));
       p.server.page = cut(['div', { class: 'watch-rows' }, leavingSection(...ids), recentSection()]);
@@ -1169,7 +1171,7 @@ const scenarios = {
   async clearBusy() {
     const p = await page();
     await p.open();
-    const b = p.one('#space-scheduled .btn--danger');
+    const b = p.one('#space-scheduled .space-clear');
     p.server.holding = 'clear-scheduled';
     b.focus();
     await p.click(b);
@@ -1425,7 +1427,7 @@ const scenarios = {
   async healthy() {
     const p = await page([]);
     await p.open();
-    return { text: p.text('scheduled'), button: p.one('#space-scheduled .btn--danger') !== null };
+    return { text: p.text('scheduled'), button: p.one('#space-scheduled .space-clear') !== null };
   },
   // The session ended while the page was open.
   async expiredActions() {
@@ -1437,13 +1439,13 @@ const scenarios = {
       await press(p);
       return { to: p.ctx.location.href, toasts: p.toasts.length, rows: p.rows().length };
     };
-    return { scan: await of((p) => p.click(p.$('space-scan'))), clear: await of((p) => p.click(p.one('#space-scheduled .btn--danger'))),
+    return { scan: await of((p) => p.click(p.$('space-scan'))), clear: await of((p) => p.click(p.one('#space-scheduled .space-clear'))),
       poll: await of(async (p) => { p.ctx.MM.api.post = () => Promise.resolve({ status: 'started' }); await p.click(p.$('space-scan')); await p.run(3000); }) };
   },
   async clearFails() {
     const p = await page(undefined, (s) => { s.fail = { 'clear-scheduled': 'Slow down' }; });
     await p.open();
-    const b = p.one('#space-scheduled .btn--danger');
+    const b = p.one('#space-scheduled .space-clear');
     b.focus();
     await p.click(b);
     return { rows: p.rows(), toast: p.last().message, enabled: !b.hasAttribute('aria-disabled'), focused: p.doc.activeElement === b };
@@ -1452,7 +1454,7 @@ const scenarios = {
     const p = await page(undefined, undefined, { realConfirm: true });
     p.$('meter').focus();
     await p.open();
-    const b = p.one('#space-scheduled .btn--danger');
+    const b = p.one('#space-scheduled .space-clear');
     b.focus();
     await p.click(b);
     await p.run(0); // the confirm takes the focus
