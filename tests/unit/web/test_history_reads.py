@@ -710,7 +710,7 @@ def test_a_file_removed_for_another_copy_reads_as_a_deletion_by_the_person(db):
 def test_the_ids_a_removal_keeps_to_ask_again_are_not_shown_in_history(db):
     stored = (
         "Deleted 'Show S01E07' by ana to replace its Dolby Vision copy"
-        " [rk:201] [sonarr:77:1:9001,9002 h:2160]"
+        " [rk:201] [sonarr:77:1:9001,9002 f:802 h:2160]"
     )
     _event(db, "delete_replaced", actor="ana", detail=stored)
     [event] = _read(db, "root", Filters(action="deletions")).entries
@@ -723,7 +723,7 @@ def test_the_ids_a_removal_keeps_to_ask_again_are_not_shown_in_history(db):
 
 
 def test_the_mark_a_copy_asked_for_keeps_is_not_shown_in_history(db):
-    stored = "Asked for a copy of 'Film' without Dolby Vision by ana [rk:401] [dv-copy]"
+    stored = "Asked for a copy of 'Film' without Dolby Vision by ana [rk:401] [dv-copy g:0a1b2c3d4e5f6a7b]"
     _event(db, "downloaded", actor="ana", detail=stored)
     [event] = _read(db, "root").entries
     shown = json.dumps(_build_item(event))

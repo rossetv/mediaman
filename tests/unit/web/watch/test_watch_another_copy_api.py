@@ -467,17 +467,74 @@ def test_whether_a_copy_is_coming_is_not_told_of_a_title_the_person_cannot_watch
     assert alice.get("/api/watch/another-copy/404").status_code == 404
 
 
-def test_a_copy_that_came_with_dolby_vision_5_too_may_be_replaced_once_more(alice, arr):
-    assert _ask(alice).status_code == 200
-    # The copy that came is Profile 5 as well, as both Plex and Radarr read it.
-    arr.has_file, arr.file_id = True, 901
-    arr.releases = [_release("hdr10-b", "Film.2160p.HDR10.B")]
+def _came_as_profile_5_too(arr, file_id=901):
+    """The copy that came is Profile 5 as well, as both Plex and Radarr read it."""
+    arr.has_file, arr.file_id = True, file_id
     another_copy_api._asked.clear()
+
+
+def test_a_copy_that_came_with_dolby_vision_5_too_is_replaced_once_more_by_another_release(
+    alice, arr
+):
+    arr.releases.append(_release("hdr10-b", "Film.2160p.HDR10.B"))
+    assert _ask(alice).status_code == 200
+    _came_as_profile_5_too(arr)
 
     resp = _ask(alice)
 
     assert resp.status_code == 200, resp.text
+    # The release that came mislabelled is not grabbed again.
     assert arr.done == [("delete", 801), ("grab", "hdr10"), ("delete", 901), ("grab", "hdr10-b")]
+
+
+def test_a_copy_that_came_with_dolby_vision_5_too_stays_where_no_other_release_is_left(alice, arr):
+    assert _ask(alice).status_code == 200
+    _came_as_profile_5_too(arr)
+
+    resp = _ask(alice)
+
+    assert resp.json()["error"] == "no_other_copy"
+    assert arr.done == [("delete", 801), ("grab", "hdr10")]
+
+
+def test_a_title_is_replaced_once_more_and_no_more(alice, arr):
+    arr.releases += [_release("hdr10-b", "Film.HDR10.B"), _release("hdr10-c", "Film.HDR10.C")]
+    _ask(alice)
+    _came_as_profile_5_too(arr, 901)
+    _ask(alice)
+    _came_as_profile_5_too(arr, 902)
+
+    assert _ask(alice).json()["error"] == "already_asked"
+    assert arr.done == [("delete", 801), ("grab", "hdr10"), ("delete", 901), ("grab", "hdr10-b")]
+
+
+def _removal_on_record(conn, rating_key):
+    from mediaman.core.audit import log_audit
+
+    with conn:
+        log_audit(
+            conn,
+            rating_key,
+            "delete_replaced",
+            f"Deleted 'Film' by bob to replace its Dolby Vision copy"
+            f" [rk:{rating_key}] [radarr:55 f:801 h:2160]",
+            actor="bob",
+        )
+
+
+def test_a_removal_on_record_opens_no_title_the_person_cannot_watch(alice, arr, conn):
+    _removal_on_record(conn, "404")
+
+    assert alice.get("/api/watch/another-copy/404").status_code == 404
+    assert _ask(alice, "404").status_code == 404
+    assert arr.searched == [] and arr.done == []
+
+
+def test_a_title_plex_let_go_of_with_its_removed_file_is_still_answered(alice, arr, conn, gone):
+    _removal_on_record(conn, "401")
+    gone.add("401")
+
+    assert _state(alice)["on_its_way"] is False
 
 
 def test_a_copy_that_came_and_plays_is_never_removed(alice, arr):
