@@ -4163,6 +4163,62 @@ const POINTER = {
     await t.step(450);
     return { soon, down, still, up: deep(), focused: t.focusedRef(), errors: t.errors };
   },
+  // The cast row of a title, laid out as a TV would, under a pointer that never lies quite still:
+  // it does not slide under the pointer, and its arrows page it as Home's rows do.
+  async titleRow() {
+    const t = await opened();
+    // Cards as tv-title.css draws them: their width, and 26 px to the next.
+    const WIDE = { face: 180, wide: 420, poster: 236 };
+    const make = t.appDoc.createElement;
+    t.appDoc.createElement = (tag) => Object.defineProperties(make(tag), {
+      offsetWidth: { get() { const m = /\bis-(face|wide|poster)\b/.exec(this.className); return m ? WIDE[m[1]] : 0; } },
+      offsetLeft: { get() { return this.parentNode ? this.parentNode.children.indexOf(this) * (this.offsetWidth + 26) : 0; } },
+    });
+    const cast = Array.from({ length: 20 }, (_, i) => ({ person_id: i + 1, name: 'Person ' + (i + 1), character: 'Role', profile_url: '/img/p' + i }));
+    t.answers['app/title/movie-101'] = MOVIE({ cast });
+    t.win.TV.screen.push('title', { ref: 'movie-101' });
+    await t.step(400);
+    const strip = t.appDoc.querySelector('.is-cast .tvt-strip');
+    const cards = strip.querySelector('.tvt-track').children;
+    const focused = () => { const f = t.win.TV.focus.current(); return f && f.querySelector('.tvt-cap').textContent; };
+    const at = () => ({ x: strip.querySelector('.tvt-track').style.transform, sides: ['can-l', 'can-r'].filter((c) => strip.classList.contains(c)), focused: focused() });
+    t.hover(cards[3], 900, 600);
+    t.hover(cards[2], 700, 600);
+    const hovered = at();
+    const right = strip.querySelector('.tvr-pg-r');
+    const drift = async (ms) => { for (let i = 0; i < ms / 100; i += 1) { t.hover(right, 1900 + (i % 2), 600); await t.step(100); } };
+    await drift(500);
+    const paged = at();
+    await drift(2500);
+    const end = { ...at(), lit: cards[19].querySelectorAll('img').length };
+    strip.querySelector('.tvr-pg-l').click();
+    return { hovered, paged, end, clicked: at(), errors: t.errors };
+  },
+  // A pointer resting at the foot of a screen that scrolls stops scrolling it once it has hidden.
+  async edgeHides() {
+    const t = await opened({ script: "TV.screen.add('ticker', { draw: function (el) { rowOf(el, ['x1', 'x2']); }, scroll: function (dir) { log.push('scroll ' + dir); return true; } });" });
+    t.win.TV.screen.push('ticker', {});
+    await t.step(300);
+    const body = t.appDoc.body;
+    t.hover(body, 900, 500);
+    t.hover(body, 900, 1070);
+    await t.step(2900);
+    const shown = t.log().filter((l) => /^scroll/.test(l)).length;
+    await t.step(6000);
+    return { shown, later: t.log().filter((l) => /^scroll/.test(l)).length, hidden: t.appDoc.documentElement.classList.contains('tv-still') };
+  },
+  // Over a panel or dialog, a pointer resting at the foot moves nothing in it.
+  async edgeLayer() {
+    const t = await opened({ script: "window.menu = function () { var el = document.createElement('div'); rowOf(el, ['m1', 'm2', 'm3'], { vertical: true }); TV.layer(el, {}); };" });
+    t.win.menu();
+    await t.step(300);
+    const before = t.focused();
+    const body = t.appDoc.body;
+    t.hover(body, 900, 500);
+    t.hover(body, 900, 1070);
+    await t.step(2500);
+    return { before, after: t.focused(), errors: t.errors };
+  },
 };
 scenarios.appPointer = (name, arg) => POINTER[name](arg);
 
