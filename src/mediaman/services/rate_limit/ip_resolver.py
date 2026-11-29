@@ -1,8 +1,8 @@
 """Client-IP resolution respecting trusted-proxy forwarded headers.
 
 Contains ``get_client_ip``, the XFF / X-Real-IP / CF-Connecting-IP parsing, and
-the trusted-proxy allowlist logic., and the once-only warning given when every client
-arrives from this machine's network gateway.
+the trusted-proxy allowlist logic, and the once-only warning given when every
+client arrives from one address: the network gateway or an unlisted proxy.
 
 Cloudflare-specific note
 ------------------------
@@ -185,17 +185,19 @@ def cloudflare_proxies() -> list[IPv4Network | IPv6Network]:
 
 
 def clear_cache() -> None:
-    """Drop cached env-var parses and start watching for a shared gateway again.
+    """Drop cached env-var parses and start watching for a shared address again.
 
     Tests call this after monkeypatch.
     """
-    global _gateway_lookups, _gateway_watched
+    global _shared_peer, _shared_lookups, _shared_forwarded, _shared_watched
     _trusted_proxies_cached.cache_clear()
     _cloudflare_proxies_cached.cache_clear()
     _default_gateway.cache_clear()
-    with _gateway_lock:
-        _gateway_lookups = 0
-        _gateway_watched = False
+    with _shared_lock:
+        _shared_peer = None
+        _shared_lookups = 0
+        _shared_forwarded = False
+        _shared_watched = False
 
 
 def _read_default_gateway(route_table: str = "/proc/net/route") -> str | None:
@@ -217,22 +219,40 @@ def _default_gateway() -> str | None:
     return _read_default_gateway()
 
 
-# How many client lookups in a row from the gateway it takes to warn.
-_GATEWAY_LOOKUPS = 20
-_gateway_lock = threading.Lock()
-_gateway_lookups = 0
-_gateway_watched = False
+# How many client lookups in a row from one address it takes to warn.
+_SHARED_LOOKUPS = 20
+_shared_lock = threading.Lock()
+_shared_peer: str | None = None
+_shared_lookups = 0
+_shared_forwarded = False
+_shared_watched = False
+
+_SHARED_GATEWAY_WARNING = (
+    "Every client so far has reached mediaman from %s, the default gateway of the "
+    "network it runs on, so they all share one address and one set of rate limits: "
+    "one person's failed sign-ins lock everyone out. If a reverse proxy sits at that "
+    "address, list it in MEDIAMAN_TRUSTED_PROXIES. If mediaman runs in a container "
+    "on a bridge network, run the container with host networking so each client's "
+    "own address reaches it."
+)
+_UNLISTED_PROXY_WARNING = (
+    "Every client so far has reached mediaman from %s, which sends X-Forwarded-For "
+    "but is not in MEDIAMAN_TRUSTED_PROXIES, so they all share one address and one "
+    "set of rate limits: one person's failed sign-ins lock everyone out. List that "
+    "proxy in MEDIAMAN_TRUSTED_PROXIES."
+)
 
 
-def _watch_for_shared_gateway(peer: str | None, trusted: bool) -> None:
-    """Warn once when the first clients all reach us from this machine's network gateway.
+def _watch_for_shared_address(peer: str | None, trusted: bool, forwarded: bool) -> None:
+    """Warn once when the first clients all reach us from one private address.
 
-    Behind a container network that rewrites source addresses (a Docker
-    bridge with its userland proxy, for one), every client arrives as the
-    gateway, so they all share one address and one set of rate limits.
+    That address is the network gateway behind a container network that
+    rewrites source addresses (a Docker bridge with its userland proxy, for
+    one), or a reverse proxy missing from the trusted list. Either way every
+    client shares one address and one set of rate limits.
     """
-    global _gateway_lookups, _gateway_watched
-    if _gateway_watched or not peer:
+    global _shared_peer, _shared_lookups, _shared_forwarded, _shared_watched
+    if _shared_watched or not peer:
         return
     try:
         addr = unmap_ipv4(ipaddress.ip_address(peer))
@@ -241,24 +261,32 @@ def _watch_for_shared_gateway(peer: str | None, trusted: bool) -> None:
     if addr is not None and addr.is_loopback:
         return
     gateway = _default_gateway()
-    with _gateway_lock:
-        if _gateway_watched:
+    with _shared_lock:
+        if _shared_watched:
             return
-        if trusted or addr is None or not addr.is_private or str(addr) != gateway:
-            _gateway_watched = True
+        address = str(addr)
+        if (
+            trusted
+            or addr is None
+            or not addr.is_private
+            or (_shared_peer is not None and address != _shared_peer)
+        ):
+            _shared_watched = True
             return
-        _gateway_lookups += 1
-        if _gateway_lookups < _GATEWAY_LOOKUPS:
+        _shared_peer = address
+        _shared_lookups += 1
+        _shared_forwarded = _shared_forwarded or forwarded
+        if _shared_lookups < _SHARED_LOOKUPS:
             return
-        _gateway_watched = True
-    logger.warning(
-        "Every client so far has reached mediaman from %s, this machine's network "
-        "gateway, so they all share one address and one set of rate limits: one "
-        "person's failed sign-ins lock everyone out. If a reverse proxy sits at that "
-        "address, list it in MEDIAMAN_TRUSTED_PROXIES; otherwise run the container "
-        "with host networking so each client's own address reaches mediaman.",
-        gateway,
-    )
+        _shared_watched = True
+        if _shared_forwarded:
+            warning = _UNLISTED_PROXY_WARNING
+        elif address == gateway:
+            warning = _SHARED_GATEWAY_WARNING
+        else:
+            # One device on the network so far, which is no cause for alarm.
+            return
+    logger.warning(warning, address)
 
 
 def unmap_ipv4(addr: IPv4Address | IPv6Address) -> IPv4Address | IPv6Address:
@@ -301,7 +329,7 @@ def get_client_ip(
     peer = request.client.host if request.client else None
     trusted = trusted_proxies()
     peer_trusted = peer_is_trusted(peer, trusted)
-    _watch_for_shared_gateway(peer, peer_trusted)
+    _watch_for_shared_address(peer, peer_trusted, "x-forwarded-for" in request.headers)
     if not peer_trusted:
         return peer or _UNKNOWN_PEER
 
