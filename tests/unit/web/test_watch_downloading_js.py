@@ -368,3 +368,13 @@ def test_a_download_shows_what_critics_scored_it_over_its_name(out) -> None:
         "b": [1, "dw__title", "Rotten Tomatoes 30%"],
         "kept": True,
     }
+
+
+def test_the_row_shows_only_what_this_person_asked_for_and_says_so(out) -> None:
+    assert out["ownOnly"] == {
+        "cards": ["Mine"],
+        "heading": "Downloading, 1, see all in Downloads",
+        "label": "Only your requests",
+        # somebody else's downloading is not "nothing downloading"
+        "none": "Nothing of yours downloading",
+    }

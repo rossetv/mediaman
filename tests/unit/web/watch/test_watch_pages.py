@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 
 import mediaman
 from mediaman.services import watch_catalog as catalog
-from mediaman.services.downloads import strip
+from mediaman.services.downloads import requested, strip
 from mediaman.services.media_meta.plex_watch import (
     PlexEpisode,
     PlexError,
@@ -1634,23 +1634,29 @@ def _downloading_slot(html: str) -> str:
     return re.search(r'<div class="[^"]*" id="watch-downloading"[^>]*>', html)[0]
 
 
-def test_the_downloading_row_holds_its_room_from_the_start_with_a_card_for_each_title(
+def test_the_downloading_row_holds_its_room_from_the_start_with_a_card_for_each_own_title(
     app_factory, conn, library, plex, monkeypatch
 ):
-    """So the rows under it do not move when watch/downloading.js draws it."""
+    """So the rows under it do not move when watch/downloading.js draws it: a card for each
+    title this person asked for, which is all the row shows."""
     items = tuple(
-        strip.StripItem(key=f"radarr::{n}", title=t, kind="movie", state="downloading")
+        strip.StripItem(
+            key=f"radarr::{n}", title=t, kind="movie", state="downloading", tmdb_id=n + 1
+        )
         for n, t in enumerate(("Dune", "Sicario", "Arrival"))
     )
     held = strip.Shared()
     held.get(lambda _before: strip.Strip(items))
     monkeypatch.setattr(strip, "shared", held)
 
+    for tmdb_id in (1, 3):
+        requested.record(conn, "aoife", "movie", tmdb_id, NOW)
+
     html = _page(app_factory, conn, monkeypatch, "/", "aoife").text
 
     slot = _downloading_slot(html)
     assert "is-open" in slot and "hidden" not in slot
-    assert html.count("dlx-skel__card") == 3
+    assert html.count("dlx-skel__card") == 2
 
 
 def test_the_downloading_row_holds_no_room_while_nothing_is_known(
