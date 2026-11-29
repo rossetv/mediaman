@@ -712,6 +712,8 @@
       b.textContent = 'Asking…';
     }, { deleted: deleted }).then(function (out) {
       c.asking = false;
+      // Its button was changed in place: the card is drawn anew, whether its words changed or not.
+      if (onCopyCard(key)) cardKey = null;
       if (!out) {
         render();
         // Put away, the question gives the focus back to what asked it.

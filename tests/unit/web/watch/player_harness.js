@@ -521,7 +521,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
     UIFeedback: {
       error(text) { toasts.push({ kind: 'error', text: text }); },
       toast(text, opts) { toasts.push({ kind: (opts && opts.variant) || 'toast', text: text, action: opts && opts.action }); },
-      confirm(o) { confirms.push(o); return Promise.resolve(held.confirmAnswer !== false); },
+      confirm(o) { confirms.push(o); if (held.onConfirm) held.onConfirm(); return Promise.resolve(held.confirmAnswer !== false); },
     },
     localStorage: storeOf(storage),
     sessionStorage: storeOf(session),
@@ -1881,6 +1881,26 @@ const scenarios = {
       confirms: p.confirms.length,
       text: messageState(p).text,
     };
+  },
+
+  /* As another_copy_quiet, the copy found there not to be replaced: the button is itself again,
+     and said nothing of asking while the question was open. */
+  async another_copy_cancelled(p) {
+    await refusedStart(p, 422, 'unplayable_dolby_vision_5');
+    await settle();
+    const press = async (label) => {
+      click(p.q('[data-message-acts]').querySelectorAll('button').find((b) => b.textContent === label));
+      await settle();
+    };
+    p.held.copy = { status: 502, error: 'removed_not_requested' };
+    await press('Get another copy');
+    p.held.copy = null;
+    p.held.copies = [{ status: 409, error: 'ask_first' }];
+    p.held.confirmAnswer = false;
+    const during = [];
+    p.held.onConfirm = () => during.push(p.q('[data-message-acts]').querySelectorAll('button').map((b) => [b.textContent, b.disabled]));
+    await press('Try again');
+    return { during, after: p.q('[data-message-acts]').querySelectorAll('button').map((b) => [b.textContent, b.disabled]) };
   },
 
   /* What each answer that a retry cannot mend says. */

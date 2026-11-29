@@ -1418,6 +1418,26 @@ const scenarios = {
     }
     return out;
   },
+  // Asked again, the same answer comes (`twice`), or the copy found there again is not replaced
+  // (`cancelled`): the card's button is itself again.
+  async anotherCopyAgain(how) {
+    const p = await page();
+    await p.open();
+    p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable_dolby_vision_5' });
+    await p.pass(1100);
+    p.api.copyRefused = how === 'twice' ? 'rate_limited' : 'removed_not_requested';
+    await p.pressText('Get another copy');
+    await settle();
+    if (how === 'cancelled') {
+      p.api.copyRefused = 'ask_first';
+      p.confirmAnswer = false;
+    }
+    const again = [...p.$('[data-card-actions]').children].filter((b) => b.textContent === 'Try again')[0];
+    click(p.doc, again);
+    await settle();
+    return { acts: [...p.$('[data-card-actions]').children].filter((b) => !b.hidden).map((b) => [b.textContent, b.disabled]),
+      posts: p.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).map((c) => c.body), confirms: p.confirms.length };
+  },
   // Asking: the card holds the focus, so that a second Enter presses nothing.
   async anotherCopyAskingFocus() {
     const p = await page();
@@ -1521,6 +1541,31 @@ const scenarios = {
     await settle();
     const after = q.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/'));
     return { label, asked: after.length - before, quiet: (after[after.length - 1] || {}).body || null, last: q.toasts[q.toasts.length - 1] };
+  },
+  // The sheet closed while it asks, and the copy is not deleted (`why`): Try again asks first.
+  async sheetAnotherCopyClosedAsks(why) {
+    const q = await page({ sheet: true, tvs: [aTv(), aTv({ id: 8, kind: 'page', name: 'Bedroom', play: null })] });
+    await q.open();
+    await q.press('#tv-remote [data-play-on]');
+    q.api.refuse = 'unplayable_dolby_vision_5';
+    await q.press('.play-on [data-key="tv-8"]');
+    await q.pass(300); await settle();
+    q.api.copyHold = [];
+    q.api.copyRefused = why;
+    await q.press('.play-on [data-key="another"]');
+    await q.press('.play-on [data-key="yes"]');
+    q.win.MM.playOn.close();
+    await q.pass(400);
+    q.api.copyHold.splice(0).forEach((r) => r());
+    await settle();
+    q.api.copyHold = null;
+    q.api.copyRefused = null;
+    const posts = () => q.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).length;
+    const before = { posts: posts(), confirms: q.confirms.length };
+    q.confirmAnswer = false;
+    q.undos[q.undos.length - 1]();
+    await settle();
+    return { asked: q.confirms.length - before.confirms, posted: posts() - before.posts };
   },
   // The sheet closed while it asks: what came of it is a toast.
   async sheetAnotherCopyClosed() {

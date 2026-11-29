@@ -578,6 +578,38 @@ def test_a_quiet_retry_that_finds_a_file_there_deletes_nothing_and_asks_first(al
     assert arr.done == []
 
 
+@pytest.mark.parametrize(
+    ("why", "error"),
+    [("not_dolby_vision", "not_dolby_vision"), ("no_release", "no_other_copy")],
+)
+def test_a_quiet_retry_that_would_be_refused_anyway_is_refused_without_asking_first(
+    alice, arr, why, error
+):
+    if why == "not_dolby_vision":
+        arr.range = "HDR10"
+    else:
+        arr.releases = arr.releases[:1]
+
+    resp = _ask_quietly(alice)
+
+    assert resp.json()["error"] == error
+    assert arr.done == []
+
+
+def test_a_quiet_retry_past_the_removals_allowed_is_refused_without_asking_first(alice, arr):
+    arr.releases += [_release("hdr10-b", "Film.HDR10.B"), _release("hdr10-c", "Film.HDR10.C")]
+    _ask(alice)
+    _came_as_profile_5_too(arr, 901)
+    _ask(alice)
+    _came_as_profile_5_too(arr, 902)
+    done = list(arr.done)
+
+    resp = _ask_quietly(alice)
+
+    assert resp.json()["error"] == "already_asked"
+    assert arr.done == done
+
+
 def test_a_quiet_retry_with_no_file_there_asks_for_the_copy(alice, arr):
     arr.has_file = False
 
