@@ -94,6 +94,9 @@ _PLAYLIST_MAX_BYTES = 4 * 1024 * 1024
 WARM_UP_WAIT_SECONDS = 2.0
 # Enough for each of a TV's reads at once to find the segment before it.
 _TAILS_KEPT = 4
+#: Levellings failing in a row before a stream plays on unlevelled; one alone (a timeout under
+#: load) costs only its own segment.
+LEVEL_FAILURES_ALLOWED = 3
 
 # How long after a user last touched an item a new stream of it still counts as the same viewing,
 # so the time the player has already played carries over a restart, even after a long pause.
@@ -495,6 +498,10 @@ class _Stream:
     tails: dict[int, tuple[bytes, ...]] = field(default_factory=dict)
     #: Numbers of the segments being levelled now.
     levelling: set[int] = field(default_factory=set)
+    #: Levellings failed since the last that worked.
+    level_failures: int = 0
+    #: Kinds of levelling failure already logged for this stream.
+    level_failures_said: set[str] = field(default_factory=set)
 
     @property
     def item(self) -> tuple[str, str]:
@@ -959,8 +966,8 @@ class StreamManager:
         """Segment *number* of *stream*, *body* as Plex sent it, levelled where the stream is.
 
         The end of the segment before warms the levelling up, if it was levelled lately: one
-        being levelled now is waited for a while. Any failure gives Plex's own bytes, and the
-        stream plays on unlevelled.
+        being levelled now is waited for a while. A failure gives Plex's own bytes for that
+        segment; after ``LEVEL_FAILURES_ALLOWED`` in a row the stream plays on unlevelled.
         """
         with self._levelled:
             if stream.loud != "on" or self._leveller is None:
@@ -979,15 +986,27 @@ class StreamManager:
         except Exception as exc:
             if read.unwanted:
                 raise StreamGone("the segment is no longer wanted") from None
+            kind = getattr(exc, "kind", type(exc).__name__)
             with self._levelled:
-                first = stream.loud == "on"
-                stream.loud = "failed"
-                self._drop_levelling([stream])
-            if first:
+                if stream.loud != "on":
+                    return body
+                stream.level_failures += 1
+                new_kind = kind not in stream.level_failures_said
+                stream.level_failures_said.add(kind)
+                given_up = stream.level_failures >= LEVEL_FAILURES_ALLOWED
+                if given_up:
+                    stream.loud = "failed"
+                    self._drop_levelling([stream])
+            if new_kind:
                 logger.warning(
-                    "plex_stream: levelling failed (%s, exit %s); the stream plays unlevelled",
-                    getattr(exc, "kind", type(exc).__name__),
+                    "plex_stream: levelling a segment failed (%s, exit %s); it plays unlevelled",
+                    kind,
                     getattr(exc, "code", None),
+                )
+            if given_up:
+                logger.warning(
+                    "plex_stream: levelling failed %d times in a row; the stream plays unlevelled",
+                    LEVEL_FAILURES_ALLOWED,
                 )
             return body
         finally:
@@ -996,6 +1015,7 @@ class StreamManager:
                 self._levelled.notify_all()
         with self._levelled:
             if stream.loud == "on" and self._streams.get(read.stream_id) is stream:
+                stream.level_failures = 0
                 stream.tails[number] = levelled.tail
                 while len(stream.tails) > _TAILS_KEPT:
                     del stream.tails[next(iter(stream.tails))]
@@ -1330,7 +1350,15 @@ class StreamManager:
         """Open the session; return its child playlist's path and whether its segments are
         ones that can be levelled."""
         chosen = tv or tracks
-        params = _session_params(session_id, rating_key, quality, burn_subtitles, tv, chosen, level)
+        params = _session_params(
+            session_id,
+            rating_key,
+            quality,
+            burn_subtitles,
+            tv,
+            chosen,
+            level and self._leveller is not None,
+        )
         session_header = {"X-Plex-Session-Identifier": session_id}
         # start.m3u8 answers 400 unless a decision for the same session came first.
         for action in ("decision", "start.m3u8"):
