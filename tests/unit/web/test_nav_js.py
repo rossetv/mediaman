@@ -333,6 +333,8 @@ def test_the_ready_toast_shows_the_poster_when_they_asked_and_closes() -> None:
         "poster": "/api/watch/img/tmdb/w342/p.jpg",
         "asked": "You asked for it on Wednesday",
         "close": "Close",
+        # Play as the chip's, its icon before the word
+        "play": ["svg", "Play"],
     }
     assert out["closed"] is True
 

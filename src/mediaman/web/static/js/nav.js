@@ -576,6 +576,8 @@
     var words = node && node.querySelector && node.querySelector('.ui-toast__msg');
     if (!words) return;
     node.classList.add('ui-toast--ready');
+    var play = node.querySelector('.ui-toast__action');
+    if (play && window.MM && window.MM.dom) play.insertBefore(window.MM.dom.icon('i-play'), play.firstChild);
     if (item.poster_url && safeHref(item.poster_url) === item.poster_url) {
       var img = el('img', 'ui-toast__poster');
       img.alt = '';

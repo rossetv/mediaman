@@ -468,6 +468,7 @@ const scenarios = {
       poster: poster && poster.src,
       asked: told.querySelector('.ui-toast__sub').textContent,
       close: told.querySelector('.ui-toast__close').getAttribute('aria-label'),
+      play: told.querySelector('.ui-toast__action').childNodes.map((n) => (n.nodeType === 1 ? n.tagName.toLowerCase() : n.textContent)),
     };
     told.querySelector('.ui-toast__close').click();
     out.closed = dismissed.length === 1 && dismissed[0] === told;
