@@ -1543,6 +1543,25 @@ def test_after_a_restart_the_server_starts_the_tv_again_as_it_was_with_nothing_p
     assert f"tv {shared}: server resume of 101 at 905s for bob" in caplog.text
 
 
+@pytest.mark.parametrize("how", ["server", "ticket"])
+def test_an_episode_started_again_after_a_restart_plays_on_into_the_next(
+    tv, home, amy, monkeypatch, plex, clock, how
+):
+    # The players' clock counts from the host's boot, hours before mediaman's.
+    clock.now += 10 * 3600
+    tv.poll()
+    assert _play(amy, home, "501").status_code == 200
+    ticket = tv.poll("playing", 900)["resume"]
+    lost = tv.poll()["play"]["play_id"]
+    _restart(monkeypatch, plex, clock)
+    if how == "server":
+        _still_showing(tv, lost, position_s=905)
+    else:
+        tv.poll()
+        assert _resume(tv, ticket, position_s=905).status_code == 200
+    assert tv.poll("ended", 2880)["play"]["state"] == "upnext"
+
+
 def test_a_tv_paused_as_mediaman_restarted_is_started_again_paused(
     tv, home, amy, monkeypatch, plex, clock
 ):
@@ -2059,6 +2078,27 @@ def test_a_play_over_what_no_longer_plays_is_refused_and_one_without_is_not(tv, 
     now = tv.poll()["play"]["play_id"]
     assert _play(amy, home, "103", over=now).status_code == 200
     assert _play(amy, home, "104").status_code == 200
+
+
+@pytest.mark.parametrize("since", ["playing", "stopped"])
+def test_a_play_after_a_stop_is_refused_once_anything_has_started_since(tv, home, amy, since):
+    _play(amy, home)
+    stopped = tv.poll()["play"]["play_id"]
+    assert _command(amy, home, "stop").status_code == 200
+    _play(amy, home, "102")
+    if since == "stopped":
+        assert _command(amy, home, "stop").status_code == 200
+    refused = _play(amy, home, "101", after=stopped)
+    assert (refused.status_code, refused.json()["error"]) == (409, "stale")
+
+
+def test_a_play_after_a_stop_starts_while_nothing_has_started_since(tv, home, amy):
+    _play(amy, home)
+    stopped = tv.poll()["play"]["play_id"]
+    assert _command(amy, home, "stop").status_code == 200
+    tv.poll()
+    assert _play(amy, home, "101", after=stopped).status_code == 200
+    assert _tv_of(amy, home)["play"]["rating_key"] == "101"
 
 
 def test_either_screen_answers_still_watching(tv, home, amy, clock):
