@@ -420,3 +420,9 @@ def test_a_filter_or_order_chosen_while_the_grid_still_opens_is_taken() -> None:
 
 def test_a_filter_opened_by_its_address_is_brought_into_sight_at_once() -> None:
     assert _run("chosenInSight") == [[350, "auto"]]
+
+
+def test_the_tab_is_named_by_the_heading_of_the_open_grid() -> None:
+    out = _run("tabName")
+    assert out["title"]
+    assert out["tab"] == out["title"] + " · Mediaman"
