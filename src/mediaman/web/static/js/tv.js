@@ -674,6 +674,12 @@
   var endsAt = 0;            // of the countdown
   var tries = 0;             // of a play whose stream ended under it, by itself
   var triedPlay = null;
+  var lostChange = null;     // the play picked up without the change of tracks a restart lost, till it says so
+  var UNCHANGED = {
+    subtitles: 'Subtitles weren’t changed. Try again.',
+    audio: 'Audio wasn’t changed. Try again.',
+    quality: 'Quality wasn’t changed. Try again.'
+  };
 
   function playing(next) {
     var was = play;
@@ -690,6 +696,7 @@
       unload();
       rouse();
       asked = null;
+      lostChange = UNCHANGED[next.unchanged] ? next.play_id : null;
       askNote = stopping = '';
       wanted = !next.paused;
       counted = next.played_s || 0;
@@ -980,6 +987,10 @@
     stalled = blocked = false;
     movedAt = now();
     show();
+    if (play && lostChange === play.play_id) {
+      lostChange = null;
+      note(UNCHANGED[play.unchanged], undefined, undefined, subsGlyph());
+    }
     tell();
   }
 
@@ -1226,13 +1237,13 @@
 
   /* A note is written once, as it comes: a reader of the status hears it once. Its `key` says
      which note it is where its text changes as it is shown; a count, `n`, ticks in its first span.
-     Whether it was written. */
-  function note(text, n, key) {
+     `mark` is the picture before it, a step but where another is given. Whether it was written. */
+  function note(text, n, key, mark) {
     var node = document.getElementById('sk');
     if (!node) return false;
     key = key || text;
     var wrote = noteText !== key || node.className !== 'sk on';
-    if (wrote) node.innerHTML = glyph('step') + text;
+    if (wrote) node.innerHTML = (mark || glyph('step')) + text;
     noteText = key;
     if (n !== undefined) node.getElementsByTagName('span')[0].textContent = String(n);
     node.className = 'sk on';

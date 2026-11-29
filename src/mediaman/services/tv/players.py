@@ -27,6 +27,8 @@ STILL_SECONDS = 600.0
 SAVE_SECONDS = 10.0
 #: How often where a play got to is kept where a restart finds it.
 NOTE_SECONDS = 5.0
+#: A report this far from the place last kept is a jump, kept at once.
+JUMP_SECONDS = 15.0
 #: Starts of a lost play, by itself, that may fail before it is given up.
 RESUME_TRIES = 3
 #: How long someone whose TV was taken over or unpaired while it played is told so.
@@ -149,6 +151,15 @@ class Play:
     reduce_loud: bool = False
     #: Where it was started: "tv", on the TV's own app, or "phone", from a person's device.
     via: str = "phone"
+    #: A seek the TV was sent and has not taken yet: the command's id, and where to.
+    sought: tuple[int, float] | None = None
+    #: What a restart lost of a change of its tracks: "subtitles", "audio" or "quality".
+    unchanged: str | None = None
+
+    @property
+    def reach_s(self) -> float:
+        """The furthest place the TV may be at: a seek it was sent may take it ahead."""
+        return self.position_s if self.sought is None else max(self.position_s, self.sought[1])
 
 
 @dataclass
@@ -169,6 +180,7 @@ class _Tv:
     noted: str | None = None
     noted_at: float = 0.0
     noted_placed: bool = False
+    noted_s: float = 0.0
     #: The lost play that is starting again by itself, whether a start of it is under way, and
     #: how many there were.
     resuming: str | None = None
@@ -309,6 +321,8 @@ class Players:
             play.state, play.error = "failed", "tv"
             return
         was = play.state
+        if play.sought is not None and tv.acked >= play.sought[0]:
+            play.sought = None
         if report.state != "loading":
             play.position_s, play.placed, play.reported_at = report.position_s, True, now
             play.played_s = max(play.played_s, report.played_s)
@@ -430,9 +444,11 @@ class Players:
                 return None
             # The TV's first word of where it is is kept at once: until then, only where it began.
             first = play.placed and not tv.noted_placed
-            if tv.noted == play.id and not first and now - tv.noted_at < NOTE_SECONDS:
+            jumped = abs(play.position_s - tv.noted_s) > JUMP_SECONDS
+            if tv.noted == play.id and not (first or jumped) and now - tv.noted_at < NOTE_SECONDS:
                 return None
             tv.noted, tv.noted_at, tv.noted_placed = play.id, now, play.placed
+            tv.noted_s = play.position_s
             return play
 
     def claim_resume(self, token_hash: str, play_id: str) -> bool:
@@ -566,7 +582,12 @@ class Players:
             if kind in ("play", "pause"):
                 play.paused_by = by if kind == "pause" else None
             tv.sitting, tv.active_at = 0, self._clock()
-            return self._command(tv, kind, **args)
+            command_id = self._command(tv, kind, **args)
+            if kind == "seek":
+                play.sought = (command_id, float(args["position_s"]))
+                # Kept at once: the TV may be there before mediaman next hears from it.
+                tv.noted = None
+            return command_id
 
     def stop(self, token_hash: str, play_id: str | None = None, by: str | None = None) -> int:
         with self._lock:
@@ -726,6 +747,7 @@ class Players:
             "autoplay": play.choice.autoplay,
             "reduce_loud": play.reduce_loud,
             "via": play.via,
+            "unchanged": play.unchanged,
         }
 
 

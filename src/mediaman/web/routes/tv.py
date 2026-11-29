@@ -408,10 +408,7 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
     _carry_out(players)
     if play is None and report is not None and _server_resume(request, held, report):
         play, commands = players.poll(key, ack=body.ack, active=False, report=None)
-    noted = players.due_note(key)
-    # A change still starting keeps, in its record, the tracks that last played.
-    if noted is not None and noted.stream_id is not None:
-        repo.note_resume(get_db(), key, noted.id, _resume_state(players, noted))
+    _note_resume(players, key)
     searching, typed = players.search(key)
     waits = "playing" if play is not None else "searching" if searching else "idle"
     return respond_ok(
@@ -435,6 +432,14 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
             "search_text": typed if searching else None,
         }
     )
+
+
+def _note_resume(players: Players, key: str) -> None:
+    """Keep where what plays on the TV got to, where it is time to."""
+    noted = players.due_note(key)
+    # A change still starting keeps, in its record, the tracks that last played.
+    if noted is not None and noted.stream_id is not None:
+        repo.note_resume(get_db(), key, noted.id, _resume_state(players, noted))
 
 
 def _viewer_of(held: repo.Tv) -> dict[str, Any] | None:
@@ -488,7 +493,7 @@ def _resume_state(players: Players, play: Play) -> dict[str, Any]:
         "user_id": play.user_id,
         "rating_key": play.rating_key,
         "play_id": play.id,
-        "place": play.position_s,
+        "place": play.reach_s,
         "quality": play.choice.quality,
         "subtitle": play.choice.subtitle,
         "audio": play.choice.audio,
@@ -513,6 +518,17 @@ def _resumed_choice(state: dict[str, Any]) -> Choice:
         autoplay=bool(state.get("autoplay", True)),
         audio=audio if isinstance(audio, str) and audio.isdigit() else None,
     )
+
+
+def _lost_change(state: dict[str, Any]) -> str | None:
+    """What of a change still starting a restart goes on without, as the TV is to say."""
+    was = state.get("was")
+    if not isinstance(was, dict):
+        return None
+    for name, said in (("subtitle", "subtitles"), ("audio", "audio"), ("quality", "quality")):
+        if was.get(name) != state.get(name):
+            return said
+    return None
 
 
 def _stands_for(state: dict[str, Any] | None, play_id: str | None) -> bool:
@@ -601,6 +617,7 @@ def _server_resume(request: Request, held: repo.Tv, report: Report) -> bool:
         rating_key,
         choice,
         start_s=start_s,
+        unchanged=_lost_change(state),
         asked_s=min(max(0.0, away), _SERVER_RESUME_SECONDS),
         paused=report.state == "paused"
         or (report.state == "loading" and bool(state.get("paused"))),
@@ -648,14 +665,19 @@ def _resume(request: Request, held: repo.Tv, body: _Ask) -> int | Response:
     choice = _resumed_choice(state)
     away = max(0.0, now_utc().timestamp() - float(state.get("at") or 0))
     start_s = body.position_s
+    was = state.get("was")
     if start_s is not None:
         start_s = min(start_s, float(state.get("place") or 0) + _RESUME_AHEAD_S)
+    elif isinstance(was, dict) and isinstance(was.get("place"), (int, float)):
+        # A TV that never loaded the change knows no place of it: the play it replaced had one.
+        start_s = float(was["place"])
     done = _start_resumed(
         request,
         replace(held, owner=user, owner_id=user_id),
         rating_key,
         choice,
         start_s=start_s,
+        unchanged=_lost_change(state),
         # Anything its person started elsewhere while the TV was away is newer.
         asked_s=min(away, _RESUME_SECONDS),
         paused=body.paused,
@@ -799,6 +821,7 @@ def _start_on(
     asked_by: str | None = None,
     asker: str | None = None,
     via: str = "phone",
+    unchanged: str | None = None,
 ) -> int | Response:
     """Play a title on the TV, as its owner's stream; the command's id, or the refusal.
 
@@ -853,8 +876,9 @@ def _start_on(
             auto_skip=track_choices.skips_on_tv(conn, user),
             reduce_loud=track_choices.reduces_loud(conn, user),
             via=via,
+            unchanged=unchanged,
         )
-        was = _played_before(conn, key, over, rating_key)
+        was = _played_before(conn, key, over, rating_key, players)
         command.append(players.begin(key, play, over=over, by_itself=by_itself, pressed=pressed))
         begun.append(play)
         state = _resume_state(players, play)
@@ -892,7 +916,7 @@ def _start_on(
 
 
 def _played_before(
-    conn: sqlite3.Connection, key: str, over: str | None, rating_key: str
+    conn: sqlite3.Connection, key: str, over: str | None, rating_key: str, players: Players
 ) -> dict[str, Any] | None:
     """The tracks and quality of the play of the same title that a change takes the place of, as
     its resume record keeps them: what a restart goes on with until the change has started, since
@@ -905,7 +929,11 @@ def _played_before(
     was = state.get("was")
     if isinstance(was, dict):
         return was
-    return {"play_id": over, **{name: state.get(name) for name in ("quality", "subtitle", "audio")}}
+    place = state.get("place")
+    with contextlib.suppress(NotPlaying, Stale):
+        place = players.current(key, over).reach_s
+    kept = {name: state.get(name) for name in ("quality", "subtitle", "audio")}
+    return {"play_id": over, "place": place, **kept}
 
 
 def _error_of(answer: Response) -> str:
@@ -1553,7 +1581,7 @@ def _run(
     if None in args.values():
         return missing
     try:
-        return get_players().send(
+        sent = get_players().send(
             held.token_hash or "",
             body.kind,  # type: ignore[arg-type]
             body.play_id,
@@ -1562,6 +1590,8 @@ def _run(
         )
     except (NotPlaying, Stale, TvOff) as exc:
         return _refusal(exc)
+    _note_resume(get_players(), held.token_hash or "")
+    return sent
 
 
 class _SearchText(_Body):
