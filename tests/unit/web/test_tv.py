@@ -1113,6 +1113,12 @@ def test_the_tv_is_given_the_owners_stream_and_the_remote_is_not_given_the_ticke
     assert shown["play"]["audio"] == shown["play"]["audio_tracks"][0]["id"]
 
 
+@pytest.mark.parametrize(("key", "show_ref"), [("501", "show-9"), ("101", None)])
+def test_an_episodes_play_names_its_show_and_a_films_names_none(tv, home, amy, key, show_ref):
+    assert _play(amy, home, key).status_code == 200
+    assert tv.poll()["play"]["show_ref"] == show_ref
+
+
 def test_a_title_goes_on_from_the_place_the_person_left_it(tv, home, amy, conn):
     save_progress(
         conn,

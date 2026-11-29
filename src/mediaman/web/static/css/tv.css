@@ -21,6 +21,8 @@ html.tv-page .tva { display: none; }
 .in > div { -webkit-animation: in .5s cubic-bezier(.2, .8, .2, 1); animation: in .5s cubic-bezier(.2, .8, .2, 1); }
 #o > div { -webkit-animation: fade .4s cubic-bezier(.4, 0, 1, 1) forwards; animation: fade .4s cubic-bezier(.4, 0, 1, 1) forwards; }
 #o .mid, #o .code, #o > .up, #o .ov > div { -webkit-animation: out .25s cubic-bezier(.2, .8, .2, 1) forwards; animation: out .25s cubic-bezier(.2, .8, .2, 1) forwards; }
+/* The still-watching card is placed by its transform: it fades alone. */
+#o .stl .mid { -webkit-animation-name: fade; animation-name: fade; }
 @-webkit-keyframes in { from { opacity: 0; } }
 @keyframes in { from { opacity: 0; } }
 @-webkit-keyframes out { to { opacity: 0; -webkit-transform: scale(1.04); } }
@@ -92,8 +94,8 @@ html.tv-page .tva { display: none; }
 /* The Audio & subtitles panel stands over the controls: they go while it is open. */
 .ov.tk-on .bot { opacity: 0; }
 .top { position: absolute; left: 0; right: 0; top: 0; padding: 70px 110px 120px; background: linear-gradient(rgba(0, 0, 0, .85), rgba(0, 0, 0, .6) 60%, rgba(0, 0, 0, 0)); }
-/* The skip note's widest, "Skipping credits in 5 · Press to cancel", its right margin and a gap. */
-.top.noted { padding-right: 830px; }
+/* The skip note's widest, "Skipping credits in 5 · Press OK to watch it", its right margin and a gap. */
+.top.noted { padding-right: 960px; }
 /* The controls: one bar of glass over the film, its tint solid, since nothing blurs over a film,
    and its edge lit along the top. */
 .bot { position: absolute; left: 110px; right: 110px; bottom: 54px; padding: 34px 40px 28px; border-radius: 40px; background: #1c1c20; background: rgba(22, 22, 26, .82); border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 24px 70px rgba(0, 0, 0, .5); }
@@ -106,7 +108,8 @@ html.tv-page .tva { display: none; }
 .tms { display: -webkit-flex; display: flex; -webkit-justify-content: space-between; justify-content: space-between; font-size: 26px; line-height: 32px; margin: 14px 0 0; color: #dbdbdc; }
 .ov .bs { -webkit-align-items: center; align-items: center; margin-top: 16px; }
 .ov .sp { -webkit-flex: 1; flex: 1; }
-.ov .b { height: 84px; padding: 0 30px; margin-right: 14px; border: 0; border-radius: 980px; background: transparent; font-size: 28px; line-height: 84px; font-weight: 700; white-space: nowrap; }
+/* Apart by 16px or so with one of them focused, its ring and its swell. */
+.ov .b { height: 84px; padding: 0 30px; margin-right: 28px; border: 0; border-radius: 980px; background: transparent; font-size: 28px; line-height: 84px; font-weight: 700; white-space: nowrap; }
 .ov .b.f { background: #fff; color: #000; box-shadow: 0 0 0 3px #000, 0 0 0 7px #a6d2ff; -webkit-transform: scale(1.08); transform: scale(1.08); }
 .ov .b .i { width: 32px; height: 32px; margin-right: 14px; vertical-align: -6px; }
 /* Play and the steps of 10 s are their pictures alone, round; play the larger. */
@@ -126,15 +129,17 @@ html.tv-page .tva { display: none; }
 .start .av--s { width: 80px; height: 80px; }
 .start .av--s:before { width: 68px; height: 68px; line-height: 68px; font-size: 32px; }
 .start .av--s img { width: 68px; height: 68px; }
-.up { position: absolute; right: 110px; bottom: 90px; width: 940px; background: #1d1d1f; background: rgba(28, 28, 32, .94); border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3); border-radius: 36px; padding: 40px 44px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 30px 80px rgba(0, 0, 0, .55); }
+/* As wide as what it says, within bounds. */
+.up { position: absolute; right: 110px; bottom: 90px; min-width: 560px; max-width: 940px; background: #1d1d1f; background: rgba(28, 28, 32, .94); border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3); border-radius: 36px; padding: 40px 44px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 30px 80px rgba(0, 0, 0, .55); }
 .up .bs { margin-top: 30px; }
 .up .t1 { font-size: 44px; line-height: 56px; margin-top: 4px; }
 .up .t2 { font-size: 28px; line-height: 38px; color: #c4c4c6; }
 /* The player's cards ask in the app's buttons: pills of light glass, white and ringed with the focus. */
-.up .b, .stl .b { height: 80px; padding: 0 40px; margin-right: 16px; border: 0; border-radius: 980px; background: #3a3a3e; background: rgba(255, 255, 255, .15); font-size: 30px; line-height: 80px; font-weight: 700; }
+.up .b, .stl .b { height: 80px; padding: 0 40px; margin-right: 32px; border: 0; border-radius: 980px; background: #3a3a3e; background: rgba(255, 255, 255, .15); font-size: 30px; line-height: 80px; font-weight: 700; }
 .up .b.f, .stl .b.f { background: #fff; color: #000; box-shadow: 0 0 0 3px #000, 0 0 0 7px #a6d2ff; -webkit-transform: scale(1.06); transform: scale(1.06); }
 /* Are you still watching: a card of glass over the film's darkened picture. */
-.stl .mid { left: 380px; right: 380px; top: 220px; bottom: 220px; padding: 0 70px; border-radius: 44px; background: #1d1d1f; background: rgba(28, 28, 32, .94); border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 30px 80px rgba(0, 0, 0, .55); }
+/* As large as what it says, in the middle; a still picture, so its transform is its own. */
+.stl .mid { left: 50%; right: auto; top: 50%; bottom: auto; max-width: 1160px; padding: 64px 80px; -webkit-transform: translate(-50%, -50%); transform: translate(-50%, -50%); border-radius: 44px; background: #1d1d1f; background: rgba(28, 28, 32, .94); border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 30px 80px rgba(0, 0, 0, .55); }
 .stl .h { font-size: 64px; line-height: 76px; margin: 0 0 18px; }
 .stl .l { font-size: 32px; line-height: 46px; color: #dbdbdc; }
 .stl .bs { margin-top: 44px; }
@@ -229,7 +234,12 @@ body:after { content: ''; position: absolute; left: 0; top: 0; width: 100%; heig
 .tk-col:last-child { margin-right: 0; }
 .tk-col h3 { padding: 0 22px 14px; font-size: 24px; line-height: 28px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase; color: #c4c4c6; }
 /* Five options in view, with room for the focus ring; the list moves under it. */
-.tk-view { height: 536px; margin: 0 -10px; padding: 8px 10px; overflow: hidden; }
+.tk-view { position: relative; height: 536px; margin: 0 -10px; padding: 8px 10px; overflow: hidden; }
+/* More above or below: the panel's own colour fades over that edge. */
+.tk-view:before, .tk-view:after { content: ''; position: absolute; left: 0; right: 0; z-index: 1; height: 110px; pointer-events: none; opacity: 0; -webkit-transition: opacity .2s; transition: opacity .2s; }
+.tk-view:before { top: 0; background: -webkit-linear-gradient(#1c1c20, rgba(28, 28, 32, 0)); background: linear-gradient(#1c1c20, rgba(28, 28, 32, 0)); }
+.tk-view:after { bottom: 0; background: -webkit-linear-gradient(rgba(28, 28, 32, 0), #1c1c20); background: linear-gradient(rgba(28, 28, 32, 0), #1c1c20); }
+.tk-view.is-up:before, .tk-view.is-down:after { opacity: 1; }
 .tk-list { -webkit-transition: -webkit-transform .2s cubic-bezier(.2, .8, .2, 1); transition: transform .2s cubic-bezier(.2, .8, .2, 1); }
 .tk-o { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; width: 100%; height: 96px; margin-bottom: 8px; padding: 0 22px; border: 0; border-radius: 20px; outline: none; background: transparent; color: #fff; font-family: inherit; font-size: 29px; font-weight: 600; text-align: left; cursor: pointer; -webkit-transition: -webkit-transform .2s cubic-bezier(.2, .8, .2, 1); transition: transform .2s cubic-bezier(.2, .8, .2, 1); }
 .tk-o.f { background: #fff; color: #000; box-shadow: 0 0 0 3px #000, 0 0 0 7px #a6d2ff; -webkit-transform: scale(1.03); transform: scale(1.03); }
@@ -296,7 +306,7 @@ body:after { content: ''; position: absolute; left: 0; top: 0; width: 100%; heig
   .spin:before, .spin i, .spin i:before, .spin i:after { -webkit-animation: none; animation: none; }
   .pz.gone { display: none; -webkit-animation: none; animation: none; }
   .ov .b.f, .up .b.f, .stl .b.f, .tk-o.f { -webkit-transform: none; transform: none; }
-  .tk-o, .tk-list { -webkit-transition: none; transition: none; }
+  .tk-o, .tk-list, .tk-view:before, .tk-view:after { -webkit-transition: none; transition: none; }
   .tk, .tk.is-in, .tk.is-out { -webkit-transform: none; transform: none; -webkit-transition: none; transition: none; }
   .spin--mark, .in .mid > .spin--mark, .mark path, .a1, .a2 { animation: none; }
 }

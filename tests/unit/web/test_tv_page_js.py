@@ -104,7 +104,7 @@ def test_a_tv_that_asked_for_too_many_codes_waits_as_long_as_it_is_told() -> Non
 
 def test_an_unpaired_tv_stops_the_film_and_keeps_nothing() -> None:
     out = _run("unpairedElsewhere")
-    assert "Signed out" in out["said"]
+    assert "This TV was unpaired" in out["said"]
     assert (out["src"], out["store"]) == (None, {})
 
 
@@ -113,7 +113,7 @@ def test_a_refused_tv_is_signed_out_only_where_its_code_is_gone_too() -> None:
     assert "is ready" in out["back"]
     # the code may have been entered, and its pairing not yet be stored
     assert "482 916" in out["said"] and "Connected to tobias" in out["late"]
-    assert "Signed out" in out["gone"] and out["store"] == {}
+    assert "This TV was unpaired" in out["gone"] and out["store"] == {}
 
 
 def test_a_tv_someone_joins_keeps_its_token_and_its_film_and_says_who_can_play() -> None:
@@ -609,10 +609,11 @@ def test_ok_and_back_cancel_the_countdown_and_play_now_is_a_move_away(how: str, 
     assert _run("upnextKeys", how)["asks"] == [asked]
 
 
-def test_the_countdown_says_press_to_cancel_once_and_ticks_only_its_number() -> None:
+def test_the_countdown_says_its_seconds_once_and_ticks_only_its_number() -> None:
     out = _run("upnextKeys", "wait")
-    assert "Next episode in 9 · Press to cancel" in out["line"].replace("&middot;", "·")
-    assert "Next episode in 9 seconds. Press to cancel." in out["line"]
+    # Seen, then heard: nothing more is asked of anyone, who need only wait.
+    assert "Next episode in 9 Next episode in 9 seconds. S1" in out["line"]
+    assert "Press" not in out["line"]
     assert (out["written"], out["count"], out["drain"]) == (0, "7", "9s")
 
 
