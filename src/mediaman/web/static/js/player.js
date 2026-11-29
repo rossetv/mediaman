@@ -4166,6 +4166,7 @@
     override = null;
     rows = TV_ROWS;
     away = { way: way, play: elsewhere };
+    awayBefore = data.previous || null;
     good = streamChoice = choice();
     starting = false;
     streamId = stream.stream_id;
@@ -4193,19 +4194,21 @@
     if (plays) onPlaying();
   }
 
+  var awayBefore = null; // the episode before, as the Chromecast's stream answer named it
   function keepWith() {
     if (!away.play.keep) return;
     var after = next && /^\/watch\/play\/([0-9]+)/.exec(next.href);
     away.play.keep({
       quality: quality, subtitle: subtitle, played_s: Math.round(playedS),
       given: given, markers: markers, chapters: chapters, next: after ? { rating_key: after[1], label: next.label } : null,
-      auto_skip: autoSkip,
+      previous: awayBefore, auto_skip: autoSkip,
     });
   }
 
   /* Another stream of the same play: a new choice, the next episode, one that ended. */
   function loadAway(data) {
     var gen = generation;
+    awayBefore = data.previous || null;
     if (aimS !== null) pendingStart = aimS;
     dropAim();
     var stream = streamOf(data, pendingStart, !wantPlaying);
