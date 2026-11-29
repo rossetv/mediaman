@@ -2667,9 +2667,7 @@ def test_segments_other_than_ts_pass_through_unlevelled(levelling, leveller, nam
     assert leveller.calls == []
 
 
-def test_a_failed_levelling_serves_plex_bytes_and_the_stream_plays_on_unlevelled(
-    levelling, leveller, caplog
-):
+def test_a_failed_levelling_serves_plex_bytes_for_that_segment_only(levelling, leveller, caplog):
     stream_id = _start(levelling, level=True)
     leveller.fails = True
 
@@ -2678,14 +2676,42 @@ def test_a_failed_levelling_serves_plex_bytes_and_the_stream_plays_on_unlevelled
         leveller.fails = False
         later, _ = _segment(levelling, stream_id, "alice", "00001.ts")
 
-    assert (body, later) == (b"segment 00000.ts", b"segment 00001.ts")
-    assert len(leveller.calls) == 1
-    assert levelling.get(stream_id, "alice").loud == "failed"
-    assert levelling.peek(stream_id, "alice").loud == "failed"
+    assert (body, later) == (b"segment 00000.ts", b"levelled segment 00001.ts")
+    assert levelling.get(stream_id, "alice").loud == "on"
     said = [r.getMessage() for r in caplog.records if "levelling" in r.getMessage()]
     assert len(said) == 1
     assert "exit" in said[0] and "234" in said[0]
     assert TOKEN not in said[0] and "plex.test" not in said[0] and "/" not in said[0]
+
+
+def test_three_levellings_failing_in_a_row_leave_the_stream_unlevelled(
+    levelling, leveller, caplog
+):
+    stream_id = _start(levelling, level=True)
+    leveller.fails = True
+
+    with caplog.at_level(logging.WARNING):
+        for number in range(3):
+            _segment(levelling, stream_id, "alice", f"0000{number}.ts")
+        leveller.fails = False
+        later, _ = _segment(levelling, stream_id, "alice", "00003.ts")
+
+    assert later == b"segment 00003.ts"
+    assert len(leveller.calls) == 3
+    assert levelling.get(stream_id, "alice").loud == "failed"
+    assert levelling.peek(stream_id, "alice").loud == "failed"
+    # one line for the kind of failure, one for the stream giving up
+    assert sum("levelling" in r.getMessage() for r in caplog.records) == 2
+
+
+def test_a_levelling_that_works_starts_the_count_of_failures_again(levelling, leveller):
+    stream_id = _start(levelling, level=True)
+
+    for number, fails in enumerate([True, True, False, True, True]):
+        leveller.fails = fails
+        _segment(levelling, stream_id, "alice", f"0000{number}.ts")
+
+    assert levelling.get(stream_id, "alice").loud == "on"
 
 
 def test_two_levellings_failing_at_once_are_logged_once(levelling, leveller, caplog):
@@ -2721,10 +2747,13 @@ def test_a_stream_whose_segments_are_not_ts_cannot_be_levelled(levelling, plex, 
     assert leveller.calls == []
 
 
-def test_without_a_leveller_a_levelled_start_is_unavailable(manager):
+def test_without_a_leveller_a_levelled_start_is_unavailable(manager, plex):
     stream_id = _start(manager, level=True)
 
     assert manager.peek(stream_id, "alice").loud == "unavailable"
+    # nothing would level it, so Plex keeps its own audio (5.1 stays 5.1)
+    params = plex.calls_to("decision")[-1]["params"]
+    assert not any(name in params for name in _AUDIO_PARAMS)
     assert _segment(manager, stream_id, "alice", "00000.ts")[0] == b"segment 00000.ts"
 
 
