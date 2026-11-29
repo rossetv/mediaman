@@ -46,6 +46,7 @@ from mediaman.web.auth.session_store import (
 )
 from mediaman.web.auth.session_store._writes import _cleanup_expired_with_commit
 from mediaman.web.middleware import viewer_guard
+from mediaman.web.repository import track_choices
 from mediaman.web.routes import auth as auth_routes
 from mediaman.web.routes import cast
 from mediaman.web.routes.auth import router as auth_router
@@ -662,6 +663,15 @@ def test_a_start_beaten_by_a_later_one_is_told_so(alice, plex):
     assert "url" not in resp.json()
 
 
+# Without a leveller, as here, a levelled stream is one that cannot be levelled.
+@pytest.mark.parametrize(("on", "loud"), [(False, "off"), (True, "unavailable")])
+def test_a_cast_says_whether_its_stream_reduces_loud_sounds(alice, conn, on, loud):
+    track_choices.set_reduces_loud(conn, "alice", on)
+    started = _cast(alice)
+    stream = plex_stream.get_stream_manager().peek(started["stream_id"], "alice")
+    assert (started["loud"], stream.loud) == (loud, loud)
+
+
 def test_the_stream_is_asked_of_plex_in_a_form_any_tv_plays(alice, plex):
     _cast(alice)
     params = plex.decision()
@@ -1149,6 +1159,17 @@ def test_a_cast_goes_on_after_a_restart_with_the_same_title_quality_and_tracks(
     assert (params["subtitles"], params["videoResolution"]) == ("burn", "1280x720")
     assert "X-Plex-Client-Profile-Extra" in params
     assert _ticket(url) not in "\n".join(conn.iterdump())
+
+
+def test_a_cast_that_goes_on_after_a_restart_reduces_loud_sounds_as_its_person_now_asks(
+    alice, tv, conn, clock, kept, monkeypatch
+):
+    url = _cast(alice)["url"]
+    track_choices.set_reduces_loud(conn, "alice", True)
+    _restart(monkeypatch, clock)
+    assert tv.get(_segment_url(url)).status_code == 200
+    held = tickets.get_ticket_store().read(_ticket(url))
+    assert plex_stream.get_stream_manager().peek(held.stream_id, "alice").loud == "unavailable"
 
 
 def test_a_cast_goes_on_after_more_than_one_restart(alice, tv, clock, kept, monkeypatch):

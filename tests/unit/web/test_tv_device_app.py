@@ -11,6 +11,7 @@ import logging
 import defusedxml.ElementTree as ET
 import pytest
 from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
 
 from mediaman.services.infra import disk_cache
 from mediaman.services.media_meta.plex_watch import PlexWatch
@@ -526,6 +527,35 @@ def test_the_tv_sets_the_chosen_persons_playback_settings(tv, home, conn):
     assert resp.json() == {"ok": True, "auto_skip": False, "reduce_loud": False}
     assert track_choices.skips_on_tv(conn, "amy") is False
     assert tv.post("settings", {"auto_skip": "no"}).status_code == 422
+
+
+def test_reduce_loud_sounds_changed_on_the_tv_starts_what_plays_again_only_when_it_changes(
+    tv, home
+):
+    tv.post("play", {"rating_key": "101"})
+    was = tv.poll("playing", 300)["play"]["play_id"]
+    tv.post("settings", {"reduce_loud": False})
+    assert tv.poll()["play"]["play_id"] == was
+    tv.post("settings", {"reduce_loud": True})
+    play = tv.poll()["play"]
+    # No leveller here: a levelled stream is one that cannot be levelled.
+    assert (play["play_id"] != was, play["start_s"], play["loud"]) == (True, 300, "unavailable")
+
+
+def test_reduce_loud_sounds_changed_on_the_tv_answers_before_what_plays_starts_again(
+    tv, home, conn, monkeypatch
+):
+    def restart_breaks(request, username):
+        raise RuntimeError("restart")
+
+    monkeypatch.setattr(tv_routes, "restart_for_loud", restart_breaks)
+    # A restart that fails within the request turns the answer into a 500.
+    tv.client = TestClient(tv.client.app, raise_server_exceptions=False)
+
+    resp = tv.post("settings", {"reduce_loud": True})
+
+    assert resp.status_code == 200
+    assert resp.json()["reduce_loud"] is True
 
 
 def test_an_empty_settings_post_changes_nothing_and_returns_the_current_values(tv, home, conn):

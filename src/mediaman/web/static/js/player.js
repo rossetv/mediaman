@@ -9,21 +9,23 @@
  *
  * Requests:
  *   POST /api/watch/stream            {rating_key, quality, page, asked_s, airplay?} → {stream_id,
- *                                     playlist, airplay, quality, qualities, previews, markers, chapters}
+ *                                     playlist, airplay, quality, qualities, previews, markers, chapters,
+ *                                     loud}
  *   GET  <playlist> and its segments  (made by hls.js; by an AirPlay TV, with the airplay address)
  *   GET  /api/watch/stream/<id>/preview/<n>  (a frame for the play bar)
- *   POST /api/watch/progress          {stream_id, position_s, played_s}
+ *   POST /api/watch/progress          {stream_id, position_s, played_s} → {loud}
  *   POST /api/watch/stream/<id>/stop  {position_s, played_s} or nothing to save (a beacon,
  *                                     or a fetch where the next episode waits for it)
  *   POST /api/watch/keep              {media_item_id, days}
  *   POST /api/watch/ratings/ask/<key>  (in the last credits or at the end, the place saved:
  *                                     whether to ask for a rating)
  *   POST /api/cast/stream             {rating_key, quality, audio, subtitle, page, asked_s} → {stream_id,
- *                                     url, audio, subtitle, audio_tracks, subtitle_tracks} (a stream for a
- *                                     TV; watch/play-on.js)
+ *                                     url, audio, subtitle, audio_tracks, subtitle_tracks, loud} (a stream
+ *                                     for a TV; watch/play-on.js)
  *   GET  /api/watch/tracks/<key>      (whether a choice of tracks is kept for the title, and the defaults,
  *                                     with reduce_loud)
- *   PUT  /api/account/playback        {reduce_loud} (Reduce loud sounds, kept for the person; watch/loudness.js)
+ *   PUT  /api/account/playback        {reduce_loud} (Reduce loud sounds, kept for the person; the server
+ *                                     levels the sound of each stream started after)
  *   PUT  /api/watch/tracks/<key>      {audio} or {subtitle} (kept for the title; the stream starts again
  *                                     with it), DELETE for the person's defaults again
  *   GET  /api/tvs/<id>, POST /api/tvs/<id>/commands  (what plays on a TV of the person's)
@@ -133,6 +135,8 @@
   /* How long the picture waits before it is said why: a drop, and a busy server or a slow start. */
   var LOST_NOTICE_MS = 300;
   var SLOW_NOTICE_MS = 8000;
+  /* A start that has brought nothing of the video for this long is said to take too long. */
+  var START_SLOW_MS = 30000;
   /* A title that starts sooner than this shows neither its name nor a spinner. */
   var INTRO_AFTER_MS = 300;
   /* The longest a busy server may ask for before it is asked again. */
@@ -178,6 +182,7 @@
   var NOTICE_LOST = 'Connection lost. Trying again…';
   var NOTICE_BUSY = 'The server is busy. Trying again…';
   var NOTICE_STARTING = 'Still starting…';
+  var MSG_START_SLOW = 'This is taking too long to start.';
   var MSG_REPLACED = 'Playing somewhere else.';
   var MSG_NEXT_UNREACHED = "Can't reach the next episode right now.";
   var MSG_OTHER_TAB = 'This is playing on a TV from another tab.';
@@ -709,7 +714,7 @@
     setQuality(value);
     var stopped = shown(els.message) && tryAgain;
     if (same) {
-      if (stopped === retry || stopped === tryLost || stopped === playHere) tryAgain();
+      if (stopped === retry || stopped === startAgain || stopped === tryLost || stopped === playHere) tryAgain();
       return;
     }
     reverts = 0;
@@ -1212,6 +1217,27 @@
     show(els.lost);
   }
 
+  /* The start goes on under the words, and what it brings takes them away; a drop or a busy
+     server says so itself first. */
+  var slowTimer = null;
+  function watchStart() {
+    var gen = generation;
+    clearTimeout(slowTimer);
+    slowTimer = setTimeout(function check() {
+      if (gen !== generation || away || startedAt === null || bytesAt >= startedAt || shown(els.message)) return;
+      if (lost || noneSince !== null) { slowTimer = setTimeout(check, SLOW_NOTICE_MS); return; }
+      showMessage(MSG_START_SLOW, startAgain);
+    }, START_SLOW_MS);
+  }
+
+  function startAgain() { retry(); }
+
+  function startCame() {
+    if (!shown(els.message) || tryAgain !== startAgain) return;
+    hideMessage();
+    setLoading(video.readyState < 3);
+  }
+
   function cameBack() {
     if (!lost) return;
     if (lost.over && lostLong()) return;
@@ -1287,6 +1313,7 @@
     endLost();
     noneSince = null;
     startedAt = Date.now();
+    watchStart();
     dropAim();
     starting = true;
     pendingStart = pos;
@@ -1350,6 +1377,7 @@
           streamChoice = choice();
           takeQualities(data);
           takeTracks(data);
+          heardLoud(data.loud);
           switched(data);
           pickQueued();
           if (away) {
@@ -1542,8 +1570,10 @@
     });
     h.on(Hls.Events.FRAG_LOADED, function () {
       if (h !== hls) return;
+      bytesAt = Date.now();
       taken();
       reached();
+      startCame();
     });
     h.loadSource(playlist);
     h.attachMedia(video);
@@ -1816,8 +1846,9 @@
     if (!body) return streamId ? saving : Promise.resolve(false);
     var id = streamId;
     var before = saving;
-    var mine = MM.api.post('/api/watch/progress', withStream(body)).then(function () {
+    var mine = MM.api.post('/api/watch/progress', withStream(body)).then(function (data) {
       if (id === streamId) savedAs = JSON.stringify(body);
+      if (id === streamId && data) heardLoud(data.loud);
       return true;
     }).catch(function (err) {
       if (err && err.status === 410 && id === streamId) {
@@ -2063,6 +2094,7 @@
     hasPlayed = true;
     anew = null;
     startedAt = null;
+    startCame();
     stopWatching();
     stalled = false;
     if (streamId) {
@@ -4679,39 +4711,31 @@
     loud: pickLoud,
   }) : null;
 
-  /* Reduce loud sounds, where this browser can lead the video's sound through Web Audio. Its
-     sound does not follow the video to another device, so it plays as it comes while it is there.
-     Where it cannot be had, the chooser says so in its place. */
-  var LOUD_UNSAVED = 'Couldn’t keep Reduce loud sounds for next time. It stays as it is here.';
-  var LOUD_ELSEWHERE = 'Reduce loud sounds isn’t available while casting.';
-  var LOUD_NOT_HERE = 'Reduce loud sounds isn’t available on this device.';
-  var loud = MM.loudness ? MM.loudness.create(local, function () { loud = null; showTracks(); }) : null;
+  /* Reduce loud sounds: the server levels the sound of each stream it starts for a person who
+     has it on, so it is the same here, on a TV and on a Chromecast. A change starts the stream
+     again where it is. */
+  var LOUD_UNSAVED = 'Couldn’t change Reduce loud sounds. Try again.';
+  var LOUD_BROKEN = 'Reduce loud sounds isn’t working right now. The sound plays as it comes.';
   var loudOn = false;       // the person's setting
   var loudPicked = false;   // changed on this page, over what the server said
-  var remoteOn = false;     // the video's own Remote Playback
-  if (MM.loudness && local.remote && local.remote.addEventListener) {
-    ['connecting', 'connect', 'disconnect'].forEach(function (name) {
-      local.remote.addEventListener(name, function () {
-        remoteOn = name !== 'disconnect';
-        if (loud) loud.dry(remoteOn);
-        showTracks();
-      });
-    });
-  }
+  var loudBroken = false;   // the stream said it could not level its sound, and that was said
 
-  function loudState() {
-    if (!MM.loudness) return null;
-    if (away || remoteOn) return { on: loudOn, note: LOUD_ELSEWHERE };
-    return { on: loudOn, note: loud ? null : LOUD_NOT_HERE };
-  }
+  function loudState() { return { on: loudOn }; }
 
-  /* Inside the press, which the context needs to start. */
   function pickLoud(on) {
+    var was = loudOn;
     loudOn = on;
     loudPicked = true;
-    if (loud) loud.set(on);
     showTracks();
-    MM.api.put('/api/account/playback', { reduce_loud: on }).catch(function () {
+    MM.api.put('/api/account/playback', { reduce_loud: on }).then(function () {
+      /* A TV of mediaman's is started again by the server; with no stream, the next reads it. */
+      if (onTv() || !streamId && !starting) return;
+      pressedPlay();
+      trackHold = !away;
+      restartStream(true);
+    }, function () {
+      loudOn = was;
+      showTracks();
       if (window.UIFeedback) window.UIFeedback.error(LOUD_UNSAVED);
     });
   }
@@ -4719,8 +4743,14 @@
   function takeLoud(defaults) {
     if (loudPicked || !defaults || typeof defaults.reduce_loud !== 'boolean') return;
     loudOn = defaults.reduce_loud;
-    /* Before any press the context waits, and the video plays as it comes until one. */
-    if (loud && (loudOn || loud.on())) loud.set(loudOn);
+  }
+
+  /* What a start or a save says of the stream's sound; said once while it stays so. */
+  function heardLoud(state) {
+    if (typeof state !== 'string') return;
+    var broken = state === 'unavailable' || state === 'failed';
+    if (broken && !loudBroken && window.UIFeedback) window.UIFeedback.toast(LOUD_BROKEN, { variant: 'info' });
+    loudBroken = broken;
   }
 
   function tracksUrl(key) { return '/api/watch/tracks/' + encodeURIComponent(key); }

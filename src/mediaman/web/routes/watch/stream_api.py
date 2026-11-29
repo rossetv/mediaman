@@ -405,6 +405,7 @@ def _start(
                 # Plex was asked about the title first, and that may have taken long.
                 asked_ago=body.asked_s + manager.now() - began,
                 tracks=Tracks(chosen.audio, chosen.subtitle, seen),
+                level=track_choices.reduces_loud(conn, username),
             )
 
         try:
@@ -426,10 +427,12 @@ def _start(
         with contextlib.suppress(StreamGone):
             manager.end(stream_id, username)
         return respond_err("not_authenticated", status=401)
+    loud = "off"
     with contextlib.suppress(StreamGone):
-        playing = manager.peek(stream_id, username).quality
-        if playing != quality:
-            quality, rows = playing, without_original(rows)
+        playing = manager.peek(stream_id, username)
+        loud = playing.loud
+        if playing.quality != quality:
+            quality, rows = playing.quality, without_original(rows)
     airplay = None
     if body.airplay:
         # Bound to this one stream and this session: it ends with either, as a Cast's does. The
@@ -449,6 +452,7 @@ def _start(
             "subtitle": pick.subtitle,
             "audio_tracks": audio,
             "subtitle_tracks": subtitles,
+            "loud": loud,
             "markers": [asdict(m) for m in item.markers],
             "chapters": [asdict(c) for c in item.chapters],
             "previews": {"interval_s": PREVIEW_INTERVAL_S, "count": item.preview_count}
@@ -648,4 +652,5 @@ def save_watch_progress(
             stream = get_stream_manager().reaped(body.stream_id, username)
             _save(stream, username, body.position_s, body.played_s)
         return _gone_answer(exc)
-    return respond_ok({"watched": _save(stream, username, body.position_s, body.played_s)})
+    watched = _save(stream, username, body.position_s, body.played_s)
+    return respond_ok({"watched": watched, "loud": stream.loud})
