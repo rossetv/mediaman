@@ -84,8 +84,7 @@ def test_a_signed_in_person_is_told_the_home_address_to_open_on_the_tv(app, conn
 def test_the_tvs_page_loads_nothing_but_its_own_files(app):
     page = TestClient(app).get("/tv").text
     assert "https://" not in page
-    # The sound evened out where loud is chosen, then the page itself, which uses it, then the
-    # TV app over it, its shell first.
+    # The page itself, then the TV app over it, its shell first.
     app_files = [
         "api",
         "focus",
@@ -101,11 +100,10 @@ def test_the_tvs_page_loads_nothing_but_its_own_files(app):
         "settings",
     ]
     assert re.findall(r'<script src="([^"?]+)', page) == [
-        "/static/js/watch/loudness.js",
         "/static/js/tv.js",
         *(f"/static/js/tv/{name}.js" for name in app_files),
     ]
-    assert page.count("<script") == 14
+    assert page.count("<script") == 13
     assert page.count("<link") == 10
     assert all(
         href.startswith("/static/") for href in re.findall(r'<link [^>]*href="([^"]+)', page)

@@ -25,32 +25,23 @@ def _run(scenario: str, *args: str):
 def test_what_the_tv_runs_is_es5() -> None:
     assert _run("es5") == {
         "js/tv.js": "ES5",
-        "js/watch/loudness.js": "ES5",
         "vendor/hls/hls.min.js": "ES5",
         "let": "refused",
     }
 
 
-def test_reduce_loud_sounds_follows_whoever_started_each_title_on_the_tv() -> None:
-    compressed, as_it_comes = {"dry": 0, "compressed": 1}, {"dry": 1, "compressed": 0}
-    on = _run("loud", "chromium", "on")
-    assert (on["first"], on["next"], on["contexts"]) == (compressed, as_it_comes, 1)
-    off = _run("loud", "chromium", "off")
-    # Nothing is led through Web Audio for someone who never chose it.
-    assert (off["first"], off["next"]) == ("as it comes", compressed)
-    # WebKit's video goes silent once led through Web Audio: there it is left alone.
-    assert _run("loud", "apple", "on") == {
-        "first": "as it comes",
-        "next": "as it comes",
-        "contexts": 0,
+@pytest.mark.parametrize("state", ["unavailable", "failed"])
+def test_the_tv_says_once_that_reduce_loud_sounds_is_not_working(state) -> None:
+    out = _run("loudBroken", state)
+    assert out["whileNull"] == 0
+    assert out["first"] == {
+        "shown": True,
+        "text": "Reduce loud sounds isn’t working right now. The sound plays as it comes.",
     }
-
-
-def test_the_remotes_first_key_starts_reduce_loud_sounds_without_a_word() -> None:
-    out = _run("loudKey")
-    assert out["before"] == "as it comes"
-    assert out["after"] == {"dry": 0, "compressed": 1}
-    assert not re.search(r"sound|audio|loud", out["saidBefore"] + out["saidAfter"], re.I)
+    # Each poll says it again; the TV does not.
+    assert out["polled"] == 1
+    # Levelled again, then not, it is news once more.
+    assert out["again"] == 2
 
 
 def test_the_tv_uses_nothing_its_old_browser_lacks() -> None:

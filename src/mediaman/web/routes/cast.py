@@ -44,6 +44,7 @@ from mediaman.services.media_meta.plex_watch import PlexError, PlexItemNotFound,
 from mediaman.services.rate_limit import RateLimiter, get_client_ip
 from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.auth.middleware import get_current_user
+from mediaman.web.repository import track_choices
 from mediaman.web.repository.tv import is_paired
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.poster import _serve_poster
@@ -163,6 +164,7 @@ def _start(
                 page=body.page,
                 asked_ago=body.asked_s + manager.now() - began,
                 tv=TvTracks(audio=chosen.audio, subtitle=chosen.subtitle, seen=seen),
+                level=track_choices.reduces_loud(conn, username),
             )
 
         started = pick
@@ -200,6 +202,7 @@ def _start(
         if ticket is None:
             raise StreamGone("stream is gone")
         manager.allow(stream_id, username, partial(_holds, token))
+        loud = manager.peek(stream_id, username).loud
         # After `allow`, so that the reaper sees what ends the session from here on. Here the
         # session must not have run out; later, only its being ended stops the stream.
         if check and not (session_lasts(get_db(), session_hash) and _is_good(ticket)):
@@ -221,6 +224,7 @@ def _start(
             "subtitle": pick.subtitle,
             "audio_tracks": audio,
             "subtitle_tracks": subtitles,
+            "loud": loud,
             "markers": [asdict(m) for m in item.markers],
             "chapters": [asdict(c) for c in item.chapters],
             "previous": previous_of(plex, item),
@@ -409,6 +413,7 @@ def _start_again(request: Request, user: str, recipe: Recipe) -> str | None:
         return None
     manager = get_stream_manager()
     chosen = Pick(recipe.audio, recipe.subtitle)
+    level = track_choices.reduces_loud(conn, user)
     # Asked for before any page, so that a page that plays the title meanwhile keeps it.
     try:
         return manager.start(
@@ -420,6 +425,7 @@ def _start_again(request: Request, user: str, recipe: Recipe) -> str | None:
             tv=TvTracks(audio=chosen.audio, subtitle=chosen.subtitle),
             page="",
             asked_ago=math.inf,
+            level=level,
         )
     except TrackUnavailable:
         # What Plex selects plays rather than nothing.
@@ -433,6 +439,7 @@ def _start_again(request: Request, user: str, recipe: Recipe) -> str | None:
             tv=TvTracks(),
             page="",
             asked_ago=math.inf,
+            level=level,
         )
 
 

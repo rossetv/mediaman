@@ -3,7 +3,7 @@
  * remote's keys. Talks to /api/tv/device with the TV's token alone; no session, no account.
  *
  * ES5 and XMLHttpRequest only: the browsers of TVs from 2016 run it, so nothing of the app's
- * other scripts is used but watch/loudness.js, ES5 too, and nothing is loaded from elsewhere.
+ * other scripts is used, and nothing is loaded from elsewhere.
  */
 (function () {
   'use strict';
@@ -712,7 +712,7 @@
       skipped = {};
       upCard = null;
       goingBack = null;
-      if (loud && (next.reduce_loud || loud.on())) loud.set(Boolean(next.reduce_loud));
+      loudSaid = false;
       hook('start', next);
     }
     endsAt = next.upnext_in_s === null || next.upnext_in_s === undefined ? 0 : now() + next.upnext_in_s * 1000;
@@ -726,6 +726,21 @@
       tries += 1;
       ask('again', true);
     }
+    sayLoud();
+  }
+
+  /* Said once, over the film, while its sound stays unlevelled; none is known till it streams.
+     It waits for another note to go, as there is room for one. */
+  function sayLoud() {
+    if (!play) return;
+    var broken = play.loud === 'unavailable' || play.loud === 'failed';
+    if (!broken) {
+      if (play.loud) loudSaid = false;
+      return;
+    }
+    var node = document.getElementById('sk');
+    if (loudSaid || !ready || !node || node.className === 'sk on') return;
+    loudSaid = note(LOUD_BROKEN, undefined, undefined, glyph('audio'));
   }
 
   /* Where to start: a page that was closed and opened again goes on from where it was. */
@@ -805,8 +820,9 @@
   var breaks = 0, reloadDue = false, broken = false, overAt = null;
   var falteredAt = 0;
   var canVolume = null;
-  // Reduce loud sounds, as whoever started what plays chose; none where the browser cannot.
-  var loud = window.MM && window.MM.loudness ? window.MM.loudness.create(video) : null;
+  // Whether the play was told that its sound could not be levelled.
+  var loudSaid = false;
+  var LOUD_BROKEN = 'Reduce loud sounds isn’t working right now. The sound plays as it comes.';
 
   function native() {
     return Boolean(video.canPlayType && (video.canPlayType('application/vnd.apple.mpegurl') || video.canPlayType('application/x-mpegURL')));
@@ -1031,6 +1047,7 @@
       lostChange = null;
       note(said[0], undefined, undefined, said[1] === 'subs' ? subsGlyph() : glyph(said[1]));
     }
+    sayLoud();
     tell();
   }
 

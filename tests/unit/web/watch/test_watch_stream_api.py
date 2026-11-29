@@ -33,6 +33,7 @@ from mediaman.services.media_meta.plex_watch import (
     PlexUnavailable,
     PlexWatch,
 )
+from mediaman.web.repository import track_choices
 from mediaman.web.repository.watch_progress import save_progress, unmark_watched
 from mediaman.web.routes.watch import stream_api
 
@@ -443,7 +444,7 @@ def test_progress_is_saved_for_the_owner_with_item_season_and_duration_from_the_
         json={"stream_id": stream_id, "position_s": 1400, "played_s": 400},
     )
     assert resp.status_code == 200
-    assert resp.json() == {"ok": True, "watched": True}
+    assert resp.json() == {"ok": True, "watched": True, "loud": "off"}
     [row] = _progress_rows(conn)
     assert row["username"] == "alice"
     assert row["rating_key"] == "201"
@@ -534,6 +535,18 @@ def test_progress_accepts_a_beacon_body(alice, conn, content_type):
     assert resp.json()["watched"] is False
     [row] = _progress_rows(conn)
     assert (row["rating_key"], row["media_item_id"], row["position_s"]) == ("101", "101", 60.5)
+
+
+# Without a leveller, as here, a levelled stream is one that cannot be levelled.
+@pytest.mark.parametrize(("on", "loud"), [(False, "off"), (True, "unavailable")])
+def test_the_start_and_each_save_say_whether_the_stream_reduces_loud_sounds(alice, conn, on, loud):
+    track_choices.set_reduces_loud(conn, "alice", on)
+    started = _start(alice).json()
+    saved = alice.post(
+        "/api/watch/progress",
+        json={"stream_id": started["stream_id"], "position_s": 60, "played_s": 60},
+    )
+    assert (started["loud"], saved.json()["loud"]) == (loud, loud)
 
 
 def test_progress_on_another_users_stream_saves_nothing(alice, bob, conn):

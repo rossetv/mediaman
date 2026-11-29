@@ -34,6 +34,37 @@ RUN pip install --no-cache-dir --require-hashes -r requirements.lock \
     && pip install --no-cache-dir --no-deps . \
     && python -m compileall -q /opt/venv
 
+# Stage: ffmpeg — a static ffmpeg with only what "Reduce loud sounds" runs: it
+# levels AAC audio (ADTS) and remuxes MPEG-TS. A distro ffmpeg pulls in
+# hundreds of MB of codec libraries; this binary is a few MB. Source is the
+# official release tarball, pinned by SHA256 (the build fails on a mismatch).
+FROM python:3.12.16-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b AS ffmpeg
+
+ARG FFMPEG_VERSION=7.1.5
+ARG FFMPEG_SHA256=de668509caf9e35e3cd162473441fdb29538c6d96ed080292b3cf9e6fc5d558f
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential ca-certificates curl xz-utils \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+RUN curl -fsSL --retry 3 -o ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" \
+    && echo "${FFMPEG_SHA256}  ffmpeg.tar.xz" | sha256sum -c - \
+    && tar -xJf ffmpeg.tar.xz --strip-components=1 \
+    && ./configure \
+        --disable-everything --disable-autodetect --disable-network \
+        --disable-doc --disable-debug --disable-ffplay --disable-ffprobe \
+        --disable-avdevice --disable-swscale --disable-x86asm \
+        --enable-static --disable-shared \
+        --enable-protocol=pipe,file \
+        --enable-demuxer=aac,mpegts --enable-muxer=adts,mpegts \
+        --enable-decoder=aac --enable-encoder=aac \
+        --enable-parser=aac,h264,hevc \
+        --enable-bsf=aac_adtstoasc,h264_mp4toannexb,hevc_mp4toannexb,extract_extradata \
+        --enable-filter=acompressor,alimiter,aresample,aformat,anull,abuffer,abuffersink,buffer,buffersink,format,null,copy \
+    && make -j"$(nproc)" \
+    && strip ffmpeg \
+    && install -m 0755 ffmpeg /usr/local/bin/ffmpeg
+
 # Stage 2: Production — lean image; no build tools, no test deps.
 # Same digest as the builder stage — both must match for reproducible builds.
 FROM python:3.12.16-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
@@ -52,7 +83,25 @@ RUN groupadd --gid 1000 mediaman \
 WORKDIR /app
 
 COPY --from=builder /opt/venv /opt/venv
+# ffmpeg levels the sound server-side for the "Reduce loud sounds" option.
+COPY --from=ffmpeg /usr/local/bin/ffmpeg /usr/local/bin/ffmpeg
+# A wrong configure fails the image build here, not at the first playback.
+RUN ffmpeg -hide_banner -encoders | grep -qw aac \
+    && ffmpeg -hide_banner -muxers | grep -qw adts \
+    && ffmpeg -hide_banner -muxers | grep -qw mpegts \
+    && ffmpeg -hide_banner -filters | grep -qw acompressor \
+    && ffmpeg -hide_banner -filters | grep -qw alimiter \
+    && ffmpeg -hide_banner -filters | grep -qw aresample
 ENV PATH="/opt/venv/bin:$PATH"
+# The app's own leveller, with its exact ffmpeg arguments, levels two real segments (the second
+# warmed up by the first), or the build fails.
+RUN --mount=type=bind,source=tests/fixtures/level,target=/tmp/level \
+    python -c "import pathlib, sys; \
+from mediaman.services.media_meta.plex_level import find_leveller; \
+leveller = find_leveller() or sys.exit('no working ffmpeg'); \
+first, second = (pathlib.Path('/tmp/level', n).read_bytes() for n in ('00000.ts', '00001.ts')); \
+out = leveller.level(second, leveller.level(first).tail); \
+print('levelled two segments, the second', len(second), '->', len(out.data), 'bytes')"
 
 RUN mkdir -p /data && chown mediaman:mediaman /data
 VOLUME /data

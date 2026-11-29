@@ -23,7 +23,7 @@ from functools import partial
 from hashlib import sha256
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Path, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Path, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictBool, ValidationError
 from starlette.responses import Response
@@ -355,6 +355,19 @@ def leave_every_tv(request: Request, username: str) -> None:
             _unpair(request, held, actor=username)
 
 
+def restart_for_loud(request: Request, username: str) -> None:
+    """Start again, from where it is, what *username* plays on each of their TVs, so that it
+    plays as their Reduce loud sounds now says; someone else's play is left as it is."""
+    players = get_players()
+    for held in repo.owned(get_db(), username):
+        play = players.to_resume(held.token_hash or "")
+        if play is None or play.user != username:
+            continue
+        done = _change_play(request, held, play.id, lambda was: was.choice, asker=username)
+        if isinstance(done, Response):
+            logger.info("tv %d: Reduce loud sounds could not restart what plays", held.id)
+
+
 # Why a person is no longer one of a TV's people: an admin removed them, they left, or their
 # password changed.
 _REMOVALS = ("removed", "left", "account")
@@ -413,6 +426,8 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
     if play is None and report is not None and _server_resume(request, held, report):
         play, commands = players.poll(key, ack=body.ack, active=False, report=None)
     _note_resume(players, key)
+    if play is not None:
+        play["loud"] = _loud_of(players, key, play["play_id"])
     searching, typed = players.search(key)
     waits = "playing" if play is not None else "searching" if searching else "idle"
     return respond_ok(
@@ -444,6 +459,17 @@ def _note_resume(players: Players, key: str) -> None:
     # A change still starting keeps, in its record, the tracks that last played.
     if noted is not None and noted.stream_id is not None:
         repo.note_resume(get_db(), key, noted.id, _resume_state(players, noted))
+
+
+def _loud_of(players: Players, key: str, play_id: str) -> str | None:
+    """Reduce loud sounds of the play's stream, as ``StreamInfo.loud``; None while it has none."""
+    playing = players.stream(key)
+    if playing is None or playing[0] != play_id:
+        return None
+    try:
+        return get_stream_manager().peek(playing[1], playing[2]).loud
+    except StreamGone:
+        return None
 
 
 def _viewer_of(held: repo.Tv) -> dict[str, Any] | None:
@@ -1869,7 +1895,9 @@ def device_tracks(request: Request, viewer: _DeviceViewer, body: _TracksBody) ->
 
 
 @router.post("/api/tv/device/settings")
-def device_settings(viewer: _DeviceViewer, body: _SettingsBody) -> Response:
+def device_settings(
+    request: Request, viewer: _DeviceViewer, body: _SettingsBody, after: BackgroundTasks
+) -> Response:
     """The chosen person's TV playback settings; a field left out stays as it is."""
     if isinstance(viewer, Response):
         return viewer
@@ -1879,8 +1907,12 @@ def device_settings(viewer: _DeviceViewer, body: _SettingsBody) -> Response:
     conn = get_db()
     if body.auto_skip is not None:
         track_choices.set_skips_on_tv(conn, viewer.username, body.auto_skip)
-    if body.reduce_loud is not None:
+    if body.reduce_loud is not None and body.reduce_loud != track_choices.reduces_loud(
+        conn, viewer.username
+    ):
         track_choices.set_reduces_loud(conn, viewer.username, body.reduce_loud)
+        # Starting new Plex sessions takes a while; the answer does not wait for them.
+        after.add_task(restart_for_loud, request, viewer.username)
     return respond_ok(
         {
             "auto_skip": track_choices.skips_on_tv(conn, viewer.username),

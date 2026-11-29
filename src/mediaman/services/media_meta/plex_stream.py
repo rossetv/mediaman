@@ -28,9 +28,10 @@ import re
 import secrets
 import socket
 import sqlite3
+import subprocess
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
 from urllib.parse import urlsplit
@@ -51,6 +52,7 @@ from mediaman.services.infra.http.streaming import (
     _SizeCapExceeded,
 )
 from mediaman.services.media_meta import held_selections
+from mediaman.services.media_meta.plex_level import Leveller
 from mediaman.services.media_meta.plex_quality import ORIGINAL, QUALITY_PRESETS
 from mediaman.services.media_meta.plex_watch import (
     _RATING_KEY_RE,
@@ -88,6 +90,13 @@ REAP_PING_BUDGET_SECONDS = 60.0
 SHUTDOWN_BUDGET_SECONDS = 5.0
 _SEGMENT_MAX_BYTES = 32 * 1024 * 1024
 _PLAYLIST_MAX_BYTES = 4 * 1024 * 1024
+#: How long a segment read waits for the segment before it to be levelled, to warm up from it.
+WARM_UP_WAIT_SECONDS = 2.0
+# Enough for each of a TV's reads at once to find the segment before it.
+_TAILS_KEPT = 4
+#: Levellings failing in a row before a stream plays on unlevelled; one alone (a timeout under
+#: load) costs only its own segment.
+LEVEL_FAILURES_ALLOWED = 3
 
 # How long after a user last touched an item a new stream of it still counts as the same viewing,
 # so the time the player has already played carries over a restart, even after a long pause.
@@ -167,6 +176,11 @@ _TV_PROFILE = "+".join(
         "add-limitation(scope=videoAudioCodec&scopeName=aac&type=upperBound"
         "&name=audio.channels&value=2&isRequired=true)",
     ]
+)
+# Only AAC audio can be levelled.
+_AAC_PROFILE = (
+    "add-transcode-target-audio-codec(type=videoProfile&context=streaming"
+    "&protocol=hls&audioCodec=aac)"
 )
 # Decision codes: 2000 "neither direct play nor conversion is available", 2003 "file is
 # unplayable". 2001 (not enough bandwidth) and 2002 (too many streams) can pass, so a 2000 that
@@ -259,6 +273,8 @@ class StreamInfo:
     saved_position_s: float | None = None
     #: Place of its start among all starts.
     order: int = 0
+    #: Reduce loud sounds: "off", "on", "failed" (for the rest of the stream) or "unavailable".
+    loud: str = "off"
 
 
 @dataclass(frozen=True)
@@ -303,12 +319,26 @@ class SegmentRead:
         self.unwanted = False
         self._lock = threading.Lock()
         self._socket: socket.socket | None = None
+        self._process: subprocess.Popen[bytes] | None = None
 
     def cancel(self) -> None:
         """Say that nobody waits for the segment any more; wakes a thread that waits for Plex."""
         with self._lock:
             self.unwanted = True
             self._hang_up()
+            self._kill()
+
+    def hold_process(self, process: subprocess.Popen[bytes]) -> None:
+        """Let ``cancel`` kill *process*; does so now if the read was cancelled already."""
+        with self._lock:
+            self._process = process
+            if self.unwanted:
+                self._kill()
+
+    def _kill(self) -> None:
+        if self._process is not None:
+            with contextlib.suppress(OSError):
+                self._process.kill()
 
     def hold(self, sock: socket.socket) -> None:
         """Let ``cancel`` hang up *sock*; does so now if the read was cancelled already."""
@@ -462,6 +492,16 @@ class _Stream:
     tv_read: bool = False
     #: Whether a TV may go on reading; asked by the reaper, without the lock.
     allowed: Callable[[], bool] | None = None
+    #: As ``StreamInfo.loud``.
+    loud: str = "off"
+    #: Segment number -> the last audio frames of that segment as levelled, to warm up the next.
+    tails: dict[int, tuple[bytes, ...]] = field(default_factory=dict)
+    #: Numbers of the segments being levelled now.
+    levelling: set[int] = field(default_factory=set)
+    #: Levellings failed since the last that worked.
+    level_failures: int = 0
+    #: Kinds of levelling failure already logged for this stream.
+    level_failures_said: set[str] = field(default_factory=set)
 
     @property
     def item(self) -> tuple[str, str]:
@@ -496,10 +536,13 @@ class StreamManager:
         clock: Callable[[], float] = time.monotonic,
         allowed_hosts: AllowedHosts = None,
         db: Callable[[], sqlite3.Connection] | None = None,
+        leveller: Leveller | None = None,
     ) -> None:
         """*db* keeps Plex's own selections held while a start has others selected, so that
-        a later run puts back what this one could not; without it they are kept in memory."""
+        a later run puts back what this one could not; without it they are kept in memory.
+        Without a *leveller*, Reduce loud sounds is unavailable."""
         self._credentials = credentials
+        self._leveller = leveller
         self._allowed_hosts = allowed_hosts
         self._db = db
         if session is None:
@@ -510,6 +553,8 @@ class StreamManager:
         self._session = session
         self._clock = clock
         self._lock = threading.Lock()
+        # Wakes a segment read waiting for the segment before it to be levelled.
+        self._levelled = threading.Condition(self._lock)
         self._streams: dict[str, _Stream] = {}
         # Plex session ids handed out and not yet stopped, including ones whose Plex session is
         # still opening and so not yet in ``_streams``; the startup tidy must leave them alone.
@@ -607,6 +652,7 @@ class StreamManager:
         asked_ago: float = 0.0,
         tv: TvTracks | None = None,
         tracks: Tracks | None = None,
+        level: bool = False,
     ) -> str:
         """Open a Plex transcode session at offset 0 and return the new stream id.
 
@@ -627,6 +673,7 @@ class StreamManager:
         one already replaced.
         With *tv* the video and audio are converted to what any TV plays. A track *tv* or
         *tracks* names that Plex would not play raises ``TrackUnavailable``.
+        With *level* the loud parts of its audio are made quieter, where that can be done.
         Raises ``ValueError`` for an unknown quality or a malformed rating key, and
         ``TooManyStreams`` when the user, or mediaman as a whole, is at the limit.
         """
@@ -653,7 +700,17 @@ class StreamManager:
             for session_id in dropped.values():
                 self._call_quietly("stop", session_id)
             return self._start_new(
-                creds, user, rating_key, quality, burn_subtitles, info, fallback, order, tv, tracks
+                creds,
+                user,
+                rating_key,
+                quality,
+                burn_subtitles,
+                info,
+                fallback,
+                order,
+                tv,
+                tracks,
+                level,
             )
         finally:
             with self._lock:
@@ -688,6 +745,7 @@ class StreamManager:
         order: int,
         tv: TvTracks | None,
         tracks: Tracks | None,
+        level: bool,
     ) -> str:
         asked = quality
         base, token = creds
@@ -702,7 +760,7 @@ class StreamManager:
             with self._lock:
                 self._issued.add(session_id)
             try:
-                child_path = self._open_session(
+                child_path, levellable = self._open_session(
                     base,
                     token,
                     session_id,
@@ -712,6 +770,7 @@ class StreamManager:
                     deadline,
                     tv,
                     tracks,
+                    level,
                 )
                 break
             except PlexUnavailable as exc:
@@ -770,6 +829,13 @@ class StreamManager:
                         info=dict(info or {}),
                         order=order,
                         tv=tv is not None,
+                        loud=(
+                            "off"
+                            if not level
+                            else "on"
+                            if levellable and self._leveller is not None
+                            else "unavailable"
+                        ),
                     )
         if beaten:
             self._call_quietly("stop", session_id)
@@ -791,7 +857,9 @@ class StreamManager:
         }
         ids = [sid for sid, s in self._streams.items() if s.item == (user, rating_key)]
         self._replaced.update((sid, (now, (user, rating_key), order)) for sid in ids)
-        return {sid: self._streams.pop(sid).session_id for sid in ids}
+        dropped = [self._streams.pop(sid) for sid in ids]
+        self._drop_levelling(dropped)
+        return {sid: s.session_id for sid, s in zip(ids, dropped, strict=True)}
 
     def _make_room(self, user: str, sparing: str | None = None) -> list[_Stream]:
         """Make room for a new stream of *user*'s; the lock must be held.
@@ -890,7 +958,76 @@ class StreamManager:
             )
         finally:
             _reading.read = None
+        if name.endswith(".ts"):
+            body = self._level(stream, read, int(name[:-3]), body)
         return body, content_type
+
+    def _level(self, stream: _Stream, read: SegmentRead, number: int, body: bytes) -> bytes:
+        """Segment *number* of *stream*, *body* as Plex sent it, levelled where the stream is.
+
+        The end of the segment before warms the levelling up, if it was levelled lately: one
+        being levelled now is waited for a while. A failure gives Plex's own bytes for that
+        segment; after ``LEVEL_FAILURES_ALLOWED`` in a row the stream plays on unlevelled.
+        """
+        with self._levelled:
+            if stream.loud != "on" or self._leveller is None:
+                return body
+            self._levelled.wait_for(
+                lambda: number - 1 not in stream.levelling, timeout=WARM_UP_WAIT_SECONDS
+            )
+            if self._streams.get(read.stream_id) is not stream:
+                raise StreamGone("stream is gone")
+            if stream.loud != "on":
+                return body
+            warm_up = stream.tails.get(number - 1, ())
+            stream.levelling.add(number)
+        try:
+            levelled = self._leveller.level(body, warm_up, read.hold_process)
+        except Exception as exc:
+            if read.unwanted:
+                raise StreamGone("the segment is no longer wanted") from None
+            kind = getattr(exc, "kind", type(exc).__name__)
+            with self._levelled:
+                if stream.loud != "on":
+                    return body
+                stream.level_failures += 1
+                new_kind = kind not in stream.level_failures_said
+                stream.level_failures_said.add(kind)
+                given_up = stream.level_failures >= LEVEL_FAILURES_ALLOWED
+                if given_up:
+                    stream.loud = "failed"
+                    self._drop_levelling([stream])
+            if new_kind:
+                logger.warning(
+                    "plex_stream: levelling a segment failed (%s, exit %s); it plays unlevelled",
+                    kind,
+                    getattr(exc, "code", None),
+                )
+            if given_up:
+                logger.warning(
+                    "plex_stream: levelling failed %d times in a row; the stream plays unlevelled",
+                    LEVEL_FAILURES_ALLOWED,
+                )
+            return body
+        finally:
+            with self._levelled:
+                stream.levelling.discard(number)
+                self._levelled.notify_all()
+        with self._levelled:
+            if stream.loud == "on" and self._streams.get(read.stream_id) is stream:
+                stream.level_failures = 0
+                stream.tails[number] = levelled.tail
+                while len(stream.tails) > _TAILS_KEPT:
+                    del stream.tails[next(iter(stream.tails))]
+        return levelled.data
+
+    def _drop_levelling(self, streams: Iterable[_Stream]) -> None:
+        """Forget what levelling *streams* holds and wake whoever waits on it; the lock must
+        be held."""
+        for stream in streams:
+            stream.tails.clear()
+            stream.levelling.clear()
+        self._levelled.notify_all()
 
     def get(self, stream_id: str, user: str) -> StreamInfo:
         stream = self._touch(stream_id, user)
@@ -908,6 +1045,7 @@ class StreamManager:
             saved_played_s=viewing.saved_played_s if viewing else 0.0,
             saved_position_s=viewing.saved_position_s if viewing else None,
             order=stream.order,
+            loud=stream.loud,
         )
 
     def note_saved(self, user: str, stream: StreamInfo, position_s: float, played_s: float) -> None:
@@ -1046,6 +1184,7 @@ class StreamManager:
             if stream is None or stream.user != user:
                 raise StreamGone("stream is gone")
             del self._streams[stream_id]
+            self._drop_levelling([stream])
             viewing = self._viewings.get(stream.item)
             if viewing is not None:
                 viewing.asked = float("-inf")
@@ -1067,6 +1206,7 @@ class StreamManager:
         start of one plays.
         """
         ended = {sid: self._streams.pop(sid) for sid in ids}
+        self._drop_levelling(ended.values())
         for stream in ended.values():
             viewing = self._viewings.get(stream.item)
             if viewing is not None:
@@ -1111,6 +1251,7 @@ class StreamManager:
         """Stop every live stream on Plex, waiting at most *budget* seconds in all."""
         with self._lock:
             sessions = [s.session_id for s in self._streams.values()]
+            self._drop_levelling(self._streams.values())
             self._streams.clear()
         threads = [
             threading.Thread(target=self._call_quietly, args=("stop", sid), daemon=True)
@@ -1204,9 +1345,20 @@ class StreamManager:
         deadline: float,
         tv: TvTracks | None,
         tracks: Tracks | None = None,
-    ) -> str:
+        level: bool = False,
+    ) -> tuple[str, bool]:
+        """Open the session; return its child playlist's path and whether its segments are
+        ones that can be levelled."""
         chosen = tv or tracks
-        params = _session_params(session_id, rating_key, quality, burn_subtitles, tv, chosen)
+        params = _session_params(
+            session_id,
+            rating_key,
+            quality,
+            burn_subtitles,
+            tv,
+            chosen,
+            level and self._leveller is not None,
+        )
         session_header = {"X-Plex-Session-Identifier": session_id}
         # start.m3u8 answers 400 unless a decision for the same session came first.
         for action in ("decision", "start.m3u8"):
@@ -1248,10 +1400,11 @@ class StreamManager:
         playlist = self._get(
             base, token, child_path, op="playlist", max_bytes=_PLAYLIST_MAX_BYTES, deadline=deadline
         )
+        text = playlist.decode("utf-8", "replace")
         if quality == ORIGINAL:
             # A copied video may be packaged in a way mediaman does not serve: know it now.
-            _rewrite_playlist(playlist.decode("utf-8", "replace"), "")
-        return child_path
+            _rewrite_playlist(text, "")
+        return child_path, _only_ts(text)
 
     @contextlib.contextmanager
     def _tracks_selected(
@@ -1759,6 +1912,7 @@ def _session_params(
     burn_subtitles: bool,
     tv: TvTracks | None = None,
     tracks: Tracks | None = None,
+    level: bool = False,
 ) -> dict[str, str]:
     params = {
         "path": f"/library/metadata/{rating_key}",
@@ -1781,6 +1935,13 @@ def _session_params(
             "directStreamAudio": "0",
             "audioChannelCount": "2",
             "X-Plex-Client-Profile-Extra": _TV_PROFILE,
+        }
+    elif level:
+        # A TV's audio is AAC stereo already; levelling needs it so, with the video still copied.
+        params |= {
+            "directStreamAudio": "0",
+            "audioChannelCount": "2",
+            "X-Plex-Client-Profile-Extra": _AAC_PROFILE,
         }
     if tracks is not None and tracks.audio is not None:
         params["audioStreamID"] = tracks.audio
@@ -1872,6 +2033,17 @@ def _video_copied(body: bytes) -> bool:
     )
 
 
+def _only_ts(playlist: str) -> bool:
+    """Whether a media playlist's segments are all MPEG-TS, with no initialisation section."""
+    lines = [line.strip() for line in playlist.splitlines()]
+    names = [line for line in lines if line and not line.startswith("#")]
+    return (
+        bool(names)
+        and all(n.endswith(".ts") for n in names)
+        and not any(line.startswith("#EXT-X-MAP") for line in lines)
+    )
+
+
 def segment_type(name: str) -> str:
     """The content type of a segment; raises ``ValueError`` for any other file name."""
     if not _SEGMENT_NAME_RE.fullmatch(name):
@@ -1929,10 +2101,11 @@ def init_stream_manager(
     *,
     allowed_hosts: AllowedHosts = None,
     db: Callable[[], sqlite3.Connection] | None = None,
+    leveller: Leveller | None = None,
 ) -> StreamManager:
     """Create the process-wide manager (replacing any earlier one) and return it."""
     global _manager
-    _manager = StreamManager(credentials, allowed_hosts=allowed_hosts, db=db)
+    _manager = StreamManager(credentials, allowed_hosts=allowed_hosts, db=db, leveller=leveller)
     return _manager
 
 

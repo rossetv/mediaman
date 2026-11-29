@@ -222,6 +222,7 @@ def _start_watch_streams(secret_key: str) -> Callable[[], None]:
     from mediaman.services.downloads import _notification_claims
     from mediaman.services.downloads._notification_claims import release_claims_on_shutdown
     from mediaman.services.infra import allowed_outbound_hosts
+    from mediaman.services.media_meta.plex_level import find_leveller
     from mediaman.services.media_meta.plex_stream import init_stream_manager
     from mediaman.web.routes import tv
     from mediaman.web.routes.watch.stream_api import read_plex_credentials
@@ -230,6 +231,7 @@ def _start_watch_streams(secret_key: str) -> Callable[[], None]:
         lambda: read_plex_credentials(get_db(), secret_key),
         allowed_hosts=lambda: allowed_outbound_hosts(get_db()),
         db=get_db,
+        leveller=find_leveller(),
     )
 
     def tidy() -> int:

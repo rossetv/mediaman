@@ -1795,7 +1795,9 @@ def test_a_page_back_from_the_cache_leaves_the_title_to_the_page_asked_since(mar
 
 def test_a_start_that_is_never_answered_ends_in_a_message_and_its_late_answer_is_stopped(markup):
     out = run(markup, "start_unanswered")
-    assert (out["early"], out["loading"]) == (None, False)
+    # Till then it is only said to take too long, and goes on.
+    assert out["early"] == {"text": START_SLOW, "button": "Try again"}
+    assert out["loading"] is False
     assert out["message"] == {"text": "Can't play this right now.", "button": "Try again"}
     assert out["after"] == {"streams": 0, "message": None, "stopped": True}
 
@@ -1836,7 +1838,10 @@ def test_a_segment_taken_after_a_refusal_is_slow_by_the_connection_however_long(
     out = run(markup, "busy_once", plays="slow", saved={"mediaman.watch.quality": chosen})
     # Automatic steps down as for any stall, ten seconds after the server took the request.
     steps = chosen == "auto"
-    assert (out["early"], out["stepped"], out["message"]) == (1, 2 if steps else 1, None)
+    # Never the busy server's message; a stream stepped down to that brings nothing for two
+    # minutes is said to take too long to start.
+    slow = {"text": START_SLOW, "button": "Try again"} if steps else None
+    assert (out["early"], out["stepped"], out["message"]) == (1, 2 if steps else 1, slow)
     assert out["destroyed"] is steps
 
 
@@ -1978,7 +1983,9 @@ def test_once_tried_again_by_hand_the_server_is_not_asked_for_any_more(markup):
 def test_a_slow_start_is_said_and_waited_for(markup, what):
     out = run(markup, "hung", plays=f"{what} answered")
     assert (out["early"], out["slow"]) == (None, "Still starting…")
+    # Past 30 s it is said to take too long, and the start goes on under the words.
     assert (out["later"], out["message"]) == ("Still starting…", None)
+    assert out["tooLong"] == {"text": START_SLOW, "button": "Try again"}
     assert out["played"] == {"notice": None, "message": None, "starts": 2}
 
 
@@ -3642,7 +3649,8 @@ def test_the_chooser_moves_as_radios_and_gives_the_focus_back(markup):
     assert out["open"]["foot"].startswith("Kept for every episode of The Long Coast.")
     assert (out["focus"], out["down"], out["end"]) == ("61", "62", "63")
     assert out["arrowsSeek"] is False
-    assert out["tab"] == "off"
+    # Out of the audio radios to the next stop, Reduce loud sounds under them.
+    assert out["tab"] == "loud"
     assert (out["closed"], out["back"]) == ("false", True)
 
 
@@ -3741,36 +3749,74 @@ def test_subtitles_added_at_the_end_of_a_long_list_are_scrolled_into_sight(marku
     assert out == {"added": 380, "redrawn": 1, "later": 380}
 
 
-def test_reduce_loud_sounds_builds_its_sound_once_crossfades_and_is_kept(markup):
-    out = run(markup, "loud_switch")
-    assert out["before"] == {"checked": "false", "heard": "as it comes, untouched"}
-    assert out["on"] == {"checked": "true", "heard": {"dry": 0, "compressed": 1}, "open": True}
-    assert out["off"]["heard"] == {"dry": 1, "compressed": 0}
-    assert out["again"]["heard"] == {"dry": 0, "compressed": 1}
-    assert (out["contexts"], out["sources"]) == (1, 1)
-    assert out["kept"] == [{"reduce_loud": v} for v in (True, False, True)]
+LOUD_BROKEN = "Reduce loud sounds isn’t working right now. The sound plays as it comes."
 
 
-@pytest.mark.parametrize("browser", ["none", "apple"])
-def test_reduce_loud_sounds_says_it_is_unavailable_where_its_sound_would_not_be_heard(
-    markup, browser
-):
-    out = run(markup, "loud_switch", plays=browser)
-    assert out["shown"] is False
-    assert "Reduce loud sounds isn’t available on this device." in out["note"]
+def test_reduce_loud_sounds_is_kept_then_starts_the_stream_again_where_it_is(markup):
+    out = run(markup, "loud_restarts")
+    assert out["kept"] == [{"reduce_loud": True}]
+    assert (out["restarts"], out["keptFirst"], out["from"]) == (1, True, 130)
+    assert out["offered"] is True
+
+
+def test_reduce_loud_sounds_refused_says_so_and_starts_nothing(markup):
+    out = run(markup, "loud_restarts")["refused"]
+    assert out["restarts"] == 0
+    assert out["checked"] == "true"
+    assert out["said"] == ["Couldn’t change Reduce loud sounds. Try again."]
+
+
+def test_the_page_never_levels_the_sound_itself(markup):
+    out = run(markup, "loud_restarts")
+    assert (out["loudness"], out["audioContexts"]) == ("undefined", 0)
 
 
 @pytest.mark.parametrize("mode", ["tvs", "cast"])
-def test_reduce_loud_sounds_says_it_is_unavailable_while_casting(markup, mode):
+def test_reduce_loud_sounds_is_offered_and_starts_the_stream_again_while_casting(markup, mode):
     out = elsewhere(markup, "away_loud", mode)
-    assert out["switch"] is False
-    assert "Reduce loud sounds isn’t available while casting." in out["note"]
+    assert out["kept"] == [{"reduce_loud": True}]
+    assert (out["restarts"], out["keptFirst"], out["offered"]) == (1, True, True)
 
 
-def test_reduce_loud_sounds_kept_on_leaves_the_video_as_it_comes_until_a_press(markup):
-    out = run(markup, "loud_saved")
-    assert (out["checked"], out["beforePress"]) == ("true", "as it comes, untouched")
-    assert out["afterPress"] == {"dry": 0, "compressed": 1}
+def test_reduce_loud_sounds_on_a_mediaman_tv_is_kept_and_leaves_the_restart_to_the_server(markup):
+    out = elsewhere(markup, "away_loud_tv", "tvs")
+    assert out["kept"] == [{"reduce_loud": True}]
+    assert out["restarts"] == 0
+
+
+@pytest.mark.parametrize("state", ["unavailable", "failed"])
+def test_a_stream_that_cannot_level_its_sound_says_so_once(markup, state):
+    out = run(markup, "loud_said", plays=state)
+    assert (out["atStart"], out["saves"] >= 3) == (1, True)
+    assert out["said"] == [LOUD_BROKEN]
+    assert out["kinds"] == ["info"]
+
+
+def test_a_levelled_stream_says_nothing_of_its_sound(markup):
+    assert run(markup, "loud_said", plays="on")["said"] == []
+
+
+START_SLOW = "This is taking too long to start."
+
+
+def test_a_start_with_nothing_loaded_for_30_s_says_so_with_try_again_and_back(markup):
+    out = run(markup, "start_slow")
+    assert out["early"] == {"notice": "Still starting…", "message": None}
+    assert out["slow"] == {"text": START_SLOW, "button": "Try again"}
+    assert out["back"] == "/watch/show/77"
+    # Said once: it stays, not shown again and again.
+    assert out["later"] == out["slow"]
+
+
+def test_try_again_after_a_slow_start_starts_the_stream_again_at_its_place(markup):
+    out = run(markup, "start_slow")["again"]
+    assert (out["message"], out["streams"], out["from"]) == (None, 1, 105)
+
+
+def test_a_slow_start_that_loads_takes_its_words_away(markup):
+    out = run(markup, "start_slow", plays="late")
+    assert out["slow"]["text"] == START_SLOW
+    assert out["loaded"] is None
 
 
 @pytest.mark.parametrize("mode", ["mms", "tvs", "cast"])

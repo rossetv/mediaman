@@ -29,6 +29,8 @@ When the credits start, it asks how it was, and the next episode is one press aw
   <img src="docs/images/credits.webp" alt="As the credits start, a card asks how the film was: Strong no, Not for me, I like it, I love it. I love it is pressed, and the card says it counts most in your picks.">
 </picture>
 
+Reduce loud sounds levels the sound on the server, so it holds for every device and the browser does nothing extra.
+
 ## Find
 
 Say how long you have tonight, and it offers what fits: what you are partway through, the next episode, then what you have not seen.

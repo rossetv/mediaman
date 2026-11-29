@@ -40,6 +40,11 @@ jobs:
           pip install --require-hashes -r requirements.lock
           pip install -e ".[dev]"
 
+      - name: Install ffmpeg
+        # The real-ffmpeg test for "Reduce loud sounds" skips without it. It needs
+        # a full ffmpeg to make sample segments; the image's minimal build can't.
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
       - name: Confirm node is available
         # test_static_js_syntax.py shells out to `node --check` for every
         # static/js file — ubuntu-latest ships Node.js pre-installed, but a
@@ -224,9 +229,9 @@ jobs:
   # standard runner, arm64 on GitHub's free public-repo arm64 runner — so the
   # wall-clock cost is roughly one native build rather than amd64 +
   # emulated-arm64 in series. The win is the parallelism plus avoiding emulation
-  # overhead. It is NOT apt: this image installs no build toolchain (see the
-  # Dockerfile's builder stage — every pinned dep ships a prebuilt cp312 wheel
-  # for both arches), so there is no apt/dpkg layer for emulation to slow down.
+  # overhead. The builder stage installs no build toolchain (every pinned dep
+  # ships a prebuilt cp312 wheel for both arches); the ffmpeg stage builds a minimal
+  # static ffmpeg from source.
   # The tests and other check jobs run ONCE as the shared gate below; neither
   # arch leg re-runs them.
   docker-build:

@@ -357,6 +357,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
         return held.rate === 'fails' ? Promise.reject({ status: 500 }) : Promise.resolve(held.rate || { ask: false });
       }
       if (held.progressFails && /\/progress$/.test(url)) return Promise.reject(held.progressFails);
+      if (held.progress && /\/progress$/.test(url)) return Promise.resolve(held.progress);
       if (held.keep && /\/keep$/.test(url)) return Promise.resolve(held.keep);
       if (elsewhere && /\/api\/(tvs|cast)\//.test(url)) return elsewhere.post(url, body, opts);
       if (!/\/api\/watch\/stream$/.test(url)) return Promise.resolve({});
@@ -380,6 +381,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
     put(url, body) {
       calls.push({ url: url, body: body });
       if (held.put === 'fails') return Promise.reject({ status: 502, error: 'unreachable' });
+      if (held.put === 'later') return new Promise((r) => { held.release = () => r({}); });
       return held.put === 'silent' ? new Promise(() => {}) : Promise.resolve(held.trackAnswer && /\/api\/watch\/tracks\//.test(url) ? held.trackAnswer : { media_type: 'movie', tmdb_id: 5 });
     },
     delete(url) {
@@ -692,6 +694,7 @@ function failingLoads(h, error) {
 }
 
 const NET = { err: { error: 'network_error', status: 0 } };
+const START_SLOW = 'This is taking too long to start.';
 
 function holdState(p) {
   return {
@@ -1508,7 +1511,8 @@ const scenarios = {
     const seeks = p.video.currentTime;
     out.arrowsSeek = keyIn(p, p.win.document.activeElement, 'ArrowRight') && p.video.currentTime !== seeks;
     keyIn(p, p.win.document.activeElement, 'Tab');
-    out.tab = p.win.document.activeElement.getAttribute('data-subtitle');
+    const at = p.win.document.activeElement;
+    out.tab = at.hasAttribute('data-av-loud') ? 'loud' : at.getAttribute('data-subtitle');
     keyIn(p, p.win.document.activeElement, 'Escape');
     out.closed = chooserState(p).expanded;
     out.back = p.win.document.activeElement === btn;
@@ -1523,52 +1527,111 @@ const scenarios = {
     return chooserState(p);
   },
 
-  /* Reduce loud sounds, turned on, off and on again by presses, in a browser with Web Audio or
-     (by `serverPlays`) without it, or WebKit's. */
-  async loud_switch(p) {
-    const sw = await loudPlays(p, false);
-    const out = { shown: !!sw };
-    if (!sw) return Object.assign(out, { note: chooserState(p).note });
-    out.before = { checked: sw.getAttribute('aria-checked'), heard: p.win.audio.heard() };
-    const flip = async () => {
-      p.win.audio.pressed = true;
-      click(box(p).querySelector('[data-av-loud]'));
-      p.win.audio.pressed = false;
-      await settle();
-      return { checked: box(p).querySelector('[data-av-loud]').getAttribute('aria-checked'), heard: p.win.audio.heard(), open: chooserState(p).open };
-    };
-    out.on = await flip();
-    out.off = await flip();
-    out.again = await flip();
-    out.contexts = p.win.audio.contexts.length;
-    out.sources = p.win.audio.sources;
-    out.kept = p.calls.filter((c) => c.url === '/api/account/playback').map((c) => c.body);
-    return out;
-  },
-
-  /* Kept on: before any press the video plays as it comes, and the first press anywhere leads it
-     through the compressor. */
-  async loud_saved(p) {
-    await loudPlays(p, true);
-    const out = { checked: box(p).querySelector('[data-av-loud]').getAttribute('aria-checked'), beforePress: p.win.audio.heard() };
-    p.win.audio.pressed = true;
-    fire(p.win.document, 'pointerdown', {});
-    await settle();
-    out.afterPress = p.win.audio.heard();
-    return out;
-  },
-
-  /* Reduce loud sounds in the chooser while AirPlay ('tvs') or Google Cast ('cast') plays the
-     title, for a person who keeps it on. */
-  async away_loud(p) {
-    p.replies[0] = answer('best', TRACKS);
-    p.held.tracks = { remembered: false, remembered_subtitle_choice: null, defaults: { audio_lang: null, subtitle_lang: null, reduce_loud: true } };
-    await streamPlays(p, 30);
-    await settle();
+  /* Reduce loud sounds turned on as a title plays at 130: kept, then the stream starts again
+     where it is; then turned off with the setting refused. AirPlay ('tvs') or Google Cast ('cast')
+     may play it meanwhile. */
+  async loud_restarts(p) {
+    await loudPlays(p, false);
+    playOn(p, 100);
     if (p.win.serverPlays === 'tvs') await airPlays(p);
-    else await castPlays(p, true);
-    click(p.q('[data-tracks]').querySelector('[data-av-btn]'));
-    return { switch: !!box(p).querySelector('[data-av-loud]'), note: chooserState(p).note };
+    else if (p.win.serverPlays === 'cast') await castPlays(p, true);
+    const sw = () => box(p) && box(p).querySelector('[data-av-loud]');
+    const open = () => { if (!sw()) click(p.q('[data-tracks]').querySelector('[data-av-btn]')); return sw(); };
+    const starts = () => p.calls.filter((c) => /\/api\/(watch|cast)\/stream$/.test(c.url));
+    const before = starts().length;
+    p.replies.push(answer('best', TRACKS));
+    click(open());
+    await settle();
+    const kept = p.calls.findIndex((c) => c.url === '/api/account/playback');
+    const out = {
+      kept: p.calls.filter((c) => c.url === '/api/account/playback').map((c) => c.body),
+      restarts: starts().length - before,
+      keptFirst: kept >= 0 && kept < p.calls.indexOf(starts()[starts().length - 1]),
+      from: p.win.serverPlays ? null : p.hlsList[p.hlsList.length - 1].config.startPosition,
+      offered: !!sw() || !!open(),
+    };
+    if (!p.win.serverPlays) await streamPlays(p, 130);
+    await settle();
+    p.held.put = 'fails';
+    const was = starts().length;
+    click(open());
+    await settle();
+    out.refused = { restarts: starts().length - was, checked: open().getAttribute('aria-checked'), said: p.toasts.map((t) => t.text) };
+    out.audioContexts = p.win.audioContexts;
+    out.loudness = typeof p.win.MM.loudness;
+    return out;
+  },
+
+  /* Reduce loud sounds turned on here, and the title handed to one of mediaman's own TVs before
+     the save answers: kept, and nothing is started again, for the server starts the TV's picture. */
+  async away_loud_tv(p) {
+    p.elsewhere.plays.push(() => Promise.resolve({ tv: Object.assign({}, LIVING, { play: { play_id: 'p1', rating_key: '501', state: 'playing' } }) }));
+    const sw = await loudPlays(p, false);
+    p.held.put = 'later';
+    click(sw);
+    await settle();
+    await openSheet(p);
+    await pickRow(p, 'tv-5');
+    p.tick(6000);
+    await settle();
+    const starts = () => p.calls.filter((c) => /\/api\/watch\/stream$/.test(c.url) || /\/play$/.test(c.url)).length;
+    const before = starts();
+    p.held.release();
+    await settle();
+    return {
+      onTv: awayState(p).says,
+      kept: p.calls.filter((c) => c.url === '/api/account/playback').map((c) => c.body),
+      restarts: starts() - before,
+    };
+  },
+
+  /* The same while AirPlay ('tvs') or Google Cast ('cast') plays the title. */
+  async away_loud(p) { return this.loud_restarts(p); },
+
+  /* A stream that says, at its start and at each save, what became of its sound: `serverPlays`. */
+  async loud_said(p) {
+    const state = p.win.serverPlays;
+    p.replies[0] = answer('best', Object.assign({ loud: state }, TRACKS));
+    p.held.progress = { loud: state };
+    await streamPlays(p, 30);
+    const atStart = p.toasts.length;
+    for (let i = 0; i < 6; i++) { playOn(p, 10); await pass(p, 10000); }
+    return {
+      atStart: atStart,
+      saves: p.calls.filter((c) => /\/progress$/.test(c.url)).length,
+      said: p.toasts.map((t) => t.text),
+      kinds: p.toasts.map((t) => t.kind),
+    };
+  },
+
+  /* A stream started again at 105 whose segments never come (or, by `serverPlays`, come late). */
+  async start_slow(p) {
+    await streamPlays(p, 100);
+    playOn(p, 5);
+    p.replies.push(answer('1080p-8000'));
+    p.hlsList[0].emit('hlsError', loadError('fragLoadError', 410, { error: 'gone' }));
+    await settle();
+    const h = p.hlsList[p.hlsList.length - 1];
+    h.emit('hlsManifestParsed');
+    await pass(p, 29000);
+    const out = { early: { notice: noticeOf(p), message: messageState(p) } };
+    await pass(p, 1500);
+    out.slow = messageState(p);
+    out.back = !p.q('[data-message]').querySelector('a').hidden && p.q('[data-message]').querySelector('a').getAttribute('href');
+    await pass(p, 30000);
+    out.later = messageState(p);
+    if (p.win.serverPlays === 'late') {
+      h.emit('hlsFragLoaded');
+      await settle();
+      out.loaded = messageState(p);
+      return out;
+    }
+    const streams = p.hlsList.length;
+    p.replies.push(answer('1080p-8000'));
+    click(p.q('[data-retry]'));
+    await settle();
+    out.again = { message: messageState(p), streams: p.hlsList.length - streams, from: p.hlsList[p.hlsList.length - 1].config.startPosition };
+    return out;
   },
 
   /* A cast from the player hands its way how long the server keeps the stream. */
@@ -2669,8 +2732,14 @@ const scenarios = {
     out.later = noticeOf(p);
     const tries = () => p.starts().length + p.hlsList.length;
     const before = tries();
-    for (let t = 14; t < 110 && !messageState(p); t++) { await pass(p, 1000); out.at = t; }
-    out.message = messageState(p);
+    /* What says the start takes too long lets it go on. */
+    const ended = () => { const m = messageState(p); return m && m.text !== START_SLOW ? m : null; };
+    for (let t = 14; t < 110 && !ended(); t++) {
+      await pass(p, 1000);
+      out.at = t;
+      if (t === 40) out.tooLong = messageState(p);
+    }
+    out.message = ended();
     out.unattended = what === 'start' ? tries() - before : 0;
     if (!out.message) {
       if (what === 'start') first.reply(answer('1080p-8000').ok);
@@ -7156,6 +7225,8 @@ const scenarios = {
     opened.tick(3000);
     await settle();
     const out = { asked: way.asked, early: opened.starts().length, told: messageState(opened) };
+    /* What starts here loads, as it would. */
+    if (how === 'over' && opened.hlsList.length) opened.hlsList[opened.hlsList.length - 1].emit('hlsFragLoaded');
     opened.tick(30000);
     await settle();
     out.message = messageState(opened);
@@ -7584,52 +7655,10 @@ const scenarios = {
   },
 };
 
-/* Web Audio, as a browser has it (`how` 'none' has none, 'apple' is WebKit's): a context runs
-   only when resumed while `audio.pressed`, the way a press lets it. */
-function fakeAudio(how) {
-  const log = { contexts: [], sources: 0, pressed: false };
-  class Param {
-    constructor(v) { this.value = v; }
-    cancelScheduledValues() {}
-    setValueAtTime(v) { this.value = v; }
-    linearRampToValueAtTime(v) { this.value = v; }
-  }
-  class AudioNode {
-    constructor(ctx) { this.context = ctx; this.to = []; }
-    connect(n) { this.to.push(n); return n; }
-  }
-  class AudioContext {
-    constructor() { this.state = 'suspended'; this.currentTime = 0; this.destination = new AudioNode(this); this.listeners = {}; log.contexts.push(this); }
-    addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); }
-    resume() {
-      if (log.pressed && this.state !== 'running') {
-        this.state = 'running';
-        (this.listeners.statechange || []).forEach((fn) => fn());
-      }
-      return Promise.resolve();
-    }
-    close() { this.state = 'closed'; return Promise.resolve(); }
-    createMediaElementSource(media) { log.sources++; const n = new AudioNode(this); n.media = media; this.source = n; return n; }
-    createDynamicsCompressor() {
-      const n = new AudioNode(this);
-      ['threshold', 'knee', 'ratio', 'attack', 'release'].forEach((k) => { n[k] = new Param(0); });
-      return n;
-    }
-    createGain() { const n = new AudioNode(this); n.gain = new Param(1); return n; }
-  }
-  /* What reaches the speakers, as gains: of the sound as it comes, and of it compressed. */
-  log.heard = () => {
-    const c = log.contexts[0];
-    if (!c || !c.source) return 'as it comes, untouched';
-    const [dry, comp] = c.source.to;
-    return { dry: dry.gain.value, compressed: comp.to[0].to[0].gain.value };
-  };
-  return (win) => {
-    win.audio = log;
-    if (how === 'none') return;
-    win.AudioContext = AudioContext;
-    if (how === 'apple') win.navigator.vendor = 'Apple Computer, Inc.';
-  };
+/* Web Audio, counting each context the page makes: the server levels the sound, never the page. */
+function countAudio(win) {
+  win.audioContexts = 0;
+  win.AudioContext = function () { win.audioContexts++; };
 }
 
 /* The switch in Audio & subtitles, opened from the row, while a title plays with the person's
@@ -7719,9 +7748,8 @@ function introState(p) {
   const [file, name, reduced, serverPlays] = process.argv.slice(2);
   const saved = reduced && reduced[0] === '{' ? JSON.parse(reduced) : null;
   const elsewhere = /^away_/.test(name) ? elsewhereOf(serverPlays) : null;
-  const loudness = /(^|_)loud(_|$)/.test(name);
-  more = /^languages_/.test(name) ? ['watch/languages.js'] : loudness ? ['watch/loudness.js'] : [];
-  audioOf = loudness ? fakeAudio(serverPlays) : null;
+  more = /^languages_/.test(name) ? ['watch/languages.js'] : [];
+  audioOf = /(^|_)loud(_|$)/.test(name) ? countAudio : null;
   browserOf = BROWSERS[name.split('_')[0]] || null;
   const p = boot(fs.readFileSync(file, 'utf8'), reduced === 'reduced', saved, serverPlays, null, elsewhere);
   p.elsewhere = elsewhere;

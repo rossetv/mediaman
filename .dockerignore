@@ -26,3 +26,5 @@ bandit.yaml
 Makefile
 scripts/
 tests/
+# The segments the image build levels to prove its ffmpeg works.
+!tests/fixtures/level/
