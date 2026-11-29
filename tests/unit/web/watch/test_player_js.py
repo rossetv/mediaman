@@ -3778,11 +3778,18 @@ def test_reduce_loud_sounds_is_offered_and_starts_the_stream_again_while_casting
     assert (out["restarts"], out["keptFirst"], out["offered"]) == (1, True, True)
 
 
+def test_reduce_loud_sounds_on_a_mediaman_tv_is_kept_and_leaves_the_restart_to_the_server(markup):
+    out = elsewhere(markup, "away_loud_tv", "tvs")
+    assert out["kept"] == [{"reduce_loud": True}]
+    assert out["restarts"] == 0
+
+
 @pytest.mark.parametrize("state", ["unavailable", "failed"])
 def test_a_stream_that_cannot_level_its_sound_says_so_once(markup, state):
     out = run(markup, "loud_said", plays=state)
     assert (out["atStart"], out["saves"] >= 3) == (1, True)
     assert out["said"] == [LOUD_BROKEN]
+    assert out["kinds"] == ["info"]
 
 
 def test_a_levelled_stream_says_nothing_of_its_sound(markup):

@@ -14,9 +14,8 @@
  * where `on` is the name of the TV that plays it, or null for this device. With no tracks the
  * control is hidden.
  *
- * Where the state has `loud: {on, note}`, a Reduce loud sounds switch sits under the audio, or the
- * note in its place while it cannot be had. A press flips it, leaves the chooser open and calls
- * `loud(on)` inside the press, which the host's Web Audio needs to start.
+ * Where the state has `loud: {on}`, a Reduce loud sounds switch sits under the audio. A press flips
+ * it, leaves the chooser open and calls `loud(on)`.
  *
  * Where the state names the title's `key` and watch/languages.js is there, a row under each column
  * leads on to another language: views pushed inside the same glass, which slide (or, with less
@@ -299,13 +298,6 @@
       if (!l) return [];
       var wrap = document.createElement('div');
       wrap.className = 'player-av-loud';
-      if (l.note) {
-        var p = document.createElement('p');
-        p.className = 'player-av-none';
-        p.textContent = l.note;
-        wrap.appendChild(p);
-        return [wrap];
-      }
       var b = document.createElement('button');
       b.type = 'button';
       b.className = 'player-av-row player-av-switch';
@@ -325,7 +317,7 @@
       var on = b.getAttribute('aria-checked') !== 'true';
       b.setAttribute('aria-checked', String(on));
       b.querySelector('.tog').classList.toggle('on', on);
-      state = Object.assign({}, state, { loud: { on: on, note: null } });
+      state = Object.assign({}, state, { loud: { on: on } });
       if (opts.loud) opts.loud(on);
     }
 
