@@ -16,6 +16,7 @@ from mediaman.core.audit import security_event_or_raise
 
 MAX_TVS_PER_PERSON = 20
 _DEFAULT_NAME = "TV"
+_NAME_MAX = 40
 
 
 class SessionEnded(Exception):
@@ -179,6 +180,24 @@ def _which(name: str, owner: str | None) -> dict[str, object]:
     return {"device": name, "user": owner} if owner is not None else {"device": name}
 
 
+def _free_name(conn: sqlite3.Connection, user_id: int, name: str, tv_id: int | None) -> str:
+    """*name*, or with the first number that tells it from the person's other TVs."""
+    taken = {
+        row[0].casefold()
+        for row in conn.execute(
+            f"SELECT tvs.name FROM tvs JOIN tv_people p ON p.tv_id = tvs.id"
+            f" WHERE p.user_id = ? AND tvs.id IS NOT ? AND {_PAIRED}",
+            (user_id, tv_id),
+        )
+    }
+    called, number = name, 2
+    while called.casefold() in taken:
+        suffix = f" ({number})"
+        called = name[: _NAME_MAX - len(suffix)].rstrip() + suffix
+        number += 1
+    return called
+
+
 def pair(
     conn: sqlite3.Connection,
     *,
@@ -218,7 +237,7 @@ def pair(
             if held >= MAX_TVS_PER_PERSON:
                 raise TooManyTvs("the person has too many TVs")
         if again is None:
-            called = name or _DEFAULT_NAME
+            called = _free_name(conn, user["id"], name or _DEFAULT_NAME, None)
             tv_id = conn.execute(
                 "INSERT INTO tvs (owner_id, kind, name, token_hash, created_at, last_seen_at)"
                 " VALUES (?, 'page', ?, ?, ?, ?)",
@@ -226,7 +245,8 @@ def pair(
             ).lastrowid
         else:
             # The others' name for it stays.
-            called, tv_id = again.name if joined else name or again.name, again.id
+            tv_id = again.id
+            called = again.name if joined or not name else _free_name(conn, user["id"], name, tv_id)
             kept = again.token_hash if before != [username] else token_hash
             changed = conn.execute(
                 "UPDATE tvs SET name = ?, token_hash = ?, last_seen_at = ?"
