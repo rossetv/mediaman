@@ -1398,6 +1398,7 @@ def test_a_toast_of_a_copy_not_deleted_from_the_closed_sheet_asks_before_it_dele
 
 @pytest.mark.parametrize("how", ["twice", "cancelled"])
 def test_a_retry_of_another_copy_that_changes_nothing_leaves_its_button_to_press_again(how) -> None:
-    acts = _run("anotherCopyAgain", how)["acts"]
-    assert ["Try again", False] in acts
-    assert not any(label == "Asking…" or disabled for label, disabled in acts)
+    out = _run("anotherCopyAgain", how)
+    for acts in [*out["during"], out["acts"]]:
+        assert ["Try again", False] in acts
+        assert not any(label == "Asking…" or disabled for label, disabled in acts)
