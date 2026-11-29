@@ -200,6 +200,7 @@ SECURITY_EVENT_LABELS = {
     "tv.removed": "Older TV removed",
     "tv.taken_over": "TV taken over",
     "tv.unpaired": "TV unpaired",
+    "tv.pairing_locked": "TV pairing paused after many wrong codes",
     "tv.play_replaced": "Played over someone else's title on a TV",
     "tv.app.play": "Played from a TV",
     "tv.app.viewer": "Picked as who is watching on a TV",
