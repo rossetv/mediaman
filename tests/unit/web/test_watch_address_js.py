@@ -119,7 +119,7 @@ def test_a_second_close_during_the_first_is_made_after_it() -> None:
 
 def test_a_link_followed_in_the_page_opens_its_layer_and_closes_alone() -> None:
     out = _run("aFollowedLink")
-    assert out["opened"] == ["open storage storage-deleted pop"]
+    assert out["opened"] == ["open storage deleted pop"]
     assert out["closed"] == ["/watch?all=movies", "close storage replace"]
 
 
@@ -150,7 +150,7 @@ def test_addresses_that_work_today_are_read_and_kept_as_they_are() -> None:
         ],
         ["/watch#title=movie-1", "open title movie-1 start"],
         ["/watch?all=nothing"],
-        ["/watch#storage-scheduled", "open storage storage-scheduled start"],
+        ["/watch#storage-scheduled", "open storage scheduled start"],
     ]
     assert out["url"] == [
         "/watch?q=a+b#title=movie-1",
@@ -297,3 +297,15 @@ def test_back_while_the_pane_holds_it_is_taken_back_and_made_again_only_when_let
 
 def test_closing_the_pane_steps_back_past_it_without_asking_it() -> None:
     assert _run("paneClosesWithoutAsking") == {"at": "/", "log": ["close pane pop"]}
+
+
+def test_the_tab_names_what_is_open_and_goes_back_to_the_pages_own_title_when_it_closes() -> None:
+    assert _run("theTabNamesWhatIsOpenAndRestoresItsOwnTitle")["seen"] == [
+        "Watch \u00b7 Mediaman",
+        "Watch \u00b7 Mediaman",  # a view with no heading of its own
+        "Heat \u00b7 Mediaman",
+        "Watch \u00b7 Mediaman",  # Back from the title
+        "Watch \u00b7 Mediaman",
+        "Scheduled \u00b7 Mediaman",
+        "Watch \u00b7 Mediaman",
+    ]

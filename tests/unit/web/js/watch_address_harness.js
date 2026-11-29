@@ -17,6 +17,7 @@ function makeTab(url) {
 /* Load the page in *tab* with the layers the Watch page has. */
 function open(tab, opts = {}) {
   const doc = makeDocument();
+  doc.title = 'Watch \u00B7 Mediaman';
   const listeners = {};
   const timers = [];
   const log = [];
@@ -75,14 +76,15 @@ function open(tab, opts = {}) {
   ['core/dom.js', 'watch/core.js', 'watch/address.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   const address = ctx.MMWatch.address;
   const keep = (keys) => (h) => { const q = keys.map((k) => h.params.get(k)).filter(Boolean).join(' '); return q || null; };
-  const add = (name, depth, params, hash, read) => address.layer({ name, depth, params, hash, read,
+  const names = { title: () => 'Heat', storage: (v) => (v === 'scheduled' ? 'Scheduled' : 'Storage'), grid: () => null };
+  const add = (name, depth, params, hash, read) => address.layer({ name, depth, params, hash, read, heading: names[name],
     open: (v, how) => { log.push('open ' + name + ' ' + v + ' ' + how); if (opts.fails === name) throw new Error('bad'); if (opts.onOpen) opts.onOpen(name, v, api); return opts.placed === name ? (scroll(opts.placeAt || 0), true) : undefined; },
     close: (how) => { log.push('close ' + name + ' ' + how); if (opts.fails === name) throw new Error('bad'); return opts.placed === name ? (scroll(opts.placeAt || 0), true) : undefined; } });
   const title = (h) => { const m = /^title=([a-z0-9-]+)$/.exec(h.hash); return m ? m[1] : null; };
   // Declared out of order on purpose: the depth decides.
   add('trailer', 60, [], false, (h) => (h.entry === 'trailer' && title(h) ? 'on' : null));
   add('title', 50, [], true, title);
-  add('storage', 40, [], true, (h) => { const m = /^storage(-scheduled|-deleted)?$/.exec(h.hash); return m ? h.hash : null; });
+  add('storage', 40, [], true, (h) => { const m = /^storage(?:-(scheduled|deleted|activity))?$/.exec(h.hash); return m ? m[1] || 'storage' : null; });
   add('search', 30, ['q'], false, (h) => (h.params.get('view') === 'list' ? null : h.params.get('q') || null));
   add('explore', 20, ['genre', 'person', 'type', 'decade'], false, keep(['genre', 'person', 'type', 'decade']));
   add('grid', 10, ['all', 'sort'], false, (h) => (['movies', 'tv'].includes(h.params.get('all')) ? keep(['all', 'sort'])(h) : null));
@@ -145,6 +147,18 @@ function comeBack() {
 }
 
 const scenarios = {
+  async theTabNamesWhatIsOpenAndRestoresItsOwnTitle() {
+    const p = open(makeTab('/watch'));
+    const seen = [p.doc.title];
+    grid(p, 'movies'); seen.push(p.doc.title);
+    title(p, 'movie-1'); seen.push(p.doc.title);
+    await p.step(-1); seen.push(p.doc.title);
+    await p.step(-1); seen.push(p.doc.title);
+    p.address.push('storage', p.address.url({}, 'storage-scheduled')); seen.push(p.doc.title);
+    await p.step(-1); seen.push(p.doc.title);
+    return { seen };
+  },
+
   async rowsComeBack() {
     const p = comeBack();
     const movies = rowOf(p, 'movies', 2000);

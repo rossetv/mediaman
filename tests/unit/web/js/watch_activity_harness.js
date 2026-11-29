@@ -406,7 +406,9 @@ const scenarios = {
   // What the look at Radarr and Sonarr found, under All and under Needs you, and back.
   async needsYou() {
     const care = [{ line: 'Sonarr can’t reach any indexer, so nothing new will download.', needs_you: true },
-      { line: 'mediaman asked Radarr to look again.', needs_you: false }];
+      { line: 'mediaman asked Radarr to look again.', needs_you: false, by: 'mediaman' },
+      { line: 'Sonarr keeps trying other copies.', needs_you: false, by: 'Sonarr' },
+      { line: 'mediaman will ask Radarr to look again.', needs_you: false, by: null }];
     const p = await page({ live: { work: { searching: {}, fixing: 0, scanning: false, ai: null, care } } });
     await p.open();
     const rows = () => p.doc.querySelectorAll('#space-activity .act-work').map((li) => [li.querySelector('b').textContent, li.querySelector('small').textContent]);
