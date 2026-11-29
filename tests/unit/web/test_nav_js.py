@@ -317,7 +317,7 @@ def test_one_of_theirs_that_becomes_ready_is_told_by_the_chip_and_a_toast_offeri
         "kind": "ready",
         "name": "Dune",
         "label": "Dune is ready to watch. Your downloads",
-        "toast": [["Dune is ready to watch", "Play"]],
+        "toast": [["Dune is ready", "Play"]],
     }
     # the chip's Play and the toast's open the title, not the list
     assert out["played"] == ["/#title=tmdb-movie-1"]
@@ -339,6 +339,23 @@ def test_the_ready_toast_shows_the_poster_when_they_asked_and_closes() -> None:
     assert out["closed"] is True
 
 
+def test_the_ready_toast_has_no_coloured_edge_of_its_own() -> None:
+    rule = re.search(r"\n\.ui-toast\.ui-toast--ready\s*\{([^}]*)\}", NAV_CSS.read_text()).group(1)  # type: ignore[union-attr]
+    # over the success toast's green edge and tint
+    assert "border-left: 1px solid var(--g-edge)" in rule and "background-image: none" in rule
+
+
+def test_on_a_phone_the_ready_chip_is_its_tick_and_the_meter_keeps_its_figure() -> None:
+    css = NAV_CSS.read_text()
+    phone = css[css.index("/* Ready, on a phone:") :]
+    phone = phone[: phone.index("\n}\n")]
+    assert ".dl-chip__said," in phone
+    shown = re.search(r"\.space-meter > \.space-meter__free \{([^}]*)\}", phone).group(1)  # type: ignore[union-attr]
+    assert "display: inline" in shown
+    hidden = re.search(r"([^{}]*)\{ display: none; \}\s*$", phone).group(1)  # type: ignore[union-attr]
+    assert ".space-meter__bar" in hidden and ".space-meter__free" not in hidden
+
+
 def test_the_ready_toast_says_by_the_day_when_they_asked() -> None:
     # just after midnight: ten minutes before was yesterday; within the week its day's name
     assert _run("askedDays") == [
@@ -348,6 +365,15 @@ def test_the_ready_toast_says_by_the_day_when_they_asked() -> None:
         "You asked for it on 13 November",
         None,
     ]
+
+
+def test_a_chip_that_goes_with_its_phone_sheet_open_hands_the_focus_to_the_profile_button() -> None:
+    assert _run("chipGoesFromTheSheet") == {
+        "opened": {"open": True, "inert": True},
+        "open": False,
+        "pageInert": False,
+        "focused": "button",
+    }
 
 
 def test_a_chip_that_goes_while_focused_hands_the_focus_to_the_profile_button() -> None:

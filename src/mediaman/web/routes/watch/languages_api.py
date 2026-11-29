@@ -646,10 +646,14 @@ def get_copy(
     )
     name = item.grandparent_title or item.title
     movie = item.type == "movie"
-    row = conn.execute(
-        "SELECT tmdb_id FROM media_items WHERE id = ?",
-        (item.rating_key if movie else item.parent_rating_key,),
-    ).fetchone()
+    try:
+        row = conn.execute(
+            "SELECT tmdb_id FROM media_items WHERE id = ?",
+            (item.rating_key if movie else item.parent_rating_key,),
+        ).fetchone()
+    except sqlite3.Error:  # what it was asked as is only noted: the copy is asked for
+        logger.warning("watch.languages: the title's TMDB id could not be read", exc_info=True)
+        row = None
     if row and row["tmdb_id"]:
         requested.record(conn, username, "movie" if movie else "tv", row["tmdb_id"], now_utc())
     with conn:

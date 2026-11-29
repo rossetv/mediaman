@@ -96,6 +96,11 @@ def test_requests_done_more_than_a_day_ago_are_forgotten(conn):
     assert conn.execute("SELECT COUNT(*) FROM user_download_requests").fetchone()[0] == 0
 
 
+def test_a_note_that_cannot_be_written_does_not_fail_the_ask(conn):
+    conn.execute("DROP TABLE user_download_requests")
+    requested.record(conn, "amy", "movie", 7, NOON)
+
+
 def test_a_person_s_requests_go_with_them(conn):
     requested.record(conn, "amy", "movie", 7, NOON)
     conn.execute("PRAGMA foreign_keys = ON")

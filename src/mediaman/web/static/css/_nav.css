@@ -612,13 +612,15 @@
   .dl-pop__close { display: grid; place-items: center; width: 44px; height: 44px; margin-right: -8px; border-radius: 50%; font-size: 16px; color: var(--t2); }
   .dl-pop__close:active { background: var(--s3); color: var(--t1); }
   .dl-pop__name { font-size: 15px; }
-  /* Ready, on a phone: the tick and the word; the toast names the title. The meter keeps its bar
-     alone meanwhile, rather than a figure cut short. */
+  /* Ready, on a phone: the tick alone, its words in its label and the toast. A phone has no room
+     for the meter's bar and figure beside it, so the figure stays, whole, and the bar gives way. */
+  .dl-chip__said,
   .dl-chip__colon,
   .dl-chip__name,
   .dl-chip__play { display: none; }
-  .dl-chip__said { color: var(--t1); font-weight: 600; }
-  .nav-end:has(.dl-chip.is-ready) .space-meter > :is(.space-meter__free, .space-meter__leaving) { display: none; }
+  .nav-glass .nav-end:has(.dl-chip.is-ready) .space-meter > .space-meter__free { display: inline; overflow: visible; }
+  .nav-end:has(.dl-chip.is-ready) .space-meter > :is(.space-meter__bar, .space-meter__leaving),
+  .nav-end:has(.dl-chip.is-ready) .space-meter__word { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -674,7 +676,7 @@
 
 /* The toast of one of this person's own that is ready: its poster, the title, when they asked for
    it, Play, and a way to close it. */
-.ui-toast.ui-toast--ready { gap: 12px; padding: 10px 8px 10px 10px; }
+.ui-toast.ui-toast--ready { gap: 12px; padding: 10px 8px 10px 10px; border-left: 1px solid var(--g-edge); background-image: none; }
 .ui-toast__poster { flex: none; width: 32px; height: 48px; border-radius: 5px; object-fit: cover; background: var(--s3); }
 .ui-toast--ready .ui-toast__msg { font-weight: 600; line-height: 1.35; }
 .ui-toast__sub { display: block; margin-top: 2px; font-size: 13px; font-weight: 400; color: var(--t2); }
