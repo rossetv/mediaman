@@ -413,6 +413,13 @@
     var tw = this.tip.offsetWidth;
     var left = x + 12 + tw > this.w ? x - 12 - tw : x + 12;
     this.tip.style.transform = 'translateX(' + Math.max(0, left).toFixed(1) + 'px)';
+    // A card taller than its graph hangs below it: it moves up only as far as the visible pane needs.
+    var pane = this.box.closest('.space-pane');
+    var pr = pane ? pane.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+    var top = this.box.getBoundingClientRect().top;
+    var room = Math.min(pr.bottom, window.innerHeight) - 6 - this.tip.offsetHeight - top;
+    var base = this.opts.big ? 8 : 6;
+    this.tip.style.top = Math.max(Math.max(pr.top, 0) + 6 - top, Math.min(base, room)).toFixed(1) + 'px';
     if (this.opts.said) this.opts.said(lines);
   };
 
@@ -996,7 +1003,8 @@
     var ic = el('span', 'act-work__ic');
     ic.append(icon(o.icon));
     var text = el('span', 'act-work__text');
-    add(text, el('b', '', o.name), el('small', '', o.sub));
+    add(text, el('b', '', o.name));
+    if (o.sub) text.append(el('small', '', o.sub));
     var state = el('span', 'act-work__state' + (o.stateCls ? ' ' + o.stateCls : ''), o.state || '');
     add(li, ic, text, state);
     if (o.bar !== undefined) {
@@ -1028,7 +1036,7 @@
       list.push(c.needs_you
         ? { key: 'care:' + c.line, icon: 'i-triangle-exclamation', cls: 'act-work--warn', name: c.line, sub: 'Needs you', needs: true }
         : { key: 'care:' + c.line, icon: 'i-rotate-right', name: c.line,
-            sub: c.by === 'mediaman' ? 'Done by mediaman' : c.by ? c.by + ' is on it' : 'Waiting' });
+            sub: c.by === 'mediaman' ? 'mediaman has tried a fix' : c.by ? c.by + ' is on it' : /\bwaiting\b/i.test(c.line) ? '' : 'Waiting' });
     });
     if (wk.fixing) {
       // The step the soonest one is due, then taken on the next hourly check.
