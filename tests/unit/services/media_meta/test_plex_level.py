@@ -212,6 +212,28 @@ def test_no_leveller_without_ffmpeg(monkeypatch):
     assert plex_level.find_leveller() is None
 
 
+def test_ffmpeg_is_looked_for_in_the_images_place_and_runs_with_a_fixed_path(
+    tmp_path, monkeypatch
+):
+    looked_in: list[str] = []
+    ran_with: list[dict[str, str]] = []
+
+    def which(name, path=None):
+        looked_in.append(path)
+        return str(tmp_path / "ffmpeg")
+
+    def run(args, **kwargs):
+        ran_with.append(kwargs["env"])
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(plex_level.shutil, "which", which)
+    monkeypatch.setattr(plex_level.subprocess, "run", run)
+
+    assert plex_level.find_leveller() is not None
+    assert "/usr/local/bin" in looked_in[0].split(":")
+    assert ran_with == [{"PATH": looked_in[0]}]
+
+
 # The real ffmpeg, where there is one: segments cut by ffmpeg itself, as Plex's transcoder cuts them.
 
 _REAL = shutil.which("ffmpeg")

@@ -32,7 +32,8 @@ logger = logging.getLogger(__name__)
 WARM_UP_FRAMES = 48
 _LEVEL_TIMEOUT = 5.0
 _REMUX_TIMEOUT = 10.0
-_ENV = {"PATH": "/usr/bin:/bin"}
+# The image installs its own ffmpeg in /usr/local/bin.
+_ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin"}
 #: Speech-level sound (-30 dBFS) stays within a fraction of a dB; a scene 16 dB louder comes
 #: out about 8 dB quieter.
 _COMPRESSOR = (
