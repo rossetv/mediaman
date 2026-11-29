@@ -196,6 +196,12 @@ html.page-bar { scrollbar-gutter: stable; }
   opacity: 1;
   transform: translateY(0) scale(1);
 }
+/* Shown in what is full screen, where WebKit blurs and dims nothing behind it: solid, over a
+   dim of its own. Apart, as a browser drops a rule with a pseudo-class it does not know. */
+:fullscreen .ui-confirm-overlay.is-visible { background: var(--g-dim); }
+:fullscreen .ui-confirm-card { background: var(--g-opaque); -webkit-backdrop-filter: none; backdrop-filter: none; }
+:-webkit-full-screen .ui-confirm-overlay.is-visible { background: var(--g-dim); }
+:-webkit-full-screen .ui-confirm-card { background: var(--g-opaque); -webkit-backdrop-filter: none; backdrop-filter: none; }
 /* A phone, upright or on its side, shows no third layer of glass: over a title's sheet, the storage
    sheet or the pane over Watch, each with glass of its own on it, the card is solid. */
 @media (max-width: 699.98px), (max-height: 500px) and (pointer: coarse) {
