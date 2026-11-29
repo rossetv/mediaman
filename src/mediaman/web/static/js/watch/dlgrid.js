@@ -1315,6 +1315,7 @@
     name: 'dl',
     depth: 12,
     params: ['dl'],
+    heading: function () { return 'Downloads'; },
     under: true,
     read: function (here) { return here.params.get('dl') === '1' && !elsewhere(here.params) ? '1' : null; },
     open: function (_value, how) {

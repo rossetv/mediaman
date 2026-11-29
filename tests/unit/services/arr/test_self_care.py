@@ -213,6 +213,7 @@ def test_a_title_failing_more_than_five_times_in_a_day_is_told(conn, arrs):
     ]
     # Sonarr is mending it itself: an admin is called only once it has gone on for days.
     assert care_lines(conn)[0]["needs_you"] is False
+    assert care_lines(conn)[0]["by"] == "Sonarr"
     sonarr.history = [failed(1, h - 48) for h in range(6)]
     run(conn, NOON + timedelta(days=2))
     told = care_lines(conn)[0]
@@ -421,7 +422,7 @@ def test_once_three_scans_have_not_imported_a_download_an_admin_is_told(conn, ar
     for n in range(1, 5):
         said = run(conn, NOON + timedelta(hours=1, minutes=30 * n))
     assert len(sonarr.sent) == 3
-    assert care_lines(conn) == [{"line": said[0], "needs_you": True}]
+    assert care_lines(conn) == [{"line": said[0], "needs_you": True, "by": "mediaman"}]
     assert "Show" in said[0] and "3 times" in said[0]
 
 
