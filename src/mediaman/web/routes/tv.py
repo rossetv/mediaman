@@ -23,7 +23,7 @@ from functools import partial
 from hashlib import sha256
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Path, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Path, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictBool, ValidationError
 from starlette.responses import Response
@@ -1895,7 +1895,9 @@ def device_tracks(request: Request, viewer: _DeviceViewer, body: _TracksBody) ->
 
 
 @router.post("/api/tv/device/settings")
-def device_settings(request: Request, viewer: _DeviceViewer, body: _SettingsBody) -> Response:
+def device_settings(
+    request: Request, viewer: _DeviceViewer, body: _SettingsBody, after: BackgroundTasks
+) -> Response:
     """The chosen person's TV playback settings; a field left out stays as it is."""
     if isinstance(viewer, Response):
         return viewer
@@ -1909,7 +1911,8 @@ def device_settings(request: Request, viewer: _DeviceViewer, body: _SettingsBody
         conn, viewer.username
     ):
         track_choices.set_reduces_loud(conn, viewer.username, body.reduce_loud)
-        restart_for_loud(request, viewer.username)
+        # Starting new Plex sessions takes a while; the answer does not wait for them.
+        after.add_task(restart_for_loud, request, viewer.username)
     return respond_ok(
         {
             "auto_skip": track_choices.skips_on_tv(conn, viewer.username),

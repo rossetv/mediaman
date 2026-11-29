@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import defusedxml.ElementTree as ET
 import pytest
+from fastapi.testclient import TestClient
 
 from mediaman.services.cast.tracks import Remembered
 from mediaman.services.media_meta.plex_watch import PlexItem, PlexItemNotFound, PlexWatch
 from mediaman.services.rate_limit import ActionRateLimiter
 from mediaman.web.repository import track_choices
+from mediaman.web.routes import tv
 from mediaman.web.routes.watch import tracks_api
 
 PLEX_URL = "http://plex-lan.example.test:32400"
@@ -243,6 +245,20 @@ def test_reduce_loud_sounds_is_kept_and_reaches_the_player_leaving_the_other_set
     assert alice.get("/api/watch/tracks/201").json()["defaults"]["reduce_loud"] is True
     alice.put("/api/account/playback", json={"subtitle_lang": "off"})
     assert alice.get("/api/account/playback").json()["reduce_loud"] is True
+
+
+def test_reduce_loud_sounds_answers_before_the_tv_plays_start_again(alice, monkeypatch):
+    def restart_breaks(request, username):
+        raise RuntimeError("restart")
+
+    monkeypatch.setattr(tv, "restart_for_loud", restart_breaks)
+    # A restart that fails within the request turns the answer into a 500.
+    quiet = TestClient(alice.app, raise_server_exceptions=False, cookies=alice.cookies)
+
+    resp = quiet.put("/api/account/playback", json={"reduce_loud": True})
+
+    assert resp.status_code == 200
+    assert resp.json()["reduce_loud"] is True
 
 
 def test_skip_intros_and_credits_turned_off_reaches_the_player(alice):
