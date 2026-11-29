@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import sqlite3
+
 import pytest
 
-from mediaman.services.cast.tickets import TICKET_SECONDS, TicketStore
+from mediaman.services.cast.tickets import TICKET_SECONDS, Recipe, TicketStore
 
 
 class Clock:
@@ -64,3 +66,37 @@ def test_a_ticket_that_ran_out_is_forgotten_at_the_next_issue_though_its_stream_
     clock.now += TICKET_SECONDS
     _issue(store, "new")
     assert store.read(token) is None
+
+
+def _kept_store(clock) -> tuple[TicketStore, sqlite3.Connection]:
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    return TicketStore(clock=clock, db=lambda: conn), conn
+
+
+def test_a_stopped_stream_s_tickets_are_forgotten_and_no_other(clock):
+    store, conn = _kept_store(clock)
+    recipe = Recipe("101", "best", None, None)
+    tokens = [
+        store.issue(stream, user, "session", live=lambda t: True, recipe=recipe)
+        for stream, user in (("s1", "alice"), ("s1", "bob"), ("s2", "alice"))
+    ]
+
+    store.drop_stream("s1", "alice")
+
+    assert [store.read(t) is not None for t in tokens] == [False, True, True]
+    assert conn.execute("SELECT COUNT(*) FROM cast_tickets").fetchone()[0] == 2
+
+
+@pytest.mark.parametrize(
+    "lookup",
+    [
+        "UPDATE cast_tickets SET session_ends = 1 WHERE session_hash = 'x'",
+        "DELETE FROM cast_tickets WHERE expires_at <= 1",
+    ],
+)
+def test_the_kept_tickets_are_looked_up_by_an_index(clock, lookup):
+    store, conn = _kept_store(clock)
+    _issue(store)
+    plan = " ".join(row[3] for row in conn.execute("EXPLAIN QUERY PLAN " + lookup))
+    assert "USING INDEX" in plan

@@ -555,6 +555,7 @@ def stop_stream(
             _save(stream, username, final.position_s, final.played_s)
     with contextlib.suppress(StreamGone):
         manager.stop(stream_id, username)
+    get_ticket_store().drop_stream(stream_id, username)
     return Response(status_code=204)
 
 

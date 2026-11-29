@@ -770,6 +770,18 @@ def test_a_track_plex_would_not_play_is_refused_and_its_session_given_back(alice
     assert plex.calls[-1] == (f"{TRANSCODE}/stop", {"session": plex.decision()["session"]})
 
 
+def test_a_track_change_plex_refuses_leaves_the_cast_playing(alice, tv, plex):
+    url = _cast(alice)["url"]
+    session = plex.decision()["session"]
+    plex.knows_tracks = False
+
+    assert _start(alice, audio="22").status_code == 409
+
+    assert tv.get(url).status_code == 200
+    assert tv.get(_segment_url(url)).content == b"video bytes"
+    assert (f"{TRANSCODE}/stop", {"session": session}) not in plex.calls
+
+
 def test_a_subtitle_plex_would_send_beside_the_picture_is_refused(alice, plex):
     plex.subtitle_decision = "transcode"
     assert _start(alice, subtitle="32").status_code == 409
@@ -1096,6 +1108,17 @@ def test_a_cast_that_ended_does_not_come_back_after_a_restart(
     started = _cast(alice)
     end(alice, conn, clock, started)
     tv.get(started["url"])
+    again = _restart(monkeypatch, clock)
+    assert tv.get(_segment_url(started["url"])).status_code == 404
+    assert _starts(again) == 0
+
+
+def test_a_stopped_cast_does_not_come_back_from_a_restart_before_the_tv_reads(
+    alice, tv, conn, clock, kept, monkeypatch
+):
+    started = _cast(alice)
+    _stop(alice, conn, clock, started)
+    assert conn.execute("SELECT COUNT(*) FROM cast_tickets").fetchone()[0] == 0
     again = _restart(monkeypatch, clock)
     assert tv.get(_segment_url(started["url"])).status_code == 404
     assert _starts(again) == 0
