@@ -1041,7 +1041,7 @@
     document.documentElement.classList.toggle('has-tv-rem', on);
   }
   /* The device this page is on, as the person would name it. */
-  function device() { return global.matchMedia('(max-width: 699.98px)').matches ? 'phone' : 'laptop'; }
+  function device() { return global.matchMedia('(max-width: 699.98px), (pointer: coarse) and (max-height: 520px)').matches ? 'phone' : 'laptop'; }
   /* How long the TV has not been heard of, in seconds. */
   function lostFor() { return (tv.lost_s || 0) + Math.max(0, now() - place.at) / 1000; }
   function reconnecting() { return isCast() || lostFor() < LOST_LINE_S; }
@@ -2282,7 +2282,8 @@
     if (e.target.closest('button, input, [data-seek], .player-av')) return;
     if (root.scrollHeight > root.clientHeight + 1 && !els.hero.contains(e.target)) return;
     pull = { id: e.pointerId, y: e.clientY, t: e.timeStamp, by: 0 };
-    if (els.sheet.setPointerCapture) els.sheet.setPointerCapture(e.pointerId);
+    // A pointer the browser no longer has (lifted already) cannot be held: the pull goes on without.
+    try { els.sheet.setPointerCapture(e.pointerId); } catch (err) { /* not held */ }
   });
   els.sheet.addEventListener('pointermove', function (e) { if (pull && e.pointerId === pull.id) pulled(e.clientY - pull.y); });
   ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (type) { els.sheet.addEventListener(type, letGoOf); });
