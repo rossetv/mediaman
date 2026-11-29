@@ -42,7 +42,7 @@ class FakePlex:
         self.on_call = lambda method, where, query: None
 
     def install(self, monkeypatch) -> FakePlex:
-        monkeypatch.setattr("mediaman.services.infra.http.client._dispatch", self.dispatch)
+        monkeypatch.setattr("mediaman.services.infra.http.client._core._dispatch", self.dispatch)
         return self
 
     def paths(self) -> list[tuple[str, str]]:

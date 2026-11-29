@@ -17,13 +17,16 @@ import requests
 
 from mediaman.services.infra import SafeHTTPClient, SafeHTTPError
 from mediaman.services.infra.http import (
-    client as http_client,  # rationale: submodule object needed to monkeypatch _dispatch; not re-exported from infra top-level
+    client as http_client,  # rationale: submodule object needed to patch time.sleep; not re-exported from infra top-level
 )
 from mediaman.services.infra.http import (
     dns_pinning as _dns_pinning,  # rationale: submodule object needed to monkeypatch getaddrinfo hook; not re-exported from infra top-level
 )
 from mediaman.services.infra.http import (
     pin,
+)
+from mediaman.services.infra.http.client import (
+    _core as http_core,  # rationale: the client reads its transport and SSRF guard from here, so tests patch them here
 )
 from mediaman.services.infra.http.retry import (
     _BODY_SNIPPET_BYTES,  # rationale: private constant governing body-snippet truncation; exercised directly to pin the threshold contract
@@ -69,7 +72,7 @@ class TestRedirectsOff:
             captured.update(kwargs)
             return _response(status=200, body=b"{}")
 
-        monkeypatch.setattr(http_client, "_dispatch", fake_dispatch)
+        monkeypatch.setattr(http_core, "_dispatch", fake_dispatch)
         client = SafeHTTPClient()
         client.get("http://example.com/")
         # _dispatch itself passes allow_redirects=False to requests — we
@@ -85,7 +88,7 @@ class TestTimeoutSplit:
             seen["timeout"] = kwargs["timeout"]
             return _response(body=b"{}")
 
-        monkeypatch.setattr(http_client, "_dispatch", fake_dispatch)
+        monkeypatch.setattr(http_core, "_dispatch", fake_dispatch)
         SafeHTTPClient().get("http://example.com/")
         assert seen["timeout"] == (5.0, 30.0)
 
@@ -96,7 +99,7 @@ class TestTimeoutSplit:
             seen["timeout"] = kwargs["timeout"]
             return _response(body=b"{}")
 
-        monkeypatch.setattr(http_client, "_dispatch", fake_dispatch)
+        monkeypatch.setattr(http_core, "_dispatch", fake_dispatch)
         SafeHTTPClient().get("http://example.com/", timeout=(2.0, 3.0))
         assert seen["timeout"] == (2.0, 3.0)
 
@@ -110,7 +113,7 @@ class TestSizeCap:
             headers={"Content-Length": too_big},
         )
         monkeypatch.setattr(
-            http_client,
+            http_core,
             "_dispatch",
             lambda *a, **kw: resp,
         )
@@ -127,7 +130,7 @@ class TestSizeCap:
         resp.iter_content = lambda chunk_size=65536: iter(chunks)
         resp.close = MagicMock()
         monkeypatch.setattr(
-            http_client,
+            http_core,
             "_dispatch",
             lambda *a, **kw: resp,
         )
@@ -139,13 +142,13 @@ class TestSSRFReCheck:
     def test_refuses_when_guard_rejects(self, monkeypatch):
         """The guard runs on every call — not just at client construction."""
         monkeypatch.setattr(
-            http_client,
+            http_core,
             "resolve_safe_outbound_url",
             lambda url, strict_egress=None: (False, None, None),
         )
         dispatched: list = []
         monkeypatch.setattr(
-            http_client,
+            http_core,
             "_dispatch",
             lambda *a, **kw: dispatched.append(a) or _response(),
         )
@@ -166,14 +169,14 @@ class TestRetryBehaviour:
                 return _response(status=503, body=b"fail")
             return _response(status=200, body=b"{}")
 
-        monkeypatch.setattr(http_client, "_dispatch", fake_dispatch)
+        monkeypatch.setattr(http_core, "_dispatch", fake_dispatch)
         monkeypatch.setattr(http_client.time, "sleep", lambda *_a: None)
         SafeHTTPClient().get("http://example.com/")
         assert calls[0] == 3
 
     def test_get_retries_exhausted_raises(self, monkeypatch):
         monkeypatch.setattr(
-            http_client,
+            http_core,
             "_dispatch",
             lambda *a, **kw: _response(status=502, body=b"gateway"),
         )
@@ -189,7 +192,7 @@ class TestRetryBehaviour:
             calls[0] += 1
             return _response(status=503, body=b"no")
 
-        monkeypatch.setattr(http_client, "_dispatch", fake_dispatch)
+        monkeypatch.setattr(http_core, "_dispatch", fake_dispatch)
         monkeypatch.setattr(http_client.time, "sleep", lambda *_a: None)
         with pytest.raises(SafeHTTPError):
             SafeHTTPClient().post("http://example.com/", json={})
@@ -204,7 +207,7 @@ class TestRetryBehaviour:
                 return _response(status=429, body=b"slow")
             return _response(status=200, body=b"{}")
 
-        monkeypatch.setattr(http_client, "_dispatch", fake_dispatch)
+        monkeypatch.setattr(http_core, "_dispatch", fake_dispatch)
         monkeypatch.setattr(http_client.time, "sleep", lambda *_a: None)
         SafeHTTPClient().post("http://example.com/", json={}, retry=True)
         assert calls[0] == 2
@@ -216,7 +219,7 @@ class TestRetryBehaviour:
             calls[0] += 1
             return _response(status=404, body=b"nope")
 
-        monkeypatch.setattr(http_client, "_dispatch", fake_dispatch)
+        monkeypatch.setattr(http_core, "_dispatch", fake_dispatch)
         monkeypatch.setattr(http_client.time, "sleep", lambda *_a: None)
         with pytest.raises(SafeHTTPError):
             SafeHTTPClient().get("http://example.com/")
@@ -242,7 +245,7 @@ class TestRetryAfterHeader:
                 )
             return _response(status=200, body=b"{}")
 
-        monkeypatch.setattr(http_client, "_dispatch", fake_dispatch)
+        monkeypatch.setattr(http_core, "_dispatch", fake_dispatch)
         SafeHTTPClient().get("http://example.com/")
         # First sleep is the retry-after value, not the fixed backoff.
         assert sleeps[0] == 5.0
@@ -263,7 +266,7 @@ class TestRetryAfterHeader:
                 )
             return _response(status=200, body=b"{}")
 
-        monkeypatch.setattr(http_client, "_dispatch", fake_dispatch)
+        monkeypatch.setattr(http_core, "_dispatch", fake_dispatch)
         SafeHTTPClient().get("http://example.com/")
         assert sleeps[0] == 60.0
 
@@ -283,7 +286,7 @@ class TestRetryAfterHeader:
                 )
             return _response(status=200, body=b"{}")
 
-        monkeypatch.setattr(http_client, "_dispatch", fake_dispatch)
+        monkeypatch.setattr(http_core, "_dispatch", fake_dispatch)
         SafeHTTPClient().get("http://example.com/")
         # Falls back to the fixed schedule (0.5).
         assert sleeps[0] == 0.5
@@ -311,7 +314,7 @@ class TestBroaderRetryExceptionList:
                 raise exc_factory()
             return _response(status=200, body=b"{}")
 
-        monkeypatch.setattr(http_client, "_dispatch", fake_dispatch)
+        monkeypatch.setattr(http_core, "_dispatch", fake_dispatch)
         monkeypatch.setattr(http_client.time, "sleep", lambda *_a: None)
         SafeHTTPClient().get("http://example.com/")
         assert calls[0] == 2
@@ -322,7 +325,7 @@ class TestExpectedContentType:
 
     def test_match_passes(self, monkeypatch):
         monkeypatch.setattr(
-            http_client,
+            http_core,
             "_dispatch",
             lambda *a, **kw: _response(
                 status=200,
@@ -337,7 +340,7 @@ class TestExpectedContentType:
 
     def test_mismatch_raises(self, monkeypatch):
         monkeypatch.setattr(
-            http_client,
+            http_core,
             "_dispatch",
             lambda *a, **kw: _response(
                 status=200,
@@ -361,7 +364,7 @@ class TestExpectedContentType:
         non-identity.
         """
         monkeypatch.setattr(
-            http_client,
+            http_core,
             "_dispatch",
             lambda *a, **kw: _response(
                 status=200,
@@ -389,7 +392,7 @@ class TestExpectedContentType:
         content-type is pinned.
         """
         monkeypatch.setattr(
-            http_client,
+            http_core,
             "_dispatch",
             lambda *a, **kw: _response(
                 status=200,
@@ -411,7 +414,7 @@ class TestExpectedContentType:
             resp.headers["Content-Encoding"] = "identity"
             return resp
 
-        monkeypatch.setattr(http_client, "_dispatch", _make)
+        monkeypatch.setattr(http_core, "_dispatch", _make)
         resp = SafeHTTPClient().get("http://example.com/x")
         assert resp.content == b"hello"
 
@@ -452,7 +455,7 @@ class TestBufferedBodyReattached:
 
     def test_json_after_capped_read(self, monkeypatch):
         monkeypatch.setattr(
-            http_client,
+            http_core,
             "_dispatch",
             lambda *a, **kw: _real_response(b'{"a": 1, "b": [2, 3]}'),
         )
@@ -462,7 +465,7 @@ class TestBufferedBodyReattached:
 
     def test_text_after_capped_read_streamed_chunks(self, monkeypatch):
         monkeypatch.setattr(
-            http_client,
+            http_core,
             "_dispatch",
             lambda *a, **kw: _real_response(b"plain body across chunks"),
         )
@@ -473,7 +476,7 @@ class TestBufferedBodyReattached:
 class TestSafeHTTPErrorShape:
     def test_carries_status_body_url(self, monkeypatch):
         monkeypatch.setattr(
-            http_client,
+            http_core,
             "_dispatch",
             lambda *a, **kw: _response(status=400, body=b'{"error":"bad"}'),
         )
@@ -494,7 +497,7 @@ class TestSafeHTTPErrorShape:
         leak here lands the key in the logs.
         """
         monkeypatch.setattr(
-            http_client,
+            http_core,
             "_dispatch",
             lambda *a, **kw: _response(status=401, body=b"nope"),
         )
@@ -511,7 +514,7 @@ class TestSafeHTTPErrorShape:
     def test_body_snippet_truncated(self, monkeypatch):
         big = b"A" * (_BODY_SNIPPET_BYTES * 3)
         monkeypatch.setattr(
-            http_client,
+            http_core,
             "_dispatch",
             lambda *a, **kw: _response(status=500, body=big),
         )
@@ -621,7 +624,7 @@ class TestDNSPinning:
         back for the validated hostname."""
         # Force a sane SSRF answer so the dispatch path runs.
         monkeypatch.setattr(
-            http_client,
+            http_core,
             "resolve_safe_outbound_url",
             lambda url, strict_egress=None: (True, "host.example.test", ("203.0.113.7",)),
         )
@@ -636,7 +639,7 @@ class TestDNSPinning:
             captured["pin_lookup"] = socket.getaddrinfo("host.example.test", 0)
             return _response(status=200, body=b"{}")
 
-        monkeypatch.setattr(http_client, "_dispatch", spy_dispatch)
+        monkeypatch.setattr(http_core, "_dispatch", spy_dispatch)
 
         SafeHTTPClient().get("http://host.example.test/x")
 
@@ -647,7 +650,7 @@ class TestDNSPinning:
     def test_pin_cleared_after_request(self, monkeypatch):
         """The pin must be released the moment the request returns."""
         monkeypatch.setattr(
-            http_client,
+            http_core,
             "resolve_safe_outbound_url",
             lambda url, strict_egress=None: (True, "vanish.example.test", ("203.0.113.8",)),
         )
@@ -660,7 +663,7 @@ class TestDNSPinning:
             lambda *a, **kw: [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("198.51.100.42", 0))],
         )
         monkeypatch.setattr(
-            http_client,
+            http_core,
             "_dispatch",
             lambda *a, **kw: _response(status=200, body=b"{}"),
         )
@@ -682,7 +685,7 @@ class TestDNSPinning:
         else.
         """
         monkeypatch.setattr(
-            http_client,
+            http_core,
             "resolve_safe_outbound_url",
             # Literal IP path: hostname is the IP and the pin is itself.
             lambda url, strict_egress=None: (True, "192.0.2.1", ("192.0.2.1",)),
@@ -695,7 +698,7 @@ class TestDNSPinning:
             captured["pins"] = dict(getattr(_dns_pinning._DNS_PIN_LOCAL, "pins", {}) or {})
             return _response(status=200, body=b"{}")
 
-        monkeypatch.setattr(http_client, "_dispatch", spy_dispatch)
+        monkeypatch.setattr(http_core, "_dispatch", spy_dispatch)
         SafeHTTPClient().get("http://192.0.2.1/")
         # The literal-IP URL pinned itself for the duration of the request.
         assert captured["pins"].get("192.0.2.1") == ("192.0.2.1",)
@@ -731,11 +734,11 @@ class TestDNSPinning:
         """
         # Force the SSRF guard to a benign answer.
         monkeypatch.setattr(
-            http_client,
+            http_core,
             "resolve_safe_outbound_url",
             lambda url, strict_egress=None: (True, "tamper.example.test", ("203.0.113.7",)),
         )
-        monkeypatch.setattr(http_client, "_dispatch", lambda *a, **kw: _response(body=b"{}"))
+        monkeypatch.setattr(http_core, "_dispatch", lambda *a, **kw: _response(body=b"{}"))
 
         # Tamper with the resolver — replace it with a no-op stub.
         original_patched = _dns_pinning._patched_getaddrinfo
@@ -765,7 +768,7 @@ class TestDNSPinning:
         Inside the dispatch we verify the pin overrides that.
         """
         monkeypatch.setattr(
-            http_client,
+            http_core,
             "resolve_safe_outbound_url",
             lambda url, strict_egress=None: (True, "rebind.example.test", ("93.184.216.34",)),
         )
@@ -787,7 +790,7 @@ class TestDNSPinning:
             seen["lookup"] = socket.getaddrinfo("rebind.example.test", 80)
             return _response(status=200, body=b"{}")
 
-        monkeypatch.setattr(http_client, "_dispatch", spy_dispatch)
+        monkeypatch.setattr(http_core, "_dispatch", spy_dispatch)
 
         SafeHTTPClient().get("http://rebind.example.test/")
 

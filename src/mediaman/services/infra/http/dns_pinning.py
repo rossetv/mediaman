@@ -56,14 +56,11 @@ from __future__ import annotations
 import contextlib
 import logging
 import socket
-import sys
 import threading
 from collections.abc import Iterator
 from typing import Any
 
 logger = logging.getLogger(__name__)
-
-_DNS_PINNING_MODULE = "mediaman.services.infra.http.dns_pinning"
 
 # DNS pin cache: per-thread pin map, the original resolver reference, and a
 # one-time install guard must all be module-global so the monkey-patch survives
@@ -132,14 +129,7 @@ def _patched_getaddrinfo(
                 )
                 records.append((family, socktype or socket.SOCK_STREAM, proto, "", sockaddr))
             return records
-    # Resolve ``_ORIG_GETADDRINFO`` through ``http_client``'s module namespace
-    # at call time so ``monkeypatch.setattr(http_client, "_ORIG_GETADDRINFO",
-    # fake)`` in tests correctly replaces the delegate resolver.
-    _hc = sys.modules.get(_DNS_PINNING_MODULE)
-    _orig = getattr(_hc, "_ORIG_GETADDRINFO", None) if _hc is not None else None
-    if _orig is None:
-        _orig = _ORIG_GETADDRINFO
-    return _orig(host, port, *args, **kwargs)
+    return _ORIG_GETADDRINFO(host, port, *args, **kwargs)
 
 
 def _install_dns_pin_hook() -> None:
@@ -189,14 +179,6 @@ def ensure_hook_installed() -> None:
         # ``_patched_getaddrinfo`` itself into ``_ORIG_GETADDRINFO``.
         _ORIG_GETADDRINFO = replacement
         socket.getaddrinfo = _patched_getaddrinfo
-        # Propagate the updated delegate to the ``http_client`` module so
-        # that ``sys.modules["...http_client"]._ORIG_GETADDRINFO`` stays
-        # current.  It imports ``_ORIG_GETADDRINFO`` as a static
-        # binding; without this update, ``_patched_getaddrinfo``'s
-        # sys.modules lookup would return the stale original resolver.
-        _hc = sys.modules.get(_DNS_PINNING_MODULE)
-        if _hc is not None:
-            _hc._ORIG_GETADDRINFO = replacement  # type: ignore[attr-defined]
 
 
 # Install immediately on import.

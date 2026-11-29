@@ -682,7 +682,7 @@ class TestSafeHTTPClientAllowlistWiring:
             called.append(args)
             return _stub_safe_response()
 
-        import mediaman.services.infra.http.client as http_client_mod
+        import mediaman.services.infra.http.client._core as http_client_mod
 
         original_dispatch = http_client_mod._dispatch
         http_client_mod._dispatch = fake_dispatch  # type: ignore[assignment]
