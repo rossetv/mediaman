@@ -678,6 +678,36 @@
 .ui-toast__poster { flex: none; width: 32px; height: 48px; border-radius: 5px; object-fit: cover; background: var(--s3); }
 .ui-toast--ready .ui-toast__msg { font-weight: 600; line-height: 1.35; }
 .ui-toast__sub { display: block; margin-top: 2px; font-size: 13px; font-weight: 400; color: var(--t2); }
+/* Play as the chip's: a white pill, drawn inside a target as tall as the toast's other button. */
+.ui-toast--ready .ui-toast__action {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  margin: -4px 0;
+  padding: 0 13px 0 11px;
+  border-radius: var(--r-pill);
+  color: #000;
+  font-size: 13px;
+}
+.ui-toast--ready .ui-toast__action::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 50% 0 auto;
+  height: 30px;
+  translate: 0 -50%;
+  border-radius: var(--r-pill);
+  background: var(--t1);
+  transition: background var(--dur-fast) var(--ease-out);
+}
+.ui-toast--ready .ui-toast__action:hover,
+.ui-toast--ready .ui-toast__action:active { background: none; color: #000; }
+.ui-toast--ready .ui-toast__action:hover::before,
+.ui-toast--ready .ui-toast__action:active::before { background: color-mix(in srgb, var(--t1) 82%, transparent); }
+.ui-toast--ready .ui-toast__action > .ico { font-size: 10px; }
 .ui-toast__close {
   flex: none;
   display: grid;
@@ -694,6 +724,7 @@
 .ui-toast__close:active { background: var(--s4); color: var(--t1); }
 @media (pointer: coarse), (max-width: 600px) {
   .ui-toast__close { width: 44px; height: 44px; margin-block: -12px; }
+  .ui-toast--ready .ui-toast__action { min-height: 44px; margin-block: -12px; }
 }
 
 /* Phones: the brand, then round islands to press. */
