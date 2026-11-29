@@ -36,6 +36,11 @@ def test_a_start_the_browser_refuses_waits_at_its_place_and_asks_for_play(
     page = _markup(tmp_path_factory, {**EPISODE, "start_s": start_s})
     out = run(page, "sound_refused")
     assert out["waiting"] == {"paused": True, "muted": False, "controls": True, "said": [said]}
-    # The note stays until the press, and goes with it.
+    assert out["big"] == {"shown": True, "label": "Play"}
+    # The place it carries on from follows a move, and a note taken away comes back.
+    assert out["seeked"] == ["Press Play to carry on from 11:40."]
+    assert out["back"] == ["Press Play to carry on from 12:40."]
+    # The note and the Play over the picture stay until the press, and go with it.
     assert out["pressed"]["paused"] is False
     assert out["pressed"]["said"] == []
+    assert out["pressed"]["big"] is False
