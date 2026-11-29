@@ -330,6 +330,8 @@ def test_a_service_low_on_space_has_mediamans_own_searches_held_and_says_so(
     said = run(conn, NOON)
     assert "mediaman holds its own searches in Sonarr until there is more room." in said
     assert not any("Radarr until" in line for line in said)
+    held = [c for c in care_lines(conn) if "holds its own searches" in str(c["line"])]
+    assert [c["by"] for c in held] == ["mediaman"]
 
     cards = [{"dl_id": "sonarr:Show", "arr_id": 3}, {"dl_id": "radarr:Film", "arr_id": 7}]
     fetched = SimpleNamespace(cards=cards, unreachable=())

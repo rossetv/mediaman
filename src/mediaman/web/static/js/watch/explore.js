@@ -192,7 +192,7 @@
 
   /* ── The page ── */
 
-  var open = null; // what is open: { kind, id, host, list, turn, timer }
+  var open = null; // what is open: { kind, id, host, title, list, turn, timer }
 
   function stage() { return watch.search.stage; }
 
@@ -382,7 +382,7 @@
     var f = frame();
     var known = genre(want.id);
     var name = nameOf(want.id);
-    var mine = { kind: 'genre', id: want.id, host: f.host, turn: 0, timer: null };
+    var mine = { kind: 'genre', id: want.id, host: f.host, title: f.title, turn: 0, timer: null };
     var filter = { id: want.id, type: want.type, sort: want.sort, where: want.where, decade: want.decade };
     var bars = {};
     var say = speaker();
@@ -832,7 +832,7 @@
     drop();
     var f = frame();
     var id = String(who.person_id);
-    var mine = { kind: 'person', id: id, host: f.host, turn: 0, timer: null };
+    var mine = { kind: 'person', id: id, host: f.host, title: f.title, turn: 0, timer: null };
     var photo = stage().face(who.profile_url, who.name);
     var heads = {};
     var say = speaker();
@@ -1008,7 +1008,7 @@
   address.layer({
     name: 'explore',
     depth: 20,
-    heading: function () { return open && stage().title.textContent; },
+    heading: function () { return open && open.title.textContent; },
     params: ['genre', 'type', 'sort', 'where', 'decade', 'person'],
     read: function (here) {
       var at = readAddress(here.params);

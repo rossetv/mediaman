@@ -199,6 +199,34 @@ Object.assign(scenarios, {
   },
 });
 
+Object.assign(scenarios, {
+  // What the tab is named after: the open page's own heading, the full name once it arrives.
+  async tabHeading() {
+    const heading = (p) => p.layers.filter((l) => l.name === 'explore')[0].heading();
+    const genre = { id: 'drama', name: 'Drama', types: ['movie', 'tv'] };
+    const g = load({ can_download: { movie: true, show: true } });
+    g.ctx.MM.api.get = (url) => Promise.resolve(url === '/api/watch/explore' ? { tmdb_configured: true, genres: [genre], decades: [], library: {}, people: [] } : { tmdb_configured: true, genre, items: [], total: 0, in_library: 0, next_page: null });
+    await g.ctx.MMWatch.explore.categories();
+    g.ctx.MMWatch.explore.openGenre('drama', {}, null);
+    const out = { genre: heading(g) };
+    const p = load({ can_download: { movie: true, show: true } });
+    p.replies['/api/watch/person/9001'] = { tmdb_configured: true, person: { person_id: 9001, name: 'Mara Ellison', job: 'Actor' },
+      items: [TITLE(1, true)], total: 1, in_library: 1, next_page: null };
+    p.ctx.MMWatch.explore.openPerson({ person_id: 9001, name: 'Mara' }, null);
+    out.person = heading(p);
+    const q = load({ can_download: { movie: true, show: true } });
+    const el = q.ctx.MMWatch.core.el;
+    q.ctx.MMWatch.search.stage.face = () => { const face = el('span'); face.appendChild(el('span')); return face; };
+    q.replies['/api/watch/person/9001'] = p.replies['/api/watch/person/9001'];
+    q.ctx.MMWatch.explore.openPerson({ person_id: 9001 }, null);
+    out.unnamed = heading(q);
+    await q.lists[0].fetchPage(1);
+    await settle();
+    out.named = heading(q);
+    return out;
+  },
+});
+
 const name = process.argv[2];
 if (!scenarios[name]) { console.error('unknown scenario ' + name); process.exit(2); }
 scenarios[name]().then((out) => console.log(JSON.stringify(out)), (err) => { console.error(err.stack); process.exit(1); });
