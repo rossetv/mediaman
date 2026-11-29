@@ -58,7 +58,7 @@ def test_an_intro_plays_a_beat_then_counts_down_on_screen_before_the_jump() -> N
     assert out["landed"] == {"sets": 0, "note": False}
     counting = out["counting"]
     assert (counting["sets"], counting["note"]["shown"]) == (0, True)
-    assert re.fullmatch(r"Skipping intro in [345] · Press to cancel", counting["note"]["text"])
+    assert re.fullmatch(r"Skipping intro in [345] · Press OK to watch it", counting["note"]["text"])
 
 
 def test_back_during_the_count_keeps_the_intro_playing() -> None:
@@ -69,7 +69,7 @@ def test_back_during_the_count_keeps_the_intro_playing() -> None:
 
 def test_the_count_is_said_once_with_its_seconds_and_its_ticking_number_is_not_read_out() -> None:
     assert _tv("spoken") == {
-        "said": ["Skipping intro in 5 seconds. Press to cancel."],
+        "said": ["Skipping intro in 5 seconds. Press OK to watch it."],
         "hidden": [True],
     }
 
@@ -88,7 +88,10 @@ def test_ok_during_the_count_keeps_the_intro_playing_and_outside_it_skips_nothin
 
 def test_an_intro_too_short_for_the_whole_count_counts_what_fits_or_none() -> None:
     out = _tv("shortIntro")
-    assert (out["said"], out["jumped"]) == (["Skipping intro in 3 seconds. Press to cancel."], [68])
+    assert (out["said"], out["jumped"]) == (
+        ["Skipping intro in 3 seconds. Press OK to watch it."],
+        [68],
+    )
     assert (out["tiny"]["jumped"], out["tiny"]["counted"]) == ([63], 0)
 
 
@@ -119,7 +122,7 @@ def test_the_last_credits_play_on_under_the_next_episode_s_card_and_its_countdow
     out = _tv("credits")
     assert "Next episode in" not in out["before"]
     assert re.search(
-        r"Next episode in 10 .* Press to cancel .* E5 .* Windfall Watch credits Play now",
+        r"Next episode in 10 Next episode in 10 seconds\. .* E5 .* Windfall Watch credits Play now",
         out["says"],
     )
     # Watch credits has the focus: whoever wants the next episode need only wait.
