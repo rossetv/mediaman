@@ -137,7 +137,9 @@ def test_an_unreadable_nzbget_leaves_radarrs_time_left(conn, secret_key):
 
 
 def test_an_unreadable_nzbget_password_leaves_radarrs_time_left(conn, secret_key):
-    item, _ = _status_with(ConfigDecryptError("nzbget_password"), conn, secret_key)
+    item, _ = _status_with(
+        ConfigDecryptError("nzbget_password", ValueError("bad")), conn, secret_key
+    )
     assert item["eta"] == time_left(300)
 
 
