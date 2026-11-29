@@ -710,7 +710,11 @@
       els.card.focus({ preventScroll: true });
       b.disabled = true;
       b.textContent = 'Asking…';
-    }, { deleted: deleted }).then(function (out) {
+    }, { deleted: deleted, waits: function () {
+      // Asked about a copy found there again, the card says nothing of asking meanwhile.
+      if (onCopyCard(key)) cardKey = null;
+      render();
+    } }).then(function (out) {
       c.asking = false;
       // Its button was changed in place: the card is drawn anew, whether its words changed or not.
       if (onCopyCard(key)) cardKey = null;

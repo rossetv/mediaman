@@ -212,6 +212,7 @@ async function page(opts = {}) {
       error: (t) => toasts.push('! ' + t),
       confirm: (o) => {
         confirms.push(o);
+        if (pageState.onConfirm) pageState.onConfirm();
         if (!pageState.confirmHeld) return Promise.resolve(pageState.confirmAnswer !== false);
         return new Promise((r) => { pageState.answer = r; });
       },
@@ -1428,15 +1429,17 @@ const scenarios = {
     p.api.copyRefused = how === 'twice' ? 'rate_limited' : 'removed_not_requested';
     await p.pressText('Get another copy');
     await settle();
+    const during = [];
     if (how === 'cancelled') {
       p.api.copyRefused = 'ask_first';
       p.confirmAnswer = false;
+      p.pageState.onConfirm = () => during.push([...p.$('[data-card-actions]').children].filter((b) => !b.hidden).map((b) => [b.textContent, b.disabled]));
     }
     const again = [...p.$('[data-card-actions]').children].filter((b) => b.textContent === 'Try again')[0];
     click(p.doc, again);
     await settle();
     return { acts: [...p.$('[data-card-actions]').children].filter((b) => !b.hidden).map((b) => [b.textContent, b.disabled]),
-      posts: p.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).map((c) => c.body), confirms: p.confirms.length };
+      posts: p.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).map((c) => c.body), confirms: p.confirms.length, during };
   },
   // Asking: the card holds the focus, so that a second Enter presses nothing.
   async anotherCopyAskingFocus() {
