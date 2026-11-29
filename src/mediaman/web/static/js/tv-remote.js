@@ -529,6 +529,18 @@
     MM.dom.setText(askBox.querySelector('[data-ask-who]'), !who ? '' : (who === me ? 'You’re' : who + ' is') + ' watching on ' + asker.name);
   }
 
+  /* A phone's keyboard covers the window's foot, not the page's: the box stands above it. */
+  function fitAsk() {
+    var seen = window.visualViewport;
+    if (!askBox || !seen) return;
+    var covered = Math.max(0, Math.round(window.innerHeight - seen.height - seen.offsetTop));
+    askBox.style.setProperty('--kbd', covered + 'px');
+    askBox.classList.toggle('is-kbd', covered > 0);
+  }
+  if (askBox && window.visualViewport) {
+    ['resize', 'scroll'].forEach(function (type) { window.visualViewport.addEventListener(type, fitAsk); });
+  }
+
   /* The words go to the TV once typing rests, one request at a time, the newest last. */
   function sendWords() {
     if (typeSending || !asker || !askText) return;
@@ -955,7 +967,7 @@
     var what = about();
     var title = what.title + (episode(what) ? ' · ' + code(what) : '');
     var line1 = coming ? 'Bringing it here' : gone ? (gone.reason === 'lost' ? 'Lost ' : 'Stopped on ') + name() + '. Tap to see why.'
-      : away ? 'Can’t reach mediaman' : isLost() ? 'Lost ' + name() + '. Tap to see why.'
+      : away ? 'Can’t reach mediaman' : isLost() ? (isCast() ? 'Reconnecting to ' + name() + '…' : 'Lost ' + name() + '. Tap to see why.')
         : p.state === 'failed' ? 'Can’t play on ' + name()
           : p.state === 'still' ? 'Still watching on ' + name() + '?'
             : p.state === 'ended' || p.state === 'upnext' ? 'Finished on ' + name()

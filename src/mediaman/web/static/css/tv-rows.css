@@ -49,9 +49,9 @@
   -webkit-transition: -webkit-transform .25s cubic-bezier(.32, .72, 0, 1); transition: transform .25s cubic-bezier(.32, .72, 0, 1); }
 .tvr { position: relative; height: 540px; }
 .tvr-w { height: 420px; }
-/* Rows passed going down go, so that nothing shows under the top bar. */
-.tvr { -webkit-transition: opacity .25s; transition: opacity .25s; }
-.tvr.is-past { opacity: 0; }
+/* Rows passed going down go, so that nothing shows under the top bar, nor takes a pointer there. */
+.tvr { -webkit-transition: opacity .25s, visibility .25s; transition: opacity .25s, visibility .25s; }
+.tvr.is-past { opacity: 0; visibility: hidden; }
 .tvr-h { margin: 0; padding: 0 96px; height: 56px; line-height: 56px; font-size: 40px; font-weight: 700; letter-spacing: -.02em;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tvr-chip { display: inline-block; vertical-align: middle; margin: -6px 0 0 18px; padding: 0 16px; height: 38px; line-height: 38px; border-radius: 980px;
@@ -88,6 +88,21 @@
 .tva .tvc.is-f { box-shadow: none; -webkit-transform: scale(1.08); transform: scale(1.08); z-index: 2; }
 .tvc.is-f .tvc-pic { box-shadow: 0 0 0 3px #000, 0 0 0 7px #a6d2ff; }
 .tvc.is-f:before, .tvc.is-f .tvc-cap { opacity: 1; }
+
+/* ── a pointer: an arrow at each end of a row with more that way, its whole margin to aim at ── */
+
+.tva .tvr-pg { position: absolute; z-index: 2; top: 82px; width: 96px; height: 360px; padding: 0; background: none; color: #fff;
+  opacity: 0; visibility: hidden; -webkit-transition: opacity .2s cubic-bezier(.2, .8, .2, 1), visibility .2s; transition: opacity .2s cubic-bezier(.2, .8, .2, 1), visibility .2s; }
+.tva .tvr-w .tvr-pg { height: 236px; }
+.tvr-pg-l { left: 0; }
+.tvr-pg-r { right: 0; }
+/* Inherited, so that an arrow stays hidden with its row passed or its screen under another. */
+html.tv-ptr .tvr.can-l .tvr-pg-l, html.tv-ptr .tvr.can-r .tvr-pg-r { opacity: 1; visibility: inherit; }
+.tvr-pg i { position: absolute; left: 10px; top: 50%; width: 76px; height: 76px; margin-top: -38px; border-radius: 50%;
+  background: rgb(28, 28, 32); border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3); box-shadow: 0 0 0 3px #000;
+  -webkit-transition: -webkit-transform .15s cubic-bezier(.2, .8, .2, 1); transition: transform .15s cubic-bezier(.2, .8, .2, 1); }
+.tvr-pg svg { display: block; width: 36px; height: 36px; margin: 19px auto 0; }
+.tvr-pg:hover i { background: #fff; color: #000; -webkit-transform: scale(1.1); transform: scale(1.1); }
 
 /* ── loading, empty and failed ── */
 
@@ -142,6 +157,7 @@ html.tv-d3 .tva-bar { -webkit-transform: translate(-14px, -4px); transform: tran
 @media (prefers-reduced-motion: reduce) {
   .tva .tvc.is-f { -webkit-transform: none; transform: none; }
   .tvh-rows, .tvr-trk { -webkit-transition: none; transition: none; }
+  .tvr-pg:hover i { -webkit-transform: none; transform: none; }
   .tvh-art, .tvh-hero, .tvh-txt, .tvh-poster { -webkit-transition-duration: .15s; transition-duration: .15s; }
   .tvh-txt.is-swap, .tvh-msg { -webkit-animation: tvx-fade .15s backwards; animation: tvx-fade .15s backwards; }
   .tvh-sk-card { -webkit-animation: none; animation: none; }

@@ -126,12 +126,23 @@ def _read[M: BaseModel](model: type[M]) -> Callable[[Request], Coroutine[Any, An
     return read
 
 
-def _allowed(viewer: Viewer | Response, limiter: ActionRateLimiter) -> Viewer | Response:
-    """The person to act as; the refusal for a TV with nobody to act as, or one that asks too
-    often."""
-    if isinstance(viewer, Response):
-        return viewer
-    return tv_viewer.limited(limiter, viewer.key) or viewer
+def _allowed(
+    limiter: Callable[[], ActionRateLimiter],
+) -> Callable[[Viewer | Response], Viewer | Response]:
+    """A dependency giving the person to act as; the refusal for a TV with nobody to act as, or
+    one that asks too often."""
+
+    def check(viewer: _DeviceViewer) -> Viewer | Response:
+        if isinstance(viewer, Response):
+            return viewer
+        return tv_viewer.limited(limiter(), viewer.key) or viewer
+
+    return check
+
+
+_ReadsViewer = Annotated[Viewer | Response, Depends(_allowed(lambda: tv_viewer.READS))]
+_KeepsViewer = Annotated[Viewer | Response, Depends(_allowed(lambda: _KEEPS))]
+_RequestsViewer = Annotated[Viewer | Response, Depends(_allowed(lambda: tv_viewer.REQUESTS))]
 
 
 # ── pictures and cards ──
@@ -317,11 +328,10 @@ def _rows(request: Request, username: str) -> list[tuple[str, str, Callable[[], 
 
 
 @router.get("/api/tv/device/app/home")
-def app_home(request: Request, viewer: _DeviceViewer) -> Response:
+def app_home(request: Request, viewer: _ReadsViewer) -> Response:
     """Home's rows in one answer, made side by side. A row that fails or is empty is left out;
     one not made within ``_ROW_DEADLINE_S`` is sent empty and ``pending``, for the TV to fetch
     from app/row. Home never fails or waits for one."""
-    viewer = _allowed(viewer, tv_viewer.READS)
     if isinstance(viewer, Response):
         return viewer
     made = _rows(request, viewer.username)
@@ -347,10 +357,9 @@ def app_home(request: Request, viewer: _DeviceViewer) -> Response:
 
 
 @router.get("/api/tv/device/app/row/{kind}")
-def app_row(request: Request, kind: str, viewer: _DeviceViewer, after: str = "") -> Response:
+def app_row(request: Request, kind: str, viewer: _ReadsViewer, after: str = "") -> Response:
     """A row of Home: the cards past *after* of one that pages, or the whole of one that does not,
     as Home sent it pending."""
-    viewer = _allowed(viewer, tv_viewer.READS)
     if isinstance(viewer, Response):
         return viewer
     if kind != "next" and kind not in _LIBRARY_ROWS:
@@ -366,10 +375,9 @@ def app_row(request: Request, kind: str, viewer: _DeviceViewer, after: str = "")
 
 
 @router.get("/api/tv/device/app/search")
-def app_search(request: Request, viewer: _DeviceViewer, q: str = "", only: str = "") -> Response:
+def app_search(request: Request, viewer: _ReadsViewer, q: str = "", only: str = "") -> Response:
     """The library's titles for *q*, then TMDB's others once *q* is long enough; with *only*
     "library", never TMDB's, as the TV asks on every key."""
-    viewer = _allowed(viewer, tv_viewer.READS)
     if isinstance(viewer, Response):
         return viewer
     term = q.strip()[:_MAX_QUERY]
@@ -401,27 +409,24 @@ def _asked(request: Request, viewer: Viewer, answer: Response) -> Response:
 @router.post("/api/tv/device/app/ask")
 def app_ask(
     request: Request,
-    viewer: _DeviceViewer,
+    viewer: _ReadsViewer,
     body: Annotated[assist._AskBody, Depends(_read(assist._AskBody))],
 ) -> Response:
     """Titles for a question asked of the AI, where it is set up: at once, or a run to poll."""
-    viewer = _allowed(viewer, tv_viewer.READS)
     if isinstance(viewer, Response):
         return viewer
     return _asked(request, viewer, assist.api_ask(body, request, username=viewer.username))
 
 
 @router.get("/api/tv/device/app/ask/{run_id}")
-def app_ask_run(request: Request, run_id: RowId, viewer: _DeviceViewer) -> Response:
-    viewer = _allowed(viewer, tv_viewer.READS)
+def app_ask_run(request: Request, run_id: RowId, viewer: _ReadsViewer) -> Response:
     if isinstance(viewer, Response):
         return viewer
     return _asked(request, viewer, assist.api_run(run_id, request, username=viewer.username))
 
 
 @router.get("/api/tv/device/app/title/{ref}")
-def app_title(request: Request, ref: str, viewer: _DeviceViewer) -> Response:
-    viewer = _allowed(viewer, tv_viewer.READS)
+def app_title(request: Request, ref: str, viewer: _ReadsViewer) -> Response:
     if isinstance(viewer, Response):
         return viewer
     answer = api_watch_title(ref, request, username=viewer.username)
@@ -438,8 +443,7 @@ def app_title(request: Request, ref: str, viewer: _DeviceViewer) -> Response:
 
 
 @router.get("/api/tv/device/app/title/{ref}/season/{number}")
-def app_title_season(request: Request, ref: str, number: int, viewer: _DeviceViewer) -> Response:
-    viewer = _allowed(viewer, tv_viewer.READS)
+def app_title_season(request: Request, ref: str, number: int, viewer: _ReadsViewer) -> Response:
     if isinstance(viewer, Response):
         return viewer
     answer = api_watch_title_season(ref, number, request, username=viewer.username)
@@ -447,8 +451,7 @@ def app_title_season(request: Request, ref: str, number: int, viewer: _DeviceVie
 
 
 @router.get("/api/tv/device/app/person/{person_id}")
-def app_person(request: Request, person_id: str, viewer: _DeviceViewer) -> Response:
-    viewer = _allowed(viewer, tv_viewer.READS)
+def app_person(request: Request, person_id: str, viewer: _ReadsViewer) -> Response:
     if isinstance(viewer, Response):
         return viewer
     answer = api_watch_person(person_id, request, page=1, username=viewer.username)
@@ -468,10 +471,9 @@ def _title_of(media_item_id: str) -> str | None:
 
 @router.post("/api/tv/device/app/keep")
 def app_keep(
-    request: Request, viewer: _DeviceViewer, body: Annotated[_Keep, Depends(_read(_Keep))]
+    request: Request, viewer: _KeepsViewer, body: Annotated[_Keep, Depends(_read(_Keep))]
 ) -> Response:
     """Keep a movie or season that is leaving, as the person may on Watch."""
-    viewer = _allowed(viewer, _KEEPS)
     if isinstance(viewer, Response):
         return viewer
     answer = api_watch_keep(body, username=viewer.username)
@@ -485,10 +487,9 @@ def app_keep(
 
 @router.post("/api/tv/device/app/unkeep")
 def app_unkeep(
-    request: Request, viewer: _DeviceViewer, body: Annotated[_Unkeep, Depends(_read(_Unkeep))]
+    request: Request, viewer: _KeepsViewer, body: Annotated[_Unkeep, Depends(_read(_Unkeep))]
 ) -> Response:
     """Undo the person's keep of the last few minutes."""
-    viewer = _allowed(viewer, _KEEPS)
     if isinstance(viewer, Response):
         return viewer
     return _relay(request, viewer, api_watch_unkeep(body, username=viewer.username))
@@ -519,11 +520,10 @@ def _outcome(request: Request, body: _DownloadRequest, answer: Response) -> str:
 @router.post("/api/tv/device/app/request")
 def app_request(
     request: Request,
-    viewer: _DeviceViewer,
+    viewer: _RequestsViewer,
     body: Annotated[_DownloadRequest, Depends(_read(_DownloadRequest))],
 ) -> Response:
     """Ask for a title to be downloaded, within the person's own limits."""
-    viewer = _allowed(viewer, tv_viewer.REQUESTS)
     if isinstance(viewer, Response):
         return viewer
     answer = api_download(body, request, admin=viewer.username)

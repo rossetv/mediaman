@@ -91,18 +91,22 @@ def test_a_picture_of_the_icon_has_its_size_and_shows_the_mark(client, name, siz
     assert at(12.5, 50.5) == at(32, 50.5) == at(51.5, 50.5) == _TILE
 
 
-def test_the_drawn_icon_has_one_mark_for_a_tab_and_one_for_larger_places(client):
-    root = ElementTree.fromstring(client.get("/static/icons/favicon.svg").text)
+def test_each_drawn_icon_is_one_mark_with_no_style_the_page_policy_would_refuse(client):
     tag = "{http://www.w3.org/2000/svg}"
-    groups = {group.get("class"): group for group in root.iter(f"{tag}g")}
-
-    assert set(groups) == {"small", "large"}
-    for group in groups.values():
-        assert group.find(f"{tag}rect").get("fill") == "#1d1d1f"
+    for name, arch in (
+        ("favicon.svg", "M12.5 43.75V30.5a9.75 9.75 0 0 1 19.5 0V43.75"),
+        ("favicon-16.svg", "M3 12V6.5a2.5 2.5 0 0 1 5 0V12"),
+    ):
+        root = ElementTree.fromstring(client.get(f"/static/icons/{name}").text)
+        assert root.find(f"{tag}style") is None, name
+        assert root.find(f"{tag}rect").get("fill") == "#1d1d1f"
+        paths = root.findall(f"{tag}path")
         # The white arches stand in front of the blue one.
-        assert [path.get("stroke") for path in group.iter(f"{tag}path")] == ["#2997ff", "#fff"]
-    style = root.find(f"{tag}style").text
-    assert style.startswith(".small{display:none}@media (max-width:24px){")
-    assert style.endswith(".small{display:inline}.large{display:none}}")
-    large = groups["large"].findall(f"{tag}path")[1].get("d")
-    assert large == "M12.5 43.75V30.5a9.75 9.75 0 0 1 19.5 0V43.75"
+        assert [path.get("stroke") for path in paths] == ["#2997ff", "#fff"]
+        assert paths[1].get("d") == arch
+
+
+def test_the_page_names_the_small_mark_for_a_tab_and_the_larger_one_for_other_places(client):
+    page = client.get("/login").text
+    assert 'sizes="16x16" href="/static/icons/favicon-16.svg' in page
+    assert 'type="image/svg+xml" href="/static/icons/favicon.svg' in page
