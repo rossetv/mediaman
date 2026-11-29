@@ -277,6 +277,8 @@ def _holds(token: str) -> bool:
 # failed, when it may be tried again.
 _REVIVING: set[tuple[str, str]] = set()
 _RETRY_AT: dict[tuple[str, str], float] = {}
+# Titles Plex did not find at the last try, as it may not while it starts itself.
+_MISSING: set[tuple[str, str]] = set()
 _REVIVING_LOCK = threading.Lock()
 _RETRY_SECONDS = 10.0
 
@@ -325,24 +327,28 @@ def _revive(
         # The person has played the title anew since, and that stream is the one to keep.
         store.drop(token)
         return None
+    title = (ticket.user, recipe.rating_key)
     try:
         stream_id = _start_again(request, ticket.user, recipe)
-    except (PlexItemNotFound, ValueError, StreamReplaced):
-        # Gone from Plex, kept with what no start takes, or a page asked to play it meanwhile.
+    except PlexItemNotFound as exc:
+        with _REVIVING_LOCK:
+            # Plex finds nothing for a little while it starts: only a second miss is for good.
+            missed = title in _MISSING
+            _MISSING.add(title)
+        if not missed:
+            return _retry_later(title, exc)
+        _forget_missing(title)
+        store.drop(token)
+        return None
+    except (ValueError, StreamReplaced):
+        # Kept with what no start takes, or a page asked to play the title meanwhile.
+        _forget_missing(title)
         store.drop(token)
         return None
     except (PlexError, TooManyStreams, TrackUnavailable, StreamGone) as exc:
-        # Kept, so that a read a little later tries again.
-        logger.warning(
-            "cast: a Cast could not start again after a restart (%s)", type(exc).__name__
-        )
-        now = manager.now()
-        with _REVIVING_LOCK:
-            for title, at in list(_RETRY_AT.items()):
-                if at <= now:
-                    del _RETRY_AT[title]
-            _RETRY_AT[(ticket.user, recipe.rating_key)] = now + _RETRY_SECONDS
-        return _busy(_RETRY_SECONDS)
+        _forget_missing(title)
+        return _retry_later(title, exc)
+    _forget_missing(title)
     if stream_id is None:
         store.drop(token)
         return None
@@ -354,9 +360,33 @@ def _revive(
             return None
         manager.allow(stream_id, ticket.user, partial(_holds, token))
     except StreamGone:
+        # A later start of the title took its place meanwhile.
+        store.drop(token)
         return None
+    except sqlite3.Error as exc:
+        # Not held, so the reaper would never check it: a read a little later starts it again.
+        with contextlib.suppress(StreamGone):
+            manager.end(stream_id, ticket.user)
+        return _retry_later(title, exc)
     logger.info("cast: a Cast goes on after a restart")
     return held
+
+
+def _forget_missing(title: tuple[str, str]) -> None:
+    with _REVIVING_LOCK:
+        _MISSING.discard(title)
+
+
+def _retry_later(title: tuple[str, str], exc: Exception) -> Response:
+    """The answer to a start of *title* that failed, which a read a little later tries again."""
+    logger.warning("cast: a Cast could not start again after a restart (%s)", type(exc).__name__)
+    now = get_stream_manager().now()
+    with _REVIVING_LOCK:
+        for done, at in list(_RETRY_AT.items()):
+            if at <= now:
+                del _RETRY_AT[done]
+        _RETRY_AT[title] = now + _RETRY_SECONDS
+    return _busy(_RETRY_SECONDS)
 
 
 def _busy(retry_after: float) -> Response:
@@ -406,6 +436,14 @@ def _start_again(request: Request, user: str, recipe: Recipe) -> str | None:
 
 def _read_ticket(request: Request, token: str) -> Ticket | Response:
     """The one way a ticket is read; the answer to give, where it may not be."""
+    try:
+        return _checked_ticket(request, token)
+    except sqlite3.Error as exc:
+        logger.warning("cast: a TV's ticket could not be checked (%s)", type(exc).__name__)
+        return _busy(_RETRY_SECONDS)
+
+
+def _checked_ticket(request: Request, token: str) -> Ticket | Response:
     store = get_ticket_store()
     ticket = store.read(token) or _revived(request, token)
     if isinstance(ticket, Response):
