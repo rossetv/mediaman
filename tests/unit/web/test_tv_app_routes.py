@@ -416,10 +416,17 @@ def test_a_keep_from_the_tv_is_the_chosen_persons_and_is_logged(tv, home, librar
     assert _err(tv.post("app/unkeep", {"media_item_id": "101"})) == (409, "too_late")
 
 
-def test_keeps_from_one_tv_are_held_to_the_write_limit(tv, home, library, monkeypatch):
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("app/keep", {"media_item_id": "101", "days": 7}),
+        ("app/unkeep", {"media_item_id": "101"}),
+    ],
+)
+def test_keeps_from_one_tv_are_held_to_the_write_limit(tv, home, library, monkeypatch, path, body):
     monkeypatch.setattr(tv_app, "_KEEPS", ActionRateLimiter(max_in_window=1, window_seconds=60))
     tv.post("app/unkeep", {"media_item_id": "101"})
-    assert _err(tv.post("app/keep", {"media_item_id": "101", "days": 7})) == (429, "rate_limited")
+    assert _err(tv.post(path, body)) == (429, "rate_limited")
     # Reads keep their own limit.
     assert tv.get("app/search?q=x").status_code == 200
 

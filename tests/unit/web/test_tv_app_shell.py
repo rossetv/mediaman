@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests.helpers.node_batch import run_node
-from tests.unit.web._css import style
+from tests.unit.web._css import rules, style
 
 HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
 STATIC = Path(__file__).resolve().parents[3] / "src/mediaman/web/static"
@@ -240,13 +240,20 @@ def test_the_wheel_is_listened_for_as_not_passive_where_the_browser_knows_the_wo
     assert out == {"wheel": given, "mousewheel": given}
 
 
-def test_a_pushed_screen_fades_in_only_once_the_one_under_has_faded() -> None:
+def test_a_pushed_screen_comes_in_as_the_one_under_fades_fast() -> None:
     out = _run("fade")
     assert out["pushing"] == ["tv-scr is-going", "tv-scr"]
     assert out["after"] == ["tv-scr is-under", "tv-scr"]
-    css = (STATIC / "css/tv-app.css").read_text()
-    assert re.search(r"\.tv-scr\.is-going \{[^}]*opacity: 0", css)
-    assert re.search(r"\.tv-scr\.is-going ~ \.tv-scr \{[^}]*transition-delay: 0s, \.1s", css)
+
+
+def test_a_screen_change_never_waits_on_a_black_screen_with_motion_or_without() -> None:
+    assert "opacity .1s" in style(".tv-scr.is-going", "tv-app.css")["transition"]
+    for media in (None, "(prefers-reduced-motion: reduce)"):
+        assert "opacity .1s" in style(".tv-scr.is-out", "tv-app.css", media)["transition"]
+    # The screen coming starts at once: no delay leaves nothing on the screen between the two.
+    for _, selectors, decls in rules("tv-app.css"):
+        if any(".tv-scr" in s for s in selectors):
+            assert "transition-delay" not in decls, selectors
 
 
 def test_one_webos_back_that_the_browser_also_sends_as_history_back_goes_up_one_level() -> None:
@@ -257,16 +264,50 @@ def test_one_webos_back_that_the_browser_also_sends_as_history_back_goes_up_one_
     assert out["again"] == {"top": "home", "dialog": 1} and out["errors"] == []
 
 
-def test_a_popped_screen_fades_before_the_one_under_fades_in_with_motion_or_without() -> None:
-    assert _run("popFade") == ["tv-scr is-back", "tv-scr is-out"]
-    reduced = "(prefers-reduced-motion: reduce)"
-    for media in (None, reduced):
-        going = style(".tv-scr.is-out", "tv-app.css", media)["transition"]
-        assert "opacity .1s" in going
-        for coming in (".tv-scr.is-back", ".tv-scr.is-going ~ .tv-scr"):
-            assert style(coming, "tv-app.css", media)["transition-delay"].endswith(".1s")
+def test_a_popped_screen_fades_as_the_one_under_comes_and_its_tab_lights_once_it_has_gone() -> None:
+    out = _run("popFade")
+    assert out["popping"] == {"shelf": ["tv-scr is-back", "tv-scr is-out"], "home": "tva-tab"}
+    assert out["home"] == "tva-tab is-on"
     assert style(".tv-scr.is-hid", "tv-app.css") == {
         "opacity": "0",
         "-webkit-transition": "none",
         "transition": "none",
     }
+
+
+def test_a_press_with_nowhere_to_go_nudges_the_focus_that_way_and_back_over_its_own_look() -> None:
+    out = _run("nudge")
+    assert out["left"] == {
+        "focused": "h1",
+        "look": "translate(-12px,0px) matrix(1.06, 0, 0, 1.06, 0, 0)",
+    }
+    assert out["after"] == ""
+    assert out["down"] == {
+        "focused": "k1",
+        "look": "translate(0px,12px) matrix(1.06, 0, 0, 1.06, 0, 0)",
+    }
+    assert out["errors"] == []
+
+
+def test_a_direction_held_at_a_rows_end_nudges_once_and_settles_back() -> None:
+    out = _run("nudgeHeld")
+    assert out["held"] == "translate(-12px,0px) matrix(1.06, 0, 0, 1.06, 0, 0)"
+    assert out["after"] == ""
+
+
+def test_under_reduced_motion_a_press_with_nowhere_to_go_moves_nothing() -> None:
+    out = _run("nudge", "calm")
+    assert (out["left"]["look"], out["down"]["look"]) == ("", "")
+
+
+def test_the_tv_escapes_markup_and_draws_a_faces_letter_in_one_place() -> None:
+    every = [STATIC / "js/tv.js", *APP_JS]
+    escapes = [f.name for f in every if "charCodeAt(0) + ';'" in f.read_text()]
+    letters = [
+        f.name
+        for f in every
+        for _ in re.finditer(
+            r"charAt\(0\)\.toUpperCase\(\)(?!\s*\+\s*\w+\.slice\(1\))", f.read_text()
+        )
+    ]
+    assert (escapes, letters) == (["tv.js"], ["tv.js"])
