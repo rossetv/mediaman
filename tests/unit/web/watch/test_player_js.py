@@ -3757,9 +3757,11 @@ def test_a_dolby_vision_5_file_that_cannot_play_offers_another_copy_asked_about_
     assert out["declined"] == 0
     assert out["confirm"]["title"] == "Replace this copy?"
     assert out["confirm"]["confirmVariant"] == "danger"
-    # The file went but no copy was asked for: said plainly, and it can be asked again.
-    assert "old copy was removed" in out["failed"]["line"]
+    # The file went but no copy was asked for: said plainly, and asked again with no question,
+    # the copy being gone already.
+    assert out["failed"]["text"] == "The old copy is deleted. The new one wasn’t requested."
     assert out["failed"]["acts"] == ["Try again", "Back"]
+    assert out["confirms"] == 2
     assert out["done"]["text"] == "Another copy is on its way"
     assert out["done"]["acts"] == ["Open Downloads", "Back"]
     assert out["asked"] == 2
@@ -3934,7 +3936,6 @@ def test_a_dolby_vision_5_file_whose_copy_is_on_its_way_says_so_with_nothing_to_
 @pytest.mark.parametrize(
     ("error", "said"),
     [
-        ("not_dolby_vision", "Nothing changed."),
         ("not_in_arr", "doesn’t manage this title"),
         ("not_set_up", "Ask an admin."),
     ],
@@ -3962,3 +3963,19 @@ def test_another_copy_is_asked_for_once_however_often_it_is_pressed_and_a_lost_a
 def test_a_dolby_vision_5_file_whose_copy_never_came_offers_to_try_again(markup):
     out = run(markup, "another_copy", saved={"mediaman.watch.quality": "1080p-8000"}, plays="tried")
     assert out["offered"]["acts"] == ["Try again", "Back"]
+
+
+def test_escape_on_a_question_answers_the_question_and_never_leaves_the_player(markup):
+    out = run(markup, "escape_on_question")
+    assert out == {"leftWithQuestion": False, "leftAfter": True}
+
+
+def test_a_copy_that_plays_after_all_is_played_again_not_swapped(markup):
+    out = run(
+        markup,
+        "another_copy_final",
+        saved={"mediaman.watch.quality": "1080p-8000"},
+        plays="not_dolby_vision",
+    )
+    assert "Plex sees no Dolby Vision in this copy" in out["line"]
+    assert out["acts"] == ["Try playing again", "Back"]

@@ -697,12 +697,33 @@
   /* What asking came to is said on the card; *told*, as a toast besides, where there is none. */
   function askCopy(key, title, told) {
     var c = copyOf(key);
-    MM.anotherCopy.ask(key, title, function () { c.asking = true; render(); }).then(function (out) {
+    // The copy deleted already, asking again only asks for the new one: there is nothing to ask.
+    var deleted = !!(c.out && c.out.deleted);
+    MM.anotherCopy.ask(key, title, function () { c.asking = true; render(); }, deleted).then(function (out) {
       c.asking = false;
-      if (out) c.out = out;
-      if (out && told) say(out.title + '. ' + out.line);
+      if (!out) {
+        render();
+        // Put away, the question gives the focus back to what asked it.
+        var asked = onCopyCard(key) && els.cardActions.lastElementChild;
+        if (asked) asked.focus({ preventScroll: true });
+        return;
+      }
+      c.out = out;
       render();
+      if (told || !onCopyCard(key)) sayCopy(out, key, title);
     });
+  }
+  /* Whether the card of the title *key*'s picture is what the remote shows. */
+  function onCopyCard(key) {
+    var p = play();
+    return isOpen && !!cardKey && cardKey.indexOf('copy') === 0 && !!p && p.rating_key === key;
+  }
+  /* What asking came to, as a toast: a failure as one, with its retry where that helps. */
+  function sayCopy(out, key, title) {
+    var text = out.title + (/[.!?]$/.test(out.title) ? ' ' : '. ') + out.line;
+    if (out.coming) { say(text); return; }
+    global.UIFeedback.toast(text, { variant: 'error', action: out.retry
+      ? { label: 'Try again', onClick: function () { askCopy(key, title, true); } } : null });
   }
   /* A press refused for the title *key*: said in a toast that fixes it, or that a copy is coming. */
   function refusedCopy(key) {
@@ -715,7 +736,7 @@
         return;
       }
       global.UIFeedback.toast(title + ' can’t play on ' + name() + ' (Dolby Vision).', {
-        variant: 'error', action: { label: 'Fix…', onClick: function () { askCopy(key, title, true); } } });
+        variant: 'error', action: { label: 'Replace copy…', onClick: function () { askCopy(key, title, true); } } });
     });
   }
   function openDownloads() { global.location.href = MM.anotherCopy.DOWNLOADS; }
@@ -726,6 +747,10 @@
     if (out && out.coming) {
       return { key: 'copy-on' + p.rating_key + out.title, title: out.title, line: out.line, ask: true,
         acts: [['Open Downloads', openDownloads], here] };
+    }
+    if (out && out.playAgain) {
+      return { key: 'copy-plays' + p.rating_key, title: out.title, line: out.line, ask: true,
+        acts: [['Try playing again', function () { start({ kind: 'again' }); }], here] };
     }
     var label = c.asking ? 'Asking…' : out || c.tried ? 'Try again' : 'Get another copy';
     var offered = !out || out.retry;
@@ -1622,10 +1647,13 @@
       els.cardPic.hidden = true;
       if (nx.season != null && nx.rating_key) els.cardPic.src = '/api/watch/thumb/' + encodeURIComponent(nx.rating_key);
     }
+    // A button that waits keeps the width it had, so that nothing beside it moves.
+    var widths = Array.prototype.map.call(els.cardActions.children, function (b) { return b.offsetWidth; });
     els.cardActions.textContent = '';
     card.acts.forEach(function (a, i) {
       var btn = act(a[0], a[1], i, card.upnext);
       btn.disabled = !!a[2];
+      if (a[2] && widths[i]) btn.style.minWidth = widths[i] + 'px';
       els.cardActions.appendChild(btn);
     });
     if (card.upnext) countDown(p);
@@ -2135,6 +2163,8 @@
   }
 
   global.addEventListener('popstate', function (e) {
+    // A question open over the remote goes with the step back: no yes can come of it after.
+    if (global.UIFeedback && global.UIFeedback.dismissConfirm) global.UIFeedback.dismissConfirm();
     var was = at;
     var t = mine();
     at = level();

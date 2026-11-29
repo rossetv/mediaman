@@ -25,16 +25,17 @@
   var URL = '/api/watch/another-copy/';
   var COMING = 'Another copy is on its way';
   var FAILED = 'Couldn’t get another copy';
-  /* What each answer says; `retry` where asking again may help. */
+  /* What each answer says; `retry` where asking again may help, `deleted` where the copy is gone
+     already, so that asking again asks nothing first, and `playAgain` where the copy plays. */
   var SAID = {
     ok: { title: COMING, line: 'This copy was deleted. One without Dolby Vision downloads in its place and shows under Downloads.', coming: true },
     already_asked: { title: COMING, line: 'It shows under Downloads once it’s in.', coming: true },
     no_other_copy: { title: 'No other copy found right now', line: 'Nothing changed. Radarr or Sonarr may find one later.', retry: true },
     unreachable: { title: FAILED, line: 'mediaman couldn’t reach Radarr or Sonarr. Nothing changed.', retry: true },
     not_removed: { title: FAILED, line: 'Radarr or Sonarr couldn’t delete this copy, so nothing changed.', retry: true },
-    removed_not_requested: { title: FAILED, line: 'The old copy was removed but the new one couldn’t be requested — try again.', retry: true },
+    removed_not_requested: { title: 'The old copy is deleted. The new one wasn’t requested.', line: 'Try again to ask Radarr or Sonarr for it.', retry: true, deleted: true },
     rate_limited: { title: FAILED, line: 'Too many tries. Wait a minute, then try again.', retry: true },
-    not_dolby_vision: { title: 'This copy already plays', line: 'Nothing changed.' },
+    not_dolby_vision: { title: 'Nothing to swap', line: 'Plex sees no Dolby Vision in this copy, so there’s nothing to swap.', playAgain: true },
     dv_unknown: { title: FAILED, line: 'Radarr or Sonarr can’t tell yet whether this copy is Dolby Vision. Try again after it has scanned the file. Nothing changed.', retry: true },
     not_in_arr: { title: FAILED, line: 'Radarr or Sonarr doesn’t manage this title, so mediaman can’t swap it. Nothing changed.' },
     not_set_up: { title: FAILED, line: 'Radarr or Sonarr isn’t set up. Ask an admin.' },

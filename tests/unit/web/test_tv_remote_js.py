@@ -968,13 +968,15 @@ def test_every_answer_to_another_copy_says_what_came_of_it_and_offers_a_retry_wh
     out = _run("anotherCopyAnswers")
     for error in ("no_other_copy", "removed_not_requested", "rate_limited"):
         assert "Try again" in out[error]["labels"], error
-    for error in ("not_dolby_vision", "not_in_arr", "not_set_up"):
+    for error in ("not_in_arr", "not_set_up"):
         assert out[error]["labels"] == ["Watch here"], error
-    assert out["not_dolby_vision"]["title"] == "This copy already plays"
+    # A copy that plays is played again, never swapped.
+    assert out["not_dolby_vision"]["labels"] == ["Try playing again", "Watch here"]
+    assert "Plex sees no Dolby Vision in this copy" in out["not_dolby_vision"]["line"]
     assert "doesn’t manage this title" in out["not_in_arr"]["line"]
     assert "Ask an admin" in out["not_set_up"]["line"]
     assert "Wait a minute" in out["rate_limited"]["line"]
-    assert "old copy was removed" in out["removed_not_requested"]["line"]
+    assert out["removed_not_requested"]["title"].startswith("The old copy is deleted.")
     # Not read yet is not "already plays": asked again once the service has read the file.
     assert "can’t tell yet whether this copy is Dolby Vision" in out["dv_unknown"]["line"]
     assert "Try again" in out["dv_unknown"]["labels"]
@@ -991,10 +993,12 @@ def test_a_copy_asked_for_already_is_said_to_be_on_its_way_with_nothing_to_delet
 def test_a_press_refused_for_a_dolby_vision_5_picture_toasts_shortly_and_fixes_it_on_a_yes():
     out = _run("anotherCopyToast")
     assert out["refused"][-1] == "Glass Orchard S1 E4 can’t play on Living room (Dolby Vision)."
-    assert out["label"] == "Fix…"
+    assert out["label"] == "Replace copy…"
     assert (out["confirms"], out["asked"]) == (1, 1)
+    # A failure is said as one, with the retry where it helps.
     [after] = out["after"]
-    assert "old copy was removed" in after and "try again" in after
+    assert after.startswith("The old copy is deleted.")
+    assert (out["afterKind"], out["afterAction"]) == ("error", "Try again")
 
 
 def test_no_chromecast_answering_says_so_in_one_line_that_comes_in_once() -> None:
@@ -1342,3 +1346,24 @@ def test_a_copy_asked_for_that_never_came_is_offered_again_as_a_retry() -> None:
     out = _run("anotherCopyTried")
     assert out["card"] == ["Watch here", "Try again"]
     assert out["sheet"] == "Try again"
+
+
+def test_back_while_another_copy_is_asked_about_puts_the_question_away_and_asks_nothing() -> None:
+    out = _run("anotherCopyBack")
+    assert out["dismissed"] >= 1
+    assert (out["open"], out["asked"]) == (False, 0)
+
+
+def test_what_another_copy_came_to_is_a_toast_once_the_remote_has_closed() -> None:
+    toasts = _run("anotherCopyClosed")["toasts"]
+    assert any("No other copy found right now" in t for t in toasts)
+
+
+def test_what_another_copy_came_to_is_a_toast_once_the_sheet_has_closed() -> None:
+    toasts = _run("sheetAnotherCopyClosed")["toasts"]
+    assert any("Another copy is on its way" in t for t in toasts)
+
+
+def test_escape_on_the_sheet_s_question_goes_back_to_the_refusal_and_keeps_the_sheet() -> None:
+    out = _run("sheetQuestionEscape")
+    assert out == {"open": True, "offered": True, "asking": False, "focus": "another"}
