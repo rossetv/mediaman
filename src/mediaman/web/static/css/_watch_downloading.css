@@ -37,6 +37,8 @@
   font-variant-numeric: tabular-nums;
 }
 @media (max-width: 599.98px) { .dlx__count { margin-left: 0; } }
+/* The row shows what this person asked for alone; everybody's is in Downloading. */
+.dlx__mine { margin-left: auto; flex: none; font-size: 13px; color: var(--t3); white-space: nowrap; }
 .dlx__notes { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--dur-slow) var(--ease-out); }
 .dlx__notes.is-on { grid-template-rows: 1fr; }
 .dlx__notes > div { min-height: 0; overflow: hidden; }
