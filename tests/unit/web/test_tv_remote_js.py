@@ -1396,9 +1396,11 @@ def test_a_toast_of_a_copy_not_deleted_from_the_closed_sheet_asks_before_it_dele
     assert _run("sheetAnotherCopyClosedAsks", why) == {"asked": 1, "posted": 0}
 
 
-@pytest.mark.parametrize("how", ["twice", "cancelled"])
+@pytest.mark.parametrize("how", ["twice", "removed", "cancelled", "declined"])
 def test_a_retry_of_another_copy_that_changes_nothing_leaves_its_button_to_press_again(how) -> None:
     out = _run("anotherCopyAgain", how)
     for acts in [*out["during"], out["acts"]]:
         assert ["Try again", False] in acts
         assert not any(label == "Asking…" or disabled for label, disabled in acts)
+    # A second Enter asks again, and never starts it here.
+    assert out["focus"] == "Try again"
