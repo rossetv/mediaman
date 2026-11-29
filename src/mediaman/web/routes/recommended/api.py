@@ -220,7 +220,7 @@ def _add_rec_to_radarr(
                 service="radarr",
                 username=actor,
             )
-    return JSONResponse({"ok": True, "message": f"'{safe_title}' is asked for"})
+    return JSONResponse({"ok": True, "message": f"Asked for {safe_title}"})
 
 
 def _add_rec_to_sonarr(
@@ -334,7 +334,7 @@ def _add_rec_to_sonarr(
                 service="sonarr",
                 username=actor,
             )
-    return JSONResponse({"ok": True, "message": f"'{safe_title}' is asked for"})
+    return JSONResponse({"ok": True, "message": f"Asked for {safe_title}"})
 
 
 @router.post("/api/recommended/{recommendation_id}/download")
