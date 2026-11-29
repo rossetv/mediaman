@@ -89,11 +89,11 @@ html.tv-page .tva { display: none; }
    edge, so the film shows through in the middle and the words sit on dark. Everything keeps one
    left edge, 120 px in. They come in at the app's --ease-out and go at its --ease-exit. */
 /* Set as the Audio & subtitles panel over them is. */
-.ov, .up, .sk { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; }
+.ov, .up, .sk, .end { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; }
 .ov { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; opacity: 1; -webkit-transition: opacity .25s cubic-bezier(.2, .8, .2, 1); transition: opacity .25s cubic-bezier(.2, .8, .2, 1); }
 .ov.hide { opacity: 0; -webkit-transition: opacity .3s cubic-bezier(.4, 0, 1, 1); transition: opacity .3s cubic-bezier(.4, 0, 1, 1); }
 .sc-t, .sc-b { position: absolute; left: 0; right: 0; }
-.sc-t { top: 0; height: 380px; background: -webkit-linear-gradient(rgba(0, 0, 0, .74), rgba(0, 0, 0, .52) 30%, rgba(0, 0, 0, .22) 64%, rgba(0, 0, 0, 0)); background: linear-gradient(rgba(0, 0, 0, .74), rgba(0, 0, 0, .52) 30%, rgba(0, 0, 0, .22) 64%, rgba(0, 0, 0, 0)); }
+.sc-t { top: 0; height: 380px; background: -webkit-linear-gradient(rgba(0, 0, 0, .8), rgba(0, 0, 0, .66) 40%, rgba(0, 0, 0, .6) 76%, rgba(0, 0, 0, 0)); background: linear-gradient(rgba(0, 0, 0, .8), rgba(0, 0, 0, .66) 40%, rgba(0, 0, 0, .6) 76%, rgba(0, 0, 0, 0)); }
 .sc-b { bottom: 0; height: 560px; background: -webkit-linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, .24) 30%, rgba(0, 0, 0, .62) 62%, rgba(0, 0, 0, .86)); background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, .24) 30%, rgba(0, 0, 0, .62) 62%, rgba(0, 0, 0, .86)); }
 /* Paused, the film darkens a little more, so the words hold over any picture. */
 .sc-p { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: rgba(0, 0, 0, .26); opacity: 0; -webkit-transition: opacity .3s cubic-bezier(.2, .8, .2, 1); transition: opacity .3s cubic-bezier(.2, .8, .2, 1); }
@@ -112,14 +112,16 @@ html.tv-page .tva { display: none; }
 .ov.tk-on .bot { opacity: 0; }
 /* Two lines of a title at most, and one of what it is. */
 .ov .t1 { font-size: 64px; line-height: 74px; letter-spacing: -.5px; text-shadow: 0 2px 18px rgba(0, 0, 0, .35); max-height: 148px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.ov .t2 { margin-top: 8px; font-size: 34px; line-height: 44px; color: #dedee0; color: rgba(255, 255, 255, .8); text-shadow: 0 1px 12px rgba(0, 0, 0, .4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ov .t2 { margin-top: 8px; font-size: 34px; line-height: 44px; color: #e6e6e6; color: rgba(255, 255, 255, .9); text-shadow: 0 1px 12px rgba(0, 0, 0, .4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Paused: a chip over the bar's left end, out of the flow, so the bar never moves as it comes and
    goes. The burn-in drift moves .pz; the chip in it comes and goes by itself. */
 .pz { position: absolute; left: 0; bottom: 250px; }
-.pz > div { height: 60px; padding: 0 26px 0 20px; border-radius: 30px; background: #222226; background: rgba(24, 24, 28, .62); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2); font-size: 30px; line-height: 60px; font-weight: 700; white-space: nowrap; visibility: hidden; opacity: 0; -webkit-transform: translateY(12px); transform: translateY(12px); -webkit-transition: opacity .2s cubic-bezier(.4, 0, 1, 1), visibility 0s .2s, -webkit-transform .2s cubic-bezier(.4, 0, 1, 1); transition: opacity .2s cubic-bezier(.4, 0, 1, 1), visibility 0s .2s, transform .2s cubic-bezier(.4, 0, 1, 1); }
+.pz > div { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; height: 60px; padding: 0 26px 0 20px; border-radius: 30px; background: #222226; background: rgba(24, 24, 28, .62); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2); font-size: 30px; line-height: 60px; font-weight: 700; white-space: nowrap; visibility: hidden; opacity: 0; -webkit-transform: translateY(12px); transform: translateY(12px); -webkit-transition: opacity .2s cubic-bezier(.4, 0, 1, 1), visibility 0s .2s, -webkit-transform .2s cubic-bezier(.4, 0, 1, 1); transition: opacity .2s cubic-bezier(.4, 0, 1, 1), visibility 0s .2s, transform .2s cubic-bezier(.4, 0, 1, 1); }
 .ov.paused .pz > div { visibility: visible; opacity: 1; -webkit-transform: none; transform: none; -webkit-transition: opacity .25s cubic-bezier(.2, .8, .2, 1), visibility 0s, -webkit-transform .3s cubic-bezier(.2, .8, .2, 1); transition: opacity .25s cubic-bezier(.2, .8, .2, 1), visibility 0s, transform .3s cubic-bezier(.2, .8, .2, 1); }
-.pz .i { width: 30px; height: 30px; margin-right: 14px; vertical-align: -5px; }
-.pz .av--s { width: 44px; height: 44px; padding: 2px; margin: 0 12px; vertical-align: -12px; }
+.pz .i { -webkit-flex: none; flex: none; width: 30px; height: 30px; margin-right: 14px; }
+.pz .av--s { -webkit-flex: none; flex: none; width: 44px; height: 44px; padding: 2px; margin: 0 12px; }
+/* Who paused it is said more quietly than that it is paused. */
+.pz .by { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; margin-left: 10px; font-weight: 400; color: #d0d0d2; color: rgba(255, 255, 255, .82); }
 .pz .av--s:before { width: 36px; height: 36px; line-height: 36px; font-size: 18px; }
 .pz .av--s img { left: 2px; top: 2px; width: 36px; height: 36px; }
 
@@ -140,7 +142,8 @@ html.tv-page .tva { display: none; }
 .ov.seeking .kn b { -webkit-transform: scale(1.45); transform: scale(1.45); }
 .tip { position: absolute; left: 0; bottom: 46px; width: 0; height: 0; pointer-events: none; }
 .tip > div { position: absolute; left: 0; bottom: 0; padding: 12px 22px; border-radius: 20px; background: #18181c; background: rgba(24, 24, 28, .94); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 12px 32px rgba(0, 0, 0, .45); text-align: center; white-space: nowrap; opacity: 0; -webkit-transform: translate(-50%, 10px) scale(.94); transform: translate(-50%, 10px) scale(.94); -webkit-transition: opacity .15s cubic-bezier(.4, 0, 1, 1), -webkit-transform .15s cubic-bezier(.4, 0, 1, 1); transition: opacity .15s cubic-bezier(.4, 0, 1, 1), transform .15s cubic-bezier(.4, 0, 1, 1); }
-.tip > div:after { content: ''; position: absolute; left: 50%; bottom: -9px; margin-left: -10px; border: 10px solid transparent; border-bottom: 0; border-top-color: rgba(24, 24, 28, .94); }
+/* The pointer under the bubble, set by tv.js over the knob wherever the bubble stands. */
+.tip i { position: absolute; left: 50%; bottom: -9px; margin-left: -10px; width: 0; height: 0; border: 10px solid transparent; border-bottom: 0; border-top-color: rgba(24, 24, 28, .94); }
 .tip b { display: block; font-size: 38px; line-height: 44px; }
 .tip span { display: block; font-size: 24px; line-height: 30px; font-weight: 700; color: #a6d2ff; }
 .ov.seeking .tip > div { opacity: 1; -webkit-transform: translate(-50%, 0); transform: translate(-50%, 0); -webkit-transition: opacity .18s cubic-bezier(.2, .8, .2, 1), -webkit-transform .22s cubic-bezier(.2, .8, .2, 1); transition: opacity .18s cubic-bezier(.2, .8, .2, 1), transform .22s cubic-bezier(.2, .8, .2, 1); }
@@ -153,14 +156,14 @@ html.tv-page .tva { display: none; }
    The white and the ring are drawn under the words, in the button's own stacking. */
 .ov .bs { -webkit-align-items: center; align-items: center; margin-top: 26px; }
 .ov .sp { -webkit-flex: 1; flex: 1; }
-.ov .b, .up .b, .stl .b { position: relative; z-index: 0; height: 80px; padding: 0 34px; margin-right: 26px; border: 0; border-radius: 40px; background: #3a3a3e; background: rgba(255, 255, 255, .14); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2); color: #fff; font-size: 30px; line-height: 80px; font-weight: 700; white-space: nowrap; -webkit-transition: color .15s, -webkit-transform .22s cubic-bezier(.2, .8, .2, 1); transition: color .15s, transform .22s cubic-bezier(.2, .8, .2, 1); }
-.ov .b:before, .up .b:before, .stl .b:before, .ov .b:after, .up .b:after, .stl .b:after { content: ''; position: absolute; z-index: -1; border-radius: 60px; pointer-events: none; opacity: 0; }
-.ov .b:before, .up .b:before, .stl .b:before { left: 0; top: 0; right: 0; bottom: 0; background: #fff; box-shadow: 0 14px 34px rgba(0, 0, 0, .45); -webkit-transition: opacity .15s cubic-bezier(.2, .8, .2, 1); transition: opacity .15s cubic-bezier(.2, .8, .2, 1); }
-.ov .b:after, .up .b:after, .stl .b:after { left: -9px; top: -9px; right: -9px; bottom: -9px; border: 4px solid #a6d2ff; box-shadow: inset 0 0 0 4px rgba(0, 0, 0, .55), 0 0 28px rgba(41, 151, 255, .5); -webkit-transform: scale(.94); transform: scale(.94); -webkit-transition: opacity .18s cubic-bezier(.2, .8, .2, 1), -webkit-transform .25s cubic-bezier(.2, .8, .2, 1); transition: opacity .18s cubic-bezier(.2, .8, .2, 1), transform .25s cubic-bezier(.2, .8, .2, 1); }
-.ov .b.f, .up .b.f, .stl .b.f { background: rgba(255, 255, 255, .14); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2); color: #0b0b0d; -webkit-transform: scale(1.06); transform: scale(1.06); }
-.ov .b.f:before, .up .b.f:before, .stl .b.f:before, .ov .b.f:after, .up .b.f:after, .stl .b.f:after { opacity: 1; }
-.ov .b.f:after, .up .b.f:after, .stl .b.f:after { -webkit-transform: none; transform: none; }
-.ov .b .i, .up .b .i, .stl .b .i { width: 34px; height: 34px; margin-right: 14px; vertical-align: -7px; }
+.ov .b, .up .b, .stl .b, .end .b { position: relative; z-index: 0; height: 80px; padding: 0 34px; margin-right: 26px; border: 0; border-radius: 40px; background: #3a3a3e; background: rgba(255, 255, 255, .14); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2); color: #fff; font-size: 30px; line-height: 80px; font-weight: 700; white-space: nowrap; -webkit-transition: color .15s, -webkit-transform .22s cubic-bezier(.2, .8, .2, 1); transition: color .15s, transform .22s cubic-bezier(.2, .8, .2, 1); }
+.ov .b:before, .up .b:before, .stl .b:before, .end .b:before, .ov .b:after, .up .b:after, .stl .b:after, .end .b:after { content: ''; position: absolute; z-index: -1; border-radius: 60px; pointer-events: none; opacity: 0; }
+.ov .b:before, .up .b:before, .stl .b:before, .end .b:before { left: 0; top: 0; right: 0; bottom: 0; background: #fff; box-shadow: 0 14px 34px rgba(0, 0, 0, .45); -webkit-transition: opacity .15s cubic-bezier(.2, .8, .2, 1); transition: opacity .15s cubic-bezier(.2, .8, .2, 1); }
+.ov .b:after, .up .b:after, .stl .b:after, .end .b:after { left: -9px; top: -9px; right: -9px; bottom: -9px; border: 4px solid #a6d2ff; box-shadow: inset 0 0 0 4px rgba(0, 0, 0, .55), 0 0 28px rgba(41, 151, 255, .5); -webkit-transform: scale(.94); transform: scale(.94); -webkit-transition: opacity .18s cubic-bezier(.2, .8, .2, 1), -webkit-transform .25s cubic-bezier(.2, .8, .2, 1); transition: opacity .18s cubic-bezier(.2, .8, .2, 1), transform .25s cubic-bezier(.2, .8, .2, 1); }
+.ov .b.f, .up .b.f, .stl .b.f, .end .b.f { background: rgba(255, 255, 255, .14); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2); color: #0b0b0d; -webkit-transform: scale(1.06); transform: scale(1.06); }
+.ov .b.f:before, .up .b.f:before, .stl .b.f:before, .end .b.f:before, .ov .b.f:after, .up .b.f:after, .stl .b.f:after, .end .b.f:after { opacity: 1; }
+.ov .b.f:after, .up .b.f:after, .stl .b.f:after, .end .b.f:after { -webkit-transform: none; transform: none; }
+.ov .b .i, .up .b .i, .stl .b .i, .end .b .i { width: 34px; height: 34px; margin-right: 14px; vertical-align: -7px; }
 /* Back 10, Play and On 10 are their pictures alone, round; Play the larger. */
 .ov .b:nth-child(-n+3) { width: 88px; height: 88px; padding: 0; margin-right: 24px; border-radius: 44px; }
 .ov .b:nth-child(2) { width: 108px; height: 108px; border-radius: 54px; }
@@ -195,38 +198,6 @@ html.tv-page .tva { display: none; }
 .b.f .cd i { background: rgba(41, 151, 255, .22); }
 @-webkit-keyframes cd { from { -webkit-transform: scaleX(0); } to { -webkit-transform: scaleX(1); } }
 @keyframes cd { from { transform: scaleX(0); } to { transform: scaleX(1); } }
-.ov .b.f:before, .up .b.f:before, .stl .b.f:before, .ov .b.f:after, .up .b.f:after, .stl .b.f:after { opacity: 1; }
-.ov .b.f:after, .up .b.f:after, .stl .b.f:after { -webkit-transform: none; transform: none; }
-.ov .b .i, .up .b .i, .stl .b .i { width: 34px; height: 34px; margin-right: 14px; vertical-align: -7px; }
-/* Back 10, Play and On 10 are their pictures alone, round; Play the larger. */
-.ov .b:nth-child(-n+3) { width: 88px; height: 88px; padding: 0; margin-right: 24px; border-radius: 44px; }
-.ov .b:nth-child(2) { width: 108px; height: 108px; border-radius: 54px; }
-.ov .b.f:nth-child(-n+3) { -webkit-transform: scale(1.1); transform: scale(1.1); }
-.ov .b:nth-child(-n+3) .i { position: absolute; left: 50%; top: 50%; width: 48px; height: 48px; margin: -24px 0 0 -24px; }
-/* Pause turns into Play and back. */
-.ov .b:nth-child(2) .i { width: 52px; height: 52px; margin: -26px 0 0 -26px; -webkit-transition: opacity .18s cubic-bezier(.2, .8, .2, 1), -webkit-transform .25s cubic-bezier(.2, .8, .2, 1); transition: opacity .18s cubic-bezier(.2, .8, .2, 1), transform .25s cubic-bezier(.2, .8, .2, 1); }
-.ov .i-play, .ov.paused .i-pause { opacity: 0; -webkit-transform: rotate(-90deg) scale(.5); transform: rotate(-90deg) scale(.5); }
-.ov.paused .i-pause { -webkit-transform: rotate(90deg) scale(.5); transform: rotate(90deg) scale(.5); }
-.ov.paused .i-play { opacity: 1; -webkit-transform: none; transform: none; }
-.i10 text { font-family: Arial, Helvetica, sans-serif; font-size: 7.5px; font-weight: 700; fill: currentColor; }
-/* Glass where nothing blurs: the tint at its solid weight, its edge lit along the top. */
-/* What a film starts under: big and bright enough to read from the sofa, over a larger orbit. */
-.start .spin { margin-bottom: 76px; }
-.start .t1 { font-size: 84px; line-height: 100px; }
-.start .t2 { font-size: 46px; line-height: 64px; margin-top: 8px; }
-.start .who { margin-top: 44px; font-size: 40px; color: #fff; }
-.start .l { font-size: 52px; line-height: 64px; color: #fff; }
-.start .av--s { width: 80px; height: 80px; }
-.start .av--s:before { width: 68px; height: 68px; line-height: 68px; font-size: 32px; }
-.start .av--s img { width: 68px; height: 68px; }
-/* As wide as what it says, within bounds. */
-.up { position: absolute; right: 110px; bottom: 90px; min-width: 560px; max-width: 940px; background: #1d1d1f; background: rgba(28, 28, 32, .94); border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3); border-radius: 36px; padding: 40px 44px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 30px 80px rgba(0, 0, 0, .55); }
-.up .bs { margin-top: 30px; }
-.up .t1 { font-size: 44px; line-height: 56px; margin-top: 4px; }
-.up .t2 { font-size: 28px; line-height: 38px; color: #c4c4c6; }
-/* The player's cards ask in the app's buttons: pills of light glass, white and ringed with the focus. */
-.up .b, .stl .b { height: 80px; padding: 0 40px; margin-right: 32px; border: 0; border-radius: 980px; background: #3a3a3e; background: rgba(255, 255, 255, .15); font-size: 30px; line-height: 80px; font-weight: 700; }
-.up .b.f, .stl .b.f { background: #fff; color: #000; box-shadow: 0 0 0 3px #000, 0 0 0 7px #a6d2ff; -webkit-transform: scale(1.06); transform: scale(1.06); }
 /* Are you still watching: a card of glass over the film's darkened picture. */
 /* As large as what it says, in the middle; a still picture, so its transform is its own. */
 .stl .mid { left: 50%; right: auto; top: 50%; bottom: auto; max-width: 1160px; padding: 64px 80px; -webkit-transform: translate(-50%, -50%); transform: translate(-50%, -50%); border-radius: 44px; background: #1d1d1f; background: rgba(28, 28, 32, .94); border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 30px 80px rgba(0, 0, 0, .55); }
@@ -291,7 +262,7 @@ body:after { content: ''; position: absolute; left: 0; top: 0; width: 100%; heig
 /* A wait over the film: a glass pill with a small eclipse, in the corner across from the skip note
    and clear of subtitles; then, as it goes on, the film darkened and the eclipse in its middle. The
    picture behind is the film's own throughout. */
-.nw { position: absolute; left: 120px; top: 84px; display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; max-width: 900px; color: #fff; background: #000; background: rgba(28, 28, 32, .8); border: 2px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3); border-radius: 48px; padding: 20px 40px 20px 22px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 12px 40px rgba(0, 0, 0, .45); visibility: hidden; opacity: 0; -webkit-transform: translateY(-18px) scale(.96); transform: translateY(-18px) scale(.96); -webkit-transition: opacity .6s cubic-bezier(.2, .8, .2, 1), visibility .6s, -webkit-transform .6s cubic-bezier(.2, .8, .2, 1); transition: opacity .6s cubic-bezier(.2, .8, .2, 1), visibility .6s, transform .6s cubic-bezier(.2, .8, .2, 1); }
+.nw { position: absolute; left: 120px; top: 84px; display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; max-width: 900px; color: #fff; background: #1d1d1f; background: rgba(28, 28, 32, .94); border: 2px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3); border-radius: 48px; padding: 20px 40px 20px 22px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 12px 40px rgba(0, 0, 0, .45); visibility: hidden; opacity: 0; -webkit-transform: translateY(-18px) scale(.96); transform: translateY(-18px) scale(.96); -webkit-transition: opacity .6s cubic-bezier(.2, .8, .2, 1), visibility .6s, -webkit-transform .6s cubic-bezier(.2, .8, .2, 1); transition: opacity .6s cubic-bezier(.2, .8, .2, 1), visibility .6s, transform .6s cubic-bezier(.2, .8, .2, 1); }
 .nw.on { visibility: visible; opacity: 1; -webkit-transform: none; transform: none; }
 .nwt span { display: block; font-size: 38px; line-height: 46px; font-weight: 700; }
 .nwt .nws { font-size: 30px; line-height: 38px; font-weight: 400; color: #cfcfd2; }
@@ -387,8 +358,8 @@ body:after { content: ''; position: absolute; left: 0; top: 0; width: 100%; heig
   .sk .dr { display: none; -webkit-animation: none; animation: none; }
   /* The controls hold still: what they show changes at once, and nothing slides, swells or turns. */
   .ov.hide, .ov.hide .top, .ov.hide .bot, .sc-p, .pz > div, .ov.paused .pz > div, .rl, .rl b, .rl .bf, .kn, .kn b, .tip > div, .ov.seeking .tip > div, .sk.on { -webkit-transition: none; transition: none; }
-  .ov .b, .up .b, .stl .b, .ov .b:before, .up .b:before, .stl .b:before, .ov .b:after, .up .b:after, .stl .b:after, .ov .b:nth-child(2) .i { -webkit-transition: none; transition: none; }
-  .ov.hide .top, .ov.hide .bot, .pz > div, .ov.seeking .rl, .ov.seeking .kn b, .ov .b:after, .up .b:after, .stl .b:after, .ov .i-play, .ov.paused .i-pause, .ov .b.f:nth-child(-n+3) { -webkit-transform: none; transform: none; }
+  .ov .b, .up .b, .stl .b, .end .b, .ov .b:before, .up .b:before, .stl .b:before, .end .b:before, .ov .b:after, .up .b:after, .stl .b:after, .end .b:after, .ov .b:nth-child(2) .i { -webkit-transition: none; transition: none; }
+  .ov.hide .top, .ov.hide .bot, .pz > div, .ov.seeking .rl, .ov.seeking .kn b, .ov .b:after, .up .b:after, .stl .b:after, .end .b:after, .ov .i-play, .ov.paused .i-pause, .ov .b.f:nth-child(-n+3) { -webkit-transform: none; transform: none; }
   .tip > div { -webkit-transform: translate(-50%, 0); transform: translate(-50%, 0); }
   .b .cd i { -webkit-animation: none; animation: none; }
   .in > div, #o > div, #o .mid, #o .code, #o > .up, #o .ov > div, .in > .up { -webkit-animation: none; animation: none; }
@@ -399,7 +370,7 @@ body:after { content: ''; position: absolute; left: 0; top: 0; width: 100%; heig
   /* The eclipse holds still, its lights at the top and foot of the rim, and breathes. */
   .spin:before, .spin i, .spin i:before, .spin i:after { -webkit-animation: none; animation: none; }
   .pz.gone { display: none; -webkit-animation: none; animation: none; }
-  .ov .b.f, .up .b.f, .stl .b.f, .tk-o.f { -webkit-transform: none; transform: none; }
+  .ov .b.f, .up .b.f, .stl .b.f, .end .b.f, .tk-o.f { -webkit-transform: none; transform: none; }
   .tk-o, .tk-list, .tk-view:before, .tk-view:after { -webkit-transition: none; transition: none; }
   .tk, .tk.is-in, .tk.is-out { -webkit-transform: none; transform: none; -webkit-transition: none; transition: none; }
   .spin--mark, .in .mid > .spin--mark, .mark path, .a1, .a2 { animation: none; }
