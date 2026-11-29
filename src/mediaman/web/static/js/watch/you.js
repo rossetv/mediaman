@@ -656,6 +656,7 @@
     name: 'you',
     depth: 45,
     params: ['you', 'h'],
+    heading: function (p) { return TITLES[group(p)]; },
     under: true,
     read: function (here) {
       var p = here.params.get('you');

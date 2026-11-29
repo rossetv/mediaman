@@ -1027,7 +1027,8 @@
     (wk.care || []).forEach(function (c) {
       list.push(c.needs_you
         ? { key: 'care:' + c.line, icon: 'i-triangle-exclamation', cls: 'act-work--warn', name: c.line, sub: 'Needs you', needs: true }
-        : { key: 'care:' + c.line, icon: 'i-rotate-right', name: c.line, sub: 'Done by mediaman' });
+        : { key: 'care:' + c.line, icon: 'i-rotate-right', name: c.line,
+            sub: c.by === 'mediaman' ? 'Done by mediaman' : c.by ? c.by + ' is on it' : 'Waiting' });
     });
     if (wk.fixing) {
       // The step the soonest one is due, then taken on the next hourly check.
