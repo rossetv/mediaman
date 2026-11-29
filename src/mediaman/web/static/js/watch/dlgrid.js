@@ -35,7 +35,7 @@
   var RISE = 26; // px a grid card that was not in the row rises from
   var RACE_MS = 120; // how long a tap waits for a first answer before it grows into placeholders
   // What the address of anything else that holds the page says; opening Downloading clears it.
-  var OTHERS = { all: null, view: null, q: null, genre: null, type: null, where: null, decade: null, person: null, page: null, per_page: null, sort: null };
+  var OTHERS = { all: null, view: null, q: null, genre: null, type: null, where: null, decade: null, person: null, page: null, per_page: null, sort: null, you: null };
   var GROUPS = [['ready', 'Ready to watch'], ['attention', 'Needs attention'], ['coming', 'Downloading'], ['looking', 'Looking for a copy'], ['soon', 'Coming soon']];
   var TOP_STATES = ['downloading', 'almost_ready', 'needs_attention', 'finding_copy', 'queued', 'searching'];
   var REF_RE = /^(movie|show)-[0-9]{1,18}$|^tmdb-(movie|tv)-[0-9]{1,10}$/; // as watch/downloading.js checks a row's

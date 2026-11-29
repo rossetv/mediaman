@@ -805,3 +805,7 @@ def test_a_long_name_cut_short_can_be_read_whole_by_pointer_or_tap(out) -> None:
     assert run["hover"].endswith("on the Northern Coast")
     assert (run["once"], run["twice"]) == (True, False)
     assert run["titled"] is False, "a card that opens its title opens it instead"
+
+
+def test_opened_from_the_profile_pane_the_address_leaves_the_pane(out) -> None:
+    assert out["fromProfile"] == {"at": "/?dl=1", "open": True}
