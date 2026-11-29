@@ -16,3 +16,12 @@ from tests.unit.web.test_tv_device_app import amy, app, bob, home, tv  # noqa: F
 def test_the_tv_settings_say_whether_loud_sounds_can_be_reduced(tv, home, monkeypatch, available):
     monkeypatch.setattr(plex_stream, "loud_available", lambda: available)
     assert tv.post("settings", {}).json()["loud_available"] is available
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_what_the_tv_plays_says_whether_loud_sounds_can_be_reduced(
+    tv, home, monkeypatch, available
+):
+    monkeypatch.setattr(plex_stream, "loud_available", lambda: available)
+    tv.post("play", {"rating_key": "101"})
+    assert tv.poll("playing", 300)["play"]["loud_available"] is available

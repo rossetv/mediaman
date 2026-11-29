@@ -461,6 +461,7 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
     _note_resume(players, key)
     if play is not None:
         play["loud"] = _loud_of(players, key, play["play_id"])
+        play["loud_available"] = plex_stream.loud_available()
     searching, typed = players.search(key)
     waits = "playing" if play is not None else "searching" if searching else "idle"
     return respond_ok(

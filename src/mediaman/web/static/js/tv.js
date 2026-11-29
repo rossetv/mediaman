@@ -748,7 +748,7 @@
      says so in Settings, and not over every film. */
   function sayLoud() {
     if (!play) return;
-    var broken = play.loud === 'failed';
+    var broken = play.loud === 'failed' || (play.loud === 'unavailable' && play.loud_available === true);
     if (!broken) {
       if (play.loud) loudSaid = false;
       return;
