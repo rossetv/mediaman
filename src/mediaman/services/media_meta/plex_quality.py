@@ -1,12 +1,16 @@
 """The player's quality choices for one Plex item, and which of them a request gets.
 
-Rows are plain JSON-ready dicts, best first: Automatic, Original (only once Plex has said it
-would copy the video), then the conversions the source is good enough for. An item Plex gives
+Rows are plain JSON-ready dicts, best first: Original (only once Plex has said it would copy
+the video), Automatic, then the conversions the source is good enough for. An item Plex gives
 no media details for gets the three basic choices.
+
+A TV's Original is the source's video as it is, where what the TV says it decodes takes it:
+``tv_copy`` says whether, and how Plex is to package it.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from typing import Literal, TypedDict
 
 from mediaman.services.media_meta.plex_watch import PlexItem, PlexMedia
@@ -27,8 +31,8 @@ QualityId = Literal[
     "low",
 ]
 
-#: What a TV may be sent, all within H.264 level 4.1.
-TvQuality = Literal["auto", "best", "medium", "low"]
+#: What a TV may be sent: its source's own video, or a conversion within H.264 level 4.1.
+TvQuality = Literal["original", "auto", "best", "medium", "low"]
 
 #: The source's own video, repackaged and not converted.
 ORIGINAL = "original"
@@ -64,9 +68,11 @@ _CLASS_TOLERANCE = 0.9
 _RESOLUTION_CLASSES = {"4k": 2160, "1440": 1440, "1080": 1080, "720": 720, "480": 480, "sd": 480}
 
 _AUTO_MAX_KBPS = 8000
-# Segments of a copied video are as long as its keyframe spacing and are held whole in memory,
-# so a high bitrate would run past the segment size cap.
-_ORIGINAL_MAX_KBPS = 20000
+#: A segment whose sound is levelled is held whole; one that is not is passed on as it comes.
+LEVELLED_SEGMENT_MAX_BYTES = 96 * 1024 * 1024
+# Segments of a copied video are as long as its keyframe spacing, ten seconds at the most in
+# what Plex sends; a higher bitrate would run past the cap of a levelled one.
+_LEVELLED_ORIGINAL_MAX_KBPS = LEVELLED_SEGMENT_MAX_BYTES * 8 // 1000 // 10
 
 
 class QualityRow(TypedDict):
@@ -116,32 +122,30 @@ def _basic_rows() -> list[QualityRow]:
     ]
 
 
-def may_copy(item: PlexItem) -> bool:
-    """True when the item's video could be sent as it is; Plex's own decision has the last word."""
+def too_big_to_level(item: PlexItem) -> bool:
+    """Whether *item*'s video, sent as it is, is too big for its sound to be levelled."""
+    media = item.media
+    return media is not None and (media.bitrate_kbps or 0) > _LEVELLED_ORIGINAL_MAX_KBPS
+
+
+def may_copy(item: PlexItem, *, level: bool = False) -> bool:
+    """True when the item's video could be sent as it is to a browser, its sound levelled with
+    *level*; Plex's own decision has the last word."""
     media = item.media
     if media is None or not media.plain_h264 or item.subtitle_selected or not media.bitrate_kbps:
         return False
     height = _height_class(media)
-    return height is not None and height <= 1080 and media.bitrate_kbps <= _ORIGINAL_MAX_KBPS
+    return height is not None and height <= 1080 and not (level and too_big_to_level(item))
 
 
 def quality_rows(item: PlexItem, *, original: bool = False) -> list[QualityRow]:
-    """The choices for *item*; *original* is whether Plex said it would copy the video."""
+    """The choices for *item*; *original* is whether its video may be sent as it is."""
     media = item.media
     height = _height_class(media) if media is not None else None
     if media is None or height is None or not media.bitrate_kbps:
         return _basic_rows()
-    rows: list[QualityRow] = [
-        {
-            "id": "auto",
-            "kind": "auto",
-            "label": "Automatic",
-            "detail": "",
-            "height": None,
-            "bitrate_kbps": None,
-        }
-    ]
-    if original and may_copy(item):
+    rows: list[QualityRow] = []
+    if original:
         rows.append(
             {
                 "id": ORIGINAL,
@@ -152,6 +156,16 @@ def quality_rows(item: PlexItem, *, original: bool = False) -> list[QualityRow]:
                 "bitrate_kbps": media.bitrate_kbps,
             }
         )
+    rows.append(
+        {
+            "id": "auto",
+            "kind": "auto",
+            "label": "Automatic",
+            "detail": "",
+            "height": None,
+            "bitrate_kbps": None,
+        }
+    )
     own = min(height, 1080)
     names = [n for n, (h, kbps) in _STEPS.items() if h <= own and kbps < media.bitrate_kbps]
     if not any(_STEPS[n][0] == own for n in names):
@@ -163,20 +177,19 @@ def quality_rows(item: PlexItem, *, original: bool = False) -> list[QualityRow]:
 def resolve_quality(rows: list[QualityRow], asked: str) -> str:
     """The quality to play for *asked*: itself when the rows have it, else the nearest lower one.
 
-    The basic three always stand for themselves, so a page loaded earlier keeps working.
+    Original is the choice of all who never chose, so one the rows lack plays as Automatic. The
+    basic three always stand for themselves, so a page loaded earlier keeps working.
     """
     converts = [r for r in rows if r["kind"] == "convert"]
     if asked in _BASIC:
         return asked
-    if asked == "auto":
+    if any(r["id"] == asked for r in rows) and asked != "auto":
+        return asked
+    if asked in ("auto", ORIGINAL):
         return next(
             (r["id"] for r in converts if (r["bitrate_kbps"] or 0) <= _AUTO_MAX_KBPS),
             converts[-1]["id"],
         )
-    if any(r["id"] == asked for r in rows):
-        return asked
-    if asked == ORIGINAL:
-        return converts[0]["id"]
     wanted = _STEPS[asked]
     return next(
         (r["id"] for r in converts if (r["height"] or 0, r["bitrate_kbps"] or 0) <= wanted),
@@ -186,3 +199,66 @@ def resolve_quality(rows: list[QualityRow], asked: str) -> str:
 
 def without_original(rows: list[QualityRow]) -> list[QualityRow]:
     return [r for r in rows if r["kind"] != "original"]
+
+
+@dataclass(frozen=True)
+class Decodes:
+    """What a TV's browser says it decodes, less what it found it could not play."""
+
+    #: The highest H.264 level, times ten.
+    h264_level: int = 41
+    #: HEVC in MPEG-TS segments, and in fragmented MP4 ones.
+    hevc_ts: bool = False
+    hevc_mp4: bool = False
+    main10: bool = False
+    uhd: bool = False
+    hdr: bool = False
+    #: Dolby Vision profile 5, which has no HDR10 picture under it.
+    dv5: bool = False
+    #: ``TvCopy.kind`` of the copies that did not play on it.
+    failed: frozenset[str] = field(default_factory=frozenset)
+
+
+@dataclass(frozen=True)
+class TvCopy:
+    #: How Plex packages the segments: "mpegts" or "mp4".
+    container: str
+    #: What sort of video it is, as the TV remembers one it could not play.
+    kind: str
+
+
+def tv_copy(item: PlexItem, decodes: Decodes, *, level: bool) -> TvCopy | None:
+    """How *item*'s video goes to a TV as it is, or None where the TV is not known to play it.
+
+    With *level* the segments must be MPEG-TS, the only ones whose sound can be levelled.
+    """
+    media = item.media
+    if media is None or not media.bitrate_kbps or (level and too_big_to_level(item)):
+        return None
+    height = _height_class(media)
+    if height is None or (height > 1080 and not decodes.uhd):
+        return None
+    big = "-4k" if height > 1080 else ""
+    if media.video_codec == "h264":
+        if not media.plain_h264 or (media.video_level or 41) > decodes.h264_level:
+            return None
+        copy = TvCopy("mpegts", "h264" + big)
+    elif media.video_codec == "hevc":
+        bits = media.bit_depth or 8
+        container = (
+            "mpegts" if decodes.hevc_ts else "mp4" if decodes.hevc_mp4 and not level else None
+        )
+        if (
+            container is None
+            or bits > 10
+            or (bits == 10 and not decodes.main10)
+            or (media.hdr and not decodes.hdr)
+            or (media.dovi_profile == 5 and not decodes.dv5)
+        ):
+            return None
+        kind = "hevc" + ("-10" if bits == 10 else "") + ("-hdr" if media.hdr else "")
+        kind += ("-dv5" if media.dovi_profile == 5 else "") + big
+        copy = TvCopy(container, kind + ("-mp4" if container == "mp4" else ""))
+    else:
+        return None
+    return None if copy.kind in decodes.failed else copy

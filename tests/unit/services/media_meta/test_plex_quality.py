@@ -6,9 +6,11 @@ import pytest
 
 from mediaman.services.media_meta.plex_quality import (
     QUALITY_PRESETS,
+    Decodes,
     may_copy,
     quality_rows,
     resolve_quality,
+    tv_copy,
 )
 from mediaman.services.media_meta.plex_watch import PlexItem, PlexMedia
 
@@ -78,10 +80,10 @@ def test_without_media_details_the_basic_three_are_offered(media):
     assert [r["detail"] for r in quality_rows(_item(media))] == ["1080p", "720p", "480p"]
 
 
-def test_original_comes_after_automatic_once_plex_says_it_copies_the_video():
+def test_original_comes_first_once_plex_says_it_copies_the_video():
     rows = quality_rows(_item(_media(1920, 800, 10840)), original=True)
-    assert [r["kind"] for r in rows[:3]] == ["auto", "original", "convert"]
-    assert (rows[1]["label"], rows[1]["detail"]) == ("Original (1080p)", "10.8 Mbps")
+    assert [r["kind"] for r in rows[:3]] == ["original", "auto", "convert"]
+    assert (rows[0]["label"], rows[0]["detail"]) == ("Original (1080p)", "10.8 Mbps")
 
 
 @pytest.mark.parametrize(
@@ -90,16 +92,13 @@ def test_original_comes_after_automatic_once_plex_says_it_copies_the_video():
         (None, False),
         (_media(plain=False), False),
         (_media(3840, 2160), False),
-        (_media(kbps=20001), False),
         (_media(kbps=None), False),
         (_media(), True),
     ],
-    ids=["no media", "not plain h264", "4K", "too high a bitrate", "no bitrate", "subtitle chosen"],
+    ids=["no media", "not plain h264", "4K", "no bitrate", "subtitle chosen"],
 )
 def test_original_is_not_offered_for(media, subtitle):
-    item = _item(media, subtitle=subtitle)
-    assert may_copy(item) is False
-    assert "original" not in [r["id"] for r in quality_rows(item, original=True)]
+    assert may_copy(_item(media, subtitle=subtitle)) is False
 
 
 @pytest.mark.parametrize(
@@ -110,7 +109,8 @@ def test_original_is_not_offered_for(media, subtitle):
         (_media(1280, 720, 3500), "1080p-8000", "720p-3000"),
         (_media(1920, 1080, 3500), "720p-4000", "720p-3000"),
         (_media(640, 360, 700), "720p-2000", "480p-1500"),
-        (_media(), "original", "1080p-10000"),
+        # Original is everyone's default: where it is not to be had, Automatic plays.
+        (_media(), "original", "1080p-8000"),
         (_media(3840, 2160, 60000, False), "auto", "1080p-8000"),
         (_media(1280, 720, 3500), "auto", "720p-3000"),
         (_media(1280, 720, 3500), "best", "best"),
@@ -130,3 +130,90 @@ def test_a_choice_the_title_lacks_becomes_the_nearest_lower_one(media, asked, gi
 def test_original_is_given_when_it_is_on_offer():
     rows = quality_rows(_item(_media()), original=True)
     assert resolve_quality(rows, "original") == "original"
+
+
+def _video(
+    codec="hevc", *, width=1920, height=1080, kbps=9000, bits=8, hdr=False, dv=None, level=41
+):
+    plain = codec == "h264" and bits == 8 and not hdr and dv is None
+    return _item(
+        PlexMedia(
+            width,
+            height,
+            "",
+            kbps,
+            plain,
+            video_codec=codec,
+            bit_depth=bits,
+            hdr=hdr,
+            dovi_profile=dv,
+            video_level=level,
+        )
+    )
+
+
+H264 = Decodes()
+HEVC_TS = Decodes(hevc_ts=True, hevc_mp4=True)
+HEVC_MP4 = Decodes(hevc_mp4=True)
+EVERYTHING = Decodes(
+    h264_level=52, hevc_ts=True, hevc_mp4=True, main10=True, uhd=True, hdr=True, dv5=True
+)
+UHD = {"width": 3840, "height": 2160}
+
+
+@pytest.mark.parametrize(
+    ("item", "decodes", "level", "copy"),
+    [
+        # What every TV plays goes as it is.
+        (_video("h264"), H264, False, ("mpegts", "h264")),
+        (_video("h264", level=51), H264, False, None),
+        (_video("h264", level=51), EVERYTHING, False, ("mpegts", "h264")),
+        (_video("h264", **UHD, level=51), Decodes(h264_level=51), False, None),
+        (_video("h264", **UHD, level=51, kbps=18000), EVERYTHING, False, ("mpegts", "h264-4k")),
+        # HEVC only where the TV says it decodes it, in segments it plays.
+        (_video(), H264, False, None),
+        (_video(), HEVC_TS, False, ("mpegts", "hevc")),
+        (_video(), HEVC_MP4, False, ("mp4", "hevc-mp4")),
+        # Only MPEG-TS sound can be levelled.
+        (_video(), HEVC_MP4, True, None),
+        (_video(), HEVC_TS, True, ("mpegts", "hevc")),
+        (_video(bits=10), HEVC_TS, False, None),
+        (_video(bits=10, hdr=True), Decodes(hevc_ts=True, main10=True), False, None),
+        (_video(**UHD, bits=10, hdr=True), EVERYTHING, False, ("mpegts", "hevc-10-hdr-4k")),
+        # Dolby Vision 5 has no HDR10 picture to fall back on.
+        (
+            _video(bits=10, hdr=True, dv=5),
+            Decodes(hevc_ts=True, main10=True, hdr=True),
+            False,
+            None,
+        ),
+        (_video(bits=10, hdr=True, dv=5), EVERYTHING, False, ("mpegts", "hevc-10-hdr-dv5")),
+        (
+            _video(bits=10, hdr=True, dv=8),
+            Decodes(hevc_ts=True, main10=True, hdr=True),
+            False,
+            ("mpegts", "hevc-10-hdr"),
+        ),
+        # A levelled segment is held whole: past what fits, the sound of a copy cannot be levelled.
+        (_video(**UHD, kbps=80000), EVERYTHING, False, ("mpegts", "hevc-4k")),
+        (_video(**UHD, kbps=80000), EVERYTHING, True, ("mpegts", "hevc-4k")),
+        (_video(**UHD, kbps=81000), EVERYTHING, True, None),
+        (_video(**UHD, kbps=200000), EVERYTHING, False, ("mpegts", "hevc-4k")),
+        (_video("av1"), EVERYTHING, False, None),
+        (_item(None), EVERYTHING, False, None),
+    ],
+)
+def test_a_tv_is_sent_the_original_only_where_it_says_it_plays_it(item, decodes, level, copy):
+    found = tv_copy(item, decodes, level=level)
+    assert (found and (found.container, found.kind)) == copy
+
+
+def test_a_sort_of_video_that_did_not_play_on_the_tv_is_not_sent_as_it_is_again():
+    failed = Decodes(hevc_ts=True, failed=frozenset({"hevc"}))
+    assert tv_copy(_video(), failed, level=False) is None
+    assert tv_copy(_video("h264"), failed, level=False) is not None
+
+
+def test_an_original_too_big_to_level_may_not_be_sent_while_sound_is_levelled():
+    item = _item(_media(kbps=90000))
+    assert may_copy(item) and not may_copy(item, level=True)

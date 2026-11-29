@@ -691,3 +691,42 @@ def test_a_page_is_read_through_an_index(db, name, index):
     ]
     assert any(index in plan for plan in plans), plans
     assert not any(plan.startswith("SCAN al") and "INDEX" not in plan for plan in plans), plans
+
+
+def test_a_file_removed_for_another_copy_reads_as_a_deletion_by_the_person(db):
+    _event(
+        db,
+        "delete_replaced",
+        actor="ana",
+        detail="Deleted 'Film' by ana to replace its Dolby Vision copy",
+    )
+    [event] = _read(db, "root", Filters(action="deletions")).entries
+    item = _build_item(event)
+
+    assert (item["title"], item["action_label"]) == ("Film", "deleted for another copy")
+    assert item["badge_class"] == "badge-action-deleted"
+
+
+def test_the_ids_a_removal_keeps_to_ask_again_are_not_shown_in_history(db):
+    stored = (
+        "Deleted 'Show S01E07' by ana to replace its Dolby Vision copy"
+        " [rk:201] [sonarr:77:1:9001,9002 f:802 h:2160]"
+    )
+    _event(db, "delete_replaced", actor="ana", detail=stored)
+    [event] = _read(db, "root", Filters(action="deletions")).entries
+    shown = json.dumps(_build_item(event))
+
+    assert "to replace its Dolby Vision copy" in shown
+    assert "[rk:" not in shown and "sonarr:77" not in shown
+    # Kept as it was, for the copy to be asked for again.
+    assert db.execute("SELECT detail FROM audit_log").fetchone()[0] == stored
+
+
+def test_the_mark_a_copy_asked_for_keeps_is_not_shown_in_history(db):
+    stored = "Asked for a copy of 'Film' without Dolby Vision by ana [rk:401] [dv-copy g:0a1b2c3d4e5f6a7b t:radarr:55:55]"
+    _event(db, "downloaded", actor="ana", detail=stored)
+    [event] = _read(db, "root").entries
+    shown = json.dumps(_build_item(event))
+
+    assert "without Dolby Vision by ana" in shown
+    assert "[rk:" not in shown and "dv-copy" not in shown

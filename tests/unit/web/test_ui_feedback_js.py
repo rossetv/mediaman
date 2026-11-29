@@ -101,6 +101,10 @@ def test_toasts_are_inside_whatever_is_full_screen_and_come_back_with_their_focu
     }
 
 
+def test_a_confirm_shows_inside_whatever_is_full_screen() -> None:
+    assert _run("confirmFullscreen") == {"full": "player", "after": "body"}
+
+
 def test_at_most_two_toasts_on_a_phone_where_a_new_undo_takes_the_place_of_the_oldest() -> None:
     assert _run("onPhone") == {
         "wide": ["b", "c", "d"],

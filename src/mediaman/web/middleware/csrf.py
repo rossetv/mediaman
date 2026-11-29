@@ -11,11 +11,11 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 
-from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import Response
 
 from mediaman.web.error_pages import refusal
+from mediaman.web.middleware._asgi import AnswerFirstMiddleware
 
 # State-changing methods that must carry an Origin/Referer from the
 # same host. GET/HEAD/OPTIONS are never state-changing in a correct
@@ -133,7 +133,7 @@ def _normalise_origin(value: str, default_scheme: str | None = None) -> tuple[st
     return (scheme, host_with_port)
 
 
-class CSRFOriginMiddleware(BaseHTTPMiddleware):
+class CSRFOriginMiddleware(AnswerFirstMiddleware):
     """Reject state-changing requests whose Origin/Referer mismatches the host.
 
     Belt-and-braces defence on top of ``SameSite=Strict`` session
@@ -168,13 +168,13 @@ class CSRFOriginMiddleware(BaseHTTPMiddleware):
     the cookie, is the authorisation).
     """
 
-    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+    async def answer(self, request: Request) -> Response | None:
         if request.method not in _CSRF_PROTECTED_METHODS:
-            return await call_next(request)
+            return None
 
         path = request.url.path
         if _csrf_route_is_exempt(request.method, path):
-            return await call_next(request)
+            return None
 
         origin = request.headers.get("origin")
         referer = request.headers.get("referer")
@@ -199,7 +199,7 @@ class CSRFOriginMiddleware(BaseHTTPMiddleware):
                 return refusal(
                     request, b"CSRF: cannot resolve request host for cookie-authenticated request"
                 )
-            return await call_next(request)
+            return None
 
         # If neither header is present AND no session cookie is present,
         # assume a non-browser API client (curl, scripts). Those callers
@@ -211,7 +211,7 @@ class CSRFOriginMiddleware(BaseHTTPMiddleware):
         if not origin and not referer:
             if has_session:
                 return refusal(request, b"CSRF: origin required for cookie-authenticated requests")
-            return await call_next(request)
+            return None
 
         def _scheme_host_of(url: str) -> tuple[str, str]:
             try:
@@ -242,4 +242,4 @@ class CSRFOriginMiddleware(BaseHTTPMiddleware):
             return refusal(request, b"CSRF: origin mismatch")
         if not origin and referer and _origin_rejected(referer):
             return refusal(request, b"CSRF: referer mismatch")
-        return await call_next(request)
+        return None

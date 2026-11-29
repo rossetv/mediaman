@@ -709,6 +709,7 @@ def test_the_watch_page_links_every_script_and_sheet_it_names_and_the_ones_it_ne
 
 def test_the_watch_scripts_load_in_the_order_they_need_each_other() -> None:
     scripts = re.findall(r'src="/static/js/(watch[^"?]*)\.js', _watch())
+    scripts.remove("watch/another-copy")  # every page's own, for play-on and the remote
     scripts.remove("watch/play-on")  # every page's own, before them
     scripts.remove(
         "watch/tracks"

@@ -13,14 +13,14 @@ from __future__ import annotations
 
 import json
 
-from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import Response
 
+from mediaman.web.middleware._asgi import AnswerFirstMiddleware
 from mediaman.web.middleware.viewer_guard import is_ticket_route
 
 
-class ForcePasswordChangeMiddleware(BaseHTTPMiddleware):
+class ForcePasswordChangeMiddleware(AnswerFirstMiddleware):
     """Funnel flagged admins to /force-password-change.
 
     When an admin signs in with a plaintext password that fails the
@@ -58,19 +58,19 @@ class ForcePasswordChangeMiddleware(BaseHTTPMiddleware):
     # so a flagged admin opening it from an email must not be bounced away.
     _ALLOWED_PATHS = ("/unsubscribe",)
 
-    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+    async def answer(self, request: Request) -> Response | None:
         token = request.cookies.get("session_token")
         if not token:
-            return await call_next(request)
+            return None
 
         path = request.url.path
         if path in self._ALLOWED_PATHS or any(
             path == p or path.startswith(p) for p in self._ALLOWED_PREFIXES
         ):
-            return await call_next(request)
+            return None
 
         if is_ticket_route(request):
-            return await call_next(request)
+            return None
 
         # Cheap check — avoid importing the DB layer at module load
         # to keep this middleware testable in isolation.
@@ -83,12 +83,12 @@ class ForcePasswordChangeMiddleware(BaseHTTPMiddleware):
             # app is in a broken state — the middleware cannot meaningfully
             # gate the request, so fall through. Anything more aggressive
             # would mask the real startup failure with a misleading 500.
-            return await call_next(request)
+            return None
 
         try:
             conn = get_db()
         except RuntimeError:
-            return await call_next(request)
+            return None
 
         # Resolve the session ONCE and cache it on ``request.state`` so the
         # downstream route dependency (``get_current_admin`` /
@@ -100,10 +100,10 @@ class ForcePasswordChangeMiddleware(BaseHTTPMiddleware):
         # fingerprint inputs and cannot disagree (one evicting, one not).
         username = resolve_cached_session(request, conn, token)
         if username is None:
-            return await call_next(request)
+            return None
 
         if not user_must_change_password(conn, username):
-            return await call_next(request)
+            return None
 
         # Flagged: funnel.
         if request.method == "GET":

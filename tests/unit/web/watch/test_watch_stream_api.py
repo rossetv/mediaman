@@ -865,7 +865,7 @@ def test_start_says_what_the_title_offers(alice):
     body = _start(alice, "400", "auto").json()
 
     assert body["quality"] == "1080p-8000"
-    assert [r["id"] for r in body["qualities"]][:3] == ["auto", "original", "1080p-10000"]
+    assert [r["id"] for r in body["qualities"]][:3] == ["original", "auto", "1080p-10000"]
     assert body["markers"] == [{"kind": "intro", "start_s": 5.0, "end_s": 65.5, "final": False}]
     assert body["chapters"] == [{"title": "One", "start_s": 0.0, "end_s": 600.0}]
     assert body["previews"] == {"interval_s": 5, "count": 1200}
@@ -886,13 +886,13 @@ def test_the_start_answer_holds_nothing_of_plex(alice, plex):
         assert secret not in text
 
 
-def test_an_original_plex_stops_copying_plays_the_best_conversion_and_is_taken_off(alice, plex):
+def test_an_original_plex_stops_copying_plays_as_automatic_and_is_taken_off(alice, plex):
     assert _start(alice, "400", "original").json()["quality"] == "original"
     plex.video_decision = "transcode"
 
     body = _start(alice, "400", "original").json()
 
-    assert body["quality"] == "1080p-10000"
+    assert body["quality"] == "1080p-8000"
     assert "original" not in [r["id"] for r in body["qualities"]]
 
 
@@ -1324,3 +1324,203 @@ def test_the_question_about_the_title_ends_before_a_start_counts_as_hung(alice, 
     monkeypatch.setattr(PlexWatch, "get_item", item)
     assert _start(alice).status_code == 200
     assert 0 < asked[0] <= plex_stream.HUNG_START_SECONDS
+
+
+class _Breaking(FakeResponse):
+    """A segment Plex gives up on after its first *sent* chunks."""
+
+    def __init__(self, sent: list[bytes]) -> None:
+        super().__init__(200)
+        self.sent = sent
+
+    def iter_content(self, chunk_size: int = 65536):
+        yield from self.sent
+        raise requests.ConnectionError("reset")
+
+
+def _segment_answer(plex, monkeypatch, answer) -> None:
+    real = plex.request
+
+    def request(method, url, **kwargs):
+        return answer if url.endswith("/base/00000.ts") else real(method, url, **kwargs)
+
+    monkeypatch.setattr(plex, "request", request)
+
+
+def test_a_segment_plex_gives_up_on_part_way_is_broken_off_and_frees_its_read(
+    alice, plex, monkeypatch
+):
+    stream_id = _stream(alice)
+    alice.get(f"/api/watch/stream/{stream_id}/index.m3u8")
+    _segment_answer(plex, monkeypatch, _Breaking([b"first "]))
+
+    # Never a whole answer: the player would play what came as the segment.
+    with pytest.raises(stream_api.SegmentBrokenOff):
+        alice.get(f"/api/watch/stream/{stream_id}/seg/00000.ts")
+    assert plex_stream.get_stream_manager()._reads == set()
+
+
+def test_a_segment_plex_gives_up_on_at_once_is_refused_and_frees_its_read(alice, plex, monkeypatch):
+    stream_id = _stream(alice)
+    alice.get(f"/api/watch/stream/{stream_id}/index.m3u8")
+    _segment_answer(plex, monkeypatch, _Breaking([]))
+
+    assert alice.get(f"/api/watch/stream/{stream_id}/seg/00000.ts").status_code == 502
+    assert plex_stream.get_stream_manager()._reads == set()
+
+
+def test_a_segment_says_the_length_plex_gave_it(alice, plex, monkeypatch):
+    stream_id = _stream(alice)
+    alice.get(f"/api/watch/stream/{stream_id}/index.m3u8")
+    answer = FakeResponse(200, b"video bytes")
+    answer.headers["Content-Length"] = "11"
+    _segment_answer(plex, monkeypatch, answer)
+
+    segment = alice.get(f"/api/watch/stream/{stream_id}/seg/00000.ts")
+
+    assert (segment.headers["content-length"], segment.content) == ("11", b"video bytes")
+
+
+def test_a_segment_nobody_reads_gives_its_read_back_when_its_time_runs_out(monkeypatch):
+    monkeypatch.setattr(stream_api, "SEGMENT_DEADLINE_SECONDS", 0.05)
+    given_back = []
+    segment = plex_stream.Segment(iter([b"rest"]), "video/mp2t", None)
+    answer = stream_api._SegmentResponse(
+        stream_api._rest_of(b"first", segment.chunks), segment, lambda: given_back.append(1)
+    )
+    scope = {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.4"}, "method": "GET"}
+
+    async def receive():
+        await asyncio.sleep(3600)
+
+    async def send(message):
+        # A client that has stopped reading.
+        if message["type"] == "http.response.body":
+            await asyncio.sleep(3600)
+
+    async def main():
+        sending = asyncio.create_task(answer(scope, receive, send))
+        await asyncio.sleep(0.2)
+        held = list(given_back)
+        sending.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await sending
+        return held
+
+    assert asyncio.run(main()) == [1]
+    assert given_back == [1]
+
+
+@pytest.mark.parametrize(
+    ("level", "original", "why"), [(True, False, "too_big_to_level"), (False, True, None)]
+)
+def test_an_original_too_big_to_level_is_said_so_while_sound_is_levelled(
+    alice, conn, monkeypatch, level, original, why
+):
+    detailed = _item("400")
+    big = replace(detailed, media=replace(detailed.media, bitrate_kbps=90000))
+    monkeypatch.setattr(PlexWatch, "get_item", lambda self, key, marks: big)
+    track_choices.set_reduces_loud(conn, "alice", level)
+
+    body = _start(alice, "400", "original").json()
+
+    assert ("original" in [r["id"] for r in body["qualities"]], body["original_why"]) == (
+        original,
+        why,
+    )
+
+
+def _hevc(monkeypatch) -> None:
+    detailed = _item("400")
+    hevc = replace(detailed.media, plain_h264=False, video_codec="hevc", bit_depth=10, hdr=True)
+    monkeypatch.setattr(
+        PlexWatch, "get_item", lambda self, key, marks: replace(detailed, media=hevc)
+    )
+
+
+@pytest.mark.parametrize(
+    ("decodes", "copied"),
+    [
+        ({"hevc_mp4": True, "main10": True, "hdr": True}, "hevc-10-hdr-mp4"),
+        ({"hevc_mp4": True, "main10": True}, None),
+        (None, None),
+    ],
+)
+def test_a_browser_that_decodes_the_video_is_sent_it_as_it_is(
+    alice, plex, monkeypatch, decodes, copied
+):
+    _hevc(monkeypatch)
+    body = {"rating_key": "400", "quality": "original", "decodes": decodes}
+
+    answer = alice.post("/api/watch/stream", json=body).json()
+
+    assert answer["copied"] == copied
+    assert ("original" in [r["id"] for r in answer["qualities"]]) is bool(copied)
+    decision = [c for c in plex.calls if c["path"].endswith("/decision")][-1]
+    profile = decision["params"].get("X-Plex-Client-Profile-Extra", "")
+    assert ("container=mp4&videoCodec=h264,hevc" in profile) is bool(copied)
+
+
+def test_a_segment_cut_short_reaches_a_client_of_the_real_server_cut_short(
+    app_factory, conn, alice, plex, monkeypatch, caplog
+):
+    import http.client
+    import socket
+
+    import uvicorn
+
+    from mediaman.core.scrub_filter import install_root_filter
+    from mediaman.web import register_security_middleware
+
+    install_root_filter()
+    stream_id = _stream(alice)
+    alice.get(f"/api/watch/stream/{stream_id}/index.m3u8")
+    _segment_answer(plex, monkeypatch, _Breaking([b"first "]))
+    served = app_factory(stream_api.router, conn=conn)
+    register_security_middleware(served)
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    server = uvicorn.Server(uvicorn.Config(served, log_config=None, lifespan="off"))
+    running = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+    running.start()
+    try:
+        for _ in range(200):
+            if server.started:
+                break
+            time.sleep(0.01)
+        client = http.client.HTTPConnection(*sock.getsockname(), timeout=5)
+        # By its address: in tests every name resolves to one outside.
+        client.sock = socket.socket()
+        client.sock.settimeout(5)
+        client.sock.connect(sock.getsockname())
+        client.request(
+            "GET",
+            f"/api/watch/stream/{stream_id}/seg/00000.ts",
+            headers={"Cookie": f"session_token={alice.cookies.get('session_token')}"},
+        )
+        answer = client.getresponse()
+        assert answer.status == 200
+        with pytest.raises(http.client.IncompleteRead):
+            answer.read()
+        client.close()
+    finally:
+        server.should_exit = True
+        running.join(5)
+        sock.close()
+    # Said once, as what it is, and no traceback of the server's.
+    assert "a segment ended part way" in caplog.text
+    assert "Exception in ASGI application" not in caplog.text
+
+
+def test_an_original_the_browser_kept_as_failing_is_offered_and_not_played(
+    alice, plex, monkeypatch
+):
+    _hevc(monkeypatch)
+    decodes = {"hevc_mp4": True, "main10": True, "hdr": True, "failed": ["hevc-10-hdr-mp4"]}
+    body = {"rating_key": "400", "quality": "original", "decodes": decodes}
+
+    answer = alice.post("/api/watch/stream", json=body).json()
+
+    assert (answer["quality"], answer["copied"]) == ("1080p-8000", None)
+    assert answer["original_failed"] == "hevc-10-hdr-mp4"
+    assert answer["qualities"][0]["id"] == "original"

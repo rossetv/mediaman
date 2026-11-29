@@ -278,7 +278,7 @@ function key(k, repeat, modifiers) {
   doc.lastInput = 'key';
   const target = doc.activeElement;
   let prevented = false;
-  fire(target, 'keydown', { bubbles: true, key: k, repeat: !!repeat, preventDefault() { prevented = true; }, ...modifiers });
+  fire(target, 'keydown', { bubbles: true, key: k, repeat: !!repeat, defaultPrevented: false, preventDefault() { prevented = true; this.defaultPrevented = true; }, ...modifiers });
   const presses = k === 'Enter' || (k === ' ' && !repeat);
   if (presses && !prevented && target.tagName === 'BUTTON' && doc.activeElement === target) click(target);
 }
@@ -360,6 +360,13 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
       if (held.progress && /\/progress$/.test(url)) return Promise.resolve(held.progress);
       if (held.keep && /\/keep$/.test(url)) return Promise.resolve(held.keep);
       if (elsewhere && /\/api\/(tvs|cast)\//.test(url)) return elsewhere.post(url, body, opts);
+      if (/\/api\/watch\/another-copy\//.test(url)) {
+        const answer = () => {
+          const next = held.copies && held.copies.length ? held.copies.shift() : held.copy;
+          return next ? Promise.reject(next) : Promise.resolve({ asked: 1 });
+        };
+        return held.copyHold ? new Promise((r) => held.copyHold.push(r)).then(answer) : answer();
+      }
       if (!/\/api\/watch\/stream$/.test(url)) return Promise.resolve({});
       call.open = true;
       return new Promise((resolve, reject) => {
@@ -377,7 +384,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
         }).then(settled(resolve), settled(reject));
       });
     },
-    get: (url) => (elsewhere && /\/api\/tvs/.test(url)) ? elsewhere.get(url) : (held.tracks && /\/api\/watch\/tracks\//.test(url)) ? Promise.resolve(held.tracks) : Promise.resolve({ ratings: { 'movie-501': { level: null, rateable: !held.unrateable }, 'show-77': { level: null, rateable: true } } }),
+    get: (url) => /\/api\/watch\/another-copy\//.test(url) ? Promise.resolve({ on_its_way: !!held.coming, tried: !!held.tried }) : (elsewhere && /\/api\/tvs/.test(url)) ? elsewhere.get(url) : (held.tracks && /\/api\/watch\/tracks\//.test(url)) ? Promise.resolve(held.tracks) : Promise.resolve({ ratings: { 'movie-501': { level: null, rateable: !held.unrateable }, 'show-77': { level: null, rateable: true } } }),
     put(url, body) {
       calls.push({ url: url, body: body });
       if (held.put === 'fails') return Promise.reject({ status: 502, error: 'unreachable' });
@@ -492,8 +499,10 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
   Hls.ErrorTypes = { MEDIA_ERROR: 'mediaError', NETWORK_ERROR: 'networkError' };
 
   const toasts = [];
+  const confirms = [];
   const beacons = [];
-  const storage = Object.assign({}, saved);
+  // Automatic, as most scenarios are of it; a null quality is the default of all who never chose.
+  const storage = Object.assign({ 'mediaman.watch.quality': 'auto' }, saved);
   const session = { 'mediaman.watch.sitting': storage['mediaman.watch.sitting'] };
   delete storage['mediaman.watch.sitting'];
   const storeOf = (held) => ({
@@ -505,11 +514,14 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
     document: doc,
     serverPlays: serverPlays,
     Hls: Hls,
+    /* A browser that decodes HEVC up to Main10 at 1080p, and nothing beyond. */
+    MediaSource: { isTypeSupported: (type) => /"hvc1\.(1\.6|2\.4)\.L120\.90"/.test(type) },
     MM: { api: api },
     CustomEvent: function CustomEvent(type, init) { Object.assign(this, { type: type }, init); },
     UIFeedback: {
       error(text) { toasts.push({ kind: 'error', text: text }); },
       toast(text, opts) { toasts.push({ kind: (opts && opts.variant) || 'toast', text: text, action: opts && opts.action }); },
+      confirm(o) { confirms.push(o); if (held.onConfirm) held.onConfirm(); return Promise.resolve(held.confirmAnswer !== false); },
     },
     localStorage: storeOf(storage),
     sessionStorage: storeOf(session),
@@ -555,7 +567,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
   const ctx = vm.createContext(win);
   if (elsewhere) elsewhere.setup(win);
   const run = (f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx, { filename: f });
-  ['core/dom.js', 'ratings.js', 'watch/tracks.js'].concat(more, elsewhere ? elsewhere.scripts : []).forEach(run);
+  ['core/dom.js', 'ratings.js', 'watch/tracks.js', 'watch/another-copy.js'].concat(more, elsewhere ? elsewhere.scripts : []).forEach(run);
   if (elsewhere && elsewhere.ready) elsewhere.ready(win);
   run('player.js');
 
@@ -570,6 +582,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
     starts: starts,
     frames: frames,
     toasts: toasts,
+    confirms: confirms,
     beacons: beacons,
     pages: pages,
     held: held,
@@ -717,7 +730,7 @@ const ROWS = ['1080p-10000', '1080p-8000', '720p-4000', '480p-1500'].map((id) =>
 });
 const AUTO = { id: 'auto', kind: 'auto', label: 'Automatic', detail: '', height: null, bitrate_kbps: null };
 const ORIGINAL = { id: 'original', kind: 'original', label: 'Original (1080p)', detail: '11 Mbps', height: 1080, bitrate_kbps: 11000 };
-const FULL = [AUTO, ORIGINAL].concat(ROWS);
+const FULL = [ORIGINAL, AUTO].concat(ROWS);
 
 let streams = 0;
 function answer(quality, extra) {
@@ -731,6 +744,8 @@ function menuState(p) {
     ids: items.map((b) => b.getAttribute('data-quality')),
     ticked: items.filter((b) => b.getAttribute('aria-checked') === 'true').map((b) => b.getAttribute('data-quality')),
     pill: p.q('[data-quality-btn]').textContent.trim(),
+    narrow: p.q('[data-quality-res]').textContent,
+    notes: p.q('[data-quality-menu]').querySelectorAll('.player-menu-note').map((n) => n.textContent),
     auto: items.filter((b) => b.getAttribute('data-quality') === 'auto').map((b) => b.querySelector('.player-menu-side').textContent)[0],
     saved: p.storage['mediaman.watch.quality'] || null,
   };
@@ -1205,6 +1220,19 @@ const scenarios = {
     key('Escape');
     out.leftOutside = p.win.location.href !== home;
     return out;
+  },
+
+  /* Escape while a question of the page is open, or on its way out: the question's alone. */
+  async escape_on_question(p) {
+    await streamPlays(p, 100);
+    const home = p.win.location.href;
+    const overlay = doc.body.appendChild(doc.createElement('div'));
+    overlay.className = 'ui-confirm-overlay is-leaving';
+    key('Escape');
+    const left = p.win.location.href !== home;
+    overlay.remove();
+    key('Escape');
+    return { leftWithQuestion: left, leftAfter: p.win.location.href !== home };
   },
 
   /* The list of keys, opened by ? and closed by ? and by Escape. */
@@ -1741,6 +1769,58 @@ const scenarios = {
     return Object.assign(menuState(p), { starts: p.starts(), errors: p.toasts.length });
   },
 
+  /* A title Plex would not send as it is: the server offers no Original. */
+  async quality_no_original(p) {
+    p.replies[0] = answer('1080p-8000', { qualities: [AUTO].concat(ROWS) });
+    await streamPlays(p, 30);
+    return Object.assign(menuState(p), { starts: p.starts() });
+  },
+
+  /* An HEVC original this browser said it decodes fails before it plays: by its picture
+     (`mediaError`) or by the network. */
+  async original_decodes(p) {
+    p.replies[0] = answer('original', { copied: 'hevc-10' });
+    p.replies.push(answer('1080p-10000'));
+    await settle();
+    p.hlsList[p.hlsList.length - 1].emit('hlsError', { fatal: true, type: p.win.serverPlays });
+    await settle();
+    const starts = startCalls(p);
+    return {
+      decodes: starts[0].body.decodes, kept: p.storage['mediaman.watch.failed'] || null,
+      next: starts[1] && starts[1].body.quality, failed: starts[1] && starts[1].body.decodes.failed,
+    };
+  },
+
+  /* The title's original is of a sort kept as one this browser did not play: offered, then picked. */
+  async original_failed_here(p) {
+    p.replies[0] = answer('1080p-8000', { original_failed: 'hevc-10' });
+    p.replies.push(answer('original', { copied: 'hevc-10' }));
+    await streamPlays(p, 30);
+    const menu = menuState(p);
+    const notes = p.q('[data-quality-menu]').querySelectorAll('.player-menu-note').map((n) => n.textContent);
+    p.storage['mediaman.watch.failed'] = 'hevc-10@' + (p.win.Date.now() - 1000);
+    click(p.q('[data-quality="original"]'));
+    await settle();
+    const again = startCalls(p).pop().body;
+    return { ids: menu.ids, ticked: menu.ticked, notes, asked: again.quality, failed: again.decodes.failed, kept: p.storage['mediaman.watch.failed'] };
+  },
+
+  /* A sort kept as one this browser does not decode plays: it is kept no more. */
+  async original_decodes_plays(p) {
+    p.storage['mediaman.watch.failed'] = 'hevc-10@' + (p.win.Date.now() - 1000);
+    p.replies[0] = answer('original', { copied: 'hevc-10' });
+    await streamPlays(p, 0);
+    playOn(p, 5);
+    return p.storage['mediaman.watch.failed'];
+  },
+
+  /* A title too big to level the sound of as it is, with the sound levelled. */
+  async quality_too_big(p) {
+    p.replies[0] = answer('1080p-8000', { qualities: [AUTO].concat(ROWS), original_why: 'too_big_to_level' });
+    await streamPlays(p, 30);
+    return p.q('[data-quality-menu]').querySelectorAll('.player-menu-note').map((n) => n.textContent);
+  },
+
   /* A saved choice the server has never heard of. */
   async quality_unknown(p) {
     p.replies[0] = { err: { status: 422 } };
@@ -1753,6 +1833,104 @@ const scenarios = {
   refused_unplayable: (p) => refusedStart(p, 422, 'unplayable'),
   refused_unplayable_dolby_vision_5: (p) => refusedStart(p, 422, 'unplayable_dolby_vision_5'),
   refused_unreachable: (p) => refusedStart(p, 502, 'unreachable'),
+
+  /* A file whose Dolby Vision 5 picture cannot play here: another copy offered, asked about, and
+     what came of it; or one on its way already. */
+  async another_copy(p) {
+    const coming = p.win.serverPlays;
+    p.held.coming = coming === 'coming';
+    p.held.tried = coming === 'tried';
+    const refused = await refusedStart(p, 422, 'unplayable_dolby_vision_5');
+    await settle();
+    const card = () => Object.assign(messageState(p), { note: (p.q('[data-message-line]').querySelector('.player-card-note') || { textContent: '' }).textContent,
+      full: p.q('[data-message-line]').classList.contains('player-card-line--full') });
+    const offered = card();
+    const press = async (label) => {
+      click(p.q('[data-message-acts]').querySelectorAll('button').find((b) => b.textContent === label));
+      await settle();
+      return card();
+    };
+    if (coming === 'coming' || coming === 'tried') return { offered, asked: p.calls.filter((c) => /another-copy/.test(c.url)).length };
+    p.held.confirmAnswer = false;
+    await press('Get another copy');
+    const declined = p.calls.filter((c) => /another-copy/.test(c.url)).length;
+    p.held.confirmAnswer = true;
+    p.held.copy = { status: 502, error: 'removed_not_requested' };
+    const failed = await press('Get another copy');
+    p.held.copy = null;
+    const done = await press('Try again');
+    return { refused, offered, declined, failed, done, confirm: p.confirms[0], confirms: p.confirms.length, asked: p.calls.filter((c) => /another-copy/.test(c.url)).length };
+  },
+
+  /* The copy deleted but the new one not asked for, asked again: nothing to delete is said; a
+     copy found there meanwhile is asked about first. */
+  async another_copy_quiet(p) {
+    await refusedStart(p, 422, 'unplayable_dolby_vision_5');
+    await settle();
+    const press = async (label) => {
+      click(p.q('[data-message-acts]').querySelectorAll('button').find((b) => b.textContent === label));
+      await settle();
+    };
+    p.held.copy = { status: 502, error: 'removed_not_requested' };
+    await press('Get another copy');
+    p.held.copy = null;
+    p.held.copies = [{ status: 409, error: 'ask_first' }];
+    await press('Try again');
+    return {
+      bodies: p.calls.filter((c) => /another-copy/.test(c.url)).map((c) => c.body || null),
+      confirms: p.confirms.length,
+      text: messageState(p).text,
+    };
+  },
+
+  /* As another_copy_quiet, the copy found there not to be replaced: the button is itself again,
+     and said nothing of asking while the question was open. */
+  async another_copy_cancelled(p) {
+    await refusedStart(p, 422, 'unplayable_dolby_vision_5');
+    await settle();
+    const press = async (label) => {
+      click(p.q('[data-message-acts]').querySelectorAll('button').find((b) => b.textContent === label));
+      await settle();
+    };
+    p.held.copy = { status: 502, error: 'removed_not_requested' };
+    await press('Get another copy');
+    p.held.copy = null;
+    p.held.copies = [{ status: 409, error: 'ask_first' }];
+    p.held.confirmAnswer = false;
+    const during = [];
+    p.held.onConfirm = () => during.push(p.q('[data-message-acts]').querySelectorAll('button').map((b) => [b.textContent, b.disabled]));
+    await press('Try again');
+    return { during, after: p.q('[data-message-acts]').querySelectorAll('button').map((b) => [b.textContent, b.disabled]) };
+  },
+
+  /* What each answer that a retry cannot mend says. */
+  async another_copy_final(p) {
+    const error = p.win.serverPlays;
+    await refusedStart(p, 422, 'unplayable_dolby_vision_5');
+    await settle();
+    p.held.copy = { status: error === 'not_set_up' ? 503 : error === 'not_in_arr' ? 404 : 409, error: error };
+    click(p.q('[data-message-acts]').querySelectorAll('button').find((b) => b.textContent === 'Get another copy'));
+    await settle();
+    return messageState(p);
+  },
+
+  /* Another copy pressed twice while the first is unanswered, and an answer that never came. */
+  async another_copy_held(p) {
+    await refusedStart(p, 422, 'unplayable_dolby_vision_5');
+    await settle();
+    const btn = () => p.q('[data-message-acts]').querySelectorAll('button')[0];
+    p.held.copyHold = [];
+    click(btn());
+    await settle();
+    const held = [btn().textContent, btn().disabled];
+    btn().disabled = false;
+    click(btn());
+    await settle();
+    p.held.copy = { status: 0, error: 'network_error' };
+    p.held.copyHold.splice(0).forEach((r) => r());
+    await settle();
+    return Object.assign(messageState(p), { held, asked: p.calls.filter((c) => /another-copy/.test(c.url)).length, toasts: p.toasts.length });
+  },
 
   /* The choice that Automatic already plays is made the person's. */
   async quality_same(p) {
@@ -4272,6 +4450,16 @@ const scenarios = {
     key(' ');
     p.tick(300);
     return { afterMouse: afterMouse, afterMenu: afterMenu, afterSlider: afterSlider, afterTab: { skipped: p.video.currentTime - before, paused: p.video.paused } };
+  },
+
+  /* The controls, gone idle, come back for a key the seek bar takes as its own. */
+  async seek_keys_show(p) {
+    await streamPlays(p, 30);
+    p.tick(4000);
+    const before = p.root.classList.contains('is-idle');
+    // As a browser sends it to the bar that has the focus, which takes it as its own.
+    fire(p.q('[data-seek]'), 'keydown', { bubbles: true, key: 'PageUp', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
+    return { idleBefore: before, idleAfter: p.root.classList.contains('is-idle') };
   },
 
   /* Do the controls hide: after a mouse press and a key, and after Tab reached one. */

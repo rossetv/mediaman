@@ -76,6 +76,25 @@ def is_member(conn: sqlite3.Connection, tv_id: int, username: str) -> bool:
     return row is not None
 
 
+def quality(conn: sqlite3.Connection, tv_id: int, username: str) -> str | None:
+    """The quality *username* last chose on the TV; None where they have chosen none."""
+    row = conn.execute(
+        "SELECT p.quality FROM tv_people p JOIN admin_users u ON u.id = p.user_id"
+        " WHERE p.tv_id = ? AND u.username = ?",
+        (tv_id, username),
+    ).fetchone()
+    return row[0] if row is not None else None
+
+
+def set_quality(conn: sqlite3.Connection, tv_id: int, username: str, quality: str) -> None:
+    with conn:
+        conn.execute(
+            "UPDATE tv_people SET quality = ? WHERE tv_id = ?"
+            " AND user_id = (SELECT id FROM admin_users WHERE username = ?)",
+            (quality, tv_id, username),
+        )
+
+
 def people(conn: sqlite3.Connection, tv_id: int) -> list[str]:
     """Everyone the TV is paired with, the first to pair it first."""
     return [name for _, name in members(conn, tv_id)]
