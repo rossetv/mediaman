@@ -2046,32 +2046,17 @@
   /* ---- playback ------------------------------------------------------- */
 
   var ownPlay = false;       // the play event to come is the page's own
-  var mutedToPlay = false;   // muted by the page so that it could start, not by the person
-  var MUTED_TO_PLAY = 'Playing without sound. Press Unmute to hear it.';
+  var pressNote = null;      // the note that asks for a press of Play, while it waits for one
+  var UNTIL_PRESSED = 2147483647; // the longest a timer waits: the note goes with the play
   function play() {
     wantPlaying = true;
     ownPlay = video.paused;
     var p = video.play();
     if (p && p.catch) {
       p.catch(function (err) {
-        if (!err || err.name !== 'NotAllowedError') return;
-        /* Sound refused until a press on this page, as Safari does on one opened from another:
-           it starts muted and says so. Refused even so, it waits for the person to press play. */
-        if (!video.muted && wantPlaying) {
-          mutedToPlay = true;
-          video.muted = true;
-          var again = video.play();
-          if (again && again.then) {
-            again.then(function () {
-              if (window.UIFeedback) window.UIFeedback.toast(MUTED_TO_PLAY, { variant: 'info' });
-            }, function () {
-              video.muted = false;
-              refused();
-            });
-            return;
-          }
-        }
-        refused();
+        /* Refused until a press on this page, as Safari does on one opened without one: it waits
+           at its place, its controls up, and says what to press. */
+        if (err && err.name === 'NotAllowedError') refused();
       });
     }
   }
@@ -2079,7 +2064,16 @@
     wantPlaying = false;
     setLoading(false);
     showPlayState();
+    if (pressNote || !window.UIFeedback) return;
+    var at = position();
+    pressNote = window.UIFeedback.toast(at >= 1 ? 'Press Play to carry on from ' + fmt(at) + '.' : 'Press Play to start.',
+      { variant: 'info', duration: UNTIL_PRESSED });
   }
+  onVideo('play', function () {
+    if (!pressNote) return;
+    window.UIFeedback.dismiss(pressNote);
+    pressNote = null;
+  });
 
   /* Try again after an error. */
   function retry() {
@@ -2352,9 +2346,6 @@
     if (hasPlayed) noteActivity();
     showVolume();
     if (away) return;
-    /* What the page muted to start is not the person's to keep. */
-    if (mutedToPlay && video.muted) return;
-    mutedToPlay = false;
     saveSetting(VOLUME_KEY, video.volume);
     saveSetting(MUTED_KEY, video.muted);
   });
