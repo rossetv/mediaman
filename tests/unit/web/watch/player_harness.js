@@ -821,7 +821,7 @@ function elsewhereOf(mode) {
         e.casts++;
         // With `languages`, a title in three of them whose subtitles show only when asked for.
         if (e.languages) return Promise.resolve(Object.assign({ stream_id: 'c' + e.casts, url: '/api/cast/T' + e.casts + '/index.m3u8', duration_s: 3000, quality: body.quality }, TRACKS, { audio: body.audio || '61', subtitle: body.subtitle === 'off' ? null : body.subtitle || null }));
-        return Promise.resolve({ stream_id: 'c' + e.casts, url: '/api/cast/T' + e.casts + '/index.m3u8', duration_s: 3000, quality: body.quality, subtitle: body.subtitle === 'off' ? null : body.subtitle || '31', subtitle_tracks: SUBS });
+        return Promise.resolve({ stream_id: 'c' + e.casts, url: '/api/cast/T' + e.casts + '/index.m3u8', duration_s: 3000, expires_in_s: 1800, quality: body.quality, subtitle: body.subtitle === 'off' ? null : body.subtitle || '31', subtitle_tracks: SUBS });
       }
       if (/\/play$/.test(url)) return e.plays.length ? e.plays.shift()(opts) : Promise.resolve({ tv: Object.assign({}, LIVING, { play: { rating_key: body.rating_key, state: 'starting' } }) });
       if (/\/commands$/.test(url)) return Promise.resolve({ tv: Object.assign({}, LIVING, { last: { reason: 'stopped', rating_key: '501', position_s: 77 } }) });
@@ -1569,6 +1569,13 @@ const scenarios = {
     else await castPlays(p, true);
     click(p.q('[data-tracks]').querySelector('[data-av-btn]'));
     return { switch: !!box(p).querySelector('[data-av-loud]'), note: chooserState(p).note };
+  },
+
+  /* A cast from the player hands its way how long the server keeps the stream. */
+  async away_cast_lasts(p) {
+    await streamPlays(p, 30);
+    const way = await castPlays(p, true);
+    return way.stream.expires_in_s;
   },
 
   /* Switch quality while playing; the new stream starts and plays. */

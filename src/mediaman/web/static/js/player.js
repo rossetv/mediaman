@@ -4150,6 +4150,7 @@
     return {
       stream_id: data.stream_id,
       url: window.location.origin + data.url,
+      expires_in_s: data.expires_in_s,
       position_s: at,
       saved_s: anew,
       duration_s: data.duration_s || item.duration_s,
