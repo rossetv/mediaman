@@ -171,6 +171,8 @@ class _Tv:
     stamped: float | None = None
     play: Play | None = None
     last: dict[str, Any] | None = None
+    #: The play that *last* tells of, kept apart: a play's id is not shown to all who see the TV.
+    last_id: str | None = None
     commands: list[dict[str, Any]] = field(default_factory=list)
     acked: int = 0
     volume: float = 1.0
@@ -236,7 +238,8 @@ class Players:
             for key, tv in self._tvs.items()
             if tv.play is not None or (tv.seen is not None and now - tv.seen < _FORGET_SECONDS)
         }
-        return self._tvs.setdefault(token_hash, _Tv())
+        # A TV first met, as after a restart, counts from now: the clock started long before.
+        return self._tvs.setdefault(token_hash, _Tv(active_at=now))
 
     def _settle(self, tv: _Tv) -> None:
         """Do what the time that has passed alone decides."""
@@ -263,6 +266,7 @@ class Players:
         self._put_aside(tv.play, end=True)
         self._ended.append(tv.play.id)
         tv.last = {"reason": reason, **_summary(tv.play), "by": tv.play.user, "stopped_by": by}
+        tv.last_id = tv.play.id
         tv.play = None
         tv.commands = []
 
@@ -491,13 +495,14 @@ class Players:
         play: Play,
         *,
         over: str | None,
+        after: str | None = None,
         by_itself: bool = False,
         pressed: bool = True,
     ) -> int:
         """Have *play* take the place of what plays, and return the command's id.
 
         Raises ``TvOff`` where the TV does not answer, and ``Stale`` where *over* is named and no
-        longer plays.
+        longer plays, or *after* is named and is not the play that ended last with nothing since.
         """
         with self._lock:
             tv = self._tv(token_hash)
@@ -505,6 +510,8 @@ class Players:
                 raise TvOff("the TV does not answer")
             if over is not None and (tv.play is None or tv.play.id != over):
                 raise Stale("something else plays")
+            if after is not None and (tv.play is not None or tv.last_id != after):
+                raise Stale("something has started since")
             if tv.play is not None:
                 was = tv.play
                 if was.rating_key == play.rating_key:
@@ -521,7 +528,7 @@ class Players:
                 tv.sitting, tv.active_at = 0, self._clock()
             play.position_s = play.start_s
             play.saved_at = self._clock()
-            tv.play, tv.last = play, None
+            tv.play, tv.last, tv.last_id = play, None, None
             return self._command(tv, "load")
 
     def loaded(
