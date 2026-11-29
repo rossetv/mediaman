@@ -200,3 +200,7 @@ def test_a_title_that_cannot_be_read_says_so_and_tries_again_on_ok() -> None:
 
 def test_a_show_still_downloading_with_nothing_to_play_opens_on_its_state_not_on_the_cast() -> None:
     assert _run("titleComing") == {"focused": "tvt-state", "text": "Downloading"}
+
+
+def test_a_show_whose_seasons_are_only_asked_for_opens_on_its_state_not_on_the_cast() -> None:
+    assert _run("titleComing", "asked") == {"focused": "tvt-state", "text": "Asked for"}

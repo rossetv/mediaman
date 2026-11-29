@@ -356,9 +356,9 @@
   var STATES = {
     downloading: 'Downloading', queued: 'Queued', searching: 'Looking for a copy', stuck: 'Needs attention',
     needs_attention: 'Needs attention', in_library: 'Arriving soon', partial: 'Partly downloaded',
-    finding_copy: 'Looking for a copy',
+    finding_copy: 'Looking for a copy', asked: 'Asked for',
   };
-  var COMING = { downloading: 1, queued: 1, needs_attention: 1, finding_copy: 1 };
+  var COMING = { downloading: 1, queued: 1, needs_attention: 1, finding_copy: 1, asked: 1 };
   function stateOf(dl) {
     var said = STATES[dl.state] || 'On its way';
     return dl.state === 'downloading' && typeof dl.pct === 'number' ? said + ' · ' + Math.round(dl.pct) + '%' : said;

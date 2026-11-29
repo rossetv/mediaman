@@ -82,6 +82,29 @@ def test_leaving_the_app_is_kept_across_a_reload_and_up_brings_it_back() -> None
     assert (out["up"], out["top"], out["kept"]) == (True, "home", None)
 
 
+def test_switch_person_from_settings_starts_on_who_is_watching_and_shows_the_face_picked() -> None:
+    out = _run("switchFromSettings")
+    # bob was picked last on this TV, but a phone has since chosen amy.
+    assert out["started"] == "amy"
+    assert (out["top"], out["me"]) == ("home", "B")
+    assert out["label"].startswith("Watching as bob")
+
+
+def test_the_face_picked_after_the_watcher_is_removed_shows_in_the_top_bar() -> None:
+    assert _run("pickedAfterRemoval") == {"top": "who", "after": "home", "me": "B"}
+
+
+def test_the_avatar_draws_nobody_from_one_set_of_rules() -> None:
+    drawn = {
+        sheet.name
+        for sheet in CSS.parent.glob("tv*.css")
+        if re.search(
+            r"\.tva-me[^{,]*:before", re.sub(r"/\*.*?\*/", "", sheet.read_text(), flags=re.S)
+        )
+    }
+    assert drawn == {"tv-app.css"}
+
+
 def test_settings_from_the_avatar_menu_takes_the_focus_and_back_returns_it_to_the_avatar() -> None:
     out = _run("settingsFocus")
     assert out["pushed"] == {"top": "settings", "inSettings": True}
