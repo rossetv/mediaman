@@ -1159,7 +1159,7 @@ const scenarios = {
     const out = {};
     const open = async (loud, fail) => {
       const p = await page({ tvs: [aTv({ play: aPlay({ audio: '61', audio_tracks: AUDIO }) })] });
-      p.api.kept = loud === undefined ? {} : { reduce_loud: loud };
+      p.api.kept = loud === undefined ? {} : { defaults: { audio_lang: null, subtitle_lang: null, reduce_loud: loud } };
       p.api.loudFail = fail;
       await p.open();
       await p.openTracks();
