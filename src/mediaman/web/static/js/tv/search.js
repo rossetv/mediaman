@@ -257,7 +257,8 @@
   function phone(s, on) {
     s.phoneOn = on;
     s.phone.textContent = on ? 'Stop typing on your phone' : 'Type on your phone';
-    if (on) s.phoneNote.removeAttribute('hidden'); else s.phoneNote.setAttribute('hidden', '');
+    // In the hint's own line, so that nothing on the screen moves.
+    s.hint.textContent = on ? 'Type in mediaman on a phone paired with this TV' : 'Hold the mic button on your remote and speak';
   }
 
   function askPhone(s) {
@@ -314,7 +315,7 @@
     var edited = TV.safe(function () { changed(s); });
     field.addEventListener('input', edited, false);
     field.addEventListener('search', edited, false);
-    left.appendChild(element('p', 'tv-s-hint', 'Hold the mic button on your remote and speak'));
+    s.hint = left.appendChild(element('p', 'tv-s-hint'));
     TV.keyboard(left, function (what) { type(s, what); });
     var alt = TV.focus.row(left.appendChild(element('div', 'tv-s-alt')));
     s.phone = alt.appendChild(element('button', 'tv-s-btn'));
@@ -324,8 +325,6 @@
 
     var side = page.appendChild(element('div', 'tv-s-right'));
     var right = s.right = side.appendChild(element('div', 'tv-s-results'));
-    // On the right, where there is room: the left is full to the screen's foot.
-    s.phoneNote = right.appendChild(element('p', 'tv-s-phone', 'Open mediaman on a phone paired with this TV. What you type there shows here.'));
     phone(s, false);
     s.note = right.appendChild(element('p', 'tv-s-note'));
     s.askRow = TV.focus.row(right.appendChild(element('div', 'tv-ask-row')), { onFocus: function () { lift(s, s.askRow); } });

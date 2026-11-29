@@ -27,6 +27,7 @@
   var waiting = false;       // a cold open came before the first poll was taken in
   var fixing = false;        // a person who left is being replaced
   var whoEl = null;          // the picker, while it is up
+  var whoCold = false;       // the picker came up on a cold open, not from Settings or a removal
   var opened = false;        // the app has opened on this page
   var played = false;        // a film played on this page before the app opened
   var watching = null;       // the name of who was watching, as last known
@@ -98,7 +99,6 @@
     var key = now ? now.id + ' ' + now.name + ' ' + (now.avatar || '') : '';
     if (node.mmShows === key) return;
     node.mmShows = key;
-    node.classList[now ? 'remove' : 'add']('is-anon');
     node.textContent = now ? String(now.name).charAt(0).toUpperCase() : '';
     if (now && now.avatar) {
       var picture = element('img');
@@ -130,8 +130,9 @@
 
   /* `list` null: the heading alone, while the people are asked for. */
   function fillWho(el, list) {
-    var was = TV.focus.current();
-    var want = was && was.mmId !== undefined && el.contains(was) ? String(was.mmId) : stored(WHO) || (viewer() ? String(viewer().id) : '');
+    var was = TV.focus.current(), now = viewer() ? String(viewer().id) : '';
+    // A cold open starts on the face picked last on this TV; Switch person, on who is watching.
+    var want = was && was.mmId !== undefined && el.contains(was) ? String(was.mmId) : whoCold ? stored(WHO) || now : now || stored(WHO);
     while (el.firstChild) el.removeChild(el.firstChild);
     el.appendChild(element('h1', 'tvp-who-h', 'Who’s watching?'));
     if (!list) return;
@@ -169,10 +170,11 @@
     draw: function (el, args) {
       // The shell owns the screen's own classes, which move it in.
       whoEl = el.appendChild(element('div', 'tvp-who'));
+      whoCold = Boolean(args.cold);
       paintMe();
       // Before the first poll there is nothing to say: decide() comes within the same task.
       if (args.cold && !seen) return;
-      if (known) fillWho(el, people());
+      if (known) fillWho(whoEl, people());
       refreshWho();
     },
     leave: function (el) {

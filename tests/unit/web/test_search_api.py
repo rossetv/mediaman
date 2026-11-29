@@ -1110,7 +1110,7 @@ class TestDownloadEndpoint:
             },
         )
         assert resp.status_code == 200
-        assert resp.json()["ok"] is True
+        assert resp.json() == {"ok": True, "message": "Asked for BB"}
         sonarr.add_series.assert_called_once_with(999, "BB")
         sonarr.add_series_with_seasons.assert_not_called()
 

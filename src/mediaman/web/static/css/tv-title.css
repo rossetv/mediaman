@@ -54,7 +54,9 @@
 
 .tvt-sec { margin-top: 30px; }
 .tvt-sec.is-tabs { margin-top: 0; }
-.tvt-h { margin: 0 0 18px; padding: 0 96px; font-size: 36px; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* As on Home, about 12 px between the words and the ring of a focused card, which grows into the room. */
+.tvt-h { margin: 0 0 30px; padding: 0 96px; font-size: 36px; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.is-cast .tvt-h { margin-bottom: 22px; }
 .tvt-strip { overflow: hidden; padding: 24px 96px 30px; margin: -24px 0 -30px; }
 .tvt-track { white-space: nowrap; -webkit-transition: -webkit-transform .25s cubic-bezier(.2, .8, .2, 1); transition: transform .25s cubic-bezier(.2, .8, .2, 1); }
 .tvt-wait { margin: 0; padding: 0 96px; height: 120px; font-size: 28px; color: rgba(255, 255, 255, .74); white-space: normal; }
