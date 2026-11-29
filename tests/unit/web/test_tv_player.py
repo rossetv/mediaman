@@ -270,9 +270,25 @@ def test_an_original_the_browser_cannot_decode_is_asked_for_converted_once_and_k
     assert out["failed"] == ["hevc-mp4"]
 
 
-def test_an_original_that_fails_on_the_network_is_loaded_again_and_its_sort_not_kept() -> None:
-    out = _copies("error", "2")
+@pytest.mark.parametrize(
+    ("code", "when"),
+    [
+        ("2", "described"),
+        # A native player's word for a playlist that did not come, before any stream was read.
+        ("4", "early"),
+    ],
+)
+def test_an_original_that_fails_on_the_network_is_loaded_again_and_its_sort_not_kept(
+    code, when
+) -> None:
+    out = _copies("error", code, when)
     assert (out["first"], out["kept"]) == ([], None)
+
+
+def test_a_format_refused_once_the_stream_was_read_is_kept_as_not_decoded() -> None:
+    out = _copies("error", "4", "described")
+    assert len(out["first"]) == 1
+    assert out["kept"].startswith("hevc-mp4@")
 
 
 def test_segments_that_come_with_nothing_played_are_no_fault_of_the_original() -> None:
@@ -293,3 +309,7 @@ def test_an_original_that_shows_no_picture_is_asked_for_converted_and_one_that_d
 
 def test_a_converted_stream_that_errors_is_loaded_again_and_nothing_is_kept() -> None:
     assert _copies("convertedError") == {"asks": [], "kept": None}
+
+
+def test_a_tv_told_to_forget_the_sorts_it_kept_as_failing_says_none_after() -> None:
+    assert _copies("forget") == {"before": ["hevc-mp4"], "after": [], "kept": None}

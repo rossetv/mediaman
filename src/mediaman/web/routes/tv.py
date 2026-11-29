@@ -466,6 +466,7 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
             "viewer": _viewer_of(held),
             "search_asked": searching,
             "search_text": typed if searching else None,
+            "forget_failed": players.forgets_failed(key),
         }
     )
 

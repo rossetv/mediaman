@@ -529,6 +529,8 @@
 
   function take(got, wasAway) {
     me = { name: got.name, owner: got.owner, people: got.people || [], avatars: got.avatars || {}, viewer: got.viewer || null };
+    // Original was picked for this TV: every sort is tried as it is again.
+    if (got.forget_failed) remember(KEPT_FAILED, null);
     if (mode === 'boot') mode = 'idle';
     if (letGo) got = stillLetGo(got);
     var was = play;
@@ -912,9 +914,13 @@
   function frames() {
     return video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality().totalVideoFrames : video.videoWidth;
   }
-  /* What a browser gives of a picture it cannot decode: an error of decoding or of the format. */
+  /* What a browser gives of a picture it cannot decode: an error of decoding, or of the format
+     once the stream's own was read. Before, a native player says the same of a playlist that
+     did not come. */
+  var described = null;      // the play whose stream's metadata the video has read
   function undecodable() {
-    return Boolean(video.error && (video.error.code === 3 || video.error.code === 4));
+    var code = video.error && video.error.code;
+    return code === 3 || (code === 4 && (ready || described === loaded));
   }
 
   function unload() {
@@ -1156,6 +1162,7 @@
   }
 
   video.addEventListener('loadedmetadata', function () {
+    described = loaded;
     // What was put before the length was known may be lost.
     puts = 0;
     atPlace();

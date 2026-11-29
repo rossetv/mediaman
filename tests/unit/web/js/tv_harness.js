@@ -4591,14 +4591,15 @@ async function copied(more = {}, store = {}) {
 const asks = (t) => t.paths('ask').map((c) => c.body);
 
 const DAY = 24 * 3600 * 1000;
-scenarios.copies = async (name, arg) => ({
+scenarios.copies = async (name, arg, more) => ({
   async told() {
     const t = await copied({}, { 'mm-tv-failed': 'h264-4k@' + (1e12 - DAY) + ' hevc@' + (1e12 - 8 * DAY) });
     return t.paths('poll')[0].body.decodes;
   },
   // The video errors before it has shown anything: of decoding (3), or of the network (2).
-  async error(code) {
+  async error(code, when) {
     const t = await copied();
+    if (when === 'described') t.video.fire('loadedmetadata');
     t.video.error = { code: Number(code) };
     t.video.fire('error');
     await t.step(1500);
@@ -4623,6 +4624,16 @@ scenarios.copies = async (name, arg) => ({
     await t.step(12000);
     return { asks: asks(t), kept: t.store['mm-tv-failed'] || null };
   },
+  // Original was picked for this TV: the poll says to forget what it keeps.
+  async forget() {
+    const t = await copied({}, { 'mm-tv-failed': 'hevc-mp4@' + (1e12 - DAY) });
+    const before = t.last('poll').body.decodes.failed;
+    t.answers.poll = () => ready({ play: t.now, forget_failed: true });
+    await t.step(1500);
+    t.answers.poll = () => ready({ play: t.now });
+    await t.step(1500);
+    return { before, after: t.last('poll').body.decodes.failed, kept: t.store['mm-tv-failed'] || null };
+  },
   // A converted play that errors is loaded again, as before.
   async convertedError() {
     const t = await copied({ copied: null });
@@ -4631,7 +4642,7 @@ scenarios.copies = async (name, arg) => ({
     await t.step(1500);
     return { asks: asks(t), kept: t.store['mm-tv-failed'] || null };
   },
-})[name](arg);
+})[name](arg, more);
 
 scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => {
   process.stdout.write(JSON.stringify(out));
