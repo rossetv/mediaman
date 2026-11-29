@@ -226,6 +226,30 @@ def test_play_on_too_tall_for_the_room_by_its_button_takes_the_screens_height_in
     assert out["200"] == {"full": False, "bottom": "68px", "maxHeight": "318px"}
 
 
+def test_play_on_from_the_remote_lists_this_device_last_with_its_place_and_says_what_moving_does() -> None:
+    out = _run("sheetAsDrawn")
+    assert out["remote"]["rows"] == [
+        ["tv-7", "Living room", "Playing now"],
+        ["cast", "Chromecast", "TVs with Chromecast or Google Cast"],
+        ["here", "This laptop", "Goes on from 20:00 here"],
+    ]
+    assert out["remote"]["foot"] == "Your place moves with it. The TV you leave stops."
+    # Over the foot of the card (470 to 970 wide, down to 760 of 900), not by its button over the picture.
+    assert out["remote"]["at"] == {"left": "540px", "top": "auto", "bottom": "152px", "maxHeight": "620px"}
+
+
+def test_play_on_opened_by_another_page_keeps_this_device_first_pairing_and_its_place_by_the_button() -> None:
+    out = _run("sheetAsDrawn")["other"]
+    assert out["rows"] == [
+        ["here", "This device", "Bring it back here"],
+        ["tv-7", "Living room", "Playing here now"],
+        ["cast", "Chromecast", "TVs with Chromecast or Google Cast"],
+        ["pair", "Pair a TV", "With the code it shows"],
+    ]
+    assert out["foot"] is None
+    assert out["at"] == {"left": "420px", "top": "106px", "bottom": "", "maxHeight": "620px"}
+
+
 def test_stop_takes_the_bar_away_says_so_once_and_undo_plays_it_again_where_it_was() -> None:
     out = _run("stop")
     assert (out["open"], out["bar"]) == (False, False)

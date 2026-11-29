@@ -320,11 +320,11 @@ html.has-tv-remote { overflow: hidden; }
   .tv-rem .player-av-head > span { flex: 1; min-width: 0; }
   .tv-rem .player-av-close { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; color: var(--t2); background: var(--g-s3); font-size: 15px; }
   .tv-rem .player-av-close:hover { color: var(--t1); background: var(--g-s4); }
-  /* Where it plays opens over the card's foot, within it, as the remote's lists do: play-on.js puts
-     it by its button, which is over the picture. */
-  html.has-tv-rem .play-on:not(.is-full) { left: 0 !important; right: 0; top: auto !important; bottom: calc(max(16px, env(safe-area-inset-bottom)) + 12px) !important; width: 360px; margin-inline: auto; max-height: min(620px, calc(100dvh - 140px)) !important; }
+  html.has-tv-rem .play-on { width: 360px; }
 }
 html.has-tv-rem .play-on { background: var(--tv-fill); }
+html.has-tv-rem .play-on__foot { display: flex; gap: 10px; align-items: flex-start; }
+html.has-tv-rem .play-on__foot .ico { flex: none; width: 16px; height: 16px; margin-top: 2px; }
 
 @keyframes tv-fade { from { opacity: 0; } }
 @keyframes tv-fade-out { to { opacity: 0; } }

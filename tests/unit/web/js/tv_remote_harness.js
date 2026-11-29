@@ -187,7 +187,7 @@ async function page(opts = {}) {
     visualViewport: { height: 800, offsetTop: 0, listeners: {}, addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); } },
     sessionStorage: { getItem: (k) => session[k] || null, setItem: (k, v) => { session[k] = v; } },
     localStorage: { getItem: (k) => local[k] || null, setItem: (k, v) => { local[k] = v; }, removeItem: (k) => { delete local[k]; } },
-    matchMedia: (q) => ({ matches: (!!opts.still && /reduced-motion/.test(q)) || (!!opts.mouse && /hover: hover/.test(q)) }),
+    matchMedia: (q) => ({ matches: (!!opts.still && /reduced-motion/.test(q)) || (!!opts.mouse && /hover: hover/.test(q)) || (!!opts.coarse && /pointer: coarse/.test(q)) }),
     addEventListener(t, fn) { win.listeners[t] = fn; },
     UIFeedback: {
       toast: (t, o) => {
@@ -867,7 +867,7 @@ const scenarios = {
   async sheetHeight() {
     const out = {};
     for (const tall of [360, 200]) {
-      const p = await page({ sheet: true });
+      const p = await page({ sheet: true, coarse: true });
       Object.assign(p.win, { innerWidth: 874, innerHeight: 402 });
       const create = p.doc.createElement;
       p.doc.createElement = (tag) => {
@@ -1347,6 +1347,46 @@ const scenarios = {
       };
     }
     return out;
+  },
+  // The sheet from the remote, laid over the foot of its card, beside the same sheet opened by
+  // another page's button with a host of its own.
+  async sheetAsDrawn() {
+    const p = await page({ sheet: true });
+    Object.assign(p.win, { innerWidth: 1440, innerHeight: 900 });
+    const create = p.doc.createElement;
+    p.doc.createElement = (tag) => {
+      const el = create(tag);
+      if (tag === 'dialog') Object.defineProperties(el, { scrollHeight: { get: () => 300 }, offsetWidth: { get: () => 360 } });
+      return el;
+    };
+    p.win.MM.playOn.register({ id: 'cast', label: 'Chromecast', sub: 'TVs with Chromecast or Google Cast', icon: 'x', available: () => true, start: () => new Promise(() => {}) });
+    await p.open();
+    const btn = p.$('#tv-remote [data-play-on]');
+    btn.getBoundingClientRect = () => ({ left: 660, right: 780, top: 60, bottom: 100 });
+    btn.getClientRects = () => [1];
+    const card = p.$('#tv-remote [data-sheet]');
+    card.getBoundingClientRect = () => ({ left: 470, right: 970, top: 40, bottom: 760 });
+    card.getClientRects = () => [1];
+    const seen = () => {
+      const sheet = p.$('.play-on');
+      const foot = sheet.querySelector('.play-on__foot');
+      return {
+        rows: [...sheet.querySelectorAll('.play-on__row')].map((b) => [b.getAttribute('data-key'), b.querySelector('b').textContent, (b.querySelector('small') || { textContent: '' }).textContent]),
+        foot: foot && foot.textContent,
+        at: { left: sheet.style.left, top: sheet.style.top, bottom: sheet.style.bottom, maxHeight: sheet.style.maxHeight },
+      };
+    };
+    await p.press('#tv-remote [data-play-on]');
+    const remote = seen();
+    p.win.MM.playOn.close();
+    await p.pass(400);
+    const other = p.doc.createElement('button');
+    p.doc.body.appendChild(other);
+    other.getBoundingClientRect = () => ({ left: 660, right: 780, top: 60, bottom: 100 });
+    other.getClientRects = () => [1];
+    p.win.MM.playOn.open(other, { what: () => ({ rating_key: '9001', position_s: 0 }), on: () => 'tv-7' });
+    await settle();
+    return { remote, other: seen() };
   },
   // The sheet while Chrome looks for a Chromecast, once none has answered, and drawn again.
   async sheetNoCast() {
@@ -2104,8 +2144,13 @@ const scenarios = {
     const busy = await begin();
     busy.api.refuse = 'in_use';
     await busy.row('tv-8');
-    const pair = await begin();
-    await pair.row('pair');
+    // The remote's sheet offers no pairing: another page's does.
+    const pair = await page({ sheet: true, tvs: [aTv(), aTv({ id: 8, kind: 'page', name: 'Bedroom', play: null })] });
+    const btn = pair.doc.createElement('button');
+    pair.doc.body.appendChild(btn);
+    pair.win.MM.playOn.open(btn, { what: () => ({ rating_key: '9001', position_s: 0 }) });
+    await settle();
+    await pair.press('.play-on [data-key="pair"]');
     pair.api.fail = ['in_use', 409];
     const code = pair.$('.play-on [data-key="code"]');
     code.value = '123456';
