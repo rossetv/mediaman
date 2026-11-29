@@ -242,8 +242,9 @@ def _copies(scenario: str, *args: str):
     return json.loads(result.stdout)
 
 
-def test_the_tv_tells_what_its_browser_decodes_less_what_did_not_play_on_it() -> None:
+def test_the_tv_tells_what_its_browser_decodes_less_what_did_not_play_on_it_lately() -> None:
     assert _copies("told") == {
+        # A sort kept for more than a week is tried again.
         "failed": ["h264-4k"],
         "h264_level": 42,
         "hevc_ts": False,
@@ -255,23 +256,39 @@ def test_the_tv_tells_what_its_browser_decodes_less_what_did_not_play_on_it() ->
     }
 
 
-def test_an_original_that_errors_is_asked_for_converted_once_and_its_sort_is_kept() -> None:
-    out = _copies("error")
+def test_an_original_the_browser_cannot_decode_is_asked_for_converted_once_and_kept() -> None:
+    out = _copies("error", "3")
     [asked] = out["first"]
     assert (asked["what"], asked["paused"], asked["decodes"]["failed"]) == (
         "again",
         False,
         ["hevc-mp4"],
     )
-    assert out["kept"] == "hevc-mp4"
+    assert out["kept"].startswith("hevc-mp4@")
     # Once: a second error of the same play is a stream's like any other.
     assert out["after"] == 1
     assert out["failed"] == ["hevc-mp4"]
 
 
-@pytest.mark.parametrize(("what", "asked"), [("silent", 1), ("picture", 0), ("converted", 0)])
-def test_an_original_that_shows_no_picture_is_asked_for_converted(what, asked) -> None:
-    assert len(_copies("noPicture", what)) == asked
+def test_an_original_that_fails_on_the_network_is_loaded_again_and_its_sort_not_kept() -> None:
+    out = _copies("error", "2")
+    assert (out["first"], out["kept"]) == ([], None)
+
+
+def test_segments_that_come_with_nothing_played_are_no_fault_of_the_original() -> None:
+    assert _copies("buffered") == {"asks": [], "kept": None}
+
+
+@pytest.mark.parametrize(
+    ("what", "asked", "kept"),
+    [("silent", 1, True), ("picture", 0, False), ("converted", 0, True)],
+)
+def test_an_original_that_shows_no_picture_is_asked_for_converted_and_one_that_does_is_cleared(
+    what, asked, kept
+) -> None:
+    out = _copies("noPicture", what)
+    assert len(out["asks"]) == asked
+    assert out["kept"].startswith("hevc-mp4@") is kept
 
 
 def test_a_converted_stream_that_errors_is_loaded_again_and_nothing_is_kept() -> None:

@@ -4590,32 +4590,43 @@ async function copied(more = {}, store = {}) {
 }
 const asks = (t) => t.paths('ask').map((c) => c.body);
 
+const DAY = 24 * 3600 * 1000;
 scenarios.copies = async (name, arg) => ({
   async told() {
-    const t = await copied({}, { 'mm-tv-failed': 'h264-4k' });
+    const t = await copied({}, { 'mm-tv-failed': 'h264-4k@' + (1e12 - DAY) + ' hevc@' + (1e12 - 8 * DAY) });
     return t.paths('poll')[0].body.decodes;
   },
-  // The video errors before it has shown anything.
-  async error() {
+  // The video errors before it has shown anything: of decoding (3), or of the network (2).
+  async error(code) {
     const t = await copied();
+    t.video.error = { code: Number(code) };
     t.video.fire('error');
     await t.step(1500);
     const first = asks(t);
     t.video.fire('error');
     await t.step(1500);
-    return { first, kept: t.store['mm-tv-failed'], after: asks(t).length, failed: t.last('poll').body.decodes.failed };
+    return { first, kept: t.store['mm-tv-failed'] || null, after: asks(t).length, failed: t.last('poll').body.decodes.failed };
   },
-  // Its sound plays on, with no picture.
+  // Its sound plays on, with no picture; or a picture, which clears the sort kept as failing.
   async noPicture(what) {
-    const t = await copied(what === 'converted' ? { copied: null } : {});
+    const t = await copied(what === 'converted' ? { copied: null } : {}, { 'mm-tv-failed': 'hevc-mp4@' + (1e12 - DAY) });
     t.video.fire('playing');
     if (what === 'picture') t.video.videoWidth = 1920;
     await t.step(12000);
-    return asks(t);
+    return { asks: asks(t), kept: t.store['mm-tv-failed'] || '' };
+  },
+  // Segments come and nothing plays, as where the browser waits for a key: no fault of the sort.
+  async buffered() {
+    const t = await copied();
+    t.video.stuck = true;
+    t.video.buffered = { length: 1, end: () => 200 };
+    await t.step(12000);
+    return { asks: asks(t), kept: t.store['mm-tv-failed'] || null };
   },
   // A converted play that errors is loaded again, as before.
   async convertedError() {
     const t = await copied({ copied: null });
+    t.video.error = { code: 3 };
     t.video.fire('error');
     await t.step(1500);
     return { asks: asks(t), kept: t.store['mm-tv-failed'] || null };

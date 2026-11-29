@@ -447,13 +447,15 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
     if not _POLL_LIMITER.check(key):
         return _too_many(_POLL_LIMITER.retry_after(key))
     players = get_players()
-    if body.decodes is not None:
-        players.note_decodes(key, body.decodes.decodes())
     _keep_alive(players, key)
     if players.due_stamp(key):
         repo.mark_seen(get_db(), held.id, now_utc())
     report = Report(**body.report.model_dump()) if body.report is not None else None
     play, commands = players.poll(key, ack=body.ack, active=body.active, report=report)
+    # Once polled, as a TV first met is kept only once it has been seen: a restart's resume
+    # just below starts with it.
+    if body.decodes is not None:
+        players.note_decodes(key, body.decodes.decodes())
     _carry_out(players)
     if play is None and report is not None and _server_resume(request, held, report):
         play, commands = players.poll(key, ack=body.ack, active=False, report=None)
@@ -1653,6 +1655,9 @@ def _run(
         if quality is None:
             return missing
         repo.set_quality(get_db(), held.id, asker, quality)
+        if quality == ORIGINAL:
+            # Picked, the original is tried again of whatever sort did not play here before.
+            get_players().try_copies_again(held.token_hash or "")
         return _change_play(
             request,
             held,
