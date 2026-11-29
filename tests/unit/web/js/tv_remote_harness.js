@@ -57,6 +57,7 @@ async function tracksOn(p) {
     label, foot,
     kept: p.api.calls.filter((c) => c.method !== 'GET' && /\/api\/watch\/tracks\//.test(c.url)).map((c) => [c.method, c.url, c.body]),
     sent: p.sent(), did: p.cast.did, toasts: p.toasts,
+    order: p.api.calls.filter((c) => c.method !== 'GET').map((c) => c.method + ' ' + (/\/commands$/.test(c.url) ? 'command' : /\/api\/watch\/tracks\//.test(c.url) ? 'kept' : c.url)),
   };
 }
 
@@ -1031,6 +1032,20 @@ const scenarios = {
       out[why] = p.api.calls.filter((c) => c.method !== 'GET' && /\/api\/watch\/tracks\//.test(c.url)).map((c) => [c.method, c.body]);
     }
     return out;
+  },
+  /* English subtitles from Audio & subtitles, on a TV. */
+  async tracksSubtitleTv() {
+    const subtitles = [{ id: '11', label: 'English' }, { id: '12', label: 'Deutsch' }];
+    const p = await page({ tvs: [aTv({ play: aPlay({ audio: '61', audio_tracks: AUDIO, subtitle_tracks: subtitles, subtitle: null }) })] });
+    await p.open();
+    await p.openTracks();
+    await p.press('[data-subtitle="11"]');
+    await p.pass(400);
+    return {
+      sent: p.sent(),
+      order: p.api.calls.filter((c) => c.method !== 'GET').map((c) => c.method + ' ' + (/\/commands$/.test(c.url) ? 'command' : 'kept')),
+      kept: p.api.calls.filter((c) => c.method === 'PUT').map((c) => c.body),
+    };
   },
   /* German audio while English subtitles show, which the server says go on showing. */
   async tracksKeepSubtitle() {

@@ -1267,7 +1267,7 @@
     not_playing: 'This isn’t playing on the TV any more.<br>Start it again on your phone or computer.',
     not_found: 'Plex doesn’t have this one any more.<br>Choose something else.',
     too_many_streams: 'You’re watching on three screens, the most at once.<br>Stop one, then try again.',
-    track_unavailable: 'Plex can’t play the audio or subtitles chosen.<br>Try again, then choose others in Audio &amp; subtitles.',
+    track_unavailable: 'Plex can’t play the audio or subtitles chosen. Your place is kept.<br>Play it with the usual ones instead.',
     rate_limited: 'Too many were started in a short time.<br>Wait a minute, then try again.',
     not_set_up: 'mediaman isn’t connected to Plex.<br>Ask an admin to check Settings.',
     superseded: 'Something else was started meanwhile.<br>Try again.',
@@ -1575,7 +1575,9 @@
       return art(true) + '<div class="mid">' + titles() + '<div class="sm">' + (askNote || 'That&rsquo;s the end.') + '</div>' + offer([['Play again', 'r'], ['Close', 's']]) + '</div>';
     },
     err: function () {
-      var acts = FOR_GOOD[play.error] ? [['Back', 's']] : [['Try again', 'r'], ['Back', 's']];
+      // Asked again, Plex would refuse the same tracks: the server plays the usual ones.
+      var again = play.error === 'track_unavailable' ? 'Play with my usual tracks' : 'Try again';
+      var acts = FOR_GOOD[play.error] ? [['Back', 's']] : [[again, 'r'], ['Back', 's']];
       return page(middle('This can&rsquo;t play here', askNote || WHY[play.error] || WHY.tv, acts));
     },
   };
@@ -1924,6 +1926,8 @@
   }
 
   function media(key) {
+    // Play on a card that asks what next is its first answer: the next episode, or watching on.
+    if ((shown === 'next' || shown === 'still') && (key === 'play' || key === 'both')) { act('k'); return; }
     if (!play || !loaded || !ready || (shown !== 'play' && shown !== 'pause' && shown !== 'buf' && shown !== 'credits')) return;
     if (key === 'stop') act('s');
     else if (key === 'b' || key === 'f') act(key);
@@ -2118,13 +2122,24 @@
   /* ── what the TV app's own files (static/js/tv/) are told, and may ask ── */
 
   var heed = { poll: [], start: [], end: [], mode: [], hold: [], reload: [] };
+  var lastPoll = null, polls = 0;
   function hook(kind, what) {
+    if (kind === 'poll') { lastPoll = what; polls += 1; }
     for (var i = 0; i < heed[kind].length; i++) {
       // What another file throws never stops this page: it goes on as the remote-only screens.
       try { heed[kind][i](what); } catch (e) { /* That file alone is broken. */ }
     }
   }
   function listen(kind) { return function (fn) { heed[kind].push(fn); }; }
+  /* A file that loads after the first poll is given it as soon as it has loaded, rather than at
+     the next poll, seconds later. */
+  function onPoll(fn) {
+    heed.poll.push(fn);
+    var seen = polls;
+    if (lastPoll) setTimeout(function () {
+      if (polls === seen) try { fn(lastPoll); } catch (e) { /* That file alone is broken. */ }
+    }, 0);
+  }
   /* Whether a file of the app holds the page from loading itself anew. */
   function held() {
     for (var i = 0; i < heed.hold.length; i++) {
@@ -2135,7 +2150,7 @@
 
   window.MMTv = { qr: qr };
   window.MMTV = {
-    onPoll: listen('poll'),          // fn(answer), after the page has taken in each poll
+    onPoll: onPoll,                  // fn(answer), after the page has taken in each poll
     onPlayStart: listen('start'),    // fn(play), as a new play comes
     onPlayEnd: listen('end'),        // fn(play), as the play goes and nothing plays
     onMode: listen('mode'),          // fn(name), as the page shows another of its screens

@@ -48,11 +48,13 @@
   }
 
   /* Its name, and a line on what sets it apart from others of the same language. A track Plex
-     gives no name is named by its language, where it has one, as is audio whose layout the line
-     says: Plex's name for it, "Français (AC3 Stereo)", would say the layout twice. */
+     gives no name is named by its language, as is audio whose layout the line says: Plex's name
+     for it, "Français (AC3 Stereo)", would say the layout twice. */
   function about(track, audio) {
-    var unnamed = /^Track \d+$/.test(track.label || '') || (audio && Boolean(CHANNELS[track.channels]));
-    var name = (unnamed && track.language_name) || track.label || track.language_name || track.title || (audio ? 'Audio' : 'Subtitles');
+    var nameless = /^Track \d+$/.test(track.label || '');
+    var unnamed = nameless || (audio && Boolean(CHANNELS[track.channels]));
+    var language = nameless ? ownName(track) : track.language_name;
+    var name = (unnamed && language) || track.label || language || track.title || (audio ? 'Audio' : 'Subtitles');
     var more = [];
     if (track.title && track.title !== name) more.push(track.title);
     if (audio && CHANNELS[track.channels]) more.push(CHANNELS[track.channels]);
@@ -60,6 +62,16 @@
     if (track.hearing_impaired) more.push('For the deaf and hard of hearing');
     if (track.commentary) more.push('Commentary');
     return [name, more.join(' · ')];
+  }
+
+  /* A language in its own words, as Plex names languages: "Deutsch", not "German". A browser
+     that cannot say it has the name the server gave. */
+  function ownName(track) {
+    try {
+      var own = new Intl.DisplayNames([track.language], { type: 'language' }).of(track.language);
+      if (own && own !== track.language) return own.charAt(0).toUpperCase() + own.slice(1);
+    } catch (e) { /* Not known here. */ }
+    return track.language_name;
   }
 
   /* A person by their name as the rest of the TV writes it. */
@@ -143,12 +155,18 @@
           items[r].node.className = 'tk-o' + (items[r].on ? ' on' : '') + (lit ? ' f' : '') + (lit && busy ? ' is-busy' : '');
           if (lit && items[r].node.focus) focusStill(items[r].node);
         }
-        // The focused option is kept in view, two from the top where the list goes on.
-        var shift = Math.max(0, Math.min(at.row - 2, items.length - ROWS)) * ROW_PX;
+        // The focused option is kept in view, two from the top where the list goes on; a column
+        // the focus has left shows the one ticked in it.
+        var shift = Math.max(0, Math.min((c === col ? at.row : ticked(at)) - 2, items.length - ROWS)) * ROW_PX;
         at.list.style.webkitTransform = at.list.style.transform = shift ? 'translateY(' + -shift + 'px)' : '';
         // A fade at an edge with more beyond it.
         at.view.className = 'tk-view' + (shift ? ' is-up' : '') + (shift < (items.length - ROWS) * ROW_PX ? ' is-down' : '');
       }
+    }
+
+    function ticked(at) {
+      for (var r = 0; r < at.items.length; r++) if (at.items[r].on) return r;
+      return at.row;
     }
 
     /* A browser that scrolls to what takes the focus all the same, as those before preventScroll

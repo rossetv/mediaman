@@ -1237,6 +1237,26 @@ def _restart(monkeypatch, plex, clock) -> None:
     monkeypatch.setattr(plex_stream, "_manager", fresh)
 
 
+class Killed(Exception):
+    """mediaman stopped dead, as by SIGKILL."""
+
+
+def kill_as_plex_decides(monkeypatch, plex, clock, tv) -> dict:
+    """At the next start, mediaman is killed as Plex decides on it, the TV having polled
+    meanwhile: what the TV was last told, under "answer", once it has happened."""
+    told: dict = {}
+    real = tv_routes._start_cast
+
+    def killed(*args, **kwargs):
+        told["answer"] = tv.poll()
+        monkeypatch.setattr(tv_routes, "_start_cast", real)
+        _restart(monkeypatch, plex, clock)
+        raise Killed
+
+    monkeypatch.setattr(tv_routes, "_start_cast", killed)
+    return told
+
+
 def _resume(tv, ticket, **body):
     return tv.post("ask", {"play_id": "gone", "what": "resume", "ticket": ticket, **body})
 
@@ -1806,6 +1826,23 @@ def test_subtitles_plex_refuses_leave_the_film_playing_on_from_the_same_place(tv
         True,
         None,
     )
+
+
+@pytest.mark.parametrize("kind", ["subtitles", "quality"])
+def test_a_restart_during_a_phones_change_goes_on_as_it_played(
+    tv, home, amy, plex, monkeypatch, clock, kind
+):
+    _play(amy, home)
+    tv.poll("playing", 70)
+    killing = kill_as_plex_decides(monkeypatch, plex, clock, tv)
+    change = {"subtitle": "31"} if kind == "subtitles" else {"quality": "low"}
+    with pytest.raises(Killed):
+        _command(amy, home, kind, **change)
+    tv.poll()
+    assert _resume(tv, killing["answer"]["resume"], position_s=75).status_code == 200
+    assert tv.poll()["play"]["start_s"] == 75
+    shown = _tv_of(amy, home)["play"]
+    assert (shown["subtitle"], shown["quality"]) == (None, "auto")
 
 
 def test_only_a_change_made_while_paused_is_loaded_paused(tv, home, amy, clock):

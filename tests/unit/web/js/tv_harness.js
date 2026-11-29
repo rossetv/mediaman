@@ -3891,6 +3891,63 @@ Object.assign(PLAYER, {
   },
 });
 
+/* ── tracks Plex refused, the cards' play keys, the panel's columns and names, a late listener (test_tv_player.py) ── */
+
+const PLAY_PAUSE = 10252;
+Object.assign(PLAYER, {
+  // The error for tracks Plex refused offers the usual ones; OK asks for the play again.
+  async usualTracks() {
+    const t = await playing();
+    t.answers.ask = { ok: true };
+    t.now = film({ state: 'failed', error: 'track_unavailable', url: null });
+    await t.step(1000);
+    const said = t.says();
+    const buttons = buttonsOf(t);
+    t.key(OK);
+    await t.step(50);
+    return { said, buttons, asked: t.paths('ask').map((c) => c.body.what) };
+  },
+  // Play, or Play/Pause, on the next episode's card and on Are you still watching.
+  async playKeyOn(card) {
+    const out = {};
+    for (const [name, code] of [['play', PLAY], ['both', PLAY_PAUSE]]) {
+      const t = await playing();
+      t.answers.ask = { ok: true };
+      t.now = card === 'next' ? film({ state: 'upnext', url: null, upnext_in_s: 9, next: { season: 1, episode: 5, title: 'Windfall' } })
+        : film({ state: 'still', url: null, still_in_s: 120 });
+      await t.step(1000);
+      t.key(code);
+      await t.step(50);
+      out[name] = t.paths('ask').map((c) => c.body.what);
+    }
+    return out;
+  },
+  // Eight subtitles, Off ticked: down the column, then left to the audio.
+  async columnLeft() {
+    const subtitle_tracks = ['en', 'fr', 'de', 'es', 'it', 'pt', 'nl', 'sv'].map((l, i) => ({ id: String(40 + i), label: l, language: l }));
+    const t = await panelOpen({ subtitle_tracks });
+    const shifts = () => t.panel().querySelectorAll('.tk-list').map((l) => l.style.transform || '');
+    t.press(RIGHT);
+    for (let i = 0; i < 7; i += 1) t.press(DOWN);
+    const down = shifts();
+    t.press(LEFT);
+    return { down, left: shifts() };
+  },
+  // A subtitle Plex gives no name, whose language the server names in English.
+  async unnamed() {
+    const t = await panelOpen({ subtitle_tracks: [{ id: '31', label: 'Track 3', language: 'de', language_name: 'German' }, { id: '32', label: 'Español', language: 'es', language_name: 'Español' }] });
+    return t.options();
+  },
+  // A file of the app that listens after the first poll has been taken in.
+  async lateListener() {
+    const t = await playing();
+    const heard = [];
+    t.win.MMTV.onPoll((got) => heard.push(got.name));
+    await t.step(10);
+    return heard;
+  },
+});
+
 scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => {
   process.stdout.write(JSON.stringify(out));
 }, (e) => { console.error(e); process.exit(1); });

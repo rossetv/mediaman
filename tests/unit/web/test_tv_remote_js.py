@@ -763,24 +763,25 @@ def test_nothing_playing_said_while_the_remote_closes_waits_until_it_has_gone() 
     assert out["still"] == {"early": 0, "toasts": said, "over": [False]}
 
 
-def test_audio_picked_on_the_remote_is_kept_and_the_tv_starts_again_with_it() -> None:
+def test_audio_picked_on_the_remote_plays_on_the_tv_and_is_then_kept() -> None:
     out = _run("tracksTv")
     assert out["label"] == "English"
     assert out["foot"].startswith("Changes play on Living room.")
     assert out["kept"] == [["PUT", "/api/watch/tracks/9001", {"audio": "62"}]]
+    # Kept once it plays: a restart of mediaman between the two never leaves it kept unplayed.
+    assert out["order"] == ["POST command", "PUT kept"]
     # Not subtitles "off", which would go on to the next episodes and hide their signs and songs.
-    assert out["sent"] == [{"kind": "subtitles", "subtitle": None, "play_id": "p1"}]
+    assert out["sent"] == [{"kind": "subtitles", "subtitle": None, "audio": "62", "play_id": "p1"}]
     assert out["toasts"] == ["Deutsch audio on Living room."]
 
 
-def test_audio_picked_while_subtitles_show_names_the_subtitles_that_go_on() -> None:
-    out = _run("tracksKeepSubtitle")
-    assert out["sent"] == [{"kind": "subtitles", "subtitle": "11", "play_id": "p1"}]
-
-
-def test_audio_picked_while_subtitles_show_that_then_do_not_clears_the_tvs_own_choice() -> None:
-    out = _run("tracksDropSubtitle")
-    assert out["sent"] == [{"kind": "subtitles", "subtitle": None, "play_id": "p1"}]
+@pytest.mark.parametrize("scenario", ["tracksKeepSubtitle", "tracksDropSubtitle"])
+def test_audio_picked_while_subtitles_show_leaves_the_subtitles_to_the_persons_choice(
+    scenario: str,
+) -> None:
+    # The server picks the person's subtitles for the audio named, as it would once it is kept.
+    out = _run(scenario)
+    assert out["sent"] == [{"kind": "subtitles", "subtitle": None, "audio": "62", "play_id": "p1"}]
 
 
 def test_audio_picked_for_a_chromecast_is_asked_of_its_next_stream() -> None:
@@ -789,9 +790,16 @@ def test_audio_picked_for_a_chromecast_is_asked_of_its_next_stream() -> None:
     assert out["toasts"] == ["Deutsch audio on Den."]
 
 
-def test_audio_the_tv_cannot_play_is_taken_back() -> None:
+def test_subtitles_picked_on_the_remote_play_on_the_tv_and_are_then_kept() -> None:
+    out = _run("tracksSubtitleTv")
+    assert out["sent"] == [{"kind": "subtitles", "subtitle": "11", "play_id": "p1"}]
+    assert out["order"] == ["POST command", "PUT kept"]
+    assert out["kept"] == [{"subtitle": "11"}]
+
+
+def test_audio_the_tv_cannot_play_is_never_kept() -> None:
     out = _run("tracksRefused")["track_unavailable"]
-    assert out["kept"][-1] == ["DELETE", "/api/watch/tracks/9001", None]
+    assert out["kept"] == []
     assert "! Couldn’t change the audio. Staying on English." in out["toasts"]
 
 
@@ -801,26 +809,11 @@ def test_audio_kept_when_the_tv_fails_for_another_reason_stays_kept() -> None:
     assert out["toasts"] == ["! The TV isn’t answering. Check it still shows mediaman."]
 
 
-def test_subtitles_the_tv_cannot_play_put_back_what_was_kept_and_never_a_new_off() -> None:
+def test_subtitles_the_tv_cannot_play_are_never_kept_whatever_was_kept_before() -> None:
     out = _run("tracksRefused")
-    pick = ["PUT", {"subtitle": "11"}]
-    choice = {
-        "rating_key": "8001",
-        "subtitle": None,
-        "subtitle_id": None,
-        "subtitle_lang": None,
-        "subtitle_forced": False,
-        "subtitle_hearing_impaired": False,
-    }
-    # What was kept goes back as the server gave it: Off only where Off was kept, and a kept
-    # track of which nothing shows here is not lost.
-    assert out["audioKept"] == [pick, ["PUT", {"subtitle_choice": choice}]]
-    assert out["offKept"] == [pick, ["PUT", {"subtitle_choice": {**choice, "subtitle": "off"}}]]
-    on = {**choice, "subtitle": "on", "subtitle_id": "5", "subtitle_lang": "en"}
-    on["subtitle_hearing_impaired"] = True
-    assert out["onKept"] == [pick, ["PUT", {"subtitle_choice": on}]]
-    # Not known: nothing is named for the subtitles, so none is made Off.
-    assert out["unknown"] == [pick, ["PUT", {"subtitle": None}]]
+    # Nothing was kept, so nothing is put back: a kept choice of any kind stays as it was.
+    for kept in ("audioKept", "offKept", "onKept", "unknown"):
+        assert out[kept] == [], kept
 
 
 def test_a_choice_kept_for_the_title_can_go_back_to_the_defaults_from_the_remote() -> None:

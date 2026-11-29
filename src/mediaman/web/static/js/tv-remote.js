@@ -1459,9 +1459,9 @@
 
   function tracksUrl(key) { return '/api/watch/tracks/' + encodeURIComponent(key); }
 
-  /* Kept for the title, then the TV starts the picture again where it is, with what the server
-     says now plays for the person. Only a change to tracks the TV cannot play goes back to what
-     was; on any other failure the choice stays, for the next start. */
+  /* Kept for the title, then the TV or Chromecast starts the picture again where it is, with what
+     the server says now plays for the person. Only a change to tracks it cannot play goes back to
+     what was; on any other failure the choice stays, for the next start. */
   function pickTracks(change) {
     var p = play();
     if (!p || !canSteer()) return;
@@ -1470,6 +1470,7 @@
     var what = change.reset ? 'reset' : change.audio !== undefined ? 'audio' : 'subtitle';
     var before = trackState(p);
     chooser.changing(true);
+    if (what !== 'reset' && !isCast()) { playThenKeep(p, what, change, before); return; }
     var kept = what === 'reset' ? MM.api.delete(tracksUrl(key)) : MM.api.put(tracksUrl(key), what === 'audio' ? { audio: change.audio } : { subtitle: change.subtitle });
     kept.then(function (data) {
       var was = keptFor[key] && keptFor[key].remembered;
@@ -1505,6 +1506,42 @@
       global.UIFeedback.error(MM.tracks.said(what, before, true));
     }).then(function () {
       chooser.changing(false);
+    });
+  }
+
+  /* On a TV, audio or subtitles picked play first and are kept for the title once they do: kept
+     first, a restart of mediaman before the TV had them would leave tracks Plex refuses kept. The
+     audio is named, and the server picks the person's subtitles for it. A change refused for
+     another reason is kept all the same, for the next start. */
+  function playThenKeep(p, what, change, before) {
+    var id = tv.id;
+    var key = String(p.rating_key);
+    var audio = what === 'audio';
+    var subtitle = change.subtitle && change.subtitle !== 'off' ? change.subtitle : null;
+    var keep = function () { return MM.api.put(tracksUrl(key), audio ? { audio: change.audio } : { subtitle: change.subtitle }); };
+    var saidOf = function (data) { return MM.tracks.said(what, trackState(p, { audio: data.audio || null, subtitle: data.subtitle || null }), false); };
+    var done = function () { chooser.changing(false); };
+    if (audio ? change.audio === before.audio : subtitle === before.subtitle) {
+      keep().then(function (data) { heardKept(key, data); say(saidOf(data)); }, function () {
+        global.UIFeedback.error(MM.tracks.said(what, before, true));
+      }).then(done);
+      return;
+    }
+    var body = audio ? { kind: 'subtitles', subtitle: null, audio: change.audio, play_id: p.play_id }
+      : { kind: 'subtitles', subtitle: subtitle || 'off', play_id: p.play_id };
+    starting[id] = true;
+    render();
+    post(body).then(function () {
+      return keep().then(function (data) { heardKept(key, data); say(saidOf(data)); }, function () { /* plays, not kept */ });
+    }, function (err) {
+      if (err && err.error === 'track_unavailable') { global.UIFeedback.error(MM.tracks.said(what, before, true)); return; }
+      refuse(err || {});
+      return keep().then(function (data) { heardKept(key, data); }, function () { /* said above */ });
+    }).then(function () {
+      delete starting[id];
+      render();
+      schedule();
+      done();
     });
   }
 
