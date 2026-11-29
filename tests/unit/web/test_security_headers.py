@@ -42,7 +42,8 @@ class TestSecurityHeadersMiddleware:
         assert resp.headers["X-Content-Type-Options"] == "nosniff"
         assert resp.headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
         pp = resp.headers["Permissions-Policy"]
-        assert "interest-cohort=()" in pp
+        # The browsers that read interest-cohort have dropped it, and the rest warn about it.
+        assert "interest-cohort" not in pp
         assert "geolocation=()" in pp
         csp = resp.headers["Content-Security-Policy"]
         assert "default-src 'self'" in csp

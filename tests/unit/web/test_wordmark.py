@@ -149,9 +149,8 @@ def test_the_tv_waits_with_the_icon_s_own_two_arches():
     waits = re.search(r'<div class="spin spin--mark">(.*?)</div>', _tv_page(), flags=re.S)[1]
     svg = "{http://www.w3.org/2000/svg}"
     icon = ElementTree.parse(_WEB / "static" / "icons" / "favicon.svg").getroot()
-    large = next(g for g in icon.iter(f"{svg}g") if g.get("class") == "large")
 
-    assert re.findall(r' d="([^"]*)"', waits) == [p.get("d") for p in large.iter(f"{svg}path")]
+    assert re.findall(r' d="([^"]*)"', waits) == [p.get("d") for p in icon.iter(f"{svg}path")]
     assert 'aria-hidden="true"' in waits
 
 

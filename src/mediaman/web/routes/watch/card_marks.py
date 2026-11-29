@@ -23,8 +23,6 @@ logger = logging.getLogger(__name__)
 # (TMDB title, its library ref, whether the library's own rows say watched) -> a card's fields
 CardMarks = Callable[[TitleKey | None, str | None, bool], dict[str, object]]
 
-#: Run the background asks inline (tests).
-sync = False
 _lock = threading.Lock()
 _asking: set[int] = set()
 # More marked shows than this of unknown seasons on one page are not asked of at once.
@@ -130,9 +128,6 @@ def _ask_later(client: TmdbClient, tmdb_id: int) -> None:
             with _lock:
                 _asking.discard(tmdb_id)
 
-    if sync:
-        run()
-        return
     with _lock:
         if _pool is None:
             _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="watch-seasons")

@@ -63,7 +63,7 @@ const TOKENS = { '--dur-fast': '.15s', '--dur': '.2s', '--dur-slow': '.25s', '--
 /* The strip the row is told. */
 const row = (title, over) => ({
   key: 'radarr:' + title, title, kind: 'movie', state: 'downloading', percent: 40, minutes_left: 14, line: '', held: false,
-  ready_seconds: null, ref: 'tmdb-movie-' + title.length, href: '/watch#title=tmdb-movie-' + title.length,
+  ready_seconds: null, mine: true, ref: 'tmdb-movie-' + title.length, href: '/watch#title=tmdb-movie-' + title.length,
   poster_url: '/api/poster/1', art_url: '/api/poster/1?kind=art', ...over,
 });
 const strip = (items) => ({ ok: true, outage: '', items, summary: { total: items.length, active: items.length, ready: 0, waiting: 0, percent: 40 } });

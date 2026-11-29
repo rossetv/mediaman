@@ -754,7 +754,7 @@
     var people = watching === 1 ? '1 person is watching' : watching + ' people are watching';
     var dl = d.downloads && d.downloads.rate > 0;
     if (s.nzbget === 'down') return { warn: true, text: 'NZBGet isn’t answering, so downloads aren’t counted.' + (s.plex === 'ok' ? ' ' + (watching ? people : 'Nobody is watching') + '.' : '') };
-    if (s.plex === 'down') return { warn: true, text: 'Plex isn’t answering, so watching and the server’s CPU aren’t counted.' + (dl ? ' Downloading.' : '') };
+    if (s.plex === 'down') return { warn: true, text: 'Plex isn’t answering, so watching and the server’s CPU aren’t counted.' + (dl ? ' Downloads are running.' : '') };
     if (dl && watching) return { text: 'Downloading, and ' + people + '.' };
     if (dl) return { text: 'Downloading. Nobody is watching.' };
     if (watching) return { text: people.charAt(0).toUpperCase() + people.slice(1) + '.' };
