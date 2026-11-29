@@ -204,7 +204,8 @@ def _start(
         manager.allow(stream_id, username, partial(_holds, token))
         loud = manager.peek(stream_id, username).loud
         # After `allow`, so that the reaper sees what ends the session from here on. Here the
-        # session must not have run out; later, only its being ended stops the stream.
+        # session must not have run out; later, only its being ended before its set end stops the
+        # stream.
         if check and not (session_lasts(get_db(), session_hash) and _is_good(ticket)):
             store.drop(token)
             manager.end(stream_id, username)
@@ -236,8 +237,10 @@ def _may_still_watch(conn: sqlite3.Connection, ticket: Ticket) -> bool:
     """Whether the session that started the stream, or the pairing of the TV it was started for,
     and its user are still good.
 
-    Signing out, a new password and removing the user each end the session; unpairing and the
-    last two each end the pairing. A session that only ran out leaves the stream to play on.
+    Signing out, a new password and removing the user each end the session, as does mediaman
+    deleting it for lying idle too long or for a browser that no longer matches it; unpairing, a
+    new password and removing the user each end the pairing. A session that reached its set end
+    leaves the stream to play on.
     """
     user = conn.execute(
         "SELECT must_change_password FROM admin_users WHERE username = ?", (ticket.user,)
@@ -248,7 +251,8 @@ def _may_still_watch(conn: sqlite3.Connection, ticket: Ticket) -> bool:
 
 
 def _session_holds(conn: sqlite3.Connection, ticket: Ticket) -> bool:
-    """Whether the ticket's session is there, or is gone only as it ran out."""
+    """Whether the ticket's session is there, or is gone only as it reached its set end: one
+    deleted before then, as for lying idle or a browser that does not match, is ended."""
     row = conn.execute(
         "SELECT expires_at FROM admin_sessions WHERE token_hash = ?", (ticket.session_hash,)
     ).fetchone()
