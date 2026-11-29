@@ -126,7 +126,7 @@
     prev: $('[data-prev]'), next: $('[data-next]'), chapters: $('[data-menu="chapters"]'), more: $('[data-menu="more"]'),
     bring: $('[data-bring]'), bringIco: $('[data-bring-ico]'), bringText: $('[data-bring-text]'),
     playOn: $('[data-play-on]'), chipDot: $('[data-chip-dot]'), chipIco: $('[data-chip-ico]'), chipName: $('[data-chip-name]'),
-    stop: $('[data-stop]'), sess: $('[data-sess]'), card: $('[data-card]'),
+    stop: $('[data-stop]'), sess: $('[data-sess]'), card: $('[data-card]'), keysEp: $('[data-keys-ep]'),
     cardTitle: $('[data-card-title]'), cardLine: $('[data-card-line]'), cardActions: $('[data-card-actions]'), cardLink: $('[data-card-link]'),
     cardNext: $('[data-card-next]'), cardPic: $('[data-card-pic]'), cardWhat: $('[data-card-what]'), cardWhen: $('[data-card-when]'),
     status: $('[data-status]'), po: $('[data-po]'), poVeil: $('[data-po-veil]'), poTitle: $('[data-po-title]'),
@@ -779,7 +779,7 @@
       say(said, function () {
         if (was.id !== CAST) { giveBack(was); return; }
         // A Chromecast goes back a step: the episode left knows its place.
-        if (tv && tv.id === CAST && play()) start(by > 0 ? { kind: 'previous', position_s: was.at } : { kind: 'next' });
+        if (tv && tv.id === CAST && play()) start({ kind: by > 0 ? 'previous' : 'next', position_s: was.at });
       });
     }
     if (by > 0 || isCast()) start({ kind: by > 0 ? 'next' : 'previous' }, offered);
@@ -1048,8 +1048,9 @@
   /* The state as a dot: steady while it plays, breathing while it waits, red where it is lost. */
   function dotFor(p) {
     if (gone || isOff() || p && p.state === 'failed' || isLost() && !reconnecting()) return 'is-bad';
-    if (coming || isLost() || p && (isLoading(p) || p.state === 'buffering')) return 'is-warn';
-    return !p || isPaused() || ['ended', 'upnext', 'still'].indexOf(p.state) !== -1 ? 'is-paused' : '';
+    if (coming || isLost() || p && isLoading(p)) return 'is-warn';
+    // A stream that buffers is still on, and so is a count to the next episode.
+    return !p || isPaused() || ['ended', 'still'].indexOf(p.state) !== -1 ? 'is-paused' : '';
   }
   function setDot(el, cls) { attr(el, 'class', 'tv-dot' + (cls ? ' ' + cls : '')); }
 
@@ -1147,7 +1148,7 @@
     if (hintNow && !isPaused()) return { text: 'You can lock this ' + device() + '. ' + (isCast() && p.next ? 'Keep this tab open for the next episode.' : 'The TV carries on.') };
     var c = chapterAt(position());
     if (c) return { text: 'Chapter · ', strong: c.title };
-    return { text: (isPaused() ? 'Paused on ' : 'Playing on ') + n };
+    return { text: isPaused() ? 'Paused' : '' };
   }
   var retryFn = null;
   var sayOf = '';
@@ -1172,8 +1173,12 @@
     var loading = coming || !bad && !!p && isLoading(p);
     MM.dom.setText(els.title, what.title);
     attr(els.title, 'title', what.title || '');
-    MM.dom.setText(els.subtitle, episode(what) ? code(what, ' · ') + (what.episode_title ? ' · ' + what.episode_title : '') : what.year ? String(what.year) : '');
-    setHidden(els.subtitle, !episode(what) && !what.year);
+    // Another person's play says whose it is.
+    var sub = [episode(what) ? code(what, ' · ') + (what.episode_title ? ' · ' + what.episode_title : '') : what.year ? String(what.year) : '',
+      what.mine === false && what.by ? what.by + '’s' : ''].filter(Boolean).join(' · ');
+    MM.dom.setText(els.subtitle, sub);
+    setHidden(els.subtitle, !sub);
+    setHidden(els.keysEp, !episode(what));
     root.classList.toggle('is-gone', bad);
     root.classList.toggle('is-load', loading);
     root.classList.toggle('is-upnext', !bad && !loading && !!p && p.state === 'upnext');
@@ -1246,9 +1251,8 @@
       attr(els.mute, 'aria-label', muted ? 'Turn the TV’s sound on' : 'Mute the TV');
     }
 
-    // Another person's title goes on as theirs: it is not brought to this device.
+    // Another person's title is stopped for them, their place kept, and goes on here from one's own.
     var phone = device();
-    setHidden(els.bring, theirs);
     MM.dom.setText(els.bringText, 'Watch on this ' + phone);
     attr(els.bringIco, 'href', phone === 'phone' ? '#i-phone' : '#i-laptop');
     els.bring.disabled = els.stop.disabled = !!leaving || coming || !p;
@@ -1375,10 +1379,6 @@
   /* ── what the play waits for, in the place of the controls ── */
 
   function upnextIn(p) { return p.upnextAt == null ? null : Math.max(0, Math.ceil((p.upnextAt - now()) / 1000)); }
-  function clock(ms) {
-    var d = new Date(ms);
-    return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
-  }
 
   /* {key, title, line, acts: [[words, fn]], link: [words, fn], ask, upnext} or null. The first act is
      the one to press. */
@@ -1390,8 +1390,9 @@
     var close = ['Close', dismiss];
     if (gone) {
       var after = last && last.position_s ? ' at ' + fmt(last.position_s) : '';
+      var saved = after ? ' Your place is saved' + after + '.' : '';
       var card = {
-        lost: [n + ' stopped answering', 'It was off, asleep or away from its browser for 2 minutes, so it stopped' + after + '.'],
+        lost: [n + ' stopped answering', 'It was off or away for 2 minutes, so it stopped.' + saved],
         taken: ['Someone else is using ' + n, 'They paired it, and yours stopped' + after + '.'],
         unpaired: [n + ' was unpaired', 'It was unpaired in Settings, or in your Profile, or on the TV. To use it again, pair it.'],
         moved: ['You’re watching on another device', 'It goes on there, so ' + n + ' stopped' + after + '.'],
@@ -1399,7 +1400,7 @@
         signed_out: [n + ' stopped', 'You signed out everywhere, which ends what plays on a TV.'],
         restarted: ['mediaman restarted', keptIn(last || {})],
       }[gone.reason] || [n + ' stopped', 'Yours stopped' + after + '.'];
-      if (isCast() && gone.reason === 'lost') card = [n + ' went off the network', 'It was off or away from the network for 2 minutes, so it stopped' + after + '.'];
+      if (isCast() && gone.reason === 'lost') card = [n + ' went off the network', 'It was off or away for 2 minutes, so it stopped.' + saved];
       if (isCast() && gone.reason === 'taken') card = [n + ' plays something else', 'Yours stopped' + after + '.'];
       var mine = ['lost', 'still', 'restarted'].indexOf(gone.reason) !== -1;
       var on = onward(last);
@@ -1419,7 +1420,7 @@
     if (p.state === 'still') {
       var mins = p.still_in_s == null ? 10 : Math.max(1, Math.ceil(p.still_in_s / 60));
       return { key: 'still', title: 'Still watching?', ask: true,
-        line: n + ' has waited since ' + clock(now() - (p.still_since_s || 0) * 1000) + '. It stops by itself in ' +
+        line: n + ' paused at the end of ' + (p.episode_title || p.title) + '. It stops by itself in ' +
           mins + (mins === 1 ? ' minute' : ' minutes') + ' and keeps your place.',
         acts: [['Continue', function () { start({ kind: 'next' }); }], ['Stop', function () { stop(); }]] };
     }
@@ -1574,10 +1575,8 @@
         var on = (what.quality || 'auto') === q[0];
         return [q[1], q[2], on, function () { if (!on && steers) start({ kind: 'quality', quality: q[0] }); }];
       });
-      var notes = rows.length ? ['TVs get up to 1080p, in a form every TV can play. 4K and HDR stay on this device. Changing quality restarts the picture where you are.'] : [];
-      if (tv && tv.can_volume === false) notes.push('Volume: this TV sets it with its own remote.');
       return { title: 'More', group: rows.length ? 'Quality on ' + name() : '', rows: rows, stack: true, dead: !steers,
-        note: notes.join(' '), keys: mouse.matches };
+        volume: !!tv && tv.can_volume === false, keys: mouse.matches };
     },
   };
 
@@ -1590,7 +1589,6 @@
     els.poGroup.textContent = menu.group || '';
     els.poGroup.hidden = !menu.group;
     els.poKeys.hidden = !menu.keys;
-    els.po.classList.toggle('is-narrow', kind !== 'more' || !menu.keys);
     menu.rows.forEach(function (r) {
       var btn = document.createElement('button');
       btn.type = 'button';
@@ -1608,8 +1606,7 @@
       btn.addEventListener('click', function () { closeMenu(); r[3](); });
       els.poList.appendChild(btn);
     });
-    els.poNote.textContent = menu.note || '';
-    els.poNote.hidden = !menu.note;
+    els.poNote.hidden = !menu.volume;
     enter(els.po);
     enter(els.poVeil);
     from.setAttribute('aria-expanded', 'true');
@@ -1774,13 +1771,14 @@
   function placeMenu() {
     if (!menuOpen) return;
     var style = els.po.style;
-    style.left = style.bottom = '';
+    style.left = style.bottom = style.maxHeight = '';
     if (global.matchMedia('(max-width: 699.98px)').matches) return;
-    var r = menuOpen.from.getBoundingClientRect();
-    // Under its pill's right edge, or its left where that would run off the window.
-    var left = r.right - els.po.offsetWidth < 12 ? r.left : r.right - els.po.offsetWidth;
-    style.left = Math.max(12, Math.min(global.innerWidth - els.po.offsetWidth - 12, left)) + 'px';
-    style.bottom = Math.max(12, Math.min(global.innerHeight - r.top + 6, global.innerHeight - els.po.offsetHeight - 12)) + 'px';
+    // Over the card's foot and within it, what is longer scrolling inside: never over the page.
+    var c = els.sheet.getBoundingClientRect();
+    var foot = Math.min(global.innerHeight, c.bottom) - 12;
+    style.maxHeight = Math.max(160, foot - Math.max(0, c.top) - 12) + 'px';
+    style.left = Math.max(12, Math.min(global.innerWidth - els.po.offsetWidth - 12, c.left + (c.width - els.po.offsetWidth) / 2)) + 'px';
+    style.bottom = global.innerHeight - foot + 'px';
   }
   global.addEventListener('resize', placeMenu);
 
@@ -1864,6 +1862,9 @@
     // The second press of a double click on the bar lands on the card as it opens: a press that
     // began before the card settled does nothing on it, nor beside it where the bar stood. A key
     // acts at once.
+    // A slow double tap's second press comes later still: as a second click it is let pass only once
+    // the card has stood a while.
+    if (e.detail >= 2 && pressedAt >= openedAt && pressedAt < openedAt + DOUBLE_MS && !hit('[data-close]')) return;
     if (e.detail && pressedAt >= openedAt && pressedAt < openedAt + SETTLE_MS && !hit('[data-close]')) {
       var b = e.target === els.veil && openBar;
       if (!b || e.clientX >= b.left && e.clientX <= b.right && e.clientY >= b.top && e.clientY <= b.bottom) return;
@@ -2063,14 +2064,17 @@
   var GROW_MS = 560;
   var SHRINK_MS = 340;
   var FADE_MS = 150;
-  var ROW_AT = 0.1; // of the opening, when the first row of the rest comes in
+  var ROW_AT = 0.12; // of the opening, when the first row of the rest comes in
   var ROW_STEP = 0.05;
   var ROW_FOR = 0.28;
+  var SIDE_ROW_AT = 0.3;
+  var ART_IN = [0.3, 0.55]; // of the opening, when the picture and its title show, after the rows under them
   var HOME_AT = 0.75; // of the closing, when what travels is home: the bar comes back over the last of it
   var PULL_PX = 110; // a sheet pulled down this far closes as it is let go
   var FLICK_PX_MS = 0.5; // and so does one flicked down faster than this
   var LIFT_PX = 24; // a bar drawn up this far opens
   var SETTLE_MS = 200; // that a press on the card must begin after it opens to act, as the transport comes
+  var DOUBLE_MS = 600; // within which the second click of a double tap on the bar still lands on the card
   var LEAN_MS = 440;
   var UNLEAN_MS = 260;
   var moves = [];
@@ -2167,6 +2171,8 @@
         t.push({ el: els.art, k: 'borderRadius', shut: r * art.width / pic.width + 'px / ' + r * art.height / pic.height + 'px', open: corners(els.art), span: [0, 1], spring: true });
       }
       t.push({ el: $('.tv-rem__shade'), k: 'opacity', shut: '0', open: '1', span: [0.15, 0.55], back: [0, 0.4] });
+      // It shows once the rows under it are in, so that on its way it is never drawn over them.
+      t.push({ el: els.art, k: 'opacity', shut: '0', open: '1', span: ART_IN, back: [0.6, 0.9] });
       // What stands on the picture rides on it, as if drawn on it, and comes in as it lands.
       [els.subtitle].forEach(function (el) {
         var at = box(el);
@@ -2180,24 +2186,29 @@
     var barTitle = m('[data-mini-title]');
     var words = box(barTitle);
     var fits = words && box(els.title) && shownWidth(els.title) * wordsOf(barTitle, els.title) <= words.width + 8;
-    if (fits && travel(barTitle, els.title, true)) {
+    // A phone on its side lays the card out beside the bar, not over it: what would travel there
+    // would cross the window outside the glass, so it comes in with the rows.
+    var side = global.matchMedia('(max-height: 520px)').matches;
+    if (!side && fits && travel(barTitle, els.title, true)) {
       shared.push(els.title);
       // The bar's words go along with the card's, so that one fades into the other in one place.
       t.push({ el: barTitle, k: 'transform', shut: 'none', open: fit(box(els.title), words, wordsOf(els.title, barTitle)), span: [0, 1], spring: true });
       t.push({ el: els.title, k: 'opacity', shut: '0', open: '1', span: [0, 0.12], back: [0.7, 0.85] });
     }
     var track = els.seek.querySelector('.player-seek-track');
-    if (travel(m('.tv-mini__bar'), track)) {
-      shared.push(track);
+    if (!side && travel(m('.tv-mini__bar'), track)) {
+      shared.push(track, els.thumb);
       t.push({ el: els.thumb, k: 'opacity', shut: '0', open: '1', span: [0.45, 0.75], back: [0, 0.08] });
     }
     // The rest is not stretched: it comes in on the glass row by row, rising a little, and goes at once.
     [MM.dom.qa('.tv-rem__tp > *', root).concat(els.card), [els.chapters, $('.player-av-btn')], [els.vol],
-      [els.sess, $('.tv-rem__keys')], [$('.tv-rem__skip-slot')], [$('.tv-rem__times'), track], [els.mid], MM.dom.qa('.tv-rem__head > *, .tv-rem__grab', root),
+      [els.sess, $('.tv-rem__keys')], [$('.tv-rem__skip-slot')], [$('.tv-rem__times'), track, els.thumb], [els.mid], MM.dom.qa('.tv-rem__head > *, .tv-rem__grab', root),
       [els.art, els.subtitle, els.title]].filter(function (row) {
       return row.some(function (el) { return el && !el.hidden && shared.indexOf(el) === -1; });
     }).forEach(function (row, i) {
-      var span = [ROW_AT + i * ROW_STEP, ROW_AT + i * ROW_STEP + ROW_FOR];
+      // On its side the glass grows across the window from the bar: the rows wait for it to be there.
+      var at = (side ? SIDE_ROW_AT : ROW_AT) + i * ROW_STEP;
+      var span = [at, at + ROW_FOR];
       row.forEach(function (el) {
         if (!el || el.hidden || shared.indexOf(el) !== -1) return;
         // A control out of reach is drawn faint: it comes in to that, not to full and then back.

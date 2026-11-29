@@ -122,7 +122,7 @@
       <button type="button" class="tv-rem__quiet" data-bring><svg class="ico" aria-hidden="true" focusable="false"><use data-bring-ico href="#i-phone"/></svg><span data-bring-text>Watch on this phone</span></button>
       <button type="button" class="tv-rem__quiet tv-rem__danger" data-stop>{{ icon("i-stop") }}<span>Stop on TV</span></button>
     </div>
-    <p class="tv-rem__keys" aria-hidden="true"><kbd>Space</kbd> play · <kbd>←</kbd><kbd>→</kbd> skip · <kbd>P</kbd><kbd>N</kbd> episode · <kbd>?</kbd> all keys</p>
+    <p class="tv-rem__keys" aria-hidden="true"><kbd>Space</kbd> play · <kbd>←</kbd><kbd>→</kbd> skip · <span data-keys-ep><kbd>P</kbd><kbd>N</kbd> episode · </span><kbd>?</kbd> all keys</p>
   </div>
 
   <p class="sr-only" role="status" data-status></p>
@@ -135,7 +135,7 @@
     </div>
     <p class="tv-po__group" data-po-group hidden></p>
     <div role="menu" aria-labelledby="tv-po-title" data-po-list></div>
-    <p class="tv-po__note" data-po-note hidden></p>
+    <p class="tv-po__note" data-po-note hidden>{{ icon("i-volume-high") }}<span>Volume: this TV sets it with its own remote.</span></p>
     <div class="tv-po__keys" data-po-keys hidden>
       <p class="tv-po__group">Keys</p>
       <dl>

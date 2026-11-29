@@ -95,12 +95,13 @@ def test_the_player_and_the_remote_draw_their_controls_in_the_player_s_glass(
     assert drawn["--player-glass-hover"] == "var(--g-player-hover)"
 
 
-def test_the_remote_is_thick_glass_and_its_bar_thin() -> None:
+def test_the_remote_is_thick_glass_and_its_bar_glass_the_page_does_not_read_through() -> None:
     remote = style(".tv-rem__glass", REMOTE)
     assert remote["background"] == "var(--g-thick)"
     assert remote["backdrop-filter"] == remote["-webkit-backdrop-filter"] == "var(--g-filter)"
+    assert style(":root", REMOTE)["--tv-fill"] == "rgb(var(--g-tint) / max(.94, var(--g-a)))"
     bar = style(".tv-mini", REMOTE)
-    assert bar["background"] == "var(--g-thin)"
+    assert bar["background"] == "var(--tv-fill)"
     assert bar["backdrop-filter"] == bar["-webkit-backdrop-filter"] == "var(--g-filter)"
     assert bar["border-top-color"] == "var(--g-lit)"
 

@@ -494,6 +494,29 @@ const scenarios = {
     await k.press('[data-stop]', { detail: 0 });
     return { early, late, at1s: q.sent().map((b) => b.kind), keyed: k.sent().map((b) => b.kind) };
   },
+  // The second click of a slow double tap on the bar presses nothing on the card, nor closes it; a
+  // second click well after it opened, or one on Minimise, still acts.
+  async slowDoubleTap() {
+    const p = await page();
+    await p.open();
+    await p.pass(400);
+    p.down();
+    await p.press('[data-stop]', { detail: 2 });
+    p.down();
+    await p.press('[data-veil]', { detail: 2, clientX: 100, clientY: 850 });
+    const out = { early: p.sent().map((b) => b.kind), open: p.isOpen() };
+    await p.pass(400);
+    p.down();
+    await p.press('[data-stop]', { detail: 2 });
+    out.late = p.sent().map((b) => b.kind);
+    const q = await page();
+    await q.open();
+    await q.pass(400);
+    q.down();
+    await q.press('[data-close]', { detail: 2 });
+    out.minimised = !q.isOpen();
+    return out;
+  },
   // As it grows, a tap beside the card closes it, but not one where the bar stood.
   async tapBeside() {
     const out = {};
@@ -739,7 +762,7 @@ const scenarios = {
     await p.pass(5000);
     const says = p.bar().says;
     await p.open();
-    const out = { says, bring: p.$('[data-bring]').hidden, hint: p.$('[data-hint]').textContent };
+    const out = { says, bring: p.$('[data-bring]').hidden, hint: p.$('[data-hint]').textContent, sub: p.$('[data-subtitle]').textContent };
     Object.assign(p.api.tvs[0].play, { state: 'paused', paused_by: 'maren' });
     await p.pass(5000);
     out.paused = p.bar().says;
@@ -1043,7 +1066,7 @@ const scenarios = {
     await p.open();
     p.api.tvs[0].play = aPlay({ state: 'still', still_since_s: 60, still_in_s: 540 });
     await p.pass(1100);
-    const out = { card: p.card(), focus: p.doc.activeElement.textContent };
+    const out = { card: p.card(), line: p.$('[data-card-line]').textContent, focus: p.doc.activeElement.textContent };
     await p.pressText('Continue');
     out.sent = p.sent();
     return out;
@@ -1757,10 +1780,10 @@ const scenarios = {
     out.waits = p.card();
     await p.pressText('Next episode');
     await p.pass(600);
-    out.playing = p.$('[data-hint]').textContent;
+    out.playing = p.bar().says;
     Object.assign(p.cast.now, { state: 'still', still_in_s: 540 });
     p.cast.change(null);
-    out.still = [p.card(), p.$('[data-card-line]').textContent.includes('in 9 minutes'), p.$('[data-card-line]').textContent.includes('since ' + p.clock(-60000))];
+    out.still = [p.card(), p.$('[data-card-line]').textContent.includes('in 9 minutes'), p.$('[data-card-line]').textContent.includes('paused at the end of The Grafting Knife')];
     out.did = p.cast.did;
     return out;
   },
@@ -1789,7 +1812,7 @@ const scenarios = {
     await p.open();
     await p.press('[data-stop]');
     await p.pass(3000);
-    const out = { on: p.$('[data-hint]').textContent, dead: p.$('[data-stop]').disabled, open: p.isOpen() };
+    const out = { on: p.bar().says, dead: p.$('[data-stop]').disabled, open: p.isOpen() };
     await p.press('[data-stop]');
     go();
     await p.pass(600);
@@ -1915,7 +1938,7 @@ const scenarios = {
     a.p.api.tvs.push(other);
     a.host.started(other);
     await settle();
-    out.moved = a.p.$('[data-hint]').textContent;
+    out.moved = a.p.bar().says;
     const f = await make();
     f.host.before({ id: 8 });
     Object.assign(f.p.api.tvs[0], { play: null });
@@ -1936,7 +1959,7 @@ const scenarios = {
     Object.assign(m.p.api.tvs[0], { play: null, last: { ...aPlay(), reason: 'moved' } });
     await m.p.pass(1100);
     m.p.cast.change(null);
-    out.besideMove = m.p.$('[data-hint]').textContent;
+    out.besideMove = m.p.bar().says;
     const none = await page();
     await none.open();
     out.without = none.$('#tv-remote [data-play-on]').hidden;
@@ -1945,12 +1968,12 @@ const scenarios = {
     c.p.api.tvs.push(other);
     c.host.started(other);
     await settle();
-    out.fromCast = [c.p.cast.did, c.p.$('[data-hint]').textContent];
+    out.fromCast = [c.p.cast.did, c.p.bar().says];
     const t = await make({ cast: { now: null } });
     t.p.cast.now = aCast();
     t.host.started({ id: 'cast', name: 'Den' });
     await settle();
-    out.toCast = [t.p.$('[data-hint]').textContent, t.p.toasts];
+    out.toCast = [t.p.bar().says, t.p.toasts];
     const h = await make();
     h.host.here();
     await h.p.pass(600);

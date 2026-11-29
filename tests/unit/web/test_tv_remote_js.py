@@ -86,7 +86,9 @@ def test_the_remotes_back_never_says_the_tv_keeps_playing_while_it_is_paused() -
 def test_anothers_film_is_named_as_theirs_and_their_pause_as_by_them() -> None:
     out = _run("anothers")
     assert out["says"] == "maren’s · on Living room"
-    assert out["bring"] is True and "maren’s Continue watching" in out["hint"]
+    # It can still be watched here: their place is kept as it stops.
+    assert out["bring"] is False and "maren’s Continue watching" in out["hint"]
+    assert out["sub"].endswith(" · maren’s")
     assert out["paused"] == "Paused by maren"
 
 
@@ -100,7 +102,8 @@ def test_a_refused_pause_is_taken_back_and_said() -> None:
     assert _run("refused") == {"says": "Playing on Living room", "toast": 1}
 
 
-USUAL_HINT = "Playing on Living room"
+# With no chapter the line under the picture says nothing of a play that goes on.
+USUAL_HINT = ""
 
 
 @pytest.mark.parametrize("why", ["not_playing", "stale"])
@@ -109,7 +112,7 @@ def test_a_pause_refused_as_the_tv_changes_streams_is_sent_once_more_and_not_sai
     assert out["first"] == 1
     assert out["sent"] == ["p1", "p1"]
     # The pause shows as it was asked for, with nothing said of the refusal.
-    assert out["hint"] == "Paused on Living room" and out["toasts"] == []
+    assert out["hint"] == "Paused" and out["toasts"] == []
 
 
 def test_a_pause_sent_again_goes_to_the_new_stream_of_the_same_title() -> None:
@@ -147,7 +150,7 @@ def test_a_tv_that_stops_answering_is_said_on_its_line_and_offers_try_again_afte
         "bar": "Living room isn’t answering",
     }
     assert out["asked"] == 1
-    assert out["back"] == {"card": None, "line": "Playing on Living room", "dead": False}
+    assert out["back"] == {"card": None, "line": USUAL_HINT, "dead": False}
 
 
 def test_a_play_that_ended_with_its_tv_stays_on_the_bar_until_it_is_dismissed() -> None:
@@ -244,9 +247,9 @@ def test_bringing_it_here_stops_the_tv_first_and_then_opens_the_player() -> None
 
 def test_one_failed_request_says_nothing_and_a_lasting_one_does_until_it_is_back() -> None:
     assert _run("offline") == {
-        "once": "Playing on Living room",
+        "once": USUAL_HINT,
         "twice": "This device is offline. The TV keeps playing.",
-        "back": "Playing on Living room",
+        "back": USUAL_HINT,
     }
 
 
@@ -290,6 +293,7 @@ def test_the_next_episode_is_offered_without_taking_the_focus_and_starts_once() 
 def test_still_watching_is_answered_from_the_remote() -> None:
     out = _run("still")
     assert out["card"] == "Still watching?"
+    assert out["line"] == "Living room paused at the end of The Grafting Knife. It stops by itself in 9 minutes and keeps your place."
     assert out["focus"] == "Continue"
     assert out["sent"] == [{"kind": "next", "play_id": "p1"}]
 
@@ -365,7 +369,7 @@ def test_a_request_that_never_ends_is_said_stops_the_clock_and_is_asked_again() 
         "card": None,
         "line": "Can’t reach mediaman. The TV keeps playing.",
         "stands": True,
-        "back": "Playing on Living room",
+        "back": USUAL_HINT,
     }
 
 
@@ -483,8 +487,8 @@ def test_a_paired_tv_says_why_it_stopped_in_words_of_pairing_and_of_its_browser(
         "unpaired": "Living room was unpaired. It was unpaired in Settings, or in your Profile, "
         "or on the TV. To use it again, pair it.",
         "signed_out": "Living room stopped. You signed out everywhere, which ends what plays on a TV.",
-        "lost": "Living room stopped answering. It was off, asleep or away from its browser "
-        "for 2 minutes, so it stopped at 20:00.",
+        "lost": "Living room stopped answering. It was off or away for 2 minutes, so it stopped. "
+        "Your place is saved at 20:00.",
         "live": "Living room isn’t answering · 0:20",
         "off": "! The TV isn’t answering. Check it still shows mediaman.",
     }
@@ -558,7 +562,7 @@ def test_of_a_series_on_a_chromecast_no_more_is_promised_than_the_episode() -> N
     assert out["hint"] == "You can lock this laptop. Keep this tab open for the next episode."
     assert out["filmHint"] == "You can lock this laptop. The TV carries on."
     # Said by the first remote only.
-    assert out["film"] == "Playing on Den"
+    assert out["film"] == ""
 
 
 def test_a_press_on_pause_does_not_start_a_chromecast_its_own_remote_has_paused() -> None:
@@ -966,6 +970,10 @@ def test_a_press_begun_before_the_card_settled_stops_nothing_and_a_later_one_doe
     }
 
 
+def test_a_slow_double_tap_on_the_bar_presses_nothing_on_the_card_it_opens() -> None:
+    assert _run("slowDoubleTap") == {"early": [], "open": True, "late": ["stop"], "minimised": True}
+
+
 def test_as_the_card_grows_a_tap_beside_it_closes_it_but_not_one_where_the_bar_stood() -> None:
     out = _run("tapBeside")
     assert out["onBar"] == {"growing": True, "open": True, "grown": True}
@@ -1116,7 +1124,8 @@ def test_the_previous_episode_on_a_chromecast_is_started_by_it_and_undo_goes_on_
     assert out["label"] == "Previous episode, S1 E3, Seeds"
     assert out["did"] == [["start", {"previous": True}]]
     assert (out["toasts"], out["sent"]) == (["Previous: S1 E3 · Seeds"], [])
-    assert out["undone"] == [["start", {"next": True}]]
+    # Undo goes back to the episode left, where it was left, not to its start.
+    assert [(d[0], d[1].get("next"), round(d[1].get("position_s", 0))) for d in out["undone"]] == [("start", True, 1200)]
 
 
 def test_skips_in_a_row_are_summed_over_the_bar_and_a_rest_starts_a_new_sum() -> None:
@@ -1133,8 +1142,8 @@ def test_m_mutes_the_tv_and_a_question_mark_opens_more_with_the_keys() -> None:
 def test_only_the_first_remote_says_the_tv_carries_on_and_only_for_a_while() -> None:
     assert _run("hintOnce") == {
         "first": "You can lock this laptop. The TV carries on.",
-        "after": "Playing on Living room",
-        "again": "Playing on Living room",
+        "after": USUAL_HINT,
+        "again": USUAL_HINT,
     }
 
 
