@@ -45,6 +45,7 @@
   var STILL_MS = 3000;             // the pointer hides after this long still
   var REST_MS = 400;               // the pointer rests this long on a row's arrow, or a screen's top or foot, before it scrolls
   var REPEAT_MS = 700;             // and scrolls on this often while it stays there
+  var REPEATS = 3;                 // and at most this many times for each move of the pointer
   var EDGE = 32;                   // stage pixels from the top or the foot where a resting pointer scrolls the screen
   var TIP = 'mm-tv-tip';           // the pointer's tip was shown on this TV
   var TIP_MS = 20000;
@@ -394,8 +395,8 @@
 
   /* ── the pointer ── */
 
-  var pointedAt = '', stillTimer = null, wheelAt = 0, pointing = false;
-  var aimed = null, aimTimer = null, tipNode = null, tipTimer = null, tipAt = 0;
+  var pointedFrom = null, pointedOver = null, stillTimer = null, wheelAt = 0, pointing = false;
+  var aimed = null, aimTimer = null, aimLeft = 0, tipNode = null, tipTimer = null, tipAt = 0;
 
   function pointer(want) {
     if (want === pointing) return;
@@ -408,24 +409,28 @@
 
   function onMove(e) {
     if (!on) return;
-    // A page that moves under a pointer lying still is no move of the pointer's; nor is the first
-    // a browser tells of, where the pointer merely is as the page loads.
-    var at = e.clientX + ' ' + e.clientY;
-    if (at === pointedAt) return;
-    var moved = pointedAt !== '';
-    pointedAt = at;
+    // A drift, a page moving under a still pointer, the first move a browser tells of as the page
+    // loads, and what lies under the pointer as a key is pressed are no moves of the pointer's.
+    if (!window.MMTV.moved(e)) return;
+    var was = pointing, from = pointedFrom;
+    pointedFrom = [e.clientX, e.clientY];
     stirred();
-    if (moved) pointer(true);
+    pointer(true);
     root.classList.remove('tv-still');
     clearTimeout(stillTimer);
     stillTimer = setTimeout(function () {
       root.classList.add('tv-still');
-      // A pointer hidden at the top or foot no longer scrolls the screen.
-      if (aimed === upward || aimed === downward) aim(null);
+      // A pointer lying still no longer scrolls the screen or pages a row.
+      aim(null);
     }, STILL_MS);
-    var item = TV.focus.under(e.target);
-    if (item) TV.focus.to(item, 'pointer');
-    aim(pointing ? pagerOf(e.target) || edgeOf(e.clientY) : null);
+    var item = TV.focus.under(e.target), before = pointedOver;
+    pointedOver = item;
+    // Only a move from one focusable onto another moves the focus, not one over what has slid
+    // under the pointer since (a row paged, a page scrolled).
+    var slid = from && document.elementFromPoint && TV.focus.under(document.elementFromPoint(from[0], from[1])) === item;
+    if (item && (!was || (item !== before && !slid))) TV.focus.to(item, 'pointer');
+    aimLeft = REPEATS;
+    aim(pagerOf(e.target) || edgeOf(e.clientY));
   }
 
   function pagerOf(node) {
@@ -451,19 +456,24 @@
     return at < EDGE ? upward : at > 1080 - EDGE ? downward : null;
   }
 
-  /* What the pointer rests on acts after REST_MS still, then each REPEAT_MS while it has further to go. */
+  /* What the pointer rests on acts after REST_MS still, then each REPEAT_MS while it has further to
+     go, at most REPEATS times for each move of the pointer's. */
   function aim(act) {
-    // A motion remote drifts a pixel or two all the time: still on the same thing, its wait goes on.
-    if (act === aimed) return;
+    if (act === aimed) {
+      if (act && !aimTimer && aimLeft > 0) aimTimer = setTimeout(again, REPEAT_MS);
+      return;
+    }
     clearTimeout(aimTimer);
+    aimTimer = null;
     aimed = act;
     if (act) aimTimer = setTimeout(again, REST_MS);
   }
   var again = TV.safe(function () {
+    aimTimer = null;
     var top = topLevel();
     // A dialog or panel over the screen holds what is under it still.
-    // With nothing further to go, it waits until the pointer leaves: a drift there does not try again.
-    if (aimed && !(top && top.layer) && aimed() !== false) aimTimer = setTimeout(again, REPEAT_MS);
+    // With nothing further to go, it waits until the pointer moves again.
+    if (aimed && !(top && top.layer) && aimed() !== false && --aimLeft > 0) aimTimer = setTimeout(again, REPEAT_MS);
   });
   /* A click on a row's arrow pages at once: the rest that would page too waits a turn. */
   function onDown(e) {
