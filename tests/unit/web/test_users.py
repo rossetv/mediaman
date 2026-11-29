@@ -309,7 +309,7 @@ class TestChangePassword:
         composition — but here we verify the actor bucket trips first."""
         client = _client(app_factory, authed_client, conn)
 
-        cap = _PASSWORD_CHANGE_LIMITER._max_in_window
+        cap = _PASSWORD_CHANGE_LIMITER._max_attempts
         for _ in range(cap):
             client.post(
                 "/api/users/change-password",
@@ -334,7 +334,7 @@ class TestChangePassword:
         gating limiter."""
         client = _client(app_factory, authed_client, conn)
 
-        cap = _PASSWORD_CHANGE_IP_LIMITER._max_in_window
+        cap = _PASSWORD_CHANGE_IP_LIMITER._max_attempts
         for _ in range(cap):
             # Reset only the per-actor bucket — keep the per-IP bucket
             # accumulating so the IP cap is the one that trips.
@@ -406,7 +406,7 @@ class TestListSessions:
 
         # Burn the burst cap directly via the limiter so we don't have to
         # fire 30 HTTP requests per test.
-        for _ in range(_SESSIONS_LIST_LIMITER._max_in_window):
+        for _ in range(_SESSIONS_LIST_LIMITER._max_attempts):
             _SESSIONS_LIST_LIMITER.check("admin")
 
         resp = client.get("/api/users/sessions")
@@ -493,7 +493,7 @@ class TestRevokeOneSession:
         other = create_session(conn, "admin")
         path = f"/api/users/sessions/{self._id(conn, other)}"
 
-        for _ in range(_SESSIONS_REVOKE_LIMITER._max_in_window + 1):
+        for _ in range(_SESSIONS_REVOKE_LIMITER._max_attempts + 1):
             resp = client.delete(path)
 
         assert (resp.status_code, resp.json()["reauth_required"]) == (403, True)

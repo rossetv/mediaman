@@ -21,7 +21,7 @@ from mediaman.core.audit import log_audit
 from mediaman.core.time import now_utc, parse_iso_strict_utc
 from mediaman.db import get_db
 from mediaman.scanner.repository import delete_show_scheduled_deletions
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.scheduled_actions import resolve_keep_decision
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.middleware import get_current_admin
@@ -49,15 +49,17 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-_REMOVE_SHOW_KEEP_LIMITER = ActionRateLimiter(
-    max_in_window=60,
+_REMOVE_SHOW_KEEP_LIMITER = RateLimiter(
+    max_attempts=60,
     window_seconds=60,
     max_per_day=500,
+    key="actor",
 )
-_KEEP_SHOW_LIMITER = ActionRateLimiter(
-    max_in_window=60,
+_KEEP_SHOW_LIMITER = RateLimiter(
+    max_attempts=60,
     window_seconds=60,
     max_per_day=500,
+    key="actor",
 )
 
 

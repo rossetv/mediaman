@@ -37,19 +37,25 @@ import math
 
 from fastapi.responses import JSONResponse
 
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.responses import respond_err
 
-_USER_MGMT_LIMITER = ActionRateLimiter(max_in_window=5, window_seconds=60, max_per_day=20)
-_USER_CREATE_LIMITER = ActionRateLimiter(max_in_window=3, window_seconds=3600, max_per_day=5)
-_UNTICKETED_LIMITER = ActionRateLimiter(max_in_window=30, window_seconds=60)
-_REAUTH_LIMITER = ActionRateLimiter(max_in_window=30, window_seconds=60, max_per_day=200)
-_PASSWORD_CHANGE_LIMITER = ActionRateLimiter(max_in_window=10, window_seconds=60, max_per_day=100)
-_PASSWORD_CHANGE_IP_LIMITER = ActionRateLimiter(
-    max_in_window=10, window_seconds=60, max_per_day=200
+_USER_MGMT_LIMITER = RateLimiter(max_attempts=5, window_seconds=60, max_per_day=20, key="actor")
+_USER_CREATE_LIMITER = RateLimiter(max_attempts=3, window_seconds=3600, max_per_day=5, key="actor")
+_UNTICKETED_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, key="actor")
+_REAUTH_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, max_per_day=200, key="actor")
+_PASSWORD_CHANGE_LIMITER = RateLimiter(
+    max_attempts=10, window_seconds=60, max_per_day=100, key="actor"
 )
-_SESSIONS_LIST_LIMITER = ActionRateLimiter(max_in_window=30, window_seconds=60, max_per_day=200)
-_SESSIONS_REVOKE_LIMITER = ActionRateLimiter(max_in_window=10, window_seconds=60, max_per_day=100)
+_PASSWORD_CHANGE_IP_LIMITER = RateLimiter(
+    max_attempts=10, window_seconds=60, max_per_day=200, key="actor"
+)
+_SESSIONS_LIST_LIMITER = RateLimiter(
+    max_attempts=30, window_seconds=60, max_per_day=200, key="actor"
+)
+_SESSIONS_REVOKE_LIMITER = RateLimiter(
+    max_attempts=10, window_seconds=60, max_per_day=100, key="actor"
+)
 
 
 def _wait_text(seconds: int) -> str:
@@ -61,9 +67,7 @@ def _wait_text(seconds: int) -> str:
     return f"{count} {unit}{'' if count == 1 else 's'}"
 
 
-def too_many(
-    limiter: ActionRateLimiter, actor: str, what: str = "Too many changes."
-) -> JSONResponse:
+def too_many(limiter: RateLimiter, actor: str, what: str = "Too many changes.") -> JSONResponse:
     """The refusal of a try over the limit, with how long *actor* has to wait."""
     seconds = limiter.retry_after(actor)
     resp = respond_err(

@@ -21,7 +21,7 @@ from mediaman.core.format import days_ago, media_type_badge, normalise_media_typ
 from mediaman.core.format import format_bytes as _format_bytes
 from mediaman.core.time import now_iso, now_utc, parse_iso_strict_utc
 from mediaman.db import get_db
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.scheduled_actions import format_expiry, parse_execute_at
 from mediaman.services.scheduled_actions.days_left import days_left
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
@@ -46,10 +46,11 @@ from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.kept_show import KeepRead, keep_changed
 from mediaman.web.routes.kept_show import router as _kept_show_router
 
-_UNPROTECT_LIMITER = ActionRateLimiter(
-    max_in_window=60,
+_UNPROTECT_LIMITER = RateLimiter(
+    max_attempts=60,
     window_seconds=60,
     max_per_day=500,
+    key="actor",
 )
 
 

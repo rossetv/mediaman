@@ -70,7 +70,7 @@ from mediaman.services.media_meta.plex_watch import (
     PlexWatch,
     is_in_libraries,
 )
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.repository import track_choices
@@ -105,7 +105,7 @@ _waiting: Counter[str] = Counter()
 # The question about the title, which giving up a start does not interrupt.
 _ITEM_TIMEOUT = (3.0, 7.0)
 
-_START_LIMITER = ActionRateLimiter(max_in_window=30, window_seconds=60)
+_START_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, key="actor")
 
 
 class _StreamRoute(APIRoute):

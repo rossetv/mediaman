@@ -96,7 +96,7 @@ def test_a_passing_openai_test_forgets_the_refusal_of_that_key(client, conn, mon
     monkeypatch.setattr(openai_client, "_refused_key", openai_client._digest("sk-validkey1234"))
     monkeypatch.setattr(openai_client, "_refused_at", monotonic())
     answer = MagicMock(status_code=200, headers={}, _content=b"{}", _content_consumed=True)
-    with patch("mediaman.services.infra.http.client._dispatch", return_value=answer):
+    with patch("mediaman.services.infra.http.client._core._dispatch", return_value=answer):
         assert client.post("/api/settings/test/openai").json()["ok"] is True
     assert openai_client.key_refused(conn) is False
 
@@ -109,6 +109,6 @@ def test_a_refused_key_is_not_hidden_by_a_passing_test_kept_from_before(
     monkeypatch.setattr(openai_client, "_refused_key", openai_client._digest("sk-validkey1234"))
     monkeypatch.setattr(openai_client, "_refused_at", monotonic())
     answer = MagicMock(status_code=200, headers={}, _content=b"{}", _content_consumed=True)
-    with patch("mediaman.services.infra.http.client._dispatch", return_value=answer) as sent:
+    with patch("mediaman.services.infra.http.client._core._dispatch", return_value=answer) as sent:
         assert client.post("/api/settings/test/openai?auto=1").json()["ok"] is True
     assert sent.call_count == 1

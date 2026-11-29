@@ -17,7 +17,7 @@ from mediaman.services.media_meta.plex_watch import (
     PlexMedia,
     PlexWatch,
 )
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.middleware.csrf import CSRFOriginMiddleware
 from mediaman.web.routes.search import download
 from mediaman.web.routes.watch import another_copy_api
@@ -154,7 +154,7 @@ def app(app_factory, conn, monkeypatch, arr, gone):
         " VALUES ('210', 'Show', 'tv_season', 1, 1, '210', 77, 700, datetime('now'), '/m', 1)"
     )
     conn.commit()
-    monkeypatch.setattr(download, "_DOWNLOAD_ADMIN_LIMITER", ActionRateLimiter(60, 60))
+    monkeypatch.setattr(download, "_DOWNLOAD_ADMIN_LIMITER", RateLimiter(60, 60, key="actor"))
     monkeypatch.setattr(PlexWatch, "get_item", lambda self, key, marks=False: _item(key, gone))
     monkeypatch.setattr(
         PlexWatch, "_metadata", lambda self, key, query="": (None, ET.fromstring("<Video/>"))
@@ -164,7 +164,7 @@ def app(app_factory, conn, monkeypatch, arr, gone):
 
 def _started(app_factory, conn, monkeypatch, arr):
     """The routes as a fresh mediaman has them, nothing held from before."""
-    monkeypatch.setattr(another_copy_api, "_SEARCH_LIMITER", ActionRateLimiter(60, 60))
+    monkeypatch.setattr(another_copy_api, "_SEARCH_LIMITER", RateLimiter(60, 60, key="actor"))
     monkeypatch.setattr(another_copy_api, "_asked", {})
     for name in ("build_radarr_from_db", "build_sonarr_from_db"):
         monkeypatch.setattr(another_copy_api, name, lambda conn, secret: arr)

@@ -14,7 +14,7 @@ from mediaman.services import watch_catalog as catalog
 from mediaman.services.infra import SafeHTTPError, disk_cache
 from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.services.openai import client as openai_client
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.watch_catalog import _arr, _library
 from mediaman.web.auth.session_store import create_session
 from mediaman.web.routes.watch import next_api
@@ -133,7 +133,7 @@ def _searched(conn, phrase: str) -> None:
 def _count_asks(monkeypatch) -> list[int]:
     """The page's real TMDB asks, as many as reach the rate limit."""
     asks = [0]
-    limiter = ActionRateLimiter(max_in_window=60, window_seconds=60, max_per_day=1500)
+    limiter = RateLimiter(max_attempts=60, window_seconds=60, max_per_day=1500, key="actor")
 
     def check(username: str) -> bool:
         asks[0] += 1
@@ -258,7 +258,7 @@ class TestCursor:
 
     def test_pages_asked_too_fast_are_refused(self, viewer, tmdb, monkeypatch):
         monkeypatch.setattr(
-            next_api, "_LIMITER", ActionRateLimiter(max_in_window=1, window_seconds=60)
+            next_api, "_LIMITER", RateLimiter(max_attempts=1, window_seconds=60, key="actor")
         )
 
         assert viewer.get(NEXT).status_code == 200

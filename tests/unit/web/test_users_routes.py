@@ -48,10 +48,10 @@ class TestUserCreateRateLimit:
             lim.reset()
 
     def test_user_create_throttled_after_cap(self, app_factory, authed_client, conn):
-        """After _USER_CREATE_LIMITER._max_in_window requests, 429 is returned."""
+        """After _USER_CREATE_LIMITER._max_attempts requests, 429 is returned."""
         client, _ = _build(app_factory, authed_client, conn)
 
-        cap = _USER_CREATE_LIMITER._max_in_window
+        cap = _USER_CREATE_LIMITER._max_attempts
         for i in range(cap):
             # Different usernames to avoid 409 conflicts
             client.post(

@@ -16,7 +16,7 @@ from mediaman.services import watch_catalog as catalog
 from mediaman.services.infra import SafeHTTPError, disk_cache
 from mediaman.services.media_meta.plex_watch import PlexUnavailable
 from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.watch_catalog import _arr, _gate, _library
 from mediaman.web.auth.session_store import create_session
 from mediaman.web.repository import seen_titles
@@ -78,7 +78,7 @@ def _fresh_state(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(_arr.arr_build, "build_radarr_from_db", lambda *_: radarr)
     monkeypatch.setattr(_arr.arr_build, "build_sonarr_from_db", lambda *_: None)
-    monkeypatch.setattr(title_preview_api, "_LIMITER", ActionRateLimiter(60, 60))
+    monkeypatch.setattr(title_preview_api, "_LIMITER", RateLimiter(60, 60, key="actor"))
 
     def spent(*_a):
         raise AssertionError("a search or OMDb look-up was spent")
@@ -657,7 +657,7 @@ class TestAdult:
 
 class TestLimit:
     def test_past_it_only_a_title_not_cached_is_refused(self, viewer, tmdb, plex, monkeypatch):
-        monkeypatch.setattr(title_preview_api, "_LIMITER", ActionRateLimiter(1, 60))
+        monkeypatch.setattr(title_preview_api, "_LIMITER", RateLimiter(1, 60, key="actor"))
 
         codes = [_preview(viewer, f"tmdb-movie-{n}").status_code for n in (12, 12, 13)]
 
@@ -666,7 +666,7 @@ class TestLimit:
     def test_past_it_a_library_title_not_cached_is_refused_and_plex_is_not_asked(
         self, viewer, library, tmdb, plex, monkeypatch
     ):
-        monkeypatch.setattr(title_preview_api, "_LIMITER", ActionRateLimiter(0, 60))
+        monkeypatch.setattr(title_preview_api, "_LIMITER", RateLimiter(0, 60, key="actor"))
 
         film = _preview(viewer, "movie-100").status_code
         library.execute("UPDATE media_items SET tmdb_id = NULL")
@@ -678,7 +678,7 @@ class TestLimit:
     def test_past_it_a_library_title_that_is_cached_still_plays(
         self, viewer, tmdb, plex, monkeypatch
     ):
-        monkeypatch.setattr(title_preview_api, "_LIMITER", ActionRateLimiter(1, 60))
+        monkeypatch.setattr(title_preview_api, "_LIMITER", RateLimiter(1, 60, key="actor"))
         _preview(viewer, "movie-100")
 
         body = _preview(viewer, "movie-100").json()
@@ -688,7 +688,7 @@ class TestLimit:
     def test_one_request_is_counted_once_however_much_it_asks(
         self, viewer, tmdb, plex, monkeypatch
     ):
-        monkeypatch.setattr(title_preview_api, "_LIMITER", ActionRateLimiter(1, 60))
+        monkeypatch.setattr(title_preview_api, "_LIMITER", RateLimiter(1, 60, key="actor"))
 
         # TMDB for the words, then Plex for the next episode.
         body = _preview(viewer, "show-500").json()

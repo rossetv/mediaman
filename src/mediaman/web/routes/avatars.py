@@ -14,7 +14,7 @@ from starlette.responses import Response
 
 from mediaman.db import get_db
 from mediaman.services.avatars import drawn, files, photo
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.auth.password_hash import get_user_role
 from mediaman.web.repository import avatars
@@ -25,8 +25,8 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-_CHANGE_LIMITER = ActionRateLimiter(max_in_window=20, window_seconds=60)
-_UPLOAD_LIMITER = ActionRateLimiter(max_in_window=20, window_seconds=3600)
+_CHANGE_LIMITER = RateLimiter(max_attempts=20, window_seconds=60, key="actor")
+_UPLOAD_LIMITER = RateLimiter(max_attempts=20, window_seconds=3600, key="actor")
 
 _MESSAGES = {
     "not_a_photo": "That file is not a photo Mediaman can use. Choose a JPEG, PNG or WebP.",

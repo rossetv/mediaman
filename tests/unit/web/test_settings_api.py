@@ -955,7 +955,7 @@ class TestApiTestServiceOpenAiTmdbOmdb:
         mock_resp.status_code = 200
         mock_resp.json.return_value = payload
         mock_resp.headers = {}
-        with patch("mediaman.services.infra.http.client._dispatch", return_value=mock_resp):
+        with patch("mediaman.services.infra.http.client._core._dispatch", return_value=mock_resp):
             return client.post("/api/settings/test/omdb")
 
     def test_a_good_omdb_test_clears_the_refusal_of_that_key(
@@ -1004,7 +1004,7 @@ class TestApiTestServiceOpenAiTmdbOmdb:
         mock_resp._content_consumed = True
         mock_resp.headers = {}
 
-        with patch("mediaman.services.infra.http.client._dispatch", return_value=mock_resp):
+        with patch("mediaman.services.infra.http.client._core._dispatch", return_value=mock_resp):
             resp = client.post("/api/settings/test/openai")
 
         assert resp.json()["ok"] is True
@@ -1019,7 +1019,7 @@ class TestApiTestServiceOpenAiTmdbOmdb:
         from mediaman.services.infra import SafeHTTPError
 
         with patch(
-            "mediaman.services.infra.http.client._dispatch",
+            "mediaman.services.infra.http.client._core._dispatch",
             side_effect=SafeHTTPError(401, "Unauthorized", "https://api.openai.com/v1/models"),
         ):
             resp = client.post("/api/settings/test/openai")
@@ -1037,7 +1037,7 @@ class TestApiTestServiceOpenAiTmdbOmdb:
         from mediaman.services.infra import SafeHTTPError
 
         with patch(
-            "mediaman.services.infra.http.client._dispatch",
+            "mediaman.services.infra.http.client._core._dispatch",
             side_effect=SafeHTTPError(
                 0, "transport error: ConnectionError", "https://api.openai.com/v1/models"
             ),
@@ -1058,7 +1058,7 @@ class TestApiTestServiceOpenAiTmdbOmdb:
         from mediaman.services.infra import SafeHTTPError
 
         with patch(
-            "mediaman.services.infra.http.client._dispatch",
+            "mediaman.services.infra.http.client._core._dispatch",
             side_effect=SafeHTTPError(
                 0, "refused by SSRF guard", "https://api.openai.com/v1/models"
             ),
@@ -1093,7 +1093,7 @@ class TestTesterFailureMessages:
     ):
         insert_settings(conn, openai_api_key="sk-goodkey1234")
         client = _client(app_factory, authed_client, conn)
-        with patch("mediaman.services.infra.http.client._dispatch", side_effect=raised):
+        with patch("mediaman.services.infra.http.client._core._dispatch", side_effect=raised):
             data = client.post("/api/settings/test/openai").json()
         assert data["ok"] is False
         assert data["error"] == code
@@ -1304,7 +1304,7 @@ class TestSettingsTestServiceScopedDecryption:
 
         # Stub the actual SafeHTTP call so we don't hit the network.
         with patch(
-            "mediaman.services.infra.http.client._dispatch",
+            "mediaman.services.infra.http.client._core._dispatch",
             return_value=MagicMock(status_code=200, headers={}, content=b"{}"),
         ):
             resp = client.post("/api/settings/test/openai")

@@ -23,7 +23,7 @@ from mediaman.scanner.repository.scheduled_actions import clear_pending_deletion
 from mediaman.scanner.runner import SCAN_FAILURE_REASONS, plex_failure
 from mediaman.services.infra import ConfigDecryptError, SafeHTTPError
 from mediaman.services.media_meta._plex_session import _scrub_plex_token
-from mediaman.services.rate_limit import ActionRateLimiter, get_client_ip
+from mediaman.services.rate_limit import RateLimiter, get_client_ip
 from mediaman.services.rate_limit.instances import (
     SCAN_TRIGGER_LIMITER as _SCAN_TRIGGER_LIMITER,
 )
@@ -41,8 +41,10 @@ logger = logging.getLogger(__name__)
 # would let a burst of /api/scan/trigger calls exhaust the budget that the
 # docstrings promise independently to clear-scheduled and library/sync. Same
 # limits per action: 3 per minute, 20 per day per actor.
-_CLEAR_SCHEDULED_LIMITER = ActionRateLimiter(max_in_window=3, window_seconds=60, max_per_day=20)
-_LIBRARY_SYNC_LIMITER = ActionRateLimiter(max_in_window=3, window_seconds=60, max_per_day=20)
+_CLEAR_SCHEDULED_LIMITER = RateLimiter(
+    max_attempts=3, window_seconds=60, max_per_day=20, key="actor"
+)
+_LIBRARY_SYNC_LIMITER = RateLimiter(max_attempts=3, window_seconds=60, max_per_day=20, key="actor")
 
 router = APIRouter()
 

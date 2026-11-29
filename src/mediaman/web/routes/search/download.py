@@ -25,7 +25,7 @@ from mediaman.services.arr.state import add_or_remonitor_movie, is_series_alread
 from mediaman.services.downloads import requested
 from mediaman.services.downloads.notifications import record_download_notification as _record_dn
 from mediaman.services.infra import SafeHTTPError
-from mediaman.services.rate_limit import ActionRateLimiter, RateLimiter, get_client_ip
+from mediaman.services.rate_limit import RateLimiter, get_client_ip
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.auth.password_hash import get_user_email as _get_user_email
@@ -43,10 +43,11 @@ logger = logging.getLogger(__name__)
 
 
 # Per-admin burst limiter: 20 downloads per minute, 200 per day.
-_DOWNLOAD_ADMIN_LIMITER = ActionRateLimiter(
-    max_in_window=20,
+_DOWNLOAD_ADMIN_LIMITER = RateLimiter(
+    max_attempts=20,
     window_seconds=60,
     max_per_day=200,
+    key="actor",
 )
 
 # Per-IP limiter: 30 downloads per minute (covers unauthenticated / shared sessions).

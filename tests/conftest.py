@@ -70,7 +70,7 @@ def _cheap_bcrypt(request, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _reset_rate_limiters():
-    """Reset every live RateLimiter / ActionRateLimiter before each test.
+    """Reset every live RateLimiter before each test.
 
     Module-level limiters (e.g. ``_KEEP_GET_LIMITER``) persist for the
     lifetime of the worker process.  Under ``pytest -n auto`` the order in
@@ -374,14 +374,14 @@ def fake_http(monkeypatch):
     from any SafeHTTPClient in-process is captured.
     """
     # rationale: submodule object needed to monkeypatch _dispatch; not re-exported from infra top-level
-    from mediaman.services.infra.http import client as http_client
+    from mediaman.services.infra.http.client import _core as http_core
 
     fh = _FakeHTTPSession()
 
     def fake_dispatch(caller, method, url, **kwargs):
         return fh.request(method, url, **kwargs)
 
-    monkeypatch.setattr(http_client, "_dispatch", fake_dispatch)
+    monkeypatch.setattr(http_core, "_dispatch", fake_dispatch)
     return fh
 
 

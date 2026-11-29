@@ -22,7 +22,7 @@ from mediaman.services.infra import disk_cache
 from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.services.openai.recommendations.repository import fetch_suggestion_by_id
 from mediaman.services.openai.recommendations.user_picks import fetch_pick
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.repository import ratings
 from mediaman.web.repository import watch_library as lib
@@ -35,8 +35,8 @@ from mediaman.web.routes.watch.pages import is_valid_key
 router = APIRouter()
 
 # Per-person cap on ratings set and taken back, and on questions at a title's end.
-_CHANGE_LIMITER = ActionRateLimiter(max_in_window=60, window_seconds=60, max_per_day=1000)
-_READ_LIMITER = ActionRateLimiter(max_in_window=240, window_seconds=60)
+_CHANGE_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, max_per_day=1000, key="actor")
+_READ_LIMITER = RateLimiter(max_attempts=240, window_seconds=60, key="actor")
 # Titles of one read.
 _MAX_REFS = 100
 # A worker thread waits for the answer.
