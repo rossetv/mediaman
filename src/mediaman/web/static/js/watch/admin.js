@@ -207,7 +207,7 @@
       } else if (!w.kept && !w.deletion && data && data.keep) {
         undo = function () { return unprotect(id, data.keep); };
       }
-      if (undo) offerUndo([id], keptMessage(w.title, duration), function () { undoKeep(id, undo); });
+      if (undo) offerUndo([id], keptMessage(w.title, duration), function () { undoKeep(id, undo, w.title); });
       else tellKeep([id], keptMessage(w.title, duration), { variant: 'success' });
       return true;
     }, function (err) {
@@ -219,7 +219,7 @@
     });
   }
 
-  function undoKeep(id, undo) {
+  function undoKeep(id, undo, title) {
     if (_busy[id]) return;
     _busy[id] = 'undo';
     var detail = { action: 'unkeep', id: id, showRk: '' };
@@ -227,7 +227,7 @@
     undo().then(function () {
       delete _busy[id];
       saved(detail, null);
-      tellKeep([id], 'Keep undone.');
+      tellKeep([id], 'Keep undone' + (title ? ' for ' + title : '') + '.');
     }, function (err) {
       delete _busy[id];
       notSaved(detail, notToUndo(err));
@@ -806,7 +806,7 @@
       }).then(function () {
         emit(changed || failed.length < c.keeps.length ? 'done' : 'failed', detail);
         if (failed.length) window.UIFeedback.error("Couldn't undo the keep. " + failed.join(' '));
-        else tellKeep(state.ids, 'Keep undone.');
+        else tellKeep(state.ids, 'Keep undone for ' + (state.showTitle || 'the show') + ', ' + listNames(c.keeps.map(seasonName)) + '.');
       }));
       holdOpenDialog();
     }
@@ -862,6 +862,7 @@
     var state = {
       showRk: rk,
       seasonId: _keepDialogState.seasonId,
+      showTitle: showTitle,
       ids: idsOf(c.all || c.endsShow ? _keepDialogState.seasons : c.keeps.concat(c.drops)),
       isOpen: function () { return request === _keepDialogRequest; },
       /* A toast from a dialog no longer shown must say whose keep it is. */
