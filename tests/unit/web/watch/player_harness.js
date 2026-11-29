@@ -510,6 +510,8 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
     document: doc,
     serverPlays: serverPlays,
     Hls: Hls,
+    /* A browser that decodes HEVC up to Main10 at 1080p, and nothing beyond. */
+    MediaSource: { isTypeSupported: (type) => /"hvc1\.(1\.6|2\.4)\.L120\.90"/.test(type) },
     MM: { api: api },
     CustomEvent: function CustomEvent(type, init) { Object.assign(this, { type: type }, init); },
     UIFeedback: {
@@ -1751,6 +1753,30 @@ const scenarios = {
     p.replies[0] = answer('1080p-8000', { qualities: [AUTO].concat(ROWS) });
     await streamPlays(p, 30);
     return Object.assign(menuState(p), { starts: p.starts() });
+  },
+
+  /* An HEVC original this browser said it decodes fails before it plays: by its picture
+     (`mediaError`) or by the network. */
+  async original_decodes(p) {
+    p.replies[0] = answer('original', { copied: 'hevc-10' });
+    p.replies.push(answer('1080p-10000'));
+    await settle();
+    p.hlsList[p.hlsList.length - 1].emit('hlsError', { fatal: true, type: p.win.serverPlays });
+    await settle();
+    const starts = startCalls(p);
+    return {
+      decodes: starts[0].body.decodes, kept: p.storage['mediaman.watch.failed'] || null,
+      next: starts[1] && starts[1].body.quality, failed: starts[1] && starts[1].body.decodes.failed,
+    };
+  },
+
+  /* A sort kept as one this browser does not decode plays: it is kept no more. */
+  async original_decodes_plays(p) {
+    p.storage['mediaman.watch.failed'] = 'hevc-10@' + (p.win.Date.now() - 1000);
+    p.replies[0] = answer('original', { copied: 'hevc-10' });
+    await streamPlays(p, 0);
+    playOn(p, 5);
+    return p.storage['mediaman.watch.failed'];
   },
 
   /* A title too big to level the sound of as it is, with the sound levelled. */
