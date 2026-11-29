@@ -413,6 +413,7 @@ def test_where_nothing_can_be_on_the_player_is_told_at_once_and_nothing_is_loade
     out = _run("nothing")
     assert out["never"] == {"found": None, "scripts": []}
     assert out["old"] == {"found": None, "scripts": [], "holds": False}
+    assert (out["ticketLives"], out["ticketOver"]) == (True, False)
 
 
 @pytest.mark.parametrize("since", ["emptied", "another"])
@@ -651,6 +652,10 @@ def test_without_a_player_the_place_is_saved_every_ten_seconds_on_pause_and_at_t
 
 def test_a_paused_stream_is_kept_alive_without_moving_its_place() -> None:
     assert _run("keeper")["kept"] == [["progress", 131, 91]] * 2
+
+
+def test_a_seek_while_paused_is_saved_at_once() -> None:
+    assert [place[1] for place in _run("pausedSeek")] == [400]
 
 
 def test_what_plays_is_shown_only_once_the_server_says_it_is_this_persons() -> None:
