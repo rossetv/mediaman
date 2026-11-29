@@ -22,7 +22,8 @@ const { parse, appDocument } = require('./tv_dom');
 // 'webkitOld' one with only the older prefixed API, whose S is a capital. `version`: of the
 // scripts the page was loaded with; `base`: the address it is told to show.
 // `app`: the TV app's files run too, after tv.js, but for `app.omit`, then `app.script` (a test's own screens).
-function tv({ kept = null, plays = true, full = false, version, base = 'https://mediaman.example', app = null } = {}) {
+// `can`: what canPlayType answers of each type, where it is not 'maybe' of all.
+function tv({ kept = null, plays = true, full = false, version, base = 'https://mediaman.example', app = null, can = null } = {}) {
   const order = [];
   let time = 1e12;
   let timers = [];
@@ -51,7 +52,7 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
   });
   const video = Object.assign(element(), {
     paused: true, ended: false, volume: 1, muted: false, seeking: false, duration: 2880, videoWidth: 0, videoHeight: 0, calls: [], refuse: false,
-    canPlayType: () => (plays ? 'maybe' : ''),
+    canPlayType: (type) => (can ? can(type) : plays ? 'maybe' : ''),
     // Its picture is gone as it is loaded anew, and its size is known again with its metadata.
     load() { this.paused = true; this.time = 0; this.videoWidth = this.videoHeight = 0; },
     // `refuse`: true refuses every play() before a key; 'sound' only one with sound, as most browsers do.
@@ -4573,6 +4574,53 @@ Object.assign(scenarios, {
     return { run, again, held };
   },
 });
+
+// A TV whose own player plays HLS, H.264 up to level 4.2 and HEVC in MP4, and nothing else.
+const HEVC_TV = (type) => (/mpegurl/i.test(type) || /"(avc1\.64002A|hvc1\.1\.6\.L120\.90)"/.test(type) && /^video\/mp4/.test(type) ? 'probably' : '');
+
+async function copied(more = {}, store = {}) {
+  const t = tv({ kept: 'old', can: HEVC_TV });
+  Object.assign(t.store, store);
+  t.answers.poll = () => ready({ play: t.now });
+  t.answers.ask = { ok: true };
+  t.now = film({ copied: 'hevc-mp4', ...more });
+  t.run();
+  await t.step(50);
+  return t;
+}
+const asks = (t) => t.paths('ask').map((c) => c.body);
+
+scenarios.copies = async (name, arg) => ({
+  async told() {
+    const t = await copied({}, { 'mm-tv-failed': 'h264-4k' });
+    return t.paths('poll')[0].body.decodes;
+  },
+  // The video errors before it has shown anything.
+  async error() {
+    const t = await copied();
+    t.video.fire('error');
+    await t.step(1500);
+    const first = asks(t);
+    t.video.fire('error');
+    await t.step(1500);
+    return { first, kept: t.store['mm-tv-failed'], after: asks(t).length, failed: t.last('poll').body.decodes.failed };
+  },
+  // Its sound plays on, with no picture.
+  async noPicture(what) {
+    const t = await copied(what === 'converted' ? { copied: null } : {});
+    t.video.fire('playing');
+    if (what === 'picture') t.video.videoWidth = 1920;
+    await t.step(12000);
+    return asks(t);
+  },
+  // A converted play that errors is loaded again, as before.
+  async convertedError() {
+    const t = await copied({ copied: null });
+    t.video.fire('error');
+    await t.step(1500);
+    return { asks: asks(t), kept: t.store['mm-tv-failed'] || null };
+  },
+})[name](arg);
 
 scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => {
   process.stdout.write(JSON.stringify(out));
