@@ -232,3 +232,47 @@ def test_a_track_plex_gives_no_name_is_named_in_its_own_language_as_plex_names_o
 
 def test_a_file_that_listens_after_the_first_poll_is_given_it_at_once() -> None:
     assert _run("lateListener") == ["Living room"]
+
+
+def _copies(scenario: str, *args: str):
+    result = run_node(
+        HARNESS, "copies", scenario, *args, node_args=("--expose-internals",), timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_the_tv_tells_what_its_browser_decodes_less_what_did_not_play_on_it() -> None:
+    assert _copies("told") == {
+        "failed": ["h264-4k"],
+        "h264_level": 42,
+        "hevc_ts": False,
+        "hevc_mp4": True,
+        "main10": False,
+        "uhd": False,
+        "hdr": False,
+        "dv5": False,
+    }
+
+
+def test_an_original_that_errors_is_asked_for_converted_once_and_its_sort_is_kept() -> None:
+    out = _copies("error")
+    [asked] = out["first"]
+    assert (asked["what"], asked["paused"], asked["decodes"]["failed"]) == (
+        "again",
+        False,
+        ["hevc-mp4"],
+    )
+    assert out["kept"] == "hevc-mp4"
+    # Once: a second error of the same play is a stream's like any other.
+    assert out["after"] == 1
+    assert out["failed"] == ["hevc-mp4"]
+
+
+@pytest.mark.parametrize(("what", "asked"), [("silent", 1), ("picture", 0), ("converted", 0)])
+def test_an_original_that_shows_no_picture_is_asked_for_converted(what, asked) -> None:
+    assert len(_copies("noPicture", what)) == asked
+
+
+def test_a_converted_stream_that_errors_is_loaded_again_and_nothing_is_kept() -> None:
+    assert _copies("convertedError") == {"asks": [], "kept": None}

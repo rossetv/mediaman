@@ -13,6 +13,7 @@
   var KEPT_PLACE = 'mm-tv-place';
   var KEPT_RESUME = 'mm-tv-resume';
   var KEPT_VERSION = 'mm-tv-version';  // of the scripts this page last loaded itself anew for
+  var KEPT_FAILED = 'mm-tv-failed';    // the sorts of original video that did not play here
   var MAX_CODES = 12;        // shown by themselves, with no key pressed
   var RESTARTED_MS = 8000;
   var LOST_AFTER = 8000;
@@ -22,6 +23,7 @@
   var PUT_AGAIN_MS = 1500;
   var GIVE_UP_MS = 4000;
   var BROKEN_MS = 45000;
+  var COPY_WAIT_MS = 10000;  // an original that has come but shows nothing by then does not play here
   var PAUSED_DIM_MS = 300000;
   var IDLE_DIM_MS = 600000;
   var MOVE_MS = 60000;
@@ -468,7 +470,7 @@
   function poll() {
     if (!token || polling) return;
     var mine = loop;
-    var data = { ack: lastDone, active: active };
+    var data = { ack: lastDone, active: active, decodes: decodes() };
     if (play && play.url && loaded === play.play_id) try { data.report = report(); } catch (e) { /* Nothing to report. */ }
     else if (letGo && letGo.held && letGo.report) data.report = letGo.report;
     active = false;
@@ -763,6 +765,7 @@
     }
     var wish = { play_id: id, what: what };
     if (what === 'again') wish.paused = Boolean(byItself) && !wanted;
+    if (convertedOf === id) wish.decodes = decodes();
     send('ask', token, wish, stop ? 10000 : 110000, function (status, got) {
       var same = play && play.play_id === id;
       // Gone on from credits counted down here, it waits for the next episode, not their card.
@@ -817,6 +820,7 @@
   var stalled = false;
   var keptAt = 0;
   var movedAt = 0, lastTime = 0, lastTick = now();
+  var loadedAt = 0, countedAtLoad = 0;   // when the stream was loaded, and what had played by then
   var breaks = 0, reloadDue = false, broken = false, overAt = null;
   var falteredAt = 0;
   var canVolume = null;
@@ -830,6 +834,68 @@
   function sources() {
     var M = window.MediaSource || window.WebKitMediaSource;
     return Boolean(M && M.isTypeSupported && M.isTypeSupported('video/mp4; codecs="avc1.42E01E,mp4a.40.2"'));
+  }
+
+  /* What the browser says it decodes of the video Plex can send as it is, less the sorts that did
+     not play here. hls.js makes MP4 of MPEG-TS itself, of H.264 alone. */
+  var decodable = null, decodableNatively = null;
+  function decodes() {
+    var own = byHls === null ? native() : !byHls;
+    if (decodableNatively !== own) {
+      var M = window.MediaSource || window.WebKitMediaSource;
+      var can = function (container, codecs) {
+        return codecs.some(function (codec) {
+          var type = 'video/' + container + '; codecs="' + codec + '"';
+          try { return own ? Boolean(video.canPlayType(type)) : Boolean(M && M.isTypeSupported && M.isTypeSupported(type)); } catch (e) { return false; }
+        });
+      };
+      var hevc = function (profile) { return ['hvc1.' + profile, 'hev1.' + profile]; };
+      var high = function (query) { return Boolean(window.matchMedia && window.matchMedia(query).matches); };
+      var level = 41;
+      [[42, '2A'], [51, '33'], [52, '34']].some(function (step) {
+        if (!can('mp4', ['avc1.6400' + step[1]])) return true;
+        level = step[0];
+        return false;
+      });
+      decodable = {
+        h264_level: level,
+        hevc_ts: own && can('mp2t', hevc('1.6.L120.90')),
+        hevc_mp4: can('mp4', hevc('1.6.L120.90')),
+        main10: can('mp4', hevc('2.4.L120.90')),
+        uhd: can('mp4', hevc('2.4.L153.90')),
+        hdr: high('(dynamic-range: high)') || high('(video-dynamic-range: high)'),
+        dv5: can('mp4', ['dvh1.05.06', 'dvhe.05.06']),
+      };
+      decodableNatively = own;
+    }
+    var out = { failed: failedCopies() };
+    for (var name in decodable) out[name] = decodable[name];
+    return out;
+  }
+  function failedCopies() {
+    return (remembered(KEPT_FAILED) || '').split(' ').filter(Boolean);
+  }
+
+  /* An original that does not play here plays converted, once, from where it is; the TV keeps
+     that this sort of video did not play. One that played a while was no fault of its sort. */
+  var convertedOf = null;
+  function copyFailed() {
+    if (!play || !play.copied || convertedOf === play.play_id || counted - countedAtLoad > 30) return false;
+    convertedOf = play.play_id;
+    var failed = failedCopies();
+    if (failed.indexOf(play.copied) === -1) remember(KEPT_FAILED, failed.concat(play.copied).slice(-32).join(' '));
+    ask('again', true);
+    return true;
+  }
+  /* Its sound may play on with no picture, or its segments come with nothing shown of them. */
+  function showsNothing() {
+    if (ready) {
+      if (counted - countedAtLoad < 2) return false;
+      var shown = video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality().totalVideoFrames : video.videoWidth;
+      return !shown;
+    }
+    var got = video.buffered;
+    return Boolean(got && got.length && got.end(got.length - 1) > place + 2);
   }
 
   function unload() {
@@ -850,7 +916,8 @@
     place = from || 0;
     puts = 0;
     begunThere = false;
-    movedAt = now();
+    movedAt = loadedAt = now();
+    countedAtLoad = counted;
     if (byHls === null) byHls = !native() && sources();
     if (byHls) loadHls(play.play_id, play.url);
     else {
@@ -1016,6 +1083,7 @@
   /* The stream stopped. Try once more when the server next answers, and say so if that fails. */
   function broke() {
     if (!loaded || broken || reloadDue || overAt !== null) return;
+    if (copyFailed()) return;
     var from = position();
     if (!ready && byHls === false && sources()) byHls = true;
     breaks += 1;
@@ -1128,6 +1196,7 @@
       // Some browsers stop short of the end and never say so.
       if (stalled && at - movedAt > 5000 && video.duration && time > video.duration - 3) finish();
       else if (wanted && at - movedAt > BROKEN_MS) broke();
+      else if (wanted && play.copied && at - loadedAt > COPY_WAIT_MS && showsNothing()) copyFailed();
       // A minute of play is worth more tries.
       if (counted - (play.played_s || 0) > 60) { breaks = 0; }
       if (ready && wanted && there && time - play.start_s > 60) tries = 0;
