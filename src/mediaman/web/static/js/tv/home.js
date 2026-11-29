@@ -480,6 +480,16 @@
       TV.focus.to(all[track && track.mmLast >= 0 && track.mmLast < all.length ? track.mmLast : 0]);
       return true;
     },
+    /* A row up or down for a pointer resting at the top or foot, the focus where it is. */
+    scroll: function (dir) {
+      var h = home;
+      if (!h || resting || !h.sections.length) return false;
+      var at = Math.max(0, Math.min(h.sections.length - 1, h.rowAt + dir));
+      if (at === h.rowAt) return false;
+      scrollTo(h, at);
+      wakeNear(h, at);
+      return true;
+    },
     leave: function () {
       if (!home) return;
       home.gone = true;

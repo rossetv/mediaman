@@ -8,8 +8,10 @@
  * is pressed, onFocus(card, button, how) as one takes the focus. A row with `after` fetches more
  * from app/row/{id} as the focus nears its end.
  *
- * Only the cards within LIVE of the row's focus hold their picture, so a long row costs a weak TV
- * little; TV.rows.wake(section, false) empties a whole row far from the focus.
+ * Only the cards within LIVE of the row's focus, or of what a pointer paged to, hold their picture,
+ * so a long row costs a weak TV little; TV.rows.wake(section, false) empties a whole row far from
+ * the focus. A pointer moves the focus without sliding the row, so that nothing moves under it; in
+ * pointer mode an arrow at each end with more that way pages the row, clicked or rested on.
  * TV.rows.update(section, row) takes in the row as the server has it now: a card still there keeps
  * its element, and so the focus, drawn anew with what it says now.
  * TV.rows.height(section) is the row's height in stage pixels, as tv-rows.css draws it.
@@ -81,7 +83,8 @@
   function live(state) {
     var all = cards(state);
     for (var i = 0; i < all.length; i++) {
-      if (state.awake && Math.abs(i - state.at) <= LIVE) fill(all[i]); else empty(all[i]);
+      var near = Math.abs(i - state.at) <= LIVE || (state.look >= 0 && Math.abs(i - state.look) <= LIVE);
+      if (state.awake && near) fill(all[i]); else empty(all[i]);
     }
   }
 
@@ -91,25 +94,54 @@
     }
   }
 
-  /* Sideways: the focus in the second slot; for a pointer, only so far as to show a card cut off. */
-  function slide(state, at, how) {
-    var width = CARD[state.wide ? 'wide' : 'poster'], step = width + SPACE;
-    var most = Math.max(0, cards(state).length * step - SPACE - WIDTH);
-    var x = (at - 1) * step;
-    if (how === 'pointer') {
-      x = state.x;
-      if (at * step < x) x = at * step;
-      else if (at * step + width > x + WIDTH) x = at * step + width - WIDTH;
-    }
-    x = Math.max(0, Math.min(most, x));
-    if (x === state.x) return;
+  function step(state) { return CARD[state.wide ? 'wide' : 'poster'] + SPACE; }
+  function most(state) { return Math.max(0, cards(state).length * step(state) - SPACE - WIDTH); }
+
+  /* The track at `x`; whether it moved. The arrows show where there is more each way. */
+  function shift(state, x) {
+    x = Math.max(0, Math.min(most(state), x));
+    var moved = x !== state.x;
     state.x = x;
-    move(state.track, 'translateX(' + -x + 'px)');
+    if (moved) move(state.track, 'translateX(' + -x + 'px)');
+    if (x > 0) state.section.classList.add('can-l'); else state.section.classList.remove('can-l');
+    if (x < most(state)) state.section.classList.add('can-r'); else state.section.classList.remove('can-r');
+    return moved;
+  }
+
+  /* Sideways, the focus in the second slot. */
+  function slide(state, at) { shift(state, (at - 1) * step(state)); }
+
+  /* A page along the row, as many cards as show whole; whether it moved. */
+  function page(state, dir) {
+    var size = step(state), whole = Math.max(1, Math.floor((WIDTH + SPACE) / size));
+    if (!shift(state, (Math.round(state.x / size) + dir * whole) * size)) return false;
+    var first = Math.ceil(state.x / size), all = cards(state);
+    state.look = first + Math.floor(whole / 2);
+    live(state);
+    more(state);
+    // A focus of this row's that went out of sight comes to the nearest card that shows whole.
+    if (TV.focus.current() === all[state.at] && (state.at < first || state.at >= first + whole)) {
+      TV.focus.to(all[Math.max(first, Math.min(first + whole - 1, all.length - 1, state.at))], 'pointer');
+    }
+    return true;
+  }
+
+  function arrow(state, dir) {
+    var button = element('button', 'tvr-pg ' + (dir < 0 ? 'tvr-pg-l' : 'tvr-pg-r'));
+    button.setAttribute('type', 'button');
+    button.setAttribute('tabindex', '-1');
+    button.setAttribute('aria-label', dir < 0 ? 'Earlier in the row' : 'Later in the row');
+    button.mmPage = TV.safe(function () { return page(state, dir); });
+    button.onclick = TV.safe(function () { page(state, dir); });
+    button.appendChild(element('i')).innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="' +
+      (dir < 0 ? 'M15 4l-8 8 8 8' : 'M9 4l8 8-8 8') + '" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    return button;
   }
 
   function more(state) {
     var after = state.after;
-    if (!after || state.asking || Date.now() < state.retryAt || state.at < cards(state).length - MORE_AHEAD) return;
+    var far = Math.max(state.at, state.look);
+    if (!after || state.asking || Date.now() < state.retryAt || far < cards(state).length - MORE_AHEAD) return;
     state.asking = true;
     TV.api.get('app/row/' + encodeURIComponent(state.id) + '?after=' + encodeURIComponent(after), function (status, got) {
       state.asking = false;
@@ -117,14 +149,15 @@
       add(state, got.items);
       state.after = got.after || null;
       live(state);
+      shift(state, state.x);
     });
   }
 
   function focused(state, item, at, how) {
     state.at = at;
     state.awake = true;
+    if (how !== 'pointer') { state.look = -1; slide(state, at); }
     live(state);
-    slide(state, at, how);
     more(state);
     if (state.opts.onFocus) state.opts.onFocus(item.mmCard, item, how);
   }
@@ -136,10 +169,13 @@
       var head = section.appendChild(element('h2', 'tvr-h', String(row.title || '')));
       if (opts.chip) head.appendChild(element('span', 'tvr-chip', opts.chip));
       var track = section.appendChild(element('div', 'tvr-vp')).appendChild(element('div', 'tvr-trk'));
-      var state = { id: String(row.id || ''), opts: opts, wide: Boolean(opts.wide), track: track, at: 0, x: 0,
-        after: row.after || null, asking: false, retryAt: 0, awake: false };
+      var state = { id: String(row.id || ''), opts: opts, wide: Boolean(opts.wide), track: track, at: 0, x: 0, look: -1,
+        after: row.after || null, asking: false, retryAt: 0, awake: false, section: section };
       section.mmRow = state;
+      section.appendChild(arrow(state, -1));
+      section.appendChild(arrow(state, 1));
       add(state, row.items || []);
+      shift(state, 0);
       TV.focus.row(track, { onFocus: function (item, at, how) { focused(state, item, at, how); } });
       return section;
     },
@@ -175,8 +211,9 @@
       state.at = Math.max(0, Math.min(want.length - 1, want.indexOf(was) >= 0 ? want.indexOf(was) : state.at));
       if (state.track.mmLast >= 0) state.track.mmLast = state.at;
       state.after = row.after || null;
+      state.look = -1;
       live(state);
-      slide(state, state.at, 'key');
+      slide(state, state.at);
     },
   };
 })();

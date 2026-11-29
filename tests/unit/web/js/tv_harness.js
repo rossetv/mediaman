@@ -4059,6 +4059,113 @@ Object.assign(PLAYER, {
   },
 });
 
+/* ── a pointer in the TV app: pointer mode, Back, the tip, a row's arrows and the screen's edges ── */
+
+const pointing = (t) => t.appDoc.documentElement.classList.contains('tv-ptr');
+const POINTER = {
+  // The first move told of is only where the pointer is; a real move turns pointer mode on, an arrow off.
+  async mode() {
+    const t = await opened();
+    const node = (id) => t.appDoc.getElementById(id);
+    t.hover(node('h3'), 100, 500);
+    const first = { on: pointing(t), focused: t.focused() };
+    t.hover(node('h2'), 400, 500);
+    const moved = { on: pointing(t), focused: t.focused() };
+    t.key(LEFT);
+    await t.step(20);
+    const keyed = { on: pointing(t), still: t.appDoc.documentElement.classList.contains('tv-still'), focused: t.focused() };
+    t.hover(node('h3'), 401, 500);
+    return { first, moved, keyed, again: { on: pointing(t), focused: t.focused() }, errors: t.errors };
+  },
+  // Back is hidden from a pointer on the first level, where it would ask to leave; a click on it goes back.
+  async back() {
+    const t = await opened();
+    const bar = () => t.appDoc.getElementById('tva-bar').className;
+    const home = bar();
+    t.appDoc.getElementById('h2').click();
+    await t.step(300);
+    const pushed = { top: t.top(), bar: bar() };
+    t.appDoc.getElementById('tva-back').click();
+    await t.step(300);
+    return { home, pushed, back: { top: t.top(), bar: bar() }, errors: t.errors };
+  },
+  // The tip comes on the first real move, in words for the TV where its browser says which; once.
+  async tip(agent) {
+    const t = app();
+    if (agent) t.win.navigator = { userAgent: agent };
+    t.run();
+    await t.step(50);
+    const tip = () => t.appDoc.querySelectorAll('.tvx-tip').map((n) => [n.className, n.textContent]);
+    const body = t.appDoc.body;
+    t.hover(body, 10, 500);
+    const before = tip();
+    t.hover(body, 20, 500);
+    const shown = tip();
+    t.appDoc.querySelector('.tvx-tip-x').click();
+    await t.step(300);
+    const dismissed = tip();
+    t.key(LEFT);
+    await t.step(20);
+    t.hover(body, 30, 500);
+    t.hover(body, 40, 500);
+    return { before, shown, dismissed, again: tip(), kept: t.store['mm-tv-tip'] };
+  },
+  // An arrow key puts the tip away.
+  async tipKey() {
+    const t = await opened();
+    t.hover(t.appDoc.body, 10, 500);
+    t.hover(t.appDoc.body, 20, 500);
+    t.key(RIGHT);
+    await t.step(300);
+    return t.appDoc.querySelectorAll('.tvx-tip').length;
+  },
+  // A card a pointer moves over takes the focus and the row stays still; its arrows page it,
+  // rested on or clicked, with pictures where it has paged to.
+  async rows() {
+    const t = await homeOpened();
+    const films = t.find('.tvr')[2];
+    const trk = films.querySelector('.tvr-trk');
+    const cards = trk.children;
+    const at = () => ({ x: trk.style.transform, sides: ['can-l', 'can-r'].filter((c) => films.classList.contains(c)) });
+    const start = at();
+    t.hover(cards[3], 900, 600);
+    t.hover(cards[2], 700, 600);
+    const hovered = { focused: t.focusedRef(), ...at() };
+    const right = films.querySelector('.tvr-pg-r');
+    t.hover(right, 1900, 600);
+    await t.step(300);
+    const soon = at().x;
+    await t.step(150);
+    const rested = { ...at(), focused: t.focusedRef() };
+    await t.step(700);
+    const twice = { ...at(), lit: cards[14].querySelectorAll('.tvc-pic').length };
+    t.hover(cards[13], 1000, 600);
+    await t.step(1000);
+    const off = { focused: t.focusedRef(), x: at().x };
+    films.querySelector('.tvr-pg-l').click();
+    return { start, hovered, soon, rested, twice, off, clicked: at(), errors: t.errors };
+  },
+  // A pointer resting at the foot brings Home's next row up, and at the top takes it back, the focus where it was.
+  async edges() {
+    const t = await homeOpened();
+    const deep = () => t.find('.tvh')[0].className;
+    const body = t.appDoc.body;
+    t.hover(body, 900, 1000);
+    t.hover(body, 900, 1070);
+    await t.step(300);
+    const soon = deep();
+    await t.step(150);
+    const down = { deep: deep(), focused: t.focusedRef() };
+    t.hover(body, 900, 500);
+    await t.step(2000);
+    const still = deep();
+    t.hover(body, 900, 5);
+    await t.step(450);
+    return { soon, down, still, up: deep(), focused: t.focusedRef(), errors: t.errors };
+  },
+};
+scenarios.appPointer = (name, arg) => POINTER[name](arg);
+
 scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => {
   process.stdout.write(JSON.stringify(out));
 }, (e) => { console.error(e); process.exit(1); });

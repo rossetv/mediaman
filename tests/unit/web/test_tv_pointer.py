@@ -1,0 +1,107 @@
+"""A pointer in the TV app (static/js/tv/shell.js, rows.js, home.js), as a TV's browser in pointer
+mode drives it: run beside the real tv.js under node, against a fake TV browser."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from tests.helpers.node_batch import run_node
+from tests.unit.web._css import style
+
+HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
+
+
+def _run(scenario: str, *args: str):
+    result = run_node(
+        HARNESS, "appPointer", scenario, *args, node_args=("--expose-internals",), timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_pointer_mode_comes_with_a_real_move_and_goes_at_an_arrow_key() -> None:
+    out = _run("mode")
+    assert out["first"] == {"on": False, "focused": "h3"}
+    assert out["moved"] == {"on": True, "focused": "h2"}
+    # The arrow moves the focus as ever, and the pointer hides.
+    assert out["keyed"] == {"on": False, "still": True, "focused": "h1"}
+    assert out["again"] == {"on": True, "focused": "h3"} and out["errors"] == []
+
+
+def test_back_shows_to_a_pointer_only_above_the_first_level_and_a_click_on_it_goes_back() -> None:
+    out = _run("back")
+    assert out["home"] == "tva-bar is-root"
+    assert out["pushed"] == {"top": "detail", "bar": "tva-bar"}
+    assert out["back"] == {"top": "home", "bar": "tva-bar is-root"} and out["errors"] == []
+    hidden = style("html.tv-ptr .tva-bar.is-root .tva-back", "tv-app.css")
+    assert hidden["visibility"] == "hidden"
+
+
+GENERIC = "Tip: switch your remote to arrow mode to move from poster to poster."
+LEAD = "Tip: to move from poster to poster with the arrows, "
+
+
+@pytest.mark.parametrize(
+    ("agent", "words"),
+    [
+        ("", GENERIC),
+        (
+            "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.0) SamsungBrowser/4.0 TV Safari/537.36",
+            LEAD + "press the Yellow button or turn on link mode in the browser’s settings.",
+        ),
+        ("Mozilla/5.0 (Web0S; Linux/SmartTV) Chrome/79.0", LEAD + "press any arrow on the remote."),
+        (
+            "Mozilla/5.0 (Linux; Android 9) TV Bro/1.8",
+            LEAD + "turn on direct navigation in TV Bro’s menu.",
+        ),
+    ],
+)
+def test_the_first_pointer_use_shows_a_tip_once_in_the_tvs_own_words(agent, words) -> None:
+    out = _run("tip", *((agent,) if agent else ()))
+    assert out["before"] == []
+    assert out["shown"] == [["tvx-tip on", words + "Got it"]]
+    assert (out["dismissed"], out["again"], out["kept"]) == ([], [], "1")
+
+
+def test_an_arrow_key_puts_the_tip_away() -> None:
+    assert _run("tipKey") == 0
+
+
+def test_a_row_stays_still_under_a_pointer_and_its_arrows_page_it_rested_on_or_clicked() -> None:
+    out = _run("rows")
+    assert out["start"] == {"x": "", "sides": ["can-r"]}
+    assert out["hovered"] == {"focused": "f3", "x": "", "sides": ["can-r"]}
+    # A rest before it pages, then a page of six posters each turn while the pointer stays.
+    assert out["soon"] == ""
+    # The focus, gone out of sight, comes to the first card that shows whole.
+    assert out["rested"] == {
+        "x": "translateX(-1608px)",
+        "sides": ["can-l", "can-r"],
+        "focused": "f7",
+    }
+    assert out["twice"]["x"] == "translateX(-3216px)" and out["twice"]["lit"] == 1
+    # Off the arrow, it stops; a click on the other pages back at once.
+    assert out["off"] == {"focused": "f14", "x": "translateX(-3216px)"}
+    assert out["clicked"]["x"] == "translateX(-1608px)" and out["errors"] == []
+
+
+def test_a_pointer_resting_at_the_foot_or_top_of_home_scrolls_it_a_row_leaving_the_focus() -> None:
+    out = _run("edges")
+    assert out["soon"] == "tvh"
+    assert out["down"] == {"deep": "tvh is-deep", "focused": "c1"}
+    assert (out["still"], out["up"], out["focused"], out["errors"]) == (
+        "tvh is-deep",
+        "tvh",
+        "c1",
+        [],
+    )
+
+
+def test_rows_passed_take_no_pointer_and_arrows_show_only_in_pointer_mode() -> None:
+    assert style(".tvr.is-past", "tv-rows.css")["visibility"] == "hidden"
+    assert style(".tva .tvr-pg", "tv-rows.css")["visibility"] == "hidden"
+    shown = style("html.tv-ptr .tvr.can-l .tvr-pg-l", "tv-rows.css")
+    assert shown["visibility"] == "inherit"
