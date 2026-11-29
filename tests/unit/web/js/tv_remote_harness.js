@@ -111,6 +111,11 @@ async function page(opts = {}) {
     }
     // What api.js makes of an answer whose body is cut off.
     if (api.empty) return {};
+    if (url === '/api/account/playback') {
+      if (api.loudHold) await new Promise((r) => { api.loudHold.push(r); });
+      if (api.loudFail) throw new APIError('server_error', 500);
+      return {};
+    }
     if (api.fail) throw new APIError(...api.fail);
     if (method === 'POST' && api.hold) await new Promise((r) => { api.hold.push(r); });
     if (url === '/api/tvs') return { tvs: copy(api.tvs) };
@@ -1147,6 +1152,83 @@ const scenarios = {
     const p = await page();
     const state = { audio: '61', subtitle: '12', audio_tracks: AUDIO, subtitle_tracks: [{ id: '12', label: 'English', language: 'en', forced: true }], title: 'Glass Orchard' };
     return ['reset', 'subtitle'].map((what) => p.win.MM.tracks.said(what, state, false));
+  },
+  /* Reduce loud sounds in the remote's sheet: shown as stored, a press saves, a refusal puts it back. */
+  async tracksLoud() {
+    const sw = (p) => p.$('[data-av-loud]');
+    const saved = (p) => p.api.calls.filter((c) => c.url === '/api/account/playback').map((c) => c.body);
+    const out = {};
+    const open = async (loud, fail) => {
+      const p = await page({ tvs: [aTv({ play: aPlay({ audio: '61', audio_tracks: AUDIO }) })] });
+      p.api.kept = loud === undefined ? {} : { defaults: { audio_lang: null, subtitle_lang: null, reduce_loud: loud } };
+      p.api.loudFail = fail;
+      await p.open();
+      await p.openTracks();
+      await p.pass(50);
+      return p;
+    };
+    let p = await open(undefined);
+    out.absent = !sw(p);
+    p = await open(false);
+    out.initial = sw(p).getAttribute('aria-checked');
+    out.sub = sw(p).textContent;
+    await p.press('[data-av-loud]');
+    await p.pass(6500);
+    await p.openTracks();
+    await p.pass(50);
+    out.after = sw(p).getAttribute('aria-checked');
+    out.saved = saved(p);
+    p = await open(true);
+    out.stored = sw(p).getAttribute('aria-checked');
+    p = await open(false, true);
+    await p.press('[data-av-loud]');
+    await p.pass(800);
+    await p.openTracks();
+    await p.pass(50);
+    out.failed = { on: sw(p).getAttribute('aria-checked'), toasts: p.toasts, saved: saved(p) };
+    return out;
+  },
+  /* More of Reduce loud sounds: a Chromecast, another person's play, a paired TV starting again, quick presses. */
+  async tracksLoudMore() {
+    const sw = (p) => p.$('[data-av-loud]');
+    const saved = (p) => p.api.calls.filter((c) => c.url === '/api/account/playback').map((c) => c.body);
+    const defaults = (loud) => ({ defaults: { audio_lang: null, subtitle_lang: null, reduce_loud: loud } });
+    const open = async (page0, fail) => {
+      page0.api.kept = defaults(false);
+      page0.api.loudFail = fail;
+      await page0.open();
+      const asked = page0.reads().some((u) => /\/api\/watch\/tracks\//.test(u));
+      await page0.openTracks();
+      await page0.pass(50);
+      return Object.assign(page0, { asked });
+    };
+    const out = {};
+    const held = async (p) => { p.api.loudHold = []; };
+    const release = async (p) => { p.api.loudHold.splice(0).forEach((r) => r()); p.api.loudHold = null; await p.pass(600); };
+    let p = await open(await page({ tvs: [], cast: { now: aCast({ audio_id: '61', audio_tracks: AUDIO }) } }));
+    await held(p);
+    await p.press('[data-av-loud]');
+    await p.press('[data-av-loud]');
+    await release(p);
+    out.cast = { did: p.cast.did, saved: saved(p) };
+    p = await open(await page({ tvs: [aTv({ play: aPlay({ audio: '61', audio_tracks: AUDIO, mine: false }) })] }));
+    out.theirs = !sw(p);
+    p = await open(await page({ tvs: [aTv({ play: aPlay({ audio: '61', audio_tracks: AUDIO }) })] }));
+    out.askedBeforeSheet = p.asked;
+    await held(p);
+    await p.press('[data-av-loud]');
+    await p.pass(10);
+    out.starting = p.line();
+    await p.press('[data-av-loud]');
+    await release(p);
+    out.tv = { line: p.line(), saved: saved(p) };
+    p = await open(await page({ tvs: [aTv({ play: aPlay({ audio: '61', audio_tracks: AUDIO }) })] }), true);
+    await p.press('[data-av-loud]');
+    await p.pass(800);
+    await p.openTracks();
+    await p.pass(50);
+    out.failed = { on: sw(p).getAttribute('aria-checked'), toasts: p.toasts, saved: saved(p), line: p.line() };
+    return out;
   },
   /* Use my defaults, from the remote of a title with a choice kept for it. */
   async tracksDefaults() {
