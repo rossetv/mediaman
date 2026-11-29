@@ -4034,6 +4034,28 @@ Object.assign(PLAYER, {
   },
 });
 
+// Picked up after a restart that lost a change of its subtitles: the TV says so once the film plays,
+// and once only, though it starts playing again.
+scenarios.lostChange = async () => {
+  const t = tv({ kept: 'old' });
+  t.answers.poll = () => ready({ play: t.now });
+  t.now = film({ unchanged: 'subtitles' });
+  const sk = t.node('sk');
+  const written = [];
+  let shown = '';
+  Object.defineProperty(sk, 'innerHTML', { get: () => shown, set(v) { shown = v; written.push(v); } });
+  t.run();
+  await t.step(50);
+  const before = shown;
+  t.video.fire('loadedmetadata');
+  t.video.fire('playing');
+  await t.step(600);
+  const said = shown;
+  t.video.fire('playing');
+  await t.step(600);
+  return { before, shown: said, again: written.filter((w) => w.includes('changed')).length };
+};
+
 scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => {
   process.stdout.write(JSON.stringify(out));
 }, (e) => { console.error(e); process.exit(1); });
