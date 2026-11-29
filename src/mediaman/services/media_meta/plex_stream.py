@@ -946,6 +946,16 @@ class StreamManager:
                 raise self._gone(stream_id, user)
             return self._info(stream, stream.last_access)
 
+    def plays(self, user: str, rating_key: str) -> bool:
+        """Whether *user* has a stream of the item, or one on its way."""
+        item = (user, rating_key)
+        with self._lock:
+            return (
+                any(s.item == item for s in self._streams.values())
+                or any(i == item for i, _ in self._opening)
+                or any((s.user, s.rating_key) == item and not s.unwanted for s in self._starting)
+            )
+
     def allow(self, stream_id: str, user: str, allowed: Callable[[], bool]) -> None:
         """Have the reaper stop the stream once *allowed* says no; raises ``StreamGone``."""
         with self._lock:

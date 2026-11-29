@@ -2,7 +2,8 @@
 
 A ticket reads its own stream's playlist, segments and poster and nothing else. Whatever a ticket is
 refused for, the answer is the same 404 (429 once an address fails too often), so that a stranger
-learns nothing from it. Any origin may read the ticket routes, since a TV's player runs on its
+learns nothing from it. Only a good ticket whose stream is being started again after a restart is
+answered 503 meanwhile. Any origin may read the ticket routes, since a TV's player runs on its
 maker's; none may send credentials.
 """
 
@@ -10,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import sqlite3
 import threading
 from collections.abc import Callable, Coroutine
@@ -185,7 +187,13 @@ def _start(
     store = get_ticket_store()
     # A person's Cast is started again after a restart; a paired TV starts its own again.
     recipe = Recipe(body.rating_key, quality, started.audio, started.subtitle) if check else None
-    token = store.issue(stream_id, username, session_hash, live=stream_lives, recipe=recipe)
+    try:
+        token = store.issue(stream_id, username, session_hash, live=stream_lives, recipe=recipe)
+    except sqlite3.Error:
+        logger.warning("cast: a Cast could not be kept", exc_info=True)
+        with contextlib.suppress(StreamGone):
+            manager.end(stream_id, username)
+        return respond_err("unavailable", status=503)
     ticket = store.read(token)
     try:
         if ticket is None:
@@ -252,54 +260,105 @@ def _is_good(ticket: Ticket) -> bool:
 
 
 def _holds(token: str) -> bool:
-    """Whether the ticket *token* is still good, read again since a sign-in may have moved it."""
-    ticket = get_ticket_store().read(token)
-    return ticket is not None and _is_good(ticket)
+    """Whether the ticket *token* is still good, read again since a sign-in may have moved it.
+
+    One that is not is forgotten, so that a restart does not start its stream again.
+    """
+    store = get_ticket_store()
+    ticket = store.read(token)
+    if ticket is not None and _is_good(ticket):
+        return True
+    store.drop(token)
+    return False
 
 
-# One kept Cast is started again at a time, so that the TV's reads that come together after a
-# restart start one stream between them.
-_REVIVING = threading.Lock()
+# A kept Cast's title, as its user's, while its stream is started again, so that the TV's reads
+# that come together after a restart start one stream between them; and, after a start that
+# failed, when it may be tried again.
+_REVIVING: set[tuple[str, str]] = set()
+_RETRY_AT: dict[tuple[str, str], float] = {}
+_REVIVING_LOCK = threading.Lock()
+_RETRY_SECONDS = 10.0
 
 
-def _revived(request: Request, token: str) -> Ticket | None:
+def _revived(request: Request, token: str) -> Ticket | Response | None:
     """The ticket *token* of a Cast that played as mediaman restarted, its stream started again
     with the same title, quality and tracks; None where there is none to go on with.
 
     The TV reads its segments by their place in the title, so the new stream goes on from
-    wherever the TV is.
+    wherever the TV is. While the stream starts, or a little after a start that failed, the
+    answer is a 503 that says when to ask again, as a 404 may end the TV's play for good.
     """
     store = get_ticket_store()
     kept = store.kept(token)
     if kept is None:
-        return None
+        # Another read may have started it again meanwhile.
+        return store.read(token)
     ticket, recipe = kept
     if not _may_still_watch(get_db(), ticket):
         store.drop(token)
         return None
-    with _REVIVING:
-        held = store.read(token)
-        if held is not None:
-            return held
-        try:
-            stream_id = _start_again(request, ticket.user, recipe)
-        except (PlexError, TooManyStreams, TrackUnavailable, StreamGone, ValueError) as exc:
-            # Kept, so that the TV's next read tries again.
-            logger.warning(
-                "cast: a Cast could not start again after a restart (%s)", type(exc).__name__
-            )
+    title = (ticket.user, recipe.rating_key)
+    now = get_stream_manager().now()
+    with _REVIVING_LOCK:
+        wait = _RETRY_AT.get(title, now) - now
+        if title in _REVIVING or wait > 0:
+            return _busy(wait)
+        _RETRY_AT.pop(title, None)
+        _REVIVING.add(title)
+    try:
+        return _revive(request, token, ticket, recipe)
+    finally:
+        with _REVIVING_LOCK:
+            _REVIVING.discard(title)
+
+
+def _revive(
+    request: Request, token: str, ticket: Ticket, recipe: Recipe
+) -> Ticket | Response | None:
+    store = get_ticket_store()
+    manager = get_stream_manager()
+    held = store.read(token)
+    if held is not None:
+        return held
+    if manager.plays(ticket.user, recipe.rating_key):
+        # The person has played the title anew since, and that stream is the one to keep.
+        store.drop(token)
+        return None
+    try:
+        stream_id = _start_again(request, ticket.user, recipe)
+    except (PlexError, TooManyStreams, TrackUnavailable, StreamGone, ValueError) as exc:
+        # Kept, so that a read a little later tries again.
+        logger.warning(
+            "cast: a Cast could not start again after a restart (%s)", type(exc).__name__
+        )
+        now = manager.now()
+        with _REVIVING_LOCK:
+            for title, at in list(_RETRY_AT.items()):
+                if at <= now:
+                    del _RETRY_AT[title]
+            _RETRY_AT[(ticket.user, recipe.rating_key)] = now + _RETRY_SECONDS
+        return _busy(_RETRY_SECONDS)
+    if stream_id is None:
+        store.drop(token)
+        return None
+    held = replace(ticket, stream_id=stream_id)
+    try:
+        if not store.restore(token, held):
+            # Ended while it started: by a sign-out, or a new password.
+            manager.end(stream_id, ticket.user)
             return None
-        if stream_id is None:
-            store.drop(token)
-            return None
-        held = replace(ticket, stream_id=stream_id)
-        store.restore(token, held)
-        try:
-            get_stream_manager().allow(stream_id, ticket.user, partial(_holds, token))
-        except StreamGone:
-            return None
+        manager.allow(stream_id, ticket.user, partial(_holds, token))
+    except StreamGone:
+        return None
     logger.info("cast: a Cast goes on after a restart")
     return held
+
+
+def _busy(retry_after: float) -> Response:
+    response = _for_tv(respond_err("unavailable", status=503))
+    response.headers["Retry-After"] = str(max(1, math.ceil(retry_after)))
+    return response
 
 
 def _start_again(request: Request, user: str, recipe: Recipe) -> str | None:
@@ -335,6 +394,8 @@ def _read_ticket(request: Request, token: str) -> Ticket | Response:
     """The one way a ticket is read; the answer to give, where it may not be."""
     store = get_ticket_store()
     ticket = store.read(token) or _revived(request, token)
+    if isinstance(ticket, Response):
+        return ticket
     if ticket is not None and not _is_good(ticket):
         # A player's stream an AirPlay TV reads outlives its ticket: an old address ends nothing.
         if ticket.holds_stream or not store.expired(ticket):

@@ -389,6 +389,18 @@ def test_stopping_while_the_tv_is_lost_asks_nothing_of_a_session_that_is_gone() 
     assert _run("stopLost") == {"ended": [], "kept": False, "timers": 0}
 
 
+def test_stopping_a_lost_tv_still_tells_the_server_to_stop_its_stream() -> None:
+    stop = "/api/watch/stream/st1/stop"
+    assert _run("keeperLost") == {
+        "player": {"stops": [stop], "ended": []},
+        "keeper": {"stops": [stop], "ended": []},
+    }
+
+
+def test_a_record_saved_without_its_end_is_found_until_it_would_have_run_out() -> None:
+    assert _run("untilless") == {"fresh": "st1", "old": None}
+
+
 def test_a_tv_that_is_back_with_something_else_was_taken() -> None:
     assert _run("backToAnother") == ["taken"]
 

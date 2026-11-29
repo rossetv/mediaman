@@ -555,7 +555,10 @@ def stop_stream(
             _save(stream, username, final.position_s, final.played_s)
     with contextlib.suppress(StreamGone):
         manager.stop(stream_id, username)
-    get_ticket_store().drop_stream(stream_id, username)
+    # A Cast started again after a restart plays as a stream the page never knew.
+    for revived in get_ticket_store().drop_stream(stream_id, username):
+        with contextlib.suppress(StreamGone):
+            manager.stop(revived, username)
     return Response(status_code=204)
 
 

@@ -205,7 +205,8 @@
   function readRecord() {
     var rec = readStored(RECORD);
     var mine = rec && rec.account === account && typeof rec.stream === 'string';
-    return mine && now() < rec.until ? rec : null;
+    /* One saved without its end runs out as long after it was saved as any other. */
+    return mine && now() < (rec.until || rec.at + RECORD_MS) ? rec : null;
   }
 
   /* Another page that is open has it. */
@@ -779,12 +780,16 @@
     });
   }
 
-  /* End it on the TV. */
-  function finish(p) {
+  /* End it on the TV; `told` where the server has been told to stop it already. */
+  function finish(p, told) {
     if (p.done) return Promise.resolve();
     var ms = p.ms;
+    var lost = p.lost;
+    var at = body(p);
     drop(p);
-    endOn(p.session, ms, p.lost);
+    endOn(p.session, ms, lost);
+    /* A TV that is lost cannot be told to end: only the stream's end on the server stops it. */
+    if (lost !== null && !told) stopOnServer(p.stream.stream_id, at);
     changed();
     return Promise.resolve();
   }
@@ -1581,7 +1586,7 @@
       var at = body(p);
       /* Whether the end was saved is not known where the wait was taken over: it is told again. */
       var saved = p.wait && p.endSaved || stopOnServer(p.stream.stream_id, at);
-      finish(p);
+      finish(p, true);
       return saved.then(function (ok) { return { position_s: at.position_s, saved: ok }; });
     },
     holds: function (key) {
