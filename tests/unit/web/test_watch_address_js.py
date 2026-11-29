@@ -119,7 +119,7 @@ def test_a_second_close_during_the_first_is_made_after_it() -> None:
 
 def test_a_link_followed_in_the_page_opens_its_layer_and_closes_alone() -> None:
     out = _run("aFollowedLink")
-    assert out["opened"] == ["open storage storage-deleted pop"]
+    assert out["opened"] == ["open storage deleted pop"]
     assert out["closed"] == ["/watch?all=movies", "close storage replace"]
 
 
@@ -150,7 +150,7 @@ def test_addresses_that_work_today_are_read_and_kept_as_they_are() -> None:
         ],
         ["/watch#title=movie-1", "open title movie-1 start"],
         ["/watch?all=nothing"],
-        ["/watch#storage-scheduled", "open storage storage-scheduled start"],
+        ["/watch#storage-scheduled", "open storage scheduled start"],
     ]
     assert out["url"] == [
         "/watch?q=a+b#title=movie-1",

@@ -215,7 +215,7 @@ def _disk(svc: _Service) -> list[Finding]:
         out.append(Finding(f"{svc.id}:disk:{path}", line, needs_you=True))
     if out:
         line = f"mediaman holds its own searches in {svc.name} until there is more room."
-        out.append(Finding(f"{svc.id}:disk:paused", line))
+        out.append(Finding(f"{svc.id}:disk:paused", line, tried=True))
     return out
 
 

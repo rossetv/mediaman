@@ -76,7 +76,7 @@ function open(tab, opts = {}) {
   ['core/dom.js', 'watch/core.js', 'watch/address.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   const address = ctx.MMWatch.address;
   const keep = (keys) => (h) => { const q = keys.map((k) => h.params.get(k)).filter(Boolean).join(' '); return q || null; };
-  const names = { title: () => 'Heat', storage: (v) => (v === 'storage-scheduled' ? 'Scheduled' : 'Storage'), grid: () => null };
+  const names = { title: () => 'Heat', storage: (v) => (v === 'scheduled' ? 'Scheduled' : 'Storage'), grid: () => null };
   const add = (name, depth, params, hash, read) => address.layer({ name, depth, params, hash, read, heading: names[name],
     open: (v, how) => { log.push('open ' + name + ' ' + v + ' ' + how); if (opts.fails === name) throw new Error('bad'); if (opts.onOpen) opts.onOpen(name, v, api); return opts.placed === name ? (scroll(opts.placeAt || 0), true) : undefined; },
     close: (how) => { log.push('close ' + name + ' ' + how); if (opts.fails === name) throw new Error('bad'); return opts.placed === name ? (scroll(opts.placeAt || 0), true) : undefined; } });
@@ -84,7 +84,7 @@ function open(tab, opts = {}) {
   // Declared out of order on purpose: the depth decides.
   add('trailer', 60, [], false, (h) => (h.entry === 'trailer' && title(h) ? 'on' : null));
   add('title', 50, [], true, title);
-  add('storage', 40, [], true, (h) => { const m = /^storage(-scheduled|-deleted)?$/.exec(h.hash); return m ? h.hash : null; });
+  add('storage', 40, [], true, (h) => { const m = /^storage(?:-(scheduled|deleted|activity))?$/.exec(h.hash); return m ? m[1] || 'storage' : null; });
   add('search', 30, ['q'], false, (h) => (h.params.get('view') === 'list' ? null : h.params.get('q') || null));
   add('explore', 20, ['genre', 'person', 'type', 'decade'], false, keep(['genre', 'person', 'type', 'decade']));
   add('grid', 10, ['all', 'sort'], false, (h) => (['movies', 'tv'].includes(h.params.get('all')) ? keep(['all', 'sort'])(h) : null));
