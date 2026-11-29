@@ -77,12 +77,26 @@ def test_a_click_in_the_tips_first_moments_leaves_it_up_to_be_read() -> None:
     assert out["shown"] == 1 and out["left"] == 1
 
 
-def test_a_card_a_pointer_focuses_moves_its_row_only_once_part_of_it_lies_off_the_stage() -> None:
-    out = _run("rowEdge")
-    assert out["whole"] == "" and out["errors"] == []
-    # The seventh card ends at 1848 of the 1728 the stage shows: the row slides 120, no more.
-    assert out["cut"]["x"] == "translateX(-120px)"
-    assert out["back"] == "translateX(0px)"
+@pytest.mark.parametrize("where", ["home", "title", "tabs"])
+@pytest.mark.parametrize("how", ["still", "drift"])
+def test_a_pointer_held_over_a_card_cut_at_a_rows_end_moves_neither_the_focus_nor_the_row(
+    where, how
+) -> None:
+    out = _run("heldAtEdge", f"{where}:{how}")
+    assert out["cut"] == [True, True] and out["errors"] == []
+    for end in ("right", "left"):
+        assert out[end]["focus"] == [out[end]["was"]], end
+        assert out[end]["xs"] == [out["start"]], end
+
+
+@pytest.mark.parametrize("where", ["home", "title", "tabs"])
+def test_a_drifting_pointer_over_a_card_an_arrow_paged_under_it_leaves_the_focus_where_it_is(
+    where,
+) -> None:
+    out = _run("heldAtEdge", f"{where}:paged")
+    assert out["errors"] == []
+    for end in ("right", "left"):
+        assert out[end]["focus"] == [out[end]["was"]], end
 
 
 def test_an_arrow_key_puts_the_tip_away() -> None:

@@ -394,7 +394,7 @@
 
   /* ── the pointer ── */
 
-  var pointedAt = '', stillTimer = null, wheelAt = 0, pointing = false;
+  var pointedAt = '', pointedFrom = null, pointedOver = null, stillTimer = null, wheelAt = 0, pointing = false;
   var aimed = null, aimTimer = null, tipNode = null, tipTimer = null, tipAt = 0;
 
   function pointer(want) {
@@ -412,8 +412,9 @@
     // a browser tells of, where the pointer merely is as the page loads.
     var at = e.clientX + ' ' + e.clientY;
     if (at === pointedAt) return;
-    var moved = pointedAt !== '';
+    var moved = pointedAt !== '', was = pointing, from = pointedFrom;
     pointedAt = at;
+    pointedFrom = [e.clientX, e.clientY];
     stirred();
     if (moved) pointer(true);
     root.classList.remove('tv-still');
@@ -423,8 +424,12 @@
       // A pointer hidden at the top or foot no longer scrolls the screen.
       if (aimed === upward || aimed === downward) aim(null);
     }, STILL_MS);
-    var item = TV.focus.under(e.target);
-    if (item) TV.focus.to(item, 'pointer');
+    var item = TV.focus.under(e.target), before = pointedOver;
+    pointedOver = item;
+    // A motion remote drifts all the time: only a move from one focusable onto another moves the
+    // focus, not a drift over what has slid under the pointer since (a row paged, a page scrolled).
+    var slid = from && document.elementFromPoint && TV.focus.under(document.elementFromPoint(from[0], from[1])) === item;
+    if (item && (!was || (item !== before && !slid))) TV.focus.to(item, 'pointer');
     aim(pointing ? pagerOf(e.target) || edgeOf(e.clientY) : null);
   }
 

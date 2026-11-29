@@ -86,21 +86,15 @@
     this.node.className = y < 0 ? 'tvt-page is-deep' : 'tvt-page';
   };
 
-  /* The focused card at the second place of its row; under a pointer, a card cut off moves its row
-     just far enough to show it. */
+  /* The focused card or tab at the second place of its row; under a pointer the row stays still,
+     even for one cut off at an end: a row moved there would bring the next one under the pointer. */
   function slide(track, item, how) {
-    var cards = track.children, x = track.mmPager ? -track.mmPager.x : track.mmX || 0;
-    var left = item.offsetLeft || 0, width = item.offsetWidth || 0;
-    if (how === 'pointer') {
-      // Only as far as shows the card whole, so a pointer lying still cannot walk the row.
-      if (left + x < 0) track.mmPager.shift(left);
-      else if (left + width + x > EDGE) track.mmPager.shift(left + width - EDGE);
-      return;
-    }
+    if (how === 'pointer') return;
+    var cards = track.children, left = item.offsetLeft || 0;
     var slot = cards.length > 1 ? (cards[1].offsetLeft || 0) - (cards[0].offsetLeft || 0) : 0;
     var last = cards[cards.length - 1];
     var most = Math.max(0, (last.offsetLeft || 0) + (last.offsetWidth || 0) - EDGE);
-    x = -Math.min(most, Math.max(0, left - slot));
+    var x = -Math.min(most, Math.max(0, left - slot));
     if (track.mmPager) { track.mmPager.shift(-x); return; }
     if (x === (track.mmX || 0)) return;
     track.mmX = x;
