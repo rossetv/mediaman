@@ -83,6 +83,7 @@ from mediaman.web.routes.watch.stream_api import (
     _scanned_library_ids,
     _StreamRoute,
     plex_failure,
+    previous_of,
 )
 from mediaman.web.routes.watch.tracks_api import _Choice as _TrackChoice
 from mediaman.web.routes.watch.tracks_api import set_tracks
@@ -202,6 +203,9 @@ class _PlayOn(_Body):
     confirm: bool = False
     #: The play that must still be on the TV for this to start: an Undo of a step names that step's play.
     over: _PlayId | None = None
+    #: The play that must be the last to have ended on the TV, nothing having started since: an
+    #: Undo of a Stop names the play stopped.
+    after: _PlayId | None = None
 
 
 class _Command(_Body):
@@ -827,22 +831,6 @@ def _following(plex: PlexWatch, rating_key: str) -> tuple[Any, dict[str, Any] | 
     }
 
 
-def _preceding(plex: PlexWatch, rating_key: str) -> dict[str, Any] | None:
-    """The episode before, where Plex can say."""
-    try:
-        episode = plex.previous_episode(rating_key)
-    except PlexError:
-        return None
-    if episode is None:
-        return None
-    return {
-        "rating_key": episode.rating_key,
-        "season": episode.season_index,
-        "episode": episode.index,
-        "title": episode.title,
-    }
-
-
 def _look_up_next(plex: PlexWatch, key: str, play: Play) -> Future[None]:
     """Find what follows, for the play to learn."""
 
@@ -852,12 +840,12 @@ def _look_up_next(plex: PlexWatch, key: str, play: Play) -> Future[None]:
     return _LOOKUPS.submit(look)
 
 
-def _look_up_previous(plex: PlexWatch, key: str, play: Play) -> None:
+def _look_up_previous(plex: PlexWatch, key: str, play: Play, item: PlexItem) -> None:
     """Find the episode before, for the play to learn; apart, so a wait for what follows is not
     held up by it."""
 
     def look() -> None:
-        get_players().set_previous(key, play.id, _preceding(plex, play.rating_key))
+        get_players().set_previous(key, play.id, previous_of(plex, item))
 
     _LOOKUPS.submit(look)
 
@@ -871,6 +859,7 @@ def _start_on(
     start_s: float | None = None,
     asked_s: float = 0,
     over: str | None = None,
+    after: str | None = None,
     by_itself: bool = False,
     paused: bool = False,
     renewed: bool = False,
@@ -882,7 +871,8 @@ def _start_on(
 ) -> int | Response:
     """Play a title on the TV, as its owner's stream; the command's id, or the refusal.
 
-    *start_s* None goes on from the saved place. With *over* it starts only while that plays.
+    *start_s* None goes on from the saved place. With *over* it starts only while that plays, and
+    with *after* only while that is the last play to have ended, with nothing started since.
     *asked_by* is the session that asks, where one does, and nothing starts once it has ended.
     """
     user, user_id, key = held.owner, held.owner_id, held.token_hash
@@ -900,6 +890,7 @@ def _start_on(
     begun: list[Play] = []
     command: list[int] = []
     plex: list[PlexWatch] = []
+    items: list[PlexItem] = []
 
     def go(manager: StreamManager, began: float) -> Response:
         conn = get_db()
@@ -908,6 +899,7 @@ def _start_on(
             item = plex[0].get_item(rating_key, marks=True)
         except PlexError as exc:
             return plex_failure(exc)
+        items[:] = [item]
         if item.type not in ("movie", "episode") or not is_in_libraries(
             item, _scanned_library_ids(conn)
         ):
@@ -936,7 +928,9 @@ def _start_on(
             unchanged=unchanged,
         )
         was = _played_before(conn, key, over, rating_key, players)
-        command.append(players.begin(key, play, over=over, by_itself=by_itself, pressed=pressed))
+        command.append(
+            players.begin(key, play, over=over, after=after, by_itself=by_itself, pressed=pressed)
+        )
         begun.append(play)
         state = _resume_state(players, play)
         repo.set_resume_play(conn, key, play.id, state if was is None else {**state, "was": was})
@@ -969,7 +963,7 @@ def _start_on(
         return answer
     if begun[0].next_state == "unknown":
         _look_up_next(plex[0], key, begun[0])
-        _look_up_previous(plex[0], key, begun[0])
+        _look_up_previous(plex[0], key, begun[0], items[0])
     return command[0]
 
 
@@ -1545,6 +1539,7 @@ def play_on_tv(request: Request, tv_id: _TvId, body: _PlayBody, username: _Usern
         start_s=_not_behind_saved(held, username, body.rating_key, body.position_s),
         asked_s=body.asked_s,
         over=body.over,
+        after=body.after,
         asked_by=session_hash,
         asker=username,
     )

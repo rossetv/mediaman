@@ -91,6 +91,7 @@
     tv_off: 'The TV isn’t answering. Check it still shows mediaman.',
     in_use: 'Someone else is watching on that TV.',
     stale: 'Something else plays on the TV now.',
+    stale_after: 'Something else has played on the TV since.',
     not_playing: 'Nothing is playing on the TV now.',
     no_next: 'There is no next episode.',
     too_many_streams: 'You’re watching on three screens, the most at once. Stop one, then try again.',
@@ -811,18 +812,23 @@
   }
 
   /* What was left plays again where it was, {id, key, at, p}, on the TV it played on; with *over*,
-     only while that play is still the one on it. */
-  function giveBack(was, over) {
+     only while that play is still the one on it, and with *after*, only while nothing has started
+     on it since that play ended. */
+  function giveBack(was, over, after) {
     var at = now();
     var body = playBody(was.p, was.key, was.at);
     if (over) body.over = over;
+    if (after) body.after = after;
     MM.api.post(LIST + '/' + encodeURIComponent(was.id) + '/play', body).then(function (data) {
       if (!data.tv) return;
       if (!tv || tv.id !== was.id) { tv = null; heardAt = 0; gone = null; }
       hear(data.tv, at);
       render();
       tick();
-    }, refuse);
+    }, function (err) {
+      // An undo of a stop that finds the TV used since: nothing may be playing now.
+      refuse(after && err.error === 'stale' ? { error: 'stale_after' } : err);
+    });
   }
 
   function stop(then) {
@@ -837,7 +843,7 @@
       if (then) { then(last || p); return; }
       // Only one's own, on a paired TV, is offered back: a Chromecast has let go of its session.
       var back = !was.ended && was.id !== CAST && p.mine !== false
-        ? function () { giveBack({ id: was.id, key: p.rating_key, at: last && last.position_s != null ? last.position_s : was.at, p: p }); }
+        ? function () { giveBack({ id: was.id, key: p.rating_key, at: last && last.position_s != null ? last.position_s : was.at, p: p }, null, p.play_id); }
         : null;
       sayClosing(was.ended ? 'Nothing plays on ' + was.name + ' now.' : place_kept('Stopped.', last, p.mine === false ? p.by : null), back);
       render();
