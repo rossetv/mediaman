@@ -297,3 +297,15 @@ def test_back_while_the_pane_holds_it_is_taken_back_and_made_again_only_when_let
 
 def test_closing_the_pane_steps_back_past_it_without_asking_it() -> None:
     assert _run("paneClosesWithoutAsking") == {"at": "/", "log": ["close pane pop"]}
+
+
+def test_the_tab_names_what_is_open_and_goes_back_to_the_pages_own_title_when_it_closes() -> None:
+    assert _run("theTabNamesWhatIsOpenAndRestoresItsOwnTitle")["seen"] == [
+        "Watch \u00b7 Mediaman",
+        "Watch \u00b7 Mediaman",  # a view with no heading of its own
+        "Heat \u00b7 Mediaman",
+        "Watch \u00b7 Mediaman",  # Back from the title
+        "Watch \u00b7 Mediaman",
+        "Scheduled \u00b7 Mediaman",
+        "Watch \u00b7 Mediaman",
+    ]

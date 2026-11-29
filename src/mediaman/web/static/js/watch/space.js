@@ -488,6 +488,7 @@
     name: 'storage',
     depth: 40,
     hash: true,
+    heading: function (name) { return { scheduled: 'Scheduled', deleted: 'Deleted', activity: 'Activity' }[name] || 'Storage'; },
     read: function (here) {
       var m = /^storage(?:-(scheduled|deleted|activity))?$/.exec(here.hash);
       return m && (!m[1] || panes[m[1]]) ? m[1] || 'storage' : null;

@@ -555,6 +555,7 @@
     stage().rise(f.facts, 60);
     stage().rise(filters, 80);
     open = mine;
+    address.retitle();
     mine.list = watch.grid.list(f.host, {
       title: name, cards: [], next: 1, fetchPage: patient(mine, pages(Object.assign({}, filter))), empty: NO_FIT, say: say.grid
     });
@@ -853,6 +854,7 @@
         var was = f.facts.textContent;
         f.node.classList.remove('is-unknown');
         f.title.textContent = p.name;
+        address.retitle();
         f.facts.textContent = [p.job, reply.total && reply.in_library + ' in your library, ' + more + ' more'].filter(Boolean).join(' · ');
         if (f.facts.textContent !== was) fadeIn(f.facts);
       });
@@ -962,6 +964,7 @@
     stage().grow(photo, from);
     stage().rise(f.text, 60);
     open = mine;
+    address.retitle();
     // Who they are comes with the first page of their titles, which may start below the fold: it is asked for at once.
     var told = null;
     var earlyFailed = false;
@@ -1005,6 +1008,7 @@
   address.layer({
     name: 'explore',
     depth: 20,
+    heading: function () { return open && stage().title.textContent; },
     params: ['genre', 'type', 'sort', 'where', 'decade', 'person'],
     read: function (here) {
       var at = readAddress(here.params);
