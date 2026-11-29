@@ -15,6 +15,7 @@ from fastapi.routing import APIRoute
 from mediaman.services.infra import disk_cache
 from mediaman.services.media_meta.plex_watch import PlexWatch
 from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.tv import players
 from mediaman.web.auth import tv_viewer
 from mediaman.web.auth.reauth import grant_recent_reauth
 from mediaman.web.middleware.csrf import _csrf_route_is_exempt
@@ -30,13 +31,16 @@ from tests.unit.web.test_cast import PLEX_URL, TOKEN
 from tests.unit.web.test_tv import (  # noqa: F401
     EPISODE,
     MOVIE,
+    Killed,
     Tv,
     _command,
     _play,
     _restart,
+    _resume,
     _still_showing,
     _tv_of,
     clock,
+    kill_as_plex_decides,
     lookups,
     person,
     plex,
@@ -381,6 +385,74 @@ def test_try_again_after_a_refused_audio_that_could_not_go_back_plays_the_audio_
     assert track_choices.get_choice(conn, "amy", "101") is None
 
 
+@pytest.mark.parametrize("told", ["ticket of the change", "old play still showing"])
+def test_a_restart_during_an_audio_change_goes_on_with_the_audio_that_played(
+    tv, home, plex, monkeypatch, clock, told
+):
+    tv.post("play", {"rating_key": "101"})
+    old = tv.poll("playing", 70)["play"]["play_id"]
+    killing = kill_as_plex_decides(monkeypatch, plex, clock, tv)
+    with pytest.raises(Killed):
+        tv.post("tracks", {"play_id": old, "audio": "22"})
+    if told == "ticket of the change":
+        assert tv.poll()["play"] is None
+        assert _resume(tv, killing["answer"]["resume"], position_s=75).status_code == 200
+        play = tv.poll()["play"]
+    else:
+        play = _still_showing(tv, old, position_s=75)["play"]
+    assert (play["start_s"], play["audio"]) == (75, "21")
+    assert plex.decision()["audioStreamID"] == "21"
+
+
+def test_a_change_that_started_is_what_a_later_restart_goes_on_with(
+    tv, home, plex, monkeypatch, clock
+):
+    tv.post("play", {"rating_key": "101", "audio": "21"})
+    play_id = tv.poll("playing", 70)["play"]["play_id"]
+    assert tv.post("tracks", {"play_id": play_id, "audio": "22"}).status_code == 200
+    # Before the TV has polled since.
+    changed = players.get_players().current(tv_routes.hash_token(tv.token)).id
+    _restart(monkeypatch, plex, clock)
+    assert _still_showing(tv, changed, position_s=85)["play"]["audio"] == "22"
+
+
+def test_a_restart_whose_tracks_plex_now_refuses_goes_on_with_the_persons_usual_ones(
+    tv, home, plex, monkeypatch, clock, caplog
+):
+    caplog.set_level(logging.INFO, logger=tv_routes.__name__)
+    tv.post("play", {"rating_key": "101", "audio": "22"})
+    ticket = tv.poll("playing", 900)["resume"]
+    _restart(monkeypatch, plex, clock)
+    plex.knows_tracks = False
+    tv.poll()
+    assert _resume(tv, ticket, position_s=905).status_code == 200
+    play = tv.poll()["play"]
+    assert (play["state"], play["start_s"], play["audio"]) == ("loading", 905, "21")
+    assert "Plex refused the tracks it played in" in caplog.text
+
+
+def test_a_server_resume_whose_tracks_plex_now_refuses_goes_on_with_the_usual_ones(
+    tv, home, plex, monkeypatch, clock
+):
+    tv.post("play", {"rating_key": "101", "audio": "22"})
+    lost = tv.poll("playing", 900)["play"]["play_id"]
+    _restart(monkeypatch, plex, clock)
+    plex.knows_tracks = False
+    play = _still_showing(tv, lost, position_s=905)["play"]
+    assert (play["state"], play["audio"]) == ("loading", "21")
+
+
+def test_try_again_after_tracks_plex_refused_plays_the_persons_usual_ones(tv, home, plex):
+    tv.post("play", {"rating_key": "101", "audio": "22"})
+    tv.poll("playing", 70)
+    plex.knows_tracks = False
+    assert tv.ask("again").status_code == 409
+    assert tv.poll()["play"]["error"] == "track_unavailable"
+    assert tv.ask("again").status_code == 200
+    play = tv.poll()["play"]
+    assert (play["state"], play["start_s"], play["audio"]) == ("loading", 70, "21")
+
+
 def test_a_phones_subtitles_keep_the_audio_picked_on_the_tv_for_someone_elses_play(
     tv, home, bob, plex
 ):
@@ -402,6 +474,17 @@ def test_a_phones_audio_change_which_asks_for_the_subtitles_that_play_plays_the_
     tv.poll("playing", 80)
     assert _command(bob, home, "subtitles", subtitle=None).status_code == 200
     assert tv.poll()["play"]["audio"] == "21"
+
+
+def test_a_phone_can_name_the_audio_to_change_to_and_the_subtitles_are_its_persons(
+    tv, home, amy, plex
+):
+    tv.post("play", {"rating_key": "101", "subtitle": "31"})
+    tv.poll("playing", 70)
+    assert _command(amy, home, "subtitles", subtitle=None, audio="22").status_code == 200
+    play = tv.poll()["play"]
+    assert (play["start_s"], play["audio"], plex.decision()["audioStreamID"]) == (70, "22", "22")
+    assert plex.decision().get("subtitleStreamID") != "31"
 
 
 def test_the_next_episode_does_not_ask_for_the_lasts_audio_track(tv, home, plex):
@@ -531,6 +614,17 @@ def test_a_pictures_address_dies_as_the_tv_is_paired_anew(tv, home, app, amy):
     url = _img(tv, app, "plex", "101")
     assert amy.delete(f"/api/tvs/{home}?everyone=0").status_code == 200
     tv.post("unpair")
+    assert tv.client.get(url).json()["error"] == "not_found"
+
+
+def test_a_pictures_address_dies_as_the_person_chosen_on_the_tv_leaves_it(
+    tv, home, app, amy, monkeypatch
+):
+    monkeypatch.setattr(PlexWatch, "fetch_image", lambda self, path: (b"jpeg", "image/jpeg"))
+    monkeypatch.setattr(PlexWatch, "get_item", _with_thumb(PlexWatch.get_item))
+    url = _img(tv, app, "plex", "101")
+    assert tv.client.get(url).status_code == 200
+    assert amy.delete(f"/api/tvs/{home}?everyone=0").status_code == 200
     assert tv.client.get(url).json()["error"] == "not_found"
 
 

@@ -14,6 +14,7 @@ import json
 import logging
 import re
 import secrets
+import sqlite3
 import threading
 from collections.abc import Callable, Coroutine, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -219,6 +220,8 @@ class _Command(_Body):
     muted: bool | None = None
     quality: TvQuality | None = None
     subtitle: _Subtitle | None = None
+    #: Of ``subtitles``: the audio to play, which the phone keeps for the title once it plays.
+    audio: Annotated[str, Field(pattern=r"^[0-9]{1,18}$")] | None = None
 
 
 def _read[B: _Body](model: type[B]) -> Callable[[Request], Coroutine[Any, Any, B]]:
@@ -406,7 +409,8 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
     if play is None and report is not None and _server_resume(request, held, report):
         play, commands = players.poll(key, ack=body.ack, active=False, report=None)
     noted = players.due_note(key)
-    if noted is not None:
+    # A change still starting keeps, in its record, the tracks that last played.
+    if noted is not None and noted.stream_id is not None:
         repo.note_resume(get_db(), key, noted.id, _resume_state(players, noted))
     searching, typed = players.search(key)
     waits = "playing" if play is not None else "searching" if searching else "idle"
@@ -498,14 +502,46 @@ def _resume_state(players: Players, play: Play) -> dict[str, Any]:
 
 def _resumed_choice(state: dict[str, Any]) -> Choice:
     """The tracks and quality a play kept for a restart was asked in; a state from before the
-    audio was kept plays the person's choice for it."""
-    audio = state.get("audio")
+    audio was kept plays the person's choice for it. A change that had not started yet goes on
+    with what played before it."""
+    was = state.get("was")
+    asked = was if isinstance(was, dict) else state
+    audio, subtitle = asked.get("audio"), asked.get("subtitle")
     return Choice(
-        quality=str(state.get("quality") or "auto"),
-        subtitle=state.get("subtitle"),
+        quality=str(asked.get("quality") or "auto"),
+        subtitle=subtitle if isinstance(subtitle, str) else None,
         autoplay=bool(state.get("autoplay", True)),
         audio=audio if isinstance(audio, str) and audio.isdigit() else None,
     )
+
+
+def _stands_for(state: dict[str, Any] | None, play_id: str | None) -> bool:
+    """Whether the TV's resume record is that of *play_id*: the play it names, or the one a change
+    still starting took the place of."""
+    if state is None or not isinstance(play_id, str):
+        return False
+    was = state.get("was")
+    return state.get("play_id") == play_id or (
+        isinstance(was, dict) and was.get("play_id") == play_id
+    )
+
+
+def _usual(choice: Choice) -> Choice:
+    """*choice* with its person's own tracks for the title."""
+    return replace(choice, audio=None, subtitle=None)
+
+
+def _start_resumed(
+    request: Request, held: repo.Tv, rating_key: str, choice: Choice, **how: Any
+) -> int | Response:
+    """Start again what played; where Plex refuses its tracks, once more with its person's usual
+    ones, so that a restart never leaves the TV on a track it cannot play."""
+    done = _start_on(request, held, rating_key, choice, **how)
+    usual = _usual(choice)
+    if isinstance(done, Response) and usual != choice and _error_of(done) == "track_unavailable":
+        logger.info("tv %d: Plex refused the tracks it played in; it goes on in the usual", held.id)
+        done = _start_on(request, held, rating_key, usual, **how)
+    return done
 
 
 def _resumed_via(state: dict[str, Any]) -> str:
@@ -531,7 +567,7 @@ def _server_resume(request: Request, held: repo.Tv, report: Report) -> bool:
     """
     key, conn, players = held.token_hash or "", get_db(), get_players()
     state = repo.resume_state(conn, key)
-    if state is None or state["play_id"] != report.play_id:
+    if state is None or not _stands_for(state, report.play_id):
         return False
     user, user_id, rating_key = state.get("user"), state.get("user_id"), state.get("rating_key")
     if not (isinstance(user, str) and isinstance(rating_key, str)):
@@ -559,7 +595,7 @@ def _server_resume(request: Request, held: repo.Tv, report: Report) -> bool:
     start_s = min(report.position_s, place + _RESUME_AHEAD_S) if report.position_s else place
     logger.info("tv %d: server resume of %s at %.0fs for %s", held.id, rating_key, start_s, user)
     choice = _resumed_choice(state)
-    done = _start_on(
+    done = _start_resumed(
         request,
         replace(held, owner=user, owner_id=user_id),
         rating_key,
@@ -595,16 +631,13 @@ def _resume(request: Request, held: repo.Tv, body: _Ask) -> int | Response:
         logger.info("tv: a pick-up was refused: no good ticket for this TV")
         return _refusal(NotPlaying())
     why = None
+    kept = repo.resume_state(conn, key)
+    latest = _stands_for(kept, state.get("play_id"))
+    if latest and kept is not None and "was" in kept:
+        state["was"] = kept["was"]
     if find_user_id(conn, user) != user_id or not repo.is_paired(conn, key, user):
         why = "its person is no longer paired"
-    elif not get_players().may_resume(
-        key,
-        str(state.get("boot")),
-        user,
-        rating_key,
-        latest=isinstance(state.get("play_id"), str)
-        and state.get("play_id") == repo.resume_play(conn, key),
-    ):
+    elif not get_players().may_resume(key, str(state.get("boot")), user, rating_key, latest=latest):
         why = "something else has played since"
     elif not get_players().claim_resume(key, str(state.get("play_id"))):
         why = "it is starting again already"
@@ -617,7 +650,7 @@ def _resume(request: Request, held: repo.Tv, body: _Ask) -> int | Response:
     start_s = body.position_s
     if start_s is not None:
         start_s = min(start_s, float(state.get("place") or 0) + _RESUME_AHEAD_S)
-    done = _start_on(
+    done = _start_resumed(
         request,
         replace(held, owner=user, owner_id=user_id),
         rating_key,
@@ -821,9 +854,11 @@ def _start_on(
             reduce_loud=track_choices.reduces_loud(conn, user),
             via=via,
         )
+        was = _played_before(conn, key, over, rating_key)
         command.append(players.begin(key, play, over=over, by_itself=by_itself, pressed=pressed))
         begun.append(play)
-        repo.set_resume_play(conn, key, play.id, _resume_state(players, play))
+        state = _resume_state(players, play)
+        repo.set_resume_play(conn, key, play.id, state if was is None else {**state, "was": was})
         # Not before: signing out everywhere ends what has begun by then.
         if asked_by is not None and not repo.has_session(conn, asker or user, asked_by):
             with contextlib.suppress(NotPlaying, Stale):
@@ -834,6 +869,9 @@ def _start_on(
         answer = _start_cast(request, body, user, key, manager, began)
         if answer.status_code == 200:
             answer = _take_stream(answer, manager, held, play)
+        if answer.status_code == 200 and was is not None:
+            # Up: a restart from now on goes on with the change.
+            repo.note_resume(conn, key, play.id, _resume_state(players, play))
         return answer
 
     answer: Response | None = None
@@ -851,6 +889,23 @@ def _start_on(
     if begun[0].next_state == "unknown":
         _look_up_next(plex[0], key, begun[0])
     return command[0]
+
+
+def _played_before(
+    conn: sqlite3.Connection, key: str, over: str | None, rating_key: str
+) -> dict[str, Any] | None:
+    """The tracks and quality of the play of the same title that a change takes the place of, as
+    its resume record keeps them: what a restart goes on with until the change has started, since
+    Plex may yet refuse it."""
+    state = repo.resume_state(conn, key)
+    if over is None or state is None or state.get("rating_key") != rating_key:
+        return None
+    if not _stands_for(state, over):
+        return None
+    was = state.get("was")
+    if isinstance(was, dict):
+        return was
+    return {"play_id": over, **{name: state.get(name) for name in ("quality", "subtitle", "audio")}}
 
 
 def _error_of(answer: Response) -> str:
@@ -941,11 +996,15 @@ def _carry_on(
     if over and what == "restart":
         return _refusal(NotPlaying())
     renewed = what == "again" and paused
+    choice = change(play.choice)
+    if what == "again" and play.state == "failed" and play.error == "track_unavailable":
+        # Asked again, Plex would refuse the same tracks: the person's usual ones play.
+        choice = _usual(choice)
     return _start_on(
         request,
         held,
         play.rating_key,
-        change(play.choice),
+        choice,
         start_s=0 if over else play.position_s,
         # What nobody pressed must not take the title from where it was asked for since.
         asked_s=0 if pressed else players.now() - play.asked,
@@ -1467,11 +1526,16 @@ def _run(
         # An explicit null clears the TV's own choice, so the person's stored one plays again.
         if "subtitle" not in body.model_fields_set:
             return missing
+        audio = body.audio
         return _change_play(
             request,
             held,
             body.play_id,
-            lambda play: _phone_subtitles(play, body.subtitle),
+            lambda play: (
+                _phone_subtitles(play, body.subtitle)
+                if audio is None
+                else replace(play.choice, subtitle=body.subtitle, audio=audio)
+            ),
             asked_by=asked_by,
             asker=asker,
         )
@@ -1773,7 +1837,10 @@ def _img_tv(tv_id: int, kind: str, ref: str, k: str, secret_key: str) -> repo.Tv
     if held is None or held.token_hash is None:
         return None
     wanted = tv_viewer.img_key(secret_key, held.token_hash, kind, ref)
-    return held if hmac.compare_digest(k.encode(), wanted.encode()) else None
+    if not hmac.compare_digest(k.encode(), wanted.encode()):
+        return None
+    # Addresses are given to the person chosen on the TV: none is served once they have left it.
+    return held if repo.viewer(get_db(), held.id) is not None else None
 
 
 _IMG_CACHE = "private, max-age=86400"

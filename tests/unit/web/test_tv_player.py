@@ -203,3 +203,30 @@ def test_unpairing_from_the_app_goes_straight_to_the_unpaired_screen() -> None:
     # The remote-only screen the app covered is not left to fade out over the next one.
     assert out["leaving"] == ""
     assert out["said"].startswith("mediaman This TV was unpaired")
+
+
+def test_tracks_plex_refused_are_answered_with_the_usual_ones_not_a_try_again() -> None:
+    out = _run("usualTracks")
+    assert out["buttons"] == ["Play with my usual tracks", "Back"]
+    assert "Try again" not in out["said"]
+    assert out["asked"] == ["again"]
+
+
+@pytest.mark.parametrize("card", ["next", "still"])
+def test_play_on_the_next_episode_or_still_watching_card_is_its_first_answer(card: str) -> None:
+    assert _run("playKeyOn", card) == {"play": ["next"], "both": ["next"]}
+
+
+def test_a_column_the_focus_leaves_shows_its_ticked_option_again() -> None:
+    out = _run("columnLeft")
+    assert out["down"][1] != ""
+    assert out["left"][1] == ""
+
+
+def test_a_track_plex_gives_no_name_is_named_in_its_own_language_as_plex_names_others() -> None:
+    names = _run("unnamed")
+    assert any("Deutsch" in o for o in names) and not any("German" in o for o in names)
+
+
+def test_a_file_that_listens_after_the_first_poll_is_given_it_at_once() -> None:
+    assert _run("lateListener") == ["Living room"]
