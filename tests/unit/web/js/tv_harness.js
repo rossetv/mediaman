@@ -3913,6 +3913,38 @@ Object.assign(PLAYER, {
     t.press(DOWN);
     return t.panel().querySelectorAll('.tk-view').map((v) => v.scrollTop);
   },
+  // A pointer held over the fifth option a long subtitle list shows, for 30 s, lying still or
+  // drifting a pixel or three: what is under it is found from where the list lies at each moment,
+  // as a browser finds it. A click there, refused, leaves it where it is too.
+  async pickerHeld(how) {
+    const subtitle_tracks = Array.from({ length: 12 }, (_, i) => ({ id: String(40 + i), label: 'Language ' + i, selected: false }));
+    const t = await panelOpen({ subtitle_tracks });
+    const box = t.panel(), list = box.querySelectorAll('.tk-list')[1], options = list.children;
+    const shift = () => -Number((list.style.transform.match(/-?[\d.]+/) || [0])[0]);
+    // The view's top at 300; an option is 96 px tall, 104 with the space under it.
+    const hit = (y) => {
+      const r = Math.floor((y - 300 + shift()) / 104);
+      return y - 300 + shift() - r * 104 < 96 ? options[r] || list : list;
+    };
+    const move = (y) => box.onmousemove({ target: hit(y), clientX: 1200 + (y % 3), clientY: y });
+    const lit = () => options.findIndex((o) => / f( |$)/.test(o.className));
+    move(350);
+    const y = 300 + 4 * 104 + 40;
+    move(y);
+    if (how === 'click') {
+      t.answers.tracks = [409, { ok: false, error: 'track_unavailable' }];
+      hit(y).click();
+      await t.step(100);
+    }
+    const was = lit(), seen = new Set([was]), shifts = new Set([shift()]);
+    for (let i = 0; i < 300; i++) {
+      move(how === 'still' ? y : y + [1, 3, 2, -1, -3, 0][i % 6]);
+      seen.add(lit());
+      shifts.add(shift());
+      await t.step(100);
+    }
+    return { was, lit: [...seen], shifts: [...shifts], errors: t.errors };
+  },
   // Another person paired from the app's Settings: the TV's keys were pressed already.
   async pairedInApp() {
     const t = app().run();
