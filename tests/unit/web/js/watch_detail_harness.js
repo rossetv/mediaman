@@ -4174,8 +4174,9 @@ scenarios.pullToClose = async () => {
     }
     const left = sheet.style.transform;
     const pace = sheet.style['--pull-ms'] || '';
+    const ease = sheet.style['--pull-ease'] || '';
     await settle();
-    const out = { kept, moved, left, pace, open: p.loc.hash !== '', leaving: root.classList.contains('is-leaving') };
+    const out = { kept, moved, left, pace, ease, open: p.loc.hash !== '', leaving: root.classList.contains('is-leaving') };
     p.tick();
     out.after = sheet.style.transform;
     return out;

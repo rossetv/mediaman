@@ -5,6 +5,7 @@ and Share."""
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from tests.helpers.node_batch import run_node
@@ -2001,8 +2002,13 @@ def test_a_flicked_sheet_carries_on_down_at_the_pace_it_was_let_go_with() -> Non
     out = _run("pullToClose")
     fast = int(out["slowThenFlick"]["pace"].removesuffix("ms"))
     far = int(out["far"]["pace"].removesuffix("ms"))
-    assert 90 <= fast <= 200 and 90 <= far <= 200
+    assert 120 <= fast <= 420 and 120 <= far <= 420
     assert out["short"]["pace"] == "" and out["stopped"]["pace"] == ""
+    # The curve opens no steeper than the speed of the release: no lurch on the first frame.
+    for way in ("slowThenFlick", "far", "flick"):
+        x1, y1, _, _ = (float(n) for n in re.findall(r"[\d.]+", out[way]["ease"]))
+        assert 0 < y1 / x1 <= 3, way
+    assert out["short"]["ease"] == ""
 
 
 def test_a_sheet_scrolled_down_pulled_short_or_on_a_wide_screen_stays_open_and_goes_back() -> None:

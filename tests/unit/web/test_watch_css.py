@@ -726,3 +726,19 @@ def test_the_stand_in_poster_of_the_home_hero_starts_below_the_bar_at_every_widt
         and any(":has(> .watch-banner__poster" in s for s in sels)
     ]
     assert stepped and "var(--banner-lift" in stepped[0]
+
+
+REMOTE = SHEET.with_name("_tv_remote.css")
+DETAIL = SHEET.with_name("_watch_detail.css")
+
+
+def test_a_tv_search_box_stands_on_the_keyboard_and_the_small_bar_does_not() -> None:
+    assert "var(--kbd" in _of(".tv-ask.is-kbd", sheet=REMOTE)
+    assert "var(--kbd" in _of("html.has-tv-mini .tv-ask.is-kbd", sheet=REMOTE)
+    assert "--kbd" not in _of(".tv-mini", sheet=REMOTE)
+    assert "--kbd" not in _of(".tv-ask", sheet=REMOTE)
+
+
+def test_a_sheet_closed_by_its_button_eases_out_like_any_exit_and_one_pulled_follows_its_own_curve() -> None:
+    phone = _of(".ttl.is-leaving .ttl__sheet", "max-width: 699.98px", DETAIL)
+    assert "animation-timing-function: var(--pull-ease, var(--ease-exit))" in phone

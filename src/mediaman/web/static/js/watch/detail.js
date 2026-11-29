@@ -4340,6 +4340,7 @@
   function unpull() {
     sheet.style.transform = '';
     sheet.style.removeProperty('--pull-ms');
+    sheet.style.removeProperty('--pull-ease');
     if (dim) dim.style.opacity = '';
   }
 

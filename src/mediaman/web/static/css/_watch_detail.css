@@ -846,7 +846,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .ttl__sheet { max-width: none; min-height: 100%; border: 0; border-radius: 0; box-shadow: none; transform-origin: 50% 100%; }
   .ttl.is-film .ttl__sheet::after { border-radius: 0; }
   .ttl.is-entering .ttl__sheet { animation-name: ttl-sheet-up; }
-  .ttl.is-leaving .ttl__sheet { animation-name: ttl-sheet-down; animation-timing-function: var(--ease-out); animation-duration: var(--pull-ms, var(--dur)); }
+  .ttl.is-leaving .ttl__sheet { animation-name: ttl-sheet-down; animation-timing-function: var(--pull-ease, var(--ease-exit)); animation-duration: var(--pull-ms, var(--dur)); }
   .ttl__sheet.is-dragged,
   .ttl:has(> .ttl__sheet.is-dragged) + .ttl__dim { transition: none; }
   /* Pulled down, the sheet closes; over the hero, under the bar's Close. */
