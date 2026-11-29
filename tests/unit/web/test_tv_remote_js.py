@@ -619,7 +619,7 @@ def test_a_refused_change_on_a_chromecast_is_said_and_leaves_what_plays() -> Non
     out = _run("castRefused")
     assert len(out["toasts"]) == 1
     assert "three screens" in out["toasts"][0]
-    assert (out["on"], out["quality"]) == ("Playing on Den", "Auto")
+    assert (out["on"], out["quality"]) == ("Playing on Den", "Automatic")
 
 
 def test_the_next_episode_on_a_chromecast_is_offered_and_the_question_after_three() -> None:
@@ -934,26 +934,62 @@ def test_signs_and_songs_are_capitalised_only_where_a_sentence_begins() -> None:
 
 def test_a_file_plex_cannot_play_is_said_with_no_try_again_unlike_an_outage() -> None:
     out = _run("failed")
-    assert "Dolby Vision Profile 5" in out["unplayable_dolby_vision_5"]["line"]
+    assert "Dolby Vision picture" in out["unplayable_dolby_vision_5"]["line"]
     assert "Try again" not in out["unplayable_dolby_vision_5"]["labels"]
     assert "Try again" in out["unreachable"]["labels"]
 
 
-def test_a_dolby_vision_5_file_the_tv_cannot_show_offers_another_copy_from_the_card() -> None:
-    card = _run("anotherCopy")["card"]
-    assert card["labels"][0] == "Get another copy"
-    assert "Try again" not in card["labels"]
-    assert card["asked"] == ["/api/watch/another-copy/9001"] * 2
-    assert "removes this copy now" in card["line"]
-    assert "removed" in card["toasts"][0] and "Downloads" in card["toasts"][0]
-    assert "already on its way" in card["toasts"][1]
-
-
-def test_a_press_refused_for_a_dolby_vision_5_picture_offers_another_copy_of_that_title() -> None:
+def test_a_dolby_vision_5_file_the_tv_cannot_show_offers_another_copy_asked_about_first() -> None:
     out = _run("anotherCopy")
-    assert "Dolby Vision Profile 5" in out["refused"][-1]
-    assert out["offered"] == ["/api/watch/another-copy/9001"]
-    # The file went but no copy was asked for: said plainly, with nothing to undo.
+    offered = out["offered"]
+    assert offered["title"] == "This can’t play on Living room"
+    assert offered["line"].startswith(
+        "Its Dolby Vision picture can’t play on Living room, and Plex can’t convert it."
+    )
+    assert "deletes this copy" in offered["note"]
+    assert offered["labels"] == ["Watch here", "Get another copy"]
+    # The button that deletes is never the one a stray press lands on.
+    assert offered["main"] == ["Watch here"]
+    assert out["declined"] == 0
+    assert out["asked"] == 1
+    confirm = out["confirm"]
+    assert (confirm["title"], confirm["confirmLabel"], confirm["confirmVariant"]) == (
+        "Replace this copy?",
+        "Replace copy",
+        "danger",
+    )
+    assert "Glass Orchard S1 E4 is deleted now" in confirm["body"]
+    assert out["after"]["title"] == "Another copy is on its way"
+    assert out["after"]["labels"] == ["Open Downloads", "Watch here"]
+    assert out["toasts"] == 0
+
+
+def test_every_answer_to_another_copy_says_what_came_of_it_and_offers_a_retry_where_it_helps():
+    out = _run("anotherCopyAnswers")
+    for error in ("no_other_copy", "removed_not_requested", "rate_limited"):
+        assert "Try again" in out[error]["labels"], error
+    for error in ("not_dolby_vision", "not_in_arr", "not_set_up"):
+        assert out[error]["labels"] == ["Watch here"], error
+    assert out["not_dolby_vision"]["title"] == "This copy already plays"
+    assert "doesn’t manage this title" in out["not_in_arr"]["line"]
+    assert "Ask an admin" in out["not_set_up"]["line"]
+    assert "Wait a minute" in out["rate_limited"]["line"]
+    assert "old copy was removed" in out["removed_not_requested"]["line"]
+
+
+def test_a_copy_asked_for_already_is_said_to_be_on_its_way_with_nothing_to_delete() -> None:
+    out = _run("anotherCopyComing")
+    assert out["card"]["title"] == "Another copy is on its way"
+    assert "Get another copy" not in out["card"]["labels"]
+    assert out["actions"] == 0
+    assert "on its way" in out["toasts"][-1]
+
+
+def test_a_press_refused_for_a_dolby_vision_5_picture_toasts_shortly_and_fixes_it_on_a_yes():
+    out = _run("anotherCopyToast")
+    assert out["refused"][-1] == "Glass Orchard S1 E4 can’t play on Living room (Dolby Vision)."
+    assert out["label"] == "Fix…"
+    assert (out["confirms"], out["asked"]) == (1, 1)
     [after] = out["after"]
     assert "old copy was removed" in after and "try again" in after
 
@@ -967,17 +1003,28 @@ def test_no_chromecast_answering_says_so_in_one_line_that_comes_in_once() -> Non
 
 def test_a_tv_that_cannot_start_a_file_plex_cannot_play_offers_no_try_again() -> None:
     out = _run("sheetRefused")
-    assert "Dolby Vision Profile 5" in out["unplayable_dolby_vision_5"]
+    assert "Dolby Vision picture can’t play on Bedroom" in out["unplayable_dolby_vision_5"]
     assert "Try again" not in out["unplayable_dolby_vision_5"]
+    assert "Nothing changed here" not in out["unplayable_dolby_vision_5"]
     assert "Try again" in out["unreachable"]
 
 
 def test_a_tv_that_refuses_a_dolby_vision_5_file_offers_another_copy_in_the_sheet() -> None:
     out = _run("sheetAnotherCopy")
     assert out["offered"]
+    assert "deletes this copy" in out["refused"]
+    assert out["confirm"]["title"] == "Replace this copy?"
     assert out["asked"] == ["/api/watch/another-copy/9001"]
-    assert "removes this copy now" in out["refused"]
-    assert "removed" in out["said"] and "Downloads" in out["said"]
+    assert "Another copy is on its way" in out["said"]
+    assert out["downloads"]
+
+
+def test_a_tv_refusing_a_file_whose_copy_is_on_its_way_says_so_in_the_sheet() -> None:
+    out = _run("sheetAnotherCopy", "coming")
+    assert not out["offered"]
+    assert "Another copy is on its way" in out["said"]
+    assert out["downloads"]
+    assert out["asked"] == []
 
 
 # The bar's box and the card's, as the harness lays them out.
@@ -1265,19 +1312,19 @@ def test_original_heads_a_tvs_qualities_as_the_default_and_a_cast_has_none() -> 
     assert out["never"][0] == ["OriginalAs it is, where the TV plays it", True]
     assert [ticked for _, ticked in out["never"][1:]] == [False] * 4
     assert out["converted"][0] == ["OriginalConverted for this TV", True]
-    too_big = "Too big to level the sound — turn off Reduce loud sounds for Original"
+    too_big = "Too big to level — turn off Reduce loud sounds"
     assert out["tooBig"][0] == ["Original" + too_big, True]
     assert not any(text.startswith("Original") for text, _ in out["cast"])
-    assert out["cast"][0] == ["AutoConverted, smoother on weak Wi-Fi", True]
+    assert out["cast"][0] == ["AutomaticConverted, smoother on weak Wi-Fi", True]
 
 
 def test_another_copy_is_asked_once_however_often_pressed_and_a_lost_answer_says_so() -> None:
     out = {"card": _run("anotherCopyHeld"), "sheet": _run("sheetAnotherCopyHeld")}
     for where in ("card", "sheet"):
-        assert out[where]["asked"] == 1
-        assert out[where]["held"] is True
-    assert out["card"]["after"] is False
-    # Removed and grabbed, perhaps, with no answer back: never said to have failed.
-    for said in (out["card"]["toast"], out["sheet"]["said"]):
-        assert "may" in said and "Downloads" in said
-        assert "didn’t work" not in said
+        assert out[where]["asked"] == 1, where
+        assert out[where]["held"] == ["Asking…", True], where
+    # Deleted and grabbed, perhaps, with no answer back: never said to have failed.
+    assert out["card"]["title"] == "No answer came back"
+    assert "Open Downloads" in out["card"]["labels"]
+    assert out["card"]["toasts"] == 0
+    assert "may still be on its way" in out["sheet"]["said"]

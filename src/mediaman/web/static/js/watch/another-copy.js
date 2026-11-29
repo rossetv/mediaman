@@ -1,0 +1,85 @@
+/* Another copy of a title whose Dolby Vision Profile 5 picture cannot play where it was sent:
+ * Radarr or Sonarr deletes the copy there and downloads one without Dolby Vision in its place.
+ *
+ *   MM.anotherCopy.why(where)        what is said of the picture: where is "on Living Room",
+ *                                    "in this browser"
+ *   MM.anotherCopy.NOTE              the muted line under it: what the button does
+ *   MM.anotherCopy.coming(key)       a promise of whether one was asked for lately; false where
+ *                                    that cannot be told
+ *   MM.anotherCopy.ask(key, title, started)  asks the person, then the server, calling started()
+ *                                    once the person said yes: a promise of null where they said
+ *                                    no or one is being asked for already, else of what came of
+ *                                    it, {title, line, coming, retry}
+ *   MM.anotherCopy.DOWNLOADS         where what downloads is shown
+ *   MM.anotherCopy.COMING            {title, line, coming} of one asked for before
+ *
+ * Requires: core/api.js, ui-feedback.js.
+ */
+(function (global) {
+  'use strict';
+
+  var MM = global.MM = global.MM || {};
+  var URL = '/api/watch/another-copy/';
+  var COMING = 'Another copy is on its way';
+  var FAILED = 'Couldn’t get another copy';
+  /* What each answer says; `retry` where asking again may help. */
+  var SAID = {
+    ok: { title: COMING, line: 'This copy was deleted. One without Dolby Vision downloads in its place and shows under Downloads.', coming: true },
+    already_asked: { title: COMING, line: 'It shows under Downloads once it’s in.', coming: true },
+    no_other_copy: { title: 'No other copy found right now', line: 'Nothing changed. Radarr or Sonarr may find one later.', retry: true },
+    unreachable: { title: FAILED, line: 'mediaman couldn’t reach Radarr or Sonarr. Nothing changed.', retry: true },
+    not_removed: { title: FAILED, line: 'Radarr or Sonarr couldn’t delete this copy, so nothing changed.', retry: true },
+    removed_not_requested: { title: FAILED, line: 'The old copy was removed but the new one couldn’t be requested — try again.', retry: true },
+    rate_limited: { title: FAILED, line: 'Too many tries. Wait a minute, then try again.', retry: true },
+    not_dolby_vision: { title: 'This copy already plays', line: 'Nothing changed.' },
+    not_in_arr: { title: FAILED, line: 'Radarr or Sonarr doesn’t manage this title, so mediaman can’t swap it. Nothing changed.' },
+    not_set_up: { title: FAILED, line: 'Radarr or Sonarr isn’t set up. Ask an admin.' },
+  };
+  /* No answer, or none of the server's: the copy may have been deleted and another asked for. */
+  var LOST = { title: 'No answer came back', line: 'The copy may still be on its way: look under Downloads in a moment.', coming: true };
+
+  var asking = {};
+
+  function said(err) {
+    if (err && err.status === 429) return SAID.rate_limited;
+    if (err && SAID[err.error]) return SAID[err.error];
+    if (!err || err.name === 'AbortError' || err.error === 'network_error' || !(err.status >= 400 && err.status < 500)) return LOST;
+    return { title: FAILED, line: MM.api.messageOf(err, 'Nothing changed. Try again in a moment.'), retry: true };
+  }
+
+  MM.anotherCopy = {
+    NOTE: 'Get another copy deletes this copy and downloads one without Dolby Vision.',
+    DOWNLOADS: '/?dl=1',
+    /* That one is on its way, as said where it was asked for before. */
+    COMING: SAID.already_asked,
+    why: function (where) {
+      return 'Its Dolby Vision picture can’t play ' + where + ', and Plex can’t convert it.';
+    },
+    coming: function (key) {
+      return MM.api.get(URL + encodeURIComponent(key)).then(function (data) {
+        return !!(data && data.on_its_way);
+      }, function () { return false; });
+    },
+    ask: function (key, title, started) {
+      if (asking[key]) return Promise.resolve(null);
+      asking[key] = true;
+      return global.UIFeedback.confirm({
+        title: 'Replace this copy?',
+        body: 'This copy of ' + (title || 'this title') + ' is deleted now. One without Dolby Vision downloads in its place and shows under Downloads.',
+        confirmLabel: 'Replace copy',
+        confirmVariant: 'danger',
+        cancelLabel: 'Cancel',
+      }).then(function (yes) {
+        if (!yes) return null;
+        if (started) started();
+        return MM.api.post(URL + encodeURIComponent(key)).then(function () { return SAID.ok; }, said);
+      }).then(function (out) {
+        delete asking[key];
+        return out;
+      }, function () {
+        delete asking[key];
+        return null;
+      });
+    },
+  };
+})(window);

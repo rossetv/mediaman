@@ -720,3 +720,13 @@ def test_the_ids_a_removal_keeps_to_ask_again_are_not_shown_in_history(db):
     assert "[rk:" not in shown and "sonarr:77" not in shown
     # Kept as it was, for the copy to be asked for again.
     assert db.execute("SELECT detail FROM audit_log").fetchone()[0] == stored
+
+
+def test_the_mark_a_copy_asked_for_keeps_is_not_shown_in_history(db):
+    stored = "Asked for a copy of 'Film' without Dolby Vision by ana [rk:401] [dv-copy]"
+    _event(db, "downloaded", actor="ana", detail=stored)
+    [event] = _read(db, "root").entries
+    shown = json.dumps(_build_item(event))
+
+    assert "without Dolby Vision by ana" in shown
+    assert "[rk:" not in shown and "dv-copy" not in shown

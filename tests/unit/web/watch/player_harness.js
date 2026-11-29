@@ -381,7 +381,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
         }).then(settled(resolve), settled(reject));
       });
     },
-    get: (url) => (elsewhere && /\/api\/tvs/.test(url)) ? elsewhere.get(url) : (held.tracks && /\/api\/watch\/tracks\//.test(url)) ? Promise.resolve(held.tracks) : Promise.resolve({ ratings: { 'movie-501': { level: null, rateable: !held.unrateable }, 'show-77': { level: null, rateable: true } } }),
+    get: (url) => /\/api\/watch\/another-copy\//.test(url) ? Promise.resolve({ on_its_way: !!held.coming }) : (elsewhere && /\/api\/tvs/.test(url)) ? elsewhere.get(url) : (held.tracks && /\/api\/watch\/tracks\//.test(url)) ? Promise.resolve(held.tracks) : Promise.resolve({ ratings: { 'movie-501': { level: null, rateable: !held.unrateable }, 'show-77': { level: null, rateable: true } } }),
     put(url, body) {
       calls.push({ url: url, body: body });
       if (held.put === 'fails') return Promise.reject({ status: 502, error: 'unreachable' });
@@ -496,6 +496,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
   Hls.ErrorTypes = { MEDIA_ERROR: 'mediaError', NETWORK_ERROR: 'networkError' };
 
   const toasts = [];
+  const confirms = [];
   const beacons = [];
   // Automatic, as most scenarios are of it; a null quality is the default of all who never chose.
   const storage = Object.assign({ 'mediaman.watch.quality': 'auto' }, saved);
@@ -517,6 +518,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
     UIFeedback: {
       error(text) { toasts.push({ kind: 'error', text: text }); },
       toast(text, opts) { toasts.push({ kind: (opts && opts.variant) || 'toast', text: text, action: opts && opts.action }); },
+      confirm(o) { confirms.push(o); return Promise.resolve(held.confirmAnswer !== false); },
     },
     localStorage: storeOf(storage),
     sessionStorage: storeOf(session),
@@ -562,7 +564,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
   const ctx = vm.createContext(win);
   if (elsewhere) elsewhere.setup(win);
   const run = (f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx, { filename: f });
-  ['core/dom.js', 'ratings.js', 'watch/tracks.js'].concat(more, elsewhere ? elsewhere.scripts : []).forEach(run);
+  ['core/dom.js', 'ratings.js', 'watch/tracks.js', 'watch/another-copy.js'].concat(more, elsewhere ? elsewhere.scripts : []).forEach(run);
   if (elsewhere && elsewhere.ready) elsewhere.ready(win);
   run('player.js');
 
@@ -577,6 +579,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
     starts: starts,
     frames: frames,
     toasts: toasts,
+    confirms: confirms,
     beacons: beacons,
     pages: pages,
     held: held,
@@ -738,6 +741,8 @@ function menuState(p) {
     ids: items.map((b) => b.getAttribute('data-quality')),
     ticked: items.filter((b) => b.getAttribute('aria-checked') === 'true').map((b) => b.getAttribute('data-quality')),
     pill: p.q('[data-quality-btn]').textContent.trim(),
+    narrow: p.q('[data-quality-res]').textContent,
+    notes: p.q('[data-quality-menu]').querySelectorAll('.player-menu-note').map((n) => n.textContent),
     auto: items.filter((b) => b.getAttribute('data-quality') === 'auto').map((b) => b.querySelector('.player-menu-side').textContent)[0],
     saved: p.storage['mediaman.watch.quality'] || null,
   };
@@ -1799,34 +1804,60 @@ const scenarios = {
   refused_unplayable_dolby_vision_5: (p) => refusedStart(p, 422, 'unplayable_dolby_vision_5'),
   refused_unreachable: (p) => refusedStart(p, 502, 'unreachable'),
 
-  /* A file whose Dolby Vision 5 picture cannot play here, and another copy asked for twice. */
+  /* A file whose Dolby Vision 5 picture cannot play here: another copy offered, asked about, and
+     what came of it; or one on its way already. */
   async another_copy(p) {
+    const coming = p.win.serverPlays;
+    p.held.coming = coming === 'coming';
     const refused = await refusedStart(p, 422, 'unplayable_dolby_vision_5');
-    const press = async () => {
-      click(p.q('[data-message-acts]').querySelectorAll('button').find((b) => b.textContent === 'Get another copy'));
+    await settle();
+    const card = () => Object.assign(messageState(p), { note: (p.q('[data-message-line]').querySelector('.player-card-note') || { textContent: '' }).textContent,
+      full: p.q('[data-message-line]').classList.contains('player-card-line--full') });
+    const offered = card();
+    const press = async (label) => {
+      click(p.q('[data-message-acts]').querySelectorAll('button').find((b) => b.textContent === label));
       await settle();
-      return p.q('[data-message-line]').textContent;
+      return card();
     };
-    const first = await press();
+    if (coming === 'coming') return { offered, asked: p.calls.filter((c) => /another-copy/.test(c.url)).length };
+    p.held.confirmAnswer = false;
+    await press('Get another copy');
+    const declined = p.calls.filter((c) => /another-copy/.test(c.url)).length;
+    p.held.confirmAnswer = true;
     p.held.copy = { status: 502, error: 'removed_not_requested' };
-    const again = await press();
-    return { refused, first, again, asked: p.calls.filter((c) => /another-copy/.test(c.url)).map((c) => c.url) };
+    const failed = await press('Get another copy');
+    p.held.copy = null;
+    const done = await press('Try again');
+    return { refused, offered, declined, failed, done, confirm: p.confirms[0], asked: p.calls.filter((c) => /another-copy/.test(c.url)).length };
+  },
+
+  /* What each answer that a retry cannot mend says. */
+  async another_copy_final(p) {
+    const error = p.win.serverPlays;
+    await refusedStart(p, 422, 'unplayable_dolby_vision_5');
+    await settle();
+    p.held.copy = { status: error === 'not_set_up' ? 503 : error === 'not_in_arr' ? 404 : 409, error: error };
+    click(p.q('[data-message-acts]').querySelectorAll('button').find((b) => b.textContent === 'Get another copy'));
+    await settle();
+    return messageState(p);
   },
 
   /* Another copy pressed twice while the first is unanswered, and an answer that never came. */
   async another_copy_held(p) {
     await refusedStart(p, 422, 'unplayable_dolby_vision_5');
-    const btn = () => p.q('[data-message-acts]').querySelectorAll('button').find((b) => b.textContent === 'Get another copy');
+    await settle();
+    const btn = () => p.q('[data-message-acts]').querySelectorAll('button')[0];
     p.held.copyHold = [];
     click(btn());
     await settle();
-    const held = btn().disabled;
+    const held = [btn().textContent, btn().disabled];
+    btn().disabled = false;
     click(btn());
     await settle();
     p.held.copy = { status: 0, error: 'network_error' };
     p.held.copyHold.splice(0).forEach((r) => r());
     await settle();
-    return { held, after: btn().disabled, asked: p.calls.filter((c) => /another-copy/.test(c.url)).length, line: p.q('[data-message-line]').textContent };
+    return Object.assign(messageState(p), { held, asked: p.calls.filter((c) => /another-copy/.test(c.url)).length, toasts: p.toasts.length });
   },
 
   /* The choice that Automatic already plays is made the person's. */

@@ -120,9 +120,11 @@ async function page(opts = {}) {
       return { audio: (body && body.audio) || null, subtitle: body && body.subtitle !== 'off' ? (body && body.subtitle) || null : null, remembered: method !== 'DELETE', ...api.plays };
     }
     if (url.startsWith('/api/watch/another-copy/')) {
+      if (method === 'GET') return { on_its_way: !!api.copyComing };
       if (api.copyHold) await new Promise((r) => { api.copyHold.push(r); });
-      if (api.copyRefused) throw new APIError(api.copyRefused, api.copyRefused === 'network_error' ? 0 : 409);
-      return { quality: 'WEBDL-2160p' };
+      const status = { network_error: 0, rate_limited: 429, no_other_copy: 404, not_in_arr: 404, not_set_up: 503 }[api.copyRefused];
+      if (api.copyRefused) throw new APIError(api.copyRefused, status === undefined ? 409 : status);
+      return { asked: 1 };
     }
     if (/^\/api\/(cast|watch)\//.test(url)) return { stream_id: 'c1', url: '/c1' };
     const tv = api.tvs.find((t) => url.startsWith('/api/tvs/' + t.id) && !(api.goneIds || []).includes(t.id));
@@ -165,6 +167,9 @@ async function page(opts = {}) {
   }
   const toasts = [];
   const undos = []; // the Undo of each toast that offers one
+  const actionLabels = []; // the label of each toast's action
+  const confirms = []; // what each question asked
+  const pageState = {};
   // Whether each toast was said over the remote, which places it under the remote's title.
   const overRemote = [];
   // A step is made later, as a browser makes it.
@@ -200,9 +205,10 @@ async function page(opts = {}) {
       toast: (t, o) => {
         toasts.push(t);
         overRemote.push(doc.documentElement.classList.contains('has-tv-rem'));
-        if (o && o.action) undos.push(o.action.onClick);
+        if (o && o.action) { undos.push(o.action.onClick); actionLabels.push(o.action.label); }
       },
       error: (t) => toasts.push('! ' + t),
+      confirm: (o) => { confirms.push(o); return Promise.resolve(pageState.confirmAnswer !== false); },
     },
     ModalA11y: { register() {}, onOpened() {}, onClosed() {} },
     MM: { api: { APIError: RealAPIError, get: (u, o) => call('GET', u, null, o), post: (u, b) => call('POST', u, b), put: (u, b) => call('PUT', u, b), delete: (u) => call('DELETE', u, null), messageOf: (e, f) => f } },
@@ -260,7 +266,7 @@ async function page(opts = {}) {
     win.crypto = { getRandomValues: (a) => a };
   }
   const ctx = vm.createContext({
-    fetch: (url, o) => (/^\/api\/(tvs|watch\/tracks\/)/.test(url) ? answer(url, o) : new Promise((yes) => pages.push(() => yes({ text: async () => '' })))),
+    fetch: (url, o) => (/^\/api\/(tvs|watch\/tracks\/|watch\/another-copy\/)/.test(url) ? answer(url, o) : new Promise((yes) => pages.push(() => yes({ text: async () => '' })))),
     URL,
     DOMParser: class { parseFromString() { return { getElementById: () => ({ getAttribute: (k) => ({ 'data-item': '{"title":"Glass Orchard"}' }[k] || null) }) }; } },
     window: win, document: doc, AbortController,
@@ -271,6 +277,7 @@ async function page(opts = {}) {
     setInterval: (fn, ms) => { timers.push({ id: ++ids, at: clock + ms, fn, every: ms }); return ids; },
   });
   vm.runInContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), ctx);
+  vm.runInContext(fs.readFileSync(path.join(JS, 'watch/another-copy.js'), 'utf8'), ctx);
   const seek = $('[data-seek]');
   seek.getBoundingClientRect = () => ({ left: 0, right: 1000, width: 1000, top: 0, bottom: 44 });
   seek.setPointerCapture = () => {};
@@ -295,7 +302,8 @@ async function page(opts = {}) {
   vm.runInContext(fs.readFileSync(path.join(JS, 'tv-remote.js'), 'utf8'), ctx);
   await settle();
   const p = {
-    $, doc, win, api, pages, toasts, undos, overRemote, history, heardByPage, cast,
+    $, doc, win, api, pages, toasts, undos, overRemote, history, heardByPage, cast, confirms, actionLabels,
+    set confirmAnswer(yes) { pageState.confirmAnswer = yes; },
     async step(by) { history.go(by); await p.pass(20); },
     trail: () => ({ at: history.index, entries: history.entries.length, open: p.isOpen(), menu: p.seen('[data-po]') }),
     seen: (sel) => !p.$(sel).hidden && !p.$(sel).classList.contains('is-leaving'),
@@ -1223,7 +1231,7 @@ const scenarios = {
     const p = await page();
     await p.open();
     await p.press('[data-menu="more"]');
-    await p.pressText('Auto' + 'Converted, smoother on weak Wi-Fi');
+    await p.pressText('Automatic' + 'Converted, smoother on weak Wi-Fi');
     await p.pass(20);
     const out = [p.trail()];
     await p.press('[data-menu="more"]');
@@ -1367,31 +1375,76 @@ const scenarios = {
     }
     return out;
   },
-  // A TV that cannot show a Dolby Vision 5 picture offers another copy, on its card and where a
-  // press is refused for it.
+  // A TV that cannot show a Dolby Vision 5 picture offers another copy on its card, asked about
+  // first, and what came of it in its place.
   async anotherCopy() {
     const p = await page();
     await p.open();
     p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable_dolby_vision_5' });
     await p.pass(1100);
-    const labels = p.acts();
-    const asked = () => p.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).map((c) => c.url);
+    const card = () => ({ title: p.$('[data-card-title]').textContent, line: p.$('[data-card-line]').textContent,
+      note: p.$('[data-card-note]').hidden ? '' : p.$('[data-card-note]').textContent, labels: p.acts(),
+      main: [...p.$('[data-card-actions]').children].filter((b) => b.classList.contains('is-main')).map((b) => b.textContent) });
+    const asked = () => p.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).length;
+    const offered = card();
+    p.confirmAnswer = false;
     await p.pressText('Get another copy');
-    p.api.copyRefused = 'already_asked';
+    const declined = asked();
+    p.confirmAnswer = true;
     await p.pressText('Get another copy');
-    const card = { labels, line: p.$('[data-card-line]').textContent, asked: asked(), toasts: p.toasts.slice() };
-
+    await settle();
+    return { offered, declined, asked: asked(), confirm: p.confirms[p.confirms.length - 1], after: card(), toasts: p.toasts.length };
+  },
+  // What each answer to asking for another copy says on the card.
+  async anotherCopyAnswers() {
+    const out = {};
+    for (const error of ['no_other_copy', 'removed_not_requested', 'rate_limited', 'not_dolby_vision', 'not_in_arr', 'not_set_up']) {
+      const p = await page();
+      await p.open();
+      p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable_dolby_vision_5' });
+      await p.pass(1100);
+      p.api.copyRefused = error;
+      await p.pressText('Get another copy');
+      await settle();
+      out[error] = { title: p.$('[data-card-title]').textContent, line: p.$('[data-card-line]').textContent, labels: p.acts() };
+    }
+    return out;
+  },
+  // One asked for already: the card and a refused press say so, and offer nothing to delete.
+  async anotherCopyComing() {
+    const p = await page();
+    p.api.copyComing = true;
+    await p.open();
+    p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable_dolby_vision_5' });
+    await p.pass(1100);
+    await settle();
+    const card = { title: p.$('[data-card-title]').textContent, labels: p.acts() };
+    const q = await page();
+    q.api.copyComing = true;
+    await q.open();
+    q.api.tvs[0].play = aPlay({ state: 'failed', error: 'unreachable' });
+    await q.pass(1100);
+    q.api.refuse = 'unplayable_dolby_vision_5';
+    await q.press('[data-card-actions] button');
+    await settle();
+    return { card, toasts: q.toasts, actions: q.undos.length };
+  },
+  // A press the TV refused for a Dolby Vision 5 picture: a short toast whose Fix… asks first.
+  async anotherCopyToast() {
     const q = await page();
     await q.open();
     q.api.tvs[0].play = aPlay({ state: 'failed', error: 'unreachable' });
     await q.pass(1100);
     q.api.refuse = 'unplayable_dolby_vision_5';
     await q.press('[data-card-actions] button');
+    await settle();
     const refused = q.toasts.slice();
     q.api.copyRefused = 'removed_not_requested';
     q.undos[q.undos.length - 1]();
     await settle();
-    return { card, refused, offered: q.api.calls.filter((c) => c.url.startsWith('/api/watch/another-copy/')).map((c) => c.url), after: q.toasts.slice(refused.length) };
+    return { refused, label: q.actionLabels[q.actionLabels.length - 1], confirms: q.confirms.length,
+      asked: q.api.calls.filter((c) => c.url.startsWith('/api/watch/another-copy/') && c.method === 'POST').length,
+      after: q.toasts.slice(refused.length) };
   },
   // The sheet from the remote, laid over the foot of its card, beside the same sheet opened by
   // another page's button with a host of its own.
@@ -1472,21 +1525,21 @@ const scenarios = {
     await p.open();
     p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable_dolby_vision_5' });
     await p.pass(1100);
-    const asked = (q) => q.api.calls.filter((c) => c.url.startsWith('/api/watch/another-copy/')).length;
-    const btn = () => p.$('[data-card-actions] button');
+    const asked = () => p.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).length;
+    const btn = () => [...p.$('[data-card-actions]').children].find((b) => /copy|Asking/.test(b.textContent));
     p.api.copyHold = [];
-    await p.press('[data-card-actions] button');
-    const held = btn().disabled;
-    await p.press('[data-card-actions] button');
-    const card = { asked: asked(p), held };
+    await p.pressText('Get another copy');
+    const held = [btn().textContent, btn().disabled];
+    btn().disabled = false;
+    await p.pressText('Asking…');
+    const card = { asked: asked(), held };
     p.api.copyRefused = 'network_error';
     p.api.copyHold.splice(0).forEach((r) => r());
     await settle();
-    Object.assign(card, { after: btn().disabled, toast: p.toasts[p.toasts.length - 1] });
+    Object.assign(card, { title: p.$('[data-card-title]').textContent, line: p.$('[data-card-line]').textContent, labels: p.acts(), toasts: p.toasts.length });
     return card;
   },
   async sheetAnotherCopyHeld() {
-    const asked = (q) => q.api.calls.filter((c) => c.url.startsWith('/api/watch/another-copy/')).length;
     const q = await page({ sheet: true, tvs: [aTv(), aTv({ id: 8, kind: 'page', name: 'Bedroom', play: null })] });
     await q.open();
     await q.press('#tv-remote [data-play-on]');
@@ -1495,9 +1548,11 @@ const scenarios = {
     await q.pass(300); await settle();
     q.api.copyHold = [];
     await q.press('.play-on [data-key="another"]');
-    const sheetHeld = q.$('.play-on [data-key="another"]').disabled;
+    const b = q.$('.play-on [data-key="another"]');
+    const held = [b.textContent, b.disabled];
+    b.disabled = false;
     await q.press('.play-on [data-key="another"]');
-    const sheet = { asked: asked(q), held: sheetHeld };
+    const sheet = { asked: q.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).length, held };
     q.api.copyRefused = 'network_error';
     q.api.copyHold.splice(0).forEach((r) => r());
     await settle();
@@ -1505,9 +1560,10 @@ const scenarios = {
     return sheet;
   },
   // The sheet: a TV that refused a file whose Dolby Vision 5 picture cannot play, and another copy
-  // asked for from there.
-  async sheetAnotherCopy() {
+  // asked for from there; or one asked for already.
+  async sheetAnotherCopy(coming) {
     const p = await page({ sheet: true, tvs: [aTv(), aTv({ id: 8, kind: 'page', name: 'Bedroom', play: null })] });
+    p.api.copyComing = coming === 'coming';
     await p.open();
     await p.press('#tv-remote [data-play-on]');
     p.api.refuse = 'unplayable_dolby_vision_5';
@@ -1520,8 +1576,10 @@ const scenarios = {
     return {
       offered,
       refused,
+      confirm: p.confirms[0] || null,
       asked: p.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).map((c) => c.url),
       said: p.$('.play-on').textContent,
+      downloads: !!p.$('.play-on [data-key="downloads"]'),
     };
   },
   async midway() {
