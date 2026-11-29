@@ -209,6 +209,8 @@ def test_tracks_plex_refused_are_answered_with_the_usual_ones_not_a_try_again() 
     out = _run("usualTracks")
     assert out["buttons"] == ["Play with my usual tracks", "Back"]
     assert "Try again" not in out["said"]
+    # It asks, rather than saying it already plays them.
+    assert "usual audio and subtitles instead?" in out["said"]
     assert out["asked"] == ["again"]
 
 
