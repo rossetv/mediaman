@@ -3328,6 +3328,18 @@ const PEOPLE = {
     await t.step(50);
     return { left, reloaded, faded, woken, up: t.up(), top: t.top(), kept: t.store['mm-tv-left'] || null };
   },
+  // On the remote-only screen after Leave, the faded hint comes back for a pointer that travels, not one that drifts.
+  async hintDrift() {
+    const t = peopleApp({ who: [AMY], store: { 'mm-tv-left': '1' } }).run();
+    await t.step(50);
+    await t.step(9000);
+    const faded = t.hint(), body = t.appDoc.body;
+    const seen = new Set();
+    t.hover(body, 900, 500);
+    for (let i = 0; i < 300; i++) { t.hover(body, 900 + DRIFT[i % DRIFT.length], 500 + DRIFT[(i + 3) % DRIFT.length]); seen.add(t.hint()); await t.step(100); }
+    t.hover(body, 960, 500);
+    return { faded, drifted: [...seen], moved: t.hint() };
+  },
   // Settings from the avatar menu takes the focus onto its own first item; Back brings it to the avatar.
   async settingsFocus() {
     const t = peopleApp({ who: [AMY] });
