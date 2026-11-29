@@ -619,6 +619,34 @@ const scenarios = {
     await h.rest('film', 900);
     return [menuOpen, h.gets];
   },
+  /* A card of the detail's own, such as its collection's, with the detail open: its preview opens over
+     the detail, Escape closes it before the detail, a scroll over it scrolls the detail but a pinch
+     zooms, and none opens under the detail's own menu. */
+  async inDetail() {
+    const h = load();
+    h.ttl.appendChild(build(h.doc, ['div', { class: 'watch-row__scroll' }, card('coll', 'Orbit', { ref: 'movie-2' })]));
+    h.doc.documentElement.classList.add('has-ttl');
+    await h.rest('coll');
+    const over = !!h.pv() && h.pv().classList.contains('pv--ttl');
+    const title = h.title();
+    const scrolled = h.wheel(120);
+    const top = h.ttl.scrollTop;
+    h.ttl.scrollTop = 0;
+    await h.pass(400);
+    await h.rest('coll');
+    const esc = h.key('Escape', h.ttl);
+    const escClosed = h.title() === null;
+    await h.pass(400);
+    await h.rest('coll');
+    const pinch = h.wheel(40, { ctrlKey: true });
+    h.away();
+    await h.pass(400);
+    const menu = h.ttl.appendChild(build(h.doc, ['div', { class: 'ttl-facts__menu is-open' }]));
+    await h.rest('coll');
+    const underMenu = h.title();
+    menu.remove();
+    return { title, over, scrolled, top, escClosed, escTaken: esc.stopped, pinch, underMenu };
+  },
   async hidden() {
     const h = await trailer();
     const before = !!h.frame();
