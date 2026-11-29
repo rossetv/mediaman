@@ -30,6 +30,7 @@
   var MOVE_MS = 60000;
   var LIT_MS = 500;
   var SKIPPED_MS = 3000;
+  var READ_MS = 6000;        // the note of loud sounds unlevelled is two sentences: it stays to be read whole
   var STORE_MS = 2000;       // what the TV keeps of what plays is written no more often than this
   var LEAVE_MS = 450;        // the page before fades out for as long as tv.css takes, and a little more
   // A wait shown this long darkens the film and takes its middle. Until then the pill alone says
@@ -753,7 +754,7 @@
     }
     var node = document.getElementById('sk');
     if (loudSaid || !ready || !node || node.className === 'sk on') return;
-    loudSaid = note(LOUD_BROKEN, undefined, undefined, glyph('audio'));
+    loudSaid = note(LOUD_BROKEN, undefined, undefined, glyph('audio'), READ_MS);
   }
 
   /* Where to start: a page that was closed and opened again goes on from where it was. */
@@ -1421,8 +1422,9 @@
 
   /* A note is written once, as it comes: a reader of the status hears it once. Its `key` says
      which note it is where its text changes as it is shown; a count, `n`, ticks in its first span.
-     `mark` is the picture before it, a step but where another is given. Whether it was written. */
-  function note(text, n, key, mark) {
+     `mark` is the picture before it, a step but where another is given; `ms`, how long it stays.
+     Whether it was written. */
+  function note(text, n, key, mark, ms) {
     var node = document.getElementById('sk');
     if (!node) return false;
     key = key || text;
@@ -1433,7 +1435,7 @@
     node.className = 'sk on';
     room();
     clearTimeout(noteTimer);
-    noteTimer = setTimeout(function () { node.className = 'sk'; room(); }, SKIPPED_MS);
+    noteTimer = setTimeout(function () { node.className = 'sk'; room(); }, ms || SKIPPED_MS);
     return wrote;
   }
 

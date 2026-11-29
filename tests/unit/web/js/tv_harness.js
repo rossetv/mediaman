@@ -1603,6 +1603,18 @@ const scenarios = {
     await t.step(1500);
     return { whileNull, first, polled, again: said() };
   },
+  // How long that note stays: looked at 4.5 s and 6.5 s after it came.
+  async loudKept() {
+    const t = await skipping({ loud: null }, 2000);
+    t.now = film({ loud: 'failed' });
+    let waited = 0;
+    while (!note(t).shown && waited < 3000) { await t.step(100); waited += 100; }
+    const came = note(t).shown;
+    await t.step(4500);
+    const later = note(t).shown;
+    await t.step(2000);
+    return { came, later, after: note(t).shown };
+  },
 
   async rests(name) {
     const t = await left(name, 2000);
