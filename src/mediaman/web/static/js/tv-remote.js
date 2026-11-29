@@ -1850,6 +1850,7 @@
   function tracksUrl(key) { return '/api/watch/tracks/' + encodeURIComponent(key); }
 
   var LOUD_UNSAVED = 'Couldn’t change Reduce loud sounds. Try again.';
+  var LOUD_UNSTARTED = 'Couldn’t restart on the TV. Try again.';
   var LOUD_START_MS = 6000; // that the picture starting again is waited for at most
   var loudOn = null;        // the person's setting as shown; null until the server has said
   var loudSaved = null;     // as the server last confirmed it
@@ -1863,6 +1864,12 @@
     delete starting[loudStart.id];
     loudStart = null;
     render();
+  }
+
+  /* The TV did not play again in time: the setting is kept, the picture was not started with it. */
+  function loudStartLate() {
+    endLoudStart();
+    global.UIFeedback.error(LOUD_UNSTARTED);
   }
 
   /* The setting is the person's, so what any answer says holds for every title. */
@@ -1889,7 +1896,7 @@
       loudSaved = on;
       if (!tv || tv.id !== id || !canStart(p)) { delete starting[id]; render(); return; }
       // Waited for until its new play shows, or at most so long.
-      loudStart = { id: id, from: p.play_id, timer: setTimeout(endLoudStart, LOUD_START_MS) };
+      loudStart = { id: id, from: p.play_id, timer: setTimeout(loudStartLate, LOUD_START_MS) };
       render();
       if (isCast()) {
         return postCast(restartWith(p, 'loud', trackState(p))).then(null, function (err) { refuse(err || {}); }).then(function () {

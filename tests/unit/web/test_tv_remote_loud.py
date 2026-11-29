@@ -12,6 +12,14 @@ def test_a_press_keeps_the_sheet_open_on_a_busy_switch_until_the_tv_plays_again(
     # The new play loads before it can be steered: the sheet waits on it.
     assert out["loading"] == {"open": True, "checked": "true", "busy": "true"}
     assert out["started"] == {"open": True, "checked": "true", "busy": None}
+    assert out["said"] == []
+
+
+def test_a_tv_that_does_not_play_again_after_a_change_is_said_to_have_failed() -> None:
+    out = _run("tracksLoudSheet")
+    assert out["waiting"] == {"open": True, "checked": "false", "busy": "true"}
+    assert out["late"]["busy"] is None
+    assert out["late"]["said"] == ["! Couldn’t restart on the TV. Try again."]  # an error
 
 
 def test_on_a_server_that_cannot_level_the_remote_switch_is_off_says_why_and_sends_nothing() -> (
