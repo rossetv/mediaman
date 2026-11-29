@@ -15,9 +15,15 @@ def test_a_press_keeps_the_sheet_open_on_a_busy_switch_until_the_tv_plays_again(
     assert out["said"] == []
 
 
+def test_a_tv_slow_to_start_again_keeps_the_switch_busy_without_an_error_until_it_plays() -> None:
+    out = _run("tracksLoudSheet")
+    assert out["slow"] == {"open": True, "checked": "false", "busy": "true", "said": []}
+    assert out["slowStarted"] == {"open": True, "checked": "false", "busy": None, "said": []}
+
+
 def test_a_tv_that_does_not_play_again_after_a_change_is_said_to_have_failed() -> None:
     out = _run("tracksLoudSheet")
-    assert out["waiting"] == {"open": True, "checked": "false", "busy": "true"}
+    assert out["waiting"] == {"open": True, "checked": "true", "busy": "true"}
     assert out["late"]["busy"] is None
     assert out["late"]["said"] == ["! Couldn’t restart on the TV. Try again."]  # an error
 

@@ -284,8 +284,7 @@
     } else if (before) {
       over(tv.last ? tv.last.reason : '', tv.last);
     }
-    // A new play shows loading first: the switch stays busy until it can be steered.
-    if (loudStart && (!p || p.play_id !== loudStart.from && ['playing', 'paused', 'buffering'].indexOf(p.state) !== -1)) endLoudStart();
+    if (loudStart) heardStart(p);
   }
 
   /* What was shown plays no more. */
@@ -1851,12 +1850,13 @@
 
   var LOUD_UNSAVED = 'Couldn’t change Reduce loud sounds. Try again.';
   var LOUD_UNSTARTED = 'Couldn’t restart on the TV. Try again.';
-  var LOUD_START_MS = 6000; // that the picture starting again is waited for at most
+  var LOUD_START_MS = 6000; // that a new play is waited for at most
+  var LOUD_PLAYING_MS = 20000; // that it is waited for to play, from the press
   var loudOn = null;        // the person's setting as shown; null until the server has said
   var loudSaved = null;     // as the server last confirmed it
   var loudBusy = false;     // a save is not answered yet
   var loudAvailable = true; // whether this server can level at all, as it last said
-  var loudStart = null;     // {id, timer} while a TV started again is waited for
+  var loudStart = null;     // {id, from, at, timer} while a TV started again is waited for
 
   function endLoudStart() {
     if (!loudStart) return;
@@ -1864,6 +1864,18 @@
     delete starting[loudStart.id];
     loudStart = null;
     render();
+  }
+
+  /* A new play shows loading first, for as long as the TV takes: the switch stays busy until it
+     can be steered, or until so long after the press. */
+  function heardStart(p) {
+    if (!p) { endLoudStart(); return; }
+    if (p.play_id === loudStart.from) return;
+    if (['playing', 'paused', 'buffering'].indexOf(p.state) !== -1) { endLoudStart(); return; }
+    if (loudStart.seen) return;
+    loudStart.seen = true;
+    clearTimeout(loudStart.timer);
+    loudStart.timer = setTimeout(loudStartLate, Math.max(0, LOUD_PLAYING_MS - (now() - loudStart.at)));
   }
 
   /* The TV did not play again in time: the setting is kept, the picture was not started with it. */
@@ -1895,8 +1907,8 @@
       loudBusy = false;
       loudSaved = on;
       if (!tv || tv.id !== id || !canStart(p)) { delete starting[id]; render(); return; }
-      // Waited for until its new play shows, or at most so long.
-      loudStart = { id: id, from: p.play_id, timer: setTimeout(loudStartLate, LOUD_START_MS) };
+      // Waited for until its new play shows, and then until it plays.
+      loudStart = { id: id, from: p.play_id, at: now(), timer: setTimeout(loudStartLate, LOUD_START_MS) };
       render();
       if (isCast()) {
         return postCast(restartWith(p, 'loud', trackState(p))).then(null, function (err) { refuse(err || {}); }).then(function () {
