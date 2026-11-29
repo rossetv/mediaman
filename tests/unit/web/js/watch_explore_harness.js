@@ -209,6 +209,15 @@ Object.assign(scenarios, {
     await g.ctx.MMWatch.explore.categories();
     g.ctx.MMWatch.explore.openGenre('drama', {}, null);
     const out = { genre: heading(g) };
+    const u = load({ can_download: { movie: true, show: true } });
+    u.ctx.MM.api.get = (url) => Promise.resolve({ tmdb_configured: true, genre: { id: 'sci-fi-x', name: 'Science Fiction', types: ['movie', 'tv'] }, items: [], total: 0, in_library: 0, next_page: null });
+    const seen = [];
+    u.ctx.MMWatch.address.retitle = () => seen.push(heading(u));
+    u.ctx.MMWatch.explore.openGenre('sci-fi-x', {}, null);
+    out.placeholder = heading(u);
+    await u.lists[0].fetchPage(1);
+    await settle();
+    out.retitled = seen;
     const p = load({ can_download: { movie: true, show: true } });
     p.replies['/api/watch/person/9001'] = { tmdb_configured: true, person: { person_id: 9001, name: 'Mara Ellison', job: 'Actor' },
       items: [TITLE(1, true)], total: 1, in_library: 1, next_page: null };

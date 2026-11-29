@@ -453,7 +453,7 @@
       if (reply.tmdb_configured === false) { mine.list.stop(); notSetUp(f); reveal(); return; }
       if (reply.genre) {
         var shown = reply.genre.short || reply.genre.name;
-        if (reply.genre.name !== f.title.textContent) f.title.textContent = reply.genre.name;
+        if (reply.genre.name !== f.title.textContent) { f.title.textContent = reply.genre.name; address.retitle(); }
         if (shown !== chip) { chip = shown; stage().token({ icon: icon(want.id), name: shown }); }
       }
       if (reply.genre) settleTypes(reply.genre);
