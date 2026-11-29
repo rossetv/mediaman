@@ -7,7 +7,6 @@ const vm = require('vm');
 
 const WEB = path.resolve(__dirname, '../../../../src/mediaman/web/static');
 const SOURCE = fs.readFileSync(path.join(WEB, 'js/tv.js'), 'utf8');
-const LOUDNESS = fs.readFileSync(path.join(WEB, 'js/watch/loudness.js'), 'utf8');
 const template = (name) => fs.readFileSync(path.join(WEB, '../templates', name), 'utf8');
 // What the stage holds as the page is opened.
 const STAGE = template('tv.html').match(/<main id="s">(.*?)<\/main>/s)[1]
@@ -21,10 +20,9 @@ const { parse, appDocument } = require('./tv_dom');
 // `full`: the browser has the Fullscreen API and goes full screen a moment after it is asked;
 // 'refuse' is one that rejects the request, 'webkit' one with only the prefixed API and
 // 'webkitOld' one with only the older prefixed API, whose S is a capital. `version`: of the
-// scripts the page was loaded with; `base`: the address it is told to show. `audio`: the page has
-// watch/loudness.js and Web Audio, as Chromium has it, or as WebKit ('apple').
+// scripts the page was loaded with; `base`: the address it is told to show.
 // `app`: the TV app's files run too, after tv.js, but for `app.omit`, then `app.script` (a test's own screens).
-function tv({ kept = null, plays = true, full = false, version, base = 'https://mediaman.example', audio = null, app = null } = {}) {
+function tv({ kept = null, plays = true, full = false, version, base = 'https://mediaman.example', app = null } = {}) {
   const order = [];
   let time = 1e12;
   let timers = [];
@@ -165,7 +163,6 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     setInterval: (fn, ms) => later(fn, ms, ms), unescape, encodeURIComponent, innerWidth: 1920, innerHeight: 1080,
   };
   ctx.window = ctx;
-  const sound = audio && fakeAudio(ctx, audio);
   // The browser the app needs: history that answers back() with popstate, frames, window events.
   const hist = { entries: [null], at: 0, backs: 0 };
   const winOn = {};
@@ -189,14 +186,13 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     return e;
   };
   return {
-    sent, answers, video, store, fullAsks, order, reloads, sound,
+    sent, answers, video, store, fullAsks, order, reloads,
     leaveFull() { document[inFull] = null; changed(); },
     // The TV goes to standby, or comes back from it.
     hide(hidden) { document.hidden = hidden; (document.on.visibilitychange || []).forEach((fn) => fn({})); },
     ov: () => (document.getElementById('ov') || {}).className,
     run() {
       const context = vm.createContext(ctx);
-      if (audio) vm.runInContext(LOUDNESS, context);
       vm.runInContext(SOURCE, context);
       if (app) {
         APP_FILES.filter((f) => f !== app.omit).forEach((f) => vm.runInContext(fs.readFileSync(path.join(WEB, f), 'utf8'), context, { filename: f }));
@@ -243,9 +239,8 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     leaving: () => nodes.o.held.map((n) => [n.id, n.style]),
     entering: () => nodes.s.className,
     wheel: () => document.onwheel && document.onwheel({}),
-    // A key lets the page's sound start, and reaches what listens for it on the way down first.
+    // A key reaches what listens for it on the way down first.
     key(code) {
-      if (sound) sound.pressed = true;
       if (appDoc) return press(code);
       const e = { keyCode: code, preventDefault() {} };
       (document.on.keydown || []).forEach((fn) => fn(e));
@@ -274,43 +269,6 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     paths: (p) => sent.filter((c) => c.path === p),
     last: (p) => sent.filter((c) => c.path === p).pop(),
   };
-}
-
-// Web Audio: a context runs once resumed after a press, as a TV's browser lets it.
-function fakeAudio(win, how) {
-  const log = { contexts: [], pressed: false };
-  class Param {
-    constructor(v) { this.value = v; }
-    cancelScheduledValues() {}
-    setValueAtTime(v) { this.value = v; }
-    linearRampToValueAtTime(v) { this.value = v; }
-  }
-  class AudioNode {
-    constructor() { this.to = []; }
-    connect(n) { this.to.push(n); return n; }
-  }
-  class AudioContext {
-    constructor() { this.state = 'suspended'; this.currentTime = 0; this.destination = new AudioNode(); this.listeners = {}; log.contexts.push(this); }
-    addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); }
-    resume() {
-      if (log.pressed && this.state !== 'running') { this.state = 'running'; (this.listeners.statechange || []).forEach((fn) => fn()); }
-      return Promise.resolve();
-    }
-    close() { this.state = 'closed'; return Promise.resolve(); }
-    createMediaElementSource(media) { const n = new AudioNode(); n.media = media; this.source = n; return n; }
-    createDynamicsCompressor() { const n = new AudioNode(); ['threshold', 'knee', 'ratio', 'attack', 'release'].forEach((k) => { n[k] = new Param(0); }); return n; }
-    createGain() { const n = new AudioNode(); n.gain = new Param(1); return n; }
-  }
-  win.AudioContext = AudioContext;
-  win.navigator = { vendor: how === 'apple' ? 'Apple Computer, Inc.' : 'Google Inc.' };
-  // What reaches the speakers, as gains: of the sound as it comes, and of it compressed.
-  log.heard = () => {
-    const c = log.contexts[0];
-    if (!c || !c.source) return 'as it comes';
-    const [dry, comp] = c.source.to;
-    return { dry: dry.gain.value, compressed: comp.to[0].to[0].gain.value };
-  };
-  return log;
 }
 
 const ready = (more) => ({ ok: true, state: 'ready', id: 1, name: 'Living room', owner: 'maren', play: null, commands: [], poll_ms: 1000, ...more });
@@ -599,25 +557,6 @@ async function left(name, short) {
   else { t.now = film({ state: name === 'err' ? 'failed' : 'ended', error: 'tv', url: null }); await t.step(1000); }
   await t.step((name === 'pause' ? 5 : 10) * MINUTE - short);
   return t;
-}
-
-// What plays as whoever started it chose for loud sounds (`loud`), in a browser (`how`), once a
-// key was pressed on the TV; then the next title, with the other choice.
-async function loudPlays(how, loud) {
-  const t = tv({ kept: 'old', audio: how });
-  t.answers.poll = () => ready({ play: t.now });
-  t.now = film({ reduce_loud: loud });
-  t.run();
-  await t.step(50);
-  t.video.fire('loadedmetadata');
-  t.video.fire('playing');
-  t.sound.pressed = true;
-  t.video.fire('play');
-  await t.step(1000);
-  const first = t.sound.heard();
-  t.now = film({ play_id: 'p2', reduce_loud: !loud });
-  await t.step(1500);
-  return { first, next: t.sound.heard(), contexts: t.sound.contexts.length };
 }
 
 /* ── the TV app over tv.js ── */
@@ -1173,26 +1112,6 @@ Object.assign(APP, {
   },
 });
 
-// A title started from a phone with Reduce loud sounds on, as it plays before any key on the TV,
-// then after its remote's first key, and what the TV says.
-async function loudKey() {
-  const t = tv({ kept: 'old', audio: 'chromium' });
-  t.answers.poll = () => ready({ play: t.now });
-  t.now = film({ reduce_loud: true });
-  t.run();
-  await t.step(50);
-  t.video.fire('loadedmetadata');
-  t.video.fire('playing');
-  t.video.fire('play');
-  await t.step(1000);
-  const before = t.sound.heard();
-  const said = t.says();
-  t.key(RIGHT);
-  await t.step(100);
-  return { before, after: t.sound.heard(), saidBefore: said, saidAfter: t.says() };
-}
-
-
 /* ── the player's controls, its Audio & subtitles panel and a phone's take-over (test_tv_player*.py) ── */
 
 const TRACKS = {
@@ -1586,8 +1505,23 @@ const scenarios = {
   async app(name, arg) { return APP[name](arg); },
   async player(name, arg) { return PLAYER[name](arg); },
   async skip(name, arg) { return SKIPS[name](arg); },
-  async loudKey() { return loudKey(); },
-  async loud(how, loud) { return loudPlays(how, loud === 'on'); },
+  // A play whose stream could not level its sound, as the polls say it, and for how long.
+  async loudBroken(state) {
+    const t = await skipping({ loud: null }, 2000);
+    const said = () => t.written.filter((w) => w.includes('isn’t working')).length;
+    const whileNull = said();
+    t.now = film({ loud: state });
+    await t.step(1500);
+    const first = note(t);
+    await t.step(20000);
+    const polled = said();
+    t.now = film({ loud: 'on' });
+    await t.step(1500);
+    t.now = film({ loud: state });
+    await t.step(1500);
+    return { whileNull, first, polled, again: said() };
+  },
+
   async rests(name) {
     const t = await left(name, 2000);
     const before = t.look();
@@ -3006,7 +2940,7 @@ const scenarios = {
   async es5() {
     const acorn = require('internal/deps/acorn/acorn/dist/acorn');
     const out = {};
-    for (const f of ['js/tv.js', 'js/watch/loudness.js', 'vendor/hls/hls.min.js']) {
+    for (const f of ['js/tv.js', 'vendor/hls/hls.min.js']) {
       try { acorn.parse(fs.readFileSync(path.join(WEB, f), 'utf8'), { ecmaVersion: 5 }); out[f] = 'ES5'; } catch (e) { out[f] = e.message; }
     }
     try { acorn.parse('let x = 1', { ecmaVersion: 5 }); out.let = 'ES5'; } catch (e) { out.let = 'refused'; }
