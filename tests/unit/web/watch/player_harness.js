@@ -493,7 +493,8 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
 
   const toasts = [];
   const beacons = [];
-  const storage = Object.assign({}, saved);
+  // Automatic, as most scenarios are of it; a null quality is the default of all who never chose.
+  const storage = Object.assign({ 'mediaman.watch.quality': 'auto' }, saved);
   const session = { 'mediaman.watch.sitting': storage['mediaman.watch.sitting'] };
   delete storage['mediaman.watch.sitting'];
   const storeOf = (held) => ({
@@ -717,7 +718,7 @@ const ROWS = ['1080p-10000', '1080p-8000', '720p-4000', '480p-1500'].map((id) =>
 });
 const AUTO = { id: 'auto', kind: 'auto', label: 'Automatic', detail: '', height: null, bitrate_kbps: null };
 const ORIGINAL = { id: 'original', kind: 'original', label: 'Original (1080p)', detail: '11 Mbps', height: 1080, bitrate_kbps: 11000 };
-const FULL = [AUTO, ORIGINAL].concat(ROWS);
+const FULL = [ORIGINAL, AUTO].concat(ROWS);
 
 let streams = 0;
 function answer(quality, extra) {
@@ -1739,6 +1740,13 @@ const scenarios = {
     p.replies[0] = answer(p.win.serverPlays);
     await streamPlays(p, 30);
     return Object.assign(menuState(p), { starts: p.starts(), errors: p.toasts.length });
+  },
+
+  /* A title Plex would not send as it is: the server offers no Original. */
+  async quality_no_original(p) {
+    p.replies[0] = answer('1080p-8000', { qualities: [AUTO].concat(ROWS) });
+    await streamPlays(p, 30);
+    return Object.assign(menuState(p), { starts: p.starts() });
   },
 
   /* A saved choice the server has never heard of. */

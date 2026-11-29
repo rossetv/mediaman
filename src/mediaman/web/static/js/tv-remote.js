@@ -67,8 +67,10 @@
   var TYPE_MS = 250; // typing at rest, before the words go to the TV
   var CAST = 'cast';
 
+  /* A Chromecast is never sent the original: mediaman cannot know what it plays. */
   var QUALITIES = [
-    ['auto', 'Auto', 'Up to 1080p'],
+    ['original', 'Original', 'As it is, where the TV plays it'],
+    ['auto', 'Auto', 'Converted, smoother on weak Wi-Fi'],
     ['best', '1080p', '8 Mbps'],
     ['medium', '720p', '4 Mbps'],
     ['low', '480p', '1.5 Mbps'],
@@ -763,7 +765,9 @@
   /* What the TV is asked to play keeps what plays: its quality, whether the next episode starts by
      itself, and subtitles Off where they are off; else the server picks the person's own. */
   function playBody(p, key, at) {
-    var body = { rating_key: String(key), position_s: at, quality: p.quality || 'auto', autoplay: p.autoplay != null ? !!p.autoplay : autoplays() };
+    var body = { rating_key: String(key), position_s: at, autoplay: p.autoplay != null ? !!p.autoplay : autoplays() };
+    // Without one the TV plays what this person last chose on it.
+    if (p.quality) body.quality = p.quality;
     if (p.subtitle === 'off') body.subtitle = 'off';
     return body;
   }
@@ -894,7 +898,7 @@
     MM.playOn.open(els.playOn, {
       what: function () {
         var p = about();
-        return Object.assign({ quality: p.quality || 'auto', autoplay: autoplays(), asked_s: pressed ? Math.max(0, now() - pressed) / 1000 : 0 },
+        return Object.assign({ quality: p.quality || undefined, autoplay: autoplays(), asked_s: pressed ? Math.max(0, now() - pressed) / 1000 : 0 },
           // With none showing the server picks the person's own: "off" would hide the next episodes' signs and songs.
           p.subtitle ? { subtitle: p.subtitle } : {},
           { rating_key: what().rating_key, position_s: what().position_s });
@@ -1598,9 +1602,12 @@
     more: function (p) {
       var what = p || about();
       var steers = canSteer();
-      var rows = isCast() && !what.quality ? [] : QUALITIES.map(function (q) {
-        var on = (what.quality || 'auto') === q[0];
-        return [q[1], q[2], on, function () { if (!on && steers) start({ kind: 'quality', quality: q[0] }); }];
+      var cast = isCast();
+      var rows = cast && !what.quality ? [] : QUALITIES.filter(function (q) { return !cast || q[0] !== 'original'; }).map(function (q) {
+        var on = (what.quality || (cast ? 'auto' : 'original')) === q[0];
+        // Null once the stream has started without its video as it is.
+        var side = on && q[0] === 'original' && what.copied === null ? 'Converted for this TV' : q[2];
+        return [q[1], side, on, function () { if (!on && steers) start({ kind: 'quality', quality: q[0] }); }];
       });
       return { title: 'More', group: rows.length ? 'Quality on ' + name() : '', rows: rows, stack: true, dead: !steers,
         volume: !!tv && tv.can_volume === false, keys: mouse.matches };

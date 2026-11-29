@@ -68,7 +68,9 @@
   /* The best conversion Automatic starts with. */
   var AUTO_HEIGHT = 1080;
   var AUTO_KBPS = 8000;
-  var QUALITY_KEY = 'mediaman.watch.quality';
+  /* Each person's own on a device several sign in on. */
+  var ME = (document.getElementById('tv-mini') || { getAttribute: function () { return ''; } }).getAttribute('data-me');
+  var QUALITY_KEY = 'mediaman.watch.quality' + (ME ? '.' + ME : '');
   var VOLUME_KEY = 'mediaman.watch.volume';
   var MUTED_KEY = 'mediaman.watch.muted';
   var IDLE_MS = 3000;
@@ -192,10 +194,11 @@
     way: 'It may be off or away from the network. If it comes back within 2 minutes, it carries on by itself.',
     quiet: 'It’s back, but hasn’t said what it plays. If it does within 10 minutes, it carries on by itself.',
   };
-  var NOTE_QUALITY = 'TVs get up to 1080p, in a form every TV can play. 4K and HDR stay on this device. Changing quality restarts the picture where you are.';
+  var NOTE_QUALITY = 'Original sends the picture as it is where the TV can play it, else converts it. Converted is smoother on weak Wi-Fi, up to 1080p. Changing quality restarts the picture where you are.';
   var CAST_URL = '/api/cast/stream';
-  /* What a TV can be given, as rows of the quality menu. */
+  /* What a TV can be given, as rows of the quality menu; a Chromecast is never given the original. */
   var TV_ROWS = [
+    { id: 'original', kind: 'original', label: 'Original', detail: 'As it is' },
     { id: 'auto', kind: 'auto', label: 'Auto', detail: 'Up to 1080p' },
     { id: 'best', kind: 'convert', label: '1080p', detail: '8 Mbps', height: 1080, bitrate_kbps: 8000 },
     { id: 'medium', kind: 'convert', label: '720p', detail: '4 Mbps', height: 720, bitrate_kbps: 4000 },
@@ -247,6 +250,7 @@
   function readPage(el) {
     item = readJSON(el, 'data-item') || {};
     rows = readJSON(el, 'data-qualities') || [];
+    offered = null;
     leaving = readJSON(el, 'data-leaving');
     backHref = el.getAttribute('data-back-href') || '/';
     showHref = el.getAttribute('data-show-href') || '';
@@ -399,7 +403,8 @@
   var swapping = false;      // the old stream is torn down; its pause event is not the person's
   var dragging = false;
   var countdownTimer = null; // runs while the next-episode card counts down
-  var quality = readSetting(QUALITY_KEY) || 'auto';   // the person's choice
+  var quality = readSetting(QUALITY_KEY) || 'original';   // the person's choice
+  var offered = null;        // whether the last start offered the title's original; null before one said
   var playOn = MM.playOn;    // the sheet, where the page has it
   var away = null;           // {way, play} while a way plays the title, {tv} while a TV does
   var attempt = null;        // a start elsewhere by a way: {way, wanted, opened}
@@ -569,7 +574,9 @@
 
   /* What a choice of quality comes to: the person's, and what stands in for it. */
   function choice() { return { quality: quality, override: override }; }
-  function asked() { return override || quality; }
+  function asked() { return override || wants(); }
+  /* The choice as it plays: an Original the title is not offered in plays as Automatic. */
+  function wants() { return quality === 'original' && offered === false ? 'auto' : quality; }
   function isNew() { return good.quality !== quality || good.override !== override; }
   function mayRevert() { return isNew() && reverts < MAX_REVERTS; }
 
@@ -681,18 +688,18 @@
   /* Tick the choice, or what stands in for it, and say on the pill what plays. */
   function showQuality() {
     var now = rowFor(playing || asked());
-    var auto = quality === 'auto' && findRow('auto');
+    var auto = wants() === 'auto' && findRow('auto');
     var ticked = auto || now;
     els.qualityMenu.querySelectorAll('[data-quality]').forEach(function (btn) {
       var id = btn.getAttribute('data-quality');
       btn.setAttribute('aria-checked', ticked && ticked.id === id ? 'true' : 'false');
       if (id === 'auto') btn.querySelector('.player-menu-side').textContent = auto && now ? rowText(now) : '';
     });
-    var res = now ? now.height + 'p' : 'Auto';
+    var res = now ? (now.height ? now.height + 'p' : now.label) : 'Auto';
     var before = '';
     var after = '';
     if (auto && now) before = 'Auto · ';
-    else if (now && now.kind === 'original') before = 'Original · ';
+    else if (now && now.kind === 'original' && now.height) before = 'Original · ';
     else if (now && now.label !== res) before = now.label + ' · ';
     else if (now) after = ' · ' + now.detail;
     els.qualityBtn.querySelector('[data-quality-before]').textContent = before;
@@ -767,7 +774,8 @@
   /* What the server's answer to a start says about the qualities. */
   function takeQualities(data) {
     playing = data.quality || asked();
-    if (asked() === 'auto' && quality === 'auto') autoTop = playing;
+    if (!away) offered = (data.qualities || []).some(function (r) { return r.kind === 'original'; });
+    if (asked() === 'auto' && wants() === 'auto') autoTop = playing;
     if (data.qualities && data.qualities.length &&
         JSON.stringify(data.qualities) !== JSON.stringify(rows)) {
       rows = data.qualities;
@@ -806,7 +814,7 @@
     if (noneSince !== null) noneSince = Date.now();
     stalled = true;
     if (lost || noneSince !== null) return;
-    if (quality !== 'auto' || !countSlow()) watchWait();
+    if (wants() !== 'auto' || !countSlow()) watchWait();
   }
 
   /* While the picture waits it is looked at every so often: a connection may be slow, or drop
@@ -853,7 +861,7 @@
   /* One step, or further where the connection measured slower than that. One
      that has played nothing has measured nothing: half of what is left. */
   function stepDown() {
-    if (away || quality !== 'auto' || starting || !streamId || airplayed()) return false;
+    if (away || wants() !== 'auto' || starting || !streamId || airplayed()) return false;
     var lower = lowerRows();
     if (!lower.length) return false;
     if (playedS - steppedUpAt <= UP_TRIAL_S) upAfter = Math.min(upAfter * 2, UP_AFTER_MAX_S);
@@ -866,7 +874,7 @@
   }
 
   function maybeStepUp() {
-    if (away || quality !== 'auto' || !autoTop || starting || swapping || menuOpen() || airplayed()) return;
+    if (away || wants() !== 'auto' || !autoTop || starting || swapping || menuOpen() || airplayed()) return;
     if (playedS - Math.max(steppedAt, stalledAt) < upAfter) return;
     if (duration() - video.currentTime < UP_LEFT_S) return;
     var converts = convertRows();
@@ -1751,7 +1759,7 @@
       ifReached(function () {
         if (h !== hls) return;
         /* Also how a connection too slow to start at all shows. */
-        if (quality === 'auto' && data.details === Hls.ErrorDetails.FRAG_LOAD_TIMEOUT && countSlow()) return;
+        if (wants() === 'auto' && data.details === Hls.ErrorDetails.FRAG_LOAD_TIMEOUT && countSlow()) return;
         if (data.fatal) fatalError(data);
       }, function () {
         if (h === hls) loseLoads(h, data.details);
@@ -1767,7 +1775,7 @@
     var unplayable = data.type === Hls.ErrorTypes.MEDIA_ERROR || !originalPlayed;
     if (playing === 'original' && !streamPlayed && unplayable) { leaveOriginal(); return; }
     /* Nothing above can play where the lowest step of Automatic's could not. */
-    var lost = quality === 'auto' && !streamPlayed && !lowerRows().length;
+    var lost = wants() === 'auto' && !streamPlayed && !lowerRows().length;
     if (mayRevert() && !lost) {
       revertQuality();
       restartStream(true);
@@ -3334,14 +3342,14 @@
     var el = page.getElementById('player');
     if (!el) throw new Error('not a player page');
     var want = wantPlaying;
-    var stepped = quality === 'auto' && override;
+    var stepped = wants() === 'auto' && override;
     closeMenus(true);
     endDrag({ pointerType: 'touch' }, false);
     hideBubble();
     readPage(el);
     if (away) {
       here.rows = rows;
-      rows = TV_ROWS;
+      rows = awayRows();
       /* Tracks are the title's own; that there are to be none is not. */
       if (subtitle !== 'off') subtitle = null;
       audio = null;
@@ -4057,13 +4065,13 @@
   }
 
   /* The choice of quality, as one of those a TV can be given. */
+  /* What goes on elsewhere keeps its quality; a new start on a TV plays what was last chosen
+     on it, as this device's choice is this device's. */
   function tvQuality() {
-    if (away && away.play) return asked();
-    var row = quality === 'auto' || quality === 'original' ? null : rowFor(quality);
-    if (!row) return 'auto';
-    if (row.height >= AUTO_HEIGHT) return 'best';
-    return row.height >= 720 ? 'medium' : 'low';
+    return away && away.play ? asked() : undefined;
   }
+
+  function awayRows() { return onTv() ? TV_ROWS : TV_ROWS.slice(1); }
 
   /* What plays the title now is ended and its place saved, before something else is asked to play
      it. Settles with the place. */
@@ -4207,8 +4215,8 @@
     here = { rows: rows, quality: quality, override: override };
     quality = data.quality || 'auto';
     override = null;
-    rows = TV_ROWS;
     away = { way: way, play: elsewhere };
+    rows = awayRows();
     awayBefore = data.previous || null;
     good = streamChoice = choice();
     starting = false;
