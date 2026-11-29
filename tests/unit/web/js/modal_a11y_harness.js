@@ -231,6 +231,19 @@ const scenarios = {
     out.hidden = go(2);
     return out;
   },
+  // The layer a card's preview opens in: in reach under a title's page, not under a dialog over it.
+  previewLayer() {
+    const p = page();
+    p.doc.body.append(
+      build(p.doc, ['div', { class: 'pv-layer' }, ['button', { id: 'play' }, 'play']]),
+      build(p.doc, ['div', { id: 'ttl' }, ['button', { id: 'shut' }, 'shut']]));
+    p.ctx.MM.inertPage.hold(p.$('ttl'));
+    const out = { underTitle: p.inert().includes('pv-layer') };
+    const m = p.setup('low');
+    m.open();
+    out.underDialog = p.inert().includes('pv-layer');
+    return out;
+  },
   tabInPlain() {
     const p = page();
     p.setup('plain', { useModalA11y: false }).open();
