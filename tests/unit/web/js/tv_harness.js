@@ -1588,18 +1588,20 @@ const scenarios = {
   async player(name, arg) { return PLAYER[name](arg); },
   async skip(name, arg) { return SKIPS[name](arg); },
   // A play whose stream could not level its sound, as the polls say it, and for how long.
-  async loudBroken(state) {
+  // `can`: 'no' where the server cannot level at all.
+  async loudBroken(state, can) {
     const t = await skipping({ loud: null }, 2000);
     const said = () => t.written.filter((w) => w.includes('isn’t working')).length;
     const whileNull = said();
-    t.now = film({ loud: state });
+    const available = can !== 'no';
+    t.now = film({ loud: state, loud_available: available });
     await t.step(1500);
     const first = note(t);
     await t.step(20000);
     const polled = said();
-    t.now = film({ loud: 'on' });
+    t.now = film({ loud: 'on', loud_available: available });
     await t.step(1500);
-    t.now = film({ loud: state });
+    t.now = film({ loud: state, loud_available: available });
     await t.step(1500);
     return { whileNull, first, polled, again: said() };
   },

@@ -26,8 +26,17 @@ def test_the_paused_chip_gives_way_to_the_seek_bubble() -> None:
 
 def test_a_server_that_cannot_reduce_loud_sounds_puts_no_note_over_each_film() -> None:
     result = run_node(
-        HARNESS, "loudBroken", "unavailable", node_args=("--expose-internals",), timeout=60
+        HARNESS, "loudBroken", "unavailable", "no", node_args=("--expose-internals",), timeout=60
     )
     assert result.returncode == 0, result.stderr
     out = json.loads(result.stdout)
     assert (out["first"]["shown"], out["polled"], out["again"]) == (False, 0, 0)
+
+
+def test_a_stream_this_server_could_not_level_is_said_once_like_a_failed_one() -> None:
+    result = run_node(
+        HARNESS, "loudBroken", "unavailable", node_args=("--expose-internals",), timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+    out = json.loads(result.stdout)
+    assert (out["first"]["shown"], out["polled"], out["again"]) == (True, 1, 2)
