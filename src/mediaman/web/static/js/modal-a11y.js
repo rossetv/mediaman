@@ -116,6 +116,8 @@
       .concat(typeof own === 'function' ? own() : own).filter(Boolean);
     Array.prototype.push.apply(keep, document.querySelectorAll('.ui-confirm-overlay.is-leaving'));
     if (tvBar()) keep.push(tvBar());
+    // A card of a title's page grows into its preview, in a layer of the body's (watch/preview.js).
+    if (topModal().id === 'ttl') keep.push.apply(keep, document.querySelectorAll('.pv-layer'));
     shutOut(document.body, keep, [].concat.apply([], spares.map(function (s) { return typeof s === 'function' ? s() : s; })));
   }
 
