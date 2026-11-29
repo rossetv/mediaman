@@ -8,11 +8,12 @@
  *                                    its way, and whether one was asked for that is not; neither
  *                                    where that cannot be told
  *   MM.anotherCopy.question(title)   {title, body, yes, no} of what the person is asked first
- *   MM.anotherCopy.ask(key, title, started, answered)  asks the person, unless they `answered`
- *                                    yes already where the question could not be laid over, then
- *                                    the server, calling started() once they said yes: a promise
- *                                    of null where they said no or one is being asked for already,
- *                                    else of what came of it, {title, line, coming, retry}
+ *   MM.anotherCopy.ask(key, title, started, how)  asks the person, unless how.answered yes
+ *                                    already where the question could not be laid over, or the
+ *                                    copy is how.deleted already, then the server, calling
+ *                                    started() once they said yes: a promise of null where they
+ *                                    said no or one is being asked for already, else of what came
+ *                                    of it, {title, line, coming, retry}
  *   MM.anotherCopy.DOWNLOADS         where what downloads is shown
  *   MM.anotherCopy.COMING            {title, line, coming} of one asked for before
  *
@@ -36,6 +37,7 @@
     removed_not_requested: { title: 'The old copy is deleted. The new one wasn’t requested.', line: 'Try again to ask Radarr or Sonarr for it.', retry: true, deleted: true },
     rate_limited: { title: FAILED, line: 'Too many tries. Wait a minute, then try again.', retry: true },
     not_dolby_vision: { title: 'Nothing to swap', line: 'Plex sees no Dolby Vision in this copy, so there’s nothing to swap.', playAgain: true },
+    ask_first: { title: 'A copy is there again', line: 'Radarr or Sonarr has a file for it now. Try again to be asked before it is replaced.', retry: true },
     dv_unknown: { title: FAILED, line: 'Radarr or Sonarr can’t tell yet whether this copy is Dolby Vision. Try again after it has scanned the file. Nothing changed.', retry: true },
     not_in_arr: { title: FAILED, line: 'Radarr or Sonarr doesn’t manage this title, so mediaman can’t swap it. Nothing changed.' },
     not_set_up: { title: FAILED, line: 'Radarr or Sonarr isn’t set up. Ask an admin.' },
@@ -75,17 +77,31 @@
       }, function () { return { coming: false, tried: false }; });
     },
     question: question,
-    ask: function (key, title, started, answered) {
+    ask: function (key, title, started, how) {
       if (asking[key]) return Promise.resolve(null);
       asking[key] = true;
-      var q = question(title);
-      var yes = answered ? Promise.resolve(true) : global.UIFeedback.confirm({
-        title: q.title, body: q.body, confirmLabel: q.yes, confirmVariant: 'danger', cancelLabel: q.no,
-      });
+      how = how || {};
+      var confirm = function () {
+        var q = question(title);
+        return global.UIFeedback.confirm({
+          title: q.title, body: q.body, confirmLabel: q.yes, confirmVariant: 'danger', cancelLabel: q.no,
+        });
+      };
+      var post = function (body) {
+        return MM.api.post(URL + encodeURIComponent(key), body).then(function () { return SAID.ok; });
+      };
+      var yes = how.answered || how.deleted ? Promise.resolve(true) : confirm();
       return yes.then(function (yes) {
         if (!yes) return null;
         if (started) started();
-        return MM.api.post(URL + encodeURIComponent(key)).then(function () { return SAID.ok; }, said);
+        if (!how.deleted) return post().then(null, said);
+        // The copy deleted already, there is nothing to delete; a copy found there meanwhile is
+        // asked about first, where the question can be laid over what asked.
+        return post({ nothing_to_delete: true }).then(null, function (err) {
+          if (!err || err.error !== 'ask_first') return said(err);
+          if (how.answered) return SAID.ask_first;
+          return confirm().then(function (again) { return again ? post().then(null, said) : null; });
+        });
       }).then(function (out) {
         delete asking[key];
         return out;

@@ -29,9 +29,9 @@ DV5 = PlexMedia(part_id="601", resolution="4k", dovi_profile=5)
 def _item(key: str, gone: set[str]) -> PlexItem:
     if key in gone:
         raise PlexItemNotFound("Item not found in Plex")
-    if key == "201":
+    if key in ("201", "202"):
         return PlexItem("episode", key, "Ep", "", None, 1500, "1", None, False,
-                        index=7, parent_index=1, parent_rating_key="210",
+                        index=int(key) - 194, parent_index=1, parent_rating_key="210",
                         grandparent_rating_key="199", grandparent_title="Show", media=DV5)  # fmt: skip
     media = {
         "402": PlexMedia(part_id="602", resolution="4k"),
@@ -65,6 +65,7 @@ class FakeArr:
         # The file's dynamic range as the service read it.
         self.range = "DV"
         self.file_id = 801
+        self.episode_file_id = 802
         # The episodes the episode file holds.
         self.in_file = (9001,)
         # Of an episode, what a search for it finds; any other finds `releases`.
@@ -85,12 +86,16 @@ class FakeArr:
         out = []
         for n, episode_id in enumerate((9001, 9002, 9003)):
             held = self.has_file and episode_id in self.in_file
-            file = {"episodeFileId": 802, "hasFile": True} if held else {"hasFile": False}
+            file = (
+                {"episodeFileId": self.episode_file_id, "hasFile": True}
+                if held
+                else {"hasFile": False}
+            )
             out.append({"id": episode_id, "seasonNumber": 1, "episodeNumber": 7 + n, **file})
         return out
 
     def get_episode_files(self, series_id):
-        return [{"id": 802, **self._media()}] if self.has_file else []
+        return [{"id": self.episode_file_id, **self._media()}] if self.has_file else []
 
     def find_releases(self, **ids):
         self.searched.append(ids)
@@ -553,3 +558,49 @@ def test_a_file_the_service_has_not_read_yet_is_not_removed_and_says_so(alice, a
 
     assert resp.json()["error"] == "dv_unknown"
     assert arr.done == []
+
+
+def _ask_quietly(client, key="401"):
+    """A retry of one whose copy was deleted already: there is nothing to delete."""
+    return client.post(
+        f"/api/watch/another-copy/{key}",
+        json={"nothing_to_delete": True},
+        headers={"Origin": "http://testserver"},
+    )
+
+
+def test_a_quiet_retry_that_finds_a_file_there_deletes_nothing_and_asks_first(alice, arr):
+    # A copy came meanwhile, Profile 5 as well.
+    resp = _ask_quietly(alice)
+
+    assert resp.status_code == 409
+    assert resp.json()["error"] == "ask_first"
+    assert arr.done == []
+
+
+def test_a_quiet_retry_with_no_file_there_asks_for_the_copy(alice, arr):
+    arr.has_file = False
+
+    assert _ask_quietly(alice).status_code == 200
+    assert arr.done == [("grab", "hdr10")]
+
+
+def test_the_episodes_of_one_file_share_what_was_grabbed_and_removed_for_it(alice, arr):
+    arr.in_file = (9001, 9002)
+    both = [
+        _release("e7e8", "Show.S01E07E08.2160p.HDR10", (9001, 9002)),
+        _release("e7e8-b", "Show.S01E07E08.2160p.HDR10.B", (9001, 9002)),
+        _release("e7e8-c", "Show.S01E07E08.2160p.HDR10.C", (9001, 9002)),
+    ]
+    arr.by_episode = {9001: both, 9002: both}
+    assert _ask(alice, "201").status_code == 200
+    # The copy that came is Profile 5 too; asked again from the file's other episode.
+    arr.has_file, arr.episode_file_id = True, 803
+    another_copy_api._asked.clear()
+
+    assert _ask(alice, "202").status_code == 200
+    arr.has_file, arr.episode_file_id = True, 804
+    another_copy_api._asked.clear()
+
+    assert _ask(alice, "201").json()["error"] == "already_asked"
+    assert arr.done == [("delete", 802), ("grab", "e7e8"), ("delete", 803), ("grab", "e7e8-b")]

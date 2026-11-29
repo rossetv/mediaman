@@ -697,14 +697,25 @@
   /* What asking came to is said on the card; *told*, as a toast besides, where there is none. */
   function askCopy(key, title, told) {
     var c = copyOf(key);
+    if (c.asking) return;
     // The copy deleted already, asking again only asks for the new one: there is nothing to ask.
     var deleted = !!(c.out && c.out.deleted);
-    MM.anotherCopy.ask(key, title, function () { c.asking = true; render(); }, deleted).then(function (out) {
+    MM.anotherCopy.ask(key, title, function () {
+      c.asking = true;
+      // Said on the button where it is, the card as it was: the card holds the focus, so that a
+      // second press lands on nothing, and the button keeps its width.
+      var b = onCopyCard(key) && els.cardActions.children[els.cardActions.children.length - 1];
+      if (!b) return;
+      b.style.minWidth = b.offsetWidth + 'px';
+      els.card.focus({ preventScroll: true });
+      b.disabled = true;
+      b.textContent = 'Asking…';
+    }, { deleted: deleted }).then(function (out) {
       c.asking = false;
       if (!out) {
         render();
         // Put away, the question gives the focus back to what asked it.
-        var asked = onCopyCard(key) && els.cardActions.lastElementChild;
+        var asked = onCopyCard(key) && els.cardActions.children[els.cardActions.children.length - 1];
         if (asked) asked.focus({ preventScroll: true });
         return;
       }
@@ -722,6 +733,11 @@
   function sayCopy(out, key, title) {
     var text = out.title + (/[.!?]$/.test(out.title) ? ' ' : '. ') + out.line;
     if (out.coming) { say(text); return; }
+    if (out.playAgain) {
+      global.UIFeedback.toast('Plex sees no Dolby Vision in this copy.', {
+        action: { label: 'Try playing again', onClick: function () { start({ kind: 'again' }); } } });
+      return;
+    }
     global.UIFeedback.toast(text, { variant: 'error', action: out.retry
       ? { label: 'Try again', onClick: function () { askCopy(key, title, true); } } : null });
   }
@@ -752,14 +768,14 @@
       return { key: 'copy-plays' + p.rating_key, title: out.title, line: out.line, ask: true,
         acts: [['Try playing again', function () { start({ kind: 'again' }); }], here] };
     }
-    var label = c.asking ? 'Asking…' : out || c.tried ? 'Try again' : 'Get another copy';
+    var label = out || c.tried ? 'Try again' : 'Get another copy';
     var offered = !out || out.retry;
     return { key: 'copy' + p.rating_key + label + (out ? out.title + out.line : ''), ask: true,
       title: out ? out.title : 'This can’t play on ' + n,
       line: out ? out.line : MM.anotherCopy.why('on ' + n) + ' Your place is kept.',
       note: out ? '' : MM.anotherCopy.NOTE,
       // Watching here comes first: the button that deletes is never the one pressed by the way.
-      acts: [here].concat(offered ? [[label, function () { askCopy(p.rating_key, titleOf(p)); }, c.asking]] : []) };
+      acts: [here].concat(offered ? [[label, function () { askCopy(p.rating_key, titleOf(p)); }]] : []) };
   }
 
   /* A press the TV refused: said on the open card, under what plays, else as any refusal. */

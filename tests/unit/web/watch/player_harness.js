@@ -278,7 +278,7 @@ function key(k, repeat, modifiers) {
   doc.lastInput = 'key';
   const target = doc.activeElement;
   let prevented = false;
-  fire(target, 'keydown', { bubbles: true, key: k, repeat: !!repeat, preventDefault() { prevented = true; }, ...modifiers });
+  fire(target, 'keydown', { bubbles: true, key: k, repeat: !!repeat, defaultPrevented: false, preventDefault() { prevented = true; this.defaultPrevented = true; }, ...modifiers });
   const presses = k === 'Enter' || (k === ' ' && !repeat);
   if (presses && !prevented && target.tagName === 'BUTTON' && doc.activeElement === target) click(target);
 }
@@ -361,7 +361,10 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
       if (held.keep && /\/keep$/.test(url)) return Promise.resolve(held.keep);
       if (elsewhere && /\/api\/(tvs|cast)\//.test(url)) return elsewhere.post(url, body, opts);
       if (/\/api\/watch\/another-copy\//.test(url)) {
-        const answer = () => held.copy ? Promise.reject(held.copy) : Promise.resolve({ asked: 1 });
+        const answer = () => {
+          const next = held.copies && held.copies.length ? held.copies.shift() : held.copy;
+          return next ? Promise.reject(next) : Promise.resolve({ asked: 1 });
+        };
         return held.copyHold ? new Promise((r) => held.copyHold.push(r)).then(answer) : answer();
       }
       if (!/\/api\/watch\/stream$/.test(url)) return Promise.resolve({});
@@ -1857,6 +1860,27 @@ const scenarios = {
     p.held.copy = null;
     const done = await press('Try again');
     return { refused, offered, declined, failed, done, confirm: p.confirms[0], confirms: p.confirms.length, asked: p.calls.filter((c) => /another-copy/.test(c.url)).length };
+  },
+
+  /* The copy deleted but the new one not asked for, asked again: nothing to delete is said; a
+     copy found there meanwhile is asked about first. */
+  async another_copy_quiet(p) {
+    await refusedStart(p, 422, 'unplayable_dolby_vision_5');
+    await settle();
+    const press = async (label) => {
+      click(p.q('[data-message-acts]').querySelectorAll('button').find((b) => b.textContent === label));
+      await settle();
+    };
+    p.held.copy = { status: 502, error: 'removed_not_requested' };
+    await press('Get another copy');
+    p.held.copy = null;
+    p.held.copies = [{ status: 409, error: 'ask_first' }];
+    await press('Try again');
+    return {
+      bodies: p.calls.filter((c) => /another-copy/.test(c.url)).map((c) => c.body || null),
+      confirms: p.confirms.length,
+      text: messageState(p).text,
+    };
   },
 
   /* What each answer that a retry cannot mend says. */
@@ -4406,6 +4430,16 @@ const scenarios = {
     key(' ');
     p.tick(300);
     return { afterMouse: afterMouse, afterMenu: afterMenu, afterSlider: afterSlider, afterTab: { skipped: p.video.currentTime - before, paused: p.video.paused } };
+  },
+
+  /* The controls, gone idle, come back for a key the seek bar takes as its own. */
+  async seek_keys_show(p) {
+    await streamPlays(p, 30);
+    p.tick(4000);
+    const before = p.root.classList.contains('is-idle');
+    // As a browser sends it to the bar that has the focus, which takes it as its own.
+    fire(p.q('[data-seek]'), 'keydown', { bubbles: true, key: 'PageUp', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
+    return { idleBefore: before, idleAfter: p.root.classList.contains('is-idle') };
   },
 
   /* Do the controls hide: after a mouse press and a key, and after Tab reached one. */

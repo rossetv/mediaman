@@ -723,7 +723,7 @@ def test_the_ids_a_removal_keeps_to_ask_again_are_not_shown_in_history(db):
 
 
 def test_the_mark_a_copy_asked_for_keeps_is_not_shown_in_history(db):
-    stored = "Asked for a copy of 'Film' without Dolby Vision by ana [rk:401] [dv-copy g:0a1b2c3d4e5f6a7b]"
+    stored = "Asked for a copy of 'Film' without Dolby Vision by ana [rk:401] [dv-copy g:0a1b2c3d4e5f6a7b t:radarr:55:55]"
     _event(db, "downloaded", actor="ana", detail=stored)
     [event] = _read(db, "root").entries
     shown = json.dumps(_build_item(event))

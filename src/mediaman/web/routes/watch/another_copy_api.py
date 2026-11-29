@@ -22,6 +22,7 @@ from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, ConfigDict
 from starlette.responses import Response
 
 from mediaman.core.audit import log_audit
@@ -83,7 +84,9 @@ class _Copying:
 # Ends the History line of a copy asked for, after its title's rating key, with a short mark of
 # each release grabbed: one that came with Dolby Vision all the same is not grabbed again.
 _ASKED_MARK = "[dv-copy"
-_GRABBED_RE = re.compile(r"\[dv-copy g:([0-9a-f,]+)\]$")
+# The service's film, or series and the episodes of the file, follows: what the episodes of one
+# file share.
+_GRABBED_RE = re.compile(r"\[dv-copy g:([0-9a-f,]*)(?: t:(radarr|sonarr):(\d+):([\d,]+))?\]$")
 
 #: How long the file's removal lets another copy be asked for without the title in Plex, which
 #: may let go of it with its file.
@@ -288,8 +291,52 @@ def _grabbed_here(conn: sqlite3.Connection, rating_key: str) -> set[str]:
     found: set[str] = set()
     for detail in _lately(conn, "downloaded", rating_key):
         if marks := _GRABBED_RE.search(detail):
-            found.update(marks[1].split(","))
+            found.update(m for m in marks[1].split(",") if m)
     return found
+
+
+def _of_target(conn: sqlite3.Connection, action: str, target: _Target) -> list[str]:
+    """The History lines of *action* here lately that name the service's film or series."""
+    since = (now_utc() - _REMOVED_FOR).isoformat()
+    try:
+        rows = conn.execute(
+            "SELECT detail FROM audit_log WHERE action = ? AND created_at >= ? AND detail LIKE ?"
+            " ORDER BY id DESC",
+            (action, since, f"%{target.service}:{target.arr_id}%"),
+        ).fetchall()
+    except sqlite3.Error:
+        logger.warning("watch.another_copy: History could not be read", exc_info=True)
+        return []
+    return [row["detail"] or "" for row in rows]
+
+
+def _shares(
+    target: _Target, service: str, arr_id: str, episodes: str | None, ids: set[int]
+) -> bool:
+    """Whether a mark naming *service*'s *arr_id* and *episodes* is of the same file as *ids*."""
+    if service != target.service or int(arr_id) != target.arr_id:
+        return False
+    return service == "radarr" or bool(ids & {int(e) for e in (episodes or "").split(",") if e})
+
+
+def _grabbed_for(conn: sqlite3.Connection, target: _Target, ids: set[int]) -> set[str]:
+    """The marks of the releases grabbed here lately for the film, or for any episode of the file."""
+    found: set[str] = set()
+    for detail in _of_target(conn, "downloaded", target):
+        marks = _GRABBED_RE.search(detail)
+        if marks and marks[2] and _shares(target, marks[2], marks[3], marks[4], ids):
+            found.update(m for m in marks[1].split(",") if m)
+    return found
+
+
+def _removals_for(conn: sqlite3.Connection, target: _Target, ids: set[int]) -> int:
+    """How many times the film's file, or one holding any of the episodes, was removed lately."""
+    count = 0
+    for detail in _of_target(conn, ACTION_REPLACED, target):
+        found = _REMOVED_RE.search(detail)
+        if found and _shares(target, found[2], found[3], found[5], ids):
+            count += 1
+    return count
 
 
 def _record(
@@ -315,9 +362,16 @@ def _record(
             copying.media_id,
             "downloaded",
             f"Asked for a copy of '{copying.name}' without Dolby Vision by {username}"
-            f" [rk:{rating_key}] {_ASKED_MARK} g:{','.join(_guid_mark(g) for g in guids)}]",
+            f" [rk:{rating_key}] {_ASKED_MARK} g:{','.join(_guid_mark(g) for g in guids)}"
+            f" t:{_target_tag(copying)}]",
             actor=username,
         )
+
+
+def _target_tag(copying: _Copying) -> str:
+    t = copying.target
+    ids = copying.episode_ids if t.service == "sonarr" else (t.arr_id,)
+    return f"{t.service}:{t.arr_id}:{','.join(str(i) for i in ids)}"
 
 
 def _client(request: Request, conn: sqlite3.Connection, movie: bool) -> ArrClient | None:
@@ -473,9 +527,19 @@ def another_copy_state(
     return respond_ok({"on_its_way": coming, "tried": not coming})
 
 
+class _Ask(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    #: Asked again once the copy was deleted, with no question: a file found there is not deleted.
+    nothing_to_delete: bool = False
+
+
 @router.post("/api/watch/another-copy/{rating_key}")
 def get_another_copy(
-    request: Request, rating_key: str, username: str = Depends(get_current_user)
+    request: Request,
+    rating_key: str,
+    body: _Ask | None = None,
+    username: str = Depends(get_current_user),
 ) -> Response:
     """Remove the film's or episode's Dolby Vision file through Radarr or Sonarr and download the
     best copy without Dolby Vision in its place, of every episode the file holds; nothing is
@@ -503,13 +567,23 @@ def get_another_copy(
         return respond_err("unreachable", status=502)
     if file is not None and file.dolby_vision is None:
         return respond_err("dv_unknown", status=409)
+    # A file came since the person was told there was nothing left to delete: asked first.
+    if file is not None and body is not None and body.nothing_to_delete:
+        return respond_err("ask_first", status=409)
+    if service == "radarr":
+        ids = {target.arr_id}
+    else:
+        assert target.episode_id is not None  # an episode is found in Sonarr by its id
+        ids = set((file.episode_ids if file else ()) or copying.episode_ids or (target.episode_id,))
+    # Once more, and no more: two removals of the film's file, or of one holding any of the
+    # episodes, here lately are the most.
+    if file is not None and _removals_for(conn, target, ids) >= 2:
+        return respond_err("already_asked", status=409)
     # A file there since this removed the last one is the copy that came, and stays: unless it is
     # another than the one removed that Plex and the service both read as Profile 5 too.
     if before is not None and file is not None:
-        # Once more, and no more: two removals of the title here lately are the most.
         again = plex_profile_5 and file.dolby_vision and file.id != before.removed_file
-        once = len(_lately(conn, ACTION_REPLACED, rating_key)) < 2
-        if not again or not once or before.removed_file is None:
+        if not again or before.removed_file is None:
             return respond_err("already_asked", status=409)
     if file is not None and not file.dolby_vision:
         return respond_err("not_dolby_vision", status=409)
@@ -529,7 +603,8 @@ def get_another_copy(
         return respond_err("already_asked", status=409)
     wanted = [i for _, i in keys]
     try:
-        chosen = _choose(client, copying, wanted, _grabbed_here(conn, rating_key))
+        grabbed = _grabbed_here(conn, rating_key) | _grabbed_for(conn, target, ids)
+        chosen = _choose(client, copying, wanted, grabbed)
     except _ARR_FAILURES:
         _let_go(keys)
         logger.warning("watch.another_copy: the release search failed", exc_info=True)

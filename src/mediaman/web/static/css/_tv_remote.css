@@ -283,6 +283,8 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem__panel-title { font-size: 18px; font-weight: 700; letter-spacing: -.01em; }
 .tv-rem__panel-line { max-width: 340px; font-size: 14px; line-height: 1.45; color: var(--t2); text-wrap: balance; }
 /* What a card's button does, under what it says. */
+/* The card holds the focus while its button waits: no ring of its own. */
+.tv-rem__panel:focus { outline: none; }
 .tv-rem__panel-note { max-width: 340px; margin-top: -4px; font-size: 13px; line-height: 1.4; color: var(--t3); text-wrap: balance; }
 /* Up next says it with the episode it leads to: its own words are for a screen reader. */
 .tv-rem__panel.is-upnext :is(.tv-rem__panel-title, .tv-rem__panel-line) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
