@@ -29,7 +29,7 @@ from mediaman.services.arr.state import (
 )
 from mediaman.services.infra import SafeHTTPError, disk_cache
 from mediaman.services.media_meta.omdb import get_omdb_key, lookup_ratings
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.watch_catalog import TmdbUnavailable, tmdb_image_url
 from mediaman.web.repository.search import (
     RatingsCacheRow,
@@ -97,7 +97,7 @@ def _get_executor() -> ThreadPoolExecutor:
 # a session cookie) can rapidly exhaust TMDB's quota or our worker pool.
 # 30 per minute / 200 per day per admin keeps the typeahead UX snappy
 # while blocking sustained abuse.
-_QUERY_LIMITER = ActionRateLimiter(max_in_window=30, window_seconds=60, max_per_day=200)
+_QUERY_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, max_per_day=200, key="actor")
 
 
 def _poster_url(path: str | None) -> str | None:

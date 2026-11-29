@@ -6,7 +6,7 @@ handler's arguments and calls ``mediaman.web.responses.respond_err`` to
 return a 429 JSON response.  Placing it in ``services/`` would break the
 rule that services may not import from ``web/``.
 
-The non-FastAPI building blocks (``RateLimiter``, ``ActionRateLimiter``,
+The non-FastAPI building blocks (``RateLimiter``,
 ``get_client_ip``) remain in `mediaman.services.rate_limit` where they
 can be used without any web-layer dependency.
 
@@ -59,14 +59,11 @@ from typing import Any
 from fastapi import Request
 
 from mediaman.services.rate_limit.ip_resolver import get_client_ip
-from mediaman.services.rate_limit.limiters import ActionRateLimiter, RateLimiter
+from mediaman.services.rate_limit.limiters import RateLimiter
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.responses import respond_err
 
 logger = logging.getLogger(__name__)
-
-# Union type accepted as the limiter argument.
-_AnyLimiter = ActionRateLimiter | RateLimiter
 
 
 # rationale: every ``Any`` in this decorator is intentional structural
@@ -82,7 +79,7 @@ _AnyLimiter = ActionRateLimiter | RateLimiter
 # HTMLResponse, ...), so the outer return type stays ``Any`` for the
 # same reason.
 def rate_limit(
-    limiter: _AnyLimiter,
+    limiter: RateLimiter,
     *,
     key: str = "actor",
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
@@ -90,7 +87,6 @@ def rate_limit(
 
     Args:
         limiter: A `mediaman.services.rate_limit.limiters.RateLimiter`
-                 or `mediaman.services.rate_limit.limiters.ActionRateLimiter`
                  instance to check before calling the handler.
         key:     ``"actor"`` (default) — keyed on the ``admin`` parameter
                  resolved by ``Depends(get_current_admin)``.

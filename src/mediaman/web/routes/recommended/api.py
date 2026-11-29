@@ -36,7 +36,7 @@ from mediaman.services.openai.recommendations.repository import (
     fetch_suggestion_header,
     mark_downloaded,
 )
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.middleware import get_current_admin, get_current_user
 from mediaman.web.auth.password_hash import get_user_email
@@ -57,8 +57,10 @@ router = APIRouter()
 # The largest whole number SQLite takes.
 _RowId = Annotated[int, Path(ge=1, le=2**63 - 1)]
 
-_DOWNLOAD_ACTION_LIMITER = ActionRateLimiter(max_in_window=30, window_seconds=60, max_per_day=500)
-_SHARE_TOKEN_LIMITER = ActionRateLimiter(max_in_window=30, window_seconds=60, max_per_day=500)
+_DOWNLOAD_ACTION_LIMITER = RateLimiter(
+    max_attempts=30, window_seconds=60, max_per_day=500, key="actor"
+)
+_SHARE_TOKEN_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, max_per_day=500, key="actor")
 
 # TTL for share tokens minted by the share-token endpoint.  Named with the
 # unit; computed via timedelta to avoid the manual-seconds footgun.

@@ -14,7 +14,7 @@ from mediaman.services.media_meta.plex_watch import (
     PlexItemNotFound,
     PlexUnavailable,
 )
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.session_store import create_session
 from mediaman.web.repository.watch_progress import MarkTarget, mark_watched, save_progress
 from mediaman.web.routes.watch import all_titles, browse_api, pages
@@ -337,7 +337,7 @@ class TestThumb:
 
     def test_a_person_past_the_cap_gets_429_and_no_plex_call(self, client, monkeypatch):
         fetches = _fake_plex(monkeypatch)
-        monkeypatch.setattr(browse_api, "_THUMB_LIMITER", ActionRateLimiter(2, 60))
+        monkeypatch.setattr(browse_api, "_THUMB_LIMITER", RateLimiter(2, 60, key="actor"))
 
         codes = [client.get(f"/api/watch/thumb/{key}").status_code for key in (511, 512, 513)]
 
@@ -346,7 +346,7 @@ class TestThumb:
 
     def test_a_cached_thumb_is_served_without_plex_or_the_cap(self, client, monkeypatch):
         fetches = _fake_plex(monkeypatch)
-        monkeypatch.setattr(browse_api, "_THUMB_LIMITER", ActionRateLimiter(1, 60))
+        monkeypatch.setattr(browse_api, "_THUMB_LIMITER", RateLimiter(1, 60, key="actor"))
 
         codes = [client.get("/api/watch/thumb/511").status_code for _ in range(3)]
 

@@ -16,7 +16,7 @@ from mediaman.services import watch_catalog as catalog
 from mediaman.services.arr.state import ACTION_IN_LIBRARY, ACTION_PARTIAL
 from mediaman.services.infra import disk_cache
 from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.seen_titles import person_marks
@@ -35,10 +35,10 @@ _AFTER_RE = re.compile(f"{_PLACE},{_PLACE}", re.ASCII)
 
 # Apart from the query limit, so looking around does not use up the day's searches. A page
 # of films and TV together asks TMDB twice, or a few times more to keep them in one order.
-_EXPLORE_LIMITER = ActionRateLimiter(max_in_window=60, window_seconds=60, max_per_day=1000)
+_EXPLORE_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, max_per_day=1000, key="actor")
 # Any person's id can be asked for, and a person's record is the largest thing cached: a day's
 # must leave room for the rest of the cache.
-_PERSON_LIMITER = ActionRateLimiter(max_in_window=30, window_seconds=60, max_per_day=400)
+_PERSON_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, max_per_day=400, key="actor")
 
 _Page = Query(1, ge=1, le=catalog.MAX_PAGE)
 

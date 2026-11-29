@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.watch_catalog import _discover
 from mediaman.web.routes.watch import catalog_api
 from tests.unit.web.watch.test_watch_catalog_api import (  # noqa: F401
@@ -20,7 +20,7 @@ from tests.unit.web.watch.test_watch_catalog_api import (  # noqa: F401
 class TestTitleDayCap:
     def test_the_days_cap_says_so_and_when_lookups_come_back(self, viewer, tmdb, arr, monkeypatch):
         monkeypatch.setattr(_discover, "_cache", lambda: DictCache())
-        monkeypatch.setattr(catalog_api, "_TITLE_DAY_LIMITER", ActionRateLimiter(1, 3600))
+        monkeypatch.setattr(catalog_api, "_TITLE_DAY_LIMITER", RateLimiter(1, 3600, key="actor"))
 
         viewer.get("/api/watch/title/tmdb-movie-12")
         resp = viewer.get("/api/watch/title/tmdb-movie-13")
@@ -35,7 +35,7 @@ class TestTitleDayCap:
         self, viewer, tmdb, arr, plex, monkeypatch
     ):
         monkeypatch.setattr(_discover, "_cache", lambda: DictCache())
-        monkeypatch.setattr(catalog_api, "_TITLE_DAY_LIMITER", ActionRateLimiter(1, 3600))
+        monkeypatch.setattr(catalog_api, "_TITLE_DAY_LIMITER", RateLimiter(1, 3600, key="actor"))
 
         viewer.get("/api/watch/title/tmdb-movie-12")
         resp = viewer.get("/api/watch/title/tmdb-movie-11")
@@ -49,7 +49,7 @@ class TestTitleDayCap:
         self, viewer, tmdb, arr, plex, monkeypatch
     ):
         monkeypatch.setattr(_discover, "_cache", lambda: DictCache())
-        monkeypatch.setattr(catalog_api, "_QUERY_LIMITER", ActionRateLimiter(0, 60))
+        monkeypatch.setattr(catalog_api, "_QUERY_LIMITER", RateLimiter(0, 60, key="actor"))
 
         resp = viewer.get("/api/watch/title/tmdb-movie-11")
 
@@ -58,7 +58,7 @@ class TestTitleDayCap:
 
     def test_the_query_limit_keeps_the_plain_answer(self, viewer, tmdb, arr, monkeypatch):
         monkeypatch.setattr(_discover, "_cache", lambda: DictCache())
-        monkeypatch.setattr(catalog_api, "_QUERY_LIMITER", ActionRateLimiter(0, 60))
+        monkeypatch.setattr(catalog_api, "_QUERY_LIMITER", RateLimiter(0, 60, key="actor"))
 
         resp = viewer.get("/api/watch/title/tmdb-movie-13")
 

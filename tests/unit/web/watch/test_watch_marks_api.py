@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.services.media_meta.plex_watch import PlexUnavailable
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.session_store import create_session
 from mediaman.web.middleware.csrf import CSRFOriginMiddleware
 from mediaman.web.repository import ratings, seen_titles
@@ -684,7 +684,7 @@ def test_marking_a_show_watched_leaves_no_episode_of_it_unseen(client, conn, mat
 @pytest.fixture
 def on_the_page(app_factory, conn, client, templates_stub, monkeypatch):
     """The key of the episode that the Watch page offers to go on with."""
-    monkeypatch.setattr(marks_api, "_MARK_LIMITER", ActionRateLimiter(10**6, 60))
+    monkeypatch.setattr(marks_api, "_MARK_LIMITER", RateLimiter(10**6, 60, key="actor"))
     monkeypatch.setattr(pages, "_reachable_until", [float("inf")])
     app = app_factory(pages.router, conn=conn, state_extras={"templates": templates_stub})
     page = TestClient(app)

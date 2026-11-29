@@ -30,7 +30,7 @@ from mediaman.services.plex_link.attempts import (
     discard,
 )
 from mediaman.services.plex_link.plex_tv import PlexTv, PlexTvUnavailable
-from mediaman.services.rate_limit import ActionRateLimiter, get_client_ip
+from mediaman.services.rate_limit import RateLimiter, get_client_ip
 from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.auth.middleware import get_current_admin, get_current_user
 from mediaman.web.auth.reauth import has_recent_reauth, reauth_seconds_left
@@ -43,7 +43,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-class _RefundableLimiter(ActionRateLimiter):
+class _RefundableLimiter(RateLimiter):
     def give_back(self, actor: str) -> None:
         """Undo the last ``check`` that let *actor* through."""
         with self._lock:
@@ -52,16 +52,18 @@ class _RefundableLimiter(ActionRateLimiter):
                     log.pop()
 
 
-_START_LIMITER = _RefundableLimiter(max_in_window=5, window_seconds=3600, max_per_day=20)
+_START_LIMITER = _RefundableLimiter(
+    max_attempts=5, window_seconds=3600, max_per_day=20, key="actor"
+)
 # Taken before a start and given back unless it fails, since a failed start costs no start.
-_FAILED_START_LIMITER = _RefundableLimiter(max_in_window=20, window_seconds=3600)
-_FAILED_START_AUDIT_LIMITER = ActionRateLimiter(max_in_window=1, window_seconds=3600)
-_CHECK_LIMITER = ActionRateLimiter(max_in_window=40, window_seconds=60)
-_CHANGE_LIMITER = ActionRateLimiter(max_in_window=20, window_seconds=60)
+_FAILED_START_LIMITER = _RefundableLimiter(max_attempts=20, window_seconds=3600, key="actor")
+_FAILED_START_AUDIT_LIMITER = RateLimiter(max_attempts=1, window_seconds=3600, key="actor")
+_CHECK_LIMITER = RateLimiter(max_attempts=40, window_seconds=60, key="actor")
+_CHANGE_LIMITER = RateLimiter(max_attempts=20, window_seconds=60, key="actor")
 # Shared by everyone: what this install may ask of plex.tv. Waiting sign-ins ask often, so
 # starting one has a share of its own that they cannot use up.
-_SHARED_START_LIMITER = ActionRateLimiter(max_in_window=30, window_seconds=60)
-_SHARED_POLL_LIMITER = ActionRateLimiter(max_in_window=150, window_seconds=60)
+_SHARED_START_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, key="actor")
+_SHARED_POLL_LIMITER = RateLimiter(max_attempts=150, window_seconds=60, key="actor")
 _EVERYONE = "everyone"
 
 _attempts = AttemptStore()

@@ -33,7 +33,7 @@ from mediaman.services.openai import search_assist as ai
 from mediaman.services.openai.client import OpenAIUnavailable, get_openai_key, key_refused
 from mediaman.services.openai.recommendations.plays import marked_titles, person_plays
 from mediaman.services.openai.search_assist import tonight
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.auth.password_hash import get_user_role
 from mediaman.web.repository import search_assist as repo
@@ -72,10 +72,10 @@ _RELATIVE_RE = re.compile(
     re.IGNORECASE,
 )
 
-_WRITE_LIMITER = ActionRateLimiter(max_in_window=60, window_seconds=60)
-_ASK_LIMITER = ActionRateLimiter(max_in_window=30, window_seconds=60)
-_TONIGHT_LIMITER = ActionRateLimiter(max_in_window=30, window_seconds=60)
-_ELSEWHERE_LIMITER = ActionRateLimiter(max_in_window=30, window_seconds=60)
+_WRITE_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, key="actor")
+_ASK_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, key="actor")
+_TONIGHT_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, key="actor")
+_ELSEWHERE_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, key="actor")
 # The answers left today that are kept for questions the person presses.
 _AUTO_KEEPS = 3
 # The download states of a title Radarr or Sonarr has, as Watch's cards tell them.

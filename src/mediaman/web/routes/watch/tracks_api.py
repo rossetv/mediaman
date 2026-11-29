@@ -24,7 +24,7 @@ from mediaman.services.cast.tracks import (
     normalise_language,
 )
 from mediaman.services.media_meta.plex_watch import PlexError, PlexItem, is_in_libraries
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.repository import track_choices
 from mediaman.web.repository.track_choices import Defaults
@@ -41,7 +41,7 @@ from mediaman.web.routes.watch.stream_api import (
 router = APIRouter()
 
 # Per person, over these routes together: each but the defaults' asks Plex for the title.
-_LIMITER = ActionRateLimiter(max_in_window=60, window_seconds=60)
+_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, key="actor")
 
 _KEY = r"^[0-9]{1,18}$"
 _LANGUAGE = r"^[A-Za-z]{2,3}([-_][A-Za-z0-9]{1,8})?$"

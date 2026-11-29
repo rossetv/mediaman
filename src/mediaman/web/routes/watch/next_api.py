@@ -31,7 +31,7 @@ from mediaman.services import watch_catalog as catalog
 from mediaman.services.infra import disk_cache, get_bool_setting
 from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.services.openai.recommendations.plays import PlayedTitle, person_plays
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.search_taste import search_taste
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.repository import asked
@@ -63,7 +63,7 @@ _ASKS = 6
 
 # One page every few seconds is a fast scroll; the TMDB pages behind them count apart, in the
 # discover rows' limit.
-_LIMITER = ActionRateLimiter(max_in_window=60, window_seconds=60, max_per_day=3000)
+_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, max_per_day=3000, key="actor")
 
 # What the rows above show and what the person played, held a short while per person: each
 # page of a scroll would otherwise read them again.

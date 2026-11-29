@@ -35,7 +35,7 @@ from mediaman.services.arr.build import build_radarr_from_db, build_sonarr_from_
 from mediaman.services.arr.releases import without_dolby_vision
 from mediaman.services.downloads import requested
 from mediaman.services.media_meta.plex_watch import PlexError, PlexItem, PlexItemNotFound
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.responses import rate_limited, respond_err, respond_ok
 from mediaman.web.routes.search.download import _check_rate_limits
@@ -58,7 +58,7 @@ router = APIRouter()
 ACTION_REPLACED = "delete_replaced"
 
 # A search asks every indexer.
-_SEARCH_LIMITER = ActionRateLimiter(max_in_window=6, window_seconds=60, max_per_day=200)
+_SEARCH_LIMITER = RateLimiter(max_attempts=6, window_seconds=60, max_per_day=200, key="actor")
 
 # What was just asked for, by where it is in the service, until the service's queue lists it.
 _ASKED_FOR_S = requested.LISTED_WITHIN.total_seconds()

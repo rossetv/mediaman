@@ -36,7 +36,7 @@ from mediaman.services.downloads import requested
 from mediaman.services.infra import SafeHTTPError
 from mediaman.services.media_meta.plex_stream import get_stream_manager
 from mediaman.services.media_meta.plex_watch import PlexError, PlexItem, SubtitleFound
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.repository import language_copies, track_choices
 from mediaman.web.repository.language_copies import Asked
@@ -50,9 +50,9 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 # Per person, over these routes together: each asks Plex, Sonarr or Radarr.
-_LIMITER = ActionRateLimiter(max_in_window=30, window_seconds=60)
+_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, key="actor")
 # A search for copies asks every indexer.
-_COPY_SEARCH_LIMITER = ActionRateLimiter(max_in_window=6, window_seconds=60, max_per_day=200)
+_COPY_SEARCH_LIMITER = RateLimiter(max_attempts=6, window_seconds=60, max_per_day=200, key="actor")
 
 #: Plex's on-demand search takes ISO 639-1 codes alone: it answers a regional tag such as pt-BR as
 #: its language (pt), and a three-letter code with an error. A language added to ``LANGUAGES`` with

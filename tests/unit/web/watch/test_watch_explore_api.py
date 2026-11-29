@@ -12,7 +12,7 @@ from mediaman.core.time import now_utc
 from mediaman.services import watch_catalog as catalog
 from mediaman.services.infra import SafeHTTPError, disk_cache
 from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.watch_catalog import _arr, _explore, _gate, _library, _title_meta
 from mediaman.web.auth.session_store import create_session
 from mediaman.web.repository.watch_progress import MarkTarget, mark_watched
@@ -43,7 +43,7 @@ def _fresh_state(monkeypatch, tmp_path):
     monkeypatch.setattr(_arr.arr_build, "build_radarr_from_db", lambda *_: radarr)
     monkeypatch.setattr(_arr.arr_build, "build_sonarr_from_db", lambda *_: None)
     for name in ("_EXPLORE_LIMITER", "_PERSON_LIMITER"):
-        monkeypatch.setattr(explore_api, name, ActionRateLimiter(60, 60))
+        monkeypatch.setattr(explore_api, name, RateLimiter(60, 60, key="actor"))
     yield
     catalog.invalidate()
 
@@ -241,7 +241,7 @@ class TestExplore:
     def test_past_the_limit_only_a_page_tmdb_must_answer_is_refused(
         self, viewer, tmdb, monkeypatch
     ):
-        monkeypatch.setattr(explore_api, "_EXPLORE_LIMITER", ActionRateLimiter(1, 60))
+        monkeypatch.setattr(explore_api, "_EXPLORE_LIMITER", RateLimiter(1, 60, key="actor"))
         tmdb["/discover/movie"] = _movies(12, pages=9)
 
         codes = [
@@ -259,7 +259,7 @@ class TestExplore:
 
 class TestGenres:
     def test_the_categories_come_with_the_posters_already_held(self, viewer, tmdb, monkeypatch):
-        monkeypatch.setattr(explore_api, "_EXPLORE_LIMITER", ActionRateLimiter(1, 60))
+        monkeypatch.setattr(explore_api, "_EXPLORE_LIMITER", RateLimiter(1, 60, key="actor"))
         tmdb["/discover/tv"] = 500
         tmdb["/discover/movie"] = {"results": [{"id": 1, "poster_path": "/p.jpg"}]}
         viewer.get(EXPLORE)
@@ -414,7 +414,7 @@ class TestPerson:
     def test_past_the_limit_only_a_person_tmdb_must_answer_for_is_refused(
         self, viewer, tmdb, monkeypatch
     ):
-        monkeypatch.setattr(explore_api, "_PERSON_LIMITER", ActionRateLimiter(1, 60))
+        monkeypatch.setattr(explore_api, "_PERSON_LIMITER", RateLimiter(1, 60, key="actor"))
         tmdb["/person/7"] = tmdb["/person/8"] = _person()
 
         codes = [viewer.get(f"/api/watch/person/{n}").status_code for n in (7, 7, 8)]

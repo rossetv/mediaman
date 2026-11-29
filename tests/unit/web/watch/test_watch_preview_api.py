@@ -10,7 +10,7 @@ from mediaman.services.infra import disk_cache
 from mediaman.services.media_meta import plex_stream
 from mediaman.services.media_meta.plex_stream import StreamManager, _Stream
 from mediaman.services.media_meta.plex_watch import PlexItemNotFound, PlexUnavailable, PlexWatch
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.routes.watch import preview_api
 
 TOKEN = "tok-Zq81-only-in-tests"
@@ -28,7 +28,7 @@ def cache(tmp_path, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def limits(monkeypatch):
-    monkeypatch.setattr(preview_api, "_LIMITER", ActionRateLimiter(120, 60))
+    monkeypatch.setattr(preview_api, "_LIMITER", RateLimiter(120, 60, key="actor"))
     monkeypatch.setattr(preview_api, "_FETCH_SLOTS", threading.BoundedSemaphore(4))
 
 
@@ -158,7 +158,7 @@ def test_a_plex_failure_is_said_as_a_code_and_not_cached(
 
 
 def test_new_frames_are_limited_per_person_and_cached_ones_are_not(alice, monkeypatch):
-    monkeypatch.setattr(preview_api, "_LIMITER", ActionRateLimiter(1, 60))
+    monkeypatch.setattr(preview_api, "_LIMITER", RateLimiter(1, 60, key="actor"))
 
     assert _get(alice, 1).status_code == 200
     refused = _get(alice, 2)
@@ -183,7 +183,7 @@ def test_fetches_past_the_slots_are_refused_and_slots_are_given_back(alice, plex
 def test_a_busy_moment_does_not_use_up_the_persons_limit(alice, monkeypatch):
     slots = threading.BoundedSemaphore(1)
     monkeypatch.setattr(preview_api, "_FETCH_SLOTS", slots)
-    monkeypatch.setattr(preview_api, "_LIMITER", ActionRateLimiter(1, 60))
+    monkeypatch.setattr(preview_api, "_LIMITER", RateLimiter(1, 60, key="actor"))
     slots.acquire()
     assert _get(alice, 1).status_code == 429
     slots.release()

@@ -26,7 +26,7 @@ from starlette.responses import Response
 from mediaman.db import get_db
 from mediaman.services import watch_catalog as catalog
 from mediaman.services.infra.settings_reader import plex_is_configured
-from mediaman.services.rate_limit import ActionRateLimiter
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth import tv_viewer
 from mediaman.web.auth.tv_viewer import Viewer, device_viewer
 from mediaman.web.repository import seen_titles
@@ -76,7 +76,7 @@ _HOME_ROWS = ThreadPoolExecutor(max_workers=16, thread_name_prefix="tv-home")
 _MAKING: dict[tuple[str, str], Future[tuple[Any, str | None]]] = {}
 _MAKING_LOCK = threading.Lock()
 # Per TV token: keeps and their undo are writes, held to fewer than the reads.
-_KEEPS = ActionRateLimiter(max_in_window=30, window_seconds=60)
+_KEEPS = RateLimiter(max_attempts=30, window_seconds=60, key="actor")
 
 _PLEX_PICTURE = re.compile(r"/api/(?:poster|watch/thumb)/([0-9]{1,18})(?:\?(.*))?")
 _TMDB_PICTURE = re.compile(
@@ -127,7 +127,7 @@ def _read[M: BaseModel](model: type[M]) -> Callable[[Request], Coroutine[Any, An
 
 
 def _allowed(
-    limiter: Callable[[], ActionRateLimiter],
+    limiter: Callable[[], RateLimiter],
 ) -> Callable[[Viewer | Response], Viewer | Response]:
     """A dependency giving the person to act as; the refusal for a TV with nobody to act as, or
     one that asks too often."""
