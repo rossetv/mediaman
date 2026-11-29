@@ -1,9 +1,11 @@
 """The player's Reduce loud sounds switch: presses while a change is saved, and a server that
-cannot level; a start the browser will not play with sound."""
+cannot level; a start the browser will not play until a press."""
 
 from __future__ import annotations
 
-from tests.unit.web.watch.test_player_js import markup, run  # noqa: F401
+import pytest
+
+from tests.unit.web.watch.test_player_js import EPISODE, _markup, markup, run  # noqa: F401
 
 
 def test_presses_while_a_change_is_saved_do_nothing_and_one_change_is_sent(markup):  # noqa: F811
@@ -25,13 +27,15 @@ def test_on_a_server_that_cannot_level_the_switch_is_off_and_cannot_be_pressed(m
     assert out["said"] == []
 
 
-def test_a_start_refused_with_sound_plays_muted_and_says_so(markup):  # noqa: F811
-    out = run(markup, "sound_refused", plays="sound")
-    assert (out["paused"], out["muted"]) == (False, True)
-    assert out["said"] == ["Playing without sound. Press Unmute to hear it."]
-
-
-def test_a_start_refused_even_muted_waits_for_play_with_the_sound_as_it_was(markup):  # noqa: F811
-    out = run(markup, "sound_refused", plays="any")
-    assert (out["paused"], out["muted"]) == (True, False)
-    assert out["said"] == []
+@pytest.mark.parametrize(
+    ("start_s", "said"), [(0, "Press Play to start."), (640, "Press Play to carry on from 10:40.")]
+)
+def test_a_start_the_browser_refuses_waits_at_its_place_and_asks_for_play(
+    tmp_path_factory, start_s, said
+):
+    page = _markup(tmp_path_factory, {**EPISODE, "start_s": start_s})
+    out = run(page, "sound_refused")
+    assert out["waiting"] == {"paused": True, "muted": False, "controls": True, "said": [said]}
+    # The note stays until the press, and goes with it.
+    assert out["pressed"]["paused"] is False
+    assert out["pressed"]["said"] == []

@@ -520,7 +520,12 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
     CustomEvent: function CustomEvent(type, init) { Object.assign(this, { type: type }, init); },
     UIFeedback: {
       error(text) { toasts.push({ kind: 'error', text: text }); },
-      toast(text, opts) { toasts.push({ kind: (opts && opts.variant) || 'toast', text: text, action: opts && opts.action }); },
+      toast(text, opts) {
+        const t = { kind: (opts && opts.variant) || 'toast', text: text, action: opts && opts.action, duration: opts && opts.duration };
+        toasts.push(t);
+        return t;
+      },
+      dismiss(t) { t.gone = true; },
       confirm(o) { confirms.push(o); if (held.onConfirm) held.onConfirm(); return Promise.resolve(held.confirmAnswer !== false); },
     },
     localStorage: storeOf(storage),
@@ -1678,21 +1683,30 @@ const scenarios = {
     return out;
   },
 
-  /* A page opened from another, where the browser refuses to start it with sound (`serverPlays`:
-     'sound'), or refuses it muted as well ('any'). */
+  /* A page opened without a press, where the browser will not start the video until one: the
+     page as it waits, then a press of Play. */
   async sound_refused(p) {
     const v = p.video;
     const own = v.play.bind(v);
+    let allowed = false;
     v.play = function () {
-      if (p.win.serverPlays === 'any' || !this.muted) {
-        this.plays++;
-        return Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' }));
-      }
-      return own();
+      if (allowed) return own();
+      this.plays++;
+      return Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' }));
     };
     await streamPlays(p, 30);
     await settle();
-    return { paused: v.paused, muted: v.muted, said: p.toasts.map((t) => t.text) };
+    const seen = () => ({
+      paused: v.paused, muted: v.muted,
+      controls: !p.root.classList.contains('is-idle') && p.root.classList.contains('is-paused'),
+      said: p.toasts.filter((t) => !t.gone).map((t) => t.text),
+    });
+    const out = { waiting: seen() };
+    allowed = true;
+    click(p.q('[data-play]'));
+    await settle();
+    out.pressed = seen();
+    return out;
   },
 
   /* Reduce loud sounds kept on, on a server that cannot level: the switch, and a press of it. */
