@@ -88,6 +88,8 @@ html.tv-page .tva { display: none; }
 /* The controls over a film: no box, but shade from the top and the bottom edge, darkest at the
    edge, so the film shows through in the middle and the words sit on dark. Everything keeps one
    left edge, 120 px in. They come in at the app's --ease-out and go at its --ease-exit. */
+/* Set as the Audio & subtitles panel over them is. */
+.ov, .up, .sk { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; }
 .ov { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; opacity: 1; -webkit-transition: opacity .25s cubic-bezier(.2, .8, .2, 1); transition: opacity .25s cubic-bezier(.2, .8, .2, 1); }
 .ov.hide { opacity: 0; -webkit-transition: opacity .3s cubic-bezier(.4, 0, 1, 1); transition: opacity .3s cubic-bezier(.4, 0, 1, 1); }
 .sc-t, .sc-b { position: absolute; left: 0; right: 0; }
