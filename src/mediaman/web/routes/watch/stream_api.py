@@ -297,6 +297,25 @@ def _progress_info(item: PlexItem) -> dict[str, Any]:
     }
 
 
+def previous_of(plex: PlexWatch, item: PlexItem) -> dict[str, Any] | None:
+    """The episode before *item*, as a remote names it; None for a film, the first episode, a
+    special, or where Plex cannot say: a start never fails for it."""
+    if item.type != "episode":
+        return None
+    try:
+        episode = plex.previous_episode(item.rating_key)
+    except PlexError:
+        return None
+    if episode is None:
+        return None
+    return {
+        "rating_key": episode.rating_key,
+        "season": episode.season_index,
+        "episode": episode.index,
+        "title": episode.title,
+    }
+
+
 def title_key(item: PlexItem) -> str:
     """The show of an episode, or the movie: what a person's choice of tracks is kept for."""
     return item.grandparent_rating_key or item.rating_key
