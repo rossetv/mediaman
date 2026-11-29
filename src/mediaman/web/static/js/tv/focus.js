@@ -8,6 +8,8 @@
  * whatever it was on before). opts.onFocus(item, index, how)
  * is told of each move into the row, `how` being 'key' or 'pointer', so a row can scroll itself.
  * Nothing is measured but the row moved into, and only where it has no last focus.
+ * A move with nowhere to go nudges the focused item that way and back. TV.focus.into(row, dir) moves
+ * the focus into a row of a screen's own choosing, landing as a move into it would.
  *
  * The focused element has the class is-f. OK presses it with click(), as a pointer does.
  */
@@ -94,9 +96,25 @@
     var ahead = dir === 'right' || dir === 'down' ? 1 : -1;
     var along = (dir === 'up' || dir === 'down') === vertical;
     if (along && items[at + ahead]) { to(items[at + ahead]); return; }
-    if (dir === 'left' || dir === 'right') return;
-    var all = rows(), next = all[indexOf(all, row) + ahead];
+    var all = rows(), next = dir === 'left' || dir === 'right' ? null : all[indexOf(all, row) + ahead];
     if (next) to(landing(next, current, dir));
+    else bump(current, dir);
+  }
+
+  /* At a row's end, or past the last row, the focused item nudges that way and back: the press was
+     heard, and there is nothing further. Its own transform is kept under the nudge. */
+  var BUMP_PX = 12, BUMP_MS = 120;
+  var SHIFT = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] };
+  function bump(item, dir) {
+    var look = window.getComputedStyle && window.getComputedStyle(item);
+    // Under reduced motion it has no transition, and would jump: it stays still.
+    var slow = look && parseFloat(look.transitionDuration || look.webkitTransitionDuration) > 0;
+    if (!slow) return;
+    var own = look.transform || look.webkitTransform;
+    var by = 'translate(' + SHIFT[dir][0] * BUMP_PX + 'px,' + SHIFT[dir][1] * BUMP_PX + 'px)';
+    item.style.webkitTransform = item.style.transform = by + (own && own !== 'none' ? ' ' + own : '');
+    clearTimeout(item.mmBump);
+    item.mmBump = setTimeout(function () { item.style.webkitTransform = item.style.transform = ''; }, BUMP_MS);
   }
 
   /* Every focusable of the scope, in order. */
@@ -143,6 +161,12 @@
       }));
     },
     move: move,
+    /* The focus into `row`, going `dir`, landing as a move into it would; with no row to go to, the
+       focused item nudges as at an end. */
+    into: function (row, dir) {
+      if (row && row.mmRow && itemsOf(row).length) to(landing(row, current, dir));
+      else if (current) bump(current, dir);
+    },
     ok: function () {
       var item = TV.focus.current();
       if (item && item.click) item.click();
