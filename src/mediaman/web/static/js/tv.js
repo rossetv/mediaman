@@ -674,6 +674,13 @@
   var endsAt = 0;            // of the countdown
   var tries = 0;             // of a play whose stream ended under it, by itself
   var triedPlay = null;
+  var lostChange = null;     // the play picked up without the change of tracks a restart lost, and its words, till said
+  var UNCHANGED = {          // the words, and the picture before them
+    subtitles: ['Subtitles weren’t changed. Try again.', 'subs'],
+    audio: ['Audio wasn’t changed. Try again.', 'audio'],
+    subtitles_audio: ['Subtitles and audio weren’t changed. Try again.', 'subs'],
+    quality: ['Quality wasn’t changed. Try again.', 'quality']
+  };
 
   function playing(next) {
     var was = play;
@@ -690,6 +697,7 @@
       unload();
       rouse();
       asked = null;
+      lostChange = UNCHANGED[next.unchanged] ? { play: next.play_id, said: UNCHANGED[next.unchanged] } : null;
       askNote = stopping = '';
       wanted = !next.paused;
       counted = next.played_s || 0;
@@ -980,6 +988,11 @@
     stalled = blocked = false;
     movedAt = now();
     show();
+    if (play && lostChange && lostChange.play === play.play_id) {
+      var said = lostChange.said;
+      lostChange = null;
+      note(said[0], undefined, undefined, said[1] === 'subs' ? subsGlyph() : glyph(said[1]));
+    }
     tell();
   }
 
@@ -1226,13 +1239,13 @@
 
   /* A note is written once, as it comes: a reader of the status hears it once. Its `key` says
      which note it is where its text changes as it is shown; a count, `n`, ticks in its first span.
-     Whether it was written. */
-  function note(text, n, key) {
+     `mark` is the picture before it, a step but where another is given. Whether it was written. */
+  function note(text, n, key, mark) {
     var node = document.getElementById('sk');
     if (!node) return false;
     key = key || text;
     var wrote = noteText !== key || node.className !== 'sk on';
-    if (wrote) node.innerHTML = glyph('step') + text;
+    if (wrote) node.innerHTML = (mark || glyph('step')) + text;
     noteText = key;
     if (n !== undefined) node.getElementsByTagName('span')[0].textContent = String(n);
     node.className = 'sk on';
@@ -1280,6 +1293,8 @@
     play: 'M7 4l13 8-13 8z', pause: 'M6 4h4v16H6zM14 4h4v16h-4z', back: 'M11 5v14l-9-7zM22 5v14l-9-7z',
     fwd: 'M2 5v14l9-7zM13 5v14l9-7z', step: 'M4 4v16l12-8zM17 4h3v16h-3z', stop: 'M5 5h14v14H5z',
     eps: 'M3 5h4v4H3zM9 6h12v2H9zM3 10h4v4H3zM9 11h12v2H9zM3 15h4v4H3zM9 16h12v2H9z',
+    audio: 'M5 9h4l5-5v16l-5-5H5zM16.5 8.2l1.4-1.4a7.3 7.3 0 010 10.4l-1.4-1.4a5.3 5.3 0 000-7.6z',
+    quality: 'M3 6h18v2H3zM3 11h18v2H3zM3 16h18v2H3zM14 4h3v6h-3zM6 9h3v6H6zM12 14h3v6h-3z',
   };
   function glyph(name) { return '<svg class="i" viewBox="0 0 24 24"><path d="' + ICONS[name] + '"/></svg>'; }
   // A frame with lines in it: its hole is cut by the rule, not drawn.
