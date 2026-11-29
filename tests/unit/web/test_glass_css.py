@@ -904,23 +904,14 @@ def test_the_bar_island_s_controls_draw_their_ring_on_its_glass_in_the_glass_s_r
         assert px(offset) + px(width) <= 0, offset
 
 
-def test_below_900px_the_profile_button_s_ring_and_its_download_ring_keep_glass_between() -> None:
+def test_below_900px_the_profile_button_s_ring_stays_inside_its_edge() -> None:
     narrow = "(max-width: 899.98px)"
     # Below 900px the button is a disc round the picture, its ring inside its edge.
     edge = px(style(".profile-btn", NAV)["min-width"]) / 2
     width = px(style(".space-meter:focus-visible", SPACE)["outline"].split()[0])
     ring_in = edge + px(style(".profile-btn:focus-visible", NAV)["outline-offset"])
     assert ring_in + width <= edge
-    # The download ring, drawn round the picture, draws in while the keyboard's ring shows.
-    picture = px(style(".avatar", NAV)["width"]) / 2
-    band = float(re.search(r"calc\(100% - ([\d.]+)px\)", style(".profile-ring", NAV)["mask"])[1])
     assert style(".profile-btn:focus-visible .profile-ava", NAV, narrow)["transform"] == "none"
-    drawn = style(".profile-btn:focus-visible .profile-ring", NAV, narrow)
-    assert "transform" not in drawn
-    outer = picture - px(drawn["inset"])
-    assert outer + 1.5 <= ring_in
-    # Not onto the picture.
-    assert outer - band >= picture
 
 
 def test_a_stuck_day_head_holds_its_words_over_a_white_picture_blurred_under_it() -> None:

@@ -220,6 +220,9 @@ def test_the_line_says_why_there_are_no_new_picks_to_be_had() -> None:
     )
     assert (out["noKeyViewer"]["text"], out["noKeyViewer"]["button"]) == ("For everyone.", None)
     assert "OpenAI key" in out["noKeyAdmin"]["text"]
+    # With no TMDB either, that is what an admin is first asked for.
+    assert out["noTmdbAdmin"]["text"] == "Connect TMDB in Settings to get picks."
+    assert out["noTmdbViewer"]["text"] == "For everyone."
     assert (out["refused"]["text"], out["refused"]["button"]) == (
         "AI isn’t available right now.",
         None,

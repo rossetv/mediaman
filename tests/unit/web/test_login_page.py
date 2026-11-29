@@ -121,6 +121,23 @@ def test_offline_the_form_does_not_post_and_says_so_in_place_of_the_refusal():
     assert out["room"] == {"on": True, "dc": "0px", "df": "0px"}
 
 
+def test_an_empty_field_is_said_and_given_the_focus_and_nothing_is_posted():
+    out = _run("empty", username="rosa", password="")
+    assert (out["sent"], out["line"], out["focused"], out["flag"]) == (
+        {"posted": False, "busy": False},
+        True,
+        "password",
+        False,
+    )
+    out = _run("empty", username="", password="secret")
+    assert (out["sent"]["posted"], out["line"], out["focused"]) == (False, True, "username")
+
+
+def test_a_filled_form_is_posted_as_before():
+    out = _run("empty")
+    assert (out["sent"]["posted"], out["line"]) == (True, False)
+
+
 def test_a_refusal_makes_room_for_its_line_from_where_the_page_was():
     out = _run("load", refused="Invalid username or password.")
     # without the line the card sat 25px lower and the form 50px nearer the card's top
