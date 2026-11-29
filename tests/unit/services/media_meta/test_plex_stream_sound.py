@@ -90,7 +90,7 @@ def test_a_levelled_stream_says_once_that_it_levels_and_from_what_audio(levellin
         _start(levelling, level=True)
         _start(levelling, rating_key="124")
 
-    said = [r for r in caplog.records if "levelling the sound" in r.getMessage()]
+    said = [r for r in caplog.records if "reducing loud sounds" in r.getMessage()]
     assert [r.levelname for r in said] == ["INFO"]
     assert "eac3" in said[0].getMessage()
     assert TOKEN not in said[0].getMessage()

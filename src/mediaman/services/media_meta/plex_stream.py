@@ -1542,7 +1542,7 @@ class StreamManager:
         levellable = _only_ts(text)
         if level and self._leveller is not None and levellable:
             logger.info(
-                "plex_stream: levelling the sound of item %s (%s audio)",
+                "plex_stream: reducing loud sounds of item %s (%s audio)",
                 rating_key,
                 _audio_codec(decided),
             )
