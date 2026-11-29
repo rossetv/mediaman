@@ -107,6 +107,17 @@ def test_nothing_opens_under_an_open_menu_the_detail_or_a_grid_on_the_move() -> 
     assert _run("covered") == [[], []]
 
 
+def test_a_card_in_the_open_detail_opens_its_preview_over_the_detail() -> None:
+    assert _run("inDetail") == {
+        "title": "Orbit",
+        "over": True,
+        "scrolled": True,
+        "top": 120,
+        "escClosed": True,
+        "escTaken": True,
+    }
+
+
 def test_a_hidden_tab_drops_the_preview_and_its_trailer_at_once() -> None:
     assert _run("hidden") == {"before": True, "layers": 0, "frame": False}
 

@@ -92,9 +92,10 @@
 
   function mouse() { return window.matchMedia('(hover: hover) and (pointer: fine)').matches; }
 
-  /* Something is open over the cards (the detail, a dialog or a menu), or a grid carries them. */
-  function covered() {
-    return detailOpen() || document.documentElement.classList.contains('is-grid-moving') ||
+  /* Something is open over *link*'s card (the detail, a dialog or a menu), or a grid carries the
+     cards. The detail covers the page's cards, not its own. */
+  function covered(link) {
+    return (detailOpen() && !(link && inDetail(link))) || document.documentElement.classList.contains('is-grid-moving') ||
       !!document.querySelector('.modal-backdrop:not([hidden]), .ui-confirm-overlay, .watch-keep-menu.is-open, .play-on[open], #tv-remote:not([hidden])');
   }
 
@@ -286,7 +287,7 @@
 
   /* *finger*: held by one, which, where no preview can be had, gets what a tap gets. */
   function begin(link, finger) {
-    if (document.hidden || covered() || !posterOf(link)) {
+    if (document.hidden || covered(link) || !posterOf(link)) {
       disarm();
       return;
     }
@@ -358,6 +359,7 @@
     p.body = shell.appendChild(el('div', 'pv__body'));
     if (p.card.pick) n.classList.add('pv--reason');
     if (link.closest('.watch-sheet')) n.classList.add('pv--over');
+    else if (inDetail(link)) n.classList.add('pv--ttl');
     if (!finger && !known(SCROLLED)) p.hint = shell.appendChild(hint()); // a finger's scroll closes it
     shell.appendChild(posterCopy(p));
     if (watch.marks && watch.marks.canRate(p.card.ref, link)) rating(p);
@@ -414,11 +416,11 @@
     if (!live) return;
     if (carried ? !live.link.isConnected : !there(live)) close(live, 'fade');
     else if (carried) return;
-    else if (covered()) setTimeout(closeUnder); // a press on its card hands it over first
+    else if (covered(live.link)) setTimeout(closeUnder); // a press on its card hands it over first
   });
 
   function closeUnder() {
-    if (live && !carried && covered() && !pinned(live)) fadeLive();
+    if (live && !carried && covered(live.link) && !pinned(live)) fadeLive();
   }
 
   function setLive(p) {
@@ -1035,8 +1037,17 @@
 
   function detailOpen() { return document.documentElement.classList.contains('has-ttl'); }
 
+  function inDetail(node) {
+    var root = page();
+    return !!root && root.contains(node);
+  }
+
   function openDetail(p) {
     if (!watch.detail) return;
+    if (inDetail(p.link)) {
+      p.link.click(); // its row knows where its card leads: the detail stays, with this title or the next
+      return;
+    }
     watch.detail.open(p.card.ref, { origin: p.link, title: p.card.title, kind: p.link.getAttribute('data-kind'), pick: p.card.pick, why: p.card.why });
     if (detailOpen()) handOver(p);
   }
@@ -1347,7 +1358,6 @@
     // A browser says again where a mouse at rest is when what is under it changes.
     var moved = !!pos && (e.clientX !== pos.x || e.clientY !== pos.y);
     pos = { x: e.clientX, y: e.clientY };
-    if (detailOpen()) return;
     trail.push({ x: pos.x, y: pos.y, t: now() });
     if (trail.length > 40) trail.shift();
     var target = e.target && e.target.closest ? e.target : null;
@@ -1372,7 +1382,7 @@
     }
     if (!moved) return; // a card that came under a mouse at rest
     if (closing && closing.link === link) reopen(closing);
-    else if (armed !== link && !e.buttons && now() - scrolledAt > SETTLE_MS && !covered()) arm(link);
+    else if (armed !== link && !e.buttons && now() - scrolledAt > SETTLE_MS && !covered(link)) arm(link);
   }
 
   function leave(e) {
@@ -1452,8 +1462,9 @@
   function ownerOf(e, dx, dy) {
     if (carried) return 'card';
     var p = live;
-    if (!p || detailOpen() || !p.n.contains(e.target)) return 'page';
+    if (!p || !p.n.contains(e.target)) return 'page';
     if (Math.abs(dx) > Math.abs(dy)) return 'row';
+    if (detailOpen()) return 'detail';
     if (dy <= 0 || e.shiftKey || e.ctrlKey || e.metaKey || pinned(p) || (p.rating && lifted(p))) return 'page';
     return p.settledAt && now() - p.settledAt >= READY_MS ? 'card' : 'page';
   }
@@ -1484,6 +1495,12 @@
     if (s.owner === 'page') return;
     if (s.owner === 'row') {
       slideRow(s, px(e, e.deltaX), e);
+      return;
+    }
+    if (s.owner === 'detail') {
+      // Over a preview in the detail, a scroll is the detail's, as over its card: the preview goes with it.
+      if (e.cancelable) e.preventDefault();
+      page().scrollTop += px(e, e.deltaY);
       return;
     }
     if (e.cancelable) e.preventDefault();
@@ -1877,7 +1894,7 @@
       carried.motion.go(0);
       return;
     }
-    if (covered()) return;
+    if (covered(live.link)) return;
     e.preventDefault();
     e.stopPropagation();
     disarm();
@@ -1885,7 +1902,7 @@
   }, true);
 
   document.addEventListener('keydown', function (e) {
-    if (e.defaultPrevented || e.isComposing || detailOpen()) return;
+    if (e.defaultPrevented || e.isComposing || (detailOpen() && !(live && inDetail(live.link)))) return;
     if (e.key !== 'Escape' && e.key !== 'Tab') return;
     disarm();
     if (live) close(live);
@@ -1907,7 +1924,8 @@
     if (!link) return;
     disarm();
     if (!live || !detailOpen()) return;
-    if (live.link === link) handOver(live);
+    if (inDetail(live.link)) close(live, 'fade'); // a card of the detail's own leads on by itself
+    else if (live.link === link) handOver(live);
     else close(live);
   });
 
