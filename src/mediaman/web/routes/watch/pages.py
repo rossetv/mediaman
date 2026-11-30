@@ -579,6 +579,8 @@ class _OptionalPlex:
         self.error = plex_error_code(exc)
         if self.error == "unreachable":
             _reachable_until[0] = -(time.monotonic() + _UNREACHABLE_TTL_S)
+        for read in self._reads.values():
+            read.cancel()
 
     def read_items(self, keys: Sequence[str]) -> None:
         """Start reading these items from Plex together; item() hands each over later, and
