@@ -175,6 +175,23 @@
     move(h.rows, 'translateY(' + (at ? TOP_LINE - FIRST_LINE - top : 0) + 'px)');
     h.box.className = at ? 'tvh is-deep' : 'tvh';
   }
+  /* What `fn` moves of the rows happens at once: rows came or went under the focus, nobody moved it. */
+  function still(h, fn) {
+    var all = [h.rows], i;
+    for (i = 0; i < h.sections.length; i++) all.push(h.sections[i], h.sections[i].mmRow.track);
+    for (i = 0; i < all.length; i++) all[i].style.webkitTransition = all[i].style.transition = 'none';
+    fn();
+    // Read, so that the browser takes the moves in before their transitions are back.
+    void h.rows.offsetWidth;
+    for (i = 0; i < all.length; i++) all[i].style.webkitTransition = all[i].style.transition = '';
+  }
+  /* The rows scrolled to row `at` anew, at once. */
+  function rescroll(h, at) {
+    still(h, function () {
+      h.rowAt = -1;
+      scrollTo(h, at);
+    });
+  }
 
   /* A focus that a scroll took out of sight comes to the row scrolled to, on its card nearest the
      focus's place across, so that something shows the focus and the next arrow starts from there. */
@@ -314,9 +331,8 @@
     h.rows.insertBefore(section, h.sections[i] || null);
     h.sections.splice(i, 0, section);
     if (h.sections.length < 2) return;
-    var now = TV.focus.current(), was = h.rowAt;
-    h.rowAt = -1;
-    scrollTo(h, now && h.el.contains(now) ? rowOf(h, now) : Math.max(was, 0));
+    var now = TV.focus.current();
+    rescroll(h, now && h.el.contains(now) ? rowOf(h, now) : Math.max(h.rowAt, 0));
   }
 
   /* The rows the server was too slow to make in time, asked for on their own. */
@@ -398,14 +414,20 @@
     for (i = 0; i < next.length; i++) if (h.rows.children[i] !== next[i]) h.rows.insertBefore(next[i], h.rows.children[i] || null);
     var row = mine ? next.indexOf(h.sections[fromRow]) : -1;
     h.sections = next;
-    if (mine && !h.el.contains(mine)) {
-      // Its card went: the one now in its place, in its row or the row now where that was.
-      var cards = TV.rows.cards(next[row >= 0 ? row : Math.min(fromRow, next.length - 1)]);
-      TV.focus.to(cards[Math.min(fromAt, cards.length - 1)]);
-    }
-    var now = TV.focus.current();
-    h.rowAt = -1;
-    scrollTo(h, now && h.el.contains(now) ? rowOf(h, now) : Math.min(Math.max(fromRow, 0), next.length - 1));
+    still(h, function () {
+      if (mine && !h.el.contains(mine)) {
+        // Its card went: the one now in its place in its row; its row went: where the row now in
+        // its place was left, or the first card that row shows.
+        var into = next[row >= 0 ? row : Math.min(fromRow, next.length - 1)];
+        var cards = TV.rows.cards(into), track = into.mmRow.track;
+        var left = row >= 0 || track.mmLast >= 0, at = row >= 0 ? fromAt : left ? track.mmLast : TV.rows.shown(into);
+        // A card that shows already is not slid to its place.
+        TV.focus.to(cards[Math.min(at, cards.length - 1)], left ? 'key' : 'pointer');
+      }
+      var now = TV.focus.current();
+      h.rowAt = -1;
+      scrollTo(h, now && h.el.contains(now) ? rowOf(h, now) : Math.min(Math.max(fromRow, 0), next.length - 1));
+    });
     wakeNear(h, h.rowAt);
     var same = h.heroCard && cardFor(next, h.heroCard.ref);
     if (same) { h.heroCard = same; heroText(h, same, h.heroKick, true); }

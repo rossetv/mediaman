@@ -16,7 +16,8 @@
  * pointer mode an arrow at each end with more that way pages the row, clicked or rested on.
  * TV.rows.update(section, row) takes in the row as the server has it now: a card still there keeps
  * its element, and so the focus, drawn anew only where what it shows has changed.
- * TV.rows.height(section) is the row's height in stage pixels, as tv-rows.css draws it.
+ * TV.rows.height(section) is the row's height in stage pixels, as tv-rows.css draws it;
+ * TV.rows.shown(section) the place of its first card that shows whole.
  * TV.rows.pager(holder, track, measure, paged) gives the title and person screens' rows the same
  * pointer arrows and paging: {x, shift(x)}, the track moved by shift() alone.
  */
@@ -225,6 +226,8 @@
     /* For another screen's row of cards: see pager() above. */
     pager: pager,
     height: function (section) { return HEIGHT[section.mmRow.wide ? 'wide' : 'poster']; },
+    /* The first card of a row that shows whole. */
+    shown: function (section) { return Math.ceil(section.mmRow.pager.x / step(section.mmRow)); },
     /* The focusable cards of a row, in order. */
     cards: function (section) { return cards(section.mmRow); },
     update: function (section, row) {
