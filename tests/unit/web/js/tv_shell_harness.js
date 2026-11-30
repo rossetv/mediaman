@@ -339,10 +339,10 @@ scenarios.wideFirst = async () => {
   return { at, errors: t.errors };
 };
 
-// The seasons dialog: chips wrapping onto two lines, Ask and Cancel under them. Up from each.
+// The seasons dialog: chips wrapping onto three lines, Ask and Cancel under them.
 const CHIPS = `TV.screen.add('chips', { draw: function (el) {
-  [[['s1', 96, 0], ['s2', 216, 0], ['s3', 336, 0], ['s4', 456, 0], ['s5', 96, 100], ['s6', 216, 100]],
-    [['ask', 140, 200, 300], ['cancel', 450, 200, 100]]].forEach(function (items) {
+  [[['s1', 96, 0], ['s2', 216, 0], ['s3', 336, 0], ['s4', 456, 0], ['s5', 96, 100], ['s6', 216, 100]], [['s7', 96, 200], ['s8', 216, 200]],
+    [['ask', 140, 300, 300], ['cancel', 450, 300, 100]]].forEach(function (items) {
     var r = document.createElement('div');
     el.appendChild(r);
     TV.focus.row(r, { column: true });
@@ -365,6 +365,20 @@ scenarios.upIntoWrapped = async () => {
     await t.go(UP);
     at.push(t.focused());
   }
+  return { at, errors: t.errors };
+};
+
+// Down and Up by the chips' lines, from the first line to the buttons and back.
+scenarios.chipLines = async () => {
+  const t = await opened({ script: CHIPS });
+  t.win.TV.screen.push('chips');
+  await t.step(300);
+  const at = [];
+  t.win.TV.focus.to(t.appDoc.getElementById('s4'));
+  for (const key of [DOWN, DOWN, DOWN, UP, UP, UP, UP]) { await t.go(key); at.push(t.focused()); }
+  t.win.TV.focus.to(t.appDoc.getElementById('cancel'));
+  await t.go(UP);
+  at.push(t.focused());
   return { at, errors: t.errors };
 };
 
