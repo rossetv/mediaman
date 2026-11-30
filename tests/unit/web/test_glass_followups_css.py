@@ -104,7 +104,7 @@ RINGS = {
     "_base.css": 2,
     "_error.css": 1,
     "_history.css": 1,
-    "_login.css": 2,
+    "_login.css": 3,
     "_modal.css": 1,
     "_nav.css": 2,
     "_pair.css": 1,

@@ -214,6 +214,13 @@ def test_a_show_whose_seasons_are_only_asked_for_opens_on_its_state_not_on_the_c
     assert _run("titleComing", "asked") == {"focused": "tvt-state", "text": "Asked for"}
 
 
+def test_a_library_show_with_a_season_on_its_way_says_so_on_its_tab_or_under_the_title() -> None:
+    out = _run("titleSeasonComing")
+    assert out["tabs"] == ["Season 1", "Season 2 · Downloading"] and out["quiet"] == ""
+    assert out["note"] == "Season 3 · Importing"
+    assert out["buttons"][0] == "Play S1 E2"
+
+
 def test_a_row_heading_leaves_room_for_the_ring_of_the_card_under_it_as_home_does() -> None:
     (margin,) = [d["margin"] for w, s, d in rules("tv-title.css") if not w and ".tvt-h" in s]
     assert px(margin.split()[2]) >= 28

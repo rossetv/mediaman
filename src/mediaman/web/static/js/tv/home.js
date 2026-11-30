@@ -49,7 +49,7 @@
     if (kick) text.appendChild(element('div', 'tvh-kick', kick));
     text.appendChild(element('h1', 'tvh-title', String(card.title || '')));
     var meta = text.appendChild(element('div', 'tvh-meta'));
-    var bits = [card.year, KIND[card.kind], card.state === 'downloading' ? 'Downloading' : ''];
+    var bits = [card.year, KIND[card.kind], TV.rows.coming(card)];
     for (var i = 0; i < bits.length; i++) if (bits[i]) meta.appendChild(element('span', '', String(bits[i])));
     if (typeof card.progress === 'number' && card.progress > 0) {
       text.appendChild(element('div', 'tvh-bar')).appendChild(element('i')).style.width = Math.round(Math.min(1, card.progress) * 100) + '%';

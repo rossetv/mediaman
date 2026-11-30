@@ -74,15 +74,18 @@ def test_with_reduced_motion_numbers_change_at_once_and_nothing_slides_in():
     assert out == {"arriving": False, "frames": 0, "down": "300\u00a0MB/s"}
 
 
-def test_with_motion_numbers_count_and_the_sections_come_in():
+def test_with_motion_a_new_figure_rolls_in_and_the_sections_come_in():
     out = _run("motion")
     assert out["arriving"] is True
     assert out["frames"] > 0
-    assert out["down"] == "300\u00a0MB/s"  # where the count ends
+    assert out["down"] == "300\u00a0MB/s"  # the new figure, written once
 
 
-def test_a_graph_is_broken_where_the_history_has_a_gap():
-    assert _run("slots") == [0, 10, 10, 10, None, None, None, None, None, None, 5]
+def test_a_graph_breaks_between_the_readings_either_side_of_a_gap_and_stays_as_drawn():
+    out = _run("gap")
+    assert out["runs"] == 2
+    assert out["ends"] == [117, 180]  # readings 39 and 60, 3 px apart each
+    assert out["same"] is True  # the window slid on; nothing drawn was drawn again
 
 
 def test_an_answer_on_its_way_when_the_tab_is_hidden_does_not_ask_again():
@@ -96,27 +99,25 @@ def test_a_card_taller_than_its_graph_stays_inside_the_pane_so_every_row_shows()
     assert out["tall"] == "-14.0px"  # never above the pane's own top edge
 
 
-def test_the_crosshair_reads_the_slot_under_the_pointer_and_its_tip_turns_back_at_the_right():
+def test_the_crosshair_reads_the_reading_nearest_the_pointer_and_its_tip_turns_back_at_the_right():
     out = _run("slot")
-    assert "140 MB/s" in out["mid"]["text"]  # slot 79, part way from 10 to 200 MB/s
-    assert out["mid"]["hair"] == "translateX(149.1px)"
+    assert "200\u00a0MB/s" in out["mid"]["text"]  # x 149 is nearest reading 50, at 150 px
+    assert out["mid"]["hair"] == "translateX(150.0px)"
     assert out["left"] == "translateX(12.0px)"  # beside the pointer
     assert out["right"] == "translateX(208.0px)"  # 300 px less 12 and the tip's 80
 
 
-def test_before_the_first_point_a_graph_holds_its_value_and_never_goes_below_zero():
-    assert _run("edge") == [10, 10, 100]
+def test_a_line_starts_at_its_first_reading_and_says_beside_it_from_when():
+    out = _run("starts")
+    assert out["first"] == 150  # half an hour into the hour, not before
+    assert out["note"] == "Collecting since 11:30"
+    assert out["aside"] is True
 
 
 def test_a_24_hour_tooltip_says_the_day_of_a_point_that_is_not_today():
     out = _run("day")
-    assert out["before"] == "Fri 27 Nov, 12:45"  # en-GB in UTC, as the harness writes dates
+    assert out["before"] == "Fri 27 Nov, 12:43"  # reading 3, in en-GB and UTC
     assert out["today"] == "12:00"
-
-
-def test_a_frame_that_began_before_the_count_shows_no_value_beyond_either_end():
-    shown = _run("early")
-    assert set(shown) <= {"100 MB/s", "300 MB/s"}
 
 
 def test_with_the_servers_size_set_memory_is_in_gb_and_free_and_the_rest_add_up():
@@ -203,11 +204,14 @@ def test_a_small_cpu_share_reads_under_a_tenth_not_zero_and_rounds_up_to_whole()
 
 
 def _honest(label: str) -> bool:
-    """A round figure in the unit it names: whole KB, or MB to at most a half."""
-    m = re.fullmatch(r"(\d+)(\.5)? (KB|MB)/s", label)
+    """A round figure in the unit it names: whole KB, MB under a thousand, or GB, the last two
+    to at most a half."""
+    m = re.fullmatch(r"(\d+)(\.5)? (KB|MB|GB)/s", label)
     if m is None:
         return False
-    return m[3] == "MB" or (not m[2] and int(m[1]) % 50 == 0)
+    if m[3] == "MB":
+        return int(m[1]) < 1000
+    return m[3] == "GB" or (not m[2] and int(m[1]) % 50 == 0)
 
 
 def test_every_network_scale_reads_as_a_round_figure_down_up_and_halfway():
@@ -235,3 +239,190 @@ def test_needs_you_shows_only_what_waits_on_an_admin_and_says_when_nothing_does(
     assert out["checked"] == "true"
     assert out["calm"][0][0] == "Nothing needs you"
     assert out["back"] > 1 and out["focused"] == "all"
+
+
+def test_as_live_moves_on_each_point_keeps_its_place_and_the_window_slides_by_one_transform():
+    out = _run("steady")
+    # One new at the right; the oldest is kept until it has slid off the left edge.
+    assert out["after"][:-1] == out["before"]
+    assert out["moved"] == -10  # two seconds of a 300 px minute
+    assert out["slide"] == [0, -10] and out["linear"] == "linear"
+
+
+def test_with_reduced_motion_the_window_steps_once_an_answer():
+    assert _run("stepped") == {"moved": -10, "slides": 0}
+
+
+def test_the_scale_holds_while_its_peak_is_in_the_window_and_shrinks_once_it_has_gone():
+    assert _read("scaleHolds") == ["750 MB/s"] * 4 + ["25 MB/s"]
+
+
+def test_the_crosshair_stands_on_the_nearest_reading_and_stays_on_it_as_the_window_slides():
+    out = _read("hoverTime")
+    assert out["near"]["when"] == "11:59:35"  # reading 17, not the even 11:59:36
+    assert "27 MB/s" in out["near"]["tip"]
+    assert out["near"]["hair"] == "translateX(175.0px)"
+    assert out["after"]["when"] == "11:59:35"
+    assert out["after"]["hair"] == "translateX(165.0px)"
+
+
+def test_the_arrow_keys_move_a_graph_s_crosshair_from_reading_to_reading():
+    assert _run("keys") == {"back": "11:59:58", "home": "11:59:00", "end": "12:00:00"}
+
+
+def test_a_period_on_its_way_or_failed_says_so_over_the_graph():
+    out = _run("waits")
+    assert out["loading"] == "Loading the last hour…"
+    assert out["failed"] == "Can’t load the last hour · trying again"
+
+
+def test_another_period_fades_in_once_and_nothing_is_eased_from_the_old_graph():
+    assert _run("fade") == {"frames": 0, "fades": 3}
+
+
+def test_a_screen_reader_hears_a_graph_s_value_now_and_its_peak():
+    assert "Down now 200 MB/s, at most 200 MB/s at 11:30." in _read("summary")
+
+
+def test_the_times_under_a_graph_fall_on_round_boundaries_and_slide_with_it():
+    out = _run("ticks")
+    assert out["live"] == [["11:59:00", 0], ["11:59:20", 100], ["11:59:40", 200], ["12:00:00", 300]]
+    assert [t for t, _ in out["1h"]] == ["11:00", "11:15", "11:30", "11:45", "12:00"]
+    assert ["Sat", 150] in out["24h"]  # midnight is named by its day
+    # A label that would cross either edge is not shown at all, never cut in two.
+    assert out["liveShown"] == ["11:59:20", "11:59:40"]
+    assert out["1hShown"] == ["11:15", "11:30", "11:45"]
+
+
+def test_a_new_time_label_is_measured_with_its_fade_off_so_one_outside_never_flashes():
+    out = _run("labelFirstLook")
+    assert out["measured"] and set(out["measured"]) == {"none"}
+    assert out["after"] == [""]  # the fade is back once it is laid out
+
+
+def test_a_label_is_shown_only_once_it_is_whole_from_where_the_slide_starts_to_its_end():
+    out = _run("cutLabel")
+    # 12:00:00 ends answer 3's slide whole, at 270 px, but starts it 10 px further right, cut.
+    assert out["shown"] == [False, False, False, True]
+    # Drawn anew at 200 px wide, the slide before it no longer counts.
+    assert out["wider"] is True
+
+
+def test_the_same_answer_drawn_again_after_a_long_jump_keeps_the_newest_reading_at_the_edge():
+    assert _run("sameEnd") == {"slid": 300, "again": 300}
+
+
+def test_a_grown_graph_s_name_for_a_screen_reader_starts_its_sentence_with_a_capital():
+    assert ", the last minute. Now 50%" in _run("bigSaid")
+
+
+def test_a_bucket_still_filling_is_never_drawn_and_appears_once_at_its_final_value():
+    out = _read("partial")
+    assert (out["first"], out["then"]) == (100, 101)
+    assert out["kept"] is True  # nothing drawn before moved when it came
+    assert out["tops"] == ["250 MB/s", "250 MB/s"]  # its 5 GB/s so far set no scale
+    assert out["tails"] == 0
+
+
+def test_a_reading_with_none_beside_it_is_drawn_as_a_dot_you_can_see():
+    line = _run("lone")["line"]
+    radii = sorted(float(r) for r in re.findall(r"a([\d.]+) ", line))
+    assert radii[-1] == 1  # a ring 1 px out, not a speck
+    # One within half the thinnest 1.5 px stroke as well, so the dot has no hollow centre.
+    assert radii[0] <= 0.75
+
+
+def test_a_period_s_first_graph_is_drawn_at_its_own_scale_with_one_fade_and_no_stretch():
+    assert _run("firstDraw") == {"stretches": 0, "fades": 3}
+
+
+def test_the_window_slides_on_without_a_jump_when_the_paths_are_laid_out_again():
+    assert _run("reanchor") == []
+
+
+def test_times_stay_on_local_quarter_hours_and_days_through_a_clock_change():
+    out = _run("clockChange")
+    assert out["spring"]["1h"] == [
+        ["00:30", 0],
+        ["00:45", 75],
+        ["02:00", 150],
+        ["02:15", 225],
+        ["02:30", 300],
+    ]
+    assert out["autumn"]["1h"] == [
+        ["01:30", 0],
+        ["01:45", 75],
+        ["01:00", 150],
+        ["01:15", 225],
+        ["01:30", 300],
+    ]
+    assert out["spring"]["24h"] == [["12:00", 63], ["18:00", 138], ["Sun", 213], ["06:00", 275]]
+    assert out["autumn"]["24h"] == [["12:00", 50], ["18:00", 125], ["Sun", 200], ["06:00", 288]]
+
+
+def test_a_graph_with_nothing_to_draw_says_so_in_a_sentence_of_its_own():
+    assert _read("emptySaid") == "Network, the last hour. Nothing recorded yet. Show larger"
+
+
+def test_a_paint_that_throws_shows_the_graphs_broken_logs_once_and_the_asking_goes_on():
+    out = _run("paintThrows")
+    assert out["asked"] == 3  # both broken answers, then the one that mends it
+    assert out["logged"] == 1
+    assert all(
+        c == {"broken": True, "note": "Can’t show this graph · trying again"} for c in out["broken"]
+    )
+    assert all(c == {"broken": False, "note": None} for c in out["mended"])
+    assert out["down"] == "300 MB/s"
+    # A screen reader hears it too, and the graph's summary is back once it mends.
+    assert all("Can’t show this graph" in said for said in out["brokenSaid"])
+    assert all("Can’t" not in said and " now " in said.lower() for said in out["mendedSaid"])
+
+
+def test_a_401_handed_back_stops_the_asking_and_says_signed_out_not_unreachable():
+    out = _run("signedOut")
+    assert (out["asked"], out["waiting"]) == (0, 0)
+    assert out["foot"] == "Signed out · sign in again to see it live"
+    assert out["graph"] is True  # what was drawn stays; no failure screen over it
+
+
+def test_a_401_before_anything_has_come_takes_the_skeleton_down_and_says_signed_out():
+    out = _run("signedOutFirst")
+    assert out["skeleton"] is False
+    assert out["say"].startswith("Signed out")
+    assert out["foot"] == "Signed out · sign in again to see it live"
+
+
+def test_the_asking_goes_on_after_a_fetch_that_fails_before_the_first_answer_and_after():
+    out = _run("askingGoesOn")
+    assert out["before"] == {"asked": 2, "say": "Activity could not be loaded"}
+    assert out["drawn"] is True
+    assert out["after"] == 3  # the answer that mends it, then two more that fail
+    assert out["foot"] == "Can’t reach mediaman · trying again"
+
+
+def test_a_new_figure_is_written_once_and_rolls_in_from_the_side_it_moved_from():
+    out = _run("roll")
+    assert out["rise"] == ["translateY(4px)"]
+    assert out["same"] == 0  # the same figure again is left alone
+    assert out["fall"] == ["translateY(-4px)"]
+    assert out["texts"] == ["300 MB/s", "50 MB/s"]  # no value between, frame by frame
+
+
+def test_a_bar_segment_takes_its_new_share_at_once_and_eases_there_by_transform():
+    out = _run("barSlide")
+    assert out["share"] == 40
+    # Plex went from 10% of the bar's sum to 40%: drawn at its new width, scaled from its old.
+    assert out["plex"] == [["translateX(0.00px) scaleX(0.2500)", "none"]]
+    assert out["moved"] >= 2  # the segments after it slide over as well
+
+
+def test_nothing_on_the_activity_tab_transitions_a_property_that_lays_the_page_out():
+    css = (
+        Path(__file__).parents[3] / "src/mediaman/web/static/css/_watch_activity.css"
+    ).read_text()
+    layout = re.compile(
+        r"\b(flex(-grow|-basis)?|width|height|left|right|top|bottom|margin\S*|padding\S*)\b"
+    )
+    for rule in re.findall(r"transition:\s*([^;}]+)", css):
+        for part in rule.split(","):
+            assert not layout.match(part.strip()), part

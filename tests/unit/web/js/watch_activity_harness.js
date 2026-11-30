@@ -20,7 +20,8 @@ Object.defineProperty(Node.prototype, 'inert', {
 // Every graph is 300 by 100 pixels, from the left of the page.
 Object.defineProperty(Node.prototype, 'clientWidth', { get() { return 300; } });
 Object.defineProperty(Node.prototype, 'clientHeight', { get() { return 100; } });
-Object.defineProperty(Node.prototype, 'offsetWidth', { get() { return 300; } });
+// A time label under a graph is 56 pixels wide, as "11:59:20" is.
+Object.defineProperty(Node.prototype, 'offsetWidth', { get() { return this.className === 'act-x__t' ? 56 : 300; } });
 Object.defineProperty(Node.prototype, 'offsetHeight', { get() { return 40; }, configurable: true });
 Object.defineProperty(Node.prototype, 'offsetLeft', { get() { return 0; } });
 Node.prototype.getBoundingClientRect = function () { return { top: 0, bottom: 100, left: 0, right: 300, width: 300, height: 100 }; };
@@ -60,6 +61,20 @@ function history(period) {
   return { period, now: NOW, since: NOW - 40 * 86400, points: pts };
 }
 
+// The [x, y] of each point of each stretch of a line's path.
+function stretches(d) {
+  return (d || '').split('M').filter(Boolean).map((s) => s.replace(/h\.01$/, '').split('L').map((q) => q.trim().split(/\s+/).map(Number)));
+}
+function shiftOf(transform) { const m = /translateX\((-?[\d.]+)px\)/.exec(transform || ''); return m ? Number(m[1]) : 0; }
+
+// Live's minute after *n* answers: a point every two seconds, *at* moving the times off the even
+// second, *down* giving each its rate in MB/s.
+function minute(n, at, down) {
+  const pts = [];
+  for (let i = n; i < n + 31; i++) pts.push(point(NOW - 60 + i * 2 + at(i), down(i) * MB, 50));
+  return { at: NOW + n * 2, live: pts, point: pts[30] };
+}
+
 function markup() {
   const pane = (id) => ['div', { class: 'space-pane', id: 'space-' + id, role: 'tabpanel' }];
   const tab = (id) => ['button', { class: 'space-tab', id: 'space-tab-' + id, 'data-space-tab': id }, id, ['span', { class: 'space-tab__count' }]];
@@ -80,13 +95,22 @@ function markup() {
   ];
 }
 
+// How far *zone* is ahead of UTC at *ms*, in seconds.
+function offsetIn(zone, ms) {
+  const parts = {};
+  new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' })
+    .formatToParts(new Date(ms)).forEach((x) => { parts[x.type] = Number(x.value); });
+  return (Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second) - Math.floor(ms / 1000) * 1000) / 1000;
+}
+
 async function page(opts = {}) {
   const doc = makeDocument();
   const create = doc.createElement;
+  const anims = [];
   const patch = (n) => {
     n.style.setProperty = (k, v) => { n.style[k] = v; };
     n.style.getPropertyValue = (k) => n.style[k] || '';
-    n.animate = () => ({ set onfinish(fn) { fn(); } });
+    n.animate = (frames, o) => { anims.push({ node: n, frames, o }); return { cancel() {}, set onfinish(fn) { fn(); } }; };
     return n;
   };
   doc.createElement = (t) => patch(create(t));
@@ -98,9 +122,11 @@ async function page(opts = {}) {
   $('space').hidden = true;
   const asked = [];
   let answer = live(opts.live);
+  let refusal = null; // what /api/activity is refused with, while set
   const timers = [];
   let frames = 0;
   const clock = { now: 0 };
+  const zone = opts.zone ? { timeZone: opts.zone } : ZONE;
   const ctx = {
     document: doc, console, JSON, Array, Object, String, Math, Promise, Number, isFinite, parseInt, parseFloat, Error, RegExp, encodeURIComponent,
     performance: { now: () => clock.now },
@@ -108,12 +134,13 @@ async function page(opts = {}) {
     clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1].fn = null; },
     // Today is the made-up server's day.
     Date: class extends Date {
-      constructor(...a) { super(...(a.length ? a : [NOW * 1000])); }
-      static now() { return NOW * 1000; }
-      toLocaleDateString(l, o) { return super.toLocaleDateString(l && l.length ? l : LOCALE, { ...ZONE, ...o }); }
-      toLocaleTimeString(l, o) { return super.toLocaleTimeString(l && l.length ? l : LOCALE, { ...ZONE, ...o }); }
+      constructor(...a) { super(...(a.length ? a : [(opts.now || NOW) * 1000])); }
+      static now() { return (opts.now || NOW) * 1000; }
+      toLocaleDateString(l, o) { return super.toLocaleDateString(l && l.length ? l : LOCALE, { ...zone, ...o }); }
+      toLocaleTimeString(l, o) { return super.toLocaleTimeString(l && l.length ? l : LOCALE, { ...zone, ...o }); }
       toDateString() { return this.toISOString().slice(0, 10); }
-      toLocaleString(l, o) { return super.toLocaleString(l && l.length ? l : LOCALE, { ...ZONE, ...o }); }
+      getTimezoneOffset() { return opts.zone ? -offsetIn(opts.zone, this.getTime()) / 60 : 0; }
+      toLocaleString(l, o) { return super.toLocaleString(l && l.length ? l : LOCALE, { ...zone, ...o }); }
     },
     CustomEvent: class { constructor(type, init) { Object.assign(this, { type, ...init }); } },
     getComputedStyle: () => ({ getPropertyValue: () => '', transform: 'none' }),
@@ -130,9 +157,9 @@ async function page(opts = {}) {
   doc.dispatchEvent = (e) => { (doc.listeners[e.type] || []).forEach((fn) => fn(e)); };
   ctx.MM = { inertPage: { hold() {}, release() {} }, api: { get: (url) => {
     asked.push(url);
-    if (url === '/api/activity') return Promise.resolve(JSON.parse(JSON.stringify(answer)));
+    if (url === '/api/activity') return refusal ? Promise.reject(refusal) : Promise.resolve(JSON.parse(JSON.stringify(answer)));
     const m = /period=(\w+)/.exec(url);
-    if (m) return Promise.resolve(history(m[1]));
+    if (m) return opts.history ? opts.history(m[1]) : Promise.resolve(history(m[1]));
     return Promise.reject(new Error('not here'));
   } } };
   vm.createContext(ctx);
@@ -145,11 +172,12 @@ async function page(opts = {}) {
   await settle();
   const one = (sel) => doc.querySelector(sel);
   const p = {
-    doc, ctx, $, one, asked,
+    doc, ctx, $, one, asked, anims,
     frames: () => frames,
     clock,
     timers,
     set(over) { answer = live(over); },
+    refuse(err) { refusal = err; },
     async click(node) { click(doc, node); await settle(); },
     async open() { await p.click($('meter')); await p.click($('space-tab-activity')); },
     async tick() { timers.filter((t) => t.fn && t.ms === 2000).forEach((t) => { const fn = t.fn; t.fn = null; fn(); }); await settle(); },
@@ -273,6 +301,117 @@ const scenarios = {
     return { arriving: p.one('.act-body').classList.contains('is-arriving'), frames: p.frames() - at, down: p.text('.act-tile__n') };
   },
 
+  // A paint that throws: the graphs say so, the console hears of it once, and the asking goes on.
+  async paintThrows() {
+    const p = await page();
+    const logged = [];
+    p.ctx.console = { error: (e) => logged.push(String(e)) };
+    await p.open();
+    const asked = () => p.asked.filter((u) => u === '/api/activity').length;
+    const at = asked();
+    const charts = () => p.doc.querySelectorAll('#space-activity .act-chart');
+    const state = () => charts().map((c) => ({ broken: c.classList.contains('is-broken'), note: c.querySelector('.act-chart__empty').hidden ? null : c.querySelector('.act-chart__empty').textContent }));
+    const labels = () => p.doc.querySelectorAll('#space-activity .act-grow').map((g) => g.getAttribute('aria-label'));
+    p.set({ sessions: null });
+    await p.tick();
+    await p.tick();
+    const broken = state();
+    const brokenSaid = labels();
+    p.set({ point: point(NOW + 6, 300 * MB, 90) });
+    await p.tick();
+    return { asked: asked() - at, logged: logged.length, broken, mended: state(), down: p.text('.act-tile__n'), brokenSaid, mendedSaid: labels() };
+  },
+
+  // A 401 before anything has come: the skeleton gives way to the signed-out line.
+  async signedOutFirst() {
+    const p = await page();
+    p.refuse({ status: 401 });
+    await p.open();
+    return { skeleton: !!p.one('#space-activity .space-skel'), say: p.text('#space-activity .space-say'), foot: p.text('.act-foot__say') };
+  },
+
+  // A fetch that fails, before anything has come and after: the asking goes on, and mends.
+  async askingGoesOn() {
+    const p = await page();
+    const asked = () => p.asked.filter((u) => u === '/api/activity').length;
+    p.refuse(new Error('down'));
+    await p.open();
+    await p.tick();
+    const before = { asked: asked(), say: p.text('#space-activity .space-say b') };
+    p.refuse(null);
+    await p.tick();
+    const drawn = !!p.one('#space-activity .act-chart');
+    p.refuse(new Error('down'));
+    await p.tick();
+    await p.tick();
+    return { before, drawn, after: asked() - before.asked, foot: p.text('.act-foot__say') };
+  },
+
+  // A 401 that MM.api handed back is the end of asking, said as signed out, not as a failure.
+  async signedOut() {
+    const p = await page();
+    await p.open();
+    p.refuse({ status: 401 });
+    await p.tick();
+    const asked = p.asked.filter((u) => u === '/api/activity').length;
+    await p.tick();
+    return {
+      asked: p.asked.filter((u) => u === '/api/activity').length - asked,
+      waiting: p.timers.filter((t) => t.fn && t.ms === 2000).length,
+      foot: p.text('.act-foot__say'),
+      graph: !!p.one('#space-activity .act-chart'),
+    };
+  },
+
+  // A new figure is written once and eased in by a transform; nothing is written frame by frame.
+  async roll() {
+    const p = await page({ motion: true });
+    await p.open();
+    const tile = p.one('.act-tile__n');
+    const texts = [];
+    const raf = p.ctx.requestAnimationFrame;
+    p.ctx.requestAnimationFrame = (fn) => raf((t) => { fn(t); texts.push(tile.textContent); });
+    const was = p.anims.length;
+    p.set({ point: point(NOW + 2, 300 * MB, 90) });
+    await p.tick();
+    const rise = p.anims.slice(was).filter((a) => a.node === tile).map((a) => a.frames[0].transform);
+    const mid = p.anims.length;
+    p.set({ point: point(NOW + 4, 300 * MB, 90) });
+    await p.tick();
+    const same = p.anims.slice(mid).filter((a) => a.node === tile).length;
+    p.set({ point: point(NOW + 6, 50 * MB, 90) });
+    await p.tick();
+    const fall = p.anims.slice(mid).filter((a) => a.node === tile).map((a) => a.frames[0].transform);
+    return { rise, same, fall, texts: [...new Set(texts)], down: tile.textContent };
+  },
+
+  // A bar's segments take their new share at once and are eased there by a transform alone.
+  async barSlide() {
+    const p = await page({ motion: true });
+    // Each segment stands where its share of the 300 px bar puts it.
+    const rect = Node.prototype.getBoundingClientRect;
+    Node.prototype.getBoundingClientRect = function () {
+      if (!/\bact-seg\b/.test(this.className)) return rect.call(this);
+      const all = this.parentNode.children.map((c) => Number(c.style['--v']) || 0);
+      const sum = all.reduce((a, b) => a + b, 0) || 1;
+      const i = this.parentNode.children.indexOf(this);
+      const left = 300 * all.slice(0, i).reduce((a, b) => a + b, 0) / sum;
+      return { top: 0, bottom: 10, left, right: left + 300 * all[i] / sum, width: 300 * all[i] / sum, height: 10 };
+    };
+    await p.open();
+    const bar = p.one('#space-activity .act-res .act-bar');
+    const was = p.anims.length;
+    p.set({ point: { ...point(NOW + 2, 100 * MB, 80), apps: { plex: [40, null], sonarr: [3, 600 * MB], mediaman: [0.5, 140 * MB] } } });
+    await p.tick();
+    const plex = bar.children[0];
+    const slides = p.anims.slice(was).filter((a) => a.node.parentNode === bar);
+    return {
+      plex: slides.filter((a) => a.node === plex).map((a) => [a.frames[0].transform, a.frames[1].transform]),
+      moved: slides.length,
+      share: plex.style['--v'],
+    };
+  },
+
   // An answer on its way when the tab is hidden does not ask again.
   async hidden() {
     const p = await page();
@@ -333,20 +472,6 @@ const scenarios = {
     const before = p.text('#space-activity .act-net .act-tip__when');
     await p.pointer(box, 'pointermove', 300);
     return { before, today: p.text('#space-activity .act-net .act-tip__when') };
-  },
-
-  // A frame that began before the count did shows where it counts from, not past it.
-  async early() {
-    const p = await page({ motion: true });
-    await p.open();
-    const seen = [];
-    const raf = p.ctx.requestAnimationFrame;
-    p.clock.now = 1000 * (p.frames() + 3);
-    // Frames run at once, one inside the next: what each shows is read as the next begins.
-    p.ctx.requestAnimationFrame = (fn) => raf((t) => { seen.push(p.text('.act-tile__n')); fn(t); });
-    p.set({ point: point(NOW + 2, 300 * MB, 90) });
-    await p.tick();
-    return seen;
   },
 
   // With the server's size set, memory is in GB and the heading names the server.
@@ -512,18 +637,325 @@ const scenarios = {
     return { small, ticks: p.doc.querySelectorAll('.act-big__tick').map((t) => t.textContent) };
   },
 
-  async edge() {
-    const p = await page();
-    const s = p.ctx.MMWatch.activity.slots;
-    // The first point comes after the window starts, on a slope up from 10 to 100.
-    return s([{ at: 10, v: 10 }, { at: 20, v: 100 }], 0, 20, 3, (x) => x.v, 40);
+  // Live moves on by one answer: each point keeps its place in the paths and the window slides.
+  async steady() {
+    const answer = (n) => minute(n, () => 0, (i) => 10 + (i * 7) % 40);
+    const p = await page({ motion: true, live: answer(0) });
+    await p.open();
+    const g = p.one('#space-activity .act-net .act-slide');
+    const d = () => p.one('#space-activity .act-net .act-ln--down').getAttribute('d');
+    const before = stretches(d())[0];
+    const at = shiftOf(g.style.transform);
+    p.set(answer(1));
+    await p.tick();
+    const slide = p.anims.filter((a) => a.node === g).pop();
+    return {
+      before, after: stretches(d())[0], moved: shiftOf(g.style.transform) - at,
+      slide: slide && slide.frames.map((f) => shiftOf(f.transform)), linear: slide && slide.o.easing,
+    };
   },
 
-  async slots() {
+  // With less motion the window steps on once an answer, without sliding.
+  async stepped() {
+    const answer = (n) => minute(n, () => 0, () => 10);
+    const p = await page({ live: answer(0) });
+    await p.open();
+    const g = p.one('#space-activity .act-net .act-slide');
+    const at = shiftOf(g.style.transform);
+    p.set(answer(1));
+    await p.tick();
+    return { moved: shiftOf(g.style.transform) - at, slides: p.anims.filter((a) => a.node === g).length };
+  },
+
+  // A spike of 460 MB/s, its reading 0.7 s off the even second, as Live moves on past it.
+  async scaleHolds() {
+    const answer = (n) => minute(n, (i) => (i % 2 ? 0.7 : 0), (i) => (i === 3 ? 460 : 10));
+    const p = await page({ live: answer(0) });
+    await p.open();
+    const tops = [p.text('.act-scale--top')];
+    for (let n = 1; n <= 4; n++) { p.set(answer(n)); await p.tick(); tops.push(p.text('.act-scale--top')); }
+    return tops;
+  },
+
+  // Readings at uneven times: the crosshair stands on the one nearest the pointer, and stays on
+  // it as the window slides on.
+  async hoverTime() {
+    const answer = (n) => minute(n, (i) => (i % 3) * 0.5, (i) => 10 + i);
+    const p = await page({ live: answer(0) });
+    await p.open();
+    const box = p.one('#space-activity .act-net .act-chart');
+    const read = () => ({ when: p.text('#space-activity .act-net .act-tip__when'), tip: p.text('#space-activity .act-net .act-tip'),
+      hair: p.one('#space-activity .act-net .act-hair').style.transform });
+    // Reading 17 is at 25 s before noon, 175 px along; the pointer is a pixel past it.
+    await p.pointer(box, 'pointermove', 176);
+    const near = read();
+    p.set(answer(1));
+    await p.tick();
+    return { near, after: read() };
+  },
+
+  async keys() {
     const p = await page();
-    const s = p.ctx.MMWatch.activity.slots;
-    const pts = [{ at: 0, v: 0 }, { at: 10, v: 10 }, { at: 100, v: 5 }];
-    return s(pts, 0, 100, 11, (x) => x.v, 20);
+    await p.open();
+    const wrap = p.one('#space-activity .act-net .act-grow');
+    wrap.focus();
+    const when = () => p.text('#space-activity .act-net .act-tip__when');
+    await p.key('ArrowLeft');
+    await p.key('ArrowLeft');
+    const back = when();
+    await p.key('Home');
+    const home = when();
+    await p.key('End');
+    return { back, home, end: when() };
+  },
+
+  // An hour with 20 readings missing after the 39th: the line breaks between the two readings
+  // either side, and stays as drawn while the window slides on.
+  async gap() {
+    const p = await page({ history: (period) => {
+      const h = history(period);
+      h.points = h.points.filter((_, i) => i < 40 || i >= 60);
+      return Promise.resolve(h);
+    } });
+    await p.open();
+    await p.click(p.one('#space-activity [data-period="1h"]'));
+    const g = p.one('#space-activity .act-net .act-slide');
+    const d = () => p.one('#space-activity .act-net .act-ln--down').getAttribute('d');
+    const shift = shiftOf(g.style.transform);
+    const runs = stretches(d());
+    const drawn = d();
+    p.set({ at: NOW + 2 });
+    await p.tick();
+    return { runs: runs.length, ends: [runs[0].pop()[0] + shift, runs[1][0][0] + shift], same: d() === drawn };
+  },
+
+  // An hour whose newest bucket is still filling, at a rate far above the rest, then fetched
+  // again once it is whole: it is never drawn while it fills, nor counted in the scale.
+  async partial() {
+    let whole = false;
+    const p = await page({ history: (period) => {
+      const h = history(period);
+      h.step = 36;
+      h.points[100].down = 150 * MB;
+      if (whole) h.points.push({ ...point(NOW + 36, 5000 * MB, 50), partial: true });
+      else Object.assign(h.points[100], { partial: true, down: 5000 * MB });
+      return Promise.resolve(h);
+    } });
+    await p.open();
+    await p.click(p.one('#space-activity [data-period="1h"]'));
+    const line = () => stretches(p.one('#space-activity .act-net .act-ln--down').getAttribute('d'))[0];
+    const first = { line: line(), top: p.text('.act-scale--top') };
+    whole = true;
+    const t = p.timers.filter((x) => x.fn && x.ms === 15000).pop();
+    const fn = t.fn; t.fn = null; fn();
+    await p.tick();
+    const then = line();
+    return { first: first.line.length, then: then.length, kept: JSON.stringify(then.slice(0, 100)) === JSON.stringify(first.line),
+      tops: [first.top, p.text('.act-scale--top')], tails: p.doc.querySelectorAll('#space-activity .act-ln--tail').length };
+  },
+
+  // Live opened on 1 h while its history is on its way: the graph that comes is drawn at its
+  // own scale at once, faded in, not stretched from the empty one.
+  async firstDraw() {
+    let answer;
+    const p = await page({ motion: true, history: () => new Promise((ok) => { answer = ok; }) });
+    await p.open();
+    await p.click(p.one('#space-activity [data-period="1h"]'));
+    const was = p.anims.length;
+    answer(history('1h'));
+    await settle();
+    const made = p.anims.slice(was);
+    return { stretches: made.filter((a) => /^matrix/.test(a.frames[0].transform || '')).length,
+      fades: made.filter((a) => a.frames[0].opacity === 0).length / 2 };
+  },
+
+  // Live for 40 answers, two seconds of the clock apiece: the newest reading of each answer is
+  // where the last slide left it when the next slide starts, even when the paths are laid out
+  // again from a new anchor.
+  async reanchor() {
+    const answer = (n) => minute(n, () => 0, (i) => 10 + (i * 7) % 40);
+    const p = await page({ motion: true, live: answer(0) });
+    await p.open();
+    const g = p.one('#space-activity .act-net .act-slide');
+    const d = () => stretches(p.one('#space-activity .act-net .act-ln--down').getAttribute('d'))[0];
+    const jumps = [];
+    let before = null;
+    for (let n = 1; n <= 40; n++) {
+      const was = before;
+      p.clock.now += 2000;
+      p.set(answer(n));
+      await p.tick();
+      const slide = p.anims.filter((a) => a.node === g).pop();
+      const line = d();
+      const from = shiftOf(slide.frames[0].transform);
+      const to = shiftOf(slide.frames[1].transform);
+      if (was) jumps.push(Math.round((line[line.length - 2][0] + from - was) * 10) / 10);
+      before = line[line.length - 1][0] + to;
+    }
+    return jumps.filter((j) => j !== 0);
+  },
+
+  // The times under 1 h and 24 h on either side of Dublin's clock changes.
+  async clockChange() {
+    const out = {};
+    const days = { spring: 1806195600, autumn: 1824944400 }; // 01:00 UTC on each change
+    for (const [name, at] of Object.entries(days)) {
+      out[name] = {};
+      for (const id of ['1h', '24h']) {
+        const end = at + (id === '1h' ? 1800 : 6 * 3600);
+        const p = await page({ zone: 'Europe/Dublin', now: end, live: { at: end } });
+        await p.open();
+        await p.click(p.one('#space-activity [data-period="' + id + '"]'));
+        const track = p.one('#space-activity .act-net .act-x__track');
+        out[name][id] = track.querySelectorAll('.act-x__t').map((t) => [t.textContent, Math.round(parseFloat(t.style.left) + shiftOf(track.style.transform))])
+          .filter((t) => t[1] >= 0 && t[1] <= 300);
+      }
+    }
+    return out;
+  },
+
+  // An hour with a single reading: it is drawn as a dot, with no scale while nothing else is.
+  async lone() {
+    const p = await page({ history: (period) => {
+      const h = history(period);
+      h.points = h.points.slice(50, 51);
+      return Promise.resolve(h);
+    } });
+    await p.open();
+    await p.click(p.one('#space-activity [data-period="1h"]'));
+    const line = p.one('#space-activity .act-net .act-ln--down').getAttribute('d');
+    return { line };
+  },
+
+  // History that began half an hour ago: the line starts at its first reading, and the graph
+  // says from when beside it.
+  async starts() {
+    const p = await page({ live: { since: NOW - 1800 }, history: (period) => {
+      const h = history(period);
+      h.since = NOW - 1800;
+      h.points = h.points.filter((x) => x.at >= NOW - 1800);
+      return Promise.resolve(h);
+    } });
+    await p.open();
+    await p.click(p.one('#space-activity [data-period="1h"]'));
+    const g = p.one('#space-activity .act-net .act-slide');
+    const first = stretches(p.one('#space-activity .act-net .act-ln--down').getAttribute('d'))[0][0][0] + shiftOf(g.style.transform);
+    const note = p.one('#space-activity .act-net .act-chart__empty');
+    return { first, note: note.hidden ? null : note.textContent, aside: note.classList.contains('is-aside') };
+  },
+
+  // A period on its way, then one that could not be had.
+  async waits() {
+    const pending = await page({ history: () => new Promise(() => {}) });
+    await pending.open();
+    await pending.click(pending.one('#space-activity [data-period="1h"]'));
+    const failing = await page({ history: () => Promise.reject(new Error('down')) });
+    await failing.open();
+    await failing.click(failing.one('#space-activity [data-period="1h"]'));
+    const note = (p) => { const n = p.one('#space-activity .act-net .act-chart__empty'); return n.hidden ? null : n.textContent; };
+    return { loading: note(pending), failed: note(failing) };
+  },
+
+  // Another period comes in by one fade, never by moving the old graph into the new.
+  async fade() {
+    const p = await page({ motion: true });
+    await p.open();
+    const at = p.frames();
+    const was = p.anims.length;
+    await p.click(p.one('#space-activity [data-period="1h"]'));
+    const fades = p.anims.slice(was).filter((a) => /act-slide/.test(a.node.className) && a.frames[0].opacity === 0).length;
+    return { frames: p.frames() - at, fades };
+  },
+
+  async emptySaid() {
+    const p = await page({ history: (period) => Promise.resolve({ ...history(period), points: [] }) });
+    await p.open();
+    await p.click(p.one('#space-activity [data-period="1h"]'));
+    return p.one('#space-activity .act-net .act-grow').getAttribute('aria-label');
+  },
+
+  async summary() {
+    const p = await page();
+    await p.open();
+    await p.click(p.one('#space-activity [data-period="1h"]'));
+    return p.one('#space-activity .act-net .act-grow').getAttribute('aria-label');
+  },
+
+  // The times under the graph, and where they stand, for three periods.
+  async ticks() {
+    const p = await page();
+    await p.open();
+    const out = {};
+    for (const id of ['live', '1h', '24h']) {
+      await p.click(p.one('#space-activity [data-period="' + id + '"]'));
+      const track = p.one('#space-activity .act-net .act-x__track');
+      const shift = shiftOf(track.style.transform);
+      out[id] = track.querySelectorAll('.act-x__t').map((t) => [t.textContent, Math.round(parseFloat(t.style.left) + shift)])
+        .filter((t) => t[1] >= 0 && t[1] <= 300);
+      out[id + 'Shown'] = track.querySelectorAll('.act-x__t').filter((t) => !t.classList.contains('is-out')).map((t) => t.textContent);
+    }
+    return out;
+  },
+
+  // The fade each time label has when it is measured, and once it is laid out.
+  async labelFirstLook() {
+    const p = await page({ motion: true });
+    await p.open();
+    const track = p.one('#space-activity .act-net .act-x__track');
+    const measured = [];
+    const append = track.append;
+    track.append = (s) => {
+      Object.defineProperty(s, 'offsetWidth', { get() { measured.push(s.style.transition); return 56; } });
+      append.call(track, s);
+    };
+    await p.click(p.one('#space-activity [data-period="1h"]'));
+    return { measured, after: [...new Set(track.querySelectorAll('.act-x__t').map((t) => t.style.transition))] };
+  },
+
+  // Live's 12:00:00 as answers come two seconds of the clock apart, and after the graph is made
+  // 200 px wide: shown only while it is whole for all of the slide to come.
+  async cutLabel() {
+    const answer = (n) => minute(n, () => 0, () => 10);
+    const p = await page({ motion: true, live: answer(0) });
+    await p.open();
+    const noon = () => {
+      const t = p.one('#space-activity .act-net .act-x__track').querySelectorAll('.act-x__t').find((x) => x.textContent === '12:00:00');
+      return t ? !t.classList.contains('is-out') : null;
+    };
+    const shown = [];
+    for (let n = 1; n <= 4; n++) { p.clock.now += 2000; p.set(answer(n)); await p.tick(); shown.push(noon()); }
+    const box = p.one('#space-activity .act-net .act-chart');
+    Object.defineProperty(box, 'clientWidth', { get() { return 200; } });
+    p.clock.now += 2000;
+    p.set(answer(5));
+    await p.tick();
+    return { shown, wider: noon() };
+  },
+
+  // An answer 90 s on, then the same answer drawn again: the paths are laid out from the window
+  // where it is, and the newest reading stays at the right edge.
+  async sameEnd() {
+    const answer = (n) => minute(n, () => 0, () => 10);
+    const p = await page({ motion: true, live: answer(0) });
+    await p.open();
+    const g = p.one('#space-activity .act-net .act-slide');
+    const edge = () => { const line = stretches(p.one('#space-activity .act-net .act-ln--down').getAttribute('d'))[0]; return line[line.length - 1][0] + shiftOf(g.style.transform); };
+    p.clock.now += 2000;
+    p.set(answer(45));
+    await p.tick();
+    const slid = edge();
+    p.clock.now += 2000;
+    await p.tick();
+    return { slid, again: edge() };
+  },
+
+  // The grown CPU graph's name for a screen reader.
+  async bigSaid() {
+    const p = await page();
+    await p.open();
+    p.doc.querySelectorAll('#space-activity .act-res')[0].querySelector('.act-grow').focus();
+    await p.key('Enter');
+    return p.one('.act-big .act-chart').getAttribute('aria-label');
   },
 };
 
