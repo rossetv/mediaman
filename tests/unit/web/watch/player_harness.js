@@ -8332,8 +8332,11 @@ Object.assign(scenarios, {
     return { idle: idle, shown: { idle: p.root.classList.contains('is-idle'), lines: lines() } };
   },
 
-  /* Drawn cues while an iPhone's own full screen shows the video, and once it has left it. */
+  /* Drawn cues of one line, two, and one long enough to wrap at 1000 px, while an iPhone's own full
+     screen shows the video, and once it has left it. */
   async drawn_own_fullscreen(p) {
+    const long = 'word '.repeat(20).trim();
+    p.held.vtt = () => ({ status: 200, body: 'WEBVTT\n\n00:00:10.000 --> 00:00:12.000\nOne.\n\n00:00:12.000 --> 00:00:14.000\nOne.\nTwo.\n\n00:00:14.000 --> 00:00:16.000\n' + long + '\n' });
     p.video.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 800, width: 1000, height: 800 });
     p.q('.player-seek-row').getBoundingClientRect = () => ({ left: 0, top: 600, right: 1000, bottom: 640, width: 1000, height: 40 });
     p.replies[0] = drawnAnswer('original');
