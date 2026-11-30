@@ -451,7 +451,7 @@
     }
     if (onLeft && what === 'down' && within(at, s.phone.parentNode)) return true;
     if (onRight && what === 'left' && items[0] === at) { TV.focus.to(s.lastLeft || s.field); return true; }
-    if (onRight && what === 'up' && at === firstRight(s)) {
+    if (onRight && what === 'up' && firstRight(s) && line === firstRight(s).parentNode) {
       TV.focus.to(document.getElementById('tva-search'));
       return true;
     }

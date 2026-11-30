@@ -28,7 +28,12 @@ async function loaded(extra) {
     calls.push([method, url, body || null]);
     if (url.split('?')[0] === '/api/tvs') return { tvs: tv.paired ? [tv] : [] };
     if (url === '/api/tvs/pair') { tv.paired = true; return { tv }; }
-    if (url === '/api/cast/stream') return { stream_id: 'st1', url: '/api/cast/t/index.m3u8', duration_s: 60 };
+    if (url === '/api/cast/stream') {
+      return {
+        stream_id: 'st1', url: '/api/cast/t/index.m3u8', master_url: '/api/cast/t/master.m3u8', duration_s: 60,
+        subtitle: '35', subtitle_vtt: '/api/cast/t/subtitles/35.vtt', text_subtitles: ['35'], text_subtitles_windowed: ['35'],
+      };
+    }
     return { tv };
   }
   const win = {
@@ -103,6 +108,32 @@ const scenarios = {
       arrive();
       await settle();
       out[comes ? 'comes' : 'never'] = { asked, stopped: calls.filter((c) => c[1] === '/api/watch/stream/st1/stop').length };
+    }
+    return out;
+  },
+  // A Chromecast started where no player is takes the stream's text subtitles as tracks.
+  async aloneTracks() {
+    const out = {};
+    for (const id of ['cast', 'airplay']) {
+      const player = { 'data-item': JSON.stringify({ rating_key: '9001', title: 'Film' }), 'data-start-s': '0' };
+      const { win, doc, calls } = await loaded({
+        fetch: () => Promise.resolve({ text: () => Promise.resolve(JSON.stringify(player)) }),
+        DOMParser: class { parseFromString(html) { const at = JSON.parse(html); return { getElementById: () => at && { getAttribute: (n) => (n in at ? at[n] : null) } }; } },
+      });
+      win.crypto = { getRandomValues: (a) => a.fill(1) };
+      win.location.origin = 'https://mediaman.test';
+      let opened = null;
+      win.MM.playOn.register({
+        id, label: 'TV', icon: 'play-on-cast', available: () => true,
+        start: (what) => what.open().then((stream) => { opened = stream; return { name: 'TV', keep() {}, leave() {}, stop: () => Promise.resolve() }; }),
+      });
+      const btn = doc.body.appendChild(doc.createElement('button'));
+      win.MM.playOn.open(btn, { what: () => ({ rating_key: '9001', position_s: 0, subtitle: '35' }) });
+      await settle();
+      click(doc, doc.querySelector('.play-on [data-key="' + id + '"]'));
+      await settle();
+      const asked = calls.filter((c) => c[1] === '/api/cast/stream').map((c) => c[2].text_tracks);
+      out[id] = { asked, windowed: opened && opened.text_subtitles_windowed, vtt: opened && opened.subtitle_vtt };
     }
     return out;
   },

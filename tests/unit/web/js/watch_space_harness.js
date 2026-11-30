@@ -626,6 +626,13 @@ const scenarios = {
     await p.click(p.seg('movies'));
     return p.all('.space-tag--leaving').map((n) => n.textContent);
   },
+  async miniPosters() {
+    const p = await page();
+    p.server.library.movie = [title('Big', 40 * GB)];
+    await p.click(p.$('meter'));
+    await p.click(p.seg('movies'));
+    return p.all('.space-mini img').map((i) => i.src);
+  },
   async pinned() {
     const p = await page();
     await p.click(p.$('meter'));
