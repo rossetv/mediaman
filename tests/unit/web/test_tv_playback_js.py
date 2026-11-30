@@ -37,6 +37,13 @@ def test_a_key_pressed_while_plex_is_out_of_reach_stops_the_tries_by_itself() ->
     assert "Try again in a moment" in out["then"] and "by itself" not in out["then"]
 
 
+def test_another_title_after_the_tries_were_stopped_is_tried_again_by_itself() -> None:
+    out = _run("unreachable", "other")
+    # One try for the first title, stopped by a key; the next title gets its own six.
+    assert out["asks"] == ["again"] * 7
+    assert "Try again in a moment" in out["then"]
+
+
 def test_an_ask_with_no_answer_is_given_up_before_a_proxy_would_cut_it_off() -> None:
     out = _run("askUnanswered")
     assert out["asked"] == ["again"]
@@ -70,16 +77,26 @@ def test_a_native_stream_starved_mid_play_is_loaded_anew_at_its_place_within_ten
     assert out["later"] == loads
 
 
+def test_a_stream_still_seeking_into_what_plex_has_not_made_is_not_loaded_anew() -> None:
+    assert _run("starvedReload", "seeking")["loads"] == []
+
+
 def test_a_slow_seek_shows_the_wait_within_a_second_and_keeps_the_controls() -> None:
     out = _run("slowSeek")
     assert out["during"]["pill"] == "nw on" and "hide" not in out["during"]["ov"]
     assert out["after"] == "nw"
+    # The pill stands where the title is: the title steps aside while it shows, and comes back.
+    assert out["during"]["title"] == "hidden" and not out["title"]
 
 
 def test_a_tv_without_hls_of_its_own_fetches_hls_js_once_home_has_settled_and_only_once() -> None:
     out = _run("hlsAhead", "mse")
     assert (out["early"], out["soon"], out["playing"]) == (0, 1, 1)
     assert out["start"] == [100]
+
+
+def test_hls_js_that_came_empty_is_fetched_again_for_the_next_film() -> None:
+    assert _run("hlsEmpty") == {"first": 1, "then": 2}
 
 
 def test_a_tv_that_plays_hls_itself_never_fetches_hls_js() -> None:

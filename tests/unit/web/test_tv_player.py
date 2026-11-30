@@ -124,6 +124,8 @@ def test_arrows_step_at_once_with_the_controls_away_and_a_few_times_a_second_hel
     # The step, with the controls and the seek's bubble, the focus where it was.
     assert out["first"] == {"step": 10, "ov": "ov seeking", "focus": out["focus"]}
     assert 3 <= out["held"]["steps"] <= 6 and out["held"]["focus"] == out["focus"]
+    # Held, every step is ten seconds: the arrows never speed up as the skip buttons do.
+    assert out["held"]["sizes"] == [10]
     # Let go, the arrows move along the controls again, and seek nothing.
     assert out["shown"]["seeks"] == 0 and out["shown"]["focus"] != out["focus"]
 
@@ -211,8 +213,12 @@ def test_a_film_the_tv_started_itself_brings_no_toast() -> None:
     assert _run("takeover", "tv")["during"]["toast"] == "tvx-toast"
 
 
-def test_back_hides_the_controls_then_stops_and_the_app_is_back_on_its_screen_and_card() -> None:
-    out = _run("backFromScreen")
+@pytest.mark.parametrize("how", ["", "quick", "marked"])
+def test_back_hides_the_controls_then_stops_and_the_app_is_back_on_its_screen_and_card(
+    how: str,
+) -> None:
+    # A quick second press is a press, not taken for the first one held down.
+    out = _run("backFromScreen", how)
     assert out["before"] == "ov"
     assert out["hid"] == {"ov": "ov hide", "asked": 0}
     assert out["asked"] == ["stop"]

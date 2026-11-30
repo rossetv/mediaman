@@ -4220,8 +4220,9 @@ async function appFilm(t, more) {
 const TITLE_SCREEN = "TV.screen.add('title', { draw: function (el, args) { log.push('title ' + args.ref); rowOf(el, ['t1', 't2']); } });";
 Object.assign(PLAYER, {
   // Played from a screen of the app: Back takes the controls away, Back again stops the film, and
-  // once it has gone the app is on that screen and card again.
-  async backFromScreen() {
+  // once it has gone the app is on that screen and card again. `how` 'quick': the second press soon
+  // after, from a browser that marks no repeats; 'marked': sooner still, from one that marks them.
+  async backFromScreen(how) {
     const t = app().run();
     t.answers.ask = { ok: true };
     await t.step(50);
@@ -4232,11 +4233,12 @@ Object.assign(PLAYER, {
     const focused = t.focused();
     await appFilm(t, { via: 'tv' });
     const before = t.ov();
-    t.press(BACK);
+    const flag = how === 'marked' ? { repeat: false } : {};
+    t.press(BACK, flag);
     const hid = { ov: t.ov(), asked: t.paths('ask').length };
     // A second press, not the first one's repeat.
-    await t.step(300);
-    t.press(BACK);
+    await t.step({ quick: 150, marked: 60 }[how] || 300);
+    t.press(BACK, flag);
     await t.step(10);
     const asked = t.paths('ask').map((c) => c.body.what);
     t.now = null;
@@ -5261,7 +5263,8 @@ scenarios.copies = async (name, arg, more) => ({
 const FAST_FORWARD = 417;
 const PLAYBACK = {
   // Plex can't be reached: the TV asks again by itself, further apart each time, for about three
-  // minutes, each try failing as a new play. `how` 'key': someone presses a key after the first try.
+  // minutes, each try failing as a new play. `how` 'key': someone presses a key after the first try;
+  // 'other': then another title is started from a phone, and Plex is still out of reach.
   async unreachable(how) {
     const t = await playing();
     const from = t.win.Date.now();
@@ -5276,9 +5279,13 @@ const PLAYBACK = {
     t.now = film({ state: 'failed', error: 'unreachable', url: null });
     await t.step(3000);
     const trying = t.says();
-    if (how === 'key') {
+    if (how === 'key' || how === 'other') {
       await t.step(5000);
       t.key(LEFT);
+    }
+    if (how === 'other') {
+      await t.step(10000);
+      t.now = film({ play_id: 'q1', rating_key: '777', title: 'Low Tide', state: 'failed', error: 'unreachable', url: null });
     }
     await t.step(240000);
     return { trying, times, asks: t.paths('ask').map((c) => c.body.what), then: t.says() };
@@ -5324,7 +5331,8 @@ const PLAYBACK = {
     return { first, again: t.video.sets.map((s) => Math.round(s - place)), src: t.video.attrs.src || null };
   },
   // A native stream that freezes mid-play with nothing more in hand (`held` 'none') is loaded anew,
-  // the same ticket at the same place, well before it is given up on; one with more in hand ('ahead') is not.
+  // the same ticket at the same place, well before it is given up on; one with more in hand ('ahead')
+  // is not, nor one still seeking into what Plex has not made yet ('seeking').
   async starvedReload(held) {
     const t = await playing({ start_s: 300 }, 3000);
     const loads = [];
@@ -5333,6 +5341,7 @@ const PLAYBACK = {
     const at = t.video.time;
     const frozeAt = t.win.Date.now();
     t.video.stuck = true;
+    t.video.seeking = held === 'seeking';
     t.video.buffered = { length: 1, start: () => 0, end: () => at + (held === 'ahead' ? 30 : 0.5) };
     await t.step(12000);
     const out = {
@@ -5352,12 +5361,12 @@ const PLAYBACK = {
     t.press(FAST_FORWARD);
     t.video.seeking = true;
     await t.step(1100);
-    const during = { pill: t.node('nw').className, ov: t.ov() };
+    const during = { pill: t.node('nw').className, ov: t.ov(), title: t.node('tp').style.visibility };
     t.video.seeking = false;
     t.video.inert = false;
     t.video.time = t.video.sets[t.video.sets.length - 1];
     await t.step(1000);
-    return { during, after: t.node('nw').className };
+    return { during, after: t.node('nw').className, title: t.node('tp').style.visibility };
   },
   // A TV with no HLS of its own fetches hls.js once Home has settled, and a film started meanwhile
   // waits for that same script rather than fetching it again. `how` 'native': a TV that plays HLS itself.
@@ -5383,6 +5392,22 @@ const PLAYBACK = {
     scripts()[0].onload();
     return { early, soon, playing: scripts().length, start: made.map((c) => c.startPosition) };
   },
+  // hls.js's script came, and no hls.js with it (a proxy's page in its place): the next film
+  // fetches it again rather than waiting on it.
+  async hlsEmpty() {
+    const t = tv({ kept: 'old', can: (type) => (/mpegurl/i.test(type) ? '' : 'probably') });
+    t.win.MediaSource = { isTypeSupported: () => true };
+    t.answers.poll = () => ready({ play: t.now });
+    t.now = film();
+    t.run();
+    const scripts = () => t.win.document.body.children.filter((n) => n.src === '/hls.js');
+    await t.step(1100);
+    const first = scripts().length;
+    scripts()[0].onload();
+    t.now = film({ play_id: 'p2' });
+    await t.step(1100);
+    return { first, then: scripts().length };
+  },
   // mediaman restarts under a film played from the app and, back, has started it again by itself:
   // its first poll carries the new play, which the TV plays from its place with nothing pressed.
   async serverResumes() {
@@ -5398,10 +5423,10 @@ const PLAYBACK = {
     t.answers.poll = [502, null];
     t.video.stuck = true;
     await t.step(3000);
-    const was = t.s.play;
+    // As mediaman starts it: a new play and stream, loading from the place, nothing played yet.
+    const { play_id: _old, ...was } = t.s.play;
     t.s.boot += 'b';
-    t.s.start({ ...was, start_s: at });
-    t.s.play.play_id = 'p' + t.s.n;
+    t.s.start({ ...was, state: 'loading', url: '/api/cast/t2/index.m3u8', start_s: at, played_s: 0, paused: false, unchanged: null });
     t.answers.poll = poll;
     t.video.stuck = false;
     t.video.calls.length = 0;
@@ -5442,7 +5467,8 @@ Object.assign(PLAYER, {
     const first = { step: Math.round(t.video.sets[t.video.sets.length - 1] - from), ov: t.ov(), focus: t.held() };
     const sets = t.video.sets.length;
     for (let i = 0; i < 20; i += 1) { await t.step(50); t.press(RIGHT, { repeat: true }); }
-    const held = { steps: t.video.sets.length - sets, focus: t.held() };
+    const all = t.video.sets.slice(sets - 1);
+    const held = { steps: t.video.sets.length - sets, focus: t.held(), sizes: [...new Set(all.slice(1).map((s, i) => Math.round(s - all[i])))] };
     await t.step(1000);
     const before = t.video.sets.length;
     t.press(LEFT);

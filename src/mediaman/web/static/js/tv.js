@@ -702,6 +702,7 @@
   // until someone presses a key. Each try that fails is a new play: they are counted till one plays.
   var RETRY_S = [5, 10, 20, 40, 40, 40];
   var retries = 0, retryTimer = null, retryStopped = false;
+  var retryOf = null;        // the play the last try was asked for: the play after it is that try
   var lostChange = null;     // the play picked up without the change of tracks a restart lost, and its words, till said
   var UNCHANGED = {          // the words, and the picture before them
     subtitles: ['Subtitles weren’t changed. Try again.', 'subs'],
@@ -723,6 +724,7 @@
     resuming = askAgain = null;
     if (!was) cameFrom(next);
     if (!was || was.play_id !== next.play_id) {
+      if (!was || was.play_id !== retryOf) retriesOver();
       unload();
       rouse();
       asked = null;
@@ -762,6 +764,7 @@
     retryTimer = null;
     if (!retrying()) return;
     retries += 1;
+    retryOf = play.play_id;
     ask('again', true);
   }
   /* A play that plays, or none, ends a run of tries; `stopped`, a key ends it for the play. */
@@ -771,6 +774,7 @@
     if (stopped) { retryStopped = true; return; }
     retries = 0;
     retryStopped = false;
+    retryOf = null;
   }
 
   /* Said once, over the film, while its sound stays unlevelled; none is known till it streams.
@@ -1235,7 +1239,8 @@
     if (hlsScript || window.Hls) return;
     var script = hlsScript = document.createElement('script');
     script.src = body.getAttribute('data-hls');
-    script.onload = function () { heardHls(true); };
+    // A page in its place, or a script that does not parse, brings no Hls: a film after may fetch it again.
+    script.onload = function () { if (!window.Hls) hlsScript = null; heardHls(true); };
     // A film after may fetch it again.
     script.onerror = function () { hlsScript = null; heardHls(false); };
     body.appendChild(script);
@@ -1553,7 +1558,8 @@
       if (stalled && at - movedAt > 5000 && video.duration && time > video.duration - 3) finish();
       // The same stream, loaded anew where it stands, asks for that segment again: once, and not
       // counted as a break.
-      else if (ready && wanted && !hls && !starvedAgain && asked !== play.play_id && at - movedAt > STARVED_MS && starved()) {
+      // A seek into what Plex has not made yet is let finish.
+      else if (ready && wanted && !hls && !video.seeking && !starvedAgain && asked !== play.play_id && at - movedAt > STARVED_MS && starved()) {
         starvedAgain = true;
         reloadSoon(position());
       }
@@ -1713,14 +1719,18 @@
     room();
   }
 
-  /* The title keeps clear of a note up beside it. */
+  /* The title keeps clear of a note up beside it, and out of the way of the wait's pill, which stands
+     where it is. */
   function topClass() {
     var node = document.getElementById('sk');
     return node && node.className === 'sk on' ? 'top noted' : 'top';
   }
   function room() {
     var top = document.getElementById('tp');
-    if (top && top.className !== topClass()) top.className = topClass();
+    if (!top) return;
+    if (top.className !== topClass()) top.className = topClass();
+    var pill = document.getElementById('nw'), seen = pill && pill.className === 'nw on' ? 'hidden' : '';
+    if (top.style.visibility !== seen) top.style.visibility = seen;
   }
 
   /* Out of the marker before its jump, its count goes with it. */
@@ -2101,7 +2111,7 @@
   var PANEL_KEYS = { 37: 'left', 38: 'up', 39: 'right', 40: 'down', 13: 'ok', 32: 'ok' };
   var BACK_TWICE_MS = 1000;  // a browser's popstate this soon after a Back key is that key again
   var backAt = -Infinity;
-  var BACK_HELD_MS = 250;    // a remote repeats a held key faster than this
+  var BACK_HELD_MS = 120;    // where a browser does not mark repeats: a remote repeats a held key faster than this
 
   function tracksOffered() {
     try { return Boolean(window.TV && window.TV.tracks && window.TV.tracks.can(play, me && me.viewer)); } catch (e) { return false; }
@@ -2364,7 +2374,9 @@
     var said = words ? '<b class="ec"><i></i></b><span class="nwt"><span>' + words[0] + '</span>' + (words[1] && '<span class="nws">' + words[1] + '</span>') + '</span>' : pillSaid;
     // Drawn again only as its words change, so that a reader says them once.
     if (said !== pillSaid) pill.innerHTML = pillSaid = said;
-    if (pill.className !== look) pill.className = look;
+    if (pill.className === look) return;
+    pill.className = look;
+    room();
   }
   /* The film's last picture, kept over where it was as the film is let go to be taken up again. */
   function still() {
@@ -2533,7 +2545,7 @@
 
   /* ── keys ── */
 
-  function act(what) {
+  function act(what, flat) {
     if (what === 'n') {
       if (shown === 'idle') pairingInApp = inApp();
       codes = 0;
@@ -2562,7 +2574,7 @@
     else if (what === 'e') { if (!stopping) backToApp(true); }
     else if (what === 'x') { if (mayLetGo()) letItGo(); }
     else if (what === 'p') { if (wanted) hold(); else go(); tell(); }
-    else if (what === 'b' || what === 'f') seekAsked(position() + (what === 'b' ? -1 : 1) * stride(what), true);
+    else if (what === 'b' || what === 'f') seekAsked(position() + (what === 'b' ? -1 : 1) * stride(what, flat), true);
     else if (what === 't') openTracks();
     else if (what === 'g') { if (copyOffered()) askForCopy(); }
     else if (what === 'gy') { if (copyOffered()) sendForCopy({}); }
@@ -2571,14 +2583,15 @@
   }
 
   /* A step back or on held down, or pressed again and again, goes further: 10 s, then 30 s from the
-     fourth step, and 60 s from the eighth. `sum`: the run's steps so far, back less than none. */
+     fourth step, and 60 s from the eighth; `flat`, an arrow's, is 10 s each time. `sum`: the run's
+     steps so far, back less than none. */
   var STRIDE_MS = 700;       // a step this soon after the last, the same way, is the same run
   var strides = { what: '', n: 0, at: -Infinity, sum: 0 };
   var ARROW_STEP_MS = 250;
   var arrowedAt = -Infinity; // of the last step an arrow took
-  function stride(what) {
+  function stride(what, flat) {
     var at = now(), n = strides.what === what && at - strides.at < STRIDE_MS ? strides.n + 1 : 1;
-    var step = n >= 8 ? 60 : n >= 4 ? 30 : 10;
+    var step = flat ? 10 : n >= 8 ? 60 : n >= 4 ? 30 : 10;
     strides = { what: what, n: n, at: at, sum: (n === 1 ? 0 : strides.sum) + (what === 'b' ? -step : step) };
     return step;
   }
@@ -2653,7 +2666,7 @@
   function pressedKey(e, key, isBack) {
     if (isBack) {
       // Back held down is one Back: its repeats, marked so or too soon after it to be another press, do nothing.
-      var again = e.repeat || now() - backAt < BACK_HELD_MS;
+      var again = typeof e.repeat === 'boolean' ? e.repeat : now() - backAt < BACK_HELD_MS;
       backAt = now();
       if (again) { e.preventDefault(); return; }
     }
@@ -2675,7 +2688,7 @@
     else if ((key === 37 || key === 39) && shown === 'play' && (hidden || now() - arrowedAt < STRIDE_MS)) {
       if (now() - arrowedAt >= ARROW_STEP_MS) {
         arrowedAt = now();
-        act(key === 37 ? 'b' : 'f');
+        act(key === 37 ? 'b' : 'f', true);
       }
       wake();
     }
