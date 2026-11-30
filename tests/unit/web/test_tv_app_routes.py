@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import threading
 import time
+from concurrent.futures import Future
 from datetime import timedelta
 
 import pytest
@@ -308,6 +309,19 @@ def test_a_late_row_fetched_while_home_is_still_making_it_is_not_made_twice(
     finally:
         release.set()
     assert len(began) == 1
+
+
+@pytest.mark.parametrize("kind", ["movies", "recommended"])
+def test_a_row_home_dropped_while_queued_after_app_row_found_it_is_made_afresh(
+    tv, home, library, monkeypatch, kind
+):
+    dropped: Future = Future()
+    dropped.cancel()
+    monkeypatch.setattr(tv_app, "_in_flight", lambda key: dropped)
+    monkeypatch.setattr(tv_app, "_making", lambda key, make: dropped)
+    resp = tv.get(f"app/row/{kind}")
+    assert resp.status_code == 200
+    assert len(resp.json()["items"]) == (2 if kind == "movies" else 0)
 
 
 def test_a_row_pages_on_from_where_it_ended(tv, home, library):
