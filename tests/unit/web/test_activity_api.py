@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 
 import pytest
@@ -14,7 +15,7 @@ from mediaman.web.models.settings import SettingsUpdate
 from mediaman.web.routes.activity import router
 from mediaman.web.routes.settings.core import validate_url_fields
 from mediaman.web.routes.settings.testers import test_docker as docker_tester
-from tests.unit.services.activity.fakes import DOCKER, Stack, configure
+from tests.unit.services.activity.fakes import DOCKER, NZB, Stack, configure
 
 
 @pytest.fixture(autouse=True)
@@ -109,14 +110,24 @@ def test_the_docker_proxy_setting_must_be_a_web_address():
 
 
 def test_a_source_that_hangs_does_not_hold_the_answer_past_the_budget(
-    app_factory, authed_client, conn, secret_key, stack, monkeypatch
+    app_factory, authed_client, conn, secret_key, stack, monkeypatch, fake_http
 ):
     monkeypatch.setattr("mediaman.web.routes.activity.SAMPLER", Sampler(budget=1.0))
     configure(conn, secret_key)
     stack.hang.add("nzbget")
+    nzb_finished = threading.Event()
+
+    def handler(method, url, **kwargs):
+        try:
+            return stack(method, url, **kwargs)
+        finally:
+            if url.startswith(NZB):
+                nzb_finished.set()
+
+    fake_http.handler(handler)
     client = authed_client(app_factory(router, conn=conn), conn)
     body = client.get("/api/activity").json()
-    assert not stack.released.is_set()  # answered while NZBGet was still held
+    assert not nzb_finished.is_set()  # answered while NZBGet's call was still held
     assert body["sources"] == {"plex": "ok", "nzbget": "down", "docker": "ok"}
 
 
