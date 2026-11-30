@@ -1025,9 +1025,10 @@ def _lost(conn: sqlite3.Connection, client: ArrClient, swap: Swap, **changes: An
     )
 
 
-def _wait_import(client: ArrClient, command_id: int) -> None:
+def _wait_import(client: ArrClient, command_id: int) -> bool:
     """Wait until the import command ends, for an hour at most, and no longer once the service
-    does not know it."""
+    does not know it: whether it ended or is not known. One still running may yet delete the old
+    file, so the title's file says nothing of how it went until then."""
     until = now_utc() + _IMPORT_FOR
     while True:
         try:
@@ -1035,17 +1036,21 @@ def _wait_import(client: ArrClient, command_id: int) -> None:
         except SafeHTTPError as exc:
             if 0 < exc.status_code < 500:
                 logger.warning("swap: the service no longer knows import %s", command_id)
-                return
+                return True
             logger.warning("swap: the import could not be followed", exc_info=True)
             status = ""
         except _ARR_FAILURES:
             logger.warning("swap: the import could not be followed", exc_info=True)
             status = ""
         if status in ("completed", "failed", "aborted", "cancelled", "orphaned"):
-            return
+            return True
         if now_utc() >= until:
-            logger.warning("swap: import %s had not ended after an hour", command_id)
-            return
+            logger.warning(
+                "swap: import %s had not ended after an hour; it is looked at again at the next"
+                " look",
+                command_id,
+            )
+            return False
         _sleep(_IMPORT_EVERY_S)
 
 
@@ -1054,7 +1059,8 @@ def _replace(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key
     service = _service_name(swap.service)
     if swap.command_id is not None:
         # Carried on after a restart: the import was sent.
-        _wait_import(client, swap.command_id)
+        if not _wait_import(client, swap.command_id):
+            return swap
         return _settle(conn, client, swap, secret_key)
     if swap.sent == "import":
         # Sent, and a restart came before its command was saved.
@@ -1093,12 +1099,13 @@ def _replace(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key
     if command_id is None:
         return _settle(conn, client, swap, secret_key)
     swap = _save(conn, swap, command_id=command_id)
-    _wait_import(client, command_id)
+    if not _wait_import(client, command_id):
+        return swap  # still replacing, with the old file's link held
     return _settle(conn, client, swap, secret_key)
 
 
 def _settle(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: str) -> Swap:
-    """Once the import has ended, or can no longer be followed, by the title's file in the
+    """Once the import has ended, or its command is not known, by the title's file in the
     service: done where it has the new one; where it has none, the old file is put back from its
     safety link; where it has the old one, the old file is made sure of on disk."""
     service = _service_name(swap.service)
