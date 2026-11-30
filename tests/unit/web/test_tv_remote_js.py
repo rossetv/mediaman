@@ -1465,3 +1465,9 @@ def test_a_stop_the_page_s_player_says_itself_is_not_said_twice() -> None:
         }
     ]
     assert out["told"] == 7
+
+
+def test_another_copy_refused_for_too_many_says_the_server_s_words() -> None:
+    assert (
+        _run("anotherCopyDailyCap")["line"] == "You’ve reached today’s limit. Try again tomorrow."
+    )

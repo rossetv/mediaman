@@ -128,7 +128,7 @@ async function page(opts = {}) {
       if (method === 'GET') return { on_its_way: !!api.copyComing, tried: !!api.copyTried };
       if (api.copyHold) await new Promise((r) => { api.copyHold.push(r); });
       const status = { network_error: 0, rate_limited: 429, no_other_copy: 404, not_in_arr: 404, not_set_up: 503 }[api.copyRefused];
-      if (api.copyRefused) throw new APIError(api.copyRefused, status === undefined ? 409 : status);
+      if (api.copyRefused) throw new APIError(api.copyRefused, status === undefined ? 409 : status, api.copyData);
       return { asked: 1 };
     }
     if (/^\/api\/(cast|watch)\//.test(url)) return { stream_id: 'c1', url: '/c1' };
@@ -1576,6 +1576,19 @@ const scenarios = {
       out[error] = { title: p.$('[data-card-title]').textContent, line: p.$('[data-card-line]').textContent, labels: p.acts() };
     }
     return out;
+  },
+  // Refused for too many with the server's own words, as a spent daily cap says them.
+  async anotherCopyDailyCap() {
+    const p = await page();
+    p.win.MM.api.messageOf = (e, f) => (e.data && e.data.message) || f;
+    await p.open();
+    p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable_dolby_vision_5' });
+    await p.pass(1100);
+    p.api.copyRefused = 'rate_limited';
+    p.api.copyData = { message: 'You’ve reached today’s limit. Try again tomorrow.' };
+    await p.pressText('Get another copy');
+    await settle();
+    return { title: p.$('[data-card-title]').textContent, line: p.$('[data-card-line]').textContent };
   },
   // Asked again, the same answer comes (`twice`, `removed`), the copy found there again is not
   // replaced (`cancelled`), or the question is put away (`declined`): the card's button is itself

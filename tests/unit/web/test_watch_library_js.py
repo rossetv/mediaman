@@ -749,3 +749,8 @@ def test_how_many_titles_there_are_follows_what_is_deleted_and_scanned_wherever_
     assert out["scanned"] == ["All 4 titles", False]
     assert out["late"] == ["All 2 titles", False]
     assert out["heard"] == [1, 0, 4]
+
+
+def test_a_keep_refused_for_too_many_says_the_server_s_words_alone() -> None:
+    said = ["You’ve reached today’s limit. Try again tomorrow."]
+    assert _run("keepRefused") == {"keep": said, "unkeep": said}
