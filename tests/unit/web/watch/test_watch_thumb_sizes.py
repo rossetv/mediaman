@@ -253,6 +253,35 @@ def test_a_still_waiting_too_long_for_a_free_plex_read_is_asked_again_later(
     assert asked == []
 
 
+def test_a_still_waiting_too_long_on_the_same_still_already_asked_is_asked_again_later(
+    client, monkeypatch
+):
+    reading = threading.Event()
+    answer = threading.Event()
+
+    def fetch_image(path):
+        reading.set()
+        answer.wait(5)
+        return b"jpeg", "image/jpeg"
+
+    plex = SimpleNamespace(
+        get_item=lambda key: SimpleNamespace(rating_key=key, library_section_id="1", thumb=THUMB),
+        fetch_image=fetch_image,
+    )
+    monkeypatch.setattr(pages, "PlexWatch", lambda *_a, **_k: plex)
+    monkeypatch.setattr(disk_cache, "WAIT_S", 0.01)
+
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(client.get, "/api/watch/thumb/511?w=360")
+        assert reading.wait(5)
+        second = client.get("/api/watch/thumb/511?w=360")
+        answer.set()
+        assert first.result().status_code == 200
+
+    assert second.status_code == 503
+    assert int(second.headers["retry-after"]) > 0
+
+
 def test_a_still_cached_at_another_width_is_served_before_plex_sizes_it(client, asked):
     original = client.get("/api/watch/thumb/511").content
 

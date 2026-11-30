@@ -77,9 +77,11 @@ _THUMB_FRESH_S = 7 * 86400
 _THUMB_STALE_S = 30 * 86400
 _THUMB_OUTAGE_HOLD_S = 10.0
 # A show page asks a whole season's stills at once; Plex times out reading them all together,
-# so the misses queue for a few reads at a time.
+# so the misses queue for a few reads at a time. Plex sizes a cold still in a few hundredths of
+# a second; the wait stays under disk_cache.WAIT_S, so a second ask of the same still gets the
+# first one's answer.
 _PLEX_READS = threading.BoundedSemaphore(4)
-_PLEX_READ_WAIT_S = 20.0
+_PLEX_READ_WAIT_S = 5.0
 
 # The timed keeps, under the same labels the newsletter keep uses; forever is an admin's.
 _FOREVER = "forever"
@@ -339,8 +341,8 @@ def thumb_response(request: Request, rating_key: str, username: str, width: int 
     Fetches from Plex count against *username*'s thumbnail limit. The picture carries an ETag,
     and a browser that sends it back is answered 304. While Plex cannot be reached the answer
     is a 503 to ask again shortly, held only for a few seconds, so an ask soon after it is
-    back is answered. A miss that waits too long for one of the few Plex reads allowed at once
-    is answered 503 the same way. A miss with a wider copy of the picture cached is answered
+    back is answered. A miss that waits too long for one of the few Plex reads allowed at once,
+    or on another ask's fetch of the same picture, is answered 503 the same way. A miss with a wider copy of the picture cached is answered
     with that copy, without Plex, and sized by Plex in the background.
     """
     if not is_valid_key(rating_key):
@@ -369,6 +371,8 @@ def thumb_response(request: Request, rating_key: str, username: str, width: int 
             allow_fetch=allow_fetch,
             hold_s=_thumb_hold,
         )
+    except disk_cache.StillFetching:
+        return unreachable_response()
     except disk_cache.Refused:
         if spare is None:
             return Response(status_code=429)
