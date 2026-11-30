@@ -131,6 +131,8 @@ _SAVE_BUDGET_S = 2.0
 _CODE_LIMITER = RateLimiter(max_attempts=30, window_seconds=600)
 _POLL_LIMITER = RateLimiter(max_attempts=150, window_seconds=60)
 _ASK_LIMITER = RateLimiter(max_attempts=30, window_seconds=60)
+# A TV's page checks itself once a load: a dozen in an hour is a page that keeps reloading.
+_CHECK_LIMITER = RateLimiter(max_attempts=12, window_seconds=3600)
 # Twice what a TV asking on each one-second poll asks.
 _RESUME_LIMITER = RateLimiter(max_attempts=120, window_seconds=60)
 # Only wrong codes count: there are a million, and a hundred may be open.
@@ -307,8 +309,31 @@ class _Command(_Body):
     audio: Annotated[str, Field(pattern=r"^[0-9]{1,18}$")] | None = None
 
 
-def _read[B: _Body](model: type[B]) -> Callable[[Request], Coroutine[Any, Any, B]]:
-    """A dependency that reads the body as *model*.
+_Ms = Annotated[int, Field(ge=0, le=3_600_000)]
+_Px = Annotated[int, Field(ge=0, le=16_384)]
+
+
+class _Check(_Body):
+    """What a TV's page measured of itself as it loaded: its size, and how many milliseconds
+    from the start of the load each step took."""
+
+    viewport: tuple[_Px, _Px]
+    screen: tuple[_Px, _Px] | None = None
+    dpr: float = Field(default=1, gt=0, le=8, allow_inf_nan=False)
+    #: The page read, and loaded with all it needs.
+    dom_ms: _Ms | None = None
+    load_ms: _Ms | None = None
+    #: The first poll answered, and Home first drawn.
+    poll_ms: _Ms | None = None
+    home_ms: _Ms | None = None
+    #: What the app's own code threw meanwhile.
+    errors: int = Field(default=0, ge=0, le=1000)
+
+
+def _read[B: _Body](
+    model: type[B], most: int = _MAX_BODY_BYTES
+) -> Callable[[Request], Coroutine[Any, Any, B]]:
+    """A dependency that reads the body, of at most *most* bytes, as *model*.
 
     FastAPI's own answer to a body it refuses repeats the body, and fails where that holds NaN.
     """
@@ -316,7 +341,7 @@ def _read[B: _Body](model: type[B]) -> Callable[[Request], Coroutine[Any, Any, B
     async def read(request: Request) -> B:
         raw = await request.body()
         try:
-            if len(raw) <= _MAX_BODY_BYTES:
+            if len(raw) <= most:
                 return model.model_validate_json(raw)
         except ValidationError:
             pass
@@ -331,6 +356,7 @@ _PairBody = Annotated[_Pair, Depends(_read(_Pair))]
 _NameBody = Annotated[_Rename, Depends(_read(_Rename))]
 _PlayBody = Annotated[_PlayOn, Depends(_read(_PlayOn))]
 _CommandBody = Annotated[_Command, Depends(_read(_Command))]
+_CheckBody = Annotated[_Check, Depends(_read(_Check, 4096))]
 
 
 def _session(request: Request, username: str) -> str:
@@ -944,6 +970,23 @@ def _resume(request: Request, held: repo.Tv, body: _Ask) -> int | Response:
         if not isinstance(done, int):
             players.release_resume(key, play_id)
     return done
+
+
+@router.post("/api/tv/device/check")
+def device_check(request: Request, body: _CheckBody, x_tv_token: _Token = "") -> Response:
+    """What the TV's page measured of its own load, logged as one line with what it decodes."""
+    held = _paired(x_tv_token)
+    if held is None:
+        return _refused(request)
+    key = hash_token(x_tv_token)
+    if not _CHECK_LIMITER.check(key):
+        return _too_many(_CHECK_LIMITER.retry_after(key))
+    decodes = get_players().decodes(key)
+    said = {**body.model_dump(), "decodes": asdict(decodes) if decodes is not None else None}
+    logger.info(
+        "tv.check tv=%d %s", held.id, json.dumps(said, separators=(",", ":"), default=sorted)
+    )
+    return respond_ok()
 
 
 @router.post("/api/tv/device/unpair")

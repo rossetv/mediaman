@@ -62,8 +62,9 @@
   var BACK_TWICE_MS = 1000;        // a popstate of no Back of the app's this soon after a Back key is that key again
   var QUIET_MS = 30000;            // with no key for this long, and nothing open, a new version may load
   var OK_HOLD_MS = 300;            // an OK this soon on what a pushed screen gave the focus to is the press that opened it, twice
+  var CHECK_MS = 20000;            // the page tells mediaman how its load went this long after it began
 
-  var failures = [], broken = false;
+  var failures = [], broken = false, thrown = 0;
 
   function fail() {
     broken = true;
@@ -96,6 +97,7 @@
       if (broken) return undefined;
       try { return fn.apply(this, arguments); } catch (e) {
         var at = Date.now();
+        thrown += 1;
         failures.push(at);
         while (at - failures[0] >= ERROR_WINDOW_MS) failures.shift();
         if (window.console && console.error) console.error(e);
@@ -106,6 +108,27 @@
   };
 
   TV.esc = window.MMTV && window.MMTV.esc;
+
+  /* ── the page's own check of its load, told to mediaman once ── */
+
+  var began = Date.now(), marks = {};
+  try { if (performance.timing.navigationStart) began = performance.timing.navigationStart; } catch (e) { /* From when this ran. */ }
+  function since(at) { return Math.min(3600000, Math.max(0, Math.round(at - began))); }
+  /* The first time the page got to `name`: 'poll', 'home'. */
+  TV.mark = function (name) { if (!(name in marks)) marks[name] = since(Date.now()); };
+  function tellLoad() {
+    var px = function (n) { return Math.min(16384, Math.max(0, Math.round(n) || 0)); };
+    var body = { viewport: [px(window.innerWidth), px(window.innerHeight)], dpr: Math.min(8, window.devicePixelRatio || 1), errors: Math.min(1000, thrown) };
+    if (window.screen && window.screen.width) body.screen = [px(window.screen.width), px(window.screen.height)];
+    try {
+      var timing = performance.timing;
+      if (timing.domContentLoadedEventEnd) body.dom_ms = since(timing.domContentLoadedEventEnd);
+      if (timing.loadEventEnd) body.load_ms = since(timing.loadEventEnd);
+    } catch (e) { /* A browser that keeps no timing. */ }
+    if ('poll' in marks) body.poll_ms = marks.poll;
+    if ('home' in marks) body.home_ms = marks.home;
+    TV.api.post('check', body);
+  }
 
   var root = document.documentElement;
   var app = document.getElementById('tva');
@@ -714,7 +737,8 @@
     window.addEventListener('beforeunload', TV.safe(keepRoute), false);
     window.MMTV.onMode(TV.safe(check));
     // Not put away with the app: a phone typing holds off the reload after a crash too.
-    window.MMTV.onPoll(function (got) { asked = Boolean(got && (got.search_asked || got.search_text)); });
+    window.MMTV.onPoll(function (got) { TV.mark('poll'); asked = Boolean(got && (got.search_asked || got.search_text)); });
+    setTimeout(function () { try { tellLoad(); } catch (e) { /* Nothing is told. */ } }, CHECK_MS);
     window.MMTV.holdReload(TV.safe(busy));
     window.MMTV.onReload(TV.safe(keepRoute));
     var ready = TV.safe(function () {

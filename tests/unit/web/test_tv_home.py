@@ -172,3 +172,11 @@ def test_each_tint_of_a_no_art_box_is_its_own_and_none_is_the_plain_card() -> No
         for n in range(6)
     ]
     assert len(set(shades)) == 6 and plain not in shades
+
+
+def test_the_page_tells_mediaman_once_how_long_its_first_poll_and_home_took() -> None:
+    out = _run("check")
+    assert out["early"] == 0
+    (sent,) = out["sent"]
+    assert sent["viewport"] == [1920, 1080]
+    assert 0 <= sent["poll_ms"] <= sent["home_ms"] < 1000 and sent["errors"] == 0
