@@ -115,6 +115,21 @@ const scenarios = {
     await settle();
     return { groups: p.groups(), asked: p.asked };
   },
+  // The pill's poster first, then the panel's own answer's: the small one both times.
+  async small() {
+    const sized = { poster_url: '/api/poster/9?w=360', small_poster_url: '/api/poster/9?w=100' };
+    const strip = { items: [{ key: 'a', title: 'Dune', state: 'downloading', percent: 40, mine: true, ref: 'tmdb-movie-1', ...sized }] };
+    const answer = { hero: item('1', 'downloading', { mine: true, ...sized }), queue: [
+      item('5', 'searching', { mine: true, abandon_visible: true, title_ref: null, small_poster_url: '/api/watch/img/tmdb/w185/5.jpg' }),
+      item('6', 'queued', { mine: true }),
+    ], upcoming: [], outage: '' };
+    const p = page({ strip, answers: { '/api/downloads': answer, '/api/downloads/coming-up': { items: [] } }, abandon: true });
+    p.open(true);
+    const posters = () => p.groups().flatMap((g) => g.rows.map((r) => r.poster));
+    const before = posters();
+    await settle();
+    return { before, after: posters(), abandon: p.list.querySelector('.dl-pop__act.is-danger').getAttribute('data-poster') };
+  },
   async tryAgain() {
     const p = page({ answers: { '/api/downloads': PAGE, '/api/downloads/coming-up': { items: [] } }, abandon: true });
     p.open(true);

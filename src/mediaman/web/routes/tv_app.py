@@ -330,8 +330,12 @@ def _on_its_way(raws: Any) -> list[Any]:
     return [{"download_state": None, **raw} if isinstance(raw, dict) else raw for raw in raws or []]
 
 
-def _cards(request: Request, held: repo.Tv, raws: Any) -> list[dict[str, Any]]:
-    strip_held = _strip_held(request)
+def _cards(
+    request: Request, held: repo.Tv, raws: Any, strip_held: Held | None = None
+) -> list[dict[str, Any]]:
+    """*raws* as cards, said as the strip says them: as read once by the caller, or read now."""
+    if strip_held is None:
+        strip_held = _strip_held(request)
     cards = (_card(request, held, raw, strip_held) for raw in raws if isinstance(raw, dict))
     return [card for card in cards if card is not None]
 
@@ -368,6 +372,13 @@ def _row_page(
         return answer, [], None
     body = _body(answer)
     return None, body.get("items", []), body.get("next")
+
+
+def _in_flight(key: tuple[str, str]) -> Future[tuple[Any, str | None]] | None:
+    """The row *key* if it is being made now, else None."""
+    with _MAKING_LOCK:
+        running = _MAKING.get(key)
+    return running if running is not None and not running.done() else None
 
 
 def _making(key: tuple[str, str], make: Callable[[], Any]) -> Future[tuple[Any, str | None]]:
@@ -428,7 +439,12 @@ def app_home(request: Request, viewer: _ReadsViewer) -> Response:
         return viewer
     made = _rows(request, viewer.username)
     futures = [_making((viewer.username, row_id), make) for row_id, _, make in made]
-    wait(futures, timeout=_ROW_DEADLINE_S)
+    # The strip is read once for every row, and waited on no longer than a row is.
+    held_future = _making((viewer.username, "strip"), lambda: (_strip_held(request), None))
+    wait([*futures, held_future], timeout=_ROW_DEADLINE_S)
+    strip_held: Held = {}
+    if held_future.done() and not held_future.cancelled() and held_future.exception() is None:
+        strip_held = held_future.result()[0]
     rows: list[dict[str, Any]] = []
     for (row_id, title, _make), future in zip(made, futures, strict=True):
         # A late row is not waited for: one still queued is dropped, one begun ends on its own.
@@ -438,7 +454,7 @@ def app_home(request: Request, viewer: _ReadsViewer) -> Response:
             continue
         try:
             raws, after = future.result()
-            items = _cards(request, viewer.tv, raws)
+            items = _cards(request, viewer.tv, raws, strip_held)
         except Exception:
             logger.warning("tv.app.home row=%s failed", row_id, exc_info=True)
             continue
@@ -458,8 +474,28 @@ def app_row(request: Request, kind: str, viewer: _ReadsViewer, after: str = "") 
         whole = {row_id: make for row_id, _, make in _rows(request, viewer.username)}.get(kind)
         if whole is None:
             return respond_err("not_found", status=404)
-        raws, _end = whole()
+        # A row Home sent pending is still being made: wait on that one, never begin it again.
+        running = _in_flight((viewer.username, kind))
+        raws = None
+        if running is not None:
+            try:
+                raws, _end = running.result()
+            except Exception:
+                # Home dropped it, still queued, after it was found here, or it failed.
+                logger.info("tv.app.row row=%s made again", kind, exc_info=True)
+        if raws is None:
+            raws, _end = whole()
         return respond_ok({"items": _cards(request, viewer.tv, raws), "after": None})
+    running = None if after else _in_flight((viewer.username, kind))
+    if running is not None:
+        # Home may drop it, still queued, after it was found here, or it may fail: it is then
+        # made here.
+        try:
+            raws, end = running.result()
+        except Exception:
+            logger.info("tv.app.row row=%s made again", kind, exc_info=True)
+        else:
+            return respond_ok({"items": _cards(request, viewer.tv, raws), "after": end})
     refusal, raws, end = _row_page(request, viewer.username, kind, after)
     if refusal is not None:
         return _relay(request, viewer, refusal)
@@ -474,15 +510,20 @@ def app_search(request: Request, viewer: _ReadsViewer, q: str = "", only: str = 
         return viewer
     term = q.strip()[:_MAX_QUERY]
     found = _body(api_watch_search(q=term, username=viewer.username))["items"]
-    library = _cards(request, viewer.tv, _on_its_way(found))
+    strip_held = _strip_held(request)
+    library = _cards(request, viewer.tv, _on_its_way(found), strip_held)
     elsewhere: list[dict[str, Any]] = []
+    failed: dict[str, bool] = {}
     if len(term) >= _TMDB_MIN_CHARS and only != "library":
         answer = api_watch_search_tmdb(request, q=term, username=viewer.username)
         if answer.status_code == 200:
             body = _body(answer)
-            library += _cards(request, viewer.tv, _on_its_way(body.get("held", [])))
-            elsewhere = _cards(request, viewer.tv, body.get("items", []))
-    return respond_ok({"library": library, "elsewhere": elsewhere})
+            library += _cards(request, viewer.tv, _on_its_way(body.get("held", [])), strip_held)
+            elsewhere = _cards(request, viewer.tv, body.get("items", []), strip_held)
+        else:
+            # Said, so that the TV does not tell a failed search from one that found nothing.
+            failed = {"elsewhere_failed": True}
+    return respond_ok({"library": library, "elsewhere": elsewhere, **failed})
 
 
 def _asked(request: Request, viewer: Viewer, answer: Response) -> Response:

@@ -754,8 +754,9 @@ def test_a_start_that_is_not_answered_is_waited_for_ten_seconds() -> None:
 def test_a_chromecast_that_is_starting_is_waited_for_once_it_is_chosen() -> None:
     out = _called_off()
     waiting, over = out["cast"]
-    assert waiting == []
-    assert over == [STOP_OLD, "go"]
+    # Its stream is asked for while the title's page is read, and stopped as it is called off.
+    assert waiting == ["cast/stream"]
+    assert over == ["cast/stream", "watch/stream/c1/stop", STOP_OLD, "go"]
     assert out["unchosen"] == [STOP_OLD, "go"]
 
 
@@ -1492,3 +1493,13 @@ def test_another_copy_refused_for_too_many_says_the_server_s_words() -> None:
     assert (
         _run("anotherCopyDailyCap")["line"] == "You’ve reached today’s limit. Try again tomorrow."
     )
+
+
+def test_each_picture_on_the_remote_is_asked_at_twice_the_width_it_is_drawn() -> None:
+    assert _run("pictures") == {
+        "hero": "/api/watch/thumb/9001?w=1280",
+        "mini": "/api/watch/thumb/9001?w=200",
+        "next": "/api/watch/thumb/9002?w=200",
+        "film": "/api/poster/9001?kind=art&w=1280",
+        "filmMini": "/api/poster/9001?kind=art&w=1280",
+    }

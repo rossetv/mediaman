@@ -1527,6 +1527,10 @@ def test_the_title_s_poster_stands_in_the_search_field_and_comes_back_with_the_p
     assert out["againFace"] == ["/api/poster/1", "#i-sparkles"]
 
 
+def test_the_chip_in_the_search_field_loads_its_picture_at_once() -> None:
+    assert _run("like")["faceLoading"] == ""
+
+
 def test_a_broken_poster_in_the_search_field_lets_the_sparkle_show() -> None:
     css = (
         Path(__file__).resolve().parents[3] / "src/mediaman/web/static/css/_watch_search.css"

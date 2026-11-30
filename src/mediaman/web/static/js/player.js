@@ -1433,7 +1433,8 @@
     if (away && subtitle !== null) body.subtitle = subtitle;
     if (away && audio !== null) body.audio = audio;
     if (!away) body.decodes = decodes();
-    if (!away && DRAWS_TEXT) body.text_subtitles = true;
+    /* An AirPlay TV is given the address alone, and shows nothing drawn here: it is burned in. */
+    if (!away && DRAWS_TEXT && !local.webkitCurrentPlaybackTargetIsWireless) body.text_subtitles = true;
     return body;
   }
 
@@ -1572,6 +1573,11 @@
           takeMarks(data);
           if (aimS !== null) land();
           airplayUrl = data.airplay || null;
+          /* An AirPlay TV chosen while it started shows nothing drawn here. */
+          if (drawn && body.text_subtitles && local.webkitCurrentPlaybackTargetIsWireless) {
+            restartStream(true, pendingStart);
+            return;
+          }
           attach(data.playlist, pendingStart);
         })
         .catch(function (err) {
@@ -1712,6 +1718,8 @@
     if (!hls) return;
     if (local.webkitCurrentPlaybackTargetIsWireless) {
       holdForTv(hls);
+      /* A new stream, with the subtitle drawn here burned in for the TV. */
+      if (drawn && !away) restartStream(true);
       return;
     }
     /* Back from the TV: hls.js plays it here again, where the TV got to. Safari may still name
@@ -4340,7 +4348,8 @@
 
   function pictureUrl() {
     var key = encodeURIComponent(item.rating_key);
-    return showHref ? '/api/watch/thumb/' + key : '/api/poster/' + key + '?kind=art';
+    // Twice the 520px the away card draws it at.
+    return showHref ? '/api/watch/thumb/' + key + '?w=1280' : '/api/poster/' + key + '?kind=art&w=1280';
   }
 
   function titleNow() {
@@ -4458,13 +4467,14 @@
     chosen();
     var stopped = stopHere();
     showAway();
-    return stopped.then(function (place) {
-      if (attempt !== mine) throw coded('cancelled');
-      at = place;
-      mine.abort = new AbortController();
-      late = setTimeout(function () { mine.abort.abort(); }, START_WAIT_MS);
-      return MM.api.post(CAST_URL, Object.assign(startBody(), { quality: asks }), { signal: mine.abort.signal });
-    }).then(function (data) {
+    /* Asked for while the stream here stops, which may wait seconds on a TV: only the place
+       comes from the stop. */
+    mine.abort = new AbortController();
+    late = setTimeout(function () { mine.abort.abort(); }, START_WAIT_MS);
+    var started = MM.api.post(CAST_URL, Object.assign(startBody(), { quality: asks }), { signal: mine.abort.signal });
+    return Promise.all([stopped, started]).then(function (both) {
+      var data = both[1];
+      at = both[0];
       clearTimeout(late);
       if (attempt !== mine) {
         stopOnServer(data.stream_id);
@@ -4574,19 +4584,55 @@
 
   /* An AirPlay TV was refused: hls.js is stopped and hears of nothing, so the server is asked
      whether the stream is there, and a stream taken by another page or gone ends as ever. One
-     Plex no longer serves, as after it ended a paused one by itself, starts again. */
+     Plex no longer serves, as after it ended a paused one by itself, starts again. Where no
+     answer of the server's comes, as while mediaman restarts, it is asked again a little later. */
+  var TV_ASK_FIRST_MS = 1000;
+  var TV_ASK_MAX_MS = 8000;
+  var TV_ASK_FOR_MS = 120000;
+  var TV_ASK_WAIT_MS = 5000;
   function askAfterTv() {
     var id = streamId;
-    fetch(playlistUrl, { credentials: 'same-origin', cache: 'no-store' }).then(function (resp) {
-      if (resp.status !== 410 && resp.status !== 502) return null;
-      return resp.text().then(function (text) {
+    var wait = TV_ASK_FIRST_MS;
+    var until = Date.now() + TV_ASK_FOR_MS;
+    function later() {
+      if (id !== streamId || Date.now() + wait > until) return;
+      setTimeout(ask, wait);
+      wait = Math.min(wait * 2, TV_ASK_MAX_MS);
+    }
+    function ask() {
+      if (id !== streamId) return;
+      var abort = window.AbortController ? new AbortController() : null;
+      var over = false;
+      /* An ask that hangs is one that failed. */
+      var timer = setTimeout(function () {
+        if (abort) abort.abort();
+        failed();
+      }, TV_ASK_WAIT_MS);
+      function failed() {
+        if (over) return;
+        over = true;
+        clearTimeout(timer);
+        later();
+      }
+      fetch(playlistUrl, { credentials: 'same-origin', cache: 'no-store', signal: abort ? abort.signal : undefined }).then(function (resp) {
+        if (resp.status !== 410 && resp.status < 500) return [resp.status, null];
+        return resp.text().then(function (text) { return [resp.status, text]; });
+      }).then(function (got) {
+        if (over) return;
+        over = true;
+        clearTimeout(timer);
+        var status = got[0];
         var answer = null;
-        try { answer = JSON.parse(text); } catch (e) { /* none of the server's own */ }
+        try { answer = JSON.parse(got[1]); } catch (e) { /* none of the server's own */ }
         if (id !== streamId) return;
-        if (resp.status === 410) streamEnded(answer);
+        if (status === 410) streamEnded(answer);
+        else if (status < 500) return;
         else if (answer && answer.error === 'unreachable') streamGone();
-      });
-    }).catch(function () { /* the connection tells of itself */ });
+        /* A proxy's page, or the server's own while it starts. */
+        else if (!answer || status === 503) later();
+      }, failed);
+    }
+    ask();
   }
 
   /* No longer elsewhere; with `stop` what plays there is ended. */

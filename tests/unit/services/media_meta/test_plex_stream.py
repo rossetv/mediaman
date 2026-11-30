@@ -102,6 +102,8 @@ class FakePlex:
         self.decided_on: list[tuple[str, str]] = []
         #: Make each decision play the selected tracks.
         self.decides_by_selection = False
+        #: Segment reads answered 502 before the rest are served.
+        self.fail_segments = 0
 
     def metadata(self) -> bytes:
         streams = "".join(
@@ -175,6 +177,9 @@ class FakePlex:
                 return FakeResponse(200, self.child_playlist.encode())
             if sid not in self.child_read:
                 return FakeResponse(404)
+            if self.fail_segments:
+                self.fail_segments -= 1
+                return FakeResponse(502)
             return FakeResponse(200, f"segment {name}".encode())
         return FakeResponse(404)
 
@@ -282,10 +287,8 @@ def test_rewritten_playlist_names_only_mediaman_segment_routes(manager):
     assert TOKEN not in text
     assert "session" not in text
     uris = [line for line in text.splitlines() if not line.startswith("#")]
-    assert uris == [
-        f"/api/watch/stream/{stream_id}/seg/00000.ts",
-        f"/api/watch/stream/{stream_id}/seg/00001.ts",
-    ]
+    # Relative to the playlist, so that one playlist serves the page's and a ticket's address.
+    assert uris == ["seg/00000.ts", "seg/00001.ts"]
     assert "#EXTINF:8.000000," in text
     assert "#EXTINF:3.5," in text
     assert text.splitlines()[-1] == "#EXT-X-ENDLIST"
@@ -1243,6 +1246,65 @@ def test_a_slow_plex_is_not_retried_once_the_deadline_has_passed(manager, plex, 
     assert len(plex.calls_to("decision")) == 1
 
 
+def test_a_start_with_the_ask_s_deadline_gets_no_fresh_time_of_its_own(manager, plex, clock):
+    plex.on_call = lambda path: setattr(clock, "now", clock.now + 25)
+
+    with pytest.raises(PlexUnavailable):
+        _start(manager, deadline=clock.now + 10)
+
+    # decision at 0 s ran to 25 s, past the ask's 10 s: start.m3u8 is never asked for
+    assert len(plex.calls_to("decision")) == 1
+    assert plex.calls_to("start.m3u8") == []
+
+
+def test_a_start_asked_once_the_ask_s_deadline_has_passed_asks_plex_nothing(manager, plex, clock):
+    with pytest.raises(PlexUnavailable):
+        _start(manager, deadline=clock.now)
+
+    assert plex.calls == []
+
+
+def _segment_calls(plex: FakePlex) -> int:
+    return sum(p.endswith(".ts") for p in plex.paths())
+
+
+def test_a_tv_s_segment_plex_fails_once_is_asked_for_again(manager, plex, monkeypatch):
+    monkeypatch.setattr(plex_stream, "SEGMENT_RETRY_SECONDS", 0)
+    stream_id = _start(manager, tv=plex_stream.TvTracks())
+    manager.playlist(stream_id, "alice", by_tv=True)
+    plex.fail_segments = 1
+
+    read = SegmentRead(stream_id, "alice", by_tv=True)
+    manager.claim_read(read)
+    body, _ = _whole(manager, read, "00001.ts")
+
+    assert body == b"segment 00001.ts"
+    assert _segment_calls(plex) == 2
+
+
+def test_a_tv_s_segment_plex_fails_twice_fails(manager, plex, monkeypatch):
+    monkeypatch.setattr(plex_stream, "SEGMENT_RETRY_SECONDS", 0)
+    stream_id = _start(manager, tv=plex_stream.TvTracks())
+    manager.playlist(stream_id, "alice", by_tv=True)
+    plex.fail_segments = 2
+
+    read = SegmentRead(stream_id, "alice", by_tv=True)
+    manager.claim_read(read)
+    with pytest.raises(PlexUnavailable):
+        _whole(manager, read, "00001.ts")
+    assert _segment_calls(plex) == 2
+
+
+def test_a_page_s_segment_plex_fails_is_not_asked_for_again(manager, plex):
+    stream_id = _start(manager)
+    manager.playlist(stream_id, "alice")
+    plex.fail_segments = 1
+
+    with pytest.raises(PlexUnavailable):
+        _segment(manager, stream_id, "alice", "00001.ts")
+    assert _segment_calls(plex) == 1
+
+
 def test_pings_use_a_short_timeout(manager, plex, clock):
     _start(manager)
 
@@ -1276,15 +1338,21 @@ def test_stop_all_stops_every_live_stream_on_plex(manager, plex):
 
 def test_stop_all_gives_up_waiting_on_a_hung_plex(manager, plex):
     release = threading.Event()
+    finished = []
     _start(manager)
-    plex.on_call = lambda path: release.wait(10) if path.endswith("/stop") else None
 
-    began = time.monotonic()
+    def hang(path):
+        if path.endswith("/stop"):
+            release.wait(10)
+            finished.append(True)
+
+    plex.on_call = hang
+
     manager.stop_all(budget=0.2)
-    waited = time.monotonic() - began
+    still_held = not finished  # returned while Plex's answer was still held
     release.set()
 
-    assert waited < 3
+    assert still_held
 
 
 def test_a_two_hour_pause_still_credits_the_whole_viewing(manager, clock):
@@ -3007,3 +3075,140 @@ def test_a_levelled_originals_room_is_held_until_its_segment_is_sent(levelling, 
     held[0].close()
     assert _segment(levelling, stream_id, "alice", "00000.ts")[0].startswith(b"levelled")
     held[1].close()
+
+
+@pytest.fixture
+def estimates(manager, monkeypatch) -> list[tuple[str, str, float, float, bool]]:
+    """The places the manager saves by itself, as (user, item, place, played, whether the TV
+    read the last segment)."""
+    saved: list[tuple[str, str, float, float, bool]] = []
+
+    def save(user, stream, position_s, played_s, finished):
+        saved.append((user, stream.rating_key, position_s, played_s, finished))
+
+    monkeypatch.setattr(manager, "_place_saver", save)
+    return saved
+
+
+def _tv_reads(manager: StreamManager, stream_id: str, *names: str) -> None:
+    for name in names:
+        read = SegmentRead(stream_id, "alice", by_tv=True)
+        manager.claim_read(read)
+        try:
+            _whole(manager, read, name)
+        finally:
+            manager.release_read(read)
+
+
+def _ten_second_segments(count: int) -> str:
+    return (
+        "#EXTM3U\n#EXT-X-TARGETDURATION:10\n"
+        + "".join(f"#EXTINF:10.0,\n{n:05d}.ts\n" for n in range(count))
+        + "#EXT-X-ENDLIST\n"
+    )
+
+
+def _tv_read_after_a_save(
+    manager: StreamManager, plex, clock, saved_s: float, wall_s: float, *names: str
+) -> None:
+    """A TV's stream whose page saved at *saved_s*, then *wall_s* later the TV read *names*,
+    and was reaped."""
+    plex.child_playlist = _ten_second_segments(100)
+    stream_id = _start(manager, tv=plex_stream.TvTracks())
+    manager.note_saved("alice", manager.get(stream_id, "alice"), saved_s, saved_s)
+    clock.now += wall_s
+    _tv_reads(manager, stream_id, *names)
+    clock.now += plex_stream.TV_IDLE_TIMEOUT_SECONDS + 1
+    assert manager.reap() == 1
+
+
+def test_a_tv_s_place_is_a_buffer_short_of_its_last_read_and_a_seek_back_lowers_it(
+    manager, plex, clock, estimates
+):
+    _tv_read_after_a_save(manager, plex, clock, 0.0, 1000, "00050.ts", "00010.ts")
+
+    # The last read starts 100 seconds in, and the TV may hold 30 of them ahead.
+    assert estimates == [("alice", "123", 70.0, 70.0, False)]
+
+
+def test_a_tv_s_place_goes_no_further_than_the_time_since_the_last_save(
+    manager, plex, clock, estimates
+):
+    _tv_read_after_a_save(manager, plex, clock, 10.0, 100, "00050.ts")
+
+    assert estimates == [("alice", "123", 110.0, 110.0, False)]
+
+
+def test_a_tv_s_place_is_never_behind_the_last_save(manager, plex, clock, estimates):
+    _tv_read_after_a_save(manager, plex, clock, 400.0, 1000, "00010.ts")
+
+    assert estimates == [("alice", "123", 400.0, 400.0, False)]
+
+
+def test_a_tv_that_read_the_title_s_last_segment_is_said_to_have(manager, plex, clock, estimates):
+    _tv_read_after_a_save(manager, plex, clock, 0.0, 2000, "00099.ts")
+
+    assert estimates == [("alice", "123", 960.0, 960.0, True)]
+
+
+def test_a_tv_s_stream_gone_quiet_has_its_place_saved_once_and_plays_on(
+    manager, plex, clock, estimates
+):
+    plex.child_playlist = _ten_second_segments(100)
+    stream_id = _start(manager, tv=plex_stream.TvTracks())
+    manager.note_saved("alice", manager.get(stream_id, "alice"), 0.0, 0.0)
+    clock.now += 1000
+    _tv_reads(manager, stream_id, "00050.ts")
+    clock.now += 5 * 60
+
+    assert manager.reap() == 0
+    clock.now += 60
+    manager.reap()
+
+    assert estimates == [("alice", "123", 470.0, 470.0, False)]
+    assert manager.get(stream_id, "alice").rating_key == "123"
+
+
+def test_saving_the_places_keeps_where_a_live_tv_s_stream_read_to(manager, plex, clock, estimates):
+    plex.child_playlist = _ten_second_segments(100)
+    stream_id = _start(manager, tv=plex_stream.TvTracks())
+    manager.note_saved("alice", manager.get(stream_id, "alice"), 0.0, 0.0)
+    clock.now += 1000
+    _tv_reads(manager, stream_id, "00050.ts")
+
+    manager.save_places()
+
+    assert estimates == [("alice", "123", 470.0, 470.0, False)]
+    assert manager.get(stream_id, "alice").rating_key == "123"
+
+
+def test_an_ended_stream_a_tv_read_is_saved_as_a_reaped_one(manager, clock, estimates):
+    stream_id = _start(manager)
+    manager.playlist(stream_id, "alice", by_tv=True)
+    _tv_reads(manager, stream_id, "00001.ts")
+
+    manager.end(stream_id, "alice")
+
+    assert estimates == [("alice", "123", 0.0, 0.0, True)]
+
+
+def test_a_stream_whose_page_saved_as_the_tv_read_keeps_the_page_s_place(manager, clock, estimates):
+    stream_id = _start(manager, tv=plex_stream.TvTracks())
+    _tv_reads(manager, stream_id, "00001.ts")
+    clock.now += 5
+    manager.note_saved("alice", manager.get(stream_id, "alice"), 4.0, 4.0)
+    clock.now += plex_stream.TV_IDLE_TIMEOUT_SECONDS + 1
+
+    manager.reap()
+
+    assert estimates == []
+
+
+def test_a_stream_its_own_player_read_saves_no_place_by_itself(manager, clock, estimates):
+    stream_id = _start(manager)
+    _segment(manager, stream_id, "alice", "00001.ts")
+    clock.now += plex_stream.IDLE_TIMEOUT_SECONDS + 1
+
+    manager.reap()
+
+    assert estimates == []

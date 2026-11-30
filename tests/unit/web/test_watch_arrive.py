@@ -95,7 +95,7 @@ def test_the_banner_has_its_picture_blurred_beside_it_and_none_without_one() -> 
     html = _watch(art)
     # it falls back the way the banner's picture does, and is marked when none loads
     assert re.search(
-        r'data-wide-art data-broken-on-error>\s*(\{#.*?#\}\s*)?<img class="mm-bg-blur" src="/art/dune.jpg" alt=""'
+        r'data-wide-art data-broken-on-error>\s*(\{#.*?#\}\s*)?<img class="mm-bg-blur" src="/art/dune.jpg" alt="" decoding="async"'
         r' data-next-src="/art/dune-2.jpg" data-broken-on-error>',
         html,
     )

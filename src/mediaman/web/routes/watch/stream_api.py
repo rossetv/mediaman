@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gzip
 import logging
 import sqlite3
 from collections import Counter
@@ -28,7 +29,7 @@ from starlette.responses import Response, StreamingResponse
 from mediaman.core.scrub_filter import register_secret
 from mediaman.core.time import now_utc, parse_iso_strict_utc
 from mediaman.db import get_db
-from mediaman.services.cast.tickets import Ticket, get_ticket_store
+from mediaman.services.cast.tickets import Recipe, Ticket, get_ticket_store
 from mediaman.services.cast.tracks import Pick, Track, is_text, resolve, tracks_of
 from mediaman.services.infra import SafeHTTPClient, allowed_outbound_hosts
 from mediaman.services.infra.settings_reader import get_setting, get_string_setting
@@ -45,6 +46,7 @@ from mediaman.services.media_meta.plex_quality import (
     without_original,
 )
 from mediaman.services.media_meta.plex_stream import (
+    ASK_DEADLINE_SECONDS,
     SEGMENT_DEADLINE_SECONDS,
     FileUnplayable,
     Segment,
@@ -77,13 +79,19 @@ from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.auth.session_store import session_idle_ended
 from mediaman.web.repository import track_choices
-from mediaman.web.repository.watch_progress import get_progress, save_progress
+from mediaman.web.repository.watch_progress import (
+    CREDIT_SECONDS,
+    WATCHED_FRACTION,
+    get_progress,
+    save_progress,
+)
 from mediaman.web.responses import respond_err, respond_ok
 
 logger = logging.getLogger(__name__)
 
 # A CDN or reverse proxy in front of mediaman must neither store nor re-encode video, and
 # nginx must not buffer it.
+_PLAYLIST_TYPE = "application/vnd.apple.mpegurl"
 _STREAM_HEADERS = {"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"}
 
 # The player's played time can run a little ahead of the server's clock for the viewing.
@@ -91,6 +99,8 @@ _PLAYED_SLACK_SECONDS = 30.0
 
 # A place this close to the saved one is the same place; a save is rounded and the video may snap.
 _SAME_PLACE_SECONDS = 0.5
+# How far short of the watched mark, or of a play's credit, a guessed place stops.
+_SHORT_OF_MARK_SECONDS = 1.0
 # Final credits marked no further into the title than this share of it are taken as a wrong marker.
 _CREDITS_AFTER_FRACTION = 0.7
 
@@ -122,6 +132,10 @@ class _StreamRoute(APIRoute):
         async def with_stream_headers(request: Request) -> Response:
             response = await handler(request)
             response.headers.update(_STREAM_HEADERS)
+            if response.media_type == _PLAYLIST_TYPE:
+                # A player that sends no Accept-Encoding may be handed the playlist unpacked by
+                # a proxy; only the video's bytes must reach it untouched.
+                response.headers["Cache-Control"] = "no-store"
             return response
 
         return with_stream_headers
@@ -509,6 +523,7 @@ def _start(
                 page=body.page,
                 # Plex was asked about the title first, and that may have taken long.
                 asked_ago=body.asked_s + manager.now() - began,
+                deadline=began + ASK_DEADLINE_SECONDS,
                 tracks=Tracks(
                     chosen.audio,
                     chosen.subtitle if chosen.burn else None,
@@ -550,10 +565,26 @@ def _start(
     airplay = None
     if body.airplay:
         # Bound to this one stream and this session: it ends with either, as a Cast's does. The
-        # stream is the player's, so the ticket's running out leaves it.
-        token = get_ticket_store().issue(
-            stream_id, username, session_hash, live=stream_lives, holds_stream=False
+        # stream is the player's, so the ticket's running out leaves it. Kept as a Cast is, so that
+        # a restart starts the TV's stream again, converted for a TV and its subtitle burned in.
+        recipe = Recipe(
+            body.rating_key, "best" if quality == ORIGINAL else quality, pick.audio, pick.subtitle
         )
+        store = get_ticket_store()
+        try:
+            token = store.issue(
+                stream_id,
+                username,
+                session_hash,
+                live=stream_lives,
+                holds_stream=False,
+                recipe=recipe,
+            )
+        except sqlite3.Error:
+            logger.warning("watch: an AirPlay address could not be kept past a restart")
+            token = store.issue(
+                stream_id, username, session_hash, live=stream_lives, holds_stream=False
+            )
         airplay = f"/api/cast/{token}/index.m3u8"
     return respond_ok(
         {
@@ -645,14 +676,43 @@ router.add_api_route(
 
 
 @router.get("/api/watch/stream/{stream_id}/index.m3u8")
-def stream_playlist(stream_id: str, username: str = Depends(get_current_user)) -> Response:
+def stream_playlist(
+    request: Request, stream_id: str, username: str = Depends(get_current_user)
+) -> Response:
     try:
         text = get_stream_manager().playlist(stream_id, username)
     except StreamGone as exc:
         return _gone_answer(exc)
     except PlexError as exc:
         return plex_failure(exc)
-    return Response(text, media_type="application/vnd.apple.mpegurl")
+    return playlist_answer(request, text)
+
+
+def playlist_answer(request: Request, text: str) -> Response:
+    """*text* as a playlist, gzipped only where the client's Accept-Encoding takes gzip: a long
+    title's runs to hundreds of kilobytes."""
+    body = text.encode()
+    headers = {"Vary": "Accept-Encoding"}
+    if _takes_gzip(request.headers.get("accept-encoding", "")):
+        body = gzip.compress(body, compresslevel=6, mtime=0)
+        headers["Content-Encoding"] = "gzip"
+    return Response(body, media_type=_PLAYLIST_TYPE, headers=headers)
+
+
+def _takes_gzip(accept_encoding: str) -> bool:
+    for part in accept_encoding.split(","):
+        coding, *params = (p.strip() for p in part.split(";"))
+        if coding.lower() != "gzip":
+            continue
+        for param in params:
+            name, _, value = param.partition("=")
+            if name.strip().lower() == "q":
+                try:
+                    return float(value) > 0
+                except ValueError:
+                    return False
+        return True
+    return False
 
 
 async def _cancel_on_disconnect(request: Request, read: SegmentRead) -> None:
@@ -869,6 +929,47 @@ def _save(stream: StreamInfo, username: str, position_s: float, played_s: float)
     )
     get_stream_manager().note_saved(username, stream, position_s, played_s)
     return watched
+
+
+def save_tv_place(
+    username: str, stream: StreamInfo, position_s: float, played_s: float, finished: bool
+) -> None:
+    """Save where a TV read to; short of the title's last segment, that guess neither marks
+    it watched nor counts as a play.
+
+    With no save of the viewing in this process, the guess only moves the stored place on, to
+    no further than the place plus the time since the viewing began, and never unwatches it."""
+    duration = stream.info.get("duration_s") or 0.0
+    mark = WATCHED_FRACTION * duration
+    credits_s = stream.info.get("credits_s")
+    if credits_s is not None:
+        mark = min(mark, credits_s)
+    floor = stream.saved_position_s
+    if floor is None:
+        try:
+            row = get_progress(get_db(), username, [stream.rating_key]).get(stream.rating_key)
+        except sqlite3.Error:
+            logger.warning("watch: the place a TV read to could not be saved")
+            return
+        floor = row.position_s if row else 0.0
+        if floor + stream.elapsed_s < position_s:
+            position_s = floor + stream.elapsed_s
+            # The time a restart took is not counted, so a cap that reaches the mark is trusted.
+            finished = finished and duration > 0 and position_s >= mark
+        position_s = max(position_s, floor)
+        if row is not None and row.watched and (not finished or duration <= 0 or position_s < mark):
+            return
+    if not finished:
+        if duration > 0:
+            position_s = min(position_s, max(mark - _SHORT_OF_MARK_SECONDS, floor))
+        credit = (
+            min(CREDIT_SECONDS, WATCHED_FRACTION * duration) if duration > 0 else CREDIT_SECONDS
+        )
+        played_s = min(played_s, credit - _SHORT_OF_MARK_SECONDS)
+    try:
+        _save(stream, username, position_s, played_s)
+    except sqlite3.Error:
+        logger.warning("watch: the place a TV read to could not be saved")
 
 
 async def _progress_body(request: Request) -> _ProgressRequest:

@@ -118,7 +118,7 @@ async function page(opts = {}) {
     }
     if (api.fail) throw new APIError(...api.fail);
     if (method === 'POST' && api.hold) await new Promise((r) => { api.hold.push(r); });
-    if (url === '/api/tvs') return { tvs: copy(api.tvs) };
+    if (url.split('?')[0] === '/api/tvs') return { tvs: copy(api.tvs) };
     // A choice of tracks, kept: what then plays for the person.
     if (/^\/api\/watch\/tracks\//.test(url)) {
       if (method === 'GET') return { remembered: false, ...api.kept };
@@ -2485,7 +2485,7 @@ const scenarios = {
       await f.open();
       Object.assign(f.api.tvs[0], { play: null, last: { ...aPlay(), reason: 'stopped' } });
       const one = f.win.MM.api.get;
-      f.win.MM.api.get = (u, o) => (u === '/api/tvs' ? Promise.reject(new Error('down')) : one(u, o));
+      f.win.MM.api.get = (u, o) => (u.split('?')[0] === '/api/tvs' ? Promise.reject(new Error('down')) : one(u, o));
       await f.pass(1100);
       f.cast.now = aCast();
       f.cast.change(null);
@@ -3073,5 +3073,21 @@ scenarios.qualities = async () => ({
   tooBig: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: 'original', copied: null, original_why: 'too_big_to_level' }) })] }),
   cast: await qualityRows({ tvs: [], cast: { now: aCast({ quality: 'auto' }) } }),
 });
+
+/* The address each picture on the remote is asked at: the playing episode's and the next one's. */
+scenarios.pictures = async () => {
+  const src = (p, sel) => p.$(sel).src;
+  const p = await page();
+  await p.open();
+  const out = { hero: src(p, '[data-art]'), mini: src(p, '[data-mini-art]') };
+  p.api.tvs[0].play = aPlay({ state: 'upnext', upnext_in_s: 8, next: { rating_key: '9002', season: 1, episode: 5, title: 'Windfall' } });
+  await p.pass(1000);
+  out.next = src(p, '[data-card-pic]');
+  const film = await page({ tvs: [aTv({ play: aPlay({ season: null, episode: null, episode_title: null }) })] });
+  await film.open();
+  out.film = src(film, '[data-art]');
+  out.filmMini = src(film, '[data-mini-art]');
+  return out;
+};
 
 scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => console.log(JSON.stringify(out)));

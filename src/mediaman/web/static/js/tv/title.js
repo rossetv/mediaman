@@ -18,6 +18,7 @@
   var VIEW_TOP = 150;         // under the top bar
   var VIEW_BOTTOM = 1026;     // above the overscan margin
   var EDGE = 1728;            // a row's width inside the 96 px margins
+  var BIG_LINE = 120;         // taller than one line of an 84 px name (94 px), short of two (181)
   var BUSY_MS = 8000;         // a play asked for holds its buttons this long, while the player comes
   var KEEP_DAYS = [7, 30, 90];
   var NO_VIEWER = { viewer_gone: 1, no_viewer: 1 };
@@ -175,7 +176,7 @@
   function titleCard(track, item, sub) {
     var ref = item.library_ref || item.ref;
     return card(track, 'poster', item.poster || item.poster_url, item.title, item.title, sub, function () {
-      if (ref) TV.screen.push('title', { ref: ref, title: item.title });
+      if (ref) TV.screen.push('title', { ref: ref, title: item.title, kind: item.kind });
     });
   }
 
@@ -239,12 +240,24 @@
     for (var i = titles.length - 1; i >= 0; i--) if (titles[i] === s) titles.splice(i, 1);
   }
 
+  function nameOf(head, name) {
+    // Past about 24 letters a name wraps at 84 px, and two lines of it with a note push the cast row low.
+    var big = name.length <= 24, named = head.appendChild(node('h1', big ? 'tvt-name' : 'tvt-name is-long', name));
+    // Wide letters wrap sooner; read before the first paint, so the name never shows at the big size.
+    if (big && (named.offsetHeight || 0) > BIG_LINE) named.className = 'tvt-name is-long';
+    return named;
+  }
+
+  function kickOf(kind) { return kind === 'show' ? 'Show' : 'Film'; }
+
   function open(s) {
     s.el.textContent = '';
     s.el.appendChild(node('div', 'tvt-art'));
     s.page = new Page(s.el);
     var head = s.page.node.appendChild(node('div', 'tvt-head is-wait'));
-    head.appendChild(node('h1', 'tvt-name', s.args.title || ''));
+    // The kicker's line is held so the name does not move down when it arrives; a non-breaking space where the kind is not known yet.
+    head.appendChild(node('div', 'tvt-kick', s.args.kind ? kickOf(s.args.kind) : '\u00a0'));
+    nameOf(head, s.args.title || '');
     head.appendChild(node('div', 'tvt-bone'));
     head.appendChild(node('div', 'tvt-bone is-short'));
     load(s, false);
@@ -271,8 +284,9 @@
       if (listed) { fill(s, listed); return; }
       if (quiet) return;
       s.page.node.textContent = '';
-      var head = s.page.node.appendChild(node('div', 'tvt-head'));
-      if (s.args.title) head.appendChild(node('h1', 'tvt-name', s.args.title));
+      var head = s.page.node.appendChild(node('div', 'tvt-head is-set'));
+      head.appendChild(node('div', 'tvt-kick', s.args.kind ? kickOf(s.args.kind) : '\u00a0'));
+      if (s.args.title) nameOf(head, s.args.title);
       var why = got && got.error === 'tmdb_not_configured' ? 'This title cannot be looked up: the film database is not set up.'
         : trouble(status, { gone: 'This title is not here any more.', other: 'This title could not be opened.',
           down: got && got.error === 'tmdb_request_failed' ? '' : 'mediaman or Plex is not answering. Try again soon.' });
@@ -310,11 +324,11 @@
     if (backdrop) show(art, backdrop);
     s.page = new Page(s.el);
 
-    var head = s.page.node.appendChild(node('div', 'tvt-head'));
-    var kick = d.kind === 'show' ? 'Show' : 'Film';
+    var head = s.page.node.appendChild(node('div', 'tvt-head is-set'));
+    var kick = kickOf(d.kind);
     head.appendChild(node('div', 'tvt-kick', d.in_library ? kick : kick + ' · Not in your library'));
     var name = String(d.title || s.args.title || '');
-    head.appendChild(node('h1', name.length > 36 ? 'tvt-name is-long' : 'tvt-name', name));
+    nameOf(head, name);
     head.appendChild(facts(d));
     if (d.overview) head.appendChild(node('p', 'tvt-ov', d.overview));
     s.note = head.appendChild(node('p', 'tvt-note'));

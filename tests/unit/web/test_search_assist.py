@@ -124,14 +124,14 @@ def _title(name, year=None, reason="It fits well"):
 
 
 class InlineThread:
-    def __init__(self, target, name, daemon) -> None:
-        self.start = target
+    def __init__(self, target=None, name=None, daemon=None, args=(), kwargs=None) -> None:
+        self.start = lambda: target(*args, **(kwargs or {}))
 
 
 class HeldThread:
     """A run that never gets to its work."""
 
-    def __init__(self, target, name, daemon) -> None:
+    def __init__(self, *_args, **_kwargs) -> None:
         pass
 
     def start(self) -> None:

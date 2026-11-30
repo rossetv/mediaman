@@ -139,7 +139,8 @@
   function look() {
     if (looking) return looking;
     var before = JSON.stringify([tvs, lost, absent]);
-    looking = MM.api.get(TVS).then(function (data) {
+    // An open sheet tells the server a phone is near, so it looks at the TVs more often.
+    looking = MM.api.get(sheet ? TVS + '?near=1' : TVS).then(function (data) {
       tvs = data.tvs || [];
       lost = absent = false;
       remember(tvs.some(isPlaying));
@@ -485,7 +486,7 @@
       var after = next && /^\/watch\/play\/([0-9]+)/.exec(next.href);
       return {
         item: item,
-        image: el.getAttribute('data-show-href') ? '/api/watch/thumb/' + key : '/api/poster/' + key + '?kind=art',
+        image: el.getAttribute('data-show-href') ? '/api/watch/thumb/' + key + '?w=1280' : '/api/poster/' + key + '?kind=art&w=1280',
         place: parseFloat(el.getAttribute('data-start-s')) || 0,
         next: after ? { rating_key: after[1], label: next.label } : null,
       };
@@ -512,18 +513,24 @@
         chosen();
         var place;
         var told;
-        return Promise.all([titleOf(what.rating_key), host.before ? host.before(way) : undefined]).then(function (both) {
+        /* What plays is stopped first; the title's page is read meanwhile. */
+        var stopped = Promise.resolve(host.before ? host.before(way) : undefined);
+        var opened = stopped.then(function (at) {
           if (!wanted()) throw cancelled();
-          told = both[0];
-          place = [both[1], what.position_s, told.place].filter(function (s) { return typeof s === 'number'; })[0];
           var body = {
             rating_key: what.rating_key, quality: what.quality || 'auto', page: pageName(),
             asked_s: (now() - began) / 1000,
           };
           if (what.subtitle) body.subtitle = what.subtitle;
-          return MM.api.post(CAST_URL, body);
-        }).then(function (data) {
-          streamId = data.stream_id;
+          return MM.api.post(CAST_URL, body).then(function (data) {
+            streamId = data.stream_id;
+            return { at: at, data: data };
+          });
+        });
+        return Promise.all([titleOf(what.rating_key), opened]).then(function (both) {
+          told = both[0];
+          place = [both[1].at, what.position_s, told.place].filter(function (s) { return typeof s === 'number'; })[0];
+          var data = both[1].data;
           if (!wanted()) throw cancelled();
           kept = {
             quality: data.quality, subtitle: what.subtitle || null, audio: data.audio || null, played_s: 0,
@@ -544,6 +551,8 @@
           };
         }).catch(function (err) {
           endStream();
+          /* Opened after what failed: it plays nowhere. */
+          opened.then(endStream, function () {});
           throw err.code ? err : Object.assign(new Error('failed'), { code: err.error || 'failed' });
         });
       },

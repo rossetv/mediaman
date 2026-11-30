@@ -13,7 +13,7 @@
 {# The wide picture; with none, or one that is no wide picture, the poster as a poster over a
    blurred copy of itself. Lazy, so those are only fetched when they show. #}
 {% macro pictures(wide, poster) -%}
-{% if wide %}<img class="watch-banner__bg watch-banner__bg--art" src="{{ wide }}" alt="" referrerpolicy="no-referrer" data-wide-art data-broken-on-error>{% endif %}
+{% if wide %}<img class="watch-banner__bg watch-banner__bg--art" src="{{ wide }}" alt="" fetchpriority="high" referrerpolicy="no-referrer" data-wide-art data-broken-on-error>{% endif %}
 {% if poster %}<img class="watch-banner__bg watch-banner__bg--fill" src="{{ poster }}" alt="" loading="lazy" referrerpolicy="no-referrer" data-broken-on-error>
 <img class="watch-banner__poster" src="{{ poster }}" alt="" loading="lazy" referrerpolicy="no-referrer" data-broken-on-error>{% endif %}
 {%- endmacro %}

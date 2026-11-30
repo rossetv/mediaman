@@ -31,13 +31,18 @@ SAVE_SECONDS = 10.0
 NOTE_SECONDS = 5.0
 #: A report this far from the place last kept is a jump, kept at once.
 JUMP_SECONDS = 15.0
-#: Starts of a lost play, by itself, that may fail before it is given up.
-RESUME_TRIES = 3
+#: How long after a start of a lost play, by itself, failed the next may be tried: doubled at each
+#: failure, up to the most; and how long after the first try it is given up.
+RESUME_WAIT_SECONDS = 3.0
+RESUME_WAIT_MOST_SECONDS = 60.0
+RESUME_WINDOW_SECONDS = 1800.0
 #: How long someone whose TV was taken over or unpaired while it played is told so.
 GONE_KEEP_SECONDS = 600.0
 _FORGET_SECONDS = 3600.0
 #: How long "type on your phone" stays asked for after it was asked, or last typed into.
 SEARCH_SECONDS = 120.0
+#: How long after a phone last asked about a TV it counts as having its remote open.
+PHONE_SECONDS = 10.0
 
 #: A play in these states has nothing left to go on with.
 _OVER = frozenset({"ended", "upnext", "still", "failed"})
@@ -49,6 +54,12 @@ Reported = Literal["loading", "playing", "paused", "buffering", "ended", "error"
 #: or none of it came.
 Broke = Literal["cut_off", "not_coming"]
 Kind = Literal["play", "pause", "seek", "volume", "mute", "stop", "load"]
+#: Whether a lost play may be started again now: "claimed" it may; "busy", something plays or
+#: starts already; "later", only after a wait; "spent", it was tried for too long.
+Claim = Literal["claimed", "busy", "later", "spent"]
+#: Whether a lost play may start again by itself: "free" it may; "starting", a start of a lost play
+#: waits on Plex for its stream; "started", one of this play has its stream; "taken", it may not.
+Pickup = Literal["free", "starting", "started", "taken"]
 
 #: A newer command takes the place of these, where the TV has not taken them yet.
 _REPLACES: dict[str, frozenset[str]] = {
@@ -165,6 +176,21 @@ class Play:
     #: What a restart lost of a change of its tracks, till the TV has played it and said so:
     #: "subtitles", "audio", "subtitles_audio" or "quality".
     unchanged: str | None = None
+    #: The lost play it is a start of, by the id its TV knew that play by.
+    resumed: str | None = None
+    #: The title's type in Plex: "movie" or "episode".
+    kind: str = "movie"
+
+    @property
+    def over(self) -> bool:
+        """Whether it has nothing left to go on with."""
+        return self.state in _OVER
+
+    @property
+    def hidden(self) -> bool:
+        """Whether it is a start of a lost play not given a stream yet, which the TV is not told
+        of: should Plex fail it, the TV still holds the ticket of the lost play to ask again with."""
+        return self.resumed is not None and self.state == "starting"
 
     @property
     def place_s(self) -> float:
@@ -193,11 +219,17 @@ class _Tv:
     noted_at: float = 0.0
     noted_placed: bool = False
     noted_s: float = 0.0
-    #: The lost play that is starting again by itself, whether a start of it is under way, and
-    #: how many there were.
+    #: The lost play that is starting again by itself, whether a start of it is under way, how
+    #: many failed, when it was first tried and when it may be tried next.
     resuming: str | None = None
     resume_held: bool = False
     resume_tries: int = 0
+    resume_since: float = 0.0
+    resume_after: float = 0.0
+    #: What *last* and *last_id* were before the play last begun, which a start not taken puts back.
+    last_before: tuple[dict[str, Any] | None, str | None] = (None, None)
+    #: When a phone last asked about the TV.
+    phone_at: float | None = None
     #: Since when "type on your phone" is asked for, and what was typed.
     search_at: float | None = None
     search_text: str = ""
@@ -276,7 +308,9 @@ class Players:
         if tv.play is None:
             return
         self._put_aside(tv.play, end=True)
-        self._ended.append(tv.play.id)
+        # A start of a lost play the TV dropped keeps its record, for that play's to be put back.
+        if not (reason == "lost" and tv.play.hidden):
+            self._ended.append(tv.play.id)
         tv.last = {"reason": reason, **_summary(tv.play), "by": tv.play.user, "stopped_by": by}
         tv.last_id = tv.play.id
         tv.play = None
@@ -319,6 +353,8 @@ class Players:
                 self._report(tv, report)
             if tv.play is None:
                 return None, list(tv.commands)
+            if tv.play.hidden:
+                return None, []
             play = tv.play
             art = f"/api/tv/device/art/{play.id}"
             shown = self._shown(play) | {
@@ -363,10 +399,10 @@ class Players:
 
     def _at_end(self, tv: _Tv, play: Play, *, counted: bool = False) -> None:
         self._put_aside(play, end=True)
-        self._ended.append(play.id)
         now = self._clock()
         if play.next_state == "end":
             play.state = "ended"
+            self._ended.append(play.id)
         elif tv.sitting >= ASK_AFTER_EPISODES or now - tv.active_at >= ASK_AFTER_SECONDS:
             play.state, play.still_at = "still", now
         else:
@@ -414,49 +450,70 @@ class Players:
             play = self._tv(token_hash).play
             return play is not None and play.id == play_id
 
-    def art(self, play_id: str) -> tuple[str, str] | None:
-        """The person and the title of a play."""
+    def dropped(self, token_hash: str, play_id: str) -> bool:
+        """Whether *play_id* was the last to play on the TV, dropped as the TV stopped answering."""
+        with self._lock:
+            tv = self._tv(token_hash)
+            last = tv.last or {}
+            return tv.play is None and tv.last_id == play_id and last.get("reason") == "lost"
+
+    def art(self, play_id: str) -> tuple[str, str, bool] | None:
+        """The person and the title of a play, and whether it is an episode."""
         with self._lock:
             plays = [tv.play for tv in self._tvs.values()]
         found = next((p for p in plays if p is not None and p.id == play_id), None)
-        return (found.user, found.rating_key) if found is not None else None
+        if found is None:
+            return None
+        return found.user, found.rating_key, found.kind == "episode"
 
     def to_resume(self, token_hash: str) -> Play | None:
-        """What plays on the TV, where it is to go on should mediaman or the TV drop out."""
+        """What plays on the TV, where it is to go on should mediaman or the TV drop out; or, at
+        its end, where the episode after it is known, the play that episode follows."""
         with self._lock:
             play = self._tv(token_hash).play
-            if play is None or play.state in _OVER:
+            if play is None or play.hidden or not _goes_on(play):
                 return None
             return play
 
     def may_resume(
-        self, token_hash: str, boot: str, user: str, rating_key: str, *, latest: bool
-    ) -> bool:
-        """Whether *user*'s *rating_key*, playing on the TV in run *boot*, may start again by itself.
+        self,
+        token_hash: str,
+        play_id: str,
+        boot: str,
+        user: str,
+        rating_key: str,
+        *,
+        latest: bool,
+    ) -> Pickup:
+        """Whether *user*'s *rating_key*, playing on the TV as *play_id* in run *boot*, may start
+        again by itself.
 
         Only where nothing else has played on it since, and the person plays the title on no other
         TV: after a restart, nothing at all, and only the play *latest* says was the last begun on
-        it and never ended; in the same run, only where the play was dropped because the TV stopped
-        answering.
+        it and never ended; in the same run, or where a start of it after the restart was, only
+        where the play was dropped because the TV stopped answering.
         """
         with self._lock:
             tv = self._tv(token_hash)
             if tv.play is not None:
-                return False
+                if tv.play.hidden:
+                    return "starting"
+                return "started" if tv.play.resumed == play_id else "taken"
             for other in self._tvs.values():
                 play = other.play
                 if play is None or play.state in _OVER:
                     continue
                 if play.user == user and play.rating_key == rating_key:
-                    return False
-            if boot != self.boot:
-                return latest and tv.last is None
+                    return "taken"
             last = tv.last or {}
-            return (last.get("reason"), last.get("by"), last.get("rating_key")) == (
+            dropped = (last.get("reason"), last.get("by"), last.get("rating_key")) == (
                 "lost",
                 user,
                 rating_key,
             )
+            if boot != self.boot:
+                return "free" if dropped or (latest and tv.last is None) else "taken"
+            return "free" if dropped else "taken"
 
     def due_note(self, token_hash: str) -> Play | None:
         """What plays on the TV, where it is time to keep where it got to; counts as kept."""
@@ -474,27 +531,39 @@ class Players:
             tv.noted_s = play.position_s
             return play
 
-    def claim_resume(self, token_hash: str, play_id: str) -> bool:
+    def claim_resume(self, token_hash: str, play_id: str) -> Claim:
         """Whether the lost *play_id* may be started again now: by one asker at a time, while
-        nothing plays, and only so many times."""
+        nothing plays, after the wait a failed start left, and for so long."""
         with self._lock:
-            tv = self._tv(token_hash)
+            tv, now = self._tv(token_hash), self._clock()
             if tv.play is not None:
-                return False
+                return "busy"
             if tv.resuming != play_id:
                 tv.resuming, tv.resume_held, tv.resume_tries = play_id, False, 0
-            if tv.resume_held or tv.resume_tries >= RESUME_TRIES:
-                return False
+                tv.resume_since = tv.resume_after = now
+            if tv.resume_held:
+                return "busy"
+            if now - tv.resume_since > RESUME_WINDOW_SECONDS:
+                return "spent"
+            if now < tv.resume_after:
+                return "later"
             tv.resume_held = True
-            tv.resume_tries += 1
-            return True
+            return "claimed"
 
     def release_resume(self, token_hash: str, play_id: str) -> None:
-        """The start of the lost play failed: another may be tried."""
+        """The start of the lost play failed: another may be tried, after a wait longer each time."""
         with self._lock:
             tv = self._tv(token_hash)
-            if tv.resuming == play_id:
-                tv.resume_held = False
+            if tv.resuming == play_id and tv.resume_held:
+                wait = min(RESUME_WAIT_SECONDS * 2**tv.resume_tries, RESUME_WAIT_MOST_SECONDS)
+                tv.resume_held, tv.resume_after = False, self._clock() + wait
+                tv.resume_tries += 1
+
+    def resume_wait(self, token_hash: str) -> float:
+        """How long until the lost play starting again by itself may be tried again."""
+        with self._lock:
+            tv = self._tv(token_hash)
+            return max(0.0, tv.resume_after - self._clock())
 
     # ── what plays ──
 
@@ -578,6 +647,7 @@ class Players:
                 tv.sitting, tv.active_at = 0, self._clock()
             play.position_s = play.start_s
             play.saved_at = self._clock()
+            tv.last_before = (tv.last, tv.last_id)
             tv.play, tv.last, tv.last_id = play, None, None
             return self._command(tv, "load")
 
@@ -602,6 +672,16 @@ class Players:
             else:
                 tv.play.state, tv.play.error = "failed", error
 
+    def withdraw(self, token_hash: str, play_id: str) -> None:
+        """Take back *play_id*, begun over nothing and never given a stream, as though it had
+        not begun: a start of a lost play that is to be tried again."""
+        with self._lock:
+            tv = self._tv(token_hash)
+            if tv.play is None or tv.play.id != play_id or tv.play.stream_id is not None:
+                return
+            tv.play, tv.commands = None, []
+            tv.last, tv.last_id = tv.last_before
+
     def set_next(
         self, token_hash: str, play_id: str, state: NextState, item: Mapping[str, Any] | None
     ) -> None:
@@ -611,6 +691,7 @@ class Players:
                 play.next_state, play.next_item = state, item
                 if state == "end" and play.state in ("upnext", "still"):
                     play.state, play.upnext_at, play.still_at = "ended", None, None
+                    self._ended.append(play.id)
 
     def set_previous(self, token_hash: str, play_id: str, item: Mapping[str, Any] | None) -> None:
         with self._lock:
@@ -634,6 +715,7 @@ class Players:
             play = self._current(tv, play_id)
             if play.state == "upnext":
                 play.state, play.upnext_at = "ended", None
+                self._ended.append(play.id)
             tv.sitting, tv.active_at = 0, self._clock()
 
     def send(
@@ -741,6 +823,17 @@ class Players:
                 return None
             return reason, last
 
+    def phone_seen(self, token_hash: str) -> None:
+        """A phone asked about the TV: it may send it a command soon."""
+        with self._lock:
+            self._tv(token_hash).phone_at = self._clock()
+
+    def phone_near(self, token_hash: str) -> bool:
+        """Whether a phone asked about the TV in the last few seconds."""
+        with self._lock:
+            at = self._tv(token_hash).phone_at
+            return at is not None and self._clock() - at <= PHONE_SECONDS
+
     def is_on(self, token_hash: str) -> bool:
         with self._lock:
             return self._answers(self._tv(token_hash))
@@ -836,6 +929,11 @@ _players = Players()
 
 def get_players() -> Players:
     return _players
+
+
+def _goes_on(play: Play) -> bool:
+    """Whether a restart is to pick up *play*, or, at its end, the episode after it."""
+    return not play.over or (play.state in ("upnext", "still") and play.next_item is not None)
 
 
 def _without(failed: frozenset[str], kind: str) -> frozenset[str]:

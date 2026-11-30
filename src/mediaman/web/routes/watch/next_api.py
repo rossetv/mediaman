@@ -17,6 +17,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, cast
@@ -43,7 +44,14 @@ from mediaman.web.repository.watch_progress import continue_watching
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.watch.card_marks import card_marks, marked, scored
 from mediaman.web.routes.watch.catalog_api import _PAGE_LIMITER, _arr, _tmdb_client, held_fields
-from mediaman.web.routes.watch.next_mix import MAX_SEEDS, Bloom, Mixer, MixState, Seed, Source
+from mediaman.web.routes.watch.next_mix import (
+    MAX_SEEDS,
+    Bloom,
+    Mixer,
+    MixState,
+    Seed,
+    Source,
+)
 from mediaman.web.routes.watch.pages import _CONTINUE_LIMIT, ROW_PAGE_SIZE, recently_added
 from mediaman.web.routes.watch.recommended_api import _attach_states, _card
 
@@ -73,6 +81,9 @@ _held: dict[tuple[str, str], tuple[float, _Known]] = {}
 _held_lock = threading.Lock()
 
 _FAILURES = (catalog.TmdbUnavailable, disk_cache.Refused)
+
+# The reads a cold page is sure to make are started together, as many as it may ask TMDB for.
+_READERS = ThreadPoolExecutor(max_workers=_ASKS, thread_name_prefix="watch-next")
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,8 +172,19 @@ def api_watch_next(
             said["why"] = card["reason"]
         return {**card, "reason": said}
 
-    mixer = Mixer(sources, state, accept, _FAILURES, _READS)
-    items = scored(conn, mixer.take(PAGE_SIZE))
+    sources, early = _started(sources, state)
+    try:
+        mixer = Mixer(sources, state, accept, _FAILURES, _READS)
+        items = scored(conn, mixer.take(PAGE_SIZE))
+    except BaseException:
+        # Left running after a page that failed, a read would ask TMDB once it has gone.
+        for read in early:
+            read.cancel()
+        wait(early)
+        raise
+    # A page that gets this far does not wait for a read it did not use.
+    for read in early:
+        read.cancel()
     following = {
         "v": _CURSOR_V,
         "u": who,
@@ -181,6 +203,35 @@ def api_watch_next(
             "restarted": restarted,
             "failed": len(items) < PAGE_SIZE and asks.failed,
         }
+    )
+
+
+def _started(
+    sources: Sequence[Source], state: MixState
+) -> tuple[list[Source], list[Future[tuple[Sequence[Any], int | None]]]]:
+    """*sources* with the first read of each kind under way together, at most as many as a
+    page may ask TMDB for: the mix then finds them read instead of waiting on each in turn. One
+    a kind, so that a kind that fails spends one ask before it is marked down. A read that
+    fails fails where the mix asks for it. The reads under way come back with them."""
+    plan = Mixer(sources, state, lambda _item, _reason: None, (), 0)
+    wanted = [read for read in plan.first_reads() if read[0] != "ai"][:_ASKS]
+    if len(wanted) < 2:
+        return list(sources), []
+    started = {id(seed): (page, _READERS.submit(seed.read, page)) for _kind, seed, page in wanted}
+
+    def reading(seed: Seed) -> Seed:
+        early = started.get(id(seed))
+        if early is None:
+            return seed
+
+        def read(page: int) -> tuple[Sequence[Any], int | None]:
+            return early[1].result() if page == early[0] else seed.read(page)
+
+        return Seed(seed.reason, read, seed.first_page, seed.key)
+
+    return (
+        [Source(s.kind, s.weight, [reading(seed) for seed in s.seeds]) for s in sources],
+        [read for _page, read in started.values()],
     )
 
 
@@ -211,6 +262,7 @@ class _Asks:
         self._left = _ASKS
         self._down: set[str] = set()
         self._limited = False
+        self._lock = threading.Lock()
 
     @property
     def failed(self) -> bool:
@@ -218,9 +270,10 @@ class _Asks:
 
     def of(self, kind: str) -> Callable[[], bool]:
         def ask() -> bool:
-            if kind in self._down or self._left <= 0:
-                return False
-            self._left -= 1
+            with self._lock:
+                if kind in self._down or self._left <= 0:
+                    return False
+                self._left -= 1
             if _PAGE_LIMITER.check(self._username):
                 return True
             self._limited = True
