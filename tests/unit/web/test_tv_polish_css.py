@@ -122,3 +122,13 @@ def test_a_long_name_on_whos_watching_ends_in_an_ellipsis() -> None:
     assert name["display"] == "-webkit-box"
     assert name["-webkit-line-clamp"] == "2"
     assert name["overflow"] == "hidden"
+
+
+@pytest.mark.parametrize("words", [".tvt-cap", ".tvt-sub"])
+def test_the_words_under_the_first_cast_face_stay_inside_the_safe_margin(words: str) -> None:
+    """The words under a face run wider than its circle; the first face's circle starts at the
+    margin, so its words may not run out to the left of it."""
+    first: dict[str, str] = {}
+    for selector in (f".tvt-card.is-face {words}", f".tvt-card.is-face:first-child {words}"):
+        first.update(style(selector, "tv-title.css"))
+    assert first["margin-left"] == "0" or px(first["margin-left"]) >= 0
