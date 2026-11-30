@@ -756,7 +756,7 @@
 .player-card-note { display: block; margin-top: 6px; font-size: 13px; color: var(--t3); }
 /* The card of another copy: why the file cannot play, then the steps of getting one. */
 .copy-card :is(.player-card-line, .player-card-note) { text-wrap: pretty; }
-.copy-card:focus { outline: none; }
+.copy-card:focus { outline: 0; }
 /* Drawn inside a card that is there already: its words join that card's own column. */
 .copy-card.is-bare { display: contents; }
 .copy-error { color: var(--danger-text); }
