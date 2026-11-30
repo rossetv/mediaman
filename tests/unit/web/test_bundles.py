@@ -110,3 +110,8 @@ def test_a_page_preloads_the_first_stylesheet_and_script_it_names(page, path, si
     css = re.search(r'<link rel="stylesheet" href="([^"]+)"', resp.text)[1]
     js = re.search(r'<script src="([^"]+)"', resp.text)[1]
     assert resp.headers["Link"] == f"<{css}>; rel=preload; as=style, <{js}>; rel=preload; as=script"
+
+
+def test_a_bundle_given_other_files_is_served_at_a_new_version(version, monkeypatch):
+    monkeypatch.setitem(BUNDLES, "tv.css", BUNDLES["tv.css"][:-1])
+    assert create_app().state.templates.env.globals["static_v"] != version
