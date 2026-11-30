@@ -5187,7 +5187,7 @@ Object.assign(SEARCH, {
   // A result with no poster, or one that fails to load: the title stands in its place alone.
   async noPicture() {
     const t = await onSearch({ 'app/search?q=dune&only=library': { library: [], elsewhere: [] },
-      'app/search?q=dune': { library: [], elsewhere: [aCard('Dune', { poster: null }), aCard('Dune Two'), aCard('Dune Three')] } });
+      'app/search?q=dune': { library: [], elsewhere: [aCard('Dune', { poster: null }), aCard('Dune Two', { kind: 'show' }), aCard('Dune Three')] } });
     t.key(OK);
     await t.step(20);
     await t.input('dune');
@@ -5195,7 +5195,8 @@ Object.assign(SEARCH, {
     await t.step(600);
     const cards = t.appDoc.querySelectorAll('.tv-sc');
     cards[1].querySelector('img').onerror();
-    return cards.map((c) => c.querySelector('.tv-sc-pic').classList.contains('is-none'));
+    const pic = (c) => c.querySelector('.tv-sc-pic');
+    return cards.map((c) => [pic(c).classList.contains('is-none'), pic(c).getAttribute('data-tint') !== null, pic(c).getAttribute('data-tv') !== null]);
   },
 });
 Object.assign(scenarios, {

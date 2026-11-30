@@ -43,7 +43,7 @@
     button.mmRef = c.ref;
     button.setAttribute('type', 'button');
     button.setAttribute('data-f', '');
-    var pic = button.appendChild(element('span', 'tv-sc-pic'));
+    var pic = TV.rows.standIn(button.appendChild(element('span', 'tv-sc-pic')), c.title || '', c.kind === 'show');
     pic.appendChild(element('span', 'tv-sc-alt', c.title || ''));
     // Where the picture is missing, the title stands in its place, and is not said again under it.
     if (!c.poster) pic.classList.add('is-none');

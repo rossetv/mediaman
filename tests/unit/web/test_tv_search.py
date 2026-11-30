@@ -135,6 +135,7 @@ def test_back_comes_to_the_field_first_and_search_opens_again_on_the_last_words(
     assert out["other"] == ""
 
 
-def test_a_result_with_no_poster_or_a_broken_one_shows_its_title_once() -> None:
-    assert _run("noPicture") == [True, True, False]
+def test_a_result_with_no_poster_or_a_broken_one_shows_its_title_once_on_its_stand_in() -> None:
+    # Each card is readied to stand in in its title's tint, a show's with the show glyph.
+    assert _run("noPicture") == [[True, True, False], [True, True, True], [False, True, False]]
     assert style(".tv-sc-pic.is-none ~ .tv-sc-t", "tv-search.css")["visibility"] == "hidden"
