@@ -2578,6 +2578,8 @@
     }
     drawMarks();
     render();
+    // The credits are what the countdown to what follows hangs on: if it is still unknown, ask again.
+    if (nextPending) askNext();
   }
 
   function addMark(className, fromS, toS) {
@@ -3552,10 +3554,14 @@
       });
   }
 
-  /* What follows, asked for apart from the page that left it pending. Unanswered, it stays
-     unknown, and the end asks again. */
-  function askNext() {
+  /* What follows, asked for apart from the page that left it pending. A dropped request is asked
+     again after a short wait; unanswered for good, it stays unknown, and the end asks again. */
+  var NEXT_RETRY_MS = [2000, 8000];
+  var nextRetry;
+
+  function askNext(tried) {
     if (!nextPending) return;
+    clearTimeout(nextRetry);
     var mine = ++nextAsked;
     var key = item.rating_key;
     fetchPage(withNext(window.location.href, 'only'))
@@ -3563,7 +3569,14 @@
         if (mine !== nextAsked || item.rating_key !== key) return;
         takeNext(page.getElementById('player'));
       })
-      .catch(function () { /* still unknown */ });
+      .catch(function () {
+        if (mine !== nextAsked || item.rating_key !== key) return;
+        var n = tried || 0;
+        if (n >= NEXT_RETRY_MS.length) return;
+        nextRetry = setTimeout(function () {
+          if (mine === nextAsked && item.rating_key === key) askNext(n + 1);
+        }, NEXT_RETRY_MS[n]);
+      });
   }
 
   function takeNext(el) {

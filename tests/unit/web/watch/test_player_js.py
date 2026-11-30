@@ -4130,6 +4130,30 @@ def test_a_page_that_left_what_follows_pending_asks_for_it_alone_and_offers_it(
     assert (out["next"], out["waits"], out["card"]) == ("/watch/play/502", False, True)
 
 
+def test_what_follows_dropped_is_asked_again_after_2_s_then_after_8_s(pending_next, next_alone):
+    pages = {"/watch/play/1?next=only": next_alone}
+    out = run(pending_next, "next_pending_drop2", pages=pages)
+    assert out["first"] is False and out["next"] == "/watch/play/502"
+    assert out["asks"] == [2, 3]
+    out = run(pending_next, "next_pending_drop3", pages=pages)
+    assert out["next"] == "/watch/play/502"
+    # Not asked again before the longer wait is out.
+    assert out["asks"] == [3, 3, 4]
+
+
+def test_what_follows_dropped_for_good_is_not_asked_for_ever(pending_next, next_alone):
+    out = run(pending_next, "next_pending_drop4", pages={"/watch/play/1?next=only": next_alone})
+    assert out["next"] is None and out["asks"][1] == out["asks"][2]
+
+
+def test_what_follows_dropped_is_asked_again_when_the_credits_marker_arrives(
+    pending_next, next_alone
+):
+    pages = {"/watch/play/1?next=only": next_alone}
+    out = run(pending_next, "next_pending_drop1", pages=pages)
+    assert out["next"] == "/watch/play/502"
+
+
 def test_what_follows_left_unanswered_is_asked_again_at_the_end(pending_next, next_alone):
     out = run(pending_next, "next_pending_dropped", pages={"/found": next_alone})
     assert out == {"before": {"next": False, "card": False}, "card": True}

@@ -26,6 +26,7 @@ let audioOf = null;
 let browserOf = null;
 /* The other pages, there already as the player starts. */
 let firstPages = {};
+let dropNext = 0; // requests for what follows, alone, that fail before one is answered
 
 function decode(s) {
   return s.replace(/&#(\d+);/g, (m, n) => String.fromCharCode(+n))
@@ -439,6 +440,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
       return Promise.resolve({});
     }
     calls.push({ url: url, page: true });
+    if (dropNext > 0 && /next=only$/.test(url)) { dropNext--; return Promise.reject(new TypeError('Failed to fetch')); }
     /* The player asks a page with or without what follows it; one page answers both. */
     const answer = pages[url] || pages[url.replace(/[?&]next=\w+$/, '')] || { status: 404, html: '' };
     if (answer === 'offline') return Promise.reject(new TypeError('Failed to fetch'));
@@ -641,6 +643,20 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
 const settle = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r)); };
 
 /* The newest stream loads and plays its first frame. */
+async function nextAfterDrops(p, waits) {
+  await streamPlays(p, 0);
+  await settle();
+  const out = { first: !!p.q('[data-next-btn]'), asks: [] };
+  for (const ms of waits) {
+    p.tick(ms);
+    await settle();
+    out.asks.push(p.calls.filter((c) => c.page).length);
+  }
+  const btn = p.q('[data-next-btn]');
+  out.next = btn && btn.getAttribute('href');
+  return out;
+}
+
 async function streamPlays(p, pos) {
   await settle();
   const h = p.hlsList[p.hlsList.length - 1];
@@ -2921,6 +2937,14 @@ const scenarios = {
       card: !!p.q('[data-upnext]'),
     };
   },
+
+  /* As next_pending, the first requests dropped (the stream's credits marker asks too): it is
+     asked again after 2 s, then 8 s, and then no more. */
+  async next_pending_drop2(p) { return nextAfterDrops(p, [1900, 100]); },
+  async next_pending_drop3(p) { return nextAfterDrops(p, [2000, 7900, 100]); },
+  async next_pending_drop4(p) { return nextAfterDrops(p, [2000, 8000, 20000]); },
+  /* Only the page's own request dropped: the credits marker's asks again without the wait. */
+  async next_pending_drop1(p) { return nextAfterDrops(p, []); },
 
   /* As next_pending, the answer unreachable: the video's end asks again. */
   async next_pending_dropped(p) {
@@ -8506,6 +8530,7 @@ function introState(p) {
   audioOf = /(^|_)loud(_|$)/.test(name) ? countAudio : null;
   browserOf = BROWSERS[name.split('_')[0]] || null;
   if (/^next_pending/.test(name)) {
+    dropNext = +(/_drop(\d)/.exec(name) || [0, 0])[1];
     Object.entries(JSON.parse(process.env.PLAYER_PAGES || '{}')).forEach(([href, f]) => {
       firstPages[href] = { html: fs.readFileSync(f, 'utf8') };
     });
