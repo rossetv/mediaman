@@ -658,12 +658,15 @@
     } catch (e) { return null; }
   }
 
+  /* Who is watching is asked anew on a cold open, from the poll: a picker put back has no faces,
+     and a splash put back waits for a first screen that only a cold open puts up. */
+  function opensCold(name) { return name === 'who' || name === 'wait'; }
+
   function keepRoute() {
     if (!started) return;
     var route = [];
     for (var i = 0; i < levels.length; i++) if (!levels[i].layer) route.push({ name: levels[i].name, args: levels[i].args });
-    // Who is watching is asked anew on a cold open, from the poll: a picker put back has no faces.
-    if (!route.length || route[0].name === 'who') return;
+    if (!route.length || opensCold(route[0].name)) return;
     var top = topLevel(), at = top && !top.layer ? TV.focus.current() : null;
     var kept = { route: route, f: at ? TV.focus.place() : -1, at: Date.now() };
     if (at && at.mmCard && at.mmCard.ref) kept.ref = String(at.mmCard.ref);
@@ -688,8 +691,8 @@
   function start() {
     started = true;
     var route = restore && restore.route;
-    // A picker an older page kept opens cold, as keepRoute would have it: the poll decides it.
-    restore = restore && route[0].name !== 'who' && screens[route[0].name] ? restore : null;
+    // A picker or splash an older page kept opens cold, as keepRoute would have it: the poll decides it.
+    restore = restore && !opensCold(route[0].name) && screens[route[0].name] ? restore : null;
     if (restore) {
       for (var i = 0; i < route.length && screens[route[i].name]; i++) push(route[i].name, route[i].args, i ? 'still' : 'root');
       // Where the screen's content comes late, the focus lands again as it comes.

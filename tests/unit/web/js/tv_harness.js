@@ -658,6 +658,17 @@ const APP = {
     await t.step(50);
     return { before, up: t.up(), hidesTv: t.appDoc.documentElement.className, top: t.top(), focused: t.focused(), sent: t.sent.map((c) => c.path) };
   },
+  // The first poll in before the page has loaded: what shows until the app can open.
+  async pollBeforeParsed(home) {
+    const t = home === 'none' ? tv({ kept: 'tok', app: { script: '', omit: 'js/tv/home.js' } }) : app();
+    if (home === 'none') t.answers.poll = ready();
+    t.run({ late: true });
+    await t.step(50);
+    const before = { up: t.appDoc.getElementById('tva').className === 'tva on', said: t.says() };
+    t.parsed();
+    await t.step(0);
+    return { before, up: t.appDoc.getElementById('tva').className === 'tva on', said: t.says() };
+  },
   // A screen file that is missing leaves tv.js's idle screen as it is.
   async noHome() {
     const t = tv({ kept: 'tok', app: { script: '', omit: 'js/tv/home.js' } });
@@ -3866,6 +3877,66 @@ const PEOPLE = {
     const during = shows();
     await t.step(600);
     return { during, after: shows() };
+  },
+  // One person, nobody chosen, and mediaman failing to take them: what shows, and Try again.
+  async oneFails() {
+    const t = peopleApp({ who: [AMY], viewer: null });
+    const choose = t.answers.viewer;
+    t.answers.viewer = [500, { ok: false }];
+    t.run();
+    await t.step(100);
+    const screen = t.appDoc.getElementById('tva-screens');
+    const shown = {
+      top: t.top(), said: screen.textContent, focused: t.win.TV.focus.current().textContent,
+      toast: t.appDoc.getElementById('tvx-toast').textContent, asks: t.paths('app/home').length,
+    };
+    t.answers.viewer = choose;
+    t.key(OK);
+    await t.step(100);
+    return { shown, top: t.top(), chose: t.paths('viewer').map((c) => c.body), errors: t.errors };
+  },
+  // Back on the profile error asks to leave, as on Home and the picker.
+  async unpickedBack() {
+    const t = peopleApp({ who: [AMY], viewer: null });
+    t.answers.viewer = [500, { ok: false }];
+    t.run();
+    await t.step(100);
+    const top = t.top();
+    t.key(BACK);
+    await t.step(150);
+    const dialog = t.appDoc.querySelector('.tvx-dlg');
+    return { top, dialog: dialog && dialog.textContent };
+  },
+  // Try again pressed while another choice of the one person is still asked, which then fails.
+  async unpickedOverlap() {
+    const t = peopleApp({ who: [AMY], viewer: null });
+    t.answers.viewer = [500, { ok: false }];
+    t.run();
+    await t.step(100);
+    t.answers.viewer = () => [500, { ok: false }, null, 400];
+    t.win.TV.people.gone();
+    await t.step(50);
+    t.key(OK);
+    await t.step(20);
+    const during = t.top();
+    await t.step(600);
+    return { during, top: t.top(), focused: (t.win.TV.focus.current() || {}).textContent || null, errors: t.errors };
+  },
+  // A reload within a minute while the splash waited for the first screen: a cold open.
+  async waitReload(who) {
+    const t = peopleApp({ who: who === 'one' ? [AMY] : [AMY, BOB], viewer: who === 'one' ? null : AMY });
+    t.store['mm-tv-route'] = JSON.stringify({ route: [{ name: 'wait', args: {} }], f: -1, at: 1e12 - 1000 });
+    t.run();
+    await t.step(100);
+    return { top: t.top(), errors: t.errors };
+  },
+  // A reload within a minute of that failure: the one person is chosen again, not the failure shown.
+  async unpickedReload() {
+    const t = peopleApp({ who: [AMY], viewer: null });
+    t.store['mm-tv-route'] = JSON.stringify({ route: [{ name: 'unpicked', args: {} }], f: -1, at: 1e12 - 1000 });
+    t.run();
+    await t.step(100);
+    return { top: t.top(), chose: t.paths('viewer').map((c) => c.body), errors: t.errors };
   },
   // A TV that went straight to Home last time asks for Home as it first polls, and once.
   async early(hinted) {

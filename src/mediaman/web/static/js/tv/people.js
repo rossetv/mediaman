@@ -27,11 +27,13 @@
   var known = null;          // the last answer of `me`: the people with their ids
   var waiting = false;       // a cold open came before the first poll was taken in
   var fixing = false;        // a person who left is being replaced
+  var queued = null;         // what to draw, asked for while that was under way, should it fail
   var whoEl = null;          // the picker, while it is up
   var whoCold = false;       // the picker came up on a cold open, not from Settings or a removal
   var opened = false;        // the app has opened on this page
   var played = false;        // a film played on this page before the app opened
   var watching = null;       // the name of who was watching, as last known
+  var unpicked = false;      // choosing the one person here has just failed
 
   function stored(key) {
     try { return localStorage.getItem(key); } catch (e) { return null; }
@@ -111,19 +113,20 @@
     node.setAttribute('aria-label', now ? 'Watching as ' + now.name + '. Switch person or settings' : 'Who is watching');
   }
 
-  /* Watch as `person`; `then` runs once the server has it, `after` whatever came of it, told whether it went. */
+  /* Watch as `person`; `then` runs once the server has it, `after` whatever came of it, told whether
+     it went, and returns true where it has told of a failure itself. */
   function choose(person, then, after) {
     // Home asked for ahead was asked as whoever watched before.
     TV.api.forget();
     TV.api.post('viewer', { user_id: person.id }, function (status, got) {
       var went = status === 200 && Boolean(got.people);
-      if (after) after(went);
+      var told = after ? after(went) : false;
       if (went) {
         known = got;
         store(WHO, String(person.id));
         paintMe();
         if (then) then();
-      } else if (status !== 409) {
+      } else if (status !== 409 && !told) {
         // A 409 brings the picker back by itself, through gone().
         TV.toast('Couldn’t switch to ' + person.name + '. Try again.');
       }
@@ -209,11 +212,33 @@
       return;
     }
     // Home asked for with nobody chosen would be refused: the one person is chosen first.
-    if (count === 1 && !seen.viewer) {
-      if (TV.screen.top() !== 'wait') TV.screen.root('wait');
-      replace(home);
-    } else home();
+    if (count === 1 && !seen.viewer) pickOne();
+    else home();
   }
+  function pickOne() {
+    if (TV.screen.top() !== 'wait') TV.screen.root('wait');
+    replace(function () {
+      if (viewer()) { home(); return; }
+      unpicked = true;
+      TV.screen.root('unpicked');
+    });
+  }
+
+  /* The one person here could not be chosen: Home, asked for with nobody chosen, would be refused. */
+  TV.screen.add('unpicked', {
+    alone: true,
+    draw: function (el) {
+      // Put back by a reload, it was no failure of this page's: the choice is made again.
+      if (!unpicked) { setTimeout(TV.safe(pickOne), 0); return; }
+      unpicked = false;
+      var name = people().length ? people()[0].name : (seen && seen.people && seen.people[0]) || '';
+      var msg = el.appendChild(element('div', 'tvp-who')).appendChild(element('div', 'tvh-msg'));
+      msg.appendChild(element('h2', '', name ? name + '’s profile didn’t open' : 'Your profile didn’t open'));
+      msg.appendChild(element('p', '', 'mediaman couldn’t open it just now. Try again in a moment.'));
+      var row = TV.focus.row(msg.appendChild(element('div', 'tvh-btns')));
+      TV.focus.to(row.appendChild(button('tvh-btn', 'Try again', pickOne)));
+    },
+  });
   function home() {
     TV.screen.root('home');
     // The empty picker that waited for the poll left the focus in the top bar.
@@ -229,11 +254,18 @@
   /* The chosen person is no longer one of this TV's: the picker again, or the one person left,
      chosen. `orElse` draws what is to show where neither came of it. */
   function replace(orElse) {
-    if (fixing) return;
+    // One asked for meanwhile is not made twice: where this one comes to nothing, its `orElse` draws.
+    if (fixing) { if (orElse) queued = orElse; return; }
     fixing = true;
     var was = watching;
+    var settle = function () {
+      fixing = false;
+      var also = queued;
+      queued = null;
+      return orElse || also;
+    };
     me(function (got) {
-      if (!got) { fixing = false; if (orElse) orElse(); return; }
+      if (!got) { var failed = settle(); if (failed) failed(); return; }
       // Who left is told, and who watches now, where the TV moved on by itself.
       var said = was ? '<b>' + TV.esc(was) + '</b> is no longer on this TV.' : '';
       if (got.people.length === 1) {
@@ -242,18 +274,20 @@
           if (orElse) orElse(); else TV.screen.root('home');
           if (said && next.name !== was) TV.toast(said + ' <b>' + TV.esc(next.name) + '</b> is watching now.', true);
         }, function (went) {
-          fixing = false;
-          if (!went && orElse) orElse();
+          var failed = settle();
+          if (went || !failed) return false;
+          failed();
+          return true;
         });
         return;
       }
-      fixing = false;
+      var none = settle();
       paintMe();
       if (got.people.length > 1) {
         if (TV.screen.top() === 'who') fillWho(whoEl, got.people);
         else TV.screen.root('who', {});
         if (said) TV.toast(said, true);
-      } else if (orElse) orElse();
+      } else if (none) none();
     });
   }
 
