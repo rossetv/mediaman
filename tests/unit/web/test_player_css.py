@@ -58,6 +58,13 @@ def test_a_card_that_takes_the_focus_by_itself_shows_no_ring_but_its_buttons_kee
     assert ".player-pill:focus-visible::before { outline: 2px" in re.sub(r"\s+", " ", css)
 
 
+def test_the_quality_menu_is_wide_enough_for_a_rows_reason_on_one_line() -> None:
+    # Absolutely placed in a narrow wrap, a menu with no width shrinks to its minimum and wraps word by word.
+    css = _text("_player.css")
+    width = _rule(css, ".player-menu[data-quality-menu]")
+    assert re.search(r"(?<![\w-])width:\s*min\(340px,\s*calc\(100vw - 72px\)\)", width)
+
+
 def _luminance(level: float) -> float:
     c = level / 255
     return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4

@@ -550,6 +550,8 @@
 .player-menu-rule { flex: none; height: 1px; margin: 6px 12px; background: var(--hair-strong); }
 
 .player-menu--wide { width: 340px; }
+/* Wide enough for a row's reason to stand on one line; on a phone from the left margin to the pill's edge. */
+.player-menu[data-quality-menu] { width: min(340px, calc(100vw - 72px)); }
 .player-chapter-name { max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
 .player-chapters .player-pill { gap: 8px; }
 
