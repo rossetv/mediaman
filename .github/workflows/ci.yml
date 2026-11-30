@@ -62,6 +62,49 @@ jobs:
         # reading must pin it so it can't drift between workers.
         run: pytest -q --cov=mediaman --cov-report=term-missing --maxfail=10 -n auto
 
+  e2e:
+    name: Browser tests (/tv)
+    runs-on: ubuntu-latest
+    # /tv in Chromium and WebKit against the app with fakes for Plex, Radarr and TMDB. Its own
+    # job, so the unit Tests job neither installs browsers nor waits for them.
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          pip install --require-hashes -r requirements.lock
+          pip install -e ".[dev,e2e]"
+
+      - name: Playwright version
+        id: playwright
+        run: echo "version=$(python -c 'import importlib.metadata as m; print(m.version("playwright"))')" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        id: browsers
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+
+      - name: Install browsers
+        if: steps.browsers.outputs.cache-hit != 'true'
+        run: playwright install --with-deps chromium webkit
+
+      - name: Install browsers' system libraries
+        # The cache holds the browsers, not the packages they need from the runner.
+        if: steps.browsers.outputs.cache-hit == 'true'
+        run: playwright install-deps chromium webkit
+
+      - name: Run browser tests
+        run: pytest -m e2e tests/e2e
+
   lint:
     name: Lint (ruff)
     runs-on: ubuntu-latest
@@ -238,7 +281,7 @@ jobs:
     name: Build (${{ matrix.platform.arch }})
     # Gate the image build on every check-job, not just tests. A lint or
     # bandit regression is not an excuse to ship.
-    needs: [tests, lint, typecheck, security-scan, dependency-audit, lock-up-to-date]
+    needs: [tests, e2e, lint, typecheck, security-scan, dependency-audit, lock-up-to-date]
     runs-on: ${{ matrix.platform.runner }}
     strategy:
       fail-fast: false

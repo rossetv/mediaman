@@ -5,11 +5,15 @@ from __future__ import annotations
 import io
 import logging
 import logging.config
+import os
+import subprocess
+import sys
 import threading
-import time
+from pathlib import Path
 
 import pytest
 
+from mediaman.core import scrub_filter
 from mediaman.core.scrub_filter import AccessLogFilter, ScrubFilter, install_root_filter
 
 
@@ -25,6 +29,19 @@ def _make_record(msg: str, args: tuple | None = None) -> logging.LogRecord:
         exc_info=None,
     )
     return record
+
+
+# Prints how long AccessLogFilter takes on the request target it reads from stdin.
+_TIME_REDACTION = """
+import logging, sys, time
+from mediaman.core.scrub_filter import AccessLogFilter
+record = logging.LogRecord("t", logging.INFO, "", 0, "%s", (sys.stdin.read(),), None)
+start = time.perf_counter()
+AccessLogFilter().filter(record)
+print(time.perf_counter() - start)
+"""
+# The source tree this test imports, so the child process times the same code.
+_SRC = str(Path(scrub_filter.__file__).parents[2])
 
 
 class TestScrubFilterRedaction:
@@ -519,10 +536,19 @@ class TestServerLogs:
         ],
     )
     def test_access_log_redaction_is_fast_on_a_huge_target(self, target) -> None:
-        record = _make_record("%s", args=(target,))
-        start = time.perf_counter()
-        AccessLogFilter().filter(record)
-        assert time.perf_counter() - start < 0.5
+        # In a process of its own: a regex holds the GIL, so only a kill can end a runaway
+        # one. Linear work takes milliseconds here, a quadratic pattern seconds and a
+        # backtracking one hours; the kill only stops a runaway one hanging the run.
+        timed = subprocess.run(
+            [sys.executable, "-c", _TIME_REDACTION],
+            input=target,
+            env={**os.environ, "PYTHONPATH": _SRC},
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=True,
+        )
+        assert float(timed.stdout) < 1
 
     def test_cast_ticket_is_scrubbed_from_any_line(self, server_logs) -> None:
         ticket = "Abc-123_" * 5 + "xyz"
