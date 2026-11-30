@@ -11,10 +11,12 @@ from fastapi.testclient import TestClient
 
 from mediaman.db import set_connection
 from mediaman.main import create_app
+from tests.helpers.assets import loaded_files
 from tests.helpers.factories import insert_media_item, insert_scheduled_action, insert_settings
 
 _CSS = Path(__file__).resolve().parents[4] / "src/mediaman/web/static/css/_watch_space.css"
-_OF_IT = ("space-meter", "data-space-open", 'id="space"', "watch/space.js", "_watch_space.css")
+_OF_IT = ("space-meter", "data-space-open", 'id="space"')
+_ITS_FILES = {"js/watch/space.js", "css/_watch_space.css"}
 
 
 @pytest.fixture
@@ -48,6 +50,7 @@ def test_an_admin_s_page_has_the_one_meter_and_one_panel(app, authed_client, con
     html = _page(authed_client(app, conn), path)
 
     assert all(part in html for part in _OF_IT)
+    assert set(loaded_files(html)) >= _ITS_FILES
     meters = re.findall(r'<button[^>]*class="space-meter[^"]*"', html)
     assert len(meters) == 1
     assert html.count('id="space"') == 1
@@ -75,6 +78,7 @@ def test_a_viewer_s_page_has_no_meter_panel_script_or_size(app, viewer_client, c
 
     for part in (*_OF_IT, "/api/dashboard", "secret-folder", "4.7 GB"):
         assert part not in html
+    assert _ITS_FILES.isdisjoint(loaded_files(html))
 
 
 @pytest.mark.parametrize(
