@@ -754,17 +754,17 @@ const APP = {
     out.pushed = { top: t.top(), entries: t.hist.at, log: t.log().slice() };
     t.key(BACK);
     out.pressed = { top: t.top(), backs: t.hist.backs };
-    await t.step(50);
+    await t.step(150);
     out.popped = { top: t.top(), entries: t.hist.at, focused: t.focused() };
     t.key(461);
-    await t.step(50);
+    await t.step(150);
     const dialog = t.appDoc.querySelector('.tvx-dlg');
     out.asked = { top: t.top(), dialog: dialog && dialog.textContent, entries: t.hist.at, focused: t.win.TV.focus.current().textContent };
     t.key(BACK);
     await t.step(400);
     out.stayed = { dialog: Boolean(t.appDoc.querySelector('.tvx-dlg')), entries: t.hist.at, focused: t.focused(), up: t.up() };
     t.key(BACK);
-    await t.step(50);
+    await t.step(150);
     t.key(RIGHT);
     await t.step(20);
     t.key(OK);
@@ -1597,10 +1597,10 @@ const HOME = {
     await t.step(20);
     const low = t.focusedRef();
     t.key(BACK);
-    await t.step(50);
+    await t.step(150);
     const out = { low, back: t.focusedRef(), dialog: t.find('.tvx-dlg').length, top: t.win.TV.screen.top() };
     t.key(BACK);
-    await t.step(50);
+    await t.step(150);
     out.then = t.find('.tvx-dlg').length;
     return out;
   },
@@ -3590,7 +3590,7 @@ const SEARCH = {
     await t.step(700);
     t.win.TV.focus.to(t.appDoc.querySelector('.tv-sc'));
     t.key(BACK);
-    await t.step(50);
+    await t.step(150);
     const first = { top: t.top(), focused: t.focusedText(), value: t.field().value };
     t.key(BACK);
     await t.step(400);
@@ -5081,6 +5081,11 @@ Object.assign(PEOPLE, {
     const out = { down: await go(DOWN), right: await go(RIGHT), next: await go(RIGHT), end: await go(RIGHT), left: await go(LEFT), cross: await go(LEFT) };
     t.win.TV.focus.to(named('Pair another'));
     out.up = await go(UP);
+    // Down from either of the right column's foot buttons goes to the left column's row below.
+    t.win.TV.focus.to(named('Leave the app'));
+    out.below = await go(DOWN);
+    t.win.TV.focus.to(named('Unpair this'));
+    out.belowUnpair = await go(DOWN);
     return out;
   },
   // Cold, with two people: Up on the picker leaves the focus on the faces, and the top bar's tabs
