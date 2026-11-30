@@ -95,8 +95,15 @@ def login_page(request: Request, out: str = Query(default="")) -> HTMLResponse:
 
 
 def _offers_keep() -> bool:
-    """Whether the sign-in page shows Keep me signed in: not when the admin turned it off."""
-    return keep_signed_in(get_db()) != "off"
+    """Whether the sign-in page shows Keep me signed in: not when the admin turned it off.
+
+    A failed read of the setting shows the box, as the default does, rather than no sign-in page.
+    """
+    try:
+        return keep_signed_in(get_db()) != "off"
+    except sqlite3.Error:
+        logger.warning("login.keep_setting_unreadable", exc_info=True)
+        return True
 
 
 def _render_rate_limited(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -90,12 +91,27 @@ def test_a_sign_in_kept_on_the_same_network_only_still_lasts_thirty_days(conn, c
     assert _use(conn, token) == "alice"
 
 
-def test_choosing_the_same_network_binds_a_kept_sign_in_to_the_next_network_it_uses(conn, clock):
+def test_choosing_the_same_network_refuses_a_kept_sign_in_first_used_from_another(conn, clock):
     token = _kept(conn)
     _choose(conn, "same_network")
     clock(minutes=5)
-    assert _use(conn, token, ip=_MOBILE) == "alice"
-    assert _use(conn, token, ip=_HOME) is None
+    assert _use(conn, token, ip=_MOBILE) is None
+
+
+def test_choosing_the_same_network_keeps_a_kept_sign_in_on_the_network_it_began_on(conn, clock):
+    token = _kept(conn)
+    _choose(conn, "same_network")
+    clock(minutes=5)
+    assert _use(conn, token, ip="198.51.100.99") == "alice"
+    assert _use(conn, token, ip=_MOBILE) is None
+
+
+def test_choosing_the_same_network_ends_a_kept_sign_in_whose_network_is_unknown(conn, clock):
+    token = _kept(conn)
+    conn.execute("UPDATE admin_sessions SET issued_ip = ''")
+    conn.commit()
+    _choose(conn, "same_network")
+    assert _use(conn, token) is None
 
 
 def test_choosing_any_network_again_lets_a_bound_kept_sign_in_roam(conn, clock):
@@ -105,6 +121,16 @@ def test_choosing_any_network_again_lets_a_bound_kept_sign_in_roam(conn, clock):
     clock(minutes=5)
     assert _use(conn, token) == "alice"
     assert _use(conn, token, ip=_MOBILE) == "alice"
+
+
+def test_choosing_any_network_again_lets_a_bound_kept_sign_in_roam_from_its_first_use(conn, clock):
+    token = _kept(conn)
+    _choose(conn, "same_network")
+    assert _use(conn, token) == "alice"
+    _choose(conn, "anywhere")
+    clock(minutes=5)
+    assert _use(conn, token, ip=_MOBILE) == "alice"
+    assert _use(conn, token) == "alice"
 
 
 def test_strict_mode_binds_a_kept_sign_in_whatever_the_choice(conn, clock, monkeypatch):
@@ -117,7 +143,7 @@ def test_strict_mode_binds_a_kept_sign_in_whatever_the_choice(conn, clock, monke
 # Off
 
 
-def test_turning_it_off_ends_a_kept_sign_in_idle_for_a_day(conn, clock):
+def test_turning_it_off_ends_an_unused_kept_sign_in_a_day_after_it_began(conn, clock):
     token = _kept(conn)
     _choose(conn, "off")
     clock(hours=24, seconds=1)
@@ -129,9 +155,9 @@ def test_turning_it_off_ends_a_kept_sign_in_a_day_after_it_began_however_used(co
     clock(hours=20)
     assert _use(conn, token, ip=_MOBILE) == "alice"
     _choose(conn, "off")
-    assert _use(conn, token, ip=_MOBILE) == "alice"
+    assert _use(conn, token) == "alice"
     clock(hours=4, seconds=1)
-    assert _use(conn, token, ip=_MOBILE) is None
+    assert _use(conn, token) is None
 
 
 def test_turning_it_off_takes_a_day_old_kept_sign_in_off_the_devices_list_and_sweeps_it(
@@ -190,6 +216,17 @@ def test_a_ticked_box_from_a_page_left_open_counts_for_nothing_once_it_is_off(cl
     assert resp.status_code == 302
     assert "max-age=86400" in resp.headers["set-cookie"].lower()
     assert conn.execute("SELECT remembered FROM admin_sessions").fetchone()[0] == 0
+
+
+def test_the_sign_in_page_shows_the_box_when_the_setting_cannot_be_read(client, caplog):
+    with patch(
+        "mediaman.web.routes.auth.keep_signed_in",
+        side_effect=sqlite3.OperationalError("database is locked"),
+    ):
+        resp = client.get("/login")
+    assert resp.status_code == 200
+    assert _BOX in resp.text
+    assert "login.keep_setting_unreadable" in caplog.text
 
 
 # The setting
