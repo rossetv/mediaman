@@ -47,6 +47,10 @@ router = APIRouter()
 _LIMITER = RateLimiter(max_attempts=60, window_seconds=60, key="actor")
 
 _LIMIT = 200
+
+# A card poster at twice its widest drawing, 170 CSS px in a touch screen's row, snapped up
+# to a poster width.
+_CARD_WIDTH = 360
 # A file Plex does not list by then is not one the library will hold.
 _LISTED_WITHIN = timedelta(days=2)
 # Where nothing says when its file came.
@@ -283,7 +287,7 @@ class _Row:
                 kind="movie" if kind == "movie" else "show",
                 title=title.title,
                 year=title.year,
-                poster_url=poster_url(key),
+                poster_url=f"{poster_url(key)}?w={_CARD_WIDTH}",
                 rating=None,
                 library_ref=ref,
                 download_state=None,

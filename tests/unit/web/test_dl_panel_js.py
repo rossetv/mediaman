@@ -101,6 +101,23 @@ def test_before_its_answer_the_panel_draws_what_the_pill_knows_of_the_reader_s_o
     ]
 
 
+def test_the_panel_draws_the_small_poster_and_the_same_one_once_its_own_answer_is_in() -> None:
+    out = _run("small")
+    assert out["before"] == ["/api/poster/9?w=100"]
+    assert out["after"][0] == out["before"][0]
+
+
+def test_a_download_with_no_small_poster_is_drawn_with_its_poster() -> None:
+    assert _run("small")["after"][1:] == [
+        "/api/watch/img/tmdb/w185/5.jpg",
+        "/api/watch/img/tmdb/w342/6.jpg",
+    ]
+
+
+def test_the_abandon_question_is_given_the_small_poster() -> None:
+    assert _run("small")["abandon"] == "/api/watch/img/tmdb/w185/5.jpg"
+
+
 def test_an_address_or_picture_off_this_site_is_never_used() -> None:
     rows = [r for g in _run("admin")["groups"] for r in g["rows"]]
     t5 = next(r for r in rows if r["top"] == "T5")
