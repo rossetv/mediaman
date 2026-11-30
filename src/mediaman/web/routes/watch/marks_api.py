@@ -107,7 +107,12 @@ def _targets(
     targets: list[MarkTarget] = []
     numbers: dict[int, set[int]] = {}
     for season in show.seasons:
-        episodes = plex.get_season_episodes(season.rating_key)
+        # get_show has read the last season already.
+        episodes = (
+            show.last_episodes
+            if season is show.seasons[-1] and show.last_episodes is not None
+            else plex.get_season_episodes(season.rating_key)
+        )
         targets += _season_targets(episodes, season.rating_key, key)
         if season.index > 0 and episodes:
             numbers.setdefault(season.index, set()).update(e.index for e in episodes)

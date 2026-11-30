@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -281,6 +282,23 @@ class TestLibraryShow:
         assert body["play"]["label"] == "Play S1 · E2"
         assert "/watch/play/512" in body["play"]["href"]
         assert (body["overview"], body["genres"]) == ("A coast.", ["Comedy"])
+
+    def test_the_last_season_is_not_read_again_for_the_next_episode(
+        self, viewer, library, tmdb, plex, monkeypatch
+    ):
+        show = plex.shows["500"]
+        monkeypatch.setitem(plex.shows, "500", replace(show, last_episodes=plex.episodes["501"]))
+        read: list[str] = []
+        real = plex.get_season_episodes
+        monkeypatch.setattr(
+            plex, "get_season_episodes", lambda key: (read.append(key), real(key))[1]
+        )
+        _play(library, "511", item="501", show="500", position=2990.0, duration=3000.0)
+
+        body = _preview(viewer, "show-500").json()
+
+        assert "/watch/play/512" in body["play"]["href"]
+        assert read == []
 
     def test_the_next_episode_is_the_one_after_those_a_mark_covers(
         self, viewer, library, tmdb, plex
