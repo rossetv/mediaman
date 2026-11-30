@@ -88,14 +88,20 @@ def test_a_hero_with_no_picture_keeps_no_room_for_one_on_a_phone() -> None:
 
 
 def test_a_hero_with_no_picture_shows_its_glyph_above_the_title_on_a_phone() -> None:
-    glyph = style(".share-page .share-hero > .watch-banner__blank::before", "_share.css", "(max-width: 699.98px)")
+    glyph = style(
+        ".share-page .share-hero > .watch-banner__blank::before",
+        "_share.css",
+        "(max-width: 699.98px)",
+    )
     # The banner's own rule drops the glyph under 600 wide; this one, more specific, keeps it.
     assert glyph["content"] == '""'
     assert glyph["left"] == "50%"
     # In the room --top keeps above the title, below the bar.
     assert px(glyph["top"]) >= 64
     assert px(glyph["top"]) + px(glyph["width"]) <= 176
-    tint = style(".share-page .share-hero > .watch-banner__blank", "_share.css", "(max-width: 699.98px)")
+    tint = style(
+        ".share-page .share-hero > .watch-banner__blank", "_share.css", "(max-width: 699.98px)"
+    )
     assert "var(--tint)" in tint["background"]
 
 
