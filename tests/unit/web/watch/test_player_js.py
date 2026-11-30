@@ -324,6 +324,19 @@ def test_the_notice_that_the_original_was_converted_is_marked_for_the_foot_of_th
     assert out["toasts"][0]["classes"] == ["player-notice"]
 
 
+def test_an_original_that_plays_as_it_is_says_so_on_its_row_and_at_the_foot_of_the_menu(markup):
+    out = run(markup, "original_row_direct", plays="plain", saved={"mediaman.watch.quality": None})
+    assert out["sub"] == ["Direct Play · 1080p · no conversion"]
+    assert out["notes"] == ["Original plays the file as stored, so the server does no conversion."]
+
+
+@pytest.mark.parametrize("why", ["start_failed", "image_subtitles"])
+def test_an_original_the_server_converted_is_not_said_to_play_as_it_is(markup, why):
+    out = run(markup, "original_row_direct", plays=why, saved={"mediaman.watch.quality": None})
+    assert out["sub"] == []
+    assert not any("does no conversion" in note for note in out["notes"])
+
+
 def test_a_conversion_the_server_made_is_said_once_though_no_original_is_listed(markup):
     out = run(markup, "original_dropped_by_server", saved={"mediaman.watch.quality": None})
     assert len(out["starts"]) == 2

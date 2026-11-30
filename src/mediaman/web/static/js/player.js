@@ -202,6 +202,7 @@
     quiet: 'It’s back, but hasn’t said what it plays. If it does within 10 minutes, it carries on by itself.',
   };
   var NOTE_QUALITY = 'Original sends the picture as it is where the TV can play it, else converts it. Converted is smoother on weak Wi-Fi, up to 1080p. Changing quality restarts the picture where you are.';
+  var NOTE_STORED = 'Original plays the file as stored, so the server does no conversion.';
   var NOTE_NO_ORIGINAL = 'Original isn’t available for this file.';
   /* Why the server offers no Original, by what it said, where it said. */
   var NOTES_WHY = {
@@ -658,6 +659,11 @@
   /* A row in one line: "1080p · 8 Mbps". */
   function rowText(row) { return row.label + (row.detail ? ' · ' + row.detail : ''); }
 
+  /* Whether the Original listed is what plays as it is: nothing says it is converted or failed here. */
+  function playsAsStored() {
+    return !cannotWhy && !originalWhy && offered !== false && rows.some(function (r) { return r.kind === 'original'; });
+  }
+
   function buildQualityMenu() {
     var hadFocus = els.qualityMenu.contains(document.activeElement);
     els.qualityMenu.textContent = '';
@@ -672,9 +678,11 @@
       var btn = menuRow(row.label, row.detail);
       if (cannotWhy) btn.setAttribute('aria-disabled', 'true');
       else btn.setAttribute('data-quality', row.id);
-      if (why) {
+      var direct = row.kind === 'original' && playsAsStored() && row.height;
+      if (why || direct) {
         btn.classList.add('player-menu-item--two');
-        addSpan(btn.querySelector('.player-menu-main'), 'player-menu-why', why);
+        addSpan(btn.querySelector('.player-menu-main'), why ? 'player-menu-why' : 'player-menu-sub',
+          why || 'Direct Play · ' + (row.height >= 2160 ? '4K' : row.height >= 720 ? row.height + 'p' : 'SD') + ' · no conversion');
       }
       list.appendChild(btn);
     });
@@ -682,6 +690,7 @@
     else if (away) addNote(els.qualityMenu, NOTE_QUALITY);
     else if (rows.length && !rows.some(function (r) { return r.kind === 'original'; })) addNote(els.qualityMenu, NOTES_WHY[originalWhy] || NOTE_NO_ORIGINAL);
     else if (KEPT_WHY[originalWhy] && NOTES_WHY[originalWhy]) addNote(els.qualityMenu, NOTES_WHY[originalWhy]);
+    else if (playsAsStored()) addNote(els.qualityMenu, NOTE_STORED);
     if (showHref) addAutoplayRow();
     showQuality();
     fadeEnds(list);
