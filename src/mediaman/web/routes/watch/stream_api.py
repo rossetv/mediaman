@@ -79,7 +79,12 @@ from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.auth.session_store import session_idle_ended
 from mediaman.web.repository import track_choices
-from mediaman.web.repository.watch_progress import get_progress, save_progress
+from mediaman.web.repository.watch_progress import (
+    CREDIT_SECONDS,
+    WATCHED_FRACTION,
+    get_progress,
+    save_progress,
+)
 from mediaman.web.responses import respond_err, respond_ok
 
 logger = logging.getLogger(__name__)
@@ -94,6 +99,8 @@ _PLAYED_SLACK_SECONDS = 30.0
 
 # A place this close to the saved one is the same place; a save is rounded and the video may snap.
 _SAME_PLACE_SECONDS = 0.5
+# How far short of the watched mark, or of a play's credit, a guessed place stops.
+_SHORT_OF_MARK_SECONDS = 1.0
 # Final credits marked no further into the title than this share of it are taken as a wrong marker.
 _CREDITS_AFTER_FRACTION = 0.7
 
@@ -924,7 +931,25 @@ def _save(stream: StreamInfo, username: str, position_s: float, played_s: float)
     return watched
 
 
-def save_tv_place(username: str, stream: StreamInfo, position_s: float, played_s: float) -> None:
+def save_tv_place(
+    username: str, stream: StreamInfo, position_s: float, played_s: float, finished: bool
+) -> None:
+    """Save where a TV read to; short of the title's last segment, that guess neither marks
+    it watched nor counts as a play."""
+    if not finished:
+        duration = stream.info.get("duration_s") or 0.0
+        if duration > 0:
+            mark = WATCHED_FRACTION * duration
+            credits_s = stream.info.get("credits_s")
+            if credits_s is not None:
+                mark = min(mark, credits_s)
+            position_s = min(
+                position_s, max(mark - _SHORT_OF_MARK_SECONDS, stream.saved_position_s or 0.0)
+            )
+        credit = (
+            min(CREDIT_SECONDS, WATCHED_FRACTION * duration) if duration > 0 else CREDIT_SECONDS
+        )
+        played_s = min(played_s, credit - _SHORT_OF_MARK_SECONDS)
     try:
         _save(stream, username, position_s, played_s)
     except sqlite3.Error:

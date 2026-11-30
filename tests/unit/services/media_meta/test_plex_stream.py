@@ -3072,12 +3072,13 @@ def test_a_levelled_originals_room_is_held_until_its_segment_is_sent(levelling, 
 
 
 @pytest.fixture
-def estimates(manager, monkeypatch) -> list[tuple[str, str, float, float]]:
-    """The places the manager saves by itself, as (user, item, place, played)."""
-    saved: list[tuple[str, str, float, float]] = []
+def estimates(manager, monkeypatch) -> list[tuple[str, str, float, float, bool]]:
+    """The places the manager saves by itself, as (user, item, place, played, whether the TV
+    read the last segment)."""
+    saved: list[tuple[str, str, float, float, bool]] = []
 
-    def save(user, stream, position_s, played_s):
-        saved.append((user, stream.rating_key, position_s, played_s))
+    def save(user, stream, position_s, played_s, finished):
+        saved.append((user, stream.rating_key, position_s, played_s, finished))
 
     monkeypatch.setattr(manager, "_place_saver", save)
     return saved
@@ -3093,29 +3094,65 @@ def _tv_reads(manager: StreamManager, stream_id: str, *names: str) -> None:
             manager.release_read(read)
 
 
-def test_a_tv_s_stream_reaped_with_no_save_since_keeps_the_place_it_read_to(
-    manager, clock, estimates
-):
-    stream_id = _start(manager, tv=plex_stream.TvTracks())
-    manager.note_saved("alice", manager.get(stream_id, "alice"), 2.0, 2.0)
-    clock.now += 120
-    _tv_reads(manager, stream_id, "00001.ts", "00000.ts")
-    clock.now += plex_stream.TV_IDLE_TIMEOUT_SECONDS + 1
+def _ten_second_segments(count: int) -> str:
+    return (
+        "#EXTM3U\n#EXT-X-TARGETDURATION:10\n"
+        + "".join(f"#EXTINF:10.0,\n{n:05d}.ts\n" for n in range(count))
+        + "#EXT-X-ENDLIST\n"
+    )
 
+
+def _tv_read_after_a_save(
+    manager: StreamManager, plex, clock, saved_s: float, wall_s: float, *names: str
+) -> None:
+    """A TV's stream whose page saved at *saved_s*, then *wall_s* later the TV read *names*,
+    and was reaped."""
+    plex.child_playlist = _ten_second_segments(100)
+    stream_id = _start(manager, tv=plex_stream.TvTracks())
+    manager.note_saved("alice", manager.get(stream_id, "alice"), saved_s, saved_s)
+    clock.now += wall_s
+    _tv_reads(manager, stream_id, *names)
+    clock.now += plex_stream.TV_IDLE_TIMEOUT_SECONDS + 1
     assert manager.reap() == 1
 
-    # The read furthest on ends 8 + 3.5 seconds in, whatever order the reads came in.
-    assert estimates == [("alice", "123", 11.5, 11.5)]
+
+def test_a_tv_s_place_is_a_buffer_short_of_its_last_read_and_a_seek_back_lowers_it(
+    manager, plex, clock, estimates
+):
+    _tv_read_after_a_save(manager, plex, clock, 0.0, 1000, "00050.ts", "00010.ts")
+
+    # The last read starts 100 seconds in, and the TV may hold 30 of them ahead.
+    assert estimates == [("alice", "123", 70.0, 70.0, False)]
+
+
+def test_a_tv_s_place_goes_no_further_than_the_time_since_the_last_save(
+    manager, plex, clock, estimates
+):
+    _tv_read_after_a_save(manager, plex, clock, 10.0, 100, "00050.ts")
+
+    assert estimates == [("alice", "123", 110.0, 110.0, False)]
+
+
+def test_a_tv_s_place_is_never_behind_the_last_save(manager, plex, clock, estimates):
+    _tv_read_after_a_save(manager, plex, clock, 400.0, 1000, "00010.ts")
+
+    assert estimates == [("alice", "123", 400.0, 400.0, False)]
+
+
+def test_a_tv_that_read_the_title_s_last_segment_is_said_to_have(manager, plex, clock, estimates):
+    _tv_read_after_a_save(manager, plex, clock, 0.0, 2000, "00099.ts")
+
+    assert estimates == [("alice", "123", 960.0, 960.0, True)]
 
 
 def test_an_ended_stream_a_tv_read_is_saved_as_a_reaped_one(manager, clock, estimates):
     stream_id = _start(manager)
     manager.playlist(stream_id, "alice", by_tv=True)
-    _tv_reads(manager, stream_id, "00000.ts")
+    _tv_reads(manager, stream_id, "00001.ts")
 
     manager.end(stream_id, "alice")
 
-    assert estimates == [("alice", "123", 8.0, 8.0)]
+    assert estimates == [("alice", "123", 0.0, 0.0, True)]
 
 
 def test_a_stream_whose_page_saved_as_the_tv_read_keeps_the_page_s_place(manager, clock, estimates):

@@ -116,6 +116,8 @@ REAPED_KEEP_SECONDS = 600.0
 #: How long after a TV's last read a page's save still stands for the place: a TV reads ahead,
 #: and a page that saves as it plays saves this often and more.
 TV_READ_SAVED_WITHIN_SECONDS = 60.0
+# How far ahead of what it shows a TV may have read.
+TV_READ_AHEAD_SECONDS = 30.0
 # How long Plex's word on whether it would copy a file's video is kept.
 COPY_VERDICT_KEEP_SECONDS = 3600.0
 # How long a question Plex failed to answer is not asked again.
@@ -532,10 +534,11 @@ class _Stream:
     level_failures: int = 0
     #: Kinds of levelling failure already logged for this stream.
     level_failures_said: set[str] = field(default_factory=set)
-    #: Segment number -> where in the title that segment ends, in seconds.
-    ends: dict[int, float] = field(default_factory=dict)
-    #: The furthest place a TV's reads of it reached, and when it last read.
-    read_to_s: float | None = None
+    #: Segment number -> where in the title that segment starts, in seconds.
+    starts: dict[int, float] = field(default_factory=dict)
+    #: Where the segment a TV read last starts, whether it is the title's last, and when.
+    read_from_s: float | None = None
+    read_last: bool = False
     tv_read_at: float = float("-inf")
 
     @property
@@ -584,8 +587,9 @@ def _once(call: Callable[[], None]) -> Callable[[], None]:
     return run
 
 
-#: Saves a place of *user*'s stream as a page's save does: (user, stream, place, played).
-PlaceSaver = Callable[[str, StreamInfo, float, float], None]
+#: Saves a place of *user*'s stream as a page's save does: (user, stream, place, played, and
+#: whether the TV read the title's last segment).
+PlaceSaver = Callable[[str, StreamInfo, float, float, bool], None]
 
 
 class StreamManager:
@@ -663,7 +667,7 @@ class StreamManager:
         # was no start's temporary one.
         self._writes = 0
         # Places of ended streams a TV read on past their page's last save, still to be saved.
-        self._unsaved: list[tuple[str, StreamInfo, float, float]] = []
+        self._unsaved: list[tuple[str, StreamInfo, float, float, bool]] = []
 
     def now(self) -> float:
         """The time on the manager's clock, in seconds from no set moment."""
@@ -850,7 +854,7 @@ class StreamManager:
             with self._lock:
                 self._issued.add(session_id)
             try:
-                child_path, levellable, ends = self._open_session(
+                child_path, levellable, starts = self._open_session(
                     base,
                     token,
                     session_id,
@@ -929,7 +933,7 @@ class StreamManager:
                         info=dict(info or {}),
                         order=order,
                         tv=tv is not None,
-                        ends=ends,
+                        starts=starts,
                         loud=(
                             "off"
                             if not level
@@ -1039,9 +1043,11 @@ class StreamManager:
         content_type = segment_type(name)
         stream = self._touch(read.stream_id, read.user, read=True, by_tv=read.by_tv)
         with self._lock:
-            end = stream.ends.get(int(name.split(".", 1)[0]))
-            if stream.tv_read and end is not None:
-                stream.read_to_s = max(stream.read_to_s or 0.0, end)
+            number = int(name.split(".", 1)[0])
+            start = stream.starts.get(number)
+            if stream.tv_read and start is not None:
+                stream.read_from_s = start
+                stream.read_last = number == max(stream.starts)
                 stream.tv_read_at = stream.last_access
         base, token = self._creds()
         path = f"{posixpath.dirname(stream.child_path)}/{name}"
@@ -1443,22 +1449,33 @@ class StreamManager:
 
     def _note_unsaved(self, streams: Iterable[_Stream]) -> None:
         """Hold, to save, the place of each of *streams* a TV read on past the last save of its
-        item's place by a page; the lock must be held."""
+        item's place by a page; the lock must be held.
+
+        The place is where the TV's last read starts, less what it may hold ahead, but never
+        behind the last save, nor further on than the time since that save allows."""
         for stream in streams:
             viewing = self._viewings.get(stream.item)
             if (
-                stream.read_to_s is None
+                stream.read_from_s is None
                 or viewing is None
                 or viewing.saved_order > stream.order
                 or stream.tv_read_at <= viewing.saved_at + TV_READ_SAVED_WITHIN_SECONDS
             ):
                 continue
-            # Played since the last save: as far as the TV read on from it.
-            played = viewing.saved_played_s + max(
-                0.0, stream.read_to_s - (viewing.saved_position_s or 0.0)
+            saved = viewing.saved_position_s or 0.0
+            place = min(
+                max(saved, stream.read_from_s - TV_READ_AHEAD_SECONDS),
+                saved + (stream.tv_read_at - viewing.saved_at),
             )
+            played = viewing.saved_played_s + (place - saved)
             self._unsaved.append(
-                (stream.user, self._info(stream, stream.last_access), stream.read_to_s, played)
+                (
+                    stream.user,
+                    self._info(stream, stream.last_access),
+                    place,
+                    played,
+                    stream.read_last,
+                )
             )
 
     def _save_places(self) -> None:
@@ -1468,9 +1485,9 @@ class StreamManager:
         saver = self._place_saver
         if saver is None:
             return
-        for user, info, position_s, played_s in unsaved:
+        for user, info, position_s, played_s, finished in unsaved:
             try:
-                saver(user, info, position_s, played_s)
+                saver(user, info, position_s, played_s, finished)
             except Exception:
                 # A place not saved must not keep a stream from being stopped.
                 logger.warning(
@@ -1677,7 +1694,7 @@ class StreamManager:
                 rating_key,
                 _audio_codec(decided),
             )
-        return child_path, levellable, _segment_ends(text)
+        return child_path, levellable, _segment_starts(text)
 
     @contextlib.contextmanager
     def _tracks_selected(
@@ -2418,16 +2435,19 @@ def _rewrite_playlist(text: str) -> str:
     return "\n".join(out) + "\n"
 
 
-def _segment_ends(playlist: str) -> dict[int, float]:
-    """Where in the title each segment of a media playlist ends, in seconds, by its number."""
-    ends: dict[int, float] = {}
+def _segment_starts(playlist: str) -> dict[int, float]:
+    """Where in the title each segment of a media playlist starts, in seconds, by its number."""
+    starts: dict[int, float] = {}
     at = 0.0
+    length = 0.0
     for line in (line.strip() for line in playlist.splitlines()):
         if extinf := _EXTINF_RE.fullmatch(line):
-            at += float(extinf.group(1))
+            length = float(extinf.group(1))
         elif line and not line.startswith("#") and _SEGMENT_NAME_RE.fullmatch(line):
-            ends[int(line.split(".", 1)[0])] = at
-    return ends
+            starts[int(line.split(".", 1)[0])] = at
+            at += length
+            length = 0.0
+    return starts
 
 
 def _segment_url(name: str) -> str:
