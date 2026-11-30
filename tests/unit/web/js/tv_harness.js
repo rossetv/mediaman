@@ -1357,13 +1357,20 @@ const PLAYER = {
   // but the state, and only the way back is offered; the server's own words are said where it has them.
   async anotherCopyEnds(step) {
     const t = await inApp();
-    const reason = step === 'not_in_arr' || step === 'retry' ? 'Radarr said so.' : null;
-    t.answers['app/another-copy/101'] = { ok: true, step: step.replace('-dolby', ''), reason, tried: true };
+    const reasons = { not_in_arr: 'Radarr said so.', retry: 'Radarr said so.', 'retry-old': 'Radarr said so. The old copy is still there.', 'retry-lost': 'Radarr said so, so this title has no file now.' };
+    t.answers['app/another-copy/101'] = { ok: true, step: step.split('-')[0], reason: reasons[step] || null, tried: true };
     await cannotPlay(t, step.endsWith('-dolby') ? 'unplayable_dolby_vision_5' : 'unplayable');
     const gets = () => t.paths('app/another-copy/101').length;
     const before = gets();
     await t.step(10000);
     return { says: t.says().replace(/^mediaman /, ''), buttons: t.buttons(), asked: gets() - before, posts: t.paths('app/another-copy/101').filter((c) => c.method === 'POST').length };
+  },
+  // A film whose swap is done and has had the most replacements, and still cannot play: it opens on the limit.
+  async anotherCopyAtLimit() {
+    const t = await inApp({}, { id: 1, name: 'maren' });
+    t.answers['app/another-copy/101'] = { ok: true, step: 'done', spent: true, reason: 'The new copy is in.', tried: true };
+    await cannotPlay(t, 'unplayable_dolby_vision_5');
+    return { says: t.says().replace(/^mediaman /, ''), buttons: t.buttons() };
   },
   // A swap the server ends as done with its own words, where the file was changed by someone else meanwhile.
   async anotherCopyDoneWhy() {

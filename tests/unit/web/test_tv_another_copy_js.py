@@ -29,6 +29,8 @@ def test_the_tv_offers_the_swap_with_one_button_and_follows_it_to_the_new_copy()
     # The button that starts it has the focus; nothing is asked first.
     assert offered["held"] == "Get another copy"
     assert "Plex can’t convert it" in offered["says"]
+    # A Dolby Vision 5 file has a rule for a copy that plays; the promise is made for that alone.
+    assert "copy without Dolby Vision that plays here" in offered["says"]
     assert out["pressed"]["posts"] == [{}]
     assert "Getting another copy" in out["pressed"]["page"]["says"]
     assert out["pressed"]["page"]["buttons"] == ["Back"]
@@ -90,6 +92,8 @@ def test_a_file_plex_cannot_play_at_all_is_offered_the_swap_as_well() -> None:
     out = _run("anotherCopy", "plain")["offered"]
     assert out["buttons"] == ["Get another copy", "Back"]
     assert "Plex can’t play this file." in out["says"]
+    assert "fetches a different copy of this title" in out["says"]
+    assert "plays everywhere" not in out["says"] and "Dolby Vision" not in out["says"]
 
 
 @pytest.mark.parametrize(
@@ -105,6 +109,19 @@ def test_each_end_of_the_swap_is_said_on_the_tv_with_only_the_way_back(step, sai
     out = _run("anotherCopyEnds", step)
     assert said in out["says"]
     assert out["buttons"] == ["Back"] and out["asked"] == 0 and out["posts"] == 0
+
+
+def test_a_retry_says_nothing_was_removed_unless_the_server_says_where_the_old_file_is() -> None:
+    assert "Nothing was removed." in _run("anotherCopyEnds", "retry")["says"]
+    old = _run("anotherCopyEnds", "retry-old")["says"]
+    assert "The old copy is still there." in old and "Nothing was removed" not in old
+    lost = _run("anotherCopyEnds", "retry-lost")["says"]
+    assert "no file now" in lost and "Nothing was removed" not in lost
+
+
+def test_a_swap_done_at_the_most_replacements_opens_on_the_limit_not_the_offer() -> None:
+    out = _run("anotherCopyAtLimit")
+    assert "Swapped as often as allowed" in out["says"] and out["buttons"] == ["Back"]
 
 
 def test_the_wait_for_a_copy_names_dolby_vision_where_that_is_why_the_file_cannot_play() -> None:

@@ -1875,7 +1875,10 @@
   var COPY_STEPS = ['Looking for a copy that plays', 'Downloading it', 'Replacing the old copy'];
   var COPY_UNDER_WAY = { looking: 0, downloading: 1, replacing: 2 };
   var COPY_LEAVE = 'You can leave this page &mdash; the copy keeps coming.';
-  var COPY_OFFER = 'Get another copy replaces it with a version that plays everywhere. It takes a few minutes.';
+  var COPY_OFFER = 'Get another copy fetches a different copy of this title. It takes a few minutes.';
+  var COPY_OFFER_DOLBY = 'Get another copy replaces it with a copy without Dolby Vision that plays here. It takes a few minutes.';
+  // The server's own words for a retry that already say what became of the old file.
+  var COPY_SAYS_OLD_FILE = /old copy is still there|no file now/;
   var COPY_FAILED = 'Couldn’t start it. Nothing changed. Try again in a moment.';
   var COPY_NOT_EITHER = 'The new copy didn&rsquo;t play here either.';
   var COPY_NOT_PLAYED = 'The original didn’t play here, and neither did a converted copy.';
@@ -1919,7 +1922,8 @@
     var wasOld = c.old;
     if (!c.heard) { c.heard = true; c.old = data.step === 'done'; }
     else if (data.step && data.step !== 'done') c.old = false;
-    if (data.step === 'done' && (c.old || quiet && c.oldAtPress)) data = { step: null };
+    // The copy that did not play is the last the title may have where the server says so.
+    if (data.step === 'done' && (c.old || quiet && c.oldAtPress)) data = data.spent ? { step: 'limit' } : { step: null };
     if (data.step === null || data.step === undefined) {
       // Nothing under way, though a press went unanswered: it never arrived.
       if (c.lost) { c.lost = false; c.asked = false; c.data = null; c.error = COPY_FAILED; }
@@ -2009,12 +2013,14 @@
     if (end) {
       var told = end[3] && data.reason ? esc(data.reason) : '';
       var line = end[4] && play.error === 'unplayable_dolby_vision_5' ? end[4] : end[1];
-      return page(middle(end[0], told || line + (end[2] ? '<div class="cn">' + end[2] + '</div>' : ''), [['Back', 's']]));
+      // The server says the old copy is there only where it can see its file: say the rest here.
+      var kept = told && step === 'retry' && !COPY_SAYS_OLD_FILE.test(data.reason) ? '<div class="cn">Nothing was removed.</div>' : '';
+      return page(middle(end[0], told ? told + kept : line + (end[2] ? '<div class="cn">' + end[2] + '</div>' : ''), [['Back', 's']]));
     }
     // Nothing is offered before the server has said whether the title can be swapped at all.
     if (!c.answered && !c.asked) return page(middle('One moment', 'Checking this title.', [['Back', 's']], SPIN));
     var why = c.old ? COPY_NOT_EITHER : play.error === 'tv' ? COPY_NOT_PLAYED : play.error === 'unplayable_dolby_vision_5' ? 'Its Dolby Vision picture can’t play on this TV, and Plex can’t convert it.' : 'Plex can’t play this file.';
-    return page(middle('This file can&rsquo;t play here', why + '<div class="cn">' + COPY_OFFER + (c.error ? '<br>' + c.error : '') + '</div>',
+    return page(middle('This file can&rsquo;t play here', why + '<div class="cn">' + (play.error === 'unplayable_dolby_vision_5' ? COPY_OFFER_DOLBY : COPY_OFFER) + (c.error ? '<br>' + c.error : '') + '</div>',
       [['Get another copy', 'g'], ['Back', 's']]));
   }
   var ICONS = {
