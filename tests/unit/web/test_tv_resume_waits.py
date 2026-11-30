@@ -14,7 +14,7 @@ import pytest
 
 from mediaman.services.media_meta.plex_stream import StreamManager
 from mediaman.services.media_meta.plex_watch import PlexUnavailable, PlexWatch
-from mediaman.services.tv.players import Players
+from mediaman.services.tv.players import HOLD_SECONDS, Players, get_players
 from mediaman.web.routes import tv as tv_routes
 from tests.unit.web.test_tv import (  # noqa: F401
     Killed,
@@ -187,6 +187,35 @@ def test_a_pick_up_asked_as_a_failed_start_of_it_is_taken_back_is_told_to_ask_ag
     monkeypatch.setattr(Players, "withdraw", withdraw)
     _still_showing(tv, lost, position_s=905)
     assert asked == [503]
+
+
+@pytest.mark.parametrize("plex_starts", [True, False])
+@pytest.mark.parametrize("how", ["ticket", "server"])
+def test_a_tv_silent_for_long_while_its_film_is_picked_up_picks_it_up_once_back(
+    tv, home, amy, monkeypatch, plex, clock, how, plex_starts
+):
+    lost, ticket = _lost_with_ticket(tv, home, amy, monkeypatch, plex, clock)
+    tv.poll()
+    working, key = StreamManager.start, tv_routes.hash_token(tv.token)
+
+    def tv_silent_meanwhile(self, *args, **kwargs):
+        clock.now += HOLD_SECONDS + 1
+        # Any request settles every TV: this one is dropped as not answering.
+        get_players().is_playing(key)
+        if not plex_starts:
+            raise PlexUnavailable("down")
+        return working(self, *args, **kwargs)
+
+    monkeypatch.setattr(StreamManager, "start", tv_silent_meanwhile)
+    first = _starting(tv, lost, ticket, how)
+    monkeypatch.setattr(StreamManager, "start", working)
+    if how == "ticket":
+        assert first >= 500
+    clock.now += 61
+    tv.poll()
+    assert _resume(tv, ticket, position_s=905).status_code == 200
+    play = tv.poll()["play"]
+    assert (play["by"], play["start_s"], bool(play["url"])) == ("amy", 905, True)
 
 
 @contextmanager
