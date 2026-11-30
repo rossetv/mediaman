@@ -681,10 +681,20 @@ const scenarios = {
     out.posts = h.posts;
     return out;
   },
-  // The width of the backdrop follows the screen, as the banner's does.
+  // The panel is at most 480 wide, so a big screen does not ask for a bigger backdrop.
   async artOnABigScreen() {
     const h = load();
     h.ctx.innerWidth = 1920;
+    h.ctx.devicePixelRatio = 2;
+    await h.rest('film');
+    return h.pv().querySelectorAll('.pv__art').map((n) => n.getAttribute('src'));
+  },
+  // The banner's own title reuses the picture the banner already loaded.
+  async artOfTheBanner() {
+    const h = load();
+    const banner = build(h.doc, ['img', { class: 'watch-banner__bg watch-banner__bg--art', src: '/api/poster/1?kind=art' }]);
+    banner.currentSrc = '/api/poster/1?kind=art&w=1920';
+    h.doc.body.appendChild(banner);
     await h.rest('film');
     return h.pv().querySelectorAll('.pv__art').map((n) => n.getAttribute('src'));
   },

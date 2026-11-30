@@ -826,5 +826,9 @@ def test_the_preview_of_a_card_with_no_poster_stands_in_with_the_card_s_tint_and
     assert _run("standIn") == ["3", True, True]
 
 
-def test_the_backdrop_is_asked_at_the_width_the_banner_picks_for_the_screen() -> None:
-    assert _run("artOnABigScreen") == ["/api/poster/1?kind=art&w=1920"]
+def test_the_backdrop_is_asked_no_wider_than_the_panel_needs_on_a_big_screen() -> None:
+    assert _run("artOnABigScreen") == ["/api/poster/1?kind=art&w=1280"]
+
+
+def test_the_banners_own_title_reuses_the_backdrop_the_banner_loaded() -> None:
+    assert _run("artOfTheBanner") == ["/api/poster/1?kind=art&w=1920"]
