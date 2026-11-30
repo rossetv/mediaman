@@ -496,7 +496,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
     }
   }
   Hls.Events = { MEDIA_ATTACHING: 'hlsMediaAttaching', ERROR: 'hlsError', MANIFEST_PARSED: 'hlsManifestParsed', FRAG_LOADING: 'hlsFragLoading', FRAG_LOADED: 'hlsFragLoaded' };
-  Hls.ErrorDetails = { FRAG_LOAD_TIMEOUT: 'fragLoadTimeOut' };
+  Hls.ErrorDetails = { FRAG_LOAD_TIMEOUT: 'fragLoadTimeOut', FRAG_LOAD_ERROR: 'fragLoadError' };
   Hls.ErrorTypes = { MEDIA_ERROR: 'mediaError', NETWORK_ERROR: 'networkError' };
 
   const toasts = [];
@@ -1724,6 +1724,62 @@ const scenarios = {
     click(big());
     await settle();
     out.pressed = Object.assign(seen(), { big: !big().hidden });
+    return out;
+  },
+
+  /* A start whose every segment the server fails, as hls.js tells of it: each try after waits of
+     1, 2, 4, 8, 8 and 8 s, the last one fatal. When the card that it cannot play comes, and the
+     longest the words under the spinner were away once they had come. */
+  async segments_fail(p) {
+    const WAITS = [0, 1000, 2000, 4000, 8000, 8000, 8000];
+    for (let i = 0; i < 4; i++) p.replies.push(answer('1080p-8000'));
+    await settle();
+    let h = null;
+    let tries = 0;
+    let next = 0;
+    let said = false;
+    let silent = 0;
+    let longest = 0;
+    for (let t = 0; t <= 90000; t += 500) {
+      const now = p.hlsList[p.hlsList.length - 1];
+      if (now && now !== h && !now.destroyed) {
+        h = now;
+        h.emit('hlsManifestParsed');
+        tries = 0;
+        next = t;
+      }
+      if (h && t >= next && tries < WAITS.length && !h.destroyed) {
+        const error = loadError('fragLoadError', 500);
+        error.fatal = tries === WAITS.length - 1;
+        h.emit('hlsError', error);
+        tries += 1;
+        next = t + (WAITS[tries] || 0);
+      }
+      await settle();
+      if (!gone(p.q('[data-message]'))) return { cardAt: t, message: messageState(p), silent: longest };
+      if (noticeOf(p)) said = true;
+      silent = said && !noticeOf(p) ? silent + 500 : 0;
+      longest = Math.max(longest, silent);
+      p.tick(500);
+    }
+    return { cardAt: null, message: null, silent: longest };
+  },
+
+  /* A start that has said it is still starting, whose stream then fails and is started again
+     by itself: the words under the spinner before, at once after, and as the new one waits. */
+  async start_restarts(p) {
+    for (let i = 0; i < 2; i++) p.replies.push(answer('1080p-8000'));
+    await settle();
+    p.hlsList[0].emit('hlsManifestParsed');
+    await pass(p, 10000);
+    const out = { before: noticeOf(p) };
+    p.hlsList[0].emit('hlsError', { fatal: true, type: 'networkError', details: 'manifestLoadError' });
+    await settle();
+    p.hlsList[p.hlsList.length - 1].emit('hlsManifestParsed');
+    await settle();
+    out.restarted = { streams: p.hlsList.length, notice: noticeOf(p) };
+    await pass(p, 3000);
+    out.waits = noticeOf(p);
     return out;
   },
 
@@ -6063,6 +6119,30 @@ const scenarios = {
     out.startsHere = p.starts().length;
     out.from = p.hlsList[p.hlsList.length - 1].config.startPosition;
     out.after = awayState(p);
+    return out;
+  },
+
+  /* A start the browser refused, then played on a TV and stopped there by its remote: no word of
+     a press here while the TV plays, and the place it stopped at once it is back. */
+  async away_tv_after_refused(p) {
+    const v = p.video;
+    v.play = function () { this.plays++; return Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' })); };
+    await streamPlays(p, 0);
+    await settle();
+    const seen = () => ({ said: p.toasts.filter((t) => !t.gone).map((t) => t.text), big: !p.q('.player-start').hidden });
+    const out = { before: seen() };
+    await openSheet(p);
+    await pickRow(p, 'tv-5');
+    await settle();
+    out.onTv = seen();
+    v.currentTime = 5;
+    fire(v, 'seeked');
+    await settle();
+    out.moved = seen();
+    p.elsewhere.tv = () => Promise.resolve({ tv: Object.assign({}, LIVING, { last: { reason: 'stopped', rating_key: '501', position_s: 88 } }) });
+    p.tick(6000);
+    await settle();
+    out.back = seen();
     return out;
   },
 
