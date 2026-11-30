@@ -95,6 +95,9 @@ def test_a_period_answers_its_points_and_an_unknown_one_is_refused(
     client = authed_client(app_factory(router, conn=conn), conn)
     got = client.get("/api/activity/history?period=1h").json()
     assert [p["cpu"] for p in got["points"]] == [40.0]
+    # Each point is the bucket of the period's step that starts at its time.
+    assert got["step"] == 30
+    assert got["points"][0]["at"] == int(now - 30) // 30 * 30
     assert got["since"] == int(now - 30)
     assert client.get("/api/activity/history?period=2y").status_code == 400
 
