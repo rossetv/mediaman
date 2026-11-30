@@ -179,6 +179,19 @@ def test_an_original_plex_would_not_copy_is_told_the_start_failed(tv, amy, home,
     assert play["original_why"] == "start_failed"
 
 
+def test_a_subtitle_segment_of_an_mp4_original_that_fell_back_is_timed_as_mpeg_ts(
+    tv, amy, home, plex
+):
+    plex.video_decision, plex.subtitle_decision = "transcode", ""
+    play = _playing(tv, amy, home, "31", hevc_mp4=True)
+    url = play["url"].replace("index.m3u8", "subtitles/31.vtt")
+
+    window = tv.client.get(f"{url}?from=0&ts=1")
+
+    assert play["played_quality"] == "best"
+    assert window.status_code == 200 and "X-TIMESTAMP-MAP" in window.text
+
+
 def test_a_sort_the_tv_kept_as_failing_is_said_as_one_it_cannot_play(tv, amy, home):
     play = _playing(tv, amy, home, "31", hevc_ts=True, failed=["hevc"])
 

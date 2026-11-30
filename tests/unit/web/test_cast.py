@@ -2126,7 +2126,9 @@ def test_a_subtitle_of_a_stream_in_fragmented_mp4_has_no_timestamp_map(
     monkeypatch.setattr(
         type(manager),
         "peek",
-        lambda self, *a: (lambda s: replace(s, info={**s.info, "container": "mp4"}))(real(*a)),
+        lambda self, *a: (
+            lambda s: replace(s, quality="original", info={**s.info, "container": "mp4"})
+        )(real(*a)),
     )
 
     window = tv.get(urljoin(_master(started["url"]), "subtitles/31.vtt?from=0&ts=1"))
