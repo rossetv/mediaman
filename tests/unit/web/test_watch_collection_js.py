@@ -301,3 +301,8 @@ def test_all_films_are_unticked_or_ticked_at_once_while_none_is_added() -> None:
 
 def test_the_row_stays_at_its_start_where_the_film_is_whole_in_view() -> None:
     assert _run("whereItStands") == [0, 0, 247]
+
+
+def test_a_film_in_the_sheet_with_no_poster_stands_in_with_its_tint() -> None:
+    stand_ins = _run("confirm")["standIns"]
+    assert stand_ins and all(tint in "012345" and noart for tint, noart in stand_ins)

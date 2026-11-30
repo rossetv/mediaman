@@ -197,10 +197,12 @@ const scenarios = {
     const p = load([answer([
       item('Sized', { poster_url: '/api/poster/1?w=360', small_poster_url: '/api/poster/1?w=100' }),
       item('Older', { poster_url: '/api/poster/2?w=360' }),
+      item('Bare', { kind: 'show', poster_url: '' }),
     ])]);
     await p.step(10);
     const of = (t) => p.card(t).querySelectorAll('img').map((i) => [i.className, i.getAttribute('src')]);
-    return { sized: of('Sized'), older: of('Older') };
+    const standIn = (t) => { const n = p.card(t).querySelector('.dw__poster'); return [n.getAttribute('data-tint') !== null, n.hasAttribute('data-noart'), n.hasAttribute('data-tv')]; };
+    return { sized: of('Sized'), older: of('Older'), standIns: [standIn('Older'), standIn('Bare')] };
   },
   async live() {
     const p = load([answer([item('A', { percent: 40 })]), answer([item('A', { percent: 55, minutes_left: 9 })])]);

@@ -132,7 +132,7 @@ def test_addresses_and_keys_from_a_reply_are_never_taken_on_trust() -> None:
     assert _run("hostile") == {
         "first": False,
         "trailer": False,
-        "pictures": ["/api/poster/1?kind=art"],
+        "pictures": ["/api/poster/1?kind=art&w=1280"],
         "then": [],
         "posts": [],
     }
@@ -241,7 +241,7 @@ def test_a_press_on_the_picture_or_words_is_the_cards_and_a_modified_one_the_lin
 
 def test_without_a_wide_picture_the_poster_stands_in() -> None:
     assert _run("art") == {
-        "srcs": ["/api/poster/1?kind=art", "/img/b.jpg"],
+        "srcs": ["/api/poster/1?kind=art&w=1280", "/img/b.jpg"],
         "standIn": True,
     }
 
@@ -820,3 +820,15 @@ def test_a_preview_on_its_way_offers_no_download_of_a_kind_that_cannot_be_downlo
 
 def test_a_download_all_in_is_importing_in_its_preview() -> None:
     assert _run("downloadWords") == ["Downloading 40%", "Importing"]
+
+
+def test_the_preview_of_a_card_with_no_poster_stands_in_with_the_card_s_tint_and_kind() -> None:
+    assert _run("standIn") == ["3", True, True]
+
+
+def test_the_backdrop_is_asked_no_wider_than_the_panel_needs_on_a_big_screen() -> None:
+    assert _run("artOnABigScreen") == ["/api/poster/1?kind=art&w=1280"]
+
+
+def test_the_banners_own_title_reuses_the_backdrop_the_banner_loaded() -> None:
+    assert _run("artOfTheBanner") == ["/api/poster/1?kind=art&w=1920"]

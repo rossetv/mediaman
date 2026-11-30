@@ -28,6 +28,9 @@
 
 /* ── Who's watching ── */
 
+/* The splash held as the first screen is decided stands alone, with no top bar over it. */
+html.tv-wait .tva-bar { visibility: hidden; }
+
 .tvp-who { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: #000 radial-gradient(ellipse at 50% 0, rgba(41, 151, 255, .16), rgba(41, 151, 255, 0) 62%); }
 .tvp-who-h { position: absolute; left: 96px; right: 96px; top: 250px; margin: 0; text-align: center; font-size: 64px; font-weight: 700; line-height: 76px; }
 .tvp-faces { position: absolute; left: 96px; right: 96px; top: 420px; display: -webkit-box; display: -webkit-flex; display: flex;

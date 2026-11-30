@@ -12,6 +12,12 @@
 .tvt-art.is-in img { opacity: 1; }
 .tvt-art:after { content: ''; position: absolute; left: 0; top: 0; width: 1920px; height: 1080px;
   background: linear-gradient(90deg, rgba(0, 0, 0, .92), rgba(0, 0, 0, .66) 46%, rgba(0, 0, 0, .18) 82%), linear-gradient(0deg, #000, rgba(0, 0, 0, 0) 45%); }
+/* With no art the title's tint shows through a shade no darker than Home's hero, and a poster stands
+   in where the hero's would be. */
+.tvt-art.is-none:after { background: linear-gradient(90deg, rgba(0, 0, 0, .88) 0%, rgba(0, 0, 0, .55) 42%, rgba(0, 0, 0, 0) 72%),
+    linear-gradient(0deg, #000 0%, rgba(0, 0, 0, .7) 40%, rgba(0, 0, 0, 0) 70%); }
+.tvt-blank { display: none; position: absolute; left: 1510px; top: 150px; width: 260px; height: 390px; border-radius: 18px; overflow: hidden; }
+.tvt-art.is-none ~ .tvt-page .tvt-blank { display: block; }
 .tvt-art.is-calm { background: #000; background: radial-gradient(circle at 20% 10%, #1b2a44, #000 70%); }
 
 /* ── the page: the words, the buttons, then the rows ── */

@@ -681,6 +681,23 @@ const scenarios = {
     out.posts = h.posts;
     return out;
   },
+  // The panel is at most 480 wide, so a big screen does not ask for a bigger backdrop.
+  async artOnABigScreen() {
+    const h = load();
+    h.ctx.innerWidth = 1920;
+    h.ctx.devicePixelRatio = 2;
+    await h.rest('film');
+    return h.pv().querySelectorAll('.pv__art').map((n) => n.getAttribute('src'));
+  },
+  // The banner's own title reuses the picture the banner already loaded.
+  async artOfTheBanner() {
+    const h = load();
+    const banner = build(h.doc, ['img', { class: 'watch-banner__bg watch-banner__bg--art', src: '/api/poster/1?kind=art' }]);
+    banner.currentSrc = '/api/poster/1?kind=art&w=1920';
+    h.doc.body.appendChild(banner);
+    await h.rest('film');
+    return h.pv().querySelectorAll('.pv__art').map((n) => n.getAttribute('src'));
+  },
   async trailerWaits() {
     const h = load();
     await h.rest('film', 600);
@@ -898,6 +915,16 @@ const scenarios = {
     h.pv().querySelector('[data-preview-more]').click();
     h.doc.querySelector('.pv-menu [data-act="details"]').click();
     return { opened: h.details, open: h.title() };
+  },
+  // A card with no poster: its preview stands in with the card's tint and kind until a wide picture comes.
+  async standIn() {
+    const h = load();
+    const box = h.link('show').querySelector('.watch-card__poster');
+    box.querySelector('img').remove();
+    [['data-tint', '3'], ['data-tv', ''], ['data-noart', '']].forEach(([name, value]) => box.setAttribute(name, value));
+    await h.rest('show');
+    const pic = h.pv().querySelector('.pv__picture');
+    return [pic.getAttribute('data-tint'), pic.hasAttribute('data-tv'), pic.hasAttribute('data-noart')];
   },
   async picture() {
     const h = load();

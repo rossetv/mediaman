@@ -43,6 +43,27 @@
   }
   function move(node, how) { node.style.webkitTransform = node.style.transform = how; }
 
+  /* Which of six tints a title's stand-in takes: the hash of its letters the site's own cards take
+     (watch/core.js tint()), so a title keeps one tint wherever it is drawn. */
+  var TINT_LETTERS = ' 0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  function tint(title) {
+    var s = String(title || ''), h = 0;
+    for (var i = 0; i < s.length; i++) {
+      var code = s.charCodeAt(i);
+      // A letter past U+FFFF is one letter to the site, not two halves.
+      if (code >= 0xd800 && code < 0xdc00 && i + 1 < s.length) i += 1;
+      h = (h * 31 + TINT_LETTERS.indexOf(s.charAt(i)) + 2) % 9973;
+    }
+    return String(h % 6);
+  }
+  /* Readies `box` to stand in for the picture of `title`, a show or a film, where it has none
+     or it fails: the app's CSS draws it in the title's tint with the glyph of its kind. */
+  function standIn(box, title, show) {
+    box.setAttribute('data-tint', tint(title));
+    if (show) box.setAttribute('data-tv', '');
+    return box;
+  }
+
   function card(data, state) {
     var button = element('button', 'tvc' + (state.wide ? ' tvc-w' : ''));
     button.setAttribute('type', 'button');
@@ -64,7 +85,7 @@
     if (button.mmLive) return;
     button.mmLive = true;
     var data = button.mmCard, title = String(data.title || '');
-    var pic = button.appendChild(element('span', 'tvc-pic'));
+    var pic = standIn(button.appendChild(element('span', 'tvc-pic')), title, data.kind === 'show');
     // Under the picture, and all there is where it is missing or broken: the caption then goes.
     pic.appendChild(element('span', 'tvc-ph', title));
     if (!data.poster) pic.classList.add('is-none');
@@ -197,6 +218,7 @@
   }
 
   TV.rows = {
+    standIn: standIn,
     coming: function (card) { return COMING[card.state] || ''; },
     make: function (row, opts) {
       opts = opts || {};

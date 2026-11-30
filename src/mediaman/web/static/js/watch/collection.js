@@ -556,9 +556,9 @@
     item.shown = '';
     mark.appendChild(item.sign);
     row.appendChild(mark);
-    var poster = el('span', 'coll-item__poster');
-    poster.setAttribute('aria-hidden', 'true');
     var src = core.safePath(f.poster_url);
+    var poster = core.standIn(el('span', 'coll-item__poster'), f, src);
+    poster.setAttribute('aria-hidden', 'true');
     if (src) {
       var img = el('img');
       img.alt = '';

@@ -39,7 +39,8 @@ const scenarios = {
     t.video.fire('seeking');
     await t.step(100);
     return {
-      told: t.last('poll').body.decodes.text_subtitles,
+      // Polls tell what the TV decodes only as it changes: the last that told it.
+      told: t.paths('poll').filter((c) => c.body.decodes).pop().body.decodes.text_subtitles,
       first, cues, mode: track(t).mode, label: track(t).label,
       after: asked(t).slice(first.length),
       count: track(t).cues.length,
