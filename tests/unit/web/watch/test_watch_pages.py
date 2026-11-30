@@ -41,6 +41,7 @@ from mediaman.web.repository.watch_progress import (
     save_progress,
 )
 from mediaman.web.routes.watch import catalog_api, list_page, pages
+from tests.helpers.assets import loaded_files
 from tests.helpers.factories import (
     insert_admin_user,
     insert_download_notification,
@@ -1624,7 +1625,12 @@ def test_what_a_person_asked_for_comes_after_continue_watching_and_before_the_re
         )
     ]
     assert places == sorted(places)
-    assert html.index("watch/browse.js") < html.index("watch/asked.js") < html.index("watch.js?")
+    files = loaded_files(html)
+    assert (
+        files.index("js/watch/browse.js")
+        < files.index("js/watch/asked.js")
+        < files.index("js/watch.js")
+    )
 
 
 @pytest.mark.parametrize("user", ["orla", "aoife"])
@@ -1654,9 +1660,9 @@ def test_what_is_downloading_comes_with_the_page_between_continue_watching_and_w
     assert [i["title"] for i in data["downloading"]["items"]] == ["Dune", "Sicario"]
     assert data["downloading"]["summary"]["percent"] == 42
     assert data["downloading"]["items"][1]["watched"] is False
-    assert "/static/js/watch/downloading.js" in html
-    assert "/static/js/downloading.js" in html
-    assert "/static/css/_watch_downloading.css" in html
+    assert {"js/watch/downloading.js", "js/downloading.js", "css/_watch_downloading.css"} <= set(
+        loaded_files(html)
+    )
 
 
 def _downloading_slot(html: str) -> str:

@@ -364,10 +364,12 @@ class TestThumb:
         assert client.get("/api/watch/thumb/511").status_code == 404
 
     def test_a_failed_fetch_is_not_cached(self, client, monkeypatch):
-        monkeypatch.setattr(disk_cache, "BACKOFF_S", 0.0)
+        now = [1000.0]
+        monkeypatch.setattr(disk_cache.time, "monotonic", lambda: now[0])
         _fake_plex(monkeypatch, error=PlexUnavailable("Plex could not be reached"))
         assert client.get("/api/watch/thumb/511").status_code == 503
 
         _fake_plex(monkeypatch)
+        now[0] += disk_cache.BACKOFF_S
 
         assert client.get("/api/watch/thumb/511").status_code == 200

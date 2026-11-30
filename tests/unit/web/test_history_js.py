@@ -502,3 +502,12 @@ def test_a_row_of_kinds_wider_than_the_pane_has_mouse_arrows_that_page_it_and_sh
 
 def test_with_reduced_motion_the_kinds_arrows_jump_rather_than_glide() -> None:
     assert [s["behavior"] for s in _run("kindArrowsReduced")["scrolled"]] == ["auto"]
+
+
+def test_each_photo_is_asked_for_at_the_size_it_is_drawn_at_three_times_over() -> None:
+    mine = "/api/avatars/1?v=ab"
+    assert _run("avatarSizes") == {
+        "row": [mine + "&s=224"],
+        "chip": [mine + "&s=96"],
+        "menu": [mine + "&s=96", "/a/2"],
+    }

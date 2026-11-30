@@ -136,17 +136,26 @@
       return Math.max(1, getComputedStyle(grid).gridTemplateColumns.split(' ').length);
     }
 
-    /* The cards on the screen. They stand in document order, so the first one
-       under it ends the search. */
-    function onScreen() {
-      var out = [];
-      var all = cards();
-      for (var i = 0; i < all.length; i++) {
-        var r = all[i].getBoundingClientRect();
-        if (r.top > window.innerHeight) break;
-        if (r.bottom > 0) out.push(all[i]);
+    /* Cards stand in document order, down the page, so the first one that passes a test
+       that holds from some card on is found in a few reads, not one for each card. */
+    function firstWhere(all, passes) {
+      var lo = 0;
+      var hi = all.length;
+      while (lo < hi) {
+        var mid = (lo + hi) >> 1;
+        if (passes(all[mid].getBoundingClientRect())) hi = mid;
+        else lo = mid + 1;
       }
-      return out;
+      return lo;
+    }
+
+    /* The cards on the screen. */
+    function onScreen() {
+      var all = cards();
+      var from = firstWhere(all, function (r) { return r.bottom > 0; });
+      var to = from;
+      while (to < all.length && all[to].getBoundingClientRect().top <= window.innerHeight) to++;
+      return all.slice(from, to);
     }
 
     /* ── Loading ── */
@@ -155,8 +164,10 @@
       scroller: grid,
       near: function () {
         if (held) return false;
-        var all = cards();
-        var edge = all.length ? all[all.length - 1].getBoundingClientRect().bottom : grid.getBoundingClientRect().top;
+        var kids = grid.children;
+        var i = kids.length - 1;
+        while (i >= 0 && !isCard(kids[i])) i--;
+        var edge = i >= 0 ? kids[i].getBoundingClientRect().bottom : grid.getBoundingClientRect().top;
         return edge < window.innerHeight + AHEAD_PX;
       },
       placeholders: function () {
@@ -170,18 +181,12 @@
         return (n - last % n) % n + Math.max(2, lines) * n;
       },
       range: function (all) {
-        var vh = window.innerHeight;
-        var from = all.length;
-        var to = 0;
-        all.forEach(function (card, i) {
-          if (!document.body.contains(card)) return;
-          var r = card.getBoundingClientRect();
-          if (r.bottom < -AWAKE_SCREENS * vh || r.top > (AWAKE_SCREENS + 1) * vh) return;
-          from = Math.min(from, i);
-          to = i + 1;
-        });
         // Hidden, none of them has a place: as they were.
-        return grid.getClientRects().length ? [from, to] : null;
+        if (!grid.getClientRects().length) return null;
+        var vh = window.innerHeight;
+        var from = firstWhere(all, function (r) { return r.bottom >= -AWAKE_SCREENS * vh; });
+        var to = firstWhere(all, function (r) { return r.top > (AWAKE_SCREENS + 1) * vh; });
+        return [from, to];
       },
       failed: function (button) {
         wanted = null;

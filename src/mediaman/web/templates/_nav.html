@@ -60,7 +60,7 @@
     </button>
   </span>
   <button type="button" class="profile-btn{% if in_menu %} on{% endif %}" aria-haspopup="menu" aria-expanded="false" aria-controls="profile-menu-items" aria-label="Profile menu, {{ who }}{% if in_menu %}, {{ titles[active] }} is open{% endif %}">
-    <span class="profile-ava">{{ avatar(who, avatar_url) }}</span>
+    <span class="profile-ava">{{ avatar(who, avatar_url, 96, true) }}</span>
     <span class="profile-btn-name" title="{{ who }}">{{ who }}</span>
     {{ icon("i-chevron-down") }}
   </button>
@@ -91,7 +91,7 @@
   <div class="profile-panel">
     <div class="profile-handle" aria-hidden="true"></div>
     <div class="profile-who">
-      {{ avatar(who, avatar_url) }}
+      {{ avatar(who, avatar_url, 224) }}
       <div class="profile-who-text">
         <div class="profile-who-name">{{ who }}</div>
         <div class="profile-who-role">{{ "Viewer" if is_viewer else "Admin" }}</div>

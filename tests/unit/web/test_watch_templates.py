@@ -13,6 +13,9 @@ from types import SimpleNamespace
 import jinja2
 import pytest
 
+from mediaman.web.bundles import BUNDLES
+from tests.helpers.assets import loaded_files
+
 TEMPLATES = Path(__file__).resolve().parents[3] / "src/mediaman/web/templates"
 CSS = Path(__file__).resolve().parents[3] / "src/mediaman/web/static/css"
 
@@ -68,11 +71,13 @@ def _watch(**over: object) -> str:
 def test_the_play_on_sheet_and_its_symbols_are_there_before_what_opens_it() -> None:
     state = SimpleNamespace(username="maren", google_cast=False)
     html = _watch(request=SimpleNamespace(state=state, query_params={}))
-    for once in ('id="play-on-tv"', "/watch/play-on.js", "/_play_on.css"):
-        assert html.count(once) == 1, once
-    assert html.index("/watch/play-on.js") < html.index("/watch/airplay.js")
-    assert html.index("/watch/play-on.js") < html.index("/watch/detail.js")
-    assert html.index("/watch/play-on.js") < html.index("/watch/preview.js")
+    files = loaded_files(html)
+    assert html.count('id="play-on-tv"') == 1
+    for once in ("js/watch/play-on.js", "css/_play_on.css"):
+        assert files.count(once) == 1, once
+    assert files.index("js/watch/play-on.js") < files.index("js/watch/airplay.js")
+    assert files.index("js/watch/play-on.js") < files.index("js/watch/detail.js")
+    assert files.index("js/watch/play-on.js") < files.index("js/watch/preview.js")
 
 
 def test_what_dims_the_page_is_beside_the_title_so_that_a_trailer_can_lie_between_them() -> None:
@@ -82,7 +87,8 @@ def test_what_dims_the_page_is_beside_the_title_so_that_a_trailer_can_lie_betwee
         )
     )
     assert re.search(r'</div>\s*<div class="ttl__dim"></div>\s*</div>', html)
-    assert html.index("/watch/carry.js") < html.index("/watch/preview.js")
+    files = loaded_files(html)
+    assert files.index("js/watch/carry.js") < files.index("js/watch/preview.js")
 
 
 class _Inspect(HTMLParser):
@@ -378,7 +384,7 @@ def test_pages_have_no_inline_script_or_style() -> None:
         found = _Inspect()
         found.feed(html)
         assert (found.inline_scripts, found.style_attrs, found.style_tags) == (0, 0, 0)
-        assert 'src="/static/js/watch.js?v="' in html
+        assert "js/watch.js" in loaded_files(html)
 
 
 def _captions(html: str) -> list[str]:
@@ -486,20 +492,21 @@ def test_a_titles_page_does_not_hide_the_bar_of_a_tv_from_a_screen_reader():
 
 
 def test_the_watch_page_loads_what_asks_the_ai():
-    html = _watch()
-    for name in ("js/watch/ask.js", "js/watch/tonight.js", "css/_watch_ask.css"):
-        assert f"/static/{name}?v=" in html
+    files = loaded_files(_watch())
+    assert {"js/watch/ask.js", "js/watch/tonight.js", "css/_watch_ask.css"} <= set(files)
 
 
 def test_another_language_loads_on_the_title_page_and_the_player_alone():
-    assert _watch().count("/static/js/watch/languages.js?v=") == 1
+    assert loaded_files(_watch()).count("js/watch/languages.js") == 1
     holders = sorted(
         str(t.relative_to(TEMPLATES))
         for t in TEMPLATES.rglob("*.html")
         if "watch/languages.js" in t.read_text()
     )
+    bundled = sorted(name for name, files in BUNDLES.items() if "js/watch/languages.js" in files)
     # Every other page, sign-in and a download's page among them, extends base.html.
-    assert holders == ["watch.html", "watch_player.html"]
+    assert holders == ["watch_player.html"]
+    assert bundled == ["watch.js"]
 
 
 def test_a_phone_s_keyboard_offers_search_and_leaves_what_is_typed_alone() -> None:
@@ -694,26 +701,20 @@ def test_a_search_in_the_address_opens_the_page_on_its_results() -> None:
 
 
 def test_the_watch_page_links_every_script_and_sheet_it_names_and_the_ones_it_needs() -> None:
-    html = _watch()
+    state = SimpleNamespace(username="maren", google_cast=False)
+    html = _watch(request=SimpleNamespace(state=state, query_params={}))
     static = TEMPLATES.parent / "static"
-    scripts = {
-        m[1]: m[0] for m in re.finditer(r'<script src="/static/(js/[^"?]+)[^"]*"[^>]*>', html)
-    }
-    sheets = re.findall(r'<link rel="stylesheet" href="/static/(css/[^"?]+)', html)
-    for path in [*scripts, *sheets]:
+    files = loaded_files(html)
+    for path in files:
         assert (static / path).is_file(), path
     # Rows load their next page through watch-rows.js; Watch's styles and the player's come from the base.
-    assert " defer" in scripts["js/watch-rows.js"]
-    assert {"css/_watch.css", "css/_player.css"} <= set(sheets)
+    assert re.search(r'<script src="/static/bundle/watch\.js[^"]*" defer>', html)
+    assert {"js/watch-rows.js", "css/_watch.css", "css/_player.css"} <= set(files)
 
 
 def test_the_watch_scripts_load_in_the_order_they_need_each_other() -> None:
-    scripts = re.findall(r'src="/static/js/(watch[^"?]*)\.js', _watch())
-    scripts.remove("watch/another-copy")  # every page's own, for play-on and the remote
-    scripts.remove("watch/play-on")  # every page's own, before them
-    scripts.remove(
-        "watch/tracks"
-    )  # every page's own too: it reaches MM.dom only when a chooser opens
+    files = loaded_files(_watch())
+    scripts = [f[3:-3] for f in files if f.startswith("js/watch")]
     scripts.remove("watch/languages")  # with tracks, whose chooser alone calls it
     scripts.remove("watch/arrive")  # in the head, before the first paint, and needs none of them
     place = {name: n for n, name in enumerate(scripts)}
@@ -731,8 +732,7 @@ def test_the_watch_scripts_load_in_the_order_they_need_each_other() -> None:
         assert place[f"watch/{first}"] < place[f"watch/{then}"]
     # It starts them all and opens what the address names.
     assert place["watch"] > place["watch/explore"]
-    html = _watch()
-    assert html.index("/static/js/ratings.js") < html.index("/static/js/watch/marks.js")
+    assert files.index("js/ratings.js") < files.index("js/watch/marks.js")
 
 
 @pytest.mark.parametrize(

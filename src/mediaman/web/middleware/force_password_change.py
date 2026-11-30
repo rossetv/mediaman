@@ -17,7 +17,41 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from mediaman.web.middleware._asgi import AnswerFirstMiddleware
-from mediaman.web.middleware.viewer_guard import is_ticket_route
+from mediaman.web.middleware.viewer_guard import is_ticket_route, run_session_check
+
+
+def _must_change_password(request: Request, token: str) -> bool:
+    """Whether *token* is a valid session of a user flagged to change their password."""
+    # Cheap check — avoid importing the DB layer at module load
+    # to keep this middleware testable in isolation.
+    try:
+        from mediaman.db import get_db
+        from mediaman.web.auth.middleware import resolve_cached_session
+        from mediaman.web.auth.password_hash import user_must_change_password
+    except ImportError:
+        # If the DB / auth submodules cannot even be imported the whole
+        # app is in a broken state — the middleware cannot meaningfully
+        # gate the request, so fall through. Anything more aggressive
+        # would mask the real startup failure with a misleading 500.
+        return False
+
+    try:
+        conn = get_db()
+    except RuntimeError:
+        return False
+
+    # Resolve the session ONCE and cache it on ``request.state`` so the
+    # downstream route dependency (``get_current_admin`` /
+    # ``resolve_page_session``) reuses this result instead of running a
+    # second full ``validate_session`` — two SELECTs, two potential
+    # ``last_used_at`` writes, two fingerprint computations per
+    # authenticated request. The UA-empty handling is unified with
+    # the dependencies (``or None``) so BOTH passes feed identical
+    # fingerprint inputs and cannot disagree (one evicting, one not).
+    username = resolve_cached_session(request, conn, token)
+    if username is None:
+        return False
+    return user_must_change_password(conn, username)
 
 
 class ForcePasswordChangeMiddleware(AnswerFirstMiddleware):
@@ -72,37 +106,8 @@ class ForcePasswordChangeMiddleware(AnswerFirstMiddleware):
         if is_ticket_route(request):
             return None
 
-        # Cheap check — avoid importing the DB layer at module load
-        # to keep this middleware testable in isolation.
-        try:
-            from mediaman.db import get_db
-            from mediaman.web.auth.middleware import resolve_cached_session
-            from mediaman.web.auth.password_hash import user_must_change_password
-        except ImportError:
-            # If the DB / auth submodules cannot even be imported the whole
-            # app is in a broken state — the middleware cannot meaningfully
-            # gate the request, so fall through. Anything more aggressive
-            # would mask the real startup failure with a misleading 500.
-            return None
-
-        try:
-            conn = get_db()
-        except RuntimeError:
-            return None
-
-        # Resolve the session ONCE and cache it on ``request.state`` so the
-        # downstream route dependency (``get_current_admin`` /
-        # ``resolve_page_session``) reuses this result instead of running a
-        # second full ``validate_session`` — two SELECTs, two potential
-        # ``last_used_at`` writes, two fingerprint computations per
-        # authenticated request. The UA-empty handling is unified with
-        # the dependencies (``or None``) so BOTH passes feed identical
-        # fingerprint inputs and cannot disagree (one evicting, one not).
-        username = resolve_cached_session(request, conn, token)
-        if username is None:
-            return None
-
-        if not user_must_change_password(conn, username):
+        # Validation may write, and a write waits on SQLite's lock: off the event loop.
+        if not await run_session_check(_must_change_password, request, token):
             return None
 
         # Flagged: funnel.

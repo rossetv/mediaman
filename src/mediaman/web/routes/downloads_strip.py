@@ -28,6 +28,7 @@ from mediaman.web.auth.password_hash import get_user_role
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.seen_titles import person_marks
 from mediaman.web.responses import respond_err, respond_ok
+from mediaman.web.routes.poster.fetch import POSTER_WIDTHS, snap_width
 from mediaman.web.routes.poster.title_art import title_art
 from mediaman.web.routes.watch.card_marks import card_marks, marked, scored
 
@@ -71,7 +72,8 @@ def payload_for(
     row's cards have them, and as /api/downloads gives them, as title_ref and scores. Each
     item says whether *username* asked for it (mine) and when (asked_at), for the top bar and
     the row, which show only those: all of them, however many others there are. A viewer is
-    told of their own alone."""
+    told of their own alone. Each poster comes also as small_poster_url, for the small
+    drawings of it."""
     asked = requested.mine(conn, username, answer.strip.items)
     admin = get_user_role(conn, username) == "admin"
     shown = strip.payload(
@@ -88,6 +90,7 @@ def payload_for(
         item["asked_at"] = at.isoformat() if at else None
         rated = "rt" in item or "imdb" in item
         item.update(
+            small_poster_url=small_poster(item["poster_url"]),
             title_ref=item["ref"],
             scores={"rt": item.get("rt"), "imdb": item.get("imdb")} if rated else None,
         )
@@ -239,6 +242,30 @@ def in_library(
     return read is not None and read >= done
 
 
+# CSS px of the strip's poster at its widest: the Downloading page's card in a touch screen's row.
+STRIP_DRAWN_WIDTH = 170
+# CSS px of the widest small poster: the Downloading row's; the top bar's list draws 36 to 40.
+SMALL_DRAWN_WIDTH = 52
+_TMDB_POSTER = "/api/watch/img/tmdb/w342/"
+_TMDB_SMALL_POSTER = "/api/watch/img/tmdb/w185/"
+
+
+def sized_poster(url: str, drawn: int) -> str:
+    """*url*, a poster at mediaman's own address, asking for one that covers *drawn* CSS px
+    at twice the pixels: the library's at the narrowest of its widths that does, TMDB's at
+    w185 where that does."""
+    if url.startswith("/api/poster/") and "?" not in url:
+        return f"{url}?w={snap_width(str(drawn * 2), POSTER_WIDTHS, POSTER_WIDTHS[-1])}"
+    if drawn * 2 <= 185:
+        return url.replace(_TMDB_POSTER, _TMDB_SMALL_POSTER, 1)
+    return url
+
+
+def small_poster(url: str) -> str:
+    """*url*, a poster sized_poster gave, as small_poster_url: at SMALL_DRAWN_WIDTH."""
+    return sized_poster(url.partition("?w=")[0], SMALL_DRAWN_WIDTH)
+
+
 def _with_title(
     item: StripItem, index: catalog.LibraryIndex, arr: catalog.ArrView, *, shown: bool
 ) -> StripItem:
@@ -246,7 +273,7 @@ def _with_title(
     kind = "movie" if item.kind == "movie" else "tv"
     if item.tmdb_id is None or not is_tmdb_id(item.tmdb_id):
         poster = poster or _library_poster(index, kind, None, item.title)
-        return replace(item, poster_url=poster)
+        return replace(item, poster_url=sized_poster(poster, STRIP_DRAWN_WIDTH))
     held = held_ref(index, arr, kind, item.tmdb_id, item.title)
     ref = held or f"tmdb-{kind}-{item.tmdb_id}"
     art = _fanart(item, arr)
@@ -261,13 +288,14 @@ def _with_title(
     if held is not None:
         own = title_art(held.partition("-")[2])
         poster = poster or own["poster_url"]
-        art = art or own["backdrop_url"]
+        # The row draws it about 340 px wide, so the narrower backdrop is enough.
+        art = art or f"{own['backdrop_url']}&w=1280"
     poster = poster or _library_poster(index, kind, item.tmdb_id, item.title)
     return replace(
         item,
         ref=ref,
         href=catalog.library_href(held) or title_path(ref, item.title, year=year),
-        poster_url=poster,
+        poster_url=sized_poster(poster, STRIP_DRAWN_WIDTH),
         art_url=art,
         year=year,
         size_bytes=_file_size(item, arr) if item.state == "ready" else None,
