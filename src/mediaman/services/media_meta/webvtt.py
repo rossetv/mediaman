@@ -94,14 +94,16 @@ def _decode(raw: bytes) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def to_webvtt(raw: bytes) -> str:
+def to_webvtt(raw: bytes, starts: tuple[float, float] | None = None) -> str:
     """*raw* subtitles in SubRip, WebVTT or ASS/SSA as a WebVTT file; one with no cues where
-    nothing in it can be read."""
+    nothing in it can be read. With *starts*, ``(from_s, until_s)``, only the cues that start
+    from the one and before the other."""
     text = _decode(raw)
     cues = _ass(text) if re.search(r"^\s*\[events\]", text, re.I | re.M) else _blocks(text)
+    low, high = (0, None) if starts is None else (starts[0] * 1000, starts[1] * 1000)
     body = "".join(
         f"{_stamp(start)} --> {_stamp(end)}\n{words}\n\n"
         for start, end, words in cues
-        if words and end > start
+        if words and end > start and low <= start and (high is None or start < high)
     )
     return "WEBVTT\n\n" + body
