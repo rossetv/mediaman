@@ -255,6 +255,11 @@ def test_an_original_the_browser_cannot_play_becomes_what_automatic_would_pick(m
     ]
 
 
+def test_an_original_failing_before_anything_loaded_leaves_for_automatics_own_pick(markup):
+    # hls.js reports a starting guess until a segment loads: it must not pick the step down.
+    assert run(markup, "original_fails_early")["starts"] == ["auto", "original", "1080p-8000"]
+
+
 @pytest.mark.parametrize("why", ["start_failed", "image_subtitles", "left"])
 def test_an_original_refused_for_this_play_adapts_to_the_connection_as_automatic_does(markup, why):
     saved = {"mediaman.watch.quality": "original"}

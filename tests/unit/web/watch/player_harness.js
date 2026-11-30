@@ -2193,6 +2193,20 @@ const scenarios = {
     return Object.assign(menuState(p), { starts: p.starts(), toasts: p.toasts });
   },
 
+  /* An original fails before any segment came: what hls.js reports then is its starting guess, not a measure. */
+  async original_fails_early(p) {
+    p.replies[0] = answer('1080p-8000');
+    await streamPlays(p, 30);
+    p.replies.push(answer('original'), answer('1080p-8000'));
+    click(p.q('[data-quality="original"]'));
+    await settle();
+    const h = p.hlsList[p.hlsList.length - 1];
+    h.bandwidthEstimate = 5e5;
+    h.emit('hlsError', { fatal: true, type: 'mediaError' });
+    await streamPlays(p, 30);
+    return { starts: p.starts() };
+  },
+
   /* Automatic on a connection that cannot keep up, then one that can. */
   async auto_steps(p) {
     const out = {};
