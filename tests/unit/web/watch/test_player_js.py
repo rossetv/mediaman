@@ -3786,6 +3786,10 @@ def test_subtitles_in_another_language_are_found_searched_for_and_added_to_play(
     assert out["asked"][-1].endswith('/subtitles {"language":"pt","index":0}')
 
 
+def test_a_copy_with_under_a_minute_left_says_less_than_a_minute(markup):
+    assert run(markup, "languages_audio_soon") == {"left": " · <1m left"}
+
+
 def test_a_copy_that_loses_audio_says_so_and_is_asked_for_once(markup):
     out = run(markup, "languages_audio")
     assert out["copies"] == 2
