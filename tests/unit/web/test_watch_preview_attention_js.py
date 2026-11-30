@@ -18,3 +18,10 @@ def test_a_download_that_needs_attention_says_so_and_offers_no_download() -> Non
         "film": ["Needs attention", "true"],
         "show": ["Needs attention", "true"],
     }
+
+
+def test_a_download_all_in_is_importing_by_the_shared_rule() -> None:
+    result = run_node(HARNESS, "importing")
+    assert result.returncode == 0, result.stderr
+
+    assert json.loads(result.stdout) == "Importing"

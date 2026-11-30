@@ -64,8 +64,7 @@
   /* The download state on a poster, or null when the title can be downloaded. */
   function badge(state, pct, inLibrary) {
     var node;
-    // All of it is in and still in the queue: the import is all that is left.
-    var importing = state === 'almost_ready' || (state === 'downloading' && pct >= 100);
+    var importing = window.MM.downloading.importing(state, pct);
     if (state === 'downloading' || importing) {
       node = el('span', 'watch-badge watch-badge--state watch-badge--downloading');
       node.appendChild(icon('i-arrow-down'));
