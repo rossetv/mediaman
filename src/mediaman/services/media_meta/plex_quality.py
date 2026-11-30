@@ -11,7 +11,7 @@ A TV's Original is the source's video as it is, where what the TV says it decode
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 from mediaman.services.media_meta.plex_watch import PlexItem, PlexMedia
 
@@ -82,6 +82,13 @@ class QualityRow(TypedDict):
     detail: str
     height: int | None
     bitrate_kbps: int | None
+    #: Of Original: what sets its picture apart, "Dolby Vision" or "HDR"; empty for plain SDR.
+    picture: NotRequired[str]
+
+
+def _picture(media: PlexMedia) -> str:
+    # Plex's colour transfer only says HDR10 and HLG apart by name, which is not kept here.
+    return "Dolby Vision" if media.dovi_profile else "HDR" if media.hdr else ""
 
 
 def _height_class(media: PlexMedia) -> int | None:
@@ -167,6 +174,7 @@ def quality_rows(item: PlexItem) -> list[QualityRow]:
             "detail": _mbps(media.bitrate_kbps),
             "height": height,
             "bitrate_kbps": media.bitrate_kbps,
+            "picture": _picture(media),
         },
         {
             "id": "auto",

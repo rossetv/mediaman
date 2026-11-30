@@ -104,6 +104,22 @@ def test_original_comes_first():
 
 
 @pytest.mark.parametrize(
+    ("media", "picture"),
+    [
+        (
+            PlexMedia(3840, 2160, "", 45000, False, video_codec="hevc", dovi_profile=5),
+            "Dolby Vision",
+        ),
+        (PlexMedia(3840, 2160, "", 60000, False, video_codec="hevc", hdr=True), "HDR"),
+        (PlexMedia(1920, 1080, "", 9000, True, video_codec="h264"), ""),
+    ],
+    ids=["Dolby Vision", "HDR", "plain SDR"],
+)
+def test_original_names_the_picture_format_where_it_is_not_plain_sdr(media, picture):
+    assert quality_rows(_item(media))[0].get("picture") == picture
+
+
+@pytest.mark.parametrize(
     "item",
     [
         _item(_media(3840, 2160, 60000, False)),
