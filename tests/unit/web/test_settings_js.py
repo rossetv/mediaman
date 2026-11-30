@@ -88,7 +88,7 @@ def test_any_edit_after_a_failed_save_puts_the_bar_back_to_unsaved() -> None:
     out = _run("editAfterFailure")
     failed = out["failed"]
     assert (failed["button"], failed["error"]) == ("Try again", True)
-    assert failed["status"] == "Too many saves — slow down for a moment."
+    assert failed["status"] == "That’s a lot at once. Wait a minute, then try again."
     for edited in ("typed", "switched"):
         assert out[edited] == {
             "button": "Save Settings",

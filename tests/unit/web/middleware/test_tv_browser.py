@@ -1,0 +1,82 @@
+"""A TV's browser opening the site's front door is sent to /tv; nothing else is."""
+
+from __future__ import annotations
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from mediaman.db import init_db, set_connection
+from mediaman.web import register_security_middleware
+from mediaman.web.auth.password_hash import create_user, set_must_change_password
+from mediaman.web.auth.session_store import create_session
+
+SAMSUNG = (
+    "Mozilla/5.0 (SMART-TV; Linux; Tizen 9.0) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "SamsungBrowser/8.0 Chrome/120.0.6099.5 TV Safari/537.36"
+)
+LG = (
+    "Mozilla/5.0 (Linux; NetCast; U) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/87.0.3945.79 Safari/537.36 SmartTV/10.0 Colt/2.0"
+)
+LG_WEBOS = (
+    "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/94.0.4606.128 Safari/537.36 WebAppManager"
+)
+DESKTOP = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/131.0.0.0 Safari/537.36"
+)
+IPHONE = (
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 "
+    "(KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"
+)
+
+
+@pytest.fixture
+def client(db_path, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_FINGERPRINT_MODE", "off")
+    conn = init_db(str(db_path))
+    set_connection(conn)
+    app = FastAPI()
+    register_security_middleware(app)
+
+    @app.get("/")
+    @app.get("/login")
+    @app.post("/login")
+    @app.get("/watch/play/{key}")
+    @app.get("/tv")
+    def _page():
+        return {"ok": True}
+
+    c = TestClient(app)
+    c.conn = conn
+    return c
+
+
+@pytest.mark.parametrize("agent", [SAMSUNG, LG, LG_WEBOS])
+@pytest.mark.parametrize("path", ["/", "/login", "/login?out=1"])
+def test_a_tv_at_the_front_door_goes_to_tv(client, agent, path):
+    resp = client.get(path, headers={"User-Agent": agent}, follow_redirects=False)
+    assert resp.status_code == 302
+    assert resp.headers["location"] == "/tv"
+
+
+@pytest.mark.parametrize("agent", [DESKTOP, IPHONE, ""])
+def test_other_browsers_stay_on_the_site(client, agent):
+    assert client.get("/", headers={"User-Agent": agent}, follow_redirects=False).status_code == 200
+
+
+def test_an_address_opened_on_purpose_stays(client):
+    headers = {"User-Agent": SAMSUNG}
+    assert client.get("/watch/play/12", headers=headers, follow_redirects=False).status_code == 200
+    assert client.get("/tv", headers=headers, follow_redirects=False).status_code == 200
+    assert client.post("/login", headers=headers, follow_redirects=False).status_code == 200
+
+
+def test_a_tv_signed_in_as_a_flagged_admin_goes_to_tv_not_the_password_form(client):
+    create_user(client.conn, "alice", "correct-password-99", enforce_policy=False)
+    set_must_change_password(client.conn, "alice", True)
+    client.cookies.set("session_token", create_session(client.conn, "alice"))
+    resp = client.get("/", headers={"User-Agent": LG}, follow_redirects=False)
+    assert resp.headers["location"] == "/tv"

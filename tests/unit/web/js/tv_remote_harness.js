@@ -128,7 +128,7 @@ async function page(opts = {}) {
       if (method === 'GET') return { on_its_way: !!api.copyComing, tried: !!api.copyTried };
       if (api.copyHold) await new Promise((r) => { api.copyHold.push(r); });
       const status = { network_error: 0, rate_limited: 429, no_other_copy: 404, not_in_arr: 404, not_set_up: 503 }[api.copyRefused];
-      if (api.copyRefused) throw new APIError(api.copyRefused, status === undefined ? 409 : status);
+      if (api.copyRefused) throw new APIError(api.copyRefused, status === undefined ? 409 : status, api.copyData);
       return { asked: 1 };
     }
     if (/^\/api\/(cast|watch)\//.test(url)) return { stream_id: 'c1', url: '/c1' };
@@ -1016,6 +1016,25 @@ const scenarios = {
     out.back = p.bar().shown;
     return out;
   },
+  // A page whose player says the stop itself, as it asks for a press of Play: the remote says nothing of it.
+  async stopSaidByPage() {
+    const p = await page();
+    const heard = [];
+    let back = null;
+    p.win.MM.tvStopped = (id, undo) => { heard.push(id); back = undo; return true; };
+    await p.open();
+    await p.pass(1000);
+    await p.press('[data-stop]');
+    await p.pass(1000);
+    const out = { toasts: p.toasts, heard, open: p.isOpen(), undo: typeof back };
+    // The page offers the Undo: it plays it on the TV again, as the remote's own does.
+    const sent = p.sent().length;
+    const tvAfter = back && (await back());
+    await p.pass(1000);
+    out.again = p.sent().slice(sent);
+    out.told = !!tvAfter && tvAfter.id;
+    return out;
+  },
   // Undo of a stop, refused because the TV has been used since: it does not say something plays.
   async undoStopStale() {
     const p = await page();
@@ -1557,6 +1576,19 @@ const scenarios = {
       out[error] = { title: p.$('[data-card-title]').textContent, line: p.$('[data-card-line]').textContent, labels: p.acts() };
     }
     return out;
+  },
+  // Refused for too many with the server's own words, as a spent daily cap says them.
+  async anotherCopyDailyCap() {
+    const p = await page();
+    p.win.MM.api.messageOf = (e, f) => (e.data && e.data.message) || f;
+    await p.open();
+    p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable_dolby_vision_5' });
+    await p.pass(1100);
+    p.api.copyRefused = 'rate_limited';
+    p.api.copyData = { message: 'You’ve reached today’s limit. Try again tomorrow.' };
+    await p.pressText('Get another copy');
+    await settle();
+    return { title: p.$('[data-card-title]').textContent, line: p.$('[data-card-line]').textContent };
   },
   // Asked again, the same answer comes (`twice`, `removed`), the copy found there again is not
   // replaced (`cancelled`), or the question is put away (`declined`): the card's button is itself

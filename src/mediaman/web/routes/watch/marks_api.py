@@ -28,6 +28,7 @@ from mediaman.services.media_meta.plex_watch import (
 )
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.middleware import get_current_user
+from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository import ratings, seen_titles
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.ratings import RatedTitle
@@ -213,7 +214,7 @@ def api_watch_mark(
     """Mark a movie, episode, season or show watched; with undo=1, take back marking it not
     watched."""
     if not _MARK_LIMITER.check(username):
-        return rate_limited("Too many changes at once — slow down")
+        return rate_limited(refusal(_MARK_LIMITER, username))
     if kind not in _KINDS or not is_valid_key(key):
         return not_found()
     if undo == "1":
@@ -253,7 +254,7 @@ def api_watch_unmark(
     """Mark a movie, episode, season or show not watched; with undo=1, take back marking it
     watched."""
     if not _MARK_LIMITER.check(username):
-        return rate_limited("Too many changes at once — slow down")
+        return rate_limited(refusal(_MARK_LIMITER, username))
     if kind not in _KINDS or not is_valid_key(key):
         return not_found()
     if undo == "1":
@@ -298,7 +299,7 @@ def _dismissable(ref: str) -> str | None:
 def api_watch_dismiss(ref: str, username: str = Depends(get_current_user)) -> JSONResponse:
     """Hide a title from this person's Continue watching until they play it again."""
     if not _MARK_LIMITER.check(username):
-        return rate_limited("Too many changes at once — slow down")
+        return rate_limited(refusal(_MARK_LIMITER, username))
     key = _dismissable(ref)
     if key is None:
         return not_found()
@@ -309,7 +310,7 @@ def api_watch_dismiss(ref: str, username: str = Depends(get_current_user)) -> JS
 @router.delete("/api/watch/dismissed/{ref}")
 def api_watch_undismiss(ref: str, username: str = Depends(get_current_user)) -> JSONResponse:
     if not _MARK_LIMITER.check(username):
-        return rate_limited("Too many changes at once — slow down")
+        return rate_limited(refusal(_MARK_LIMITER, username))
     key = _dismissable(ref)
     if key is None:
         return not_found()

@@ -371,6 +371,20 @@ const scenarios = {
     return { errors: p.errors, reads: p.reads, toasts: p.toasts.length };
   },
 
+  // Refused for too many: the server's words alone, with nothing before them.
+  async keepRefused() {
+    const busy = () => Promise.reject(Object.assign(new Error('You’ve reached today’s limit. Try again tomorrow.'), { status: 429 }));
+    const keep = load();
+    keep.replies['post /api/watch/keep'] = busy;
+    press(keep, 'id:m1', 'keep', '30 days');
+    await settle();
+    const unkeep = load();
+    unkeep.replies['post /api/media/m3/unprotect'] = busy;
+    press(unkeep, 'id:m3', 'unkeep');
+    await settle();
+    return { keep: keep.errors, unkeep: unkeep.errors };
+  },
+
   async removeKeep() {
     const p = load();
     const unkept = ROWS.map((r) => (r.id === 'm3' ? Object.assign({}, r, { kept: false }) : r));

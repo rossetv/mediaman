@@ -150,7 +150,7 @@
     var top = topLevel(), under = topScreen();
     // What a pointer rested on belongs to the level it was over.
     aim(null);
-    untip();
+    if (Date.now() - tipAt >= TIP_SEEN_MS) untip();
     // A screen `alone` keeps the focus off the top bar, whose tabs would leave it unanswered.
     TV.focus.scope(top.layer ? [top.layer] : under && under.def.alone ? [top.el] : [bar, top.el]);
     clearTimeout(barTimer);
@@ -178,7 +178,8 @@
   }
   function tab(id, lit) {
     var node = document.getElementById(id);
-    if (node) node.className = lit ? 'tva-tab is-on' : 'tva-tab';
+    // The focus's own class stays: the tab may hold the focus as it is lit or put out.
+    if (node) node.classList[lit ? 'add' : 'remove']('is-on');
   }
 
   /* `how`: 'root' clears every level first; 'still' comes without moving in. */

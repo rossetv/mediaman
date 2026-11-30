@@ -4001,3 +4001,69 @@ def test_a_copy_found_again_and_not_replaced_leaves_another_copy_to_press_again(
     for acts in [*out["during"], out["after"]]:
         assert ["Try again", False] in acts
         assert not any(label == "Asking…" or disabled for label, disabled in acts)
+
+
+def test_a_refused_start_played_on_a_tv_asks_for_no_press_there_and_the_place_once_back(markup):
+    out = elsewhere(markup, "away_tv_after_refused")
+    assert out["before"] == {"said": ["Press Play to start."], "big": True}
+    assert out["onTv"] == {"said": [], "big": False}
+    assert out["moved"] == {"said": [], "big": False}
+    assert out["back"] == {"said": ["Press Play to carry on from 1:28."], "big": True}
+
+
+def test_a_start_whose_segments_the_server_keeps_failing_says_it_cannot_play_within_seconds(markup):
+    out = run(markup, "segments_fail")
+    assert out["message"] == {"text": "Can't play this right now.", "button": "Try again"}
+    assert out["cardAt"] <= 15000
+
+
+def test_the_words_under_the_spinner_stay_while_a_failing_start_is_tried_again(markup):
+    out = run(markup, "start_restarts")
+    assert out["before"] == "Still starting…"
+    assert out["restarted"] == {"streams": 2, "notice": "Still starting…"}
+    assert out["waits"] == "Still starting…"
+
+
+@pytest.mark.parametrize("mode", ["refused", "tvs"])
+def test_a_stop_from_the_remote_is_heard_at_once_and_said_here_only_while_a_press_is_asked(
+    markup, mode
+):
+    out = elsewhere(markup, "away_tv_remote_stop", mode)
+    assert out["other"] is False, "another TV's stop is not this page's"
+    if mode == "refused":
+        assert out["said"] is True
+        assert out["notes"] == ["Press Play to carry on from 1:28."]
+        # The one note keeps the remote's Undo, which plays it on the TV again and follows it there.
+        assert out["undo"] == ["Undo"]
+        assert out["undone"] == {"sentBack": 1, "away": True, "notes": [], "undo": []}
+    else:
+        assert out["said"] is False
+        assert out["notes"] == [], "the remote says it"
+
+
+def test_a_language_search_refused_for_too_many_says_the_server_s_words(markup):
+    out = run(markup, "languages_busy")
+    for view in ("subtitles", "audio"):
+        assert "You’ve reached today’s limit. Try again tomorrow." in out[view], view
+
+
+def test_the_undo_on_the_note_after_a_stop_goes_when_the_remote_s_own_would(markup):
+    out = elsewhere(markup, "away_tv_remote_stop", "refused_late")
+    assert out["before"] == ["Undo"]
+    # The same note stays where it is, only its button gone: none is made in its place.
+    assert out["later"] == {
+        "notes": ["Press Play to carry on from 1:28."],
+        "undo": [None],
+        "same": True,
+        "made": 0,
+    }
+
+
+def test_an_undo_the_tv_does_not_take_puts_the_note_back(markup):
+    out = elsewhere(markup, "away_tv_remote_stop", "refused_fails")
+    assert out["undone"] == {
+        "sentBack": 1,
+        "away": False,
+        "notes": ["Press Play to carry on from 1:28."],
+        "undo": [None],
+    }

@@ -43,6 +43,7 @@ from mediaman.services.scheduled_actions import (
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.auth.password_hash import get_user_role
+from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.models import VALID_KEEP_DURATIONS
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.kept import fetch_keeps
@@ -158,7 +159,7 @@ def api_watch_keep(
     """
     if not _KEEP_LIMITER.check(username):
         return respond_err(
-            "too_many_requests", status=429, message="Too many keep operations — slow down"
+            "too_many_requests", status=429, message=refusal(_KEEP_LIMITER, username)
         )
     media_item_id = body.media_item_id
     days = body.days
@@ -262,7 +263,7 @@ def api_watch_unkeep(
     comes back, and so does the emailed keep link."""
     if not _KEEP_LIMITER.check(username):
         return respond_err(
-            "too_many_requests", status=429, message="Too many keep operations — slow down"
+            "too_many_requests", status=429, message=refusal(_KEEP_LIMITER, username)
         )
     media_item_id = body.media_item_id
     if not isinstance(media_item_id, str) or not is_valid_key(media_item_id):

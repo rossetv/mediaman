@@ -1448,3 +1448,26 @@ def test_a_failed_save_of_reduce_loud_ends_the_starting_and_goes_back_with_one_m
     assert out["on"] == "false"
     assert not out["line"].startswith("Starting on")
     assert out["toasts"] == ["! Couldn’t change Reduce loud sounds. Try again."]
+
+
+def test_a_stop_the_page_s_player_says_itself_is_not_said_twice() -> None:
+    out = _run("stopSaidByPage")
+    assert (out["toasts"], out["heard"], out["open"]) == ([], [7], False)
+    # The page's note is given the Undo, which plays it on the TV again where it stopped.
+    assert out["undo"] == "function"
+    assert out["again"] == [
+        {
+            "rating_key": "9001",
+            "position_s": 1200,
+            "quality": "auto",
+            "autoplay": True,
+            "after": "p1",
+        }
+    ]
+    assert out["told"] == 7
+
+
+def test_another_copy_refused_for_too_many_says_the_server_s_words() -> None:
+    assert (
+        _run("anotherCopyDailyCap")["line"] == "You’ve reached today’s limit. Try again tomorrow."
+    )
