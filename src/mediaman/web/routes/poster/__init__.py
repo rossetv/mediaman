@@ -16,11 +16,14 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
+import time
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import cast
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import FileResponse, RedirectResponse, Response
 
 from mediaman.config import Config
 from mediaman.crypto import (
@@ -41,10 +44,16 @@ from mediaman.web.routes.poster.cache import (
     CACHE_MAX_AGE_SECONDS as _CACHE_MAX_AGE_SECONDS,
 )
 from mediaman.web.routes.poster.cache import (
+    CACHE_REFRESH_SECONDS as _CACHE_REFRESH_SECONDS,
+)
+from mediaman.web.routes.poster.cache import (
     get_cache_dir as _get_cache_dir,
 )
 from mediaman.web.routes.poster.cache import (
     read_sidecar_mime as _read_sidecar_mime,
+)
+from mediaman.web.routes.poster.cache import (
+    touch_cache_entry as _touch_cache_entry,
 )
 from mediaman.web.routes.poster.cache import (
     write_poster_cache as _write_poster_cache,
@@ -56,6 +65,10 @@ from mediaman.web.routes.poster.cache import (
 # ``__all__`` (private names must not be in a public surface) but must
 # be importable from this module for the test suite to patch them.
 from mediaman.web.routes.poster.fetch import _POSTER_HTTP  # noqa: F401
+from mediaman.web.routes.poster.fetch import ART_WIDTH as _ART_WIDTH
+from mediaman.web.routes.poster.fetch import ART_WIDTHS as _ART_WIDTHS
+from mediaman.web.routes.poster.fetch import POSTER_WIDTH as _POSTER_WIDTH
+from mediaman.web.routes.poster.fetch import POSTER_WIDTHS as _POSTER_WIDTHS
 from mediaman.web.routes.poster.fetch import fetch_arr_poster as _fetch_arr_poster  # noqa: F401
 from mediaman.web.routes.poster.fetch import fetch_plex_art as _fetch_plex_art
 from mediaman.web.routes.poster.fetch import (
@@ -67,6 +80,7 @@ from mediaman.web.routes.poster.fetch import (
 from mediaman.web.routes.poster.fetch import load_plex_credentials as _load_plex_credentials
 from mediaman.web.routes.poster.fetch import resolve_poster_content as _resolve_poster_content
 from mediaman.web.routes.poster.fetch import safe_mime as _safe_mime  # noqa: F401
+from mediaman.web.routes.poster.fetch import snap_width as _snap_width
 from mediaman.web.routes.poster.title_art import tmdb_backdrop_url
 
 _ART_FALLBACK_MAX_AGE_SECONDS = 300
@@ -75,6 +89,7 @@ __all__ = [
     # Public names this barrel re-exports for callers.
     # Private names (_POSTER_HTTP, _fetch_arr_poster, etc.) are patched by
     # tests via their absolute module paths, so they stay out of __all__.
+    "is_not_modified",
     "proxy_poster",
     "router",
     "sign_poster_url",
@@ -121,6 +136,7 @@ def proxy_poster(
     sig: str | None = None,
     kind: str = "poster",
     source: str = "",
+    w: str | None = None,
     admin: str | None = Depends(get_optional_admin),
 ) -> Response:
     """Serve a poster image, fetching from Plex only on cache miss.
@@ -128,6 +144,10 @@ def proxy_poster(
     ?kind=art asks for the item's wide backdrop instead: Plex's, else (with a session) a
     redirect to TMDB's, else 404. A poster never stands in for it. &source=tmdb leaves Plex's
     out, for a page that found it to be no wide picture; any other value changes nothing.
+
+    ?w= asks for a width in CSS pixels times the screen's pixel ratio: the poster comes at the
+    narrowest of 100, 200, 300, 360 and 600 that covers it (600 without one), a backdrop at
+    1280 or 1920 (1920 without one). A width that is no number is taken as none.
 
     Needs an admin session or a valid HMAC signature in ?sig=. The 401 comes before any
     rating_key validity or existence check, so the endpoint is no oracle for enumerating
@@ -150,7 +170,8 @@ def proxy_poster(
     # What a session may see is for that browser alone, never for a cache between it and mediaman.
     scope = "public" if admin is None else "private"
     if kind == "art":
-        art = None if source == "tmdb" else _serve_art(config, rating_key, scope)
+        width = _snap_width(w, _ART_WIDTHS, _ART_WIDTH)
+        art = None if source == "tmdb" else _serve_art(config, rating_key, scope, width, request)
         if art is not None:
             return art
         # The TMDB image proxy needs a session, so a signed-URL caller is not sent there.
@@ -163,34 +184,88 @@ def proxy_poster(
         # Plex's own backdrop may only be missing for now, so this is kept for minutes.
         answer.headers["Cache-Control"] = f"private, max-age={_ART_FALLBACK_MAX_AGE_SECONDS}"
         return answer
-    return _serve_poster(config, rating_key, scope)
+    width = _snap_width(w, _POSTER_WIDTHS, _POSTER_WIDTH)
+    return _serve_poster(config, rating_key, scope, width, request)
 
 
-def _cached_response(path: Path, scope: str) -> Response | None:
-    if not path.exists():
+def is_not_modified(request: Request | None, etag: str, mtime: float | None = None) -> bool:
+    """True when *request* already holds the picture: If-None-Match names *etag*, or, with no
+    If-None-Match, If-Modified-Since is no earlier than *mtime*."""
+    if request is None:
+        return False
+    if_none_match = request.headers.get("if-none-match")
+    if if_none_match is not None:
+        tags = {tag.strip().removeprefix("W/") for tag in if_none_match.split(",")}
+        return etag in tags or "*" in tags
+    if_modified_since = request.headers.get("if-modified-since")
+    if mtime is None or not if_modified_since:
+        return False
+    try:
+        since = parsedate_to_datetime(if_modified_since).timestamp()
+    except (TypeError, ValueError, IndexError):
+        return False
+    return int(mtime) <= since
+
+
+def _cache_path(cache_dir: Path, name: str) -> Path:
+    # Full SHA-256 cache filename — collision-free, filesystem-safe.
+    return cache_dir / f"{hashlib.sha256(name.encode()).hexdigest()}.jpg"
+
+
+def _cached_stat(path: Path) -> os.stat_result | None:
+    try:
+        return path.stat()
+    except OSError:
         return None
-    return Response(
-        content=path.read_bytes(),
+
+
+def _is_fresh(stat: os.stat_result) -> bool:
+    return time.time() - stat.st_mtime < _CACHE_REFRESH_SECONDS
+
+
+def _cached_response(
+    path: Path, stat: os.stat_result, scope: str, request: Request | None
+) -> Response:
+    """The cached picture at *path*, streamed from disk, or a 304 to a browser that holds it."""
+    _touch_cache_entry(path, stat)
+    answer = FileResponse(
+        path,
+        stat_result=stat,
         media_type=_read_sidecar_mime(path),
         headers={"Cache-Control": f"{scope}, max-age={_CACHE_MAX_AGE_SECONDS}"},
     )
+    if is_not_modified(request, answer.headers["etag"], stat.st_mtime):
+        kept = ("cache-control", "etag", "last-modified")
+        return Response(status_code=304, headers={k: answer.headers[k] for k in kept})
+    return answer
 
 
-def _serve_art(config: Config, rating_key: str, scope: str) -> Response | None:
-    """The item's backdrop from the disk cache or Plex; None when it has none."""
+def _serve_art(
+    config: Config,
+    rating_key: str,
+    scope: str,
+    width: int = _ART_WIDTH,
+    request: Request | None = None,
+) -> Response | None:
+    """The item's backdrop at *width* from the disk cache or Plex; None when it has none."""
     cache_dir = _get_cache_dir(config.data_dir)
-    cached_path = cache_dir / f"{hashlib.sha256(f'{rating_key}:art'.encode()).hexdigest()}.jpg"
-    cached = _cached_response(cached_path, scope)
-    if cached is not None:
-        return cached
+    # The full-screen backdrop keeps the cache name it had before there were two widths.
+    name = f"{rating_key}:art" if width == _ART_WIDTH else f"{rating_key}:art:w{width}"
+    cached_path = _cache_path(cache_dir, name)
+    stat = _cached_stat(cached_path)
+    if stat is not None and _is_fresh(stat):
+        return _cached_response(cached_path, stat, scope, request)
 
     conn = get_db()
     plex_base, plex_token, cred_err = _load_plex_credentials(conn, config.secret_key)
-    if cred_err is not None:
-        return None
-    art = _fetch_plex_art(conn, rating_key, cast(str, plex_base), cast(str, plex_token))
+    art = (
+        None
+        if cred_err is not None
+        else _fetch_plex_art(conn, rating_key, cast(str, plex_base), cast(str, plex_token), width)
+    )
     if art is None:
-        return None
+        # An old copy beats none while Plex cannot give a new one.
+        return None if stat is None else _cached_response(cached_path, stat, scope, request)
     content, content_type = art
     _write_poster_cache(cache_dir, cached_path, rating_key, content, content_type)
     return Response(
@@ -200,26 +275,30 @@ def _serve_art(config: Config, rating_key: str, scope: str) -> Response | None:
     )
 
 
-def _serve_poster(config: Config, rating_key: str, scope: str) -> Response:
+def _serve_poster(
+    config: Config,
+    rating_key: str,
+    scope: str,
+    width: int = _POSTER_WIDTH,
+    request: Request | None = None,
+) -> Response:
     cache_dir = _get_cache_dir(config.data_dir)
-    # Full SHA-256 cache filename — collision-free, filesystem-safe.
-    cached_path = cache_dir / f"{hashlib.sha256(rating_key.encode()).hexdigest()}.jpg"
-
-    # Serve from disk cache (sidecar carries the true mime type).
-    cached = _cached_response(cached_path, scope)
-    if cached is not None:
-        return cached
+    # The card-sized poster keeps the cache name it had before there were widths.
+    name = rating_key if width == _POSTER_WIDTH else f"{rating_key}:w{width}"
+    cached_path = _cache_path(cache_dir, name)
+    stat = _cached_stat(cached_path)
+    if stat is not None and _is_fresh(stat):
+        return _cached_response(cached_path, stat, scope, request)
 
     conn = get_db()
-    plex_base, plex_token, cred_err = _load_plex_credentials(conn, config.secret_key)
-    if cred_err is not None:
-        return cred_err
-
-    content, content_type, fetch_err = _resolve_poster_content(
-        conn, rating_key, cast(str, plex_base), cast(str, plex_token), config
-    )
-    if fetch_err is not None:
-        return fetch_err
+    plex_base, plex_token, failed = _load_plex_credentials(conn, config.secret_key)
+    if failed is None:
+        content, content_type, failed = _resolve_poster_content(
+            conn, rating_key, cast(str, plex_base), cast(str, plex_token), config, width
+        )
+    if failed is not None:
+        # An old copy beats none while no source can give a new one.
+        return failed if stat is None else _cached_response(cached_path, stat, scope, request)
 
     poster_bytes = cast(bytes, content)
     _write_poster_cache(cache_dir, cached_path, rating_key, poster_bytes, content_type)

@@ -63,13 +63,23 @@ _MISSING_POSTER_PAUSE_SECONDS = 180.0
 _MISSING_POSTERS_MAX = 1024
 _MISSING_POSTERS: dict[str, float] = {}
 
-# Cards show posters at most a few hundred pixels wide; asking Plex for this size keeps an
-# original of many megabytes under the body cap.
-_POSTER_WIDTH = 600
-_POSTER_HEIGHT = 900
-# The Watch banner fills the page width, so its backdrop is asked for at full-screen size.
-_ART_WIDTH = 1920
-_ART_HEIGHT = 1080
+# The widths a poster is served at: about twice the CSS width of what draws it, so a retina
+# screen stays sharp, from a storage thumbnail (100) up to the TV card (360) and the title
+# page (600). Asking Plex for a set size also keeps an original of many megabytes under the
+# body cap. A poster asked for with no width is the 600 one it always was.
+POSTER_WIDTHS = (100, 200, 300, 360, 600)
+POSTER_WIDTH = 600
+# A backdrop for a phone or a small window, and one for a full screen.
+ART_WIDTHS = (1280, 1920)
+ART_WIDTH = 1920
+
+
+def snap_width(asked: str | None, widths: tuple[int, ...], default: int) -> int:
+    """The narrowest of *widths* at least *asked* wide, the widest for a wider ask, and
+    *default* when *asked* is missing or no positive number."""
+    if not asked or not asked.isdigit() or len(asked) > 5 or int(asked) == 0:
+        return default
+    return next((w for w in widths if w >= int(asked)), widths[-1])
 
 
 def _make_poster_client(conn: sqlite3.Connection) -> SafeHTTPClient:
@@ -271,9 +281,15 @@ def _fetch_plex_image(
 
 
 def fetch_plex_poster(
-    plex_base: str, plex_token: str, rating_key: str, *, http_client: SafeHTTPClient | None = None
+    plex_base: str,
+    plex_token: str,
+    rating_key: str,
+    *,
+    width: int = POSTER_WIDTH,
+    http_client: SafeHTTPClient | None = None,
 ) -> tuple[bytes | None, str]:
-    """Fetch a poster from Plex; returns (content, content_type) or (None, 'image/jpeg').
+    """Fetch a poster from Plex at *width*; returns (content, content_type) or
+    (None, 'image/jpeg').
 
     http_client defaults to _POSTER_HTTP; callers that need the SSRF allowlist pass one from
     _make_poster_client.
@@ -283,16 +299,20 @@ def fetch_plex_poster(
         plex_token,
         rating_key,
         image="thumb",
-        width=_POSTER_WIDTH,
-        height=_POSTER_HEIGHT,
+        width=width,
+        height=width * 3 // 2,
         http_client=http_client,
     )
 
 
 def fetch_plex_art(
-    conn: sqlite3.Connection, rating_key: str, plex_base: str, plex_token: str
+    conn: sqlite3.Connection,
+    rating_key: str,
+    plex_base: str,
+    plex_token: str,
+    width: int = ART_WIDTH,
 ) -> tuple[bytes, str] | None:
-    """Fetch the wide backdrop Plex holds for an item; None when it has none.
+    """Fetch the wide backdrop Plex holds for an item at *width*; None when it has none.
 
     An item with no backdrop is not asked for again for a few minutes, as with a poster.
     """
@@ -305,8 +325,8 @@ def fetch_plex_art(
         plex_token,
         rating_key,
         image="art",
-        width=_ART_WIDTH,
-        height=_ART_HEIGHT,
+        width=width,
+        height=width * 9 // 16,
         http_client=_make_poster_client(conn),
     )
     if content is None:
@@ -417,9 +437,14 @@ def fetch_arr_poster(
 
 
 def resolve_poster_content(
-    conn: sqlite3.Connection, rating_key: str, plex_base: str, plex_token: str, config: Config
+    conn: sqlite3.Connection,
+    rating_key: str,
+    plex_base: str,
+    plex_token: str,
+    config: Config,
+    width: int = POSTER_WIDTH,
 ) -> tuple[bytes | None, str, Response | None]:
-    """Fetch poster bytes from Plex with Radarr/Sonarr fallback.
+    """Fetch poster bytes from Plex at *width*, with Radarr/Sonarr fallback.
 
     Returns (content, content_type, None), or (None, '', 404_response) when no source has a
     poster. One SafeHTTPClient is built per request and threaded through both Plex and the
@@ -431,7 +456,7 @@ def resolve_poster_content(
         return None, "", Response(status_code=404)
     poster_client = _make_poster_client(conn)
     content, content_type = fetch_plex_poster(
-        plex_base, plex_token, rating_key, http_client=poster_client
+        plex_base, plex_token, rating_key, width=width, http_client=poster_client
     )
     # Fallback: fetch poster from Radarr/Sonarr via TMDB if Plex has none
     if content is None:

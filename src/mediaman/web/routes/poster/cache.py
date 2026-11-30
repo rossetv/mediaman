@@ -10,6 +10,10 @@ X-Content-Type-Options: nosniff. The sidecar is written atomically and swept wit
 Atomic writes: image and sidecar use tempfile.NamedTemporaryFile plus os.replace, so readers
 never see a partial write. If os.replace fails, callers must unlink the orphan temp file.
 
+Age and use: a file's mtime is when it was fetched, and one older than CACHE_REFRESH_SECONDS
+is fetched again. Its atime is when it was last served (touch_cache_entry sets it on a hit),
+and the sweep drops the least recently served first.
+
 Module state: the cache directory and LRU sweep counter are module-level so one worker pays
 the directory walk at most once per _CACHE_GC_RECHECK_EVERY writes. Tests reset _cache_dir
 to None.
@@ -22,19 +26,24 @@ import logging
 import os
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
 # Cache posters for 7 days (response header) — browser won't re-request
 CACHE_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
+# A picture replaced in Plex reaches the disk cache within this long.
+CACHE_REFRESH_SECONDS = 30 * 24 * 60 * 60
+# A hit sets atime at most this often, so a busy poster is not a disk write per request.
+_TOUCH_EVERY_SECONDS = 60 * 60
 
 # Soft cap for the on-disk poster cache. Unbounded, a long-lived install
 # would let it grow until the data volume filled. 500 MiB is generous (a poster
 # averages ~80 KiB, so this caps at roughly 6,500 posters) but keeps disk
 # pressure predictable. Cleanup is opportunistic: once total size exceeds the
-# cap, the writer deletes oldest files by mtime until usage is back
-# under the cap. The check is throttled so we don't pay the directory
+# cap, the writer deletes the least recently served files (by atime) until
+# usage is back under the cap. The check is throttled so we don't pay the directory
 # walk cost on every request.
 _CACHE_DIR_MAX_BYTES = 500 * 1024 * 1024
 #: One-in-N requests trigger a real LRU sweep. Rest path-checks just
@@ -73,10 +82,21 @@ def get_cache_dir(data_dir: str) -> Path:
     return _cache_dir
 
 
+def touch_cache_entry(path: Path, stat: os.stat_result) -> None:
+    """Mark a cached picture, and its mime sidecar, as served now, leaving the fetch time in
+    mtime as it is."""
+    now_ns = time.time_ns()
+    if now_ns - stat.st_atime_ns < _TOUCH_EVERY_SECONDS * 1_000_000_000:
+        return
+    for entry in (path, path.with_suffix(path.suffix + ".mime")):
+        with contextlib.suppress(OSError):
+            os.utime(entry, ns=(now_ns, entry.stat().st_mtime_ns))
+
+
 def _sweep_oldest(entries: list[tuple[float, int, Path]], total: int) -> None:
     entries.sort(key=lambda e: e[0])
     target = int(_CACHE_DIR_MAX_BYTES * 0.9)
-    for _mtime, size, path in entries:
+    for _served, size, path in entries:
         if total <= target:
             break
         try:
@@ -108,8 +128,8 @@ def _bump_gc_counter() -> bool:
 
 
 def maybe_sweep_cache(cache_dir: Path) -> None:
-    """Opportunistically delete oldest cache entries (by mtime) until the total is under 90% of
-    _CACHE_DIR_MAX_BYTES.
+    """Opportunistically delete least recently served cache entries (by atime) until the total
+    is under 90% of _CACHE_DIR_MAX_BYTES.
 
     The walk holds a non-blocking lock so concurrent writers do not stampede the directory
     (another sweeper means skip), and a throttled counter runs it once per
@@ -141,7 +161,7 @@ def maybe_sweep_cache(cache_dir: Path) -> None:
                     continue
                 size = int(st.st_size)
                 total += size
-                entries.append((st.st_mtime, size, entry))
+                entries.append((st.st_atime, size, entry))
         except OSError:
             return
 
