@@ -49,4 +49,22 @@
     </div>
   {% endcall %}
 
+  {% call c.setg_card(title="Sign-in", sub="How long people stay signed in on their devices.") %}
+    {% set keeps = {'anywhere': 'Any network', 'same_network': 'Same network only', 'off': 'Off'} %}
+    {% set keep = settings.get('keep_signed_in', 'anywhere') %}
+    {% if keep not in keeps %}{% set keep = 'anywhere' %}{% endif %}
+    {# Hand-made rather than setg_row: the note runs under the choice, so on a phone the choice stays by its words. #}
+    <div class="setg-row">
+      <div><div class="setg-row-lbl">Keep me signed in</div></div>
+      <div>
+        <select class="inp inp--md" id="keep_signed_in" aria-label="Keep me signed in" aria-describedby="setg-keep-sub">
+          {% for val, label in keeps.items() %}
+          <option value="{{ val }}"{% if keep == val %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <p class="setg-row-sub setg-row-note" id="setg-keep-sub">Any network keeps a phone signed in off Wi-Fi, but a stolen sign-in would work anywhere too. Same network only is safer, but leaving the network signs out. Off: a sign-in lasts a day.</p>
+    </div>
+  {% endcall %}
+
 {% endcall %}

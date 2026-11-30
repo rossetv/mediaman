@@ -55,6 +55,7 @@ ALL_KEYS: frozenset[str] = SECRET_FIELDS | frozenset(
         "import_retry_enabled",
         "import_fix_folder",
         "google_cast_enabled",
+        "keep_signed_in",
     }
 )
 
@@ -88,6 +89,7 @@ SENSITIVE_KEYS: frozenset[str] = frozenset(
         "google_cast_enabled",
         # mediaman renames files in it.
         "import_fix_folder",
+        "keep_signed_in",
     }
     | SECRET_FIELDS
 )

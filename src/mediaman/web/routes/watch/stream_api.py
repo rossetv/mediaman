@@ -73,6 +73,7 @@ from mediaman.services.media_meta.plex_watch import (
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.auth.middleware import get_current_user
+from mediaman.web.auth.session_store import session_idle_ended
 from mediaman.web.repository import track_choices
 from mediaman.web.repository.watch_progress import get_progress, save_progress
 from mediaman.web.responses import respond_err, respond_ok
@@ -280,7 +281,9 @@ def session_lasts(conn: sqlite3.Connection, session_hash: str) -> bool:
         "SELECT expires_at FROM admin_sessions WHERE token_hash = ?", (session_hash,)
     ).fetchone()
     expires = parse_iso_strict_utc(row["expires_at"]) if row is not None else None
-    return expires is not None and expires >= now_utc()
+    return (
+        expires is not None and expires >= now_utc() and not session_idle_ended(conn, session_hash)
+    )
 
 
 def _guarded_start(

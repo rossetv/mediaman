@@ -951,6 +951,14 @@
     return code === 4 && (ready || described === loaded) && !played;
   }
 
+  /* Whether the video holds nothing past where it stands: what froze it is what has not come. */
+  function starved() {
+    var held = video.buffered, at = video.currentTime;
+    if (!held || typeof held.length !== 'number') return false;
+    for (var i = 0; i < held.length; i++) if (held.start(i) <= at + 1 && held.end(i) > at + 2) return false;
+    return true;
+  }
+
   function unload() {
     loaded = null;
     ready = there = blocked = stalled = broken = reloadDue = false;
@@ -1152,6 +1160,7 @@
       volume: video.volume, muted: Boolean(video.muted), can_volume: canVolume,
     };
     if (overAt !== null && ranOut === play.play_id) out.counted = true;
+    if (broken && cutOffOf === play.play_id) out.error = begunOf === play.play_id ? 'cut_off' : 'not_coming';
     return out;
   }
 
@@ -1163,6 +1172,7 @@
   var begunOf = null;        // the play whose picture has played
   var waitAsk = null;        // the play asked to start again as it waited, till the server answers
   var waitWhy = '';          // what kept it from starting again, while it tries again by itself
+  var cutOffOf = null;       // the play given up on as its stream stopped coming, not for its picture
   function broke(decoded) {
     if (!loaded || broken || reloadDue || overAt !== null || asked === play.play_id) return;
     var from = position();
@@ -1179,6 +1189,7 @@
     }
     if (breaks > 2) {
       broken = true;
+      if (netBroke) cutOffOf = play.play_id;
       tell();
       show();
       return;
@@ -1295,9 +1306,9 @@
       // Some browsers stop short of the end and never say so.
       if (stalled && at - movedAt > 5000 && video.duration && time > video.duration - 3) finish();
       else if (wanted && at - movedAt > BROKEN_MS) {
-        // Frozen again once its stream was loaded anew and came: Plex answers, and it is the
-        // picture that does not play here.
-        var suspect = breaks > 0 && describedAt >= loadedAt && !waitWhy;
+        // Frozen again once its stream was loaded anew and came, with more of it in hand: Plex
+        // answers, and it is the picture that does not play here.
+        var suspect = breaks > 0 && describedAt >= loadedAt && !waitWhy && !starved();
         if (!(suspect && copyFailed(true))) broke(suspect);
       }
       else if (play.copied && ready && wanted && counted - countedAtLoad >= 2) {
@@ -1537,6 +1548,8 @@
     gone: 'It stopped on the server. Your place is kept.<br>Try again, or watch it on your phone or computer.',
     silent: 'mediaman isn’t answering.<br>Try again in a moment.',
     unreachable: 'mediaman couldn’t reach Plex. Your place is kept.<br>Try again in a moment.',
+    cut_off: 'mediaman couldn’t get the rest of it from Plex. Your place is kept.<br>Try again in a moment.',
+    not_coming: 'mediaman couldn’t get it from Plex. Your place is kept.<br>Try again in a moment.',
     refused: 'mediaman couldn’t do that just now.<br>Try again in a moment.',
     no_next: 'There is no next episode.',
     not_playing: 'This isn’t playing on the TV any more.<br>Start it again on your phone or computer.',
@@ -1946,16 +1959,18 @@
       // Asked again, Plex would refuse the same tracks: the server plays the usual ones.
       var again = play.error === 'track_unavailable' ? 'Play with my usual tracks' : 'Try again';
       var acts = FOR_GOOD[play.error] ? [['Back', 's']] : [[again, 'r'], ['Back', 's']];
-      var why = WHY[play.error];
+      var why = WHY[play.error], title = STOPPED[play.error] || 'This can&rsquo;t play here';
       // Back comes first: the button that deletes is never the one pressed by the way.
       if (copyOffered()) {
         acts = [['Back', 's'], ['Get another copy', 'g']];
         why = 'Its Dolby Vision picture can’t play on this TV, and Plex can’t convert it.<br>Get another copy deletes this copy and downloads one without Dolby Vision.';
       }
-      return page(middle('This can&rsquo;t play here', askNote || why || WHY.tv, acts));
+      return page(middle(title, askNote || why || WHY.tv, acts));
     },
   };
   var FOCUS = { play: 1, pause: 1 };
+  // A stream given up on as it stopped coming, or never came: the TV could open what came.
+  var STOPPED = { cut_off: 'This stopped coming', not_coming: 'This didn&rsquo;t start' };
 
   function faltering() { return now() - falteredAt >= NET_GRACE_MS; }
 
@@ -2222,7 +2237,31 @@
     } catch (e) { refusedFull(); }
   }
   function refusedFull() { retryAt = now() + RETRY_MS; }
-  function fullChanged() { if (!isFull()) fullAsked = false; }
+  /* A browser keeps Escape to leave full screen and gives the page no key for it: with no Back just
+     before or after, leaving was the Back, and is said as one. A film only shows its controls for it:
+     a leave of the browser's own, with no key at all, never stops it. */
+  var LEFT_BACK_MS = 150;
+  var keyBackAt = -Infinity;  // the last Back pressed, the app's own too
+  function fullChanged() {
+    if (isFull()) return;
+    fullAsked = false;
+    if (document.hidden) return;
+    var left = now();
+    setTimeout(function () {
+      var at = document.activeElement;
+      if (document.hidden || keyBackAt >= left - LEFT_BACK_MS || (at && /^(INPUT|TEXTAREA)$/.test(at.tagName || ''))) return;
+      if (play && /^(play|pause|buf|load|credits)$/.test(shown)) {
+        if (panel) toPanel(function (p) { p.key('back'); });
+        else wake();
+        return;
+      }
+      try {
+        var back = new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true, cancelable: true });
+        if (back.keyCode !== 27) Object.defineProperty(back, 'keyCode', { value: 27 });
+        document.dispatchEvent(back);
+      } catch (e) { /* A browser without constructed keys leaves it at leaving full screen. */ }
+    }, LEFT_BACK_MS);
+  }
   ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'MSFullscreenChange'].forEach(function (name) {
     document.addEventListener(name, fullChanged);
   });
@@ -2317,6 +2356,7 @@
   var NAMED = { play: 415, pause: 19, playpause: 10252, stop: 413, rewind: 412, forward: 417, next: 10233,
     back: 10009, ok: 13, left: 37, up: 38, right: 39, down: 40 };
 
+  function isBackKey(key) { return key === 10009 || key === 461 || key === 27 || key === 8; }
   function codeOf(e) {
     var key = e.keyCode;
     if (key && key !== 229) return key;
@@ -2337,7 +2377,7 @@
   document.onkeydown = function (e) {
     unhush();
     var key = codeOf(e);
-    var isBack = key === 10009 || key === 461 || key === 27 || key === 8;
+    var isBack = isBackKey(key);
     pressedKey(e, key, isBack);
     // After the press has done its work: a browser that wants a key before it plays plays first.
     if (!isBack && !e.repeat) goFull();
@@ -2463,8 +2503,11 @@
     return travelledAnswer;
   }
   // What lies under the pointer as a key moves the focus is not the pointer's until it moves; first
-  // of all, as the app's own keys go no further.
-  document.addEventListener('keydown', function () { if (lastAt) settledAt = lastAt; }, true);
+  // of all, as the app's own keys go no further. A Back is counted here for the same reason.
+  document.addEventListener('keydown', function (e) {
+    if (lastAt) settledAt = lastAt;
+    if (isBackKey(codeOf(e))) keyBackAt = now();
+  }, true);
   document.onmousemove = function (e) {
     if (!travelled(e)) return;
     pointed();

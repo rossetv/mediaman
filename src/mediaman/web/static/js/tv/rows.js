@@ -4,9 +4,11 @@
  * TV.rows.make(row, opts) builds one: a heading over a track of cards that moves sideways by
  * transform alone, keeping the focused card in the second slot. `row` is app/home's
  * {id, title, items: [card], after}, a card {ref, rating_key, title, year, kind, poster, progress,
- * state}. opts: {wide: true} for 16:9 cards, chip (words beside the heading), open(card) as a card
- * is pressed, onFocus(card, button, how) as one takes the focus. A row with `after` fetches more
- * from app/row/{id} as the focus nears its end.
+ * state: downloading, importing, queued, needs_attention, searching, wanted or null}. opts:
+ * {wide: true} for 16:9 cards, chip (words beside the heading), open(card) as a card is pressed,
+ * onFocus(card, button, how) as one takes the focus. A row with `after` fetches more from
+ * app/row/{id} as the focus nears its end. TV.rows.coming(card) is what a card on its way is doing,
+ * in words.
  *
  * Only the cards within LIVE of the row's focus, or of what a pointer paged to, hold their picture,
  * so a long row costs a weak TV little; TV.rows.wake(section, false) empties a whole row far from
@@ -29,6 +31,8 @@
   // As tv-rows.css draws them: a card's width, and the space to the next.
   var CARD = { poster: 240, wide: 420 }, SPACE = 28;
   var HEIGHT = { poster: 540, wide: 420 };
+  // What a card on its way says it is doing, by its state.
+  var COMING = { downloading: 'Downloading', importing: 'Importing', queued: 'Queued', needs_attention: 'Needs attention', searching: 'Looking for a copy', wanted: 'Wanted' };
 
   function element(tag, className, text) {
     var node = document.createElement(tag);
@@ -49,7 +53,7 @@
   function dress(button, data) {
     button.mmCard = data;
     button.setAttribute('aria-label', String(data.title || ''));
-    if (data.state === 'downloading') button.classList.add('tvc-dl'); else button.classList.remove('tvc-dl');
+    if (COMING[data.state]) button.classList.add('tvc-dl'); else button.classList.remove('tvc-dl');
   }
 
   /* The card's picture, words and marks, as it comes near the focus. */
@@ -71,7 +75,7 @@
       img.src = String(data.poster);
       pic.appendChild(img);
     }
-    if (data.state === 'downloading') pic.appendChild(element('span', 'tvc-st', 'Downloading'));
+    if (COMING[data.state]) pic.appendChild(element('span', 'tvc-st', COMING[data.state]));
     if (typeof data.progress === 'number' && data.progress > 0) {
       var bar = pic.appendChild(element('span', 'tvc-bar'));
       bar.appendChild(element('i')).style.width = Math.round(Math.min(1, data.progress) * 100) + '%';
@@ -189,6 +193,7 @@
   }
 
   TV.rows = {
+    coming: function (card) { return COMING[card.state] || ''; },
     make: function (row, opts) {
       opts = opts || {};
       var section = element('section', 'tvr' + (opts.wide ? ' tvr-w' : ''));
