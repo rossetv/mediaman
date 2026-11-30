@@ -164,9 +164,9 @@
       }
     } else if ((m = /^\/storage(?:\/(scheduled|deleted|activity))?$/.exec(path))) {
       hash = '#storage' + (m[1] ? '-' + m[1] : '');
-    } else if ((m = /^\/genre\/([a-z0-9-]{1,40})$/.exec(path))) {
-      own.push(['genre', m[1]]);
-    } else if ((m = /^\/person\/([0-9]{1,18})(?:-([a-z0-9-]*))?$/.exec(path))) {
+    } else if ((m = /^\/genre\/([A-Za-z0-9-]{1,40})$/.exec(path))) {
+      own.push(['genre', m[1].toLowerCase()]);
+    } else if ((m = /^\/person\/([0-9]{1,18})(?:-([^/]*))?$/.exec(path))) {
       own.push(['person', m[1]]);
       if (!names['person-' + m[1]] || names['person-' + m[1]].raw !== undefined) names['person-' + m[1]] = { raw: m[2] || '' };
     } else if ((m = /^\/all\/([a-z_]{1,40})$/.exec(path))) {
