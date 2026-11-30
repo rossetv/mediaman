@@ -161,10 +161,11 @@ def test_a_thumbnail_asked_while_plex_was_down_shows_once_it_is_back(client, ask
     monkeypatch.setattr(pages, "PlexWatch", lambda *_a, **_k: plex)
     now = [1000.0]
     monkeypatch.setattr(disk_cache.time, "monotonic", lambda: now[0])
-    refused = client.get("/api/watch/thumb/511")
-    assert refused.status_code == 503
+    assert client.get("/api/watch/thumb/511").status_code == 503
     down[0] = False
-    now[0] += int(refused.headers["retry-after"])
+    now[0] += 9
+    assert client.get("/api/watch/thumb/511").status_code == 503
+    now[0] += 2
 
     assert client.get("/api/watch/thumb/511").status_code == 200
 
