@@ -74,6 +74,15 @@ def test_back_pressed_twice_quickly_goes_up_two_levels(gap) -> None:
     assert out["after"] == ["home", 1]
 
 
+@pytest.mark.parametrize("gap", ["150", "300"])
+def test_back_tapped_twice_after_a_keyup_that_came_before_its_keydown_goes_up_two_levels(
+    gap,
+) -> None:
+    out = _run("earlyUp", gap)
+    assert out["errors"] == []
+    assert out["after"] == ["home", 1]
+
+
 def test_a_held_back_with_keyups_but_no_repeat_flag_goes_up_one_level() -> None:
     out = _run("backUps", "held")
     assert out["errors"] == []
