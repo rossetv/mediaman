@@ -939,9 +939,11 @@
   var described = null;      // the play whose stream's metadata the video has read
   function undecodable() {
     var code = video.error && video.error.code;
-    // A picture that waited on the network, or that has shown, plays here: its stream stopped coming.
-    if (stalled || (breaks && waitBroke) || (video.getVideoPlaybackQuality && video.getVideoPlaybackQuality().totalVideoFrames > 0)) return false;
-    return code === 3 || (code === 4 && (ready || described === loaded));
+    if (code === 3) return true;
+    // A native player says the same of segments that stopped coming: a format that played here, as
+    // it waited, or before a break, or with its picture shown, was refused for its network.
+    var played = stalled || breaks || (video.getVideoPlaybackQuality && video.getVideoPlaybackQuality().totalVideoFrames > 0);
+    return code === 4 && (ready || described === loaded) && !played;
   }
 
   function unload() {
@@ -978,15 +980,16 @@
       var script = document.createElement('script');
       script.src = body.getAttribute('data-hls');
       script.onload = function () { if (loaded === id && window.Hls) loadHls(id, url); };
-      script.onerror = function () { if (loaded === id) broke(); };
+      script.onerror = function () { if (loaded === id) broke(false); };
       body.appendChild(script);
       return;
     }
     var h = hls = new window.Hls({ enableWorker: false, startPosition: place, maxBufferLength: 30 });
     h.on(window.Hls.Events.ERROR, function (event, data) {
       if (h !== hls || !data.fatal) return;
-      if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && copyFailed()) return;
-      broke();
+      var media = data.type === window.Hls.ErrorTypes.MEDIA_ERROR;
+      if (media && copyFailed()) return;
+      broke(media);
     });
     h.on(window.Hls.Events.MANIFEST_PARSED, function () { if (h === hls) start(); });
     h.loadSource(url);
@@ -1148,18 +1151,20 @@
   }
 
   /* The stream stopped. Try once more when the server next answers, and say so if that fails. A
-     film whose stream stopped coming as it waited is started again from its place by the server,
-     which says so where it cannot reach Plex. */
-  var waitBroke = false;     // whether the breaks counted began as the film waited on the network
+     film whose stream stopped coming, with no error of decoding, is started again from its place by
+     the server, which says so where it cannot reach Plex. `decoded`: the browser could not decode
+     what came. */
+  var netBroke = false;      // whether every break counted was of the stream's coming
+  var begunOf = null;        // the play whose picture has played
   var waitAsk = null;        // the play asked to start again as it waited, till the server answers
   var waitWhy = '';          // what kept it from starting again, while it tries again by itself
-  function broke() {
+  function broke(decoded) {
     if (!loaded || broken || reloadDue || overAt !== null || asked === play.play_id) return;
     var from = position();
     if (!ready && byHls === false && sources()) byHls = true;
-    if (!breaks) waitBroke = stalled;
+    netBroke = !decoded && (!breaks || netBroke);
     breaks += 1;
-    if (breaks > 2 && waitBroke && (tries < 2 || waitWhy)) {
+    if (breaks > 2 && netBroke && (tries < 2 || waitWhy)) {
       tries += 1;
       place = from;
       movedAt = now();
@@ -1167,7 +1172,14 @@
       ask('again', true);
       return;
     }
-    if (breaks > 2) { broken = true; tell(); show(); return; }
+    if (breaks > 2) {
+      // Plex sent nothing however often it was asked: that, and not the TV, is what is said.
+      if (netBroke) askNote = WHY.unreachable;
+      broken = true;
+      tell();
+      show();
+      return;
+    }
     place = from;
     there = false;
     stalled = true;
@@ -1182,6 +1194,7 @@
     begunThere = true;
   }
   function begun() {
+    begunOf = play && play.play_id;
     if (!ready) begunThere = false;
     triesAnew();
     atPlace();
@@ -1245,7 +1258,7 @@
     if (loaded && ready) finish();
   });
   video.addEventListener('error', function () {
-    if (!hls && video.getAttribute('src') && !(undecodable() && copyFailed())) broke();
+    if (!hls && video.getAttribute('src') && !(undecodable() && copyFailed())) broke(undecodable());
   });
 
   /* Where the film is, kept on the TV itself: mediaman may be away when it is wanted. */
@@ -1277,7 +1290,7 @@
       }
       // Some browsers stop short of the end and never say so.
       if (stalled && at - movedAt > 5000 && video.duration && time > video.duration - 3) finish();
-      else if (wanted && at - movedAt > BROKEN_MS) broke();
+      else if (wanted && at - movedAt > BROKEN_MS) broke(false);
       else if (play.copied && ready && wanted && counted - countedAtLoad >= 2) {
         // Its sound may play on with no picture.
         if (frames()) copyPlays();
@@ -1942,7 +1955,9 @@
       if (state === 'still' || state === 'ended') return state;
       if (broken || overAt !== null) return 'soon';
       // A film taken up again, after a wait or a restart, goes on waiting rather than starting over.
-      if (!loaded || !ready) return (reloadDue && faltering()) || pickingUp || shown === 'buf' ? 'buf' : 'load';
+      // As does one that played and whose stream stopped coming, loaded again.
+      var lost = breaks && netBroke && begunOf === play.play_id;
+      if (!loaded || !ready) return (reloadDue && faltering()) || pickingUp || shown === 'buf' || lost ? 'buf' : 'load';
       if (!wanted) return 'pause';
       // A stream given up on and loaded again goes on with the wait already shown.
       if (stalled && (faltering() || shown === 'buf')) return 'buf';

@@ -44,3 +44,38 @@ def test_a_wait_with_plex_out_of_reach_says_so_and_goes_on_trying_until_it_start
     assert (out["again"], out["back"]) == (2, 3)
     assert "error" not in out["reports"] and out["src"]
     assert out["says"].startswith("Waiting for the network")
+
+
+@pytest.mark.parametrize("plex", ["network", "down"])
+def test_a_stream_that_fails_as_hls_plays_on_its_buffer_is_started_again_and_never_called_the_tvs(
+    plex,
+) -> None:
+    out = _run("hlsFails", plex)
+    assert out["moving"] == "playing"
+    assert out["asks"] == [{"play_id": "p1", "what": "again", "paused": False}]
+    assert "error" not in out["reports"] and out["kept"] is None
+    said = "Waiting for the network" if plex == "network" else "mediaman couldn’t reach Plex"
+    assert out["says"].startswith(said)
+
+
+def test_a_stream_that_never_comes_however_often_started_ends_saying_plex_was_out_of_reach() -> (
+    None
+):
+    out = _run("hlsFails", "again")
+    assert [ask["play_id"] for ask in out["asks"]] == ["p1", "p2"]
+    assert "couldn’t reach Plex" in out["says"] and "open the picture" not in out["says"]
+
+
+@pytest.mark.parametrize("when", ["shown", "frozen"])
+def test_a_picture_that_fails_to_decode_after_it_showed_is_converted_and_its_sort_kept(
+    when,
+) -> None:
+    out = _run("decodeLate", when)
+    [asked] = out["asks"]
+    assert asked["decodes"]["failed"] == ["hevc-mp4"] and out["kept"].startswith("hevc-mp4@")
+
+
+def test_hls_that_cannot_decode_the_original_has_it_converted_and_its_sort_kept() -> None:
+    out = _run("hlsFails", "decode")
+    [asked] = out["asks"]
+    assert asked["decodes"]["failed"] == ["hevc-mp4"] and out["kept"].startswith("hevc-mp4@")
