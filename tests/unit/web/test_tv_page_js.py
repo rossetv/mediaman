@@ -312,6 +312,11 @@ def test_after_a_restart_the_tv_picks_the_film_up_where_it_got_to_by_itself() ->
     assert abs(out["put"] - out["at"]) < 2
 
 
+def test_a_pick_up_says_what_the_tv_decodes_as_a_new_run_of_mediaman_may_not_know_it() -> None:
+    (wish,) = _run("resumes", "restart")["asks"]
+    assert isinstance(wish.get("decodes"), dict) and wish["decodes"]
+
+
 def test_a_film_paused_as_mediaman_restarted_comes_back_paused() -> None:
     out = _run("resumes", "paused")
     assert out["asks"][0]["paused"] is True and not out["playing"]
@@ -830,6 +835,21 @@ def test_a_server_that_does_not_answer_shows_only_where_nothing_plays() -> None:
     assert "answering" not in out["whilePlaying"]
     assert "answering" in out["stuck"] and "answering" in out["idle"]
     assert out["kept"] == {"mm-tv": "old"} and "is ready" in out["back"]
+
+
+def test_a_new_run_of_mediaman_is_told_what_the_tv_decodes_at_once() -> None:
+    assert _run("newRun") == [False, True]
+
+
+def test_a_server_rolled_back_to_a_poll_that_refuses_what_is_new_is_polled_without_it() -> None:
+    out = _run("rolledBack")
+    assert out["refused"] == 2 and out["answered"] >= 3
+    assert out["playing"] and "answering" not in out["says"]
+
+
+def test_one_refused_poll_does_not_stop_the_tv_sending_what_it_holds() -> None:
+    out = _run("refusedOnce")
+    assert out["polls"] >= 3 and out["held"]
 
 
 def test_the_tv_unpairs_itself_only_after_a_yes() -> None:

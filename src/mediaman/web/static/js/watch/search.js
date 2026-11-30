@@ -120,7 +120,7 @@
     var ref = item.ref || (at ? at[1] + '-' + at[2] : '');
     if (ref) link.setAttribute('data-title-ref', ref);
     link.href = safePath(item.href) || '/';
-    var poster = el('span', 'watch-card__poster');
+    var poster = core.posterBox(item);
     var posterUrl = safePath(item.poster_url);
     if (posterUrl) {
       var img = el('img');
@@ -205,7 +205,7 @@
     if (item.kind === 'movie' || item.kind === 'show') link.setAttribute('data-kind', item.kind);
     if (item.in_library) link.setAttribute('data-in-library', '');
     link.href = safePath(item.href) || '#title=' + encodeURIComponent(item.ref || '');
-    var poster = el('span', 'watch-card__poster');
+    var poster = core.posterBox(item);
     var posterUrl = safePath(item.poster_url);
     if (posterUrl) {
       var img = el('img');
@@ -535,9 +535,9 @@
   }
 
   /* These are drawn 30 to 64 px wide, so the smallest TMDB size is plenty. */
-  function small(url) {
-    var node = el('span', 'watch-mini');
+  function small(url, item) {
     var src = safePath(url);
+    var node = core.standIn(el('span', 'watch-mini'), item, src);
     if (src) {
       var img = el('img');
       img.src = src.replace(/^(\/api\/watch\/img\/tmdb\/)w(?:342|500|780|1280)\//, '$1w185/');
@@ -1369,7 +1369,7 @@
       link.setAttribute('data-title-ref', t.ref);
       link.setAttribute('data-title', t.title);
       if (t.kind === 'movie' || t.kind === 'show') link.setAttribute('data-kind', t.kind);
-      link.appendChild(small(t.poster_url));
+      link.appendChild(small(t.poster_url, t));
       var words = link.appendChild(el('span', 'ask-top__words'));
       words.appendChild(el('small', '', 'Top match'));
       words.appendChild(el('b', '', t.title));
@@ -1732,7 +1732,7 @@
         list.push(suggestion('t-' + t.ref, 'title', {
           name: t.title, ref: t.ref, href: t.href, typed: typed,
           sub: t.subtitle || kindLine(t),
-          pic: function () { return small(t.poster_url); }
+          pic: function () { return small(t.poster_url, t); }
         }));
       });
       if (askable(q)) list.push(askSuggestion(q));
@@ -1794,7 +1794,7 @@
               link.setAttribute('data-title', item.title);
               link.setAttribute('data-kind', item.kind === 'movie' ? 'movie' : 'show');
             }
-            link.appendChild(small(poster));
+            link.appendChild(small(poster, item));
             var text = link.appendChild(el('span', 'results-dl__text'));
             if (scores) text.appendChild(scores);
             text.appendChild(el('b', null, item.title));

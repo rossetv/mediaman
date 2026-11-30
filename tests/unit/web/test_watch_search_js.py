@@ -2049,3 +2049,10 @@ def test_the_tab_names_a_search_and_a_like_page_and_follows_the_words() -> None:
     assert out["search"] == "Search: har · Mediaman"
     assert out["typed"] == "Search: harbour · Mediaman"
     assert out["like"] == "Like Nine Locks · Mediaman"
+
+
+def test_a_picture_with_no_poster_stands_in_with_its_tint_and_kind() -> None:
+    out = _run("standIns")
+    assert out["mini"] == [[True, True, True]]
+    assert out["cards"] and all(card[:2] == [True, True] for card in out["cards"])
+    assert out["because"] == [True, True, True]

@@ -1,6 +1,7 @@
 {# What the pages a mailed or shared link opens have in common: the bar, the hero's pictures,
    the drawn marks and the page that only has something to say. #}
 {% from "_components.html" import icon %}
+{% from "_watch_card.html" import tint, tv_mark %}
 
 {% macro bar(label="Open mediaman", href="/") -%}
 <header class="share-bar">
@@ -11,8 +12,10 @@
 
 
 {# The wide picture; with none, or one that is no wide picture, the poster as a poster over a
-   blurred copy of itself. Lazy, so those are only fetched when they show. #}
-{% macro pictures(wide, poster) -%}
+   blurred copy of itself. Lazy, so those are only fetched when they show. Under them the title's
+   tinted stand-in, which shows while no picture does. *kind* is "movie" or "show". #}
+{% macro pictures(wide, poster, title, kind) -%}
+<span class="watch-banner__blank" data-tint="{{ tint(title) }}"{{ tv_mark({"kind": kind}) }} aria-hidden="true"></span>
 {% if wide %}<img class="watch-banner__bg watch-banner__bg--art" src="{{ wide }}" alt="" fetchpriority="high" referrerpolicy="no-referrer" data-wide-art data-broken-on-error>{% endif %}
 {% if poster %}<img class="watch-banner__bg watch-banner__bg--fill" src="{{ poster }}" alt="" loading="lazy" referrerpolicy="no-referrer" data-broken-on-error>
 <img class="watch-banner__poster" src="{{ poster }}" alt="" loading="lazy" referrerpolicy="no-referrer" data-broken-on-error>{% endif %}

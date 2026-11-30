@@ -341,6 +341,33 @@ def test_plays_from_one_tv_are_limited(tv, home, monkeypatch):
     assert resp.status_code == 429 and resp.headers["Retry-After"]
 
 
+# ── the TV's own check ──
+
+_CHECK = {"viewport": [1920, 1080], "dpr": 1, "poll_ms": 640, "home_ms": 2210, "errors": 0}
+
+
+def test_a_tvs_own_check_of_its_load_is_logged_once_with_what_it_decodes(tv, home, caplog):
+    caplog.set_level(logging.INFO, logger=tv_routes.__name__)
+    tv.poll(decodes={"h264_level": 42, "hevc_mp4": True})
+    assert tv.post("check", _CHECK).status_code == 200
+    (line,) = [r.getMessage() for r in caplog.records if "tv.check" in r.getMessage()]
+    assert f"tv={home}" in line and '"home_ms":2210' in line and '"h264_level":42' in line
+
+
+def test_a_check_is_refused_from_an_unknown_tv_or_with_more_than_it_may_say(tv, home):
+    assert tv.post("check", _CHECK, token="a" * 43).status_code == 404
+    assert tv.post("check", {**_CHECK, "title": "Dune"}).status_code == 422
+    assert tv.post("check", {**_CHECK, "home_ms": -1}).status_code == 422
+    assert tv.post("check", {**_CHECK, "pad": "x" * 5000}).status_code == 422
+
+
+def test_checks_from_one_tv_are_limited(tv, home, monkeypatch):
+    monkeypatch.setattr(tv_routes, "_CHECK_LIMITER", RateLimiter(max_attempts=1))
+    assert tv.post("check", _CHECK).status_code == 200
+    resp = tv.post("check", _CHECK)
+    assert resp.status_code == 429 and resp.headers["Retry-After"]
+
+
 def test_audio_changed_on_ones_own_title_is_kept_for_it(tv, home, plex, conn):
     tv.post("play", {"rating_key": "101"})
     play_id = tv.poll("playing", 70)["play"]["play_id"]

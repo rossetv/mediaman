@@ -110,6 +110,7 @@ function load(cast = CAST, motion = false) {
     const text = (sel) => { const n = pane.querySelector(sel); return n ? n.textContent : null; };
     return { name: text('.cast-card__name'), role: text('.cast-card__role'), born: text('.cast-card__born'), bio: text('.cast-card__bio'),
       known: pane.querySelectorAll('button.cast-card__poster').map((b) => b.getAttribute('aria-label')),
+      standIns: pane.querySelectorAll('button.cast-card__poster').map((b) => [b.hasAttribute('data-tint'), b.hasAttribute('data-noart'), b.hasAttribute('data-tv')]),
       failed: text('.cast-card__failed'), loading: pane.querySelectorAll('.skel').length > 0 };
   };
   return { ctx, doc, root, q, item, fire, over, wheel, wait, asked, answer, card, opened, people, cast: ctx.MMWatch.cast,
