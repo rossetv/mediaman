@@ -72,8 +72,8 @@ def link_arr_ids(
                 season_number=row["season_number"],
                 plex_file_path=row["file_path"],
             )
-            if found is None and (ref := index.series.get(row["tvdb_id"])) is not None:
-                found = ref.sonarr_id
+            if found is None and (show := index.series.get(row["tvdb_id"])) is not None:
+                found = show.sonarr_id
             column, current = "sonarr_id", row["sonarr_id"]
         if found is not None and found != current:
             conn.execute(f"UPDATE media_items SET {column} = ? WHERE id = ?", (found, row["id"]))
