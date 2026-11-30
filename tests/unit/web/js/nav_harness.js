@@ -18,6 +18,19 @@ const importing = (() => {
   return c.window.MM.downloading.importing;
 })();
 
+// The summary's overall of what still downloads, as the server makes it, where a scenario gives none:
+// here an even mean of the listed, a viewer's own alone, with the time of the last to finish.
+function withOverall(state, admin) {
+  if (!state || !state.summary || 'downloading' in state.summary) return state;
+  const down = (state.items || []).filter((i) => (admin || i.mine === true) && i.state === 'downloading' && !importing(i.state, i.percent));
+  const times = down.map((i) => i.minutes_left);
+  const overall = down.length ? {
+    percent: Math.round(down.reduce((sum, i) => sum + (i.percent || 0), 0) / down.length),
+    minutes_left: times.every((m) => typeof m === 'number') ? Math.max(...times) : null,
+  } : null;
+  return { ...state, summary: { ...state.summary, downloading: overall } };
+}
+
 function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storage, menuless = false, extra = {}) {
   const doc = makeDocument();
   const button = ['button', { class: 'profile-btn', id: 'button', 'aria-expanded': 'false', 'aria-label': 'Profile menu, ' + who },
@@ -45,7 +58,11 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
   const replaced = [];
   const win = { listeners: {}, scrollY: 0, location: { hash: '', pathname: '/', search: extra.search || '' }, history: { state: null, replaceState: (st, t, url) => replaced.push(url) }, localStorage, setTimeout: (fn) => fn(), clearTimeout: () => {}, matchMedia: (q) => (/reduced-motion/.test(q) ? { matches: !!reduced } : media), addEventListener(t, fn) { const was = win.listeners[t]; win.listeners[t] = was ? (e) => { was(e); fn(e); } : fn; } };
   win.MM = { dom: { icon: () => doc.createElement('svg') } };
-  if (downloading) win.MM.downloading = { importing, ...downloading };
+  if (downloading) {
+    const subscribe = downloading.subscribe;
+    win.MM.downloading = { importing, ...downloading };
+    if (subscribe) win.MM.downloading.subscribe = (fn) => subscribe.call(downloading, (state) => fn(withOverall(state, extra.admin)));
+  }
   // The panel's stand-in: what it was opened on, and whether it still is.
   const panel = { opened: [], closed: 0 };
   win.MM.dlPanel = { open: (list, admin) => panel.opened.push([list.id, admin]), close: () => { panel.closed += 1; } };
@@ -436,6 +453,25 @@ const scenarios = {
     out.nothingMine = state();
     return out;
   },
+  // A dialog opened from the panel, Abandon's, holds the panel inert while it is over it: a press,
+  // the focus or Escape in it leaves the panel open under it.
+  popCovered() {
+    let tell;
+    const p = page(false, { subscribe(fn) { tell = fn; } }, false, null, {}, 'alex', undefined, false, { admin: true });
+    tell({ summary: { total: 0, active: 0, waiting: 0, ready: 0, percent: 0 }, items: [] });
+    p.click('chip');
+    const open = () => p.$('dl-pop').hasAttribute('open');
+    const dialog = p.$('elsewhere');
+    p.$('dl-pop').inert = true; // as the dialog's hold leaves it
+    p.fire('pointerdown', dialog);
+    p.fire('focusin', dialog);
+    const esc = p.fire('keydown', dialog, { key: 'Escape' });
+    const out = { covered: open(), escapeLeftToTheDialog: !esc.prevented };
+    p.$('dl-pop').inert = false; // the dialog is gone
+    p.fire('pointerdown', dialog);
+    out.after = open();
+    return out;
+  },
   // What the pill says beside its icon: overall, how far along, and the time of the last to finish.
   pillSay() {
     let tell;
@@ -445,7 +481,15 @@ const scenarios = {
       tell({ summary: { total: items.length, active: 0, waiting: 0, ready: 0, percent: 0 }, items });
       return p.$('chip-say').textContent;
     };
+    // The summary's overall, of every download however many are listed, over what the listed say.
+    tell({
+      summary: { total: 2, active: 2, waiting: 0, ready: 0, percent: 50, downloading: { percent: 82, minutes_left: 40 } },
+      items: [mine('a', 'downloading', { percent: 90, minutes_left: 5 }), mine('b', 'downloading', { percent: 10, minutes_left: 9 })],
+    });
+    const say = p.$('chip-say');
+    const overall = { text: say.textContent, parts: say.childNodes.map((n) => [n.tagName.toLowerCase(), n.textContent]), label: p.$('chip').getAttribute('aria-label') };
     return {
+      overall,
       one: at(mine('a', 'downloading', { percent: 64, minutes_left: 12 })),
       two: at(mine('a', 'downloading', { percent: 40, minutes_left: 12 }), mine('b', 'downloading', { percent: 60, minutes_left: 65 })),
       soon: at(mine('a', 'downloading', { percent: 98, minutes_left: 0 })),
@@ -565,6 +609,23 @@ const scenarios = {
     timers.filter((t) => t.ms === 10000).forEach((t) => t.fn());
     out.after = { kind: kind(), on: p.$('slot').classList.contains('is-on') };
     return out;
+  },
+  // An admin's pill tells of everybody's downloads, but says Ready only of the admin's own.
+  adminReady() {
+    let tell;
+    const p = page(false, { subscribe(fn) { tell = fn; } }, false, null, {}, 'alex', undefined, false, { admin: true });
+    p.win.setTimeout = () => {}; // the moment outlasts the scenario
+    const toasts = [];
+    p.win.UIFeedback = { toast: (msg) => { toasts.push(msg); return null; } };
+    const film = (key, state, mine) => ({ key, state, mine, title: 'T' + key, href: '/#title=tmdb-movie-1', percent: 90, playable: true });
+    const at = (...items) => tell({ summary: { total: items.length, active: 0, waiting: 0, ready: 0, percent: 0 }, items });
+    const kind = () => ['dl', 'look', 'ready'].filter((k) => p.$('chip').classList.contains('is-' + k))[0] || null;
+    at(film('x', 'downloading', false));
+    at(film('x', 'ready', false));
+    const theirs = { kind: kind(), toasts: toasts.length };
+    at(film('x', 'ready', false), film('a', 'downloading', true));
+    at(film('x', 'ready', false), film('a', 'ready', true));
+    return { theirs, own: { kind: kind(), toasts: toasts.slice() } };
   },
   // The ready toast says by the day when they asked: in the page's time zone, as the clock reads.
   askedDays() {

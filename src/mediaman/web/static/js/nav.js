@@ -414,6 +414,12 @@
 
   function popOpen() { return !!pop && pop.hasAttribute('open'); }
 
+  // A dialog opened from the panel, such as Abandon's, holds it inert while it is over it.
+  function popCovered() {
+    for (var node = pop; node && node.nodeType === 1; node = node.parentNode) if (node.inert) return true;
+    return false;
+  }
+
   function openPop(opener) {
     if (!pop || popOpen()) return;
     if (isOpen()) close(false);
@@ -468,13 +474,13 @@
       openPop(link);
     });
     document.addEventListener('pointerdown', function (e) {
-      if (popOpen() && !pop.contains(e.target) && !chip.contains(e.target)) closePop(false);
+      if (popOpen() && !popCovered() && !pop.contains(e.target) && !chip.contains(e.target)) closePop(false);
     }, true);
     document.addEventListener('focusin', function (e) {
-      if (popOpen() && !pop.contains(e.target) && !chip.contains(e.target) && e.target !== popOpener) closePop(false);
+      if (popOpen() && !popCovered() && !pop.contains(e.target) && !chip.contains(e.target) && e.target !== popOpener) closePop(false);
     });
     document.addEventListener('keydown', function (e) {
-      if (e.key !== 'Escape' || e.defaultPrevented || !popOpen()) return;
+      if (e.key !== 'Escape' || e.defaultPrevented || !popOpen() || popCovered()) return;
       e.preventDefault();
       e.stopPropagation();
       closePop(true);
@@ -493,7 +499,9 @@
     }
   }
 
-  function drawChip(own) {
+  /* *overall*: how far along all that still downloads is, and the time of the last to finish, as
+     the answer's summary says it of every one of them, listed or not. */
+  function drawChip(own, overall) {
     if (!chip) return;
     var going = own.filter(function (item) { return COMING.indexOf(item.state) >= 0; });
     var looking = own.filter(function (item) { return LOOKING.indexOf(item.state) >= 0; });
@@ -501,7 +509,7 @@
     var importing = function (item) { return window.MM.downloading.importing(item.state, item.percent); };
     // What still downloads, and its share: the words say it, and the ring draws it.
     var down = going.filter(function (item) { return item.state === 'downloading' && !importing(item); });
-    var share = down.length ? Math.round(down.reduce(function (sum, item) { return sum + (item.percent || 0); }, 0) / down.length) : 0;
+    var share = down.length && overall ? overall.percent : 0;
     var alert = own.some(function (item) { return item.state === 'needs_attention'; });
     var some = admin ? ' titles' : ' of yours';
     var words = '';
@@ -536,9 +544,11 @@
     // Overall, as the row says each: "64% · 12 min", the time of the last to finish.
     var say = chip.querySelector('.dl-chip__say');
     if (say) {
-      var times = down.map(function (item) { return item.minutes_left; });
-      var known = times.length && times.every(function (m) { return typeof m === 'number'; });
-      say.textContent = kind === 'dl' && down.length ? share + '%' + (known ? ' · ' + short(Math.max.apply(null, times)) : '') : '';
+      say.textContent = '';
+      if (kind === 'dl' && down.length && overall) {
+        say.appendChild(el('b', '', share + '%'));
+        if (typeof overall.minutes_left === 'number') say.appendChild(el('span', '', ' · ' + short(overall.minutes_left)));
+      }
     }
     // A little at least, so the ring shows it has begun; none where nothing downloads.
     chip.style.setProperty('--dl-p', String(kind === 'dl' && down.length ? Math.max(share, 4) : 0));
@@ -642,7 +652,7 @@
     button.setAttribute('aria-label', name + (told ? ', ' + words : ''));
     readyLine.toggleAttribute('hidden', !told);
     if (told) readyWords.textContent = words;
-    drawChip(state.signedOut ? [] : admin ? state.items || [] : ownOf(state));
+    drawChip(state.signedOut ? [] : admin ? state.items || [] : ownOf(state), state.summary && state.summary.downloading);
   }
   if (window.MM && window.MM.downloading) {
     window.MM.downloading.subscribe(function (state) {
