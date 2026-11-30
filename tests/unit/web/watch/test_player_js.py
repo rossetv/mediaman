@@ -212,7 +212,7 @@ def test_an_original_whose_picture_fails_is_kept_as_one_this_browser_does_not_de
     markup, how, kept
 ):
     out = run(markup, "original_decodes", plays=how)
-    assert out["next"] == "1080p-10000"
+    assert out["next"] == "1080p-8000"
     assert (out["kept"] or "").startswith("hevc-10@") is kept
     assert out["failed"] == (["hevc-10"] if kept else [])
 
@@ -246,11 +246,50 @@ def test_choosing_what_automatic_already_plays_starts_nothing(markup):
     assert (out["ticked"], out["saved"]) == (["1080p-8000"], "1080p-8000")
 
 
-def test_an_original_the_browser_cannot_play_becomes_the_best_conversion(markup):
+def test_an_original_the_browser_cannot_play_becomes_what_automatic_would_pick(markup):
     out = run(markup, "original_unplayable")
-    assert out["starts"] == ["auto", "original", "1080p-10000"]
+    assert out["starts"] == ["auto", "original", "1080p-8000"]
     assert (out["ticked"], out["saved"]) == (["1080p-10000"], "original")
-    assert "1080p · 10 Mbps" in out["toasts"][0]["text"]
+    assert [(t["kind"], t["text"]) for t in out["toasts"]] == [
+        ("info", "Original didn’t play on this browser — playing 1080p")
+    ]
+
+
+def test_an_original_that_keeps_stalling_gives_way_to_what_automatic_would_pick(markup):
+    out = run(markup, "original_stalls", saved={"mediaman.watch.quality": None})
+    assert out["afterOne"] == ["original"]
+    assert out["starts"] == ["original", "1080p-8000"]
+    assert [(t["kind"], t["text"]) for t in out["toasts"]] == [
+        ("info", "Original didn’t play on this browser — playing 1080p")
+    ]
+    # For this play only: what the person chose is not changed.
+    assert out["saved"] is None
+
+
+def test_a_start_the_server_converted_says_so_once_and_stays_converted(markup):
+    out = run(markup, "original_converted_by_server", saved={"mediaman.watch.quality": None})
+    assert out["starts"] == ["original", "1080p-8000"]
+    assert [t["kind"] for t in out["toasts"]] == ["info"]
+    assert "playing 1080p" in out["toasts"][0]["text"]
+    assert (out["ticked"], out["saved"]) == (["1080p-8000"], None)
+
+
+def test_the_original_row_says_why_this_browser_cannot_show_it_and_play_is_converted(markup):
+    out = run(markup, "original_row_cannot_show", saved={"mediaman.watch.quality": None})
+    assert out["line"] == ["Dolby Vision 5 · this browser can’t show it"]
+    assert out["ticked"] == ["1080p-8000"]
+    assert [t["kind"] for t in out["toasts"]] == ["info"]
+
+
+def test_a_conversion_the_server_made_is_said_once_though_no_original_is_listed(markup):
+    out = run(markup, "original_dropped_by_server", saved={"mediaman.watch.quality": None})
+    assert len(out["starts"]) == 2
+    assert [t["kind"] for t in out["toasts"]] == ["info"]
+
+
+def test_an_original_left_off_by_a_setting_is_no_fallback(markup):
+    out = run(markup, "original_off_by_setting", saved={"mediaman.watch.quality": None})
+    assert out["toasts"] == []
 
 
 def test_automatic_steps_down_when_playback_keeps_stalling_and_not_for_seeks(markup):
@@ -310,20 +349,20 @@ def test_an_original_that_was_left_is_not_gone_back_to(markup):
     saved = {"mediaman.watch.quality": "original"}
     out = run(markup, "never_loads", saved=saved)
     assert (out["message"], out["retry"]) == (True, True)
-    assert out["starts"] == ["original", "1080p-10000", "1080p-10000"]
+    assert out["starts"] == ["original", "1080p-8000", "1080p-8000"]
     out = run(markup, "original_left", saved=saved)
-    assert out["starts"] == ["original", "original", "1080p-10000", "720p-4000", "1080p-10000"]
+    assert out["starts"] == ["original", "original", "1080p-8000", "720p-4000", "1080p-8000"]
     assert (out["ticked"], out["saved"]) == (["1080p-10000"], "original")
-    assert "Staying on 1080p · 10 Mbps" in out["toasts"][-1]["text"]
+    assert "Staying on 1080p · 8 Mbps" in out["toasts"][-1]["text"]
 
 
 def test_a_connection_that_fails_under_an_original_that_played_gets_one_more_try(markup):
     saved = {"mediaman.watch.quality": "original"}
     out = run(markup, "original_restarts", saved=saved, plays="networkError")
     assert out["once"] == ["original"] * 3
-    assert out["twice"] == ["original"] * 3 + ["1080p-10000"]
+    assert out["twice"] == ["original"] * 3 + ["1080p-8000"]
     out = run(markup, "original_restarts", saved=saved, plays="mediaError")
-    assert out["once"] == ["original", "original", "1080p-10000"]
+    assert out["once"] == ["original", "original", "1080p-8000"]
 
 
 def test_the_quality_that_failed_can_be_picked_to_start_it_again(markup):
@@ -1264,7 +1303,7 @@ def test_automatic_goes_on_from_the_step_it_had_come_to(markup, season):
 def test_an_original_that_could_not_play_is_tried_anew_for_the_next_episode(markup, season):
     saved = {"mediaman.watch.quality": "original"}
     out = run(markup, "next_original", saved=saved, pages=season)
-    assert out["starts"] == ["original", "1080p-10000", "original"]
+    assert out["starts"] == ["original", "1080p-8000", "original"]
 
 
 @pytest.mark.parametrize(
