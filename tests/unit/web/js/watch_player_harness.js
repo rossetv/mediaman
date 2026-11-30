@@ -153,6 +153,7 @@ function load(opts) {
   const asked = [];
   const answers = {};
   const fetched = [];
+  const fetchedAt = [];
   const fetchAnswers = [];
   const api = (method) => (url, body) => {
     asked.push({ method, url, body: body === undefined ? null : JSON.parse(JSON.stringify(body)) });
@@ -210,8 +211,10 @@ function load(opts) {
     VTTCue: function (start, end, text) { this.startTime = start; this.endTime = end; this.text = text; },
     fetch: (url) => {
       fetched.push(url);
-      const next = fetchAnswers.shift();
-      if (!next) return new Promise(() => {});
+      fetchedAt.push(clock.now());
+      // The answers are the stream's; what else is fetched, such as the health check, hangs.
+      const next = url.indexOf('/api/watch/stream/') === 0 ? fetchAnswers.shift() : null;
+      if (!next || next === 'hang') return new Promise(() => {});
       if (next === 'down') return Promise.reject(new TypeError('Failed to fetch'));
       return Promise.resolve({ status: next.status, ok: next.status < 400, text: () => Promise.resolve(next.body), json: () => Promise.resolve(JSON.parse(next.body)) });
     },
@@ -225,7 +228,7 @@ function load(opts) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
-  return { ctx, clock, video, root, asked, answers, fetched, fetchAnswers, hlses, host: () => host,
+  return { ctx, clock, video, root, asked, answers, fetched, fetchedAt, fetchAnswers, hlses, host: () => host,
     run() { vm.runInContext(fs.readFileSync(path.join(JS, 'player.js'), 'utf8'), ctx); } };
 }
 
@@ -248,6 +251,36 @@ const scenarios = {
     page.video.dispatch('error');
     await page.clock.advance(60000);
     return { asked: page.fetched.filter((u) => u === '/api/watch/stream/s1/index.m3u8').length, starts: starts(page).length };
+  },
+
+  // Any page of a proxy's in place of the server's answer is asked past, and so is an ask that
+  // hangs.
+  async airplayRefusedByProxies() {
+    const page = load({});
+    page.answers['/api/watch/stream'] = [started(), started({ stream_id: 's2', playlist: '/api/watch/stream/s2/index.m3u8' })];
+    page.run();
+    await page.clock.advance(10);
+    page.video.currentSrc = 'https://mm.test/api/cast/tk1/index.m3u8';
+    page.fetchAnswers.push({ status: 504, body: '<html>Gateway timeout</html>' }, { status: 520, body: 'error code: 520' }, 'hang',
+      { status: 530, body: '' }, { status: 410, body: '{"ok":false,"error":"gone"}' });
+    page.video.dispatch('error');
+    await page.clock.advance(90000);
+    return { asked: page.fetched.filter((u) => u === '/api/watch/stream/s1/index.m3u8').length, starts: starts(page).length };
+  },
+
+  // Where the server never answers, it is asked no longer than two minutes.
+  async airplayNeverAnswered() {
+    const page = load({});
+    page.answers['/api/watch/stream'] = [started()];
+    page.run();
+    await page.clock.advance(10);
+    page.video.currentSrc = 'https://mm.test/api/cast/tk1/index.m3u8';
+    for (let i = 0; i < 200; i++) page.fetchAnswers.push('down');
+    const from = page.clock.now();
+    page.video.dispatch('error');
+    await page.clock.advance(600000);
+    const at = page.fetchedAt.filter((t, i) => page.fetched[i] === '/api/watch/stream/s1/index.m3u8').map((t) => t - from);
+    return { asks: at.length, last: at[at.length - 1] };
   },
 
   // A Cast is asked for at once, while the stream here is still being stopped.

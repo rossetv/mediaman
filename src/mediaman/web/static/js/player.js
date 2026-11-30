@@ -4584,6 +4584,7 @@
   var TV_ASK_FIRST_MS = 1000;
   var TV_ASK_MAX_MS = 8000;
   var TV_ASK_FOR_MS = 120000;
+  var TV_ASK_WAIT_MS = 5000;
   function askAfterTv() {
     var id = streamId;
     var wait = TV_ASK_FIRST_MS;
@@ -4595,18 +4596,36 @@
     }
     function ask() {
       if (id !== streamId) return;
-      fetch(playlistUrl, { credentials: 'same-origin', cache: 'no-store' }).then(function (resp) {
-        if (resp.status === 503) { later(); return null; }
-        if (resp.status !== 410 && resp.status !== 502) return null;
-        return resp.text().then(function (text) {
-          var answer = null;
-          try { answer = JSON.parse(text); } catch (e) { /* none of the server's own */ }
-          if (id !== streamId) return;
-          if (resp.status === 410) streamEnded(answer);
-          else if (answer && answer.error === 'unreachable') streamGone();
-          else if (!answer) later();
-        });
-      }, later);
+      var abort = window.AbortController ? new AbortController() : null;
+      var over = false;
+      /* An ask that hangs is one that failed. */
+      var timer = setTimeout(function () {
+        if (abort) abort.abort();
+        failed();
+      }, TV_ASK_WAIT_MS);
+      function failed() {
+        if (over) return;
+        over = true;
+        clearTimeout(timer);
+        later();
+      }
+      fetch(playlistUrl, { credentials: 'same-origin', cache: 'no-store', signal: abort ? abort.signal : undefined }).then(function (resp) {
+        if (resp.status !== 410 && resp.status < 500) return [resp.status, null];
+        return resp.text().then(function (text) { return [resp.status, text]; });
+      }).then(function (got) {
+        if (over) return;
+        over = true;
+        clearTimeout(timer);
+        var status = got[0];
+        var answer = null;
+        try { answer = JSON.parse(got[1]); } catch (e) { /* none of the server's own */ }
+        if (id !== streamId) return;
+        if (status === 410) streamEnded(answer);
+        else if (status < 500) return;
+        else if (answer && answer.error === 'unreachable') streamGone();
+        /* A proxy's page, or the server's own while it starts. */
+        else if (!answer || status === 503) later();
+      }, failed);
     }
     ask();
   }
