@@ -6,6 +6,12 @@ const path = require('path');
 const vm = require('vm');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
+// The rule of downloading.js the page shares.
+const importing = (() => {
+  const c = { document: { getElementById: () => null }, window: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(JS, 'downloading.js'), 'utf8'), c);
+  return c.window.MM.downloading.importing;
+})();
 const { Node, makeDocument, build, click, settle } = require('./fake_dom');
 
 Object.defineProperty(Node.prototype, 'hidden', {
@@ -150,6 +156,7 @@ function load(opts = {}) {
     MMWatch: {},
   };
   ctx.window = ctx;
+  ctx.MM.downloading = { importing };
   vm.createContext(ctx);
   if (opts.tvs) ctx.MM.playOn = { button(href, className) { const b = doc.createElement('button'); b.className = className; b.setAttribute('data-play-on', href); return b; } };
   ['core/dom.js', ...(opts.modals ? ['modal-a11y.js'] : []), 'watch/core.js', 'watch/keep.js', ...(opts.ratings ? ['ratings.js', 'watch/card-tools.js', 'watch/marks.js'] : []), ...(opts.grid ? ['watch/rows-load.js', 'watch/grid.js'] : []), 'watch/carry.js', 'watch/preview.js'].forEach((f) => {

@@ -416,3 +416,7 @@ def test_a_rating_set_from_elsewhere_shows_in_the_sets_still_there() -> None:
 
 def test_a_title_known_already_is_asked_about_again_only_when_the_reader_says_so() -> None:
     assert _run("readAgain") == {"plain": 0, "again": 1, "on": [1], "level": -1}
+
+
+def test_a_rating_refused_for_too_many_says_the_server_s_words() -> None:
+    assert _run("refused")["line"] == "You’ve reached today’s limit. Try again tomorrow."

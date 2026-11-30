@@ -90,7 +90,6 @@ def build_matched_item(
     matched_nzb: Mapping[str, object],
     state: str,
     eta: str,
-    download_rate: int,
     minutes_left: int | None = None,
 ) -> DownloadItem:
     # The NZBGet matched-entry dict is constructed by ``parse_nzb_queue`` in

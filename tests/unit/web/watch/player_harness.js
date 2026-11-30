@@ -496,7 +496,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
     }
   }
   Hls.Events = { MEDIA_ATTACHING: 'hlsMediaAttaching', ERROR: 'hlsError', MANIFEST_PARSED: 'hlsManifestParsed', FRAG_LOADING: 'hlsFragLoading', FRAG_LOADED: 'hlsFragLoaded' };
-  Hls.ErrorDetails = { FRAG_LOAD_TIMEOUT: 'fragLoadTimeOut' };
+  Hls.ErrorDetails = { FRAG_LOAD_TIMEOUT: 'fragLoadTimeOut', FRAG_LOAD_ERROR: 'fragLoadError' };
   Hls.ErrorTypes = { MEDIA_ERROR: 'mediaError', NETWORK_ERROR: 'networkError' };
 
   const toasts = [];
@@ -524,7 +524,10 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
       toast(text, opts) {
         const t = {
           kind: (opts && opts.variant) || 'toast', text: text, action: opts && opts.action, duration: opts && opts.duration, stay: !!(opts && opts.stay),
-          isConnected: true, classList: { contains: (c) => c === 'is-leaving' && !!t.gone },
+          isConnected: true, classList: { contains: (c) => c === 'is-leaving' && !!t.gone, remove() {} },
+          // Its button, as ui-feedback.js draws one, which can be taken off it.
+          querySelector: (sel) => (sel === '.ui-toast__action' && t.action ? { remove() { delete t.action; } } : null),
+          contains: () => false,
           get textContent() { return this.text; }, set textContent(v) { this.text = v; },
         };
         toasts.push(t);
@@ -1049,6 +1052,8 @@ function languagesServer(p) {
   api.get = (url) => {
     if (!/\/api\/watch\/languages\//.test(url)) return get(url);
     asked.push('GET ' + url);
+    // `busy`: the server's words of a refusal for too many.
+    if (p.busy && /\/(subtitles|audio)\?/.test(url)) return Promise.reject(Object.assign(new Error('busy'), { status: 429, error: 'too_many_requests', data: { message: p.busy } }));
     if (/\/subtitles\?/.test(url)) return Promise.resolve({ found: [{ file: 'Coast.S01E01.srt', forced: false, hearing_impaired: false }, { file: 'Coast.SDH.srt', forced: false, hearing_impaired: true }] });
     if (/\/audio\?/.test(url)) {
       return Promise.resolve({ service: 'Sonarr', have: { languages: ['en', 'de'], quality: '1080p', size_bytes: 1e9 }, found: [
@@ -1430,6 +1435,23 @@ const scenarios = {
     return out;
   },
 
+  /* Searches refused for too many: each view says the server's words. */
+  async languages_busy(p) {
+    const out = {};
+    for (const [name, at] of [['subtitles', 1], ['audio', 0]]) {
+      const q = boot(fs.readFileSync(process.argv[2], 'utf8'), false, null, undefined);
+      q.busy = 'You’ve reached today’s limit. Try again tomorrow.';
+      q.win.MM.api.messageOf = (err, fallback) => (err && err.data && err.data.message) || fallback;
+      await languagesOpen(q);
+      click(box(q).querySelectorAll('.lp-more')[at]);
+      await settle();
+      click(box(q).querySelector('.lp-opt[data-code="pt"]'));
+      await onward(q);
+      out[name] = box(q).querySelector('.lp-empty--error').textContent;
+    }
+    return out;
+  },
+
   /* Another copy with the audio: what it would lose is said before it is asked for, once. */
   async languages_audio(p) {
     const asked = await languagesOpen(p);
@@ -1724,6 +1746,62 @@ const scenarios = {
     click(big());
     await settle();
     out.pressed = Object.assign(seen(), { big: !big().hidden });
+    return out;
+  },
+
+  /* A start whose every segment the server fails, as hls.js tells of it: each try after waits of
+     1, 2, 4, 8, 8 and 8 s, the last one fatal. When the card that it cannot play comes, and the
+     longest the words under the spinner were away once they had come. */
+  async segments_fail(p) {
+    const WAITS = [0, 1000, 2000, 4000, 8000, 8000, 8000];
+    for (let i = 0; i < 4; i++) p.replies.push(answer('1080p-8000'));
+    await settle();
+    let h = null;
+    let tries = 0;
+    let next = 0;
+    let said = false;
+    let silent = 0;
+    let longest = 0;
+    for (let t = 0; t <= 90000; t += 500) {
+      const now = p.hlsList[p.hlsList.length - 1];
+      if (now && now !== h && !now.destroyed) {
+        h = now;
+        h.emit('hlsManifestParsed');
+        tries = 0;
+        next = t;
+      }
+      if (h && t >= next && tries < WAITS.length && !h.destroyed) {
+        const error = loadError('fragLoadError', 500);
+        error.fatal = tries === WAITS.length - 1;
+        h.emit('hlsError', error);
+        tries += 1;
+        next = t + (WAITS[tries] || 0);
+      }
+      await settle();
+      if (!gone(p.q('[data-message]'))) return { cardAt: t, message: messageState(p), silent: longest };
+      if (noticeOf(p)) said = true;
+      silent = said && !noticeOf(p) ? silent + 500 : 0;
+      longest = Math.max(longest, silent);
+      p.tick(500);
+    }
+    return { cardAt: null, message: null, silent: longest };
+  },
+
+  /* A start that has said it is still starting, whose stream then fails and is started again
+     by itself: the words under the spinner before, at once after, and as the new one waits. */
+  async start_restarts(p) {
+    for (let i = 0; i < 2; i++) p.replies.push(answer('1080p-8000'));
+    await settle();
+    p.hlsList[0].emit('hlsManifestParsed');
+    await pass(p, 10000);
+    const out = { before: noticeOf(p) };
+    p.hlsList[0].emit('hlsError', { fatal: true, type: 'networkError', details: 'manifestLoadError' });
+    await settle();
+    p.hlsList[p.hlsList.length - 1].emit('hlsManifestParsed');
+    await settle();
+    out.restarted = { streams: p.hlsList.length, notice: noticeOf(p) };
+    await pass(p, 3000);
+    out.waits = noticeOf(p);
     return out;
   },
 
@@ -6063,6 +6141,75 @@ const scenarios = {
     out.startsHere = p.starts().length;
     out.from = p.hlsList[p.hlsList.length - 1].config.startPosition;
     out.after = awayState(p);
+    return out;
+  },
+
+  /* A start the browser refused, then played on a TV and stopped there by its remote: no word of
+     a press here while the TV plays, and the place it stopped at once it is back. */
+  async away_tv_after_refused(p) {
+    const v = p.video;
+    v.play = function () { this.plays++; return Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' })); };
+    await streamPlays(p, 0);
+    await settle();
+    const seen = () => ({ said: p.toasts.filter((t) => !t.gone).map((t) => t.text), big: !p.q('.player-start').hidden });
+    const out = { before: seen() };
+    await openSheet(p);
+    await pickRow(p, 'tv-5');
+    await settle();
+    out.onTv = seen();
+    v.currentTime = 5;
+    fire(v, 'seeked');
+    await settle();
+    out.moved = seen();
+    p.elsewhere.tv = () => Promise.resolve({ tv: Object.assign({}, LIVING, { last: { reason: 'stopped', rating_key: '501', position_s: 88 } }) });
+    p.tick(6000);
+    await settle();
+    out.back = seen();
+    return out;
+  },
+
+  /* Stopped from the remote while the page asks for a press (`serverPlays` 'refused') or not: what
+     the page answers the remote, and what it says at once, before its next look at the TV. */
+  async away_tv_remote_stop(p) {
+    const v = p.video;
+    const mode = p.win.serverPlays;
+    if (/^refused/.test(mode)) v.play = function () { this.plays++; return Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' })); };
+    await streamPlays(p, 0);
+    await settle();
+    await openSheet(p);
+    await pickRow(p, 'tv-5');
+    await settle();
+    p.elsewhere.tv = () => Promise.resolve({ tv: Object.assign({}, LIVING, { last: { reason: 'stopped', rating_key: '501', position_s: 88 } }) });
+    // What the remote's Undo does: the TV plays it again from its place.
+    let sentBack = 0;
+    const playing = Object.assign({}, LIVING, { play: { play_id: 'p2', rating_key: '501', state: 'playing', position_s: 88 } });
+    // `refused_fails`: the TV is not given it back, which the remote says itself.
+    const back = mode === 'refused_fails' ? () => { sentBack += 1; return Promise.resolve(null); }
+      : () => { sentBack += 1; p.elsewhere.tv = () => Promise.resolve({ tv: playing }); return Promise.resolve(playing); };
+    const said = p.win.MM.tvStopped ? p.win.MM.tvStopped(5, back) : null;
+    await settle();
+    const live = () => p.toasts.filter((t) => !t.gone);
+    const out = { said, notes: live().map((t) => t.text), undo: live().map((t) => (t.action ? t.action.label : null)), other: p.win.MM.tvStopped ? p.win.MM.tvStopped(6) : null };
+    if (mode === 'refused_late') {
+      // As long as the remote offers its own Undo, and no longer.
+      p.tick(7900);
+      await settle();
+      out.before = live().map((t) => (t.action ? t.action.label : null));
+      const note = live()[0];
+      const made = p.toasts.length;
+      p.tick(200);
+      await settle();
+      out.later = { notes: live().map((t) => t.text), undo: live().map((t) => (t.action ? t.action.label : null)),
+        same: live()[0] === note, made: p.toasts.length - made };
+      return out;
+    }
+    const offered = live().filter((t) => t.action)[0];
+    if (offered) {
+      offered.gone = true;
+      offered.action.onClick();
+      await settle();
+    }
+    out.undone = { sentBack, away: awayState(p).away, notes: live().map((t) => t.text), undo: live().map((t) => (t.action ? t.action.label : null)) };
     return out;
   },
 

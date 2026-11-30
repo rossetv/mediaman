@@ -28,6 +28,7 @@ from mediaman.services.infra import SafeHTTPError
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.middleware import get_current_admin
+from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository.delete_intents import (
     _confirm_delete_intent,
     _fail_delete_intent,
@@ -511,7 +512,7 @@ def api_media_delete(
     if not _DELETE_LIMITER.check(username):
         logger.warning("media.delete_throttled user=%s", _sanitise_log_field(username))
         return respond_err(
-            "too_many_requests", status=429, message="Too many delete operations — slow down"
+            "too_many_requests", status=429, message=refusal(_DELETE_LIMITER, username)
         )
     conn = get_db()
 
@@ -536,9 +537,9 @@ def api_media_delete(
             secret_key=request.app.state.config.secret_key,
             username=username,
         )
-    except _Refused as refusal:
-        logger.info("media.delete_refused id=%s reason=%s", media_id, refusal.message)
-        return refusal.response()
+    except _Refused as refused:
+        logger.info("media.delete_refused id=%s reason=%s", media_id, refused.message)
+        return refused.response()
     if isinstance(outcome, JSONResponse):
         return outcome
 

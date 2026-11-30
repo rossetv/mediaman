@@ -23,8 +23,8 @@
   var NO_FIT = { title: 'Nothing fits these choices', text: 'Widen one of them to see more.' };
   var ALIAS_CHARS = 4;
   var FAILED = 'Couldn’t load the titles.';
-  var TOO_MANY = 'Too many requests, trying again shortly.';
-  var TOO_MANY_STILL = 'Too many requests. Try again in a while.';
+  var TOO_MANY = 'That’s a lot at once. Trying again in a moment.';
+  var TOO_MANY_STILL = 'That’s a lot at once. Wait a minute, then try again.';
   var WAITS_MS = [5000, 10000, 20000, 40000, 60000];
   var BATCH = 12; // a person's titles put in at a time, a frame apart, so a landing photo keeps its frames
   var SVG = 'http://www.w3.org/2000/svg';
