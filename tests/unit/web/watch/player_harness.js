@@ -2118,6 +2118,14 @@ const scenarios = {
     };
   },
 
+  /* An original with a Dolby Vision picture names it after its size. */
+  async original_row_picture(p) {
+    const rows = [Object.assign({}, ORIGINAL, { label: 'Original (4K)', height: 2160, picture: 'Dolby Vision' }), AUTO].concat(ROWS);
+    p.replies[0] = answer('original', { qualities: rows });
+    await streamPlays(p, 30);
+    return p.q('[data-quality="original"]').querySelectorAll('.player-menu-sub').map((n) => n.textContent);
+  },
+
   /* A title too big to level the sound of as it is, with the sound levelled. */
   async quality_too_big(p) {
     p.replies[0] = answer('1080p-8000', { qualities: [AUTO].concat(ROWS), original_why: 'too_big_to_level' });

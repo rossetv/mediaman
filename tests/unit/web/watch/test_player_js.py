@@ -330,6 +330,11 @@ def test_an_original_that_plays_as_it_is_says_so_on_its_row_and_at_the_foot_of_t
     assert out["notes"] == ["Original plays the file as stored, so the server does no conversion."]
 
 
+def test_an_original_row_names_its_picture_format_after_its_size(markup):
+    out = run(markup, "original_row_picture", plays="plain", saved={"mediaman.watch.quality": None})
+    assert out == ["Direct Play · 4K Dolby Vision · no conversion"]
+
+
 def test_an_original_that_failed_here_is_no_longer_said_to_play_as_it_is(markup):
     out = run(markup, "original_stalls", saved={"mediaman.watch.quality": None})
     assert out["notes"] == [] and out["direct"] == []

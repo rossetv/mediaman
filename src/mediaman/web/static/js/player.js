@@ -682,7 +682,8 @@
       if (why || direct) {
         btn.classList.add('player-menu-item--two');
         addSpan(btn.querySelector('.player-menu-main'), why ? 'player-menu-why' : 'player-menu-sub',
-          why || 'Direct Play · ' + (row.height >= 2160 ? '4K' : row.height >= 720 ? row.height + 'p' : 'SD') + ' · no conversion');
+          why || 'Direct Play · ' + (row.height >= 2160 ? '4K' : row.height >= 720 ? row.height + 'p' : 'SD') +
+            (row.picture ? ' ' + row.picture : '') + ' · no conversion');
       }
       list.appendChild(btn);
     });
