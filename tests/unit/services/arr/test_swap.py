@@ -661,13 +661,30 @@ def test_an_import_radarr_no_longer_knows_is_settled_by_the_titles_file(conn, ra
     assert after.step == "retry" and after.safety_link is None
 
 
-def test_an_import_that_never_ends_is_settled_by_the_titles_file_after_the_wait(
+def test_an_import_still_running_after_the_wait_keeps_the_old_file_safe_until_it_ends(
     conn, radarr, monkeypatch
 ):
     monkeypatch.setattr(swap, "_IMPORT_FOR", swap.timedelta(0))
+    radarr.import_keeps_new = False
+    imported = radarr.run_manual_import
+    queued = []
+    radarr.run_manual_import = lambda files, *, import_mode="move": (
+        queued.append(files) or {"id": 31}
+    )
     radarr.get_command = lambda command_id: {"status": "started"}
 
-    assert _swapped(conn).step == "done"
+    waiting = _swapped(conn)
+
+    assert (waiting.step, waiting.sent) == ("replacing", "import")
+    assert os.listdir(radarr.folder.parent / swap.SAFETY_FOLDER) == ["radarr-801-Film.2160p.DV.mkv"]
+    # The import runs at last: it deletes the old file and fails to put the new one in.
+    imported(queued[0])
+    radarr.get_command = lambda command_id: {"status": "failed"}
+
+    swap.run(conn, "secret", "401")
+
+    assert radarr.old.read_bytes() == b"old picture"
+    assert len(queued) == 1
 
 
 def test_an_old_file_radarr_still_lists_after_a_failed_import_is_put_back(conn, radarr):
