@@ -51,18 +51,25 @@
     return born ? 'Born ' + born + (p.age ? ' (' + p.age + ')' : '') : '';
   }
 
+  /* In Plex, or in Radarr or Sonarr and not yet in Plex: the same as the server counts as held. */
+  function isHeld(item) {
+    return Boolean(item.in_library) || item.download_state === 'in_library' || item.download_state === 'partial';
+  }
+
   function fill(s, got) {
     var p = got.person, items = got.items || [];
     s.page.node.textContent = '';
     var words = top(s, p.name || s.args.name, p.photo || p.photo_url || p.profile_url);
-    var kick = [p.job, got.total ? D.plural(got.total, 'title', 'titles') : ''];
+    var count = got.total > items.length ? 'Showing ' + items.length + ' of ' + D.plural(got.total, 'title', 'titles')
+      : got.total ? D.plural(got.total, 'title', 'titles') : '';
+    var kick = [p.job, count];
     words.insertBefore(D.node('div', 'tvt-kick', kick[0] && kick[1] ? kick.join(' · ') : kick[0] || kick[1]), words.firstChild);
     var life = lifeOf(p);
     if (life) words.appendChild(D.node('p', 'tvt-meta', life));
     if (p.biography) words.appendChild(D.node('p', 'tvt-ov', p.biography));
 
     var held = [], other = [];
-    for (var i = 0; i < items.length; i++) (items[i].in_library ? held : other).push(items[i]);
+    for (var i = 0; i < items.length; i++) (isHeld(items[i]) ? held : other).push(items[i]);
     var low = s.page.node.appendChild(D.node('div', 'tvt-low'));
     row(s, low, 'In your library', held);
     row(s, low, held.length ? 'Not in your library' : 'Their titles', other);
