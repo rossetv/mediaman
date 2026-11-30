@@ -12,6 +12,7 @@ import pytest
 
 from mediaman.services.media_meta.plex_quality import quality_rows
 from mediaman.services.media_meta.plex_watch import PlexItem
+from tests.helpers.assets import loaded_files
 
 TEMPLATES = Path(__file__).resolve().parents[3] / "src/mediaman/web/templates"
 _ENV = jinja2.Environment(loader=jinja2.FileSystemLoader(TEMPLATES), autoescape=True)
@@ -100,18 +101,20 @@ def test_hls_loads_before_the_player_script():
 
 
 def test_the_ways_to_a_tv_load_before_the_player_and_googles_only_where_allowed():
-    def scripts(**ctx):
-        _, page = _render({**EPISODE, **ctx})
-        srcs = [a["src"] for t, a in page.elements if t == "script" and a.get("src")]
-        return [s.split("/")[-1].split("?")[0] for s in srcs if "/watch/" in s or "player" in s]
-
-    def allowed(on):
-        return {"request": SimpleNamespace(state=SimpleNamespace(google_cast=on))}
+    def scripts(**state):
+        request = SimpleNamespace(state=SimpleNamespace(username="maren", **state))
+        html, _ = _render({**EPISODE, "request": request})
+        files = loaded_files(html)
+        return [
+            f.split("/")[-1]
+            for f in files
+            if f.endswith(".js") and ("/watch/" in f or "player" in f)
+        ]
 
     ours = ["another-copy.js", "play-on.js", "tracks.js", "languages.js", "airplay.js"]
     assert scripts() == [*ours, "player.js"]
-    assert scripts(**allowed(False)) == [*ours, "player.js"]
-    assert scripts(**allowed(True)) == [*ours, "cast-sender.js", "player.js"]
+    assert scripts(google_cast=False) == [*ours, "player.js"]
+    assert scripts(google_cast=True) == [*ours, "cast-sender.js", "player.js"]
 
 
 def test_nothing_says_there_is_a_tv_before_one_is_known():

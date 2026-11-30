@@ -25,8 +25,9 @@
 .watch-grid-host[aria-busy="true"] > .watch-grid { opacity: .5; transition-delay: .1s; }
 /* The loader's placeholders are the size of a card: a poster over one line of its caption. */
 .watch-grid-host .watch-card--skel .skel--line { font-size: 12px; margin-block: calc((1lh - 10px) / 2); }
-/* A card far off keeps its place: one left undrawn has no height of its own to hold its line open. */
-.watch-grid-host .watch-card[data-far] { content-visibility: visible; }
+/* A card far off keeps its place: one left undrawn has no height of its own to hold its line open.
+   Nothing layout reads changes as it goes far, or each frame of a scroll lays out the whole grid. */
+.watch-grid-host .watch-card[data-far] { content-visibility: visible; contain-intrinsic-height: none; }
 .watch-grid.is-static .watch-card--skel { opacity: .45; }
 .watch-grid.is-static .skel,
 .watch-grid.is-static .skel::after { animation: none; }

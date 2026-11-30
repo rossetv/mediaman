@@ -15,9 +15,10 @@ from mediaman.db import set_connection
 from mediaman.web import SecurityHeadersMiddleware
 from mediaman.web.middleware.security_headers import _CAST_SCRIPTS
 from mediaman.web.routes.settings import router
+from tests.helpers.assets import loaded_files
 from tests.helpers.factories import insert_settings
 
-SCRIPT = "/static/js/watch/cast-sender.js"
+SCRIPT = "js/watch/cast-sender.js"
 
 
 @pytest.fixture
@@ -109,7 +110,8 @@ def test_the_tvs_go_to_the_base_url_without_its_name_and_password(app, authed_cl
     assert _pair_at(html) == "watch.example.org/mm/tv"
 
 
-def _scripts(path: str, conn, stored: str) -> str:
+def _scripts(path: str, conn, stored: str) -> list[str]:
+    """The files a signed-in page at *path* loads."""
     set_connection(conn)
     insert_settings(conn, google_cast_enabled=stored)
     app = FastAPI()
@@ -118,17 +120,18 @@ def _scripts(path: str, conn, stored: str) -> str:
 
     @app.get(path)
     def page(request: Request):
+        request.state.username = "maren"
         return templates.TemplateResponse(request, "base.html", {"static_v": "1"})
 
-    return TestClient(app).get(path).text
+    return loaded_files(TestClient(app).get(path).text)
 
 
 @pytest.mark.parametrize("path", ["/", "/watch/show/7", "/downloads"])
 def test_the_page_has_the_sender_only_where_it_may_load_googles(conn, path) -> None:
-    html = _scripts(path, conn, "true")
-    assert html.count(SCRIPT) == 1
-    # The bar of what plays takes it as it finds it.
-    assert html.index(SCRIPT) < html.index("/static/js/tv-remote.js")
+    files = _scripts(path, conn, "true")
+    assert files.count(SCRIPT) == 1
+    # It reads Play on as it loads, and the bar of what plays takes it as it finds it.
+    assert files.index("js/watch/play-on.js") < files.index(SCRIPT) < files.index("js/tv-remote.js")
 
 
 @pytest.mark.parametrize(
