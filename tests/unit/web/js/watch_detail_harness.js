@@ -3506,6 +3506,14 @@ const scenarios = {
     return { value: field && field.value, readOnly: field && field.readOnly, focused: p.doc.activeElement === field, label: p.text('[data-ttl-act="share"]') };
   },
 
+  async pictureOnAPhone() {
+    const p = load({ narrow: true, pictures: 'pending', routes: { '/api/watch/title/movie-120': LIB_MOVIE } });
+    p.run();
+    p.ctx.MMWatch.detail.open('movie-120', {});
+    await settle();
+    return hero(p).art;
+  },
+
   async pictures() {
     const film = Object.assign({}, LIB_MOVIE, { poster_url: '/api/poster/120' });
     const out = {};
