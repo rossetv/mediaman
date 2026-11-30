@@ -1,5 +1,5 @@
 // The TV app's person screen (static/js/tv/person.js) against a fake server's answer for one
-// person. Usage: node --expose-internals tv_person_harness.js <held|shown|all>
+// person. Usage: node --expose-internals tv_person_harness.js <held|shown|all|wraps>
 'use strict';
 const { tv, ready } = require('./tv_harness');
 
@@ -8,8 +8,13 @@ const HOME = "TV.screen.add('home', { draw: function (el) { TV.api.get('app/home
 
 const credit = (n, more) => ({ ref: 'tmdb-movie-' + n, title: 'Film ' + n, year: 2000 + n, in_library: false, download_state: null, ...more });
 
-async function person(answer) {
+async function person(answer, wraps) {
   const t = tv({ kept: 'tok', app: { script: HOME } });
+  // A name's height as laid out: one line at 64 px, or at 84 px unless it wraps there.
+  const make = t.appDoc.createElement;
+  t.appDoc.createElement = (tag) => Object.defineProperty(make(tag), 'offsetHeight', {
+    get() { return tag !== 'h1' || /\bis-long\b/.test(this.className) ? 72 : wraps ? 181 : 94; },
+  });
   t.answers.poll = () => ready({ play: null });
   t.answers['app/home'] = { rows: [] };
   t.answers['app/person/7'] = { ok: true, tmdb_configured: true, person: { name: 'Ana Lund', job: 'Acting' }, ...answer };
@@ -21,7 +26,8 @@ async function person(answer) {
   t.appDoc.querySelectorAll('.tvt-sec').forEach((sec) => {
     rows[sec.querySelector('.tvt-h').textContent] = sec.querySelectorAll('.tvt-card .tvt-cap').map((c) => c.textContent);
   });
-  return { rows, kick: t.appDoc.querySelector('.tvt-kick').textContent, errors: t.errors };
+  const name = t.appDoc.querySelector('.tvt-name');
+  return { rows, kick: t.appDoc.querySelector('.tvt-kick').textContent, name: name.className, errors: t.errors };
 }
 
 const SCENARIOS = {
@@ -39,6 +45,8 @@ const SCENARIOS = {
   // As many credits as the server sends of a longer list, and the whole of a short one.
   shown: () => person({ total: 143, items: Array.from({ length: 60 }, (_, i) => credit(i + 1)) }),
   all: () => person({ total: 3, items: [credit(1), credit(2), credit(3)] }),
+  // A short name of wide letters, which wraps at the big size.
+  wraps: () => person({ person: { name: '浜辺美波 ・ 長澤まさみ ・ 広瀬すず', job: 'Acting' }, total: 0, items: [] }, true),
 };
 
 SCENARIOS[process.argv[2]]().then((out) => process.stdout.write(JSON.stringify(out)),

@@ -446,7 +446,8 @@ class Shared:
                 if self._is_stale():
                     self._lock.wait_for(lambda: not self._making, timeout=WAIT_S)
                 return self._answer()
-            if self._strip is not None and self._clock() < self._next_at:
+            if self._clock() < self._next_at:
+                # A make that failed is held as an answer is, so the next ask does not wait again.
                 return self._answer()
             self._making = True
         return self._make(make)
@@ -500,6 +501,7 @@ class Shared:
     def clear(self) -> None:
         with self._lock:
             self._strip = None
+            self._next_at = 0.0
 
     def _is_stale(self) -> bool:
         return self._strip is None or self._clock() - self._made_at > STALE_S

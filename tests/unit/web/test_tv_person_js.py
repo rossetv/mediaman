@@ -31,3 +31,11 @@ def test_a_longer_list_says_how_many_of_all_its_titles_are_shown() -> None:
 
 def test_a_list_shown_whole_says_its_count() -> None:
     assert _run("all")["kick"] == "Acting · 3 titles"
+
+
+def test_a_short_name_that_wraps_at_the_big_size_is_drawn_smaller() -> None:
+    assert "is-long" in _run("wraps")["name"].split()
+
+
+def test_a_short_name_on_one_line_keeps_the_big_size() -> None:
+    assert "is-long" not in _run("all")["name"].split()
