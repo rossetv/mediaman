@@ -63,3 +63,18 @@ def test_the_gateway_among_network_addresses_keeps_its_proxy_hint(warnings) -> N
     assert f"{GATEWAY}, the default gateway" in said
     assert f"base address of a network it is on ({NETWORKS[0]})" in said
     assert "MEDIAMAN_TRUSTED_PROXIES" in said
+
+
+def test_several_unlisted_proxies_are_named_in_the_plural(warnings) -> None:
+    for _ in range(ENOUGH):
+        for network in NETWORKS[:2]:
+            get_client_ip(
+                SimpleNamespace(
+                    client=SimpleNamespace(host=network),
+                    headers={"x-forwarded-for": "198.51.100.7"},
+                )
+            )
+
+    (said,) = warnings()
+    assert "172.19.0.0 and 172.20.0.0, which send X-Forwarded-For" in said
+    assert "List those proxies in MEDIAMAN_TRUSTED_PROXIES" in said

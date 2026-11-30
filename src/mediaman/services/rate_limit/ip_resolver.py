@@ -297,6 +297,12 @@ _UNLISTED_PROXY_WARNING = (
     "set of rate limits: one person's failed sign-ins lock everyone out. List that "
     "proxy in MEDIAMAN_TRUSTED_PROXIES."
 )
+_UNLISTED_PROXIES_WARNING = (
+    "Every client so far has reached mediaman from %s, which send X-Forwarded-For "
+    "but are not in MEDIAMAN_TRUSTED_PROXIES, so they all share those addresses and "
+    "their rate limits: one person's failed sign-ins lock everyone out. List those "
+    "proxies in MEDIAMAN_TRUSTED_PROXIES."
+)
 
 
 def _joined(addresses: list[str]) -> str:
@@ -342,7 +348,9 @@ def _watch_for_shared_address(peer: str | None, trusted: bool, forwarded: bool) 
         others = [seen for seen in _shared_peers if seen != gateway]
         shared: tuple[str | None, ...]
         if _shared_forwarded:
-            warning, shared = _UNLISTED_PROXY_WARNING, (_joined(_shared_peers),)
+            several = len(_shared_peers) > 1
+            warning = _UNLISTED_PROXIES_WARNING if several else _UNLISTED_PROXY_WARNING
+            shared = (_joined(_shared_peers),)
         elif not others:
             warning, shared = _SHARED_GATEWAY_WARNING, (gateway,)
         elif not all(seen in networks for seen in _shared_peers):
