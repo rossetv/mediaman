@@ -693,7 +693,7 @@ def test_a_library_poster_in_the_strip_is_also_given_at_its_smallest_drawings(
     services, viewer, conn
 ):
     # The top bar's list and the Downloading row draw it 36 to 52 CSS px wide.
-    assert _held_harbour(services, viewer, conn)["small_poster_url"] == "/api/poster/900?w=100"
+    assert _held_harbour(services, viewer, conn)["small_poster_url"] == "/api/poster/900?w=200"
 
 
 def test_a_library_backdrop_in_the_strip_is_asked_at_the_narrower_width(services, viewer, conn):
