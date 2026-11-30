@@ -754,6 +754,28 @@
 .player-card-line--full { display: block; -webkit-line-clamp: none; }
 /* What a card's button does, under what it says. */
 .player-card-note { display: block; margin-top: 6px; font-size: 13px; color: var(--t3); }
+/* The card of another copy: why the file cannot play, then the steps of getting one. */
+.copy-card :is(.player-card-line, .player-card-note) { text-wrap: pretty; }
+.copy-card:focus { outline: none; }
+.copy-error { color: var(--danger-text); }
+.copy-steps { list-style: none; margin: 8px 0 2px; padding: 0; width: 100%; display: flex; flex-direction: column; gap: 10px; text-align: left; font-size: 14px; }
+.copy-step { display: grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: 10px; align-items: start; }
+.copy-step.is-next { color: var(--t3); }
+.copy-step > .ico { width: 14px; height: 14px; margin-top: 3px; color: var(--success); }
+.copy-step-dot, .copy-step-hollow { box-sizing: border-box; width: 14px; height: 14px; margin-top: 3px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--t1) 25%, transparent); }
+.copy-step-dot { border-top-color: var(--accent-text); animation: player-spin .9s linear infinite; }
+.copy-step-text { min-width: 0; }
+/* How far it has got is not told, so the bar only shows it is going. */
+.copy-bar { position: relative; height: 4px; margin-top: 8px; border-radius: 2px; overflow: hidden; background: color-mix(in srgb, var(--t1) 18%, transparent); }
+.copy-bar i { position: absolute; inset: 0 auto 0 0; width: 35%; border-radius: 2px; background: var(--accent); animation: copy-bar 1.6s ease-in-out infinite; }
+@keyframes copy-bar { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+@media (prefers-reduced-motion: reduce) {
+  .copy-step-dot, .copy-bar i { animation: none; }
+}
+@media (forced-colors: active) {
+  .copy-bar { background: CanvasText; forced-color-adjust: none; }
+  .copy-bar i { background: Highlight; forced-color-adjust: none; }
+}
 /* The picture of what follows, to the edges of its card. */
 .player-still {
   width: calc(100% + 2 * var(--card-x));

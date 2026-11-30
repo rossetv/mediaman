@@ -1,0 +1,184 @@
+// Runs the real another-copy.js against the fake DOM, with a scripted server and a clock stepped by hand:
+// what the card of another copy says, and what it asks the server, at each step of a swap.
+// Usage: node another_copy_card_harness.js <scenario>; prints the scenario's observations as JSON.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const { makeDocument, settle } = require('../js/fake_dom.js');
+
+const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
+
+/* *gets*: what each ask of the server's state answers, in turn (the last for ever); 'down' is no answer.
+   *post*: 'ok', 'down' (never reached), or the status the server refused with. */
+function page({ gets, post = 'ok' }) {
+  const doc = makeDocument();
+  doc.hidden = false;
+  const host = doc.body.appendChild(doc.createElement('div'));
+  const timers = [];
+  const calls = { get: 0, post: 0 };
+  const ctx = {
+    document: doc, Promise, Array, Object, encodeURIComponent,
+    setTimeout: (fn) => { timers.push(fn); return timers.length; },
+    clearTimeout: (id) => { timers[id - 1] = null; },
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  ['core/dom.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
+  const fail = (status, error) => Object.assign(new Error(error), { status, error });
+  ctx.MM.api = {
+    get() {
+      const one = gets[Math.min(calls.get++, gets.length - 1)];
+      return one === 'down' ? Promise.reject(fail(0, 'network_error')) : Promise.resolve(one);
+    },
+    post() {
+      calls.post++;
+      if (post === 'ok') return Promise.resolve({});
+      return Promise.reject(post === 'down' ? fail(0, 'network_error') : fail(post, 'refused'));
+    },
+    messageOf: (err, fallback) => fallback,
+  };
+  vm.runInContext(fs.readFileSync(path.join(JS, 'watch/another-copy.js'), 'utf8'), ctx);
+  const seen = { back: 0, play: 0 };
+  const card = {
+    open: (o = {}) => ctx.MM.anotherCopy.open(host, { key: '42', onBack: () => { seen.back++; }, onPlay: () => { seen.play++; }, ...o }),
+    shown: () => host.children.length === 0 ? null : read(host.children[0]),
+    button: (label) => host.querySelectorAll('button').find((b) => b.textContent === label).listeners.click[0],
+    press: (label) => card.button(label)({}),
+    // The next wait on the clock ends.
+    tick: async () => { const fn = timers.find(Boolean); if (fn) { timers[timers.indexOf(fn)] = null; fn(); } await settle(); },
+    waiting: () => timers.filter(Boolean).length,
+    hide: async (hidden) => { doc.hidden = hidden; (doc.listeners.visibilitychange || []).forEach((f) => f()); await settle(); },
+    calls, seen,
+  };
+  return card;
+}
+
+/* What a person reads: the title, the lines, the steps as [mode, text] and the buttons. */
+function read(el) {
+  const text = (sel) => el.querySelectorAll(sel).map((n) => n.textContent);
+  return {
+    title: text('.player-card-title')[0],
+    lines: text('.player-card-line'),
+    notes: text('.player-card-note'),
+    steps: el.querySelectorAll('.copy-step').map((li) => [li.className.replace('copy-step is-', ''), li.textContent]),
+    buttons: text('button'),
+    error: text('.copy-error'),
+  };
+}
+
+const idle = { step: null, reason: 'Its Dolby Vision 5 picture needs a Dolby Vision screen.', tried: false };
+const at = (step) => ({ step, reason: null, tried: true });
+
+const scenarios = {
+  // The card asks nothing first: one press sends one request and the steps show at once.
+  async press() {
+    const p = page({ gets: [idle] });
+    p.open();
+    await settle();
+    const before = p.shown();
+    const press = p.button('Get another copy');
+    press({});
+    press({});
+    await settle();
+    return { before, calls: p.calls, after: p.shown(), waiting: p.waiting() };
+  },
+  // The reason the player gives is the one shown, over the server's.
+  async reasonOfThePlayer() {
+    const p = page({ gets: [idle] });
+    p.open({ reason: 'Its picture needs a screen this browser lacks.' });
+    await settle();
+    return p.shown().lines;
+  },
+  // The steps follow the server to the end, where the new copy is offered to play; polling then stops.
+  async toTheEnd() {
+    const p = page({ gets: [at('looking'), at('downloading'), at('replacing'), at('done')] });
+    const out = { steps: [] };
+    p.open();
+    await settle();
+    out.steps.push(p.shown().steps);
+    for (let i = 0; i < 3; i++) { await p.tick(); out.steps.push(p.shown().steps); }
+    out.done = p.shown();
+    out.waiting = p.waiting();
+    p.press('Play');
+    out.after = { shown: p.shown(), play: p.seen.play };
+    return out;
+  },
+  // A swap already under way shows its steps and the way out as the card opens, and presses nothing.
+  async underWay() {
+    const p = page({ gets: [at('downloading')] });
+    p.open();
+    await settle();
+    p.press('Back');
+    return { shown: p.shown(), posts: p.calls.post, back: p.seen.back, waiting: p.waiting() };
+  },
+  async end() {
+    const out = {};
+    for (const step of ['waiting', 'retry', 'limit', 'not_in_arr']) {
+      const p = page({ gets: [at(step)] });
+      p.open();
+      await settle();
+      out[step] = { shown: p.shown(), waiting: p.waiting() };
+    }
+    return out;
+  },
+  // A card closed stops asking, and an answer that comes after it draws nothing.
+  async closed() {
+    const p = page({ gets: [at('looking'), at('done')] });
+    const c = p.open();
+    await settle();
+    c.close();
+    const waiting = p.waiting();
+    await p.tick();
+    return { shown: p.shown(), waiting, gets: p.calls.get };
+  },
+  // A page nobody looks at asks nothing, and asks at once when it is looked at again.
+  async hidden() {
+    const p = page({ gets: [at('looking'), at('downloading')] });
+    p.open();
+    await settle();
+    await p.hide(true);
+    const waitingHidden = p.waiting();
+    await p.tick();
+    const getsHidden = p.calls.get;
+    const waitingAfter = p.waiting();
+    await p.hide(false);
+    return { waitingHidden, waitingAfter, getsHidden, gets: p.calls.get, steps: p.shown().steps.map((s) => s[0]) };
+  },
+  // A press the server refuses puts the offer back with what went wrong; one that never got there
+  // does too, once the server says nothing is under way.
+  async refused() {
+    const p = page({ gets: [idle], post: 429 });
+    p.open();
+    await settle();
+    p.press('Get another copy');
+    await settle();
+    return p.shown();
+  },
+  async lostPress() {
+    const p = page({ gets: [idle, idle], post: 'down' });
+    p.open();
+    await settle();
+    p.press('Get another copy');
+    await settle();
+    return p.shown();
+  },
+  async lostPressButUnderWay() {
+    const p = page({ gets: [idle, at('downloading')], post: 'down' });
+    p.open();
+    await settle();
+    p.press('Get another copy');
+    await settle();
+    await p.tick();
+    return p.shown().steps.map((s) => s[0]);
+  },
+  // A server that cannot be asked still lets the card offer the swap.
+  async stateDown() {
+    const p = page({ gets: ['down'] });
+    p.open();
+    await settle();
+    return p.shown();
+  },
+};
+
+scenarios[process.argv[2]]().then((out) => console.log(JSON.stringify(out)), (e) => { console.error(e); process.exit(1); });

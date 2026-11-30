@@ -1,0 +1,107 @@
+"""The card of another copy under node: what it says and asks of the server as a swap goes on."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from tests.helpers.node_batch import run_node
+
+HARNESS = Path(__file__).parent / "another_copy_card_harness.js"
+
+
+def _run(scenario: str):
+    result = run_node(HARNESS, scenario, timeout=60)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def _modes(steps):
+    return [mode for mode, _ in steps]
+
+
+def test_a_press_is_the_whole_ask_and_the_steps_show_at_once() -> None:
+    out = _run("press")
+    assert out["before"]["title"] == "This file can’t play here"
+    assert out["before"]["lines"] == ["Its Dolby Vision 5 picture needs a Dolby Vision screen."]
+    assert out["before"]["buttons"] == ["Get another copy", "Back"]
+    # Pressed twice, the server is asked once; the card holds the steps and the way to leave.
+    assert out["calls"]["post"] == 1
+    assert out["after"]["title"] == "Getting another copy"
+    assert _modes(out["after"]["steps"]) == ["now", "next", "next"]
+    assert "You can leave this page" in out["after"]["notes"][0]
+    assert out["after"]["buttons"] == ["Back"]
+    assert out["waiting"] == 1
+
+
+def test_the_reason_the_player_gives_is_the_one_shown() -> None:
+    assert _run("reasonOfThePlayer") == ["Its picture needs a screen this browser lacks."]
+
+
+def test_the_steps_follow_the_server_to_the_new_copy_and_polling_stops() -> None:
+    out = _run("toTheEnd")
+    assert [_modes(s) for s in out["steps"]] == [
+        ["now", "next", "next"],
+        ["done", "now", "next"],
+        ["done", "done", "now"],
+        ["done", "done", "done"],
+    ]
+    assert out["done"]["title"] == "Another copy is ready"
+    assert out["done"]["buttons"] == ["Play", "Back"]
+    assert out["waiting"] == 0
+    # Play starts the title again and takes the card away.
+    assert out["after"] == {"shown": None, "play": 1}
+
+
+def test_a_swap_already_under_way_shows_its_steps_and_asks_for_nothing_again() -> None:
+    out = _run("underWay")
+    assert _modes(out["shown"]["steps"]) == ["done", "now", "next"]
+    assert out["posts"] == 0 and out["back"] == 1 and out["waiting"] == 1
+
+
+def test_each_end_says_what_happened_and_only_offers_the_way_back() -> None:
+    out = _run("end")
+    said = {
+        step: (v["shown"]["title"], " ".join(v["shown"]["lines"] + v["shown"]["notes"]))
+        for step, v in out.items()
+    }
+    assert (
+        "checks again daily" in said["waiting"][1] and "Nothing was removed" in said["waiting"][1]
+    )
+    assert "finish" in said["retry"][0] and "tries again daily" in said["retry"][1]
+    assert "as many times as mediaman allows" in said["limit"][1]
+    assert "Radarr or Sonarr doesn’t have this title" in said["not_in_arr"][1]
+    for v in out.values():
+        assert v["shown"]["buttons"] == ["Back"] and v["waiting"] == 0
+
+
+def test_a_closed_card_stops_asking_and_draws_nothing_more() -> None:
+    assert _run("closed") == {"shown": None, "waiting": 0, "gets": 1}
+
+
+def test_a_page_nobody_looks_at_asks_nothing_until_it_is_looked_at_again() -> None:
+    out = _run("hidden")
+    assert out["waitingHidden"] == 1  # the wait set before it was hidden
+    assert out["getsHidden"] == 2  # ...ends with one more ask, and no more are set
+    assert out["waitingAfter"] == 0
+    assert out["gets"] == 3
+    assert out["steps"] == ["done", "now", "next"]
+
+
+def test_a_press_the_server_refuses_puts_the_offer_back_with_what_went_wrong() -> None:
+    out = _run("refused")
+    assert out["buttons"] == ["Get another copy", "Back"]
+    assert out["error"] and out["title"] == "This file can’t play here"
+
+
+def test_a_press_that_never_arrived_puts_the_offer_back_once_nothing_is_under_way() -> None:
+    out = _run("lostPress")
+    assert out["buttons"] == ["Get another copy", "Back"] and out["error"]
+
+
+def test_a_press_without_an_answer_goes_on_when_the_swap_is_under_way() -> None:
+    assert _run("lostPressButUnderWay") == ["done", "now", "next"]
+
+
+def test_a_server_that_cannot_be_asked_still_lets_the_swap_be_offered() -> None:
+    assert _run("stateDown")["buttons"] == ["Get another copy", "Back"]
