@@ -114,6 +114,9 @@ _LOOKUP_WAIT_S = 4.0
 _RESUME_SECONDS = 1800
 # How far past where it last said it was the TV may ask to go on from: it plays on while it is away.
 _RESUME_AHEAD_S = 60.0
+# A TV that holds its ticket is sent a new one as where it plays, or the time, moves on by this
+# much: well within _RESUME_AHEAD_S, so that a pick-up with it goes on from where the TV got to.
+_TICKET_FRESH_S = 30.0
 # How long after the TV last told mediaman of it what it played starts again on it, by mediaman's
 # own doing, after a restart.
 _SERVER_RESUME_SECONDS = 600.0
@@ -128,6 +131,8 @@ _SAVE_BUDGET_S = 2.0
 _CODE_LIMITER = RateLimiter(max_attempts=30, window_seconds=600)
 _POLL_LIMITER = RateLimiter(max_attempts=150, window_seconds=60)
 _ASK_LIMITER = RateLimiter(max_attempts=30, window_seconds=60)
+# A TV's page checks itself once a load: a dozen in an hour is a page that keeps reloading.
+_CHECK_LIMITER = RateLimiter(max_attempts=12, window_seconds=3600)
 # Twice what a TV asking on each one-second poll asks.
 _RESUME_LIMITER = RateLimiter(max_attempts=120, window_seconds=60)
 # Only wrong codes count: there are a million, and a hundred may be open.
@@ -183,7 +188,14 @@ class _Body(BaseModel):
 _MAX_BODY_BYTES = 16 * 1024
 
 
-class _ReportIn(_Body):
+class _Polled(BaseModel):
+    """Part of a poll: what a newer page adds is let by, so that a page loaded before a rollback
+    still polls, and resumes."""
+
+    model_config = ConfigDict(extra="ignore")
+
+
+class _ReportIn(_Polled):
     play_id: _PlayId
     state: Reported
     position_s: _Seconds = 0
@@ -196,17 +208,51 @@ class _ReportIn(_Body):
 
 
 class _TvDecodesIn(DecodesIn):
+    model_config = ConfigDict(extra="ignore")
     #: The TV draws a text subtitle over the picture itself, from where its play says.
     text_subtitles: bool = False
 
 
-class _Poll(_Body):
+_Mark = Annotated[str, Field(max_length=32)]
+
+
+class _Held(_Polled):
+    """What the TV holds of the answers to its polls before, by the mark each was sent with: a
+    part it holds as it is now is left out of the answer."""
+
+    resume: _Mark = ""
+    #: The TV's name, its people, their pictures and who is watching.
+    me: _Mark = ""
+    #: What of the play stays the same while it plays: everything but _PLAY_LIVE.
+    play: _Mark = ""
+
+
+# What of a play changes as it plays, sent in each answer.
+_PLAY_LIVE = frozenset(
+    (
+        "play_id",
+        "state",
+        "played_s",
+        "paused",
+        "paused_by",
+        "upnext_in_s",
+        "still_in_s",
+        "error",
+        "unchanged",
+        "loud",
+    )
+)
+
+
+class _Poll(_Polled):
     ack: int = Field(default=0, ge=0, le=2**53)
     active: bool = False
     report: _ReportIn | None = None
     decodes: _TvDecodesIn | None = None
     #: The TV has forgotten the sorts it was told to forget it kept as failing.
     forgot: bool = False
+    #: None from a page that keeps nothing between polls: it is sent every part each time.
+    held: _Held | None = None
 
 
 class _Ask(_Body):
@@ -274,8 +320,31 @@ class _Command(_Body):
     reduce_loud: StrictBool | None = None
 
 
-def _read[B: _Body](model: type[B]) -> Callable[[Request], Coroutine[Any, Any, B]]:
-    """A dependency that reads the body as *model*.
+_Ms = Annotated[int, Field(ge=0, le=3_600_000)]
+_Px = Annotated[int, Field(ge=0, le=16_384)]
+
+
+class _Check(_Body):
+    """What a TV's page measured of itself as it loaded: its size, and how many milliseconds
+    from the start of the load each step took."""
+
+    viewport: tuple[_Px, _Px]
+    screen: tuple[_Px, _Px] | None = None
+    dpr: float = Field(default=1, gt=0, le=8, allow_inf_nan=False)
+    #: The page read, and loaded with all it needs.
+    dom_ms: _Ms | None = None
+    load_ms: _Ms | None = None
+    #: The first poll answered, and Home first drawn.
+    poll_ms: _Ms | None = None
+    home_ms: _Ms | None = None
+    #: What the app's own code threw meanwhile.
+    errors: int = Field(default=0, ge=0, le=1000)
+
+
+def _read[B: _Body](
+    model: type[B], most: int = _MAX_BODY_BYTES
+) -> Callable[[Request], Coroutine[Any, Any, B]]:
+    """A dependency that reads the body, of at most *most* bytes, as *model*.
 
     FastAPI's own answer to a body it refuses repeats the body, and fails where that holds NaN.
     """
@@ -283,7 +352,7 @@ def _read[B: _Body](model: type[B]) -> Callable[[Request], Coroutine[Any, Any, B
     async def read(request: Request) -> B:
         raw = await request.body()
         try:
-            if len(raw) <= _MAX_BODY_BYTES:
+            if len(raw) <= most:
                 return model.model_validate_json(raw)
         except ValidationError:
             pass
@@ -298,6 +367,7 @@ _PairBody = Annotated[_Pair, Depends(_read(_Pair))]
 _NameBody = Annotated[_Rename, Depends(_read(_Rename))]
 _PlayBody = Annotated[_PlayOn, Depends(_read(_PlayOn))]
 _CommandBody = Annotated[_Command, Depends(_read(_Command))]
+_CheckBody = Annotated[_Check, Depends(_read(_Check, 4096))]
 
 
 def _session(request: Request, username: str) -> str:
@@ -473,7 +543,8 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
     if body.decodes is not None:
         players.note_decodes(key, body.decodes.decodes(), settled=body.forgot)
     _carry_out(players)
-    if play is None and report is not None and _server_resume(request, held, report):
+    told = body.held is not None
+    if play is None and report is not None and _server_resume(request, held, report, told):
         play, commands = players.poll(key, ack=body.ack, active=False, report=None)
     _note_resume(players, key)
     if play is not None:
@@ -484,23 +555,37 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
     if waits == "idle" and players.phone_near(key):
         # A phone with the remote or Play on open may send a command at any moment.
         waits = "phone"
+    kept = body.held
+    answer: dict[str, Any] = {}
+    me = {
+        "name": held.name,
+        "people": repo.people(get_db(), held.id),
+        "avatars": _avatars(held, device=True),
+        "viewer": _viewer_of(held),
+    }
+    marks = {
+        "resume": _resume_part(request, players, held, answer, kept.resume if kept else None),
+        "me": _unless_held(answer, me, kept.me if kept else None),
+    }
+    shown = play
+    if play is not None:
+        shown = {name: value for name, value in play.items() if name in _PLAY_LIVE}
+        lasting = {name: value for name, value in play.items() if name not in _PLAY_LIVE}
+        marks["play"] = _unless_held(shown, lasting, kept.play if kept else None)
     return respond_ok(
         {
+            **answer,
+            "held": marks,
             "state": "ready",
             "boot": players.boot,
             "v": _page_version(request),
-            "resume": _resume_ticket(request, players, held),
             "id": held.id,
-            "name": held.name,
             # A TV page left open from an older mediaman, which cannot load itself anew, names
             # this person as who is starting what plays.
             "owner": play["by"] if play else held.owner,
-            "people": repo.people(get_db(), held.id),
-            "avatars": _avatars(held, device=True),
-            "play": play,
+            "play": shown,
             "commands": commands,
             "poll_ms": _POLL_MS[waits],
-            "viewer": _viewer_of(held),
             "search_asked": searching,
             "search_text": typed if searching else None,
             "forget_failed": players.forgets_failed(key),
@@ -714,22 +799,56 @@ def _resumed_via(state: dict[str, Any]) -> str:
     return "tv" if state.get("via") == "tv" else "phone"
 
 
-def _resume_ticket(request: Request, players: Players, held: repo.Tv) -> str | None:
-    """What the TV is to show to have what plays started again, should it be lost."""
+def _resume_part(
+    request: Request, players: Players, held: repo.Tv, answer: dict[str, Any], kept: str | None
+) -> str:
+    """Put in *answer* what the TV is to show to have what plays started again, should it be
+    lost, unless the ticket it *kept* still stands for it; return the mark of that ticket, ""
+    where there is none.
+
+    Each ticket is signed anew, never the same: its mark is of what it says, its place and its
+    time to within _TICKET_FRESH_S."""
     play = players.to_resume(held.token_hash or "")
-    if play is None:
-        return None
-    state = {"key": held.token_hash, **_kept_state(players, play)}
-    return generate_tv_resume_ticket(
-        state=state, ttl_s=_RESUME_SECONDS, secret_key=request.app.state.config.secret_key
-    )
+    state = {"key": held.token_hash, **_kept_state(players, play)} if play is not None else None
+    mark = ""
+    if state is not None:
+        place = state.get("place")
+        mark = _mark(
+            {k: v for k, v in state.items() if k not in ("at", "place")},
+            None if place is None else int(float(place) // _TICKET_FRESH_S),
+            int(players.now() // _TICKET_FRESH_S),
+        )
+    if kept != mark:
+        answer["resume"] = (
+            generate_tv_resume_ticket(
+                state=state, ttl_s=_RESUME_SECONDS, secret_key=request.app.state.config.secret_key
+            )
+            if state is not None
+            else None
+        )
+    return mark
 
 
-def _server_resume(request: Request, held: repo.Tv, report: Report) -> bool:
+def _unless_held(into: dict[str, Any], part: dict[str, Any], kept: str | None) -> str:
+    """Put *part* in *into*, unless the TV *kept* it as it is; return its mark."""
+    mark = _mark(part)
+    if kept != mark:
+        into.update(part)
+    return mark
+
+
+def _mark(*parts: object) -> str:
+    """A short mark of *parts*, the same for the same parts."""
+    text = json.dumps(parts, sort_keys=True, separators=(",", ":"), default=str)
+    return sha256(text.encode()).hexdigest()[:16]
+
+
+def _server_resume(request: Request, held: repo.Tv, report: Report, told: bool) -> bool:
     """Start again what played on the TV as mediaman restarted, as the TV still shows it.
 
     A TV whose page is from before it could ask for this itself is told of what plays in the
-    poll's answer alone: the play started here is what it loads. Whether it started.
+    poll's answer alone: the play started here is what it loads. *told*: the page says what it
+    decodes, if not in this poll then in its next. Whether it started.
     """
     key, conn, players = held.token_hash or "", get_db(), get_players()
     state = repo.resume_state(conn, key)
@@ -745,6 +864,10 @@ def _server_resume(request: Request, held: repo.Tv, report: Report) -> bool:
         why = "mediaman did not restart"
     elif report.state == "ended":
         why = "the title ended"
+    elif told and players.decodes(key) is None:
+        # A stream picked now could be one the TV cannot play. A page from before it kept parts
+        # between polls may never say, and asks for nothing once this poll is answered.
+        why = "what the TV decodes is not yet told"
     elif away > _SERVER_RESUME_SECONDS:
         why = f"it last played {away:.0f}s ago"
     elif find_user_id(conn, user) != user_id or not repo.is_paired(conn, key, user):
@@ -840,7 +963,9 @@ def _resume(request: Request, held: repo.Tv, body: _Ask) -> int | Response:
     start_s = None if following else body.position_s
     was = state.get("was")
     if start_s is not None:
-        start_s = min(start_s, float(state.get("place") or 0) + _RESUME_AHEAD_S)
+        # The ticket's place may be up to _TICKET_FRESH_S older than the TV's last word.
+        ahead = _RESUME_AHEAD_S + min(away, _TICKET_FRESH_S)
+        start_s = min(start_s, float(state.get("place") or 0) + ahead)
     elif isinstance(was, dict) and isinstance(was.get("place"), (int, float)):
         # A TV that never loaded the change knows no place of it: the play it replaced had one.
         start_s = float(was["place"])
@@ -864,6 +989,23 @@ def _resume(request: Request, held: repo.Tv, body: _Ask) -> int | Response:
         if not isinstance(done, int):
             players.release_resume(key, play_id)
     return done
+
+
+@router.post("/api/tv/device/check")
+def device_check(request: Request, body: _CheckBody, x_tv_token: _Token = "") -> Response:
+    """What the TV's page measured of its own load, logged as one line with what it decodes."""
+    held = _paired(x_tv_token)
+    if held is None:
+        return _refused(request)
+    key = hash_token(x_tv_token)
+    if not _CHECK_LIMITER.check(key):
+        return _too_many(_CHECK_LIMITER.retry_after(key))
+    decodes = get_players().decodes(key)
+    said = {**body.model_dump(), "decodes": asdict(decodes) if decodes is not None else None}
+    logger.info(
+        "tv.check tv=%d %s", held.id, json.dumps(said, separators=(",", ":"), default=sorted)
+    )
+    return respond_ok()
 
 
 @router.post("/api/tv/device/unpair")
@@ -2289,8 +2431,11 @@ def _plex_art(request: Request, rating_key: str) -> Response:
 
 
 @images.get("/api/tv/device/img/{tv_id}/{kind}/{ref}")
-async def device_img(request: Request, tv_id: _TvId, kind: str, ref: str, k: str = "") -> Response:
-    """A poster, backdrop or face, for the one TV its address was made for."""
+async def device_img(
+    request: Request, tv_id: _TvId, kind: str, ref: str, k: str = "", w: str | None = None
+) -> Response:
+    """A poster, backdrop or face, for the one TV its address was made for; a Plex poster or
+    still at the width *w* covers, which the address carries outside its key."""
     secret = request.app.state.config.secret_key
     held = await run_in_threadpool(_img_tv, tv_id, kind, ref, k, secret)
     if held is None:
@@ -2301,7 +2446,7 @@ async def device_img(request: Request, tv_id: _TvId, kind: str, ref: str, k: str
     if kind == "plex":
         # Plex's poster limit is counted for this TV alone, never against a person's phone: the
         # leading space keeps the key apart from every username, which is stripped.
-        answer = await run_in_threadpool(api_watch_thumb, request, ref, f" tv:{held.id}")
+        answer = await run_in_threadpool(api_watch_thumb, request, ref, f" tv:{held.id}", w)
     elif kind == "plex-art":
         answer = await run_in_threadpool(_plex_art, request, ref)
     else:

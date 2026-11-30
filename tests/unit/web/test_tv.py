@@ -11,6 +11,7 @@ import sqlite3
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor, wait
+from datetime import timedelta
 from types import SimpleNamespace
 
 import defusedxml.ElementTree as ET
@@ -406,6 +407,37 @@ def test_a_second_person_who_pairs_joins_without_unpairing_or_stopping_the_first
     assert _lives(manager, stream_id)
     for person in (amy, bob):
         assert [t["id"] for t in person.get("/api/tvs").json()["tvs"]] == [home]
+
+
+def test_a_tv_that_holds_its_people_and_its_plays_details_is_sent_only_what_changed(
+    tv, home, amy, bob
+):
+    _play(amy, home)
+    full = tv.poll("playing", 70)
+    marks = full["held"]
+    again = tv.poll("playing", 71, held=marks)
+    assert not {"name", "people", "avatars", "viewer"} & again.keys()
+    # The play's own details stay with the TV; what moves each second comes every time.
+    assert "title" not in again["play"] and "url" not in again["play"]
+    assert again["play"]["play_id"] == full["play"]["play_id"]
+    assert again["play"]["state"] == "playing"
+    # A page from before it kept them says nothing, and is sent them every time.
+    assert tv.poll("playing", 72)["people"] == ["amy"]
+    code, token = tv.code()
+    assert bob.post("/api/tvs/pair", json={"code": code}).status_code == 200
+    tv.post("poll", token=token)
+    joined = tv.poll("playing", 73, held=marks)
+    assert joined["people"] == ["amy", "bob"] and "title" not in joined["play"]
+
+
+def test_a_poll_from_a_newer_page_with_fields_this_server_does_not_know_is_still_answered(
+    tv, home, amy
+):
+    _play(amy, home)
+    playing = tv.poll()["play"]["play_id"]
+    report = {"play_id": playing, "state": "playing", "position_s": 5, "later": 1}
+    answer = tv.poll(report=report, held={"resume": "", "later": "x"}, later=True)
+    assert answer["play"]["play_id"] == playing
 
 
 def test_a_persons_own_tv_is_paired_again_without_a_question_under_its_name(tv, amy):
@@ -1263,14 +1295,16 @@ def test_a_stop_of_mediaman_keeps_the_place_of_what_plays(tv, home, amy, conn):
 def test_a_place_that_cannot_be_saved_in_time_does_not_hold_a_stop(tv, home, amy, monkeypatch):
     _play(amy, home)
     tv.poll("playing", 70)
-    told, waited = threading.Event(), []
+    entered, told, waited = threading.Event(), threading.Event(), []
 
     def hangs(*args):
+        entered.set()
         waited.append(told.wait(10))
 
     monkeypatch.setattr(tv_routes, "_save", hangs)
     tv_routes.save_places(budget=0.01)
-    assert waited == []
+    # Back before the save it began has ended, however slowly that thread came to it.
+    assert entered.wait(10) and waited == []
     told.set()
 
 
@@ -1337,6 +1371,41 @@ def test_after_a_restart_the_tv_goes_on_with_the_same_title_where_it_got_to(
     play = tv.poll()["play"]
     assert (play["by"], play["start_s"], play["paused"]) == ("amy", 903, False)
     assert play["url"] and _tv_of(amy, home)["play"]["rating_key"] == "101"
+
+
+def test_a_tv_that_holds_its_ticket_is_sent_it_again_only_as_the_play_moves_on(
+    tv, home, amy, clock
+):
+    _play(amy, home, position_s=200)
+    first = tv.poll("playing", 200, 0)
+    mark = first["held"]["resume"]
+    held = tv.poll("playing", 201, 1, held={"resume": mark})
+    assert "resume" not in held and held["held"]["resume"] == mark
+    # A page from before it kept its ticket says nothing of it, and is sent it every time.
+    assert tv.poll("playing", 202, 2)["resume"]
+    # A jump, a pause, or time going by is a ticket of its own.
+    assert tv.poll("playing", 290, 3, held={"resume": mark})["resume"]
+    mark = tv.poll("playing", 290, 3)["held"]["resume"]
+    assert tv.poll("paused", 290, 3, held={"resume": mark})["resume"]
+    mark = tv.poll("paused", 290, 3)["held"]["resume"]
+    clock.now += 31
+    assert tv.poll("paused", 290, 3, held={"resume": mark})["resume"]
+
+
+def test_a_ticket_held_through_polls_that_left_it_out_picks_up_after_a_restart(
+    tv, home, amy, monkeypatch, plex, clock
+):
+    _play(amy, home, position_s=200)
+    answer = tv.poll("playing", 900, 700)
+    ticket, mark = answer["resume"], answer["held"]["resume"]
+    for second in range(1, 15):
+        clock.now += 1
+        assert "resume" not in tv.poll("playing", 900 + second, 700, held={"resume": mark})
+    _restart(monkeypatch, plex, clock)
+    assert tv.poll(held={"resume": mark})["play"] is None
+    assert _resume(tv, ticket, position_s=914).status_code == 200
+    play = tv.poll()["play"]
+    assert (play["by"], play["start_s"], play["paused"]) == ("amy", 914, False)
 
 
 def test_a_tv_paused_as_mediaman_restarted_comes_back_paused(
@@ -1482,7 +1551,22 @@ def test_the_tv_goes_on_no_further_than_a_minute_past_where_it_last_said_it_was(
     _restart(monkeypatch, plex, clock)
     tv.poll()
     assert _resume(tv, ticket, position_s=5000).status_code == 200
-    assert tv.poll()["play"]["start_s"] == 360
+    # The ticket was taken moments ago: a moment's more play is allowed for.
+    assert tv.poll()["play"]["start_s"] == pytest.approx(360, abs=1)
+
+
+def test_a_ticket_held_a_while_before_a_55_second_outage_goes_on_from_where_the_tv_got_to(
+    tv, home, amy, monkeypatch, plex, clock
+):
+    _play(amy, home)
+    ticket = tv.poll("playing", 300)["resume"]
+    issued = tv_routes.now_utc()
+    # The TV played on 25 s under that ticket, then 55 s with mediaman away.
+    monkeypatch.setattr(tv_routes, "now_utc", lambda: issued + timedelta(seconds=80))
+    _restart(monkeypatch, plex, clock)
+    tv.poll()
+    assert _resume(tv, ticket, position_s=380).status_code == 200
+    assert tv.poll()["play"]["start_s"] == 380
 
 
 def test_nothing_goes_on_where_its_person_now_plays_it_on_another_tv(
@@ -1532,9 +1616,30 @@ def _still_showing(tv, play_id, state="playing", position_s=0.0) -> dict:
     """A poll of a page that shows the play, which mediaman may have lost, as a page of any age
     sends it."""
     report = {"play_id": play_id, "state": state, "position_s": position_s, "played_s": 60}
-    resp = tv.post("poll", {"ack": tv.ack, "report": report})
+    resp = tv.post("poll", {"ack": tv.ack, "report": report, "decodes": {}})
     assert resp.status_code == 200, resp.text
     return resp.json()
+
+
+def test_the_server_waits_to_be_told_what_the_tv_decodes_before_it_starts_it_again(
+    tv, home, amy, monkeypatch, plex, clock
+):
+    lost = _playing_then_restart(tv, home, amy, monkeypatch, plex, clock)
+    report = {"play_id": lost, "state": "playing", "position_s": 905, "played_s": 60}
+    untold = {"ack": tv.ack, "report": report, "held": {}}
+    assert tv.post("poll", untold).json()["play"] is None
+    assert _still_showing(tv, lost, position_s=905)["play"]["start_s"] == 905
+
+
+def test_a_page_that_never_says_what_it_decodes_is_started_again_on_its_one_report(
+    tv, home, amy, monkeypatch, plex, clock
+):
+    lost = _playing_then_restart(tv, home, amy, monkeypatch, plex, clock)
+    report = {"play_id": lost, "state": "playing", "position_s": 905, "played_s": 60}
+    # Told of nothing to play, such a page lets its film go and reports it no more.
+    polls = [{"ack": tv.ack, "report": report}] + [{"ack": tv.ack, "active": False}] * 2
+    plays = [tv.post("poll", body).json()["play"] for body in polls]
+    assert next(p for p in plays if p is not None)["start_s"] == 905
 
 
 def _playing_then_restart(tv, home, amy, monkeypatch, plex, clock, at=900.0, **body) -> str:

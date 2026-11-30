@@ -51,6 +51,7 @@ TV_ONLY: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/tv/device/poll"),
         ("POST", "/api/tv/device/ask"),
         ("POST", "/api/tv/device/unpair"),
+        ("POST", "/api/tv/device/check"),
         ("GET", "/api/tv/device/art/{play_id}"),
         ("GET", "/api/tv/device/avatar/{tv_id}/{user_id}"),
         ("GET", "/api/tv/device/me"),

@@ -8,6 +8,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 from tests.helpers.node_batch import run_node
 from tests.unit.web._css import style
 
@@ -33,12 +35,51 @@ def test_with_two_people_a_cold_open_asks_who_is_watching_on_the_face_picked_las
 
 
 def test_with_one_person_paired_a_cold_open_goes_straight_to_home() -> None:
-    assert _run("one", "chosen") == {"top": "home", "log": ["home"], "chose": None, "focused": "h1"}
+    out = _run("one", "chosen")
+    assert out == {
+        "top": "home",
+        "log": ["home"],
+        "chose": None,
+        "focused": "h1",
+        "asks": ["app/home"],
+    }
 
 
-def test_with_one_person_and_nobody_chosen_the_tv_picks_them_and_opens_home_again() -> None:
+def test_with_one_person_and_nobody_chosen_the_tv_picks_them_before_it_asks_for_home() -> None:
     out = _run("one", "none")
     assert (out["top"], out["chose"], out["focused"]) == ("home", {"user_id": 1}, "h1")
+    # Home asked for with nobody chosen would be refused.
+    assert out["asks"] == ["viewer", "app/home"]
+
+
+def test_one_person_is_picked_before_home_where_the_first_poll_came_before_the_page_loaded() -> (
+    None
+):
+    out = _run("oneLate")
+    assert out["asks"] == ["viewer", "app/home"]
+    assert (out["top"], out["chose"], out["errors"]) == ("home", {"user_id": 1}, [])
+
+
+@pytest.mark.parametrize("late", ["", "late"])
+def test_one_person_being_picked_shows_the_splash_and_no_bare_top_bar_until_home(
+    late: str,
+) -> None:
+    out = _run("oneSlow", late)
+    assert out["during"] == {"up": True, "top": "wait", "splash": True, "bar": False}
+    assert out["after"] == {"up": True, "top": "home", "splash": False, "bar": True}
+
+
+def test_a_tv_that_went_straight_to_home_asks_for_home_alongside_its_first_poll() -> None:
+    out = _run("early", "hinted")
+    assert out["before"] == ["poll", "app/home"]
+    # The answer that came early is the one Home is drawn from.
+    assert (out["top"], out["homes"], out["hint"]) == ("home", 1, "1")
+
+
+def test_a_tv_with_no_word_of_going_straight_to_home_waits_for_the_poll_and_learns_it() -> None:
+    out = _run("early")
+    assert out["before"] == ["poll"]
+    assert (out["top"], out["homes"], out["hint"]) == ("home", 1, "1")
 
 
 def test_a_reload_within_a_minute_opens_where_it_was_without_asking_who_is_watching() -> None:

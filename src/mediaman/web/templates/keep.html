@@ -39,7 +39,7 @@
 <div class="watch-page watch-detail share-page is-only{% if just_kept and state == "already_kept" %} is-just{% endif %}{% if state in ('deleting', 'expired') %} is-over{% endif %}">
   <section class="watch-banner share-hero">
     {# The signature in the poster's address is for the title, so it covers its wide picture too. #}
-    {{ share.pictures(poster_url ~ '&kind=art' if poster_url, poster_url) }}
+    {{ share.pictures(poster_url ~ '&kind=art' if poster_url, poster_url, item.heading, 'movie' if item.kind == 'movie' else 'show') }}
     <div class="watch-banner__body"><div class="watch-hero__info share-info">
       <span class="ttl__kind">{{ {"movie": "Movie", "tv": "TV series", "anime": "Anime"}[item.kind] }}</span>
       {{ share.heading(item.heading) }}

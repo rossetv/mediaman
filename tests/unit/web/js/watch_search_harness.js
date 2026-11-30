@@ -3714,6 +3714,24 @@ function aiPlace(p) {
   };
 }
 
+/* Pictures with no poster stand in with their title's tint and kind: a download's mini, the result
+   cards, and the poster beside "Because you like". */
+const standIn = (n) => [n.getAttribute('data-tint') !== null, n.hasAttribute('data-noart'), n.hasAttribute('data-tv')];
+scenarios.standIns = async () => {
+  const strip = { items: [{ key: 's::2', title: 'Salt Orchard', kind: 'show', state: 'queued', percent: 0, ref: null, href: '/downloads', poster_url: '' }] };
+  const p = load(ADMIN, '', null, undefined, { downloading: { last: () => strip, subscribe() {} } });
+  p.type('orchard');
+  const mini = p.results.querySelectorAll('.results-dl .watch-mini').map(standIn);
+  await p.search('orchard');
+  await p.answer('/api/watch/search?', { items: [LIB] });
+  await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM] });
+  const cards = p.results.querySelectorAll('.watch-card__poster').map(standIn);
+  const q = await asking();
+  await q.search(LIKE_Q);
+  await q.answer('/api/watch/similar', { tmdb_configured: true, title: { ...NAMED, poster_url: null }, items: [BLIND] });
+  return { mini, cards, because: standIn(q.doc.querySelector('.ask__because-pic')) };
+};
+
 scenarios.similar = async () => {
   const p = await asking();
   await p.search(LIKE_Q);

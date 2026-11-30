@@ -113,3 +113,68 @@ def test_a_shared_page_hero_is_fetched_first() -> None:
     html = _ENV.get_template("_share.html").module.pictures("/w.jpg", "/p.jpg")
     wide = next(tag for tag in html.split("<img")[1:] if "data-wide-art" in tag)
     assert 'fetchpriority="high"' in wide
+
+
+def _poster_img(art: dict) -> str:
+    html = _ENV.get_template("_watch_hero.html").module.pictures(art)
+    return next(t for t in html.split("<img") if "watch-banner__poster" in t)
+
+
+def test_the_hero_poster_offers_every_width_the_poster_route_serves_and_says_how_wide_it_is_drawn() -> (
+    None
+):
+    tag = _poster_img({"poster_url": "/api/poster/12"})
+    assert 'src="/api/poster/12"' in tag
+    assert (
+        'srcset="/api/poster/12?w=200 200w, /api/poster/12?w=300 300w, '
+        '/api/poster/12?w=360 360w, /api/poster/12?w=600 600w"'
+    ) in tag
+    sizes = tag.split('sizes="')[1].split('"')[0]
+    assert "88px" in sizes
+    # The widest drawn is the room under the bar, not the 19vw ceiling: 184px at 1280, 250 at 1920.
+    assert "- 144px" in sizes and "1685px" not in sizes
+    assert 'loading="lazy"' in tag and "data-broken-on-error" in tag
+
+
+def test_the_hero_poster_widths_join_an_address_that_has_a_query_already() -> None:
+    tag = _poster_img({"poster_url": "/api/poster/12?sig=ab"})
+    assert "/api/poster/12?sig=ab&amp;w=300 300w" in tag
+
+
+def test_a_hero_poster_that_is_not_ours_is_left_as_one_address() -> None:
+    assert "srcset" not in _poster_img({"poster_url": "https://image.tmdb.org/t/p/w342/a.jpg"})
+
+
+def test_the_blurred_fill_of_the_hero_asks_the_smallest_poster() -> None:
+    html = _ENV.get_template("_watch_hero.html").module.pictures({"poster_url": "/api/poster/12"})
+    fill = next(t for t in html.split("<img") if "watch-banner__bg--fill" in t)
+    assert 'src="/api/poster/12?w=200"' in fill
+
+
+def test_the_hero_backdrop_offers_both_widths_the_art_route_serves_across_the_viewport() -> None:
+    html = _ENV.get_template("_watch_hero.html").module.pictures(
+        {
+            "backdrop_url": "/api/poster/1?kind=art",
+            "next_backdrop_url": "/api/poster/1?kind=art&source=tmdb",
+        }
+    )
+    art = next(t for t in html.split("<img") if "watch-banner__bg--art" in t)
+    assert 'src="/api/poster/1?kind=art"' in art
+    assert (
+        'srcset="/api/poster/1?kind=art&amp;w=1280 1280w, /api/poster/1?kind=art&amp;w=1920 1920w"'
+        in art
+    )
+    assert 'sizes="100vw"' in art
+    assert 'fetchpriority="high"' in art and "data-wide-art" in art and "data-next-src" in art
+    blur = next(t for t in html.split("<img") if "mm-bg-blur" in t)
+    # The same srcset as the picture, so one download serves both.
+    assert 'src="/api/poster/1?kind=art"' in blur
+    assert 'srcset="' + str(art).split('srcset="')[1].split('"')[0] + '"' in str(blur)
+    assert 'sizes="100vw"' in blur
+
+
+def test_a_hero_backdrop_that_is_not_ours_is_left_as_one_address() -> None:
+    html = _ENV.get_template("_watch_hero.html").module.pictures(
+        {"backdrop_url": "/api/watch/img/tmdb/w1280/a.jpg"}
+    )
+    assert "srcset" not in html

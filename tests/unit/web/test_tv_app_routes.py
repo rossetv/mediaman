@@ -13,6 +13,7 @@ import threading
 import time
 from concurrent.futures import Future
 from datetime import timedelta
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -192,6 +193,55 @@ def test_home_has_the_chosen_persons_rows_with_the_tvs_own_pictures(
     assert answer["hero"] == going_on
     assert going_on["poster"].startswith(f"/api/tv/device/img/{home}/plex/102?k=")
     assert tv.client.get(going_on["poster"]).status_code == 200
+
+
+def _plex_widths(tv, monkeypatch, addresses) -> list[str]:
+    """The width Plex is asked to size each address's picture to; "" for its original."""
+    asked: list[str] = []
+
+    def fetch(self, path):
+        asked.append(parse_qs(urlsplit(path).query).get("width", [""])[0])
+        return b"jpeg", "image/jpeg"
+
+    monkeypatch.setattr(PlexWatch, "fetch_image", fetch)
+    monkeypatch.setattr(PlexWatch, "get_item", _with_thumb(PlexWatch.get_item))
+    for address in addresses:
+        assert tv.client.get(address).status_code == 200
+    return asked
+
+
+def test_a_card_poster_is_fetched_at_the_width_of_the_card_not_plexs_original(
+    tv, home, library, monkeypatch
+):
+    rows = tv.get("app/home").json()["rows"]
+    posters = [card["poster"] for row in rows for card in row["items"] if card["poster"]]
+    assert posters and set(_plex_widths(tv, monkeypatch, posters)) == {"300"}
+
+
+def test_an_episode_still_is_fetched_wide_enough_for_the_widest_card_it_is_drawn_in(
+    tv, home, app, monkeypatch
+):
+    shown = tv_app._pictures(
+        _Request(app),
+        _held(tv),
+        {"thumb_url": "/api/watch/thumb/101", "poster_url": "/api/poster/101"},
+    )
+    widths = _plex_widths(tv, monkeypatch, [shown["thumb_url"], shown["poster_url"]])
+    assert widths == ["600", "300"]
+
+
+def test_a_narrow_width_the_web_page_asks_is_widened_to_the_tvs_card(tv, home, app, monkeypatch):
+    shown = tv_app._pictures(
+        _Request(app),
+        _held(tv),
+        {
+            "thumb_url": "/api/watch/thumb/101?w=360",
+            "poster_url": "/api/poster/101?w=100",
+            "poster": "/api/poster/102?w=780",
+        },
+    )
+    addresses = [shown["thumb_url"], shown["poster_url"], shown["poster"]]
+    assert _plex_widths(tv, monkeypatch, addresses) == ["600", "300", "1280"]
 
 
 def test_home_is_the_chosen_persons_not_the_tv_owners(tv, home, library, conn):

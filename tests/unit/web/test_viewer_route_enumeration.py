@@ -86,6 +86,7 @@ _VIEWER_MAY_REACH = {
     ("POST", "/api/tv/device/poll"),
     ("POST", "/api/tv/device/ask"),
     ("POST", "/api/tv/device/unpair"),
+    ("POST", "/api/tv/device/check"),
     ("GET", "/api/tv/device/art/{play_id}"),
     ("GET", "/api/tv/device/avatar/{tv_id}/{user_id}"),
     # Token-only like those above: no session opens them, so the guard lets them by and each

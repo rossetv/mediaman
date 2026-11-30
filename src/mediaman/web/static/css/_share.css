@@ -160,7 +160,11 @@
   .share-page .share-hero { --top: 62vw; min-height: 0; padding-top: var(--top); padding-bottom: 24px; }
   .share-page .share-hero:not(:has(> .watch-banner__bg--art:not([data-broken]))):has(> .watch-banner__poster:not([data-broken])) { --top: 216px; }
   .share-page .watch-banner__poster { top: 72px; transform: none; }
-  .share-page .share-hero:not(:has(> img:not([data-broken]))) { --top: 104px; }
+  .share-page .share-hero:not(:has(> img:not([data-broken]))) { --top: 176px; }
+  /* With no picture the stand-in's glyph stands above the title, in the room --top keeps, and its tint
+     is stronger there than on a wide screen, where the poster's place stands apart from the words. */
+  .share-page .share-hero > .watch-banner__blank { background: radial-gradient(130% 90% at 50% 0%, color-mix(in srgb, var(--tint) 46%, var(--bg)) 0%, color-mix(in srgb, var(--tint) 18%, var(--bg)) 55%, var(--bg) 100%); }
+  .share-page .share-hero > .watch-banner__blank::before { content: ""; right: auto; left: 50%; top: 84px; width: 76px; transform: translateX(-50%); opacity: 1; }
   .share-page .watch-banner__body,
   .share-hero:not(:has(> .watch-banner__bg--art:not([data-broken]))):has(> .watch-banner__poster:not([data-broken])) .watch-banner__body { max-width: none; }
   .share-hero .watch-banner__bg--art { height: auto; aspect-ratio: 4 / 3; inset: 0 0 auto; object-position: 60% 25%; -webkit-mask-image: linear-gradient(#000 62%, transparent); mask-image: linear-gradient(#000 62%, transparent); }

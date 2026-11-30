@@ -9,16 +9,25 @@ const SRC = path.resolve(__dirname, '../../../../src/mediaman/web/static/js/brok
 
 function image(attrs, w, h, complete) {
   return {
-    tagName: 'IMG', dataset: {}, complete: !!complete, naturalWidth: w, naturalHeight: h,
+    tagName: 'IMG', dataset: {}, removeAttribute: () => {}, complete: !!complete, naturalWidth: w, naturalHeight: h,
     hasAttribute: (a) => attrs.includes(a), getAttribute: (a) => (a === 'src' ? '/x.jpg' : null),
     matches: (sel) => attrs.includes(sel.slice(4, -1)),
   };
 }
 const ART = ['data-wide-art', 'data-broken-on-error'];
+// A width-based srcset reports the picture in CSS pixels: 390 wide for the 1280 candidate on a 390 screen.
+function inSrcset(w, h, candidate, drawn) {
+  const img = image([...ART, 'sizes'], w, h);
+  if (drawn) img.getBoundingClientRect = () => ({ width: drawn });
+  img.currentSrc = '/api/poster/7?kind=art&w=' + candidate;
+  return img;
+}
 const events = {
   wide: ['load', image(ART, 1920, 1080)], portrait: ['load', image(ART, 1000, 1500)],
   square: ['load', image(ART, 1000, 1000)], tiny: ['load', image(ART, 480, 270)],
-  poster: ['load', image(['data-broken-on-error'], 400, 600)], failed: ['error', image(ART, 0, 0)],
+  poster: ['load', image(['data-broken-on-error'], 400, 600)],
+  srcset: ['load', inSrcset(390, 219, 1280)], srcsetTiny: ['load', inSrcset(100, 56, 320)],
+  srcsetHalf: ['load', inSrcset(195, 110, 1280, 195)], failed: ['error', image(ART, 0, 0)],
 };
 const before = { earlyPortrait: image(ART, 1000, 1500, true), earlyWide: image(ART, 1920, 1080, true), pending: image(ART, 0, 0, false) };
 
@@ -33,6 +42,7 @@ function run(pictures) {
   observers = [];
   vm.runInNewContext(fs.readFileSync(SRC, 'utf8'), {
     MutationObserver,
+    innerWidth: 390,
     setTimeout: (fn, ms) => { timers.push([fn, ms]); },
     Image: function Image() { probes.push(this); },
     matchMedia: () => ({ matches: reduced }),
@@ -67,7 +77,7 @@ const retries = {
 /* A banner's picture beside its blurred copy, both first given the same address: where the copy
    stands once the picture has loaded or failed as *first* says. */
 function blurred([w, h]) {
-  const copy = { dataset: { nextSrc: '/next.jpg' }, src: '/x.jpg' };
+  const copy = { dataset: { nextSrc: '/next.jpg' }, src: '/x.jpg', removeAttribute: () => {}, hasAttribute: () => false };
   copy.getAttribute = (a) => (a === 'src' ? copy.src : null);
   const img = image(ART, w, h);
   img.dataset.nextSrc = '/next.jpg';
@@ -76,6 +86,18 @@ function blurred([w, h]) {
   return { src: copy.src, next: copy.dataset.nextSrc || null };
 }
 const copies = { unfit: blurred(TALL), gone: blurred(GONE), wide: blurred(WIDE) };
+/* The blurred copy of a picture that has a srcset: what it draws once it goes on to the next picture. */
+function blurredWithSrcset() {
+  const copy = { dataset: { nextSrc: '/next.jpg' }, src: '/x.jpg', srcset: 'a.jpg 1x', hasAttribute: (a) => a === 'srcset' && !!copy.srcset };
+  copy.getAttribute = (a) => (a === 'src' ? copy.src : null);
+  copy.removeAttribute = () => {};
+  const img = image(ART, 0, 0);
+  img.dataset.nextSrc = '/next.jpg';
+  img.parentNode = { querySelectorAll: (sel) => (sel === '.mm-bg-blur' ? [copy] : []) };
+  listeners.error({ target: img });
+  return copy.srcset === 'a.jpg 1x' ? 'srcset' : copy.src;
+}
+copies.srcset = blurredWithSrcset();
 /* The mark of a wide picture that fits, as one image is given picture after picture, and of
    those the script met on the page. */
 const fit = (img) => ('fit' in img.dataset ? img.dataset.fit : null);
@@ -93,7 +115,7 @@ const fits = {
 /* A picture of mediaman's own image route, given 'error', 'load', 'tick' (the waits end) and 'found' or 'missing'
    (the answer to the try behind it); each step tells whether it is marked, how many tries were made, and how
    often its address was set. Others change it under way. */
-function own(steps, { src = '/api/watch/img/tmdb/w342/a.jpg', next, early, wide, calm } = {}) {
+function own(steps, { src = '/api/watch/img/tmdb/w342/a.jpg', next, early, wide, calm, tinted, srcset } = {}) {
   timers = [];
   probes = [];
   reduced = !!calm;
@@ -103,14 +125,24 @@ function own(steps, { src = '/api/watch/img/tmdb/w342/a.jpg', next, early, wide,
   let fades = 0;
   // As Safari does, an address set where it already stands is not asked for again.
   Object.defineProperty(img, 'src', { get: () => at, set: (v) => { if (v === at) return; at = v; set += 1; } });
-  img.removeAttribute = () => { at = null; };
+  // A browser draws a picture's srcset over its src for as long as it has one.
+  let sets = srcset ? 'a.jpg 1x' : null;
+  // The picture a browser would draw, from src alone, at any moment its srcset is gone.
+  const bare = [];
+  const kept = img.hasAttribute;
+  img.hasAttribute = (a) => (a === 'srcset' ? sets !== null : kept(a));
+  Object.defineProperty(img, 'srcset', { get: () => sets, set: (v) => { sets = v; } });
+  img.removeAttribute = (a) => { if (a === 'srcset') { sets = null; bare.push(at); } else if (a === 'src') at = null; };
   img.getAttribute = (a) => (a === 'src' ? at : null);
   const faded = [];
   img.animate = () => { fades += 1; const a = {}; faded.push(a); return a; };
   img.isConnected = true;
   img.hidden = false;
   if (next) img.dataset.nextSrc = next;
-  img.parentNode = { querySelectorAll: () => [] };
+  // A card's poster box, which draws its own stand-in where it is marked as having no picture.
+  const attrs = tinted ? { 'data-tint': '2' } : {};
+  img.parentNode = { querySelectorAll: () => [], hasAttribute: (a) => a in attrs, setAttribute: (a, v) => { attrs[a] = v; }, removeAttribute: (a) => { delete attrs[a]; } };
+  const box = [];
   run(early ? [img] : []);
   const waits = timers.map(([, ms]) => ms);
   const seen = [];
@@ -133,11 +165,13 @@ function own(steps, { src = '/api/watch/img/tmdb/w342/a.jpg', next, early, wide,
     }
     waits.push(...timers.filter((t) => !before.includes(t)).map(([, ms]) => ms));
     seen.push([img.dataset.broken === undefined ? false : img.dataset.broken || true, probes.length, set]);
+    box.push('data-noart' in attrs);
   });
-  return { seen, fades, waits };
+  return { seen, fades, waits, box, drawn: sets || at, bare };
 }
 const tries = {
   comesBack: own(['error', 'tick', 'found', 'load', 'faded']),
+  tintedBack: own(['error', 'tick', 'found', 'load', 'faded'], { tinted: true }),
   second: own(['error', 'tick', 'missing', 'tick', 'found', 'load', 'faded']),
   calm: own(['error', 'tick', 'found', 'load', 'frame'], { calm: true }),
   early: own(['tick', 'found'], { early: true }),
@@ -156,11 +190,14 @@ const tries = {
   hidden: own(['error', 'hide', 'tick']),
   hiddenAsking: own(['error', 'tick', 'hide', 'found']),
   elsewhere: own(['error', 'tick'], { src: '/api/poster/7' }),
+  still: own(['error', 'tick', 'found', 'load', 'faded'], { src: '/api/watch/thumb/101?w=360' }),
   next: own(['error', 'tick', 'error'], { next: '/api/poster/7' }),
   unfit: own(['load', 'tick'], { wide: true }),
   sameAgain: own(['error', 'afresh', 'error', 'tick', 'missing', 'tick', 'missing', 'tick', 'missing', 'tick']),
   sameAgainAsking: own(['error', 'tick', 'afresh', 'error', 'tick', 'missing', 'tick', 'missing', 'tick', 'missing', 'tick']),
   plain: own(['load']),
+  nextOverSrcset: own(['error'], { next: '/api/poster/7', srcset: true }),
+  retryOverSrcset: own(['error', 'tick', 'found'], { srcset: true }),
 };
 /* Many that failed together and are all missing: the waits before each is asked again, and how many are
    asked at once and within a second, on a clock of its own. */

@@ -25,6 +25,9 @@ def _run(scenario: str, *args: str):
 def test_a_restart_mid_play_picks_up_the_tvs_own_play_with_its_place_and_tracks() -> None:
     out = _run("restartMidPlay")
     assert out["played"] == ["101"] and out["tracks"] == [{"play_id": "p1", "audio": "2"}]
+    # Sent as each play began, and kept through the polls that left it out, as are the play's
+    # own details.
+    assert out["tickets"] < out["polls"] // 2 and out["full"] < out["polls"] // 2
     # The ticket of the play as it is after the audio change, from where it got to.
     assert out["asked"]["ticket"] == "ticket-p2" and out["asked"]["what"] == "resume"
     assert round(out["asked"]["position_s"]) == out["at"]

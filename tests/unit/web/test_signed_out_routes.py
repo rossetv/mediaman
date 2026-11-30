@@ -32,6 +32,7 @@ _OPEN = {
     ("POST", "/api/tv/device/poll"),
     ("POST", "/api/tv/device/ask"),
     ("POST", "/api/tv/device/unpair"),
+    ("POST", "/api/tv/device/check"),
     ("GET", "/api/tv/device/art/{play_id}"),
     ("GET", "/api/tv/device/avatar/{tv_id}/{user_id}"),
     # Token-only like those above: the TV's token (or, for a picture, its signed key) opens them.

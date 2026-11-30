@@ -25,6 +25,9 @@ def test_art_too_square_or_too_small_for_a_wide_hero_counts_as_failed() -> None:
         "square": True,
         "tiny": True,
         "poster": False,
+        "srcset": False,
+        "srcsetTiny": True,
+        "srcsetHalf": False,
         "failed": True,
         "earlyPortrait": True,
         "earlyWide": False,
@@ -81,6 +84,11 @@ def test_a_failed_picture_is_marked_at_once_and_tried_three_times_behind_its_sta
     assert out["laterAgain"]["seen"][-1] == [True, 3, 1]
 
 
+def test_an_episode_still_that_failed_is_tried_again_like_a_picture() -> None:
+    out = _run()["tries"]["still"]["seen"]
+    assert out[0] == [True, 0, 0] and out[-1] == [False, 1, 1]
+
+
 def test_a_picture_that_failed_before_it_was_on_the_page_is_marked_and_tried_again() -> None:
     out = _run()["tries"]
     # Its error event went nowhere: it is found failed as it arrives.
@@ -110,6 +118,15 @@ def test_a_stand_in_stays_until_the_picture_is_wholly_over_it() -> None:
     # With no fade, it goes once the picture has been drawn whole.
     assert out["calm"] == [True, True, "coming", "coming", False]
     assert out["failsAgain"][3] is True
+
+
+def test_a_card_s_box_shows_its_no_art_stand_in_from_the_failure_until_the_picture_is_over_it() -> (
+    None
+):
+    out = _run()["tries"]
+    assert out["tintedBack"]["box"] == [True, True, True, True, False]
+    # A box that draws no stand-in of its own is left alone.
+    assert not any(out["comesBack"]["box"])
 
 
 def test_only_a_picture_still_wanted_at_that_address_is_tried_again() -> None:
@@ -148,3 +165,18 @@ def test_pictures_in_view_are_asked_for_before_those_further_on() -> None:
 def test_a_picture_that_fails_again_while_it_waits_has_no_second_set_of_tries() -> None:
     out = _run()["tries"]
     assert out["sameAgain"]["seen"][-1] == out["sameAgainAsking"]["seen"][-1] == [True, 3, 0]
+
+
+def test_a_picture_with_a_srcset_goes_on_to_the_next_picture_and_is_asked_again_by_its_address() -> (
+    None
+):
+    out = _run()
+    assert out["tries"]["nextOverSrcset"]["drawn"] == "/api/poster/7"
+    assert out["copies"]["srcset"] == "/next.jpg"
+    assert out["tries"]["retryOverSrcset"]["drawn"] == "/api/watch/img/tmdb/w342/a.jpg"
+
+
+def test_the_srcset_is_given_the_new_address_so_the_old_one_is_never_drawn_from_src_alone() -> None:
+    tries = _run()["tries"]
+    assert tries["nextOverSrcset"]["bare"] == []
+    assert tries["retryOverSrcset"]["bare"] == []
