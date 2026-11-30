@@ -957,7 +957,9 @@ def _resume(request: Request, held: repo.Tv, body: _Ask) -> int | Response:
     start_s = None if following else body.position_s
     was = state.get("was")
     if start_s is not None:
-        start_s = min(start_s, float(state.get("place") or 0) + _RESUME_AHEAD_S)
+        # The ticket's place may be up to _TICKET_FRESH_S older than the TV's last word.
+        ahead = _RESUME_AHEAD_S + min(away, _TICKET_FRESH_S)
+        start_s = min(start_s, float(state.get("place") or 0) + ahead)
     elif isinstance(was, dict) and isinstance(was.get("place"), (int, float)):
         # A TV that never loaded the change knows no place of it: the play it replaced had one.
         start_s = float(was["place"])
