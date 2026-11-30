@@ -196,7 +196,9 @@
 </div>
 
 <script type="application/json" id="watch-page-data">{{ page_data | tojson }}</script>
-<script src="/static/bundle/{{ 'watch-admin' if is_admin else 'watch' }}.js?v={{ static_v }}" defer></script>
+<script src="/static/bundle/watch.js?v={{ static_v }}" defer></script>
+{% if is_admin %}<script src="/static/bundle/watch-admin.js?v={{ static_v }}" defer></script>{% endif %}
+<script src="/static/bundle/watch-start.js?v={{ static_v }}" defer></script>
 {% endblock %}
 
 {% block overlays %}{# The sign-in page's two lights: the frame the two pages meet on, as one signs in or out. #}
