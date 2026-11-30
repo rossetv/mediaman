@@ -41,6 +41,7 @@ _VIEWER_MAY_REACH = {
     ("POST", "/api/watch/stream"),
     ("GET", "/api/watch/stream/{stream_id}/index.m3u8"),
     ("GET", "/api/watch/stream/{stream_id}/seg/{name}"),
+    ("GET", "/api/watch/stream/{stream_id}/subtitles/{track_id}.vtt"),
     ("POST", "/api/watch/stream/{stream_id}/stop"),
     ("POST", "/api/watch/progress"),
     ("POST", "/api/cast/stream"),

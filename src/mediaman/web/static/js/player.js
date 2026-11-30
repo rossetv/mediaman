@@ -213,6 +213,11 @@
     subtitle_unreadable: 'These subtitles can’t be shown over the original picture. Turn them off for Original.',
     plex_converts: 'Plex converts this file, so Original isn’t available.',
   };
+  /* What the quality menu says where no start of the title can play, by what the server said. */
+  var NOTES_CANNOT = {
+    unplayable_dolby_vision_5: 'Its Dolby Vision picture can’t play in this browser, and Plex can’t convert it.',
+    unplayable: 'Plex can’t play this file.',
+  };
   var CAST_URL = '/api/cast/stream';
   /* What a TV can be given, as rows of the quality menu; a Chromecast is never given the original. */
   var TV_ROWS = [
@@ -267,6 +272,7 @@
     item = readJSON(el, 'data-item') || {};
     rows = readJSON(el, 'data-qualities') || [];
     offered = null;
+    cannotWhy = null;
     leaving = readJSON(el, 'data-leaving');
     backHref = el.getAttribute('data-back-href') || '/';
     showHref = el.getAttribute('data-show-href') || '';
@@ -422,6 +428,7 @@
   var countdownTimer = null; // runs while the next-episode card counts down
   var quality = readSetting(QUALITY_KEY) || 'original';   // the person's choice
   var offered = null;        // whether the last start offered the title's original; null before one said
+  var cannotWhy = null;      // the server's code when no start of the title can play, else null
   var originalWhy = null;    // why the last start offered no original, where the person can change it
   var copiedKind = null;     // the sort of video an original sent as this browser decodes it is
   var originalFailed = null; // the sort of the title's original, kept as one this browser did not play
@@ -631,12 +638,14 @@
     var list = addList(els.qualityMenu);
     list.setAttribute('role', 'group');
     list.setAttribute('aria-label', 'Quality');
-    rows.forEach(function (row) {
+    // Nothing can play it, so no choice here could.
+    if (!cannotWhy) rows.forEach(function (row) {
       var btn = menuRow(row.label, row.detail);
       btn.setAttribute('data-quality', row.id);
       list.appendChild(btn);
     });
-    if (away) addNote(els.qualityMenu, NOTE_QUALITY);
+    if (cannotWhy) addNote(els.qualityMenu, NOTES_CANNOT[cannotWhy] || NOTES_CANNOT.unplayable);
+    else if (away) addNote(els.qualityMenu, NOTE_QUALITY);
     else if (rows.length && !rows.some(function (r) { return r.kind === 'original'; })) addNote(els.qualityMenu, NOTES_WHY[originalWhy] || NOTE_NO_ORIGINAL);
     if (showHref) addAutoplayRow();
     showQuality();
@@ -805,6 +814,8 @@
   function takeQualities(data) {
     playing = data.quality || asked();
     var why = originalWhy;
+    var cannot = cannotWhy;
+    cannotWhy = null;
     if (!away) {
       copiedKind = data.copied || null;
       originalFailed = data.original_failed || null;
@@ -813,9 +824,10 @@
       originalWhy = data.original_why || null;
     }
     if (asked() === 'auto' && wants() === 'auto') autoTop = playing;
-    if (data.qualities && data.qualities.length &&
-        (JSON.stringify(data.qualities) !== JSON.stringify(rows) || why !== originalWhy)) {
-      rows = data.qualities;
+    var changed = data.qualities && data.qualities.length &&
+      (JSON.stringify(data.qualities) !== JSON.stringify(rows) || why !== originalWhy);
+    if (changed) rows = data.qualities;
+    if (changed || cannot) {
       buildQualityMenu();
     } else {
       showQuality();
@@ -1605,6 +1617,10 @@
           }
           starting = false;
           queuedPick = null;
+          if (/^unplayable/.test(code || '')) {
+            cannotWhy = code;
+            buildQualityMenu();
+          }
           if (known && known.copy) offerCopy(retry);
           else showMessage(known ? known.text : MSG_FAILED, known && !known.retry ? null : retry);
         });
@@ -5102,6 +5118,7 @@
         subtitle: data.subtitle || null,
         audio_tracks: data.audio_tracks || [],
         subtitle_tracks: data.subtitle_tracks || [],
+        text_subtitles: data.text_subtitles || [],
         // null till the server has said whether a choice is kept for the title.
         remembered: typeof was.remembered === 'boolean' ? was.remembered : null,
         keptSubtitle: was.keptSubtitle || null,

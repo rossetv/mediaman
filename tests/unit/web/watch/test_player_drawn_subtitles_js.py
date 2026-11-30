@@ -98,3 +98,28 @@ def test_drawn_subtitles_rise_above_the_controls_while_they_show(markup):  # noq
     # Lines count up from the foot of the video: the further below -1, the higher.
     assert len(idle) == 1 and len(shown) == 1
     assert min(shown) < min(idle) < -1
+
+
+def test_the_subtitle_chooser_says_which_subtitles_play_converted(markup):  # noqa: F811
+    assert run(markup, "drawn_menu_rows") == [
+        ["off", ""],
+        ["71", ""],
+        ["72", "English · Forced · Plays converted"],
+    ]
+
+
+@pytest.mark.parametrize(
+    ("why", "said"),
+    [
+        (
+            "unplayable_dolby_vision_5",
+            "Its Dolby Vision picture can’t play in this browser, and Plex can’t convert it.",
+        ),
+        ("unplayable", "Plex can’t play this file."),
+    ],
+)
+def test_a_file_nothing_can_play_has_no_quality_to_pick(markup, why, said):  # noqa: F811
+    out = run(markup, "cannot_play_menu", plays=why)
+    assert out["before"] > 0
+    assert out["refused"]["ids"] == []
+    assert out["refused"]["notes"] == [said]
