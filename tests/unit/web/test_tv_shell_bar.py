@@ -154,8 +154,15 @@ def test_a_rows_one_wide_item_and_up_from_a_first_item_land_under_the_centre() -
     assert out["at"] == ["field", "k3", "space", "k2"]
 
 
-def test_up_into_a_row_wrapped_onto_several_lines_lands_on_its_first_item() -> None:
+def test_up_into_a_row_wrapped_onto_several_lines_lands_on_its_last_line_by_the_centre() -> None:
     out = _run("upIntoWrapped")
     assert out["errors"] == []
-    # From Ask and from Cancel under the seasons' chips: the first chip, not one nearest a centre.
-    assert out["at"] == ["s1", "s1"]
+    # From Ask and from Cancel under the seasons' chips: the chip of the last line nearest each.
+    assert out["at"] == ["s8", "s8"]
+
+
+def test_up_and_down_in_a_wrapped_row_go_to_the_nearest_chip_of_the_next_line() -> None:
+    out = _run("chipLines")
+    assert out["errors"] == []
+    # Down from s4 by the lines to Ask; Up back; above the top line is the bar; Cancel up to the last line.
+    assert out["at"] == ["s6", "s8", "ask", "s8", "s6", "s2", "tva-home", "s8"]
