@@ -1,4 +1,4 @@
-"""Pairing a TV in the Play on sheet: play-on.js run under node against a fake DOM."""
+"""Asking for the TVs and pairing one in the Play on sheet: play-on.js run under node against a fake DOM."""
 
 from __future__ import annotations
 
@@ -14,6 +14,12 @@ def _run(scenario: str) -> dict:
     result = run_node(HARNESS, scenario)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
+
+
+def test_only_the_open_sheet_asks_for_the_tvs_as_a_phone_that_is_near() -> None:
+    out = _run("asks")
+    assert out["before"] and set(out["before"]) == {"/api/tvs"}
+    assert out["open"] and set(out["open"]) == {"/api/tvs?near=1"}
 
 
 def test_a_tv_just_paired_gives_the_focus_to_its_name_not_to_play() -> None:

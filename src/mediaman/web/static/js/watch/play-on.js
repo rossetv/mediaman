@@ -139,7 +139,8 @@
   function look() {
     if (looking) return looking;
     var before = JSON.stringify([tvs, lost, absent]);
-    looking = MM.api.get(TVS).then(function (data) {
+    // An open sheet tells the server a phone is near, so it looks at the TVs more often.
+    looking = MM.api.get(sheet ? TVS + '?near=1' : TVS).then(function (data) {
       tvs = data.tvs || [];
       lost = absent = false;
       remember(tvs.some(isPlaying));
