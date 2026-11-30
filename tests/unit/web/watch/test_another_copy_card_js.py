@@ -40,6 +40,13 @@ def test_the_wait_for_a_copy_names_dolby_vision_where_that_is_why_the_file_canno
     assert out["other"] == ["No copy that plays here is available yet. Nothing was removed."]
 
 
+def test_a_done_with_a_reason_of_the_servers_says_it_and_one_with_none_says_the_usual_line() -> None:
+    out = _run("doneWithReason")
+    assert out["told"]["notes"] == ["A different copy is in place now. Nothing was replaced."]
+    assert out["told"]["buttons"] == ["Play", "Back"]
+    assert out["plain"]["notes"] == ["The new copy is in. It plays here now."]
+
+
 def test_the_reason_the_player_gives_is_the_one_shown() -> None:
     assert _run("reasonOfThePlayer") == ["Its picture needs a screen this browser lacks."]
 

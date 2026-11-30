@@ -1352,6 +1352,17 @@ const PLAYER = {
     await t.step(10000);
     return { says: t.says().replace(/^mediaman /, ''), buttons: t.buttons(), asked: gets() - before, posts: t.paths('app/another-copy/101').filter((c) => c.method === 'POST').length };
   },
+  // A swap the server ends as done with its own words, where the file was changed by someone else meanwhile.
+  async anotherCopyDoneWhy() {
+    const t = await inApp({}, { id: 1, name: 'maren' });
+    t.answers['app/another-copy/101'] = (call) => (call.method === 'POST' ? { ok: true, step: 'looking', reason: null, tried: true }
+      : { ok: true, step: t.swapDone ? 'done' : null, reason: t.swapDone ? 'A different copy is in place now. Nothing was replaced.' : null, tried: true });
+    await cannotPlay(t, 'unplayable_dolby_vision_5');
+    t.press(OK);
+    t.swapDone = true;
+    await t.step(3100);
+    return { says: t.says().replace(/^mediaman /, ''), buttons: t.buttons() };
+  },
   // A press that gets no answer, with nothing under way after all: the offer comes back, said not to have started.
   async anotherCopyLost() {
     const t = await inApp();

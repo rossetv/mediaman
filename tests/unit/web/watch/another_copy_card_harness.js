@@ -167,6 +167,18 @@ const scenarios = {
     out.after = { shown: p.shown(), play: p.seen.play };
     return out;
   },
+  // A swap that ends as done with a reason of the server's says that reason; one with none says the usual line.
+  async doneWithReason() {
+    const out = {};
+    for (const [name, reason] of [['told', 'A different copy is in place now. Nothing was replaced.'], ['plain', null]]) {
+      const p = page({ gets: [at('looking'), { step: 'done', reason, tried: true }] });
+      p.open();
+      await settle();
+      await p.tick();
+      out[name] = p.shown();
+    }
+    return out;
+  },
   // A swap already under way shows its steps and the way out as the card opens, and presses nothing.
   async underWay() {
     const p = page({ gets: [at('downloading')] });
