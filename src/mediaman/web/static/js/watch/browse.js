@@ -81,6 +81,10 @@
       node = el('span', 'watch-badge watch-badge--state watch-badge--queued');
       node.appendChild(icon('i-clock'));
       node.appendChild(document.createTextNode('Queued'));
+    } else if (state === 'needs_attention') {
+      node = el('span', 'watch-badge watch-badge--state watch-badge--queued');
+      node.appendChild(icon('i-triangle-exclamation'));
+      node.appendChild(document.createTextNode('Needs attention'));
     } else if (inLibrary || state === 'in_library' || state === 'partial') {
       node = el('span', 'watch-badge watch-badge--state watch-badge--in');
       node.appendChild(icon('i-check'));
