@@ -318,8 +318,12 @@
 
   function ownArt(ref) {
     var key = LIBRARY_RE.exec(ref);
-    // The width the banner's srcset picks, so the picture it already holds is the one reused.
-    return key ? '/api/poster/' + key[1] + '?kind=art&w=' + (window.innerWidth * (window.devicePixelRatio || 1) > 1280 ? 1920 : 1280) : '';
+    if (!key) return '';
+    var path = '/api/poster/' + key[1] + '?kind=art';
+    // The banner's own title reuses the picture it already holds, at whatever width it picked.
+    var banner = document.querySelector('.watch-banner__bg--art');
+    var held = banner && (banner.currentSrc || banner.getAttribute('src'));
+    return held && held.indexOf(path) === 0 ? held : path + '&w=1280';
   }
 
   function width() { return window.innerWidth >= 1600 ? 480 : window.innerWidth >= 1000 ? 400 : 360; }
