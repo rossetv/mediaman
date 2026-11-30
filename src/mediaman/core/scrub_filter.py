@@ -212,18 +212,18 @@ class _Scrubbed:
 _REDACTED_TOKEN = "***"
 # Emailed links carry their credential in the path (/keep/<token>,
 # /download/<token>, /api/keep/<token>/forever), as a TV's stream address does
-# (/api/cast/<ticket>/...) and a TV's photo of a person (/api/tv/device/avatar/<tv>/<key>),
+# (/api/cast/<ticket>/...) and a TV's photo of a person (/api/tv/device/avatar/<tv>/<key>) and of what plays (/api/tv/device/art/<play id>),
 # or in a query value (/unsubscribe?token=..., /api/poster/<key>?sig=...).
 # Slash runs and case are ignored because the credential is still usable
 # through those spellings.
 _TOKEN_PATH_RE = re.compile(
-    r"^((?:/+api)?/+keep/+|/+download/+|/+api/+cast/+|/+api/+tv/+device/+avatar/+[^/?#]*/+)"
+    r"^((?:/+api)?/+keep/+|/+download/+|/+api/+cast/+|/+api/+tv/+device/+avatar/+[^/?#]*/+|/+api/+tv/+device/+art/+)"
     r"[^/?#]+",
     re.IGNORECASE,
 )
 # The same ticket anywhere in a line, such as an address an error quotes.
 _CAST_TICKET_RE = re.compile(r"(/api/+cast/+)[A-Za-z0-9_-]{16,}", re.IGNORECASE)
-_TOKEN_NAME_RE = re.compile(r"[\w.-]*token|sig|api_?key", re.IGNORECASE)
+_TOKEN_NAME_RE = re.compile(r"[\w.-]*token|sig|api_?key|k", re.IGNORECASE)
 # What a person searched for, and the addresses of a page to go back to that may hold it.
 _SEARCH_NAME = "q"
 _ADDRESS_NAMES = frozenset({"from", "next"})
