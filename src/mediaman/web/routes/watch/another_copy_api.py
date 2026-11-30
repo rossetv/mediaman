@@ -86,20 +86,23 @@ def another_copy_state(
 ) -> Response:
     """Where the swap of the title is: ``step`` is looking, downloading, replacing, done,
     waiting, retry, limit or not_in_arr, or null where none was asked for and one may be;
-    ``reason`` says it in a person's words; ``tried`` whether a swap was asked for."""
+    ``reason`` says it in a person's words; ``tried`` whether a swap was asked for. A press that
+    waits behind a swap of the same file is told that swap's state. Plex is asked only of a
+    title with no swap, as a swap is made only for a title Plex let a person see."""
     if not _valid_key(rating_key):
         return respond_err("not_found", status=404)
     conn = get_db()
+    swap = swaps.load(conn, rating_key)
+    if swap is not None:
+        told = swaps.shown(conn, swap)
+        # One under way that nothing carries on, as after a restart, is carried on from here.
+        if told.step in swaps.UNDER_WAY:
+            swaps.start(request.app.state.config.secret_key, told.rating_key)
+        return respond_ok(swaps.state(told))
     title = _title(request, conn, rating_key)
     if isinstance(title, Response):
         return title
     item = title[0]
-    swap = swaps.load(conn, rating_key)
-    if swap is not None:
-        # One under way that nothing carries on, as after a restart, is carried on from here.
-        if swap.step in swaps.UNDER_WAY and not swaps.running(rating_key):
-            swaps.start(request.app.state.config.secret_key, rating_key)
-        return respond_ok(swaps.state(swap))
     if _client(request, conn, item) is None:
         return _not_in_arr(item, set_up=False)
     if not _linked(conn, item):

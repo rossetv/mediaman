@@ -3,6 +3,8 @@ where that swap is."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import defusedxml.ElementTree as ET
 import pytest
 from fastapi.testclient import TestClient
@@ -22,9 +24,11 @@ DV5 = PlexMedia(part_id="601", resolution="4k", dovi_profile=5)
 
 
 def _item(key: str) -> PlexItem:
-    if key == "201":
+    # 201 and 202 are episodes 7 and 8, which one file holds.
+    if key in ("201", "202"):
+        index = 7 if key == "201" else 8
         return PlexItem("episode", key, "Ep", "", None, 1500, "1", None, False,
-                        index=7, parent_index=1, parent_rating_key="210",
+                        index=index, parent_index=1, parent_rating_key="210",
                         grandparent_rating_key="199", grandparent_title="Show", media=DV5)  # fmt: skip
     # 404 is in a library this person cannot see.
     library = "9" if key == "404" else "1"
@@ -210,3 +214,44 @@ def test_nobody_signed_out_may_press(app, started):
 def test_a_press_from_another_site_is_refused(alice, started):
     assert _press(alice, origin="https://elsewhere.example").status_code == 403
     assert started == []
+
+
+def test_where_a_swap_is_is_told_without_asking_plex(alice, monkeypatch):
+    _press(alice)
+
+    def unreachable(self, key, marks=False):
+        raise AssertionError("Plex was asked")
+
+    monkeypatch.setattr(PlexWatch, "get_item", unreachable)
+
+    assert _state(alice)[0] == "done"
+
+
+def test_an_episode_pressed_while_its_file_is_swapped_for_another_is_told_that_swap(
+    alice, conn, started, monkeypatch
+):
+    monkeypatch.setattr(swap, "start", lambda secret, key: started.append(key))
+    _press(alice, "201")
+    # The swap of episode 7 has found that its file holds episode 8 too, and downloads.
+    conn.execute(
+        "UPDATE title_swaps SET episode_ids = '9001,9002', step = 'downloading'"
+        " WHERE rating_key = '201'"
+    )
+    conn.commit()
+
+    assert _press(alice, "202").json()["step"] == "downloading"
+    assert _state(alice, "202")[0] == "downloading"
+    assert started == ["201", "201"]
+
+
+def test_a_title_whose_new_copy_fails_too_may_be_pressed_again_up_to_the_limit(
+    alice, radarr, started
+):
+    radarr.releases.append(_release("hdr2", "Film.2160p.HDR10.Other"))
+    for _ in range(2):
+        assert _press(alice).json()["step"] == "looking"
+        assert _state(alice)[0] == "done"
+        radarr.old = Path(radarr.file["path"])
+
+    assert _press(alice).json()["step"] == "limit"
+    assert started == ["401", "401"]
