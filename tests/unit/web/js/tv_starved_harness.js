@@ -1,6 +1,7 @@
 // A picture that freezes again each time its stream is loaded anew and comes, in tv_harness.js's
 // fake TV, with the video holding nothing past where it stands (as when Plex stops sending) or
-// a good while past it (as when the picture itself does not play on). Prints what the TV did.
+// a good while past it (as when the picture itself does not play on). Prints what the TV did, and
+// what it says once the server is told the play failed.
 // Usage: node --expose-internals tv_starved_harness.js <original|converted> <none|ahead>
 'use strict';
 const { tv, ready, film } = require('./tv_harness');
@@ -30,10 +31,16 @@ async function freezes(what, held) {
     if (s === 120) waiting = t.says();
     if (t.paths('poll').slice(from).some((c) => c.body.report && c.body.report.state === 'error')) erredAt = s;
   }
+  let ended = null;
+  if (erredAt !== null) {
+    t.now = { ...t.now, state: 'failed', error: 'tv', url: null };
+    await t.step(1500);
+    ended = t.says();
+  }
   const asks = t.paths('ask').map((c) => c.body);
   return {
     asks: asks.map((a) => a.what), converted: asks.some((a) => a.decodes),
-    erredAt, waiting, kept: t.store['mm-tv-failed'] || null,
+    erredAt, waiting, ended, kept: t.store['mm-tv-failed'] || null,
   };
 }
 

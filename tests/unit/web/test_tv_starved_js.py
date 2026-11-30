@@ -32,6 +32,18 @@ def test_a_converted_stream_starved_of_its_stream_waits_on_rather_than_saying_it
     assert out["waiting"].startswith("Waiting for the network") and out["kept"] is None
 
 
+def test_a_stream_that_never_comes_back_ends_on_why_not_on_the_tvs_picture() -> None:
+    out = _run("converted", "none")
+    assert "This stopped coming" in out["ended"]
+    assert "couldn’t get the rest of it from Plex" in out["ended"]
+    assert "open the picture" not in out["ended"]
+
+
+def test_a_converted_picture_that_freezes_with_more_of_it_in_hand_says_it_cant_play() -> None:
+    out = _run("converted", "ahead")
+    assert "open the picture" in out["ended"] and "stopped coming" not in out["ended"]
+
+
 def test_an_original_that_freezes_with_more_of_it_in_hand_is_converted_for_this_play() -> None:
     out = _run("original", "ahead")
     assert out["converted"] and out["kept"] is None

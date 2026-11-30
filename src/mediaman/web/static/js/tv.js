@@ -1171,6 +1171,7 @@
   var begunOf = null;        // the play whose picture has played
   var waitAsk = null;        // the play asked to start again as it waited, till the server answers
   var waitWhy = '';          // what kept it from starting again, while it tries again by itself
+  var cutOffOf = null;       // the play given up on as its stream stopped coming, not for its picture
   function broke(decoded) {
     if (!loaded || broken || reloadDue || overAt !== null || asked === play.play_id) return;
     var from = position();
@@ -1187,6 +1188,7 @@
     }
     if (breaks > 2) {
       broken = true;
+      if (netBroke) cutOffOf = play.play_id;
       tell();
       show();
       return;
@@ -1545,6 +1547,7 @@
     gone: 'It stopped on the server. Your place is kept.<br>Try again, or watch it on your phone or computer.',
     silent: 'mediaman isn’t answering.<br>Try again in a moment.',
     unreachable: 'mediaman couldn’t reach Plex. Your place is kept.<br>Try again in a moment.',
+    cut_off: 'mediaman couldn’t get the rest of it from Plex. Your place is kept.<br>Try again in a moment.',
     refused: 'mediaman couldn’t do that just now.<br>Try again in a moment.',
     no_next: 'There is no next episode.',
     not_playing: 'This isn’t playing on the TV any more.<br>Start it again on your phone or computer.',
@@ -1954,13 +1957,14 @@
       // Asked again, Plex would refuse the same tracks: the server plays the usual ones.
       var again = play.error === 'track_unavailable' ? 'Play with my usual tracks' : 'Try again';
       var acts = FOR_GOOD[play.error] ? [['Back', 's']] : [[again, 'r'], ['Back', 's']];
-      var why = WHY[play.error];
+      var why = WHY[play.error], title = 'This can&rsquo;t play here';
+      if (play.error === 'tv' && cutOffOf === play.play_id) { why = WHY.cut_off; title = 'This stopped coming'; }
       // Back comes first: the button that deletes is never the one pressed by the way.
       if (copyOffered()) {
         acts = [['Back', 's'], ['Get another copy', 'g']];
         why = 'Its Dolby Vision picture can’t play on this TV, and Plex can’t convert it.<br>Get another copy deletes this copy and downloads one without Dolby Vision.';
       }
-      return page(middle('This can&rsquo;t play here', askNote || why || WHY.tv, acts));
+      return page(middle(title, askNote || why || WHY.tv, acts));
     },
   };
   var FOCUS = { play: 1, pause: 1 };
