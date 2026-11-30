@@ -90,6 +90,18 @@ def test_the_app_opens_over_the_idle_screen_only_after_tv_js_has_polled() -> Non
     assert out["sent"] == ["poll", "app/home"]
 
 
+def test_a_poll_in_before_the_page_has_loaded_never_shows_the_idle_screen_under_the_app() -> None:
+    out = _run("pollBeforeParsed")
+    assert out["before"]["up"] is False and "is ready" not in out["before"]["said"]
+    assert out["up"] is True
+
+
+def test_a_poll_in_before_the_page_has_loaded_shows_the_idle_screen_where_no_app_opens() -> None:
+    out = _run("pollBeforeParsed", "none")
+    assert "is ready" not in out["before"]["said"]
+    assert out["up"] is False and "Living room is ready" in out["said"]
+
+
 def test_with_no_home_screen_the_tv_keeps_its_idle_screen() -> None:
     out = _run("noHome")
     assert out["up"] == "tva" and "Living room is ready" in out["said"]
