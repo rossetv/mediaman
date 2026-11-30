@@ -102,6 +102,12 @@ def test_the_wait_for_a_copy_names_dolby_vision_where_that_is_why_the_file_canno
     assert "No copy that plays here" in _run("anotherCopyEnds", "waiting")["says"]
 
 
+def test_a_swap_done_with_the_servers_own_words_says_them_on_the_tv() -> None:
+    out = _run("anotherCopyDoneWhy")
+    assert "A different copy is in place now." in out["says"]
+    assert "The new copy is in" not in out["says"] and out["buttons"] == ["Play", "Back"]
+
+
 def test_a_press_that_never_arrived_puts_the_offer_back_and_says_so() -> None:
     out = _run("anotherCopyLost")
     assert out["buttons"] == ["Get another copy", "Back"]

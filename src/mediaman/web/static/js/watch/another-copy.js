@@ -54,7 +54,8 @@
       return { name: 'run-' + s, kind: 'run', at: at, title: 'Getting another copy', line: STEPS[at] + ' (' + (at + 1) + ' of ' + STEPS.length + ')', note: LEAVE };
     }
     if (s === 'done') {
-      return { name: 'done', kind: 'end', done: true, title: 'Another copy is ready', line: 'The new copy is in. It plays here now.' };
+      // The server's own words where it has them, as when the file was changed by someone else meanwhile.
+      return { name: 'done', kind: 'end', done: true, title: 'Another copy is ready', line: data.reason || 'The new copy is in. It plays here now.' };
     }
     if (ENDS[s]) {
       var e = ENDS[s];

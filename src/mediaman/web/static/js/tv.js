@@ -2003,7 +2003,7 @@
       return page(middle('Getting another copy', copySteps(COPY_UNDER_WAY[step]) + '<div class="cn">' + COPY_LEAVE + '</div>', [['Back', 's']]));
     }
     if (step === 'done') {
-      return page(middle('Another copy is ready', copySteps(0, true) + '<div class="cn">The new copy is in. It plays here now.</div>', [['Play', 'r'], ['Back', 's']]));
+      return page(middle('Another copy is ready', copySteps(0, true) + '<div class="cn">' + (data.reason ? esc(data.reason) : 'The new copy is in. It plays here now.') + '</div>', [['Play', 'r'], ['Back', 's']]));
     }
     var end = COPY_ENDS[step];
     if (end) {
