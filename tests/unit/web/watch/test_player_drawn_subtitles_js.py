@@ -108,6 +108,20 @@ def test_the_subtitle_chooser_says_which_subtitles_play_converted(markup):  # no
     ]
 
 
+def test_a_browser_that_draws_no_subtitles_says_none_plays_converted(markup):  # noqa: F811
+    rows = run(markup, "drawn_menu_rows", plays="no_cues")
+    assert [sub for _, sub in rows] == ["", "", "English · Forced"]
+
+
+def test_drawn_subtitles_are_left_to_an_iphones_own_full_screen_and_placed_again_after(markup):  # noqa: F811
+    out = run(markup, "drawn_own_fullscreen")
+    assert {line for line, _ in out["inline"]} != {"auto"}
+    assert out["full"] == [["auto", 80]] * len(out["full"]) and out["full"]
+    assert out["after"] == out["inline"]
+    # Kept clear of the picture's sides, as on the TV.
+    assert {size for _, size in out["inline"]} == {80}
+
+
 @pytest.mark.parametrize(
     ("why", "said"),
     [

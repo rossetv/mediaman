@@ -572,7 +572,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
       back() { this.backs++; },
     },
     MediaMetadata: function MediaMetadata(init) { Object.assign(this, init); },
-    VTTCue: function VTTCue(start, end, text) { Object.assign(this, { startTime: start, endTime: end, text: text, line: 'auto', snapToLines: true, lineAlign: 'start' }); },
+    VTTCue: serverPlays === 'no_cues' ? undefined : function VTTCue(start, end, text) { Object.assign(this, { startTime: start, endTime: end, text: text, line: 'auto', snapToLines: true, lineAlign: 'start' }); },
     location: { href: '/watch/play/1', origin: 'http://mm', host: 'mm' },
     navigator: { mediaSession: {}, sendBeacon(url, blob) { beacons.push({ url: url, body: blob && JSON.parse(blob.parts[0]) }); return true; } },
     matchMedia: (q) => ({ get matches() { return /prefers-reduced-motion:\s*reduce/.test(q) ? !!reduced : /pointer: fine/.test(q) ? !!held.fine : /max-height: 599/.test(q) && !!held.tight; } }),
@@ -8330,6 +8330,23 @@ Object.assign(scenarios, {
     const idle = { idle: p.root.classList.contains('is-idle'), lines: lines() };
     fire(p.root, 'pointermove', { pointerType: 'mouse' });
     return { idle: idle, shown: { idle: p.root.classList.contains('is-idle'), lines: lines() } };
+  },
+
+  /* Drawn cues while an iPhone's own full screen shows the video, and once it has left it. */
+  async drawn_own_fullscreen(p) {
+    p.video.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 800, width: 1000, height: 800 });
+    p.q('.player-seek-row').getBoundingClientRect = () => ({ left: 0, top: 600, right: 1000, bottom: 640, width: 1000, height: 40 });
+    p.replies[0] = drawnAnswer('original');
+    await streamPlays(p, 30);
+    await settle();
+    const cues = () => p.video.textTracks[0].cues.map((c) => [c.line, c.size]);
+    p.tick(5000);
+    await settle();
+    const inline = cues();
+    fire(p.video, 'webkitbeginfullscreen');
+    const full = cues();
+    fire(p.video, 'webkitendfullscreen');
+    return { inline: inline, full: full, after: cues() };
   },
 
   /* Why the title's original is not offered, as the server says. */
