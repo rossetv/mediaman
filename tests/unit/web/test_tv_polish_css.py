@@ -147,5 +147,9 @@ def test_a_search_card_without_art_gets_the_glyph_and_its_name_at_the_foot() -> 
     app = _selectors("tv-app.css")
     assert ".tv-sc-pic[data-tint].is-none:before" in app
     assert ".tv-sc-pic[data-tv].is-none:before" in app
-    foot = [d for _, sels, d in rules("tv-app.css") if ".tv-sc-pic[data-tint].is-none .tv-sc-alt" in sels]
+    foot = [
+        d
+        for _, sels, d in rules("tv-app.css")
+        if ".tv-sc-pic[data-tint].is-none .tv-sc-alt" in sels
+    ]
     assert foot and foot[0]["top"] == "auto" and foot[0]["bottom"] == "0"
