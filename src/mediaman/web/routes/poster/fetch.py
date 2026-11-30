@@ -490,12 +490,17 @@ def resolve_poster_content(
     plex_token: str,
     config: Config,
     width: int = POSTER_WIDTH,
+    *,
+    fallback_when_unreachable: bool = True,
 ) -> tuple[bytes | None, str, Response | None, bool]:
     """Fetch poster bytes from Plex at *width*, with Radarr/Sonarr fallback.
 
     Returns (content, content_type, None, sized), *sized* False for a poster that came at its
     uploaded size rather than *width*; (None, '', 404_response, False) when no source has a
-    poster, or a 503 one when Plex cannot be reached and the fallback has none. One SafeHTTPClient is built per request and threaded through both Plex and the
+    poster, or a 503 one when Plex cannot be reached and the fallback has none, or is not
+    asked as *fallback_when_unreachable* is False.
+
+    One SafeHTTPClient is built per request and threaded through both Plex and the
     Arr fallback, so the freshly composed SSRF allowlist reaches every fetch and a
     misconfigured plex_url cannot mask an allowlist gap.
     """
@@ -512,6 +517,8 @@ def resolve_poster_content(
         content, content_type, unreachable = None, "image/jpeg", True
     if content is not None:
         return content, content_type, None, True
+    if unreachable and not fallback_when_unreachable:
+        return None, "", unreachable_response(), False
     # Fallback: fetch poster from Radarr/Sonarr via TMDB if Plex has none
     content, fallback_type, sized = fetch_arr_poster(
         conn, rating_key, config, width=width, http_client=poster_client

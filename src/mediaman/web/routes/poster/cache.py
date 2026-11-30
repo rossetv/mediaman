@@ -190,6 +190,13 @@ def maybe_sweep_cache(cache_dir: Path) -> None:
         _cache_gc_lock.release()
 
 
+def drop_cache_entry(path: Path) -> None:
+    """Delete the cached picture at *path* and its sidecar, where they are there."""
+    for gone in (path, _sidecar_path(path)):
+        with contextlib.suppress(OSError):
+            gone.unlink()
+
+
 def write_poster_cache(
     cache_dir: Path,
     cached_path: Path,

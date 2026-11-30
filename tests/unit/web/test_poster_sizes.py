@@ -263,7 +263,73 @@ class TestArrFallbackWidths:
         assert (r.status_code, r.content) == (200, b"picture")
         assert plex.urls[-1] == arr_poster[0]
         assert not _cache_file(tmp_path, "12345:w100").exists()
-        assert _cache_file(tmp_path, "12345").exists()
+        assert _cache_file(tmp_path, "12345:original").exists()
+
+    @pytest.mark.parametrize("asked", ["&w=100", "&w=300", ""])
+    def test_a_poster_from_elsewhere_is_served_from_the_cache_at_any_width(
+        self, client, plex, arr_poster, asked
+    ):
+        arr_poster[0] = "https://m.media-amazon.com/images/abc.jpg"
+        _get(client)
+        fetched = len(plex.urls)
+
+        r = _get(client, asked)
+
+        assert (r.status_code, r.content) == (200, b"picture")
+        assert len(plex.urls) == fetched
+
+    def test_an_old_poster_from_elsewhere_is_refreshed_once_not_on_every_hit(
+        self, client, plex, arr_poster, tmp_path
+    ):
+        arr_poster[0] = "https://m.media-amazon.com/images/abc.jpg"
+        _get(client, "&w=100")
+        _age(_cache_file(tmp_path, "12345:original"), 31)
+        _get(client, "&w=100")
+        _refreshed()
+        tried = len(plex.urls)
+
+        for _ in range(2):
+            assert _get(client, "&w=100").status_code == 200
+            _refreshed()
+
+        assert len(plex.urls) == tried
+
+    def test_an_old_plex_poster_plex_no_longer_has_gives_way_to_the_one_from_elsewhere(
+        self, client, plex, arr_poster, tmp_path
+    ):
+        arr_poster[0] = "https://m.media-amazon.com/images/abc.jpg"
+        plex.fails = False
+        plex.body = b"plex"
+        _get(client, "&w=100")
+        _age(_cache_file(tmp_path, "12345:w100"), 31)
+        plex.fails = True
+        plex.body = b"elsewhere"
+        _get(client, "&w=100")
+        _refreshed()
+        tried = len(plex.urls)
+
+        answers = []
+        for _ in range(2):
+            answers.append(_get(client, "&w=100").content)
+            _refreshed()
+
+        assert answers == [b"elsewhere"] * 2
+        assert len(plex.urls) == tried
+
+    def test_an_old_plex_poster_is_kept_while_plex_is_down_and_radarr_has_one(
+        self, client, plex, arr_poster, tmp_path
+    ):
+        plex.fails = False
+        plex.body = b"plex"
+        _get(client)
+        _age(_cache_file(tmp_path, "12345"), 31)
+        plex.down = True
+        plex.body = b"radarr"
+
+        _get(client)
+        _refreshed()
+
+        assert _get(client).content == b"plex"
 
 
 class TestCacheAge:
@@ -353,6 +419,23 @@ class TestCacheAge:
 
         assert tried > fetched
         assert len(plex.urls) == tried
+
+    def test_a_refresh_failure_from_over_a_day_ago_is_forgotten_when_another_fails(
+        self, client, plex, tmp_path
+    ):
+        from mediaman.web.routes import poster as poster_mod
+
+        gone = tmp_path / "gone.jpg"
+        poster_mod._refresh_failed[gone] = time.time() - 2 * _DAY
+        _get(client)
+        _age(_cache_file(tmp_path, "12345"), 31)
+        plex.fails = True
+
+        _get(client)
+        _refreshed()
+
+        assert gone not in poster_mod._refresh_failed
+        assert _cache_file(tmp_path, "12345") in poster_mod._refresh_failed
 
 
 def _sent(response) -> bytes:
