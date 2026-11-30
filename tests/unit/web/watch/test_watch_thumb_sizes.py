@@ -253,6 +253,27 @@ def test_a_still_waiting_too_long_for_a_free_plex_read_is_asked_again_later(
     assert asked == []
 
 
+def test_a_still_asked_while_plex_reads_stall_with_many_queued_is_answered_without_waiting(
+    client, asked, monkeypatch
+):
+    waited = []
+
+    def acquire(blocking=True, timeout=-1):
+        if blocking:
+            waited.append(timeout)
+        return False
+
+    stalled = SimpleNamespace(acquire=acquire, release=lambda: None)
+    monkeypatch.setattr(browse_api, "_PLEX_READS", stalled)
+    monkeypatch.setattr(browse_api, "_PLEX_QUEUE_MAX", 2, raising=False)
+    monkeypatch.setattr(browse_api, "_plex_waiting", 2, raising=False)
+    monkeypatch.setattr(browse_api, "_plex_moved", time.monotonic() - 60, raising=False)
+
+    r = client.get("/api/watch/thumb/511?w=360")
+
+    assert (r.status_code, waited, asked) == (503, [], [])
+
+
 def test_a_still_waiting_too_long_on_the_same_still_already_asked_is_asked_again_later(
     client, monkeypatch
 ):

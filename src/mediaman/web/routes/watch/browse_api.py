@@ -13,6 +13,7 @@ import logging
 import sqlite3
 import sys
 import threading
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
@@ -82,6 +83,13 @@ _THUMB_OUTAGE_HOLD_S = 10.0
 # first one's answer.
 _PLEX_READS = threading.BoundedSemaphore(4)
 _PLEX_READ_WAIT_S = 5.0
+# Once this many wait and no read has begun or ended for a while, Plex has stalled: a further
+# miss is answered at once rather than hold one more request thread for the whole wait.
+_PLEX_QUEUE_MAX = 8
+_PLEX_STALL_S = 1.0
+_plex_lock = threading.Lock()
+_plex_waiting = 0
+_plex_moved = 0.0
 
 # The timed keeps, under the same labels the newsletter keep uses; forever is an admin's.
 _FOREVER = "forever"
@@ -418,7 +426,7 @@ def _thumb_fetch(
     cached copy of it was fetched by, the item is not read again."""
 
     def fetch() -> disk_cache.Image:
-        if not _PLEX_READS.acquire(timeout=_PLEX_READ_WAIT_S):
+        if not _take_plex_read():
             raise PlexUnavailable("Plex is busy with other thumbnails")
         try:
             if ref is not None and ref[1] in libraries:
@@ -432,6 +440,7 @@ def _thumb_fetch(
             content, content_type = plex.fetch_image(path)
         finally:
             _PLEX_READS.release()
+            _plex_moving()
         return content, {
             "mime": content_type,
             "section": section,
@@ -440,6 +449,34 @@ def _thumb_fetch(
         }
 
     return fetch
+
+
+def _take_plex_read() -> bool:
+    """Take one of the few Plex reads allowed at once, waiting up to ``_PLEX_READ_WAIT_S``;
+    False when none came free in time, or at once when Plex has stalled with a queue."""
+    global _plex_waiting
+    if _PLEX_READS.acquire(blocking=False):
+        _plex_moving()
+        return True
+    with _plex_lock:
+        if _plex_waiting >= _PLEX_QUEUE_MAX and time.monotonic() - _plex_moved > _PLEX_STALL_S:
+            return False
+        _plex_waiting += 1
+    taken = False
+    try:
+        taken = _PLEX_READS.acquire(timeout=_PLEX_READ_WAIT_S)
+    finally:
+        with _plex_lock:
+            _plex_waiting -= 1
+    if taken:
+        _plex_moving()
+    return taken
+
+
+def _plex_moving() -> None:
+    global _plex_moved
+    with _plex_lock:
+        _plex_moved = time.monotonic()
 
 
 def _thumb_at_another_width(
