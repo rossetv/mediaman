@@ -1075,7 +1075,8 @@ def test_a_browser_with_only_a_prefixed_api_goes_full_screen_and_asks_again_afte
 def test_a_first_press_that_is_not_ok_acts_and_asks_for_full_screen() -> None:
     out = _run("fullFirstArrow")
     assert out["before"] == "ov hide"
-    assert out["ov"] == "ov" and out["asks"] == 1
+    # Right with the controls away steps on, and brings them with the step's bubble.
+    assert out["ov"] == "ov seeking" and out["asks"] == 1
 
 
 @pytest.mark.parametrize("page", ["conn", "restarted"])

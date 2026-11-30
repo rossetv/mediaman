@@ -2242,7 +2242,7 @@ const scenarios = {
   // The title keeps clear of a skip note while the note is up, and has the room back after.
   async noteRoom() {
     const t = await skipping({}, 12000);
-    t.key(LEFT);
+    t.key(UP);
     await t.step(2500);
     const counting = { note: note(t).shown, top: t.node('tp').className };
     t.key(BACK);

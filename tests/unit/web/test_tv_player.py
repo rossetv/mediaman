@@ -118,6 +118,16 @@ def test_back_held_down_in_the_player_is_one_back(how: str) -> None:
     assert out == {"before": "ov", "after": "ov hide", "asked": [], "playing": True}
 
 
+def test_arrows_step_at_once_with_the_controls_away_and_a_few_times_a_second_held() -> None:
+    out = _run("arrowsHidden")
+    assert out["hidden"] == "ov hide"
+    # The step, with the controls and the seek's bubble, the focus where it was.
+    assert out["first"] == {"step": 10, "ov": "ov seeking", "focus": out["focus"]}
+    assert 3 <= out["held"]["steps"] <= 6 and out["held"]["focus"] == out["focus"]
+    # Let go, the arrows move along the controls again, and seek nothing.
+    assert out["shown"]["seeks"] == 0 and out["shown"]["focus"] != out["focus"]
+
+
 def test_a_browsers_own_back_reaches_the_player() -> None:
     out = _run("popstate")
     assert out == {"before": "ov", "after": "ov hide", "playing": True}
