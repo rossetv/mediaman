@@ -15,8 +15,16 @@ from mediaman.web.bundles import BUNDLES
 from tests.helpers.assets import loaded_files
 
 _KEPT = "public, max-age=31536000, immutable"
-#: What only a signed-in page has: the remote, Play on, and the player's controls they borrow.
+#: What only a signed-in page has: the remote, Play on, and the player's controls they borrow;
+#: the panes over Watch, and the downloads the nav's pill shows.
 _SIGNED_IN = {
+    "css/_history.css",
+    "css/_settings_pg.css",
+    "css/_settings_pg_panels.css",
+    "css/_profile.css",
+    "css/_profile_picture.css",
+    "js/downloading.js",
+    "js/dl-panel.js",
     "css/_player.css",
     "css/_tv_remote.css",
     "css/_play_on.css",
@@ -86,8 +94,8 @@ def test_a_script_bundle_parses_as_one_script(client, version, name, tmp_path):
     assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.parametrize("path", ["/login", "/keep/x", "/download/x"])
-def test_a_signed_out_page_loads_nothing_of_the_remote_or_play_on(page, path):
+@pytest.mark.parametrize("path", ["/login", "/keep/x", "/download/x", "/unsubscribe", "/nope"])
+def test_a_signed_out_page_loads_nothing_only_a_signed_in_page_uses(page, path):
     html = page(path, signed_in=False).text
     assert 'id="tv-mini"' not in html
     assert _SIGNED_IN.isdisjoint(loaded_files(html))
