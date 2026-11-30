@@ -1178,6 +1178,50 @@ const PLAYER = {
     await t.step(600);
     return { opened, moved, sent: t.paths('tracks').map((c) => c.body), gone: t.panel() === null, polled: t.paths('poll').length > polls, ov: t.ov() };
   },
+  // Right past the subtitles to the quality, down to Automatic, OK. `how`: 'converted', an
+  // original the TV could not take as it is; 'bare', a film with no tracks to choose.
+  async pickQuality(how) {
+    const more = how === 'converted' ? { quality: 'original', copied: null } : how === 'bare' ? { audio_tracks: [], subtitle_tracks: [], quality: 'low' } : { quality: 'original', copied: 'h264' };
+    const t = await inApp(more);
+    const offered = t.buttons();
+    t.press(RIGHT); t.press(RIGHT); t.press(OK);
+    t.answers.tracks = { ok: true, id: 7 };
+    const wide = t.panel().className;
+    const opened = t.options().slice(-5);
+    for (let i = 0; i < 3; i += 1) t.press(RIGHT);
+    t.press(how === 'bare' ? UP : DOWN);
+    const moved = t.options().slice(-5);
+    t.press(OK);
+    await t.step(600);
+    return { offered, wide, opened, moved, sent: t.paths('tracks').map((c) => c.body), gone: t.panel() === null };
+  },
+  // A film whose Dolby Vision picture cannot play here: another copy asked for, the question put
+  // away with Back first, then answered yes. `answer` is the server's; with 'nobody', no person
+  // is chosen on the TV.
+  async anotherCopy(answer) {
+    const viewer = answer === 'nobody' ? null : { id: 1, name: 'maren' };
+    const t = await inApp({ rating_key: '101', state: 'failed', error: 'unplayable_dolby_vision_5', url: null }, viewer);
+    await t.step(1100);
+    const page = () => ({ says: t.says().replace(/^mediaman /, ''), held: t.buttons()[Number((t.held() || 'b-1').slice(1))] || null });
+    const failed = page();
+    if (answer === 'nobody') return { failed };
+    t.answers['app/another-copy/101'] = answer === 'ok' ? { ok: true, asked: 1 } : answer === 'silent' ? [504, null] : [502, { ok: false, error: answer }];
+    t.press(RIGHT); t.press(OK);
+    const asked = page();
+    t.press(BACK);
+    await t.step(50);
+    const cancelled = page();
+    t.press(RIGHT); t.press(OK); t.press(RIGHT); t.press(OK);
+    const asking = page();
+    await t.step(50);
+    const said = page();
+    // Its Try again, where there is one.
+    t.answers['app/another-copy/101'] = { ok: true, asked: 1 };
+    t.press(RIGHT); t.press(OK);
+    await t.step(50);
+    const again = page();
+    return { failed, asked, cancelled, asking, said, again, sent: t.paths('app/another-copy/101').map((c) => c.body) };
+  },
   // Right to the subtitles, down past Off: the subtitles are sent as such.
   async pickSubtitles() {
     const t = await panelOpen();
