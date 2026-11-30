@@ -50,6 +50,9 @@ from mediaman.web.routes.poster.cache import (
     CACHE_REFRESH_SECONDS as _CACHE_REFRESH_SECONDS,
 )
 from mediaman.web.routes.poster.cache import (
+    drop_cache_entry as _drop_cache_entry,
+)
+from mediaman.web.routes.poster.cache import (
     fetched_at as _fetched_at,
 )
 from mediaman.web.routes.poster.cache import (
@@ -99,7 +102,8 @@ _RETRY_AFTER_SECONDS = 24 * 60 * 60
 # at a time, so nobody waits on Plex for a picture already held.
 _REFRESHES = ThreadPoolExecutor(max_workers=2, thread_name_prefix="poster-refresh")
 _refreshing: set[Path] = set()
-# When a refresh of each cache file last failed; it is not tried again for a while.
+# When a refresh of each cache file last failed, for _RETRY_AFTER_SECONDS; it is not tried
+# again for that long.
 _refresh_failed: dict[Path, float] = {}
 _refreshing_lock = threading.Lock()
 
@@ -266,7 +270,12 @@ def _refresh_later(path: Path, refresh: Callable[[], bool | None]) -> None:
                 if got:
                     _refresh_failed.pop(path, None)
                 elif got is False:
-                    _refresh_failed[path] = time.time()
+                    now = time.time()
+                    for old in [
+                        p for p, at in _refresh_failed.items() if now - at >= _RETRY_AFTER_SECONDS
+                    ]:
+                        del _refresh_failed[old]
+                    _refresh_failed[path] = now
 
     try:
         _REFRESHES.submit(run)
@@ -341,15 +350,22 @@ def _fetch_art(config: Config, rating_key: str, width: int) -> tuple[bytes, str]
 
 
 def _fetch_poster(
-    config: Config, rating_key: str, width: int
+    config: Config, rating_key: str, width: int, *, refresh: bool = False
 ) -> tuple[bytes, str, bool] | Response:
     """The poster at *width* from Plex, else Radarr or Sonarr, and whether it is at *width*
-    rather than at the size it was uploaded; the error response when none can give it."""
+    rather than at the size it was uploaded; the error response when none can give it. A
+    *refresh* asks no fallback while Plex cannot be reached, so the poster held stays."""
     conn = get_db()
     plex_base, plex_token, failed = _load_plex_credentials(conn, config.secret_key)
     if failed is None:
         content, content_type, failed, sized = _resolve_poster_content(
-            conn, rating_key, cast(str, plex_base), cast(str, plex_token), config, width
+            conn,
+            rating_key,
+            cast(str, plex_base),
+            cast(str, plex_token),
+            config,
+            width,
+            fallback_when_unreachable=not refresh,
         )
     if failed is not None:
         return failed
@@ -402,31 +418,42 @@ def _serve_poster(
     request: Request | None = None,
 ) -> Response:
     """The poster at *width* from the disk cache, Plex, Radarr or Sonarr; a 404 when none has
-    it, a 503 with Retry-After when Plex cannot be reached and nothing else has it."""
+    it, a 503 with Retry-After when Plex cannot be reached and nothing else has it.
+
+    One that came at its uploaded size, not at a width, is kept once for every width."""
     cache_dir = _get_cache_dir(config.data_dir)
     # The card-sized poster keeps the cache name it had before there were widths.
     name = rating_key if width == _POSTER_WIDTH else f"{rating_key}:w{width}"
     cached_path = _cache_path(cache_dir, name)
+    original = _cache_path(cache_dir, f"{rating_key}:original")
+    path = cached_path
     held = _read_cached(cached_path)
+    if held is None:
+        path = original
+        held = _read_cached(original)
     if held is not None:
-        if _is_stale(cached_path):
+        if _is_stale(path):
 
             def refresh() -> bool | None:
-                poster = _fetch_poster(config, rating_key, width)
+                poster = _fetch_poster(config, rating_key, width, refresh=True)
                 if isinstance(poster, Response):
                     return None if poster.status_code == 503 else False
                 content, mime, sized = poster
-                path = cached_path if sized else _cache_path(cache_dir, rating_key)
-                _write_poster_cache(cache_dir, path, rating_key, content, mime)
+                _write_poster_cache(
+                    cache_dir, cached_path if sized else original, rating_key, content, mime
+                )
+                # A width's copy Plex no longer gives would be refreshed again on every hit.
+                if not sized and path != original:
+                    _drop_cache_entry(path)
                 return True
 
-            _refresh_later(cached_path, refresh)
-        return _cached_response(cached_path, held, scope, request)
+            _refresh_later(path, refresh)
+        return _cached_response(path, held, scope, request)
 
     poster = _fetch_poster(config, rating_key, width)
     if isinstance(poster, Response):
         return poster
     content, mime, sized = poster
-    # One that came at its uploaded size is never kept under a narrower width's name.
-    path = cached_path if sized else _cache_path(cache_dir, rating_key)
-    return _fresh_response(cache_dir, path, rating_key, (content, mime), scope, request)
+    return _fresh_response(
+        cache_dir, cached_path if sized else original, rating_key, (content, mime), scope, request
+    )
