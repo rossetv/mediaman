@@ -201,7 +201,7 @@ def test_the_strip_does_not_open_the_held_show_for_its_remake(monkeypatch):
 
     shown = _with_title(item, _index_with_old_show(), arr, shown=False)
 
-    assert (shown.ref, shown.href) == ("tmdb-tv-71", "/#title=tmdb-tv-71")
+    assert (shown.ref, shown.href) == ("tmdb-tv-71", "/show/harrow-lane-tmdb71")
 
 
 def test_a_film_radarr_dates_apart_from_the_library_namesake_is_not_opened_as_it(monkeypatch):

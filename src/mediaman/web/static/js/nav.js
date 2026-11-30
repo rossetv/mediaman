@@ -341,7 +341,8 @@
 
   // The title open now, by the address the Watch page gives it, or its own page's.
   function isOpenNow(item) {
-    var at = /^#title=([^&]+)/.exec(window.location.hash || '');
+    var address = window.MMWatch && window.MMWatch.address;
+    var at = /^#title=([^&]+)/.exec((address ? address.location() : window.location).hash || '');
     var ref = null;
     try { ref = at && decodeURIComponent(at[1]); } catch (e) { /* not a title */ }
     if (ref && (ref === item.ref || ref === item.tmdb_ref)) return true;

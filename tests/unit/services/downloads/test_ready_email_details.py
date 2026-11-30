@@ -168,7 +168,7 @@ def test_with_tmdb_and_sonarr_failing_the_mail_still_has_its_title(conn, tmdb):
 
     assert "Alone" in html and "Ready to watch" in html
     assert '<img class="pic"' not in html
-    assert "watch#title=tmdb-tv-5" in html
+    assert "/show/alone-tmdb5" in html
 
 
 def test_with_tmdb_answering_garbage_the_mail_still_goes_out(conn, tmdb):

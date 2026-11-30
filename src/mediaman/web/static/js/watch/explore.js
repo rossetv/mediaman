@@ -841,6 +841,7 @@
     f.head.insertBefore(photo, f.text);
     f.node.classList.add('explore--person');
     f.title.textContent = who.name || '';
+    if (who.name) address.name('person-' + id, who.name);
     f.facts.textContent = who.job || '';
     f.node.classList.toggle('is-unknown', !who.name);
     f.node.appendChild(f.host);
@@ -854,6 +855,7 @@
         var was = f.facts.textContent;
         f.node.classList.remove('is-unknown');
         f.title.textContent = p.name;
+        address.name('person-' + id, p.name);
         address.retitle();
         f.facts.textContent = [p.job, reply.total && reply.in_library + ' in your library, ' + more + ' more'].filter(Boolean).join(' · ');
         if (f.facts.textContent !== was) fadeIn(f.facts);
@@ -1001,6 +1003,7 @@
 
   function openPerson(who, from, landed) {
     var rect = from ? from.getBoundingClientRect() : null;
+    if (who.name) address.name('person-' + who.person_id, who.name);
     address.push('explore', address.url(Object.assign({}, OWN, { person: who.person_id }), ''));
     showPerson(who, rect, landed);
   }
@@ -1015,7 +1018,7 @@
       return at ? new URLSearchParams(Object.entries(at)).toString() : null;
     },
     open: function () {
-      var at = readAddress(new URLSearchParams(window.location.search));
+      var at = readAddress(new URLSearchParams(address.location().search));
       if (at.kind === 'genre') showGenre(at, null);
       else showPerson(persons.has(at.id) ? persons.get(at.id).person : { person_id: at.id }, null);
     },

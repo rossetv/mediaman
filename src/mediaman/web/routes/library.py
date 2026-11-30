@@ -46,14 +46,19 @@ from mediaman.web.repository.library_query import (
     type_css as type_css,
 )
 from mediaman.web.routes.watch.list_page import address_of
+from mediaman.web.routes.watch.pages import watch_shell
 
 router = APIRouter()
 
 
 @router.get("/library")
 def library_page(request: Request) -> Response:
-    """Send the old library page to All titles, keeping the filters there are."""
+    """All titles; the old list's filters, named as All titles does not name them, lead to its
+    own address."""
     resolved = resolve_admin_page_session(request)
     if isinstance(resolved, RedirectResponse):
         return resolved
-    return RedirectResponse(address_of(request.query_params), status_code=302)
+    if request.query_params:
+        return RedirectResponse(address_of(request.query_params), status_code=302)
+    username, conn = resolved
+    return watch_shell(request, username, conn, row_id="library")

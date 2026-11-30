@@ -758,7 +758,7 @@ class TestLibraryTitle:
     ):
         href = viewer.get("/api/watch/title/show-500/season/2").json()["episodes"][0]["href"]
 
-        assert href == "/watch/play/521?from=%2F%23title%3Dshow-500%26season%3D2"
+        assert href == "/watch/play/521?from=%2Fshow%2Fglass-coast-500%2Fseason-2"
 
     @pytest.mark.parametrize(
         "path", ["/api/watch/title/movie-100/season/1", "/api/watch/title/show-500/season/9"]

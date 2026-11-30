@@ -124,6 +124,7 @@
     var to;
     try { to = new URL(href, window.location.href); } catch (e) { return null; }
     if (to.origin !== new URL(window.location.href).origin) return null;
+    to = new URL(address.plain(to.pathname + to.search + to.hash), to.origin);
     var hash = to.hash.replace(/^#/, '');
     var p = { '/account': 'profile', '/history': 'history', '/settings': 'settings' }[to.pathname];
     var h = '';
@@ -237,7 +238,7 @@
   }
 
   function hNow(g) {
-    return g === 'history' ? hOf(new URLSearchParams(new URLSearchParams(window.location.search).get('h') || '')) : '';
+    return g === 'history' ? hOf(new URLSearchParams(new URLSearchParams(address.location().search).get('h') || '')) : '';
   }
   function request(g, h) { return window.fetch(PAGES[g] + '?pane=1' + (h ? '&' + h : ''), { credentials: 'same-origin' }); }
 
@@ -756,7 +757,7 @@
   };
   window.MM.history = window.MM.history || {};
   window.MM.history.address = {
-    read: function () { return new URLSearchParams(new URLSearchParams(window.location.search).get('h') || ''); },
+    read: function () { return new URLSearchParams(new URLSearchParams(address.location().search).get('h') || ''); },
     write: function (params, how) {
       var to = addressOf('history', hOf(params || {}));
       if (how === 'push') address.push('you', to);

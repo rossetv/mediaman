@@ -55,6 +55,7 @@ from mediaman.web.routes.downloads_strip import (
 )
 from mediaman.web.routes.poster.title_art import title_art
 from mediaman.web.routes.watch.card_marks import scored
+from mediaman.web.routes.watch.pages import watch_shell
 
 logger = logging.getLogger(__name__)
 
@@ -294,11 +295,12 @@ def _for_viewer(payload: DownloadsResponse) -> None:
 
 @router.get("/downloads")
 def downloads_page(request: Request) -> Response:
-    """Downloads open under Downloading on Watch; this address leads there."""
+    """The Watch page with Downloading open."""
     resolved = resolve_page_session(request)
     if isinstance(resolved, RedirectResponse):
         return resolved
-    return RedirectResponse("/?dl=1", status_code=303)
+    username, conn = resolved
+    return watch_shell(request, username, conn, dl_open=True)
 
 
 @router.get("/api/downloads")

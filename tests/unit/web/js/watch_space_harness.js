@@ -188,6 +188,7 @@ async function page(rows = ['1', '2', '3'].map((id) => row(id)), setup = () => {
     replace(_name, url) { pushed.push(['replace', url]); },
     close() { pushed.push(['close']); layer.close('pop'); },
     top: () => 'storage',
+    location: () => ctx.location,
   };
   const ctx = {
     document: doc, console, JSON, Array, Object, String, Math, Promise, WeakMap, Date, performance, parseInt, parseFloat, Error, RegExp, encodeURIComponent,

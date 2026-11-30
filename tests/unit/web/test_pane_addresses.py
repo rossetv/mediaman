@@ -1,5 +1,5 @@
-"""Profile, History and Settings open as panes over Watch: their old addresses lead to the pane,
-and with ``pane=1`` they answer the pane's fragment."""
+"""Profile, History and Settings open as panes over Watch: their addresses serve Watch, which
+opens the pane, and with ``pane=1`` they answer the pane's fragment."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ import re
 from html.parser import HTMLParser
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import parse_qs, parse_qsl, urlsplit
 
 import pytest
 from fastapi.templating import Jinja2Templates
@@ -247,76 +246,33 @@ def _audit_rows(conn) -> int:
     return conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0]
 
 
+_SHELL = 'id="watch-page"'
+
+
 @pytest.mark.parametrize(
-    ("path", "pane"),
+    "path",
     [
-        ("/account", "/?you=profile"),
-        ("/account?tab=x", "/?you=profile"),
-        ("/history", "/?you=history"),
-        ("/settings", "/?you=settings"),
-        ("/settings?pane=0", "/?you=settings"),
+        "/account",
+        "/account?tab=x",
+        "/history",
+        "/history?page=2&q=a+b&user=sam&event=42",
+        "/settings",
+        "/settings?pane=0",
     ],
 )
-def test_each_old_address_is_sent_to_its_pane_over_watch(admin, path, pane):
+def test_each_pane_address_serves_watch_in_place(admin, path):
     resp = admin.get(path)
 
-    assert (resp.status_code, resp.headers["location"]) == (302, pane)
+    assert resp.status_code == 200
+    assert _SHELL in resp.text
 
 
-def test_history_folds_only_its_own_query_keys_into_h_in_a_fixed_order(admin):
-    resp = admin.get(
-        "/history?page=2&secret=1&q=a+b&user=sam&action=plays&title=Dune"
-        "&since=2026-01-01&until=2026-02-01&date=week&pane=0&event=42"
-    )
-
-    query = parse_qs(urlsplit(resp.headers["location"]).query)
-    assert query["you"] == ["history"]
-    assert parse_qsl(query["h"][0]) == [
-        ("q", "a b"),
-        ("user", "sam"),
-        ("action", "plays"),
-        ("title", "Dune"),
-        ("since", "2026-01-01"),
-        ("until", "2026-02-01"),
-        ("date", "week"),
-        ("page", "2"),
-        ("event", "42"),
-    ]
-
-
-def test_an_event_link_keeps_its_event(admin):
-    resp = admin.get("/history?event=42")
-
-    assert resp.headers["location"] == "/?you=history&h=event%3D42"
-
-
-def test_a_value_in_h_cannot_add_keys_to_the_pane_address(admin):
-    resp = admin.get("/history?q=x%26you%3Dsettings%23top")
-
-    location = resp.headers["location"]
-    assert "#" not in location
-    query = parse_qs(urlsplit(location).query)
-    assert set(query) == {"you", "h"}
-    assert query["you"] == ["history"]
-    assert parse_qsl(query["h"][0]) == [("q", "x&you=settings#top")]
-
-
-def test_history_with_only_unknown_or_empty_keys_has_no_h(admin):
-    assert admin.get("/history?q=&evil=1").headers["location"] == "/?you=history"
-
-
-@pytest.mark.parametrize(
-    ("path", "pane"),
-    [
-        ("/account?pane=1", "/?you=profile"),
-        ("/history?pane=1&q=dune", "/?you=history&h=q%3Ddune"),
-        ("/settings?pane=1", "/?you=settings"),
-    ],
-)
-def test_a_fragment_opened_as_a_page_is_sent_to_its_pane(admin, path, pane):
+@pytest.mark.parametrize("path", ["/account?pane=1", "/history?pane=1&q=dune", "/settings?pane=1"])
+def test_a_fragment_opened_as_a_page_serves_watch(admin, path):
     resp = admin.get(path, headers=_NAVIGATE)
 
-    assert (resp.status_code, resp.headers["location"]) == (302, pane)
+    assert resp.status_code == 200
+    assert _SHELL in resp.text
 
 
 @pytest.mark.parametrize(
@@ -499,6 +455,10 @@ def test_a_flagged_admin_changes_their_password_before_any_pane(real_app, conn):
     [
         ("/?you=history&h=q%3Ddune%26event%3D4", "/?you=history&h=q%3Ddune%26event%3D4"),
         ("/?you=settings/integrations/openai", "/?you=settings/integrations/openai"),
+        ("/settings/integrations/plex", "/settings/integrations/plex"),
+        ("/history?user=sam", "/history?user=sam"),
+        ("/show/severance-9530/season-2", "/show/severance-9530/season-2"),
+        ("//example.com/show/severance-9530", "/"),
         ("//example.com/?you=profile", "/"),
         ("/\\example.com/?you=profile", "/"),
     ],

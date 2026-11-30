@@ -295,7 +295,7 @@ def test_an_empty_library_says_what_comes_next(read, conn):
     assert read("type=kept")["empty"] == {
         "title": "Nothing is kept",
         "link": "Show all titles",
-        "href": "/?all=library",
+        "href": "/all/library",
         "filter": "",
     }
 
