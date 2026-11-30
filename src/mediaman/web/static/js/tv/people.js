@@ -161,7 +161,11 @@
     me(function (got) {
       if (el !== whoEl) return;
       if (got) fillWho(el, got.people);
-      else { fillWho(el, []); setTimeout(TV.safe(refreshWho), 3000); }
+      else {
+        // Faces already drawn stay, focus and all; the server's silence is only told where there are none.
+        if (!el.querySelector('.tvp-pick')) fillWho(el, []);
+        setTimeout(TV.safe(refreshWho), 3000);
+      }
       TV.focus.settle();
     });
   }
