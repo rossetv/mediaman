@@ -97,7 +97,6 @@ SHEET_ORDER = [
     "_watch_grid",
     "_watch_asked",
     "_watch_downloading",
-    "_watch_dlgrid",
     "_watch_explore",
     "_ratings",
     "_watch_cards",

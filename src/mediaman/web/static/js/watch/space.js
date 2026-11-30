@@ -983,23 +983,12 @@
     redraw(pane, drawStorage);
   }
 
-  /* The way to the full Downloads list, which opens over the panel as it does from Watch. */
-  function downloadsRow() {
-    var row = el('a', 'space-dl', 'Downloads');
-    row.setAttribute('href', '/?dl=1');
-    row.setAttribute('data-dl-open', '');
-    row.prepend(MM.dom.icon('i-download'));
-    row.append(MM.dom.icon('i-chevron-right'));
-    return row;
-  }
-
   function drawStorage() {
     var pane = panes.storage;
     var s = stats.storage;
     clearTimeout(enterTimer);
     clearTimeout(leaveTimer);
     notices().forEach(function (n) { pane.append(n); });
-    pane.append(downloadsRow());
     if (!stats.show_storage) { pane.append(connectPlex()); act = null; return; }
     var body = el('div', 'space-body');
     pane.append(body);

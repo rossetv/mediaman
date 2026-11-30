@@ -101,6 +101,15 @@ def test_a_successful_abandon_closes_the_dialog_and_refreshes_the_page() -> None
     assert out["errors"] == 0
 
 
+def test_the_focus_comes_back_to_the_panel_s_abandon_button_or_the_pill_once_it_is_done() -> None:
+    assert _run("abandonFocusBack") == {
+        "cancelled": "first",
+        "redrawn": "redrawn",
+        "abandoned": "chip",
+        "abandonedOnPhone": "panel",
+    }
+
+
 def test_an_abandon_sends_the_arr_id_of_the_button_that_opened_it() -> None:
     assert _run("abandonSendsTheArrId") == {"seasons": [], "arr_id": 21}
 

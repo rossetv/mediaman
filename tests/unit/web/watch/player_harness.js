@@ -1481,6 +1481,12 @@ const scenarios = {
     return out;
   },
 
+  /* The same copy with under a minute left says so in the fewest letters. */
+  async languages_audio_soon(p) {
+    p.copies = [{ ...copyAt('downloading', 98), minutes_left: 0 }];
+    return { left: (await scenarios.languages_audio(p)).left };
+  },
+
   /* A pick in Audio & subtitles is kept for the title and the stream starts again where it was, the
      last frame held; by `serverPlays` the keeping fails, Plex plays other tracks, or the start fails. */
   async tracks_switch(p) {

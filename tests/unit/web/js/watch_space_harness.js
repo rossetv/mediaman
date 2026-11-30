@@ -703,12 +703,11 @@ const scenarios = {
     await p.click(again);
     return { was, free: p.one('.space-fig__n').textContent, focused: p.focused() };
   },
-  // The way to Downloads: the first thing in the Storage pane, and nothing of the head.
+  // Downloads has a pill of its own: the Storage pane has no way to it, and opens on its figures.
   async downloadsRow() {
     const p = await page();
     await p.click(p.$('meter'));
-    const row = p.one('#space-storage > a[data-dl-open]');
-    return { href: row && row.getAttribute('href'), text: row && row.textContent, first: p.one('#space-storage').firstElementChild === row };
+    return { links: p.all('#space-storage [data-dl-open]').length, first: p.one('#space-storage').firstElementChild.className };
   },
   async noPaths() {
     const p = await page(undefined, (s) => { s.storage = storage({ readable: false, disks: [] }); });
