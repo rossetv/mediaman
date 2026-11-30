@@ -17,8 +17,10 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime
+from itertools import zip_longest
 from typing import Any, cast
 
 from fastapi import APIRouter, Depends, Request
@@ -43,7 +45,17 @@ from mediaman.web.repository.watch_progress import continue_watching
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.watch.card_marks import card_marks, marked, scored
 from mediaman.web.routes.watch.catalog_api import _PAGE_LIMITER, _arr, _tmdb_client, held_fields
-from mediaman.web.routes.watch.next_mix import MAX_SEEDS, Bloom, Mixer, MixState, Seed, Source
+from mediaman.web.routes.watch.next_mix import (
+    _ID_CHARS,
+    _MAX_PAGE,
+    MAX_SEEDS,
+    Bloom,
+    Mixer,
+    MixState,
+    Seed,
+    Source,
+    _seed_id,
+)
 from mediaman.web.routes.watch.pages import _CONTINUE_LIMIT, ROW_PAGE_SIZE, recently_added
 from mediaman.web.routes.watch.recommended_api import _attach_states, _card
 
@@ -73,6 +85,9 @@ _held: dict[tuple[str, str], tuple[float, _Known]] = {}
 _held_lock = threading.Lock()
 
 _FAILURES = (catalog.TmdbUnavailable, disk_cache.Refused)
+
+# The reads a cold page is sure to make are started together, as many as it may ask TMDB for.
+_READERS = ThreadPoolExecutor(max_workers=_ASKS, thread_name_prefix="watch-next")
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,7 +176,7 @@ def api_watch_next(
             said["why"] = card["reason"]
         return {**card, "reason": said}
 
-    mixer = Mixer(sources, state, accept, _FAILURES, _READS)
+    mixer = Mixer(_started(sources, state), state, accept, _FAILURES, _READS)
     items = scored(conn, mixer.take(PAGE_SIZE))
     following = {
         "v": _CURSOR_V,
@@ -182,6 +197,53 @@ def api_watch_next(
             "failed": len(items) < PAGE_SIZE and asks.failed,
         }
     )
+
+
+def _started(sources: Sequence[Source], state: MixState) -> list[Source]:
+    """*sources* with the first reads of their seeds under way together, in the order the mix
+    comes to them and at most as many as a page may ask TMDB for: the mix then finds them read
+    instead of waiting on each in turn. A read that fails fails where the mix asks for it."""
+    queues = []
+    for source in sources:
+        if source.kind == "ai" or not source.weight or not source.seeds:
+            continue
+        seeds = list(source.seeds[:MAX_SEEDS])
+        turn, held, held_ids = state.places.get(source.kind, (0, [], ""))
+        by_id = {
+            held_ids[i * _ID_CHARS : (i + 1) * _ID_CHARS]: place for i, place in enumerate(held)
+        }
+        turn %= len(seeds)
+        queues.append(
+            [
+                (source.kind, seed, by_id.get(_seed_id(seed), [seed.first_page])[0])
+                for seed in seeds[turn:] + seeds[:turn]
+            ]
+        )
+    # One of each kind, then the next of each, as the mix takes its turns.
+    wanted = [
+        entry
+        for rank in zip_longest(*queues)
+        for entry in rank
+        if entry is not None and entry[2] <= _MAX_PAGE
+    ][:_ASKS]
+    if len(wanted) < 2:
+        return list(sources)
+    started: dict[tuple[str, str], tuple[int, Future[tuple[Sequence[Any], int | None]]]] = {}
+    for kind, seed, page in wanted:
+        if (kind, seed.key) not in started:
+            started[(kind, seed.key)] = (page, _READERS.submit(seed.read, page))
+
+    def reading(kind: str, seed: Seed) -> Seed:
+        early = started.get((kind, seed.key))
+        if early is None:
+            return seed
+
+        def read(page: int) -> tuple[Sequence[Any], int | None]:
+            return early[1].result() if page == early[0] else seed.read(page)
+
+        return Seed(seed.reason, read, seed.first_page, seed.key)
+
+    return [Source(s.kind, s.weight, [reading(s.kind, seed) for seed in s.seeds]) for s in sources]
 
 
 def _read_cursor(
@@ -211,6 +273,7 @@ class _Asks:
         self._left = _ASKS
         self._down: set[str] = set()
         self._limited = False
+        self._lock = threading.Lock()
 
     @property
     def failed(self) -> bool:
@@ -218,9 +281,10 @@ class _Asks:
 
     def of(self, kind: str) -> Callable[[], bool]:
         def ask() -> bool:
-            if kind in self._down or self._left <= 0:
-                return False
-            self._left -= 1
+            with self._lock:
+                if kind in self._down or self._left <= 0:
+                    return False
+                self._left -= 1
             if _PAGE_LIMITER.check(self._username):
                 return True
             self._limited = True
