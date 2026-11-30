@@ -1,0 +1,24 @@
+"""The Watch player, run under node against a stand-in for the page, hls.js, Safari's video element
+and the server: AirPlay and Play on."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from tests.helpers.node_batch import run_node
+
+HARNESS = Path(__file__).parent / "js" / "watch_player_harness.js"
+
+
+def _run(scenario: str) -> Any:
+    result = run_node(HARNESS, scenario)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_an_airplay_tv_refused_during_a_restart_asks_again_until_the_server_answers() -> None:
+    out = _run("airplayRefused")
+    # A failed fetch, a proxy's page and a 503 are asked past; the 410 starts a new stream.
+    assert out == {"asked": 4, "starts": 2}

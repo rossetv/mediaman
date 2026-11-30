@@ -4575,19 +4575,36 @@
 
   /* An AirPlay TV was refused: hls.js is stopped and hears of nothing, so the server is asked
      whether the stream is there, and a stream taken by another page or gone ends as ever. One
-     Plex no longer serves, as after it ended a paused one by itself, starts again. */
+     Plex no longer serves, as after it ended a paused one by itself, starts again. Where no
+     answer of the server's comes, as while mediaman restarts, it is asked again a little later. */
+  var TV_ASK_FIRST_MS = 1000;
+  var TV_ASK_MAX_MS = 8000;
+  var TV_ASK_FOR_MS = 120000;
   function askAfterTv() {
     var id = streamId;
-    fetch(playlistUrl, { credentials: 'same-origin', cache: 'no-store' }).then(function (resp) {
-      if (resp.status !== 410 && resp.status !== 502) return null;
-      return resp.text().then(function (text) {
-        var answer = null;
-        try { answer = JSON.parse(text); } catch (e) { /* none of the server's own */ }
-        if (id !== streamId) return;
-        if (resp.status === 410) streamEnded(answer);
-        else if (answer && answer.error === 'unreachable') streamGone();
-      });
-    }).catch(function () { /* the connection tells of itself */ });
+    var wait = TV_ASK_FIRST_MS;
+    var until = Date.now() + TV_ASK_FOR_MS;
+    function later() {
+      if (id !== streamId || Date.now() + wait > until) return;
+      setTimeout(ask, wait);
+      wait = Math.min(wait * 2, TV_ASK_MAX_MS);
+    }
+    function ask() {
+      if (id !== streamId) return;
+      fetch(playlistUrl, { credentials: 'same-origin', cache: 'no-store' }).then(function (resp) {
+        if (resp.status === 503) { later(); return null; }
+        if (resp.status !== 410 && resp.status !== 502) return null;
+        return resp.text().then(function (text) {
+          var answer = null;
+          try { answer = JSON.parse(text); } catch (e) { /* none of the server's own */ }
+          if (id !== streamId) return;
+          if (resp.status === 410) streamEnded(answer);
+          else if (answer && answer.error === 'unreachable') streamGone();
+          else if (!answer) later();
+        });
+      }, later);
+    }
+    ask();
   }
 
   /* No longer elsewhere; with `stop` what plays there is ended. */
