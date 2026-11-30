@@ -3069,3 +3069,72 @@ def test_a_levelled_originals_room_is_held_until_its_segment_is_sent(levelling, 
     held[0].close()
     assert _segment(levelling, stream_id, "alice", "00000.ts")[0].startswith(b"levelled")
     held[1].close()
+
+
+@pytest.fixture
+def estimates(monkeypatch) -> list[tuple[str, str, float, float]]:
+    """The places the manager saves by itself, as (user, item, place, played)."""
+    saved: list[tuple[str, str, float, float]] = []
+
+    def save(user, stream, position_s, played_s):
+        saved.append((user, stream.rating_key, position_s, played_s))
+
+    monkeypatch.setattr(plex_stream, "_place_saver", save)
+    return saved
+
+
+def _tv_reads(manager: StreamManager, stream_id: str, *names: str) -> None:
+    for name in names:
+        read = SegmentRead(stream_id, "alice", by_tv=True)
+        manager.claim_read(read)
+        try:
+            _whole(manager, read, name)
+        finally:
+            manager.release_read(read)
+
+
+def test_a_tv_s_stream_reaped_with_no_save_since_keeps_the_place_it_read_to(
+    manager, clock, estimates
+):
+    stream_id = _start(manager, tv=plex_stream.TvTracks())
+    manager.note_saved("alice", manager.get(stream_id, "alice"), 2.0, 2.0)
+    clock.now += 120
+    _tv_reads(manager, stream_id, "00001.ts", "00000.ts")
+    clock.now += plex_stream.TV_IDLE_TIMEOUT_SECONDS + 1
+
+    assert manager.reap() == 1
+
+    # The read furthest on ends 8 + 3.5 seconds in, whatever order the reads came in.
+    assert estimates == [("alice", "123", 11.5, 11.5)]
+
+
+def test_an_ended_stream_a_tv_read_is_saved_as_a_reaped_one(manager, clock, estimates):
+    stream_id = _start(manager)
+    manager.playlist(stream_id, "alice", by_tv=True)
+    _tv_reads(manager, stream_id, "00000.ts")
+
+    manager.end(stream_id, "alice")
+
+    assert estimates == [("alice", "123", 8.0, 8.0)]
+
+
+def test_a_stream_whose_page_saved_as_the_tv_read_keeps_the_page_s_place(manager, clock, estimates):
+    stream_id = _start(manager, tv=plex_stream.TvTracks())
+    _tv_reads(manager, stream_id, "00001.ts")
+    clock.now += 5
+    manager.note_saved("alice", manager.get(stream_id, "alice"), 4.0, 4.0)
+    clock.now += plex_stream.TV_IDLE_TIMEOUT_SECONDS + 1
+
+    manager.reap()
+
+    assert estimates == []
+
+
+def test_a_stream_its_own_player_read_saves_no_place_by_itself(manager, clock, estimates):
+    stream_id = _start(manager)
+    _segment(manager, stream_id, "alice", "00001.ts")
+    clock.now += plex_stream.IDLE_TIMEOUT_SECONDS + 1
+
+    manager.reap()
+
+    assert estimates == []
