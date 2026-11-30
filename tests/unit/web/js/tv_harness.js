@@ -1171,8 +1171,8 @@ const TRACKS = {
   audio: '1', subtitle: null,
 };
 // A film playing on a TV whose app is open, the poll carrying its track lists and who is watching.
-async function inApp(more = {}, viewer = { id: 1, name: 'maren' }) {
-  const t = tv({ kept: 'tok', app: { script: SCREENS } });
+async function inApp(more = {}, viewer = { id: 1, name: 'maren' }, cues = false) {
+  const t = tv({ kept: 'tok', app: { script: SCREENS }, cues });
   t.answers.poll = () => ready({ viewer, play: t.now });
   t.answers['app/home'] = { rows: [] };
   t.now = film({ ...TRACKS, ...more });
@@ -1187,8 +1187,8 @@ async function inApp(more = {}, viewer = { id: 1, name: 'maren' }) {
   return t;
 }
 // The panel opened from the controls: right twice from Pause, then OK.
-async function panelOpen(more, viewer) {
-  const t = await inApp(more, viewer);
+async function panelOpen(more, viewer, cues) {
+  const t = await inApp(more, viewer, cues);
   t.press(RIGHT); t.press(RIGHT); t.press(OK);
   return t;
 }
@@ -1296,6 +1296,14 @@ const PLAYER = {
     t.press(RIGHT); t.press(DOWN); t.press(OK);
     await t.step(50);
     return t.paths('tracks').map((c) => c.body);
+  },
+  // A text subtitle the TV draws and an image one; `how`: 'cues', on a TV that draws text tracks.
+  async subtitleSides(how) {
+    const t = await panelOpen({
+      subtitle_tracks: [{ id: '31', label: 'English', language: 'en' }, { id: '32', label: 'English', language: 'en', forced: true }],
+      text_subtitles: how === 'cues' ? ['31'] : [],
+    }, undefined, how === 'cues');
+    return t.panel().querySelectorAll('.tk-col-subtitle .tk-n small').map((n) => n.textContent);
   },
   async refused() {
     const t = await panelOpen();
