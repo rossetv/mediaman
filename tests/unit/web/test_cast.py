@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 import threading
+import time
 from urllib.parse import urljoin, urlsplit
 
 import defusedxml.ElementTree as ET
@@ -251,6 +252,36 @@ def test_an_ask_whose_title_took_plex_too_long_gives_up_before_the_proxy_does(
     resp = _start(alice)
     assert (resp.status_code, resp.json()) == (502, {"ok": False, "error": "unreachable"})
     assert not any(path == f"{TRANSCODE}/decision" for path, _ in plex.calls)
+
+
+def test_a_slow_plex_naming_the_previous_episode_does_not_stretch_the_ask_past_its_deadline(
+    alice, clock, monkeypatch
+):
+    looked_up = PlexWatch._metadata
+    held = threading.Event()
+
+    def slow(self, key, query=""):
+        clock.now += cast.ASK_DEADLINE_SECONDS - 0.3
+        return looked_up(self, key, query)
+
+    monkeypatch.setattr(PlexWatch, "_metadata", slow)
+    monkeypatch.setattr(cast, "previous_of", lambda plex, item: held.wait(30) or {"title": "x"})
+    began = time.monotonic()
+    body = _cast(alice)
+    held.set()
+    assert time.monotonic() - began < 10
+    assert body["previous"] is None
+    assert body["url"]
+
+
+def test_the_previous_episode_is_not_asked_for_once_the_deadline_is_spent(monkeypatch):
+    asked = []
+    monkeypatch.setattr(
+        cast, "previous_of", lambda plex, item: asked.append(item) or {"title": "x"}
+    )
+    assert cast._previous_within(None, "item", 0) is None
+    assert asked == []
+    assert cast._previous_within(None, "item", 5) == {"title": "x"}
 
 
 def test_a_segment_may_be_kept_by_the_tv_alone_and_not_by_a_proxy(alice, tv):
