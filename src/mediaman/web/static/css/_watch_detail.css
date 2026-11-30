@@ -177,6 +177,10 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
     var(--glyph) right 32px bottom 50% / auto min(96px, 60%) no-repeat,
     radial-gradient(ellipse at 75% 40%, color-mix(in srgb, var(--tint) 42%, var(--s1)) 0%, color-mix(in srgb, var(--tint) 16%, var(--s1)) 45%, var(--s1) 80%);
 }
+/* On a phone the title and the close button take that place. */
+@media (max-width: 599.98px) {
+  .ttl__hero[data-tint]:has(> .ttl__hero-skel[hidden]):not(:has(> img:not([hidden])))::before { background: radial-gradient(ellipse at 75% 40%, color-mix(in srgb, var(--tint) 42%, var(--s1)) 0%, color-mix(in srgb, var(--tint) 16%, var(--s1)) 45%, var(--s1) 80%); }
+}
 /* With no wide picture the poster stands beside the title, whole and at its own shape. */
 .ttl__poster {
   position: relative;

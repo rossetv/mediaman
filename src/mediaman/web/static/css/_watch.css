@@ -279,7 +279,9 @@
 }
 /* On a phone the title runs under where the glyph would stand. */
 @media (max-width: 599.98px) { .watch-banner__blank::before { content: none; } }
-.watch-banner:has(> img:not([data-broken=""])) > .watch-banner__blank { display: none; }
+/* Until a picture stands whole: one that came back late fades in over it. The blurred copy is
+   left out, as it is not marked when the picture it copies proves no wide one. */
+.watch-banner:has(> img:not(.mm-bg-blur, [data-broken])) > .watch-banner__blank { display: none; }
 .watch-banner__bg--art:not([data-broken]) ~ .watch-banner__bg--fill,
 .watch-banner__bg--art:not([data-broken]) ~ .watch-banner__poster { display: none; }
 .has-poster-fade .watch-banner__bg--fill:not(.is-loaded) ~ .watch-banner__poster { opacity: 0; }

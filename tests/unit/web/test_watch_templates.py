@@ -1051,3 +1051,18 @@ def test_a_banner_with_no_picture_draws_its_stand_in_tinted_by_its_title_and_kin
 
     assert '<span class="watch-banner__blank" data-tint="3" data-tv aria-hidden="true">' in html
     assert '<img class="watch-banner__' not in html
+
+
+def test_a_season_or_episode_card_stands_in_with_the_tv_glyph_and_a_film_with_the_film_one() -> (
+    None
+):
+    items = [
+        _card(kind="season", poster_url=None),
+        _card(kind="episode", poster_url=None, href=None),
+        _card(kind=None, media_type="tv_season", poster_url=None, href=None),
+        _card(poster_url=None),
+    ]
+    html = _watch(rows=[{"title": "Trending", "items": items}])
+    posters = re.findall(r'<span class="watch-card__poster"([^>]*)>', html)
+
+    assert ["data-tv" in p for p in posters] == [True, True, True, False]

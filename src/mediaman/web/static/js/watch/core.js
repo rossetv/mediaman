@@ -362,11 +362,18 @@
     return String(h % 6);
   }
 
+  /* Whether a title is a show, by its kind, its ref or its library media type: the same
+     rule as _watch_card.html's tv_mark(). */
+  function isTv(item) {
+    return /^(show|season|episode)$/.test(item.kind || '') || /^(show|tmdb-tv)-/.test(item.ref || '') ||
+      /^(tv|show|series|season|tv_season|anime_season)$/.test(item.media_type || '');
+  }
+
   /* Readies *box* to stand in for *item*'s picture: with none (*src* empty), or once it fails
      (broken-poster.js), it is a gradient in the title's tint with a glyph of its kind. */
   function standIn(box, item, src) {
     box.setAttribute('data-tint', tint(item.title));
-    if (item.kind === 'show' || /^(show|tmdb-tv)-/.test(item.ref || '')) box.setAttribute('data-tv', '');
+    if (isTv(item)) box.setAttribute('data-tv', '');
     else box.removeAttribute('data-tv');
     if (src) box.removeAttribute('data-noart');
     else box.setAttribute('data-noart', '');
@@ -603,6 +610,7 @@
     scores: scores,
     posterBox: posterBox,
     standIn: standIn,
+    isTv: isTv,
     tint: tint,
     addMarks: addMarks,
     addMore: addMore,

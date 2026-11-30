@@ -268,6 +268,7 @@ def _fetch_recently_deleted(conn: sqlite3.Connection, secret_key: str) -> list[d
                     "media_item_id": row.media_item_id,
                     "title": title,
                     "media_type": row.media_type or "",
+                    "kind": "movie" if normalise_media_type(row.media_type) == "movie" else "show",
                     "poster_url": poster_url,
                     "deleted_ago": days_ago(row.created_at),
                     "reclaimed": format_bytes(row.space_reclaimed_bytes),

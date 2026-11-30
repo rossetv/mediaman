@@ -1486,8 +1486,8 @@
     titleEl.classList.toggle('ttl__title--long', name.length > 40);
     // With no picture, the hero stands in as the title's cards do.
     hero.setAttribute('data-tint', core.tint(name));
-    if (d.kind === 'movie') hero.removeAttribute('data-tv');
-    else hero.setAttribute('data-tv', '');
+    if (core.isTv(d)) hero.setAttribute('data-tv', '');
+    else hero.removeAttribute('data-tv');
     taglineEl.textContent = d.tagline || '';
     metaEl.textContent = '';
     metaParts(d).forEach(function (p) { metaEl.appendChild(el('span', '', p)); });
