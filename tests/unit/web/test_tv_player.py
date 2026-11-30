@@ -391,7 +391,7 @@ def test_the_tv_tells_the_dolby_sound_its_browser_decodes() -> None:
 
 
 def test_a_dolby_copy_with_no_sound_decoded_is_asked_for_again_in_stereo_once_and_kept() -> None:
-    out = _copies("silent", "0")
+    out = _copies("silent", "0", "proven")
     [asked] = out["first"]
     assert (asked["what"], asked["paused"]) == ("again", False)
     sound = ("ac3", "eac3", "eac3_fmp4")
@@ -400,6 +400,15 @@ def test_a_dolby_copy_with_no_sound_decoded_is_asked_for_again_in_stereo_once_an
     assert out["after"] == 1
     assert [out["told"][k] for k in sound] == [False, False, False]
     assert "surround" not in out["told"]["failed"]
+
+
+def test_a_count_that_never_rose_on_this_tv_is_not_taken_for_no_sound() -> None:
+    out = _copies("silent", "0")
+    assert (out["first"], out["kept"], out["counts"], out["told"]["eac3"]) == ([], None, None, True)
+
+
+def test_a_count_seen_rising_is_remembered_for_the_plays_after() -> None:
+    assert _copies("silent", "4096")["counts"]
 
 
 @pytest.mark.parametrize("bytes_", ["4096", "none"])

@@ -5253,9 +5253,10 @@ scenarios.copies = async (name, arg, more) => ({
     return { ac3: told.ac3, eac3: told.eac3, eac3_fmp4: told.eac3_fmp4 };
   },
   // A Dolby copy plays its picture, and its sound decodes `bytes` (none: a browser with no count).
-  async silent(bytes) {
+  // `proven`: this TV's count was seen rising on an earlier play.
+  async silent(bytes, proven) {
     const dolby = (type) => (/^audio\/mp4; codecs="(ec-3|ac-3)"$/.test(type) ? 'probably' : HEVC_TV(type));
-    const t = await copied({}, {}, { can: dolby });
+    const t = await copied({}, proven ? { 'mm-tv-counts': '1' } : {}, { can: dolby });
     if (bytes !== 'none') t.video.webkitAudioDecodedByteCount = Number(bytes);
     t.video.videoWidth = 1920;
     t.video.fire('playing');
@@ -5264,7 +5265,7 @@ scenarios.copies = async (name, arg, more) => ({
     // The stream restarted in stereo loads again, and goes on as silent.
     t.video.fire('playing');
     await t.step(12000);
-    return { first, after: asks(t).length, kept: t.store['mm-tv-failed'] || null, told: t.last('poll').body.decodes };
+    return { first, after: asks(t).length, kept: t.store['mm-tv-failed'] || null, counts: t.store['mm-tv-counts'] || null, told: t.last('poll').body.decodes };
   },
   // Segments come and nothing plays, as where the browser waits for a key: no fault of the sort.
   async buffered() {
