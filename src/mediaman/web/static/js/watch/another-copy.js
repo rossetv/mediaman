@@ -31,7 +31,12 @@
   var STEPS = ['Looking for a copy that plays', 'Downloading it', 'Replacing the old copy'];
   var LEAVE = 'You can leave this page — the copy keeps coming.';
   var OFFER_TITLE = 'This file can’t play here';
-  var OFFER_NOTE = 'Get another copy replaces it with a version that plays everywhere. It takes a few minutes.';
+  // Only a Dolby Vision 5 file has a rule for a copy that plays; any other is a different release, with no proof.
+  var OFFER_NOTE = 'Get another copy fetches a different copy of this title. It takes a few minutes.';
+  var OFFER_NOTE_DOLBY = 'Get another copy replaces it with a copy without Dolby Vision that plays here. It takes a few minutes.';
+  var NOTHING_REMOVED = 'Nothing was removed.';
+  // The server's own words for a retry that already say what became of the old file.
+  var SAYS_OLD_FILE = /old copy is still there|no file now/;
   var UNPLAYABLE = 'Plex can’t convert it, and it can’t play on this device.';
   /* What each end says. Nothing was removed unless the new copy is in. *says* is where the server's
      own words for it, which name what went wrong, are said in place of the line and the note. */
@@ -61,10 +66,16 @@
       var e = ENDS[s];
       var told = e.says && data.reason;
       var plain = e.lineDolby && /Dolby Vision/.test(why || '') ? e.lineDolby : e.line;
-      return { name: s, kind: 'end', title: e.title, line: told || plain, note: told ? '' : e.note || '' };
+      // The server says the old copy is there only where it can see its file: the card says the rest.
+      var note = told ? (s === 'retry' && !SAYS_OLD_FILE.test(told) ? NOTHING_REMOVED : '') : e.note || '';
+      return { name: s, kind: 'end', title: e.title, line: told || plain, note: note };
     }
-    return { name: 'offer', kind: 'offer', title: OFFER_TITLE, line: data && data.again ? NOT_EITHER : why || (data && data.reason) || UNPLAYABLE, note: OFFER_NOTE, label: data && data.tried ? 'Try again' : 'Get another copy' };
+    var cause = why || (data && data.reason);
+    return { name: 'offer', kind: 'offer', title: OFFER_TITLE, line: data && data.again ? NOT_EITHER : cause || UNPLAYABLE, note: /Dolby Vision/.test(cause || '') ? OFFER_NOTE_DOLBY : OFFER_NOTE, label: data && data.tried ? 'Try again' : 'Get another copy' };
   }
+
+  // The followers of each title, so that a press from one is heard by the rest at once.
+  var live = {};
 
   /* Asks the server where the swap of *key* is, as often as the swap goes on, and calls *on*(what
      is said of it, as say() gives it, and `error` where a press did not start it) as it changes.
@@ -85,7 +96,9 @@
       if (!data) return data;
       if (!heard) { heard = true; old = Boolean(o.failed) && data.step === 'done'; }
       else if (data.step && data.step !== 'done') old = false;
-      return data.step === 'done' && (old || quiet && oldAtPress) ? { step: null, reason: data.reason, again: true } : data;
+      if (data.step !== 'done' || !(old || quiet && oldAtPress)) return data;
+      // The copy that did not play is the last the title may have where the server says so.
+      return data.spent ? { step: 'limit' } : { step: null, reason: data.reason, again: true };
     }
 
     function emit(data, error) {
@@ -103,7 +116,16 @@
       ended = true;
       if (timer) { clearTimeout(timer); timer = null; }
       document.removeEventListener('visibilitychange', onVisible);
+      live[key] = (live[key] || []).filter(function (f) { return f !== me; });
     }
+
+    /* A press of another follower of the title: asked again, where this one waited on the press. */
+    function nudge() {
+      if (closed || ended || polling) return;
+      if (timer) { clearTimeout(timer); timer = null; }
+      poll();
+    }
+    var me = { nudge: nudge };
 
     /* *quiet*: the answer was asked for before a press, or while one is on its way, and may not know of it. */
     function apply(data, quiet) {
@@ -166,6 +188,7 @@
         posting = false;
         // The press's own answer may be an end already: no wait for the next ask to say so.
         heard = true;
+        if (data && data.step) (live[key] || []).slice().forEach(function (f) { if (f !== me) f.nudge(); });
         if (!closed && data && data.step) apply(hear(data));
       }, function (err) {
         posting = false;
@@ -184,6 +207,7 @@
     }
 
     document.addEventListener('visibilitychange', onVisible);
+    (live[key] = live[key] || []).push(me);
     poll();
     return { press: press, close: close };
   }

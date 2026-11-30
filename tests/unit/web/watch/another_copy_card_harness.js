@@ -112,6 +112,44 @@ const scenarios = {
     await settle();
     return p.shown();
   },
+  // A title whose swap is done and has had the most replacements, found by a failed play, opens on the
+  // limit; the second swap finishing under the eyes of a card that watched it is still the ready card.
+  async spentDone() {
+    const spent = { step: 'done', reason: 'The new copy is in.', tried: true, spent: true };
+    const p = page({ gets: [spent] });
+    p.open({ failed: true });
+    await settle();
+    const opened = { ...p.shown(), waiting: p.waiting() };
+    const q = page({ gets: [at('replacing'), spent] });
+    q.open({ failed: true });
+    await settle();
+    await q.tick();
+    return { opened, finished: q.shown() };
+  },
+  // What the offer promises: a copy without Dolby Vision for a file whose Dolby Vision is why it cannot
+  // play, and only a different copy for any other.
+  async offerNotes() {
+    const out = {};
+    for (const [name, reason] of [['dolby', 'Its Dolby Vision 5 picture needs a Dolby Vision screen.'], ['other', 'Plex can’t play this file.']]) {
+      const p = page({ gets: [{ step: null, reason, tried: false }] });
+      p.open();
+      await settle();
+      out[name] = p.shown().notes;
+    }
+    return out;
+  },
+  // A press of a follower with no card reaches the card of the same title, which was offering the swap.
+  async pressElsewhere() {
+    const p = page({ gets: [idle, idle, at('looking')], post: at('looking') });
+    p.open();
+    await settle();
+    const before = p.shown().title;
+    const f = p.follow();
+    await settle();
+    f.ctl.press();
+    await settle();
+    return { before, after: p.shown().title, buttons: p.shown().buttons };
+  },
   // Looking and replacing are asked about every three seconds, a download every thirty.
   async cadence() {
     const p = page({ gets: [at('looking'), at('downloading'), at('replacing')] });
@@ -225,6 +263,19 @@ const scenarios = {
       p.open();
       await settle();
       out[step] = p.shown();
+    }
+    return out;
+  },
+  // A retry whose reason does not say where the old file is says that nothing was removed; one that does, or
+  // that says the title has no file now, is left as the server has it.
+  async retryReasons() {
+    const out = {};
+    const reasons = { plain: 'The download failed. mediaman tries again every day.', old: 'The download failed. The old copy is still there. mediaman tries again every day.', lost: 'Radarr couldn’t put the new copy in place, so this title has no file now. mediaman tries again every day.' };
+    for (const [name, reason] of Object.entries(reasons)) {
+      const p = page({ gets: [{ step: 'retry', reason, tried: true }] });
+      p.open();
+      await settle();
+      out[name] = p.shown();
     }
     return out;
   },
