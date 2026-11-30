@@ -534,15 +534,17 @@ def _mark(guid: str) -> str:
     return hashlib.sha256(guid.encode()).hexdigest()[:16]
 
 
-def _covers(release: Mapping[str, Any], searched: int | None) -> set[int]:
-    """The episodes Sonarr maps the release to: the one searched for where it maps none."""
+def _covers(release: Mapping[str, Any]) -> set[int]:
+    """The episodes Sonarr maps the release to; none for a full season's, which holds more than
+    the episodes it maps."""
+    if release.get("fullSeason") is True:
+        return set()
     mapped = release.get("mappedEpisodeInfo")
-    found = {
+    return {
         e["id"]
         for e in (mapped if isinstance(mapped, list) else [])
         if isinstance(e, dict) and isinstance(e.get("id"), int)
     }
-    return found or ({searched} if searched else set())
 
 
 def _choose(client: ArrClient, swap: Swap, file: _File | None) -> Mapping[str, Any] | None:
@@ -560,7 +562,7 @@ def _choose(client: ArrClient, swap: Swap, file: _File | None) -> Mapping[str, A
         for r in releases
         if not (isinstance(r.get("guid"), str) and _mark(r["guid"]) in swap.grabbed)
         and not (scene and r.get("title") == scene)
-        and (swap.service == "radarr" or _covers(r, swap.episode_id) == wanted)
+        and (swap.service == "radarr" or _covers(r) == wanted)
     ]
     found = in_place_of(left, swap.height, refuse_dolby_vision=swap.dolby_vision)
     return next((r for r in left if found and r.get("guid") == found.guid), None)

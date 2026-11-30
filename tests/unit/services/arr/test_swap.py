@@ -961,3 +961,26 @@ def test_two_episodes_of_one_file_pressed_apart_have_it_grabbed_and_replaced_onc
     first, second = swap.load(conn, "201"), swap.load(conn, "202")
     assert (first.step, second.step) == ("done", "done")
     assert first.done_count + second.done_count == 1
+
+
+@pytest.mark.parametrize(
+    "release",
+    [
+        _release("pack", "Show.S01", (9003,)) | {"fullSeason": True},
+        _release("bare", "Show.S01E09"),
+    ],
+    ids=["season pack", "maps no episode"],
+)
+def test_an_episode_is_not_swapped_for_a_release_that_does_not_hold_just_it(
+    conn, tmp_path, monkeypatch, plex, release
+):
+    sonarr = FakeSonarr(tmp_path / "tv")
+    monkeypatch.setattr(swap, "build_sonarr_from_db", lambda conn, secret: sonarr)
+    plex.files["203"] = lambda: "/x/e9.mkv"
+    sonarr.releases[9003] = [release]
+    _press(conn, "203", service="sonarr", arr_id=77, episode_id=9003)
+
+    swap.run(conn, "secret", "203")
+
+    assert not any(d[0] == "grab" for d in sonarr.done)
+    assert swap.load(conn, "203").step == "waiting"
