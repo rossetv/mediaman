@@ -47,6 +47,7 @@
   var STOP_WAIT_MS = 10000;
   var START_WAIT_MS = 120000;
   var PAGE_WAIT_MS = 15000;
+  var PRESSES_SETTLE_MS = 300;
   /* How long Chrome may search before there is no TV. */
   var SEARCH_MS = 4000;
   /* How long after it opens a page that is never idle loads Google's script all the same. */
@@ -1177,9 +1178,14 @@
     if (step && asked.subtitle !== 'off') asked.subtitle = null;
     if (step) asked.audio = null;
     return swap(p, function (stale) {
-      /* The stream is asked for while the episode's page is read. */
+      /* The stream is asked for while the episode's page is read, once presses settle: each
+         stream asked for starts one on Plex. */
       var page = step ? readPage(step.rating_key) : Promise.resolve(null);
-      var opened = openStream(step ? String(step.rating_key) : p.title.rating_key, asked.quality, asked.subtitle, asked.audio);
+      var settled = step ? new Promise(function (resolve) { setTimeout(resolve, PRESSES_SETTLE_MS); }) : Promise.resolve();
+      var opened = settled.then(function () {
+        if (stale()) throw refusal('superseded');
+        return openStream(step ? String(step.rating_key) : p.title.rating_key, asked.quality, asked.subtitle, asked.audio);
+      });
       var taken = false;
       return Promise.all([page, opened]).then(function (both) {
         var about = both[0];
