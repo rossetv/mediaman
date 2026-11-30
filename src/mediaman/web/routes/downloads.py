@@ -49,6 +49,7 @@ from mediaman.web.routes.downloads_strip import (
     library_of,
     library_title,
     mark_playable,
+    small_poster,
     title_ref,
     tmdb_id_of,
     with_retrying,
@@ -388,12 +389,14 @@ def downloads_coming_up(
             "date": coming.date,
             "season": coming.season,
             "episode": coming.episode,
-            "poster_url": tmdb_image_url(coming.poster, "w342")
-            or held_poster(coming.kind, coming.tmdb_id)
-            or (
-                title_art(ref.partition("-")[2])["poster_url"]
-                if ref and catalog.library_href(ref)
-                else ""
+            "poster_url": small_poster(
+                tmdb_image_url(coming.poster, "w185")
+                or held_poster(coming.kind, coming.tmdb_id)
+                or (
+                    title_art(ref.partition("-")[2])["poster_url"]
+                    if ref and catalog.library_href(ref)
+                    else ""
+                )
             ),
             "href": catalog.library_href(ref) or f"/#title={ref}",
             "mine": mine,

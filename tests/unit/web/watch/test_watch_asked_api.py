@@ -222,6 +222,7 @@ class TestWhose:
 
         assert (item["ref"], item["state"], item["key"]) == ("movie-101", "ready", "movie-11")
         assert datetime.fromisoformat(item["arrived_at"]) == _ago(days=3)
+        assert item["poster_url"] == "/api/poster/101?w=360"
         assert (item["mark_kind"], item["mark_key"], item["tmdb_id"]) == ("movie", "101", 11)
 
     @pytest.mark.parametrize("role", ["viewer", "admin"])

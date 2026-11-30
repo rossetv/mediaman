@@ -175,7 +175,7 @@ def test_a_title_downloading_now_still_shows_what_is_coming_up_for_it(app_factor
 def test_a_poster_is_given_at_mediaman_s_own_address_and_never_another_site_s(app_factory, conn):
     items = _coming(app_factory, conn, "alex")["items"]
     film = items[1]
-    assert film["poster_url"].startswith("/")
+    assert film["poster_url"].startswith("/api/watch/img/tmdb/w185/")
     assert "image.tmdb.org" not in film["poster_url"]
     assert all("artworks" not in i["poster_url"] for i in items)
 
