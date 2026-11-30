@@ -313,6 +313,23 @@ const scenarios = {
     await page.clock.advance(100);
     return starts(page).map((a) => ({ text_subtitles: !!a.body.text_subtitles }));
   },
+
+  // An AirPlay TV chosen while the stream here is still starting gets the subtitle burned in.
+  async airplayChosenWhileStarting() {
+    const page = load({});
+    let answer;
+    page.answers['/api/watch/stream'] = [
+      () => new Promise((resolve) => { answer = resolve; }),
+      started({ stream_id: 's2', playlist: '/api/watch/stream/s2/index.m3u8', airplay: '/api/cast/tk2/index.m3u8', subtitle: '31', subtitle_burned: true }),
+    ];
+    page.run();
+    await page.clock.advance(10);
+    page.video.webkitCurrentPlaybackTargetIsWireless = true;
+    page.video.dispatch('webkitcurrentplaybacktargetiswirelesschanged');
+    answer(started({ subtitle: '31', subtitle_vtt: '/api/watch/stream/s1/subtitles/31.vtt', subtitle_tracks: [{ id: '31', label: 'English' }] }));
+    await page.clock.advance(100);
+    return starts(page).map((a) => ({ text_subtitles: !!a.body.text_subtitles }));
+  },
 };
 
 (async () => {
