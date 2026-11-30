@@ -52,7 +52,8 @@
   }
 
   function addressed() {
-    var at = /[?&]you=([^&#]*)/.exec(window.location.search || '');
+    var address = window.MMWatch && window.MMWatch.address;
+    var at = /[?&]you=([^&#]*)/.exec((address ? address.location() : window.location).search || '');
     return at ? decodeURIComponent(at[1]) : '';
   }
 

@@ -2384,7 +2384,8 @@
         return;
       }
       var to = address.url({ q: q || null });
-      if (to !== window.location.pathname + window.location.search + window.location.hash) address.replace('search', to);
+      var at = address.location();
+      if (to !== at.pathname + at.search + at.hash) address.replace('search', to);
     }
 
     function showResults(q, inPlace) {

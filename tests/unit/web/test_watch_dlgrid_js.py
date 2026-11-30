@@ -32,14 +32,14 @@ def _y(transform: str) -> float:
 def test_see_all_in_the_row_pushes_the_address_and_grows_the_row_in_place(out) -> None:
     run = out["opensFromTheRow"]
     assert run["drawn"] == {"href": "/?dl=1", "opens": True}
-    assert run["pushed"] == "/?dl=1"
+    assert run["pushed"] == "/downloads"
     # the rows stay under it while it grows, and are gone once it has
     assert run["growing"] == {"open": True, "rowsStill": True}
     assert run["opened"] == {
         "open": True,
         "rowsAway": True,
         "on": "watch-dl-title",
-        "at": "/?dl=1",
+        "at": "/downloads",
         "entries": 2,
     }
 
@@ -54,7 +54,7 @@ def test_its_head_takes_its_glass_under_the_bar_and_stays_put_as_the_grid_folds(
 
 
 def test_the_count_beside_the_row_s_name_opens_it_too(out) -> None:
-    assert out["countOpensToo"]["at"] == "/?dl=1"
+    assert out["countOpensToo"]["at"] == "/downloads"
 
 
 def test_escape_folds_it_back_into_the_row_and_the_focus_returns_to_what_opened_it(out) -> None:
@@ -132,7 +132,7 @@ def test_the_chevron_and_back_fold_it_and_leave_the_page_on_watch(out) -> None:
 def test_a_deep_link_opens_it_at_once_and_back_lands_on_watch(out) -> None:
     run = out["deepLink"]
     assert run["at"] == {
-        "entries": ["/", "/?dl=1"],
+        "entries": ["/", "/downloads"],
         "index": 1,
         "open": True,
         "rowsAway": True,
@@ -148,7 +148,7 @@ def test_only_dl_1_opens_it_and_anything_else_is_taken_out_of_the_address(out) -
 
 
 def test_an_open_grid_of_a_row_closes_before_downloading_opens(out) -> None:
-    assert out["gridClosesFirst"] == {"log": ["close grid push"], "at": "/?dl=1", "open": True}
+    assert out["gridClosesFirst"] == {"log": ["close grid push"], "at": "/downloads", "open": True}
 
 
 def test_downloads_are_grouped_needs_attention_first_with_their_counts(out) -> None:
@@ -477,7 +477,7 @@ def test_a_wrapped_head_never_starts_a_line_with_the_dot_or_splits_coming_soon(o
 def test_an_opener_under_a_title_s_page_steps_back_down_to_downloading(out) -> None:
     run = out["openerUnderATitle"]
     assert run == {
-        "at": "/?dl=1",
+        "at": "/downloads",
         "top": "dl",
         "on": "watch-dl-title",
         "open": True,
@@ -518,7 +518,7 @@ def test_with_no_answer_yet_a_tap_sets_the_address_and_grows_into_placeholders_a
     out,
 ) -> None:
     run = out["growsBeforeTheAnswer"]
-    assert run["tapped"]["at"] == "/?dl=1"
+    assert run["tapped"]["at"] == "/downloads"
     assert run["tapped"]["open"] is True
     assert run["tapped"]["skels"] > 0
     assert run["tapped"]["busy"] == "true"
@@ -559,7 +559,7 @@ def test_with_reduced_motion_the_placeholders_show_at_once_and_the_answer_lands_
 
 def test_an_answer_within_a_moment_of_the_tap_flies_the_row_s_own_cards(out) -> None:
     run = out["raceFast"]
-    assert run["at"] == "/?dl=1"
+    assert run["at"] == "/downloads"
     assert run["skels"] == 0
     assert run["cards"] == 2
     assert run["placeholders"] == 0
@@ -568,7 +568,7 @@ def test_an_answer_within_a_moment_of_the_tap_flies_the_row_s_own_cards(out) -> 
 
 def test_a_later_answer_flies_placeholders_out_of_the_row_and_fills_them(out) -> None:
     run = out["raceSlow"]
-    assert run["at"] == "/?dl=1"
+    assert run["at"] == "/downloads"
     assert run["skels"] == 2
     assert run["cards"] == 0
     assert run["placeholders"] == 2
@@ -827,7 +827,7 @@ def test_a_long_name_cut_short_can_be_read_whole_by_pointer_or_tap(out) -> None:
 
 
 def test_opened_from_the_profile_pane_the_address_leaves_the_pane(out) -> None:
-    assert out["fromProfile"] == {"at": "/?dl=1", "open": True}
+    assert out["fromProfile"] == {"at": "/downloads", "open": True}
 
 
 def test_a_wrapped_head_leaves_no_dot_at_the_end_of_a_line(out) -> None:

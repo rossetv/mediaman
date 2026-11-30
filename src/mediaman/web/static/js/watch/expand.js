@@ -343,7 +343,7 @@
   function start() {
     var data = pageData();
     titles = data.grids || {};
-    away = elsewhere(new URLSearchParams(window.location.search));
+    away = elsewhere(new URLSearchParams(address.location().search));
     admin = data.is_admin === true;
     drawn = data.grid || null;
     toArray(browse.querySelectorAll('[data-row-id]')).forEach(row);
@@ -363,7 +363,7 @@
       },
       close: function () {
         if (!grid.isOpen() && !grid.moving()) return false;
-        if (elsewhere(new URLSearchParams(window.location.search))) {
+        if (elsewhere(new URLSearchParams(address.location().search))) {
           away = true;
           grid.leave();
           return false;

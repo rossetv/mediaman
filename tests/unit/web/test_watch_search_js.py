@@ -139,8 +139,8 @@ def test_a_title_of_one_letter_is_searched_for_outside_the_library_too() -> None
 
 def test_clearing_returns_to_browse_keeps_focus_and_drops_q_from_the_address() -> None:
     out = _run("clear")
-    assert out["withQ"] == "/?foo=1&q=orchard#title=movie-2"
-    assert out["url"] == "/?foo=1#title=movie-2"
+    assert out["withQ"] == "/movie/2?foo=1&q=orchard"
+    assert out["url"] == "/movie/2?foo=1"
     assert (out["value"], out["focus"], out["browse"], out["results"]) == ("", True, True, True)
     assert (out["status"], out["groups"]) == ("", 0)
     assert out["index"] == 0  # typing and clearing leave nothing for Back to undo
@@ -148,22 +148,22 @@ def test_clearing_returns_to_browse_keeps_focus_and_drops_q_from_the_address() -
 
 def test_a_search_is_one_entry_back_is_the_rows_and_forward_the_search() -> None:
     out = _run("searchEntry")
-    assert out["typed"] == ["/?q=o", 2, 0]
-    assert out["more"] == ["/?q=orchard+road", 2]
+    assert out["typed"] == ["/search?q=o", 2, 0]
+    assert out["more"] == ["/search?q=orchard+road", 2]
     assert out["back"] == ["/", "", "browse", 700]
     assert out["forward"] == [
-        "/?q=orchard+road",
+        "/search?q=orchard+road",
         "orchard road",
         "results",
         "/api/watch/search?q=orchard%20road",
     ]
     assert out["linked"] == ["/", 1]
-    assert out["restored"] == ["/?q=orchard", 1]
+    assert out["restored"] == ["/search?q=orchard", 1]
 
 
 def test_a_search_typed_while_the_last_is_still_leaving_is_not_lost() -> None:
     assert _run("emptiedAndTyped") == [
-        "/?q=lantern",
+        "/search?q=lantern",
         "lantern",
         "results",
         2,
@@ -172,7 +172,7 @@ def test_a_search_typed_while_the_last_is_still_leaving_is_not_lost() -> None:
 
 
 def test_what_was_typed_over_an_emptied_search_outlives_the_step_back_to_a_category() -> None:
-    assert _run("emptiedAndTypedOnCategory") == ["/?q=lantern", "lantern", "results", True]
+    assert _run("emptiedAndTypedOnCategory") == ["/search?q=lantern", "lantern", "results", True]
 
 
 def test_a_shows_leaving_badge_in_a_search_is_worded_for_its_season_and_has_no_keep() -> None:
@@ -415,7 +415,7 @@ def test_arrows_move_one_highlight_esc_undoes_a_step_at_a_time_and_enter_opens_i
     assert out["row"] == ["watch-option-c-action=true"]
     assert out["none"] == []
     assert out["cleared"] == ["", "browse", True]
-    assert out["opened"] == "/?genre=action"
+    assert out["opened"] == "/genre/action"
 
 
 def test_slash_goes_to_the_field_but_not_from_a_field_or_behind_a_dialog() -> None:
@@ -431,13 +431,13 @@ def test_without_tmdb_the_field_opens_no_sheet() -> None:
 
 def test_a_category_opened_from_a_search_goes_back_to_the_search_and_its_results() -> None:
     out = _run("categoryAndBack")
-    assert (out["url"], out["entries"]) == ("/?genre=action", 3)
+    assert (out["url"], out["entries"]) == ("/genre/action", 3)
     assert (out["value"], out["token"], out["title"]) == ("", "Action", "Action")
     assert out["shown"] == "results"
     assert out["cards"] == []  # nothing of the search is left beside it
     # Its results stand again before the server has answered.
     assert out["back"] == {
-        "url": "/?q=action",
+        "url": "/search?q=action",
         "value": "action",
         "token": None,
         "titles": ["Orchard Keepers", "Orchard Road"],
@@ -448,15 +448,15 @@ def test_a_category_opened_from_a_search_goes_back_to_the_search_and_its_results
 
 def test_typing_on_a_category_is_an_entry_of_its_own_and_the_cross_goes_to_the_rows() -> None:
     out = _run("typeOnCategory")
-    genre = "/?genre=action&sort=newest"
+    genre = "/genre/action?sort=newest"
     assert out["first"] == [
         genre,
         1,
         ["/api/watch/explore?genre=action&sort=newest&after="],
         "results",
     ]
-    assert out["typed"] == ["/?q=o", 2, False, True]
-    assert out["more"] == ["/?q=orchard", 2]
+    assert out["typed"] == ["/search?q=o", 2, False, True]
+    assert out["more"] == ["/search?q=orchard", 2]
     assert out["back"] == [genre, "", True, False]
     assert out["cleared"] == ["/", "browse", True]
 
@@ -464,7 +464,7 @@ def test_typing_on_a_category_is_an_entry_of_its_own_and_the_cross_goes_to_the_r
 def test_a_category_s_place_that_is_no_longer_read_starts_its_list_anew_as_chosen() -> None:
     out = _run("stalePlace")
     assert out["asked"] == "/api/watch/explore?genre=action&sort=newest&decade=2010s&after="
-    assert out["url"] == "/?genre=action&sort=newest&decade=2010s"
+    assert out["url"] == "/genre/action?sort=newest&decade=2010s"
     assert out["years"] == "2010s"
     assert (out["set"], out["next"]) == ([[1, "2,2", True]], "2,2")
 
@@ -495,7 +495,7 @@ def test_the_filters_change_the_address_in_place_and_the_last_one_pressed_wins()
         "/api/watch/explore?genre=action&type=movie",
         "/api/watch/explore?genre=action&type=movie&sort=top_rated",
     ]
-    assert out["address"] == ["/?genre=action&type=movie&sort=top_rated", 1]
+    assert out["address"] == ["/genre/action?type=movie&sort=top_rated", 1]
     assert out["set"][0] == [1, 2, True]
     assert out["said"] == "Top rated movies · 7 titles"  # not the late answer's 9
     assert out["pressed"] == ["Movies", "Top rated", "Anywhere"]
@@ -510,7 +510,7 @@ def test_a_category_of_films_alone_offers_no_kind_to_choose() -> None:
     assert out["says"] == "Popular movies"
     assert out["url"] == "/api/watch/explore?genre=horror"
     # A link that asks for a kind it has not lists all it has.
-    assert out["linked"] == ["/?genre=horror", "/api/watch/explore?genre=horror"]
+    assert out["linked"] == ["/genre/horror", "/api/watch/explore?genre=horror"]
 
 
 def test_a_persons_page_lists_what_the_library_holds_first_under_its_own_heading() -> None:
@@ -661,9 +661,9 @@ def test_a_persons_title_is_listed_once_and_a_page_of_repeats_leads_on_to_the_ne
 
 def test_esc_and_back_leave_a_category() -> None:
     out = _run("leaveCategory")
-    assert out["menus"] == "/?genre=action&type=tv"
+    assert out["menus"] == "/genre/action?type=tv"
     assert out["linked"] == ["/", 1, "browse", True]
-    assert out["opened"] == [["/?genre=action", 1], "/", 0, "browse"]
+    assert out["opened"] == [["/genre/action", 1], "/", 0, "browse"]
 
 
 def test_what_is_typed_is_read_as_a_category_a_kind_an_order_and_a_decade() -> None:
@@ -742,10 +742,10 @@ def test_a_person_who_cannot_be_had_just_now_has_a_heading_and_may_be_tried_agai
 def test_a_decade_that_is_not_listed_is_dropped_from_the_link() -> None:
     out = _run("badLinks")
     first = "/api/watch/explore?genre=action"
-    assert out["decade"] == ["/?genre=action", [first]]
-    assert out["late"][0] == "/?genre=action"
+    assert out["decade"] == ["/genre/action", [first]]
+    assert out["late"][0] == "/genre/action"
     assert out["late"][1][-1] == first
-    assert out["listed"][0] == "/?genre=action&decade=1990s"
+    assert out["listed"][0] == "/genre/action?decade=1990s"
 
 
 def test_the_sheet_closes_an_open_preview() -> None:
@@ -754,12 +754,12 @@ def test_the_sheet_closes_an_open_preview() -> None:
 
 def test_keys_pressed_during_a_composition_are_left_to_it() -> None:
     untouched = [0, [False, False], "act", 0]
-    page = "/?genre=action"
+    page = "/genre/action"
     assert _run("composing") == [untouched, page, untouched, page]
 
 
 def test_any_year_stays_chosen_when_the_years_arrive() -> None:
-    assert _run("anyYear") == ["", "/?genre=action", 4]
+    assert _run("anyYear") == ["", "/genre/action", 4]
 
 
 def test_the_field_names_a_list_only_while_it_can_be_seen() -> None:
@@ -782,7 +782,7 @@ def test_what_loads_on_a_category_or_person_is_said_after_what_the_page_is() -> 
 
 
 def test_a_search_emptied_over_a_grid_returns_to_that_grid() -> None:
-    back = ["/?all=movies&sort=az", 0, 2, "", True, 120, False]
+    back = ["/all/movies?sort=az", 0, 2, "", True, 120, False]
     assert _run("emptiedOverGrid") == [back, back, back]
 
 
@@ -794,23 +794,23 @@ def test_a_category_is_narrowed_to_the_library_in_the_address() -> None:
     out = _run("where")
     assert out["shown"] is True
     assert out["asked"] == "/api/watch/explore?genre=action&where=library"
-    assert out["address"] == ["/?genre=action&where=library", 1]
+    assert out["address"] == ["/genre/action?where=library", 1]
     assert out["said"] == "Popular movies and TV in your library · 12 titles"
-    assert out["anywhere"] == ["/api/watch/explore?genre=action", "/?genre=action"]
+    assert out["anywhere"] == ["/api/watch/explore?genre=action", "/genre/action"]
 
 
 def test_a_link_to_the_librarys_part_of_a_category_opens_on_it() -> None:
     out = _run("where")
     assert out["linked"] == ["/api/watch/explore?genre=action&where=library", ["In library"]]
     assert out["bogus"] == "/api/watch/explore?genre=action"
-    assert out["left"] == "/?q=o"
+    assert out["left"] == "/search?q=o"
 
 
 def test_the_library_is_not_offered_until_it_is_known_and_a_link_to_it_says_so() -> None:
     out = _run("where")
     assert out["hidden"] == [True, 0]
     assert out["early"] == [True, True]
-    assert out["out"] == ["/?genre=action", "/api/watch/explore?genre=action", True]
+    assert out["out"] == ["/genre/action", "/api/watch/explore?genre=action", True]
 
 
 def test_the_people_the_library_has_most_of_stand_in_the_sheet() -> None:
@@ -823,7 +823,7 @@ def test_the_people_the_library_has_most_of_stand_in_the_sheet() -> None:
     ]
     assert len(out["sheet"]) == 6
     assert (out["first"], out["option"]) == ("P1Person 18 titles", "option")
-    assert out["opened"] == ["/?person=9001", "Person 1"]
+    assert out["opened"] == ["/person/9001-person-1", "Person 1"]
     assert out["bare"] == ["Browse by category", "Your library", "Or try", "More categories"]
 
 
@@ -838,37 +838,37 @@ def test_a_category_suggested_alone_offers_who_is_often_in_it() -> None:
         "Person 3 | In 2 action titles",
     ]
     assert out["none"] == 3
-    assert out["actor"] == ["/?person=9001", "Person 1"]
+    assert out["actor"] == ["/person/9001-person-1", "Person 1"]
 
 
 def test_a_search_emptied_over_a_grid_takes_the_focus_on_no_later_back() -> None:
     out = _run("emptiedStepLost")
-    assert (out["url"], out["other"]) == ("/?all=movies", True)
+    assert (out["url"], out["other"]) == ("/all/movies", True)
 
 
 def test_a_search_emptied_by_a_step_back_that_is_never_made_leaves_the_search_usable() -> None:
     out = _run("emptiedStepLost")
-    assert out["next"] == [["/?q=lantern", "results", "/api/watch/search?q=lantern"]] * 2
+    assert out["next"] == [["/search?q=lantern", "results", "/api/watch/search?q=lantern"]] * 2
 
 
 def test_what_is_typed_before_a_slow_step_back_is_made_stays_and_is_searched_for() -> None:
-    searched = ["lantern", "/?q=lantern", "results", "/api/watch/search?q=lantern"]
+    searched = ["lantern", "/search?q=lantern", "results", "/api/watch/search?q=lantern"]
     assert _run("emptiedStepLate") == [searched, searched]
 
 
 def test_a_back_long_after_a_step_that_was_never_made_closes_the_search() -> None:
-    assert _run("emptiedLongAgo") == ["/?all=movies", "", "browse"]
+    assert _run("emptiedLongAgo") == ["/all/movies", "", "browse"]
 
 
 def test_a_search_emptied_twice_during_a_slow_step_back_goes_back_once() -> None:
     # The second time before, then after, the step is given up on.
-    back = [1, "/?all=movies", "", "browse"]
+    back = [1, "/all/movies", "", "browse"]
     assert _run("emptiedTwice") == [back, back]
 
 
 def test_a_search_typed_over_a_category_opened_during_a_lost_step_is_sent() -> None:
     assert _run("emptiedThenCategory") == [
-        "/?q=lantern",
+        "/search?q=lantern",
         "results",
         "/api/watch/search?q=lantern",
     ]
@@ -928,8 +928,8 @@ def test_the_rows_are_gone_though_a_category_opens_while_they_fade() -> None:
 
 
 def test_a_search_emptied_over_a_category_or_person_returns_to_their_page() -> None:
-    genre = ["/?genre=action&sort=newest", 0, 2, True, True]
-    assert _run("emptiedOverPage") == [genre, genre, ["/?person=9001", *genre[1:]]]
+    genre = ["/genre/action?sort=newest", 0, 2, True, True]
+    assert _run("emptiedOverPage") == [genre, genre, ["/person/9001", *genre[1:]]]
 
 
 def test_the_cards_of_the_library_alone_do_not_say_they_are_in_the_library() -> None:
@@ -953,7 +953,7 @@ def test_a_word_being_composed_is_searched_for_when_it_is_done_or_rested_on() ->
     assert out["asked"][0].endswith("q=%E6%97%A5")
     assert out["paused"] == 2
     assert out["searched"] == 0
-    assert out["page"] == ["/?genre=action", False]
+    assert out["page"] == ["/genre/action", False]
 
 
 def test_the_people_and_what_to_try_stand_before_the_less_used_categories() -> None:
@@ -1723,8 +1723,8 @@ def test_without_a_key_for_you_keeps_its_four_plain_searches_alone() -> None:
 
 def test_a_suggestion_for_you_opens_its_category_sorted_its_person_or_titles_like_one() -> None:
     out = _run("forYou")
-    assert out["opened"] == "/?genre=science-fiction&type=tv&sort=top_rated"
-    assert out["person"] == "/?person=77"
+    assert out["opened"] == "/genre/science-fiction?type=tv&sort=top_rated"
+    assert out["person"] == "/person/77-ines-varga"
     assert out["like"] == ["/?like=tmdb-tv-60625", [{"ref": "tmdb-tv-60625"}]]
     # The title's poster in the search field, the sparkle under it for when it does not load.
     assert out["likeFace"] == ["/api/poster/60625", "#i-sparkles"]

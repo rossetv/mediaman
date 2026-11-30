@@ -841,6 +841,79 @@ const scenarios = {
     await p.step(-3);
     return { at: p.at(), focus: p.doc.activeElement.id || null };
   },
+
+  /* ── Paths ── */
+
+  // The server's own vectors: the bar names a title as the server's links do.
+  async sharedVectors() {
+    const vectors = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../fixtures/title_paths.json'), 'utf8'));
+    const p = open(makeTab('/'));
+    return {
+      slugs: vectors.slugs.map(([text]) => p.address.slug(text)),
+      paths: vectors.paths.map((v) => {
+        const p = open(makeTab('/'));
+        p.address.name(v.ref, v.title, v.year, v.kind);
+        const at = '/#title=' + v.ref + (v.season ? '&season=' + v.season : '');
+        return [p.address.path(at), p.address.plain(v.path) === at];
+      }),
+    };
+  },
+
+  // Each kind of path opens what its old address opened, and shows as it was typed.
+  async typedPaths() {
+    return ['/movie/her-2013-1', '/show/x-1/season-2', '/storage/deleted', '/search?q=heat', '/genre/action?type=movie',
+      '/person/12-jane-doe', '/all/movies?sort=az', '/movie/1?all=movies', '/show/nope'].map((at) => {
+      const p = open(makeTab(at));
+      return [at, p.took(), p.at(), p.address.location().search + p.address.location().hash];
+    });
+  },
+
+  async paneAndPagePaths() {
+    const p = open(makeTab('/'));
+    return ['/downloads', '/library', '/history?user=4&page=2', '/settings/integrations/plex', '/account', '/profile?h=x']
+      .map((at) => [at, p.address.plain(at), p.address.path(p.address.plain(at))]);
+  },
+
+  // An old ?/# link opens as before, then the bar shows its path, with no entry of its own.
+  async oldLinks() {
+    return ['/?all=movies#title=movie-1', '/#storage-scheduled', '/?q=heat', '/?genre=action&type=movie', '/?you=history&h=user%3D4'].map((at) => {
+      const p = open(makeTab(at), { pane: {} });
+      return [p.took(), p.at(), p.tab.entries.length];
+    });
+  },
+
+  // The number decides: a wrong name opens the title, and its name puts the bar right in place.
+  async wrongName() {
+    const p = open(makeTab('/movie/wrong-name-77'));
+    const opened = p.took();
+    p.address.name('movie-77', 'Amélie', 2001);
+    const named = p.at();
+    p.address.name('movie-78', 'Other', 1999);
+    return { opened, named, other: p.at(), entries: p.tab.entries.length, calls: p.tab.calls };
+  },
+
+  async pushAndBackByPath() {
+    const p = open(makeTab('/'));
+    grid(p, 'movies');
+    p.address.name('movie-1', 'Heat', 1995);
+    title(p, 'movie-1');
+    const pushed = p.tab.calls.slice();
+    p.took();
+    await p.step(-1);
+    const back = [p.at(), p.took()];
+    await p.step(1);
+    return { pushed, back, forward: [p.at(), p.took()] };
+  },
+
+  async playFromPath() {
+    const p = open(makeTab('/show/severance-9#storage'));
+    const a = p.doc.body.appendChild(build(p.doc, ['a', { href: '/watch/play/7' }]));
+    p.doc.listeners.click.forEach((fn) => fn({ target: a }));
+    const grid = open(makeTab('/all/movies#storage-deleted'));
+    const b = grid.doc.body.appendChild(build(grid.doc, ['a', { href: '/watch/play/7' }]));
+    grid.doc.listeners.click.forEach((fn) => fn({ target: b }));
+    return [a.getAttribute('href'), b.getAttribute('href')];
+  },
 };
 
 const name = process.argv[2];
