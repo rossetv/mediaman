@@ -126,6 +126,8 @@ _SAVE_BUDGET_S = 2.0
 _CODE_LIMITER = RateLimiter(max_attempts=30, window_seconds=600)
 _POLL_LIMITER = RateLimiter(max_attempts=150, window_seconds=60)
 _ASK_LIMITER = RateLimiter(max_attempts=30, window_seconds=60)
+# Twice what a TV asking on each one-second poll asks.
+_RESUME_LIMITER = RateLimiter(max_attempts=120, window_seconds=60)
 # Only wrong codes count: there are a million, and a hundred may be open.
 _WRONG_LIMITER = RateLimiter(max_attempts=10, window_seconds=300, key="actor")
 _WRONG_ADDRESS_LIMITER = RateLimiter(max_attempts=30, window_seconds=300)
@@ -553,8 +555,10 @@ def device_ask(request: Request, body: _AskBody, x_tv_token: _Token = "") -> Res
     if held is None:
         return _refused(request)
     key = hash_token(x_tv_token)
-    if not _ASK_LIMITER.check(key):
-        return _too_many(_ASK_LIMITER.retry_after(key))
+    # A pick-up is asked again on every poll until it starts: it has a budget of its own.
+    limiter = _RESUME_LIMITER if body.what == "resume" else _ASK_LIMITER
+    if not limiter.check(key):
+        return _too_many(limiter.retry_after(key))
     if body.decodes is not None:
         # What failed as the TV asks is of now, whatever it was told to forget before.
         get_players().note_decodes(key, body.decodes.decodes(), settled=True)
@@ -652,8 +656,10 @@ def _start_resumed(
 ) -> int | Response:
     """Start again what played; where Plex refuses its tracks, once more with its person's usual
     ones, so that a restart never leaves the TV on a track it cannot play."""
-    done = _start_on(request, held, rating_key, choice, resumed=True, **how)
     usual = _usual(choice)
+    done = _start_on(
+        request, held, rating_key, choice, resumed=True, retry_tracks=usual != choice, **how
+    )
     if isinstance(done, Response) and usual != choice and _error_of(done) == "track_unavailable":
         logger.info("tv %d: Plex refused the tracks it played in; it goes on in the usual", held.id)
         done = _start_on(request, held, rating_key, usual, resumed=True, **how)
@@ -793,9 +799,11 @@ def _resume(request: Request, held: repo.Tv, body: _Ask) -> int | Response:
         state["was"] = kept["was"]
     if find_user_id(conn, user) != user_id or not repo.is_paired(conn, key, user):
         why = "its person is no longer paired"
+    elif players.resume_starting(key):
+        return _try_later(0)
     elif not players.may_resume(key, str(state.get("boot")), user, rating_key, latest=latest):
         why = "something else has played since"
-    elif (claim := players.claim_resume(key, play_id)) == "later":
+    elif (claim := players.claim_resume(key, play_id)) in ("later", "busy"):
         return _try_later(players.resume_wait(key))
     elif claim != "claimed":
         why = _UNCLAIMED[claim]
@@ -983,6 +991,7 @@ def _start_on(
     via: str = "phone",
     unchanged: str | None = None,
     resumed: bool = False,
+    retry_tracks: bool = False,
 ) -> int | Response:
     """Play a title on the TV, as its owner's stream; the command's id, or the refusal.
 
@@ -990,7 +999,8 @@ def _start_on(
     with *after* only while that is the last play to have ended, with nothing started since.
     *asked_by* is the session that asks, where one does, and nothing starts once it has ended.
     A *resumed* start, of a lost play, that fails for what may pass is taken back from the TV, to
-    be tried again, rather than left on it as failed.
+    be tried again, rather than left on it as failed; with *retry_tracks*, so is one whose tracks
+    Plex refused, to be tried at once with others.
     """
     user, user_id, key = held.owner, held.owner_id, held.token_hash
     if user is None or user_id is None or key is None:
@@ -1044,6 +1054,8 @@ def _start_on(
             reduce_loud=track_choices.reduces_loud(conn, user),
             via=via,
             unchanged=unchanged,
+            resumed=resumed,
+            kind=item.type,
         )
         was = _played_before(conn, key, over, rating_key, players)
         if resumed:
@@ -1076,7 +1088,10 @@ def _start_on(
         return _refusal(exc)
     finally:
         if begun and (answer is None or answer.status_code != 200):
-            if resumed and _may_pass(answer):
+            tracks_refused = (
+                retry_tracks and answer is not None and _error_of(answer) == "track_unavailable"
+            )
+            if resumed and (_may_pass(answer) or tracks_refused):
                 players.withdraw(key, begun[0].id)
                 _put_back_resume(key, begun[0].id, lost[0])
             else:
@@ -1519,15 +1534,18 @@ def pair_tv(request: Request, body: _PairBody, username: _Username) -> Response:
 
 
 @router.get("/api/tvs")
-def own_tvs(username: _Username) -> Response:
+def own_tvs(username: _Username, near: bool = False) -> Response:
+    """The person's TVs; *near* says Play on is open, as the bar on every page, which reads this
+    too, is not."""
     limited = _limited(_READ_LIMITER, username)
     if limited is not None:
         return limited
     players = get_players()
     conn = get_db()
     theirs = [_as(held, username) for held in repo.owned(conn, username)]
-    for held in theirs:
-        players.phone_seen(held.token_hash or "")
+    if near:
+        for held in theirs:
+            players.phone_seen(held.token_hash or "")
     shown = [_shown(held) for held in theirs]
     _carry_out(players)
     return respond_ok({"tvs": shown})
@@ -2120,10 +2138,13 @@ def _img_tv(tv_id: int, kind: str, ref: str, k: str, secret_key: str) -> repo.Tv
 
 
 # A TV's pictures are the same for everyone, and a shared cache may keep them, but for a day at most:
-# the address holds the TV's key, which an unpairing ends. A TMDB file's name changes with it.
+# unpairing ends the TV's key in their address, but a copy kept on the way is served till it expires.
+# A TMDB file's name changes with it.
 _IMG_CACHE = "public, max-age=86400, s-maxage=86400"
 _TMDB_IMG_CACHE = "public, max-age=2592000, s-maxage=86400, immutable"
 _MISSING_IMG_CACHE = "public, max-age=300"
+# A title Plex has just been given may have its pictures a moment later.
+_MISSING_PLEX_IMG_CACHE = "public, max-age=30"
 
 
 def _plex_art(request: Request, rating_key: str) -> Response:
@@ -2156,7 +2177,9 @@ async def device_img(request: Request, tv_id: _TvId, kind: str, ref: str, k: str
     if answer.status_code == 200:
         answer.headers["Cache-Control"] = _IMG_CACHE if kind.startswith("plex") else _TMDB_IMG_CACHE
     elif answer.status_code == 404:
-        answer.headers.setdefault("Cache-Control", _MISSING_IMG_CACHE)
+        answer.headers["Cache-Control"] = (
+            _MISSING_PLEX_IMG_CACHE if kind.startswith("plex") else _MISSING_IMG_CACHE
+        )
     else:
         answer.headers["Cache-Control"] = "no-store"
         if answer.status_code == 503:

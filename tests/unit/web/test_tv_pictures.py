@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.services.infra import disk_cache
+from mediaman.services.infra import SafeHTTPError, disk_cache
 from mediaman.services.media_meta.plex_watch import PlexUnavailable, PlexWatch
 from mediaman.web.routes.watch import image_api
 from tests.unit.web.test_tv import clock, lookups, person, plex  # noqa: F401
@@ -55,12 +55,24 @@ def test_a_tvs_tmdb_picture_is_kept_a_month_by_its_browser_and_a_day_on_the_way(
     assert (kept["max-age"], kept["s-maxage"]) == ("2592000", "86400")
 
 
-def test_a_tv_picture_that_is_not_there_is_asked_for_again_only_after_some_minutes(
-    tv, home, app, cache
+def test_a_plex_picture_that_is_not_there_is_asked_for_again_within_a_minute(tv, home, app, cache):
+    # A title just downloaded may have its pictures a moment later.
+    for kind in ("plex", "plex-art"):
+        resp = tv.client.get(_img(tv, app, kind, "999"))
+        assert resp.status_code == 404
+        assert _directives(resp) == {"public": "", "max-age": "30"}
+
+
+def test_a_tmdb_picture_that_is_not_there_is_asked_for_again_only_after_some_minutes(
+    tv, home, app, monkeypatch, cache
 ):
-    resp = tv.client.get(_img(tv, app, "plex", "999"))
+    def gone(size, name):
+        raise SafeHTTPError(404, "", "image.tmdb.org/t/p")
+
+    monkeypatch.setattr(image_api, "_fetch_tmdb_image", gone)
+    resp = tv.client.get(_img(tv, app, "tmdb-w342", "abc.jpg"))
     assert resp.status_code == 404
-    assert _directives(resp)["max-age"] == "300"
+    assert _directives(resp) == {"public": "", "max-age": "300"}
 
 
 def test_a_tv_picture_plex_cannot_give_now_is_kept_nowhere_and_says_when_to_ask_again(
