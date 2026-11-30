@@ -1964,6 +1964,14 @@ def test_a_cast_that_lost_its_stream_as_it_started_again_is_forgotten(
     assert _kept_rows(conn) == 0
 
 
+@pytest.mark.parametrize("body", [{}, {"quality": "auto"}])
+def test_an_automatic_cast_answers_automatic_and_says_what_plays(alice, plex, body):
+    started = _cast(alice, **body)
+
+    assert started["quality"] == "auto"
+    assert started["played_quality"] == "best"
+
+
 @pytest.fixture
 def beside(monkeypatch):
     monkeypatch.setitem(globals(), "ITEM", ITEM.replace("</Part>", f"{BESIDE}</Part>"))
@@ -2118,7 +2126,9 @@ def test_a_subtitle_of_a_stream_in_fragmented_mp4_has_no_timestamp_map(
     monkeypatch.setattr(
         type(manager),
         "peek",
-        lambda self, *a: (lambda s: replace(s, info={**s.info, "container": "mp4"}))(real(*a)),
+        lambda self, *a: (
+            lambda s: replace(s, quality="original", info={**s.info, "container": "mp4"})
+        )(real(*a)),
     )
 
     window = tv.get(urljoin(_master(started["url"]), "subtitles/31.vtt?from=0&ts=1"))

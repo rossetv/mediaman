@@ -77,6 +77,14 @@
     ['medium', '720p', '4 Mbps'],
     ['low', '480p', '1.5 Mbps'],
   ];
+  /* What the Original row says where the server converted it because this TV cannot show its picture. */
+  var ROW_WHY = {
+    dolby_vision: 'Dolby Vision 5 · this TV can’t show it',
+    browser_cannot_play: 'This TV can’t show its picture',
+  };
+  /* Why the server did not start the original, where something fell back: not a setting the person holds. */
+  var FELL_BACK = { start_failed: 1, dolby_vision: 1, browser_cannot_play: 1, plex_converts: 1 };
+  var NOT_EITHER = 'The original didn’t play on the TV, and neither did a converted copy.';
   var FAILED = {
     gone: 'The stream ended.',
     tv: 'The TV couldn’t open the picture.',
@@ -688,120 +696,61 @@
   function refuse(err, key) {
     if (sentTo(err)) { away(sentTo(err)); return; }
     if (isGone(err)) { lostTv(err); render(); return; }
-    if (key && err.error === 'unplayable_dolby_vision_5') refusedCopy(key);
+    if (key && /^unplayable/.test(err.error || '')) refusedCopy(key, err.error);
     else if (SILENT.indexOf(err.error) === -1) global.UIFeedback.error(refusal(err));
     tick();
   }
 
-  /* ── another copy of a Dolby Vision Profile 5 file ── */
+  /* ── another copy of a file that cannot play ── */
 
-  var copies = {}; // by title: {asking, out} — what asking for another copy came to
-  function copyOf(key) {
-    if (!copies[key]) {
-      var c = copies[key] = { asking: false, out: null, tried: false };
-      MM.anotherCopy.state(key).then(function (was) {
-        if (c.out) return;
-        if (was.coming) c.out = MM.anotherCopy.COMING;
-        c.tried = was.tried;
-        render();
-      });
-    }
-    return copies[key];
+  var swap = null; // {key, reason, said, aside, ctl}: the swap of the title that cannot play, as the server has it
+  function closeSwap() {
+    if (swap) swap.ctl.close();
+    swap = null;
+  }
+  function startSwap(key, code, aside, on) {
+    closeSwap();
+    var s = swap = { key: key, said: null, aside: aside, reason: code === 'tv' ? NOT_EITHER : FAILED[code] || FAILED.unplayable };
+    s.ctl = MM.anotherCopy.follow(key, function (v) { if (swap === s) on(s, v); }, { reason: s.reason, failed: true });
+    return s;
   }
   function titleOf(p) { return p ? (episode(p) ? p.title + ' ' + code(p) : p.title) : ''; }
-  /* What asking came to is said on the card; *told*, as a toast besides, where there is none. */
-  function askCopy(key, title, told) {
-    var c = copyOf(key);
-    if (c.asking) return;
-    // The copy deleted already, asking again only asks for the new one: there is nothing to ask.
-    var deleted = !!(c.out && c.out.deleted);
-    MM.anotherCopy.ask(key, title, function () {
-      c.asking = true;
-      // Said on the button where it is, the card as it was: the card holds the focus, so that a
-      // second press lands on nothing, and the button keeps its width.
-      var b = onCopyCard(key) && els.cardActions.children[els.cardActions.children.length - 1];
-      if (!b) return;
-      b.style.minWidth = b.offsetWidth + 'px';
-      els.card.focus({ preventScroll: true });
-      b.disabled = true;
-      b.textContent = 'Asking…';
-    }, { deleted: deleted, waits: function () {
-      // Asked about a copy found there again, the card says nothing of asking meanwhile.
-      if (onCopyCard(key)) cardKey = null;
-      render();
-    } }).then(function (out) {
-      c.asking = false;
-      // Its button was changed in place: the card is drawn anew, whether its words changed or not.
-      if (onCopyCard(key)) cardKey = null;
-      if (!out) {
-        render();
-        // Put away, the question gives the focus back to what asked it.
-        var asked = onCopyCard(key) && els.cardActions.children[els.cardActions.children.length - 1];
-        if (asked) asked.focus({ preventScroll: true });
-        return;
-      }
-      c.out = out;
-      var held = els.card.contains(document.activeElement);
-      render();
-      // Pressed from the card and to be pressed again, its button takes the focus back: a second
-      // Enter asks again, and never starts it here.
-      var again = held && out.retry && onCopyCard(key) && els.cardActions.children[els.cardActions.children.length - 1];
-      if (again && !again.disabled) again.focus({ preventScroll: true });
-      if (told || !onCopyCard(key)) sayCopy(out, key, title);
-    });
-  }
-  /* Whether the card of the title *key*'s picture is what the remote shows. */
-  function onCopyCard(key) {
-    var p = play();
-    return isOpen && !!cardKey && cardKey.indexOf('copy') === 0 && !!p && p.rating_key === key;
-  }
-  /* What asking came to, as a toast: a failure as one, with its retry where that helps. */
-  function sayCopy(out, key, title) {
-    var text = out.title + (/[.!?]$/.test(out.title) ? ' ' : '. ') + out.line;
-    if (out.coming) { say(text); return; }
-    if (out.playAgain) {
-      global.UIFeedback.toast('Plex sees no Dolby Vision in this copy.', {
-        action: { label: 'Try playing again', onClick: function () { start({ kind: 'again' }); } } });
-      return;
+  /* The card of a play that failed where Plex cannot play the file: the swap offered, its steps as
+     the server has them, and what it came to. */
+  function copyCard(p, n, here) {
+    var c = swap && swap.key === p.rating_key && !swap.aside ? swap
+      : startSwap(p.rating_key, p.error, false, function (s, v) { s.said = v; render(); });
+    // Nothing is offered before the server has said whether the title can be swapped at all.
+    if (!c.said) return { copy: true, ask: true, key: 'copy' + p.rating_key + 'wait', title: 'This can’t play on ' + n, line: 'Checking this title…', acts: [here] };
+    var v = c.said;
+    var card = { copy: true, ask: true, key: 'copy' + p.rating_key + v.name + (v.error || '') + (v.label || ''), title: v.title, line: v.line, note: v.note, acts: [here] };
+    if (v.kind === 'offer') {
+      card.title = 'This can’t play on ' + n;
+      card.line = v.line + (v.error ? ' ' + v.error : '') + ' Your place is kept.';
+      card.acts = [[v.label, c.ctl.press], here];
+    } else if (v.done) {
+      card.acts = [['Play', function () { closeSwap(); start({ kind: 'again' }); }], here];
     }
-    global.UIFeedback.toast(text, { variant: 'error', action: out.retry
-      ? { label: 'Try again', onClick: function () { askCopy(key, title, true); } } : null });
+    return card;
   }
-  /* A press refused for the title *key*: said in a toast that fixes it, or that a copy is coming. */
-  function refusedCopy(key) {
+  /* A press refused for the title *key*, with no card of its own to say so: a toast offers the
+     swap, and says its steps and what it came to. */
+  function refusedCopy(key, error) {
     var p = about();
     var title = p && p.rating_key === key ? titleOf(p) : 'This title';
-    var c = copyOf(key);
-    MM.anotherCopy.state(key).then(function (was) {
-      if (was.coming || (c.out && c.out.coming)) {
-        say('Another copy of ' + title + ' is on its way. ' + MM.anotherCopy.COMING.line);
-        return;
+    var told = false;
+    startSwap(key, error, true, function (s, v) {
+      if (v.kind === 'offer') {
+        if (v.error) global.UIFeedback.toast(v.error, { variant: 'error' });
+        else global.UIFeedback.toast(title + ' can’t play on ' + name() + '.', { variant: 'error', action: { label: 'Get another copy', onClick: s.ctl.press } });
+      } else if (v.kind === 'run') {
+        if (!told) say('Getting another copy of ' + title + '. ' + v.note);
+        told = true;
+      } else {
+        global.UIFeedback.toast(v.title + '. ' + v.line, v.done ? { action: { label: 'Play', onClick: function () { start({ kind: 'again' }); } } } : {});
+        closeSwap();
       }
-      global.UIFeedback.toast(title + ' can’t play on ' + name() + ' (Dolby Vision).', {
-        variant: 'error', action: { label: 'Replace copy…', onClick: function () { askCopy(key, title, true); } } });
     });
-  }
-  function openDownloads() { global.location.href = MM.anotherCopy.DOWNLOADS; }
-  /* The card of a play that failed for its Dolby Vision picture. */
-  function copyCard(p, n, here) {
-    var c = copyOf(p.rating_key);
-    var out = c.out;
-    if (out && out.coming) {
-      return { key: 'copy-on' + p.rating_key + out.title, title: out.title, line: out.line, ask: true,
-        acts: [['Open Downloads', openDownloads], here] };
-    }
-    if (out && out.playAgain) {
-      return { key: 'copy-plays' + p.rating_key, title: out.title, line: out.line, ask: true,
-        acts: [['Try playing again', function () { start({ kind: 'again' }); }], here] };
-    }
-    var label = out || c.tried ? 'Try again' : 'Get another copy';
-    var offered = !out || out.retry;
-    return { key: 'copy' + p.rating_key + label + (out ? out.title + out.line : ''), ask: true,
-      title: out ? out.title : 'This can’t play on ' + n,
-      line: out ? out.line : MM.anotherCopy.why('on ' + n) + ' Your place is kept.',
-      note: out ? '' : MM.anotherCopy.NOTE,
-      // Watching here comes first: the button that deletes is never the one pressed by the way.
-      acts: [here].concat(offered ? [[label, function () { askCopy(p.rating_key, titleOf(p)); }]] : []) };
   }
 
   /* A press the TV refused: said on the open card, under what plays, else as any refusal. */
@@ -1582,7 +1531,9 @@
     if (!p || leaving || isOff() || isLost()) return null;
     // A press that was just made is being carried out.
     if (busy()) return null;
-    if (p.state === 'failed' && p.error === 'unplayable_dolby_vision_5') return copyCard(p, n, here);
+    // The TV failing to open a converted stream that took the original's place is no better than an unplayable file.
+    var convertedFailed = p.error === 'tv' && FELL_BACK[p.original_why];
+    if (p.state === 'failed' && (/^unplayable/.test(p.error || '') || convertedFailed)) return copyCard(p, n, here);
     if (p.state === 'failed') {
       var title = p.error === 'cut_off' ? 'This stopped coming to ' + n : p.error === 'not_coming' ? 'This didn’t start on ' + n : 'This can’t play on ' + n;
       return { key: 'failed' + p.error, title: title, ask: true,
@@ -1661,6 +1612,8 @@
   var linkFn = null;
   function renderCard(p) {
     var card = cardFor(p);
+    // The swap is followed while its card shows, or its toasts are to come.
+    if (swap && !swap.aside && !(card && card.copy)) closeSwap();
     var key = card && card.key;
     els.ctl.classList.toggle('has-panel', !!card);
     if (!card) {
@@ -1757,7 +1710,8 @@
         var on = (what.quality || (cast ? 'auto' : 'original')) === q[0];
         // Null once the stream has started without its video as it is.
         var side = q[2];
-        if (on && q[0] === 'original' && what.copied === null) {
+        if (q[0] === 'original' && ROW_WHY[what.original_why]) side = ROW_WHY[what.original_why];
+        else if (on && q[0] === 'original' && what.copied === null) {
           side = what.original_why === 'too_big_to_level' ? 'Too big to level — turn off Reduce loud sounds' : 'Plays as Automatic on this TV';
         }
         return [q[1], side, on, function () { if (!on && steers) start({ kind: 'quality', quality: q[0] }); }];

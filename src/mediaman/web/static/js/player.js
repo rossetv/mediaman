@@ -202,6 +202,7 @@
     quiet: 'It’s back, but hasn’t said what it plays. If it does within 10 minutes, it carries on by itself.',
   };
   var NOTE_QUALITY = 'Original sends the picture as it is where the TV can play it, else converts it. Converted is smoother on weak Wi-Fi, up to 1080p. Changing quality restarts the picture where you are.';
+  var NOTE_STORED = 'Original plays the file as stored, so the server does no conversion.';
   var NOTE_NO_ORIGINAL = 'Original isn’t available for this file.';
   /* Why the server offers no Original, by what it said, where it said. */
   var NOTES_WHY = {
@@ -213,6 +214,16 @@
     subtitle_unreadable: 'These subtitles can’t be shown over the original picture. Turn them off for Original.',
     plex_converts: 'Plex converts this file, so Original isn’t available.',
   };
+  /* What the Original row says, by what the server said of it, where this browser cannot show its picture. */
+  var ROW_WHY = {
+    dolby_vision: 'Dolby Vision 5 · this browser can’t show it',
+    browser_cannot_play: 'This browser can’t show its picture',
+  };
+  /* The row's reason for a file nothing can play. */
+  var CANNOT_ROW = { unplayable_dolby_vision_5: 'dolby_vision' };
+  /* Why a start was not the original, where the person has it in their own hands: nothing fell back. */
+  var KEPT_WHY = { too_big_to_level: 1, image_subtitles: 1, subtitle_unreadable: 1, no_details: 1 };
+  var NOTE_NEITHER = 'The original didn’t play here, and neither did a converted copy.';
   /* What the quality menu says where no start of the title can play, by what the server said. */
   var NOTES_CANNOT = {
     unplayable_dolby_vision_5: 'Its Dolby Vision picture can’t play in this browser, and Plex can’t convert it.',
@@ -245,9 +256,8 @@
     not_set_up: { text: "Plex isn't set up yet.", retry: false },
     too_many_streams: { text: 'You have too many videos playing. Close one and try again.', retry: true },
     rate_limited: { text: 'Too many tries. Wait a moment and try again.', retry: true },
-    unplayable: { text: "This file can't play here. Plex can't play this file.", retry: false },
-    /* Said as a card that offers another copy. */
-    unplayable_dolby_vision_5: { text: "This file can't play here", retry: false, copy: true },
+    /* Said by the card of another copy, for whatever the cause. */
+    unplayable: { retry: false },
   };
   /* Only a fault of the server's or of its answer is worth one more try. */
   var RETRY_STATUS = { 0: 1, 500: 1, 502: 1, 504: 1 };
@@ -478,8 +488,11 @@
   var streamChoice;          // those of the stream now loading or playing
   var playing;               // the quality the server says that stream has
   var streamPlayed;
+  var measured;              // whether a segment of the stream now loading came, so hls.js has measured the line
   var originalPlayed;
   var swapNotice;            // toast to show once the stream that takes over plays
+  var swapInfo = false;      // whether that toast only tells, where it is not an error
+  var leftSaid = false;      // whether this play was said to have left the original already
   var rolling;               // playback has moved since the last start, seek or stall
   var autoTop;               // the best quality Automatic may step up to
   var stalls;
@@ -525,6 +538,7 @@
     streamPlayed = false;
     originalPlayed = false;
     swapNotice = null;
+    leftSaid = false;
     stopRolling();
     autoTop = null;
     stalls = 0;
@@ -613,6 +627,11 @@
   function asked() { return override || wants(); }
   /* The choice as it plays: an Original the title is not offered in plays as Automatic. */
   function wants() { return quality === 'original' && offered === false ? 'auto' : quality; }
+  /* Whether this play adapts to the connection as Automatic does: the choice is Automatic, or an
+     Original that was refused or left for this play, which is not the choice stored. */
+  function adapts() {
+    return wants() === 'auto' || quality === 'original' && playing !== 'original' && !!(override || originalWhy);
+  }
   function isNew() { return good.quality !== quality || good.override !== override; }
   function mayRevert() { return isNew() && reverts < MAX_REVERTS; }
 
@@ -640,6 +659,11 @@
   /* A row in one line: "1080p · 8 Mbps". */
   function rowText(row) { return row.label + (row.detail ? ' · ' + row.detail : ''); }
 
+  /* Whether the Original listed is what plays as it is: nothing says it is converted or failed here. */
+  function playsAsStored() {
+    return !cannotWhy && !originalWhy && !leftSaid && offered !== false && rows.some(function (r) { return r.kind === 'original'; });
+  }
+
   function buildQualityMenu() {
     var hadFocus = els.qualityMenu.contains(document.activeElement);
     els.qualityMenu.textContent = '';
@@ -647,15 +671,27 @@
     var list = addList(els.qualityMenu);
     list.setAttribute('role', 'group');
     list.setAttribute('aria-label', 'Quality');
-    // Nothing can play it, so no choice here could.
-    if (!cannotWhy) rows.forEach(function (row) {
+    rows.forEach(function (row) {
+      var why = row.kind === 'original' && ROW_WHY[cannotWhy ? CANNOT_ROW[cannotWhy] : originalWhy];
+      // Nothing can play it, so no choice here could: only the Original row stays, for why.
+      if (cannotWhy && !why) return;
       var btn = menuRow(row.label, row.detail);
-      btn.setAttribute('data-quality', row.id);
+      if (cannotWhy) btn.setAttribute('aria-disabled', 'true');
+      else btn.setAttribute('data-quality', row.id);
+      var direct = row.kind === 'original' && playsAsStored() && row.height;
+      if (why || direct) {
+        btn.classList.add('player-menu-item--two');
+        addSpan(btn.querySelector('.player-menu-main'), why ? 'player-menu-why' : 'player-menu-sub',
+          why || 'Direct Play · ' + (row.height >= 2160 ? '4K' : row.height >= 720 ? row.height + 'p' : 'SD') +
+            (row.picture ? ' ' + row.picture : '') + ' · no conversion');
+      }
       list.appendChild(btn);
     });
     if (cannotWhy) addNote(els.qualityMenu, NOTES_CANNOT[cannotWhy] || NOTES_CANNOT.unplayable);
     else if (away) addNote(els.qualityMenu, NOTE_QUALITY);
     else if (rows.length && !rows.some(function (r) { return r.kind === 'original'; })) addNote(els.qualityMenu, NOTES_WHY[originalWhy] || NOTE_NO_ORIGINAL);
+    else if (KEPT_WHY[originalWhy] && NOTES_WHY[originalWhy]) addNote(els.qualityMenu, NOTES_WHY[originalWhy]);
+    else if (playsAsStored()) addNote(els.qualityMenu, NOTE_STORED);
     if (showHref) addAutoplayRow();
     showQuality();
     fadeEnds(list);
@@ -776,6 +812,7 @@
     }
     reverts = 0;
     swapNotice = null;
+    leftSaid = false;
     override = null;
     stalls = 0;
     stopWatching();
@@ -803,6 +840,7 @@
       var stays = good.quality === 'original' && good.override || good.quality;
       var row = findRow(stays) || rowFor(good.override || good.quality);
       swapNotice = "Couldn't change the quality." + (row ? ' Staying on ' + rowText(row) + '.' : '');
+      swapInfo = false;
       setQuality(good.quality);
     } else {
       /* A step of Automatic's own that failed is not tried again soon. */
@@ -811,14 +849,50 @@
     override = good.override;
   }
 
-  /* This browser cannot play the source as it is: the best conversion can. */
+  /* What Automatic would start on: its own first pick, or lower where the connection measured slower. */
+  function fallbackRow() {
+    var converts = convertRows();
+    var top = rowFor('auto');
+    // Before a segment loads hls.js only reports its starting guess.
+    var kbps = (hls && measured && hls.bandwidthEstimate || 0) / 1000;
+    if (!top || !kbps) return top;
+    var fits = converts.filter(function (r) { return r.bitrate_kbps <= kbps * 0.8; })[0] || converts[converts.length - 1];
+    return converts.indexOf(fits) > converts.indexOf(top) ? fits : top;
+  }
+
+  /* The original did not play here: say so once the converted stream plays. Only for this play. */
+  function saySwapped(label) {
+    leftSaid = true;
+    swapNotice = 'Original didn’t play on this browser — playing ' + label;
+    swapInfo = true;
+    // Its row no longer says it plays as stored.
+    buildQualityMenu();
+  }
+
+  /* This browser cannot play the source as it is: what Automatic would choose can. */
   function leaveOriginal() {
-    var row = convertRows()[0];
+    var row = fallbackRow();
     if (!row) { fail(); return; }
     override = row.id;
+    autoTop = row.id;
     if (good.quality === 'original' && !good.override) good = choice();
-    swapNotice = "The original can't play here. Playing " + rowText(row) + ' instead.';
+    saySwapped(row.label);
+    // The converted stream gets a restart of its own before another copy is offered.
+    fatalRestartUsed = false;
     restartStream(true);
+  }
+
+  /* The server answered a start of the original with a converted stream. */
+  function keepServerFallback(data) {
+    var row = (data.qualities || []).filter(function (r) { return r.id === playing; })[0];
+    saySwapped(row ? row.label : playing);
+    // Listed, the original is asked for again at each restart: this play stays on what plays.
+    if ((data.qualities || []).some(function (r) { return r.kind === 'original'; })) {
+      override = playing;
+      autoTop = playing;
+      if (good.quality === 'original' && !good.override) good = choice();
+      streamChoice = choice();
+    }
   }
 
   /* What the server's answer to a start says about the qualities. */
@@ -833,8 +907,11 @@
       // Offered after it failed here, it plays only once picked.
       offered = !originalFailed && (data.qualities || []).some(function (r) { return r.kind === 'original'; });
       originalWhy = data.original_why || null;
+      if (quality === 'original' && !override && playing !== 'original' && originalWhy && !KEPT_WHY[originalWhy] && !leftSaid) {
+        keepServerFallback(data);
+      }
     }
-    if (asked() === 'auto' && wants() === 'auto') autoTop = playing;
+    if (!override && adapts()) autoTop = playing;
     var changed = data.qualities && data.qualities.length &&
       (JSON.stringify(data.qualities) !== JSON.stringify(rows) || why !== originalWhy);
     if (changed) rows = data.qualities;
@@ -874,7 +951,7 @@
     if (noneSince !== null) noneSince = Date.now();
     stalled = true;
     if (lost || noneSince !== null) return;
-    if (wants() !== 'auto' || !countSlow()) watchWait();
+    if (!stepsDown() || !countSlow()) watchWait();
   }
 
   /* While the picture waits it is looked at every so often: a connection may be slow, or drop
@@ -897,6 +974,9 @@
       if (waits()) loseLoads(h, 'segment');
     });
   }
+
+  /* Whether a slow connection moves what plays: Automatic's own step, or an original, which a conversion replaces. */
+  function stepsDown() { return adapts() || playing === 'original'; }
 
   /* Whether this sign of a slow connection, with the last, made for a step down. */
   function countSlow() {
@@ -921,7 +1001,13 @@
   /* One step, or further where the connection measured slower than that. One
      that has played nothing has measured nothing: half of what is left. */
   function stepDown() {
-    if (away || wants() !== 'auto' || starting || !streamId || airplayed()) return false;
+    if (away || !stepsDown() || starting || !streamId || airplayed()) return false;
+    // An original that cannot keep up is left for what Automatic would choose.
+    if (playing === 'original') {
+      if (!convertRows().length) return false;
+      leaveOriginal();
+      return true;
+    }
     var lower = lowerRows();
     if (!lower.length) return false;
     if (playedS - steppedUpAt <= UP_TRIAL_S) upAfter = Math.min(upAfter * 2, UP_AFTER_MAX_S);
@@ -934,7 +1020,7 @@
   }
 
   function maybeStepUp() {
-    if (away || wants() !== 'auto' || !autoTop || starting || swapping || menuOpen() || airplayed()) return;
+    if (away || !adapts() || !autoTop || starting || swapping || menuOpen() || airplayed()) return;
     if (playedS - Math.max(steppedAt, stalledAt) < upAfter) return;
     if (duration() - video.currentTime < UP_LEFT_S) return;
     var converts = convertRows();
@@ -1037,6 +1123,7 @@
      frame stays under a message that the video can go on from. */
   var tryAgain = null;
   function showMessage(text, again, card) {
+    closeCopy();
     tryAgain = again;
     swapping = false;
     if (again !== tryLost && again !== playHere) releaseFrame();
@@ -1046,8 +1133,10 @@
     setLoading(false);
     hideWait();
     els.messageText.textContent = text;
+    // The card of another copy has its own words.
+    els.messageText.hidden = !!(card && card.copy);
     els.retry.hidden = !again || !!card;
-    els.messageLine.hidden = !card;
+    els.messageLine.hidden = !card || !!card.copy;
     els.messageLine.textContent = card ? card.line : '';
     /* A card that asks something is read to its end. */
     els.messageLine.classList.toggle('player-card-line--full', !!card);
@@ -1058,7 +1147,7 @@
       els.messageLine.appendChild(note);
     }
     els.messageBack.hidden = els.retry.parentNode.hidden = !!card;
-    els.messageActs.hidden = !card;
+    els.messageActs.hidden = !card || !!card.copy;
     els.messageActs.textContent = '';
     if (card) card.acts.forEach(addAct);
     els.retry.textContent = again === playHere || again === playAnyway ? 'Play here' : 'Try again';
@@ -1072,65 +1161,26 @@
     (card ? els.message : again ? els.retry : els.messageBack).focus();
   }
 
-  /* A Dolby Vision Profile 5 file: another copy is offered, or said to be on its way already.
-     *again* starts the title again, where the copy turns out to play. */
-  var copyOut = null;        // what asking for another copy last came to
-  var copyPlayAgain = null;
-  function offerCopy(again) {
-    var key = item.rating_key;
-    copyOut = null;
-    copyPlayAgain = again;
-    MM.anotherCopy.state(key).then(function (was) {
-      if (item.rating_key !== key) return;
-      showCopy(was.coming ? MM.anotherCopy.COMING : null, was.tried);
+  /* A file that cannot play here: the card of another copy, which offers it, or shows the steps of
+     the swap and what it came to, and asks the server as it goes. *again* starts the title
+     again, where the new copy is in. */
+  var copyCard = null;
+  function closeCopy() {
+    if (copyCard) copyCard.close();
+    copyCard = null;
+  }
+  function showCopy(reason, again) {
+    // The message is the card's frame, so that it is a message to every part of the player.
+    showMessage('', null, { copy: true, line: '', acts: [] });
+    copyCard = MM.anotherCopy.open(els.message, {
+      key: item.rating_key,
+      reason: reason,
+      bare: true,
+      failed: true,
+      onBack: goBack,
+      onPlay: function () { copyCard = null; again(); },
     });
   }
-
-  /* The card of another copy: offered, as a retry where one asked for never came, or what asking
-     for it came to. */
-  function showCopy(out, tried) {
-    copyOut = out;
-    if (out && out.playAgain) {
-      showMessage(out.title, null, { line: out.line, acts: [['Try playing again', function () { copyPlayAgain(); }], ['Back', goBack]] });
-    } else if (out && out.coming) {
-      showMessage(out.title, null, { line: out.line, acts: [['Open Downloads', openDownloads], ['Back', goBack]] });
-    } else if (!out || out.retry) {
-      showMessage(out ? out.title : START_ERRORS.unplayable_dolby_vision_5.text, null, {
-        line: out ? out.line : MM.anotherCopy.why('in this browser'),
-        note: out ? '' : MM.anotherCopy.NOTE,
-        acts: [[out || tried ? 'Try again' : 'Get another copy', askCopy], ['Back', goBack]],
-      });
-    } else {
-      showMessage(out.title, null, { line: out.line, acts: [['Back', goBack]] });
-    }
-  }
-
-  function askCopy(e) {
-    var key = item.rating_key;
-    var btn = e && e.currentTarget;
-    var label = btn && btn.textContent;
-    function restore() {
-      if (!btn) return;
-      btn.disabled = false;
-      btn.textContent = label;
-      btn.style.minWidth = '';
-    }
-    // The copy deleted already, asking again only asks for the new one: there is nothing to ask.
-    MM.anotherCopy.ask(key, item.title, function () {
-      if (!btn) return;
-      btn.style.minWidth = btn.offsetWidth + 'px';
-      // The card holds the focus while its button cannot.
-      els.message.focus();
-      btn.disabled = true;
-      btn.textContent = 'Asking…';
-    }, { deleted: !!(copyOut && copyOut.deleted), waits: restore }).then(function (out) {
-      if (out && item.rating_key === key) { showCopy(out); return; }
-      restore();
-      if (btn && btn.isConnected) btn.focus();
-    });
-  }
-
-  function openDownloads() { window.location.href = MM.anotherCopy.DOWNLOADS; }
 
   /* A choice of a message's, as [what it says, what it does]; the first stands out. */
   function addAct(act, n) {
@@ -1150,6 +1200,7 @@
 
   function hideMessage() {
     els.play.disabled = false;
+    closeCopy();
     if (!shown(els.message)) return;
     if (els.message.contains(document.activeElement)) focusControls();
     leave(els.message);
@@ -1616,10 +1667,13 @@
               tracks.subtitle = failed.before.subtitle;
             }
             swapNotice = MM.tracks.said(failed.what, trackState(), true);
+            swapInfo = false;
             chooser.changing(false);
             return putBack(failed).then(function () { return attempt(tries); });
           }
-          var known = err && START_ERRORS[err.error];
+          /* A file Plex cannot play, for whatever cause, is told from the rest. */
+          var cannot = /^unplayable/.test(code || '');
+          var known = err && (START_ERRORS[err.error] || (cannot && START_ERRORS.unplayable));
           if (status === 422 && !known && quality !== 'auto' && !hasPlayed) {
             /* A saved choice the server does not know. It stays saved. */
             quality = 'auto';
@@ -1634,12 +1688,11 @@
           }
           starting = false;
           queuedPick = null;
-          if (/^unplayable/.test(code || '')) {
+          if (cannot) {
             cannotWhy = code;
             buildQualityMenu();
-          }
-          if (known && known.copy) offerCopy(retry);
-          else showMessage(known ? known.text : MSG_FAILED, known && !known.retry ? null : retry);
+            showCopy(NOTES_CANNOT[code] || NOTES_CANNOT.unplayable, retry);
+          } else showMessage(known ? known.text : MSG_FAILED, known && !known.retry ? null : retry);
         });
     }
     return attempt(0);
@@ -1744,6 +1797,7 @@
   function attach(playlist, pos) {
     destroyHls();
     playlistUrl = playlist;
+    measured = false;
     var h = new Hls({
       enableWorker: false,
       startPosition: pos,
@@ -1776,6 +1830,7 @@
     });
     h.on(Hls.Events.FRAG_LOADED, function () {
       if (h !== hls) return;
+      measured = true;
       failsInRow = 0;
       bytesAt = Date.now();
       taken();
@@ -1958,7 +2013,7 @@
       ifReached(function () {
         if (h !== hls) return;
         /* Also how a connection too slow to start at all shows. */
-        if (wants() === 'auto' && data.details === Hls.ErrorDetails.FRAG_LOAD_TIMEOUT && countSlow()) return;
+        if (stepsDown() && data.details === Hls.ErrorDetails.FRAG_LOAD_TIMEOUT && countSlow()) return;
         if (data.fatal) fatalError(data);
       }, function () {
         if (h === hls) loseLoads(h, data.details);
@@ -1985,7 +2040,7 @@
       return;
     }
     /* Nothing above can play where the lowest step of Automatic's could not. */
-    var lost = wants() === 'auto' && !streamPlayed && !lowerRows().length;
+    var lost = adapts() && !streamPlayed && !lowerRows().length;
     if (mayRevert() && !lost) {
       revertQuality();
       restartStream(true);
@@ -2004,6 +2059,12 @@
       return;
     }
     if (playing === 'original') { leaveOriginal(); return; }
+    // The original was left for a converted stream that never played and was not just too slow: another copy is the way on.
+    if (leftSaid && !streamPlayed && !/TimeOut$/.test(data.details || '')) {
+      release();
+      showCopy(NOTE_NEITHER, retry);
+      return;
+    }
     fail();
   }
 
@@ -2410,7 +2471,9 @@
       unstopped.forEach(function (old) { if (old.key === item.rating_key) old.body = null; });
     }
     if (swapNotice) {
-      if (window.UIFeedback) window.UIFeedback.error(swapNotice);
+      var said = window.UIFeedback && window.UIFeedback.toast(swapNotice, { variant: swapInfo ? 'info' : 'error' });
+      // A notice that only tells stands over the controls, where the picture is not covered.
+      if (said && swapInfo) said.classList.add('player-notice');
       swapNotice = null;
     }
     if (trackNotice) {

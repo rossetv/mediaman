@@ -272,7 +272,7 @@ def _may_play_original(
     return manager.copies_video(item.rating_key, f"{media.part_id}:{media.part_size}", username)
 
 
-def _original_why(
+def original_why_for(
     manager: StreamManager,
     item: PlexItem,
     username: str,
@@ -282,8 +282,8 @@ def _original_why(
     unburned: bool,
     burned_why: str,
 ) -> str:
-    """Why *item*'s original is not offered to *username*, as a code the player words;
-    *unburned* is whether it would be, were no subtitle burned in, and *burned_why* why one is."""
+    """Why *item*'s original does not play for *username*, as a code the player words;
+    *unburned* is whether it would, were no subtitle burned in, and *burned_why* why one is."""
     media = item.media
     if media is None or not media.bitrate_kbps:
         return "no_details"
@@ -502,13 +502,16 @@ def _start(
         original = could and not pick.burn
         copy = could_copy if not pick.burn and not original else None
         failed = could_fail if not pick.burn and not original and copy is None else None
-        rows = quality_rows(item, original=original or copy is not None or failed is not None)
+        rows = quality_rows(item)
         playable = rows if original or copy is not None else without_original(rows)
-        # Said so that the person knows how to have it.
+        # Said so that the person knows how to have it; a sort the browser kept as failing is
+        # also said by ``original_failed``, and was learned from a picture it could not play.
         original_why = (
             None
-            if any(r["kind"] == ORIGINAL for r in rows)
-            else _original_why(
+            if original or copy is not None
+            else "browser_cannot_play"
+            if failed is not None
+            else original_why_for(
                 manager,
                 item,
                 username,
@@ -568,7 +571,7 @@ def _start(
         playing = manager.peek(stream_id, username)
         loud = playing.loud
         if playing.quality != quality:
-            quality, rows = playing.quality, without_original(rows)
+            quality = playing.quality
             original_why = "start_failed"
     # Of an original sent as the browser said it decodes: what sort of video it is.
     copied = copy.kind if copy is not None and quality == ORIGINAL else None

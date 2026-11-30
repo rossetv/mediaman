@@ -35,8 +35,9 @@ this module path.  Each name is re-exported below.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, cast
+from urllib.parse import urlencode
 
 import requests
 
@@ -62,6 +63,8 @@ logger = logging.getLogger(__name__)
 
 # The first version of each that honours ``skipRedownload``, by the client's kind.
 _SKIPS_REDOWNLOAD_FROM = {"series": (4,), "movie": (4, 7, 2)}
+#: Tries a tag write gets before its failure is raised.
+_TAG_TRIES = 3
 #: An interactive search waits on the slowest indexer, which the service gives a minute.
 _RELEASE_SEARCH_TIMEOUT: tuple[float, float] = (5.0, 90.0)
 
@@ -222,3 +225,131 @@ class ArrClient(
     def grab_release(self, guid: str, indexer_id: int) -> None:
         """Have the service download a release ``find_releases`` gave, by its guid."""
         self._post("/api/v3/release", {"guid": guid, "indexerId": indexer_id})
+
+    def get_command(self, command_id: int) -> dict[str, Any]:
+        """The state of a command ``send_command`` or a manual import started, by its id: its
+        ``status`` is queued, started, completed, failed, aborted or cancelled."""
+        data = self._get(f"/api/v3/command/{int(command_id)}")
+        if not isinstance(data, dict):
+            raise ArrUpstreamError(f"Arr returned no command for id {command_id}")
+        return data
+
+    def get_commands(self) -> list[dict[str, Any]]:
+        """The commands the service has queued, running, or ended in the last few minutes,
+        each with its ``name``, ``status`` and the ``body`` it was sent with."""
+        return self._get_list("/api/v3/command")
+
+    def get_disk_space(self) -> list[dict[str, Any]]:
+        """Each disk the service knows, with its ``path``, ``freeSpace`` and ``totalSpace`` in bytes."""
+        return self._get_list("/api/v3/diskspace")
+
+    def free_space_at(self, path: str) -> int | None:
+        """Bytes free on the disk holding *path*, the deepest mount the service lists above it;
+        None when it lists none of them."""
+        best: tuple[int, int] | None = None
+        for disk in self.get_disk_space():
+            mount = str(disk.get("path") or "").rstrip("/")
+            free = disk.get("freeSpace")
+            if not isinstance(free, int) or not (path == mount or path.startswith(mount + "/")):
+                continue
+            if best is None or len(mount) > best[0]:
+                best = (len(mount), free)
+        return best[1] if best else None
+
+    def manual_import_candidates(
+        self, *, download_id: str | None = None, folder: str | None = None
+    ) -> list[dict[str, Any]]:
+        """The files the service would import from a finished download (``download_id``) or a
+        ``folder``, each with what it matched and why it ``rejections`` them; the items are what
+        ``run_manual_import`` takes once the caller has settled the match."""
+        if (download_id is None) == (folder is None):
+            raise ValueError("give a download_id or a folder, not both and not neither")
+        query = urlencode({"downloadId": download_id} if download_id else {"folder": folder})
+        return self._get_list(f"/api/v3/manualimport?{query}")
+
+    def run_manual_import(
+        self, files: Sequence[Mapping[str, Any]], *, import_mode: str = "move"
+    ) -> dict[str, Any]:
+        """Import *files* by hand, which skips the "not an upgrade" rejection an automatic import
+        makes. Runs in the background: the command that came back, for ``get_command``."""
+        data = self._post(
+            "/api/v3/command",
+            {"name": "ManualImport", "files": list(files), "importMode": import_mode},
+        )
+        if not isinstance(data, dict):
+            raise ArrUpstreamError("Arr returned no command for the manual import")
+        return data
+
+    def find_or_create_tag(self, label: str) -> int:
+        """The id of the tag called *label*, made when there is none. The service keeps labels
+        in lower case."""
+        wanted = label.strip().lower()
+        if not wanted:
+            raise ValueError("a tag needs a label")
+        for tag in self._get_list("/api/v3/tag"):
+            if str(tag.get("label", "")).lower() == wanted and isinstance(tag.get("id"), int):
+                return int(tag["id"])
+        made = self._post("/api/v3/tag", {"label": wanted})
+        tag_id = made.get("id") if isinstance(made, dict) else None
+        if not isinstance(tag_id, int):
+            raise ArrUpstreamError(f"Arr made no tag for {wanted!r}")
+        return tag_id
+
+    def _add_tag(
+        self, *, read: Callable[[], Mapping[str, Any]], put_url: str, tag_id: int, what: str
+    ) -> None:
+        """Put the record *read* gives back whole with *tag_id* added; one it has is no change.
+        A put that fails is tried again from a fresh read, up to ``_TAG_TRIES`` times."""
+        for attempt in range(1, _TAG_TRIES + 1):
+            record = dict(read())
+            tags = record.get("tags") or []
+            if tag_id in tags:
+                return
+            record["tags"] = [*tags, tag_id]
+            try:
+                self._put(put_url, record)
+                return
+            except (SafeHTTPError, requests.RequestException, ValueError):
+                if attempt == _TAG_TRIES:
+                    raise
+                logger.warning(
+                    "Tagging %s with tag %d failed (try %d of %d); reading it again",
+                    what,
+                    tag_id,
+                    attempt,
+                    _TAG_TRIES,
+                )
+
+    def _refuse_terms_for_tag(
+        self, tag_id: int, terms: Sequence[str], retired: Sequence[str] = ()
+    ) -> None:
+        """Have a release profile of the tag's own refuse releases named with any of *terms*,
+        and no longer with *retired*, terms an earlier build put there; run again it changes
+        only what is missing or retired. Older builds keep the terms as one comma-separated
+        string, which is kept as a string."""
+        gone = {t.lower() for t in retired}
+        for profile in self._get_list("/api/v3/releaseprofile"):
+            if profile.get("tags") != [tag_id]:
+                continue
+            raw = profile.get("ignored") or []
+            had = [t.strip() for t in raw.split(",")] if isinstance(raw, str) else list(raw)
+            had = [t for t in had if t]
+            have = [t for t in had if t.lower() not in gone]
+            seen = {t.lower() for t in have}
+            missing = [t for t in terms if t.lower() not in seen]
+            if missing or have != had:
+                merged = [*have, *missing]
+                profile["ignored"] = ",".join(merged) if isinstance(raw, str) else merged
+                self._put(f"/api/v3/releaseprofile/{profile['id']}", profile)
+            return
+        self._post(
+            "/api/v3/releaseprofile",
+            {
+                "name": f"mediaman refused terms (tag {tag_id})",
+                "enabled": True,
+                "required": [],
+                "ignored": list(terms),
+                "indexerId": 0,
+                "tags": [tag_id],
+            },
+        )

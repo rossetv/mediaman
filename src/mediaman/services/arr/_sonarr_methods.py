@@ -499,6 +499,26 @@ class _SonarrMixin:
             return
         change.left_on = stays_on
 
+    def add_series_tag(self, series_id: int, tag_id: int) -> None:
+        """Add a tag to a series, leaving all else on it as it is; one it has is no change."""
+        self._require_series("add_series_tag")  # type: ignore[attr-defined]
+        with self._series_step(series_id):
+            self._add_tag(  # type: ignore[attr-defined]
+                read=lambda: self.get_series_by_id(series_id),
+                put_url=f"/api/v3/series/{series_id}",
+                tag_id=tag_id,
+                what=f"Sonarr series {series_id}",
+            )
+
+    def refuse_terms_for_series_tag(
+        self, tag_id: int, terms: Sequence[str], retired: Sequence[str] = ()
+    ) -> None:
+        """Make Sonarr refuse releases named with any of *terms* for what carries the tag, in a
+        release profile of its own for the tag, and no longer with *retired*; run again it
+        changes only what is missing or retired."""
+        self._require_series("refuse_terms_for_series_tag")  # type: ignore[attr-defined]
+        self._refuse_terms_for_tag(tag_id, terms, retired)  # type: ignore[attr-defined]
+
     def search_series(self, series_id: int) -> None:
         self._require_series("search_series")  # type: ignore[attr-defined]
         self._post("/api/v3/command", {"name": "SeriesSearch", "seriesId": series_id})  # type: ignore[attr-defined]
