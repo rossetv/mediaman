@@ -38,7 +38,6 @@ LOGIN = "_login.css"
 SHARE = "_share.css"
 DL_PAGE = "_download_page.css"
 GRID = "_watch_grid.css"
-DL_GRID = "_watch_dlgrid.css"
 EPISODES = ".share-eps .dl-hero-episodes"
 NO_BLUR = "@supports not"
 WHITE = (255.0, 255.0, 255.0)
@@ -612,7 +611,7 @@ def test_no_word_or_tick_in_the_side_panels_is_in_the_blue_kept_for_fills_and_ri
 
 @pytest.mark.parametrize(
     "sheet",
-    [KEEP, "_watch_browse.css", "_watch_dlgrid.css", "_watch_grid.css", "_watch_detail.css"],
+    [KEEP, "_watch_browse.css", "_watch_grid.css", "_watch_detail.css"],
 )
 def test_no_word_or_tick_inside_the_keep_menu_is_in_the_blue_kept_for_fills_and_rings(
     sheet: str,
@@ -1102,7 +1101,6 @@ def test_the_sign_in_card_s_red_and_amber_words_hold_on_their_tints_over_a_white
         (".login-card", LOGIN),
         (EPISODES, DL_PAGE),
         (".watch-all__head", GRID),
-        (".dlg__head", DL_GRID),
     ],
 )
 def test_rings_on_glass_take_the_lifted_blue_and_keep_3_to_1_over_a_white_page(
@@ -1202,7 +1200,7 @@ def test_the_trailer_fades_the_bar_s_parts_and_not_the_bar_that_holds_their_glas
 
 @pytest.mark.parametrize(
     ("head", "sheet"),
-    [(".dlg__head", DL_GRID), (".watch-all__head", GRID)],
+    [(".watch-all__head", GRID)],
 )
 def test_a_grid_s_sticky_head_is_glass_with_its_words_lifted_for_it(head: str, sheet: str) -> None:
     glass = style(head.replace("__head", "__glass"), sheet)
@@ -1224,7 +1222,6 @@ HEAD_CONTROLS = [
         (":hover", '[aria-expanded="true"]', ':not([aria-disabled="true"]):active'),
     ),
     (".watch-all__head", GRID, GRID, ".watch-all__back", (":hover", ":active")),
-    (".dlg__head", DL_GRID, DL_GRID, ".dlg__back", (":hover", ":active")),
 ]
 
 
@@ -1251,9 +1248,7 @@ def test_a_lit_control_on_a_grid_s_head_shows_lighter_than_at_rest_with_words_th
         assert contrast(words, under) >= 4.5, (control + state, round(contrast(words, under), 2))
 
 
-@pytest.mark.parametrize(
-    ("glass", "sheet"), [(".watch-all__glass", GRID), (".dlg__glass", DL_GRID)]
-)
+@pytest.mark.parametrize(("glass", "sheet"), [(".watch-all__glass", GRID)])
 def test_in_forced_colours_a_grid_s_head_is_always_a_boxed_surface(glass: str, sheet: str) -> None:
     forced = style(glass, sheet, "(forced-colors: active)")
     assert forced["opacity"] == "1" and forced["border-bottom-color"] == "CanvasText", forced

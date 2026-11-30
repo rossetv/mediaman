@@ -126,10 +126,10 @@ def minutes_left(seconds: float) -> int:
 
 
 def time_left(minutes: int) -> str:
-    """*minutes* left as mediaman says it everywhere: "under a minute left", "20 min left",
+    """*minutes* left as mediaman says it everywhere: "<1m left", "20 min left",
     "1 h left", "1 h 5 min left"."""
     if minutes < 1:
-        return "under a minute left"
+        return "<1m left"
     if minutes < 60:
         return f"{minutes} min left"
     hours, rest = divmod(minutes, 60)

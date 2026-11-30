@@ -3,8 +3,7 @@
  * fills with colour as its title comes in; one that is done says so for a
  * minute, then its poster goes to the front of Recently added. With nothing
  * of theirs downloading the row is not there; while downloads cannot be read it
- * stays as one slim card that opens Downloading. Its heading opens it too
- * (watch/dlgrid.js).
+ * stays as one slim card that opens Downloading. Its heading opens it too.
  * Needs downloading.js, watch/core.js and watch/rows-load.js.
  */
 (function () {
@@ -63,9 +62,9 @@
 
   /* ── What a card says ── */
 
-  /* As the server words it, and every card: "under a minute left", "20 min left", "1 h 5 min left". */
+  /* As the server words it, and every card: "<1m left", "20 min left", "1 h 5 min left". */
   function left(minutes) {
-    if (minutes < 1) return 'under a minute left';
+    if (minutes < 1) return '<1m left';
     if (minutes < 60) return minutes + ' min left';
     return Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + minutes % 60 + ' min' : '') + ' left';
   }
@@ -443,12 +442,6 @@
     if (calm) setText(calm.querySelector('.dw__line'), soon ? soon + ' coming soon' : '');
   }
 
-  function hearAll(data) {
-    if (!data || !Array.isArray(data.upcoming)) return;
-    soon = data.upcoming.length;
-    tellSoon();
-  }
-
   function say(titles) {
     if (!titles.length) return;
     var end = titles.length > 1 ? ' and ' + titles[titles.length - 1] + ' are' : ' is';
@@ -663,8 +656,7 @@
       return node;
     },
     paint: paint,
-    items: function () { return last ? last.items : []; },
-    hearAll: hearAll
+    items: function () { return last ? last.items : []; }
   };
   window.MM.downloading.subscribe(draw);
   starting = false;
