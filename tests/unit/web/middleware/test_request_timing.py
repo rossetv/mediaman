@@ -79,7 +79,11 @@ def test_a_token_in_the_address_never_reaches_the_log(client, caplog, taking):
 
 
 @pytest.mark.parametrize(
-    ("method", "path"), [("POST", "/api/tv/device/poll"), ("GET", "/static/app.css")]
+    ("method", "path"),
+    [
+        ("POST", "/api/tv/device/poll"),
+        ("GET", "/static/app.css"),
+    ],
 )
 @pytest.mark.parametrize(("seconds", "level"), [(0.05, logging.DEBUG), (1.5, logging.INFO)])
 def test_a_routine_request_is_logged_quietly_unless_it_is_slow(
@@ -90,6 +94,27 @@ def test_a_routine_request_is_logged_quietly_unless_it_is_slow(
     client.request(method, path)
 
     assert [lvl for lvl, _ in _lines(caplog)] == [level]
+
+
+@pytest.mark.parametrize("break_", ["%0A", "%0D", "%0D%0A"])
+def test_a_line_break_in_the_address_cannot_forge_a_log_line(client, caplog, taking, break_):
+    taking(0.01)
+
+    client.get(f"/watch{break_}GET /forged 200 1ms")
+
+    ((_level, line),) = _lines(caplog)
+    assert "\n" not in line and "\r" not in line
+    assert line.startswith("GET /watch")
+
+
+def test_a_token_under_an_encoded_spelling_of_the_address_is_masked(client, caplog, taking):
+    taking(0.01)
+
+    response = client.get("/%6Beep/k3eps3cr3tt0k3n0123")
+
+    assert response.status_code == 200
+    ((_level, line),) = _lines(caplog)
+    assert "k3eps3cr3tt0k3n0123" not in line
 
 
 def test_a_request_that_fails_is_logged_as_a_server_error(client, caplog, taking):
