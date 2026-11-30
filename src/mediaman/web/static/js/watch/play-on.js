@@ -522,6 +522,8 @@
             asked_s: (now() - began) / 1000,
           };
           if (what.subtitle) body.subtitle = what.subtitle;
+          /* A Chromecast shows a text subtitle as a track of its own; AirPlay plays the stream only. */
+          if (way.id === 'cast') body.text_tracks = true;
           return MM.api.post(CAST_URL, body).then(function (data) {
             streamId = data.stream_id;
             return { at: at, data: data };
@@ -548,6 +550,9 @@
           return {
             stream_id: data.stream_id, url: global.location.origin + data.url, expires_in_s: data.expires_in_s, position_s: place,
             duration_s: data.duration_s, paused: false, title: about,
+            quality: data.quality, audio: data.audio, subtitle: data.subtitle, subtitle_vtt: data.subtitle_vtt,
+            subtitle_tracks: data.subtitle_tracks, text_subtitles: data.text_subtitles,
+            text_subtitles_windowed: data.text_subtitles_windowed,
           };
         }).catch(function (err) {
           endStream();
