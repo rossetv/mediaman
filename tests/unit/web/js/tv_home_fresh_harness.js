@@ -1,0 +1,160 @@
+// Home's pictures and its rows read again, in tv_harness.js's fake TV: the order its first pictures
+// are asked for, the hero's picture decoded before it shows, its neighbours' fetched ahead, and
+// Home read again while it is open. Usage: node --expose-internals tv_home_fresh_harness.js <scenario>
+'use strict';
+const { tv, ready, film } = require('./tv_harness');
+
+const RIGHT = 39, LEFT = 37, UP = 38;
+const card = (ref, more) => ({ ref, rating_key: ref.replace(/\D/g, ''), title: 'Title ' + ref, year: 2024, kind: 'movie', poster: '/img/' + ref, backdrop: '/art/' + ref, progress: null, state: null, ...more });
+const cards = (prefix, n) => Array.from({ length: n }, (_, i) => card(prefix + (i + 1)));
+const HOME = () => ({
+  hero: card('c1'),
+  rows: [
+    { id: 'continue', title: 'Continue watching', items: cards('c', 3), after: null },
+    { id: 'downloads', title: 'Downloads', items: [card('d1', { state: 'downloading' }), card('d2', { state: 'queued' })], after: null },
+    { id: 'films', title: 'Films', items: cards('f', 12), after: null },
+  ],
+});
+
+/* Home opened on a fake TV, each picture asked for logged in turn; `decodes`: its pictures have
+   decode(), each answered by the test through t.decoded(). */
+async function opened({ answer = HOME(), decodes = false } = {}) {
+  const t = tv({ kept: 'tok', app: { script: "TV.screen.add('title', { draw: function () {} });" } });
+  const make = t.appDoc.createElement;
+  t.asked = [];
+  t.waits = [];
+  t.appDoc.createElement = (tag) => {
+    const node = make(tag);
+    if (tag !== 'img') return node;
+    let src = '';
+    Object.defineProperty(node, 'src', { get: () => src, set(v) { src = v; t.asked.push(v); } });
+    if (decodes) node.decode = () => ({ then(ok) { t.waits.push(ok); } });
+    return node;
+  };
+  t.decoded = () => { const waits = t.waits; t.waits = []; waits.forEach((ok) => ok()); };
+  t.answers.poll = () => ready({ play: t.now || null });
+  t.answers['app/home'] = answer;
+  t.run();
+  await t.step(50);
+  t.find = (sel) => t.appDoc.querySelectorAll(sel);
+  t.focused = () => { const f = t.win.TV.focus.current(); return f ? (f.mmCard ? f.mmCard.ref : f.textContent) : null; };
+  t.heroTitle = () => t.find('.tvh-title').map((n) => n.textContent).pop();
+  t.heads = () => t.find('.tvr-h').map((n) => n.textContent);
+  t.homes = () => t.paths('app/home').length;
+  // What Home says in place of its rows: the heading of its message, while one shows.
+  t.said = () => t.find('.tvh-msg').filter((n) => !/is-off/.test(n.className)).map((n) => n.children[0].textContent);
+  // The hero's picture comes, as a browser tells of it.
+  t.heroCame = () => { const img = t.find('.tvh-back').pop(); img.onload(); };
+  return t;
+}
+
+const SCENARIOS = {
+  // The first Home asks for the hero's picture before any card's poster.
+  async first() {
+    const t = await opened();
+    return { asked: t.asked.slice(0, 2) };
+  },
+  // The hero cross-fades only once its picture is decoded; a browser with no decode() as it loads.
+  async decode() {
+    const t = await opened({ decodes: true });
+    const layers = () => t.find('.tvh-art').map((n) => n.className);
+    t.heroCame();
+    await t.step(100);
+    const loaded = layers();
+    t.decoded();
+    await t.step(100);
+    const old = await opened();
+    old.heroCame();
+    await old.step(100);
+    return { loaded, decoded: layers(), old: old.find('.tvh-art').map((n) => n.className), errors: t.errors.concat(old.errors) };
+  },
+  // Once the hero's picture is in, the backdrop of the next card the focus is going to is fetched
+  // ahead: to the right at first, to the left once it goes left.
+  async ahead() {
+    const t = await opened({ answer: { hero: null, rows: [{ id: 'films', title: 'Films', items: cards('f', 12), after: null }] } });
+    const art = () => t.asked.filter((s) => /^\/art\//.test(s));
+    const before = art();
+    t.heroCame();
+    await t.step(20);
+    const rested = async (code, n) => {
+      for (let i = 0; i < n; i += 1) { t.key(code); await t.step(40); }
+      await t.step(400);
+      t.heroCame();
+      await t.step(400);
+    };
+    await rested(RIGHT, 5);
+    await rested(LEFT, 2);
+    return { before, after: art(), shown: t.find('.tvh-back').map((n) => n.src), errors: t.errors };
+  },
+  // A film ends and Home, read again, has nothing in it: the rows go and it says it is empty.
+  async emptied() {
+    const t = await opened();
+    t.key(RIGHT);
+    await t.step(50);
+    t.now = film();
+    await t.step(3000);
+    t.answers['app/home'] = { hero: null, rows: [{ id: 'continue', title: 'Continue watching', items: [], after: null }] };
+    t.now = null;
+    await t.step(8000);
+    const card = t.win.TV.focus.current();
+    return {
+      heads: t.heads(), said: t.said(), hero: t.heroTitle() || null,
+      focusOnCard: Boolean(card && card.mmCard), focused: t.focused(), errors: t.errors,
+    };
+  },
+  // Home open and left alone is read again every few minutes, its focus and unchanged cards kept;
+  // never while someone is pressing keys, and at once as the TV comes back from standby.
+  async idle() {
+    const t = await opened();
+    t.key(RIGHT);
+    await t.step(50);
+    const pictureOf = (ref) => t.find('.tvc').filter((c) => c.mmCard.ref === ref)[0].querySelector('img');
+    const kept = pictureOf('c2');
+    const first = t.homes();
+    const next = HOME();
+    next.rows[1].items[0] = card('d1', { state: 'importing' });
+    next.rows[2].items.push(card('f13'));
+    t.answers['app/home'] = next;
+    await t.step(170 * 1000);
+    const early = t.homes();
+    await t.step(20 * 1000);
+    const read = t.homes();
+    // Keys pressed every 10 s hold the next read off past its time.
+    for (let i = 0; i < 24; i += 1) { t.key(i % 2 ? RIGHT : LEFT); await t.step(10 * 1000); }
+    const busy = t.homes();
+    await t.step(40 * 1000);
+    const still = t.homes();
+    t.hide(true);
+    await t.step(60 * 1000);
+    t.hide(false);
+    await t.step(50);
+    const back = t.homes();
+    return {
+      first, early, read, busy, still, back, focused: t.focused(), same: pictureOf('c2') === kept,
+      downloads: t.find('.tvr-trk')[1].children.map((c) => (c.querySelector('.tvc-st') || {}).textContent),
+      films: t.find('.tvr-trk')[2].children.length, errors: t.errors,
+    };
+  },
+  // A row a pointer paged along stays where it was paged to as Home is read again.
+  async paged() {
+    const t = await opened();
+    const films = () => t.find('.tvr-trk')[2];
+    t.find('.tvr-pg-r')[2].click();
+    await t.step(50);
+    const was = films().style.transform;
+    await t.step(200 * 1000);
+    return { was, now: films().style.transform, homes: t.homes(), errors: t.errors };
+  },
+  // A Home that came up empty is read again too, and shows the rows that have come since.
+  async fromEmpty() {
+    const t = await opened({ answer: { hero: null, rows: [] } });
+    const said = t.said();
+    t.answers['app/home'] = HOME();
+    t.key(UP);
+    await t.step(200 * 1000);
+    return { said, heads: t.heads(), msg: t.find('.tvh-msg')[0].className, focused: t.focused(), errors: t.errors };
+  },
+};
+
+SCENARIOS[process.argv[2]]().then((out) => process.stdout.write(JSON.stringify(out)),
+  (e) => { console.error(e); process.exit(1); });
