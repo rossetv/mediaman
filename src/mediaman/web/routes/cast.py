@@ -97,7 +97,7 @@ _CORS = {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Range",
-    "Access-Control-Expose-Headers": "Content-Length, Content-Type",
+    "Access-Control-Expose-Headers": "Content-Length, Content-Type, Retry-After",
     "Access-Control-Max-Age": "600",
 }
 

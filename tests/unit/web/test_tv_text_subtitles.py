@@ -116,6 +116,8 @@ def test_the_tv_reads_the_drawn_subtitles_cues_with_its_ticket(tv, amy, home):
     assert resp.status_code == 200, resp.text
     assert resp.headers["content-type"].startswith("text/vtt")
     assert resp.headers["access-control-allow-origin"] == "*"
+    # A TV told to wait reads how long from another origin.
+    assert "Retry-After" in resp.headers["access-control-expose-headers"]
     assert "00:04:58.000 --> 00:04:59.000" in resp.text
 
 
