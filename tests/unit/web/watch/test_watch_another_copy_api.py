@@ -255,3 +255,24 @@ def test_a_title_whose_new_copy_fails_too_may_be_pressed_again_up_to_the_limit(
 
     assert _press(alice).json()["step"] == "limit"
     assert started == ["401", "401"]
+
+
+def test_a_title_that_has_had_the_most_replacements_is_told_so_before_a_press(
+    alice, conn, radarr, started
+):
+    radarr.releases.append(_release("hdr2", "Film.2160p.HDR10.Other"))
+    assert _press(alice).json()["step"] == "looking"
+    assert "spent" not in alice.get("/api/watch/another-copy/401").json()
+    radarr.old = Path(radarr.file["path"])
+    assert _press(alice).json()["step"] == "looking"
+
+    # The second swap is done: told as done, for the one that just ended, and as spent.
+    done = alice.get("/api/watch/another-copy/401").json()
+    assert (done["step"], done["spent"]) == ("done", True)
+
+    # A swap that waits or tries again, with nothing left to try, is at the limit.
+    conn.execute("UPDATE title_swaps SET step = 'waiting', reason = 'None yet.'")
+    conn.commit()
+    limit = alice.get("/api/watch/another-copy/401").json()
+    assert limit["step"] == "limit"
+    assert "twice" in limit["reason"]
