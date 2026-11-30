@@ -195,7 +195,7 @@ def test_each_card_says_in_one_line_under_it_what_the_old_page_said_of_its_downl
 
 def test_a_line_cut_short_cuts_the_sizes_and_keeps_what_follows_them(out) -> None:
     cards = out["groups"]["cards"]
-    assert cards["Sundial"]["kept"] == "· Post-processing…"
+    assert cards["Sundial"]["kept"] == "Post-processing…"
     assert cards["Ember Coast"]["kept"] is None
 
 
@@ -828,3 +828,17 @@ def test_a_long_name_cut_short_can_be_read_whole_by_pointer_or_tap(out) -> None:
 
 def test_opened_from_the_profile_pane_the_address_leaves_the_pane(out) -> None:
     assert out["fromProfile"] == {"at": "/?dl=1", "open": True}
+
+
+def test_a_wrapped_head_leaves_no_dot_at_the_end_of_a_line(out) -> None:
+    run = out["countWraps"]
+    assert run["text"] == "1 importing · 1 downloading · 1 looking for a copy"
+    assert run["seps"] == ["", "hidden"]
+
+
+def test_a_card_s_wrapped_line_leaves_no_dot_after_its_sizes(out) -> None:
+    assert out["footWraps"] == {
+        "text": "11.7 GB of 11.7 GB · 1 episode importing",
+        "kept": "1 episode importing",
+        "sep": "hidden",
+    }

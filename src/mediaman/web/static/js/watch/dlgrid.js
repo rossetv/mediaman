@@ -236,7 +236,11 @@
       var lead = words[2] ? p.appendChild(el('span', 'dwx__lead')) : p;
       if (words[0]) lead.appendChild(el('b', '', words[0]));
       if (words[1]) lead.appendChild(document.createTextNode(words[1]));
-      if (words[2]) p.appendChild(el('span', 'dwx__keep', words[2]));
+      if (words[2]) {
+        // What follows the sizes, after a dot of its own that a wrap may leave at the line's end.
+        p.appendChild(el('span', 'dlg__sep', SEP));
+        p.appendChild(el('span', 'dwx__keep', words[2].replace(/^ · /, '')));
+      }
     }
     if (whole) p.setAttribute('title', words.join(''));
     else p.removeAttribute('title');
@@ -682,9 +686,39 @@
     if (soon) bits.push(soon + '\u00a0coming\u00a0soon');
     if (ready) bits.push(ready + '\u00a0ready\u00a0to\u00a0watch');
     if (!admin && data.outage && items.length) bits.push('some may be missing');
-    // A wrapped head never starts a line with the dot.
-    return bits.join('\u00a0· ');
+    return bits.join(SEP);
   }
+
+  // A wrapped head never starts a line with the dot.
+  var SEP = '\u00a0· ';
+
+  /* The head's count, its words apart, each dot between them its own. */
+  function setCount(text) {
+    if (dom.count.textContent !== text) {
+      dom.count.textContent = '';
+      text.split(SEP).forEach(function (bit, i) {
+        if (i) dom.count.appendChild(el('span', 'dlg__sep', SEP));
+        dom.count.appendChild(el('span', '', bit));
+      });
+    }
+  }
+
+  /* Nor ends one, there or on a card's line: a dot a wrap leaves at a line's end is not seen, its
+     room kept so that the lines stay as they are. */
+  function endsOfLines() {
+    if (!dom) return;
+    endsIn(dom.count);
+    toArray(dom.grid.querySelectorAll('.dwx__say')).forEach(endsIn);
+  }
+
+  function endsIn(box) {
+    var parts = toArray(box.children);
+    parts.forEach(function (n, i) {
+      if (!n.classList.contains('dlg__sep') || !parts[i + 1]) return;
+      n.style.visibility = parts[i + 1].getBoundingClientRect().top > n.getBoundingClientRect().top + 1 ? 'hidden' : '';
+    });
+  }
+  window.addEventListener('resize', endsOfLines);
 
   function setUpIn(data) {
     var said = data && data.downloads_set_up;
@@ -814,7 +848,7 @@
     var countHeld = dom.count.querySelector('.skel');
     if (waiting && !countHeld) dom.count.appendChild(el('span', 'skel dlg-skel__count')).setAttribute('aria-hidden', 'true');
     if (!waiting && countHeld) countHeld.remove();
-    if (!waiting) setText(dom.count, data ? wordsOf(data, items, ready.length) : '');
+    if (!waiting) setCount(data ? wordsOf(data, items, ready.length) : '');
     var note = noteOf(data, items) || (waiting ? rowNote() : '');
     if (note) setText(dom.noteText, note);
     dom.note.hidden = !note;
@@ -836,6 +870,7 @@
       return { left: r.left - from.left, top: r.top - from.top, width: r.width, height: r.height };
     });
     place(want);
+    endsOfLines();
     // The header's count of what is ready leaves out what has been on show here.
     if (isOpen && ready.length) {
       document.dispatchEvent(new CustomEvent('mm:ready-shown', { detail: { keys: ready.map(function (item) { return item.key; }) } }));
