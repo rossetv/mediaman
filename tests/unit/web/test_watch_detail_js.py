@@ -138,7 +138,9 @@ def test_a_direct_link_opens_the_title_and_closing_drops_the_hash_without_histor
     out = _run("directLink")
     assert out["opened"]["hidden"] is False
     assert out["opened"]["gets"][0] == "/api/watch/title/movie-120"
-    assert out["history"] == [["replace", "/"]]
+    # the bar is put to the title's path first, with no entry of its own
+    assert {step[0] for step in out["history"]} == {"replace"}
+    assert out["history"][-1] == ["replace", "/"]
     assert out["hash"] == ""
 
 

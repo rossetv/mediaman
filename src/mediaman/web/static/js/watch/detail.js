@@ -165,6 +165,7 @@
     k.title = data.title;
     k.kind = data.kind;
     k.year = data.year;
+    if (data.title) address.name(ref, data.title, data.year, data.kind);
   }
 
   /* Queued from elsewhere on the page: the title's panel follows it as its own. */
@@ -192,7 +193,7 @@
 
   /* A show's address may name the season it opens on: #title=show-1&season=2. */
   function hashRef() {
-    var m = /^#title=([^&]+)(?:&season=[0-9]{1,4})?$/.exec(window.location.hash || '');
+    var m = /^#title=([^&]+)(?:&season=[0-9]{1,4})?$/.exec(address.location().hash);
     if (!m) return null;
     var ref;
     try { ref = decodeURIComponent(m[1]); } catch (e) { return null; }
@@ -200,11 +201,14 @@
   }
 
   function hashSeason() {
-    var m = /^#title=show-[0-9]{1,18}&season=([0-9]{1,4})$/.exec(window.location.hash || '');
+    var m = /^#title=show-[0-9]{1,18}&season=([0-9]{1,4})$/.exec(address.location().hash);
     return m ? Number(m[1]) : undefined;
   }
 
-  function titleUrl(ref) { return address.url({}, 'title=' + encodeURIComponent(ref)); }
+  function titleUrl(ref) {
+    if (cur && cur.ref === ref && cur.title) address.name(ref, cur.title, cur.data && cur.data.year, cur.kind);
+    return address.url({}, 'title=' + encodeURIComponent(ref));
+  }
 
   /* The entry keeps the pick it was opened as: opened again from it, it is still one. */
   function keepPick() {
