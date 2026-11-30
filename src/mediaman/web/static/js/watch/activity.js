@@ -21,7 +21,10 @@
   var SVG = 'http://www.w3.org/2000/svg';
 
   var EVERY = 2000;
-  var COUNT_MS = 700;
+  var ROLL_MS = 420;
+  var ROLL_PX = 4;
+  var BAR_MS = 800;
+  var EASE_OUT = 'cubic-bezier(.2,.8,.2,1)'; // --ease-out
   var PERIODS = [
     { id: 'live', label: 'Live', span: 60, note: 'the last minute', every: EVERY },
     { id: '1h', label: '1 h', span: 3600, note: 'the last hour', every: 15000 },
@@ -43,6 +46,7 @@
   var on = false; // the tab is on show
   var data = null; // the newest answer
   var failed = false;
+  var signedOff = false; // signed out: nothing is asked again until the tab is opened anew
   var period = PERIODS[0];
   var SHOWS = [{ id: 'all', label: 'All' }, { id: 'needs', label: 'Needs you' }];
   var showing = 'all'; // which of Working on's lines are on show
@@ -137,22 +141,20 @@
     return clock(at, period.span > 86400 || !today);
   }
 
-  /* ── Numbers that count to their new value ── */
+  /* ── Numbers that roll to their new value ── */
 
+  /* One change of text per answer, eased in on the compositor from the side it moved from: a
+     number counted frame by frame would lay the page out again on every frame. */
   function count(node, value, fmt) {
     var was = node._v;
     node._v = value;
-    if (node._raf) cancelAnimationFrame(node._raf);
-    if (!known(value) || !known(was) || was === value || reduce() || !on) { node.textContent = fmt(value); return; }
-    var t0 = performance.now();
-    function frame(t) {
-      // A frame's time can come before t0: it is when the frame began.
-      var k = Math.max(0, Math.min(1, (t - t0) / COUNT_MS));
-      var e = 1 - Math.pow(1 - k, 3);
-      node.textContent = fmt(was + (value - was) * e);
-      node._raf = k < 1 ? requestAnimationFrame(frame) : 0;
-    }
-    node._raf = requestAnimationFrame(frame);
+    var text = fmt(value);
+    if (node.textContent === text) return;
+    node.textContent = text;
+    if (!known(value) || !known(was) || reduce() || !on || !node.animate) return;
+    if (node._roll) node._roll.cancel();
+    var from = value > was ? ROLL_PX : -ROLL_PX;
+    node._roll = node.animate([{ opacity: 0.25, transform: 'translateY(' + from + 'px)' }, { opacity: 1, transform: 'none' }], { duration: ROLL_MS, easing: EASE_OUT });
   }
 
   function lower(text) { return text.charAt(0).toLowerCase() + text.slice(1); }
@@ -1098,6 +1100,31 @@
       b.style.setProperty('--v', Math.max(0, sg.v || 0));
       b.classList.toggle('is-none', !(sg.v > 0));
     });
+    if (reduce() || !on) { box._at = null; return; }
+    // Measured as the frame begins, in the layout it was going to make anyway.
+    requestAnimationFrame(function () { slideBar(box); });
+  }
+
+  /* Each segment is set at once to its new place, then eased there from its old one by a
+     transform alone, so the bar is laid out once an answer rather than on every frame. */
+  function slideBar(box) {
+    var r = box.getBoundingClientRect();
+    if (!r.width) return;
+    var kids = toArray(box.children);
+    kids.forEach(function (b) { if (b._slide) { b._slide.cancel(); b._slide = null; } });
+    var was = box._at;
+    box._at = kids.map(function (b) { var q = b.getBoundingClientRect(); return [q.left - r.left, q.width, r.width]; });
+    if (!was || was.length !== kids.length || !box.animate) return;
+    kids.forEach(function (b, i) {
+      // Kept as shares of the bar, so a bar that changed width eases from where it was in it.
+      var k = r.width / was[i][2];
+      var x = was[i][0] * k;
+      var w = was[i][1] * k;
+      var now = box._at[i];
+      if (now[1] < 0.5 || Math.abs(x - now[0]) + Math.abs(w - now[1]) < 0.5) return;
+      b._slide = b.animate([{ transform: 'translateX(' + (x - now[0]).toFixed(2) + 'px) scaleX(' + (w / now[1]).toFixed(4) + ')' }, { transform: 'none' }],
+        { duration: BAR_MS, easing: EASE_OUT });
+    });
   }
 
   function keys(list, items) {
@@ -1340,7 +1367,36 @@
     if (!foot) return;
     var sayNode = foot.querySelector('.act-foot__say');
     foot.classList.toggle('is-stale', failed);
-    setText(sayNode, failed ? 'Can’t reach mediaman · trying again' : 'Updated live · every 2 s');
+    setText(sayNode, signedOff ? 'Signed out · sign in again to see it live' : failed ? 'Can’t reach mediaman · trying again' : 'Updated live · every 2 s');
+  }
+
+  /* A paint that throws leaves the graphs saying so, once in the console, and the asking going on. */
+  var broken = false;
+  function allCharts() {
+    return Object.keys(charts).map(function (k) { return charts[k]; }).concat(big ? [big.chart] : []);
+  }
+  function safely(fn) {
+    try {
+      fn();
+      if (broken) allCharts().forEach(function (ch) { ch.box.classList.remove('is-broken'); });
+      broken = false;
+    } catch (e) {
+      if (!broken && window.console) console.error(e);
+      broken = true;
+      allCharts().forEach(function (ch) {
+        ch.box.classList.add('is-broken');
+        ch.note('Can’t show this graph · trying again');
+      });
+    }
+  }
+
+  /* A 401 that MM.api did not send on to sign-in: asking again would only be refused. */
+  function signedOut(err) {
+    if (!err || err.status !== 401) return false;
+    signedOff = true;
+    failed = true;
+    paintFoot();
+    return true;
   }
 
   function failure() {
@@ -1360,7 +1416,7 @@
 
   function tick() {
     clearTimeout(timer);
-    if (!on) return;
+    if (!on || signedOff) return;
     var mine = gen;
     MM.api.get('/api/activity').then(function (d) {
       if (mine !== gen || !on) return;
@@ -1375,34 +1431,33 @@
       }
       data = d;
       failed = false;
-      paint();
+      safely(paint);
       paintFoot();
-    }, function () {
+    }, function (err) {
       if (mine !== gen || !on) return;
+      if (signedOut(err)) return;
       failed = true;
       paintFoot();
       if (!data) failure();
-    }).then(function () {
-      if (mine === gen && on) timer = setTimeout(tick, EVERY);
-    });
+    }).then(again, again);
+    function again() { if (mine === gen && on) timer = setTimeout(tick, EVERY); }
   }
 
   function loadHistory(p) {
     clearTimeout(histTimer);
-    if (!on || p.id === 'live') return;
+    if (!on || signedOff || p.id === 'live') return;
     var mine = gen;
     MM.api.get('/api/activity/history?period=' + p.id).then(function (h) {
       if (mine !== gen) return;
       hist[p.id] = h;
       histFailed[p.id] = false;
-      if (period === p && data && built) paintCharts();
-    }, function () {
-      if (mine !== gen) return;
+      if (period === p && data && built) safely(paintCharts);
+    }, function (err) {
+      if (mine !== gen || signedOut(err)) return;
       histFailed[p.id] = true;
-      if (period === p && data && built) paintCharts();
-    }).then(function () {
-      if (mine === gen && on && period === p) histTimer = setTimeout(function () { loadHistory(p); }, p.every);
-    });
+      if (period === p && data && built) safely(paintCharts);
+    }).then(again, again);
+    function again() { if (mine === gen && on && period === p) histTimer = setTimeout(function () { loadHistory(p); }, p.every); }
   }
 
   function choose(id) {
@@ -1410,19 +1465,20 @@
     if (!p || p === period) return;
     period = p;
     paintPeriods(true);
-    if (data && built) paintCharts();
+    if (data && built) safely(paintCharts);
     loadHistory(p);
   }
 
   function start() {
     if (on) return;
     on = true;
+    signedOff = false;
     gen++;
     if (!data) {
       if (!pane.querySelector('.space-skel')) skeleton();
     } else {
       // Back on show: the graphs are measured again, then counted on from where they were.
-      requestAnimationFrame(function () { Object.keys(charts).forEach(function (k) { charts[k].w = 0; }); paint(); });
+      requestAnimationFrame(function () { Object.keys(charts).forEach(function (k) { charts[k].w = 0; }); safely(paint); });
     }
     tick();
     loadHistory(period);
@@ -1613,7 +1669,7 @@
     Object.keys(charts).forEach(function (k) { charts[k].w = 0; });
     paintPeriods(false);
     paintShows(false);
-    paintCharts();
+    safely(paintCharts);
   });
 
   // Opened at Activity by its address before this file ran.

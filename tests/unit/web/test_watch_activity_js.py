@@ -343,3 +343,49 @@ def test_times_stay_on_local_quarter_hours_and_days_through_a_clock_change():
 
 def test_a_graph_with_nothing_to_draw_says_so_in_a_sentence_of_its_own():
     assert _read("emptySaid") == "Network, the last hour. Nothing recorded yet. Show larger"
+
+
+def test_a_paint_that_throws_shows_the_graphs_broken_logs_once_and_the_asking_goes_on():
+    out = _run("paintThrows")
+    assert out["asked"] == 3  # both broken answers, then the one that mends it
+    assert out["logged"] == 1
+    assert all(
+        c == {"broken": True, "note": "Can’t show this graph · trying again"} for c in out["broken"]
+    )
+    assert all(c == {"broken": False, "note": None} for c in out["mended"])
+    assert out["down"] == "300 MB/s"
+
+
+def test_a_401_handed_back_stops_the_asking_and_says_signed_out_not_unreachable():
+    out = _run("signedOut")
+    assert (out["asked"], out["waiting"]) == (0, 0)
+    assert out["foot"] == "Signed out · sign in again to see it live"
+    assert out["graph"] is True  # what was drawn stays; no failure screen over it
+
+
+def test_a_new_figure_is_written_once_and_rolls_in_from_the_side_it_moved_from():
+    out = _run("roll")
+    assert out["rise"] == ["translateY(4px)"]
+    assert out["same"] == 0  # the same figure again is left alone
+    assert out["fall"] == ["translateY(-4px)"]
+    assert out["texts"] == ["300 MB/s", "50 MB/s"]  # no value between, frame by frame
+
+
+def test_a_bar_segment_takes_its_new_share_at_once_and_eases_there_by_transform():
+    out = _run("barSlide")
+    assert out["share"] == 40
+    # Plex went from 10% of the bar's sum to 40%: drawn at its new width, scaled from its old.
+    assert out["plex"] == [["translateX(0.00px) scaleX(0.2500)", "none"]]
+    assert out["moved"] >= 2  # the segments after it slide over as well
+
+
+def test_nothing_on_the_activity_tab_transitions_a_property_that_lays_the_page_out():
+    css = (
+        Path(__file__).parents[3] / "src/mediaman/web/static/css/_watch_activity.css"
+    ).read_text()
+    layout = re.compile(
+        r"\b(flex(-grow|-basis)?|width|height|left|right|top|bottom|margin\S*|padding\S*)\b"
+    )
+    for rule in re.findall(r"transition:\s*([^;}]+)", css):
+        for part in rule.split(","):
+            assert not layout.match(part.strip()), part

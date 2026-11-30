@@ -122,6 +122,7 @@ async function page(opts = {}) {
   $('space').hidden = true;
   const asked = [];
   let answer = live(opts.live);
+  let refusal = null; // what /api/activity is refused with, while set
   const timers = [];
   let frames = 0;
   const clock = { now: 0 };
@@ -156,7 +157,7 @@ async function page(opts = {}) {
   doc.dispatchEvent = (e) => { (doc.listeners[e.type] || []).forEach((fn) => fn(e)); };
   ctx.MM = { inertPage: { hold() {}, release() {} }, api: { get: (url) => {
     asked.push(url);
-    if (url === '/api/activity') return Promise.resolve(JSON.parse(JSON.stringify(answer)));
+    if (url === '/api/activity') return refusal ? Promise.reject(refusal) : Promise.resolve(JSON.parse(JSON.stringify(answer)));
     const m = /period=(\w+)/.exec(url);
     if (m) return opts.history ? opts.history(m[1]) : Promise.resolve(history(m[1]));
     return Promise.reject(new Error('not here'));
@@ -176,6 +177,7 @@ async function page(opts = {}) {
     clock,
     timers,
     set(over) { answer = live(over); },
+    refuse(err) { refusal = err; },
     async click(node) { click(doc, node); await settle(); },
     async open() { await p.click($('meter')); await p.click($('space-tab-activity')); },
     async tick() { timers.filter((t) => t.fn && t.ms === 2000).forEach((t) => { const fn = t.fn; t.fn = null; fn(); }); await settle(); },
@@ -297,6 +299,90 @@ const scenarios = {
     p.set({ point: point(NOW + 2, 300 * MB, 90) });
     await p.tick();
     return { arriving: p.one('.act-body').classList.contains('is-arriving'), frames: p.frames() - at, down: p.text('.act-tile__n') };
+  },
+
+  // A paint that throws: the graphs say so, the console hears of it once, and the asking goes on.
+  async paintThrows() {
+    const p = await page();
+    const logged = [];
+    p.ctx.console = { error: (e) => logged.push(String(e)) };
+    await p.open();
+    const asked = () => p.asked.filter((u) => u === '/api/activity').length;
+    const at = asked();
+    const charts = () => p.doc.querySelectorAll('#space-activity .act-chart');
+    const state = () => charts().map((c) => ({ broken: c.classList.contains('is-broken'), note: c.querySelector('.act-chart__empty').hidden ? null : c.querySelector('.act-chart__empty').textContent }));
+    p.set({ sessions: null });
+    await p.tick();
+    await p.tick();
+    const broken = state();
+    p.set({ point: point(NOW + 6, 300 * MB, 90) });
+    await p.tick();
+    return { asked: asked() - at, logged: logged.length, broken, mended: state(), down: p.text('.act-tile__n') };
+  },
+
+  // A 401 that MM.api handed back is the end of asking, said as signed out, not as a failure.
+  async signedOut() {
+    const p = await page();
+    await p.open();
+    p.refuse({ status: 401 });
+    await p.tick();
+    const asked = p.asked.filter((u) => u === '/api/activity').length;
+    await p.tick();
+    return {
+      asked: p.asked.filter((u) => u === '/api/activity').length - asked,
+      waiting: p.timers.filter((t) => t.fn && t.ms === 2000).length,
+      foot: p.text('.act-foot__say'),
+      graph: !!p.one('#space-activity .act-chart'),
+    };
+  },
+
+  // A new figure is written once and eased in by a transform; nothing is written frame by frame.
+  async roll() {
+    const p = await page({ motion: true });
+    await p.open();
+    const tile = p.one('.act-tile__n');
+    const texts = [];
+    const raf = p.ctx.requestAnimationFrame;
+    p.ctx.requestAnimationFrame = (fn) => raf((t) => { fn(t); texts.push(tile.textContent); });
+    const was = p.anims.length;
+    p.set({ point: point(NOW + 2, 300 * MB, 90) });
+    await p.tick();
+    const rise = p.anims.slice(was).filter((a) => a.node === tile).map((a) => a.frames[0].transform);
+    const mid = p.anims.length;
+    p.set({ point: point(NOW + 4, 300 * MB, 90) });
+    await p.tick();
+    const same = p.anims.slice(mid).filter((a) => a.node === tile).length;
+    p.set({ point: point(NOW + 6, 50 * MB, 90) });
+    await p.tick();
+    const fall = p.anims.slice(mid).filter((a) => a.node === tile).map((a) => a.frames[0].transform);
+    return { rise, same, fall, texts: [...new Set(texts)], down: tile.textContent };
+  },
+
+  // A bar's segments take their new share at once and are eased there by a transform alone.
+  async barSlide() {
+    const p = await page({ motion: true });
+    // Each segment stands where its share of the 300 px bar puts it.
+    const rect = Node.prototype.getBoundingClientRect;
+    Node.prototype.getBoundingClientRect = function () {
+      if (!/\bact-seg\b/.test(this.className)) return rect.call(this);
+      const all = this.parentNode.children.map((c) => Number(c.style['--v']) || 0);
+      const sum = all.reduce((a, b) => a + b, 0) || 1;
+      const i = this.parentNode.children.indexOf(this);
+      const left = 300 * all.slice(0, i).reduce((a, b) => a + b, 0) / sum;
+      return { top: 0, bottom: 10, left, right: left + 300 * all[i] / sum, width: 300 * all[i] / sum, height: 10 };
+    };
+    await p.open();
+    const bar = p.one('#space-activity .act-res .act-bar');
+    const was = p.anims.length;
+    p.set({ point: { ...point(NOW + 2, 100 * MB, 80), apps: { plex: [40, null], sonarr: [3, 600 * MB], mediaman: [0.5, 140 * MB] } } });
+    await p.tick();
+    const plex = bar.children[0];
+    const slides = p.anims.slice(was).filter((a) => a.node.parentNode === bar);
+    return {
+      plex: slides.filter((a) => a.node === plex).map((a) => [a.frames[0].transform, a.frames[1].transform]),
+      moved: slides.length,
+      share: plex.style['--v'],
+    };
   },
 
   // An answer on its way when the tab is hidden does not ask again.
