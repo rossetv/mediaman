@@ -1990,7 +1990,7 @@
   /* A whole percent, 100 only once all of it is in: 99.5 still says Downloading 99%. */
   function wholePct(raw) { return raw >= 100 ? 100 : Math.max(0, Math.min(99, Math.round(raw))); }
 
-  function inFlight(k) { return k.state === 'queued' || k.state === 'downloading'; }
+  function inFlight(k) { return k.state === 'queued' || k.state === 'downloading' || k.state === 'needs_attention'; }
 
   function inGrace(k) { return !!k.sentAt && Date.now() - k.sentAt < DOWNLOAD_GRACE_MS; }
 
@@ -2119,10 +2119,12 @@
       if (cur.addedNow) under.appendChild(note('In your library. Added just now.', 'i-circle-check', 'ttl__note-ok'));
       return;
     }
-    var trouble = k.state === 'queued' || k.state === 'downloading' ? troubleOf(cur) : null;
+    var held = k.state === 'needs_attention';
+    // The row may not list it, being somebody else's: Radarr or Sonarr has said enough.
+    var trouble = inFlight(k) ? troubleOf(cur) || (held ? {} : null) : null;
     if (trouble) {
       // Nothing to press: a line of how it stands, where the in-progress states have a pill.
-      var stuck = trouble.state === 'needs_attention';
+      var stuck = held || trouble.state === 'needs_attention';
       var status = statusLine(stuck ? trouble.fixing || 'Needs attention' : 'Finding another copy',
         stuck ? 'i-triangle-exclamation' : 'i-magnifying-glass', 'ttl__status--warn');
       status.setAttribute('role', 'status');
@@ -2131,7 +2133,8 @@
       under.appendChild(status);
       var why = !stuck ? '' : trouble.fixing ? trouble.attention || ''
         : fixOf(trouble) || 'It won’t finish until an admin sorts it out';
-      followNote(under, why ? why + '. ' : '');
+      // What Radarr or Sonarr says may end with its own full stop.
+      followNote(under, why ? why.replace(/\.$/, '') + '. ' : '');
       if (rec && d.download && d.download.notify === true) under.appendChild(emailHint(d));
       return;
     }
@@ -2166,7 +2169,8 @@
     if (k.state === 'downloading') {
       var pct = k.pct || 0;
       // All of it is in and still in the queue: the import is all that is left.
-      var said = pct >= 100 ? 'Importing' : 'Downloading ' + pct + '%';
+      var importing = pct >= 100;
+      var said = importing ? 'Importing' : 'Downloading ' + pct + '%';
       actions.appendChild(statePill('dl-state--downloading', withSeasons(said, d), null, true));
       var box = el('div', 'dl-progress');
       var bar = el('progress', 'watch-bar watch-bar--banner');
@@ -2176,7 +2180,7 @@
       box.appendChild(bar);
       var line = el('div', 'dl-progress__line');
       line.appendChild(el('span', '', k.sizeDone && k.sizeTotal ? k.sizeDone + ' of ' + k.sizeTotal : ''));
-      line.appendChild(el('span', '', k.eta || ''));
+      line.appendChild(el('span', '', importing ? '' : k.eta || ''));
       box.appendChild(line);
       under.appendChild(box);
       followNote(under, '');
@@ -3175,6 +3179,9 @@
         k.eta = r.eta || '';
       } else if (r.state === 'queued' || r.state === 'searching') {
         k.state = 'queued';
+        k.pct = null;
+      } else if (r.state === 'needs_attention') {
+        k.state = 'needs_attention';
         k.pct = null;
       }
       if (k.state + ':' + k.pct !== was) {

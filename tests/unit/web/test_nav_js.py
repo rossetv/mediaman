@@ -305,6 +305,10 @@ def test_the_chip_opens_a_list_of_the_person_s_own_alone() -> None:
     ]
 
 
+def test_one_all_in_says_importing_in_the_list_with_no_time_left() -> None:
+    assert _run("popImporting") == ["Importing", "Importing"]
+
+
 def test_the_list_closes_on_escape_a_press_outside_and_once_nothing_of_theirs_is_left() -> None:
     out = _run("pop")
     closed = {"open": False, "inert": True, "expanded": "false"}

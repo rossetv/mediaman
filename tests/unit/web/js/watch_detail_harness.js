@@ -1344,6 +1344,36 @@ const scenarios = {
     return [before, p.text('.dl-progress__line'), p.events.length];
   },
 
+  // All in, with the queue still giving a time: it says it imports, and no time is left.
+  async downloadingAllIn() {
+    const p = load({ routes: {
+      '/api/watch/title/tmdb-movie-77': Object.assign({}, MOVIE_DL, { download: Object.assign({}, MOVIE_DL.download, { state: 'downloading', pct: 100 }) }),
+      '/api/download/status?service=radarr&tmdb_id=77': { state: 'downloading', progress: 100, size_done: '7.4 GB', size_total: '7.4 GB', eta: '20 min left' },
+    } });
+    p.run();
+    await openCard(p, 'tmdb-movie-77');
+    p.tick();
+    await settle();
+    return { primary: primary(p).text, line: p.text('.dl-progress__line') };
+  },
+
+  // A download Radarr will not import, as the title says it from the start, or as a poll comes to say it.
+  async downloadNeedsAttention() {
+    const run = async (opened) => {
+      const p = load({ routes: {
+        '/api/watch/title/tmdb-movie-77': Object.assign({}, MOVIE_DL, { download: Object.assign({}, MOVIE_DL.download, opened) }),
+        '/api/download/status?service=radarr&tmdb_id=77': { state: 'needs_attention', progress: 100, size_done: '7.4 GB', size_total: '7.4 GB', eta: '' },
+      } });
+      p.run();
+      await openCard(p, 'tmdb-movie-77');
+      p.tick();
+      await settle();
+      return { primary: primary(p) && primary(p).text, status: p.text('[data-ttl-part="under"] .ttl__status'), bar: !!p.q('.dl-progress'),
+        said: p.text('[data-ttl-part="actions"]') + p.text('[data-ttl-part="under"]') };
+    };
+    return { opened: await run({ state: 'needs_attention', pct: null }), polled: await run({ state: 'downloading', pct: 100 }) };
+  },
+
   async downloadMovie() {
     let status = { state: 'downloading', progress: 42, size_done: '3.1 GB', size_total: '7.4 GB', eta: '6 min left' };
     const p = load({ routes: {
@@ -1490,6 +1520,7 @@ const scenarios = {
     out.retryingViewer = to({ state: 'needs_attention', retrying: true, attention: '', attention_hint: '' });
     out.fixingAdmin = to({ state: 'needs_attention', retrying: true, fixing: 'Fixing — renaming files', attention: 'No files found are eligible for import', attention_hint: 'Fix it in Radarr: Activity → Queue' });
     out.fixingViewer = to({ state: 'needs_attention', retrying: true, fixing: 'Fixing — renaming files', attention: '', attention_hint: '' });
+    out.fixingStopped = to({ state: 'needs_attention', retrying: true, fixing: 'Fixing — finding another copy', attention: 'Not an upgrade for existing movie file.', attention_hint: '' });
     out.finding = to({ state: 'finding_copy' });
     out.other = to({ ref: 'tmdb-movie-78', state: 'needs_attention' });
     return out;
