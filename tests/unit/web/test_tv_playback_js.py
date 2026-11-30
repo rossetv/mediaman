@@ -84,3 +84,11 @@ def test_a_tv_without_hls_of_its_own_fetches_hls_js_once_home_has_settled_and_on
 
 def test_a_tv_that_plays_hls_itself_never_fetches_hls_js() -> None:
     assert _run("hlsAhead", "native") == {"early": 0, "soon": 0}
+
+
+def test_a_film_the_server_started_again_after_a_restart_plays_on_with_nothing_pressed() -> None:
+    out = _run("serverResumes")
+    assert out["asks"] == 0 and out["loaded"] and out["played"] and out["playing"]
+    assert abs(out["put"] - out["at"]) <= 1
+    assert out["report"]["play_id"] == "p2" and out["report"]["state"] == "playing"
+    assert not out["up"] and not out["asksPress"] and out["errors"] == []
