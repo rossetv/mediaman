@@ -930,6 +930,8 @@
   var described = null;      // the play whose stream's metadata the video has read
   function undecodable() {
     var code = video.error && video.error.code;
+    // A picture that waited on the network, or that has shown, plays here: its stream stopped coming.
+    if (stalled || (breaks && waitBroke) || (video.getVideoPlaybackQuality && video.getVideoPlaybackQuality().totalVideoFrames > 0)) return false;
     return code === 3 || (code === 4 && (ready || described === loaded));
   }
 
@@ -1136,12 +1138,23 @@
     return out;
   }
 
-  /* The stream stopped. Try once more when the server next answers, and say so if that fails. */
+  /* The stream stopped. Try once more when the server next answers, and say so if that fails. A
+     film whose stream stopped coming as it waited is started again from its place by the server,
+     which says so where it cannot reach Plex. */
+  var waitBroke = false;     // whether the breaks counted began as the film waited on the network
   function broke() {
-    if (!loaded || broken || reloadDue || overAt !== null) return;
+    if (!loaded || broken || reloadDue || overAt !== null || asked === play.play_id) return;
     var from = position();
     if (!ready && byHls === false && sources()) byHls = true;
+    if (!breaks) waitBroke = stalled;
     breaks += 1;
+    if (breaks > 2 && waitBroke && tries < 2) {
+      tries += 1;
+      place = from;
+      movedAt = now();
+      ask('again', true);
+      return;
+    }
     if (breaks > 2) { broken = true; tell(); show(); return; }
     place = from;
     there = false;
@@ -1202,7 +1215,8 @@
     if (loaded && !video.seeking) begun();
   });
   video.addEventListener('pause', function () {
-    if (!loaded || !ready || video.ended || reloadDue || broken || overAt !== null) return;
+    // A browser pauses a stream that failed: nobody paused the film.
+    if (!loaded || !ready || video.ended || video.error || reloadDue || broken || overAt !== null) return;
     wanted = false;
     if (there) keepPlace(video.currentTime);
     show();
@@ -1832,7 +1846,8 @@
       var state = play.state;
       // A film on screen as mediaman went away waits over its own picture, as does a wait under way.
       if (away && shown !== 'buf' && !pickingUp && !(loaded && ready && !broken && overAt === null)) return 'lost';
-      if (asked === play.play_id) return 'soon';
+      // A film started again as it waited goes on waiting.
+      if (asked === play.play_id) return shown === 'buf' ? 'buf' : 'soon';
       if (state === 'failed') return 'err';
       if (state === 'upnext') return 'next';
       if (state === 'still' || state === 'ended') return state;
