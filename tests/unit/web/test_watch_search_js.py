@@ -296,8 +296,8 @@ def test_what_radarr_or_sonarr_has_is_never_under_available_to_download() -> Non
 
 def test_a_download_badge_names_its_percentage_and_a_library_one_its_class() -> None:
     out = _run("stateBadges")
-    assert out["texts"] == ["Downloading 95%", "Downloading"]
-    assert out["said"] == [["Downloading "], []]
+    assert out["texts"] == ["Downloading 95%", "Downloading", "Importing"]
+    assert out["said"] == [["Downloading "], [], []]
     assert out["owned"].endswith("watch-badge--in")
 
 

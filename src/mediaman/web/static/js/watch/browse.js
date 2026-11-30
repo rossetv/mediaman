@@ -64,10 +64,14 @@
   /* The download state on a poster, or null when the title can be downloaded. */
   function badge(state, pct, inLibrary) {
     var node;
-    if (state === 'downloading') {
+    // All of it is in and still in the queue: the import is all that is left.
+    var importing = state === 'almost_ready' || (state === 'downloading' && pct >= 100);
+    if (state === 'downloading' || importing) {
       node = el('span', 'watch-badge watch-badge--state watch-badge--downloading');
       node.appendChild(icon('i-arrow-down'));
-      if (typeof pct === 'number') {
+      if (importing) {
+        node.appendChild(document.createTextNode('Importing'));
+      } else if (typeof pct === 'number') {
         node.appendChild(el('span', 'sr-only', 'Downloading '));
         node.appendChild(document.createTextNode(pct + '%'));
       } else {

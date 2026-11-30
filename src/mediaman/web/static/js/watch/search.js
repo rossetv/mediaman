@@ -241,7 +241,12 @@
     var text;
     var said = '';
     var kind = state;
-    if (state === 'downloading') {
+    // All of it is in and still in the queue: the import is all that is left.
+    if (state === 'almost_ready' || (state === 'downloading' && item.download_pct >= 100)) {
+      icon = 'i-arrow-down';
+      text = 'Importing';
+      kind = 'downloading';
+    } else if (state === 'downloading') {
       icon = 'i-arrow-down';
       if (typeof item.download_pct === 'number') {
         said = 'Downloading ';
