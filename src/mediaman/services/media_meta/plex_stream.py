@@ -205,6 +205,12 @@ _TV_COPY_PROFILE = "+".join(
         "&name=audio.channels&value=2&isRequired=true)",
     ]
 )
+# As above, with the Dolby sound the player decodes kept as it is, its channels all kept.
+_SURROUND_COPY_PROFILE = (
+    "add-transcode-target(type=videoProfile&context=streaming&protocol=hls"
+    "&container={container}&videoCodec=h264,hevc&audioCodec={codecs},aac&replace=true)"
+)
+_SURROUND_CODECS = frozenset({"eac3", "ac3"})
 _TV_CONTAINERS = frozenset({"mpegts", "mp4"})
 # Only AAC audio can be levelled.
 _AAC_PROFILE = (
@@ -333,6 +339,9 @@ class Tracks:
     #: How the segments of an original are packaged, "mpegts" or "mp4", where the player said
     #: it decodes more than plain H.264; None leaves it to Plex. A TV's are MPEG-TS unless said.
     container: str | None = None
+    #: Of such an original: the Dolby codecs, as Plex names them, the player decodes in those
+    #: segments, whose sound then keeps its channels unless it is levelled.
+    surround: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -770,6 +779,8 @@ class StreamManager:
         chosen = tv or tracks
         if chosen is not None and chosen.container not in {*_TV_CONTAINERS, None}:
             raise ValueError(f"unknown container {chosen.container!r}")
+        if chosen is not None and not _SURROUND_CODECS.issuperset(chosen.surround):
+            raise ValueError(f"unknown sound {chosen.surround!r}")
         if not _RATING_KEY_RE.fullmatch(rating_key):
             raise ValueError("rating key must be numeric")
         if deadline is not None and self._clock() >= deadline:
@@ -2282,7 +2293,15 @@ def _session_params(
         resolution, bitrate = QUALITY_PRESETS[quality]
         params |= {"videoResolution": resolution, "maxVideoBitrate": str(bitrate)}
     copy_in = tracks.container if tracks is not None else None
-    if quality == ORIGINAL and (tv is not None or copy_in is not None):
+    surround = tracks.surround if tracks is not None and not level else ()
+    if quality == ORIGINAL and surround and (tv is not None or copy_in is not None):
+        params |= {
+            "directStreamAudio": "1",
+            "X-Plex-Client-Profile-Extra": _SURROUND_COPY_PROFILE.format(
+                container=copy_in or "mpegts", codecs=",".join(surround)
+            ),
+        }
+    elif quality == ORIGINAL and (tv is not None or copy_in is not None):
         params |= {
             "directStreamAudio": "0",
             "audioChannelCount": "2",
