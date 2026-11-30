@@ -3672,6 +3672,17 @@ const PEOPLE = {
     const asks = t.sent.map((c) => c.path).filter((p) => p === 'viewer' || p === 'app/home');
     return { top: t.top(), log: t.log(), chose: (t.last('viewer') || {}).body || null, focused: t.focused(), asks };
   },
+  // A TV that went straight to Home last time asks for Home as it first polls, and once.
+  async early(hinted) {
+    const t = peopleApp({ who: [AMY], store: hinted ? { 'mm-tv-one': '1' } : {} });
+    const answer = t.answers.poll;
+    t.answers.poll = (call) => [200, answer(call), null, 300];
+    t.run();
+    await t.step(100);
+    const before = t.sent.map((c) => c.path);
+    await t.step(600);
+    return { before, top: t.top(), homes: t.paths('app/home').length, hint: t.store['mm-tv-one'] || null };
+  },
   // A reload within a minute opens where it was, with no question of who watches.
   async reload() {
     const t = peopleApp();
