@@ -6,15 +6,16 @@ persisted and validated" concern; password hashing lives in
 
 The public surface — ``create_session``,
 ``validate_session``, ``destroy_session``, ``end_other_session``,
-``destroy_all_sessions_for``,
+``destroy_all_sessions_for``, ``remembered_until``,
 ``list_sessions_for`` and the `SessionMetadata` projection — plus
 the constants tests read directly (``_SESSION_TOKEN_RE``,
-``_HARD_EXPIRY_DAYS``) stay in this barrel. The private helpers live in
-three responsibility modules:
+``_HARD_EXPIRY_DAYS``, ``_REMEMBERED_EXPIRY_DAYS``) stay in this barrel. The private helpers
+live in three responsibility modules:
 
 * `._writes` — the write-transaction helpers (``_exec_with_commit``,
   ``_delete_session_with_commit``, ``_refresh_last_used_with_commit``,
-  ``_cleanup_expired_with_commit``, ``_try_delete_session``).
+  ``_cleanup_expired_with_commit``, ``_try_delete_session``), and the idle windows and
+  ``_ENDED_SQL``, which says when a row has ended.
 * `._validate` — the ordered `validate_session` phase helpers
   (``_fetch_session_row``, ``_idle_expired``, ``_fingerprint_mismatch``,
   ``_maybe_refresh_last_used``, ``_maybe_sweep_expired``) and the
@@ -65,7 +66,11 @@ from mediaman.web.auth.session_store._validate import (
     _maybe_sweep_expired,
     _parse_last_used,
 )
-from mediaman.web.auth.session_store._writes import _try_delete_session
+from mediaman.web.auth.session_store._writes import (
+    _ENDED_SQL,
+    _ended_params,
+    _try_delete_session,
+)
 
 # The hard-expiry parse uses the STRICT parser
 # (`mediaman.core.time.parse_iso_strict_utc`), matching the idle
@@ -107,17 +112,21 @@ def create_session(
     client_ip: str = "",
     ttl_seconds: int | None = None,
     remember: bool = False,
+    ends_at: datetime | None = None,
 ) -> str:
     """Start a session for *username* and return its raw token.
 
     *remember* is Keep me signed in: the session lasts `_REMEMBERED_EXPIRY_DAYS` from now and
     a longer idle window, and is bound to the browser but not the network (see `_bound_ip`).
+    *ends_at*, from `remembered_until`, keeps the end of the remembered session it replaces.
     """
     token = generate_session_token()
     token_hash = _hash_token(token)
     now = now_utc()
     now_iso = now.isoformat()
-    if ttl_seconds is not None:
+    if ends_at is not None:
+        expires_at = ends_at.isoformat()
+    elif ttl_seconds is not None:
         expires_at = (now + timedelta(seconds=ttl_seconds)).isoformat()
     elif remember:
         expires_at = (now + timedelta(days=_REMEMBERED_EXPIRY_DAYS)).isoformat()
@@ -353,12 +362,22 @@ def end_other_session(
     return "ended"
 
 
-def is_remembered(conn: sqlite3.Connection, token: str) -> bool:
-    """Whether the session of *token* was started with Keep me signed in."""
+def remembered_until(conn: sqlite3.Connection, token: str | None) -> datetime | None:
+    """When the session of *token* ends at the latest, if it is a remembered one still to end.
+
+    A session that replaces it keeps that end, so a remembered sign-in never outlasts its
+    `_REMEMBERED_EXPIRY_DAYS`.
+    """
+    if not token:
+        return None
     row = conn.execute(
-        "SELECT remembered FROM admin_sessions WHERE token_hash = ?", (_hash_token(token),)
+        "SELECT remembered, expires_at FROM admin_sessions WHERE token_hash = ?",
+        (_hash_token(token),),
     ).fetchone()
-    return bool(row and row["remembered"])
+    if row is None or not row["remembered"]:
+        return None
+    ends = parse_iso_strict_utc(row["expires_at"])
+    return ends if ends is not None and ends > now_utc() else None
 
 
 def destroy_all_sessions_for(conn: sqlite3.Connection, username: str) -> int:
@@ -441,12 +460,14 @@ class SessionMetadata(TypedDict):
 def list_sessions_for(
     conn: sqlite3.Connection, username: str, *, current_token: str | None = None
 ) -> list[SessionMetadata]:
+    """*username*'s sessions that have not ended, newest first; one ended but not yet swept is left out."""
     current_hash = _hash_token(current_token) if current_token else None
     rows = conn.execute(
         "SELECT created_at, expires_at, last_used_at, issued_ip, fingerprint, token_hash, "
         "device_label, public_id, remembered "
-        "FROM admin_sessions WHERE username = ? ORDER BY created_at DESC",
-        (username,),
+        f"FROM admin_sessions WHERE username = ? AND NOT {_ENDED_SQL} "
+        "ORDER BY created_at DESC",
+        (username, *_ended_params(now_utc())),
     ).fetchall()
     # Build each ``SessionMetadata`` explicitly so a future column-type
     # drift surfaces as a type-checker error rather than being silently

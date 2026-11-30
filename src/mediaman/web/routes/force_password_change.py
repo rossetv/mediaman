@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from datetime import datetime
 from typing import NamedTuple, cast
 
 from fastapi import APIRouter, Form, Request
@@ -26,7 +27,7 @@ from mediaman.web.auth.middleware import LANDING_PATH, resolve_page_session
 from mediaman.web.auth.password_hash import change_password
 from mediaman.web.auth.password_hash._change_password import change_lock, is_same_password
 from mediaman.web.auth.password_policy import password_issues, policy_summary
-from mediaman.web.auth.session_store import is_remembered
+from mediaman.web.auth.session_store import remembered_until
 from mediaman.web.cookies import is_request_secure, set_session_cookie
 from mediaman.web.repository import tv as tvs
 from mediaman.web.routes.tv import end_plays_of
@@ -137,7 +138,7 @@ def _rotate_and_reissue(
     new_password: str,
     client_ip: str,
     request: Request,
-    remember: bool,
+    ends: datetime | None,
 ) -> str | None:
     """Rotate the credential via bcrypt and mint a fresh session.
 
@@ -182,7 +183,8 @@ def _rotate_and_reissue(
         username,
         user_agent=request.headers.get("user-agent", ""),
         client_ip=client_ip,
-        remember=remember,
+        remember=ends is not None,
+        ends_at=ends,
     )
 
 
@@ -224,11 +226,10 @@ def force_change_submit(
         return refuse(refusal)
 
     # Read first: the change ends this session with the others.
-    token = request.cookies.get("session_token")
-    remember = is_remembered(conn, token) if token else False
+    ends = remembered_until(conn, request.cookies.get("session_token"))
     try:
         new_token = _rotate_and_reissue(
-            conn, username, old_password, new_password, client_ip, request, remember
+            conn, username, old_password, new_password, client_ip, request, ends
         )
     except ValueError:
         # Policy-enforced inside change_password — should be caught by
@@ -243,6 +244,6 @@ def force_change_submit(
         return refuse(_Refusal("Current password is incorrect.", "old_password"))
 
     response = RedirectResponse(LANDING_PATH, status_code=302)
-    set_session_cookie(response, new_token, secure=is_request_secure(request), remember=remember)
+    set_session_cookie(response, new_token, secure=is_request_secure(request), ends_at=ends)
     logger.info("force_password_change.ok user=%s ip=%s", _sanitise_log_field(username), client_ip)
     return response
