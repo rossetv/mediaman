@@ -50,6 +50,14 @@ def test_a_refusal_of_a_title_whose_swap_is_done_offers_another_copy_not_the_old
     assert out["said"]["buttons"] == ["Get another copy"] and out["posts"] == 0
 
 
+def test_no_swap_is_offered_before_the_server_has_said_the_title_can_be_swapped() -> None:
+    out = _run("swapBeforeAnswer")
+    assert out["waiting"]["buttons"] == []
+    assert "Get another copy" not in out["waiting"]["text"]
+    assert "This can’t be swapped" in out["answered"]["text"]
+    assert out["answered"]["buttons"] == []
+
+
 def test_a_way_with_no_player_asks_for_its_stream_while_the_titles_page_is_read() -> None:
     out = _run("alone")
     assert out["comes"] == {"asked": ["/api/cast/stream"], "stopped": 0}
