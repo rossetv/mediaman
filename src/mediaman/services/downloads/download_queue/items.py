@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable, Mapping, Sequence
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 from mediaman.core.format import format_bytes
 from mediaman.services.arr.fetcher._base import ArrCard, ArrEpisodeEntry
@@ -37,6 +37,8 @@ class DownloadsResponse(TypedDict):
     refused: list[str]
     outage: str
     downloads_set_up: dict[str, bool]
+    #: NZBGet's speed over everything it downloads, in bytes a second; 0 when not known.
+    rate: NotRequired[int]
 
 
 def nzb_matches_arr(nzb_t_norm: str, arr_candidates: list[str]) -> bool:

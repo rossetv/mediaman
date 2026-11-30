@@ -64,8 +64,8 @@ class TestFormatTimeleft:
             ("02:15:00", "2 h 15 min left"),
             ("02:00:30", "2 h left"),
             ("00:07:30", "7 min left"),
-            ("00:00:45", "under a minute left"),
-            ("00:00:00", "under a minute left"),
+            ("00:00:45", "<1m left"),
+            ("00:00:00", "<1m left"),
             ("1.02:05:00", "26 h 5 min left"),
         ],
     )

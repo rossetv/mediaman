@@ -114,6 +114,8 @@ class StripItem:
     size_bytes: int | None = None
     #: Of a show: the seasons the queue lists episodes of, in order.
     seasons: tuple[int, ...] = ()
+    #: Of one downloading: how many bytes it is in all; None when not known.
+    bytes_total: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +124,8 @@ class Strip:
     outage: str = ""
     #: How many titles are coming soon: not downloading yet, so not among the items.
     soon: int = 0
+    #: The kind ("movie" or "tv") and TMDB id of each of them, to say how many a person asked for.
+    coming: tuple[tuple[str, int], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,6 +147,19 @@ def _text(value: object) -> str:
 
 def _int(value: object) -> int:
     return int(value) if isinstance(value, int | float) else 0
+
+
+_UNITS = {"B": 1, "KB": 1 << 10, "MB": 1 << 20, "GB": 1 << 30, "TB": 1 << 40}
+
+
+def _bytes_of(size: object) -> int | None:
+    """The bytes of a size as the queue says it, "4.4 GB"; None when it says none."""
+    number, _, unit = _text(size).partition(" ")
+    try:
+        n = float(number) * _UNITS[unit]
+    except (KeyError, ValueError):
+        return None
+    return round(n) if n > 0 else None
 
 
 def _state_of(item: Mapping[str, object]) -> State:
@@ -202,7 +219,9 @@ def for_viewer(item: Mapping[str, object]) -> dict[str, object]:
 
 def _current(item: Mapping[str, object]) -> StripItem:
     state = _state_of(item)
-    dl_id, tmdb_id = _text(item.get("id")), _int(item.get("tmdb_id")) or None
+    dl_id = _text(item.get("id"))
+    # A second copy of a film may come without its TMDB id, which its id still carries.
+    tmdb_id = _int(item.get("tmdb_id")) or film_tmdb_id(dl_id, _text(item.get("title")))
     # "Searched 12x · next attempt in ~4h"
     hint = _text(item.get("search_hint")).partition(" · ")[2] if state == "stuck" else ""
     waits = item.get("state_label") == WAITING_TO_IMPORT
@@ -226,6 +245,7 @@ def _current(item: Mapping[str, object]) -> StripItem:
         retrying=item.get("retrying") is True and state == "needs_attention",
         fixing=_text(item.get("fixing")) if state == "needs_attention" else "",
         seasons=_seasons_of(item),
+        bytes_total=_bytes_of(item.get("size_total")) if state == "downloading" else None,
     )
 
 
@@ -303,7 +323,23 @@ def collect(data: DownloadsResponse, before: Sequence[StripItem], now: datetime)
     return sorted(found.values(), key=lambda i: (_RANK[i.state], place.get(i.key, len(place))))
 
 
-def summary(items: Sequence[StripItem]) -> dict[str, int]:
+def _downloading(items: Sequence[StripItem]) -> dict[str, int | None] | None:
+    """How far along all that still downloads is, each by its bytes where every size is known,
+    and the time left of the last to finish; None while nothing downloads."""
+    down = [i for i in items if i.state == "downloading" and i.percent < 100]
+    if not down:
+        return None
+    sizes = [i.bytes_total or 0 for i in down]
+    weights = sizes if all(sizes) else [1] * len(down)
+    done = sum(i.percent * w for i, w in zip(down, weights, strict=True))
+    times = [i.minutes_left for i in down]
+    return {
+        "percent": round(done / sum(weights)),
+        "minutes_left": None if None in times else max(t or 0 for t in times),
+    }
+
+
+def summary(items: Sequence[StripItem]) -> dict[str, Any]:
     active = [i.percent for i in items if i.state in _ACTIVE]
     ready = sum(i.state == "ready" and i.playable for i in items)
     idle = 100 if ready else 0
@@ -313,6 +349,7 @@ def summary(items: Sequence[StripItem]) -> dict[str, int]:
         "waiting": len(items) - len(active) - ready,
         "ready": ready,
         "percent": round(sum(active) / len(active)) if active else idle,
+        "downloading": _downloading(items),
     }
 
 
@@ -350,14 +387,25 @@ def _shown(item: StripItem, *, admin: bool) -> dict[str, Any]:
     }
 
 
-def payload(answer: Answer, *, admin: bool = False, keep: Collection[str] = ()) -> dict[str, Any]:
+def payload(
+    answer: Answer,
+    *,
+    admin: bool = False,
+    keep: Collection[str] = (),
+    only: Collection[str] | None = None,
+    soon: int | None = None,
+) -> dict[str, Any]:
     """What a page is told: the same for an admin and a viewer, but that a viewer, as anyone
     not said to be an admin, is told of a service that does not answer only that downloads are
     not available, and of one that needs attention not what Radarr or Sonarr says of it. The
-    items of *keep*'s keys are told past the first MAX_ITEMS too."""
+    items of *keep*'s keys are told past the first MAX_ITEMS too. With *only*, of those keys
+    alone, counted as if there were no others. *soon* is how many titles are coming soon, when
+    not all of them."""
     stale = answer.age_s > STALE_S
     items: list[StripItem] = []
     for item in answer.strip.items:
+        if only is not None and item.key not in only:
+            continue
         if item.ready_seconds is not None:
             left = math.ceil(item.ready_seconds - answer.age_s)
             if left > 0:
@@ -374,7 +422,7 @@ def payload(answer: Answer, *, admin: bool = False, keep: Collection[str] = ()) 
             for n, item in enumerate(items)
             if n < MAX_ITEMS or item.key in keep
         ],
-        "soon": answer.strip.soon,
+        "soon": answer.strip.soon if soon is None else soon,
         "age_ms": round(answer.age_s * 1000),
     }
 

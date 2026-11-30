@@ -183,7 +183,9 @@ def test_what_a_title_or_a_reason_holds_is_escaped(env: Environment, poster: str
 
     assert "<b>" not in html
     assert "&lt;b&gt;y" in html and "&lt;b&gt;z" in html
-    assert html.count("&#34;&gt;&lt;b&gt;x") == 12  # each title, and its picture's name or place
+    # Each title, its picture's name or place (a gone title's small tile and a pick's, whose name
+    # is under it, hold only its first letter), and the name of the pick's Download link.
+    assert html.count("&#34;&gt;&lt;b&gt;x") == (13 if poster else 9)
 
 
 def test_empty_scheduled_and_deleted(env: Environment) -> None:
@@ -298,29 +300,71 @@ def test_the_plain_text_part_names_a_title_without_a_poster_once(env: Environmen
     text = html_to_text(env.get_template("newsletter.html").render(**ctx))
 
     for title in ("Ad Astra", "Forgotten Film", "Dune: Part Two"):
-        assert text.count(title) == 1
+        assert text.replace(f"Download {title} (", "").count(title) == 1
 
 
-@pytest.mark.parametrize(("used_tb", "share"), [(11, 50), (20, 91), (30, 100), (0, 0)])
-def test_the_bar_is_filled_to_the_share_of_the_disk_in_use(
-    env: Environment, used_tb: int, share: int
+def _bar(html: str) -> list[tuple[str, float]]:
+    """The storage bar's parts, as (colour, width in per cent), left to right."""
+    bar = re.search(r'class="bar".*?</table>', html, re.S)
+    if not bar:
+        return []
+    return [
+        (colour, float(width))
+        for width, colour in re.findall(
+            r'width="([\d.]+)%"[^>]*bgcolor="(#[0-9a-f]{6})"', bar.group(0)
+        )
+    ]
+
+
+MOVIES, TV, ANIME, OTHER, FREE = "#ff9f0a", "#2997ff", "#bf5af2", "#8e8e93", "#e3e3e8"
+
+
+def test_the_bar_has_a_part_for_each_library_then_what_else_is_used_then_what_is_free(
+    env: Environment,
 ) -> None:
     ctx = _full_context()
-    ctx["storage"]["used_bytes"] = used_tb * 1024**4
+    ctx["storage"].update(total_bytes=20 * 1024**4, used_bytes=19 * 1024**4, free_bytes=1024**4)
 
-    html = env.get_template("newsletter.html").render(**ctx)
+    parts = _bar(env.get_template("newsletter.html").render(**ctx))
 
-    track = re.search(r'class="track".*?</table>', html, re.S).group(0)
-    assert re.findall(r'<td width="(\d+)%"[^>]*width:(\d+)%', track) == [(str(share),) * 2]
+    assert parts == [(MOVIES, 40.0), (TV, 35.0), (ANIME, 15.0), (OTHER, 5.0), (FREE, 5.0)]
+
+
+def test_titles_adding_up_to_more_than_is_used_share_what_is(env: Environment) -> None:
+    ctx = _full_context()
+    ctx["storage"].update(total_bytes=10 * 1024**4, used_bytes=9 * 1024**4, free_bytes=1024**4)
+
+    parts = _bar(env.get_template("newsletter.html").render(**ctx))
+
+    assert parts == [(MOVIES, 40.0), (TV, 35.0), (ANIME, 15.0), (FREE, 10.0)]
+
+
+def test_a_library_too_small_to_see_is_drawn_thin_but_seen(env: Environment) -> None:
+    ctx = _full_context()
+    ctx["storage"]["by_type"]["anime"] = 1024**3
+
+    parts = dict(_bar(env.get_template("newsletter.html").render(**ctx)))
+
+    assert parts[ANIME] == 1.5
+    assert sum(parts.values()) == pytest.approx(100, abs=0.2)
+
+
+def test_each_part_of_the_bar_is_named_with_its_size(env: Environment) -> None:
+    text = html_to_text(env.get_template("newsletter.html").render(**_full_context()))
+
+    assert "Movies 8.0 TB\nTV Shows 7.0 TB\nAnime 3.0 TB\nFree 4.0 TB\n" in re.sub(
+        r"\n+", "\n", text
+    )
 
 
 def test_only_the_types_that_take_space_are_named(env: Environment) -> None:
     ctx = _full_context()
-    template = env.get_template("newsletter.html")
-    assert "8.0 TB movies · 7.0 TB TV · 3.0 TB anime\n" in html_to_text(template.render(**ctx))
-
     ctx["storage"]["by_type"] = {"movie": 8 * 1024**4, "show": 0, "anime": 0}
-    assert "8.0 TB movies\n" in html_to_text(template.render(**ctx))
+
+    html = env.get_template("newsletter.html").render(**ctx)
+
+    assert "TV Shows" not in html and "Anime" not in html
+    assert [colour for colour, _ in _bar(html)] == [MOVIES, OTHER, FREE]
 
 
 def test_never_watched_cannot_wrap(env: Environment) -> None:
@@ -362,12 +406,106 @@ def test_buttons_carry_their_own_background_and_padding(env: Environment) -> Non
 
 def test_poster_grids_are_tables_not_css_grids(env: Environment) -> None:
     html = env.get_template("newsletter.html").render(**_full_context())
+    body = html.split("<body", 1)[1]
 
-    assert "display:grid" not in html
+    # Only a phone's sheet may lay the picks out as a grid; the markup is tables for every client.
+    assert (
+        "display:grid" not in body
+        and "display:grid" not in html.split("@media (max-width:520px)")[0]
+    )
     assert "display:flex" not in html
     assert html.count('<table role="presentation" class="item"') == 3  # scheduled, deleted
     assert html.count('<table role="presentation" class="picks"') == 2
     assert "<table" not in re.sub(r'<table role="presentation"', "", html)
+
+
+def _pick_rows(html: str) -> list[str]:
+    """Each row of the first set of picks, as markup (a button is a table of its own)."""
+    picks = html.split('class="picks"')[1].split("</tbody>")[0]
+    return picks.split('<tr class="row"')[1:]
+
+
+def _cells(row: str) -> list[str]:
+    """A row's cards or buttons, spacers left out."""
+    return row.split('<td class="cell')[1:]
+
+
+def _picks_context(count: int) -> dict:
+    ctx = _full_context()
+    pick = ctx["this_week_items"][0]
+    ctx["this_week_items"] = [
+        pick | {"title": f"Pick {n}", "reason": "a reason " * (n % 3 * 8)} for n in range(count)
+    ]
+    return ctx
+
+
+def test_every_pick_s_button_sits_in_a_row_below_the_cards_so_they_share_a_line(
+    env: Environment,
+) -> None:
+    html = env.get_template("newsletter.html").render(**_picks_context(5))
+
+    rows = [_cells(row) for row in _pick_rows(html)]
+    assert [len(row) for row in rows] == [3, 3, 2, 2]
+    for cards, buttons in (rows[0:2], rows[2:4]):
+        assert all("Pick" in cell and "<a " not in cell for cell in cards)
+        assert all(cell.count('/download/d1"') == 1 for cell in buttons)
+
+
+@pytest.mark.parametrize(("count", "side"), [(4, 2), (5, 1)])
+def test_a_short_last_row_of_picks_keeps_to_the_left(
+    env: Environment, count: int, side: int
+) -> None:
+    html = env.get_template("newsletter.html").render(**_picks_context(count))
+
+    for row in _pick_rows(html)[-2:]:
+        cells = re.findall(r'<td class="(gap|cell)[^"]*"(?: colspan="(\d)")?', row)
+        assert cells == [("cell", "")] * (3 - side) + [("gap", str(side))]
+
+
+def test_on_a_phone_each_pick_comes_just_before_its_button(
+    env: Environment,
+) -> None:
+    html = env.get_template("newsletter.html").render(**_picks_context(5))
+
+    cells = [
+        (int(order), "button" if "<a " in body else title)
+        for row in _pick_rows(html)
+        for cell in _cells(row)
+        for order, body in [re.match(r".*?order:(\d+);(.*)", cell, re.S).groups()]
+        for title in [re.search(r"Pick \d", body).group(0) if "Pick" in body else ""]
+    ]
+    assert [what for _, what in sorted(cells)] == [
+        what for n in range(5) for what in (f"Pick {n}", "button")
+    ]
+
+
+def test_a_pick_without_a_poster_shows_its_first_letter_above_its_name(env: Environment) -> None:
+    ctx = _picks_context(1)
+    ctx["this_week_items"][0] |= {"title": "Dune", "poster_url": ""}
+
+    html = env.get_template("newsletter.html").render(**ctx)
+
+    places = re.findall(r'<td class="pic" aria-hidden="true"[^>]*>([^<]*)</td>', html)
+    assert places[-1] == "D"
+
+
+@pytest.mark.parametrize("state", ["in_library", "downloading", "queued", "needs_attention"])
+def test_where_a_pick_stands_is_quiet_words_not_a_coloured_button(
+    env: Environment, state: str
+) -> None:
+    ctx = _picks_context(1)
+    ctx["this_week_items"][0]["download_state"] = state
+
+    html = env.get_template("newsletter.html").render(**ctx)
+
+    button = _cells(_pick_rows(html)[1])[0]
+    assert "<a " not in button
+    assert "bgcolor" not in button
+    assert re.findall(r"background:(#[0-9a-f]{6})", button) != []  # its dot
+    assert all(
+        "display:inline-block;width:8px" in tag
+        for tag in re.findall(r"<[^>]*background:#[^>]*>", button)
+    )
 
 
 def test_every_poster_has_the_title_as_alt_text(env: Environment) -> None:
@@ -501,8 +639,15 @@ def test_with_the_disk_unreadable_it_says_nothing_of_free_space(env: Environment
     html = env.get_template("newsletter.html").render(**ctx)
 
     assert " free" not in html_to_text(html).replace("Made free", "")
-    assert 'class="track"' not in html
-    assert "8.0 TB movies · 7.0 TB TV · 3.0 TB anime\nMade free: 420.0 GB" in html_to_text(html)
+    assert [colour for colour, _ in _bar(html)] == [MOVIES, TV, ANIME]
+    assert "18.0 TB in the libraries\n" in html_to_text(html)
+    assert "Anime 3.0 TB\nMade free: 420.0 GB" in re.sub(r"\n+", "\n", html_to_text(html))
+
+
+def test_the_storage_says_how_much_is_used_and_how_full(env: Environment) -> None:
+    text = html_to_text(env.get_template("newsletter.html").render(**_full_context()))
+
+    assert "4.0 TB free of 22.0 TB\n\n18.0 TB used, 82% full\n" in text
 
 
 def test_a_full_disk_still_says_nothing_is_free(env: Environment) -> None:
@@ -512,7 +657,7 @@ def test_a_full_disk_still_says_nothing_is_free(env: Environment) -> None:
     html = env.get_template("newsletter.html").render(**ctx)
 
     assert "0 B free of 22.0 TB" in html_to_text(html)
-    assert 'class="track"' in html
+    assert FREE not in dict(_bar(html))
 
 
 def _long_context(leaving: int) -> dict:
@@ -626,6 +771,8 @@ def test_a_long_mail_shows_the_soonest_with_pictures_and_the_rest_in_short_rows(
     ctx = _long_context(24)
     last = max(ctx["scheduled_items"], key=lambda item: item["days_left"])
     last |= {"title": "Fargo", "type_label": "TV · Season 2"}
+    # As many picks as leave room for twelve pictured titles but not for all of them.
+    ctx["this_week_items"] = ctx["this_week_items"][:15]
 
     html = _fitted(env, ctx)
 
@@ -699,3 +846,44 @@ def test_a_mail_that_fits_is_left_as_it_is(env: Environment) -> None:
     html = env.get_template("newsletter.html").render(**ctx)
 
     assert _fitted(env, ctx) == html
+
+
+def test_the_plain_text_part_names_the_title_each_pick_s_button_downloads(env: Environment) -> None:
+    text = html_to_text(env.get_template("newsletter.html").render(**_picks_context(3)))
+
+    for n in range(3):
+        assert f"Download Pick {n} (https://example/download/d1)" in text
+
+
+def test_a_gone_title_without_a_poster_shows_its_first_letter_in_the_narrow_tile(
+    env: Environment,
+) -> None:
+    ctx = _full_context()
+    ctx["deleted_items"][0]["poster_url"] = ""
+
+    html = env.get_template("newsletter.html").render(**ctx)
+
+    place = re.search(r'<td class="pic" aria-hidden="true"[^>]*>([^<]*)</td>', html)
+    assert place and place.group(1) == "F"
+
+
+def test_with_no_site_address_there_is_no_button_that_leads_nowhere(env: Environment) -> None:
+    ctx = _full_context()
+    ctx.update(dashboard_url="", base_url="", unsubscribe_url="")
+
+    html = env.get_template("newsletter.html").render(**ctx)
+
+    assert 'href=""' not in html
+    assert "Open mediaman" not in html
+
+
+def test_with_no_site_address_the_rest_of_a_long_list_is_named_without_a_link(
+    env: Environment,
+) -> None:
+    ctx = _full_context()
+    ctx.update(dashboard_url="", base_url="", unsubscribe_url="", unlisted_leaving=4)
+
+    html = env.get_template("newsletter.html").render(**ctx)
+
+    assert "and 4 more in mediaman" in html
+    assert 'href="/' not in html

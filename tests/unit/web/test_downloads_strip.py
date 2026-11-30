@@ -67,6 +67,14 @@ def services(monkeypatch):
     clear()
 
 
+# The films and the show these tests download, every one of which the viewer asked for: a viewer
+# is told of their own downloads alone.
+_ASKED = (
+    *(("movie", n) for n in (11, 12, 13, 14, 15, *range(100, 100 + strip.MAX_ITEMS + 5))),
+    ("tv", 5),
+)
+
+
 @pytest.fixture
 def viewer(app_factory, conn):
     from fastapi.testclient import TestClient
@@ -76,6 +84,9 @@ def viewer(app_factory, conn):
         "INSERT INTO admin_users (username, password_hash, role, created_at)"
         " VALUES ('guest', 'x', 'viewer', '2026-01-01')"
     )
+    asked_at = now_utc() - timedelta(days=1)
+    for kind, tmdb_id in _ASKED:
+        requested.record(conn, "guest", kind, tmdb_id, asked_at)
     app = app_factory(router, downloads_router, conn=conn)
     app.add_middleware(ViewerGuardMiddleware)
     client = TestClient(app)
@@ -119,7 +130,16 @@ def _get(client):
     return client.get("/api/downloads/strip")
 
 
-def test_a_viewer_gets_every_download_with_a_title_to_open(services, viewer, conn):
+def _as_admin(conn, *, asked: bool = True) -> None:
+    """The person signed in is an admin, told of everybody's downloads; with *asked* false, one
+    who asked for none of them."""
+    conn.execute("UPDATE admin_users SET role = 'admin' WHERE username = 'guest'")
+    if not asked:
+        conn.execute("DELETE FROM user_download_requests")
+    conn.commit()
+
+
+def test_a_viewer_gets_their_own_downloads_with_a_title_to_open(services, viewer, conn):
     insert_media_item(conn, id="900", title="Dry Harbour", media_type="movie")
     conn.execute("UPDATE media_items SET tmdb_id = 12")
     conn.execute(
@@ -133,7 +153,24 @@ def test_a_viewer_gets_every_download_with_a_title_to_open(services, viewer, con
     assert ember["poster_url"] == "/api/watch/img/tmdb/w342/p11.jpg"
     assert ember["art_url"] == "/api/watch/img/tmdb/w1280/f11.jpg"
     assert (harbour["ref"], harbour["href"]) == ("movie-900", "/watch/movie/900")
-    assert body["summary"] == {"total": 2, "active": 2, "waiting": 0, "ready": 0, "percent": 40}
+    assert body["summary"] == {
+        "total": 2,
+        "active": 2,
+        "waiting": 0,
+        "ready": 0,
+        "percent": 40,
+        "downloading": {"percent": 40, "minutes_left": None},
+    }
+
+
+def test_a_viewer_is_told_nothing_of_anybody_else_s_download(services, viewer, conn):
+    conn.execute("DELETE FROM user_download_requests WHERE tmdb_id = 12")
+    conn.commit()
+    resp = _get(viewer)
+    body = resp.json()
+    assert [i["title"] for i in body["items"]] == ["Ember Coast"]
+    assert body["summary"]["total"] == 1
+    assert "Dry Harbour" not in resp.text
 
 
 def test_a_viewer_is_told_nothing_the_downloads_page_keeps_from_one(services, viewer):
@@ -151,6 +188,16 @@ def test_the_strip_says_how_many_titles_are_coming_soon(services, viewer):
     assert _get(viewer).json()["soon"] == 1
 
 
+def test_a_viewer_is_told_only_of_their_own_titles_coming_soon(services, viewer, conn):
+    radarr = services[0]
+    mine, theirs = _movie(13, "Lanterns", isAvailable=False), _movie(20, "Tides", isAvailable=False)
+    radarr.get_movies.return_value = [*radarr.get_movies.return_value, mine, theirs]
+    assert _get(viewer).json()["soon"] == 1
+    assert viewer.get("/api/downloads").json()["strip"]["soon"] == 1
+    _as_admin(conn, asked=False)
+    assert _get(viewer).json()["soon"] == 2
+
+
 def test_the_downloads_page_gives_a_viewer_no_release_name(services, viewer, conn):
     _queue(services, [])
     named, obfuscated = "Some.Film.2024.1080p.WEB-GRP.nzb", "aB3xK9qLm2Zt"
@@ -166,19 +213,9 @@ def test_the_downloads_page_gives_a_viewer_no_release_name(services, viewer, con
     answer = viewer.get("/api/downloads")
     for name in (named, obfuscated, "Old.Film", "zZ9yX8wV"):
         assert name not in answer.text
+    # what only NZBGet holds was asked for by nobody, and what was had lately is told to no viewer
     body = answer.json()
-    active = [body["hero"], *body["queue"]]
-    assert {item["title"] for item in active} == {"Some Film", strip.UNNAMED}
-    ids = [item["id"] for item in active]
-    assert len(set(ids)) == 2
-    again = viewer.get("/api/downloads").json()
-    assert [again["hero"]["id"], *(item["id"] for item in again["queue"])] == ids
-    assert {item["title"] for item in body["recent"]} == {
-        "Old Film",
-        strip.UNNAMED,
-        "Ember Coast",
-    }
-    assert "radarr:Ember Coast" in {item["id"] for item in body["recent"]}
+    assert (body["hero"], body["queue"], body["recent"]) == (None, [], [])
 
 
 def test_the_downloads_page_gives_an_admin_the_release_names(services, viewer, conn):
@@ -327,6 +364,7 @@ def test_what_is_ready_says_what_each_person_marked_it_as(viewer, conn, monkeypa
     )
     held.get(lambda _before: strip.Strip(items))
     monkeypatch.setattr(strip, "shared", held)
+    _as_admin(conn)
 
     ember, harbour, coming, unknown = _get(viewer).json()["items"]
     said = ("tmdb_ref", "level", "watched", "mark_kind", "mark_key")
@@ -343,7 +381,14 @@ def test_the_downloads_page_s_poll_tells_the_ring_and_asks_the_services_nothing_
     told = viewer.get("/api/downloads").json()["strip"]
     asked = (radarr.get_queue.call_count, radarr.get_movies.call_count)
     assert asked[0] == 1
-    assert told["summary"] == {"total": 2, "active": 2, "waiting": 0, "ready": 0, "percent": 40}
+    assert told["summary"] == {
+        "total": 2,
+        "active": 2,
+        "waiting": 0,
+        "ready": 0,
+        "percent": 40,
+        "downloading": {"percent": 40, "minutes_left": None},
+    }
     # Who and what they are the page knows already; a viewer is told no more by this.
     assert told["items"] == []
     # As prompt as the page: the next poll has what it found, with no held answer before it.
@@ -446,7 +491,8 @@ def test_every_download_on_the_page_opens_the_title_the_row_s_card_opens(service
     assert {t: ref for t, (_, ref) in page.items() if t in row} == row
 
 
-def test_a_download_with_no_tmdb_id_opens_no_title(services, viewer):
+def test_a_download_with_no_tmdb_id_opens_no_title(services, viewer, conn):
+    _as_admin(conn)
     _queue(services, [])
     services[2].get_queue.return_value = [
         {"NZBName": "Some.Film.2024.1080p.nzb", "Status": "DOWNLOADING"}
@@ -516,7 +562,10 @@ def test_a_title_looking_for_a_copy_tells_an_admin_alone_since_when_it_has_been_
     assert "searching_since" not in items["Quiet Field"]
 
 
-def test_a_download_with_a_tmdb_id_out_of_range_opens_no_title_and_has_no_scores(services, viewer):
+def test_a_download_with_a_tmdb_id_out_of_range_opens_no_title_and_has_no_scores(
+    services, viewer, conn
+):
+    _as_admin(conn)
     _queue(services, [_movie(11, "Ember Coast", tmdbId=-5)])
 
     page, row = viewer.get("/api/downloads"), _get(viewer)
@@ -549,6 +598,7 @@ def test_titles_the_row_does_not_show_are_noted_for_their_scores_by_the_page(
 
 
 def test_what_finished_says_when_it_did_and_how_big_its_file_is(services, viewer, conn):
+    _as_admin(conn)
     radarr = services[0]
     _queue(services, [_movie(12, "Dry Harbour")])
     radarr.get_movies.return_value = [
@@ -581,6 +631,7 @@ def test_what_finished_says_when_it_did_and_how_big_its_file_is(services, viewer
 
 
 def test_each_download_says_whether_the_person_asking_asked_for_it(services, viewer, conn):
+    _as_admin(conn, asked=False)
     conn.execute(
         "INSERT INTO admin_users (username, password_hash, role, created_at)"
         " VALUES ('other', 'x', 'admin', '2026-01-01')"
@@ -588,7 +639,7 @@ def test_each_download_says_whether_the_person_asking_asked_for_it(services, vie
     requested.record(conn, "guest", "movie", 11, now_utc())
     requested.record(conn, "other", "movie", 12, now_utc())
     body = _get(viewer).json()
-    # the row still has everybody's; only the guest's own is marked theirs
+    # an admin's row has everybody's; only the guest's own is marked theirs
     assert {i["title"]: i["mine"] for i in body["items"]} == {
         "Ember Coast": True,
         "Dry Harbour": False,
@@ -597,6 +648,7 @@ def test_each_download_says_whether_the_person_asking_asked_for_it(services, vie
 
 def test_a_person_s_own_download_is_sent_past_the_row_s_limit(services, viewer, conn, monkeypatch):
     monkeypatch.setattr(strip, "MAX_ITEMS", 1)
+    _as_admin(conn, asked=False)
     asked_at = now_utc()
     requested.record(conn, "guest", "movie", 11, asked_at)
     items = _get(viewer).json()["items"]
@@ -614,6 +666,6 @@ def test_a_film_not_out_yet_keeps_its_request_open(services, viewer, conn):
     requested.record(conn, "guest", "movie", 13, now_utc() - timedelta(hours=1))
     assert _get(viewer).json()["soon"] == 1
     open_requests = conn.execute(
-        "SELECT COUNT(*) FROM user_download_requests WHERE done_at IS NULL"
+        "SELECT COUNT(*) FROM user_download_requests WHERE done_at IS NULL AND tmdb_id = 13"
     ).fetchone()[0]
     assert open_requests == 1

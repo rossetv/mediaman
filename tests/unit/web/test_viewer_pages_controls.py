@@ -4,6 +4,7 @@ load the script that calls an admin-only endpoint; an admin is told them all."""
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,7 +14,7 @@ from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
 import mediaman
-from mediaman.services.downloads import strip
+from mediaman.services.downloads import requested, strip
 from mediaman.web.auth.session_store import create_session
 from mediaman.web.routes.downloads import router as downloads_router
 from mediaman.web.routes.watch.pages import router as watch_router
@@ -46,6 +47,7 @@ _UPCOMING = {
     "arr_id": 9,
     "arr_link": "http://sonarr.internal:8989/series/soon-show",
     "arr_source": "Sonarr",
+    "tmdb_id": 9,
 }
 
 
@@ -70,9 +72,18 @@ def make_client(app_factory, conn):
     def _make(router, role, *, again=False):
         if not again:
             insert_admin_user(conn, username="person", role=role)
+            # A viewer is told of their own downloads alone: these are theirs.
+            for kind, tmdb_id in (("movie", 603), ("tv", 9)):
+                requested.record(conn, "person", kind, tmdb_id, datetime(2026, 11, 30, tzinfo=UTC))
         app = app_factory(router, conn=conn)
         app.mount("/static", StaticFiles(directory=str(_WEB / "static")), name="static")
         app.state.templates = Jinja2Templates(directory=str(_WEB / "templates"))
+
+        @app.middleware("http")
+        async def _role(request, call_next):
+            request.state.user_role = role  # as the real app's middleware sets it for the nav
+            return await call_next(request)
+
         client = TestClient(app, raise_server_exceptions=True)
         client.cookies.set("session_token", create_session(conn, "person"))
         return client

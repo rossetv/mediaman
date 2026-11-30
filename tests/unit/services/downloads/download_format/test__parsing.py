@@ -142,7 +142,7 @@ class TestFormatEta:
     @pytest.mark.parametrize(
         ("remain_mb", "said"),
         [
-            (1, "under a minute left"),
+            (1, "<1m left"),
             (60, "1 min left"),
             (3600, "1 h left"),
             (3900, "1 h 5 min left"),

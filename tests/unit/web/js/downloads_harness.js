@@ -41,7 +41,9 @@ class El {
   set src(v) { this.attrs.src = v; }
   get src() { return this.attrs.src; }
   removeAttribute(k) { delete this.attrs[k]; }
-  focus() {}
+  focus() { this.doc.activeElement = this; }
+  get isConnected() { for (let a = this; a; a = a.parentNode) if (a === this.doc.root) return true; return false; }
+  getClientRects() { return this.hidden ? [] : [{}]; }
   contains(n) { for (let a = n; a; a = a.parentNode) if (a === this) return true; return false; }
   cloneNode() {
     const copy = new El(this.tagName, this.doc);
@@ -93,6 +95,7 @@ function build(pollGet) {
     getElementById: (id) => root.all().find((e) => e.id === id) || null,
   };
   const root = new El('div', doc);
+  Object.assign(doc, { root, body: root, querySelector: (sel) => root.querySelector(sel), querySelectorAll: (sel) => root.querySelectorAll(sel) });
   const ctx = {
     document: doc, console, JSON, Array, Object, String, Math, Promise, AbortController,
     setTimeout: (fn) => { fn.tid = ++ctx.timerSeq; ctx.timers.push(fn); return fn.tid; },
@@ -206,6 +209,52 @@ scenarios.abandonSendsTheArrId = async function () {
   r.openItem('m1', 'movie', [], 'Twin', '21');
   r.confirmClick();
   return r.posts[0].body;
+};
+
+// Abandon opened from a row of the downloads panel: the focus comes back to the row's button, or
+// to the one a poll drew in its place, and once the title is abandoned, to the pill, else the panel.
+scenarios.abandonFocusBack = async function () {
+  const r = abandonRig();
+  const { h } = r;
+  const mk = (cls, attrs) => { const e = new El('button', h.doc); e.className = cls; Object.entries(attrs || {}).forEach(([k, v]) => e.setAttribute(k, v)); return e; };
+  const chip = h.root.appendChild(mk('dl-chip', { id: 'chip' }));
+  const panel = h.root.appendChild(mk('dl-pop__panel', { id: 'panel' }));
+  const row = (id) => panel.appendChild(mk('dl-pop__act', { 'data-dl-id': 'm1', id }));
+  const timers = () => h.ctx.timers.splice(0).forEach((f) => f());
+  const openFrom = (button) => {
+    button.focus();
+    h.ctx.MM.dlAbandon.open(button);
+    h.doc.activeElement = r.confirm; // the dialog takes the focus
+  };
+  const out = {};
+  let button = row('first');
+  openFrom(button);
+  r.dismiss();
+  timers();
+  out.cancelled = h.doc.activeElement.id;
+  openFrom(button);
+  // a poll draws the panel anew while the dialog is open
+  panel.removeChild(button);
+  button = row('redrawn');
+  r.dismiss();
+  h.doc.activeElement = h.root;
+  timers();
+  out.redrawn = h.doc.activeElement.id;
+  openFrom(button);
+  r.confirmClick();
+  r.posts[r.posts.length - 1].resolve({});
+  await r.settle();
+  timers();
+  out.abandoned = h.doc.activeElement.id;
+  // on a phone the sheet holds the pill out of reach
+  chip.setAttribute('inert', '');
+  openFrom(button);
+  r.confirmClick();
+  r.posts[r.posts.length - 1].resolve({});
+  await r.settle();
+  timers();
+  out.abandonedOnPhone = h.doc.activeElement.id;
+  return out;
 };
 
 // another tab abandoned it first

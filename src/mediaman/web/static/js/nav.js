@@ -7,8 +7,10 @@
  * The button's label and the menu's first line say how many of this person's own requests are
  * ready that they have not seen yet: in Downloading, or by opening the title. What was seen is
  * kept in this browser, by the download's key, while the title is still ready.
- * Beside the button, the download chip shows while one of their own downloads (a ring round an
- * arrow) or is looked for (a magnifier); it opens a list of them, and says when one is ready. */
+ * Beside the button, the download pill: a viewer's shows while one of their own downloads (a ring
+ * round an arrow, with how far along and how long is left) or is looked for (a magnifier); an
+ * admin's is always there, for everybody's. A red dot says one needs attention. It opens the
+ * downloads panel (dl-panel.js), as every link to /?dl=1 does, and says when one is ready. */
 (function () {
   'use strict';
 
@@ -31,7 +33,7 @@
 
   // The page says when the focus is in a bar that stays in sight, whose scroll padding would
   // scroll the page for it (_watch_search.css, _history.css).
-  var BARS = '.nav-glass, .hx-tools, .watch-all__head, .dlg__head';
+  var BARS = '.nav-glass, .hx-tools, .watch-all__head';
   function inBar(node) {
     document.documentElement.classList.toggle('is-bar-focus', !!(node && node.closest && node.closest(BARS)));
   }
@@ -374,12 +376,15 @@
   // A title opened on Watch changes the address with no event of its own.
   document.addEventListener('click', function () { window.setTimeout(looked, 0); });
 
-  /* ── The download chip: only while one of this person's own is on its way ── */
+  /* ── The download pill: a viewer's only while one of their own is on its way; an admin's always,
+     lit while anything is. It opens the downloads panel (dl-panel.js). ── */
 
   var chipSlot = document.querySelector('.dl-chip-slot');
   var chip = chipSlot && chipSlot.querySelector('.dl-chip');
   var pop = document.getElementById('dl-pop');
   var popList = pop && pop.querySelector('.dl-pop__list');
+  var popPanel = pop && pop.querySelector('.dl-pop__panel');
+  var admin = !!pop && pop.hasAttribute('data-admin');
   var READY_MS = 10000; // how long the chip says one is ready
   var COMING = ['downloading', 'almost_ready', 'queued', 'needs_attention', 'finding_copy'];
   var LOOKING = ['searching', 'stuck'];
@@ -387,28 +392,18 @@
   var moment = null; // the one just ready, while the chip says so
   var momentTimer = null;
   var popHeld = false;
+  var popOpener = null;
 
   // Only an address of this site: what the answer says is opened as a link.
   function safeHref(href) {
     return typeof href === 'string' && href.charAt(0) === '/' && href.charAt(1) !== '/' && href.charAt(1) !== '\\' ? href : '/?dl=1';
   }
 
-  /* As the Watch row words it: "under a minute left", "20 min left", "1 h 5 min left". */
-  function left(minutes) {
-    if (minutes < 1) return 'under a minute left';
-    if (minutes < 60) return minutes + ' min left';
-    return Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + minutes % 60 + ' min' : '') + ' left';
-  }
-
-  function lineOf(item) {
-    if (item.state === 'ready') return playable(item) ? 'Ready to watch' : item.line || 'In your library soon';
-    if (window.MM.downloading.importing(item.state, item.percent)) return item.line || 'Importing';
-    if (item.state === 'needs_attention') return item.fixing || item.line || 'Needs attention';
-    if (item.state === 'finding_copy') return 'Finding another copy';
-    if (item.state === 'queued') return item.line || 'Waiting to download';
-    if (item.state === 'stuck') return 'Searching… no copy found yet' + (item.line ? ' · ' + item.line : '');
-    if (item.state === 'searching') return 'Searching… no copy found yet';
-    return item.percent + '%' + (typeof item.minutes_left === 'number' ? ' · ' + left(item.minutes_left) : '');
+  /* The pill's time left: "<1m", "12 min", "1 h 5 min". */
+  function short(minutes) {
+    if (minutes < 1) return '<1m';
+    if (minutes < 60) return minutes + ' min';
+    return Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + minutes % 60 + ' min' : '');
   }
 
   function el(tag, cls, text) {
@@ -418,46 +413,18 @@
     return node;
   }
 
-  function itemOf(item) {
-    var row = el('a', 'dl-pop__item');
-    row.setAttribute('href', safeHref(item.href));
-    var art = row.appendChild(el('span', 'dl-pop__poster'));
-    if (item.poster_url && safeHref(item.poster_url) === item.poster_url) {
-      var img = art.appendChild(document.createElement('img'));
-      img.alt = '';
-      img.loading = 'lazy';
-      img.src = item.poster_url;
-    }
-    var text = row.appendChild(el('span', 'dl-pop__text'));
-    text.appendChild(el('span', 'dl-pop__name', item.title));
-    var look = LOOKING.indexOf(item.state) >= 0;
-    text.appendChild(el('span', 'dl-pop__line' + (look ? ' is-looking' : playable(item) ? ' is-ready' : ''), lineOf(item)));
-    if (item.state === 'downloading' || item.state === 'almost_ready') {
-      var bar = text.appendChild(el('span', 'dl-pop__bar'));
-      bar.appendChild(el('i')).style.width = Math.max(0, Math.min(100, item.percent || 0)) + '%';
-    }
-    if (playable(item)) {
-      var play = row.appendChild(el('span', 'dl-pop__play'));
-      if (window.MM && window.MM.dom) play.appendChild(window.MM.dom.icon('i-play'));
-      play.appendChild(document.createTextNode('Play'));
-    }
-    return row;
-  }
-
-  function fillPop(own) {
-    if (!popList) return;
-    var was = document.activeElement && popList.contains(document.activeElement) ? Array.prototype.indexOf.call(popList.children, document.activeElement) : -1;
-    popList.textContent = '';
-    own.forEach(function (item) { popList.appendChild(itemOf(item)); });
-    if (was >= 0) (popList.children[Math.min(was, popList.children.length - 1)] || pop.querySelector('.dl-pop__all')).focus({ preventScroll: true });
-  }
-
   function popOpen() { return !!pop && pop.hasAttribute('open'); }
 
-  function openPop() {
+  // A dialog opened from the panel, such as Abandon's, holds it inert while it is over it.
+  function popCovered() {
+    for (var node = pop; node && node.nodeType === 1; node = node.parentNode) if (node.inert) return true;
+    return false;
+  }
+
+  function openPop(opener) {
     if (!pop || popOpen()) return;
     if (isOpen()) close(false);
-    fillPop(shown ? ownOf(shown) : []);
+    popOpener = opener;
     pop.inert = false;
     pop.setAttribute('open', '');
     chip.setAttribute('aria-expanded', 'true');
@@ -466,7 +433,8 @@
       window.MM.inertPage.hold(pop);
       document.body.style.overflow = 'hidden';
     }
-    (popList.querySelector('a') || pop.querySelector('.dl-pop__all')).focus({ preventScroll: true });
+    if (window.MM.dlPanel && popList) window.MM.dlPanel.open(popList, admin);
+    (popPanel || pop).focus({ preventScroll: true });
   }
 
   function closePop(returnFocus) {
@@ -474,43 +442,67 @@
     pop.removeAttribute('open');
     pop.inert = true;
     chip.setAttribute('aria-expanded', 'false');
+    if (window.MM.dlPanel) window.MM.dlPanel.close();
     if (popHeld) {
       popHeld = false;
       window.MM.inertPage.release(pop);
       document.body.style.overflow = '';
     }
-    if (returnFocus && chipSlot.classList.contains('is-on')) chip.focus({ preventScroll: true });
+    var back = popOpener && popOpener !== chip && popOpener.isConnected ? popOpener : chipSlot.classList.contains('is-on') ? chip : null;
+    if (returnFocus && back) back.focus({ preventScroll: true });
   }
 
   function go(href) { window.location.assign(safeHref(href)); }
 
+  function plainClick(e) { return !e.defaultPrevented && !e.button && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey; }
+
   if (chip && pop) {
     chip.addEventListener('click', function (e) {
       if (moment && e.target.closest && e.target.closest('.dl-chip__play')) { go(moment.href); return; }
-      if (popOpen()) closePop(true); else openPop();
+      if (popOpen()) closePop(true); else openPop(chip);
     });
     pop.addEventListener('click', function (e) {
       // The sheet's dim is the box round its panel.
       if (e.target === pop || (e.target.closest && e.target.closest('.dl-pop__close'))) closePop(true);
       else if (e.target.closest && e.target.closest('a')) closePop(false);
     });
+    // Every way to Downloads, <a href="/?dl=1" data-dl-open>, opens the panel over the page.
+    document.addEventListener('click', function (e) {
+      var link = e.target && e.target.closest ? e.target.closest('[data-dl-open]') : null;
+      if (!link || pop.contains(link) || !plainClick(e)) return;
+      e.preventDefault();
+      if (popOpen()) closePop(false);
+      openPop(link);
+    });
     document.addEventListener('pointerdown', function (e) {
-      if (popOpen() && !pop.contains(e.target) && !chip.contains(e.target)) closePop(false);
+      if (popOpen() && !popCovered() && !pop.contains(e.target) && !chip.contains(e.target)) closePop(false);
     }, true);
     document.addEventListener('focusin', function (e) {
-      if (popOpen() && !pop.contains(e.target) && !chip.contains(e.target)) closePop(false);
+      if (popOpen() && !popCovered() && !pop.contains(e.target) && !chip.contains(e.target) && e.target !== popOpener) closePop(false);
     });
     document.addEventListener('keydown', function (e) {
-      if (e.key !== 'Escape' || e.defaultPrevented || !popOpen()) return;
+      if (e.key !== 'Escape' || e.defaultPrevented || !popOpen() || popCovered()) return;
       e.preventDefault();
       e.stopPropagation();
       closePop(true);
     }, true);
     phone.addEventListener('change', function () { closePop(false); });
-    window.addEventListener('pageshow', function () { closePop(false); });
+    // Back brings the page as it was left; the first showing may be one that opened it.
+    window.addEventListener('pageshow', function (e) { if (e.persisted) closePop(false); });
+    // The old address of Downloads opens the panel, and leaves the address as the page's own.
+    var asked = /[?&]dl=1(&|$)/.test(window.location.search || '');
+    if (asked) {
+      if (window.history && window.history.replaceState) {
+        var rest = (window.location.search || '').slice(1).split('&').filter(function (p) { return p && p !== 'dl=1'; }).join('&');
+        window.history.replaceState(window.history.state, '', window.location.pathname + (rest ? '?' + rest : '') + (window.location.hash || ''));
+      }
+      openPop(null);
+    }
   }
 
-  function drawChip(own) {
+  /* *overall*: how far along all that still downloads is, and the time of the last to finish, as
+     the answer's summary says it of every one of them, listed or not. */
+  function drawChip(own, overall) {
     if (!chip) return;
     var going = own.filter(function (item) { return COMING.indexOf(item.state) >= 0; });
     var looking = own.filter(function (item) { return LOOKING.indexOf(item.state) >= 0; });
@@ -518,7 +510,9 @@
     var importing = function (item) { return window.MM.downloading.importing(item.state, item.percent); };
     // What still downloads, and its share: the words say it, and the ring draws it.
     var down = going.filter(function (item) { return item.state === 'downloading' && !importing(item); });
-    var share = down.length ? Math.round(down.reduce(function (sum, item) { return sum + (item.percent || 0); }, 0) / down.length) : 0;
+    var share = down.length && overall ? overall.percent : 0;
+    var alert = own.some(function (item) { return item.state === 'needs_attention'; });
+    var some = admin ? ' titles' : ' of yours';
     var words = '';
     if (kind === 'ready') words = moment.title + ' is ready to watch';
     else if (kind === 'dl') {
@@ -537,37 +531,48 @@
       ].forEach(function (g) {
         var list = g[0];
         if (!list.length) return;
-        var who = list.length === 1 ? list[0].title : list.length + ' of yours';
+        var who = list.length === 1 ? list[0].title : list.length + some;
         var form = parts.length || !g[1] ? (list.length === 1 ? g[2] : g[3]) : list.length > 1 && g[4] || g[1];
         parts.push(form.replace('{}', who));
       });
       words = parts.join('; ');
       if (looking.length) words += '; still searching for ' + looking.length;
-    } else if (kind === 'look') words = 'Searching for ' + (looking.length === 1 ? looking[0].title : looking.length + ' of yours') + ', no copy found yet';
+    } else if (kind === 'look') words = 'Searching for ' + (looking.length === 1 ? looking[0].title : looking.length + some) + ', no copy found yet';
+    else if (admin) words = 'Nothing downloading';
     ['ready', 'dl', 'look'].forEach(function (k) { chip.classList.toggle('is-' + k, kind === k); });
+    chip.classList.toggle('is-alert', alert && kind !== 'ready');
     chip.querySelector('.dl-chip__name').textContent = moment ? moment.title : '';
+    // Overall, as the row says each: "64% · 12 min", the time of the last to finish.
+    var say = chip.querySelector('.dl-chip__say');
+    if (say) {
+      say.textContent = '';
+      if (kind === 'dl' && down.length && overall) {
+        say.appendChild(el('b', '', share + '%'));
+        if (typeof overall.minutes_left === 'number') say.appendChild(el('span', '', ' · ' + short(overall.minutes_left)));
+      }
+    }
     // A little at least, so the ring shows it has begun; none where nothing downloads.
     chip.style.setProperty('--dl-p', String(kind === 'dl' && down.length ? Math.max(share, 4) : 0));
-    var on = !!kind;
+    var on = !!kind || admin;
     // A chip about to go takes the focus with it: it goes on to the profile button beside it, once
     // the list is closed, as the phone's sheet holds the rest of the page inert while open.
     var focus = document.activeElement;
-    var had = !on && focus && (chip.contains(focus) || (pop && pop.contains(focus)));
-    if (!on) closePop(false);
+    var had = !on && focus && (chip.contains(focus) || (pop && pop.contains(focus) && popOpener === chip));
+    if (!on && popOpener === chip) closePop(false);
     if (had) button.focus({ preventScroll: true });
     chipSlot.classList.toggle('is-on', on);
     chip.tabIndex = on ? 0 : -1;
     if (on) {
-      chip.setAttribute('aria-label', words + '. Your downloads');
-      chip.setAttribute('title', words);
+      var told = words + (alert && kind !== 'dl' && kind !== 'ready' ? '; needs attention' : '');
+      chip.setAttribute('aria-label', told + (admin ? '. Downloads' : '. Your downloads'));
+      chip.setAttribute('title', told);
+      chipSlot.style.width = '';
       chipSlot.style.width = chip.offsetWidth + 'px';
     } else {
       chip.removeAttribute('title');
       chip.removeAttribute('aria-label');
       chipSlot.style.width = '';
-      closePop(false);
     }
-    if (popOpen()) fillPop(own);
   }
 
   function endMoment() {
@@ -648,7 +653,7 @@
     button.setAttribute('aria-label', name + (told ? ', ' + words : ''));
     readyLine.toggleAttribute('hidden', !told);
     if (told) readyWords.textContent = words;
-    drawChip(state.signedOut ? [] : ownOf(state));
+    drawChip(state.signedOut ? [] : admin ? state.items || [] : ownOf(state), state.summary && state.summary.downloading);
   }
   if (window.MM && window.MM.downloading) {
     window.MM.downloading.subscribe(function (state) {
