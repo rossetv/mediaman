@@ -1,0 +1,845 @@
+"""Swapping the file of a film or an episode that cannot play for another copy, through Radarr
+or Sonarr, on one press, without the title ever being left with no file.
+
+Nothing is deleted to make way: the copy is grabbed with the old file in place and downloads.
+Once it is down, and the library's disk has room for it, a hard link to the old file is kept in a
+hidden folder at the library's root and the copy is imported by hand, which takes it even where
+the service ranks it below the old file as no upgrade. The service deletes the old file a moment
+before it puts the new one in; the link is let go once it has the new one, and put back in the
+old file's place where the title ended with none. For a file that could not play for its Dolby
+Vision, the title is then marked in the service so that it refuses releases named Dolby Vision
+for it, and Plex is asked to scan the folder.
+
+Each title's swap is kept in ``title_swaps`` step by step, so that leaving the page, a restart
+and the daily look carry it on. A swap that found no copy, or found one but could not finish,
+is looked at again daily under the press already given, until it is done or the title has had
+the most replacements.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import os
+import shutil
+import sqlite3
+import threading
+import time
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+from datetime import timedelta
+from typing import Any, Literal
+
+import requests
+
+from mediaman.core.audit import log_audit
+from mediaman.core.time import now_utc, parse_iso_utc
+from mediaman.db import get_db, write_transaction
+from mediaman.services.arr._transport import ArrError
+from mediaman.services.arr.base import ArrClient
+from mediaman.services.arr.build import (
+    build_plex_from_db,
+    build_radarr_from_db,
+    build_sonarr_from_db,
+)
+from mediaman.services.arr.releases import in_place_of
+from mediaman.services.downloads import requested
+from mediaman.services.infra import SafeHTTPError
+
+logger = logging.getLogger(__name__)
+
+Step = Literal[
+    "looking", "downloading", "replacing", "done", "waiting", "retry", "limit", "not_in_arr"
+]
+#: Under way: carried on after a restart.
+UNDER_WAY: tuple[Step, ...] = ("looking", "downloading", "replacing")
+#: Looked at again every day.
+AGAIN: tuple[Step, ...] = ("waiting", "retry")
+
+#: Completed replacements a title may have.
+MOST_REPLACEMENTS = 2
+#: Room kept free on the library's disk beyond the new copy's size.
+SPACE_MARGIN = 1 << 30
+#: The hidden folder at the library's root that holds the safety links.
+SAFETY_FOLDER = ".mediaman-swap"
+#: The tag that marks a swapped title in Radarr or Sonarr, and the release names it refuses.
+NO_DV_TAG = "mediaman-no-dv"
+REFUSED_TERMS = ("DV", "DoVi", "Dolby Vision")
+
+# How often a download and an import are looked at, and for how long.
+_DOWNLOAD_EVERY_S = 30.0
+_DOWNLOAD_FOR = timedelta(days=1)
+_IMPORT_EVERY_S = 5.0
+_IMPORT_FOR = timedelta(hours=1)
+# A grab the queue does not list by then is taken as gone.
+_LISTED_WITHIN = requested.LISTED_WITHIN
+
+_ARR_FAILURES = (SafeHTTPError, requests.RequestException, ArrError, ValueError)
+# Of the service's queue: the download will not come.
+_FAILED_STATES = frozenset({"failed", "failedpending", "ignored"})
+# Of the service's queue: the download is down and waits to be put in place.
+_DOWN_STATES = frozenset({"importpending", "importblocked"})
+
+_sleep = time.sleep
+
+_SAYS: dict[str, str] = {
+    "looking": "Looking for a copy that plays.",
+    "downloading": "Downloading a copy that plays. The old copy stays until it is in.",
+    "replacing": "Putting the new copy in place of the old one.",
+    "done": "The new copy is in.",
+    "waiting": "No copy that plays was found yet. mediaman looks again every day.",
+    "limit": "This title has been replaced twice already, the most mediaman does.",
+}
+_AGAIN = " The old copy is still there. mediaman tries again every day."
+_UNREACHABLE = "mediaman couldn't reach {service}." + _AGAIN
+_DOWNLOAD_FAILED = "The download failed." + _AGAIN
+_NOT_DOWN = "The download didn't finish." + _AGAIN
+_NO_ROOM = "There isn't room on the disk for the new copy." + _AGAIN
+_NOT_TAKEN = "{service} couldn't put the new copy in place." + _AGAIN
+_REFUSED = "{service} wouldn't download the copy." + _AGAIN
+
+
+def _service_name(service: str) -> str:
+    return "Radarr" if service == "radarr" else "Sonarr"
+
+
+def not_in_arr_reason(service: str, *, set_up: bool = True) -> str:
+    """Why a title that neither service has cannot be swapped, in a person's words."""
+    name = _service_name(service)
+    if not set_up:
+        return f"{name} isn't set up, so mediaman can't get another copy. Nothing changed."
+    what = "this film" if service == "radarr" else "this show"
+    return f"{name} doesn't have {what}, so mediaman can't get another copy. Nothing changed."
+
+
+@dataclass(frozen=True)
+class Swap:
+    """A title's swap, as ``title_swaps`` keeps it."""
+
+    rating_key: str
+    username: str
+    name: str
+    media_id: str
+    section_id: str | None
+    service: Literal["radarr", "sonarr"]
+    arr_id: int
+    episode_id: int | None
+    episode_ids: tuple[int, ...]
+    height: int | None
+    dolby_vision: bool
+    step: Step
+    reason: str | None
+    done_count: int
+    grabbed: tuple[str, ...] = ()
+    release: str | None = None
+    download_id: str | None = None
+    grabbed_at: str | None = None
+    old_file_id: int | None = None
+    old_path: str | None = None
+    safety_link: str | None = None
+    command_id: int | None = None
+
+
+def _ids(text: str | None) -> tuple[int, ...]:
+    return tuple(int(i) for i in (text or "").split(",") if i.strip().isdecimal())
+
+
+def _from_row(row: sqlite3.Row) -> Swap:
+    return Swap(
+        rating_key=row["rating_key"],
+        username=row["username"],
+        name=row["name"],
+        media_id=row["media_id"],
+        section_id=row["section_id"],
+        service=row["service"],
+        arr_id=row["arr_id"],
+        episode_id=row["episode_id"],
+        episode_ids=_ids(row["episode_ids"]),
+        height=row["height"],
+        dolby_vision=bool(row["dolby_vision"]),
+        step=row["step"],
+        reason=row["reason"],
+        done_count=row["done_count"],
+        grabbed=tuple(m for m in (row["grabbed"] or "").split(",") if m),
+        release=row["release"],
+        download_id=row["download_id"],
+        grabbed_at=row["grabbed_at"],
+        old_file_id=row["old_file_id"],
+        old_path=row["old_path"],
+        safety_link=row["safety_link"],
+        command_id=row["command_id"],
+    )
+
+
+def load(conn: sqlite3.Connection, rating_key: str) -> Swap | None:
+    row = conn.execute("SELECT * FROM title_swaps WHERE rating_key = ?", (rating_key,)).fetchone()
+    return _from_row(row) if row else None
+
+
+def _save(conn: sqlite3.Connection, swap: Swap, **changes: Any) -> Swap:
+    """*swap* with *changes*, written."""
+    after = replace(swap, **changes)
+    with conn:
+        conn.execute(
+            "UPDATE title_swaps SET episode_ids = ?, step = ?, reason = ?, done_count = ?,"
+            " grabbed = ?, release = ?, download_id = ?, grabbed_at = ?, old_file_id = ?,"
+            " old_path = ?, safety_link = ?, command_id = ?, updated_at = ?"
+            " WHERE rating_key = ?",
+            (
+                ",".join(str(i) for i in after.episode_ids),
+                after.step,
+                after.reason,
+                after.done_count,
+                ",".join(after.grabbed),
+                after.release,
+                after.download_id,
+                after.grabbed_at,
+                after.old_file_id,
+                after.old_path,
+                after.safety_link,
+                after.command_id,
+                now_utc().isoformat(),
+                after.rating_key,
+            ),
+        )
+    return after
+
+
+def state(swap: Swap) -> dict[str, object]:
+    """What a person is told of the swap."""
+    return {"step": swap.step, "reason": swap.reason, "tried": True}
+
+
+# ── The press ──
+
+
+@dataclass(frozen=True)
+class Pressed:
+    """What a press asks a copy of."""
+
+    rating_key: str
+    username: str
+    name: str
+    media_id: str
+    section_id: str | None
+    service: Literal["radarr", "sonarr"]
+    arr_id: int
+    episode_id: int | None
+    height: int | None
+    dolby_vision: bool
+
+
+def _shares(swap: Swap, service: str, arr_id: int, episodes: set[int]) -> bool:
+    """Whether *swap* is of the same film, or of a file holding any of *episodes*."""
+    if swap.service != service or swap.arr_id != arr_id:
+        return False
+    mine = set(swap.episode_ids) | ({swap.episode_id} if swap.episode_id else set())
+    return service == "radarr" or bool(mine & episodes)
+
+
+def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
+    """Start the swap the press asks for: the swap as it then is, and whether it was started.
+    None is while one of the film, or of a file holding the episode, is under way, nor once the
+    title has had the most replacements."""
+    episodes = {asked.episode_id} if asked.episode_id else set()
+    now = now_utc().isoformat()
+    with write_transaction(conn):
+        rows = conn.execute(
+            "SELECT * FROM title_swaps WHERE service = ? AND arr_id = ?",
+            (asked.service, asked.arr_id),
+        ).fetchall()
+        sharing = [
+            s for s in map(_from_row, rows) if _shares(s, asked.service, asked.arr_id, episodes)
+        ]
+        busy = next((s for s in sharing if s.step in UNDER_WAY), None)
+        if busy is not None:
+            return busy, False
+        done = sum(s.done_count for s in sharing)
+        step: Step = "limit" if done >= MOST_REPLACEMENTS else "looking"
+        conn.execute(
+            "INSERT INTO title_swaps (rating_key, username, name, media_id, section_id, service,"
+            " arr_id, episode_id, episode_ids, height, dolby_vision, step, reason, pressed_at,"
+            " updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT(rating_key) DO UPDATE SET username = excluded.username,"
+            " name = excluded.name, media_id = excluded.media_id,"
+            " section_id = excluded.section_id, service = excluded.service,"
+            " arr_id = excluded.arr_id, episode_id = excluded.episode_id,"
+            " episode_ids = excluded.episode_ids, height = excluded.height,"
+            " dolby_vision = excluded.dolby_vision, step = excluded.step,"
+            " reason = excluded.reason, release = NULL, download_id = NULL, grabbed_at = NULL,"
+            " old_file_id = NULL, old_path = NULL, safety_link = NULL, command_id = NULL,"
+            " pressed_at = excluded.pressed_at, updated_at = excluded.updated_at",
+            (
+                asked.rating_key,
+                asked.username,
+                asked.name,
+                asked.media_id,
+                asked.section_id,
+                asked.service,
+                asked.arr_id,
+                asked.episode_id,
+                str(asked.episode_id) if asked.episode_id else "",
+                asked.height,
+                int(asked.dolby_vision),
+                step,
+                _SAYS.get(step),
+                now,
+                now,
+            ),
+        )
+    swap = load(conn, asked.rating_key)
+    assert swap is not None  # written just now
+    return swap, step == "looking"
+
+
+# ── The swap's work, step by step ──
+
+
+@dataclass(frozen=True)
+class _File:
+    id: int
+    path: str | None
+    scene_name: str | None
+    episode_ids: tuple[int, ...] = ()  # of an episode file, every episode it holds
+
+
+def _file_id(found: object) -> int | None:
+    return found if isinstance(found, int) and not isinstance(found, bool) and found > 0 else None
+
+
+def _text(found: object) -> str | None:
+    return found if isinstance(found, str) and found else None
+
+
+def _file(client: ArrClient, swap: Swap) -> _File | None:
+    """The service's file of the film or of the episode pressed; None where it has none."""
+    if swap.service == "radarr":
+        movie: Mapping[str, Any] = client.get_movie_by_id(swap.arr_id)
+        file = movie.get("movieFile")
+        if not movie.get("hasFile") or not isinstance(file, Mapping):
+            return None
+        file_id = _file_id(file.get("id"))
+        if file_id is None:
+            return None
+        return _File(file_id, _text(file.get("path")), _text(file.get("sceneName")))
+    episodes: list[Mapping[str, Any]] = list(client.get_episodes(swap.arr_id))
+    episode = next((e for e in episodes if e.get("id") == swap.episode_id), {})
+    file_id = _file_id(episode.get("episodeFileId")) if episode.get("hasFile") else None
+    if file_id is None:
+        return None
+    files: list[Mapping[str, Any]] = list(client.get_episode_files(swap.arr_id))
+    record = next((f for f in files if f.get("id") == file_id), {})
+    held = tuple(
+        e["id"]
+        for e in episodes
+        if e.get("hasFile") and e.get("episodeFileId") == file_id and isinstance(e.get("id"), int)
+    )
+    return _File(file_id, _text(record.get("path")), _text(record.get("sceneName")), held)
+
+
+def _title_folder(client: ArrClient, swap: Swap) -> str | None:
+    """The folder of the film or the series in the service."""
+    title: Mapping[str, Any] = (
+        client.get_movie_by_id(swap.arr_id)
+        if swap.service == "radarr"
+        else client.get_series_by_id(swap.arr_id)
+    )
+    return _text(title.get("path"))
+
+
+def _mark(guid: str) -> str:
+    return hashlib.sha256(guid.encode()).hexdigest()[:16]
+
+
+def _covers(release: Mapping[str, Any], searched: int | None) -> set[int]:
+    """The episodes Sonarr maps the release to: the one searched for where it maps none."""
+    mapped = release.get("mappedEpisodeInfo")
+    found = {
+        e["id"]
+        for e in (mapped if isinstance(mapped, list) else [])
+        if isinstance(e, dict) and isinstance(e.get("id"), int)
+    }
+    return found or ({searched} if searched else set())
+
+
+def _choose(client: ArrClient, swap: Swap, file: _File | None) -> Mapping[str, Any] | None:
+    """The release to grab: of the film, or holding just the episodes of the file, none grabbed
+    for the title before nor the release of the file there now."""
+    if swap.service == "radarr":
+        releases = client.find_releases(movieId=swap.arr_id)
+    else:
+        assert swap.episode_id is not None  # an episode is found in Sonarr by its id
+        releases = client.find_releases(episodeId=swap.episode_id)
+    wanted = set(swap.episode_ids)
+    scene = file.scene_name if file else None
+    left = [
+        r
+        for r in releases
+        if not (isinstance(r.get("guid"), str) and _mark(r["guid"]) in swap.grabbed)
+        and not (scene and r.get("title") == scene)
+        and (swap.service == "radarr" or _covers(r, swap.episode_id) == wanted)
+    ]
+    found = in_place_of(left, swap.height, refuse_dolby_vision=swap.dolby_vision)
+    return next((r for r in left if found and r.get("guid") == found.guid), None)
+
+
+def _note_grab(conn: sqlite3.Connection, swap: Swap, guid: str) -> None:
+    """Show the copy with the person's downloads, and in History."""
+    try:
+        row = conn.execute(
+            "SELECT tmdb_id FROM media_items WHERE id = ?", (swap.media_id,)
+        ).fetchone()
+    except sqlite3.Error:  # what it was asked as is only noted: the copy is asked for
+        logger.warning("swap: the title's TMDB id could not be read", exc_info=True)
+        row = None
+    if row and row["tmdb_id"]:
+        kind = "movie" if swap.service == "radarr" else "tv"
+        requested.record(conn, swap.username, kind, row["tmdb_id"], now_utc())
+    without = " without Dolby Vision" if swap.dolby_vision else ""
+    with conn:
+        log_audit(
+            conn,
+            swap.media_id,
+            "downloaded",
+            f"Asked for a copy of '{swap.name}'{without} by {swap.username}"
+            f" [rk:{swap.rating_key}] [dv-copy g:{_mark(guid)}]",
+            actor=swap.username,
+        )
+
+
+def _look(conn: sqlite3.Connection, client: ArrClient, swap: Swap) -> Swap:
+    """Search for a copy and grab it, with the old file left as it is."""
+    service = _service_name(swap.service)
+    try:
+        file = _file(client, swap)
+        if file is not None:
+            swap = _save(
+                conn,
+                swap,
+                old_file_id=file.id,
+                old_path=file.path,
+                episode_ids=file.episode_ids or swap.episode_ids,
+            )
+        chosen = _choose(client, swap, file)
+    except SafeHTTPError as exc:
+        if exc.status_code == 404:
+            return _save(conn, swap, step="not_in_arr", reason=not_in_arr_reason(swap.service))
+        logger.warning("swap: %s could not be read", service, exc_info=True)
+        return _save(conn, swap, step="retry", reason=_UNREACHABLE.format(service=service))
+    except _ARR_FAILURES:
+        logger.warning("swap: %s could not be read", service, exc_info=True)
+        return _save(conn, swap, step="retry", reason=_UNREACHABLE.format(service=service))
+    if chosen is None:
+        return _save(conn, swap, step="waiting", reason=_SAYS["waiting"])
+    guid = chosen["guid"]
+    try:
+        client.grab_release(guid, chosen["indexerId"])
+    except _ARR_FAILURES as exc:
+        if isinstance(exc, SafeHTTPError) and 0 < exc.status_code < 500:
+            logger.warning("swap: %s refused the grab", service, exc_info=True)
+            return _save(conn, swap, step="retry", reason=_REFUSED.format(service=service))
+        # The service may have had the grab with no answer back in time: followed as grabbed.
+        logger.warning("swap: the grab was sent without an answer", exc_info=True)
+    _note_grab(conn, swap, guid)
+    return _save(
+        conn,
+        swap,
+        step="downloading",
+        reason=_SAYS["downloading"],
+        grabbed=(*swap.grabbed, _mark(guid)),
+        release=_text(chosen.get("title")),
+        download_id=None,
+        grabbed_at=now_utc().isoformat(),
+    )
+
+
+def _ours(entry: Mapping[str, Any], swap: Swap) -> bool:
+    if swap.service == "radarr":
+        return entry.get("movieId") == swap.arr_id
+    return entry.get("episodeId") in swap.episode_ids
+
+
+def _download_of(queue: Sequence[Mapping[str, Any]], swap: Swap) -> Mapping[str, Any] | None:
+    mine = [e for e in queue if _ours(e, swap)]
+    if swap.download_id:
+        return next((e for e in mine if e.get("downloadId") == swap.download_id), None)
+    named = [e for e in mine if swap.release and e.get("title") == swap.release]
+    return named[0] if named else (mine[0] if len(mine) == 1 else None)
+
+
+def _tracked(entry: Mapping[str, Any]) -> str:
+    return str(entry.get("trackedDownloadState") or "").lower()
+
+
+def _download(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: str) -> Swap:
+    """Follow the download until it is down, fails, or a day has gone."""
+    until = now_utc() + _DOWNLOAD_FOR
+    while True:
+        try:
+            entry = _download_of(client.get_queue(), swap)
+            if entry is None:
+                file = _file(client, swap)
+                if file is not None and file.id != swap.old_file_id:
+                    # The service put it in place itself: it took the copy as an upgrade.
+                    return _finish(conn, client, swap, secret_key, file)
+        except _ARR_FAILURES:
+            logger.warning("swap: the download could not be followed", exc_info=True)
+        else:
+            if entry is not None:
+                download_id = _text(entry.get("downloadId"))
+                if download_id and download_id != swap.download_id:
+                    swap = _save(conn, swap, download_id=download_id)
+                if _tracked(entry) in _FAILED_STATES:
+                    return _gone(conn, swap, _DOWNLOAD_FAILED)
+                if download_id and _is_down(entry):
+                    return _save(conn, swap, step="replacing", reason=_SAYS["replacing"])
+            elif swap.download_id or _listed_by_now(swap):
+                return _gone(conn, swap, _DOWNLOAD_FAILED)
+        if now_utc() >= until:
+            return _save(conn, swap, step="retry", reason=_NOT_DOWN)
+        _sleep(_DOWNLOAD_EVERY_S)
+
+
+def _is_down(entry: Mapping[str, Any]) -> bool:
+    """Whether the download is down and waits to be put in place, not by the service itself."""
+    if _tracked(entry) in _DOWN_STATES:
+        return True
+    completed = str(entry.get("status") or "").lower() == "completed"
+    return completed and _tracked(entry) not in ("importing", "imported")
+
+
+def _listed_by_now(swap: Swap) -> bool:
+    grabbed = parse_iso_utc(swap.grabbed_at) if swap.grabbed_at else None
+    return grabbed is None or now_utc() - grabbed > _LISTED_WITHIN
+
+
+def _gone(conn: sqlite3.Connection, swap: Swap, reason: str) -> Swap:
+    """A download that will not come: the next look searches again."""
+    return _save(conn, swap, step="retry", reason=reason, release=None, download_id=None)
+
+
+def _importable(candidates: Sequence[Mapping[str, Any]], swap: Swap) -> list[dict[str, Any]]:
+    """The download's files to import, as the manual import takes them: the film's largest, or
+    of a series those holding just the episodes of the file."""
+    files: list[dict[str, Any]] = []
+    for c in candidates:
+        rejections = c.get("rejections")
+        named = " ".join(
+            str(r.get("reason", "") if isinstance(r, Mapping) else r)
+            for r in (rejections if isinstance(rejections, list) else [])
+        )
+        if not isinstance(c.get("path"), str) or "sample" in named.lower():
+            continue
+        item: dict[str, Any] = {
+            "path": c["path"],
+            "folderName": c.get("folderName"),
+            "quality": c.get("quality"),
+            "languages": c.get("languages") or [],
+            "releaseGroup": c.get("releaseGroup"),
+            "indexerFlags": c.get("indexerFlags") or 0,
+            "downloadId": swap.download_id,
+            "size": c.get("size") or 0,
+        }
+        if swap.service == "radarr":
+            files.append(item | {"movieId": swap.arr_id})
+            continue
+        episodes = c.get("episodes")
+        ids = {
+            e["id"]
+            for e in (episodes if isinstance(episodes, list) else [])
+            if isinstance(e, Mapping) and isinstance(e.get("id"), int)
+        }
+        if ids and ids == set(swap.episode_ids):
+            release_type = c.get("releaseType") or "singleEpisode"
+            files.append(
+                item
+                | {"seriesId": swap.arr_id, "episodeIds": sorted(ids), "releaseType": release_type}
+            )
+    if swap.service == "radarr":
+        files = sorted(files, key=lambda f: f["size"], reverse=True)[:1]
+    return files
+
+
+def _free_at(client: ArrClient, folder: str) -> int | None:
+    free = client.free_space_at(folder)
+    if free is not None:
+        return free
+    try:
+        return shutil.disk_usage(folder).free
+    except OSError:
+        return None
+
+
+def _keep_safe(swap: Swap, path: str | None, root: str | None) -> str | None:
+    """A hard link to the old file in the hidden folder at the library's root, on its disk; None
+    where none could be made, when only the room checked guards the old file."""
+    if not path or not root:
+        return None
+    folder = os.path.join(root, SAFETY_FOLDER)
+    link = os.path.join(folder, f"{swap.service}-{swap.old_file_id}-{os.path.basename(path)}")
+    try:
+        os.makedirs(folder, exist_ok=True)
+        if os.path.lexists(link):
+            os.unlink(link)
+        os.link(path, link)
+    except OSError:
+        logger.warning("swap: no safety link could be made to %s", path, exc_info=True)
+        return None
+    return link
+
+
+def _let_go(link: str | None) -> None:
+    if not link:
+        return
+    try:
+        os.unlink(link)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        logger.warning("swap: the safety link %s could not be removed", link, exc_info=True)
+
+
+def _put_back(link: str | None, path: str | None) -> bool:
+    """Put the old file back from its safety link; whether it is there now."""
+    if not path:
+        return False
+    if os.path.exists(path):
+        _let_go(link)
+        return True
+    if not link or not os.path.exists(link):
+        return False
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        os.rename(link, path)
+    except OSError:
+        logger.error("swap: the old file could not be put back from %s", link, exc_info=True)
+        return False
+    return True
+
+
+def _waited(client: ArrClient, command_id: int) -> str | None:
+    """How the import command ended: completed or failed; None while it runs or is unread."""
+    until = now_utc() + _IMPORT_FOR
+    while True:
+        try:
+            status = str(client.get_command(command_id).get("status") or "").lower()
+        except _ARR_FAILURES:
+            logger.warning("swap: the import could not be followed", exc_info=True)
+            status = ""
+        if status == "completed":
+            return status
+        if status in ("failed", "aborted", "cancelled", "orphaned"):
+            return "failed"
+        if now_utc() >= until:
+            return None
+        _sleep(_IMPORT_EVERY_S)
+
+
+def _replace(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: str) -> Swap:
+    """Import the downloaded copy in place of the old file, which is kept safe meanwhile."""
+    service = _service_name(swap.service)
+    if swap.command_id is not None:
+        # Carried on after a restart: the import was sent.
+        return _settle(conn, client, swap, secret_key, _waited(client, swap.command_id))
+    try:
+        file = _file(client, swap)
+        if file is not None and file.id != swap.old_file_id:
+            return _finish(conn, client, swap, secret_key, file)
+        assert swap.download_id is not None  # a download is down before it is replaced
+        files = _importable(client.manual_import_candidates(download_id=swap.download_id), swap)
+        title_folder = _title_folder(client, swap)
+    except _ARR_FAILURES:
+        logger.warning("swap: %s could not be read", service, exc_info=True)
+        return _save(conn, swap, step="retry", reason=_UNREACHABLE.format(service=service))
+    if not files:
+        return _gone(conn, swap, _NOT_TAKEN.format(service=service))
+    old_path = file.path if file else None
+    folder = os.path.dirname(old_path) if old_path else title_folder
+    size = sum(int(f.pop("size")) for f in files)
+    try:
+        free = _free_at(client, folder) if folder else None
+    except _ARR_FAILURES:
+        free = None
+    if free is None or free < size + SPACE_MARGIN:
+        return _save(conn, swap, step="retry", reason=_NO_ROOM)
+    root = os.path.dirname(title_folder.rstrip("/")) if title_folder else None
+    swap = _save(
+        conn,
+        swap,
+        old_file_id=file.id if file else None,
+        old_path=old_path,
+        safety_link=_keep_safe(swap, old_path, root),
+    )
+    try:
+        command = client.run_manual_import(files, import_mode="auto")
+    except _ARR_FAILURES:
+        logger.warning("swap: the import could not be sent", exc_info=True)
+        return _settle(conn, client, swap, secret_key, "failed")
+    command_id = _file_id(command.get("id"))
+    if command_id is None:
+        return _settle(conn, client, swap, secret_key, "failed")
+    swap = _save(conn, swap, command_id=command_id)
+    return _settle(conn, client, swap, secret_key, _waited(client, command_id))
+
+
+def _settle(
+    conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: str, ended: str | None
+) -> Swap:
+    """Once the import has ended: done where the service has the new file; where it has none,
+    the old file is put back from its safety link."""
+    if ended is None:
+        return swap  # still importing: carried on at the next look
+    service = _service_name(swap.service)
+    try:
+        file = _file(client, swap)
+    except _ARR_FAILURES:
+        logger.warning("swap: %s could not be read after the import", service, exc_info=True)
+        return swap
+    if file is not None and file.id != swap.old_file_id:
+        _let_go(swap.safety_link)
+        return _finish(conn, client, swap, secret_key, file)
+    if file is None and swap.old_file_id is not None:
+        if _put_back(swap.safety_link, swap.old_path):
+            try:
+                (client.rescan_movie if swap.service == "radarr" else client.rescan_series)(
+                    swap.arr_id
+                )
+            except _ARR_FAILURES:
+                logger.warning("swap: %s was not asked to look again", service, exc_info=True)
+    else:
+        _let_go(swap.safety_link)
+    return _save(
+        conn,
+        swap,
+        step="retry",
+        reason=_NOT_TAKEN.format(service=service),
+        safety_link=None,
+        command_id=None,
+    )
+
+
+def _refuse_dolby_vision(client: ArrClient, swap: Swap) -> None:
+    """Mark the title so that the service refuses releases named Dolby Vision for it."""
+    tag = client.find_or_create_tag(NO_DV_TAG)
+    if swap.service == "radarr":
+        client.add_movie_tag(swap.arr_id, tag)
+        client.refuse_terms_for_movie_tag(tag, REFUSED_TERMS)
+    else:
+        client.add_series_tag(swap.arr_id, tag)
+        client.refuse_terms_for_series_tag(tag, REFUSED_TERMS)
+
+
+def _scan(conn: sqlite3.Connection, secret_key: str, section_id: str | None, folder: str) -> None:
+    """Ask Plex to scan the folder: a library scan, which leaves what anyone watched as it is."""
+    if not section_id or not section_id.isdecimal():
+        return
+    try:
+        plex = build_plex_from_db(conn, secret_key)
+        if plex is not None:
+            plex.server.library.sectionByID(int(section_id)).update(path=folder)
+    except Exception:  # rationale: Plex finds the new file at its own next scan all the same
+        logger.warning("swap: Plex was not asked to scan %s", folder, exc_info=True)
+
+
+def _finish(
+    conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: str, file: _File
+) -> Swap:
+    """The new file is in: the title is marked where its Dolby Vision could not play, Plex scans
+    its folder and the replacement is counted."""
+    if swap.dolby_vision:
+        try:
+            _refuse_dolby_vision(client, swap)
+        except _ARR_FAILURES:
+            logger.warning("swap: the title was not marked to refuse Dolby Vision", exc_info=True)
+    folder = os.path.dirname(file.path) if file.path else None
+    if folder:
+        _scan(conn, secret_key, swap.section_id, folder)
+    from mediaman.services import watch_catalog
+
+    watch_catalog.invalidate()
+    return _save(
+        conn,
+        swap,
+        step="done",
+        reason=_SAYS["done"],
+        done_count=swap.done_count + 1,
+        release=None,
+        download_id=None,
+        old_file_id=file.id,
+        old_path=file.path,
+        safety_link=None,
+        command_id=None,
+    )
+
+
+def _client(conn: sqlite3.Connection, secret_key: str, service: str) -> ArrClient | None:
+    return (build_radarr_from_db if service == "radarr" else build_sonarr_from_db)(conn, secret_key)
+
+
+def run(conn: sqlite3.Connection, secret_key: str, rating_key: str) -> None:
+    """Carry the title's swap on as far as it goes now: from a look again, or from where it is."""
+    swap = load(conn, rating_key)
+    if swap is None or swap.step in ("done", "limit", "not_in_arr"):
+        return
+    client = _client(conn, secret_key, swap.service)
+    if client is None:
+        _save(conn, swap, step="not_in_arr", reason=not_in_arr_reason(swap.service, set_up=False))
+        return
+    if swap.step in AGAIN:
+        # A copy down that could not be put in place is tried again; else another is looked for.
+        again: Step = "downloading" if swap.download_id else "looking"
+        swap = _save(conn, swap, step=again, reason=_SAYS[again])
+    for _ in range(len(UNDER_WAY)):
+        if swap.step == "looking":
+            after = _look(conn, client, swap)
+        elif swap.step == "downloading":
+            after = _download(conn, client, swap, secret_key)
+        elif swap.step == "replacing":
+            after = _replace(conn, client, swap, secret_key)
+        else:
+            return
+        if after.step == swap.step:
+            return  # still under way: carried on at the next look
+        swap = after
+
+
+# ── In the background ──
+
+_running: set[str] = set()
+_running_lock = threading.Lock()
+
+
+def running(rating_key: str) -> bool:
+    with _running_lock:
+        return rating_key in _running
+
+
+def start(secret_key: str, rating_key: str) -> None:
+    """Carry the title's swap on in the background, unless it is carried on already."""
+    with _running_lock:
+        if rating_key in _running:
+            return
+        _running.add(rating_key)
+    threading.Thread(
+        target=_work, args=(secret_key, rating_key), name="title-swap", daemon=True
+    ).start()
+
+
+def _work(secret_key: str, rating_key: str) -> None:
+    try:
+        run(get_db(), secret_key, rating_key)
+    except Exception:  # rationale: background job runner; the daily look carries the swap on
+        logger.exception("swap: the swap of %s failed", rating_key)
+    finally:
+        with _running_lock:
+            _running.discard(rating_key)
+
+
+def look_again(conn: sqlite3.Connection, secret_key: str) -> None:
+    """The daily look: carry on each swap that found no copy or could not finish, under the
+    press already given, and each one under way that nothing carries on since a restart."""
+    rows = conn.execute(
+        "SELECT rating_key FROM title_swaps WHERE step IN (?, ?, ?, ?, ?)", (*AGAIN, *UNDER_WAY)
+    ).fetchall()
+    for row in rows:
+        start(secret_key, row["rating_key"])
