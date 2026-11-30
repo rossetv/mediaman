@@ -274,6 +274,32 @@ scenarios.firstDown = async () => {
   return { at, errors: t.errors };
 };
 
+// Search's field, a line of keys under it and Space and Delete under them, as they line up. Down
+// from the field, then from the third key to Space, then Up from Space.
+const BOARD = `TV.screen.add('board', { draw: function (el) {
+  [[['field', 96, 700]], [96, 228, 360, 492, 624, 756].map(function (x, i) { return ['k' + (i + 1), x, 116]; }),
+    [['space', 96, 372], ['delete', 480, 244]]].forEach(function (items) {
+    var r = document.createElement('div');
+    el.appendChild(r);
+    TV.focus.row(r, { column: true });
+    items.forEach(function (it) {
+      var b = document.createElement('button');
+      b.setAttribute('data-f', '');
+      b.id = it[0];
+      b.box = { left: it[1], top: 0, width: it[2], height: 80 };
+      r.appendChild(b);
+    });
+  });
+} });`;
+scenarios.wideFirst = async () => {
+  const t = await opened({ script: BOARD });
+  t.win.TV.screen.push('board');
+  await t.step(300);
+  const at = [t.focused()];
+  for (const key of [DOWN, DOWN, UP]) { await t.go(key); at.push(t.focused()); }
+  return { at, errors: t.errors };
+};
+
 scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => {
   process.stdout.write(JSON.stringify(out));
 }, (e) => { console.error(e); process.exit(1); });

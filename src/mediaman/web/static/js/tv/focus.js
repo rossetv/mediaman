@@ -79,9 +79,11 @@
     if (opts.vertical) return items[row.mmLast >= 0 && row.mmLast < items.length ? row.mmLast : dir === 'up' ? items.length - 1 : 0];
     if (!opts.column && row.mmLast >= 0 && row.mmLast < items.length) return items[row.mmLast];
     if (!from || items.length < 2) return items[0];
-    // From the first of its row, the first under or over it that starts where it starts, though a
-    // narrower one's centre lies nearer: the rows share a left edge.
-    var edge = rowOf(from) && itemsOf(rowOf(from))[0] === from ? from.getBoundingClientRect() : null;
+    // Down from the first of a row of several, the first under it that starts where it starts,
+    // though a narrower one's centre lies nearer: the rows share a left edge. A row's one wide item,
+    // and Up, as on a keyboard, take the nearest centre.
+    var source = dir === 'down' && rowOf(from) ? itemsOf(rowOf(from)) : [];
+    var edge = source.length > 1 && source[0] === from ? from.getBoundingClientRect() : null;
     for (var j = 0; edge && j < items.length; j++) {
       var box = items[j].getBoundingClientRect();
       if (box.right <= edge.left) continue;
