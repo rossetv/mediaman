@@ -4,7 +4,7 @@
 'use strict';
 const { tv, ready, SCREENS, OK } = require('./tv_harness');
 
-const DOWN = 40, LEFT = 37;
+const DOWN = 40, LEFT = 37, RIGHT = 39;
 
 const MOVIE = (more) => ({
   ok: true, ref: 'movie-101', kind: 'movie', in_library: true, library_ref: 'movie-101', title: 'Glass Orchard', year: 2024,
@@ -132,6 +132,27 @@ const SCENARIOS = {
     await t.step(2000);
     out.after = t.focus();
     out.buttons = t.labels();
+    out.errors = t.errors;
+    return out;
+  },
+  // The focus resting on a season's tab asks for the seasons beside it ahead; passing over a tab
+  // asks for nothing, and one asked ahead is drawn without being asked again.
+  async seasonAhead() {
+    const t = await titled('show-5', {
+      'app/title/show-5': SHOW({ season_count: 3, seasons: [SEASON(1, true), SEASON(2, false), SEASON(3, false)] }),
+      'app/title/show-5/season/2': { ok: true, episodes: [EPISODE(1), EPISODE(2)] },
+      'app/title/show-5/season/3': { ok: true, episodes: [EPISODE(1)] },
+    });
+    const asked = () => [2, 3].map((n) => t.paths('app/title/show-5/season/' + n).length);
+    const out = { opened: asked() };
+    t.win.TV.focus.to(t.appDoc.querySelectorAll('.tvt-tab')[0]);
+    await t.step(400);
+    out.rested = asked();
+    t.key(RIGHT);
+    await t.step(100);
+    out.passing = asked();
+    await t.step(400);
+    out.moved = { asked: asked(), eps: t.labels('.is-eps .tvt-card .tvt-cap'), on: t.appDoc.querySelector('.tvt-tab.is-on').textContent };
     out.errors = t.errors;
     return out;
   },
