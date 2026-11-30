@@ -303,6 +303,70 @@ def test_a_title_that_never_had_a_file_is_not_told_its_old_copy_is_there(conn, r
     assert after.step == "retry" and "old copy" not in after.reason
 
 
+class Crash(Exception):
+    """mediaman stopping where it stands."""
+
+
+def test_a_restart_after_the_import_was_sent_still_lets_the_safety_link_go(conn, radarr):
+    imported = radarr.run_manual_import
+
+    def then_crash(files, *, import_mode="move"):
+        imported(files, import_mode=import_mode)
+        raise Crash
+
+    radarr.run_manual_import = then_crash
+    _press(conn)
+    with pytest.raises(Crash):
+        swap.run(conn, "secret", "401")
+
+    swap.run(conn, "secret", "401")
+
+    assert swap.load(conn, "401").step == "done"
+    assert os.listdir(radarr.folder.parent / swap.SAFETY_FOLDER) == []
+
+
+def test_a_press_keeps_the_safety_link_a_swap_holds(conn):
+    _press(conn)
+    conn.execute("UPDATE title_swaps SET step = 'retry', safety_link = '/m/.mediaman-swap/x'")
+
+    pressed, _ = _press(conn)
+
+    assert pressed.safety_link == "/m/.mediaman-swap/x"
+
+
+def _links(radarr, conn):
+    """A safety folder holding a spare link, one a swap holds, and a file's only copy."""
+    safe = radarr.folder.parent / swap.SAFETY_FOLDER
+    safe.mkdir()
+    for name in ("spare", "held"):
+        os.link(radarr.old, safe / name)
+    (safe / "only").write_bytes(b"an old picture no other name has")
+    _press(conn)
+    conn.execute("UPDATE title_swaps SET step = 'done', safety_link = ?", (str(safe / "held"),))
+    return safe
+
+
+def test_the_daily_look_removes_the_safety_links_no_swap_holds_and_keeps_only_copies(
+    conn, radarr, caplog
+):
+    safe = _links(radarr, conn)
+
+    swap.look_again(conn, "secret")
+
+    assert sorted(os.listdir(safe)) == ["held", "only"]
+    assert radarr.old.read_bytes() == b"old picture"
+    assert "only copy" in caplog.text
+
+
+def test_the_daily_look_leaves_the_safety_links_alone_while_a_swap_runs(conn, radarr, monkeypatch):
+    safe = _links(radarr, conn)
+    monkeypatch.setattr(swap, "_running", {"402"})
+
+    swap.look_again(conn, "secret")
+
+    assert sorted(os.listdir(safe)) == ["held", "only", "spare"]
+
+
 def test_a_failed_download_leaves_the_old_file_and_is_tried_again_daily(conn, radarr):
     radarr.states = ["downloading", "failed"]
 
