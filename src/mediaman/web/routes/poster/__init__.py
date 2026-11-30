@@ -95,9 +95,10 @@ from mediaman.web.routes.poster.fetch import unreachable_response as _unreachabl
 from mediaman.web.routes.poster.title_art import tmdb_backdrop_url
 
 _ART_FALLBACK_MAX_AGE_SECONDS = 300
-# A poster from Radarr or Sonarr got while Plex could not be reached is refreshed this soon, so
-# Plex's own, once it is back, is not hidden for a month.
-_OUTAGE_FALLBACK_REFRESH_SECONDS = 5 * 60
+# A poster from Radarr or Sonarr got while Plex could not be reached is refreshed this soon, and
+# a browser keeps a picture this long when it is due for refresh, so Plex's own, once it is
+# back, is not hidden for a month.
+_SOON_SECONDS = 5 * 60
 # A picture Plex would not give again is asked for at most this often.
 _RETRY_AFTER_SECONDS = 24 * 60 * 60
 
@@ -296,21 +297,31 @@ def _cached_response(
     """
     content, stat = held
     _touch_cache_entry(path, stat)
-    fetched = _fetched_at(path) or stat.st_mtime
-    return _picture_response(content, _read_sidecar_mime(path), fetched, scope, request)
+    fetched = _fetched_at(path)
+    return _picture_response(
+        content, _read_sidecar_mime(path), fetched or stat.st_mtime, scope, request, fetched
+    )
 
 
 def _picture_response(
-    content: bytes, mime: str, fetched: float, scope: str, request: Request | None
+    content: bytes,
+    mime: str,
+    fetched: float,
+    scope: str,
+    request: Request | None,
+    kept: float | None,
 ) -> Response:
     """*content* with its validators, or a 304 to a browser that holds it.
 
     The ETag is of the bytes, so that it changes with them even in the moment between a
-    picture's write and its fetch time's.
+    picture's write and its fetch time's. One whose kept fetch time, *kept*, is unknown or
+    due for refresh within _SOON_SECONDS, as one got during a Plex outage is, a browser keeps
+    only that long, so it does not hold on to what the refresh replaces.
     """
     etag = f'"{hashlib.blake2b(content, digest_size=16).hexdigest()}"'
+    due = kept is None or time.time() - kept >= _CACHE_REFRESH_SECONDS - _SOON_SECONDS
     headers = {
-        "Cache-Control": f"{scope}, max-age={_CACHE_MAX_AGE_SECONDS}",
+        "Cache-Control": f"{scope}, max-age={_SOON_SECONDS if due else _CACHE_MAX_AGE_SECONDS}",
         "ETag": etag,
         "Last-Modified": formatdate(fetched, usegmt=True),
     }
@@ -332,8 +343,8 @@ def _fresh_response(
     *fetched* is the fetch time it is kept with, now without."""
     content, content_type = picture
     _write_poster_cache(cache_dir, path, rating_key, content, content_type, fetched)
-    fetched = _fetched_at(path) or time.time()
-    return _picture_response(content, content_type, fetched, scope, request)
+    kept = _fetched_at(path) or fetched or time.time()
+    return _picture_response(content, content_type, kept, scope, request, kept)
 
 
 def _is_stale(path: Path) -> bool:
@@ -448,8 +459,10 @@ def _serve_poster(
                 _write_poster_cache(
                     cache_dir, cached_path if sized else original, rating_key, content, mime
                 )
-                # A width's copy Plex no longer gives would be refreshed again on every hit.
-                if not sized and path != original:
+                # A width's copy Plex no longer gives would be refreshed again on every hit,
+                # and a copy at upload size, once there is one at a width, would be served
+                # again at the other widths.
+                if (sized and path == original) or (not sized and path != original):
                     _drop_cache_entry(path)
                 return True
 
@@ -460,7 +473,7 @@ def _serve_poster(
     if isinstance(poster, Response):
         return poster
     content, mime, sized, outage = poster
-    soon = time.time() - _CACHE_REFRESH_SECONDS + _OUTAGE_FALLBACK_REFRESH_SECONDS
+    soon = time.time() - _CACHE_REFRESH_SECONDS + _SOON_SECONDS
     return _fresh_response(
         cache_dir,
         cached_path if sized else original,
