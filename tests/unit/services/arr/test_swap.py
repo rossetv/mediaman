@@ -13,6 +13,7 @@ import pytest
 import requests
 from plexapi.exceptions import NotFound
 
+from mediaman.core.audit import log_audit
 from mediaman.services.arr import swap
 from mediaman.services.infra import SafeHTTPError
 
@@ -867,6 +868,66 @@ def test_a_press_after_there_was_no_room_goes_on_with_the_copy_already_down(conn
 
     assert after.step == "done"
     assert [d[0] for d in radarr.done].count("grab") == 1
+
+
+def test_a_swap_waiting_for_room_holds_no_link_and_makes_a_fresh_one_when_it_tries_again(
+    conn, radarr
+):
+    radarr.free = GIB + GIB // 2
+
+    waiting = _swapped(conn)
+
+    assert waiting.step == "retry" and waiting.safety_link is None
+    assert os.listdir(radarr.folder.parent / swap.SAFETY_FOLDER) == []
+    radarr.free = 4 * GIB
+    swap.run(conn, "secret", "401")
+    assert swap.load(conn, "401").step == "done"
+    assert radarr.safe_during_import == ["radarr-801-Film.2160p.DV.mkv"]
+
+
+def _deleted_by_mediaman(conn, radarr, *, still_listed=False):
+    """mediaman's scheduled deletion removing the film, as it notes it."""
+    radarr.old.unlink()
+    if not still_listed:
+        radarr.file = None
+    with conn:
+        log_audit(conn, "401", "deleted", "Deleted: Film [rk:401]")
+
+
+def test_a_film_mediaman_deletes_while_its_copy_comes_down_is_not_put_back(conn, radarr):
+    queue = radarr.get_queue
+
+    def deleted_meanwhile():
+        entries = queue()
+        if entries and entries[0]["trackedDownloadState"] == "importPending":
+            _deleted_by_mediaman(conn, radarr)
+        return entries
+
+    radarr.get_queue = deleted_meanwhile
+
+    after = _swapped(conn)
+
+    assert not radarr.old.exists()
+    assert after.step == "not_in_arr" and "removed" in after.reason
+    assert os.listdir(radarr.folder.parent / swap.SAFETY_FOLDER) == []
+
+
+def test_a_film_mediaman_deletes_that_radarr_still_lists_is_not_put_back(conn, radarr):
+    radarr.states = ["downloading", "failed"]
+    queue = radarr.get_queue
+
+    def deleted_meanwhile():
+        entries = queue()
+        if entries and entries[0]["trackedDownloadState"] == "failed":
+            _deleted_by_mediaman(conn, radarr, still_listed=True)
+        return entries
+
+    radarr.get_queue = deleted_meanwhile
+
+    after = _swapped(conn)
+
+    assert not radarr.old.exists() and after.safety_link is None
+    assert os.listdir(radarr.folder.parent / swap.SAFETY_FOLDER) == []
 
 
 # ── Done once Plex has it ──
