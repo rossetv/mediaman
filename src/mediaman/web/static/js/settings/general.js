@@ -94,6 +94,7 @@
       import_retry_enabled:  v('import_retry_enabled'),
       import_fix_folder:     v('import_fix_folder'),
       google_cast_enabled:   v('google_cast_enabled'),
+      keep_signed_in:        v('keep_signed_in'),
     };
     if (diskMap !== null) payload.disk_thresholds = diskMap;
     return payload;

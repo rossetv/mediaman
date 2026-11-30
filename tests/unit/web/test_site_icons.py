@@ -10,10 +10,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.app_factory import create_app
+from mediaman.db import set_connection
 
 
-@pytest.fixture(scope="module")
-def client():
+@pytest.fixture
+def client(conn):
+    # The sign-in page reads whether it offers Keep me signed in.
+    set_connection(conn)
     return TestClient(create_app())
 
 
