@@ -634,7 +634,13 @@ def _look(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: s
                     swap.rating_key,
                     plays.path,
                 )
-                return _save(conn, swap, step="not_in_arr", reason=_not_its_file(swap.service))
+                return _save(
+                    conn,
+                    swap,
+                    step="not_in_arr",
+                    reason=_not_its_file(swap.service),
+                    **_hand_back(conn, swap),
+                )
         if file is not None:
             swap = _save(
                 conn,
@@ -652,7 +658,7 @@ def _look(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: s
         free = _room(client, swap, file, title_folder) if chosen is not None else None
     except SafeHTTPError as exc:
         if exc.status_code == 404:
-            return _save(conn, swap, step="not_in_arr", reason=not_in_arr_reason(swap.service))
+            return _ended(conn, swap, "not_in_arr", not_in_arr_reason(swap.service))
         logger.warning("swap: %s could not be read", service, exc_info=True)
         return _retry(conn, swap, _UNREACHABLE.format(service=service))
     except _ARR_FAILURES:
@@ -1259,7 +1265,11 @@ def run(conn: sqlite3.Connection, secret_key: str, rating_key: str, *, follow: b
     if client is None:
         if not over:
             _save(
-                conn, swap, step="not_in_arr", reason=not_in_arr_reason(swap.service, set_up=False)
+                conn,
+                swap,
+                step="not_in_arr",
+                reason=not_in_arr_reason(swap.service, set_up=False),
+                **_hand_back(conn, swap),
             )
         return
     if swap.mark_pending and _marked(client, swap):

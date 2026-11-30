@@ -590,6 +590,47 @@ def test_a_film_radarr_no_longer_has_cannot_be_swapped(conn, radarr):
     assert after.step == "not_in_arr" and "Radarr" in after.reason
 
 
+def _radarr_gone(radarr, monkeypatch, plex, tmp_path):
+    def gone(movie_id):
+        raise SafeHTTPError(404, "not found", "http://radarr.test/api/v3/movie/55")
+
+    radarr.get_movie_by_id = gone
+
+
+def _radarr_not_set_up(radarr, monkeypatch, plex, tmp_path):
+    monkeypatch.setattr(swap, "build_radarr_from_db", lambda conn, secret: None)
+
+
+def _plex_plays_another_file(radarr, monkeypatch, plex, tmp_path):
+    other = tmp_path / "movies-4k" / radarr.old.name
+    other.parent.mkdir()
+    other.write_bytes(b"a bigger picture")
+    plex.files["401"] = lambda: other
+
+
+@pytest.mark.parametrize(
+    "cause",
+    [_radarr_gone, _radarr_not_set_up, _plex_plays_another_file],
+    ids=["radarr no longer has it", "radarr no longer set up", "plex plays another file"],
+)
+def test_a_swap_that_ends_as_not_swappable_lets_go_of_the_link_it_holds(
+    conn, radarr, plex, monkeypatch, tmp_path, cause
+):
+    # A copy that did not come down in a day: the link to the old file is held.
+    monkeypatch.setattr(swap, "_DOWNLOAD_FOR", swap.timedelta(0))
+    radarr.states = ["downloading"]
+    assert _swapped(conn).safety_link is not None
+    conn.execute("UPDATE title_swaps SET download_id = NULL")
+    cause(radarr, monkeypatch, plex, tmp_path)
+
+    swap.run(conn, "secret", "401")
+
+    after = swap.load(conn, "401")
+    assert after.step == "not_in_arr" and after.safety_link is None
+    assert os.listdir(radarr.folder.parent / swap.SAFETY_FOLDER) == []
+    assert radarr.old.read_bytes() == b"old picture"
+
+
 # ── Nothing leaves a title with no file ──
 
 
