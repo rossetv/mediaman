@@ -49,3 +49,15 @@ def test_a_way_with_no_player_asks_for_its_stream_while_the_titles_page_is_read(
     out = _run("alone")
     assert out["comes"] == {"asked": ["/api/cast/stream"], "stopped": 0}
     assert out["never"] == {"asked": ["/api/cast/stream"], "stopped": 1}
+
+
+def test_a_chromecast_started_with_no_player_takes_text_subtitles_as_tracks_and_airplay_not() -> (
+    None
+):
+    out = _run("aloneTracks")
+    assert out["cast"] == {
+        "asked": [True],
+        "windowed": ["35"],
+        "vtt": "/api/cast/t/subtitles/35.vtt",
+    }
+    assert out["airplay"]["asked"] == [None]
