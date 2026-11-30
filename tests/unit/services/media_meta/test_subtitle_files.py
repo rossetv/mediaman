@@ -129,6 +129,16 @@ def test_a_window_reads_only_its_stretch_of_the_file_and_keeps_cue_times(
     assert asked[asked.index("-map") + 1] == "0:3"
 
 
+def test_the_first_window_is_read_from_the_start_without_a_seek(tmp_path, monkeypatch, video):
+    log = _fake(tmp_path, monkeypatch)
+
+    subtitle_files.window(str(video), 3, 120)
+
+    asked = _calls(log)[0]
+    assert "-ss" not in asked
+    assert asked[asked.index("-t") + 1] == "300"
+
+
 def test_a_file_ffmpeg_fails_on_is_unreadable_and_not_tried_again(tmp_path, monkeypatch, video):
     log = _fake(tmp_path, monkeypatch, fail=True)
 
