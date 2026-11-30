@@ -124,6 +124,56 @@
   .login-field input:focus-visible { outline-color: Highlight; }
 }
 
+/* Keep me signed in: the box drawn as the app's other boxes to tick, the whole line its target. */
+.login-keep {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 32px;
+  margin: -4px 0 8px;
+  font-size: 14px;
+  color: var(--t2);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.login-keep input {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  border: 1.5px solid var(--t3);
+  border-radius: var(--r-xs);
+  background: var(--s1);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+@media (hover: hover) {
+  .login-keep:hover input:not(:checked) { border-color: var(--t2); }
+}
+.login-keep input:checked { background: var(--accent-cta); border-color: var(--accent-cta); }
+.login-keep input:checked::after {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 1px;
+  width: 6px;
+  height: 11px;
+  border: solid var(--t1);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.login-keep input:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
+@media (forced-colors: active) {
+  .login-keep input { appearance: auto; -webkit-appearance: auto; }
+  .login-keep input:checked::after { content: none; }
+  .login-keep input:focus-visible { outline-color: Highlight; }
+}
+
 /* Sized and pressed as a large primary .btn. */
 .login-btn {
   position: relative;
@@ -154,6 +204,7 @@ form[data-busy] button[type="submit"] { opacity: .6; cursor: progress; }
 @media (max-width: 640px), (pointer: coarse) {
   /* 16px stops iOS zooming the page when a field is focused */
   .login-field input { font-size: 16px; }
+  .login-keep { min-height: 44px; margin-top: -10px; margin-bottom: 2px; }
 }
 
 .security-note { color: var(--t3); font-size: 12px; margin-top: 18px; text-align: center; line-height: 1.5; }

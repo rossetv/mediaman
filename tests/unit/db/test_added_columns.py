@@ -471,3 +471,51 @@ def test_an_item_an_older_version_stored_is_first_listed_when_it_was_last_seen(t
         ("own", "2025"),
     ]
     conn.close()
+
+
+_OLD_ADMIN_SESSIONS = """
+CREATE TABLE admin_sessions (
+    token TEXT PRIMARY KEY,
+    username TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    token_hash TEXT,
+    last_used_at TEXT,
+    fingerprint TEXT,
+    issued_ip TEXT,
+    device_label TEXT,
+    public_id TEXT
+);
+"""
+
+
+def test_old_sessions_gain_remembered_unset_and_still_sign_in(tmp_path):
+    from datetime import timedelta
+
+    from mediaman.core.time import now_utc
+    from mediaman.web.auth._token_hashing import hash_token
+    from mediaman.web.auth.session_store import validate_session
+
+    path = str(tmp_path / "old.db")
+    token = "ab" * 32
+    now = now_utc()
+    old = sqlite3.connect(path)
+    old.executescript(_OLD_ADMIN_SESSIONS)
+    old.execute(
+        "INSERT INTO admin_sessions (token, token_hash, username, created_at, expires_at,"
+        " last_used_at, fingerprint) VALUES (?, ?, 'admin', ?, ?, ?, '')",
+        (
+            hash_token(token),
+            hash_token(token),
+            now.isoformat(),
+            (now + timedelta(days=1)).isoformat(),
+            now.isoformat(),
+        ),
+    )
+    old.commit()
+    old.close()
+
+    conn = init_db(path)
+    assert [r["remembered"] for r in conn.execute("SELECT remembered FROM admin_sessions")] == [0]
+    assert validate_session(conn, token) == "admin"
+    conn.close()
