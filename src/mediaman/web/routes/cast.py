@@ -831,10 +831,12 @@ def _time_cues_as_segments_do(answer: Response, held: Ticket) -> None:
     """Tell a player that the cues' zero is 1.4 s into MPEG-TS segments, where Plex's start;
     fragmented MP4 ones need no such line."""
     try:
-        container = get_stream_manager().peek(held.stream_id, held.user).info.get("container")
+        stream = get_stream_manager().peek(held.stream_id, held.user)
     except StreamGone:
         return
-    if container == "mp4":
+    # The container is the copy's that was asked for; an original that fell back is converted,
+    # into MPEG-TS.
+    if stream.quality == ORIGINAL and stream.info.get("container") == "mp4":
         return
     body = bytes(answer.body).replace(b"WEBVTT\n", b"WEBVTT\n" + _TIMESTAMP_MAP, 1)
     answer.body = body
