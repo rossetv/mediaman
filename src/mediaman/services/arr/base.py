@@ -234,6 +234,11 @@ class ArrClient(
             raise ArrUpstreamError(f"Arr returned no command for id {command_id}")
         return data
 
+    def get_commands(self) -> list[dict[str, Any]]:
+        """The commands the service has queued, running, or ended in the last few minutes,
+        each with its ``name``, ``status`` and the ``body`` it was sent with."""
+        return self._get_list("/api/v3/command")
+
     def get_disk_space(self) -> list[dict[str, Any]]:
         """Each disk the service knows, with its ``path``, ``freeSpace`` and ``totalSpace`` in bytes."""
         return self._get_list("/api/v3/diskspace")
