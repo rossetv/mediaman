@@ -71,7 +71,7 @@
     // Keys and a pointer now go to tv.js's screens alone, and still hold the reload off.
     var stir = function () { stirredAt = Date.now(); };
     document.addEventListener('keydown', stir, true);
-    document.addEventListener('mousemove', function (e) { if (window.MMTV.moved(e)) stir(); }, true);
+    document.addEventListener('mousemove', function (e) { if (!window.MMTV || window.MMTV.moved(e)) stir(); }, true);
     document.addEventListener('wheel', stir, true);
     document.addEventListener('mousewheel', stir, true);
   }
