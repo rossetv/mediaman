@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-#: Every page's styles up to the player's, which a signed-out page has no use for.
+#: Every signed-in page's styles up to the player's.
 _BASE_CSS = (
     "css/_tokens.css",
     "css/_base.css",
@@ -49,6 +49,26 @@ _BASE_JS = (
     "js/broken-poster.js",
 )
 #: The Cast sender reads MM.playOn as it loads, and the remote takes the sender as it finds it.
+#: The panes over Watch and the downloads the nav's pill shows, which no signed-out page draws.
+_SIGNED_IN_ONLY = {
+    "css/_history.css",
+    "css/_modal.css",
+    "css/_tiles.css",
+    "css/_settings.css",
+    "css/_settings_pg.css",
+    "css/_settings_pg_panels.css",
+    "css/_profile.css",
+    "css/_profile_plex.css",
+    "css/_profile_picture.css",
+    "js/downloading.js",
+    "js/dl-panel.js",
+}
+
+
+def _signed_out(files: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(f for f in files if f not in _SIGNED_IN_ONLY)
+
+
 _PLAY_ON_JS = ("js/watch/another-copy.js", "js/watch/play-on.js")
 _REMOTE_JS = ("js/watch/tracks.js", "js/tv-remote.js")
 
@@ -107,9 +127,9 @@ _WATCH_LAST_JS = (
 
 #: Each bundle's files under static/, by the name it is served at under /static/bundle/.
 BUNDLES: dict[str, tuple[str, ...]] = {
-    "site.css": (*_BASE_CSS, "css/_utilities.css"),
+    "site.css": (*_signed_out(_BASE_CSS), "css/_utilities.css"),
     "app.css": (*_BASE_CSS, *_SIGNED_IN_CSS, "css/_utilities.css"),
-    "site.js": _BASE_JS,
+    "site.js": _signed_out(_BASE_JS),
     "app.js": (*_BASE_JS, *_PLAY_ON_JS, *_REMOTE_JS),
     "app-cast.js": (*_BASE_JS, *_PLAY_ON_JS, "js/watch/cast-sender.js", *_REMOTE_JS),
     "watch.css": _WATCH_CSS,
