@@ -3832,41 +3832,6 @@ def test_the_defaults_open_beside_the_player_so_that_it_goes_on_playing(markup):
     assert run(markup, "tracks_one")["link"] == ["Change", "_blank"]
 
 
-def test_a_file_plex_cannot_play_is_said_once_with_no_try_again(markup):
-    out = run(markup, "refused_unplayable", saved={"mediaman.watch.quality": "1080p-8000"})
-    assert out["starts"] == ["1080p-8000"]
-    assert out["message"] == {
-        "text": "This file can't play here. Plex can't play this file.",
-        "button": None,
-    }
-    # The pill names no quality where nothing plays.
-    assert out["pill"] == "Quality"
-
-
-def test_a_dolby_vision_5_file_that_cannot_play_offers_another_copy_asked_about_first(markup):
-    out = run(markup, "another_copy", saved={"mediaman.watch.quality": "1080p-8000"})
-    offered = out["offered"]
-    assert offered["text"] == "This file can't play here"
-    assert offered["line"].startswith(
-        "Its Dolby Vision picture can’t play in this browser, and Plex can’t convert it."
-    )
-    assert "deletes this copy" in offered["note"]
-    # Read to its end: the card is never cut short of what its button does.
-    assert offered["full"] is True
-    assert offered["acts"] == ["Get another copy", "Back"]
-    assert out["declined"] == 0
-    assert out["confirm"]["title"] == "Replace this copy?"
-    assert out["confirm"]["confirmVariant"] == "danger"
-    # The file went but no copy was asked for: said plainly, and asked again with no question,
-    # the copy being gone already.
-    assert out["failed"]["text"] == "The old copy is deleted. The new one wasn’t requested."
-    assert out["failed"]["acts"] == ["Try again", "Back"]
-    assert out["confirms"] == 2
-    assert out["done"]["text"] == "Another copy is on its way"
-    assert out["done"]["acts"] == ["Open Downloads", "Back"]
-    assert out["asked"] == 2
-
-
 def test_plex_out_of_reach_is_still_said_with_try_again(markup):
     out = run(markup, "refused_unreachable", saved={"mediaman.watch.quality": "1080p-8000"})
     assert out["message"] == {"text": "Can't reach Plex right now.", "button": "Try again"}
@@ -4028,83 +3993,14 @@ def test_a_chromecast_is_left_knowing_the_person_skips_intros_and_credits_by_the
     assert elsewhere(markup, "away_auto_skip", "cast")["kept"] is True
 
 
-def test_a_dolby_vision_5_file_whose_copy_is_on_its_way_says_so_with_nothing_to_delete(markup):
-    out = run(
-        markup, "another_copy", saved={"mediaman.watch.quality": "1080p-8000"}, plays="coming"
-    )
-    assert out["offered"]["text"] == "Another copy is on its way"
-    assert out["offered"]["acts"] == ["Open Downloads", "Back"]
-    assert out["asked"] == 0
-
-
-@pytest.mark.parametrize(
-    ("error", "said"),
-    [
-        ("not_in_arr", "doesn’t manage this title"),
-        ("not_set_up", "Ask an admin."),
-    ],
-)
-def test_an_answer_no_retry_can_mend_offers_none(markup, error, said):
-    out = run(
-        markup, "another_copy_final", saved={"mediaman.watch.quality": "1080p-8000"}, plays=error
-    )
-    assert said in out["line"]
-    assert out["acts"] == ["Back"]
-
-
-def test_another_copy_is_asked_for_once_however_often_it_is_pressed_and_a_lost_answer_says_so(
-    markup,
-):
-    out = run(markup, "another_copy_held", saved={"mediaman.watch.quality": "1080p-8000"})
-    assert (out["asked"], out["held"]) == (1, ["Asking…", True])
-    # Deleted and asked for, perhaps, with no answer back: never said to have failed.
-    assert out["text"] == "No answer came back"
-    assert "Downloads" in out["line"]
-    assert out["acts"] == ["Open Downloads", "Back"]
-    assert out["toasts"] == 0
-
-
-def test_a_dolby_vision_5_file_whose_copy_never_came_offers_to_try_again(markup):
-    out = run(markup, "another_copy", saved={"mediaman.watch.quality": "1080p-8000"}, plays="tried")
-    assert out["offered"]["acts"] == ["Try again", "Back"]
-
-
 def test_escape_on_a_question_answers_the_question_and_never_leaves_the_player(markup):
     out = run(markup, "escape_on_question")
     assert out == {"leftWithQuestion": False, "leftAfter": True}
 
 
-def test_a_copy_that_plays_after_all_is_played_again_not_swapped(markup):
-    out = run(
-        markup,
-        "another_copy_final",
-        saved={"mediaman.watch.quality": "1080p-8000"},
-        plays="not_dolby_vision",
-    )
-    assert "Plex sees no Dolby Vision in this copy" in out["line"]
-    assert out["acts"] == ["Try playing again", "Back"]
-
-
 def test_the_seek_bar_s_own_keys_bring_the_controls_back(markup):
     out = run(markup, "seek_keys_show")
     assert out == {"idleBefore": True, "idleAfter": False}
-
-
-def test_a_retry_once_the_copy_is_deleted_says_nothing_is_to_be_deleted_and_asks_if_one_came(
-    markup,
-):
-    out = run(markup, "another_copy_quiet", saved={"mediaman.watch.quality": "1080p-8000"})
-    # Asked about once, then quietly, then about the copy found there before it goes.
-    assert out["bodies"] == [None, {"nothing_to_delete": True}, None]
-    assert out["confirms"] == 2
-    assert out["text"] == "Another copy is on its way"
-
-
-def test_a_copy_found_again_and_not_replaced_leaves_another_copy_to_press_again(markup):
-    out = run(markup, "another_copy_cancelled")
-    for acts in [*out["during"], out["after"]]:
-        assert ["Try again", False] in acts
-        assert not any(label == "Asking…" or disabled for label, disabled in acts)
 
 
 def test_a_refused_start_played_on_a_tv_asks_for_no_press_there_and_the_place_once_back(markup):
@@ -4223,3 +4119,52 @@ def test_what_follows_dropped_is_asked_again_when_the_credits_marker_arrives(
 def test_what_follows_left_unanswered_is_asked_again_at_the_end(pending_next, next_alone):
     out = run(pending_next, "next_pending_dropped", pages={"/found": next_alone})
     assert out == {"before": {"next": False, "card": False}, "card": True}
+
+
+_SAVED = {"mediaman.watch.quality": "1080p-8000"}
+
+
+@pytest.mark.parametrize(
+    ("code", "reason"),
+    [
+        ("unplayable_dolby_vision_5", "Its Dolby Vision picture can’t play in this browser"),
+        ("unplayable", "Plex can’t play this file."),
+    ],
+)
+def test_a_file_that_cannot_play_shows_the_swap_card_with_one_button_and_no_question(
+    markup, code, reason
+):
+    out = run(markup, "another_copy", saved=_SAVED, plays=code)
+    offered = out["offered"]
+    assert offered["title"] == "This file can’t play here"
+    assert reason in offered["lines"][0]
+    assert offered["buttons"] == ["Get another copy", "Back"]
+    # The card has the words; the message's own title is out of the way.
+    assert offered["ownTitle"] is True
+    assert out["asked"]["posts"] == 1 and out["asked"]["confirms"] == 0
+    assert out["asked"]["shown"]["steps"] == ["now", "next", "next"]
+
+
+def test_the_swap_card_follows_the_server_to_the_new_copy_and_play_starts_the_title_again(markup):
+    out = run(markup, "another_copy", saved=_SAVED)
+    assert out["downloading"]["steps"] == ["done", "now", "next"]
+    assert out["done"]["title"] == "Another copy is ready"
+    assert out["done"]["buttons"] == ["Play", "Back"]
+    assert out["restarted"] == 1
+
+
+def test_a_swap_already_under_way_shows_its_steps_when_the_card_opens_and_asks_for_nothing(markup):
+    out = run(markup, "another_copy_is", saved=_SAVED)
+    assert out["shown"]["steps"] == ["done", "now", "next"] and out["posts"] == 0
+
+
+def test_a_title_radarr_and_sonarr_do_not_have_shows_that_in_place_of_the_swap(markup):
+    out = run(markup, "another_copy_is", saved=_SAVED, plays="not_in_arr")
+    assert out["shown"]["title"] == "This can’t be swapped"
+    assert "Radarr doesn’t have this film" in out["shown"]["lines"][0]
+    assert out["shown"]["buttons"] == ["Back"]
+
+
+def test_back_on_the_swap_card_leaves_the_player(markup):
+    assert run(markup, "another_copy_back", saved=_SAVED)["href"] == "/watch/show/77"
+

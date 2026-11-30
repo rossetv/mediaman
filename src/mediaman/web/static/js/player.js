@@ -252,9 +252,8 @@
     not_set_up: { text: "Plex isn't set up yet.", retry: false },
     too_many_streams: { text: 'You have too many videos playing. Close one and try again.', retry: true },
     rate_limited: { text: 'Too many tries. Wait a moment and try again.', retry: true },
-    unplayable: { text: "This file can't play here. Plex can't play this file.", retry: false },
-    /* Said as a card that offers another copy. */
-    unplayable_dolby_vision_5: { text: "This file can't play here", retry: false, copy: true },
+    /* Said by the card of another copy, for whatever the cause. */
+    unplayable: { retry: false },
   };
   /* Only a fault of the server's or of its answer is worth one more try. */
   var RETRY_STATUS = { 0: 1, 500: 1, 502: 1, 504: 1 };
@@ -1102,6 +1101,7 @@
      frame stays under a message that the video can go on from. */
   var tryAgain = null;
   function showMessage(text, again, card) {
+    closeCopy();
     tryAgain = again;
     swapping = false;
     if (again !== tryLost && again !== playHere) releaseFrame();
@@ -1111,8 +1111,10 @@
     setLoading(false);
     hideWait();
     els.messageText.textContent = text;
+    // The card of another copy has its own words.
+    els.messageText.hidden = !!(card && card.copy);
     els.retry.hidden = !again || !!card;
-    els.messageLine.hidden = !card;
+    els.messageLine.hidden = !card || !!card.copy;
     els.messageLine.textContent = card ? card.line : '';
     /* A card that asks something is read to its end. */
     els.messageLine.classList.toggle('player-card-line--full', !!card);
@@ -1123,7 +1125,7 @@
       els.messageLine.appendChild(note);
     }
     els.messageBack.hidden = els.retry.parentNode.hidden = !!card;
-    els.messageActs.hidden = !card;
+    els.messageActs.hidden = !card || !!card.copy;
     els.messageActs.textContent = '';
     if (card) card.acts.forEach(addAct);
     els.retry.textContent = again === playHere || again === playAnyway ? 'Play here' : 'Try again';
@@ -1137,65 +1139,25 @@
     (card ? els.message : again ? els.retry : els.messageBack).focus();
   }
 
-  /* A Dolby Vision Profile 5 file: another copy is offered, or said to be on its way already.
-     *again* starts the title again, where the copy turns out to play. */
-  var copyOut = null;        // what asking for another copy last came to
-  var copyPlayAgain = null;
-  function offerCopy(again) {
-    var key = item.rating_key;
-    copyOut = null;
-    copyPlayAgain = again;
-    MM.anotherCopy.state(key).then(function (was) {
-      if (item.rating_key !== key) return;
-      showCopy(was.coming ? MM.anotherCopy.COMING : null, was.tried);
+  /* A file that cannot play here: the card of another copy, which offers it, or shows the steps of
+     the swap and what it came to, and asks the server as it goes. *again* starts the title
+     again, where the new copy is in. */
+  var copyCard = null;
+  function closeCopy() {
+    if (copyCard) copyCard.close();
+    copyCard = null;
+  }
+  function showCopy(reason, again) {
+    // The message is the card's frame, so that it is a message to every part of the player.
+    showMessage('', null, { copy: true, line: '', acts: [] });
+    copyCard = MM.anotherCopy.open(els.message, {
+      key: item.rating_key,
+      reason: reason,
+      bare: true,
+      onBack: goBack,
+      onPlay: function () { copyCard = null; again(); },
     });
   }
-
-  /* The card of another copy: offered, as a retry where one asked for never came, or what asking
-     for it came to. */
-  function showCopy(out, tried) {
-    copyOut = out;
-    if (out && out.playAgain) {
-      showMessage(out.title, null, { line: out.line, acts: [['Try playing again', function () { copyPlayAgain(); }], ['Back', goBack]] });
-    } else if (out && out.coming) {
-      showMessage(out.title, null, { line: out.line, acts: [['Open Downloads', openDownloads], ['Back', goBack]] });
-    } else if (!out || out.retry) {
-      showMessage(out ? out.title : START_ERRORS.unplayable_dolby_vision_5.text, null, {
-        line: out ? out.line : MM.anotherCopy.why('in this browser'),
-        note: out ? '' : MM.anotherCopy.NOTE,
-        acts: [[out || tried ? 'Try again' : 'Get another copy', askCopy], ['Back', goBack]],
-      });
-    } else {
-      showMessage(out.title, null, { line: out.line, acts: [['Back', goBack]] });
-    }
-  }
-
-  function askCopy(e) {
-    var key = item.rating_key;
-    var btn = e && e.currentTarget;
-    var label = btn && btn.textContent;
-    function restore() {
-      if (!btn) return;
-      btn.disabled = false;
-      btn.textContent = label;
-      btn.style.minWidth = '';
-    }
-    // The copy deleted already, asking again only asks for the new one: there is nothing to ask.
-    MM.anotherCopy.ask(key, item.title, function () {
-      if (!btn) return;
-      btn.style.minWidth = btn.offsetWidth + 'px';
-      // The card holds the focus while its button cannot.
-      els.message.focus();
-      btn.disabled = true;
-      btn.textContent = 'Asking…';
-    }, { deleted: !!(copyOut && copyOut.deleted), waits: restore }).then(function (out) {
-      if (out && item.rating_key === key) { showCopy(out); return; }
-      restore();
-      if (btn && btn.isConnected) btn.focus();
-    });
-  }
-
-  function openDownloads() { window.location.href = MM.anotherCopy.DOWNLOADS; }
 
   /* A choice of a message's, as [what it says, what it does]; the first stands out. */
   function addAct(act, n) {
@@ -1215,6 +1177,7 @@
 
   function hideMessage() {
     els.play.disabled = false;
+    closeCopy();
     if (!shown(els.message)) return;
     if (els.message.contains(document.activeElement)) focusControls();
     leave(els.message);
@@ -1685,7 +1648,9 @@
             chooser.changing(false);
             return putBack(failed).then(function () { return attempt(tries); });
           }
-          var known = err && START_ERRORS[err.error];
+          /* A file Plex cannot play, for whatever cause, is told from the rest. */
+          var cannot = /^unplayable/.test(code || '');
+          var known = err && (START_ERRORS[err.error] || (cannot && START_ERRORS.unplayable));
           if (status === 422 && !known && quality !== 'auto' && !hasPlayed) {
             /* A saved choice the server does not know. It stays saved. */
             quality = 'auto';
@@ -1700,12 +1665,11 @@
           }
           starting = false;
           queuedPick = null;
-          if (/^unplayable/.test(code || '')) {
+          if (cannot) {
             cannotWhy = code;
             buildQualityMenu();
-          }
-          if (known && known.copy) offerCopy(retry);
-          else showMessage(known ? known.text : MSG_FAILED, known && !known.retry ? null : retry);
+            showCopy(NOTES_CANNOT[code] || NOTES_CANNOT.unplayable, retry);
+          } else showMessage(known ? known.text : MSG_FAILED, known && !known.retry ? null : retry);
         });
     }
     return attempt(0);
