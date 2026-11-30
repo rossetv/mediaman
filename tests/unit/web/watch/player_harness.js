@@ -2134,7 +2134,7 @@ const scenarios = {
     await settle();
     const downloading = copyState(p);
     p.held.swap = { step: 'done', reason: null, tried: true };
-    p.tick(3000);
+    p.tick(30000);
     await settle();
     const done = copyState(p);
     const before = p.starts().length;
@@ -2153,6 +2153,14 @@ const scenarios = {
     await refusedStart(p, 422, 'unplayable_dolby_vision_5');
     await settle();
     return { shown: copyState(p), posts: p.calls.filter((c) => /another-copy/.test(c.url) && !c.get).length };
+  },
+
+  /* The swap is done already, and the file cannot play still: the card offers another copy. */
+  async another_copy_again(p) {
+    p.held.swap = { step: 'done', reason: null, tried: true };
+    await refusedStart(p, 422, 'unplayable_dolby_vision_5');
+    await settle();
+    return copyState(p);
   },
 
   /* Back on the card leaves the page; a different message takes the card away. */

@@ -16,10 +16,11 @@ function page({ gets, post = 'ok' }) {
   doc.hidden = false;
   const host = doc.body.appendChild(doc.createElement('div'));
   const timers = [];
+  const delays = [];
   const calls = { get: 0, post: 0 };
   const ctx = {
     document: doc, Promise, Array, Object, encodeURIComponent,
-    setTimeout: (fn) => { timers.push(fn); return timers.length; },
+    setTimeout: (fn, ms) => { timers.push(fn); delays.push(ms); return timers.length; },
     clearTimeout: (id) => { timers[id - 1] = null; },
   };
   ctx.window = ctx;
@@ -51,6 +52,8 @@ function page({ gets, post = 'ok' }) {
     // The next wait on the clock ends.
     tick: async () => { const fn = timers.find(Boolean); if (fn) { timers[timers.indexOf(fn)] = null; fn(); } await settle(); },
     waiting: () => timers.filter(Boolean).length,
+    // How long the wait now set is.
+    delay: () => delays[timers.findIndex(Boolean)],
     hide: async (hidden) => { doc.hidden = hidden; (doc.listeners.visibilitychange || []).forEach((f) => f()); await settle(); },
     calls, seen,
   };
@@ -73,7 +76,64 @@ function read(el) {
 const idle = { step: null, reason: 'Its Dolby Vision 5 picture needs a Dolby Vision screen.', tried: false };
 const at = (step) => ({ step, reason: null, tried: true });
 
+const done = at('done');
+
 const scenarios = {
+  // A card opened by a failed play, where the swap is done already: that copy did not play either, so
+  // the offer is made again; the old done is not taken for the new swap, and a done that comes while
+  // the card watches is the ready card.
+  async failedAfterDone() {
+    const p = page({ gets: [done, done, at('replacing'), done], post: at('looking') });
+    p.open({ failed: true });
+    await settle();
+    const offered = p.shown();
+    const waitingOffered = p.waiting();
+    p.press('Get another copy');
+    await settle();
+    const pressed = p.shown();
+    await p.tick();
+    const replacing = p.shown().steps;
+    await p.tick();
+    return { offered, waitingOffered, posts: p.calls.post, pressed: pressed.title, replacing, ready: p.shown() };
+  },
+  // Not opened by a failed play, a done swap is the ready card as before.
+  async doneNotFailed() {
+    const p = page({ gets: [done] });
+    p.open();
+    await settle();
+    return p.shown();
+  },
+  // The press at the limit is answered with it, and is said.
+  async failedAtTheLimit() {
+    const p = page({ gets: [done], post: at('limit') });
+    p.open({ failed: true });
+    await settle();
+    p.press('Get another copy');
+    await settle();
+    return p.shown();
+  },
+  // Looking and replacing are asked about every three seconds, a download every thirty.
+  async cadence() {
+    const p = page({ gets: [at('looking'), at('downloading'), at('replacing')] });
+    p.open();
+    await settle();
+    const out = { looking: p.delay() };
+    await p.tick();
+    out.downloading = p.delay();
+    await p.tick();
+    out.replacing = p.delay();
+    return out;
+  },
+  // A step that nobody is under any more is not left standing: the offer comes back.
+  async stepGoneAway() {
+    const p = page({ gets: [at('downloading'), idle] });
+    p.open();
+    await settle();
+    const before = p.shown().title;
+    await p.tick();
+    return { before, shown: p.shown(), waiting: p.waiting() };
+  },
+
   // The card asks nothing first: one press sends one request and the steps show at once.
   async press() {
     const p = page({ gets: [idle] });

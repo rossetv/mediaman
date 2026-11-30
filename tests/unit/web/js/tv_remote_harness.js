@@ -1562,7 +1562,7 @@ const scenarios = {
     await p.pass(3100);
     const downloading = card();
     p.api.copySwap = { step: 'done', reason: null, tried: true };
-    await p.pass(3100);
+    await p.pass(30100);
     const done = card();
     p.api.calls.length = 0;
     await p.pressText('Play');
@@ -1584,6 +1584,17 @@ const scenarios = {
         posts: p.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).length };
     }
     return out;
+  },
+  // The swap of this title is done already and the play fails again: the card offers another, and the
+  // done the server still holds is not said to be the new copy.
+  async anotherCopyAgain() {
+    const p = await page();
+    p.api.copySwap = { step: 'done', reason: null, tried: true };
+    await p.open();
+    p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable' });
+    await p.pass(1100);
+    await settle();
+    return { title: p.$('[data-card-title]').textContent, line: p.$('[data-card-line]').textContent, labels: p.acts() };
   },
   // The remote closed with the swap under way: nothing more is asked of the server.
   async anotherCopyClosed() {
