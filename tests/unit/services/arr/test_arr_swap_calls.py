@@ -166,6 +166,18 @@ def test_radarr_release_profile_run_twice_changes_nothing_and_adds_only_missing_
     assert put[2]["json"] == {**full, "ignored": ["dv", "DoVi", "Dolby Vision", "DolbyVision"]}
 
 
+def test_terms_an_earlier_build_wrote_are_taken_out_and_a_persons_own_are_kept(
+    radarr, fake_http, fake_response
+):
+    profile = {"id": 2, "ignored": ["DV", "x264", "dolby vision"], "tags": [5], "required": []}
+    fake_http.queue("GET", fake_response(json_data=[profile]))
+    fake_http.queue("PUT", fake_response(status=202, content=b""))
+
+    radarr.refuse_terms_for_movie_tag(5, ["/dv/i"], retired=["DV", "DoVi", "Dolby Vision"])
+
+    assert _calls(fake_http, "PUT")[0][2]["json"]["ignored"] == ["x264", "/dv/i"]
+
+
 def test_sonarr_terms_kept_as_one_string_are_added_to_as_terms(sonarr, fake_http, fake_response):
     profile = {"id": 3, "enabled": True, "required": "", "ignored": "DV, DoVi", "tags": [5]}
     fake_http.queue("GET", fake_response(json_data=[profile]))
