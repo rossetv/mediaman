@@ -5,6 +5,7 @@ import needs attention, as the Watch pages do, not that it is downloading."""
 
 from __future__ import annotations
 
+import re
 from unittest.mock import MagicMock, patch
 
 from mediaman.services.arr import build
@@ -72,5 +73,9 @@ def test_a_newsletter_pick_whose_download_will_not_import_says_it_needs_attentio
     context = _full_context()
     card = context["this_week_items"][0] | items[0]
     html = env.get_template("newsletter.html").render(**(context | {"this_week_items": [card]}))
-    assert "Needs attention" in html
+    (colour,) = re.findall(r'bgcolor="(#[0-9a-f]{6})"[^>]*>Needs attention<', html)
+    on_its_way = env.get_template("newsletter.html").render(
+        **(context | {"this_week_items": [card | {"download_state": "queued"}]})
+    )
+    assert colour not in re.findall(r'bgcolor="(#[0-9a-f]{6})"[^>]*>On its way<', on_its_way)
     assert 'href="https://example/d/x"' not in html
