@@ -58,12 +58,11 @@ def test_a_stream_that_fails_as_hls_plays_on_its_buffer_is_started_again_and_nev
     assert out["says"].startswith(said)
 
 
-def test_a_stream_that_never_comes_however_often_started_ends_saying_plex_was_out_of_reach() -> (
-    None
-):
+def test_a_stream_that_never_comes_though_plex_started_it_each_time_ends_on_cant_play() -> None:
     out = _run("hlsFails", "again")
     assert [ask["play_id"] for ask in out["asks"]] == ["p1", "p2"]
-    assert "couldn’t reach Plex" in out["says"] and "open the picture" not in out["says"]
+    # Plex answered every start: the TV is not told Plex was out of reach.
+    assert "open the picture" in out["says"] and "Plex" not in out["says"]
 
 
 @pytest.mark.parametrize("when", ["shown", "frozen"])
@@ -86,3 +85,17 @@ def test_a_converted_stream_hls_cannot_decode_is_not_started_again_or_blamed_on_
     assert out["asks"] == [] and out["kept"] is None
     assert "error" in out["reports"]
     assert "couldn’t open the picture" in out["says"] and "Plex" not in out["says"]
+
+
+def test_an_original_that_freezes_again_once_its_stream_came_is_asked_for_converted() -> None:
+    out = _run("freezes", "original")
+    [asked] = out["asks"]
+    assert asked["decodes"]["failed"] == ["hevc-mp4"]
+
+
+def test_a_converted_picture_that_keeps_freezing_with_plex_answering_soon_says_it_cant_play() -> (
+    None
+):
+    out = _run("freezes", "converted")
+    assert out["asks"] == [] and out["erredAt"] < 150
+    assert "open the picture" in out["says"] and "Plex" not in out["says"]

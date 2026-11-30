@@ -937,6 +937,7 @@
      once the stream's own was read. Before, a native player says the same of a playlist that
      did not come. */
   var described = null;      // the play whose stream's metadata the video has read
+  var describedAt = 0;       // when it last read it
   function undecodable() {
     var code = video.error && video.error.code;
     if (code === 3) return true;
@@ -1173,8 +1174,6 @@
       return;
     }
     if (breaks > 2) {
-      // Plex sent nothing however often it was asked: that, and not the TV, is what is said.
-      if (netBroke) askNote = WHY.unreachable;
       broken = true;
       tell();
       show();
@@ -1228,6 +1227,7 @@
 
   video.addEventListener('loadedmetadata', function () {
     described = loaded;
+    describedAt = now();
     // What was put before the length was known may be lost.
     puts = 0;
     atPlace();
@@ -1290,7 +1290,12 @@
       }
       // Some browsers stop short of the end and never say so.
       if (stalled && at - movedAt > 5000 && video.duration && time > video.duration - 3) finish();
-      else if (wanted && at - movedAt > BROKEN_MS) broke(false);
+      else if (wanted && at - movedAt > BROKEN_MS) {
+        // Frozen again once its stream was loaded anew and came: Plex answers, and it is the
+        // picture that does not play here.
+        var suspect = breaks > 0 && describedAt >= loadedAt && !waitWhy;
+        if (!(suspect && copyFailed())) broke(suspect);
+      }
       else if (play.copied && ready && wanted && counted - countedAtLoad >= 2) {
         // Its sound may play on with no picture.
         if (frames()) copyPlays();
