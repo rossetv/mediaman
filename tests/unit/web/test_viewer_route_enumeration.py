@@ -143,6 +143,7 @@ _VIEWER_MAY_REACH = {
     ("GET", "/downloads"),
     ("GET", "/api/downloads"),
     ("GET", "/api/downloads/strip"),
+    ("GET", "/api/downloads/coming-up"),
     ("GET", "/api/download/status"),
     ("GET", "/recommended"),
     ("GET", "/api/recommended"),

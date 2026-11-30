@@ -366,8 +366,32 @@
   font-weight: 600;
 }
 .dl-chip__play > .ico { font-size: 9px; }
+.dl-chip__say:empty { display: none; }
+.dl-chip__say { margin-right: 4px; font-size: 13px; font-weight: 600; color: var(--t1); font-variant-numeric: tabular-nums; }
+.dl-chip__say > b { font-weight: 600; }
+/* The time after the share, lighter. */
+.dl-chip__say > span { font-weight: 400; color: var(--t3); }
+.dl-chip.is-ready .dl-chip__say { display: none; }
+/* An admin's pill with nothing on its way: the arrow alone, no ring. */
+.dl-chip:not(.is-dl):not(.is-look):not(.is-ready) .dl-chip__ring { opacity: 0; }
+.dl-chip:not(.is-dl):not(.is-look):not(.is-ready) .dl-chip__down { font-size: 14px; }
+/* One needs attention: a red dot on the ring's shoulder. */
+.dl-chip__dot {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--danger);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--scrim) 70%, transparent);
+  opacity: 0;
+  transform: scale(.4);
+  transition: opacity var(--dur) var(--ease-out), transform var(--dur) var(--ease-out);
+}
+.dl-chip.is-alert .dl-chip__dot { opacity: 1; transform: none; }
 
-/* What the chip opens: glass under the bar, as the profile menu is. */
+/* What the pill opens: glass under the bar, as the profile menu is. */
 .dl-pop {
   position: fixed;
   z-index: calc(var(--z-nav) + 1);
@@ -381,12 +405,11 @@
 }
 .dl-pop[open] { visibility: visible; pointer-events: auto; transform: none; transition: transform var(--dur) var(--ease-out); }
 .dl-pop__panel {
-  width: 340px;
+  display: flex;
+  flex-direction: column;
+  width: 400px;
   max-height: calc(100vh - var(--nav-h) - 16px);
   max-height: calc(100dvh - var(--nav-h) - 16px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 6px;
   opacity: 0;
   background: var(--g-regular);
   -webkit-backdrop-filter: var(--g-filter);
@@ -397,49 +420,114 @@
   box-shadow: var(--g-inset), var(--g-shadow);
   transition: opacity var(--dur-fast) var(--ease-out);
 }
+.dl-pop__panel:focus { outline: none; }
 .dl-pop[open] .dl-pop__panel { opacity: 1; transition: opacity var(--dur) var(--ease-out); }
-.dl-pop__head { display: flex; align-items: center; gap: 12px; padding: 6px 4px 2px 10px; }
-.dl-pop__title { margin: 0 auto 0 0; font-size: 14px; font-weight: 600; color: var(--t1); }
-.dl-pop__all { display: inline-flex; align-items: center; min-height: 32px; padding: 0 6px; border-radius: var(--r-sm); font-size: 13px; color: var(--g-accent-text); }
-.dl-pop__all:focus-visible { outline-offset: -2px; }
+.dl-pop__head { display: flex; align-items: flex-start; gap: 12px; padding: 16px 20px 6px; }
+.dl-pop__titles { flex: 1; min-width: 0; }
+.dl-pop__title { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.25; color: var(--t1); }
+.dl-pop__sub { margin: 2px 0 0; font-size: 12px; color: var(--t3); }
 .dl-pop__close { display: none; }
-.dl-pop__list { display: grid; gap: 2px; padding-top: 4px; }
-.dl-pop__item {
+.dl-pop__list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 8px; }
+.dl-pop__group { padding: 10px 0 6px; }
+.dl-pop__group + .dl-pop__group { border-top: 1px solid var(--hair); }
+.dl-pop__label {
   display: flex;
   align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 4px 12px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--t2);
+}
+.dl-pop__n {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  background: var(--s3);
+  font-size: 12px;
+  letter-spacing: 0;
+  color: var(--t1);
+  font-variant-numeric: tabular-nums;
+}
+.dl-pop__group.is-attention .dl-pop__label { color: var(--danger-text); }
+.dl-pop__group.is-attention .dl-pop__n { background: color-mix(in srgb, var(--danger) 30%, transparent); }
+.dl-pop__rate { margin-left: auto; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--t2); font-variant-numeric: tabular-nums; }
+.dl-pop__when { margin: 6px 12px 2px; font-size: 12px; color: var(--t2); }
+.dl-pop__rows { margin: 0; padding: 0; list-style: none; }
+.dl-pop__item {
+  display: flex;
+  align-items: flex-start;
   gap: 12px;
-  padding: 8px 10px;
+  padding: 8px 12px;
   border-radius: var(--r-sm);
   color: var(--t1);
   transition: background var(--dur-fast) var(--ease-out);
 }
-.dl-pop__item:hover,
-.dl-pop__item:focus-visible { background: var(--s3); }
+.dl-pop__item.is-coming { align-items: center; }
+a.dl-pop__item:hover,
+a.dl-pop__item:focus-visible { background: var(--s3); }
 .dl-pop__item:focus-visible { outline-offset: -2px; }
-.dl-pop__poster { flex: none; width: 34px; height: 51px; overflow: hidden; border-radius: 5px; background: var(--s3); }
+.dl-pop__poster { flex: none; width: 36px; height: 54px; overflow: hidden; border-radius: 5px; background: var(--s3); }
+.dl-pop__item.is-coming .dl-pop__poster { width: 30px; height: 45px; margin: 0 3px; }
 .dl-pop__poster > img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.dl-pop__text { flex: 1; min-width: 0; }
-.dl-pop__name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; line-height: 1.3; }
-.dl-pop__line { display: block; margin-top: 2px; font-size: 13px; line-height: 1.35; color: var(--t2); font-variant-numeric: tabular-nums; }
+.dl-pop__text { display: grid; flex: 1; min-width: 0; gap: 2px; }
+.dl-pop__top { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.dl-pop__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; line-height: 1.35; }
+.dl-pop__ep { margin-left: 6px; font-weight: 400; color: var(--t2); }
+.dl-pop__pct,
+.dl-pop__date { flex: none; font-size: 13px; color: var(--t1); font-variant-numeric: tabular-nums; }
+.dl-pop__pct { font-weight: 600; }
+.dl-pop__line { font-size: 13px; line-height: 1.4; color: var(--t2); font-variant-numeric: tabular-nums; }
 .dl-pop__line.is-looking { color: var(--g-warning-text); }
-.dl-pop__line.is-ready { color: color-mix(in srgb, var(--success) 45%, var(--t1)); }
-.dl-pop__bar { display: block; height: 3px; margin-top: 7px; overflow: hidden; border-radius: 3px; background: var(--rgba-overlay-lg); }
+.dl-pop__line.is-alert { color: var(--danger-text); }
+.dl-pop__hint,
+.dl-pop__who { font-size: 12px; line-height: 1.45; color: var(--t3); }
+.dl-pop__who { display: flex; align-items: center; gap: 7px; }
+.dl-pop__dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--t3); }
+.dl-pop__dot.is-you { background: var(--accent); }
+.dl-pop__bar { display: block; height: 3px; margin-top: 8px; overflow: hidden; border-radius: 3px; background: var(--rgba-overlay-lg); }
 .dl-pop__bar > i { display: block; height: 100%; border-radius: inherit; background: var(--g-accent); transition: width var(--dur-slow) var(--ease-out); }
-.dl-pop__play {
+/* Importing: no share to show, a light that runs along the bar instead. */
+.dl-pop__bar.is-importing > i {
+  background: linear-gradient(90deg, transparent 0 20%, color-mix(in srgb, var(--success) 75%, transparent) 40% 60%, transparent 80% 100%) no-repeat;
+  background-size: 50% 100%;
+  animation: dl-pop-run 1.8s linear infinite;
+}
+@keyframes dl-pop-run { from { background-position: -100% 0; } to { background-position: 200% 0; } }
+.dl-pop__acts { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 12px 8px 60px; }
+.dl-pop__act {
   display: inline-flex;
-  flex: none;
   align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 13px 0 11px;
+  gap: 7px;
+  min-height: 32px;
+  padding: 0 14px 0 12px;
   border-radius: var(--r-pill);
-  background: var(--t1);
-  color: #000;
+  background: var(--s3);
   font-size: 13px;
   font-weight: 600;
+  color: var(--t1);
+  transition: background var(--dur-fast) var(--ease-out);
 }
-.dl-pop__play > .ico { font-size: 10px; }
-.dl-pop__foot { margin: 4px 0 0; padding: 8px 10px 6px; border-top: 1px solid var(--hair); font-size: 12px; line-height: 1.4; color: var(--t3); }
+.dl-pop__act > .ico { font-size: 11px; }
+.dl-pop__act:hover { background: var(--s4); }
+.dl-pop__act.is-danger { background: var(--rgba-danger-bg); color: var(--danger-text); }
+.dl-pop__act.is-danger:hover { background: var(--rgba-danger-bg-hover); }
+.dl-pop__act:active { transform: scale(.97); }
+.dl-pop__note { margin: 8px 12px; font-size: 13px; line-height: 1.4; color: var(--g-warning-text); }
+.dl-pop__note.is-quiet { color: var(--t3); }
+.dl-pop__empty { display: flex; align-items: center; gap: 14px; margin: 8px 4px 4px; padding: 14px 16px; border-radius: var(--r-md); background: color-mix(in srgb, var(--t1) 6%, transparent); }
+.dl-pop__tick { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: color-mix(in srgb, var(--success) 22%, transparent); color: var(--success); font-size: 14px; }
+.dl-pop__empty-words { display: grid; gap: 3px; min-width: 0; }
+.dl-pop__empty-words > b { font-size: 14px; font-weight: 600; color: var(--t1); }
+.dl-pop__empty-words > span { font-size: 13px; color: var(--t2); }
+.dl-pop__foot { display: flex; align-items: center; gap: 8px; margin: 0; padding: 12px 20px 14px; border-top: 1px solid var(--hair); font-size: 12px; line-height: 1.4; color: var(--t3); }
+.dl-pop__foot > .ico { flex: none; font-size: 11px; }
 
 /* Profile menu. Closed: invisible and out of the tab order once the fade-out
    ends. One step above the nav surfaces and page dropdowns. */
@@ -602,18 +690,24 @@
     width: 100%;
     max-width: 520px;
     max-height: calc(100dvh - 24px);
-    padding: 8px 12px;
     transform: translateY(24px);
     transition: transform var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
   }
   .dl-pop[open] .dl-pop__panel { transform: none; transition: transform var(--dur) var(--ease-out), opacity var(--dur) var(--ease-out); }
-  .dl-pop__title { font-size: 16px; }
-  .dl-pop__all { min-height: 44px; font-size: 14px; }
-  .dl-pop__close { display: grid; place-items: center; width: 44px; height: 44px; margin-right: -8px; border-radius: 50%; font-size: 16px; color: var(--t2); }
+  .dl-pop__head { padding: 16px 12px 6px 20px; }
+  .dl-pop__title { font-size: 20px; }
+  .dl-pop__sub { font-size: 13px; }
+  .dl-pop__close { display: grid; flex: none; place-items: center; width: 44px; height: 44px; margin: -6px 0 0; border-radius: 50%; font-size: 16px; color: var(--t2); }
   .dl-pop__close:active { background: var(--s3); color: var(--t1); }
+  .dl-pop__close:focus-visible { border-radius: 50%; outline-offset: -2px; }
   .dl-pop__name { font-size: 15px; }
+  .dl-pop__line { font-size: 14px; }
+  .dl-pop__hint,
+  .dl-pop__who { font-size: 13px; }
+  .dl-pop__act { min-height: 44px; font-size: 14px; }
   /* Ready, on a phone: the tick alone, its words in its label and the toast. A phone has no room
      for the meter's bar and figure beside it, so the figure stays, whole, and the bar gives way. */
+  .dl-chip__say,
   .dl-chip__said,
   .dl-chip__colon,
   .dl-chip__name,
@@ -641,9 +735,13 @@
   .dl-pop[open],
   .dl-pop__panel { transform: none; }
   .dl-chip.is-look .dl-chip__fill,
-  .dl-chip.is-ready .dl-chip__ready { animation: none; }
+  .dl-chip.is-ready .dl-chip__ready,
+  .dl-pop__bar.is-importing > i { animation: none; }
+  .dl-pop__bar.is-importing > i { background: color-mix(in srgb, var(--success) 60%, transparent); }
   .dl-chip__fill,
+  .dl-chip__dot,
   .dl-pop__bar > i { transition: none; }
+  .dl-pop__act:active { transform: none; }
   .nav-glass .brand { transition: none; }
   .nav-back:hover > .ico { transform: none; }
   /* The pill still lights, but nothing grows. */
@@ -667,6 +765,11 @@
   .profile-sep { background: CanvasText; }
   .dl-chip__fill { stroke: Highlight; }
   .dl-chip__track { stroke: GrayText; }
+  .dl-chip__dot,
+  .dl-pop__dot { background: Mark; forced-color-adjust: none; }
+  .dl-pop__bar > i,
+  .dl-pop__bar.is-importing > i { background: Highlight; forced-color-adjust: none; }
+  .dl-pop__act { border: 1px solid ButtonText; }
 }
 
 /* Where glass cannot be drawn, or is not wanted, the glass tokens turn solid (_tokens.css). */

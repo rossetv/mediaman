@@ -1,0 +1,135 @@
+// Runs the real dl-panel.js against the fake DOM and prints one scenario's outcome as JSON.
+// Usage: node dl_panel_harness.js <scenario>
+'use strict';
+// Days are told in the time zone the page is in: one fixed here, as the clock is.
+process.env.TZ = 'UTC';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const { makeDocument, build, click, settle } = require('./fake_dom.js');
+
+const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
+const importing = (() => {
+  const c = { document: { getElementById: () => null }, window: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(JS, 'downloading.js'), 'utf8'), c);
+  return c.window.MM.downloading.importing;
+})();
+// Monday 30 November 2026 at noon.
+const NOW = Date.UTC(2026, 10, 30, 12);
+
+function page({ answers = {}, strip = null, abandon = false } = {}) {
+  const doc = makeDocument();
+  doc.body.appendChild(build(doc, ['div', { class: 'dl-pop__panel', id: 'panel' }, ['div', { class: 'dl-pop__list', id: 'list' }]]));
+  const asked = [];
+  const posted = [];
+  const toasts = [];
+  const win = { setTimeout: () => 0, clearTimeout: () => {} };
+  win.MM = {
+    dom: { icon: () => doc.createElement('svg') },
+    downloading: { importing, last: () => strip },
+    api: {
+      get: (url) => { asked.push(url); return url in answers ? Promise.resolve(answers[url]) : new Promise(() => {}); },
+      post: (url, body) => { posted.push([url, body]); return Promise.resolve({ ok: true }); },
+      messageOf: (e, f) => f,
+    },
+  };
+  if (abandon) win.MM.dlAbandon = { open: (b) => posted.push(['abandon', b.getAttribute('data-dl-id')]) };
+  win.UIFeedback = { toast: (m) => toasts.push(m), error: (m) => toasts.push(m) };
+  class Clocked extends Date {
+    constructor(...a) { if (a.length) super(...a); else super(NOW); }
+    static now() { return NOW; }
+  }
+  const ctx = vm.createContext({ window: win, document: doc, Date: Clocked, JSON, Promise });
+  vm.runInContext(fs.readFileSync(path.join(JS, 'dl-panel.js'), 'utf8'), ctx);
+  const list = doc.getElementById('list');
+  const text = (n, sel) => { const x = n.querySelector(sel); return x ? x.textContent : null; };
+  const groups = () => list.querySelectorAll('.dl-pop__group').map((g) => ({
+    head: g.querySelector('.dl-pop__label').textContent,
+    rows: g.querySelectorAll('.dl-pop__row').map((r) => ({
+      top: text(r, '.dl-pop__top'),
+      line: text(r, '.dl-pop__line'),
+      hint: text(r, '.dl-pop__hint'),
+      who: text(r, '.dl-pop__who'),
+      href: r.querySelector('.dl-pop__item').getAttribute('href'),
+      poster: r.querySelector('img') ? r.querySelector('img').src : null,
+      acts: r.querySelectorAll('.dl-pop__act').map((b) => b.textContent),
+    })),
+    when: g.querySelectorAll('.dl-pop__when').map((w) => w.textContent),
+  }));
+  return { doc, win, list, asked, posted, toasts, groups, open: (admin) => win.MM.dlPanel.open(list, admin), words: () => list.textContent };
+}
+
+const item = (id, state, extra) => ({ id, title: 'T' + id, state, progress: 0, minutes_left: null, size_done: '', size_total: '', title_ref: 'tmdb-movie-' + id, poster_url: '/api/watch/img/tmdb/w342/' + id + '.jpg', ...extra });
+const PAGE = {
+  hero: item('1', 'downloading', { progress: 64, minutes_left: 12, size_done: '2.8 GB', size_total: '4.4 GB', mine: false, asked_by: ['sam'] }),
+  queue: [
+    item('2', 'downloading', { progress: 31, minutes_left: 0, size_done: '600 MB', size_total: '1.9 GB', mine: true, asked_by: [], episodes: [{ label: 'S01E06' }] }),
+    item('3', 'almost_ready', { progress: 100, mine: false, asked_by: [], episodes: [{ label: 'S02E01' }, { label: 'S02E02' }, { label: 'S02E03' }] }),
+    item('4', 'needs_attention', { mine: false, asked_by: ['sam', 'maya', 'jo'], attention: 'Stalled: no progress for 6 hours', attention_hint: 'Fix it in Radarr: Activity → Queue', stopped: 'mediaman stopped trying', arr_id: 9 }),
+    item('5', 'searching', { mine: true, asked_by: [], search_hint: 'Searched 3x · next attempt in ~4h', abandon_visible: true, title_ref: null, href: '//evil.test/x', poster_url: 'https://evil.test/p.jpg' }),
+    item('6', 'queued', { mine: false, asked_by: [], size_done: '0 B', size_total: '6.1 GB' }),
+  ],
+  upcoming: [],
+  outage: '',
+  rate: 19293798,
+};
+const COMING = { items: [
+  { title: 'Brightwater', kind: 'tv', date: '2026-12-01T21:00:00Z', season: 1, episode: 7, href: '/#title=tmdb-tv-8', poster_url: '', mine: false, asked_by: ['maya'] },
+  { title: 'Orchard Road', kind: 'movie', date: '2026-12-04', season: null, episode: null, href: '/#title=tmdb-movie-9', poster_url: '', mine: true, asked_by: [] },
+  { title: 'Kite Season', kind: 'movie', date: '2026-12-18', season: null, episode: null, href: '/watch/movie/3', poster_url: '', mine: false, asked_by: [] },
+] };
+
+const scenarios = {
+  async admin() {
+    const p = page({ answers: { '/api/downloads': PAGE, '/api/downloads/coming-up': COMING }, abandon: true });
+    p.open(true);
+    await settle();
+    return { groups: p.groups(), asked: p.asked };
+  },
+  async viewer() {
+    const mine = { ...PAGE, rate: undefined, hero: { ...PAGE.hero, asked_by: undefined }, queue: PAGE.queue.map((i) => ({ ...i, asked_by: undefined, attention: '', attention_hint: '', stopped: '', mine: i.id === '4' ? true : i.mine })) };
+    const p = page({ answers: { '/api/downloads': mine, '/api/downloads/coming-up': { items: [COMING.items[1]] } }, abandon: true });
+    p.open(false);
+    await settle();
+    return { groups: p.groups() };
+  },
+  async empty() {
+    const out = {};
+    for (const admin of [true, false]) {
+      const p = page({ answers: { '/api/downloads': { hero: null, queue: [], upcoming: [], outage: '' }, '/api/downloads/coming-up': { items: [] } } });
+      p.open(admin);
+      await settle();
+      out[admin ? 'admin' : 'viewer'] = { words: p.words(), groups: p.groups().length };
+    }
+    return out;
+  },
+  // Before the panel's own answer: what the pill knows, drawn at once.
+  async first() {
+    const strip = { items: [
+      { key: 'a', title: 'Dune', state: 'downloading', percent: 40, minutes_left: 18, mine: true, ref: 'tmdb-movie-1', href: '/?dl=1' },
+      { key: 'b', title: 'Done', state: 'ready', mine: true },
+      { key: 'c', title: 'Theirs', state: 'downloading', percent: 70, mine: false },
+    ] };
+    const p = page({ strip });
+    p.open(false);
+    await settle();
+    return { groups: p.groups(), asked: p.asked };
+  },
+  async tryAgain() {
+    const p = page({ answers: { '/api/downloads': PAGE, '/api/downloads/coming-up': { items: [] } }, abandon: true });
+    p.open(true);
+    await settle();
+    const buttons = p.list.querySelectorAll('.dl-pop__act');
+    buttons.forEach((b) => click(p.doc, b));
+    await settle();
+    return { posted: p.posted, toasts: p.toasts };
+  },
+  async outage() {
+    const p = page({ answers: { '/api/downloads': { hero: null, queue: [], upcoming: [], outage: 'Downloads aren’t available right now' } } });
+    p.open(true);
+    await settle();
+    return p.list.querySelector('.dl-pop__note').textContent;
+  },
+};
+
+scenarios[process.argv[2]]().then((out) => process.stdout.write(JSON.stringify(out)));

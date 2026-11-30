@@ -51,7 +51,7 @@ def test_each_state_is_told_in_words(out) -> None:
 def test_one_all_in_says_importing_with_no_time_left(out) -> None:
     assert out["importing"] == {
         "In": "Importing",
-        "Nearly": "99% · under a minute left",
+        "Nearly": "99% · <1m left",
         "Waits": "Waiting to import",
     }
 

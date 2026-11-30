@@ -27,7 +27,7 @@
   var who = document.getElementById('abandon-modal-who');
 
   var inflight = {};   // dlId -> true while its abandon request runs
-  var current = null;  // { dlId, arrId, kind, title, stuckSeasons, upcoming, trigger }
+  var current = null;  // { dlId, arrId, kind, title, stuckSeasons, upcoming, trigger, and gone once done }
   var letGo = null;    // gives the page back once the dialog has closed
 
   /* setupDetail owns the display/aria-hidden lifecycle and registers with
@@ -43,21 +43,25 @@
       /* The focus goes back to the button that opened this; a poll may have taken it away. */
       setTimeout(function () {
         var active = document.activeElement;
-        if (!current && (!active || active === document.body || modal.contains(active))) refocus(was);
+        if (!current && was && (was.gone || !active || active === document.body || modal.contains(active))) refocus(was);
       }, 0);
     },
   });
 
-  function shown(node) { return !!node && node.isConnected && node.getClientRects().length > 0; }
+  function shown(node) {
+    return !!node && node.isConnected && node.getClientRects().length > 0 && !node.closest('[inert]');
+  }
 
-  /* The button that opened the dialog, else a control of its card, else the heading over
-     them. */
+  /* The button that opened the dialog, or the one a poll has drawn in its place; once what it
+     was of is gone, the downloads pill, else the panel it was in. */
   function refocus(was) {
-    var card = was && was.trigger.closest('[data-dl-card]');
-    var heading = document.querySelector('[data-dl-heading]');
-    var to = was && shown(was.trigger) ? was.trigger
-      : shown(card) ? card.querySelector('a[href], button') : null;
-    if (!to && shown(heading)) to = heading;
+    var id = was.trigger.getAttribute('data-dl-id');
+    var again = Array.prototype.filter.call(document.querySelectorAll('[data-dl-id]'), function (node) {
+      return node.getAttribute('data-dl-id') === id;
+    });
+    var to = (was.gone ? [] : [was.trigger].concat(again))
+      .concat([document.querySelector('.dl-chip'), document.querySelector('.dl-pop__panel')])
+      .filter(shown)[0];
     if (to) to.focus({ preventScroll: true });
   }
 
@@ -243,7 +247,10 @@
     var showsThis = function () { return current && current.dlId === dlId; };
     var endpoint = '/api/downloads/' + encodeURIComponent(dlId) + '/abandon';
     function finish(text, variant) {
-      if (showsThis()) close();
+      if (showsThis()) {
+        current.gone = true;
+        close();
+      }
       document.dispatchEvent(new CustomEvent('mediaman:downloads:refresh'));
       window.UIFeedback.toast(text, { variant: variant });
     }
@@ -271,7 +278,7 @@
   });
   confirmBtn.addEventListener('click', doConfirm);
 
-  /* For a control that holds what the dialog reads but opens a menu first (watch/dlgrid.js). */
+  /* For a control that holds what the dialog reads but opens a menu first. */
   window.MM.dlAbandon = {
     open: function (trigger) {
       trigger.focus();

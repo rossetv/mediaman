@@ -263,6 +263,32 @@ def test_a_long_list_is_cut_and_still_counted():
     assert out["summary"]["total"] == strip.MAX_ITEMS + 5
 
 
+def test_the_pill_s_share_weighs_each_download_by_its_size_and_counts_every_one():
+    big = _one(_raw("radarr:Big#1", progress=90, size_total="9.0 GB", minutes_left=5))
+    small = _one(_raw("radarr:Small#2", progress=10, size_total="1.0 GB", minutes_left=40))
+    rest = [StripItem(f"q{n}", "q", "movie", "searching") for n in range(strip.MAX_ITEMS)]
+    # past the first MAX_ITEMS listed, and one importing, which downloads no more
+    importing = StripItem("in", "in", "movie", "downloading", 100, bytes_total=1 << 40)
+    out = payload(Answer(Strip((*rest, importing, big, small)), 0.0))
+    assert big.key not in {i["key"] for i in out["items"]}
+    # (90% of 9 GB + 10% of 1 GB) / 10 GB, and the time of the last to finish
+    assert out["summary"]["downloading"] == {"percent": 82, "minutes_left": 40}
+
+
+def test_the_pill_s_share_is_an_even_mean_where_a_size_is_not_known_and_no_time_for_one():
+    known = _one(_raw("radarr:A#1", progress=90, size_total="9.0 GB", minutes_left=5))
+    unknown = _one(_raw("radarr:B#2", progress=10, size_total="", minutes_left=None))
+    assert strip.summary([known, unknown])["downloading"] == {"percent": 50, "minutes_left": None}
+    assert strip.summary([_item("a", "searching")])["downloading"] is None
+
+
+def test_a_viewer_s_answer_lists_and_counts_only_their_own():
+    items = (_item("a", "downloading", 20), _item("b", "downloading", 80), _item("c", "queued"))
+    out = payload(Answer(Strip(items), 0.0), only={"b"})
+    assert [i["key"] for i in out["items"]] == ["b"]
+    assert (out["summary"]["total"], out["summary"]["downloading"]["percent"]) == (1, 80)
+
+
 def test_a_page_is_told_how_old_the_answer_is():
     assert payload(Answer(Strip(), 2.5))["age_ms"] == 2500
 

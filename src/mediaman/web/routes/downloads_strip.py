@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from mediaman.core.time import now_utc, parse_iso_utc
 from mediaman.db import get_db
 from mediaman.services import watch_catalog as catalog
+from mediaman.services.arr.fetcher._base import is_film_id
 from mediaman.services.arr.finding_copy import fixing_words
 from mediaman.services.arr.import_retry import stopped_words
 from mediaman.services.downloads import requested, strip
@@ -68,10 +69,17 @@ def payload_for(
     Recently added, and what critics scored each title as the ratings cache holds it: as the
     row's cards have them, and as /api/downloads gives them, as title_ref and scores. Each
     item says whether *username* asked for it (mine) and when (asked_at), for the top bar and
-    the row, which show only those: all of them, however many others there are."""
+    the row, which show only those: all of them, however many others there are. A viewer is
+    told of their own alone."""
     asked = requested.mine(conn, username, answer.strip.items)
     admin = get_user_role(conn, username) == "admin"
-    shown = strip.payload(answer, admin=admin, keep=asked.keys())
+    shown = strip.payload(
+        answer,
+        admin=admin,
+        keep=asked.keys(),
+        only=None if admin else asked,
+        soon=None if admin else requested.coming_mine(conn, username, answer.strip.coming),
+    )
     scored(conn, shown["items"])
     for item in shown["items"]:
         at = asked.get(item["key"])
@@ -137,7 +145,25 @@ def _make(conn: sqlite3.Connection, secret_key: str, before: Strip) -> Strip:
     # A service that does not answer lists nothing: what it holds is not done.
     if not data["unreachable"]:
         requested.settle(conn, titled, now, data["upcoming"])
-    return Strip(titled, data["outage"], len(data["upcoming"]))
+    upcoming = data["upcoming"]
+    return Strip(titled, data["outage"], len(upcoming), coming_of(upcoming))
+
+
+def coming_of(upcoming: list[dict[str, object]]) -> tuple[tuple[str, int], ...]:
+    """The kind and TMDB id of each of the titles coming soon that has one."""
+    return tuple((kind_of(item), tmdb_id) for item in upcoming if (tmdb_id := tmdb_id_of(item)))
+
+
+def tmdb_id_of(item: dict[str, object]) -> int | None:
+    """The TMDB id of a download: its own, or the one in a film's id."""
+    dl_id, title, tmdb_id = str(item["id"]), str(item["title"]), item.get("tmdb_id")
+    if isinstance(tmdb_id, int) and tmdb_id:
+        return tmdb_id
+    return int(dl_id.rpartition("#")[2]) if is_film_id(dl_id, title) else None
+
+
+def kind_of(item: dict[str, object]) -> str:
+    return "movie" if item.get("media_type") == "movie" else "tv"
 
 
 def _with_titles(
