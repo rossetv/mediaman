@@ -14,6 +14,7 @@ FLOORED_SHEETS = [
     "_settings_pg_panels.css",
     "_profile.css",
     "_watch_space.css",
+    "_player.css",
 ]
 
 
