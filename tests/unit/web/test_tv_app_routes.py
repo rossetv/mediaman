@@ -445,7 +445,7 @@ def test_a_library_cards_backdrop_is_plexs_art_served_to_the_tv_alone(
     card = tv.get("app/row/movies").json()["items"][0]
     resp = tv.client.get(card["backdrop"])
     assert (resp.status_code, resp.content) == (200, b"art")
-    assert resp.headers["Cache-Control"] == "private, max-age=86400"
+    assert resp.headers["Cache-Control"] == "public, max-age=86400, s-maxage=86400"
     key = card["ref"].partition("-")[2]
     assert tv.client.get(card["backdrop"].replace(f"/{key}?", "/901?")).status_code == 404
     elsewhere = tv_viewer.img_url(_Request(tv.client.app), _held(tv), "plex-art", "901")
