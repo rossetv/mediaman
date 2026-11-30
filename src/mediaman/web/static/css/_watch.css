@@ -420,25 +420,29 @@
 /* No picture, or one that failed (broken-poster.js marks it): the box is drawn on purpose, a dark
    gradient in one of six tints with a faint glyph of its kind, so it reads as a title with no art
    and not as an error. A failed picture that comes back later fades in over it. */
-:is(.watch-card__poster, .watch-banner__blank) {
+[data-tint] {
   --tint: #5a6f9c;
   --glyph: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='rgba(255,255,255,.16)' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'><rect x='3' y='3' width='18' height='18' rx='2.5'/><path d='M7.5 3v18M16.5 3v18M3 7.5h4.5M3 12h18M3 16.5h4.5M16.5 7.5H21M16.5 16.5H21'/></svg>");
 }
-:is(.watch-card__poster, .watch-banner__blank)[data-tv] {
+[data-tint][data-tv] {
   --glyph: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='rgba(255,255,255,.16)' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'><rect x='2.5' y='4' width='19' height='13' rx='2'/><path d='M8 20.5h8'/><path d='M10.2 7.9v5.2l4.3-2.6z' fill='rgba(255,255,255,.16)'/></svg>");
 }
-:is(.watch-card__poster, .watch-banner__blank)[data-tint="1"] { --tint: #3f8a86; }
-:is(.watch-card__poster, .watch-banner__blank)[data-tint="2"] { --tint: #7d5a9e; }
-:is(.watch-card__poster, .watch-banner__blank)[data-tint="3"] { --tint: #9c6448; }
-:is(.watch-card__poster, .watch-banner__blank)[data-tint="4"] { --tint: #5a8458; }
-:is(.watch-card__poster, .watch-banner__blank)[data-tint="5"] { --tint: #94506f; }
-.watch-card__poster[data-noart] {
+[data-tint="1"] { --tint: #3f8a86; }
+[data-tint="2"] { --tint: #7d5a9e; }
+[data-tint="3"] { --tint: #9c6448; }
+[data-tint="4"] { --tint: #5a8458; }
+[data-tint="5"] { --tint: #94506f; }
+[data-tint][data-noart] {
   background:
-    var(--glyph) 50% 30% / 38% auto no-repeat,
+    var(--glyph) 50% 50% / auto 40% no-repeat,
     radial-gradient(120% 70% at 20% 0%, color-mix(in srgb, var(--tint) 34%, transparent), transparent 70%),
     linear-gradient(165deg, color-mix(in srgb, var(--tint) 30%, var(--s3)), color-mix(in srgb, var(--tint) 10%, var(--s1)) 75%);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tint) 18%, transparent);
 }
+/* A card's title stands at its foot, so the glyph goes higher. */
+.watch-card__poster[data-noart] { background-position: 50% 30%, 0 0, 0 0; background-size: 38% auto, auto, auto; }
+/* A cast card's poster says the title's name in its place: that is glyph enough. */
+.cast-card__poster[data-tint][data-noart] { --glyph: none; }
 /* Posters and the banner backdrop fade in as they arrive; watch-rows.js sets
    the classes, so without it they simply appear. */
 .watch-card__poster > img,

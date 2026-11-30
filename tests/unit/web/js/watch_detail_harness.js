@@ -576,7 +576,18 @@ const scenarios = {
       focus: p.doc.activeElement === p.q('#ttl-title'), locked: p.doc.documentElement.classList.contains('has-ttl'),
       hash: p.loc.hash, history: p.history.slice() };
     await settle();
-    return { afterModifiers, loading, loaded: { busy: p.ttl().getAttribute('aria-busy'), meta: p.text('[data-ttl-part="meta"]'), primary: primary(p) } };
+    const hero = p.q('.ttl__hero');
+    return { afterModifiers, loading, loaded: { busy: p.ttl().getAttribute('aria-busy'), meta: p.text('[data-ttl-part="meta"]'), primary: primary(p),
+      tint: hero.getAttribute('data-tint'), tv: hero.hasAttribute('data-tv') } };
+  },
+
+  // A title with no picture anywhere: its hero gives up the skeleton for its short, tinted head.
+  async openWithNoPicture() {
+    const p = load({ routes: { '/api/watch/title/tmdb-movie-77': { ...MOVIE_DL, backdrop_url: null, poster_url: null } } });
+    p.run();
+    click(p.doc, p.doc.querySelector('[data-title-ref="tmdb-movie-77"]'));
+    await settle();
+    return { skeleton: !p.q('[data-ttl-part="hero-skel"]').hidden, short: p.ttl().classList.contains('is-short') };
   },
 
   // A pick's card opens and closes over rows held in the page's own parts: what the document is

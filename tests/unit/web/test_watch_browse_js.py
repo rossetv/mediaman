@@ -7,14 +7,16 @@ import json
 import re
 from pathlib import Path
 
+import jinja2
+
 from tests.helpers.node_batch import run_node
 
 STATIC = Path(__file__).parents[3] / "src" / "mediaman" / "web" / "static"
 HARNESS = Path(__file__).parent / "js" / "watch_browse_harness.js"
 
 
-def _run(scenario: str) -> dict:
-    result = run_node(HARNESS, scenario)
+def _run(scenario: str, *args: str) -> dict:
+    result = run_node(HARNESS, scenario, *args)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
 
@@ -635,6 +637,24 @@ def test_a_card_shows_what_critics_scored_it_and_nothing_where_none_is_known() -
 def test_a_card_with_no_poster_asks_for_no_picture_and_is_tinted_by_its_title_and_kind() -> None:
     assert _run("noArt") == [
         [False, True, "1", False],
-        [False, True, "5", True],
-        [True, False, "5", False],
+        [False, True, "1", True],
+        [True, False, "2", False],
     ]
+
+
+def test_a_title_takes_the_same_tint_from_the_page_and_from_the_cards_built_here() -> None:
+    titles = [
+        "Har Har Gange",
+        "Harimogu Harry",
+        "Harry",
+        "Amélie",
+        "千と千尋の神隠し",
+        "🎬 Reel",
+        "",
+    ]
+    env = jinja2.Environment(loader=jinja2.FileSystemLoader(STATIC.parent / "templates"))
+    tint = env.get_template("_watch_card.html").module.tint  # type: ignore[attr-defined]
+
+    page = [str(tint(title)) for title in titles]
+    assert _run("tints", json.dumps(titles)) == page
+    assert len(set(page)) > 2

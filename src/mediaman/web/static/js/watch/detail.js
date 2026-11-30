@@ -1430,7 +1430,11 @@
     var wide = widePictures(d);
     var last = safePath(d.poster_url);
     var wanted = wide.concat(last || '').join(' ');
-    if (wanted === pictures) return;
+    if (wanted === pictures) {
+      // None at all: nothing will come to take the skeleton's place.
+      if (!wanted) hide(heroSkel, true);
+      return;
+    }
     // The one on show is still the first of them.
     if (!trying && !art.hidden && art.getAttribute('src') === wide[0]) {
       pictures = wanted;
@@ -1480,6 +1484,10 @@
     var name = d.title || cur.title;
     titleEl.textContent = name;
     titleEl.classList.toggle('ttl__title--long', name.length > 40);
+    // With no picture, the hero stands in as the title's cards do.
+    hero.setAttribute('data-tint', core.tint(name));
+    if (d.kind === 'movie') hero.removeAttribute('data-tv');
+    else hero.setAttribute('data-tv', '');
     taglineEl.textContent = d.tagline || '';
     metaEl.textContent = '';
     metaParts(d).forEach(function (p) { metaEl.appendChild(el('span', '', p)); });
