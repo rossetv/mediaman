@@ -42,6 +42,7 @@ from mediaman.services.scheduled_actions import (
 )
 from mediaman.services.scheduled_actions.days_left import days_left
 from mediaman.web.auth.middleware import get_current_admin, get_optional_admin_from_token
+from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.models import ACTION_PROTECTED_FOREVER, VALID_KEEP_DURATIONS
 from mediaman.web.repository.library_query import title_ref
 from mediaman.web.responses import respond_err, respond_ok
@@ -392,8 +393,11 @@ def keep_forever(
     conn = get_db()
     config = request.app.state.config
 
-    if not _KEEP_POST_LIMITER.check(get_client_ip(request)):
-        limited = respond_err("too_many_requests", status=429)
+    address = get_client_ip(request)
+    if not _KEEP_POST_LIMITER.check(address):
+        limited = respond_err(
+            "too_many_requests", status=429, message=refusal(_KEEP_POST_LIMITER, address)
+        )
         limited.headers["Retry-After"] = "60"
         return limited
     if len(token) > 4096:
