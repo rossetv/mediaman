@@ -2403,6 +2403,62 @@ const scenarios = {
     return Object.assign(menuState(p), { starts: p.starts(), toasts: p.toasts });
   },
 
+  /* An Original that was refused or left plays on as Automatic does: slow, it steps down; long fine, it steps up.
+     p.win.serverPlays: a reason the server gives, or 'left' for an original that stalled. */
+  async original_refused_adapts(p) {
+    const why = p.win.serverPlays;
+    const stall = () => fire(p.video, 'waiting');
+    if (why === 'left') {
+      p.replies[0] = answer('original');
+      await streamPlays(p, 30);
+      playOn(p, 10);
+      stall();
+      fire(p.video, 'playing');
+      playOn(p, 5);
+      p.replies.push(answer('1080p-8000'));
+      stall();
+    } else {
+      p.replies[0] = answer('1080p-8000', { original_why: why });
+    }
+    await streamPlays(p, 30);
+    const out = { first: p.starts() };
+    playOn(p, 10);
+    stall();
+    fire(p.video, 'playing');
+    playOn(p, 5);
+    p.replies.push(answer('720p-4000'));
+    stall();
+    await streamPlays(p, 200);
+    out.down = p.starts();
+    fire(p.video, 'playing');
+    p.hlsList[p.hlsList.length - 1].bandwidthEstimate = 50e6;
+    p.replies.push(answer('1080p-8000'));
+    playOn(p, 700);
+    await streamPlays(p, 200);
+    out.up = p.starts();
+    out.saved = p.storage['mediaman.watch.quality'] || null;
+    return out;
+  },
+
+  /* A change of the tracks that Plex will not play, after the notice that an Original was converted. */
+  async track_failure_after_notice(p) {
+    p.replies[0] = answer('1080p-8000', Object.assign({}, TRACKS, { original_why: 'start_failed' }));
+    p.held.tracks = { remembered: false, remembered_subtitle_choice: null, defaults: { audio_lang: null, subtitle_lang: null } };
+    await streamPlays(p, 1268);
+    p.replies.push({ err: { status: 409, error: 'track_unavailable' } }, answer('1080p-8000', TRACKS));
+    await pickTrack(p, '[data-audio="62"]');
+    await streamPlays(p, 1268);
+    await settle();
+    return p.toasts.map((t) => [t.kind, t.text]);
+  },
+
+  /* The server lists the original, and converts the start for a setting the person holds. */
+  async original_kept_note(p) {
+    p.replies[0] = answer('1080p-8000', { original_why: 'image_subtitles' });
+    await streamPlays(p, 30);
+    return menuState(p).notes;
+  },
+
   /* The server lists the original with a reason this browser cannot show it, and converts the start. */
   async original_row_cannot_show(p) {
     p.replies[0] = answer('1080p-8000', { original_why: 'dolby_vision' });

@@ -255,6 +255,32 @@ def test_an_original_the_browser_cannot_play_becomes_what_automatic_would_pick(m
     ]
 
 
+@pytest.mark.parametrize("why", ["start_failed", "image_subtitles", "left"])
+def test_an_original_refused_for_this_play_adapts_to_the_connection_as_automatic_does(markup, why):
+    saved = {"mediaman.watch.quality": "original"}
+    out = run(markup, "original_refused_adapts", saved=saved, plays=why)
+    first = ["original", "1080p-8000"] if why == "left" else ["original"]
+    assert out["first"] == first
+    assert out["down"] == [*first, "720p-4000"]
+    assert out["up"] == [*out["down"], "1080p-8000"]
+    # Only for this play: the viewer's own choice stays Original.
+    assert out["saved"] == "original"
+
+
+def test_a_failed_change_of_tracks_is_an_error_though_a_notice_that_only_told_came_before(markup):
+    saved = {"mediaman.watch.quality": "original"}
+    out = run(markup, "track_failure_after_notice", saved=saved)
+    assert [kind for kind, _ in out] == ["info", "error"]
+    assert out[1][1].startswith("Couldn’t change the audio.")
+
+
+def test_an_original_left_to_the_viewers_own_settings_says_how_to_have_it_on_its_row(markup):
+    out = run(markup, "original_kept_note", saved={"mediaman.watch.quality": "original"})
+    assert out == [
+        "Original isn’t available with these subtitles. Turn them off for Original.",
+    ]
+
+
 def test_an_original_that_keeps_stalling_gives_way_to_what_automatic_would_pick(markup):
     out = run(markup, "original_stalls", saved={"mediaman.watch.quality": None})
     assert out["afterOne"] == ["original"]
@@ -349,7 +375,8 @@ def test_an_original_that_was_left_is_not_gone_back_to(markup):
     saved = {"mediaman.watch.quality": "original"}
     out = run(markup, "never_loads", saved=saved)
     assert (out["message"], out["retry"]) == (True, True)
-    assert out["starts"] == ["original", "1080p-8000", "1080p-8000"]
+    # Gone to what Automatic would pick, and down as it goes down; never back to the original.
+    assert out["starts"] == ["original", "1080p-8000", "720p-4000", "480p-1500", "480p-1500"]
     out = run(markup, "original_left", saved=saved)
     assert out["starts"] == ["original", "original", "1080p-8000", "720p-4000", "1080p-8000"]
     assert (out["ticked"], out["saved"]) == (["1080p-10000"], "original")

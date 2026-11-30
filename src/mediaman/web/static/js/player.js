@@ -623,6 +623,11 @@
   function asked() { return override || wants(); }
   /* The choice as it plays: an Original the title is not offered in plays as Automatic. */
   function wants() { return quality === 'original' && offered === false ? 'auto' : quality; }
+  /* Whether this play adapts to the connection as Automatic does: the choice is Automatic, or an
+     Original that was refused or left for this play, which is not the choice stored. */
+  function adapts() {
+    return wants() === 'auto' || quality === 'original' && playing !== 'original' && !!(override || originalWhy);
+  }
   function isNew() { return good.quality !== quality || good.override !== override; }
   function mayRevert() { return isNew() && reverts < MAX_REVERTS; }
 
@@ -670,6 +675,7 @@
     if (cannotWhy) addNote(els.qualityMenu, NOTES_CANNOT[cannotWhy] || NOTES_CANNOT.unplayable);
     else if (away) addNote(els.qualityMenu, NOTE_QUALITY);
     else if (rows.length && !rows.some(function (r) { return r.kind === 'original'; })) addNote(els.qualityMenu, NOTES_WHY[originalWhy] || NOTE_NO_ORIGINAL);
+    else if (KEPT_WHY[originalWhy] && NOTES_WHY[originalWhy]) addNote(els.qualityMenu, NOTES_WHY[originalWhy]);
     if (showHref) addAutoplayRow();
     showQuality();
     fadeEnds(list);
@@ -849,6 +855,7 @@
     var row = fallbackRow();
     if (!row) { fail(); return; }
     override = row.id;
+    autoTop = row.id;
     if (good.quality === 'original' && !good.override) good = choice();
     saySwapped(row.label);
     restartStream(true);
@@ -861,6 +868,7 @@
     // Listed, the original is asked for again at each restart: this play stays on what plays.
     if ((data.qualities || []).some(function (r) { return r.kind === 'original'; })) {
       override = playing;
+      autoTop = playing;
       if (good.quality === 'original' && !good.override) good = choice();
       streamChoice = choice();
     }
@@ -882,7 +890,7 @@
         keepServerFallback(data);
       }
     }
-    if (asked() === 'auto' && wants() === 'auto') autoTop = playing;
+    if (!override && adapts()) autoTop = playing;
     var changed = data.qualities && data.qualities.length &&
       (JSON.stringify(data.qualities) !== JSON.stringify(rows) || why !== originalWhy);
     if (changed) rows = data.qualities;
@@ -947,7 +955,7 @@
   }
 
   /* Whether a slow connection moves what plays: Automatic's own step, or an original, which a conversion replaces. */
-  function stepsDown() { return wants() === 'auto' || playing === 'original'; }
+  function stepsDown() { return adapts() || playing === 'original'; }
 
   /* Whether this sign of a slow connection, with the last, made for a step down. */
   function countSlow() {
@@ -991,7 +999,7 @@
   }
 
   function maybeStepUp() {
-    if (away || wants() !== 'auto' || !autoTop || starting || swapping || menuOpen() || airplayed()) return;
+    if (away || !adapts() || !autoTop || starting || swapping || menuOpen() || airplayed()) return;
     if (playedS - Math.max(steppedAt, stalledAt) < upAfter) return;
     if (duration() - video.currentTime < UP_LEFT_S) return;
     var converts = convertRows();
@@ -1673,6 +1681,7 @@
               tracks.subtitle = failed.before.subtitle;
             }
             swapNotice = MM.tracks.said(failed.what, trackState(), true);
+            swapInfo = false;
             chooser.changing(false);
             return putBack(failed).then(function () { return attempt(tries); });
           }
@@ -2042,7 +2051,7 @@
       return;
     }
     /* Nothing above can play where the lowest step of Automatic's could not. */
-    var lost = wants() === 'auto' && !streamPlayed && !lowerRows().length;
+    var lost = adapts() && !streamPlayed && !lowerRows().length;
     if (mayRevert() && !lost) {
       revertQuality();
       restartStream(true);
