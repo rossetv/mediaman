@@ -238,7 +238,7 @@
       if (words[1]) lead.appendChild(document.createTextNode(words[1]));
       if (words[2]) {
         // What follows the sizes, after a dot of its own that a wrap may leave at the line's end.
-        p.appendChild(el('span', 'dlg__sep', SEP));
+        p.appendChild(sep());
         p.appendChild(el('span', 'dwx__keep', words[2].replace(/^ · /, '')));
       }
     }
@@ -697,7 +697,7 @@
     if (dom.count.textContent !== text) {
       dom.count.textContent = '';
       text.split(SEP).forEach(function (bit, i) {
-        if (i) dom.count.appendChild(el('span', 'dlg__sep', SEP));
+        if (i) dom.count.appendChild(sep());
         dom.count.appendChild(el('span', '', bit));
       });
     }
@@ -715,8 +715,16 @@
     var parts = toArray(box.children);
     parts.forEach(function (n, i) {
       if (!n.classList.contains('dlg__sep') || !parts[i + 1]) return;
-      n.style.visibility = parts[i + 1].getBoundingClientRect().top > n.getBoundingClientRect().top + 1 ? 'hidden' : '';
+      n.firstElementChild.style.visibility = parts[i + 1].getBoundingClientRect().top > n.getBoundingClientRect().top + 1 ? 'hidden' : '';
     });
+  }
+
+  /* SEP, its dot alone to be hidden: the spaces round it stay, so that the words are read apart. */
+  function sep() {
+    var node = el('span', 'dlg__sep', '\u00a0');
+    node.appendChild(el('span', 'dlg__dot', '·'));
+    node.appendChild(document.createTextNode(' '));
+    return node;
   }
   window.addEventListener('resize', endsOfLines);
 
