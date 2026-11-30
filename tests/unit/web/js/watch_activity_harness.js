@@ -20,7 +20,8 @@ Object.defineProperty(Node.prototype, 'inert', {
 // Every graph is 300 by 100 pixels, from the left of the page.
 Object.defineProperty(Node.prototype, 'clientWidth', { get() { return 300; } });
 Object.defineProperty(Node.prototype, 'clientHeight', { get() { return 100; } });
-Object.defineProperty(Node.prototype, 'offsetWidth', { get() { return 300; } });
+// A time label under a graph is 56 pixels wide, as "11:59:20" is.
+Object.defineProperty(Node.prototype, 'offsetWidth', { get() { return this.className === 'act-x__t' ? 56 : 300; } });
 Object.defineProperty(Node.prototype, 'offsetHeight', { get() { return 40; }, configurable: true });
 Object.defineProperty(Node.prototype, 'offsetLeft', { get() { return 0; } });
 Node.prototype.getBoundingClientRect = function () { return { top: 0, bottom: 100, left: 0, right: 300, width: 300, height: 100 }; };
@@ -94,6 +95,14 @@ function markup() {
   ];
 }
 
+// How far *zone* is ahead of UTC at *ms*, in seconds.
+function offsetIn(zone, ms) {
+  const parts = {};
+  new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' })
+    .formatToParts(new Date(ms)).forEach((x) => { parts[x.type] = Number(x.value); });
+  return (Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second) - Math.floor(ms / 1000) * 1000) / 1000;
+}
+
 async function page(opts = {}) {
   const doc = makeDocument();
   const create = doc.createElement;
@@ -116,6 +125,7 @@ async function page(opts = {}) {
   const timers = [];
   let frames = 0;
   const clock = { now: 0 };
+  const zone = opts.zone ? { timeZone: opts.zone } : ZONE;
   const ctx = {
     document: doc, console, JSON, Array, Object, String, Math, Promise, Number, isFinite, parseInt, parseFloat, Error, RegExp, encodeURIComponent,
     performance: { now: () => clock.now },
@@ -123,13 +133,13 @@ async function page(opts = {}) {
     clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1].fn = null; },
     // Today is the made-up server's day.
     Date: class extends Date {
-      constructor(...a) { super(...(a.length ? a : [NOW * 1000])); }
-      static now() { return NOW * 1000; }
-      toLocaleDateString(l, o) { return super.toLocaleDateString(l && l.length ? l : LOCALE, { ...ZONE, ...o }); }
-      toLocaleTimeString(l, o) { return super.toLocaleTimeString(l && l.length ? l : LOCALE, { ...ZONE, ...o }); }
+      constructor(...a) { super(...(a.length ? a : [(opts.now || NOW) * 1000])); }
+      static now() { return (opts.now || NOW) * 1000; }
+      toLocaleDateString(l, o) { return super.toLocaleDateString(l && l.length ? l : LOCALE, { ...zone, ...o }); }
+      toLocaleTimeString(l, o) { return super.toLocaleTimeString(l && l.length ? l : LOCALE, { ...zone, ...o }); }
       toDateString() { return this.toISOString().slice(0, 10); }
-      getTimezoneOffset() { return 0; }
-      toLocaleString(l, o) { return super.toLocaleString(l && l.length ? l : LOCALE, { ...ZONE, ...o }); }
+      getTimezoneOffset() { return opts.zone ? -offsetIn(opts.zone, this.getTime()) / 60 : 0; }
+      toLocaleString(l, o) { return super.toLocaleString(l && l.length ? l : LOCALE, { ...zone, ...o }); }
     },
     CustomEvent: class { constructor(type, init) { Object.assign(this, { type, ...init }); } },
     getComputedStyle: () => ({ getPropertyValue: () => '', transform: 'none' }),
@@ -533,7 +543,7 @@ const scenarios = {
     const answer = (n) => minute(n, () => 0, (i) => 10 + (i * 7) % 40);
     const p = await page({ motion: true, live: answer(0) });
     await p.open();
-    const g = p.one('#space-activity .act-net .act-g');
+    const g = p.one('#space-activity .act-net .act-slide');
     const d = () => p.one('#space-activity .act-net .act-ln--down').getAttribute('d');
     const before = stretches(d())[0];
     const at = shiftOf(g.style.transform);
@@ -551,7 +561,7 @@ const scenarios = {
     const answer = (n) => minute(n, () => 0, () => 10);
     const p = await page({ live: answer(0) });
     await p.open();
-    const g = p.one('#space-activity .act-net .act-g');
+    const g = p.one('#space-activity .act-net .act-slide');
     const at = shiftOf(g.style.transform);
     p.set(answer(1));
     await p.tick();
@@ -610,7 +620,7 @@ const scenarios = {
     } });
     await p.open();
     await p.click(p.one('#space-activity [data-period="1h"]'));
-    const g = p.one('#space-activity .act-net .act-g');
+    const g = p.one('#space-activity .act-net .act-slide');
     const d = () => p.one('#space-activity .act-net .act-ln--down').getAttribute('d');
     const shift = shiftOf(g.style.transform);
     const runs = stretches(d());
@@ -620,30 +630,89 @@ const scenarios = {
     return { runs: runs.length, ends: [runs[0].pop()[0] + shift, runs[1][0][0] + shift], same: d() === drawn };
   },
 
-  // An hour whose newest bucket is still filling, fetched twice as it fills: the finished
-  // buckets are drawn alike both times, the filling one apart from them.
+  // An hour whose newest bucket is still filling, at a rate far above the rest, then fetched
+  // again once it is whole: it is never drawn while it fills, nor counted in the scale.
   async partial() {
-    let fill = 50;
+    let whole = false;
     const p = await page({ history: (period) => {
       const h = history(period);
       h.step = 36;
-      h.points[100].partial = true;
-      h.points[100].down = fill * MB;
+      h.points[100].down = 150 * MB;
+      if (whole) h.points.push({ ...point(NOW + 36, 5000 * MB, 50), partial: true });
+      else Object.assign(h.points[100], { partial: true, down: 5000 * MB });
       return Promise.resolve(h);
     } });
     await p.open();
     await p.click(p.one('#space-activity [data-period="1h"]'));
-    const read = () => ({ line: p.one('#space-activity .act-net .act-ln--down').getAttribute('d'),
-      tail: stretches((p.one('#space-activity .act-net .act-ln--tail.is-down') || { getAttribute: () => '' }).getAttribute('d')) });
-    const first = read();
-    fill = 150;
+    const line = () => stretches(p.one('#space-activity .act-net .act-ln--down').getAttribute('d'))[0];
+    const first = { line: line(), top: p.text('.act-scale--top') };
+    whole = true;
     const t = p.timers.filter((x) => x.fn && x.ms === 15000).pop();
     const fn = t.fn; t.fn = null; fn();
     await p.tick();
-    const box = p.one('#space-activity .act-net .act-chart');
-    await p.pointer(box, 'pointermove', 300);
-    return { points: stretches(first.line)[0].length, tail: first.tail, same: read().line === first.line, moved: read().tail[0][1][1] !== first.tail[0][1][1],
-      when: p.text('#space-activity .act-net .act-tip__when') };
+    const then = line();
+    return { first: first.line.length, then: then.length, kept: JSON.stringify(then.slice(0, 100)) === JSON.stringify(first.line),
+      tops: [first.top, p.text('.act-scale--top')], tails: p.doc.querySelectorAll('#space-activity .act-ln--tail').length };
+  },
+
+  // Live opened on 1 h while its history is on its way: the graph that comes is drawn at its
+  // own scale at once, faded in, not stretched from the empty one.
+  async firstDraw() {
+    let answer;
+    const p = await page({ motion: true, history: () => new Promise((ok) => { answer = ok; }) });
+    await p.open();
+    await p.click(p.one('#space-activity [data-period="1h"]'));
+    const was = p.anims.length;
+    answer(history('1h'));
+    await settle();
+    const made = p.anims.slice(was);
+    return { stretches: made.filter((a) => /^matrix/.test(a.frames[0].transform || '')).length,
+      fades: made.filter((a) => a.frames[0].opacity === 0).length / 2 };
+  },
+
+  // Live for 40 answers, two seconds of the clock apiece: the newest reading of each answer is
+  // where the last slide left it when the next slide starts, even when the paths are laid out
+  // again from a new anchor.
+  async reanchor() {
+    const answer = (n) => minute(n, () => 0, (i) => 10 + (i * 7) % 40);
+    const p = await page({ motion: true, live: answer(0) });
+    await p.open();
+    const g = p.one('#space-activity .act-net .act-slide');
+    const d = () => stretches(p.one('#space-activity .act-net .act-ln--down').getAttribute('d'))[0];
+    const jumps = [];
+    let before = null;
+    for (let n = 1; n <= 40; n++) {
+      const was = before;
+      p.clock.now += 2000;
+      p.set(answer(n));
+      await p.tick();
+      const slide = p.anims.filter((a) => a.node === g).pop();
+      const line = d();
+      const from = shiftOf(slide.frames[0].transform);
+      const to = shiftOf(slide.frames[1].transform);
+      if (was) jumps.push(Math.round((line[line.length - 2][0] + from - was) * 10) / 10);
+      before = line[line.length - 1][0] + to;
+    }
+    return jumps.filter((j) => j !== 0);
+  },
+
+  // The times under 1 h and 24 h on either side of Dublin's clock changes.
+  async clockChange() {
+    const out = {};
+    const days = { spring: 1806195600, autumn: 1824944400 }; // 01:00 UTC on each change
+    for (const [name, at] of Object.entries(days)) {
+      out[name] = {};
+      for (const id of ['1h', '24h']) {
+        const end = at + (id === '1h' ? 1800 : 6 * 3600);
+        const p = await page({ zone: 'Europe/Dublin', now: end, live: { at: end } });
+        await p.open();
+        await p.click(p.one('#space-activity [data-period="' + id + '"]'));
+        const track = p.one('#space-activity .act-net .act-x__track');
+        out[name][id] = track.querySelectorAll('.act-x__t').map((t) => [t.textContent, Math.round(parseFloat(t.style.left) + shiftOf(track.style.transform))])
+          .filter((t) => t[1] >= 0 && t[1] <= 300);
+      }
+    }
+    return out;
   },
 
   // An hour with a single reading: it is drawn as a dot, with no scale while nothing else is.
@@ -670,7 +739,7 @@ const scenarios = {
     } });
     await p.open();
     await p.click(p.one('#space-activity [data-period="1h"]'));
-    const g = p.one('#space-activity .act-net .act-g');
+    const g = p.one('#space-activity .act-net .act-slide');
     const first = stretches(p.one('#space-activity .act-net .act-ln--down').getAttribute('d'))[0][0][0] + shiftOf(g.style.transform);
     const note = p.one('#space-activity .act-net .act-chart__empty');
     return { first, note: note.hidden ? null : note.textContent, aside: note.classList.contains('is-aside') };
@@ -695,8 +764,15 @@ const scenarios = {
     const at = p.frames();
     const was = p.anims.length;
     await p.click(p.one('#space-activity [data-period="1h"]'));
-    const fades = p.anims.slice(was).filter((a) => /act-svg/.test(a.node.className) && a.frames[0].opacity === 0).length;
+    const fades = p.anims.slice(was).filter((a) => /act-slide/.test(a.node.className) && a.frames[0].opacity === 0).length;
     return { frames: p.frames() - at, fades };
+  },
+
+  async emptySaid() {
+    const p = await page({ history: (period) => Promise.resolve({ ...history(period), points: [] }) });
+    await p.open();
+    await p.click(p.one('#space-activity [data-period="1h"]'));
+    return p.one('#space-activity .act-net .act-grow').getAttribute('aria-label');
   },
 
   async summary() {
@@ -717,6 +793,7 @@ const scenarios = {
       const shift = shiftOf(track.style.transform);
       out[id] = track.querySelectorAll('.act-x__t').map((t) => [t.textContent, Math.round(parseFloat(t.style.left) + shift)])
         .filter((t) => t[1] >= 0 && t[1] <= 300);
+      out[id + 'Shown'] = track.querySelectorAll('.act-x__t').filter((t) => !t.classList.contains('is-out')).map((t) => t.textContent);
     }
     return out;
   },

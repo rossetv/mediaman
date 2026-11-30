@@ -200,7 +200,7 @@
   var UP_STEPS = [50 / KIB, 100 / KIB, 250 / KIB, 500 / KIB, 1, 2, 5, 10, 25, 50, 100, 250, 500, 750, KIB, 2 * KIB].map(function (x) { return x * MB; });
   // How far apart time labels may be: the seconds of Live need more room than "14:00".
   var TICKS = [10, 15, 20, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 2 * 86400, 7 * 86400];
-  var SPANS_KEPT = 40; // spans the paths run on from their anchor before they are laid out again
+  var SPANS_KEPT = 2; // spans the paths run on from their anchor before they are laid out again
 
   /* The stretches a line is drawn through: it breaks where two points are further apart than
      *gap* seconds, or where *get* has no value. The points alone decide it, not the window. */
@@ -221,10 +221,10 @@
   }
 
   /* A path through each run; an area closes down to *base*. A line's run of one point is a
-     small ring its stroke fills in, and has no area. */
+     small ring its stroke fills in, a solid dot, and has no area. */
   function pathOf(runs, x, y, base) {
     return runs.map(function (run) {
-      if (run.length === 1) return base ? '' : 'M' + (x(run[0]) - 1.5).toFixed(1) + ' ' + y(run[0]) + 'a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0';
+      if (run.length === 1) return base ? '' : 'M' + (x(run[0]) - 1).toFixed(1) + ' ' + y(run[0]) + 'a1 1 0 1 0 2 0a1 1 0 1 0 -2 0';
       var d = 'M' + run.map(function (p) { return x(p) + ' ' + y(p); }).join('L');
       if (!base) return d;
       for (var k = run.length - 1; k >= 0; k--) d += 'L' + x(run[k]) + ' ' + base(run[k]);
@@ -252,9 +252,14 @@
     this.kind = kind; // 'net' or 'stack'
     this.opts = opts || {};
     this.box = el('div', 'act-chart act-chart--' + kind + (this.opts.big ? ' act-chart--big' : ''));
-    this.svg = svg('svg', { class: 'act-svg', 'aria-hidden': 'true', focusable: 'false' });
+    // The grid stands still; the paths slide in a box of their own, which the compositor moves.
+    this.gridSvg = svg('svg', { class: 'act-svg', 'aria-hidden': 'true', focusable: 'false' });
     this.grid = svg('g', { class: 'act-grid' });
-    this.g = svg('g', { class: 'act-g' }); // slides
+    this.gridSvg.append(this.grid);
+    this.slide = el('div', 'act-slide');
+    this.svg = svg('svg', { class: 'act-svg', 'aria-hidden': 'true', focusable: 'false' });
+    this.g = svg('g', { class: 'act-g' });
+    this.slide.append(this.svg);
     if (kind === 'net') {
       this.fill = 'act-fill-' + name;
       this.grad = svg('linearGradient', { id: this.fill, x1: 0, y1: 0, x2: 0, y2: 1, gradientUnits: 'userSpaceOnUse' });
@@ -268,7 +273,7 @@
       this.g.append(this.gStack);
     }
     this.paths = {};
-    this.svg.append(this.grid, this.g);
+    this.svg.append(this.g);
     this.over = el('div', 'act-over'); // slides with the graph, under the crosshair
     this.hair = el('div', 'act-hair');
     this.hair.hidden = true;
@@ -279,7 +284,7 @@
     add(this.over, this.hair, this.tip);
     this.empty = el('p', 'act-chart__empty');
     this.empty.hidden = true;
-    add(this.box, this.svg, this.over, this.empty);
+    add(this.box, this.gridSvg, this.slide, this.over, this.empty);
     this.axis = el('div', 'act-x');
     this.axis.setAttribute('aria-hidden', 'true');
     this.track = el('div', 'act-x__track');
@@ -319,6 +324,7 @@
     this.w = w;
     this.h = h;
     this.svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+    this.gridSvg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
     return true;
   };
 
@@ -335,23 +341,27 @@
     var was = this.m;
     this.m = m;
     if (!w || !h) return;
-    var fresh = resized || this.anchor === null || !was || was.pid !== m.pid || m.end < this.end || m.end - this.anchor > m.span * SPANS_KEPT;
-    var fade = m.pts.length > 0 && (!this.had || was.pid !== m.pid);
+    // The first graph with points after none is drawn as it is, at its own scale: from an
+    // empty one there is nothing to slide or stretch.
+    var first = m.pts.length > 0 && !this.had;
+    var fresh = resized || this.anchor === null || !was || was.pid !== m.pid || m.end < this.end || first;
+    var fade = m.pts.length > 0 && (first || was.pid !== m.pid);
     this.had = m.pts.length > 0;
+    // Paths far from their anchor are laid out again from where the window is: the same
+    // place on screen, so the slide goes on through it.
+    var moved = !fresh && m.end - this.anchor > m.span * SPANS_KEPT;
     if (fresh) {
       this.anchor = m.end - m.span;
       this.k = w / m.span;
       this.end = m.end;
       this.stop();
+    } else if (moved) {
+      this.anchor = this.end - m.span;
     }
     var anchor = this.anchor;
     var k = this.k;
     var x = function (p) { return ((p.at - anchor) * k).toFixed(1); };
-    // A bucket still filling may change: it is drawn apart, from the last finished one on.
-    var done = m.pts.filter(function (p) { return !p.partial; });
-    var filling = m.pts.filter(function (p) { return p.partial; });
-    var last = done[done.length - 1];
-    var tail = filling.length && last && filling[0].at - last.at <= m.gap ? [last].concat(filling) : filling;
+    var done = m.pts;
     var lines;
     if (this.kind === 'net') {
       var mid = Math.round(h * 0.69);
@@ -367,8 +377,6 @@
       this.path('areaDown', this.gDown, 'act-area act-area--down').setAttribute('d', pathOf(downRuns, x, yDown, function () { return mid; }));
       this.paths.areaDown.setAttribute('fill', 'url(#' + this.fill + ')');
       this.path('lnDown', this.gDown, 'act-ln act-ln--down').setAttribute('d', pathOf(downRuns, x, yDown));
-      this.path('tailUp', this.gUp, 'act-ln act-ln--tail is-up').setAttribute('d', pathOf(runsOf(tail, upOf, m.gap), x, yUp));
-      this.path('tailDown', this.gDown, 'act-ln act-ln--tail is-down').setAttribute('d', pathOf(runsOf(tail, downOf, m.gap), x, yDown));
       if (!fresh) {
         this.rescale(this.gDown, this.max, m.max, mid);
         this.rescale(this.gUp, this.upMax, m.upMax, mid + 1);
@@ -394,7 +402,6 @@
       });
       var yTotal = function (p) { return y(m.total(p)); };
       this.path('total', this.gStack, 'act-ln act-ln--total').setAttribute('d', pathOf(runsOf(done, m.total, m.gap), x, yTotal));
-      this.path('tail', this.gStack, 'act-ln act-ln--tail').setAttribute('d', pathOf(runsOf(tail, m.total, m.gap), x, yTotal));
       this.marks = [{ cls: '', get: m.total, y: yTotal }];
       var parts = this.opts.big ? 4 : 2;
       lines = [];
@@ -407,10 +414,11 @@
       lines.forEach(function (l) { g.append(svg('line', { class: l[1], x1: 0, x2: w, y1: l[0], y2: l[0] })); });
     }
     if (fresh) this.place();
+    else if (moved && m.end === this.end) { this.stop(); this.place(); }
     else this.slideTo(m.end);
-    this.ticks(fresh);
-    if (fade && !reduce() && this.svg.animate) {
-      [this.svg, this.track].forEach(function (n) { n.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: 'ease-out' }); });
+    this.ticks(fresh || moved);
+    if (fade && !reduce() && this.slide.animate) {
+      [this.slide, this.track].forEach(function (n) { n.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: 'ease-out' }); });
     }
     var at = this.scrubAt;
     var still = at !== null && this.seen().filter(function (p) { return p.at === at; })[0];
@@ -438,7 +446,7 @@
 
   Chart.prototype.place = function () {
     var t = 'translateX(' + this.offset().toFixed(1) + 'px)';
-    this.g.style.transform = t;
+    this.slide.style.transform = t;
     this.track.style.transform = t;
   };
 
@@ -455,13 +463,15 @@
     this.stop();
     this.end = end;
     this.place();
-    if (reduce() || !this.g.animate) return;
+    this.shift = 0;
+    if (reduce() || !this.slide.animate) return;
     var shift = (end - from) * this.k;
+    this.shift = shift;
     var base = this.offset();
     var o = { duration: slideMs, easing: 'linear' };
     var kf = function (b) { return [{ transform: 'translateX(' + (b + shift).toFixed(1) + 'px)' }, { transform: 'translateX(' + b.toFixed(1) + 'px)' }]; };
     this.run = { from: from, t0: performance.now(), ms: slideMs };
-    this.moves = [this.g.animate(kf(base), o), this.track.animate(kf(base), o), this.over.animate(kf(0), o)];
+    this.moves = [this.slide.animate(kf(base), o), this.track.animate(kf(base), o), this.over.animate(kf(0), o)];
   };
 
   /* The time labels, laid out from the same anchor as the paths, so they slide with them. */
@@ -472,21 +482,34 @@
     var step = TICKS.filter(function (s) { return s * k >= room; })[0] || TICKS[TICKS.length - 1];
     var from = this.end - m.span - step;
     var first = Math.ceil((from + zone(from)) / step) * step - zone(from);
-    if (fresh) { this.track.textContent = ''; this.tickAt = {}; }
-    if (this.tickStep !== step) { this.track.textContent = ''; this.tickAt = {}; this.tickStep = step; }
+    if (fresh || this.tickStep !== step) { this.track.textContent = ''; this.tickAt = {}; this.tickStep = step; }
     var keep = {};
+    var made = [];
     for (var t = first; t <= this.end + step; t += step) {
-      // A clock change moves the local boundary by its hour.
-      var at = t - (zone(t) - zone(first));
+      // A clock change moves a boundary of hours or days by its hour; quarter hours stay put.
+      var at = step >= 3600 ? t - (zone(t) - zone(first)) : t;
       keep[at] = true;
       if (this.tickAt[at]) continue;
       var s = el('span', 'act-x__t', tickText(at, step, m.span));
       s.style.left = ((at - this.anchor) * k).toFixed(1) + 'px';
       this.track.append(s);
       this.tickAt[at] = s;
+      made.push(s);
     }
+    // Each label's width is read once, all together, after the new ones are in.
+    made.forEach(function (n) { n._w = n.offsetWidth; });
     var all = this.tickAt;
-    Object.keys(all).forEach(function (at) { if (!keep[at]) { all[at].remove(); delete all[at]; } });
+    var anchor = this.anchor;
+    var off = this.offset();
+    var w = this.w;
+    var shift = this.shift || 0;
+    Object.keys(all).forEach(function (key) {
+      var n = all[key];
+      if (!keep[key]) { n.remove(); delete all[key]; return; }
+      // Shown only if it is whole inside the graph from where this slide starts to its end.
+      var x = (key - anchor) * k + off;
+      n.classList.toggle('is-out', x - n._w / 2 < 0 || x + shift + n._w / 2 > w);
+    });
   };
 
   /* The points inside the window. */
@@ -594,7 +617,9 @@
   function windowEnd() { return data && known(data.at) ? data.at : Date.now() / 1000; }
 
   function model() {
-    var pts = points();
+    // A bucket still filling is left out: what is drawn never changes, and the figures of
+    // now come from the newest reading.
+    var pts = points().filter(function (p) { return !p.partial; });
     var end = windowEnd();
     var start = end - period.span;
     return { pid: period.id, span: period.span, end: end, pts: pts, gap: gapOf(pts),
@@ -639,12 +664,9 @@
     return stackModel(name.indexOf('cpu') === 0 ? 0 : 1);
   }
 
-  /* When a point was; a bucket still filling says so. */
-  function tipWhen(p) { return whenLabel(p.at) + (p.partial ? ' · so far' : ''); }
-
   function netTip(m, p) {
     return {
-      when: tipWhen(p),
+      when: whenLabel(p.at),
       rows: [
         { cls: 'act-c--dl', name: 'Down', value: rate(p.down) },
         { cls: 'act-c--up', name: 'Up', value: rate(p.up) }
@@ -661,7 +683,7 @@
       var a = APPS.filter(function (x) { return x.id === layer.id; })[0];
       rows.push({ cls: layer.cls, name: a ? a.name : 'Everything else', value: fmt(v) });
     });
-    return { when: tipWhen(p), rows: rows };
+    return { when: whenLabel(p.at), rows: rows };
   }
 
   /* A graph in a sentence, for a screen reader: where it is now and its peak. */
@@ -1268,7 +1290,7 @@
     if (period.id === 'live') return data.live.length ? null : 'Nothing recorded yet';
     var h = hist[period.id];
     if (!h) return histFailed[period.id] ? 'Can’t load ' + period.note + ' · trying again' : 'Loading ' + period.note + '…';
-    return h.points.length ? null : 'Nothing recorded yet';
+    return h.points.some(function (p) { return !p.partial; }) ? null : 'Nothing recorded yet';
   }
 
   function paintCharts() {
@@ -1281,7 +1303,7 @@
       var m = modelOf(k);
       ch.draw(m);
       ch.note(wait || c, !wait && !!c);
-      said[k] = wait ? lower(wait).replace(/…$/, '') + '.' : summary(m) + (c ? ' ' + c + '.' : '');
+      said[k] = wait ? wait.replace(/…$/, '') + '.' : summary(m) + (c ? ' ' + c + '.' : '');
       if (k === 'net') {
         setText(N.netMax, scaleRate(m.max));
         setText(N.upMax, scaleRate(m.upMax));
@@ -1514,7 +1536,7 @@
         var wait = waiting();
         setText(note, period.note + (c ? ' · ' + lower(c) : ''));
         chart.note(wait || c, !wait && !!c);
-        chart.box.setAttribute('aria-label', spec.title + ', ' + period.note + '. ' + (wait ? lower(wait).replace(/…$/, '') + '.' : summary(m)) + ' Use the arrow keys to read it.');
+        chart.box.setAttribute('aria-label', spec.title + ', ' + period.note + '. ' + (wait ? wait.replace(/…$/, '') + '.' : summary(m)) + ' Use the arrow keys to read it.');
         var fmt = name === 'net' ? rate : name === 'cpu' ? pct : memFmt();
         var ticks = name === 'net' ? [scaleRate(m.max), scaleRate(m.max / 2), '0', m.upKnown ? scaleRate(m.upMax) : '']
           : axisTicks(m.max, name === 'mem' && memTotal() ? gbTick : fmt, 4);
