@@ -1,12 +1,18 @@
 // The TV app's top bar and pointer tip (static/js/tv/shell.js), in tv_harness.js's fake TV.
 'use strict';
-const { tv, ready, SCREENS, OK, RIGHT, BACK } = require('./tv_harness');
+const { tv, ready, film, SCREENS, OK, RIGHT, BACK } = require('./tv_harness');
 
 const UP = 38, DOWN = 40;
 
-async function opened() {
-  const t = tv({ kept: 'tok', app: { script: SCREENS } });
-  t.answers.poll = () => ready({ play: null });
+const TICKER = "TV.screen.add('ticker', { draw: function (el) { rowOf(el, ['x1', 'x2']); }, scroll: function (dir) { log.push('scroll ' + dir); return true; } });";
+
+// A TV's page opened, as one after another on the same TV share `kept` (its local storage) and
+// `session` (its session storage, where the browser has one).
+async function opened({ kept: stored = null, session = null, script = '' } = {}) {
+  const t = tv({ kept: 'tok', app: { script: SCREENS + script } });
+  if (stored) Object.assign(t.store, stored);
+  if (session) t.win.sessionStorage = session;
+  t.answers.poll = () => ready({ play: t.now || null });
   t.answers['app/home'] = { rows: [] };
   t.answers.me = { ok: true, capabilities: { ai: false } };
   t.answers['app/search?q=abc&only=library'] = { library: [], elsewhere: [] };
@@ -17,6 +23,7 @@ async function opened() {
   await t.step(50);
   t.go = async (...keys) => { for (const k of keys) { t.key(k); await t.step(20); } };
   t.focused = () => { const f = t.win.TV.focus.current(); return f && f.id; };
+  t.up = () => t.appDoc.getElementById('tva').className === 'tva on';
   return t;
 }
 
@@ -58,6 +65,127 @@ const scenarios = {
     await t.step(400);
     return { shown, early, later: { top: t.win.TV.screen.top(), tips: tips() }, errors: t.errors };
   },
+};
+
+const sessionOf = () => {
+  const data = {};
+  return { getItem: (k) => (k in data ? data[k] : null), setItem(k, v) { data[k] = String(v); }, removeItem(k) { delete data[k]; } };
+};
+const tips = (t) => t.appDoc.querySelectorAll('.tvx-tip').length;
+const scrolls = (t) => t.win.log.filter((l) => /^scroll/.test(l)).length;
+const boom = (t) => { try { t.win.TV.safe(() => { throw new Error('boom'); })(); } catch (e) { return false; } return true; };
+
+scenarios.tipColdOpens = async () => {
+  const seen = [];
+  // A toast puts the tip away before it is read: it comes again as the TV is opened anew.
+  let t = await opened();
+  t.hover(t.appDoc.body, 10, 500);
+  t.hover(t.appDoc.body, 40, 500);
+  seen.push(tips(t));
+  t.win.TV.toast('Added to your list');
+  await t.step(300);
+  seen.push(tips(t));
+  // Read through to its end, it still comes at each cold open while the TV is in pointer mode.
+  t = await opened({ kept: t.store });
+  t.hover(t.appDoc.body, 10, 500);
+  t.hover(t.appDoc.body, 40, 500);
+  await t.step(4000);
+  seen.push(tips(t));
+  t = await opened({ kept: t.store });
+  t.hover(t.appDoc.body, 10, 500);
+  t.hover(t.appDoc.body, 40, 500);
+  seen.push(tips(t));
+  // Once the person is on the arrows, it does not.
+  t.key(RIGHT);
+  await t.step(300);
+  t = await opened({ kept: t.store });
+  t.hover(t.appDoc.body, 10, 500);
+  t.hover(t.appDoc.body, 40, 500);
+  seen.push(tips(t));
+  return { seen };
+};
+
+scenarios.restPaging = async () => {
+  const t = await opened({ script: TICKER });
+  t.win.TV.screen.push('ticker', {});
+  await t.step(300);
+  const body = t.appDoc.body;
+  t.hover(body, 900, 500);
+  t.hover(body, 900, 1070);
+  await t.step(300);
+  const early = scrolls(t);
+  await t.step(150);
+  const first = scrolls(t);
+  await t.step(1000);
+  const second = scrolls(t);
+  await t.step(1450);
+  const shown = scrolls(t);
+  await t.step(8000);
+  return { early, first, second, shown, later: scrolls(t), errors: t.errors };
+};
+
+scenarios.heldBack = async (how) => {
+  const t = await opened();
+  t.win.TV.screen.push('detail', { ref: 'a' });
+  await t.step(300);
+  t.win.TV.screen.push('detail', { ref: 'b' });
+  await t.step(300);
+  const first = t.press(BACK);
+  for (let i = 0; i < 4; i += 1) {
+    await t.step(30);
+    t.press(BACK, how === 'repeat' ? { repeat: true } : {});
+  }
+  await t.step(500);
+  const held = t.win.TV.screen.top() === 'detail' && t.hist.at;
+  t.press(BACK);
+  await t.step(500);
+  return { prevented: first.prevented, held, then: t.hist.at, top: t.win.TV.screen.top(), errors: t.errors };
+};
+
+scenarios.errorBurst = async (how) => {
+  const session = sessionOf();
+  const t = await opened({ session });
+  const out = {};
+  if (how === 'spread') {
+    for (let i = 0; i < 4; i += 1) { boom(t); await t.step(40000); }
+  } else if (how === 'film') {
+    t.now = film();
+    await t.step(1500);
+    for (let i = 0; i < 3; i += 1) boom(t);
+    out.hidden = !t.up();
+    await t.step(10000);
+    out.during = t.reloads.length;
+    t.now = null;
+    await t.step(10000);
+  } else {
+    for (let i = 0; i < 3; i += 1) boom(t);
+    out.hidden = !t.up();
+    await t.step(5000);
+  }
+  out.up = t.appDoc.getElementById('tva').className === 'tva on';
+  out.reloads = t.reloads.length;
+  out.crashes = session.getItem('mm-tv-crashes');
+  return out;
+};
+
+// The page, hit again and again, is reloaded only a couple of times and then stays as the plain page.
+scenarios.errorLoop = async () => {
+  const session = sessionOf();
+  const reloads = [];
+  for (let i = 0; i < 4; i += 1) {
+    const t = await opened({ session });
+    for (let j = 0; j < 3; j += 1) boom(t);
+    await t.step(5000);
+    reloads.push(t.reloads.length);
+  }
+  return { reloads };
+};
+
+scenarios.errorNoSession = async () => {
+  const t = await opened();
+  for (let i = 0; i < 3; i += 1) boom(t);
+  await t.step(5000);
+  return { hidden: t.appDoc.getElementById('tva').className, reloads: t.reloads.length };
 };
 
 scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => {
