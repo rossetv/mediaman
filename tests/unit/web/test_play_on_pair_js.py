@@ -43,3 +43,9 @@ def test_enter_in_the_name_field_names_the_tv_and_plays_on_it() -> None:
         ["PATCH", "/api/tvs/7", {"name": "Den"}],
         ["POST", "/api/tvs/7/play", {"rating_key": "9001", "position_s": 0}],
     ]
+
+
+def test_a_way_with_no_player_asks_for_its_stream_while_the_titles_page_is_read() -> None:
+    out = _run("alone")
+    assert out["comes"] == {"asked": ["/api/cast/stream"], "stopped": 0}
+    assert out["never"] == {"asked": ["/api/cast/stream"], "stopped": 1}

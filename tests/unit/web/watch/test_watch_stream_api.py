@@ -717,6 +717,21 @@ def _reap_after_idle(clock) -> None:
     assert plex_stream.get_stream_manager().reap() == 1
 
 
+def test_a_manager_given_no_saver_saves_no_place_a_tv_read_to(alice, conn):
+    manager = plex_stream.get_stream_manager()
+    stream_id = _stream(alice)
+    read = plex_stream.SegmentRead(stream_id, "alice", by_tv=True)
+    manager.claim_read(read)
+    segment = manager.segment(read, "00000.ts")
+    b"".join(segment.chunks)
+    segment.close()
+    manager.release_read(read)
+
+    manager.end(stream_id, "alice")
+
+    assert _progress_rows(conn) == []
+
+
 def test_a_stop_arriving_after_the_reaper_still_saves_the_final_position(alice, conn, clock):
     stream_id = _stream(alice, "201")
     clock.now += 400

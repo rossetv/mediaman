@@ -32,6 +32,10 @@ def test_googles_script_is_asked_for_once_and_only_when_play_on_is_opened() -> N
     }
 
 
+def test_google_s_script_is_asked_for_once_the_page_is_idle_before_the_sheet_opens() -> None:
+    assert _run("idle") == {"before": [], "scripts": [SDK], "there": True}
+
+
 @pytest.mark.parametrize("browser", ["notChrome", "plainHttp", "noSheet"])
 def test_a_browser_that_cannot_cast_is_offered_nothing_and_loads_nothing(browser: str) -> None:
     assert _run("unable")[browser] == {"ways": 0, "scripts": []}
@@ -802,12 +806,13 @@ def test_another_stream_is_put_on_the_tv_with_no_player(
 
 def test_the_next_episode_ends_the_one_before_at_its_place_and_knows_what_follows() -> None:
     out = _run("other")["next"]
-    assert out["posts"][1] == ["stream/st1/stop", 110, 10]
+    # It played on while presses settled.
+    assert out["posts"][1] == ["stream/st1/stop", 110.3, 10]
     # A subtitle track is one film's own.
     assert _run("other")["track"] == ["102", False]
     assert out["now"][6] == {"rating_key": "103", "label": "S1 · E6"}
     # Its own played time, at its own place.
-    assert out["saves"] == [["st2", 30.5, 0], ["st2", 40.5, 10]]
+    assert out["saves"] == [["st2", 30.2, 0], ["st2", 40.2, 10]]
 
 
 def test_the_previous_episode_starts_from_its_beginning_and_knows_the_one_before_it() -> None:
@@ -831,6 +836,20 @@ def test_with_no_episode_before_none_is_started() -> None:
         [],
         ["st1", "playing"],
     )
+
+
+def test_the_next_episode_s_stream_is_asked_for_while_its_page_is_read() -> None:
+    out = _run("slowPage")
+    assert out["comes"]["asked"] == ["/api/cast/stream"]
+    assert (out["comes"]["answer"], out["comes"]["stopped"]) == ("taken", 0)
+    assert out["never"]["answer"]["code"] == "unreachable"
+    assert out["never"]["stopped"] == 1
+
+
+def test_next_pressed_again_before_its_page_came_asks_for_one_stream() -> None:
+    out = _run("rapidNext")
+    assert out["asked"] == 1
+    assert (out["one"]["code"], out["two"]) == ("superseded", "taken")
 
 
 @pytest.mark.parametrize(
@@ -882,6 +901,10 @@ def test_the_next_episode_begins_by_itself_with_no_player_open() -> None:
     assert out["stopped"] == [["stream/st1/stop", 3000, 1]]
     assert (out["later"], out["record"]) == (["upnext", 4, None, "101"], "st1")
     assert (out["then"], out["ended"]) == (["playing", None, None, "102"], [])
+
+
+def test_the_next_episode_is_asked_for_the_moment_the_count_runs_out() -> None:
+    assert _run("upnext")["askedAfter"] == 10000
 
 
 def test_a_cancelled_count_waits_for_a_press() -> None:
