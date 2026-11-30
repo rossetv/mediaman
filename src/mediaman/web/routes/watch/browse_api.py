@@ -52,7 +52,12 @@ from mediaman.web.repository.kept import fetch_keeps
 from mediaman.web.repository.library_query import TitleSearch
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.poster import is_not_modified
-from mediaman.web.routes.poster.fetch import ART_WIDTHS, POSTER_WIDTHS, snap_width
+from mediaman.web.routes.poster.fetch import (
+    ART_WIDTHS,
+    POSTER_WIDTHS,
+    snap_width,
+    unreachable_response,
+)
 from mediaman.web.routes.watch import all_titles
 from mediaman.web.routes.watch.pages import (
     is_valid_key,
@@ -325,7 +330,9 @@ def thumb_response(request: Request, rating_key: str, username: str, width: int 
     """An item's Plex picture, sized by Plex to *width*, or the original for None.
 
     Fetches from Plex count against *username*'s thumbnail limit. The picture carries an ETag,
-    and a browser that sends it back is answered 304.
+    and a browser that sends it back is answered 304. While Plex cannot be reached the answer
+    is a 503 to ask again shortly; no failure is held, so the next ask after it is back is
+    answered.
     """
     if not is_valid_key(rating_key):
         return Response(status_code=404)
@@ -355,13 +362,14 @@ def thumb_response(request: Request, rating_key: str, username: str, width: int 
             _THUMB_STALE_S,
             fetch,
             allow_fetch=lambda: _THUMB_LIMITER.check(username),
+            hold_s=0,
         )
     except disk_cache.Refused:
         return Response(status_code=429)
     except (PlexItemNotFound, PlexNotConfigured):
         return Response(status_code=404)
     except PlexUnavailable:
-        return Response(status_code=503)
+        return unreachable_response()
     # A cached thumb stays hidden once its library is no longer scanned.
     if info.get("section") not in libraries:
         return Response(status_code=404)

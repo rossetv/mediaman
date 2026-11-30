@@ -10,6 +10,7 @@ from fastapi import APIRouter, Request
 from fastapi.testclient import TestClient
 
 from mediaman.services.infra import disk_cache
+from mediaman.services.media_meta.plex_watch import PlexUnavailable
 from mediaman.web.auth.session_store import create_session
 from mediaman.web.routes.watch import browse_api, pages
 from tests.helpers.factories import insert_admin_user, insert_settings
@@ -132,3 +133,33 @@ def test_a_thumbnail_with_another_etag_is_sent_whole(client, asked):
     again = client.get("/api/watch/thumb/511", headers={"If-None-Match": '"other"'})
 
     assert (again.status_code, again.content) == (200, b"jpeg-1")
+
+
+def test_a_thumbnail_asked_while_plex_is_down_says_when_to_ask_again(client, monkeypatch):
+    def down(_key):
+        raise PlexUnavailable("Plex could not be reached")
+
+    monkeypatch.setattr(pages, "PlexWatch", lambda *_a, **_k: SimpleNamespace(get_item=down))
+
+    r = client.get("/api/watch/thumb/511")
+
+    assert r.status_code == 503
+    assert int(r.headers["retry-after"]) > 0
+    assert r.headers["cache-control"] == "no-store"
+
+
+def test_a_thumbnail_asked_while_plex_was_down_shows_once_it_is_back(client, asked, monkeypatch):
+    working = pages.PlexWatch()
+    down = [True]
+
+    def get_item(key):
+        if down[0]:
+            raise PlexUnavailable("Plex could not be reached")
+        return working.get_item(key)
+
+    plex = SimpleNamespace(get_item=get_item, fetch_image=working.fetch_image)
+    monkeypatch.setattr(pages, "PlexWatch", lambda *_a, **_k: plex)
+    assert client.get("/api/watch/thumb/511").status_code == 503
+    down[0] = False
+
+    assert client.get("/api/watch/thumb/511").status_code == 200
