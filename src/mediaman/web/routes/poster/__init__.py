@@ -95,6 +95,9 @@ from mediaman.web.routes.poster.fetch import unreachable_response as _unreachabl
 from mediaman.web.routes.poster.title_art import tmdb_backdrop_url
 
 _ART_FALLBACK_MAX_AGE_SECONDS = 300
+# A poster from Radarr or Sonarr got while Plex could not be reached is refreshed this soon, so
+# Plex's own, once it is back, is not hidden for a month.
+_OUTAGE_FALLBACK_REFRESH_SECONDS = 5 * 60
 # A picture Plex would not give again is asked for at most this often.
 _RETRY_AFTER_SECONDS = 24 * 60 * 60
 
@@ -323,10 +326,12 @@ def _fresh_response(
     picture: tuple[bytes, str],
     scope: str,
     request: Request | None,
+    fetched: float | None = None,
 ) -> Response:
-    """*picture*, just fetched, written to the cache at *path* and served as a hit would be."""
+    """*picture*, just fetched, written to the cache at *path* and served as a hit would be;
+    *fetched* is the fetch time it is kept with, now without."""
     content, content_type = picture
-    _write_poster_cache(cache_dir, path, rating_key, content, content_type)
+    _write_poster_cache(cache_dir, path, rating_key, content, content_type, fetched)
     fetched = _fetched_at(path) or time.time()
     return _picture_response(content, content_type, fetched, scope, request)
 
@@ -351,14 +356,15 @@ def _fetch_art(config: Config, rating_key: str, width: int) -> tuple[bytes, str]
 
 def _fetch_poster(
     config: Config, rating_key: str, width: int, *, refresh: bool = False
-) -> tuple[bytes, str, bool] | Response:
-    """The poster at *width* from Plex, else Radarr or Sonarr, and whether it is at *width*
-    rather than at the size it was uploaded; the error response when none can give it. A
+) -> tuple[bytes, str, bool, bool] | Response:
+    """The poster at *width* from Plex, else Radarr or Sonarr, whether it is at *width* rather
+    than at the size it was uploaded, and whether it is the fallback's while Plex could not be
+    reached; the error response when none can give it. A
     *refresh* asks no fallback while Plex cannot be reached, so the poster held stays."""
     conn = get_db()
     plex_base, plex_token, failed = _load_plex_credentials(conn, config.secret_key)
     if failed is None:
-        content, content_type, failed, sized = _resolve_poster_content(
+        content, content_type, failed, sized, outage = _resolve_poster_content(
             conn,
             rating_key,
             cast(str, plex_base),
@@ -369,7 +375,7 @@ def _fetch_poster(
         )
     if failed is not None:
         return failed
-    return cast(bytes, content), content_type, sized
+    return cast(bytes, content), content_type, sized, outage
 
 
 def _serve_art(
@@ -438,7 +444,7 @@ def _serve_poster(
                 poster = _fetch_poster(config, rating_key, width, refresh=True)
                 if isinstance(poster, Response):
                     return None if poster.status_code == 503 else False
-                content, mime, sized = poster
+                content, mime, sized, _outage = poster
                 _write_poster_cache(
                     cache_dir, cached_path if sized else original, rating_key, content, mime
                 )
@@ -453,7 +459,14 @@ def _serve_poster(
     poster = _fetch_poster(config, rating_key, width)
     if isinstance(poster, Response):
         return poster
-    content, mime, sized = poster
+    content, mime, sized, outage = poster
+    soon = time.time() - _CACHE_REFRESH_SECONDS + _OUTAGE_FALLBACK_REFRESH_SECONDS
     return _fresh_response(
-        cache_dir, cached_path if sized else original, rating_key, (content, mime), scope, request
+        cache_dir,
+        cached_path if sized else original,
+        rating_key,
+        (content, mime),
+        scope,
+        request,
+        soon if outage else None,
     )
