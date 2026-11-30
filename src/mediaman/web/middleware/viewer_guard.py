@@ -43,8 +43,7 @@ _VIEWER_ROUTES: frozenset[tuple[str, str]] = frozenset(
                 "/movie/{name}",
                 "/profile",
                 "/profile/{section}",
-                "/storage",
-                "/storage/{tab}",
+                "/profile/{section}/{sub}",
                 "/genre/{slug}",
                 "/person/{ref}",
                 "/all/{row}",
@@ -252,6 +251,6 @@ class ViewerGuardMiddleware(AnswerFirstMiddleware):
             return None
 
         path = request.url.path
-        if request.method == "GET" and not (path == "/api" or path.startswith("/api/")):
+        if request.method in ("GET", "HEAD") and not (path == "/api" or path.startswith("/api/")):
             return RedirectResponse(LANDING_PATH, status_code=303)
         return JSONResponse({"error": "forbidden"}, status_code=403)
