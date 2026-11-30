@@ -41,6 +41,10 @@ def _item(n: int, state: str, percent: int) -> dict[str, object]:
         ("downloading", 100, "importing"),
         ("almost_ready", 100, "importing"),
         ("queued", 0, "queued"),
+        ("needs_attention", 0, "needs_attention"),
+        ("stuck", 0, "needs_attention"),
+        ("searching", 0, "searching"),
+        ("finding_copy", 0, "searching"),
         ("ready", 100, None),
     ],
 )
@@ -55,10 +59,27 @@ def test_a_downloads_card_says_whether_it_downloads_imports_or_waits(
     assert card["state"] == shown
 
 
-def test_each_card_on_its_way_is_dimmed_and_says_what_it_is_doing() -> None:
-    result = run_node(HARNESS, node_args=("--expose-internals",), timeout=60)
+_SAID = ["Downloading", "Importing", "Queued", "Needs attention", "Looking for a copy", None]
+
+
+def _js(scenario: str):
+    result = run_node(HARNESS, scenario, node_args=("--expose-internals",), timeout=60)
     assert result.returncode == 0, result.stderr
-    out = json.loads(result.stdout)
-    assert out["said"] == ["Downloading", "Importing", "Queued", None]
-    assert out["dimmed"] == [True, True, True, False]
+    return json.loads(result.stdout)
+
+
+def test_each_card_on_its_way_is_dimmed_and_says_what_it_is_doing() -> None:
+    out = _js("home")
+    assert out["said"] == _SAID
+    assert out["dimmed"] == [True, True, True, True, True, False]
     assert out["errors"] == []
+
+
+def test_homes_hero_says_what_the_focused_title_on_its_way_is_doing() -> None:
+    heroes = _js("home")["heroes"]
+    assert [h.removeprefix("2024Film") or None for h in heroes] == _SAID
+
+
+def test_a_search_card_on_its_way_says_what_it_is_doing() -> None:
+    out = _js("search")
+    assert out["said"] == _SAID and out["errors"] == []

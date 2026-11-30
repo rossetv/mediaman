@@ -202,6 +202,11 @@ def _relay(request: Request, viewer: Viewer, answer: Response, **extra: Any) -> 
     return relayed
 
 
+# The states a card on its way is told in: those the title page says in the same words, as one.
+_SAID_AS = {"stuck": "needs_attention", "finding_copy": "searching"}
+_COMING = ("downloading", "importing", "queued", "needs_attention", "searching")
+
+
 def _card(request: Request, held: repo.Tv, raw: dict[str, Any]) -> dict[str, Any] | None:
     """One card as the TV shows it, from a card of any of the Watch page's rows; None for one
     that names no title the TV can open."""
@@ -226,6 +231,7 @@ def _card(request: Request, held: repo.Tv, raw: dict[str, Any]) -> dict[str, Any
         state == "downloading" and isinstance(done, int | float) and done >= 100
     ):
         state = "importing"
+    state = _SAID_AS.get(state, state)
     year = raw.get("year")
     poster = raw.get("poster_url")
     return {
@@ -241,7 +247,7 @@ def _card(request: Request, held: repo.Tv, raw: dict[str, Any]) -> dict[str, Any
             else None
         ),
         "progress": pct / 100 if isinstance(pct, int | float) and pct else None,
-        "state": state if state in ("downloading", "importing", "queued") else None,
+        "state": state if state in _COMING else None,
     }
 
 
