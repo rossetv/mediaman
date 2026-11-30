@@ -407,8 +407,12 @@ def test_a_count_that_never_rose_on_this_tv_is_not_taken_for_no_sound() -> None:
     assert (out["first"], out["kept"], out["counts"], out["told"]["eac3"]) == ([], None, None, True)
 
 
-def test_a_count_seen_rising_is_remembered_for_the_plays_after() -> None:
-    assert _copies("silent", "4096")["counts"]
+def test_a_count_seen_rising_on_surround_sound_is_remembered_for_the_plays_after() -> None:
+    assert _copies("counted", "6")["counts"]
+
+
+def test_a_count_seen_rising_on_stereo_sound_is_not_taken_as_proof_for_dolby() -> None:
+    assert _copies("counted", "2")["counts"] is None
 
 
 @pytest.mark.parametrize("bytes_", ["4096", "none"])
