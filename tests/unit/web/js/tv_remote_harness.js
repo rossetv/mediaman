@@ -1016,6 +1016,17 @@ const scenarios = {
     out.back = p.bar().shown;
     return out;
   },
+  // A page whose player says the stop itself, as it asks for a press of Play: the remote says nothing of it.
+  async stopSaidByPage() {
+    const p = await page();
+    const heard = [];
+    p.win.MM.tvStopped = (id) => { heard.push(id); return true; };
+    await p.open();
+    await p.pass(1000);
+    await p.press('[data-stop]');
+    await p.pass(1000);
+    return { toasts: p.toasts, heard, open: p.isOpen() };
+  },
   // Undo of a stop, refused because the TV has been used since: it does not say something plays.
   async undoStopStale() {
     const p = await page();
