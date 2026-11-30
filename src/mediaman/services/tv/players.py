@@ -235,8 +235,6 @@ class _Tv:
     search_text: str = ""
     #: What its browser last said it decodes; None before it has said.
     decodes: Decodes | None = None
-    #: Polls that said nothing of it, while it has not said.
-    untold: int = 0
     #: Original was picked for it: the sort it is to forget it keeps as failing, "" for every
     #: sort, till it says it has; None when it is to forget none.
     forget_failed: str | None = None
@@ -600,15 +598,6 @@ class Players:
         with self._lock:
             kind = self._tv(token_hash).forget_failed
         return False if kind is None else kind or True
-
-    def note_untold(self, token_hash: str) -> int:
-        """Count a poll that said nothing of what the TV decodes, while it has never said; return
-        how many have."""
-        with self._lock:
-            tv = self._tv(token_hash)
-            if tv.decodes is None:
-                tv.untold += 1
-            return tv.untold
 
     def decodes(self, token_hash: str) -> Decodes | None:
         with self._lock:
