@@ -37,6 +37,8 @@ def test_a_start_the_browser_refuses_waits_at_its_place_and_asks_for_play(
     out = run(page, "sound_refused")
     assert out["waiting"] == {"paused": True, "muted": False, "controls": True, "said": [said]}
     assert out["big"] == {"shown": True, "label": "Play"}
+    # Newer notes never push it out while the start waits.
+    assert out["stays"] == [True]
     # The place it carries on from follows a move, and a note taken away comes back.
     assert out["seeked"] == ["Press Play to carry on from 11:40."]
     assert out["back"] == ["Press Play to carry on from 12:40."]
@@ -44,3 +46,19 @@ def test_a_start_the_browser_refuses_waits_at_its_place_and_asks_for_play(
     assert out["pressed"]["paused"] is False
     assert out["pressed"]["said"] == []
     assert out["pressed"]["big"] is False
+
+
+def test_a_refused_start_that_then_fails_leaves_only_the_card_that_says_so(markup):  # noqa: F811
+    out = run(markup, "refused_then_fails")
+    assert out["before"] == ["Press Play to start."]
+    assert out["message"] is not None
+    assert (out["said"], out["big"]) == ([], False)
+
+
+def test_a_card_that_clears_itself_over_a_refused_start_gives_back_the_ask_for_play(markup):  # noqa: F811
+    out = run(markup, "refused_slow_then_data")
+    asks = {"said": ["Press Play to carry on from 1:45."], "big": True}
+    assert out["refused"] == {"message": None, **asks}
+    # The card stands alone while it shows.
+    assert out["slow"] == {"message": "This is taking too long to start.", "said": [], "big": False}
+    assert out["loaded"] == {"message": None, **asks}

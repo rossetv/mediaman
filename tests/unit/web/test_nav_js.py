@@ -278,6 +278,11 @@ def test_the_chip_s_icon_has_its_words_in_its_label_and_tooltip() -> None:
     assert out["one"]["title"] == "Downloading Ta, 40%"
     assert out["one"]["label"] == "Downloading Ta, 40%. Your downloads"
     assert out["two"]["title"] == "Downloading 2 of yours, 50%"
+    assert out["importing"]["label"] == "Importing Ta. Your downloads"
+    assert out["importingTwo"]["title"] == "Importing 2 of yours"
+    assert out["halfIn"]["title"] == "Downloading 2 of yours, 70%"
+    # One still to begin keeps the pair from reading as importing.
+    assert out["inAndQueued"]["title"] == "Downloading 2 of yours, 100%"
     assert out["queued"]["title"] == "Waiting to download Ta"
     assert out["looking"]["title"] == "Searching for Tc, no copy found yet"
     assert out["both"]["title"].endswith("; still searching for 1")

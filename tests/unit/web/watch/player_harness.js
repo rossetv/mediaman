@@ -523,7 +523,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
       error(text) { toasts.push({ kind: 'error', text: text }); },
       toast(text, opts) {
         const t = {
-          kind: (opts && opts.variant) || 'toast', text: text, action: opts && opts.action, duration: opts && opts.duration,
+          kind: (opts && opts.variant) || 'toast', text: text, action: opts && opts.action, duration: opts && opts.duration, stay: !!(opts && opts.stay),
           isConnected: true, classList: { contains: (c) => c === 'is-leaving' && !!t.gone },
           get textContent() { return this.text; }, set textContent(v) { this.text = v; },
         };
@@ -1708,6 +1708,7 @@ const scenarios = {
     });
     const big = () => p.q('.player-start');
     const out = { waiting: seen() };
+    out.stays = p.toasts.filter((t) => !t.gone).map((t) => t.stay);
     out.big = { shown: !big().hidden, label: big().getAttribute('aria-label') };
     v.currentTime = 700;
     fire(v, 'seeked');
@@ -1724,6 +1725,24 @@ const scenarios = {
     await settle();
     out.pressed = Object.assign(seen(), { big: !big().hidden });
     return out;
+  },
+
+  /* A start the browser refused, then a stream that cannot play: the card that says so is all
+     that is left, with no word of a press of Play. */
+  async refused_then_fails(p) {
+    const v = p.video;
+    v.play = function () { this.plays++; return Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' })); };
+    await streamPlays(p, 30);
+    await settle();
+    const said = () => p.toasts.filter((t) => !t.gone).map((t) => t.text);
+    const before = said();
+    for (let i = 0; i < 6; i++) {
+      p.hlsList[p.hlsList.length - 1].emit('hlsError', { fatal: true, type: 'otherError' });
+      await settle();
+      p.tick(5000);
+      await settle();
+    }
+    return { before, message: messageState(p), said: said(), big: !p.q('.player-start').hidden };
   },
 
   /* Reduce loud sounds kept on, on a server that cannot level: the switch, and a press of it. */
@@ -1790,6 +1809,33 @@ const scenarios = {
     click(p.q('[data-retry]'));
     await settle();
     out.again = { message: messageState(p), streams: p.hlsList.length - streams, from: p.hlsList[p.hlsList.length - 1].config.startPosition };
+    return out;
+  },
+
+  /* A start the browser refused, a slow start's card over it, then data: the card goes and
+     the press of Play is asked for again. */
+  async refused_slow_then_data(p) {
+    const v = p.video;
+    await streamPlays(p, 100);
+    playOn(p, 5);
+    v.play = function () { this.plays++; return Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' })); };
+    p.replies.push(answer('1080p-8000'));
+    p.hlsList[0].emit('hlsError', loadError('fragLoadError', 410, { error: 'gone' }));
+    await settle();
+    const h = p.hlsList[p.hlsList.length - 1];
+    h.emit('hlsManifestParsed');
+    await settle();
+    const seen = () => ({
+      message: messageState(p) && messageState(p).text,
+      said: p.toasts.filter((t) => !t.gone).map((t) => t.text),
+      big: !p.q('.player-start').hidden,
+    });
+    const out = { refused: seen() };
+    await pass(p, 30500);
+    out.slow = seen();
+    h.emit('hlsFragLoaded');
+    await settle();
+    out.loaded = seen();
     return out;
   },
 

@@ -375,7 +375,9 @@
   var COMING = { downloading: 1, queued: 1, needs_attention: 1, finding_copy: 1, asked: 1 };
   function stateOf(dl) {
     var said = STATES[dl.state] || 'On its way';
-    return dl.state === 'downloading' && typeof dl.pct === 'number' ? said + ' · ' + Math.round(dl.pct) + '%' : said;
+    if (dl.state !== 'downloading' || typeof dl.pct !== 'number') return said;
+    // All of it is in and still in the queue: the import is all that is left.
+    return dl.pct >= 100 ? 'Importing' : said + ' · ' + Math.min(99, Math.round(dl.pct)) + '%';
   }
 
   /* What the first of a show's seasons on its way is doing, or '' where none is. */

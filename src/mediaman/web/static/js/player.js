@@ -1007,6 +1007,7 @@
     /* A message is no hand-over: the name goes at once, not by a fade over the text. */
     root.classList.remove('is-intro', 'is-intro-out');
     setLoading(false);
+    hideWait();
     els.messageText.textContent = text;
     els.retry.hidden = !again || !!card;
     els.messageLine.hidden = !card;
@@ -1116,6 +1117,7 @@
     if (els.message.contains(document.activeElement)) focusControls();
     leave(els.message);
     showPlayState();
+    showWait();
   }
 
   /* ---- a lost connection ----------------------------------------------- */
@@ -2075,26 +2077,35 @@
     setLoading(false);
     showPlayState();
     waitsForPress = true;
+    showWait();
+  }
+  /* A card stands alone while it shows; one that goes by itself gives the ask for a press back. */
+  function showWait() {
+    if (!waitsForPress || shown(els.message)) return;
     startBtn.hidden = false;
     sayPress();
   }
+  function hideWait() {
+    if (!waitsForPress) return;
+    startBtn.hidden = true;
+    if (pressNote) window.UIFeedback.dismiss(pressNote);
+    pressNote = null;
+  }
   /* Where it would carry on from, said again as that moves; a note gone meanwhile comes back. */
   function sayPress() {
-    if (!waitsForPress || !window.UIFeedback) return;
+    if (!waitsForPress || shown(els.message) || !window.UIFeedback) return;
     var at = position();
     var text = at >= 1 ? 'Press Play to carry on from ' + fmt(at) + '.' : 'Press Play to start.';
     if (pressNote && pressNote.isConnected && !pressNote.classList.contains('is-leaving')) {
       if (pressNote.textContent !== text) pressNote.textContent = text;
       return;
     }
-    pressNote = window.UIFeedback.toast(text, { variant: 'info', duration: UNTIL_PRESSED });
+    pressNote = window.UIFeedback.toast(text, { variant: 'info', duration: UNTIL_PRESSED, stay: true });
   }
   onVideo('seeked', sayPress);
   onVideo('play', function () {
+    hideWait();
     waitsForPress = false;
-    startBtn.hidden = true;
-    if (pressNote) window.UIFeedback.dismiss(pressNote);
-    pressNote = null;
   });
 
   /* Try again after an error. */

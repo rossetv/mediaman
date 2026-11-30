@@ -966,6 +966,7 @@
   /* The badge on the card is newer than the reply when this page queued the title. */
   function stateOf(p) {
     var dl = p.data.download;
+    if (dl.state === 'downloading' && dl.pct >= 100) return 'Importing';
     if (dl.state === 'downloading') return 'Downloading' + (typeof dl.pct === 'number' ? ' ' + dl.pct + '%' : '');
     // Of a show partly there, whose card says Ready to watch too, the rest may be there to download.
     if (dl.state === 'in_library' || (dl.state !== 'partial' && posterOf(p.link).querySelector('.watch-badge--in'))) return 'Ready to watch';

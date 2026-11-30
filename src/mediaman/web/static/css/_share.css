@@ -107,7 +107,7 @@
 .share-act .btn--primary { min-width: 168px; padding-inline: 26px; font-size: 16px; font-weight: 600; }
 .share-stack { display: flex; flex-direction: column; gap: 14px; align-items: flex-start; }
 .share-stack--wide { gap: 22px; }
-.share-say { max-width: 56ch; font-size: 14px; line-height: 1.5; color: var(--t2); }
+.share-say { max-width: 56ch; font-size: 14px; line-height: 1.5; color: var(--t2); text-wrap: pretty; }
 .share-say b { color: var(--t1); font-weight: 600; }
 .share-say .ico { margin-right: 6px; color: var(--t2); }
 .share-say--big { font-size: 17px; color: var(--t1); }
