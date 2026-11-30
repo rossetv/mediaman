@@ -6,6 +6,7 @@ import logging
 import sqlite3
 import threading
 import time
+from concurrent.futures import Future
 from urllib.parse import urljoin, urlsplit
 
 import defusedxml.ElementTree as ET
@@ -15,6 +16,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from mediaman.config import Config
+from mediaman.core.time import now_utc
 from mediaman.db import get_db
 from mediaman.main import create_app
 from mediaman.services.cast import tickets
@@ -48,10 +50,12 @@ from mediaman.web.auth.session_store import (
 from mediaman.web.auth.session_store._writes import _cleanup_expired_with_commit
 from mediaman.web.middleware import viewer_guard
 from mediaman.web.repository import track_choices
+from mediaman.web.repository.watch_progress import save_progress
 from mediaman.web.routes import auth as auth_routes
 from mediaman.web.routes import cast
 from mediaman.web.routes.auth import router as auth_router
 from mediaman.web.routes.watch import stream_api
+from mediaman.web.routes.watch.stream_api import save_tv_place
 
 PLEX_URL = "http://plex-lan.example.test:32400"
 TOKEN = "tok-Cq52-only-in-tests"
@@ -91,6 +95,7 @@ class FakePlex:
         self.knows_tracks = True
         self.subtitle_decision = "burn"
         self.reads_fail = False
+        self.playlist = PLAYLIST
         self.refusal = ""
         self.on_start = lambda: None
         #: What the decision says of the video: "copy", "transcode", or nothing of it.
@@ -118,8 +123,8 @@ class FakePlex:
                 200, f"#EXTM3U\nsession/{params['session']}/base/index.m3u8".encode()
             )
         if path.endswith("/base/index.m3u8"):
-            return FakeResponse(500 if self.reads_fail else 200, PLAYLIST.encode())
-        if path.endswith("/base/00000.ts"):
+            return FakeResponse(500 if self.reads_fail else 200, self.playlist.encode())
+        if path.endswith(".ts") and "/base/" in path:
             return FakeResponse(500 if self.reads_fail else 200, b"video bytes")
         return FakeResponse(200, b"<MediaContainer/>")
 
@@ -147,7 +152,9 @@ def plex(monkeypatch, clock) -> FakePlex:
         "resolve_safe_outbound_url",
         lambda url, **kwargs: (True, "plex-lan.example.test", ("203.0.113.5",)),
     )
-    manager = StreamManager(lambda: (PLEX_URL, TOKEN), session=fake, clock=clock)
+    manager = StreamManager(
+        lambda: (PLEX_URL, TOKEN), session=fake, clock=clock, place_saver=save_tv_place
+    )
     monkeypatch.setattr(plex_stream, "_manager", manager)
     monkeypatch.setattr(tickets, "_store", TicketStore(clock=clock))
     monkeypatch.setattr(plex_stream, "SEGMENT_RETRY_SECONDS", 0)
@@ -286,26 +293,59 @@ def test_a_slow_plex_naming_the_previous_episode_does_not_stretch_the_ask_past_i
     assert body["url"]
 
 
+def test_the_previous_episode_is_asked_for_while_the_stream_starts(alice, plex, monkeypatch):
+    asked = threading.Event()
+    monkeypatch.setattr(cast, "previous_of", lambda plex, item: asked.set() or {"title": "x"})
+    seen_at_start = []
+    plex.on_start = lambda: seen_at_start.append(asked.wait(2))
+    assert _cast(alice)["previous"] == {"title": "x"}
+    assert seen_at_start == [True]
+
+
+@pytest.mark.parametrize("refused", ["track", "plex"])
+def test_a_start_refused_early_cancels_its_previous_episode_lookup(
+    alice, plex, monkeypatch, refused
+):
+    queued: list[Future] = []
+
+    class Lookups:
+        def submit(self, *args):
+            queued.append(Future())
+            return queued[-1]
+
+    monkeypatch.setattr(cast, "_lookups", Lookups())
+    if refused == "plex":
+        plex.knows_tracks = False
+        resp = _start(alice, audio="22")
+    else:
+        resp = _start(alice, subtitle="999")
+
+    assert resp.status_code == 409
+    assert [asked.cancelled() for asked in queued] == [True]
+
+
 def test_repeated_slow_previous_episode_lookups_do_not_pile_up_threads(monkeypatch):
     held = threading.Event()
     monkeypatch.setattr(cast, "previous_of", lambda plex, item: held.wait(30) or None)
     before = threading.active_count()
     try:
         for _ in range(12):
-            assert cast._previous_within(None, "item", 0.01) is None
+            asked = cast._lookups.submit(cast.previous_of, None, "item")
+            assert cast._previous_within(asked, 0.01) is None
         assert threading.active_count() - before <= 2
     finally:
         held.set()
 
 
-def test_the_previous_episode_is_not_asked_for_once_the_deadline_is_spent(monkeypatch):
-    asked = []
-    monkeypatch.setattr(
-        cast, "previous_of", lambda plex, item: asked.append(item) or {"title": "x"}
-    )
-    assert cast._previous_within(None, "item", 0) is None
-    assert asked == []
-    assert cast._previous_within(None, "item", 5) == {"title": "x"}
+def test_the_previous_episode_is_not_waited_for_once_the_deadline_is_spent(monkeypatch):
+    held = threading.Event()
+    asked = cast._lookups.submit(held.wait, 30)
+    try:
+        began = time.monotonic()
+        assert cast._previous_within(asked, -1) is None
+        assert time.monotonic() - began < 1
+    finally:
+        held.set()
 
 
 def test_a_segment_may_be_kept_by_the_tv_alone_and_not_by_a_proxy(alice, tv):
@@ -429,6 +469,174 @@ def test_a_cast_lost_in_a_restart_or_to_the_reaper_is_only_gone(alice, clock, mo
         resp = _progress(alice, stream_id)
         assert (resp.status_code, resp.json()["error"]) == (410, "gone")
         assert "reason" not in resp.json()
+
+
+def _quiet_phone(alice, tv, conn, clock, plex, wall_s: float, segment: int):
+    """The row of a cast of the 6000 second film whose phone saved 5 seconds in and went
+    quiet; *wall_s* later its TV read *segment*, of ten seconds each, and it was reaped."""
+    plex.playlist = (
+        "#EXTM3U\n#EXT-X-TARGETDURATION:10\n"
+        + "".join(f"#EXTINF:10.0,\n{n:05d}.ts\n" for n in range(600))
+        + "#EXT-X-ENDLIST\n"
+    )
+    started = _cast(alice)
+    _progress(alice, started["stream_id"])
+    clock.now += wall_s
+    url = started["url"].replace("index.m3u8", f"seg/{segment:05d}.ts")
+    assert tv.get(url).status_code == 200
+    _reaped(alice, conn, clock, started)
+    return conn.execute(
+        "SELECT position_s, watched, credited_at FROM watch_progress WHERE rating_key = '101'"
+    ).fetchone()
+
+
+@pytest.mark.parametrize(
+    ("wall_s", "place"),
+    [
+        # The read starts 1000 seconds in, and the TV may hold 30 of them ahead.
+        (2000, 970.0),
+        # Saved at 5, ten minutes before.
+        (600, 605.0),
+    ],
+)
+def test_a_cast_whose_phone_went_quiet_keeps_a_place_short_of_what_the_tv_read(
+    alice, tv, conn, clock, plex, wall_s, place
+):
+    row = _quiet_phone(alice, tv, conn, clock, plex, wall_s, 100)
+
+    assert row["position_s"] == place
+
+
+def test_a_cast_whose_tv_never_read_the_end_is_neither_watched_nor_counted_as_a_play(
+    alice, tv, conn, clock, plex
+):
+    row = _quiet_phone(alice, tv, conn, clock, plex, 6000, 590)
+
+    assert (row["watched"], row["credited_at"]) == (0, None)
+    assert row["position_s"] < 0.9 * 6000
+
+
+def test_a_cast_whose_tv_read_the_last_segment_is_watched(alice, tv, conn, clock, plex):
+    row = _quiet_phone(alice, tv, conn, clock, plex, 6000, 599)
+
+    assert row["watched"] == 1
+    assert row["credited_at"] is not None
+
+
+def _unsaved_cast(
+    alice,
+    tv,
+    conn,
+    clock,
+    plex,
+    stored_s: float | None,
+    segment: int,
+    wall_s: float = 60,
+    *,
+    marked: bool = False,
+):
+    """The row of a cast of the 6000 second film, whose credits begin at 5000, stored at
+    *stored_s* before, and *marked* watched, that no page saved; *wall_s* in its TV read
+    *segment*, of ten seconds each, and it was reaped."""
+    if stored_s is not None:
+        save_progress(
+            conn,
+            username="alice",
+            rating_key="101",
+            media_item_id=None,
+            show_rating_key=None,
+            position_s=stored_s,
+            duration_s=6000,
+            played_s=0,
+            now=now_utc(),
+        )
+    if marked:
+        conn.execute("UPDATE watch_progress SET watched = 1")
+        conn.commit()
+    plex.playlist = (
+        "#EXTM3U\n#EXT-X-TARGETDURATION:10\n"
+        + "".join(f"#EXTINF:10.0,\n{n:05d}.ts\n" for n in range(600))
+        + "#EXT-X-ENDLIST\n"
+    )
+    started = _cast(alice)
+    clock.now += wall_s
+    url = started["url"].replace("index.m3u8", f"seg/{segment:05d}.ts")
+    assert tv.get(url).status_code == 200
+    _reaped(alice, conn, clock, started)
+    return conn.execute(
+        "SELECT position_s, watched, credited_at FROM watch_progress WHERE rating_key = '101'"
+    ).fetchone()
+
+
+@pytest.mark.parametrize("stored_s", [None, 1000.0])
+def test_a_cast_no_page_saved_keeps_no_place_past_where_it_began_and_the_time_since(
+    alice, tv, conn, clock, plex, stored_s
+):
+    row = _unsaved_cast(alice, tv, conn, clock, plex, stored_s, 599)
+
+    assert row["watched"] == 0
+    assert row["position_s"] <= (stored_s or 0.0) + 60
+
+
+def test_a_cast_no_page_saved_resumed_near_the_end_is_watched_once_its_tv_reads_the_end(
+    alice, tv, conn, clock, plex
+):
+    row = _unsaved_cast(alice, tv, conn, clock, plex, 5900.0, 599)
+
+    assert row["watched"] == 1
+
+
+def test_a_cast_no_page_saved_never_moves_a_watched_place_back(alice, tv, conn, clock, plex):
+    row = _unsaved_cast(alice, tv, conn, clock, plex, 5900.0, 590)
+
+    assert (row["position_s"], row["watched"]) == (5900.0, 1)
+
+
+@pytest.mark.parametrize(
+    ("stored_s", "segment", "wall_s"), [(0, 1, 60), (0, 560, 6000), (3000, 540, 2600)]
+)
+def test_a_cast_no_page_saved_leaves_a_title_marked_watched_watched(
+    alice, tv, conn, clock, plex, stored_s, segment, wall_s
+):
+    row = _unsaved_cast(alice, tv, conn, clock, plex, stored_s, segment, wall_s, marked=True)
+
+    assert row["watched"] == 1
+
+
+def test_a_cast_no_page_saved_of_a_title_marked_watched_that_reads_the_end_saves_it(
+    alice, tv, conn, clock, plex
+):
+    row = _unsaved_cast(alice, tv, conn, clock, plex, 0, 599, 6000, marked=True)
+
+    assert (row["position_s"], row["watched"]) == (5960.0, 1)
+
+
+@pytest.mark.parametrize(
+    ("stored_s", "wall_s"),
+    [
+        # Short of the mark where the stream stopped for a restart, and played through.
+        (2990, 2955),
+        (4999, 455),
+        (4900, 1040),
+        # An ending watched again.
+        (4000, 1900),
+    ],
+)
+def test_a_cast_no_page_saved_resumed_short_of_the_mark_is_watched_once_its_tv_reads_the_end(
+    alice, tv, conn, clock, plex, stored_s, wall_s
+):
+    row = _unsaved_cast(alice, tv, conn, clock, plex, stored_s, 599, wall_s)
+
+    assert row["watched"] == 1
+    assert row["credited_at"] is not None
+
+
+def test_a_cast_no_page_saved_whose_tv_read_only_the_end_is_not_counted_as_a_play(
+    alice, tv, conn, clock, plex
+):
+    row = _unsaved_cast(alice, tv, conn, clock, plex, None, 599, wall_s=400)
+
+    assert (row["watched"], row["credited_at"]) == (0, None)
 
 
 def test_starting_needs_a_session_and_is_not_open_to_other_origins(alice, tv):
@@ -1225,7 +1433,9 @@ def kept(monkeypatch, clock):
 def _restart(monkeypatch, clock) -> FakePlex:
     """A new run of mediaman on the same database, as after a kill: nothing held in memory."""
     fake = FakePlex()
-    manager = StreamManager(lambda: (PLEX_URL, TOKEN), session=fake, clock=clock)
+    manager = StreamManager(
+        lambda: (PLEX_URL, TOKEN), session=fake, clock=clock, place_saver=save_tv_place
+    )
     monkeypatch.setattr(plex_stream, "_manager", manager)
     monkeypatch.setattr(tickets, "_store", TicketStore(clock=clock, db=get_db))
     return fake
@@ -1252,6 +1462,19 @@ def test_a_cast_goes_on_after_a_restart_with_the_same_title_quality_and_tracks(
     assert (params["subtitles"], params["videoResolution"]) == ("burn", "1280x720")
     assert "X-Plex-Client-Profile-Extra" in params
     assert _ticket(url) not in "\n".join(conn.iterdump())
+
+
+def test_an_airplay_tv_goes_on_after_a_restart_with_the_players_title_and_quality(
+    alice, tv, clock, kept, monkeypatch
+):
+    url = _watch(alice, airplay=True, quality="medium")["airplay"]
+    assert tv.get(_segment_url(url)).status_code == 200
+    again = _restart(monkeypatch, clock)
+    for path in (url, _segment_url(url)):
+        assert tv.get(path).status_code == 200, path
+    assert _starts(again) == 1
+    params = again.decision()
+    assert (params["path"], params["videoResolution"]) == ("/library/metadata/101", "1280x720")
 
 
 def test_a_cast_that_goes_on_after_a_restart_reduces_loud_sounds_as_its_person_now_asks(
