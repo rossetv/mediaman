@@ -85,6 +85,29 @@ def test_an_admin_is_told_who_asked_for_each_download_and_which_are_their_own(ap
     ]
 
 
+def test_each_download_s_poster_is_also_given_at_the_size_the_list_draws_it(app_factory, conn):
+    def with_posters(*args, **kwargs):
+        payload = _payload(*args, **kwargs)
+        payload["hero"]["poster_url"] = "/p1.jpg"
+        return payload
+
+    client = _client(app_factory, conn, "alex")
+    with (
+        patch("mediaman.web.routes.downloads.build_downloads_response", side_effect=with_posters),
+        patch(
+            "mediaman.web.routes.downloads.title_art",
+            return_value={"poster_url": "/api/poster/900"},
+        ),
+        patch("mediaman.web.routes.downloads.library_title", return_value="movie-900"),
+    ):
+        body = client.get("/api/downloads").json()
+    assert [i["small_poster_url"] for i in _every(body)] == [
+        "/api/watch/img/tmdb/w185/p1.jpg",
+        "/api/poster/900?w=100",
+        "/api/poster/900?w=100",
+    ]
+
+
 def test_a_viewer_is_told_only_of_their_own_and_never_who_else_asked(app_factory, conn):
     body = _downloads(app_factory, conn, "sam")
     assert [(i["title"], i["mine"]) for i in _every(body)] == [("T radarr:A#1", True)]

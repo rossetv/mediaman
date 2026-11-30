@@ -671,8 +671,8 @@ def test_a_film_not_out_yet_keeps_its_request_open(services, viewer, conn):
     assert open_requests == 1
 
 
-def test_a_library_poster_in_the_strip_is_asked_at_its_largest_drawing(services, viewer, conn):
-    # The Downloading page draws the strip's poster as a whole card, up to 170 CSS px wide.
+def _held_harbour(services, viewer, conn) -> dict:
+    """The strip's item of a film the library holds, with no picture from Radarr."""
     insert_media_item(conn, id="900", title="Dry Harbour", media_type="movie")
     conn.execute("UPDATE media_items SET tmdb_id = 12")
     conn.execute(
@@ -681,4 +681,25 @@ def test_a_library_poster_in_the_strip_is_asked_at_its_largest_drawing(services,
     conn.commit()
     _queue(services, [_movie(12, "Dry Harbour", images=[])])
     (harbour,) = _get(viewer).json()["items"]
-    assert harbour["poster_url"] == "/api/poster/900?w=360"
+    return harbour
+
+
+def test_a_library_poster_in_the_strip_is_asked_at_its_largest_drawing(services, viewer, conn):
+    # The Downloading page draws the strip's poster as a whole card, up to 170 CSS px wide.
+    assert _held_harbour(services, viewer, conn)["poster_url"] == "/api/poster/900?w=360"
+
+
+def test_a_library_poster_in_the_strip_is_also_given_at_its_smallest_drawings(
+    services, viewer, conn
+):
+    # The top bar's list and the Downloading row draw it 36 to 52 CSS px wide.
+    assert _held_harbour(services, viewer, conn)["small_poster_url"] == "/api/poster/900?w=100"
+
+
+def test_a_library_backdrop_in_the_strip_is_asked_at_the_narrower_width(services, viewer, conn):
+    assert _held_harbour(services, viewer, conn)["art_url"] == "/api/poster/900?kind=art&w=1280"
+
+
+def test_a_tmdb_poster_in_the_strip_is_also_given_at_its_smallest_drawings(services, viewer):
+    items = {i["title"]: i for i in _get(viewer).json()["items"]}
+    assert items["Ember Coast"]["small_poster_url"] == "/api/watch/img/tmdb/w185/p11.jpg"
