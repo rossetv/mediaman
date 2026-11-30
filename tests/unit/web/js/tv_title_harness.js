@@ -1,0 +1,139 @@
+// The TV app's title screen (static/js/tv/title.js) in tv_harness.js's fake TV: a title that has
+// come into the library, the Keep of a show's seasons, a season that fails to load and a title
+// mediaman cannot read. Usage: node --expose-internals tv_title_harness.js <scenario> [arg]
+'use strict';
+const { tv, ready, SCREENS, OK } = require('./tv_harness');
+
+const DOWN = 40;
+
+const MOVIE = (more) => ({
+  ok: true, ref: 'movie-101', kind: 'movie', in_library: true, library_ref: 'movie-101', title: 'Glass Orchard', year: 2024,
+  runtime_min: 126, genres: ['Drama'], ratings: {}, play: { label: 'Resume', href: '/watch/play/101?resume=1', minutes_left: 42 },
+  leaving: null, leaving_seasons: [], keep_allowed: false, seasons: [], more_seasons: [], episodes: [], seasons_request: null, download: null,
+  cast: [{ person_id: 7, name: 'Ana Lund', character: 'June' }],
+  ...more,
+});
+const EPISODE = (n) => ({ number: n, title: 'Episode ' + n, minutes: 50, thumb_url: null, key: 'e' + n, state: 'none', watched: false });
+const SEASON = (n, selected) => ({ number: n, name: 'Season ' + n, episode_count: 2, key: 's' + n, selected, watched: false, in_library: true, status: 'held', askable: false });
+const SHOW = (more) => MOVIE({
+  ref: 'show-5', kind: 'show', library_ref: 'show-5', title: 'Severed', season_count: 2, play: { label: 'Play S1 E2', href: '/watch/play/e2' },
+  seasons: [SEASON(1, true), SEASON(2, false)], episodes: [EPISODE(1), EPISODE(2)],
+  ...more,
+});
+
+// The title `ref` opened over Home, with `answers` as the server's.
+async function titled(ref, answers) {
+  const t = tv({ kept: 'tok', app: { script: SCREENS } });
+  t.answers.poll = () => ready({ play: null });
+  t.answers['app/home'] = { rows: [] };
+  Object.assign(t.answers, answers);
+  t.run();
+  await t.step(50);
+  t.win.TV.screen.push('title', { ref });
+  await t.step(400);
+  const doc = t.appDoc;
+  const screen = () => doc.querySelectorAll('.tv-scr').filter((n) => !/is-out/.test(n.className)).pop();
+  const all = (sel) => screen().querySelectorAll(sel).concat(doc.getElementById('tvx').querySelectorAll(sel));
+  t.labels = (sel = '.tvt-btns .tvt-btn') => all(sel).map((b) => b.textContent);
+  // Presses what says `text`, where there is one.
+  t.hit = (text, sel = '[data-f]') => all(sel).filter((n) => n.textContent.indexOf(text) >= 0).slice(0, 1).forEach((n) => n.click());
+  t.note = () => doc.querySelector('.tvt-note').textContent;
+  t.toast = () => doc.getElementById('tvx-toast').textContent;
+  // What has the focus, and whether it is on the screen at all.
+  t.focus = () => {
+    const f = t.win.TV.focus.current();
+    return { text: f && f.textContent, shown: Boolean(f && screen().contains(f)) };
+  };
+  return t;
+}
+
+const SCENARIOS = {
+  // A title opened by its TMDB ref that has since come into the library opens as the library's.
+  async arrived(kind) {
+    const show = kind === 'show';
+    const from = show ? 'tmdb-tv-55' : 'tmdb-movie-77', to = show ? 'show-5' : 'movie-101';
+    const held = show ? SHOW() : MOVIE();
+    const t = await titled(from, {
+      [`app/title/${from}`]: { ...held, ref: from, library_ref: to, play: null, seasons: show ? [{ ...SEASON(1, false), key: null }] : [] },
+      [`app/title/${to}`]: held,
+      [`app/title/${to}/season/2`]: { ok: true, episodes: [EPISODE(1)] },
+    });
+    const out = { buttons: t.labels(), focus: t.focus(), tabs: t.labels('.tvt-tab') };
+    if (out.tabs.length) {
+      t.hit('Season 2', '.tvt-tab');
+      await t.step(50);
+    }
+    t.fireWin('pagehide');
+    out.asked = t.sent.map((c) => c.path).filter((p) => p.indexOf('app/title') === 0);
+    out.kept = JSON.parse(t.store['mm-tv-route']).route.pop().args.ref;
+    out.errors = t.errors;
+    return out;
+  },
+  // A show whose second season, on screen, and first are leaving: Keep and its note are of the one
+  // on screen; a second press while the first is asked sends nothing more.
+  async keepSeason() {
+    const shown = SHOW({
+      keep_allowed: true, seasons: [SEASON(1, false), SEASON(2, true)],
+      leaving_seasons: [{ season: 1, days: 5, keep_id: 'k1' }, { season: 2, days: 2, keep_id: 'k2' }],
+    });
+    const t = await titled('show-5', {
+      'app/title/show-5': shown,
+      'app/title/show-5/season/1': { ok: true, episodes: [EPISODE(1)] },
+      'app/keep': [200, { ok: true, undo: true }, null, 3000],
+      'app/unkeep': [200, { ok: true }, null, 3000],
+    });
+    const out = { before: { note: t.note(), buttons: t.labels() } };
+    for (let i = 0; i < 2; i++) {
+      t.hit('Keep season 2');
+      await t.step(400);
+      t.hit('30 days', '.tvx-btn');
+      await t.step(400);
+    }
+    await t.step(3000);
+    out.kept = { note: t.note(), buttons: t.labels(), said: t.toast() };
+    t.hit('Season 1', '.tvt-tab');
+    await t.step(50);
+    out.other = { note: t.note(), buttons: t.labels() };
+    t.hit('Undo keep');
+    t.hit('Undo keep');
+    await t.step(3500);
+    out.undone = { said: t.toast(), buttons: t.labels() };
+    out.keeps = t.paths('app/keep').map((c) => c.body);
+    out.unkeeps = t.paths('app/unkeep').length;
+    out.errors = t.errors;
+    return out;
+  },
+  // A season that fails to load offers Try again in its row; pressed, it asks again.
+  async seasonFails() {
+    const t = await titled('show-5', {
+      'app/title/show-5': SHOW(),
+      'app/title/show-5/season/2': [502, { ok: false, error: 'plex_unreachable' }],
+    });
+    // The focus rests on the tab, as the remote leaves it.
+    t.win.TV.focus.to(t.appDoc.querySelectorAll('.tvt-tab')[1]);
+    await t.step(400);
+    const eps = () => t.appDoc.querySelector('.is-eps .tvt-track');
+    const out = { failed: { said: eps().textContent, focus: t.focus() } };
+    t.key(DOWN);
+    await t.step(50);
+    out.down = t.focus();
+    t.answers['app/title/show-5/season/2'] = [200, { ok: true, episodes: [EPISODE(1), EPISODE(2)] }, null, 500];
+    t.key(OK);
+    await t.step(50);
+    out.asking = { said: eps().textContent, focus: t.focus() };
+    await t.step(600);
+    out.loaded = t.labels('.is-eps .tvt-card .tvt-cap');
+    out.asked = t.paths('app/title/show-5/season/2').length;
+    out.errors = t.errors;
+    return out;
+  },
+  // What a title that mediaman cannot read says: `how` is the status and error answered.
+  async troubled(how) {
+    const [status, error] = how.split(':');
+    const t = await titled('movie-101', { 'app/title/movie-101': [Number(status), { ok: false, error }] });
+    return { said: t.appDoc.querySelector('.tvt-fail p').textContent, focus: t.focus() };
+  },
+};
+
+SCENARIOS[process.argv[2]](process.argv[3]).then((out) => process.stdout.write(JSON.stringify(out)),
+  (e) => { console.error(e); process.exit(1); });
