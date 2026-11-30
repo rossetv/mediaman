@@ -1573,6 +1573,11 @@
           takeMarks(data);
           if (aimS !== null) land();
           airplayUrl = data.airplay || null;
+          /* An AirPlay TV chosen while it started shows nothing drawn here. */
+          if (drawn && body.text_subtitles && local.webkitCurrentPlaybackTargetIsWireless) {
+            restartStream(true, pendingStart);
+            return;
+          }
           attach(data.playlist, pendingStart);
         })
         .catch(function (err) {
