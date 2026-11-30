@@ -120,6 +120,19 @@ def test_the_tv_reads_where_the_swap_is_without_pressing(tv, home, arr, conn, st
     assert started == ["401"]
 
 
+def test_the_tv_is_told_a_done_swap_of_a_title_at_the_most_replacements_is_spent(
+    tv, home, arr, conn, started
+):
+    tv.post("app/another-copy/401", {})
+    conn.execute("UPDATE title_swaps SET step = 'done', done_count = ?", (swap.MOST_REPLACEMENTS,))
+    conn.commit()
+
+    assert tv.get("app/another-copy/401").json()["spent"] is True
+    conn.execute("UPDATE title_swaps SET done_count = 1")
+    conn.commit()
+    assert "spent" not in tv.get("app/another-copy/401").json()
+
+
 def test_a_tv_with_nobody_chosen_or_no_pairing_reads_nothing(tv, home, arr, conn):
     conn.execute("UPDATE tvs SET viewer_id = NULL")
     conn.commit()

@@ -335,6 +335,21 @@ def shown(conn: sqlite3.Connection, swap: Swap) -> Swap:
     return _ahead(swap, _others(conn, swap)) or swap
 
 
+def told(conn: sqlite3.Connection, swap: Swap) -> dict[str, object]:
+    """What a person is told of the swap *swap*, as ``shown`` gives it, before any press: its
+    state, and where the file has had the most replacements and none is under way, that it is at the
+    limit. A swap that is done stays ``done``, as the one just finished is, with ``spent`` set:
+    only the reader knows whether that done is new or the copy that did not play."""
+    said = state(swap)
+    if swap.step in (*UNDER_WAY, "limit"):
+        return said
+    if swap.done_count + sum(o.done_count for o in _others(conn, swap)) < MOST_REPLACEMENTS:
+        return said
+    if swap.step == "done":
+        return {**said, "spent": True}
+    return {**said, "step": "limit", "reason": _SAYS["limit"]}
+
+
 def _stop(conn: sqlite3.Connection, client: ArrClient | None, swap: Swap) -> Swap | None:
     """Where the swaps sharing the file stop this one now: done where one of them replaced the
     file since this one was pressed, at the limit once the file has had the most replacements,
