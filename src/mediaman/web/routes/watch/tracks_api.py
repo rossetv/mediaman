@@ -23,6 +23,7 @@ from mediaman.services.cast.tracks import (
     Track,
     normalise_language,
 )
+from mediaman.services.media_meta import plex_stream
 from mediaman.services.media_meta.plex_watch import PlexError, PlexItem, is_in_libraries
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.middleware import get_current_user
@@ -151,6 +152,7 @@ def _answer(
                 "audio_lang": defaults.audio_lang,
                 "subtitle_lang": defaults.subtitle_lang,
                 "reduce_loud": track_choices.reduces_loud(conn, username),
+                "loud_available": plex_stream.loud_available(),
                 "auto_skip": track_choices.skips_on_tv(conn, username),
             },
         }
@@ -274,6 +276,7 @@ def _defaults_answer(conn: sqlite3.Connection, username: str, defaults: Defaults
             "subtitle_lang": defaults.subtitle_lang,
             "auto_skip": track_choices.skips_on_tv(conn, username),
             "reduce_loud": track_choices.reduces_loud(conn, username),
+            "loud_available": plex_stream.loud_available(),
             "languages": [
                 {"code": code, "name": name, "native": NATIVE_NAMES[code]}
                 for code, name in LANGUAGES.items()

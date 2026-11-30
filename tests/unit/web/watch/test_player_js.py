@@ -3839,7 +3839,7 @@ def test_subtitles_added_at_the_end_of_a_long_list_are_scrolled_into_sight(marku
     assert out == {"added": 380, "redrawn": 1, "later": 380}
 
 
-LOUD_BROKEN = "Reduce loud sounds isn’t working right now. The sound plays as it comes."
+LOUD_BROKEN = "Reduce loud sounds isn’t working on this video. The sound plays as normal."
 
 
 def test_reduce_loud_sounds_is_kept_then_starts_the_stream_again_where_it_is(markup):
