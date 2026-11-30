@@ -657,7 +657,7 @@
         v.classList.add('lp-short');
         var busy = err && err.status === 429;
         var e = emptyBox('i-triangle-exclamation', busy ? 'Too many searches just now' : 'Couldn’t search for ' + en(code) + ' subtitles',
-          busy ? 'Wait a minute, then look again.' : 'Plex didn’t manage the search this time. Nothing was added; try again in a moment.',
+          busy ? MM.api.messageOf(err, 'Wait a minute, then look again.') : 'Plex didn’t manage the search this time. Nothing was added; try again in a moment.',
           [['Try again', search, true], ['Back', function () { ctx.back(); }]], 'lp-empty--error');
         e.setAttribute('role', 'alert');
         v.appendChild(e);
@@ -916,7 +916,7 @@
         var line = 'Nothing was asked for and nothing changed. It may be busy; try again in a moment.';
         if (code2 === 'not_in_arr') { title = 'This ' + thing() + ' isn’t in ' + service; line = 'A copy can only be found for what ' + service + ' has.'; }
         else if (code2 === 'not_set_up') { title = service + ' isn’t set up'; line = 'Ask whoever runs mediaman to connect it in Settings.'; }
-        else if (err && err.status === 429) { title = 'Too many searches just now'; line = 'Each one asks every indexer. Wait a minute, then look again.'; }
+        else if (err && err.status === 429) { title = 'Too many searches just now'; line = MM.api.messageOf(err, 'Each one asks every indexer. Wait a minute, then look again.'); }
         var e = emptyBox('i-triangle-exclamation', title, line,
           [['Try again', function () { ctx.settle(search); }, true], ['Back', function () { ctx.back(); }]], 'lp-empty--error');
         e.setAttribute('role', 'alert');

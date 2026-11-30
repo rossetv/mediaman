@@ -25,6 +25,7 @@ from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.scheduled_actions import resolve_keep_decision
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.middleware import get_current_admin
+from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.models import ACTION_PROTECTED_FOREVER, VALID_KEEP_DURATIONS
 from mediaman.web.repository.kept import (
     KeepRow,
@@ -278,7 +279,7 @@ def api_keep_show(
         return respond_err(
             "too_many_requests",
             status=429,
-            message="Too many show-keep requests; try again shortly.",
+            message=refusal(_KEEP_SHOW_LIMITER, admin),
         )
 
     conn = get_db()
@@ -366,7 +367,7 @@ def api_remove_show_keep(
         return respond_err(
             "too_many_requests",
             status=429,
-            message="Too many remove-show-keep requests; try again shortly.",
+            message=refusal(_REMOVE_SHOW_KEEP_LIMITER, admin),
         )
     read = body.read if body else None
     drops = body.drops if body else None

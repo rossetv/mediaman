@@ -97,7 +97,7 @@ function load() {
   input.select = () => {};
   input.value = '';
   doc.getElementById('watch-results').hidden = true;
-  ['../core/dom.js', '../modal-a11y.js', 'core.js', 'address.js', 'keep.js', 'search.js', 'ask.js', 'explore.js']
+  ['../core/dom.js', '../modal-a11y.js', '../downloading.js', 'core.js', 'address.js', 'keep.js', 'search.js', 'ask.js', 'explore.js']
     .forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   ctx.MMWatch.grid = { list: (host) => ({ tail: host.appendChild(doc.createElement('div')), set() {}, busy() {}, stop() {} }) };
   ctx.MMWatch.search.init();

@@ -73,7 +73,7 @@
   /* [what stands out, the rest] */
   function says(item) {
     if (item.state === 'ready') return ['', item.line || 'Ready to watch'];
-    if (item.state === 'almost_ready') return item.line ? ['', item.line] : ['Almost ready', ''];
+    if (window.MM.downloading.importing(item.state, item.percent)) return item.line ? ['', item.line] : ['Importing', ''];
     /* What Radarr or Sonarr says is wrong is told to an admin alone. */
     // One mediaman stopped replacing says so alone: the reason is in the grid's menu.
     if (item.state === 'needs_attention' && !item.fixing && item.line) return [item.line, ''];

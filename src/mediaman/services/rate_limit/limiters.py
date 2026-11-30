@@ -169,6 +169,16 @@ class RateLimiter:
                 free_at = max(free_at, day_log[0] + _ONE_DAY_SECONDS)
             return max(1, math.ceil(free_at - now))
 
+    def day_spent(self, key: str) -> bool:
+        """Whether the daily cap, not the window, is what refuses *key*."""
+        bucket = self._bucket(key)
+        with self._lock:
+            day_log = self._daily.get(bucket)
+            if self._max_per_day <= 0 or not day_log:
+                return False
+            cutoff = time.monotonic() - _ONE_DAY_SECONDS
+            return sum(1 for at in day_log if at >= cutoff) >= self._max_per_day
+
     def _maybe_prune(self, now: float) -> None:
         """Every so often, drop the keys that have nothing left in their windows."""
         self._calls_since_prune += 1

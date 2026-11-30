@@ -451,6 +451,15 @@ const scenarios = {
     return p.look(set);
   },
 
+  // Refused for too many: the server's own words.
+  async refused() {
+    const p = load();
+    const set = p.R.mount('movie-1');
+    p.press(set, 3);
+    await p.answer({ ok: false, error: 'too_many_requests', message: 'You’ve reached today’s limit. Try again tomorrow.' }, 429);
+    return p.look(set);
+  },
+
   async roles() {
     const p = load();
     const of = (variant) => {

@@ -22,13 +22,14 @@ from mediaman.services.arr.state import (
     SonarrCaches,
     build_radarr_cache,
     build_sonarr_cache,
-    compute_download_state,
+    download_state,
 )
 from mediaman.services.infra import SafeHTTPError
 from mediaman.services.media_meta.omdb import fetch_ratings
 from mediaman.services.media_meta.tmdb import TmdbClient, vote_of, year_of
 from mediaman.services.watch_catalog import tmdb_image_url
 from mediaman.web.auth.middleware import get_current_user
+from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import respond_err
 
 from ._enrichment import (
@@ -218,9 +219,7 @@ def api_detail(
     if media_type not in ("movie", "tv"):
         raise HTTPException(status_code=400, detail="media_type must be 'movie' or 'tv'")
     if not _QUERY_LIMITER.check(admin):
-        return respond_err(
-            "too_many_requests", status=429, message="Too many search requests — slow down"
-        )
+        return respond_err("too_many_requests", status=429, message=refusal(_QUERY_LIMITER, admin))
 
     conn = get_db()
     secret_key = request.app.state.config.secret_key
@@ -232,7 +231,9 @@ def api_detail(
         with watch_catalog.gate.asking(client.token):
             raw_data = client.details(media_type, tmdb_id)
     except watch_catalog.TmdbBusy:
-        return respond_err("too_many_requests", status=429)
+        return respond_err(
+            "too_many_requests", status=429, message="TMDB is busy. Try again in a minute."
+        )
     except watch_catalog.TmdbUnavailable:
         raw_data = None
     if raw_data is None:
@@ -254,7 +255,7 @@ def api_detail(
 
     radarr_cache, sonarr_cache, sonarr_client = _build_arr_caches(conn, secret_key, media_type)
     caches: ArrCaches = {**radarr_cache, **sonarr_cache}
-    state = compute_download_state(media_type, tmdb_id, caches)
+    state, _pct = download_state(media_type, tmdb_id, caches)
 
     out = _build_detail_payload(data, media_type, tmdb_id, ratings, state)
 
