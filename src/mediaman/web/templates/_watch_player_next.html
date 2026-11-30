@@ -1,0 +1,40 @@
+{% from "_components.html" import icon %}
+
+{# The player's controls for the episode that follows. Asked for alone (?next=only), the player
+   fills its slots from this file's own #player. #}
+
+{% macro next_button(next, next_state) -%}
+{% if next %}
+<a class="player-btn" href="{{ next.href }}" data-next-btn data-away-idle aria-label="Next episode: {{ next.label }}" title="Next episode: {{ next.label }}">
+  {{ icon("i-forward-step") }}
+</a>
+{% elif next_state == "pending" %}
+{# Empty, it holds the button's room until the player learns whether one follows. #}
+<span class="player-btn" data-next-wait aria-hidden="true"></span>
+{% endif %}
+{%- endmacro %}
+
+{% macro upnext_card(next, show_href) -%}
+{% if next %}
+{% set next_key = next.href.split("?")[0].split("/")[-1] %}
+{% set show_key = show_href.split("?")[0].split("/")[-1] %}
+<div class="player-card player-upnext" data-upnext role="dialog" aria-label="Next episode" hidden>
+  <img class="player-still" data-still src="/api/watch/thumb/{{ next_key }}?w=1280" data-fallback="/api/poster/{{ show_key }}?kind=art" alt="" hidden>
+  <p class="player-card-title">Next episode<span data-upnext-in> in <span data-countdown>10</span> s</span></p>
+  <p class="player-card-line">{{ next.label }}</p>
+  <div class="player-card-actions">
+    <button type="button" class="player-pill player-pill--primary" data-upnext-cancel>Cancel</button>
+    <button type="button" class="player-pill" data-upnext-play>
+      <span class="player-upnext-fill" data-upnext-fill aria-hidden="true"></span>Play now
+    </button>
+  </div>
+</div>
+{% endif %}
+{%- endmacro %}
+
+{% if next_state is defined %}
+<div id="player" data-next='{{ next|tojson }}' data-next-state="{{ next_state }}">
+  <div data-slot="next">{{ next_button(next, next_state) }}</div>
+  <div data-slot="upnext">{{ upnext_card(next, show_href) }}</div>
+</div>
+{% endif %}
