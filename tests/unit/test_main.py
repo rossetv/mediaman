@@ -109,3 +109,15 @@ def test_a_stop_waits_only_so_long_for_open_responses(data_dir, uvicorn_run, mon
     (call,) = uvicorn_run
     assert call["proxy_headers"] is bool(proxies)
     assert call["timeout_graceful_shutdown"] == 5
+
+
+def test_startup_shortens_the_gil_switch_interval(data_dir, uvicorn_run, monkeypatch):
+    """A thread busy with Python must not hold the GIL for the default 5 ms at a time."""
+    intervals: list[float] = []
+    monkeypatch.setattr(main.sys, "setswitchinterval", intervals.append)
+
+    main.cli_main()
+
+    assert len(uvicorn_run) == 1
+    assert len(intervals) == 1
+    assert intervals[0] < 0.005
