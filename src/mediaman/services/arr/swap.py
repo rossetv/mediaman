@@ -716,6 +716,18 @@ def _ended(conn: sqlite3.Connection, swap: Swap, step: Step, reason: str) -> Swa
     )
 
 
+def _deleted(conn: sqlite3.Connection, swap: Swap) -> bool:
+    """Whether mediaman deleted the title since the press: its old file is not to come back.
+    Plex losing the item is no sign of it, as Plex drops an item whose file the service took
+    away for a copy it did not put in."""
+    row = conn.execute(
+        "SELECT 1 FROM audit_log WHERE media_item_id = ? AND action = 'deleted'"
+        " AND created_at >= ? LIMIT 1",
+        (swap.media_id, swap.pressed_at),
+    ).fetchone()
+    return row is not None
+
+
 def _ours(entry: Mapping[str, Any], swap: Swap) -> bool:
     if swap.service == "radarr":
         return entry.get("movieId") == swap.arr_id
@@ -983,7 +995,9 @@ def _hand_back(conn: sqlite3.Connection, swap: Swap) -> dict[str, Any]:
     back from it: the changes to save, none where it could not be, as the link stays held. A
     swap that took the title's file and could not give it back stays marked so."""
     if swap.safety_link:
-        if not _put_back(conn, swap.safety_link, swap.old_path):
+        if _deleted(conn, swap):
+            _let_go(swap.safety_link)
+        elif not _put_back(conn, swap.safety_link, swap.old_path):
             return {}
         return {"safety_link": None, "sent": None}
     return {"sent": "lost" if swap.sent == "lost" else None}
@@ -992,7 +1006,10 @@ def _hand_back(conn: sqlite3.Connection, swap: Swap) -> dict[str, Any]:
 def _lost(conn: sqlite3.Connection, client: ArrClient, swap: Swap, **changes: Any) -> Swap:
     """The title has no file, the old one taken away for a copy that is not in: it is put back
     from its safety link and the service asked to look again. Where it cannot be, the title is
-    said to have no file, the link is kept, and the swap goes on to get it a copy."""
+    said to have no file, the link is kept, and the swap goes on to get it a copy. A title
+    mediaman deleted meanwhile is left deleted, and the swap ends."""
+    if _deleted(conn, swap):
+        return _ended(conn, swap, "not_in_arr", _REMOVED)
     service = _service_name(swap.service)
     if not _put_back(conn, swap.safety_link, swap.old_path):
         logger.error(
@@ -1085,6 +1102,11 @@ def _replace(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key
     except _ARR_FAILURES:
         free = None
     if free is None or free < size + SPACE_MARGIN:
+        # The old file is in place: its link is let go, so that a deletion meanwhile frees its
+        # room, and made again at the next try.
+        if swap.old_path and os.path.exists(swap.old_path):
+            _let_go(swap.safety_link)
+            return _retry(conn, swap, _NO_ROOM, safety_link=None)
         return _retry(conn, swap, _NO_ROOM)
     if (stopped := _stop(conn, swap)) is not None:
         return stopped
