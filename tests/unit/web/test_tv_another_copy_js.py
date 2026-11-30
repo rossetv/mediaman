@@ -59,3 +59,23 @@ def test_a_tv_with_nobody_chosen_sends_the_person_to_their_phone() -> None:
     assert (
         "on your phone or laptop" in out["says"] and "Get another copy deletes" not in out["says"]
     )
+
+
+def _wait(answer: str):
+    result = run_node(
+        HARNESS, "player", "anotherCopyWait", answer, node_args=("--expose-internals",), timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_a_search_that_takes_a_minute_is_waited_for() -> None:
+    out = _wait("slow")
+    assert "Asking for another copy" in out["minute"]
+    assert "Another copy is on its way" in out["after"]
+
+
+def test_no_answer_at_all_says_the_copy_may_still_be_on_its_way() -> None:
+    out = _wait("never")
+    assert "Asking for another copy" in out["minute"]
+    assert "may still be on its way" in out["after"]
