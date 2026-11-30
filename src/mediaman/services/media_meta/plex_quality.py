@@ -216,6 +216,8 @@ class Decodes:
     hdr: bool = False
     #: Dolby Vision profile 5, which has no HDR10 picture under it.
     dv5: bool = False
+    #: Of a TV: it draws a text subtitle over the picture itself, so that none need be burned in.
+    text_subtitles: bool = False
     #: ``TvCopy.kind`` of the copies that did not play on it.
     failed: frozenset[str] = field(default_factory=frozenset)
 

@@ -23,7 +23,8 @@ const { parse, appDocument } = require('./tv_dom');
 // scripts the page was loaded with; `base`: the address it is told to show.
 // `app`: the TV app's files run too, after tv.js, but for `app.omit`, then `app.script` (a test's own screens).
 // `can`: what canPlayType answers of each type, where it is not 'maybe' of all.
-function tv({ kept = null, plays = true, full = false, version, base = 'https://mediaman.example', app = null, can = null } = {}) {
+// `cues`: the browser can draw text tracks over the video, as one of Chrome's.
+function tv({ kept = null, plays = true, full = false, version, base = 'https://mediaman.example', app = null, can = null, cues = false } = {}) {
   const order = [];
   let time = 1e12;
   let timers = [];
@@ -81,6 +82,16 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     set(v) { if (this.early > 0) { this.early -= 1; throw new Error('too early'); } this.sets.push(v); if (this.inert) return; if (this.slow) { this.seeking = true; later(() => { this.seeking = false; this.time = v + this.slow; }, 300); return; } this.time = v + (this.land || 0); if (this.land) later(() => this.fire('seeked'), 3); },
   });
   Object.defineProperty(video, 'src', { get() { return this.attrs.src; }, set(v) { this.attrs.src = v; } });
+  if (cues) {
+    video.tracks = [];
+    video.addTextTrack = (kind, label, language) => {
+      const track = { kind, label, language, mode: 'hidden', cues: [], activeCues: [] };
+      track.addCue = (cue) => { track.cues.push(cue); };
+      track.removeCue = (cue) => { track.cues = track.cues.filter((c) => c !== cue); };
+      video.tracks.push(track);
+      return track;
+    };
+  }
   nodes.v = video;
   nodes.s = element();
   // The skip note's place, over every page drawn on the stage.
@@ -155,14 +166,16 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     getResponseHeader() { return this.retry || null; }
     abort() {}
     send(text) {
-      const call = { path: this.url.replace('/api/tv/device/', ''), token: this.headers['X-TV-Token'], body: JSON.parse(text), method: this.method };
+      const call = { path: this.url.replace('/api/tv/device/', ''), token: this.headers['X-TV-Token'], body: text === undefined ? null : JSON.parse(text), method: this.method };
       sent.push(call);
-      const give = answers[call.path];
+      // A subtitle's windows are answered by `answers.vtt`, as text.
+      const vtt = /\.vtt(\?|$)/.test(call.path);
+      const give = vtt ? answers.vtt : answers[call.path];
       const answer = typeof give === 'function' ? give(call) : give;
       if (answer === undefined) return;
       later(() => {
         const [status, data, retry] = Array.isArray(answer) ? answer : [200, answer];
-        Object.assign(this, { readyState: 4, status, retry, responseText: data === null ? '' : JSON.stringify(data) });
+        Object.assign(this, { readyState: 4, status, retry, responseText: data === null ? '' : vtt ? data : JSON.stringify(data) });
         this.onreadystatechange();
       }, (Array.isArray(answer) && answer[3]) || 1);
     }
@@ -171,6 +184,7 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
   class FixedDate extends Date { static now() { return time + skew; } }
   const localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem(k, v) { store[k] = v; }, removeItem(k) { delete store[k]; } };
   const ctx = {
+    VTTCue: cues ? class VTTCue { constructor(startTime, endTime, text) { Object.assign(this, { startTime, endTime, text }); } } : undefined,
     document, XMLHttpRequest, localStorage, Date: FixedDate, location: { protocol: 'https:', host: 'x', reload() { reloads.push(time); } },
     setTimeout: (fn, ms) => later(fn, ms), clearTimeout: (id) => { timers = timers.filter((t) => t.id !== id); },
     setInterval: (fn, ms) => later(fn, ms, ms), unescape, encodeURIComponent, innerWidth: 1920, innerHeight: 1080,

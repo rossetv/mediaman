@@ -186,11 +186,16 @@ class _ReportIn(_Body):
     counted: bool = False
 
 
+class _TvDecodesIn(DecodesIn):
+    #: The TV draws a text subtitle over the picture itself, from where its play says.
+    text_subtitles: bool = False
+
+
 class _Poll(_Body):
     ack: int = Field(default=0, ge=0, le=2**53)
     active: bool = False
     report: _ReportIn | None = None
-    decodes: DecodesIn | None = None
+    decodes: _TvDecodesIn | None = None
     #: The TV has forgotten the sorts it was told to forget it kept as failing.
     forgot: bool = False
 
@@ -203,7 +208,7 @@ class _Ask(_Body):
     #: Of a ``resume``: the ticket the TV was last given, and where the TV got to.
     ticket: str = Field(default="", max_length=2048)
     position_s: _Seconds | None = None
-    decodes: DecodesIn | None = None
+    decodes: _TvDecodesIn | None = None
 
 
 class _Pair(_Body):
@@ -1047,6 +1052,12 @@ def _take_stream(answer: Response, manager: StreamManager, held: repo.Tv, play: 
             "copied",
             "original_why",
             "original_failed",
+            # Not ``subtitle_vtt``: it holds the ticket, kept from the owner's devices; the TV makes
+            # it from its own address.
+            "subtitle_burned",
+            "subtitle_window_s",
+            "subtitle_why",
+            "text_subtitles",
         )
     }
     try:
