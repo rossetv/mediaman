@@ -356,6 +356,12 @@
     picture.setAttribute('tabindex', '-1');
     picture.setAttribute('draggable', 'false');
     if (p.card.poster) picture.appendChild(image('pv__still', p.card.poster));
+    // Its card's stand-in, until a wide picture comes.
+    var box = link.querySelector('.watch-card__poster[data-tint]');
+    if (box && !p.card.poster) {
+      ['data-tint', 'data-tv'].forEach(function (name) { if (box.hasAttribute(name)) picture.setAttribute(name, box.getAttribute(name)); });
+      picture.setAttribute('data-noart', '');
+    }
     p.body = shell.appendChild(el('div', 'pv__body'));
     if (p.card.pick) n.classList.add('pv--reason');
     if (link.closest('.watch-sheet')) n.classList.add('pv--over');

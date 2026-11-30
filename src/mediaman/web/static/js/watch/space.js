@@ -112,9 +112,9 @@
     return /(season\s*\d+|\bs\d+|specials)$/i.test(title) ? title : title + ' · ' + name;
   }
 
-  function poster(url) {
-    var box = el('span', 'space-mini');
+  function poster(url, item) {
     var src = core.safePath(url);
+    var box = core.standIn(el('span', 'space-mini'), item, src);
     if (!src) return box;
     var img = el('img');
     img.alt = '';
@@ -125,7 +125,7 @@
     return box;
   }
 
-  function posterOf(item) { return poster(item.plex_rating_key ? '/api/poster/' + encodeURIComponent(item.plex_rating_key) : ''); }
+  function posterOf(item) { return poster(item.plex_rating_key ? '/api/poster/' + encodeURIComponent(item.plex_rating_key) : '', item); }
 
   function titleLink(node, ref, title) {
     if (!ref) return node;
@@ -1857,7 +1857,7 @@
       var text = el('div', 'space-item__text');
       add(text, el('span', 'space-item__title', name), el('small', '', ('Deleted ' + ago(item.deleted_ago)).trim()),
         el('small', '', item.reclaimed === '0 B' ? 'Size not known' : 'Freed ' + trim(item.reclaimed)));
-      add(li, poster(item.poster_url), text);
+      add(li, poster(item.poster_url, item), text);
       // Only a stored identity with the id the route needs can be had again.
       if (item.redownload) li.append(redoButton(item, name));
       list.append(li);

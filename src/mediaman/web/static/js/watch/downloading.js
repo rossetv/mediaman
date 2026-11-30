@@ -120,6 +120,7 @@
     var want = art || poster;
     if (want === img.getAttribute('data-of')) return;
     img.setAttribute('data-of', want);
+    if (pic) core.standIn(img.parentNode, item, want);
     img.removeAttribute('data-broken');
     img.removeAttribute('data-next-src');
     if (art && poster) img.setAttribute('data-next-src', poster);

@@ -1033,8 +1033,8 @@ def test_a_card_with_no_poster_asks_for_no_picture_and_is_tinted_by_its_title_an
 
     assert posters == [
         (' data-tint="1" data-noart', ""),
-        (' data-tint="5" data-tv data-noart', ""),
-        (' data-tint="5"', "<img"),
+        (' data-tint="1" data-tv data-noart', ""),
+        (' data-tint="2"', "<img"),
     ]
 
 
@@ -1049,5 +1049,5 @@ def test_a_banner_with_no_picture_draws_its_stand_in_tinted_by_its_title_and_kin
     }
     html = _watch(banner=banner)
 
-    assert '<span class="watch-banner__blank" data-tint="2" data-tv aria-hidden="true">' in html
+    assert '<span class="watch-banner__blank" data-tint="3" data-tv aria-hidden="true">' in html
     assert '<img class="watch-banner__' not in html

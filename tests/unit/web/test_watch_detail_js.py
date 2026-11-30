@@ -8,9 +8,12 @@ import json
 import re
 from pathlib import Path
 
+import jinja2
+
 from tests.helpers.node_batch import run_node
 
 HARNESS = Path(__file__).parent / "js" / "watch_detail_harness.js"
+TEMPLATES = Path(__file__).parents[3] / "src" / "mediaman" / "web" / "templates"
 
 
 def _run(scenario: str) -> dict:
@@ -2066,3 +2069,14 @@ def test_a_season_picked_on_a_show_is_named_in_the_address_without_a_new_entry()
 def test_what_radarr_says_with_its_own_full_stop_is_not_given_a_second() -> None:
     out = _run("troubled")["fixingStopped"]
     assert out["note"] == "Not an upgrade for existing movie file. Follow it in Downloading."
+
+
+def test_the_title_s_hero_takes_its_cards_tint_and_glyph_for_when_it_has_no_picture() -> None:
+    env = jinja2.Environment(loader=jinja2.FileSystemLoader(TEMPLATES))
+    tint = env.get_template("_watch_card.html").module.tint  # type: ignore[attr-defined]
+    loaded = _run("openFromCard")["loaded"]
+    assert (loaded["tint"], loaded["tv"]) == (str(tint("Meridian")), False)
+
+
+def test_a_title_with_no_picture_anywhere_drops_the_skeleton_for_a_short_head() -> None:
+    assert _run("openWithNoPicture") == {"skeleton": False, "short": True}

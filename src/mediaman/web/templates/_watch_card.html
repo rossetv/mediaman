@@ -41,6 +41,15 @@
 </div>
 {%- endmacro %}
 
+{# Which of six tints a title's stand-in takes, the same as watch/core.js's tint(): a hash of its
+   letters, so it keeps one tint wherever it is drawn. #}
+{% macro tint(title) -%}
+  {%- set letters = " 0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" -%}
+  {%- set hash = namespace(h=0) -%}
+  {%- for c in (title or "") %}{% set hash.h = (hash.h * 31 + letters.find(c) + 2) % 9973 %}{% endfor -%}
+  {{ hash.h % 6 }}
+{%- endmacro %}
+
 {# The title id a library card's detail opens with: movie-<key> or show-<key>,
    from its /watch/movie or /watch/show link. A card that plays (Continue
    watching) has none. #}
@@ -153,8 +162,8 @@
 <article class="watch-card{% if item.mark_key or item.tmdb_ref or item.admin %} has-tools{% if tools_shown > 2 %} has-three-tools{% endif %}{% endif %}" {% if item.leaving_id %}data-leaving-id="{{ item.leaving_id }}" data-leaving-seasons="{{ (item.leaving_seasons or [])|tojson|forceescape }}"{% else %}data-keep-id="{{ item.keep_id or '' }}"{% endif %}{% if item.mark_key %} data-mark="{{ item.mark_kind }}/{{ item.mark_key }}"{% elif item.tmdb_ref %} data-mark="{{ item.tmdb_ref }}"{% endif %}{% if item.tmdb_ref %} data-tmdb-ref="{{ item.tmdb_ref }}"{% if item.level %} data-level="{{ item.level }}"{% endif %}{% endif %}{% if item.dismiss_ref %} data-dismiss-ref="{{ item.dismiss_ref }}"{% endif %}{% if item.key %} data-key="{{ item.key }}"{% endif %}{% if item.tone %} data-tone="{{ item.tone }}"{% endif %}{% if item.admin %} data-admin="{{ item.admin|tojson|forceescape }}"{% endif %}>
   {% set ref = title_ref(item) %}
   <a class="watch-card__link"{% if item.href %} href="{{ item.href }}"{% else %} tabindex="0"{% endif %}{% if ref %} data-title-ref="{{ ref }}"{% endif %}>
-    {#- With no picture, or one that fails, the poster is a gradient tinted by the title's length, with a glyph of its kind. #}
-    <span class="watch-card__poster" data-tint="{{ (item.title or '')|length % 6 }}"{% if item.kind in ("show", "season", "episode") or ref.startswith(("show-", "tmdb-tv-")) %} data-tv{% endif %}{% if not item.poster_url %} data-noart{% endif %}>
+    {#- With no picture, or one that fails, the poster is a gradient in its title's tint, with a glyph of its kind. #}
+    <span class="watch-card__poster" data-tint="{{ tint(item.title) }}"{% if item.kind in ("show", "season", "episode") or ref.startswith(("show-", "tmdb-tv-")) %} data-tv{% endif %}{% if not item.poster_url %} data-noart{% endif %}>
       {% if item.poster_url %}<img src="{{ item.poster_url }}" alt="" loading="lazy" data-broken-on-error>{% endif %}
       {{ scores(item) }}
       <span class="watch-card__title">{{ item.title }}</span>
