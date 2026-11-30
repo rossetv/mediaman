@@ -457,6 +457,7 @@
   var toldDecodes = null;    // what mediaman was last told this TV decodes, and in which of its runs
   var lastDone = 0, active = false;
   var plain = false;         // the poll is sent nothing this mediaman does not take
+  var heldRefused = false;   // the last poll, sent with `held`, was refused
 
   function heard() {
     heardAt = now();
@@ -497,8 +498,16 @@
       polling = false;
       if (mine !== loop || !token) { if (token) pollSoon(1000); return; }
       if (status === 404 && got.error === 'not_found') { heard(); refused(); return; }
-      // A mediaman rolled back to before the poll took `held` refuses it: it is sent no more.
-      if (status === 422 && data.held) { plain = true; if (data.active) active = true; pollSoon(0); return; }
+      // A mediaman rolled back to before the poll took `held` refuses it: refused twice in a row,
+      // as one refusal may be for something else, it is sent no more.
+      if (status === 422 && data.held) {
+        if (heldRefused) plain = true;
+        heldRefused = true;
+        if (data.active) active = true;
+        pollSoon(0);
+        return;
+      }
+      heldRefused = false;
       if (status !== 200) {
         toldDecodes = null;
         if (data.active) active = true;
