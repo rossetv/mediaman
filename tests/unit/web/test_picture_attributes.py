@@ -82,5 +82,11 @@ def test_the_photo_at_the_top_of_a_persons_page_decodes_off_the_main_thread_and_
     None
 ):
     out = _run("watch_search_harness.js", "faceAttrs")
+    assert out["src"].endswith("/api/watch/img/tmdb/w185/p.jpg")
     assert "loading" not in out
+    assert "sharpLoading" not in out
     assert out["decoding"] == "async"
+
+
+def test_a_face_drawn_anywhere_else_stays_lazy() -> None:
+    assert _run("watch_search_harness.js", "faceElsewhere") == {"loading": "lazy"}

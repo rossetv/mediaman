@@ -515,8 +515,9 @@
     return String(name || '').split(/\s+/).map(function (w) { return w.charAt(0); }).slice(0, 2).join('');
   }
 
-  /* A person's round photo, or their initials where there is none or it does not load. */
-  function face(url, name) {
+  /* A person's round photo, or their initials where there is none or it does not load.
+     *eager* is for the one in view at once; the rest wait until they near the screen. */
+  function face(url, name, eager) {
     var node = el('span', 'watch-face');
     node.setAttribute('aria-hidden', 'true');
     var src = safePath(url);
@@ -524,7 +525,7 @@
       var img = el('img');
       img.src = src;
       img.alt = '';
-      img.loading = 'lazy';
+      if (!eager) img.loading = 'lazy';
       img.decoding = 'async';
       img.setAttribute('data-broken-on-error', '');
       node.appendChild(img);
