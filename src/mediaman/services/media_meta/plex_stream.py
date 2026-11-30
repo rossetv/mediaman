@@ -73,7 +73,6 @@ IDLE_TIMEOUT_SECONDS = 180.0
 # A paused TV asks for nothing, and the phone that started it may be asleep.
 # Plex keeps the session as long as the reaper pings it.
 TV_IDLE_TIMEOUT_SECONDS = 2 * 3600.0
-SEGMENT_URL_PREFIX = "/api/watch/stream"
 
 _CLIENT_IDENTIFIER = "mediaman-watch"
 _USER_AGENT = f"mediaman/{__version__}"
@@ -81,9 +80,11 @@ _TRANSCODE = "/video/:/transcode/universal"
 _TIMEOUT: tuple[float, float] = (5.0, 30.0)
 # Stop and ping only nudge Plex, so a hung Plex must not hold them for the full read timeout.
 _QUIET_TIMEOUT: tuple[float, float] = (5.0, 5.0)
-# A start is several Plex calls in a row; the whole of it must end before a proxy in front of
-# mediaman (Cloudflare's origin limit is 100 s) gives up on the request.
+# A start is several Plex calls in a row, which must end in time for what waits on them.
 START_DEADLINE_SECONDS = 45.0
+#: An ask to play, every Plex call and retry of it included, must end before a proxy in front of
+#: mediaman (Cloudflare's origin limit is 100 s) gives up on the request.
+ASK_DEADLINE_SECONDS = 80.0
 #: How long an added subtitle has to show among the item's tracks, and how often it is looked for.
 ADD_SUBTITLE_SECONDS = 30.0
 #: How long an add that had not settled is watched by the reaper, Plex finishing it late.
@@ -138,6 +139,8 @@ MAX_READS_PER_USER = MAX_READS_PER_STREAM * MAX_STREAMS_PER_USER
 MAX_READS_TOTAL = 16
 # The whole of a segment read; the read timeout alone would let a trickling body hold its slot.
 SEGMENT_DEADLINE_SECONDS = 60.0
+#: How long a TV's segment read waits before asking Plex again for a segment it failed to give.
+SEGMENT_RETRY_SECONDS = 0.5
 
 # A start holds one of the same threads for as long as Plex takes over it. Of a person's starts at
 # the limit, the oldest is given up once it has run longer than Plex takes when it is well.
@@ -706,6 +709,7 @@ class StreamManager:
         tv: TvTracks | None = None,
         tracks: Tracks | None = None,
         level: bool = False,
+        deadline: float | None = None,
     ) -> str:
         """Open a Plex transcode session at offset 0 and return the new stream id.
 
@@ -729,6 +733,8 @@ class StreamManager:
         packaged so, with a TV's sound. A track *tv* or
         *tracks* names that Plex would not play raises ``TrackUnavailable``.
         With *level* the loud parts of its audio are made quieter, where that can be done.
+        A *deadline* on the manager's clock, that of the whole ask, is the start's, its retry
+        included, in place of one of its own; once it has passed, ``PlexUnavailable`` is raised.
         Raises ``ValueError`` for an unknown quality or a malformed rating key, and
         ``TooManyStreams`` when the user, or mediaman as a whole, is at the limit.
         """
@@ -739,6 +745,8 @@ class StreamManager:
             raise ValueError(f"unknown container {chosen.container!r}")
         if not _RATING_KEY_RE.fullmatch(rating_key):
             raise ValueError("rating key must be numeric")
+        if deadline is not None and self._clock() >= deadline:
+            raise PlexUnavailable("Plex took too long")
         creds = self._creds()
         item = (user, rating_key)
         with self._lock:
@@ -769,6 +777,7 @@ class StreamManager:
                 tv,
                 tracks,
                 level,
+                deadline,
             )
         finally:
             with self._lock:
@@ -804,6 +813,7 @@ class StreamManager:
         tv: TvTracks | None,
         tracks: Tracks | None,
         level: bool,
+        deadline: float | None,
     ) -> str:
         asked = quality
         base, token = creds
@@ -811,7 +821,8 @@ class StreamManager:
             ended = self._make_room(user, sparing=rating_key)
         for stream in ended:
             self._call_quietly("stop", stream.session_id)
-        deadline = self._clock() + START_DEADLINE_SECONDS
+        if deadline is None:
+            deadline = self._clock() + START_DEADLINE_SECONDS
         refused = False
         why = ""
         for attempt in range(2):
@@ -957,13 +968,11 @@ class StreamManager:
             raise TooManyStreams("too many streams are open")
         return self._end(ending, now)
 
-    def playlist(
-        self, stream_id: str, user: str, *, base_path: str | None = None, by_tv: bool = False
-    ) -> str:
-        """Return the media playlist with every URI rewritten to mediaman's segment route.
+    def playlist(self, stream_id: str, user: str, *, by_tv: bool = False) -> str:
+        """Return the media playlist with every URI rewritten to mediaman's segment route,
+        relative to the playlist's own address, whichever route serves it.
 
-        That route is under *base_path*, by default the signed-in person's own. *by_tv* is a
-        read by a TV with a ticket, which gives the stream a TV's idle time.
+        *by_tv* is a read by a TV with a ticket, which gives the stream a TV's idle time.
         """
         stream = self._touch(stream_id, user, read=True, by_tv=by_tv)
         base, token = self._creds()
@@ -974,7 +983,7 @@ class StreamManager:
             text = raw.decode("utf-8")
         except UnicodeDecodeError:
             raise PlexUnavailable("Plex sent a playlist that is not text") from None
-        return _rewrite_playlist(text, base_path or f"{SEGMENT_URL_PREFIX}/{stream_id}")
+        return _rewrite_playlist(text)
 
     def claim_read(self, read: SegmentRead) -> None:
         """Take a slot for *read*; give it back with ``release_read``.
@@ -1021,6 +1030,16 @@ class StreamManager:
         def send() -> tuple[requests.Response, Callable[[], None]]:
             _reading.read = read
             try:
+                try:
+                    return self._send(
+                        base, token, path, op="segment", deadline=deadline, check=still_wanted
+                    )
+                except PlexUnavailable:
+                    # A TV's own player stops at a failed segment, where a page's asks again.
+                    if not read.by_tv or self._clock() + SEGMENT_RETRY_SECONDS >= deadline:
+                        raise
+                logger.info("plex_stream: a TV's segment failed, asking Plex again")
+                time.sleep(SEGMENT_RETRY_SECONDS)
                 return self._send(
                     base, token, path, op="segment", deadline=deadline, check=still_wanted
                 )
@@ -1580,7 +1599,7 @@ class StreamManager:
         text = playlist.decode("utf-8", "replace")
         if quality == ORIGINAL:
             # A copied video may be packaged in a way mediaman does not serve: know it now.
-            _rewrite_playlist(text, "")
+            _rewrite_playlist(text)
         levellable = _only_ts(text)
         if level and self._leveller is not None and levellable:
             logger.info(
@@ -2293,7 +2312,7 @@ def segment_type(name: str) -> str:
     return _CONTENT_TYPES[name.rsplit(".", 1)[1]]
 
 
-def _rewrite_playlist(text: str, base_path: str) -> str:
+def _rewrite_playlist(text: str) -> str:
     """Rewrite a Plex media playlist so it names only mediaman segment routes.
 
     Any URI that is not a plain segment file name (absolute, rooted, traversing, with a query)
@@ -2307,7 +2326,7 @@ def _rewrite_playlist(text: str, base_path: str) -> str:
         if not line:
             continue
         if not line.startswith("#"):
-            out.append(_segment_url(line, base_path))
+            out.append(_segment_url(line))
             continue
         if extinf := _EXTINF_RE.fullmatch(line):
             out.append(f"#EXTINF:{extinf.group(1)},")
@@ -2316,7 +2335,7 @@ def _rewrite_playlist(text: str, base_path: str) -> str:
             map_tag = _MAP_RE.fullmatch(line)
             if map_tag is None:
                 raise _Unservable("Plex sent a playlist mediaman cannot serve")
-            out.append(f'#EXT-X-MAP:URI="{_segment_url(map_tag.group(1), base_path)}"')
+            out.append(f'#EXT-X-MAP:URI="{_segment_url(map_tag.group(1))}"')
             continue
         if line == "#EXT-X-KEY:METHOD=NONE":
             out.append(line)
@@ -2329,10 +2348,10 @@ def _rewrite_playlist(text: str, base_path: str) -> str:
     return "\n".join(out) + "\n"
 
 
-def _segment_url(name: str, base_path: str) -> str:
+def _segment_url(name: str) -> str:
     if not _SEGMENT_NAME_RE.fullmatch(name):
         raise _Unservable("Plex sent a playlist mediaman cannot serve")
-    return f"{base_path}/seg/{name}"
+    return f"seg/{name}"
 
 
 _manager: StreamManager | None = None
