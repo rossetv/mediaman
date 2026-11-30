@@ -24,7 +24,7 @@ const { parse, appDocument } = require('./tv_dom');
 // `app`: the TV app's files run too, after tv.js, but for `app.omit`, then `app.script` (a test's own screens).
 // `can`: what canPlayType answers of each type, where it is not 'maybe' of all.
 // `cues`: the browser can draw text tracks over the video, as one of Chrome's.
-function tv({ kept = null, plays = true, full = false, version, base = 'https://mediaman.example', app = null, can = null, cues = false } = {}) {
+function tv({ kept = null, plays = true, full = false, version, base = 'https://mediaman.example', app = null, can = null, cues = false, media = null } = {}) {
   const order = [];
   let time = 1e12;
   let timers = [];
@@ -199,6 +199,8 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     setInterval: (fn, ms) => later(fn, ms, ms), unescape, encodeURIComponent, innerWidth: 1920, innerHeight: 1080,
   };
   ctx.window = ctx;
+  // `media`: whether each media query matches, where the browser has matchMedia.
+  if (media) ctx.matchMedia = (query) => ({ matches: media(query) });
   ctx.KeyboardEvent = class { constructor(type, init) { Object.assign(this, init, { type }); } };
   // The browser the app needs: history that answers back() with popstate, frames, window events.
   const hist = { entries: [null], at: 0, backs: 0 };
@@ -5188,8 +5190,11 @@ Object.assign(scenarios, {
 // A TV whose own player plays HLS, H.264 up to level 4.2 and HEVC in MP4, and nothing else.
 const HEVC_TV = (type) => (/mpegurl/i.test(type) || /"(avc1\.64002A|hvc1\.1\.6\.L120\.90)"/.test(type) && /^video\/mp4/.test(type) ? 'probably' : '');
 
-async function copied(more = {}, store = {}) {
-  const t = tv({ kept: 'old', can: HEVC_TV });
+// One that also plays HEVC Main 10, as LG's webOS does.
+const MAIN10_TV = (type) => (/"hvc1\.2\.4\.L120\.90"/.test(type) && /^video\/mp4/.test(type) ? 'probably' : HEVC_TV(type));
+
+async function copied(more = {}, store = {}, opts = {}) {
+  const t = tv({ kept: 'old', can: HEVC_TV, ...opts });
   Object.assign(t.store, store);
   t.answers.poll = () => ready({ play: t.now });
   t.answers.ask = { ok: true };
@@ -5205,6 +5210,20 @@ scenarios.copies = async (name, arg, more) => ({
   async told() {
     const t = await copied({}, { 'mm-tv-failed': 'h264-4k@' + (1e12 - DAY) + ' hevc@' + (1e12 - 8 * DAY) });
     return t.paths('poll')[0].body.decodes;
+  },
+  // What it says of HDR: a browser that knows the query (`sdr`, `hdr`), or one too old for it, of
+  // Main 10 or not (`old`, `old8`); then the HDR copy it was given does not decode.
+  async hdr(how) {
+    const known = { sdr: '(dynamic-range: standard)', hdr: '(dynamic-range: high)' }[how];
+    const t = await copied({ copied: 'hevc-10-hdr-mp4' }, {}, {
+      can: how === 'old8' ? HEVC_TV : MAIN10_TV,
+      media: (query) => query === known || (how === 'hdr' && query === '(dynamic-range: standard)'),
+    });
+    const told = t.paths('poll')[0].body.decodes.hdr;
+    t.video.error = { code: 3 };
+    t.video.fire('error');
+    await t.step(1500);
+    return { told, failed: asks(t).map((a) => a.decodes.failed) };
   },
   // The video errors before it has shown anything: of decoding (3), or of the network (2).
   async error(code, when) {
