@@ -149,6 +149,7 @@ _ADDED_COLUMNS = (
     ("admin_users", "ai_history", "INTEGER NOT NULL DEFAULT 1"),
     ("admin_sessions", "device_label", "TEXT"),
     ("admin_sessions", "public_id", "TEXT"),
+    ("admin_sessions", "remembered", "INTEGER NOT NULL DEFAULT 0"),
     ("audit_log", "actor_id", "INTEGER"),
     ("arr_import_retries", "tried_at", "TEXT"),
     ("arr_import_retries", "tried_episodes", "TEXT"),

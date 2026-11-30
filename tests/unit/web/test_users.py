@@ -397,6 +397,7 @@ class TestListSessions:
             "current",
             "device_label",
             "public_id",
+            "remembered",
         }
 
     def test_sessions_rate_limited_after_cap(self, app_factory, authed_client, conn):

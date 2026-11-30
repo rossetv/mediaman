@@ -11,7 +11,7 @@ to ``_common``.
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
@@ -188,6 +188,9 @@ class SettingsUpdate(BaseModel):
     # The downloads folder as Radarr and Sonarr name it, which mediaman sees at the same path;
     # "" leaves downloads untouched on disk.
     import_fix_folder: Annotated[str | None, Field(max_length=512)] = None
+
+    # Where Keep me signed in works: any network, the same network only, or not offered.
+    keep_signed_in: Literal["anywhere", "same_network", "off"] | None = None
 
     # Never stored or read: a settings page left open from an earlier version still sends them.
     older_tvs_enabled: bool | None = None
