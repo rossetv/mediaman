@@ -2087,6 +2087,20 @@ def test_a_subtitle_inside_the_video_is_given_in_windows_the_tv_reads_with_its_t
     assert window.status_code == 200 and "In it." in window.text
 
 
+def test_a_subtitle_window_of_a_stream_in_mpeg_ts_says_where_its_time_starts_in_the_segments(
+    alice, tv, inside, beside
+):
+    started = _cast(alice, subtitle="31", text_tracks=True)
+    base = urljoin(_master(started["url"]), "subtitles/")
+
+    for window in (tv.get(base + "31.vtt?from=0"), tv.get(base + "33.vtt")):
+        assert window.status_code == 200
+        assert window.text.startswith(
+            "WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:126000,LOCAL:00:00:00.000\n\n"
+        )
+        assert int(window.headers["content-length"]) == len(window.content)
+
+
 def test_a_subtitle_beside_the_video_is_one_segment_of_the_whole_title(alice, tv, beside):
     started = _cast(alice, subtitle="33", text_tracks=True)
 

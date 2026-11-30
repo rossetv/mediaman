@@ -225,6 +225,7 @@ def _start(
                 and tv_copy(item, decodes, level=level) is None
                 else None
             )
+            info["container"] = copy.container if copy else "mpegts"
             # Said so that the person knows how to have it.
             original_why = None
             if decodes is not None and body.quality == ORIGINAL and copy is None:
@@ -751,6 +752,9 @@ def cast_subtitle_playlist(request: Request, ticket: str, track_id: str) -> Resp
     return _for_tv(playlist_answer(request, "\n".join(lines) + "\n"))
 
 
+_TIMESTAMP_MAP = b"X-TIMESTAMP-MAP=MPEGTS:126000,LOCAL:00:00:00.000\n"
+
+
 def _master_playlist(stream: StreamInfo) -> str:
     names = stream.info.get("subtitle_names", {})
     lines = ["#EXTM3U", "#EXT-X-VERSION:3"]
@@ -805,7 +809,23 @@ def cast_subtitle(
     answer = stream_subtitle(held.stream_id, track_id, username=held.user, from_s=from_s)
     if answer.status_code == 410:
         return _refused(request)
+    if answer.status_code == 200:
+        _time_cues_as_segments_do(answer, held)
     return _for_tv(answer)
+
+
+def _time_cues_as_segments_do(answer: Response, held: Ticket) -> None:
+    """Tell a player that the cues' zero is 1.4 s into MPEG-TS segments, where Plex's start;
+    fragmented MP4 ones need no such line."""
+    try:
+        container = get_stream_manager().peek(held.stream_id, held.user).info.get("container")
+    except StreamGone:
+        return
+    if container == "mp4":
+        return
+    body = bytes(answer.body).replace(b"WEBVTT\n", b"WEBVTT\n" + _TIMESTAMP_MAP, 1)
+    answer.body = body
+    answer.headers["content-length"] = str(len(body))
 
 
 # Not a stream route: a subtitle may be kept by the TV.
