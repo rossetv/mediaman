@@ -37,3 +37,55 @@ def test_a_new_screen_opened_while_the_tip_is_new_leaves_it_up_and_one_after_put
     assert out["early"] == {"top": "detail", "tips": 1}
     assert out["later"] == {"top": "home", "tips": 0}
     assert out["errors"] == []
+
+
+def test_the_tip_comes_at_each_cold_open_in_pointer_mode_until_the_person_is_on_the_arrows() -> (
+    None
+):
+    # Put away by a toast before it is read, read through, then an arrow key: no more.
+    assert _run("tipColdOpens") == {"seen": [1, 0, 1, 1, 0]}
+
+
+def test_a_pointer_resting_at_a_screens_foot_keeps_scrolling_it_until_it_hides() -> None:
+    out = _run("restPaging")
+    assert out["errors"] == []
+    # A rest of 0.4 s, then a page about each 0.35 s: well past three pages before the pointer hides.
+    assert (out["early"], out["first"]) == (0, 1)
+    assert out["second"] >= 3 and out["shown"] >= 7
+    assert out["later"] == out["shown"]
+
+
+@pytest.mark.parametrize("how", ["repeat", "fast"])
+def test_a_held_back_goes_up_one_level_not_several(how) -> None:
+    out = _run("heldBack", how)
+    assert out["errors"] == []
+    assert out["prevented"] is True
+    # Three levels deep: the held key took one off, the press after it another.
+    assert (out["held"], out["then"], out["top"]) == (2, 1, "home")
+
+
+def test_three_errors_within_a_minute_put_the_app_away_and_reload_the_page_once_it_is_idle() -> (
+    None
+):
+    out = _run("errorBurst", "burst")
+    assert out == {"hidden": True, "up": False, "reloads": 1, "crashes": out["crashes"]}
+    assert out["crashes"]
+
+
+def test_errors_spread_over_minutes_leave_the_app_up() -> None:
+    out = _run("errorBurst", "spread")
+    assert (out["up"], out["reloads"], out["crashes"]) == (True, 0, None)
+
+
+def test_the_page_is_not_reloaded_under_a_film() -> None:
+    out = _run("errorBurst", "film")
+    assert (out["hidden"], out["during"], out["reloads"]) == (True, 0, 1)
+
+
+def test_a_page_that_keeps_failing_is_reloaded_twice_and_then_left_as_the_plain_page() -> None:
+    assert _run("errorLoop") == {"reloads": [1, 1, 0, 0]}
+
+
+def test_a_browser_with_no_session_storage_is_not_reloaded_in_a_loop() -> None:
+    out = _run("errorNoSession")
+    assert out == {"hidden": "tva", "reloads": 0}
