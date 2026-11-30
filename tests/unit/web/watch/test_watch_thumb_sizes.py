@@ -326,6 +326,16 @@ def test_a_still_served_from_another_width_is_then_fetched_at_its_own_without_an
     assert items == ["511"]
 
 
+def test_a_still_sized_from_a_copy_whose_library_is_no_longer_scanned_is_refused(asked):
+    plex = pages.PlexWatch()
+    plex.get_item = lambda key: SimpleNamespace(rating_key=key, library_section_id="2", thumb=THUMB)
+    fetch = browse_api._thumb_fetch(plex, "511", 360, {"1"}, (THUMB, "2"))
+
+    with pytest.raises(PlexItemNotFound):
+        fetch()
+    assert asked == []
+
+
 def test_a_stale_wider_copy_served_for_a_still_is_not_fetched_again_for_it(
     client, asked, monkeypatch
 ):
