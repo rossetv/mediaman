@@ -16,8 +16,9 @@ function image(attrs, w, h, complete) {
 }
 const ART = ['data-wide-art', 'data-broken-on-error'];
 // A width-based srcset reports the picture in CSS pixels: 390 wide for the 1280 candidate on a 390 screen.
-function inSrcset(w, h, candidate) {
+function inSrcset(w, h, candidate, drawn) {
   const img = image([...ART, 'sizes'], w, h);
+  if (drawn) img.getBoundingClientRect = () => ({ width: drawn });
   img.currentSrc = '/api/poster/7?kind=art&w=' + candidate;
   return img;
 }
@@ -25,7 +26,8 @@ const events = {
   wide: ['load', image(ART, 1920, 1080)], portrait: ['load', image(ART, 1000, 1500)],
   square: ['load', image(ART, 1000, 1000)], tiny: ['load', image(ART, 480, 270)],
   poster: ['load', image(['data-broken-on-error'], 400, 600)],
-  srcset: ['load', inSrcset(390, 219, 1280)], srcsetTiny: ['load', inSrcset(100, 56, 320)], failed: ['error', image(ART, 0, 0)],
+  srcset: ['load', inSrcset(390, 219, 1280)], srcsetTiny: ['load', inSrcset(100, 56, 320)],
+  srcsetHalf: ['load', inSrcset(195, 110, 1280, 195)], failed: ['error', image(ART, 0, 0)],
 };
 const before = { earlyPortrait: image(ART, 1000, 1500, true), earlyWide: image(ART, 1920, 1080, true), pending: image(ART, 0, 0, false) };
 

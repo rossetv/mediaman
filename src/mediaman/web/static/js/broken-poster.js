@@ -21,11 +21,12 @@
   var MIN_ART_RATIO = 1.4;
   var MIN_ART_WIDTH = 700;
 
-  // With a width-based srcset (sizes 100vw) the browser reports the picture in CSS pixels, so
-  // its real width is that scaled by the chosen candidate's width over the screen's.
+  // With a width-based srcset the browser reports the picture in CSS pixels, so its real width is
+  // that scaled by the chosen candidate's width over the width it is drawn at (the screen's, if unseen).
   function pixelWidth(img) {
     var chosen = /[?&]w=([0-9]+)/.exec(img.currentSrc || '');
-    return img.hasAttribute('sizes') && chosen && innerWidth ? img.naturalWidth * chosen[1] / innerWidth : img.naturalWidth;
+    var drawn = (img.getBoundingClientRect && img.getBoundingClientRect().width) || innerWidth;
+    return img.hasAttribute('sizes') && chosen && drawn ? img.naturalWidth * chosen[1] / drawn : img.naturalWidth;
   }
 
   function unfit(img) {
