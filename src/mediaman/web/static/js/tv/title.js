@@ -370,7 +370,7 @@
   var STATES = {
     downloading: 'Downloading', queued: 'Queued', searching: 'Looking for a copy', stuck: 'Needs attention',
     needs_attention: 'Needs attention', in_library: 'Arriving soon', partial: 'Partly downloaded',
-    finding_copy: 'Looking for a copy', asked: 'Asked for',
+    finding_copy: 'Looking for a copy', asked: 'Asked for', importing: 'Importing', wanted: 'Wanted',
   };
   var COMING = { downloading: 1, queued: 1, needs_attention: 1, finding_copy: 1, asked: 1 };
   function stateOf(dl) {

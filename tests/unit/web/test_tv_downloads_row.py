@@ -60,7 +60,15 @@ def test_a_downloads_card_says_whether_it_downloads_imports_or_waits(
     assert card["state"] == shown
 
 
-_SAID = ["Downloading", "Importing", "Queued", "Needs attention", "Looking for a copy", None]
+_SAID = [
+    "Downloading",
+    "Importing",
+    "Queued",
+    "Needs attention",
+    "Looking for a copy",
+    "Wanted",
+    None,
+]
 
 
 def _js(scenario: str):
@@ -72,7 +80,7 @@ def _js(scenario: str):
 def test_each_card_on_its_way_is_dimmed_and_says_what_it_is_doing() -> None:
     out = _js("home")
     assert out["said"] == _SAID
-    assert out["dimmed"] == [True, True, True, True, True, False]
+    assert out["dimmed"] == [True, True, True, True, True, True, False]
     assert out["errors"] == []
 
 
@@ -91,3 +99,70 @@ def test_a_cards_words_on_its_way_sit_on_one_line_within_the_picture() -> None:
     picture = style(".tvc-pic", "tv-rows.css")
     assert pill["white-space"] == "nowrap" and "width" not in pill
     assert int(pill["max-width"].removesuffix("px")) < int(picture["width"].removesuffix("px"))
+
+
+_STRIP = {
+    "tmdb-movie-501": ("needs_attention", 0),
+    "tmdb-movie-502": ("queued", 0),
+    "tmdb-movie-503": ("almost_ready", 100),
+}
+
+
+def _search_finds(monkeypatch, *items) -> None:
+    monkeypatch.setattr(tv_app, "_strip_held", lambda request: _STRIP, raising=False)
+    monkeypatch.setattr(
+        tv_app, "api_watch_search", lambda q, username: respond_ok({"items": list(items)})
+    )
+
+
+def _found(n: int, state: str, pct: int | None) -> dict[str, object]:
+    return {
+        "tmdb_ref": f"tmdb-movie-{n}",
+        "title": f"Title {n}",
+        "kind": "movie",
+        "download_state": state,
+        "download_pct": pct,
+    }
+
+
+def test_a_search_card_says_what_homes_downloads_row_says_of_the_same_title(tv, home, monkeypatch):
+    _search_finds(
+        monkeypatch,
+        _found(501, "downloading", 100),
+        _found(502, "downloading", 25),
+        _found(503, "queued", None),
+        _found(504, "queued", None),
+        _found(505, "downloading", 40),
+    )
+    cards = tv.get("app/search?q=ti&only=library").json()["library"]
+    assert [c["state"] for c in cards] == [
+        "needs_attention",
+        "queued",
+        "importing",
+        "wanted",
+        "downloading",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("tmdb_id", "state", "pct", "said"),
+    [
+        (501, "downloading", 100, ("needs_attention", 0)),
+        (502, "downloading", 25, ("queued", 0)),
+        (503, "queued", None, ("importing", 100)),
+        (504, "queued", None, ("wanted", None)),
+        (505, "downloading", 40, ("downloading", 40)),
+    ],
+)
+def test_a_title_page_says_what_homes_downloads_row_says_of_it(
+    tv, home, monkeypatch, tmdb_id, state, pct, said
+):
+    download = {"state": state, "pct": pct, "service": "radarr", "tmdb_id": tmdb_id}
+    monkeypatch.setattr(tv_app, "_strip_held", lambda request: _STRIP, raising=False)
+    monkeypatch.setattr(
+        tv_app,
+        "api_watch_title",
+        lambda ref, request, username: respond_ok({"title": "Dune", "download": download}),
+    )
+    got = tv.get(f"app/title/tmdb-movie-{tmdb_id}").json()["download"]
+    assert (got["state"], got["pct"]) == said
