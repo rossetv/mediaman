@@ -10,7 +10,7 @@ from fastapi import APIRouter, Request
 from fastapi.testclient import TestClient
 
 from mediaman.services.infra import disk_cache
-from mediaman.services.media_meta.plex_watch import PlexUnavailable
+from mediaman.services.media_meta.plex_watch import PlexItemNotFound, PlexUnavailable
 from mediaman.web.auth.session_store import create_session
 from mediaman.web.routes.watch import browse_api, pages
 from tests.helpers.factories import insert_admin_user, insert_settings
@@ -159,7 +159,41 @@ def test_a_thumbnail_asked_while_plex_was_down_shows_once_it_is_back(client, ask
 
     plex = SimpleNamespace(get_item=get_item, fetch_image=working.fetch_image)
     monkeypatch.setattr(pages, "PlexWatch", lambda *_a, **_k: plex)
-    assert client.get("/api/watch/thumb/511").status_code == 503
+    now = [1000.0]
+    monkeypatch.setattr(disk_cache.time, "monotonic", lambda: now[0])
+    refused = client.get("/api/watch/thumb/511")
+    assert refused.status_code == 503
     down[0] = False
+    now[0] += int(refused.headers["retry-after"])
 
     assert client.get("/api/watch/thumb/511").status_code == 200
+
+
+def test_a_thumbnail_asked_again_just_after_plex_was_unreachable_does_not_wait_on_plex(
+    client, monkeypatch
+):
+    asks = []
+
+    def down(key):
+        asks.append(key)
+        raise PlexUnavailable("Plex could not be reached")
+
+    monkeypatch.setattr(pages, "PlexWatch", lambda *_a, **_k: SimpleNamespace(get_item=down))
+
+    answers = [client.get("/api/watch/thumb/511").status_code for _ in range(2)]
+
+    assert (answers, len(asks)) == ([503, 503], 1)
+
+
+def test_a_thumbnail_plex_does_not_have_is_asked_of_plex_again(client, monkeypatch):
+    asks = []
+
+    def gone(key):
+        asks.append(key)
+        raise PlexItemNotFound("gone")
+
+    monkeypatch.setattr(pages, "PlexWatch", lambda *_a, **_k: SimpleNamespace(get_item=gone))
+
+    answers = [client.get("/api/watch/thumb/511").status_code for _ in range(2)]
+
+    assert (answers, len(asks)) == ([404, 404], 2)
