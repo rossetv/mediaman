@@ -84,6 +84,11 @@ def test_a_failed_picture_is_marked_at_once_and_tried_three_times_behind_its_sta
     assert out["laterAgain"]["seen"][-1] == [True, 3, 1]
 
 
+def test_an_episode_still_that_failed_is_tried_again_like_a_picture() -> None:
+    out = _run()["tries"]["still"]["seen"]
+    assert out[0] == [True, 0, 0] and out[-1] == [False, 1, 1]
+
+
 def test_a_picture_that_failed_before_it_was_on_the_page_is_marked_and_tried_again() -> None:
     out = _run()["tries"]
     # Its error event went nowhere: it is found failed as it arrives.

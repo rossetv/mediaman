@@ -190,6 +190,7 @@ const tries = {
   hidden: own(['error', 'hide', 'tick']),
   hiddenAsking: own(['error', 'tick', 'hide', 'found']),
   elsewhere: own(['error', 'tick'], { src: '/api/poster/7' }),
+  still: own(['error', 'tick', 'found', 'load', 'faded'], { src: '/api/watch/thumb/101?w=360' }),
   next: own(['error', 'tick', 'error'], { next: '/api/poster/7' }),
   unfit: own(['load', 'tick'], { wide: true }),
   sameAgain: own(['error', 'afresh', 'error', 'tick', 'missing', 'tick', 'missing', 'tick', 'missing', 'tick']),

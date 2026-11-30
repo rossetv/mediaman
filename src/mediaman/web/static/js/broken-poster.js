@@ -76,11 +76,11 @@
     });
   }
 
-  // This route fails where it is asked too much at once or its source is slow,
-  // so the same address may well answer a little later. What it refuses it goes on
+  // These routes fail where they are asked too much at once or their source is slow,
+  // so the same address may well answer a little later. What one refuses it goes on
   // refusing for a minute, so the last try comes after that; one between comes while a
   // person still waits on the page.
-  var OWN_ROUTE = '/api/watch/img/';
+  var OWN_ROUTES = ['/api/watch/img/', '/api/watch/thumb/'];
   var RETRY_MS = [3000, 20000, 65000];
   // Pictures that failed together are asked for again a few at a time.
   var ABREAST = 4;
@@ -93,7 +93,7 @@
 
   function failedToLoad(img) {
     var src = img.getAttribute('src') || '';
-    var again = !img.dataset.nextSrc && src.indexOf(OWN_ROUTE) === 0;
+    var again = !img.dataset.nextSrc && OWN_ROUTES.some(function (route) { return src.indexOf(route) === 0; });
     fail(img);
     if (!again) { tried.delete(img); return; }
     var state = tried.get(img);
