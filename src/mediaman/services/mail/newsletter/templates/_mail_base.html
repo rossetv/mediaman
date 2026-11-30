@@ -21,11 +21,19 @@
 <style>
 @media (max-width:520px){
 .wrap{padding:0 !important}.card{border-radius:0 !important}.pad{padding-left:20px !important;padding-right:20px !important}
-.pk{padding-left:14px !important;padding-right:14px !important}.picks,.pb{display:block !important;width:100% !important;font-size:0 !important}.row{display:inline !important}.gap{display:none !important}
-.cell{display:inline-block !important;width:50% !important;box-sizing:border-box;padding:0 6px 24px !important;vertical-align:top}
+.pk{padding-left:14px !important;padding-right:14px !important}
 .act{display:block !important;width:auto !important;padding:0 0 26px 88px !important}.act table{width:100% !important}
 .stack{display:block !important;width:100% !important}.full{width:100% !important}.h1{font-size:26px !important}
 .item,.ib,.item .r{display:block !important;width:100% !important}.item .lead{float:left}.item .txt{display:block !important;padding:0 0 12px 88px !important}.item .lead{width:72px !important;padding:0 0 20px !important}.item .lone{padding-bottom:20px !important}
+}
+</style>
+{#- Picks two to a row on a phone: each card above its button, in the order each cell names, so a
+    pair's buttons share a line as the three of a wide row do. -#}
+<style>
+@media (max-width:520px){
+.picks{display:block !important;width:100% !important}.picks colgroup,.gap{display:none !important}
+.pb{display:grid !important;grid-template-columns:1fr 1fr}.row{display:contents !important}.cell{display:block !important}
+.solo{grid-column:1/-1;justify-self:center;width:50%;box-sizing:border-box}
 }
 </style>
 <style>
@@ -33,7 +41,7 @@
 @media (prefers-color-scheme:dark){
 .bg{background:#000000 !important}.card{background:#141416 !important}.t1{color:#ffffff !important}.t2{color:#b4b4b8 !important}.hair{border-color:#2a2a2d !important}
 .man{color:#2997ff !important}.link{color:#5eb0ff !important}.ok{color:#30d158 !important}.okb{background:#0c2413 !important;color:#30d158 !important}.bad{color:#ff7a72 !important}
-.warn{background:#2a1d00 !important;color:#ffb340 !important}.chip{background:#26262a !important;color:#e4e4e7 !important}.pic{background:#26262a !important;color:#e4e4e7 !important}.ghost{border-color:#3f4650 !important}.track{background:#2a2a2d !important}
+.warn{background:#2a1d00 !important;color:#ffb340 !important}.chip{background:#26262a !important;color:#e4e4e7 !important}.pic{background:#26262a !important;color:#e4e4e7 !important}.ghost{border-color:#3f4650 !important}.track{background:#3a3a3e !important}
 .b-wait{background:#26200a !important;color:#ffd60a !important}.b-dl{background:#0b1f33 !important;color:#5eb0ff !important}
 }
 </style>
@@ -52,10 +60,10 @@
 <table role="presentation" cellpadding="0" cellspacing="0"{% if full %} width="100%"{% endif %}><tr><td class="ghost" align="center" style="border:1px solid #c9ccd3;border-radius:23px;{{ ff }}"><a class="link" href="{{ url }}" style="display:block;padding:12px {{ 8 if full else 22 }}px;color:#0060c7;font-size:14px;font-weight:600;line-height:20px;text-decoration:none;white-space:nowrap">{{ label }}</a></td></tr></table>
 {%- endmacro -%}
 {#- The name as the app draws it, from the site's address, since mail clients block SVG and data:
-    pictures. Its dark letters have a white edge, for the mail apps that darken the page and not
-    the picture. Kept short, as every byte counts against Gmail's cut. With no site, the name in text. -#}
+    pictures. A dark mail that says so (Apple Mail) takes the light-lettered one; the dark letters
+    have a white edge for the apps that darken the page without saying so. With no site, the name in text. -#}
 {%- macro brand(line="",site="") -%}
-<tr><td class="pad" style="padding:30px 32px 22px;{{ ff }}"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>{% if site %}<td class="t1" style="font-size:22px;color:#1d1d1f;{{ ff }}"><img src="{{ site }}/static/mail/wordmark.png" alt="mediaman" width="139" height="32" style="display:block">{% else %}<td class="t1" style="font-size:22px;font-weight:600;letter-spacing:-.3px;color:#1d1d1f;{{ ff }}">media<span class="man" style="color:#0071e3">man</span>{% endif %}</td><td class="t2" align="right" style="font-size:13px;color:#5f5f66;{{ ff }}">{{ line }}</td></tr></table></td></tr>
+<tr><td class="pad" style="padding:30px 32px 22px;{{ ff }}"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>{% if site %}<td class="t1" style="font-size:22px;color:#1d1d1f;{{ ff }}"><picture><source srcset="{{ site }}/static/mail/wordmark-dark.png" media="(prefers-color-scheme:dark)"><img src="{{ site }}/static/mail/wordmark.png" alt="mediaman" width="139" height="32" style="display:block"></picture>{% else %}<td class="t1" style="font-size:22px;font-weight:600;letter-spacing:-.3px;color:#1d1d1f;{{ ff }}">media<span class="man" style="color:#0071e3">man</span>{% endif %}</td><td class="t2" align="right" style="font-size:13px;color:#5f5f66;{{ ff }}">{{ line }}</td></tr></table></td></tr>
 {%- endmacro -%}
 {%- macro pic(src,title,w,h) -%}
 {%- if src -%}<img class="pic" src="{{ src }}" alt="{{ title }}" width="{{ w }}" height="{{ h }}" style="display:block;width:100%;max-width:{{ w }}px;height:auto;aspect-ratio:{{ w }}/{{ h }};border-radius:8px;background:#e3e3e8;color:#1d1d1f;font-size:14px;text-align:center">

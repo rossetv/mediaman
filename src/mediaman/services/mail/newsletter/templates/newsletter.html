@@ -16,16 +16,23 @@
 <tr><td class="pad" style="padding:30px 32px 18px;{{ m.ff }}"><div class="t1" style="font-size:22px;font-weight:700;letter-spacing:-.4px;line-height:28px;color:#1d1d1f">{{ title }}</div>{% if sub %}<div class="t2" style="margin-top:2px;font-size:15px;line-height:21px;color:#5f5f66">{{ sub }}</div>{% endif %}</td></tr>
 {%- endmacro -%}
 {%- macro state(label,cls,bg,fg) -%}<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td class="{{ cls }}" align="center" bgcolor="{{ bg }}" style="background:{{ bg }};border-radius:23px;padding:13px 6px;color:{{ fg }};font-size:14px;font-weight:600;line-height:20px;white-space:nowrap;{{ m.ff }}">{{ label }}</td></tr></table>{%- endmacro -%}
+{#- A wide row is three cards over a row of their buttons, so that every button of the row sits on
+    one line however long a card's words. The columns are halves, so that a short last row sits in
+    the middle. "order" places each cell on a phone, two to a row, and is nothing in a table. -#}
 {%- macro picks(title,sub,items) -%}
 {{ sec(title,sub) }}
-<tr><td class="pk" style="padding:0 26px 4px"><table role="presentation" class="picks" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed"><tbody class="pb">
-{%- for row in items|batch(3,'') %}<tr class="row" valign="top">{% for i in row %}{% if i %}<td class="cell" width="33.33%" style="padding:0 6px 26px;font-size:13px;{{ m.wrap }}{{ m.ff }}">
+<tr><td class="pk" style="padding:0 26px 4px"><table role="presentation" class="picks" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed"><colgroup>{% for _ in range(6) %}<col width="16.66%">{% endfor %}</colgroup><tbody class="pb">
+{%- for row in items|batch(3) %}{% set first = loop.index0 * 3 %}{% set side = 3 - row|length %}
+{%- for part in ("card","act") %}<tr class="row"{% if part == "card" %} valign="top"{% endif %}>{% if side %}<td class="gap" colspan="{{ side }}"></td>{% endif %}
+{%- for i in row %}{% set k = first + loop.index0 %}<td class="cell{% if k == items|length - 1 and k is even %} solo{% endif %}" colspan="2" style="order:{{ k // 2 * 4 + k % 2 + (2 if part == 'act' else 0) }};
+{%- if part == "card" %}padding:0 6px;font-size:13px;{{ m.wrap }}{{ m.ff }}">
 {{ m.pic(i.poster_url,i.title,170,255) }}
-<div class="t1" style="margin-top:10px;font-size:15px;font-weight:600;line-height:20px;color:#1d1d1f">{{ i.title }}</div>
+<div class="t1" style="margin-top:12px;font-size:15px;font-weight:600;line-height:20px;color:#1d1d1f">{{ i.title }}</div>
 <div class="t2" style="margin-top:2px;line-height:18px;color:#5f5f66">{{ "Movie" if i.media_type=="movie" else "TV" }}{% if i.rating %} · ★ {{ i.rating }}{% endif %}</div>
 {% if i.reason %}<div class="t2" style="margin-top:6px;line-height:19px;color:#5f5f66">{{ i.reason }}</div>{% endif %}
-<div style="margin-top:12px">{% if i.download_state=="in_library" %}{{ state("In the library","okb","#e6f5ea","#1a7f37") }}{% elif i.download_state=="downloading" %}{{ state("Downloading","b-dl","#e3eefc","#0060c7") }}{% elif i.download_state=="queued" %}{{ state("On its way","b-wait","#fbf3d6","#6b5200") }}{% elif i.download_state=="needs_attention" %}{{ state("Needs attention","","#ffd60a","#2a2400") }}{% elif i.download_url %}{{ m.btn(i.download_url,"Download",0,true) }}{% endif %}</div>
-</td>{% else %}<td class="gap" width="33.33%" style="font-size:0;line-height:0">&nbsp;</td>{% endif %}{% endfor %}</tr>{% endfor %}
+{%- else %}padding:14px 6px 30px">
+{%- if i.download_state=="in_library" %}{{ state("In the library","okb","#e6f5ea","#1a7f37") }}{% elif i.download_state=="downloading" %}{{ state("Downloading","b-dl","#e3eefc","#0060c7") }}{% elif i.download_state=="queued" %}{{ state("On its way","b-wait","#fbf3d6","#6b5200") }}{% elif i.download_state=="needs_attention" %}{{ state("Needs attention","","#ffd60a","#2a2400") }}{% elif i.download_url %}{{ m.btn(i.download_url,"Download",0,true) }}{% endif %}{% endif %}</td>
+{%- endfor %}{% if side %}<td class="gap" colspan="{{ side }}"></td>{% endif %}</tr>{% endfor %}{% endfor %}
 </tbody></table></td></tr>
 {%- endmacro -%}
 {%- macro rowitem(poster,title,lines,act,pw=72,ph=108) -%}
@@ -84,15 +91,34 @@
 {{ more(("and " ~ unlisted_deleted ~ " more " if deleted_items else unlisted_deleted ~ (" title " if unlisted_deleted == 1 else " titles ")) ~ ("was" if unlisted_deleted == 1 else "were") ~ " deleted.") }}
 {%- endif %}
 {%- endif %}
-{%- set t=storage.total_bytes or 1 %}{%- set pct=[(storage.used_bytes/t*100)|round|int,100]|min %}
-<tr><td class="pad hair" style="padding:24px 32px 28px;border-top:1px solid #e3e3e8;{{ m.ff }}">
-{#- With the disk unreadable there is no figure but the titles' own sizes. -#}
+{#- The app's storage bar: a part for each library in its colour, then what else is used, then
+    what is free, each named below with its size. With the disk unreadable there is nothing but
+    the titles' own sizes. A part too thin to see is drawn at the least width, taken from the widest. -#}
 {%- set sizes = [storage.by_type.movie or 0, storage.by_type.show or 0, storage.by_type.anime or 0] %}
-{%- if storage.free_bytes or sizes|sum != storage.total_bytes %}
-<div class="t1" style="font-size:15px;font-weight:600;line-height:20px;color:#1d1d1f">{{ by(storage.free_bytes) }} free <span class="t2" style="font-weight:400;color:#5f5f66">of {{ by(storage.total_bytes) }}</span></div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="track" bgcolor="#e3e3e8" style="margin:10px 0;background:#e3e3e8;border-radius:4px"><tr><td width="{{ pct }}%" height="8" bgcolor="#0071e3" style="width:{{ pct }}%;height:8px;background:#0071e3;border-radius:4px;font-size:0;line-height:0">&nbsp;</td><td height="8" style="height:8px;font-size:0;line-height:0">&nbsp;</td></tr></table>
+{%- set readable = storage.free_bytes or sizes|sum != storage.total_bytes %}
+{#- Titles can add up to more than the disk says is used: their parts share what is. -#}
+{%- set scale = [storage.used_bytes / sizes|sum, 1]|min if readable and sizes|sum else 1 %}
+{%- set parts = [("Movies", sizes[0], "#ff9f0a", "seg"), ("TV Shows", sizes[1], "#2997ff", "seg"), ("Anime", sizes[2], "#bf5af2", "seg")] %}
+{%- if readable %}{% set parts = parts + [("Other", [storage.used_bytes - sizes|sum, 0]|max, "#8e8e93", "seg"), ("Free", storage.free_bytes, "#e3e3e8", "seg track")] %}{% endif %}
+{%- set parts = parts|selectattr(1)|list %}
+{%- set ns = namespace(drawn=[], lent=0) %}
+{%- for name, size, colour, cls in parts %}{% set ns.drawn = ns.drawn + [size * (1 if name in ("Other", "Free") else scale)] %}{% endfor %}
+{%- set whole = ns.drawn|sum or 1 %}{% set least = 1.5 %}
+{%- set ns.widths = [] %}{% for d in ns.drawn %}{% set ns.lent = ns.lent + [least - d / whole * 100, 0]|max %}{% set ns.widths = ns.widths + [[d / whole * 100, least]|max] %}{% endfor %}
+{%- set widest = ns.drawn.index(ns.drawn|max) if parts else 0 %}
+<tr><td class="pad hair" style="padding:28px 32px 30px;border-top:1px solid #e3e3e8;{{ m.ff }}">
+<div class="t1" style="font-size:26px;font-weight:700;letter-spacing:-.5px;line-height:32px;color:#1d1d1f">{% if readable %}{{ by(storage.free_bytes) }} free <span class="t2" style="font-size:16px;font-weight:500;letter-spacing:0;color:#5f5f66">of {{ by(storage.total_bytes) }}</span>{% else %}{{ by(sizes|sum) }} <span class="t2" style="font-size:16px;font-weight:500;letter-spacing:0;color:#5f5f66">in the libraries</span>{% endif %}</div>
+{%- if parts %}
+<table role="presentation" class="bar" width="100%" cellpadding="0" cellspacing="0" style="margin:16px 0 10px"><tr>
+{%- for name, size, colour, cls in parts %}{% set w = ns.widths[loop.index0] - (ns.lent if loop.index0 == widest else 0) %}{% set l, r = (8 if loop.first else 2), (8 if loop.last else 2) %}
+{%- if not loop.first %}<td width="3" style="width:3px;font-size:0;line-height:0">&nbsp;</td>{% endif -%}
+<td class="{{ cls }}" width="{{ '%.1f'|format(w) }}%" height="16" bgcolor="{{ colour }}" style="width:{{ '%.1f'|format(w) }}%;height:16px;background:{{ colour }};border-radius:{{ l }}px {{ r }}px {{ r }}px {{ l }}px;font-size:0;line-height:0">&nbsp;</td>
+{%- endfor %}</tr></table>
+<table role="presentation" class="t1" width="100%" cellpadding="0" cellspacing="0" style="font-size:15px;line-height:20px;color:#1d1d1f;{{ m.ff }}">
+{%- for name, size, colour, cls in parts %}<tr><td width="22" style="padding:7px 0"><table role="presentation" cellpadding="0" cellspacing="0"><tr><td class="{{ cls|replace('seg', 'key') }}" width="10" height="10" bgcolor="{{ colour }}" style="{% if name == 'Free' %}box-sizing:border-box;border:1.5px solid #8e8e93;{% endif %}border-radius:5px;font-size:0"></td></tr></table></td><td style="padding:7px 0">{{ name }}</td><td align="right" style="padding:7px 0;font-weight:600;white-space:nowrap">{{ by(size) }}</td></tr>{% endfor %}
+</table>
 {%- endif %}
-<div class="t2" style="font-size:14px;line-height:20px;color:#5f5f66">{% for size, what in [(storage.by_type.movie, "movies"), (storage.by_type.show, "TV"), (storage.by_type.anime, "anime")] if size %}{{ by(size) }} {{ what }}{% if not loop.last %} · {% else %}<br>{% endif %}{% endfor %}Made free: {{ by(reclaimed_week) }} this week, {{ by(reclaimed_month) }} this month, {{ by(reclaimed_total) }} in all.</div>
+<div class="t2 hair" style="margin-top:{{ 8 if parts else 16 }}px;padding-top:16px;border-top:1px solid #e3e3e8;font-size:14px;line-height:21px;color:#5f5f66"><span class="t1" style="font-weight:600;color:#1d1d1f">Made free:</span> {{ by(reclaimed_week) }} this week, {{ by(reclaimed_month) }} this month, {{ by(reclaimed_total) }} in all.</div>
 </td></tr>
 </table></td></tr>
 <tr><td align="center" style="padding:26px 24px 8px"><table role="presentation" cellpadding="0" cellspacing="0" align="center"><tr><td>{{ m.ghost(dashboard_url,"Open mediaman") }}</td></tr></table></td></tr>

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 import struct
+import zlib
 from collections.abc import Callable, Iterator
 
 import pytest
@@ -180,3 +181,42 @@ def test_the_picture_of_the_name_is_there_at_twice_the_size_it_is_shown(
 
     assert png[:8] == b"\x89PNG\r\n\x1a\n"
     assert list(struct.unpack(">II", png[16:24])) == [2 * n for n in shown]
+
+
+def _letters_lightness(png: bytes) -> float:
+    """The mean lightness, 0 to 1, of the solid pixels of an 8-bit RGBA PNG."""
+    width, height = struct.unpack(">II", png[16:24])
+    data, at = b"", 8
+    while at < len(png):
+        size, kind = struct.unpack(">I4s", png[at : at + 8])
+        data += png[at + 8 : at + 8 + size] if kind == b"IDAT" else b""
+        at += 12 + size
+    raw, stride, rows, prev = zlib.decompress(data), width * 4, [], bytearray(width * 4)
+    for y in range(height):
+        kind, line = (
+            raw[y * (stride + 1)],
+            bytearray(raw[y * (stride + 1) + 1 : (y + 1) * (stride + 1)]),
+        )
+        for x in range(stride):
+            a, b, c = line[x - 4] if x >= 4 else 0, prev[x], prev[x - 4] if x >= 4 else 0
+            p = a + b - c
+            near = min((abs(p - a), a), (abs(p - b), b), (abs(p - c), c), key=lambda t: t[0])[1]
+            line[x] = (line[x] + (0, a, b, (a + b) // 2, near)[kind]) & 255
+        rows.append(line)
+        prev = line
+    solid = [px for row in rows for px in zip(*[iter(row)] * 4, strict=True) if px[3] > 250]
+    return sum(sum(px[:3]) / 765 for px in solid) / len(solid)
+
+
+@every_mail
+def test_a_dark_mail_draws_the_name_in_light_letters(mail: Callable[..., str]) -> None:
+    html = mail()
+    source = _found(r"<picture>(<source [^>]*>)<img [^>]*alt=\"mediaman\"", html) or ""
+    dark = _found(r'srcset="[^"]*/static/([^"]+)"', source) or "missing.png"
+    light = _found(r'src="[^"]*/static/([^"]+)"', _name_picture(html) or "") or "missing.png"
+
+    assert 'media="(prefers-color-scheme:dark)"' in source
+    assert (_STATIC_DIR / dark).is_file()
+    png = (_STATIC_DIR / dark).read_bytes()
+    assert png[16:24] == (_STATIC_DIR / light).read_bytes()[16:24]
+    assert _letters_lightness(png) > 0.6 > _letters_lightness((_STATIC_DIR / light).read_bytes())
