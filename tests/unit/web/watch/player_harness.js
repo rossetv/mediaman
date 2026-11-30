@@ -2389,6 +2389,18 @@ const scenarios = {
     return Object.assign(menuState(p), { starts: p.starts(), toasts: p.toasts });
   },
 
+  /* The original was converted by the server, and the converted stream fails as well, each time it is started. */
+  async original_left_and_converted_fails(p) {
+    p.replies.length = 0;
+    p.held.answer = (body) => answer(body.quality === 'original' ? '1080p-8000' : body.quality, { original_why: 'start_failed' });
+    await settle();
+    for (let i = 0; i < 4 && !copyState(p); i++) {
+      p.hlsList[p.hlsList.length - 1].emit('hlsError', { fatal: true, type: 'networkError' });
+      await settle();
+    }
+    return { card: copyState(p), retry: !p.q('[data-retry]').hidden };
+  },
+
   /* An Original that was refused or left plays on as Automatic does: slow, it steps down; long fine, it steps up.
      p.win.serverPlays: a reason the server gives, or 'left' for an original that stalled. */
   async original_refused_adapts(p) {

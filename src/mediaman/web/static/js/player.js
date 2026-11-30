@@ -221,6 +221,7 @@
   /* Why a start was not the original, where the person has it in their own hands: nothing fell back. */
   var KEPT_WHY = { too_big_to_level: 1, image_subtitles: 1, subtitle_unreadable: 1, no_details: 1 };
   /* What the quality menu says where no start of the title can play, by what the server said. */
+  var NOTE_NEITHER = 'The original didn’t play here, and neither did a converted copy.';
   var NOTES_CANNOT = {
     unplayable_dolby_vision_5: 'Its Dolby Vision picture can’t play in this browser, and Plex can’t convert it.',
     unplayable: 'Plex can’t play this file.',
@@ -2039,6 +2040,12 @@
       return;
     }
     if (playing === 'original') { leaveOriginal(); return; }
+    // The original was left for a converted stream that never played and was not just too slow: another copy is the way on.
+    if (leftSaid && !streamPlayed && !/TimeOut$/.test(data.details || '')) {
+      release();
+      showCopy(NOTE_NEITHER, retry);
+      return;
+    }
     fail();
   }
 
