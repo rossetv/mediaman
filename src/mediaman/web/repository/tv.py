@@ -316,6 +316,23 @@ def set_resume_play(
         )
 
 
+def put_back_resume_play(
+    conn: sqlite3.Connection,
+    token_hash: str,
+    begun_id: str,
+    play_id: str,
+    state: Mapping[str, Any],
+) -> None:
+    """Note *play_id* again as what the TV may go on with, unless a play other than *begun_id*
+    has been begun since."""
+    with conn:
+        conn.execute(
+            "UPDATE tvs SET resume_play_id = ?, resume_state = ?"
+            " WHERE token_hash = ? AND resume_play_id = ?",
+            (play_id, json.dumps(state), token_hash, begun_id),
+        )
+
+
 def note_resume(
     conn: sqlite3.Connection, token_hash: str, play_id: str, state: Mapping[str, Any]
 ) -> None:

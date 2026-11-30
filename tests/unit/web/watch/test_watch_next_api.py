@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import itertools
+import time
+from collections import Counter
 from datetime import timedelta
 
 import pytest
@@ -391,6 +393,36 @@ class TestPersonal:
         assert len(body["items"]) == 24
         assert "trending" in _reasons(body) and "watched" not in _reasons(body)
         assert 0 < asks[0] <= next_api._ASKS
+
+    def test_a_source_that_always_fails_spends_one_ask_a_page(
+        self, viewer, conn, tmdb, monkeypatch
+    ):
+        _played(conn, *range(71, 71 + MAX_SEEDS))
+
+        def slow_failure(_params):
+            time.sleep(0.05)  # long enough for reads started alongside to have asked
+            raise SafeHTTPError(status_code=500, body_snippet="", url="https://tmdb.invalid")
+
+        for tmdb_id in range(71, 71 + MAX_SEEDS):
+            tmdb[f"/movie/{tmdb_id}/recommendations"] = slow_failure
+        spent: Counter[str] = Counter()
+        of = next_api._Asks.of
+
+        def counted(self, kind):
+            ask = of(self, kind)
+
+            def asking():
+                given = ask()
+                spent[kind] += given
+                return given
+
+            return asking
+
+        monkeypatch.setattr(next_api._Asks, "of", counted)
+
+        viewer.get(NEXT)
+
+        assert spent["watched"] == 1
 
     def test_a_source_that_failed_is_asked_again_on_a_later_page(self, viewer, conn, tmdb):
         _played(conn, 77)

@@ -377,3 +377,24 @@ def test_a_page_that_comes_while_a_view_read_long_ago_is_built_waits_only_what_i
 
     # What is left of the build's ten seconds, then no more than any page waits.
     assert waited[-2:] == [pytest.approx(0.2), 0.01]
+
+
+def test_radarr_and_sonarr_are_read_together(monkeypatch):
+    barrier = threading.Barrier(4, timeout=5)
+
+    def read(answer):
+        def get():
+            barrier.wait()
+            return answer
+
+        return get
+
+    radarr = SimpleNamespace(get_movies=read([{"tmdbId": 5}]), get_queue=read([]))
+    sonarr = SimpleNamespace(get_series=read([SERIES]), get_queue=read(QUEUE))
+    monkeypatch.setattr(_arr.arr_build, "build_radarr_from_db", lambda *_: radarr)
+    monkeypatch.setattr(_arr.arr_build, "build_sonarr_from_db", lambda *_: sonarr)
+
+    view = catalog.arr_view(None, "k")
+
+    assert view.answers_for("tv") and view.answers_for("movie")
+    assert view.show_seasons(77, None, {}).states[1].status == "downloading"

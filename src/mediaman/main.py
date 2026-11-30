@@ -24,6 +24,9 @@ logger = logging.getLogger(__name__)
 # Docker kills at 10 seconds, and what plays is stopped on Plex after the wait.
 _GRACEFUL_SHUTDOWN_SECONDS = 5
 
+# At the default 5 ms, one busy thread made a request reading the whole library wait seconds for the GIL.
+_GIL_SWITCH_INTERVAL_SECONDS = 0.0005
+
 
 def cli_main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "create-user":
@@ -60,6 +63,7 @@ def cli_main() -> None:
         # lifespan report it with its own message.
         pass
 
+    sys.setswitchinterval(_GIL_SWITCH_INTERVAL_SECONDS)
     app = create_app()
 
     # If the operator has not set MEDIAMAN_BIND_HOST explicitly, defer to
@@ -74,6 +78,7 @@ def cli_main() -> None:
     # rate-limit-bypass footgun, so only enable proxy_headers when the
     # operator has EXPLICITLY set ``MEDIAMAN_TRUSTED_PROXIES`` to a
     # non-wildcard value (see mediaman.bootstrap.validators.sanitise_trusted_proxies).
+    # The app logs each request itself, with its time (see RequestTimingMiddleware).
     if trusted_proxies:
         uvicorn.run(
             app,
@@ -83,6 +88,7 @@ def cli_main() -> None:
             proxy_headers=True,
             server_header=False,
             date_header=False,
+            access_log=False,
             timeout_graceful_shutdown=_GRACEFUL_SHUTDOWN_SECONDS,
         )
     else:
@@ -93,6 +99,7 @@ def cli_main() -> None:
             proxy_headers=False,
             server_header=False,
             date_header=False,
+            access_log=False,
             timeout_graceful_shutdown=_GRACEFUL_SHUTDOWN_SECONDS,
         )
 
