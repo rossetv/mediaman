@@ -67,12 +67,9 @@ def not_found() -> JSONResponse:
     return respond_err("not_found", status=404)
 
 
-def rate_limited(limiter: RateLimiter | None = None, key: str = "") -> JSONResponse:
-    """A refusal over a limit; with the *limiter* that refused *key*, how long it has to wait."""
-    message = (
-        refusal(limiter, key) if limiter else "That’s a lot at once. Wait a minute, then try again."
-    )
-    return respond_err("too_many_requests", status=429, message=message)
+def rate_limited(limiter: RateLimiter, key: str) -> JSONResponse:
+    """The refusal of *key* by *limiter*, saying how long it has to wait."""
+    return respond_err("too_many_requests", status=429, message=refusal(limiter, key))
 
 
 def _no_tmdb_id() -> JSONResponse:
