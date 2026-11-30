@@ -445,3 +445,16 @@ def test_a_tv_told_to_forget_a_sort_it_kept_as_failing_says_once_that_it_forgot(
     assert out["after"][0] == [left, True]
     assert all(entry == [left, False] for entry in out["after"][1:])
     assert len(out["after"]) > 1
+
+
+def test_an_original_that_keeps_stalling_is_asked_again_converted_and_not_kept_as_failed() -> None:
+    out = _copies("stalls")
+    assert [a["what"] for a in out["asks"]] == ["again"]
+    assert out["kept"] is None
+
+
+def test_a_play_the_server_converted_says_so_unless_a_quality_was_picked_by_hand() -> None:
+    said = _copies("said", "server")
+    assert said["shown"] and said["text"].endswith("Original didn’t play on this TV — playing 1080p")
+    assert not _copies("said", "hand")["shown"]
+    assert not _copies("said", "original")["shown"]

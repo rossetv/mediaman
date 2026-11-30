@@ -5246,6 +5246,29 @@ scenarios.copies = async (name, arg, more) => ({
     const after = t.paths('poll').slice(polled).map((c) => [c.body.decodes.failed, Boolean(c.body.forgot)]);
     return { before, after, kept: t.store['mm-tv-failed'] || null };
   },
+  // An original that stalls again and again plays converted, for this play alone.
+  async stalls() {
+    const t = await copied();
+    t.video.videoWidth = 1920;
+    t.video.fire('playing');
+    await t.step(3000);
+    for (let i = 0; i < 3; i += 1) {
+      t.video.stuck = true;
+      await t.step(2500);
+      t.video.stuck = false;
+      await t.step(1500);
+    }
+    return { asks: asks(t), kept: t.store['mm-tv-failed'] || null };
+  },
+  // What a play says as it plays converted: by the server (`why`), or of a hand-picked quality.
+  async said(how) {
+    const t = await copied(how === 'hand' ? { copied: null, quality: '1080p', original_why: 'browser_cannot_play' } : how === 'original' ? { copied: 'hevc-mp4' } : { copied: null, quality: 'original', original_why: 'browser_cannot_play' });
+    t.video.videoWidth = 1920;
+    t.video.fire('playing');
+    await t.step(1000);
+    const sk = t.node('sk');
+    return { shown: sk.className === 'sk on', text: sk.innerHTML.replace(/<[^>]+>/g, '') };
+  },
   // A converted play that errors is loaded again, as before.
   async convertedError() {
     const t = await copied({ copied: null });
