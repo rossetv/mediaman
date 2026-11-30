@@ -290,7 +290,7 @@ def _title(scenario: str, arg: str | None = None):
 
 
 def test_a_film_opened_by_its_tmdb_ref_that_has_arrived_opens_as_the_library_film() -> None:
-    out = _title("arrived", "movie")
+    out = _title("arrived", "movie:")
     assert out["asked"] == ["app/title/tmdb-movie-77", "app/title/movie-101"]
     assert out["buttons"][0].startswith("Resume") and out["focus"]["text"].startswith("Resume")
     # A restart opens the library film, not the TMDB one.
@@ -307,9 +307,22 @@ def test_a_film_whose_library_title_then_fails_opens_as_its_tmdb_title() -> None
 
 
 def test_a_show_that_has_arrived_has_its_seasons_and_asks_for_them_by_its_library_ref() -> None:
-    out = _title("arrived", "show")
+    out = _title("arrived", "show:")
     assert out["buttons"][0] == "Play S1 E2" and out["tabs"] == ["Season 1", "Season 2"]
     assert out["asked"][-1] == "app/title/show-5/season/2"
+
+
+@pytest.mark.parametrize(("kind", "held"), [("movie", "movie-101"), ("show", "show-5")])
+def test_a_tmdb_ref_answered_with_the_library_title_is_not_asked_for_again(
+    kind: str, held: str
+) -> None:
+    out = _title("arrived", f"{kind}:held")
+    assert [p for p in out["asked"] if "/season/" not in p] == [
+        f"app/title/tmdb-{'tv-55' if kind == 'show' else 'movie-77'}"
+    ]
+    assert out["kept"] == held and out["errors"] == []
+    if kind == "show":
+        assert out["asked"][-1] == "app/title/show-5/season/2"
 
 
 def test_keep_and_its_note_are_of_the_season_on_screen_and_a_second_press_sends_nothing() -> None:
@@ -319,16 +332,17 @@ def test_keep_and_its_note_are_of_the_season_on_screen_and_a_second_press_sends_
         "buttons": ["Play S1 E2", "Keep season 2"],
     }
     assert out["keeps"] == [{"media_item_id": "k2", "days": 30}]
-    assert out["kept"]["note"] == "Season 2 kept for 30 days" and out["kept"]["said"] == ""
-    assert out["kept"]["focus"] == {"text": "Play S1 E2", "shown": True}
-    # Away from the season kept, the note warns of the season its Keep button keeps.
-    kept_away = {
-        "note": "Season 1 leaves in 5 days",
+    # Kept, the note still warns of the other season leaving, which Keep now names.
+    kept = {
+        "note": "Season 2 kept for 30 days · Season 1 leaves in 5 days",
         "buttons": ["Play S1 E2", "Keep season 1", "Undo keep season 2"],
     }
-    assert out["third"] == kept_away and out["other"] == kept_away
+    assert {k: out["kept"][k] for k in kept} == kept and out["kept"]["said"] == ""
+    # Not Keep season 1, which took the pressed button's place: a second OK would keep it.
+    assert out["kept"]["focus"] == {"text": "Undo keep season 2", "shown": True}
+    assert out["third"] == kept and out["other"] == kept
     assert out["unkeeps"] == 1 and out["undone"]["said"] == "No longer kept."
-    assert out["undone"]["focus"] == {"text": "Play S1 E2", "shown": True}
+    assert out["undone"]["focus"] == {"text": "Keep season 1", "shown": True}
     assert out["errors"] == []
 
 
@@ -352,6 +366,19 @@ def test_a_season_answered_twice_keeps_its_episodes_and_the_focus_on_them(how: s
     assert out["asked"] == 2
     assert out["eps"] == ["Episode 1", "Episode 2"]
     assert out["focus"]["shown"] and "Episode 2" in out["focus"]["text"]
+    assert out["errors"] == []
+
+
+# Loaded, the focus lands where the row does: on the episode next up (the show plays its E2).
+@pytest.mark.parametrize(("how", "lands"), [("ok", "Next upEpisode 2"), ("fail", "Try again")])
+def test_a_season_answered_late_after_failing_keeps_the_focus_in_its_row(
+    how: str, lands: str
+) -> None:
+    out = _title("seasonRace", how)
+    assert out["retry"] == {"text": "Try again", "shown": True} and out["asked"] == 2
+    assert out["after"]["shown"] and lands in out["after"]["text"]
+    # Down goes on from the row, not back to the top of the screen.
+    assert out["down"]["shown"] and "Ana Lund" in out["down"]["text"]
     assert out["errors"] == []
 
 

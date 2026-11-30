@@ -35,8 +35,11 @@ async function titled(ref, answers) {
   const screen = () => doc.querySelectorAll('.tv-scr').filter((n) => !/is-out/.test(n.className)).pop();
   const all = (sel) => screen().querySelectorAll(sel).concat(doc.getElementById('tvx').querySelectorAll(sel));
   t.labels = (sel = '.tvt-btns .tvt-btn') => all(sel).map((b) => b.textContent);
-  // Presses what says `text`, where there is one.
-  t.hit = (text, sel = '[data-f]') => all(sel).filter((n) => n.textContent.indexOf(text) >= 0).slice(0, 1).forEach((n) => n.click());
+  // Presses what says `text`, where there is one, as a remote does: the focus goes to it first.
+  t.hit = (text, sel = '[data-f]') => all(sel).filter((n) => n.textContent.indexOf(text) >= 0).slice(0, 1).forEach((n) => {
+    t.win.TV.focus.to(n);
+    n.click();
+  });
   t.note = () => doc.querySelector('.tvt-note').textContent;
   t.toast = () => doc.getElementById('tvx-toast').textContent;
   // What has the focus, and whether it is on the screen at all.
@@ -49,12 +52,15 @@ async function titled(ref, answers) {
 
 const SCENARIOS = {
   // A title opened by its TMDB ref that has since come into the library opens as the library's.
-  async arrived(kind) {
+  // `how` 'held' is a server that answers the TMDB ref with the library's title itself.
+  async arrived(arg) {
+    const [kind, how] = arg.split(':');
     const show = kind === 'show';
     const from = show ? 'tmdb-tv-55' : 'tmdb-movie-77', to = show ? 'show-5' : 'movie-101';
     const held = show ? SHOW() : MOVIE();
     const t = await titled(from, {
-      [`app/title/${from}`]: { ...held, ref: from, library_ref: to, play: null, seasons: show ? [{ ...SEASON(1, false), key: null }] : [] },
+      [`app/title/${from}`]: how === 'held' ? held
+        : { ...held, ref: from, library_ref: to, play: null, seasons: show ? [{ ...SEASON(1, false), key: null }] : [] },
       [`app/title/${to}`]: held,
       [`app/title/${to}/season/2`]: { ok: true, episodes: [EPISODE(1)] },
     });
@@ -152,6 +158,33 @@ const SCENARIOS = {
       asked: t.paths('app/title/show-5/season/2').length,
       eps: t.labels('.is-eps .tvt-card .tvt-cap'), focus: t.focus(), errors: t.errors,
     };
+  },
+  // A season asked for twice whose first answer fails: the person moves onto its Try again, and
+  // the second (`how`, 'ok' or 'fail') comes in later. The focus stays in the row, on screen.
+  async seasonRace(how) {
+    const t = await titled('show-5', {
+      'app/title/show-5': SHOW(),
+      'app/title/show-5/season/2': [502, { ok: false, error: 'unreachable' }, null, 300],
+    });
+    t.hit('Season 2', '.tvt-tab');
+    await t.step(50);
+    t.hit('Season 1', '.tvt-tab');
+    await t.step(50);
+    t.answers['app/title/show-5/season/2'] = how === 'fail' ? [502, { ok: false, error: 'unreachable' }, null, 1500]
+      : [200, { ok: true, episodes: [EPISODE(1), EPISODE(2)] }, null, 1500];
+    t.hit('Season 2', '.tvt-tab');
+    await t.step(400);
+    t.key(DOWN);
+    await t.step(50);
+    const out = { retry: t.focus() };
+    await t.step(1500);
+    out.after = t.focus();
+    t.key(DOWN);
+    await t.step(50);
+    out.down = t.focus();
+    out.asked = t.paths('app/title/show-5/season/2').length;
+    out.errors = t.errors;
+    return out;
   },
   // A film opened by its TMDB ref, said to be in the library, whose library title then fails: it
   // opens as the TMDB title, and is kept by that ref to look for the library's again.
