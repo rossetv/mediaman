@@ -8257,6 +8257,22 @@ Object.assign(scenarios, {
     return out;
   },
 
+  /* The chooser's subtitle rows: the image one (72) is not drawn, so it plays converted. */
+  async drawn_menu_rows(p) {
+    p.replies[0] = drawnAnswer('original', { text_subtitles: ['71'] });
+    await streamPlays(p, 30);
+    click(p.q('[data-tracks]').querySelector('[data-av-btn]'));
+    return box(p).querySelectorAll('[data-subtitle]').map((r) => [r.getAttribute('data-subtitle'), (r.querySelector('.player-av-sub') || { textContent: '' }).textContent]);
+  },
+
+  /* No start of the title can play: what the quality menu offers and says. */
+  async cannot_play_menu(p) {
+    const before = menuState(p).ids.length;
+    await refusedStart(p, 422, p.win.serverPlays);
+    await settle();
+    return { before: before, refused: menuState(p) };
+  },
+
   /* The server cannot read the subtitle after all: the same start again, which burns it in. */
   async drawn_unreadable(p) {
     p.held.vtt = () => ({ status: 422, body: '{"error":"subtitle_unreadable"}' });

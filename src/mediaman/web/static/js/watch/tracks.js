@@ -14,6 +14,9 @@
  * where `on` is the name of the TV that plays it, or null for this device. With no tracks the
  * control is hidden.
  *
+ * Where the state has `text_subtitles`, the ids of the subtitles the host draws itself, the rest
+ * are said to play converted: they are in the picture, so Original is off with them.
+ *
  * Where the state has `loud: {on, available, busy}`, a Reduce loud sounds switch sits under the
  * audio. A press flips it, leaves the chooser open and calls `loud(on)`; while `busy` a press does
  * nothing, and where `available` is false the switch is off and cannot be pressed.
@@ -425,7 +428,11 @@
       var shown = state.subtitle && find(subs, state.subtitle) ? state.subtitle : 'off';
       var rows = [row('subtitle', 'off', OFF, shown === 'off')].concat(subs.map(function (t) {
         var lit = fresh && fresh.id === t.id;
-        var r = row('subtitle', t.id, subtitleText(t), t.id === shown, lit ? 'Just added' : '');
+        var text = subtitleText(t);
+        if (!lit && Array.isArray(state.text_subtitles) && state.text_subtitles.indexOf(t.id) < 0) {
+          text = Object.assign({}, text, { sub: [text.sub, 'Plays converted'].filter(Boolean).join(' · ') });
+        }
+        var r = row('subtitle', t.id, text, t.id === shown, lit ? 'Just added' : '');
         if (lit) {
           r.classList.add('lp-fresh');
           /* Lit as a state for its time, which less motion leaves as it is, then faded. */
