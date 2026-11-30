@@ -1191,7 +1191,7 @@ def _take_stream(answer: Response, manager: StreamManager, held: repo.Tv, play: 
         )
     }
     # Kept apart from ``quality``, which is what was asked and which the tracks would overwrite.
-    tracks["played_quality"] = started.get("quality")
+    tracks["played_quality"] = started.get("played_quality")
     try:
         manager.allow(
             stream_id, user, partial(_may_go_on, key, user, play.id, lambda: manager.now() < until)

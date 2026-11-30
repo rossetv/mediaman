@@ -310,7 +310,9 @@ def _start(
                 "url": f"/api/cast/{token}/index.m3u8",
                 "expires_in_s": int(TICKET_SECONDS),
                 "duration_s": item.duration_s,
-                "quality": playing.quality,
+                # What was asked, which the sender keeps as its choice; what plays is apart.
+                "quality": body.quality,
+                "played_quality": playing.quality,
                 "audio": pick.audio,
                 "subtitle": pick.subtitle,
                 "subtitle_burned": pick.burn,
