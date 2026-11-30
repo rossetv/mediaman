@@ -102,6 +102,8 @@ class FakePlex:
         self.decided_on: list[tuple[str, str]] = []
         #: Make each decision play the selected tracks.
         self.decides_by_selection = False
+        #: Segment reads answered 502 before the rest are served.
+        self.fail_segments = 0
 
     def metadata(self) -> bytes:
         streams = "".join(
@@ -175,6 +177,9 @@ class FakePlex:
                 return FakeResponse(200, self.child_playlist.encode())
             if sid not in self.child_read:
                 return FakeResponse(404)
+            if self.fail_segments:
+                self.fail_segments -= 1
+                return FakeResponse(502)
             return FakeResponse(200, f"segment {name}".encode())
         return FakeResponse(404)
 
@@ -282,10 +287,8 @@ def test_rewritten_playlist_names_only_mediaman_segment_routes(manager):
     assert TOKEN not in text
     assert "session" not in text
     uris = [line for line in text.splitlines() if not line.startswith("#")]
-    assert uris == [
-        f"/api/watch/stream/{stream_id}/seg/00000.ts",
-        f"/api/watch/stream/{stream_id}/seg/00001.ts",
-    ]
+    # Relative to the playlist, so that one playlist serves the page's and a ticket's address.
+    assert uris == ["seg/00000.ts", "seg/00001.ts"]
     assert "#EXTINF:8.000000," in text
     assert "#EXTINF:3.5," in text
     assert text.splitlines()[-1] == "#EXT-X-ENDLIST"
@@ -1241,6 +1244,65 @@ def test_a_slow_plex_is_not_retried_once_the_deadline_has_passed(manager, plex, 
         _start(manager)
 
     assert len(plex.calls_to("decision")) == 1
+
+
+def test_a_start_with_the_ask_s_deadline_gets_no_fresh_time_of_its_own(manager, plex, clock):
+    plex.on_call = lambda path: setattr(clock, "now", clock.now + 25)
+
+    with pytest.raises(PlexUnavailable):
+        _start(manager, deadline=clock.now + 10)
+
+    # decision at 0 s ran to 25 s, past the ask's 10 s: start.m3u8 is never asked for
+    assert len(plex.calls_to("decision")) == 1
+    assert plex.calls_to("start.m3u8") == []
+
+
+def test_a_start_asked_once_the_ask_s_deadline_has_passed_asks_plex_nothing(manager, plex, clock):
+    with pytest.raises(PlexUnavailable):
+        _start(manager, deadline=clock.now)
+
+    assert plex.calls == []
+
+
+def _segment_calls(plex: FakePlex) -> int:
+    return sum(p.endswith(".ts") for p in plex.paths())
+
+
+def test_a_tv_s_segment_plex_fails_once_is_asked_for_again(manager, plex, monkeypatch):
+    monkeypatch.setattr(plex_stream, "SEGMENT_RETRY_SECONDS", 0)
+    stream_id = _start(manager, tv=plex_stream.TvTracks())
+    manager.playlist(stream_id, "alice", by_tv=True)
+    plex.fail_segments = 1
+
+    read = SegmentRead(stream_id, "alice", by_tv=True)
+    manager.claim_read(read)
+    body, _ = _whole(manager, read, "00001.ts")
+
+    assert body == b"segment 00001.ts"
+    assert _segment_calls(plex) == 2
+
+
+def test_a_tv_s_segment_plex_fails_twice_fails(manager, plex, monkeypatch):
+    monkeypatch.setattr(plex_stream, "SEGMENT_RETRY_SECONDS", 0)
+    stream_id = _start(manager, tv=plex_stream.TvTracks())
+    manager.playlist(stream_id, "alice", by_tv=True)
+    plex.fail_segments = 2
+
+    read = SegmentRead(stream_id, "alice", by_tv=True)
+    manager.claim_read(read)
+    with pytest.raises(PlexUnavailable):
+        _whole(manager, read, "00001.ts")
+    assert _segment_calls(plex) == 2
+
+
+def test_a_page_s_segment_plex_fails_is_not_asked_for_again(manager, plex):
+    stream_id = _start(manager)
+    manager.playlist(stream_id, "alice")
+    plex.fail_segments = 1
+
+    with pytest.raises(PlexUnavailable):
+        _segment(manager, stream_id, "alice", "00001.ts")
+    assert _segment_calls(plex) == 1
 
 
 def test_pings_use_a_short_timeout(manager, plex, clock):
