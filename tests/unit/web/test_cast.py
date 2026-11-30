@@ -6,6 +6,7 @@ import logging
 import sqlite3
 import threading
 import time
+from concurrent.futures import Future
 from urllib.parse import urljoin, urlsplit
 
 import defusedxml.ElementTree as ET
@@ -297,6 +298,28 @@ def test_the_previous_episode_is_asked_for_while_the_stream_starts(alice, plex, 
     plex.on_start = lambda: seen_at_start.append(asked.wait(2))
     assert _cast(alice)["previous"] == {"title": "x"}
     assert seen_at_start == [True]
+
+
+@pytest.mark.parametrize("refused", ["track", "plex"])
+def test_a_start_refused_early_cancels_its_previous_episode_lookup(
+    alice, plex, monkeypatch, refused
+):
+    queued: list[Future] = []
+
+    class Lookups:
+        def submit(self, *args):
+            queued.append(Future())
+            return queued[-1]
+
+    monkeypatch.setattr(cast, "_lookups", Lookups())
+    if refused == "plex":
+        plex.knows_tracks = False
+        resp = _start(alice, audio="22")
+    else:
+        resp = _start(alice, subtitle="999")
+
+    assert resp.status_code == 409
+    assert [asked.cancelled() for asked in queued] == [True]
 
 
 def test_repeated_slow_previous_episode_lookups_do_not_pile_up_threads(monkeypatch):
