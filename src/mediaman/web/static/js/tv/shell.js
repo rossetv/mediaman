@@ -690,7 +690,8 @@
     TV.focus.row(bar, { entry: entryTab });
     document.addEventListener('keydown', TV.safe(onKey), true);
     document.addEventListener('keyup', TV.safe(function (e) {
-      if (TV.keyOf(e) !== 'back') return;
+      // A keyup with no keydown before it (a browser may send it first) says nothing of the keys.
+      if (TV.keyOf(e) !== 'back' || !backDown) return;
       keyUps = true;
       backDown = false;
     }), true);

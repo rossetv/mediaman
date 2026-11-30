@@ -181,6 +181,24 @@ scenarios.backUps = async (how, gap = '200') => {
   return { after, then: [t.win.TV.screen.top(), t.hist.at], errors: t.errors };
 };
 
+// Back as a browser whose first keyup comes before its keydown: two taps `gap` ms apart.
+scenarios.earlyUp = async (gap) => {
+  const t = await opened();
+  const up = () => (t.win.document.on.keyup || []).forEach((fn) => fn({ keyCode: BACK }));
+  t.win.TV.screen.push('detail', { ref: 'a' });
+  await t.step(300);
+  t.win.TV.screen.push('detail', { ref: 'b' });
+  await t.step(300);
+  up();
+  await t.step(150);
+  t.press(BACK);
+  await t.step(Number(gap));
+  t.press(BACK);
+  up();
+  await t.step(500);
+  return { after: [t.win.TV.screen.top(), t.hist.at], errors: t.errors };
+};
+
 // Back as a TV that sends keyups for the arrows but none for Back: two taps `gap` ms apart.
 scenarios.arrowUps = async (gap) => {
   const t = await opened();
