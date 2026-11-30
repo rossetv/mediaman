@@ -31,6 +31,61 @@ IPHONE = (
     "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 "
     "(KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"
 )
+SONY = (
+    "Opera/9.80 (Linux mips; U; InettvBrowser/2.2 (00014A;SonyDTV115;0002;0100) "
+    "KDL-40EX720; CC/DEU; en) Presto/2.10.250 Version/11.60"
+)
+PHILIPS = "Mozilla/5.0 (X11; Linux i686) AppleWebKit/534.24 (KHTML, like Gecko) NETTV/4.0.2"
+PANASONIC = "HbbTV/1.1.1 (;Panasonic;VIERA 2013;1.0;;) Mozilla/5.0 Viera/3.0"
+PANASONIC_VIERA = "Mozilla/5.0 (X11; Linux armv7l) AppleWebKit/537.36 Viera/4.0 Chrome/79.0"
+HISENSE = (
+    "Mozilla/5.0 (Linux; Android 9; Hisense 4K TV) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/80.0.3987.162 Safari/537.36"
+)
+FIRE_TV = (
+    "Mozilla/5.0 (Linux; Android 9; AFTMM Build/PS7233; wv) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Version/4.0 Chrome/88.0.4324.152 Mobile Safari/537.36"
+)
+ANDROID_TV = (
+    "Mozilla/5.0 (Linux; Android 11; Android TV Build/RTT2) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/100.0.4896.127 Safari/537.36"
+)
+TIZEN_WATCH = (
+    "Mozilla/5.0 (Linux; Tizen 5.5; SAMSUNG SM-R800) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) SamsungBrowser/2.2 Chrome/56.0.2924.0 Mobile Safari/537.36"
+)
+TIZEN_PHONE = (
+    "Mozilla/5.0 (Linux; Tizen 2.4; SAMSUNG SM-Z130H) AppleWebKit/537.3 "
+    "(KHTML, like Gecko) SamsungBrowser/1.0 Mobile Safari/537.3"
+)
+HISENSE_PHONE = (
+    "Mozilla/5.0 (Linux; Android 10; Hisense Infinity H50) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
+)
+HISENSE_VIDAA = (
+    "Mozilla/5.0 (Linux; Hisense; VIDAA 5.0) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/94.0.4606.128 Safari/537.36"
+)
+HISENSE_NON_ANDROID_TV = (
+    "HbbTV/1.4.1 (+DRM;Hisense;HE55A7;V0.01;;) Mozilla/5.0 (Linux; U) AppleWebKit/537.36"
+)
+HISENSE_MOBILE_TV = (
+    "Mozilla/5.0 (Linux; Android 10; Hisense Smart TV) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/100.0.4896.127 Mobile Safari/537.36"
+)
+HISENSE_TABLET = (
+    "Mozilla/5.0 (Linux; Android 12; Hisense Pad HS10) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+)
+FIREFOX_ANDROID_TV = "Mozilla/5.0 (Android 11; TV; rv:128.0) Gecko/128.0 Firefox/128.0"
+FIREFOX_ANDROID_PHONE = "Mozilla/5.0 (Android 14; Mobile; rv:128.0) Gecko/128.0 Firefox/128.0"
+FIREFOX_ANDROID_TABLET = "Mozilla/5.0 (Android 14; Tablet; rv:128.0) Gecko/128.0 Firefox/128.0"
+SAMSUNG_TV_MOBILE = SAMSUNG.replace("Safari/537.36", "Mobile Safari/537.36")
+ANDROID_PHONE = (
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+)
+ANDROID_PHONE_AFT = ANDROID_PHONE.replace("Pixel 8", "SM-A515F; crAFT")
 
 
 @pytest.fixture
@@ -54,7 +109,26 @@ def client(db_path, monkeypatch):
     return c
 
 
-@pytest.mark.parametrize("agent", [SAMSUNG, LG, LG_WEBOS])
+@pytest.mark.parametrize(
+    "agent",
+    [
+        SAMSUNG,
+        LG,
+        LG_WEBOS,
+        SONY,
+        PHILIPS,
+        PANASONIC,
+        PANASONIC_VIERA,
+        HISENSE,
+        FIRE_TV,
+        ANDROID_TV,
+        SAMSUNG_TV_MOBILE,
+        HISENSE_VIDAA,
+        HISENSE_NON_ANDROID_TV,
+        HISENSE_MOBILE_TV,
+        FIREFOX_ANDROID_TV,
+    ],
+)
 @pytest.mark.parametrize("path", ["/", "/login", "/login?out=1"])
 def test_a_tv_at_the_front_door_goes_to_tv(client, agent, path):
     resp = client.get(path, headers={"User-Agent": agent}, follow_redirects=False)
@@ -62,7 +136,22 @@ def test_a_tv_at_the_front_door_goes_to_tv(client, agent, path):
     assert resp.headers["location"] == "/tv"
 
 
-@pytest.mark.parametrize("agent", [DESKTOP, IPHONE, ""])
+@pytest.mark.parametrize(
+    "agent",
+    [
+        DESKTOP,
+        IPHONE,
+        "",
+        TIZEN_WATCH,
+        TIZEN_PHONE,
+        ANDROID_PHONE,
+        ANDROID_PHONE_AFT,
+        HISENSE_PHONE,
+        HISENSE_TABLET,
+        FIREFOX_ANDROID_PHONE,
+        FIREFOX_ANDROID_TABLET,
+    ],
+)
 def test_other_browsers_stay_on_the_site(client, agent):
     assert client.get("/", headers={"User-Agent": agent}, follow_redirects=False).status_code == 200
 
