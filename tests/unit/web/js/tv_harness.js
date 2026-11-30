@@ -1259,7 +1259,7 @@ const PLAYER = {
     await t.step(3100);
     const downloading = page();
     swap = { step: 'done', reason: null, tried: true };
-    await t.step(3100);
+    await t.step(30100);
     const done = page();
     const gets = () => t.paths('app/another-copy/101').filter((c) => c.method === 'GET').length;
     const before = gets();
@@ -1268,6 +1268,60 @@ const PLAYER = {
     t.press(OK);
     await t.step(50);
     return { offered, pressed, downloading, done, polledAfter, again: t.last('ask') && t.last('ask').body.what };
+  },
+  // A film whose swap is done already, and still cannot play: the swap is offered again with one press;
+  // the done the server still holds is not the new swap's end, and the done that follows the steps is.
+  async anotherCopyAgain() {
+    const t = await inApp({}, { id: 1, name: 'maren' });
+    t.answers.ask = { ok: true };
+    let swap = { step: 'done', reason: null, tried: true };
+    t.answers['app/another-copy/101'] = (call) => (call.method === 'POST' ? { ok: true, step: 'looking', reason: null, tried: true } : swap);
+    await cannotPlay(t, 'unplayable_dolby_vision_5');
+    const page = () => ({ says: t.says().replace(/^mediaman /, ''), buttons: t.buttons() });
+    const offered = page();
+    const gets = () => t.paths('app/another-copy/101').filter((c) => c.method === 'GET').length;
+    const before = gets();
+    await t.step(10000);
+    const polled = gets() - before;
+    t.press(OK);
+    await t.step(50);
+    const pressed = page();
+    swap = { step: 'replacing', reason: null, tried: true };
+    await t.step(3100);
+    const replacing = page();
+    swap = { step: 'done', reason: null, tried: true };
+    await t.step(3100);
+    return { offered, polled, pressed, replacing, ready: page() };
+  },
+  // How often the TV asks: a download only every thirty seconds, none while its page is hidden, at once
+  // as it shows again; and a step the server no longer has gives the offer back.
+  async anotherCopyPolling() {
+    const t = await inApp({}, { id: 1, name: 'maren' });
+    t.answers.ask = { ok: true };
+    let swap = { step: null, reason: null, tried: false };
+    t.answers['app/another-copy/101'] = (call) => (call.method === 'POST' ? { ok: true, step: 'looking', reason: null, tried: true } : swap);
+    await cannotPlay(t, 'unplayable_dolby_vision_5');
+    const gets = () => t.paths('app/another-copy/101').filter((c) => c.method === 'GET').length;
+    t.press(OK);
+    swap = { step: 'downloading', reason: null, tried: true };
+    await t.step(3100);
+    const out = {};
+    let mark = gets();
+    await t.step(20000);
+    out.within20s = gets() - mark;
+    await t.step(11000);
+    out.within31s = gets() - mark;
+    t.hide(true);
+    mark = gets();
+    await t.step(100000);
+    out.hidden = gets() - mark;
+    t.hide(false);
+    await t.step(50);
+    out.shown = gets() - mark;
+    swap = { step: null, reason: null, tried: false };
+    await t.step(30100);
+    out.gone = { says: t.says().replace(/^mediaman /, ''), buttons: t.buttons() };
+    return out;
   },
   // What each end says, where the swap is found so as the page opens: nothing is asked of the server
   // but the state, and only the way back is offered; the server's own words are said where it has them.

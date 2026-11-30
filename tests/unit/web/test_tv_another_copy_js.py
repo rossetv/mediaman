@@ -39,6 +39,27 @@ def test_the_tv_offers_the_swap_with_one_button_and_follows_it_to_the_new_copy()
     assert out["polledAfter"] == 0 and out["again"] == "again"
 
 
+def test_a_film_whose_swap_is_done_and_still_cannot_play_is_offered_the_swap_again() -> None:
+    out = _run("anotherCopyAgain")
+    assert out["offered"]["buttons"] == ["Get another copy", "Back"]
+    assert "play here either" in out["offered"]["says"] and out["polled"] == 0
+    # The done the server still holds is not the new swap's end; the one after the steps is.
+    assert "Getting another copy" in out["pressed"]["says"]
+    assert "Replacing the old copy" in out["replacing"]["says"]
+    assert out["ready"]["buttons"] == ["Play", "Back"]
+
+
+def test_the_tv_asks_a_download_every_thirty_seconds_and_nothing_while_hidden() -> None:
+    out = _run("anotherCopyPolling")
+    assert out["within20s"] == 0 and out["within31s"] == 1
+    assert out["hidden"] == 0 and out["shown"] == 1
+
+
+def test_a_step_the_server_no_longer_has_gives_the_offer_back_on_the_tv() -> None:
+    gone = _run("anotherCopyPolling")["gone"]
+    assert gone["buttons"] == ["Get another copy", "Back"]
+
+
 def test_a_file_plex_cannot_play_at_all_is_offered_the_swap_as_well() -> None:
     out = _run("anotherCopy", "plain")["offered"]
     assert out["buttons"] == ["Get another copy", "Back"]
