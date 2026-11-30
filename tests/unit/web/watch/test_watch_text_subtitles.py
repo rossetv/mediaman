@@ -1,0 +1,181 @@
+"""Tests for text subtitles the player draws itself, and for saying why Original is withheld."""
+
+# ruff: noqa: F811
+
+from __future__ import annotations
+
+import logging
+from dataclasses import replace
+from urllib.parse import urlsplit
+
+import pytest
+
+from mediaman.services.media_meta.plex_watch import PlexWatch
+from tests.unit.web.watch.test_watch_stream_api import (  # noqa: F401
+    TRANSCODE,
+    FakeResponse,
+    _item,
+    alice,
+    app,
+    bob,
+    clock,
+    plex,
+)
+
+FORCED_SRT = '<Stream id="31" streamType="3" codec="srt" languageCode="eng" forced="1"/>'
+FORCED_PGS = '<Stream id="32" streamType="3" codec="pgs" languageCode="eng" forced="1"/>'
+AUDIO = '<Stream id="21" streamType="2" languageCode="eng" selected="1"/>'
+
+SRT = b"1\r\n00:00:02,499 --> 00:00:06,416\r\nSigns.\r\n\r\n2\r\n01:00:00,000 --> 01:00:01,000\r\nEnd.\r\n"
+
+
+@pytest.fixture
+def film(monkeypatch, plex):
+    """Title 400, whose video Plex copies, with a subtitle Plex has selected by itself."""
+    detailed = replace(_item("400"), subtitle_selected=True)
+    monkeypatch.setattr(PlexWatch, "get_item", lambda self, key, marks: detailed)
+    asked = plex.request
+
+    def request(method, url, **kwargs):
+        if urlsplit(url).path == f"{TRANSCODE}/subtitles":
+            plex.calls.append({"path": urlsplit(url).path, "params": dict(kwargs["params"])})
+            return FakeResponse(200, SRT)
+        return asked(method, url, **kwargs)
+
+    monkeypatch.setattr(plex, "request", request)
+    return detailed
+
+
+def _play(client, streams: str, plex, *, text: bool = True, **extra):
+    plex.streams = AUDIO + streams
+    body = {"rating_key": "400", "quality": "original", **extra}
+    if text:
+        body["text_subtitles"] = True
+    resp = client.post("/api/watch/stream", json=body)
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def _offers_original(answer) -> bool:
+    return any(r["id"] == "original" for r in answer["qualities"])
+
+
+def test_a_forced_text_subtitle_picked_by_itself_keeps_original_and_is_drawn(alice, plex, film):
+    answer = _play(alice, FORCED_SRT, plex)
+
+    assert (answer["quality"], answer["subtitle"], answer["subtitle_burned"]) == (
+        "original",
+        "31",
+        False,
+    )
+    assert answer["original_why"] is None
+    sid = answer["stream_id"]
+    assert answer["subtitle_vtt"] == f"/api/watch/stream/{sid}/subtitles/31.vtt"
+    asked = [c["params"] for c in plex.calls if "subtitles" in c["params"]]
+    assert {p["subtitles"] for p in asked} == {"none"}
+    assert not any("subtitleStreamID" in p for p in asked)
+
+
+def test_an_image_subtitle_is_burned_and_says_so_where_original_would_play(alice, plex, film):
+    answer = _play(alice, FORCED_PGS, plex)
+
+    assert not _offers_original(answer)
+    assert (answer["subtitle"], answer["subtitle_burned"], answer["subtitle_vtt"]) == (
+        "32",
+        True,
+        None,
+    )
+    assert answer["original_why"] == "image_subtitles"
+
+
+def test_a_player_that_draws_no_subtitles_has_a_text_one_burned_as_before(alice, plex, film):
+    answer = _play(alice, FORCED_SRT, plex, text=False)
+
+    assert (answer["subtitle_burned"], answer["subtitle_vtt"]) == (True, None)
+    assert not _offers_original(answer)
+    assert answer["text_subtitles"] == ["31"]
+
+
+def test_the_subtitle_comes_as_webvtt_with_its_timing_kept(alice, plex, film):
+    answer = _play(alice, FORCED_SRT, plex)
+
+    resp = alice.get(answer["subtitle_vtt"])
+
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("text/vtt")
+    assert resp.headers["cache-control"] == "private, max-age=3600"
+    assert resp.text == (
+        "WEBVTT\n\n00:00:02.499 --> 00:00:06.416\nSigns.\n\n01:00:00.000 --> 01:00:01.000\nEnd.\n\n"
+    )
+    (asked,) = [c["params"] for c in plex.calls if c["path"] == f"{TRANSCODE}/subtitles"]
+    assert (asked["path"], asked["subtitleStreamID"]) == ("/library/metadata/400", "31")
+
+
+def test_the_subtitle_is_refused_to_another_person_and_for_a_track_not_text(alice, bob, plex, film):
+    answer = _play(alice, FORCED_SRT + FORCED_PGS, plex)
+    sid = answer["stream_id"]
+
+    assert bob.get(answer["subtitle_vtt"]).status_code == 410
+    assert alice.get(f"/api/watch/stream/{sid}/subtitles/32.vtt").status_code == 404
+    assert alice.get(f"/api/watch/stream/{sid}/subtitles/99.vtt").status_code == 404
+    assert not any(c["path"] == f"{TRANSCODE}/subtitles" for c in plex.calls)
+
+
+@pytest.mark.parametrize(
+    ("media", "decodes", "why"),
+    [
+        (
+            {"plain_h264": False, "video_codec": "hevc", "dovi_profile": 5},
+            {"hevc_ts": True},
+            "dolby_vision",
+        ),
+        (
+            {"plain_h264": False, "video_codec": "hevc", "bit_depth": 10},
+            None,
+            "browser_cannot_play",
+        ),
+        ({}, None, "plex_converts"),
+    ],
+    ids=["dolby vision", "hevc", "plex converts"],
+)
+def test_original_withheld_says_why(alice, plex, film, monkeypatch, media, decodes, why):
+    changed = replace(film, media=replace(film.media, **media))
+    monkeypatch.setattr(PlexWatch, "get_item", lambda self, key, marks: changed)
+    if why == "plex_converts":
+        plex.video_decision = "transcode"
+
+    answer = _play(alice, "", plex, text=False, decodes=decodes)
+
+    assert not _offers_original(answer)
+    assert answer["original_why"] == why
+
+
+def test_an_original_that_fails_to_start_is_withheld_from_that_person_alone(
+    alice, bob, plex, film, monkeypatch, caplog
+):
+    asked = plex.request
+    failing = {"left": 1}
+
+    def request(method, url, **kwargs):
+        params = kwargs.get("params") or {}
+        if (
+            urlsplit(url).path == f"{TRANSCODE}/start.m3u8"
+            and "videoResolution" not in params
+            and failing["left"]
+        ):
+            failing["left"] -= 1
+            return FakeResponse(500)
+        return asked(method, url, **kwargs)
+
+    monkeypatch.setattr(plex, "request", request)
+
+    with caplog.at_level(logging.INFO):
+        first = _play(alice, "", plex, text=False)
+    again = _play(alice, "", plex, text=False)
+    other = _play(bob, "", plex, text=False)
+
+    assert (first["quality"], first["original_why"]) == ("1080p-8000", "start_failed")
+    assert (again["quality"], again["original_why"]) == ("1080p-8000", "start_failed")
+    assert (other["quality"], other["original_why"]) == ("original", None)
+    said = [r.getMessage() for r in caplog.records if "did not start" in r.getMessage()]
+    assert said and "Plex answered HTTP 500" in said[0]

@@ -98,6 +98,9 @@ _SEGMENT_CHUNK_BYTES = 256 * 1024
 # take 384 MiB, which the container's 1 GiB has room for beside the rest.
 MAX_LEVELLED_ORIGINAL_READS = 2
 _PLAYLIST_MAX_BYTES = 4 * 1024 * 1024
+_SUBTITLE_MAX_BYTES = 8 * 1024 * 1024
+# Plex may read the whole file to take out a subtitle stored inside it.
+_SUBTITLE_TIMEOUT: tuple[float, float] = (5.0, 60.0)
 #: How long a segment read waits for the segment before it to be levelled, to warm up from it.
 WARM_UP_WAIT_SECONDS = 2.0
 # Enough for each of a TV's reads at once to find the segment before it.
@@ -624,6 +627,9 @@ class StreamManager:
         self._starts = itertools.count()
         # (rating_key, file) -> Plex's word on copying its video.
         self._copies: dict[tuple[str, str], _CopyVerdict] = {}
+        # (user, rating_key) -> an original that would not start for that person alone, as no
+        # copy; *known* where Plex's answer, not a failure to reach it, said so.
+        self._failed_originals: dict[tuple[str, str], _CopyVerdict] = {}
         # An ended stream's reads stay here until Plex lets go of them, so starting anew is no
         # way around the limits.
         self._reads: set[SegmentRead] = set()
@@ -809,6 +815,7 @@ class StreamManager:
             self._call_quietly("stop", stream.session_id)
         deadline = self._clock() + START_DEADLINE_SECONDS
         refused = False
+        why = ""
         for attempt in range(2):
             session_id = SESSION_PREFIX + secrets.token_urlsafe(16)
             with self._lock:
@@ -829,6 +836,7 @@ class StreamManager:
                 break
             except PlexUnavailable as exc:
                 refused = isinstance(exc, _Unservable)
+                why = str(exc)
                 self._call_quietly("stop", session_id)
                 if attempt == 1 or self._clock() >= deadline:
                     raise
@@ -840,13 +848,22 @@ class StreamManager:
                 self._call_quietly("stop", session_id)
                 raise
         stream_id = secrets.token_urlsafe(16)
+        failed = quality != asked and tv is None
+        if failed:
+            logger.info("plex_stream: an original of item %s did not start (%s)", rating_key, why)
         with self._lock:
-            if quality != asked and tv is None:
+            if failed:
+                # Of this person's alone: what went wrong may be theirs, and others play on.
+                now = self._clock()
                 keep = COPY_VERDICT_KEEP_SECONDS if refused else COPY_FAILURE_KEEP_SECONDS
-                until = self._clock() + keep
-                for key in self._copies:
-                    if key[0] == rating_key:
-                        self._copies[key] = _CopyVerdict(False, refused, until)
+                self._failed_originals = {
+                    k: v
+                    for k, v in self._failed_originals.items()
+                    if now - v.until <= VIEWING_KEEP_SECONDS
+                }
+                self._failed_originals[(user, rating_key)] = _CopyVerdict(
+                    False, refused, now + keep
+                )
             # Another start of the same item may have stored its stream meanwhile.
             beaten = any(
                 s.item == (user, rating_key) and s.order > order for s in self._streams.values()
@@ -1239,14 +1256,25 @@ class StreamManager:
                 raise self._gone(stream_id, user)
             stream.allowed = allowed
 
+    def failed_original(self, rating_key: str, user: str) -> bool:
+        """Whether an original of the item lately would not start for *user*, who is not offered
+        it for a while: a restart of their viewing goes on without it where Plex refused it."""
+        now = self._clock()
+        with self._lock:
+            failed = self._failed_originals.get((user, rating_key))
+            viewing = self._viewings.get((user, rating_key))
+        restart = viewing is not None and now - viewing.touched <= IDLE_TIMEOUT_SECONDS
+        return failed is not None and (now <= failed.until or (failed.known and restart))
+
     def copies_video(self, rating_key: str, file: str, user: str = "") -> bool:
-        """Whether Plex would send this item's video as it is, remembered per *file* for a while.
+        """Whether Plex would send this item's video as it is to *user*, remembered per *file*
+        for a while.
 
         A restart of *user*'s viewing keeps the answer it has, however old. Only asks Plex for
         its decision, and stops the session the question named. When Plex cannot say, its
-        earlier answer stands; without one, False.
+        earlier answer stands; without one, False. False too while ``failed_original``.
         """
-        if not _RATING_KEY_RE.fullmatch(rating_key):
+        if not _RATING_KEY_RE.fullmatch(rating_key) or self.failed_original(rating_key, user):
             return False
         now = self._clock()
         with self._lock:
@@ -1282,6 +1310,40 @@ class StreamManager:
             }
             self._copies[(rating_key, file)] = verdict
         return verdict.copied
+
+    def subtitle_text(self, rating_key: str, subtitle_id: str) -> bytes:
+        """The item's subtitle track *subtitle_id* as text, as Plex's transcoder gives it.
+
+        Only reads: the question has a session of its own, which is given back. Raises
+        ``PlexError`` where Plex cannot give it.
+        """
+        if not (_RATING_KEY_RE.fullmatch(rating_key) and _ID_RE.fullmatch(subtitle_id)):
+            raise PlexItemNotFound("Item not found in Plex")
+        base, token = self._creds()
+        session_id = SESSION_PREFIX + secrets.token_urlsafe(16)
+        with self._lock:
+            self._issued.add(session_id)
+        try:
+            return self._get(
+                base,
+                token,
+                f"{_TRANSCODE}/subtitles",
+                op="subtitles",
+                params={
+                    "path": f"/library/metadata/{rating_key}",
+                    "mediaIndex": "0",
+                    "partIndex": "0",
+                    "subtitleStreamID": subtitle_id,
+                    # Styled ASS comes as plain text rather than burned.
+                    "advancedSubtitles": "text",
+                    "session": session_id,
+                },
+                extra_headers={"X-Plex-Session-Identifier": session_id},
+                max_bytes=_SUBTITLE_MAX_BYTES,
+                timeout=_SUBTITLE_TIMEOUT,
+            )
+        finally:
+            self._call_quietly("stop", session_id)
 
     def reaped(self, stream_id: str, user: str) -> StreamInfo:
         """Return a stream of *user*'s the reaper stopped lately, for a late save of its progress.
