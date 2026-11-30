@@ -18,22 +18,22 @@ const importing = (() => {
   return c.window.MM.downloading.importing;
 })();
 
-function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storage, menuless = false) {
+function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storage, menuless = false, extra = {}) {
   const doc = makeDocument();
   const button = ['button', { class: 'profile-btn', id: 'button', 'aria-expanded': 'false', 'aria-label': 'Profile menu, ' + who },
     ['span', { class: 'avatar' }, 'R'], ['span', { class: 'profile-btn-name' }, who]];
   const chip = ['span', { class: 'dl-chip-slot', id: 'slot' }, ['button', { class: 'dl-chip', id: 'chip', 'aria-expanded': 'false', tabindex: '-1' },
-    ['span', { class: 'dl-chip__name', id: 'chip-name' }], ['span', { class: 'dl-chip__play', id: 'chip-play' }, 'Play']]];
+    ['span', { class: 'dl-chip__say', id: 'chip-say' }], ['span', { class: 'dl-chip__name', id: 'chip-name' }], ['span', { class: 'dl-chip__play', id: 'chip-play' }, 'Play']]];
   const item = (id, tag) => [tag, { id, role: 'menuitem', href: '/' + id, tabindex: '-1' }, id];
   doc.body.appendChild(build(doc, ['header', { id: 'top', class: 'nav-glass' }, ['a', { class: 'skip-link', id: 'skip', href: '#main-content' }, 'Skip'], chip, button]));
   doc.body.appendChild(build(doc, ['div', { id: 'profile-menu' },
     ['div', { id: 'panel', class: 'profile-panel' }, ['div', { class: 'profile-handle', id: 'handle' }], ['div', { class: 'profile-who' }, ['span', { class: 'avatar' }, 'R']], ['button', { class: 'profile-close', id: 'close' }, ['svg', { id: 'close-icon' }]],
     ['div', { id: 'profile-menu-items' }, item('account', 'a'), item('settings', 'a'), ['form', { id: 'out-form', action: '/api/auth/logout', method: 'post' }, item('logout', 'button')]]]]));
-  doc.body.appendChild(build(doc, ['div', { id: 'dl-pop' }, ['div', { class: 'dl-pop__panel' },
-    ['a', { class: 'dl-pop__all', id: 'pop-all', href: '/?dl=1' }, 'See on Watch'], ['button', { class: 'dl-pop__close', id: 'pop-close' }], ['div', { class: 'dl-pop__list', id: 'pop-list' }]]]));
+  doc.body.appendChild(build(doc, ['div', extra.admin ? { id: 'dl-pop', 'data-admin': '' } : { id: 'dl-pop' }, ['div', { class: 'dl-pop__panel', id: 'pop-panel', tabindex: '-1' },
+    ['button', { class: 'dl-pop__close', id: 'pop-close' }], ['div', { class: 'dl-pop__list', id: 'pop-list' }]]]));
   if (menuless) doc.getElementById('profile-menu').remove();
   doc.body.appendChild(build(doc, ['main', { id: 'main' }, ['div', { id: 'main-content', tabindex: '-1' }], ['button', { id: 'elsewhere' }, 'x'],
-    ['div', { class: 'dlg__head' }, ['a', { id: 'dl-back', href: '/' }, 'Back']]]));
+    ['div', { class: 'dlg__head' }, ['a', { id: 'dl-back', href: '/' }, 'Back']], ['a', { id: 'dl-link', href: '/?dl=1', 'data-dl-open': '' }, 'Downloads']]));
   doc.body.appendChild(build(doc, ['div', { id: 'already-inert' }]));
   if (pane) doc.body.appendChild(build(doc, ['div', { id: 'you', hidden: '' }]));
   const $ = (id) => doc.getElementById(id);
@@ -42,9 +42,13 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
   const media = { matches: isPhone, on: [], addEventListener(t, fn) { this.on.push(fn); } };
   const store = { ...stored };
   const localStorage = storage || { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
-  const win = { listeners: {}, scrollY: 0, location: { hash: '', pathname: '/' }, localStorage, setTimeout: (fn) => fn(), clearTimeout: () => {}, matchMedia: (q) => (/reduced-motion/.test(q) ? { matches: !!reduced } : media), addEventListener(t, fn) { const was = win.listeners[t]; win.listeners[t] = was ? (e) => { was(e); fn(e); } : fn; } };
+  const replaced = [];
+  const win = { listeners: {}, scrollY: 0, location: { hash: '', pathname: '/', search: extra.search || '' }, history: { state: null, replaceState: (st, t, url) => replaced.push(url) }, localStorage, setTimeout: (fn) => fn(), clearTimeout: () => {}, matchMedia: (q) => (/reduced-motion/.test(q) ? { matches: !!reduced } : media), addEventListener(t, fn) { const was = win.listeners[t]; win.listeners[t] = was ? (e) => { was(e); fn(e); } : fn; } };
   win.MM = { dom: { icon: () => doc.createElement('svg') } };
   if (downloading) win.MM.downloading = { importing, ...downloading };
+  // The panel's stand-in: what it was opened on, and whether it still is.
+  const panel = { opened: [], closed: 0 };
+  win.MM.dlPanel = { open: (list, admin) => panel.opened.push([list.id, admin]), close: () => { panel.closed += 1; } };
   if (pane) win.MM = { ...win.MM, you: pane };
   win.visualViewport = { height: 800, scale: 1, addEventListener(t, fn) { win.listeners['seen ' + t] = fn; } };
   const images = [];
@@ -65,7 +69,7 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
     return e;
   };
   return {
-    $, win, media, fire, images, doc, clock, store,
+    $, win, media, fire, images, doc, clock, store, panel, replaced,
     click: (id, extra) => click(doc, $(id), extra),
     key: (key) => fire('keydown', doc.activeElement, { key }),
     focused: () => doc.activeElement.id,
@@ -409,45 +413,103 @@ const scenarios = {
       oldAnswer: at({ ...theirs, mine: undefined }),
     };
   },
-  // The chip opens a list of this person's own, and closes it as a menu closes.
-  // One all in, and one only Radarr says so of: each says it imports, with no time left.
-  popImporting() {
-    let tell;
-    const p = page(false, { subscribe(fn) { tell = fn; } });
-    tell({ summary: { total: 2, active: 2, waiting: 0, ready: 0, percent: 100 }, items: [
-      { key: 'a', state: 'downloading', percent: 100, minutes_left: 0, mine: true, title: 'Dune', href: '/' },
-      { key: 'b', state: 'almost_ready', percent: 100, minutes_left: null, mine: true, title: 'Arrival', href: '/' },
-    ] });
-    p.click('chip');
-    return p.$('pop-list').children.map((r) => [r.querySelector('.dl-pop__line').textContent, r.querySelector('.dl-pop__bar i') ? r.querySelector('.dl-pop__bar i').style.width : null]);
-  },
+  // The pill opens the panel on its list, and closes it as a menu closes.
   pop() {
     let tell;
     const p = page(false, { subscribe(fn) { tell = fn; } });
     const items = [
-      { key: 'a', state: 'downloading', percent: 40, minutes_left: 18, mine: true, title: 'Dune', href: '/#title=tmdb-movie-1' },
-      { key: 'b', state: 'searching', mine: true, title: 'Past Lives', href: '//evil.test/x' },
-      { key: 'c', state: 'ready', playable: true, mine: true, title: 'Arrival', href: '/watch/movie/9' },
+      { key: 'a', state: 'downloading', percent: 40, minutes_left: 18, mine: true, title: 'Dune' },
       { key: 'x', state: 'downloading', percent: 70, mine: false, title: 'Theirs' },
     ];
-    tell({ summary: { total: 4, active: 2, waiting: 1, ready: 1, percent: 55 }, items });
+    tell({ summary: { total: 2, active: 2, waiting: 0, ready: 0, percent: 55 }, items });
     const pop = p.$('dl-pop');
     const state = () => ({ open: pop.hasAttribute('open'), inert: pop.inert, expanded: p.$('chip').getAttribute('aria-expanded'), focused: p.doc.activeElement && (p.doc.activeElement.id || p.doc.activeElement.className) });
     p.click('chip');
-    const rows = p.$('pop-list').children;
-    const out = {
-      opened: state(),
-      rows: rows.map((r) => ({ text: r.textContent, href: r.getAttribute('href') })),
-    };
+    const out = { opened: state(), panel: p.panel.opened.slice() };
     p.key('Escape');
-    out.escaped = state();
+    out.escaped = { ...state(), panelClosed: p.panel.closed };
     p.click('chip');
     p.fire('pointerdown', p.$('elsewhere'));
     out.outside = state();
     p.click('chip');
-    tell({ summary: { total: 1, active: 1, waiting: 0, ready: 0, percent: 70 }, items: [items[3]] });
+    tell({ summary: { total: 1, active: 1, waiting: 0, ready: 0, percent: 70 }, items: [items[1]] });
     out.nothingMine = state();
     return out;
+  },
+  // What the pill says beside its icon: overall, how far along, and the time of the last to finish.
+  pillSay() {
+    let tell;
+    const p = page(false, { subscribe(fn) { tell = fn; } });
+    const mine = (key, state, extra) => ({ key, state, mine: true, title: 'T' + key, percent: 0, ...extra });
+    const at = (...items) => {
+      tell({ summary: { total: items.length, active: 0, waiting: 0, ready: 0, percent: 0 }, items });
+      return p.$('chip-say').textContent;
+    };
+    return {
+      one: at(mine('a', 'downloading', { percent: 64, minutes_left: 12 })),
+      two: at(mine('a', 'downloading', { percent: 40, minutes_left: 12 }), mine('b', 'downloading', { percent: 60, minutes_left: 65 })),
+      soon: at(mine('a', 'downloading', { percent: 98, minutes_left: 0 })),
+      unknown: at(mine('a', 'downloading', { percent: 40, minutes_left: 12 }), mine('b', 'downloading', { percent: 60, minutes_left: null })),
+      importing: at(mine('a', 'almost_ready', { percent: 100 })),
+      looking: at(mine('a', 'searching')),
+    };
+  },
+  // An admin's pill: always there, for everybody's downloads.
+  admin() {
+    let tell;
+    const p = page(false, { subscribe(fn) { tell = fn; } }, false, null, {}, 'alex', undefined, false, { admin: true });
+    const at = (...items) => {
+      tell({ summary: { total: items.length, active: 0, waiting: 0, ready: 0, percent: 0 }, items });
+      const chip = p.$('chip');
+      return { on: p.$('slot').classList.contains('is-on'), tab: chip.tabIndex, kind: ['dl', 'look', 'ready'].filter((k) => chip.classList.contains('is-' + k))[0] || null, label: chip.getAttribute('aria-label'), say: p.$('chip-say').textContent };
+    };
+    const theirs = { key: 'x', state: 'downloading', percent: 70, minutes_left: 5, mine: false, title: 'Theirs' };
+    const out = { nothing: at(), theirs: at(theirs), two: at(theirs, { ...theirs, key: 'y', title: 'Other' }) };
+    p.click('chip');
+    out.panel = p.panel.opened.slice();
+    return out;
+  },
+  // The red dot: one needs attention; a viewer's, only of their own.
+  dot() {
+    const run = (admin, items) => {
+      let tell;
+      const p = page(false, { subscribe(fn) { tell = fn; } }, false, null, {}, 'robin', undefined, false, { admin });
+      tell({ summary: { total: items.length, active: 0, waiting: 0, ready: 0, percent: 0 }, items });
+      return p.$('chip').classList.contains('is-alert');
+    };
+    const stuck = (mine) => ({ key: 's' + mine, state: 'needs_attention', mine, title: 'Stuck' });
+    const going = { key: 'g', state: 'downloading', percent: 10, mine: true, title: 'Going' };
+    return {
+      viewerOwn: run(false, [going, stuck(true)]),
+      viewerTheirs: run(false, [going, stuck(false)]),
+      adminTheirs: run(true, [stuck(false)]),
+      none: run(true, [going]),
+    };
+  },
+  // Every link to Downloads opens the panel over the page, and Escape gives the link back its focus.
+  dlOpen() {
+    let tell;
+    const p = page(false, { subscribe(fn) { tell = fn; } });
+    tell({ summary: { total: 0, active: 0, waiting: 0, ready: 0, percent: 0 }, items: [] });
+    let prevented = null;
+    p.doc.addEventListener('click', (e) => { prevented = e.defaultPrevented; });
+    p.$('dl-link').focus();
+    p.click('dl-link');
+    const out = { prevented, open: p.$('dl-pop').hasAttribute('open'), panel: p.panel.opened.length };
+    p.key('Escape');
+    out.back = p.focused();
+    p.click('dl-link', { metaKey: true });
+    out.newTab = p.$('dl-pop').hasAttribute('open');
+    return out;
+  },
+  // The old address of Downloads opens the panel as the page loads, and leaves the address clean.
+  dlAddress() {
+    let tell;
+    const p = page(false, { subscribe(fn) { tell = fn; } }, false, null, {}, 'robin', undefined, false, { search: '?view=list&dl=1' });
+    // with nothing of theirs on its way, and so no pill, it stays open all the same
+    tell({ summary: { total: 0, active: 0, waiting: 0, ready: 0, percent: 0 }, items: [] });
+    const q = page(false, { subscribe() {} }, false, null, {}, 'robin', undefined, false, { search: '?dl=10' });
+    return { open: p.$('dl-pop').hasAttribute('open'), address: p.replaced, other: q.$('dl-pop').hasAttribute('open') };
   },
   // One of this person's own seen on its way and now ready: the chip says so for a while, and a
   // toast offers to play it.

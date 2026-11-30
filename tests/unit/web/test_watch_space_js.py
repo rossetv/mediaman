@@ -887,5 +887,7 @@ class TestSeeAll:
         assert "space-all" in _run("focusKept")
 
 
-def test_the_storage_pane_opens_with_a_row_to_downloads() -> None:
-    assert _run("downloadsRow") == {"href": "/?dl=1", "text": "Downloads", "first": True}
+def test_the_storage_pane_has_no_row_to_downloads() -> None:
+    out = _run("downloadsRow")
+    assert out["links"] == 0
+    assert "space-dl" not in out["first"]
