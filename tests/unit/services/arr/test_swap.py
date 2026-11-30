@@ -420,6 +420,53 @@ def test_a_press_while_the_swap_is_under_way_starts_nothing(conn):
     assert (again.rating_key, again.step, started) == ("401", "looking", False)
 
 
+def _replaced_twice_long_ago(conn, key="402"):
+    conn.execute(
+        "UPDATE title_swaps SET step = 'done', done_count = 2, updated_at = '2000-01-01'"
+        " WHERE rating_key = ?",
+        (key,),
+    )
+
+
+def test_a_press_waits_behind_a_swap_of_the_same_film_that_is_tried_again_daily(conn, radarr):
+    radarr.releases = []
+    assert _swapped(conn).step == "waiting"
+
+    shown, started = _press(conn, "402")
+
+    assert (shown.rating_key, shown.step, started) == ("401", "waiting", False)
+    assert swap.shown(conn, swap.load(conn, "402")).rating_key == "401"
+
+
+def test_a_swap_whose_film_reached_the_limit_since_its_press_looks_for_nothing(conn, radarr):
+    _press(conn)
+    _press(conn, "402")
+    _replaced_twice_long_ago(conn)
+
+    swap.run(conn, "secret", "401")
+
+    assert swap.load(conn, "401").step == "limit"
+    assert radarr.done == []
+
+
+def test_a_film_that_reached_the_limit_while_its_copy_came_down_is_not_replaced(conn, radarr):
+    _press(conn)
+    _press(conn, "402")
+    queue = radarr.get_queue
+
+    def meanwhile():
+        _replaced_twice_long_ago(conn)
+        return queue()
+
+    radarr.get_queue = meanwhile
+
+    swap.run(conn, "secret", "401")
+
+    assert swap.load(conn, "401").step == "limit"
+    assert not any(d[0] == "import" for d in radarr.done)
+    assert radarr.old.exists()
+
+
 def test_a_dolby_vision_swap_marks_the_title_to_refuse_dolby_vision(conn, radarr):
     _swapped(conn)
 
@@ -568,3 +615,26 @@ def test_a_file_of_two_episodes_is_replaced_as_a_whole_and_no_other_episode_is_t
     assert ("grab", "both") in sonarr.done
     assert ("import", [("/dl/e0708.mkv", (9001, 9002))]) in sonarr.done
     assert swap.load(conn, "201").step == "done"
+
+
+def test_two_episodes_of_one_file_pressed_apart_have_it_grabbed_and_replaced_once(
+    conn, tmp_path, monkeypatch, plex
+):
+    sonarr = FakeSonarr(tmp_path / "tv")
+    monkeypatch.setattr(swap, "build_sonarr_from_db", lambda conn, secret: sonarr)
+    for key in ("201", "202"):
+        plex.files[key] = lambda: sonarr.both
+    both = [_release("both", "Show.S01E07E08", (9001, 9002))]
+    sonarr.releases = {9001: both, 9002: both}
+    # Pressed before either is looked at, so neither knows yet that one file holds both.
+    _press(conn, "201", service="sonarr", arr_id=77, episode_id=9001)
+    _press(conn, "202", service="sonarr", arr_id=77, episode_id=9002)
+
+    for key in ("202", "201", "202"):
+        swap.run(conn, "secret", key)
+
+    assert [d[0] for d in sonarr.done].count("grab") == 1
+    assert [d[0] for d in sonarr.done].count("import") == 1
+    first, second = swap.load(conn, "201"), swap.load(conn, "202")
+    assert (first.step, second.step) == ("done", "done")
+    assert first.done_count + second.done_count == 1

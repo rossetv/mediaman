@@ -57,6 +57,8 @@ Step = Literal[
 UNDER_WAY: tuple[Step, ...] = ("looking", "downloading", "replacing")
 #: Looked at again every day.
 AGAIN: tuple[Step, ...] = ("waiting", "retry")
+#: Not over: a press of the same file waits behind it.
+_NOT_OVER: tuple[Step, ...] = (*UNDER_WAY, *AGAIN)
 
 #: Completed replacements a title may have.
 MOST_REPLACEMENTS = 2
@@ -156,6 +158,8 @@ class Swap:
     old_path: str | None = None
     safety_link: str | None = None
     command_id: int | None = None
+    pressed_at: str = ""
+    updated_at: str = ""
 
 
 def _ids(text: str | None) -> tuple[int, ...]:
@@ -186,6 +190,8 @@ def _from_row(row: sqlite3.Row) -> Swap:
         old_path=row["old_path"],
         safety_link=row["safety_link"],
         command_id=row["command_id"],
+        pressed_at=row["pressed_at"],
+        updated_at=row["updated_at"],
     )
 
 
@@ -264,10 +270,58 @@ def _shares(swap: Swap, service: str, arr_id: int, episodes: set[int]) -> bool:
     return service == "radarr" or bool(mine & episodes)
 
 
+def _others(conn: sqlite3.Connection, swap: Swap) -> list[Swap]:
+    """The other swaps of the same film, or of a file holding any of this one's episodes."""
+    episodes = set(swap.episode_ids) | ({swap.episode_id} if swap.episode_id else set())
+    rows = conn.execute(
+        "SELECT * FROM title_swaps WHERE service = ? AND arr_id = ? AND rating_key != ?",
+        (swap.service, swap.arr_id, swap.rating_key),
+    ).fetchall()
+    return [s for s in map(_from_row, rows) if _shares(s, swap.service, swap.arr_id, episodes)]
+
+
+def _order(swap: Swap) -> tuple[str, str]:
+    return swap.pressed_at, swap.rating_key
+
+
+def _ahead(swap: Swap, others: Sequence[Swap]) -> Swap | None:
+    """Of *others*, the first pressed before *swap* that is not over: it waits behind that one."""
+    before = [o for o in others if o.step in _NOT_OVER and _order(o) < _order(swap)]
+    return min(before, key=_order, default=None)
+
+
+def shown(conn: sqlite3.Connection, swap: Swap) -> Swap:
+    """The swap whose state is told for *swap*: the one it waits behind, while there is one."""
+    if swap.step not in _NOT_OVER:
+        return swap
+    return _ahead(swap, _others(conn, swap)) or swap
+
+
+def _stop(conn: sqlite3.Connection, swap: Swap) -> Swap | None:
+    """Where the swaps sharing the file stop this one now: done where one of them replaced the
+    file since this one was pressed, at the limit once the file has had the most replacements,
+    and held where it is behind one pressed before it that is not over; None where it goes on."""
+    others = _others(conn, swap)
+    if any(o.step == "done" and o.updated_at > swap.pressed_at for o in others):
+        return _save(
+            conn,
+            swap,
+            step="done",
+            reason=_SAYS["done"],
+            release=None,
+            download_id=None,
+            command_id=None,
+        )
+    if swap.done_count + sum(o.done_count for o in others) >= MOST_REPLACEMENTS:
+        return _save(conn, swap, step="limit", reason=_SAYS["limit"])
+    return swap if _ahead(swap, others) is not None else None
+
+
 def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
-    """Start the swap the press asks for: the swap as it then is, and whether it was started.
-    None is while one of the film, or of a file holding the episode, is under way, nor once the
-    title has had the most replacements."""
+    """Start the swap the press asks for: the swap to tell of then, and whether it was started.
+    None is started once the file has had the most replacements, nor while a swap of the film,
+    or of a file holding the episode, is not over: the press waits behind that one, whose state
+    is told for it."""
     episodes = {asked.episode_id} if asked.episode_id else set()
     now = now_utc().isoformat()
     with write_transaction(conn):
@@ -278,9 +332,11 @@ def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
         sharing = [
             s for s in map(_from_row, rows) if _shares(s, asked.service, asked.arr_id, episodes)
         ]
-        busy = next((s for s in sharing if s.step in UNDER_WAY), None)
-        if busy is not None:
-            return busy, False
+        mine = next((s for s in sharing if s.rating_key == asked.rating_key), None)
+        others = [s for s in sharing if s is not mine]
+        if mine is not None and mine.step in UNDER_WAY:
+            return _ahead(mine, others) or mine, False
+        ahead = min((s for s in others if s.step in _NOT_OVER), key=_order, default=None)
         done = sum(s.done_count for s in sharing)
         step: Step = "limit" if done >= MOST_REPLACEMENTS else "looking"
         conn.execute(
@@ -316,6 +372,8 @@ def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
         )
     swap = load(conn, asked.rating_key)
     assert swap is not None  # written just now
+    if step == "looking" and ahead is not None:
+        return ahead, False
     return swap, step == "looking"
 
 
@@ -490,6 +548,9 @@ def _look(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: s
             old_path=plays.path if plays else None,
             episode_ids=(file.episode_ids if file else ()) or swap.episode_ids,
         )
+        # The episodes of the file are known now: a swap of another of them may share it.
+        if (stopped := _stop(conn, swap)) is not None:
+            return stopped
         chosen = _choose(client, swap, file)
     except SafeHTTPError as exc:
         if exc.status_code == 404:
@@ -802,6 +863,8 @@ def _replace(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key
         free = None
     if free is None or free < size + SPACE_MARGIN:
         return _retry(conn, swap, _NO_ROOM)
+    if (stopped := _stop(conn, swap)) is not None:
+        return stopped
     swap = _save(
         conn,
         swap,
@@ -935,6 +998,8 @@ def run(conn: sqlite3.Connection, secret_key: str, rating_key: str) -> None:
     """Carry the title's swap on as far as it goes now: from a look again, or from where it is."""
     swap = load(conn, rating_key)
     if swap is None or swap.step in ("done", "limit", "not_in_arr"):
+        return
+    if _stop(conn, swap) is not None:
         return
     client = _client(conn, secret_key, swap.service)
     if client is None:
