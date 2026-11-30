@@ -57,6 +57,9 @@ Kind = Literal["play", "pause", "seek", "volume", "mute", "stop", "load"]
 #: Whether a lost play may be started again now: "claimed" it may; "busy", something plays or
 #: starts already; "later", only after a wait; "spent", it was tried for too long.
 Claim = Literal["claimed", "busy", "later", "spent"]
+#: Whether a lost play may start again by itself: "free" it may; "starting", a start of a lost play
+#: waits on Plex for its stream; "started", one of this play has its stream; "taken", it may not.
+Pickup = Literal["free", "starting", "started", "taken"]
 
 #: A newer command takes the place of these, where the TV has not taken them yet.
 _REPLACES: dict[str, frozenset[str]] = {
@@ -173,8 +176,8 @@ class Play:
     #: What a restart lost of a change of its tracks, till the TV has played it and said so:
     #: "subtitles", "audio", "subtitles_audio" or "quality".
     unchanged: str | None = None
-    #: Whether it is a start of a lost play.
-    resumed: bool = False
+    #: The lost play it is a start of, by the id its TV knew that play by.
+    resumed: str | None = None
     #: The title's type in Plex: "movie" or "episode".
     kind: str = "movie"
 
@@ -187,7 +190,7 @@ class Play:
     def hidden(self) -> bool:
         """Whether it is a start of a lost play not given a stream yet, which the TV is not told
         of: should Plex fail it, the TV still holds the ticket of the lost play to ask again with."""
-        return self.resumed and self.state == "starting"
+        return self.resumed is not None and self.state == "starting"
 
     @property
     def place_s(self) -> float:
@@ -464,9 +467,17 @@ class Players:
             return play
 
     def may_resume(
-        self, token_hash: str, boot: str, user: str, rating_key: str, *, latest: bool
-    ) -> bool:
-        """Whether *user*'s *rating_key*, playing on the TV in run *boot*, may start again by itself.
+        self,
+        token_hash: str,
+        play_id: str,
+        boot: str,
+        user: str,
+        rating_key: str,
+        *,
+        latest: bool,
+    ) -> Pickup:
+        """Whether *user*'s *rating_key*, playing on the TV as *play_id* in run *boot*, may start
+        again by itself.
 
         Only where nothing else has played on it since, and the person plays the title on no other
         TV: after a restart, nothing at all, and only the play *latest* says was the last begun on
@@ -476,21 +487,24 @@ class Players:
         with self._lock:
             tv = self._tv(token_hash)
             if tv.play is not None:
-                return False
+                if tv.play.hidden:
+                    return "starting"
+                return "started" if tv.play.resumed == play_id else "taken"
             for other in self._tvs.values():
                 play = other.play
                 if play is None or play.state in _OVER:
                     continue
                 if play.user == user and play.rating_key == rating_key:
-                    return False
+                    return "taken"
             if boot != self.boot:
-                return latest and tv.last is None
+                return "free" if latest and tv.last is None else "taken"
             last = tv.last or {}
-            return (last.get("reason"), last.get("by"), last.get("rating_key")) == (
+            dropped = (last.get("reason"), last.get("by"), last.get("rating_key")) == (
                 "lost",
                 user,
                 rating_key,
             )
+            return "free" if dropped else "taken"
 
     def due_note(self, token_hash: str) -> Play | None:
         """What plays on the TV, where it is time to keep where it got to; counts as kept."""
@@ -507,12 +521,6 @@ class Players:
             tv.noted, tv.noted_at, tv.noted_placed = play.id, now, play.placed
             tv.noted_s = play.position_s
             return play
-
-    def resume_starting(self, token_hash: str) -> bool:
-        """Whether a start of a lost play on the TV waits on Plex for its stream."""
-        with self._lock:
-            play = self._tv(token_hash).play
-            return play is not None and play.hidden
 
     def claim_resume(self, token_hash: str, play_id: str) -> Claim:
         """Whether the lost *play_id* may be started again now: by one asker at a time, while

@@ -572,8 +572,11 @@ def device_ask(request: Request, body: _AskBody, x_tv_token: _Token = "") -> Res
 
 
 def _resume_state(players: Players, play: Play) -> dict[str, Any]:
-    """What it takes to start *play* again as it was, and where it had got to."""
+    """What it takes to start *play* again as it was, and where it had got to; a start of a lost
+    play also stands for that play, whose ticket its TV may hold yet."""
+    lost = {"lost": play.resumed} if play.resumed is not None else {}
     return {
+        **lost,
         "user": play.user,
         "user_id": play.user_id,
         "rating_key": play.rating_key,
@@ -636,12 +639,12 @@ def _lost_change(state: dict[str, Any]) -> str | None:
 
 
 def _stands_for(state: dict[str, Any] | None, play_id: str | None) -> bool:
-    """Whether the TV's resume record is that of *play_id*: the play it names, or the one a change
-    still starting took the place of."""
+    """Whether the TV's resume record is that of *play_id*: the play it names, the one a change
+    still starting took the place of, or the lost play it is a start of."""
     if state is None or not isinstance(play_id, str):
         return False
     was = state.get("was")
-    return state.get("play_id") == play_id or (
+    return play_id in (state.get("play_id"), state.get("lost")) or (
         isinstance(was, dict) and was.get("play_id") == play_id
     )
 
@@ -652,17 +655,17 @@ def _usual(choice: Choice) -> Choice:
 
 
 def _start_resumed(
-    request: Request, held: repo.Tv, rating_key: str, choice: Choice, **how: Any
+    request: Request, held: repo.Tv, lost: str, rating_key: str, choice: Choice, **how: Any
 ) -> int | Response:
-    """Start again what played; where Plex refuses its tracks, once more with its person's usual
-    ones, so that a restart never leaves the TV on a track it cannot play."""
+    """Start again what played as *lost*; where Plex refuses its tracks, once more with its
+    person's usual ones, so that a restart never leaves the TV on a track it cannot play."""
     usual = _usual(choice)
     done = _start_on(
-        request, held, rating_key, choice, resumed=True, retry_tracks=usual != choice, **how
+        request, held, rating_key, choice, resumed=lost, retry_tracks=usual != choice, **how
     )
     if isinstance(done, Response) and usual != choice and _error_of(done) == "track_unavailable":
         logger.info("tv %d: Plex refused the tracks it played in; it goes on in the usual", held.id)
-        done = _start_on(request, held, rating_key, usual, resumed=True, **how)
+        done = _start_on(request, held, rating_key, usual, resumed=lost, **how)
     return done
 
 
@@ -737,7 +740,12 @@ def _server_resume(request: Request, held: repo.Tv, report: Report) -> bool:
         why = f"it last played {away:.0f}s ago"
     elif find_user_id(conn, user) != user_id or not repo.is_paired(conn, key, user):
         why = "its person is no longer paired"
-    elif not players.may_resume(key, str(state.get("boot")), user, rating_key, latest=True):
+    elif (
+        players.may_resume(
+            key, report.play_id, str(state.get("boot")), user, rating_key, latest=True
+        )
+        != "free"
+    ):
         why = "something else has played since"
     elif (claim := players.claim_resume(key, report.play_id)) != "claimed":
         why = _UNCLAIMED[claim]
@@ -754,6 +762,7 @@ def _server_resume(request: Request, held: repo.Tv, report: Report) -> bool:
         done = _start_resumed(
             request,
             replace(held, owner=user, owner_id=user_id),
+            report.play_id,
             rating_key,
             choice,
             start_s=start_s,
@@ -799,9 +808,16 @@ def _resume(request: Request, held: repo.Tv, body: _Ask) -> int | Response:
         state["was"] = kept["was"]
     if find_user_id(conn, user) != user_id or not repo.is_paired(conn, key, user):
         why = "its person is no longer paired"
-    elif players.resume_starting(key):
+    elif (
+        pickup := players.may_resume(
+            key, play_id, str(state.get("boot")), user, rating_key, latest=latest
+        )
+    ) == "starting":
         return _try_later(0)
-    elif not players.may_resume(key, str(state.get("boot")), user, rating_key, latest=latest):
+    elif pickup == "started":
+        # Asked before the TV was told of the start: it is to play that one.
+        return respond_ok()
+    elif pickup == "taken":
         why = "something else has played since"
     elif (claim := players.claim_resume(key, play_id)) in ("later", "busy"):
         return _try_later(players.resume_wait(key))
@@ -825,6 +841,7 @@ def _resume(request: Request, held: repo.Tv, body: _Ask) -> int | Response:
         done = _start_resumed(
             request,
             replace(held, owner=user, owner_id=user_id),
+            play_id,
             rating_key,
             choice,
             start_s=start_s,
@@ -990,7 +1007,7 @@ def _start_on(
     asker: str | None = None,
     via: str = "phone",
     unchanged: str | None = None,
-    resumed: bool = False,
+    resumed: str | None = None,
     retry_tracks: bool = False,
 ) -> int | Response:
     """Play a title on the TV, as its owner's stream; the command's id, or the refusal.
@@ -998,7 +1015,7 @@ def _start_on(
     *start_s* None goes on from the saved place. With *over* it starts only while that plays, and
     with *after* only while that is the last play to have ended, with nothing started since.
     *asked_by* is the session that asks, where one does, and nothing starts once it has ended.
-    A *resumed* start, of a lost play, that fails for what may pass is taken back from the TV, to
+    A *resumed* start, of the lost play of that id, that fails for what may pass is taken back from the TV, to
     be tried again, rather than left on it as failed; with *retry_tracks*, so is one whose tracks
     Plex refused, to be tried at once with others.
     """
@@ -1092,8 +1109,9 @@ def _start_on(
                 retry_tracks and answer is not None and _error_of(answer) == "track_unavailable"
             )
             if resumed and (_may_pass(answer) or tracks_refused):
-                players.withdraw(key, begun[0].id)
+                # The record first: an ask between the two finds the lost play's.
                 _put_back_resume(key, begun[0].id, lost[0])
+                players.withdraw(key, begun[0].id)
             else:
                 error = "unreachable" if answer is None else _error_of(answer)
                 players.failed(key, begun[0].id, error)
