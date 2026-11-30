@@ -65,7 +65,8 @@ def services(monkeypatch, conn, radarr, sonarr):
     for module in (another_copy_api, swap):
         monkeypatch.setattr(module, "build_radarr_from_db", lambda conn, secret: radarr)
         monkeypatch.setattr(module, "build_sonarr_from_db", lambda conn, secret: sonarr)
-    monkeypatch.setattr(swap, "build_plex_from_db", lambda conn, secret: FakePlex())
+    plays = FakePlex({"401": lambda: radarr.old, "201": lambda: sonarr.both})
+    monkeypatch.setattr(swap, "build_plex_from_db", lambda conn, secret: plays)
     monkeypatch.setattr(swap, "_sleep", lambda s: None)
 
 
