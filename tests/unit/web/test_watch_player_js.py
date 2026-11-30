@@ -24,6 +24,17 @@ def test_an_airplay_tv_refused_during_a_restart_asks_again_until_the_server_answ
     assert out == {"asked": 4, "starts": 2}
 
 
+def test_an_airplay_tv_refused_by_proxies_or_a_hung_ask_asks_again() -> None:
+    # A 504, Cloudflare's 520 and 530, and an ask that never ends are asked past.
+    assert _run("airplayRefusedByProxies") == {"asked": 5, "starts": 2}
+
+
+def test_an_airplay_tv_s_server_is_asked_for_two_minutes_and_no_longer() -> None:
+    out = _run("airplayNeverAnswered")
+    assert 100_000 < out["last"] <= 120_000
+    assert out["asks"] > 5
+
+
 def test_a_cast_is_asked_for_while_the_stream_here_is_still_stopping() -> None:
     out = _run("castWhileStopping")
     assert out == {"castAskedBeforeStopEnded": True, "castAsked": 1}
