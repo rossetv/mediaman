@@ -67,6 +67,16 @@ from mediaman.web.responses import respond_err
 logger = logging.getLogger(__name__)
 
 
+def refusal(seconds: int) -> str:
+    """What a person over a limit is told, with *seconds* left to wait: a burst waits minutes, a
+    day's limit hours."""
+    minutes = math.ceil(seconds / 60)
+    if minutes <= 60:
+        wait = "a minute" if minutes <= 1 else f"{minutes} minutes"
+        return f"That’s a lot at once. Wait {wait}, then try again."
+    return f"That’s the most for one day. Try again in {math.ceil(minutes / 60)} hours."
+
+
 # rationale: every ``Any`` in this decorator is intentional structural
 # typing.  ``rate_limit`` wraps arbitrary FastAPI route handlers whose
 # signatures vary per route — kwargs include the Depends-resolved
@@ -79,15 +89,6 @@ logger = logging.getLogger(__name__)
 # wrapped function is also handler-dependent (JSONResponse, Response,
 # HTMLResponse, ...), so the outer return type stays ``Any`` for the
 # same reason.
-def _wait(seconds: int) -> str:
-    """How long *seconds* is, said as a person would: a minute at the least."""
-    minutes = math.ceil(seconds / 60)
-    if minutes < 60:
-        return "a minute" if minutes <= 1 else f"{minutes} minutes"
-    hours = math.ceil(minutes / 60)
-    return "an hour" if hours == 1 else f"{hours} hours"
-
-
 def rate_limit(
     limiter: RateLimiter,
     *,
@@ -153,8 +154,7 @@ def rate_limit(
                 return respond_err(
                     "too_many_requests",
                     status=429,
-                    message=f"That's a lot at once. Wait {_wait(limiter.retry_after(limited))}, "
-                    "then try again.",
+                    message=refusal(limiter.retry_after(limited)),
                 )
 
             return fn(*args, **kwargs)

@@ -20,6 +20,7 @@ from mediaman.services import watch_catalog
 from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.middleware import get_current_user, resolve_page_session
+from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import respond_err
 
 from ._enrichment import (
@@ -63,7 +64,7 @@ def api_search(q: str, request: Request, admin: str = Depends(get_current_user))
     if not _QUERY_LIMITER.check(admin):
         logger.warning("search.query_throttled user=%s", _sanitise_log_field(admin))
         return respond_err(
-            "too_many_requests", status=429, message="Too many search requests — slow down"
+            "too_many_requests", status=429, message=refusal(_QUERY_LIMITER.retry_after(admin))
         )
     if len(q) < 2:
         return JSONResponse({"results": []})
@@ -107,7 +108,7 @@ def api_discover(request: Request, admin: str = Depends(get_current_user)) -> JS
     if not _QUERY_LIMITER.check(admin):
         logger.warning("search.discover_throttled user=%s", _sanitise_log_field(admin))
         return respond_err(
-            "too_many_requests", status=429, message="Too many discover requests — slow down"
+            "too_many_requests", status=429, message=refusal(_QUERY_LIMITER.retry_after(admin))
         )
     conn = get_db()
     client = TmdbClient.from_db(
