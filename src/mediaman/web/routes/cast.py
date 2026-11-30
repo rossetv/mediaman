@@ -38,6 +38,7 @@ from mediaman.services.media_meta.plex_quality import (
     tv_copy,
 )
 from mediaman.services.media_meta.plex_stream import (
+    ASK_DEADLINE_SECONDS,
     StreamGone,
     StreamManager,
     StreamReplaced,
@@ -68,6 +69,7 @@ from mediaman.web.routes.watch.stream_api import (
     _StreamRoute,
     _window_of,
     pick_tracks,
+    playlist_answer,
     plex_failure,
     previous_of,
     selected,
@@ -216,6 +218,7 @@ def _start(
                 fallback="best",
                 page=body.page,
                 asked_ago=body.asked_s + manager.now() - began,
+                deadline=began + ASK_DEADLINE_SECONDS,
                 tv=TvTracks(
                     audio=chosen.audio,
                     subtitle=chosen.subtitle if chosen.burn else None,
@@ -487,6 +490,9 @@ def _busy(retry_after: float) -> Response:
 def _start_again(request: Request, user: str, recipe: Recipe) -> str | None:
     """Start the stream *recipe* names for a TV, as `_start` did; None where the title may not
     play any more."""
+    manager = get_stream_manager()
+    # Started by a TV's read, which a proxy in front of mediaman waits on as it does on an ask.
+    deadline = manager.now() + ASK_DEADLINE_SECONDS
     conn = get_db()
     plex = _open_plex(request, conn)
     item = plex.get_item(recipe.rating_key, marks=True)
@@ -494,7 +500,6 @@ def _start_again(request: Request, user: str, recipe: Recipe) -> str | None:
         item, _scanned_library_ids(conn)
     ):
         return None
-    manager = get_stream_manager()
     chosen = Pick(recipe.audio, recipe.subtitle)
     level = track_choices.reduces_loud(conn, user)
     # Asked for before any page, so that a page that plays the title meanwhile keeps it.
@@ -509,6 +514,7 @@ def _start_again(request: Request, user: str, recipe: Recipe) -> str | None:
             page="",
             asked_ago=math.inf,
             level=level,
+            deadline=deadline,
         )
     except TrackUnavailable:
         # What Plex selects plays rather than nothing.
@@ -523,6 +529,7 @@ def _start_again(request: Request, user: str, recipe: Recipe) -> str | None:
             page="",
             asked_ago=math.inf,
             level=level,
+            deadline=deadline,
         )
 
 
@@ -598,14 +605,12 @@ def cast_playlist(request: Request, ticket: str) -> Response:
     if request.method == "HEAD":
         return _head(_PLAYLIST_TYPE)
     try:
-        text = get_stream_manager().playlist(
-            held.stream_id, held.user, base_path=f"/api/cast/{ticket}", by_tv=True
-        )
+        text = get_stream_manager().playlist(held.stream_id, held.user, by_tv=True)
     except StreamGone:
         return _refused(request)
     except PlexError as exc:
         return _for_tv(plex_failure(exc))
-    return _for_tv(Response(text, media_type=_PLAYLIST_TYPE))
+    return _for_tv(playlist_answer(request, text))
 
 
 @router.get("/api/cast/{ticket}/poster")

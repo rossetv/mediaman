@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gzip
 import logging
 import sqlite3
 from collections import Counter
@@ -45,6 +46,7 @@ from mediaman.services.media_meta.plex_quality import (
     without_original,
 )
 from mediaman.services.media_meta.plex_stream import (
+    ASK_DEADLINE_SECONDS,
     SEGMENT_DEADLINE_SECONDS,
     FileUnplayable,
     Segment,
@@ -509,6 +511,7 @@ def _start(
                 page=body.page,
                 # Plex was asked about the title first, and that may have taken long.
                 asked_ago=body.asked_s + manager.now() - began,
+                deadline=began + ASK_DEADLINE_SECONDS,
                 tracks=Tracks(
                     chosen.audio,
                     chosen.subtitle if chosen.burn else None,
@@ -645,14 +648,43 @@ router.add_api_route(
 
 
 @router.get("/api/watch/stream/{stream_id}/index.m3u8")
-def stream_playlist(stream_id: str, username: str = Depends(get_current_user)) -> Response:
+def stream_playlist(
+    request: Request, stream_id: str, username: str = Depends(get_current_user)
+) -> Response:
     try:
         text = get_stream_manager().playlist(stream_id, username)
     except StreamGone as exc:
         return _gone_answer(exc)
     except PlexError as exc:
         return plex_failure(exc)
-    return Response(text, media_type="application/vnd.apple.mpegurl")
+    return playlist_answer(request, text)
+
+
+def playlist_answer(request: Request, text: str) -> Response:
+    """*text* as a playlist, gzipped where the client takes gzip: a long title's runs to hundreds
+    of kilobytes, and ``no-transform`` keeps a proxy from compressing it on the way."""
+    body = text.encode()
+    headers = {"Vary": "Accept-Encoding"}
+    if _takes_gzip(request.headers.get("accept-encoding", "")):
+        body = gzip.compress(body, compresslevel=6, mtime=0)
+        headers["Content-Encoding"] = "gzip"
+    return Response(body, media_type="application/vnd.apple.mpegurl", headers=headers)
+
+
+def _takes_gzip(accept_encoding: str) -> bool:
+    for part in accept_encoding.split(","):
+        coding, *params = (p.strip() for p in part.split(";"))
+        if coding.lower() != "gzip":
+            continue
+        for param in params:
+            name, _, value = param.partition("=")
+            if name.strip().lower() == "q":
+                try:
+                    return float(value) > 0
+                except ValueError:
+                    return False
+        return True
+    return False
 
 
 async def _cancel_on_disconnect(request: Request, read: SegmentRead) -> None:
