@@ -16,6 +16,7 @@ import defusedxml.ElementTree as ET
 import pytest
 from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
+from starlette.responses import Response
 
 from mediaman.app_factory import _TEMPLATE_DIR
 from mediaman.crypto import generate_tv_resume_ticket, validate_tv_resume_ticket
@@ -56,6 +57,7 @@ from mediaman.web.repository import avatars, track_choices
 from mediaman.web.repository import tv as repo
 from mediaman.web.repository.track_choices import Defaults, set_defaults
 from mediaman.web.repository.watch_progress import get_progress, save_progress
+from mediaman.web.routes import poster
 from mediaman.web.routes import tv as tv_routes
 from mediaman.web.routes import tv_page as tv_page_routes
 from mediaman.web.routes.watch import stream_api, tracks_api
@@ -2256,8 +2258,10 @@ def test_a_stream_nobody_reads_at_all_still_ends(tv, home, amy, manager, clock):
     assert not _lives(manager, stream_id)
 
 
-def test_the_art_of_what_plays_is_there_while_it_plays(tv, home, amy, monkeypatch):
+def test_the_art_of_what_plays_is_there_while_it_plays(tv, home, amy, monkeypatch, tmp_path):
     asked = []
+    monkeypatch.setattr(poster, "_get_cache_dir", lambda data_dir: tmp_path)
+    monkeypatch.setattr(poster, "_fetch_plex_art", lambda conn, key, base, token: None)
 
     def thumb(request, rating_key, username):
         asked.append((rating_key, username))
@@ -2270,6 +2274,29 @@ def test_the_art_of_what_plays_is_there_while_it_plays(tv, home, amy, monkeypatc
     assert asked == [("101", "amy")]
     _command(amy, home, "stop")
     assert tv.client.get(art).status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("rating_key", "has_art", "shown"),
+    [("101", True, b"wide"), ("101", False, b"thumb"), ("501", True, b"thumb")],
+)
+def test_a_films_art_is_its_wide_backdrop_and_an_episodes_its_own_picture(
+    tv, home, amy, monkeypatch, tmp_path, rating_key, has_art, shown
+):
+    monkeypatch.setattr(poster, "_get_cache_dir", lambda data_dir: tmp_path)
+    monkeypatch.setattr(
+        poster,
+        "_fetch_plex_art",
+        lambda conn, key, base, token: (b"wide", "image/jpeg") if has_art else None,
+    )
+    monkeypatch.setattr(
+        tv_routes,
+        "api_watch_thumb",
+        lambda request, rating_key, username: Response(content=b"thumb", media_type="image/jpeg"),
+    )
+    _play(amy, home, rating_key)
+    resp = tv.client.get(tv.poll()["play"]["art_url"])
+    assert (resp.status_code, resp.content) == (200, shown)
 
 
 @pytest.mark.parametrize("door", ["/api/tvs", "/api/tvs/{id}"])
