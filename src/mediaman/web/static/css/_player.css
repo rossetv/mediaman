@@ -1125,6 +1125,23 @@
   html.has-player .ui-toast__action { padding-inline: 8px; }
 }
 
+/* What only tells of the stream, as that the original was converted, stands over the controls
+   in the middle, where the picture is not covered; every other toast keeps the app's place. */
+html.has-player .ui-toast-host:has(.player-notice) {
+  top: auto;
+  bottom: calc(max(14px, env(safe-area-inset-bottom)) + 118px);
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(600px, calc(100vw - 24px));
+  max-height: none;
+  justify-content: flex-end;
+}
+@media (max-width: 600px) {
+  html.has-player .ui-toast-host:has(.player-notice) { bottom: calc(max(6px, env(safe-area-inset-bottom)) + 112px); }
+}
+
 /* Playing elsewhere: the page says where, its controls are the remote. */
 .player-play-on .ico--tv { width: 1.35em; height: 1.35em; }
 .player-top .player-play-on,
@@ -1171,7 +1188,8 @@
 .player:is(.is-lost, .is-gone) .player-dim { opacity: .6; }
 .player.is-away :is(.player-top, .player-message) { z-index: 5; }
 .player.is-away .player-message { position: fixed; }
-.player.is-away .player-message:focus { outline: 0; }
+/* The frame takes the focus by itself, to be read, and cannot be tabbed to: no ring on it. */
+.player-message:focus { outline: 0; }
 .player.is-away .player-message .player-card-line { -webkit-line-clamp: 4; }
 /* Its cards stand between the bar and the words, as player.js measures them. */
 .player.is-away :is(.player-upnext, .player-rate) {

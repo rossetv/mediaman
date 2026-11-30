@@ -2457,7 +2457,9 @@
       unstopped.forEach(function (old) { if (old.key === item.rating_key) old.body = null; });
     }
     if (swapNotice) {
-      if (window.UIFeedback) window.UIFeedback.toast(swapNotice, { variant: swapInfo ? 'info' : 'error' });
+      var said = window.UIFeedback && window.UIFeedback.toast(swapNotice, { variant: swapInfo ? 'info' : 'error' });
+      // A notice that only tells stands over the controls, where the picture is not covered.
+      if (said && swapInfo) said.classList.add('player-notice');
       swapNotice = null;
     }
     if (trackNotice) {

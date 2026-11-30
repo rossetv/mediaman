@@ -319,6 +319,11 @@ def test_the_original_row_says_why_this_browser_cannot_show_it_and_play_is_conve
     assert [t["kind"] for t in out["toasts"]] == ["info"]
 
 
+def test_the_notice_that_the_original_was_converted_is_marked_for_the_foot_of_the_player(markup):
+    out = run(markup, "original_converted_by_server", saved={"mediaman.watch.quality": None})
+    assert out["toasts"][0]["classes"] == ["player-notice"]
+
+
 def test_a_conversion_the_server_made_is_said_once_though_no_original_is_listed(markup):
     out = run(markup, "original_dropped_by_server", saved={"mediaman.watch.quality": None})
     assert len(out["starts"]) == 2
