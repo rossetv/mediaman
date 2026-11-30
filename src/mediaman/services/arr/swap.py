@@ -29,6 +29,7 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import timedelta
+from pathlib import PurePosixPath
 from typing import Any, Literal
 
 import requests
@@ -45,7 +46,7 @@ from mediaman.services.arr.build import (
 )
 from mediaman.services.arr.releases import in_place_of
 from mediaman.services.downloads import requested
-from mediaman.services.infra import SafeHTTPError
+from mediaman.services.infra import SafeHTTPError, path_within_delete_roots
 
 logger = logging.getLogger(__name__)
 
@@ -95,13 +96,17 @@ _SAYS: dict[str, str] = {
     "waiting": "No copy that plays was found yet. mediaman looks again every day.",
     "limit": "This title has been replaced twice already, the most mediaman does.",
 }
-_AGAIN = " The old copy is still there. mediaman tries again every day."
-_UNREACHABLE = "mediaman couldn't reach {service}." + _AGAIN
-_DOWNLOAD_FAILED = "The download failed." + _AGAIN
-_NOT_DOWN = "The download didn't finish." + _AGAIN
-_NO_ROOM = "There isn't room on the disk for the new copy." + _AGAIN
-_NOT_TAKEN = "{service} couldn't put the new copy in place." + _AGAIN
-_REFUSED = "{service} wouldn't download the copy." + _AGAIN
+# Why a swap is tried again; ``_retry`` says whether the old copy is still there.
+_UNREACHABLE = "mediaman couldn't reach {service}."
+_DOWNLOAD_FAILED = "The download failed."
+_NOT_DOWN = "The download didn't finish."
+_NO_ROOM = "There isn't room on the disk for the new copy."
+_NOT_TAKEN = "{service} couldn't put the new copy in place."
+_REFUSED = "{service} wouldn't download the copy."
+_LOST = (
+    "{service} couldn't put the new copy in place, and the old copy couldn't be put back, so"
+    " this title has no file now. mediaman tries again every day."
+)
 
 
 def _service_name(service: str) -> str:
@@ -216,6 +221,15 @@ def _save(conn: sqlite3.Connection, swap: Swap, **changes: Any) -> Swap:
             ),
         )
     return after
+
+
+def _retry(conn: sqlite3.Connection, swap: Swap, said: str, **changes: Any) -> Swap:
+    """Tried again every day, for the reason *said*; the old copy is said to be there only where
+    the title still has it."""
+    kept = replace(swap, **changes).old_file_id is not None
+    still = " The old copy is still there." if kept else ""
+    reason = f"{said}{still} mediaman tries again every day."
+    return _save(conn, swap, step="retry", reason=reason, **changes)
 
 
 def state(swap: Swap) -> dict[str, object]:
@@ -455,10 +469,11 @@ def _look(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: s
     service = _service_name(swap.service)
     try:
         file = _file(client, swap)
+        plays = None
         if file is not None:
             plays = _plex_file(conn, secret_key, swap.rating_key)
             if plays is None:
-                return _save(conn, swap, step="retry", reason=_UNREACHABLE.format(service="Plex"))
+                return _retry(conn, swap, _UNREACHABLE.format(service="Plex"), old_file_id=file.id)
             if not _same_file(file, plays):
                 logger.warning(
                     "swap: %s's file %s is not the one Plex plays for %s, %s",
@@ -468,22 +483,22 @@ def _look(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: s
                     plays.path,
                 )
                 return _save(conn, swap, step="not_in_arr", reason=_not_its_file(swap.service))
-            swap = _save(
-                conn,
-                swap,
-                old_file_id=file.id,
-                old_path=plays.path,
-                episode_ids=file.episode_ids or swap.episode_ids,
-            )
+        swap = _save(
+            conn,
+            swap,
+            old_file_id=file.id if file else None,
+            old_path=plays.path if plays else None,
+            episode_ids=(file.episode_ids if file else ()) or swap.episode_ids,
+        )
         chosen = _choose(client, swap, file)
     except SafeHTTPError as exc:
         if exc.status_code == 404:
             return _save(conn, swap, step="not_in_arr", reason=not_in_arr_reason(swap.service))
         logger.warning("swap: %s could not be read", service, exc_info=True)
-        return _save(conn, swap, step="retry", reason=_UNREACHABLE.format(service=service))
+        return _retry(conn, swap, _UNREACHABLE.format(service=service))
     except _ARR_FAILURES:
         logger.warning("swap: %s could not be read", service, exc_info=True)
-        return _save(conn, swap, step="retry", reason=_UNREACHABLE.format(service=service))
+        return _retry(conn, swap, _UNREACHABLE.format(service=service))
     if chosen is None:
         return _save(conn, swap, step="waiting", reason=_SAYS["waiting"])
     guid = chosen["guid"]
@@ -492,7 +507,7 @@ def _look(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: s
     except _ARR_FAILURES as exc:
         if isinstance(exc, SafeHTTPError) and 0 < exc.status_code < 500:
             logger.warning("swap: %s refused the grab", service, exc_info=True)
-            return _save(conn, swap, step="retry", reason=_REFUSED.format(service=service))
+            return _retry(conn, swap, _REFUSED.format(service=service))
         # The service may have had the grab with no answer back in time: followed as grabbed.
         logger.warning("swap: the grab was sent without an answer", exc_info=True)
     _note_grab(conn, swap, guid)
@@ -551,7 +566,7 @@ def _download(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_ke
             elif swap.download_id or _listed_by_now(swap):
                 return _gone(conn, swap, _DOWNLOAD_FAILED)
         if now_utc() >= until:
-            return _save(conn, swap, step="retry", reason=_NOT_DOWN)
+            return _retry(conn, swap, _NOT_DOWN)
         _sleep(_DOWNLOAD_EVERY_S)
 
 
@@ -570,7 +585,7 @@ def _listed_by_now(swap: Swap) -> bool:
 
 def _gone(conn: sqlite3.Connection, swap: Swap, reason: str) -> Swap:
     """A download that will not come: the next look searches again."""
-    return _save(conn, swap, step="retry", reason=reason, release=None, download_id=None)
+    return _retry(conn, swap, reason, release=None, download_id=None)
 
 
 def _importable(candidates: Sequence[Mapping[str, Any]], swap: Swap) -> list[dict[str, Any]]:
@@ -615,30 +630,91 @@ def _importable(candidates: Sequence[Mapping[str, Any]], swap: Swap) -> list[dic
     return files
 
 
-def _free_at(client: ArrClient, folder: str) -> int | None:
+def _free_at(client: ArrClient, folder: str, mine: str | None) -> int | None:
+    """Bytes free on the disk of *folder*, as the service sees it, else of *mine*, the same
+    folder on mediaman's own disk."""
     free = client.free_space_at(folder)
-    if free is not None:
+    if free is not None or not mine:
         return free
     try:
-        return shutil.disk_usage(folder).free
+        return shutil.disk_usage(mine).free
     except OSError:
         return None
 
 
-def _keep_safe(swap: Swap, path: str | None, root: str | None) -> str | None:
-    """A hard link to the old file in the hidden folder at the library's root, on its disk; None
-    where none could be made, when only the room checked guards the old file."""
-    if not path or not root:
+def _delete_roots(conn: sqlite3.Connection) -> list[str]:
+    from mediaman.scanner.repository.settings import read_delete_allowed_roots_setting
+
+    return read_delete_allowed_roots_setting(conn, quiet=True)
+
+
+def _on_my_disk(path: str, theirs: str, mine: str) -> str | None:
+    """*path*, as the service names it, by mediaman's own disk: *theirs* and *mine* name one
+    file, the service's way and mediaman's, and the folders their ends share map the rest;
+    None where *path* lies outside what they map."""
+    their_parts = PurePosixPath(theirs).parent.parts
+    my_parts = PurePosixPath(mine).parent.parts
+    shared = 0
+    # The root itself is never counted, so both sides keep at least it.
+    while (
+        shared < min(len(their_parts), len(my_parts)) - 1
+        and their_parts[-1 - shared] == my_parts[-1 - shared]
+    ):
+        shared += 1
+    their_top = PurePosixPath(*their_parts[: len(their_parts) - shared])
+    my_top = PurePosixPath(*my_parts[: len(my_parts) - shared])
+    try:
+        rest = PurePosixPath(path).relative_to(their_top)
+    except ValueError:
+        return None
+    return None if ".." in rest.parts else str(my_top / rest)
+
+
+def _keep_safe(
+    conn: sqlite3.Connection, swap: Swap, file: _File | None, title_folder: str | None
+) -> str | None:
+    """A hard link to the old file in the hidden folder at the library's root, by mediaman's
+    own paths and inside the folders it may delete from. None where the title has no file, or,
+    with why logged, where none could be made: then only the room checked guards the old file."""
+    if file is None:
+        return None
+    mine = swap.old_path
+    if not mine or not file.path or not title_folder:
+        logger.warning(
+            "swap: no safety link for %s: where its file is on mediaman's disk is not known",
+            swap.name,
+        )
+        return None
+    root = _on_my_disk(posixpath.dirname(title_folder.rstrip("/")), file.path, mine)
+    if root is None:
+        logger.warning(
+            "swap: no safety link for %s: the library folder %s does not map to mediaman's disk",
+            swap.name,
+            title_folder,
+        )
         return None
     folder = os.path.join(root, SAFETY_FOLDER)
-    link = os.path.join(folder, f"{swap.service}-{swap.old_file_id}-{os.path.basename(path)}")
+    link = os.path.join(folder, f"{swap.service}-{file.id}-{os.path.basename(mine)}")
+    roots = _delete_roots(conn)
+    if not (path_within_delete_roots(mine, roots) and path_within_delete_roots(link, roots)):
+        logger.warning(
+            "swap: no safety link for %s: %s or %s is outside the folders mediaman may delete"
+            " from (MEDIAMAN_DELETE_ROOTS)",
+            swap.name,
+            mine,
+            link,
+        )
+        return None
     try:
         os.makedirs(folder, exist_ok=True)
         if os.path.lexists(link):
-            os.unlink(link)
-        os.link(path, link)
-    except OSError:
-        logger.warning("swap: no safety link could be made to %s", path, exc_info=True)
+            if os.path.samefile(link, mine):
+                return link
+            logger.warning("swap: no safety link for %s: %s is another file", swap.name, link)
+            return None
+        os.link(mine, link)
+    except OSError as exc:
+        logger.warning("swap: no safety link for %s could be made to %s: %s", swap.name, mine, exc)
         return None
     return link
 
@@ -654,14 +730,23 @@ def _let_go(link: str | None) -> None:
         logger.warning("swap: the safety link %s could not be removed", link, exc_info=True)
 
 
-def _put_back(link: str | None, path: str | None) -> bool:
-    """Put the old file back from its safety link; whether it is there now."""
+def _put_back(conn: sqlite3.Connection, link: str | None, path: str | None) -> bool:
+    """Put the old file back from its safety link, inside the folders mediaman may delete from;
+    whether it is there now."""
     if not path:
         return False
     if os.path.exists(path):
         _let_go(link)
         return True
     if not link or not os.path.exists(link):
+        return False
+    roots = _delete_roots(conn)
+    if not (path_within_delete_roots(link, roots) and path_within_delete_roots(path, roots)):
+        logger.error(
+            "swap: %s is not put back from %s: outside the folders mediaman may delete from",
+            path,
+            link,
+        )
         return False
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -705,25 +790,23 @@ def _replace(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key
         title_folder = _title_folder(client, swap)
     except _ARR_FAILURES:
         logger.warning("swap: %s could not be read", service, exc_info=True)
-        return _save(conn, swap, step="retry", reason=_UNREACHABLE.format(service=service))
+        return _retry(conn, swap, _UNREACHABLE.format(service=service))
     if not files:
         return _gone(conn, swap, _NOT_TAKEN.format(service=service))
-    old_path = file.path if file else None
-    folder = os.path.dirname(old_path) if old_path else title_folder
+    folder = posixpath.dirname(file.path) if file and file.path else title_folder
+    mine = os.path.dirname(swap.old_path) if file and swap.old_path else None
     size = sum(int(f.pop("size")) for f in files)
     try:
-        free = _free_at(client, folder) if folder else None
+        free = _free_at(client, folder, mine) if folder else None
     except _ARR_FAILURES:
         free = None
     if free is None or free < size + SPACE_MARGIN:
-        return _save(conn, swap, step="retry", reason=_NO_ROOM)
-    root = os.path.dirname(title_folder.rstrip("/")) if title_folder else None
+        return _retry(conn, swap, _NO_ROOM)
     swap = _save(
         conn,
         swap,
         old_file_id=file.id if file else None,
-        old_path=old_path,
-        safety_link=_keep_safe(swap, old_path, root),
+        safety_link=_keep_safe(conn, swap, file, title_folder),
     )
     try:
         command = client.run_manual_import(files, import_mode="auto")
@@ -754,23 +837,30 @@ def _settle(
         _let_go(swap.safety_link)
         return _finish(conn, client, swap, secret_key, file)
     if file is None and swap.old_file_id is not None:
-        if _put_back(swap.safety_link, swap.old_path):
-            try:
-                (client.rescan_movie if swap.service == "radarr" else client.rescan_series)(
-                    swap.arr_id
-                )
-            except _ARR_FAILURES:
-                logger.warning("swap: %s was not asked to look again", service, exc_info=True)
+        if not _put_back(conn, swap.safety_link, swap.old_path):
+            logger.error(
+                "swap: %s has no file now: %s took the old one away for a copy it did not put"
+                " in, and the old one could not be put back",
+                swap.name,
+                service,
+            )
+            return _save(
+                conn,
+                swap,
+                step="retry",
+                reason=_LOST.format(service=service),
+                old_file_id=None,
+                old_path=None,
+                safety_link=None,
+                command_id=None,
+            )
+        try:
+            (client.rescan_movie if swap.service == "radarr" else client.rescan_series)(swap.arr_id)
+        except _ARR_FAILURES:
+            logger.warning("swap: %s was not asked to look again", service, exc_info=True)
     else:
         _let_go(swap.safety_link)
-    return _save(
-        conn,
-        swap,
-        step="retry",
-        reason=_NOT_TAKEN.format(service=service),
-        safety_link=None,
-        command_id=None,
-    )
+    return _retry(conn, swap, _NOT_TAKEN.format(service=service), safety_link=None, command_id=None)
 
 
 def _refuse_dolby_vision(client: ArrClient, swap: Swap) -> None:
@@ -821,7 +911,7 @@ def _finish(
         release=None,
         download_id=None,
         old_file_id=file.id,
-        old_path=file.path,
+        old_path=None,
         safety_link=None,
         command_id=None,
     )
