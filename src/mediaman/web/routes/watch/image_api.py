@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-_SIZES = frozenset({"w185", "w342", "w500", "w780", "w1280"})
+_SIZES = frozenset({"w92", "w185", "w342", "w500", "w780", "w1280"})
 _NAME_RE = re.compile(r"[A-Za-z0-9_-]{1,64}\.(jpg|jpeg|png|webp)")
 
 # TMDB never changes the image behind a path.
