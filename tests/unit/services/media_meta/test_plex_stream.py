@@ -2965,6 +2965,18 @@ def test_a_tvs_original_has_plex_copy_its_video_in_the_container_the_tv_plays(
     assert (params["directStreamAudio"], params["audioChannelCount"]) == ("0", "2")
 
 
+def test_an_original_copied_as_the_device_decodes_it_lets_plex_copy_10_bit_hevc(manager, plex):
+    plex.decision = _decision()
+
+    _start(manager, quality="original", fallback="best", tracks=plex_stream.Tracks(container="mp4"))
+
+    profile = plex.calls_to("decision")[-1]["params"]["X-Plex-Client-Profile-Extra"]
+    assert (
+        "add-limitation(scope=videoCodec&scopeName=hevc&type=upperBound"
+        "&name=video.bitDepth&value=10&replace=true)" in profile.split("+")
+    )
+
+
 def test_a_tvs_original_plex_would_not_copy_plays_as_every_tv_does(manager, plex):
     plex.decision = _decision("transcode")
 
