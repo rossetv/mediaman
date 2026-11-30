@@ -160,3 +160,21 @@ def test_a_phone_held_sideways_gives_the_buttons_the_width_of_the_text_and_the_p
     assert sideways
     # A near-square window is a phone held upright, as on the sign-in page and Watch.
     assert all("min-aspect-ratio: 4 / 3" in query for query in sideways), sideways
+
+
+def _share_pictures(*args: object) -> str:
+    return _ENV.get_template("_share.html").module.pictures(*args)  # type: ignore[attr-defined]
+
+
+def test_a_share_hero_with_no_art_draws_the_tinted_stand_in_of_its_kind() -> None:
+    assert (
+        '<span class="watch-banner__blank" data-tint="5" data-tv aria-hidden="true"></span>'
+        in _share_pictures(None, None, "Ember Coast", "show")
+    )
+    film = _share_pictures(None, None, "Ember Coast", "movie")
+    assert 'data-tint="5" aria-hidden' in film
+
+
+def test_a_late_picture_in_the_ask_pane_is_not_hidden_while_it_fades_in() -> None:
+    css = _css("_watch_ask.css")
+    assert '.ask__because-pic > img[data-broken=""] { display: none; }' in css
