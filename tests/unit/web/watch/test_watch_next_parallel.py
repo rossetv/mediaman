@@ -4,9 +4,11 @@ page it gave when it asked one after another."""
 from __future__ import annotations
 
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+from mediaman.web.routes.watch import next_api
 from tests.unit.web.watch.test_watch_next_api import (  # noqa: F401
     NEXT,
     _fresh_state,
@@ -71,3 +73,33 @@ def test_a_page_that_fails_leaves_none_of_its_reads_running(viewer, conn, tmdb):
 
     threading.Event().wait(0.4)
     assert len(started) == ended_by_then
+
+
+def test_a_page_does_not_wait_for_a_read_it_did_not_use(viewer, conn, tmdb, monkeypatch):  # noqa: F811
+    release, finished = threading.Event(), threading.Event()
+    slow_started = threading.Event()
+    readers = ThreadPoolExecutor(max_workers=1)
+    started = next_api._started
+
+    def blocked():
+        slow_started.set()
+        release.wait(3)
+        finished.set()
+        return [], None
+
+    def with_a_slow_read(sources, state):
+        sources, early = started(sources, state)
+        read = readers.submit(blocked)
+        slow_started.wait(5)
+        return sources, [*early, read]
+
+    monkeypatch.setattr(next_api, "_started", with_a_slow_read)
+    try:
+        body = viewer.get(NEXT).json()
+        answered_first = not finished.is_set()
+    finally:
+        release.set()
+        readers.shutdown(wait=True)
+
+    assert body["items"]
+    assert answered_first

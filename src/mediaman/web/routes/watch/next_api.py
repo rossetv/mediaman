@@ -173,14 +173,18 @@ def api_watch_next(
         return {**card, "reason": said}
 
     sources, early = _started(sources, state)
-    mixer = Mixer(sources, state, accept, _FAILURES, _READS)
     try:
+        mixer = Mixer(sources, state, accept, _FAILURES, _READS)
         items = scored(conn, mixer.take(PAGE_SIZE))
-    finally:
-        # Left running, a read the page did not take would ask TMDB after the page has gone.
+    except BaseException:
+        # Left running after a page that failed, a read would ask TMDB once it has gone.
         for read in early:
             read.cancel()
         wait(early)
+        raise
+    # A page that gets this far does not wait for a read it did not use.
+    for read in early:
+        read.cancel()
     following = {
         "v": _CURSOR_V,
         "u": who,

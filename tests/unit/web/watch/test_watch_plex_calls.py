@@ -92,15 +92,14 @@ class TestContinueWatchingReadsPlexTogether:
 
         assert _hrefs(row) == ["/watch/play/512", "/watch/play/80012", "/watch/play/81011"]
 
-    def test_an_episode_read_the_row_has_no_room_for_ends_with_the_page(
-        self, get, conn, plex, monkeypatch
-    ):
+    def test_a_page_that_fails_leaves_no_episode_read_running(self, get, conn, plex, monkeypatch):
         """A read left running would go on asking Plex after the page that wanted it is gone."""
         monkeypatch.setattr(pages, "_CONTINUE_LIMIT", 1)
         _play(conn, "aoife", "512", position=1200, duration=3000, item="501", show="500")
         _play(conn, "aoife", "100", position=1200, duration=6000, item="100", minutes_ago=1)
         started, finished = threading.Event(), threading.Event()
         read = plex.get_item
+        built = pages._continue_watching
 
         def get_item(key):
             started.set()
@@ -108,13 +107,51 @@ class TestContinueWatchingReadsPlexTogether:
             finished.set()
             return read(key)
 
-        monkeypatch.setattr(plex, "get_item", get_item)
+        def then_fails(*args):
+            built(*args)
+            started.wait(5)
+            raise RuntimeError("the row broke")
 
-        row = _rows(get("/").json())["Continue watching"]
-        done_by_then = finished.is_set()
+        monkeypatch.setattr(plex, "get_item", get_item)
+        monkeypatch.setattr(pages, "_continue_watching", then_fails)
+
+        with pytest.raises(RuntimeError):
+            get("/")
+
+        assert finished.is_set()
+
+    def test_a_page_does_not_wait_for_an_episode_read_it_did_not_use(
+        self, get, conn, plex, monkeypatch
+    ):
+        monkeypatch.setattr(pages, "_CONTINUE_LIMIT", 1)
+        _play(conn, "aoife", "512", position=1200, duration=3000, item="501", show="500")
+        _play(conn, "aoife", "100", position=1200, duration=6000, item="100", minutes_ago=1)
+        started, release, finished = threading.Event(), threading.Event(), threading.Event()
+        read = plex.get_item
+        built = pages._continue_watching
+
+        def get_item(key):
+            started.set()
+            release.wait(3)
+            finished.set()
+            return read(key)
+
+        def once_reading(*args):
+            result = built(*args)
+            started.wait(5)
+            return result
+
+        monkeypatch.setattr(plex, "get_item", get_item)
+        monkeypatch.setattr(pages, "_continue_watching", once_reading)
+
+        try:
+            row = _rows(get("/").json())["Continue watching"]
+            answered_first = not finished.is_set()
+        finally:
+            release.set()
 
         assert _hrefs(row) == ["/watch/play/100"]
-        assert not started.wait(0.3) or done_by_then
+        assert answered_first
 
 
 class TestPlexDownIsRemembered:
