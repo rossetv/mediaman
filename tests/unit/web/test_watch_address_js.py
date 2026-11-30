@@ -341,6 +341,12 @@ def test_each_kind_of_path_opens_what_its_old_address_did_and_stays_as_typed() -
         "open title movie-1 start",
     ]
     assert by_path["/show/nope"][0] == []
+    assert by_path["/person/9010-Silas-Thorne"][::2] == (
+        ["open explore 9010 start"],
+        "?person=9010",
+    )
+    assert by_path["/person/9010-%C3%A9"][::2] == (["open explore 9010 start"], "?person=9010")
+    assert by_path["/genre/Drama"][1:] == ("/genre/drama", "?genre=drama")
 
 
 def test_panes_and_pages_read_as_their_old_addresses_and_back_again() -> None:
@@ -374,6 +380,12 @@ def test_a_wrong_name_opens_the_title_and_its_own_name_corrects_the_bar_in_place
     assert out["opened"] == ["open title movie-77 start"]
     assert (out["named"], out["other"]) == ("/movie/amelie-2001-77", "/movie/amelie-2001-77")
     assert (out["entries"], out["calls"]) == (1, [])
+
+
+def test_any_name_opens_a_person_and_their_own_name_corrects_the_bar_in_place() -> None:
+    out = _run("wrongPersonName")
+    assert out["opened"] == ["open explore 9010 start"]
+    assert (out["named"], out["entries"]) == ("/person/9010-silas-thorne", 1)
 
 
 def test_what_opens_pushes_its_path_and_back_and_forward_follow_it() -> None:

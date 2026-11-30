@@ -862,7 +862,8 @@ const scenarios = {
   // Each kind of path opens what its old address opened, and shows as it was typed.
   async typedPaths() {
     return ['/movie/her-2013-1', '/show/x-1/season-2', '/storage/deleted', '/search?q=heat', '/genre/action?type=movie',
-      '/person/12-jane-doe', '/all/movies?sort=az', '/movie/1?all=movies', '/show/nope'].map((at) => {
+      '/person/12-jane-doe', '/all/movies?sort=az', '/movie/1?all=movies', '/show/nope', '/person/9010-Silas-Thorne',
+      '/person/9010-%C3%A9', '/genre/Drama'].map((at) => {
       const p = open(makeTab(at));
       return [at, p.took(), p.at(), p.address.location().search + p.address.location().hash];
     });
@@ -890,6 +891,14 @@ const scenarios = {
     const named = p.at();
     p.address.name('movie-78', 'Other', 1999);
     return { opened, named, other: p.at(), entries: p.tab.entries.length, calls: p.tab.calls };
+  },
+
+  // The id decides a person's path too: any name opens them, and theirs puts the bar right.
+  async wrongPersonName() {
+    const p = open(makeTab('/person/9010-Silas-Thorne'));
+    const opened = p.took();
+    p.address.name('person-9010', 'Silas Thorne');
+    return { opened, named: p.at(), entries: p.tab.entries.length };
   },
 
   async pushAndBackByPath() {
