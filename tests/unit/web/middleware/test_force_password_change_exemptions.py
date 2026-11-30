@@ -45,3 +45,20 @@ def test_other_pages_still_redirect_a_flagged_user(client):
     assert resp.headers["location"] == "/force-password-change"
     # only the exact unsubscribe path is exempt, not anything that starts with it
     assert client.get("/unsubscribe-other", follow_redirects=False).status_code == 302
+
+
+def test_the_session_check_runs_on_the_guards_own_threads(client, monkeypatch):
+    from mediaman.web.middleware import viewer_guard
+
+    seen = []
+    real = viewer_guard.anyio.to_thread.run_sync
+
+    async def spy(func, *args, limiter=None, **kwargs):
+        seen.append(limiter)
+        return await real(func, *args, limiter=limiter, **kwargs)
+
+    monkeypatch.setattr(viewer_guard.anyio.to_thread, "run_sync", spy)
+
+    client.get("/library", follow_redirects=False)
+
+    assert seen == [viewer_guard._SESSION_CHECKS]

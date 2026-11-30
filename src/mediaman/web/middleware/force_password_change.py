@@ -13,12 +13,11 @@ from __future__ import annotations
 
 import json
 
-from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import Response
 
 from mediaman.web.middleware._asgi import AnswerFirstMiddleware
-from mediaman.web.middleware.viewer_guard import is_ticket_route
+from mediaman.web.middleware.viewer_guard import is_ticket_route, run_session_check
 
 
 def _must_change_password(request: Request, token: str) -> bool:
@@ -108,7 +107,7 @@ class ForcePasswordChangeMiddleware(AnswerFirstMiddleware):
             return None
 
         # Validation may write, and a write waits on SQLite's lock: off the event loop.
-        if not await run_in_threadpool(_must_change_password, request, token):
+        if not await run_session_check(_must_change_password, request, token):
             return None
 
         # Flagged: funnel.
