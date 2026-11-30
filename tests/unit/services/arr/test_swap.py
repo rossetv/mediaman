@@ -111,7 +111,12 @@ class FakeRadarr:
     def run_manual_import(self, files, *, import_mode="move"):
         self.done.append(("import", [f["path"] for f in files], files[0]["downloadId"]))
         self.commands.append(
-            {"name": "ManualImport", "status": "completed", "body": {"files": list(files)}}
+            {
+                "name": "ManualImport",
+                "status": "completed",
+                "queued": swap.now_utc().isoformat(),
+                "body": {"files": list(files)},
+            }
         )
         safe = self.folder.parent / swap.SAFETY_FOLDER
         self.safe_during_import = sorted(os.listdir(safe)) if safe.exists() else []
@@ -621,9 +626,7 @@ def _replaced_since_the_press(conn, key="402"):
 @pytest.mark.parametrize(
     "stopped", [_replaced_twice_long_ago, _replaced_since_the_press], ids=["limit", "replaced"]
 )
-def test_a_swap_stopped_by_another_of_its_film_takes_its_copy_off_the_queue(
-    conn, radarr, stopped
-):
+def test_a_swap_stopped_by_another_of_its_film_takes_its_copy_off_the_queue(conn, radarr, stopped):
     _press(conn)
     _press(conn, "402")
     queue = radarr.get_queue
@@ -818,7 +821,12 @@ def test_an_import_radarr_queued_with_no_answer_back_keeps_the_old_file_safe_unt
     def queue_it(files, *, import_mode="move"):
         queued.append(files)
         radarr.commands = [
-            {"name": "ManualImport", "status": "queued", "body": {"files": list(files)}}
+            {
+                "name": "ManualImport",
+                "status": "queued",
+                "queued": swap.now_utc().isoformat(),
+                "body": {"files": list(files)},
+            }
         ]
         unanswered(files, import_mode=import_mode)
 
@@ -854,6 +862,26 @@ def test_an_import_radarr_does_not_list_yet_is_not_settled_by_the_old_file(
     swap.run(conn, "secret", "401")
 
     waiting = swap.load(conn, "401")
+
+    assert (waiting.step, waiting.sent) == ("replacing", "import")
+    assert waiting.safety_link is not None and os.path.exists(waiting.safety_link)
+
+
+def test_an_earlier_import_of_the_download_that_ended_is_not_taken_for_the_one_sent(
+    conn, radarr, monkeypatch
+):
+    monkeypatch.setattr(swap, "_IMPORT_FOR", swap.timedelta(0))
+    radarr.run_manual_import = _timed_out
+    radarr.commands = [
+        {
+            "name": "ManualImport",
+            "status": "failed",
+            "queued": (swap.now_utc() - swap.timedelta(minutes=3)).isoformat(),
+            "body": {"files": [{"downloadId": "D1"}]},
+        }
+    ]
+
+    waiting = _swapped(conn)
 
     assert (waiting.step, waiting.sent) == ("replacing", "import")
     assert waiting.safety_link is not None and os.path.exists(waiting.safety_link)
