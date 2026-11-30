@@ -309,6 +309,8 @@
       // Read, so that the browser takes the move in before its transition is back.
       void state.track.offsetWidth;
       look.webkitTransition = look.transition = '';
+      // The page dropped above was the one a focus near the row's end waited for: asked anew, it comes.
+      if (last < 0) more(state);
     },
   };
 })();
