@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from mediaman.services.activity.sampler import RETRY_AFTER, Sampler
+from mediaman.services.activity.sampler import DOCKER_EARLY, RETRY_AFTER, Sampler
 from mediaman.services.activity.sources import (
     DockerProxy,
     DockerUnavailable,
@@ -246,15 +246,31 @@ def test_mediaman_reads_its_own_cgroup_and_its_traffic_outside_loopback(tmp_path
     assert (own.cpu_seconds, own.mem, own.rx, own.tx) == (2.5, 151_000_000, 1200, 340)
 
 
+def _finished_calls(fake_http, stack, base):
+    """An Event set once a call to *base* has come back, whatever it gave."""
+    finished = threading.Event()
+
+    def handler(method, url, **kwargs):
+        try:
+            return stack(method, url, **kwargs)
+        finally:
+            if url.startswith(base):
+                finished.set()
+
+    fake_http.handler(handler)
+    return finished
+
+
 def test_a_source_that_hangs_is_down_once_the_budget_is_spent_and_then_left_alone(
-    conn, secret_key, stack, own
+    conn, secret_key, stack, own, fake_http
 ):
     configure(conn, secret_key)
     sampler = Sampler(read_own=own, cores=lambda: 10, budget=1.0)
     stack.hang.add("nzbget")
+    nzb_finished = _finished_calls(fake_http, stack, NZB)
     r = sampler.read(conn, secret_key, now=1000.0)
-    # Back while NZBGet is still held: the reading did not wait for it.
-    assert not stack.released.is_set()
+    # Back while NZBGet's call is still held: the reading did not wait for it.
+    assert not nzb_finished.is_set()
     assert r.sources == {"plex": "ok", "nzbget": "down", "docker": "ok"}
     asked = len([u for u in stack.calls if u.startswith(NZB)])
     sampler.read(conn, secret_key, now=1000.0 + RETRY_AFTER - 1)
@@ -359,28 +375,33 @@ def test_a_docker_address_that_cannot_be_read_is_docker_down(conn, secret_key, s
 
 
 def _spend_budget_when_one_is_left(monkeypatch, stack):
-    """Make the reading's budget run out the moment every container but the held one has
-    answered, with no wall time deciding it: the clock the sampler reads jumps past its
-    deadline and its wait for the containers ends then."""
+    """Freeze the sampler's own clock, and end the wait for the containers the moment every
+    one but the held one has answered, by stepping that clock past the reading's deadline.
+    No wall time decides it. Returns the timeout each wait was given, by how many it waited on."""
     from concurrent import futures as cf
+    from types import SimpleNamespace
 
     from mediaman.services.activity import sampler as mod
 
     clock = [1000.0]
-    monkeypatch.setattr(mod.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(mod, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time))
     real_wait = cf.wait
+    asked: dict[int, float] = {}
 
     def wait(fs, timeout=None):
         fs = list(fs)
-        # Only the containers' wait (four) is cut short; the three sources are waited for.
-        while not all(f.done() for f in fs):
-            if len(fs) == 4 and stack.slow_entered.is_set() and sum(not f.done() for f in fs) == 1:
+        asked[len(fs)] = timeout
+        if len(fs) != 4:  # the reading's own wait for its three sources
+            return real_wait(fs, timeout=timeout)
+        for _ in range(500):
+            if stack.slow_entered.is_set() and sum(not f.done() for f in fs) == 1:
                 clock[0] += 100
                 return real_wait(fs, timeout=0)
             real_wait(fs, timeout=0.01)
-        return real_wait(fs, timeout=0)
+        raise AssertionError("the containers never came down to the held one")
 
     monkeypatch.setattr(mod, "wait", wait)
+    return asked
 
 
 def test_a_container_too_slow_to_answer_is_told_once_with_how_many_and_not_as_a_proxy_fault(
@@ -402,16 +423,20 @@ def test_a_container_too_slow_to_answer_is_told_once_with_how_many_and_not_as_a_
     fake_http.handler(stack)
     configure(conn, secret_key)
     sampler = Sampler(read_own=own, cores=lambda: 10, budget=5.0)
-    _spend_budget_when_one_is_left(monkeypatch, stack)
+    asked = _spend_budget_when_one_is_left(monkeypatch, stack)
     # The package logger's own level, not the root's: another test may have left it at INFO.
     with caplog.at_level("DEBUG", logger="mediaman"):
         r = sampler.read(conn, secret_key, now=1000.0)
         stack.released.set()
-        until = time.monotonic() + 5
-        while time.monotonic() < until and not any(
-            "transport error" in rec.getMessage() for rec in caplog.records
-        ):
+        for _ in range(500):
+            if any("transport error" in rec.getMessage() for rec in caplog.records):
+                break
             time.sleep(0.01)
+    # The reading waits its whole budget; Docker stops waiting for its containers a little
+    # before, so it is back in time to say which were late.
+    assert asked[3] == 5.0  # the three sources
+    assert DOCKER_EARLY > 0
+    assert asked[4] == pytest.approx(5.0 - DOCKER_EARLY)  # the four containers
     assert r.sources["docker"] == "down"
     down = [rec.getMessage() for rec in caplog.records if "source_down" in rec.getMessage()]
     assert len(down) == 1 and "1 of 4 containers" in down[0]
