@@ -18,8 +18,8 @@
   <script src="/static/js/player.js?v={{ static_v }}" defer></script>
 {% endblock %}
 
-{# It is among the scripts above: the player needs it before its own. #}
-{% block cast_sender %}{% endblock %}
+{# The Cast sender is among the scripts above: the player needs it before its own. #}
+{% block app_js %}<script src="/static/bundle/app.js?v={{ static_v }}" defer></script>{% endblock %}
 
 {% block content %}
 <div class="player" id="player"

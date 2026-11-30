@@ -387,11 +387,6 @@ class TestServerLogs:
                 "//api//TV/device//art//abc.DEF-123",
                 "GET //api//TV/device//art//*** HTTP/1.1",
             ),
-            (
-                "GET",
-                "/api/tv/device/img/7/poster/42?k=abc.DEF-123&w=300",
-                "GET /api/tv/device/img/7/poster/42?k=***&w=300 HTTP/1.1",
-            ),
             ("GET", "//keep/abc.DEF-123", "GET //keep/*** HTTP/1.1"),
             ("GET", "/keep//abc.DEF-123", "GET /keep//*** HTTP/1.1"),
             ("GET", "/KEEP/abc.DEF-123", "GET /KEEP/*** HTTP/1.1"),
@@ -409,6 +404,30 @@ class TestServerLogs:
         out = server_logs[0].getvalue()
         assert "abc.DEF-123" not in out
         assert f'{shape}" 200' in out
+
+    def test_a_failed_device_image_is_logged_with_its_key_masked(self, server_logs) -> None:
+        logging.getLogger("uvicorn.access").info(
+            '%s - "%s %s HTTP/%s" %d',
+            "10.0.0.1:5000",
+            "GET",
+            "/api/tv/device/img/7/poster/42?k=abc.DEF-123&w=300",
+            "1.1",
+            404,
+        )
+        out = server_logs[0].getvalue()
+        assert 'GET /api/tv/device/img/7/poster/42?k=***&w=300 HTTP/1.1" 404' in out
+        assert "abc.DEF-123" not in out
+
+    def test_a_routine_device_image_answer_is_not_logged(self, server_logs) -> None:
+        logging.getLogger("uvicorn.access").info(
+            '%s - "%s %s HTTP/%s" %d',
+            "10.0.0.1:5000",
+            "GET",
+            "/api/tv/device/img/7/poster/42?k=abc.DEF-123&w=300",
+            "1.1",
+            200,
+        )
+        assert server_logs[0].getvalue() == ""
 
     def test_a_refused_segment_is_logged_with_its_ticket_masked(self, server_logs) -> None:
         logging.getLogger("uvicorn.access").info(

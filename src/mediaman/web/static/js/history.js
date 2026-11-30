@@ -307,14 +307,17 @@
       return out;
     }
 
-    function face(name, url, unsigned) {
+    /* A photo is asked for at 3 times the size it is drawn at (phones are 3x), rounded up to one the server keeps. */
+    function face(name, url, unsigned, size) {
       var span = el('span', 'avatar');
       span.setAttribute('aria-hidden', 'true');
       if (url) {
         span.className = 'avatar avatar--pic';
         var img = document.createElement('img');
-        img.setAttribute('src', url);
+        img.setAttribute('src', url.indexOf('/api/avatars/') === 0 ? url + '&s=' + size : url);
         img.setAttribute('alt', '');
+        img.setAttribute('loading', 'lazy');
+        img.setAttribute('decoding', 'async');
         img.setAttribute('data-broken-on-error', '');
         span.appendChild(img);
       } else if (!name || unsigned) {
@@ -353,7 +356,7 @@
     }
 
     function faceOf(p) {
-      return face(p.kind === 'system' ? '' : p.kind === 'former' ? formerName(p.username) || '?' : p.username, p.avatar);
+      return face(p.kind === 'system' ? '' : p.kind === 'former' ? formerName(p.username) || '?' : p.username, p.avatar, false, 96);
     }
 
     function deedOf(item) {
@@ -467,7 +470,7 @@
         time.setAttribute('title', fullTime(at) + ' (' + timeField(item).value + ')');
       }
       row.appendChild(el('summary', 'hist-sum', [
-        el('span', 'hx-who', [face(item.who.kind === 'system' ? '' : who.name || '?', item.avatar, who.unsigned), act]),
+        el('span', 'hx-who', [face(item.who.kind === 'system' ? '' : who.name || '?', item.avatar, who.unsigned, 224), act]),
         msg, time, el('span', 'hist-chev', icon('i-chevron-down'))
       ]));
 

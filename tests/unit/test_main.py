@@ -33,6 +33,8 @@ def data_dir(tmp_path, monkeypatch):
 def uvicorn_run(monkeypatch):
     calls: list[dict] = []
     monkeypatch.setattr("uvicorn.run", lambda app, **kw: calls.append(kw))
+    # The interval is the whole process's: left set, it would slow the tests run after these.
+    monkeypatch.setattr(main.sys, "setswitchinterval", lambda _interval: None)
     return calls
 
 
@@ -109,3 +111,26 @@ def test_a_stop_waits_only_so_long_for_open_responses(data_dir, uvicorn_run, mon
     (call,) = uvicorn_run
     assert call["proxy_headers"] is bool(proxies)
     assert call["timeout_graceful_shutdown"] == 5
+
+
+@pytest.mark.parametrize("proxies", ["", "10.0.0.1"])
+def test_the_server_writes_no_access_line_of_its_own(data_dir, uvicorn_run, monkeypatch, proxies):
+    """The app logs each request once, with its time, and with any credential masked."""
+    monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", proxies)
+
+    main.cli_main()
+
+    (call,) = uvicorn_run
+    assert call["access_log"] is False
+
+
+def test_startup_shortens_the_gil_switch_interval(data_dir, uvicorn_run, monkeypatch):
+    """A thread busy with Python must not hold the GIL for the default 5 ms at a time."""
+    intervals: list[float] = []
+    monkeypatch.setattr(main.sys, "setswitchinterval", intervals.append)
+
+    main.cli_main()
+
+    assert len(uvicorn_run) == 1
+    assert len(intervals) == 1
+    assert intervals[0] < 0.005

@@ -192,6 +192,16 @@ const scenarios = {
     return { known: of('Known'), nzb: of('Nzb'), bad: of('Bad'), pictures: p.card('Bad').querySelectorAll('img').map((i) => i.getAttribute('src')),
       far: p.card('Far').querySelectorAll('img').map((i) => [i.getAttribute('src'), i.getAttribute('data-next-src')]) };
   },
+  // The small poster beside the name; the card's own, wide, behind it where there is no backdrop.
+  async pictures() {
+    const p = load([answer([
+      item('Sized', { poster_url: '/api/poster/1?w=360', small_poster_url: '/api/poster/1?w=100' }),
+      item('Older', { poster_url: '/api/poster/2?w=360' }),
+    ])]);
+    await p.step(10);
+    const of = (t) => p.card(t).querySelectorAll('img').map((i) => [i.className, i.getAttribute('src')]);
+    return { sized: of('Sized'), older: of('Older') };
+  },
   async live() {
     const p = load([answer([item('A', { percent: 40 })]), answer([item('A', { percent: 55, minutes_left: 9 })])]);
     await p.step(10);
