@@ -1,4 +1,4 @@
-"""Log how long each request took: one line of method, path, status and milliseconds.
+"""Log how long each request took: one line of method, path, status, milliseconds and client address.
 
 Pure ASGI. The time runs until the app returns, so a streamed answer counts in full.
 Only the path is logged, never the query, encoded again so that no line break in it can
@@ -11,9 +11,11 @@ import logging
 from time import perf_counter
 from urllib.parse import quote
 
+from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mediaman.core.scrub_filter import AccessLogFilter, is_routine_request
+from mediaman.services.rate_limit.ip_resolver import get_client_ip
 
 logger = logging.getLogger(__name__)
 logger.addFilter(AccessLogFilter())
@@ -51,9 +53,10 @@ class RequestTimingMiddleware:
             routine = seconds < _SLOW_SECONDS and is_routine_request(scope["method"], path, status)
             logger.log(
                 logging.DEBUG if routine else logging.INFO,
-                "%s %s %d %dms",
+                "%s %s %d %dms %s",
                 scope["method"],
                 path,
                 status,
                 round(seconds * 1000),
+                get_client_ip(Request(scope)),
             )

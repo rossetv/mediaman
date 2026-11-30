@@ -78,7 +78,7 @@ def test_a_request_logs_its_method_path_status_and_time(client, caplog, taking):
 
     client.get("/watch")
 
-    assert _lines(caplog) == [(logging.INFO, "GET /watch 200 250ms")]
+    assert _lines(caplog) == [(logging.INFO, "GET /watch 200 250ms testclient")]
 
 
 def test_a_token_in_the_address_never_reaches_the_log(client, caplog, taking):
@@ -148,7 +148,7 @@ def test_a_request_that_fails_is_logged_as_a_server_error(client, caplog, taking
 
     client.get("/boom")
 
-    assert _lines(caplog) == [(logging.INFO, "GET /boom 500 100ms")]
+    assert _lines(caplog) == [(logging.INFO, "GET /boom 500 100ms testclient")]
 
 
 def test_the_app_logs_a_request_turned_away_by_its_other_middleware(guarded_app, caplog):
@@ -159,3 +159,24 @@ def test_the_app_logs_a_request_turned_away_by_its_other_middleware(guarded_app,
 
     ((_level, line),) = _lines(caplog)
     assert line.startswith("POST /api/settings 403 ")
+
+
+@pytest.mark.parametrize(
+    ("cloudflare", "logged"), [("10.0.0.0/8", "198.51.100.5"), ("", "10.0.0.1")]
+)
+def test_the_line_carries_the_address_the_rate_limiter_sees(
+    client, caplog, taking, monkeypatch, cloudflare, logged
+):
+    from mediaman.services.rate_limit.ip_resolver import clear_cache
+
+    monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "10.0.0.0/8")
+    monkeypatch.setenv("MEDIAMAN_CLOUDFLARE_PROXIES", cloudflare)
+    clear_cache()
+    taking(0.01)
+
+    behind_proxy = TestClient(client.app, client=("10.0.0.1", 4000))
+    behind_proxy.get("/watch", headers={"cf-connecting-ip": "198.51.100.5"})
+    clear_cache()
+
+    ((_level, line),) = _lines(caplog)
+    assert line.endswith(f"ms {logged}")
