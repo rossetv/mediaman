@@ -103,8 +103,8 @@ def test_each_download_s_poster_is_also_given_at_the_size_the_list_draws_it(app_
         body = client.get("/api/downloads").json()
     assert [i["small_poster_url"] for i in _every(body)] == [
         "/api/watch/img/tmdb/w185/p1.jpg",
-        "/api/poster/900?w=100",
-        "/api/poster/900?w=100",
+        "/api/poster/900?w=200",
+        "/api/poster/900?w=200",
     ]
 
 
