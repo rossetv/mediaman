@@ -1727,6 +1727,24 @@ const scenarios = {
     return out;
   },
 
+  /* A start the browser refused, then a stream that cannot play: the card that says so is all
+     that is left, with no word of a press of Play. */
+  async refused_then_fails(p) {
+    const v = p.video;
+    v.play = function () { this.plays++; return Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' })); };
+    await streamPlays(p, 30);
+    await settle();
+    const said = () => p.toasts.filter((t) => !t.gone).map((t) => t.text);
+    const before = said();
+    for (let i = 0; i < 6; i++) {
+      p.hlsList[p.hlsList.length - 1].emit('hlsError', { fatal: true, type: 'otherError' });
+      await settle();
+      p.tick(5000);
+      await settle();
+    }
+    return { before, message: messageState(p), said: said(), big: !p.q('.player-start').hidden };
+  },
+
   /* Reduce loud sounds kept on, on a server that cannot level: the switch, and a press of it. */
   async loud_unavailable(p) {
     p.replies[0] = answer('best', Object.assign({ loud: 'unavailable' }, TRACKS));
