@@ -2229,8 +2229,11 @@ def _plex_art(request: Request, rating_key: str) -> Response:
 
 
 @images.get("/api/tv/device/img/{tv_id}/{kind}/{ref}")
-async def device_img(request: Request, tv_id: _TvId, kind: str, ref: str, k: str = "") -> Response:
-    """A poster, backdrop or face, for the one TV its address was made for."""
+async def device_img(
+    request: Request, tv_id: _TvId, kind: str, ref: str, k: str = "", w: str | None = None
+) -> Response:
+    """A poster, backdrop or face, for the one TV its address was made for; a Plex poster or
+    still at the width *w* covers, which the address carries outside its key."""
     secret = request.app.state.config.secret_key
     held = await run_in_threadpool(_img_tv, tv_id, kind, ref, k, secret)
     if held is None:
@@ -2241,7 +2244,7 @@ async def device_img(request: Request, tv_id: _TvId, kind: str, ref: str, k: str
     if kind == "plex":
         # Plex's poster limit is counted for this TV alone, never against a person's phone: the
         # leading space keeps the key apart from every username, which is stripped.
-        answer = await run_in_threadpool(api_watch_thumb, request, ref, f" tv:{held.id}")
+        answer = await run_in_threadpool(api_watch_thumb, request, ref, f" tv:{held.id}", w)
     elif kind == "plex-art":
         answer = await run_in_threadpool(_plex_art, request, ref)
     else:
