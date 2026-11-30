@@ -723,6 +723,7 @@
       wanted = !next.paused;
       counted = next.played_s || 0;
       breaks = 0;
+      waitWhy = '';
       skipped = {};
       upCard = null;
       goingBack = null;
@@ -788,6 +789,14 @@
       if (same && status !== 200 && got.error !== 'stale') {
         askNote = status ? WHY[got.error] || WHY.refused : WHY.silent;
         if (stopping && !status) stopping = 'mediaman isn’t answering. Press Stop again.';
+      }
+      if (waitAsk === id) {
+        waitAsk = null;
+        // Out of reach, it waits on and tries again; any other no is said.
+        if (status === 200) waitWhy = '';
+        else if (got.error === 'unreachable') waitWhy = 'mediaman couldn’t reach Plex';
+        else if (!status || status >= 500) waitWhy = 'mediaman isn’t answering';
+        else if (same) broken = true;
       }
       tell();
       show();
@@ -1142,16 +1151,19 @@
      film whose stream stopped coming as it waited is started again from its place by the server,
      which says so where it cannot reach Plex. */
   var waitBroke = false;     // whether the breaks counted began as the film waited on the network
+  var waitAsk = null;        // the play asked to start again as it waited, till the server answers
+  var waitWhy = '';          // what kept it from starting again, while it tries again by itself
   function broke() {
     if (!loaded || broken || reloadDue || overAt !== null || asked === play.play_id) return;
     var from = position();
     if (!ready && byHls === false && sources()) byHls = true;
     if (!breaks) waitBroke = stalled;
     breaks += 1;
-    if (breaks > 2 && waitBroke && tries < 2) {
+    if (breaks > 2 && waitBroke && (tries < 2 || waitWhy)) {
       tries += 1;
       place = from;
       movedAt = now();
+      waitAsk = play.play_id;
       ask('again', true);
       return;
     }
@@ -2003,6 +2015,7 @@
   var waitFrom = 0, waitLong = false, waitTimer = null, pillSaid = '';
   function waitWords() {
     if (pickingUp && !away) return resumingFrom ? ['mediaman restarted', 'Picking up ' + esc(endedWith.title) + ' where you were.'] : ['Picking up ' + esc(endedWith.title) + ' where you were.', ''];
+    if (waitWhy && !away) return [waitWhy, 'Your place is kept. Trying again by itself.'];
     if (!away) return ['Waiting for the network', ''];
     return ['Waiting for the network', offline() ? 'Trying again by itself.' : 'mediaman isn&rsquo;t answering yet. Trying again by itself.'];
   }
