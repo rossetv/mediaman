@@ -101,6 +101,9 @@ VIEWER_TWINS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
     ("POST", "/api/tv/device/app/another-copy/{rating_key}"): (
         ("POST", "/api/watch/another-copy/{rating_key}"),
     ),
+    ("GET", "/api/tv/device/app/another-copy/{rating_key}"): (
+        ("GET", "/api/watch/another-copy/{rating_key}"),
+    ),
 }
 
 Token = Annotated[str, Header(alias="X-TV-Token")]

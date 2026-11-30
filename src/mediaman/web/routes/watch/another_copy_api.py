@@ -108,11 +108,9 @@ def another_copy_state(
 
 
 class _Ask(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    """The press carries nothing; a field an older client still sends is ignored."""
 
-    #: What the TV's player may send; nothing is deleted to make way for a copy, so it changes
-    #: nothing.
-    nothing_to_delete: bool = False
+    model_config = ConfigDict(extra="ignore")
 
 
 @router.post("/api/watch/another-copy/{rating_key}")
