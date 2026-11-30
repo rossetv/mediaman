@@ -500,6 +500,39 @@ def test_a_tv_told_to_forget_a_sort_it_kept_as_failing_says_once_that_it_forgot(
     assert len(out["after"]) > 1
 
 
+def test_an_original_that_keeps_stalling_is_asked_again_converted_and_not_kept_as_failed() -> None:
+    out = _copies("stalls")
+    assert [a["what"] for a in out["asks"]] == ["again"]
+    assert out["kept"] is None
+
+
+@pytest.mark.parametrize("how", ["seeks", "apart"])
+def test_waits_after_a_seek_or_a_long_play_apart_do_not_convert_an_original(how) -> None:
+    assert _copies("stallsNotCounted", how)["asks"] == []
+
+
+@pytest.mark.parametrize(
+    "why", ["image_subtitles", "too_big_to_level", "subtitle_unreadable", "no_details"]
+)
+def test_a_play_converted_by_the_viewers_own_settings_says_nothing_of_a_fallback(why) -> None:
+    assert not _copies("said", f"why:{why}")["shown"]
+    assert _copies("said", "why:start_failed")["shown"]
+
+
+def test_a_play_the_server_converted_says_so_unless_a_quality_was_picked_by_hand() -> None:
+    said = _copies("said", "server")
+    assert said["shown"] and said["text"].endswith(
+        "Original didn’t play on this TV — playing 1080p"
+    )
+    assert not _copies("said", "hand")["shown"]
+    assert not _copies("said", "original")["shown"]
+
+
+def test_the_notice_names_the_quality_the_server_converted_to_over_the_picture_width() -> None:
+    said = _copies("said", "named")
+    assert said["text"].endswith("playing 720p")
+
+
 def test_what_the_tv_decodes_is_told_once_then_only_after_a_gap_a_restart_or_a_change() -> None:
     out = _copies("once")
     assert out["start"][0] and not any(out["start"][1:]) and len(out["start"]) > 1

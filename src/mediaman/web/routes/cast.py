@@ -38,7 +38,6 @@ from mediaman.services.media_meta.plex_quality import (
     QUALITY_PRESETS,
     Decodes,
     TvQuality,
-    too_big_to_level,
     tv_copy,
 )
 from mediaman.services.media_meta.plex_stream import (
@@ -77,6 +76,7 @@ from mediaman.web.routes.watch.stream_api import (
     _StartRequest,
     _StreamRoute,
     _window_of,
+    original_why_for,
     pick_tracks,
     playlist_answer,
     plex_failure,
@@ -227,17 +227,6 @@ def _start(
                 else None
             )
             info["container"] = copy.container if copy else "mpegts"
-            # Said so that the person knows how to have it.
-            original_why = None
-            if decodes is not None and body.quality == ORIGINAL and copy is None:
-                if (
-                    level
-                    and too_big_to_level(item)
-                    and tv_copy(item, decodes, level=False) is not None
-                ):
-                    original_why = "too_big_to_level"
-                elif pick.burn and tv_copy(item, decodes, level=level) is not None:
-                    original_why = "subtitle_unreadable" if unreadable else "image_subtitles"
 
             def start(chosen: Pick) -> str:
                 return manager.start(
@@ -308,6 +297,25 @@ def _start(
             playing = manager.peek(stream_id, username)
             loud = playing.loud
             copied = copy.kind if copy is not None and playing.quality == ORIGINAL else None
+            original_why = None
+            if decodes is not None and body.quality == ORIGINAL and playing.quality != ORIGINAL:
+                # Said so that the person knows why it is converted, and how to have it.
+                original_why = (
+                    "browser_cannot_play"
+                    if failed is not None
+                    else "start_failed"
+                    if copy is not None
+                    else original_why_for(
+                        manager,
+                        item,
+                        username,
+                        decodes,
+                        level=level,
+                        unburned=tv_copy(item, replace(decodes, failed=frozenset()), level=level)
+                        is not None,
+                        burned_why="subtitle_unreadable" if unreadable else "image_subtitles",
+                    )
+                )
             # After `allow`, so that the reaper sees what ends the session from here on. Here the
             # session must not have run out; later, only its being ended before its set end stops the
             # stream.
@@ -327,7 +335,9 @@ def _start(
                 "master_url": f"/api/cast/{token}/master.m3u8",
                 "expires_in_s": int(TICKET_SECONDS),
                 "duration_s": item.duration_s,
+                # What was asked, which the sender keeps as its choice; what plays is apart.
                 "quality": body.quality,
+                "played_quality": playing.quality,
                 "audio": pick.audio,
                 "subtitle": pick.subtitle,
                 "subtitle_burned": pick.burn,
@@ -821,10 +831,12 @@ def _time_cues_as_segments_do(answer: Response, held: Ticket) -> None:
     """Tell a player that the cues' zero is 1.4 s into MPEG-TS segments, where Plex's start;
     fragmented MP4 ones need no such line."""
     try:
-        container = get_stream_manager().peek(held.stream_id, held.user).info.get("container")
+        stream = get_stream_manager().peek(held.stream_id, held.user)
     except StreamGone:
         return
-    if container == "mp4":
+    # The container is the copy's that was asked for; an original that fell back is converted,
+    # into MPEG-TS.
+    if stream.quality == ORIGINAL and stream.info.get("container") == "mp4":
         return
     body = bytes(answer.body).replace(b"WEBVTT\n", b"WEBVTT\n" + _TIMESTAMP_MAP, 1)
     answer.body = body

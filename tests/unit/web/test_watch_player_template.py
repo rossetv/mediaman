@@ -193,11 +193,11 @@ def test_one_day_left_reads_in_the_singular():
     assert any(c.startswith("Leaving in 1 day ·") for c in page.controls())
 
 
-def test_an_item_without_media_details_offers_the_three_basic_qualities():
+def test_an_item_without_media_details_offers_original_and_the_three_basic_qualities():
     item = PlexItem("episode", "501", "Low Water", "", None, 3000, "2", None, False)
     _, page = _render({**EPISODE, "qualities": quality_rows(item)})
     offered = json.loads(page.player()["data-qualities"])
-    assert [r["id"] for r in offered] == ["best", "medium", "low"]
+    assert [r["id"] for r in offered] == ["original", "best", "medium", "low"]
 
 
 @pytest.mark.parametrize("name", CONTEXTS)

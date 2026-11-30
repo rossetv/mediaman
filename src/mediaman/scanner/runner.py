@@ -596,6 +596,23 @@ def _unmonitor_deleted(conn: sqlite3.Connection, secret_key: str) -> None:
         logger.exception("Unmonitoring deleted titles failed — sync unaffected")
 
 
+def _link_arr_ids(conn: sqlite3.Connection, secret_key: str) -> None:
+    """Keep each title's Radarr/Sonarr link current; a failure leaves the sync alone."""
+    from mediaman.scanner.arr_link import link_arr_ids
+
+    clients: dict[str, ArrClient | None] = {}
+    for service, build in (("Radarr", _build_radarr), ("Sonarr", _build_sonarr)):
+        try:
+            clients[service] = build(conn, secret_key)
+        # rationale: one service's unreadable setting must not stop the other's, nor the sync.
+        except Exception:
+            logger.exception("Building the %s client failed — sync unaffected", service)
+    try:
+        link_arr_ids(conn, radarr_client=clients.get("Radarr"), sonarr_client=clients.get("Sonarr"))
+    except sqlite3.Error:
+        logger.exception("Linking titles to Radarr/Sonarr failed — sync unaffected")
+
+
 def run_library_sync(conn: sqlite3.Connection, secret_key: str) -> ScanSummary:
     """Sync library from Plex without running deletion evaluation.
 
@@ -625,6 +642,7 @@ def run_library_sync(conn: sqlite3.Connection, secret_key: str) -> ScanSummary:
         dry_run=True,
     )
     result = engine.sync_library()
+    _link_arr_ids(conn, secret_key)
 
     # Check for completed downloads and notify requester by email
     try:

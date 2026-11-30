@@ -11,6 +11,7 @@ from mediaman.services.media_meta.plex_quality import (
     quality_rows,
     resolve_quality,
     tv_copy,
+    without_original,
 )
 from mediaman.services.media_meta.plex_watch import PlexItem, PlexMedia
 
@@ -27,8 +28,8 @@ def _media(width=1920, height=1080, kbps=11000, plain=True) -> PlexMedia:
     return PlexMedia(width, height, "", kbps, plain)
 
 
-def _ids(media: PlexMedia | None, *, original: bool = False) -> list[str]:
-    return [r["id"] for r in quality_rows(_item(media), original=original)]
+def _ids(media: PlexMedia | None) -> list[str]:
+    return [r["id"] for r in without_original(quality_rows(_item(media)))]
 
 
 @pytest.mark.parametrize(
@@ -77,13 +78,59 @@ def test_a_low_bitrate_source_keeps_its_own_resolution(media, expected):
 )
 def test_without_media_details_the_basic_three_are_offered(media):
     assert _ids(media) == BASIC
-    assert [r["detail"] for r in quality_rows(_item(media))] == ["1080p", "720p", "480p"]
+    converts = [r for r in quality_rows(_item(media)) if r["kind"] == "convert"]
+    assert [r["detail"] for r in converts] == ["1080p", "720p", "480p"]
 
 
-def test_original_comes_first_once_plex_says_it_copies_the_video():
-    rows = quality_rows(_item(_media(1920, 800, 10840)), original=True)
+@pytest.mark.parametrize(
+    "media",
+    [None, PlexMedia(), _media(kbps=None), _media(kbps=0), PlexMedia(bitrate_kbps=9000)],
+    ids=["no media", "empty", "no bitrate", "zero bitrate", "no size"],
+)
+def test_original_is_offered_first_and_plain_without_media_details(media):
+    first = quality_rows(_item(media))[0]
+    assert (first["id"], first["kind"], first["label"], first["detail"]) == (
+        "original",
+        "original",
+        "Original",
+        "",
+    )
+
+
+def test_original_comes_first():
+    rows = quality_rows(_item(_media(1920, 800, 10840)))
     assert [r["kind"] for r in rows[:3]] == ["original", "auto", "convert"]
     assert (rows[0]["label"], rows[0]["detail"]) == ("Original (1080p)", "10.8 Mbps")
+
+
+@pytest.mark.parametrize(
+    ("media", "picture"),
+    [
+        (
+            PlexMedia(3840, 2160, "", 45000, False, video_codec="hevc", dovi_profile=5),
+            "Dolby Vision",
+        ),
+        (PlexMedia(3840, 2160, "", 60000, False, video_codec="hevc", hdr=True), "HDR"),
+        (PlexMedia(1920, 1080, "", 9000, True, video_codec="h264"), ""),
+    ],
+    ids=["Dolby Vision", "HDR", "plain SDR"],
+)
+def test_original_names_the_picture_format_where_it_is_not_plain_sdr(media, picture):
+    assert quality_rows(_item(media))[0].get("picture") == picture
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        _item(_media(3840, 2160, 60000, False)),
+        _item(PlexMedia(3840, 2160, "", 61500, False, video_codec="hevc", bit_depth=10, hdr=True)),
+        _item(PlexMedia(3840, 2160, "", 45000, False, video_codec="hevc", dovi_profile=5)),
+        _item(PlexMedia(1920, 1080, "", 9000, False, video_codec="av1")),
+    ],
+    ids=["4K", "10-bit HDR", "Dolby Vision 5", "AV1"],
+)
+def test_original_is_offered_whatever_the_video(item):
+    assert quality_rows(item)[0]["id"] == "original"
 
 
 @pytest.mark.parametrize(
@@ -125,13 +172,13 @@ def test_a_subtitle_plex_has_selected_does_not_withhold_original():
     ],
 )
 def test_a_choice_the_title_lacks_becomes_the_nearest_lower_one(media, asked, given):
-    rows = quality_rows(_item(media))
+    rows = without_original(quality_rows(_item(media)))
     assert resolve_quality(rows, asked) == given
     assert given in QUALITY_PRESETS
 
 
 def test_original_is_given_when_it_is_on_offer():
-    rows = quality_rows(_item(_media()), original=True)
+    rows = quality_rows(_item(_media()))
     assert resolve_quality(rows, "original") == "original"
 
 

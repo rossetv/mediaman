@@ -92,8 +92,8 @@ def _play(client, streams: str, plex, *, text: bool = True, **extra):
     return resp.json()
 
 
-def _offers_original(answer) -> bool:
-    return any(r["id"] == "original" for r in answer["qualities"])
+def _plays_original(answer) -> bool:
+    return answer["quality"] == "original"
 
 
 def test_a_forced_text_subtitle_picked_by_itself_keeps_original_and_is_drawn(
@@ -120,7 +120,7 @@ def test_an_image_subtitle_is_burned_and_says_so_where_original_would_play(
 ):
     answer = _play(alice, FORCED_PGS, plex)
 
-    assert not _offers_original(answer)
+    assert not _plays_original(answer)
     assert (answer["subtitle"], answer["subtitle_burned"], answer["subtitle_vtt"]) == (
         "32",
         True,
@@ -135,7 +135,7 @@ def test_a_player_that_draws_no_subtitles_has_a_text_one_burned_as_before(
     answer = _play(alice, FORCED_SRT, plex, text=False)
 
     assert (answer["subtitle_burned"], answer["subtitle_vtt"]) == (True, None)
-    assert not _offers_original(answer)
+    assert not _plays_original(answer)
     assert answer["text_subtitles"] == []
 
 
@@ -232,7 +232,7 @@ def test_original_withheld_says_why(alice, plex, film, monkeypatch, media, decod
 
     answer = _play(alice, "", plex, text=False, decodes=decodes)
 
-    assert not _offers_original(answer)
+    assert not _plays_original(answer)
     assert answer["original_why"] == why
 
 
