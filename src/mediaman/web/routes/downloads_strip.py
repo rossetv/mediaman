@@ -72,7 +72,8 @@ def payload_for(
     row's cards have them, and as /api/downloads gives them, as title_ref and scores. Each
     item says whether *username* asked for it (mine) and when (asked_at), for the top bar and
     the row, which show only those: all of them, however many others there are. A viewer is
-    told of their own alone."""
+    told of their own alone. Each poster comes also as small_poster_url, for the small
+    drawings of it."""
     asked = requested.mine(conn, username, answer.strip.items)
     admin = get_user_role(conn, username) == "admin"
     shown = strip.payload(
@@ -89,6 +90,7 @@ def payload_for(
         item["asked_at"] = at.isoformat() if at else None
         rated = "rt" in item or "imdb" in item
         item.update(
+            small_poster_url=small_poster(item["poster_url"]),
             title_ref=item["ref"],
             scores={"rt": item.get("rt"), "imdb": item.get("imdb")} if rated else None,
         )
@@ -242,6 +244,9 @@ def in_library(
 
 # CSS px of the strip's poster at its widest: the Downloading page's card in a touch screen's row.
 STRIP_DRAWN_WIDTH = 170
+# CSS px the top bar's list and the Downloading row draw a poster at, 36 to 52: 100 px covers
+# about twice the widest.
+SMALL_DRAWN_WIDTH = 50
 _TMDB_POSTER = "/api/watch/img/tmdb/w342/"
 _TMDB_SMALL_POSTER = "/api/watch/img/tmdb/w185/"
 
@@ -255,6 +260,11 @@ def sized_poster(url: str, drawn: int) -> str:
     if drawn * 2 <= 185:
         return url.replace(_TMDB_POSTER, _TMDB_SMALL_POSTER, 1)
     return url
+
+
+def small_poster(url: str) -> str:
+    """*url*, a poster sized_poster gave, as small_poster_url: at SMALL_DRAWN_WIDTH."""
+    return sized_poster(url.partition("?w=")[0], SMALL_DRAWN_WIDTH)
 
 
 def _with_title(
@@ -279,7 +289,8 @@ def _with_title(
     if held is not None:
         own = title_art(held.partition("-")[2])
         poster = poster or own["poster_url"]
-        art = art or own["backdrop_url"]
+        # The row draws it about 340 px wide, so the narrower backdrop is enough.
+        art = art or f"{own['backdrop_url']}&w=1280"
     poster = poster or _library_poster(index, kind, item.tmdb_id, item.title)
     return replace(
         item,

@@ -51,6 +51,7 @@ from mediaman.web.routes.downloads_strip import (
     library_title,
     mark_playable,
     sized_poster,
+    small_poster,
     title_ref,
     tmdb_id_of,
     with_retrying,
@@ -174,10 +175,12 @@ def _page_payload(
     def shown(item: dict[str, object]) -> dict[str, object]:
         title = item.get("label") or item["title"]
         tmdb_id = tmdb_id_of(item)
+        poster = _poster(item, index)
         page_item = {
             **item,
             "title": title,
-            "poster_url": _poster(item, index),
+            "poster_url": poster,
+            "small_poster_url": small_poster(poster),
             "title_ref": title_ref(index, held, kind_of(item), tmdb_id, str(item["title"])),
             "scores": scores.get((kind_of(item), tmdb_id)) if tmdb_id else None,
         }
