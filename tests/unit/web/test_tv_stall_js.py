@@ -66,18 +66,20 @@ def test_a_stream_that_never_comes_though_plex_started_it_each_time_ends_on_cant
 
 
 @pytest.mark.parametrize("when", ["shown", "frozen"])
-def test_a_picture_that_fails_to_decode_after_it_showed_is_converted_and_its_sort_kept(
+def test_a_picture_that_fails_to_decode_after_it_showed_is_converted_and_its_sort_not_kept(
     when,
 ) -> None:
     out = _run("decodeLate", when)
     [asked] = out["asks"]
-    assert asked["decodes"]["failed"] == ["hevc-mp4"] and out["kept"].startswith("hevc-mp4@")
+    # Converted for this play: a sort that showed its picture here is never kept as failing.
+    assert asked["decodes"]["failed"] == ["hevc-mp4"]
+    assert out["kept"] is None and out["told"] == []
 
 
-def test_hls_that_cannot_decode_the_original_has_it_converted_and_its_sort_kept() -> None:
+def test_hls_that_cannot_decode_an_original_it_showed_converts_it_and_keeps_nothing() -> None:
     out = _run("hlsFails", "decode")
     [asked] = out["asks"]
-    assert asked["decodes"]["failed"] == ["hevc-mp4"] and out["kept"].startswith("hevc-mp4@")
+    assert asked["decodes"]["failed"] == ["hevc-mp4"] and out["kept"] is None
 
 
 def test_a_converted_stream_hls_cannot_decode_is_not_started_again_or_blamed_on_plex() -> None:
@@ -87,10 +89,14 @@ def test_a_converted_stream_hls_cannot_decode_is_not_started_again_or_blamed_on_
     assert "couldn’t open the picture" in out["says"] and "Plex" not in out["says"]
 
 
-def test_an_original_that_freezes_again_once_its_stream_came_is_asked_for_converted() -> None:
+def test_an_original_that_freezes_again_once_its_stream_came_is_converted_for_this_play_alone() -> (
+    None
+):
     out = _run("freezes", "original")
     [asked] = out["asks"]
     assert asked["decodes"]["failed"] == ["hevc-mp4"]
+    # Only suspected: nothing is kept, and the next play is asked for as it is.
+    assert out["kept"] is None and out["told"] == []
 
 
 def test_a_converted_picture_that_keeps_freezing_with_plex_answering_soon_says_it_cant_play() -> (

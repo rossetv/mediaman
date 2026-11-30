@@ -891,6 +891,7 @@
       decodableNatively = own;
     }
     var out = { failed: failedCopies() };
+    if (onceFailed && asked === onceFailed.play && out.failed.indexOf(onceFailed.kind) < 0) out.failed.push(onceFailed.kind);
     for (var name in decodable) out[name] = decodable[name];
     return out;
   }
@@ -911,11 +912,14 @@
      is; the TV keeps that this sort of video did not play. One that played a while was no fault
      of its sort. */
   var convertedOf = null;
-  function copyFailed() {
+  var onceFailed = null;     // {play, kind}: a sort told as failed with the one ask that converts the play, and never kept
+  function copyFailed(suspected) {
     if (!play || !play.copied || convertedOf === play.play_id || counted - countedAtLoad > 30) return false;
     convertedOf = play.play_id;
     var kind = play.copied;
-    keepFailures(keptFailures().filter(function (entry) { return entry.split('@')[0] !== kind; }).concat(kind + '@' + now()));
+    // Only suspected, or of a picture that showed here, it converts this play alone.
+    if (suspected || playedOf === play.play_id) onceFailed = { play: play.play_id, kind: kind };
+    else keepFailures(keptFailures().filter(function (entry) { return entry.split('@')[0] !== kind; }).concat(kind + '@' + now()));
     ask('again', true);
     return true;
   }
@@ -1294,7 +1298,7 @@
         // Frozen again once its stream was loaded anew and came: Plex answers, and it is the
         // picture that does not play here.
         var suspect = breaks > 0 && describedAt >= loadedAt && !waitWhy;
-        if (!(suspect && copyFailed())) broke(suspect);
+        if (!(suspect && copyFailed(true))) broke(suspect);
       }
       else if (play.copied && ready && wanted && counted - countedAtLoad >= 2) {
         // Its sound may play on with no picture.
