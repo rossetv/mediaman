@@ -951,6 +951,14 @@
     return code === 4 && (ready || described === loaded) && !played;
   }
 
+  /* Whether the video holds nothing past where it stands: what froze it is what has not come. */
+  function starved() {
+    var held = video.buffered, at = video.currentTime;
+    if (!held || typeof held.length !== 'number') return false;
+    for (var i = 0; i < held.length; i++) if (held.start(i) <= at + 1 && held.end(i) > at + 2) return false;
+    return true;
+  }
+
   function unload() {
     loaded = null;
     ready = there = blocked = stalled = broken = reloadDue = false;
@@ -1295,9 +1303,9 @@
       // Some browsers stop short of the end and never say so.
       if (stalled && at - movedAt > 5000 && video.duration && time > video.duration - 3) finish();
       else if (wanted && at - movedAt > BROKEN_MS) {
-        // Frozen again once its stream was loaded anew and came: Plex answers, and it is the
-        // picture that does not play here.
-        var suspect = breaks > 0 && describedAt >= loadedAt && !waitWhy;
+        // Frozen again once its stream was loaded anew and came, with more of it in hand: Plex
+        // answers, and it is the picture that does not play here.
+        var suspect = breaks > 0 && describedAt >= loadedAt && !waitWhy && !starved();
         if (!(suspect && copyFailed(true))) broke(suspect);
       }
       else if (play.copied && ready && wanted && counted - countedAtLoad >= 2) {
