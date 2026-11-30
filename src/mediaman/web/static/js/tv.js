@@ -1693,7 +1693,7 @@
   function countNote(name, left) {
     var n = Math.ceil(left);
     var spoken = n + (n === 1 ? ' second' : ' seconds');
-    if (!note('Skipping ' + name + ' in <span aria-hidden="true"></span><span class="sr">' + spoken + '. Press OK to watch it.</span><span aria-hidden="true"> · Press OK to watch it</span><i class="dr"></i>', n, 'Skipping ' + name)) return;
+    if (!note('Skipping ' + name + ' in <span aria-hidden="true"></span><span class="sr">' + spoken + '. Press OK to watch it.</span><span aria-hidden="true"> s · Press OK to watch it</span><i class="dr"></i>', n, 'Skipping ' + name)) return;
     var bar = document.getElementById('sk').getElementsByTagName('i')[0];
     if (!bar) return;
     bar.style.webkitAnimationDuration = bar.style.animationDuration = entered.count + 's';
@@ -1994,7 +1994,7 @@
     of = play.play_id + ' ' + of;
     if (upLine.of !== of) {
       var n = nextLeft(until);
-      upLine = { of: of, html: '<span aria-hidden="true">Next episode in <span id="inn">' + n + '</span></span>' +
+      upLine = { of: of, html: '<span aria-hidden="true">Next episode in <span id="inn">' + n + '</span> s</span>' +
         '<span class="sr">Next episode in ' + n + (n === 1 ? ' second' : ' seconds') + '.</span>', left: n };
     }
     return upLine.html;
