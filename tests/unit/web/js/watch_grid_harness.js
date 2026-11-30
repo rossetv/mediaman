@@ -220,6 +220,27 @@ const scenarios = {
     return { said, gone, goneAfter: host.querySelectorAll('.is-gone').length, flyers: host.querySelectorAll('.is-flyer').length };
   },
 
+  // A long grid scrolled: how many cards are measured per scroll, which keep their posters, which are on the screen.
+  async longGridScrolls() {
+    const p = lone({ cards: range(1, 3001) });
+    await settle();
+    const measure = Node.prototype.getBoundingClientRect;
+    let reads = 0;
+    Node.prototype.getBoundingClientRect = function () { if (this.classList.contains('watch-card')) reads++; return measure.call(this); };
+    const frames = [];
+    const per = [];
+    for (const y of [0, 3000, 30000, 31000, 300000, 0]) {
+      reads = 0;
+      p.scroll(y);
+      per.push(reads);
+      const awake = [];
+      p.list.cards().forEach((c, i) => { if (!c.hasAttribute('data-far')) awake.push(i); });
+      frames.push({ y, from: awake.length ? awake[0] : null, to: awake.length ? awake[awake.length - 1] : null, n: awake.length, seen: p.list.onScreen().map((c) => c.querySelector('[data-title-ref]').getAttribute('data-title-ref').slice(6)).map(Number) });
+    }
+    Node.prototype.getBoundingClientRect = measure;
+    return { per, frames };
+  },
+
   async arrowKeys() {
     const p = lone({ cards: range(1, 13) });
     const links = p.list.node.querySelectorAll('.watch-card__link');

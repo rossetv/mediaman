@@ -15,48 +15,17 @@
   <link rel="icon" type="image/svg+xml" sizes="16x16" href="/static/icons/favicon-16.svg?v={{ static_v }}">
   <link rel="icon" type="image/svg+xml" href="/static/icons/favicon.svg?v={{ static_v }}">
   <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png?v={{ static_v }}">
-  <!-- CSS is split into per-concern fragments under static/css/.
-       Order: tokens first, then _base.css (reset + layout primitives),
-       then concern-specific files. Cascade follows source order, so
-       later rules win when specificity is equal. -->
-  <link rel="stylesheet" href="/static/css/_tokens.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/_base.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/_forms.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/_history.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/_modal.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/_login.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/_nav.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/_buttons.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/_tiles.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/_dl.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/_download_page.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/_settings.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/_settings_pg.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/_settings_pg_panels.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/_profile.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/_profile_plex.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/_profile_picture.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/_keep.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/_ui_feedback.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/_watch.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/_player.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/_tv_remote.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/_play_on.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/_utilities.css?v={{ static_v }}">
-  <script src="/static/js/core/api.js?v={{ static_v }}" defer></script>
-  <script src="/static/js/core/dom.js?v={{ static_v }}" defer></script>
-  <script src="/static/js/core/modal.js?v={{ static_v }}" defer></script>
-  <script src="/static/js/modal-a11y.js?v={{ static_v }}" defer></script>
-  <script src="/static/js/ui-feedback.js?v={{ static_v }}" defer></script>
-  <script src="/static/js/downloading.js?v={{ static_v }}" defer></script>
-  <script src="/static/js/dl-panel.js?v={{ static_v }}" defer></script>
-  <script src="/static/js/nav.js?v={{ static_v }}" defer></script>
-  <script src="/static/js/broken-poster.js?v={{ static_v }}" defer></script>
-  <script src="/static/js/watch/another-copy.js?v={{ static_v }}" defer></script>
-  <script src="/static/js/watch/play-on.js?v={{ static_v }}" defer></script>
-  {% block cast_sender %}{% if request is defined and request.state and request.state.google_cast %}<script src="/static/js/watch/cast-sender.js?v={{ static_v }}" defer></script>{% endif %}{% endblock %}
-  <script src="/static/js/watch/tracks.js?v={{ static_v }}" defer></script>
-  <script src="/static/js/tv-remote.js?v={{ static_v }}" defer></script>
+  {# Each bundle is files of static/ joined at startup in the order they ran as tags apart
+     (mediaman/web/bundles.py): the cascade and the scripts' order are as they were. Signed out,
+     a page has no remote or Play on, so it loads neither, nor the player's styles they borrow. #}
+  {% set in_session = request is defined and request.state and request.state.username is defined %}
+  {% if in_session %}
+  <link rel="stylesheet" href="/static/bundle/app.css?v={{ static_v }}">
+  {% block app_js %}<script src="/static/bundle/{{ 'app-cast' if request.state.google_cast else 'app' }}.js?v={{ static_v }}" defer></script>{% endblock %}
+  {% else %}
+  <link rel="stylesheet" href="/static/bundle/site.css?v={{ static_v }}">
+  <script src="/static/bundle/site.js?v={{ static_v }}" defer></script>
+  {% endif %}
   {% block head %}{% endblock %}
 </head>
 {% set cast_on = request is defined and request.state and request.state.google_cast and request.state.google_cast_account %}
@@ -67,7 +36,7 @@
   <main id="main-content" tabindex="-1">
     {% block content %}{% endblock %}
   </main>
-  {% if request is defined and request.state and request.state.username is defined %}{% include "_play_on.html" %}{% include "_tv_remote.html" %}{% endif %}
+  {% if in_session %}{% include "_play_on.html" %}{% include "_tv_remote.html" %}{% endif %}
   {% block overlays %}{% endblock %}
 </body>
 </html>

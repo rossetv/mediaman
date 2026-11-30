@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from tests.helpers.assets import loaded_files
 from tests.unit.web._css import CSS_DIR, _top_level, rules, style, text, token
 
 WEB = CSS_DIR.parents[1]
@@ -75,8 +76,10 @@ def test_the_pane_stands_over_the_page_and_under_a_question_or_a_toast() -> None
 
 
 def test_watch_loads_the_pane_s_script_before_the_one_that_starts_the_address() -> None:
-    assert WATCH.index("watch/address.js") < WATCH.index("watch/you.js") < WATCH.index("/watch.js")
-    assert "_you.css" in WATCH
+    files = loaded_files(WATCH)
+    assert files.index("js/watch/address.js") < files.index("js/watch/you.js")
+    assert files.index("js/watch/you.js") < files.index("js/watch.js")
+    assert "css/_you.css" in files
     assert '{% include "_you.html" %}' in WATCH.split("{% block overlays %}")[1]
 
 

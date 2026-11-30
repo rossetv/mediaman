@@ -96,6 +96,28 @@ def test_arrow_keys_go_by_card_and_by_line_to_the_nearest_column() -> None:
     assert out["short"] == "7"
 
 
+def test_scrolling_a_long_grid_measures_only_the_cards_near_the_screen() -> None:
+    out = _run("longGridScrolls")
+    # Lines of five cards, 300 px apart, on a screen 800 high: the posters of three screens either
+    # way stay loaded, and the cards on the screen are the ones that touch it.
+    assert [(f["y"], f["from"], f["to"], f["n"]) for f in out["frames"]] == [
+        (0, 0, 54, 55),
+        (3000, 5, 104, 100),
+        (30000, 455, 554, 100),
+        (31000, 470, 569, 100),
+        (300000, None, None, 0),
+        (0, 0, 54, 55),
+    ]
+    assert [(f["seen"][0], f["seen"][-1]) for f in out["frames"] if f["seen"]] == [
+        (1, 15),
+        (46, 65),
+        (496, 515),
+        (511, 530),
+        (1, 15),
+    ]
+    assert max(out["per"]) < 100
+
+
 def test_a_card_is_copied_with_its_levels_folded_and_one_tab_stop_for_its_buttons() -> None:
     assert _run("copiedTools") == {"closed": True, "stops": [None, "-1", "-1"]}
 

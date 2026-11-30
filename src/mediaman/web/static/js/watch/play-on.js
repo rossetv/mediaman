@@ -139,7 +139,8 @@
   function look() {
     if (looking) return looking;
     var before = JSON.stringify([tvs, lost, absent]);
-    looking = MM.api.get(TVS).then(function (data) {
+    // An open sheet tells the server a phone is near, so it looks at the TVs more often.
+    looking = MM.api.get(sheet ? TVS + '?near=1' : TVS).then(function (data) {
       tvs = data.tvs || [];
       lost = absent = false;
       remember(tvs.some(isPlaying));
@@ -485,7 +486,7 @@
       var after = next && /^\/watch\/play\/([0-9]+)/.exec(next.href);
       return {
         item: item,
-        image: el.getAttribute('data-show-href') ? '/api/watch/thumb/' + key : '/api/poster/' + key + '?kind=art',
+        image: el.getAttribute('data-show-href') ? '/api/watch/thumb/' + key + '?w=1280' : '/api/poster/' + key + '?kind=art&w=1280',
         place: parseFloat(el.getAttribute('data-start-s')) || 0,
         next: after ? { rating_key: after[1], label: next.label } : null,
       };

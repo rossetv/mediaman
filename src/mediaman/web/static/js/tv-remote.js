@@ -1136,16 +1136,21 @@
 
   /* ── drawing ── */
 
+  // Twice the widest each is drawn (the card's 468px picture, the bar's 72px one), as listed by the server.
+  var HERO_W = 1280, SMALL_W = 200;
+  function thumbUrl(key, w) { return '/api/watch/thumb/' + encodeURIComponent(key) + '?w=' + w; }
+
   var artOf = null;
   function showArt(p) {
-    var src = p && p.rating_key
-      ? (episode(p) ? '/api/watch/thumb/' + encodeURIComponent(p.rating_key) : '/api/poster/' + encodeURIComponent(p.rating_key) + '?kind=art')
-      : '';
-    if (src === artOf) return;
-    artOf = src;
+    var key = p && p.rating_key;
+    var of = key ? (episode(p) ? 'thumb:' : 'art:') + key : '';
+    if (of === artOf) return;
+    artOf = of;
     arts.concat(m('[data-mini-art]')).forEach(function (img) {
       img.hidden = true;
-      if (src) img.src = src;
+      if (!key) return;
+      // A backdrop comes at 1280 at the least, so the bar shares the card's.
+      img.src = episode(p) ? thumbUrl(key, arts.indexOf(img) < 0 ? SMALL_W : HERO_W) : '/api/poster/' + encodeURIComponent(key) + '?kind=art&w=' + HERO_W;
     });
   }
   arts.concat(m('[data-mini-art]')).forEach(function (img) {
@@ -1689,7 +1694,7 @@
       MM.dom.setText(els.cardWhat, nx.season != null ? code(nx) + (nx.title ? ' · ' + nx.title : '') : nx.label || '');
       MM.dom.setText(els.cardWhen, 'Starts by itself on ' + name());
       els.cardPic.hidden = true;
-      if (nx.season != null && nx.rating_key) els.cardPic.src = '/api/watch/thumb/' + encodeURIComponent(nx.rating_key);
+      if (nx.season != null && nx.rating_key) els.cardPic.src = thumbUrl(nx.rating_key, SMALL_W);
     }
     // A button that waits keeps the width it had, so that nothing beside it moves.
     var widths = Array.prototype.map.call(els.cardActions.children, function (b) { return b.offsetWidth; });

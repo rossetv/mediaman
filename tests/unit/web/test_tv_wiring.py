@@ -12,6 +12,7 @@ from mediaman.web.auth.password_hash import create_user, set_must_change_passwor
 from mediaman.web.auth.reauth import grant_recent_reauth
 from mediaman.web.auth.session_store import create_session, destroy_session
 from mediaman.web.repository import tv as repo
+from tests.helpers.assets import loaded_files
 from tests.unit.web.test_cast import ORIGIN
 from tests.unit.web.test_tv import (  # noqa: F401
     Tv,
@@ -176,7 +177,7 @@ def test_a_page_of_someone_signed_in_and_watch_under_a_pane_hold_the_remote_once
     conn.commit()
     page = amy.get(path, follow_redirects=False).text
     assert page.count('id="tv-mini"') == page.count('id="tv-remote"') == 1
-    assert "/static/js/tv-remote.js" in page and "/static/css/_tv_remote.css" in page
+    assert {"js/tv-remote.js", "css/_tv_remote.css"} <= set(loaded_files(page))
 
 
 @pytest.mark.parametrize("path", ["/login", "/tv"])

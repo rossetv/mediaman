@@ -11,7 +11,8 @@ payload, written to a temp file and moved into place so a reader never sees half
 on the store's own pool of two threads. On a miss it fetches inline, one fetch per key at a
 time; a second caller waits for the first, though never for one still in the pool's queue,
 and no longer than ``WAIT_S``. A failed fetch is never stored: its exception is re-raised for
-that key for *hold_s* seconds (``BACKOFF_S``) instead of asking upstream again. A
+that key for *hold_s* seconds (``BACKOFF_S``), or as long as *hold_s* gives for it, instead of
+asking upstream again. A
 ``brief`` fetch, one that gives up early, is not held that way when it fails, and a caller
 waiting on it whose own fetch is not brief then makes that.
 
@@ -50,6 +51,8 @@ logger = logging.getLogger(__name__)
 #: Image values: the bytes plus a small info dict (``{"mime": ...}`` and whatever the
 #: caller needs to check again on a hit).
 Image = tuple[bytes, dict[str, str]]
+#: How long a failure is held: seconds, or what a function of the failure gives.
+Hold = float | Callable[[Exception], float]
 
 BACKOFF_S = 60.0
 #: How long a caller, and a brief one, waits on a fetch someone else began.
@@ -113,7 +116,7 @@ class Store[T]:
         *,
         allow_fetch: Callable[[], bool] | None = None,
         brief: bool = False,
-        hold_s: float | None = None,
+        hold_s: Hold | None = None,
     ) -> T:
         """The value for *key*: cached while younger than *fresh_s*, cached and refreshed in
         the background while younger than *stale_s*, else fetched now.
@@ -121,7 +124,7 @@ class Store[T]:
         *allow_fetch* is asked only before an inline fetch on a miss; when it answers False
         this raises ``Refused``. Raises whatever *fetch* raised when there is nothing cached,
         and ``StillFetching`` after waiting too long on someone else's fetch. *hold_s* is how
-        long a failure is raised again without asking.
+        long a failure is raised again without asking, or a function of the failure that says so.
         """
         directory = self._dir()
         if directory is None:
@@ -180,7 +183,7 @@ class Store[T]:
         stale_s: float,
         fetch: Callable[[], T],
         brief: bool,
-        hold_s: float,
+        hold_s: Hold,
     ) -> tuple[T] | None:
         """(value,) of a *cached* entry younger than *stale_s*, refreshed in the background once
         older than *fresh_s*; None when there is none."""
@@ -215,7 +218,7 @@ class Store[T]:
         path: Path,
         fetch: Callable[[], T],
         brief: bool,
-        hold_s: float,
+        hold_s: Hold,
         seen: bytes | None,
         stale_s: float,
     ) -> T:
@@ -249,7 +252,7 @@ class Store[T]:
         path: Path,
         fetch: Callable[[], T],
         brief: bool,
-        hold_s: float,
+        hold_s: Hold,
         seen: bytes | None,
         stale_s: float,
     ) -> T:
@@ -272,13 +275,14 @@ class Store[T]:
                 return cached[1]
             value = fetch()
         except Exception as exc:
+            hold = hold_s(exc) if callable(hold_s) else hold_s
             with _guard:
                 # Before the waiters wake: one that fetches anew must not join this again.
                 _inflight.pop(flight, None)
                 if not brief and flight not in _failed:
                     if len(_failed) >= _BACKOFF_MAX_KEYS:
                         _failed.clear()
-                    _failed[flight] = (time.monotonic() + hold_s, _bare(exc))
+                    _failed[flight] = (time.monotonic() + hold, _bare(exc))
             future.set_exception(_BriefFailure(exc) if brief else exc)
             raise
         except BaseException as exc:
@@ -299,7 +303,7 @@ class Store[T]:
         path: Path,
         fetch: Callable[[], T],
         brief: bool,
-        hold_s: float,
+        hold_s: Hold,
         seen: bytes | None,
         stale_s: float,
     ) -> None:

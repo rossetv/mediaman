@@ -263,8 +263,8 @@ def test_no_page_has_a_style_in_its_markup_which_old_browsers_refuse() -> None:
 
 
 def test_a_browser_that_lands_off_its_place_is_put_right_twice_and_then_left() -> None:
-    # once as it loads, and twice as it plays
-    assert _run("landsOff") == {"sets": 3, "state": "playing", "at": True}
+    # once as it loads, again once its length is known, and twice as it plays
+    assert _run("landsOff") == {"sets": 4, "state": "playing", "at": True}
 
 
 @pytest.mark.parametrize("how", ["plays", "paused", "slow"])
@@ -671,7 +671,7 @@ def test_ok_and_back_cancel_the_countdown_and_play_now_is_a_move_away(how: str, 
 def test_the_countdown_says_its_seconds_once_and_ticks_only_its_number() -> None:
     out = _run("upnextKeys", "wait")
     # Seen, then heard: nothing more is asked of anyone, who need only wait.
-    assert "Next episode in 9 Next episode in 9 seconds. S1" in out["line"]
+    assert "Next episode in 9 s Next episode in 9 seconds. S1" in out["line"]
     assert "Press" not in out["line"]
     assert (out["written"], out["count"], out["drain"]) == (0, "7", "9s")
 
@@ -714,7 +714,7 @@ def test_a_paused_film_whose_stream_ended_stays_paused_until_a_key() -> None:
 def test_a_picture_that_fails_is_tried_again_before_it_is_called_an_error() -> None:
     out = _run("tries")
     assert 100 <= out["at"] <= 102
-    assert (out["early"], out["late"]) == ("buffering", "error")
+    assert (out["early"], out["late"]) == ("playing", "error")
     assert "Try again" in out["said"] and out["ask"] == "again"
     assert "three screens" in out["then"]
 
@@ -1075,7 +1075,8 @@ def test_a_browser_with_only_a_prefixed_api_goes_full_screen_and_asks_again_afte
 def test_a_first_press_that_is_not_ok_acts_and_asks_for_full_screen() -> None:
     out = _run("fullFirstArrow")
     assert out["before"] == "ov hide"
-    assert out["ov"] == "ov" and out["asks"] == 1
+    # Right with the controls away steps on, and brings them with the step's bubble.
+    assert out["ov"] == "ov seeking" and out["asks"] == 1
 
 
 @pytest.mark.parametrize("page", ["conn", "restarted"])
