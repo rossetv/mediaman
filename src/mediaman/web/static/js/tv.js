@@ -562,7 +562,7 @@
   /* The answer whole: the parts it left out, as the TV holds them, put back. One that holds
      a part keeps it, with the mark it came with, for the next poll to say. */
   var keptMe = null, keptPlay = null;   // {mark, text}
-  var ME = ['name', 'people', 'avatars', 'viewer'];
+  var ME = ['name', 'people', 'avatars', 'viewer', 'hdr_surround'];
   function filled(got) {
     var marks = got.held || {}, i, name, part;
     if ('people' in got) {
@@ -583,7 +583,7 @@
 
   function take(got, wasAway) {
     filled(got);
-    me = { name: got.name, owner: got.owner, people: got.people || [], avatars: got.avatars || {}, viewer: got.viewer || null };
+    me = { name: got.name, owner: got.owner, people: got.people || [], avatars: got.avatars || {}, viewer: got.viewer || null, hdr_surround: got.hdr_surround !== false };
     // Original was picked for this TV: the sort it names, or every sort, is tried as it is
     // again, and the next poll says it was forgotten.
     if (got.forget_failed) {
@@ -994,6 +994,8 @@
     var out = { failed: failedCopies().filter(function (kind) { return kind !== SURROUND; }) };
     if (onceFailed && asked === onceFailed.play && out.failed.indexOf(onceFailed.kind) < 0) out.failed.push(onceFailed.kind);
     for (var name in decodable) out[name] = decodable[name];
+    // This TV's settings turn HDR and surround off: it asks for SDR and stereo.
+    if (me && !me.hdr_surround) out.hdr = out.dv5 = out.ac3 = out.eac3 = out.eac3_fmp4 = false;
     if (keptFailures().some(function (entry) { return entry.split('@')[0] === SURROUND; })) out.ac3 = out.eac3 = out.eac3_fmp4 = false;
     if (DRAWS_TEXT) out.text_subtitles = true;
     return out;
@@ -1034,7 +1036,11 @@
      it are left as they are, as are TVs whose count has not been seen to rise on surround sound: a
      TV that counts stereo but hands Dolby to a soundbar may not count it. */
   var SURROUND = 'surround';
+  /* Whether the sound sent is Dolby surround as the file holds it: a surround track Plex converts,
+     to stereo or to many-channel AAC, proves nothing of a count of Dolby. A play from a mediaman
+     that does not say what it sends proves nothing either. */
   function surroundPlay() {
+    if (play.sound_copied !== 'ac3' && play.sound_copied !== 'eac3') return false;
     var list = play.audio_tracks || [];
     for (var i = 0; i < list.length; i++) {
       if (play.audio !== undefined ? String(play.audio) === String(list[i].id) : list[i].selected) return list[i].channels > 2;

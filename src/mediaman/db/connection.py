@@ -170,6 +170,7 @@ _ADDED_COLUMNS = (
     ("admin_users", "search_tonight", "INTEGER NOT NULL DEFAULT 1"),
     ("tvs", "viewer_id", "INTEGER REFERENCES admin_users(id) ON DELETE SET NULL"),
     ("tvs", "viewer_gone", "INTEGER NOT NULL DEFAULT 0"),
+    ("tvs", "hdr_surround", "INTEGER NOT NULL DEFAULT 1"),
     ("tv_people", "quality", "TEXT"),
 )
 

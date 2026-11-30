@@ -3856,7 +3856,7 @@ const PEOPLE = {
   // Settings reads the person's switches, and a switch the server refused turns back.
   async settings() {
     const t = peopleApp({ who: [AMY] });
-    t.answers.settings = (call) => (call.body.reduce_loud ? [502, { ok: false, error: 'unreachable' }] : { ok: true, auto_skip: true, reduce_loud: false, ...call.body });
+    t.answers.settings = (call) => (call.body.reduce_loud ? [502, { ok: false, error: 'unreachable' }] : { ok: true, auto_skip: true, reduce_loud: false, hdr_surround: true, ...call.body });
     t.run();
     await t.step(50);
     t.win.TV.screen.push('settings');
@@ -3891,8 +3891,25 @@ const PEOPLE = {
       sent: t.sent.filter((c) => c.path === 'settings').length - sent,
     };
   },
+  /* The TV's own switch for HDR and surround, under This TV, pressed off. */
+  async settingsHdrSurround() {
+    const t = peopleApp({ who: [AMY] });
+    t.answers.settings = (call) => ({ ok: true, auto_skip: true, reduce_loud: false, loud_available: true, hdr_surround: true, ...call.body });
+    t.run();
+    await t.step(50);
+    t.win.TV.screen.push('settings');
+    await t.step(50);
+    const parts = Array.from(t.appDoc.querySelectorAll('.tvs-part'));
+    const tvPart = parts.filter((p) => p.querySelector('.tvs-h').textContent === 'This TV')[0];
+    const node = tvPart.querySelector('.tvs-switch');
+    const was = node.getAttribute('aria-checked');
+    node.click();
+    await t.step(50);
+    const sent = t.sent.filter((c) => c.path === 'settings');
+    return { label: node.querySelector('.tvs-label').textContent, was, now: node.getAttribute('aria-checked'), body: sent[sent.length - 1].body };
+  },
 };
-scenarios.people = (name, arg) => PEOPLE[name](arg);
+scenarios.people =(name, arg) => PEOPLE[name](arg);
 scenarios.home = (name, arg) => HOME[name](arg);
 
 /* ── HANDOVER: restarts, reloads and coming back to the same screen and card (test_tv_handover*.py) ── */
@@ -5423,6 +5440,17 @@ scenarios.copies = async (name, arg, more) => ({
     const told = t.paths('poll')[0].body.decodes;
     return { ac3: told.ac3, eac3: told.eac3, eac3_fmp4: told.eac3_fmp4 };
   },
+  // A TV whose browser decodes Dolby sound, whose settings turn HDR and surround `on` or off.
+  async switched(on) {
+    const dolby = (type) => (/^audio\/mp4; codecs="(ec-3|ac-3)"$/.test(type) ? 'probably' : HEVC_TV(type));
+    const t = tv({ kept: 'old', can: dolby, media: (query) => query === '(dynamic-range: high)' });
+    t.answers.poll = () => ready({ hdr_surround: on === 'on' });
+    t.run();
+    await t.step(3000);
+    const told = t.paths('poll').map((c) => c.body.decodes).filter(Boolean);
+    const last = told[told.length - 1];
+    return { first: told[0].eac3, hdr: last.hdr, ac3: last.ac3, eac3: last.eac3, eac3_fmp4: last.eac3_fmp4 };
+  },
   // A Dolby copy plays its picture, and its sound decodes `bytes` (none: a browser with no count).
   // `proven`: this TV's count was seen rising on an earlier play.
   async silent(bytes, proven) {
@@ -5439,9 +5467,12 @@ scenarios.copies = async (name, arg, more) => ({
     return { first, after: asks(t).length, kept: t.store['mm-tv-failed'] || null, counts: t.store['mm-tv-counts'] || null, told: toldLast(t) };
   },
   // A count seen rising on a play of `channels` channels of sound: does this TV keep it as proven?
-  async counted(channels) {
+  // `sent`: the codec the server says it sends as the file holds it; 'old' leaves it unsaid.
+  async counted(channels, sent = 'eac3') {
     const dolby = (type) => (/^audio\/mp4; codecs="(ec-3|ac-3)"$/.test(type) ? 'probably' : HEVC_TV(type));
-    const t = await copied({ audio_tracks: [{ id: '1', label: 'English', language: 'en', channels: Number(channels), selected: true }] }, {}, { can: dolby });
+    const more = { audio_tracks: [{ id: '1', label: 'English', language: 'en', channels: Number(channels), selected: true }] };
+    if (sent !== 'old') more.sound_copied = sent === 'none' ? null : sent;
+    const t = await copied(more, {}, { can: dolby });
     t.video.webkitAudioDecodedByteCount = 4096;
     t.video.videoWidth = 1920;
     t.video.fire('playing');

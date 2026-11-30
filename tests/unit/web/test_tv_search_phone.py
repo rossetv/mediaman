@@ -24,6 +24,12 @@ def test_a_box_opens_on_the_words_typed_for_the_ask_so_far() -> None:
     assert _run("typeSeeded") == {"value": "the bl", "posts": 0}
 
 
+def test_words_typed_on_the_tv_show_in_the_box_and_the_phone_s_own_stay_once_sent() -> None:
+    out = _run("typeFromTv")
+    assert out["fromTv"] == "dune"
+    assert (out["mine"], out["posts"]) == ("dune p", ["dune p"])
+
+
 def test_words_sent_after_the_ask_ran_out_close_the_box_and_say_so() -> None:
     out = _run("typeLate")
     assert out["shown"] is False

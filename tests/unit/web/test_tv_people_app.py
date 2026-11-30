@@ -156,11 +156,15 @@ def test_settings_from_the_avatar_menu_takes_the_focus_and_back_returns_it_to_th
 def test_settings_reads_the_persons_switches_and_turns_back_one_that_was_not_saved() -> None:
     out = _run("settings")
     read = out["read"]
-    assert (read["top"], read["body"], read["switches"]) == ("settings", {}, ["true", "false"])
+    assert (read["top"], read["body"], read["switches"]) == (
+        "settings",
+        {},
+        ["true", "false", "true"],
+    )
     assert "Signed in asamy" in read["said"] and "Unpair this TV" in read["said"]
-    assert out["skipped"] == {"body": {"auto_skip": False}, "switches": ["false", "false"]}
+    assert out["skipped"] == {"body": {"auto_skip": False}, "switches": ["false", "false", "true"]}
     loud = out["loud"]
-    assert loud["body"] == {"reduce_loud": True} and loud["switches"] == ["false", "false"]
+    assert loud["body"] == {"reduce_loud": True} and loud["switches"] == ["false", "false", "true"]
     assert loud["toast"]
 
 

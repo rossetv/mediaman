@@ -415,6 +415,12 @@ def test_a_count_seen_rising_on_stereo_sound_is_not_taken_as_proof_for_dolby() -
     assert _copies("counted", "2")["counts"] is None
 
 
+@pytest.mark.parametrize("sent", ["none", "aac", "old"])
+def test_a_count_rising_on_a_surround_track_not_sent_as_dolby_proves_nothing(sent) -> None:
+    # Converted by the server (none), sent as many-channel AAC, or from a server that does not say.
+    assert _copies("counted", "6", sent)["counts"] is None
+
+
 @pytest.mark.parametrize("bytes_", ["4096", "none"])
 def test_a_dolby_copy_whose_sound_decodes_or_is_not_counted_stays_as_it_is(bytes_) -> None:
     out = _copies("silent", bytes_)
@@ -511,3 +517,11 @@ def test_hdr_is_told_from_the_display_or_on_an_older_browser_from_main10(how, to
     assert out["told"] is told
     # An HDR copy that does not decode is asked for converted, its sort told as failed.
     assert out["failed"] == [["hevc-10-hdr-mp4"]]
+
+
+def test_a_tv_whose_settings_turn_hdr_and_surround_off_says_it_decodes_neither() -> None:
+    off = _copies("switched", "off")
+    assert off["first"] is True
+    assert [off[k] for k in ("hdr", "ac3", "eac3", "eac3_fmp4")] == [False] * 4
+    on = _copies("switched", "on")
+    assert [on[k] for k in ("hdr", "ac3", "eac3", "eac3_fmp4")] == [True] * 4

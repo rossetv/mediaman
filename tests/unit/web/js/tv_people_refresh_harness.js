@@ -23,7 +23,7 @@ function peopleApp(who = [AMY, BOB]) {
     if (t.meDown) return [429, { ok: false, error: 'rate_limited' }];
     return { ok: true, id: 1, name: 'Living room', people: t.who, viewer: view, capabilities: {} };
   };
-  t.answers.settings = { ok: true, auto_skip: true, reduce_loud: false };
+  t.answers.settings = { ok: true, auto_skip: true, reduce_loud: false, hdr_surround: true };
   t.top = () => t.win.TV.screen.top();
   // The picker drawn last: the one Home replaced may still be fading out.
   t.who$ = () => { const all = t.appDoc.querySelectorAll('.tvp-who'); return all[all.length - 1]; };
@@ -46,7 +46,7 @@ const SCENARIOS = {
   async settingsReadRetries() {
     const t = peopleApp();
     let tries = 0;
-    t.answers.settings = () => ((tries += 1) < 3 ? [502, { ok: false, error: 'unreachable' }] : { ok: true, auto_skip: true, reduce_loud: false });
+    t.answers.settings = () => ((tries += 1) < 3 ? [502, { ok: false, error: 'unreachable' }] : { ok: true, auto_skip: true, reduce_loud: false, hdr_surround: true });
     await onHome(t);
     t.win.TV.screen.push('settings');
     await t.step(50);
@@ -62,7 +62,7 @@ const SCENARIOS = {
   async settingsReadFails() {
     const t = peopleApp();
     let up = false;
-    t.answers.settings = () => (up ? { ok: true, auto_skip: true, reduce_loud: false } : [502, { ok: false, error: 'unreachable' }]);
+    t.answers.settings = () => (up ? { ok: true, auto_skip: true, reduce_loud: false, hdr_surround: true } : [502, { ok: false, error: 'unreachable' }]);
     await onHome(t);
     t.win.TV.screen.push('settings');
     await t.step(9000);
