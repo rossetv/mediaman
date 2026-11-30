@@ -433,12 +433,14 @@ class Players:
             play = self._tv(token_hash).play
             return play is not None and play.id == play_id
 
-    def art(self, play_id: str) -> tuple[str, str] | None:
-        """The person and the title of a play."""
+    def art(self, play_id: str) -> tuple[str, str, bool] | None:
+        """The person and the title of a play, and whether it is an episode."""
         with self._lock:
             plays = [tv.play for tv in self._tvs.values()]
         found = next((p for p in plays if p is not None and p.id == play_id), None)
-        return (found.user, found.rating_key) if found is not None else None
+        if found is None:
+            return None
+        return found.user, found.rating_key, found.about.get("episode") is not None
 
     def to_resume(self, token_hash: str) -> Play | None:
         """What plays on the TV, where it is to go on should mediaman or the TV drop out; or, at

@@ -846,11 +846,16 @@ def device_unpair(request: Request, x_tv_token: _Token = "") -> Response:
 
 @router.get("/api/tv/device/art/{play_id}")
 def device_art(request: Request, play_id: str) -> Response:
-    """The picture of what plays, under a name only its TV and its person were told."""
+    """The picture of what plays, under a name only its TV and its person were told: an episode's
+    own, and a film's wide backdrop, which fills the screen as its poster cannot."""
     playing = get_players().art(play_id)
     if playing is None:
         return _refused(request)
-    user, rating_key = playing
+    user, rating_key, episode = playing
+    if not episode:
+        art = _serve_art(request.app.state.config, rating_key, "private")
+        if art is not None:
+            return art
     return api_watch_thumb(request, rating_key, user)
 
 
