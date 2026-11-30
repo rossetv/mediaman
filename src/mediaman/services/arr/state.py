@@ -45,8 +45,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# A library and its queue are two reads of one service, made together.
+# Caches are built on _READS and wait on their queue reads, so those need a pool of their own.
 _READS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="arr-read")
+_QUEUE_READS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="arr-queue")
 
 #: Item has every file present.
 ACTION_IN_LIBRARY: Final = "in_library"
@@ -421,7 +422,7 @@ def build_radarr_cache(client: ArrClient | None) -> RadarrCaches:
             "radarr_queue_tmdb_ids": set(),
             "radarr_queue_progress": {},
         }
-    queue_read = _READS.submit(client.get_queue)
+    queue_read = _QUEUE_READS.submit(client.get_queue)
     movies = _build_arr_index(
         client,
         items_getter="get_movies",
@@ -451,7 +452,7 @@ def build_sonarr_cache(client: ArrClient | None) -> SonarrCaches:
             "sonarr_queue_tmdb_ids": set(),
             "sonarr_queue_progress": {},
         }
-    queue_read = _READS.submit(client.get_queue)
+    queue_read = _QUEUE_READS.submit(client.get_queue)
     series = _build_arr_index(
         client,
         items_getter="get_series",

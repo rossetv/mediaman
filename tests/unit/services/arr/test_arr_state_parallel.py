@@ -6,6 +6,8 @@ finished never reaches it, and the barrier breaks."""
 from __future__ import annotations
 
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
@@ -108,3 +110,40 @@ def test_annotating_results_goes_on_when_one_service_is_down(monkeypatch):
     state.annotate_download_states(results, None, "k")
 
     assert results[0]["download_state"] is None
+
+
+def test_many_searches_at_once_all_get_their_download_states(monkeypatch):
+    """More callers than the read threads must not leave each thread waiting on work queued behind it."""
+    pool = ThreadPoolExecutor(max_workers=8)
+    monkeypatch.setattr(state, "_READS", pool)
+
+    def slow(answer):
+        def read():
+            time.sleep(0.02)
+            return answer
+
+        return read
+
+    def clients(*_):
+        return SimpleNamespace(
+            get_movies=slow([{"tmdbId": 1, "hasFile": True}]),
+            get_series=slow([]),
+            get_queue=slow([]),
+        )
+
+    monkeypatch.setattr(build, "build_radarr_from_db", clients)
+    monkeypatch.setattr(build, "build_sonarr_from_db", clients)
+    results = [[{"tmdb_id": 1, "media_type": "movie"}] for _ in range(12)]
+    callers = [
+        threading.Thread(target=state.annotate_download_states, args=(r, None, "k"), daemon=True)
+        for r in results
+    ]
+    try:
+        for caller in callers:
+            caller.start()
+        for caller in callers:
+            caller.join(timeout=5)
+        assert not any(caller.is_alive() for caller in callers)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    assert all(r[0]["download_state"] == "in_library" for r in results)
