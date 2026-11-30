@@ -162,7 +162,23 @@
 
   /* ── asking ── */
 
-  function query(s) { return s.field.value.replace(/^\s+|\s+$/g, ''); }
+  /* `text` without the halves of emoji left alone (by a cut, or a phone's words), which would make
+     encodeURIComponent throw. */
+  function unsplit(text) {
+    var out = '';
+    for (var i = 0; i < text.length; i++) {
+      var c = text.charCodeAt(i);
+      if (c >= 0xD800 && c <= 0xDBFF) {
+        var d = text.charCodeAt(i + 1);
+        if (d >= 0xDC00 && d <= 0xDFFF) { out += text.charAt(i) + text.charAt(i + 1); i += 1; }
+      } else if (c < 0xDC00 || c > 0xDFFF) {
+        out += text.charAt(i);
+      }
+    }
+    return out;
+  }
+
+  function query(s) { return unsplit(s.field.value).replace(/^\s+|\s+$/g, ''); }
 
   function changed(s) {
     var q = query(s);
@@ -204,7 +220,9 @@
       row(s, 'library', HEADINGS.library, got.library);
       if (!near) row(s, 'elsewhere', HEADINGS.elsewhere, got.elsewhere);
       var none = !(got.library && got.library.length) && !(got.elsewhere && got.elsewhere.length);
-      if (none && (!near || q.length < FAR_MIN)) say(s, 'Nothing found for “' + q + '”.');
+      var down = !near && got.elsewhere_failed === true;
+      if (down) say(s, none ? 'Can’t reach the film database right now. Try again in a moment.' : 'The film database can’t be reached, so only your library is shown.');
+      else if (none && (!near || q.length < FAR_MIN)) say(s, 'Nothing found for “' + q + '”.');
       else if (!anyStale(s)) say(s, '');
     });
   }
@@ -228,27 +246,50 @@
     s.askLead.textContent = on ? 'Asking…' : 'Ask:';
   }
 
+  /* What a failed ask says: by the server's own reason where it gave one. */
+  function askFailed(status, got) {
+    var why = got && got.error;
+    if (!status) return 'Can’t reach mediaman. Try again.';
+    if (why === 'unavailable') return 'Ask isn’t available right now.';
+    if (why === 'limit') return 'You’ve used all of today’s questions.';
+    if (why === 'limit_everyone') return 'Everyone’s questions for today are used up.';
+    if (why === 'busy') return 'Ask is busy right now. Try again in a moment.';
+    if (why === 'running' || why === 'stopping') return 'Still answering your last question. Try again in a moment.';
+    if (why === 'too_short') return 'Add a few more words to ask.';
+    if (status === 429) return 'Too many questions. Wait a moment.';
+    return 'Ask isn’t working right now. Try again.';
+  }
+
+  /* Back stops an ask in flight: whatever it brings is shown to no one. */
+  function stopAsk(s) {
+    s.askNo += 1;
+    s.asked = null;
+    busy(s, false);
+  }
+
   function askAi(s) {
     var q = query(s);
     if (!q || s.asked === q) return;
-    var seq = s.seq;
+    var seq = s.seq, no = s.askNo += 1;
     s.asked = q;
     busy(s, true);
     var tries = 0;
     var heard = TV.safe(function (status, got) {
-      if (seq !== s.seq || now !== s) return;
-      if ((status === 200 || status === 202) && got.status === 'running' && got.run_id && tries < ASK_TRIES) {
+      if (seq !== s.seq || no !== s.askNo || now !== s) return;
+      if ((status === 200 || status === 202) && got.status === 'running' && got.run_id) {
+        if (tries >= ASK_TRIES) { stopAsk(s); TV.toast('Ask is taking too long. Try again.'); return; }
         tries += 1;
         setTimeout(TV.safe(function () {
-          if (seq === s.seq && now === s) TV.api.get('app/ask/' + encodeURIComponent(got.run_id), heard);
+          if (seq === s.seq && no === s.askNo && now === s) TV.api.get('app/ask/' + encodeURIComponent(got.run_id), heard);
         }), ASK_EVERY_MS);
         return;
       }
       busy(s, false);
       var cards = status === 200 ? (got.owned || []).concat(got.others || []) : [];
-      if (!cards.length) {
+      if (status !== 200 || got.status === 'failed' || !cards.length) {
         s.asked = null;
-        TV.toast(status === 200 ? 'No ideas for that. Try other words.' : status === 429 ? 'Too many questions. Wait a moment.' : 'Ask isn’t available right now.');
+        if (status === 200 && got.status !== 'failed') TV.toast('No ideas for that. Try other words.');
+        else TV.toast(status === 200 && got.error !== 'unavailable' ? 'Ask couldn’t answer that. Try again.' : askFailed(status, got));
         return;
       }
       say(s, '');
@@ -263,6 +304,7 @@
 
   function phone(s, on) {
     s.phoneOn = on;
+    s.phoneSeen = false;
     s.phone.textContent = on ? 'Stop typing on your phone' : 'Type on your phone';
     // In the hint's own line, so that nothing on the screen moves.
     s.hint.textContent = on ? 'Type in mediaman on a phone paired with this TV' : 'Hold the mic button on your remote and speak';
@@ -270,7 +312,7 @@
 
   function askPhone(s) {
     var on = !s.phoneOn;
-    var text = s.field.value.slice(0, 200);
+    var text = unsplit(s.field.value.slice(0, 200));
     TV.api.post('search-ask', on ? { on: true, text: text } : { on: false }, function (status) {
       if (now !== s) return;
       // The phones start from the TV's own words, which stay till a phone types.
@@ -285,7 +327,14 @@
     var s = now;
     if (answer && answer.state === 'ready') viewer = answer.viewer ? answer.viewer.id : null;
     if (!s || !answer || answer.state !== 'ready') return;
-    if (s.phoneOn && !answer.search_asked) { phone(s, false); return; }
+    if (s.phoneOn && !answer.search_asked) {
+      // A poll that was in flight as the ask was made knows nothing of it yet.
+      if (!s.phoneSeen) return;
+      phone(s, false);
+      TV.toast('Typing on your phone timed out.');
+      return;
+    }
+    if (s.phoneOn) s.phoneSeen = true;
     var text = answer.search_text;
     if (!s.phoneOn || typeof text !== 'string' || text === s.typed) return;
     s.typed = text;
@@ -298,7 +347,7 @@
 
   function type(s, what) {
     var value = s.field.value;
-    if (what === 'delete') value = value.slice(0, -1);
+    if (what === 'delete') value = unsplit(value.slice(0, -1));
     else if (what === 'clear') value = '';
     else value += what;
     s.field.value = value;
@@ -306,7 +355,7 @@
   }
 
   function draw(el, args) {
-    var s = { el: el, args: args, rows: {}, seq: 0, rest: null, asked: null, phoneOn: false, typed: null, lastLeft: null };
+    var s = { el: el, args: args, rows: {}, seq: 0, rest: null, asked: null, phoneOn: false, phoneSeen: false, typed: null, lastLeft: null, askNo: 0 };
     now = s;
     // Its own box: the shell moves the screen in by the screen's own class.
     var page = el.appendChild(element('div', 'tv-search'));
@@ -422,6 +471,7 @@
     back: function () {
       var s = now;
       if (!s) return false;
+      if (s.ask.classList.contains('is-busy')) { stopAsk(s); return true; }
       if (document.activeElement === s.field) { s.field.blur(); return true; }
       if (!within(TV.focus.current(), s.right)) return false;
       lift(s, null);
