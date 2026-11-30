@@ -8,7 +8,7 @@
   <div class="you-view" data-view="profile" data-title="Profile">
     <div class="yo-head">
       <button type="button" class="yo-pic" id="pic-open" aria-label="Change your picture">
-        <span class="avatar avatar--pic" aria-hidden="true"><img src="{{ picture.url }}" alt=""></span>
+        <span class="avatar avatar--pic" aria-hidden="true"><img src="{{ picture.url }}" alt="" decoding="async"></span>
         <span class="yo-pic__badge">{{ c.icon("i-camera") }}</span>
       </button>
       <div class="yo-head__text">
@@ -155,7 +155,7 @@
     <div class="pic-bd" id="pic-body">
       <div class="pic-pane yo-pick" id="pic-pick">
         <div class="pic-error" id="pic-error" role="alert"></div>
-        <div class="yo-pick__now"><span class="avatar avatar--pic" aria-hidden="true"><img src="{{ picture.url }}" alt="" id="pic-now"></span></div>
+        <div class="yo-pick__now"><span class="avatar avatar--pic" aria-hidden="true"><img src="{{ picture.url }}" alt="" id="pic-now" loading="lazy" decoding="async"></span></div>
         <p class="yo-note yo-note--center" id="pic-kind"></p>
         <div class="yo-pick__acts">
           <button type="button" class="btn btn--secondary" id="pic-upload">{{ c.icon("i-image") }}Upload a photo</button>
@@ -164,7 +164,7 @@
         <fieldset class="yo-pick__grid">
           <legend>Or pick one</legend>
           {% for url, face in picture.drawn %}
-          <label class="yo-face"><input type="radio" name="picture" value="{{ loop.index }}" aria-label="{{ face }}"><img alt="" src="{{ url }}"></label>
+          <label class="yo-face"><input type="radio" name="picture" value="{{ loop.index }}" aria-label="{{ face }}"><img alt="" src="{{ url }}" loading="lazy" decoding="async"></label>
           {% endfor %}
         </fieldset>
         <div class="yo-foot"><button type="button" class="btn btn--primary" id="pic-save" disabled>Save picture</button></div>

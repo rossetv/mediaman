@@ -58,7 +58,9 @@ def test_an_intro_plays_a_beat_then_counts_down_on_screen_before_the_jump() -> N
     assert out["landed"] == {"sets": 0, "note": False}
     counting = out["counting"]
     assert (counting["sets"], counting["note"]["shown"]) == (0, True)
-    assert re.fullmatch(r"Skipping intro in [345] · Press OK to watch it", counting["note"]["text"])
+    assert re.fullmatch(
+        r"Skipping intro in [345] s · Press OK to watch it", counting["note"]["text"]
+    )
 
 
 def test_back_during_the_count_keeps_the_intro_playing() -> None:
@@ -122,7 +124,7 @@ def test_the_last_credits_play_on_under_the_next_episode_s_card_and_its_countdow
     out = _tv("credits")
     assert "Next episode in" not in out["before"]
     assert re.search(
-        r"Next episode in 10 Next episode in 10 seconds\. .* E5 .* Windfall Watch credits Play now",
+        r"Next episode in 10 s Next episode in 10 seconds\. .* E5 .* Windfall Watch credits Play now",
         out["says"],
     )
     # Watch credits has the focus: whoever wants the next episode need only wait.
