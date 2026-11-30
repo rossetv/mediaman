@@ -431,7 +431,7 @@
     text.appendChild(el('span', 'dl-pop__name', item.title));
     var look = LOOKING.indexOf(item.state) >= 0;
     text.appendChild(el('span', 'dl-pop__line' + (look ? ' is-looking' : playable(item) ? ' is-ready' : ''), lineOf(item)));
-    if (item.state === 'downloading') {
+    if (item.state === 'downloading' || item.state === 'almost_ready') {
       var bar = text.appendChild(el('span', 'dl-pop__bar'));
       bar.appendChild(el('i')).style.width = Math.max(0, Math.min(100, item.percent || 0)) + '%';
     }
@@ -519,17 +519,27 @@
     var words = '';
     if (kind === 'ready') words = moment.title + ' is ready to watch';
     else if (kind === 'dl') {
-      // One Radarr or Sonarr will not import is said apart from the rest.
-      var stuck = going.filter(function (item) { return item.state === 'needs_attention'; });
-      var rest = going.filter(function (item) { return item.state !== 'needs_attention'; });
-      var what = rest.length === 1 ? rest[0].title : rest.length + ' of yours';
-      // All in and only the import left, for every one the chip names.
-      var importing = rest.every(function (item) { return window.MM.downloading.importing(item.state, item.percent); });
-      words = !rest.length ? '' : importing ? 'Importing ' + what
-        : active.length ? 'Downloading ' + what + ', ' + percent + '%' : 'Waiting to download ' + what;
-      if (stuck.length) {
-        words += (words ? '; ' : '') + (stuck.length === 1 ? stuck[0].title + ' needs attention' : stuck.length + ' of yours need attention');
-      }
+      // Each part is said apart: what downloads, with its share, what imports, what waits its
+      // turn and what Radarr or Sonarr will not import.
+      var importing = function (item) { return window.MM.downloading.importing(item.state, item.percent); };
+      var down = going.filter(function (item) { return item.state === 'downloading' && !importing(item); });
+      var share = down.length ? Math.round(down.reduce(function (sum, item) { return sum + (item.percent || 0); }, 0) / down.length) : 0;
+      var parts = [];
+      // [the group, how it is said first, how after another, the same of several]
+      [
+        [down, 'Downloading {}, ' + share + '%', null, null],
+        [going.filter(importing), 'Importing {}', '{} is importing', '{} are importing'],
+        [going.filter(function (item) { return item.state === 'queued' || item.state === 'finding_copy'; }),
+          'Waiting to download {}', '{} is waiting to download', '{} are waiting to download'],
+        [going.filter(function (item) { return item.state === 'needs_attention'; }), null, '{} needs attention', '{} need attention']
+      ].forEach(function (g) {
+        var list = g[0];
+        if (!list.length) return;
+        var who = list.length === 1 ? list[0].title : list.length + ' of yours';
+        var form = parts.length || !g[1] ? (list.length === 1 ? g[2] : g[3]) : g[1];
+        parts.push(form.replace('{}', who));
+      });
+      words = parts.join('; ');
       if (looking.length) words += '; still searching for ' + looking.length;
     } else if (kind === 'look') words = 'Searching for ' + (looking.length === 1 ? looking[0].title : looking.length + ' of yours') + ', no copy found yet';
     ['ready', 'dl', 'look'].forEach(function (k) { chip.classList.toggle('is-' + k, kind === k); });

@@ -280,9 +280,10 @@ def test_the_chip_s_icon_has_its_words_in_its_label_and_tooltip() -> None:
     assert out["two"]["title"] == "Downloading 2 of yours, 50%"
     assert out["importing"]["label"] == "Importing Ta. Your downloads"
     assert out["importingTwo"]["title"] == "Importing 2 of yours"
-    assert out["halfIn"]["title"] == "Downloading 2 of yours, 70%"
-    # One still to begin keeps the pair from reading as importing.
-    assert out["inAndQueued"]["title"] == "Downloading 2 of yours, 100%"
+    # Each part is said apart, a share only of what downloads.
+    assert out["halfIn"]["title"] == "Downloading Tb, 40%; Ta is importing"
+    assert out["inAndQueued"]["title"] == "Importing Ta; Tb is waiting to download"
+    assert out["inAndQueuedTwo"]["title"] == "Importing Ta; 2 of yours are waiting to download"
     assert out["queued"]["title"] == "Waiting to download Ta"
     # One that will not import is said apart, and counts toward neither importing nor the share.
     assert out["inAndStuck"]["title"] == "Importing Ta; Tb needs attention"
@@ -312,7 +313,8 @@ def test_the_chip_opens_a_list_of_the_person_s_own_alone() -> None:
 
 
 def test_one_all_in_says_importing_in_the_list_with_no_time_left() -> None:
-    assert _run("popImporting") == ["Importing", "Importing"]
+    # Drawn alike, each with its bar full.
+    assert _run("popImporting") == [["Importing", "100%"], ["Importing", "100%"]]
 
 
 def test_the_list_closes_on_escape_a_press_outside_and_once_nothing_of_theirs_is_left() -> None:
