@@ -1356,12 +1356,13 @@ def _safety_folders(roots: list[str]) -> list[str]:
     return found
 
 
-def _let_go_of_spare_links(conn: sqlite3.Connection) -> None:
+def _let_go_of_spare_links(conn: sqlite3.Connection, running: set[str]) -> None:
     """Settle the safety links no swap holds, as a restart between making one and noting it
     leaves: one whose library file is gone is put back in its place, one that is that file still
     is removed, and any other, or one whose library file is not known, is left, and logged, for
     a person to look at. A hard link may be the last library copy of a file a seeding folder
-    shares, so its other names say nothing."""
+    shares, so its other names say nothing. The links to the file of a swap in *running* are
+    left, as it may be making one it has not noted as held yet."""
     roots = _delete_roots(conn)
     held = {
         os.path.realpath(row["safety_link"])
@@ -1369,7 +1370,17 @@ def _let_go_of_spare_links(conn: sqlite3.Connection) -> None:
             "SELECT safety_link FROM title_swaps WHERE safety_link IS NOT NULL"
         ).fetchall()
     }
+    # Read before the swaps' files: a swap notes its file before it notes a link to it.
     made = conn.execute("SELECT link, original FROM title_swap_links").fetchall()
+    making = {
+        row["old_path"]
+        for row in conn.execute(
+            "SELECT rating_key, old_path FROM title_swaps WHERE old_path IS NOT NULL"
+        ).fetchall()
+        if row["rating_key"] in running
+    }
+    held |= {os.path.realpath(row["link"]) for row in made if row["original"] in making}
+    made = [row for row in made if row["original"] not in making]
     known = {os.path.realpath(row["link"]): row["original"] for row in made}
     for folder in _safety_folders(roots):
         try:
@@ -1417,10 +1428,10 @@ def look_again(conn: sqlite3.Connection, secret_key: str) -> None:
     could not finish, under the press already given, each one under way that nothing carries on
     since a restart, and each done one whose title is still to be marked. A swap with a copy
     coming is handed to a follower of its own, so that no download holds the look up. The
-    safety links no swap holds are settled first, while no swap runs that may be making one."""
+    safety links no swap holds are settled first, but for those of a swap that runs, which may
+    be making one; none starts meanwhile."""
     with _running_lock:
-        if not _running:
-            _let_go_of_spare_links(conn)
+        _let_go_of_spare_links(conn, set(_running))
     rows = conn.execute(
         "SELECT s.rating_key FROM title_swaps s"
         " LEFT JOIN title_swap_marks m ON m.rating_key = s.rating_key"

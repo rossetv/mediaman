@@ -393,13 +393,31 @@ def test_the_daily_look_removes_a_spare_link_to_the_library_file_and_keeps_unkno
     assert "not known" in caplog.text
 
 
-def test_the_daily_look_leaves_the_safety_links_alone_while_a_swap_runs(conn, radarr, monkeypatch):
+def test_the_daily_look_leaves_a_spare_link_alone_while_the_swap_of_its_file_runs(
+    conn, radarr, monkeypatch
+):
+    safe = _links(radarr, conn)
+    conn.execute("UPDATE title_swaps SET old_path = ?", (str(radarr.old),))
+    # Noted by the swap, and not made yet.
+    _made(conn, safe / "making", radarr.old)
+    monkeypatch.setattr(swap, "_running", {"401"})
+
+    swap.look_again(conn, "secret")
+
+    assert sorted(os.listdir(safe)) == ["held", "spare", "unknown"]
+    noted = conn.execute("SELECT link FROM title_swap_links").fetchall()
+    assert str(safe / "making") in {row["link"] for row in noted}
+
+
+def test_the_daily_look_settles_spare_links_while_another_titles_swap_runs(
+    conn, radarr, monkeypatch
+):
     safe = _links(radarr, conn)
     monkeypatch.setattr(swap, "_running", {"402"})
 
     swap.look_again(conn, "secret")
 
-    assert sorted(os.listdir(safe)) == ["held", "spare", "unknown"]
+    assert sorted(os.listdir(safe)) == ["held", "unknown"]
 
 
 def test_a_spare_link_is_put_back_where_its_library_file_is_gone_though_a_seed_shares_it(
