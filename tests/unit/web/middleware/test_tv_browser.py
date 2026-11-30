@@ -63,6 +63,24 @@ HISENSE_PHONE = (
     "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
 )
 HISENSE_PHONE_MIXED_CASE = HISENSE_PHONE.replace("Hisense", "HISENSE").replace("Mobile", "MOBILE")
+HISENSE_VIDAA = (
+    "Mozilla/5.0 (Linux; Hisense; VIDAA 5.0) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/94.0.4606.128 Safari/537.36"
+)
+HISENSE_NON_ANDROID_TV = (
+    "HbbTV/1.4.1 (+DRM;Hisense;HE55A7;V0.01;;) Mozilla/5.0 (Linux; U) AppleWebKit/537.36"
+)
+HISENSE_MOBILE_TV = (
+    "Mozilla/5.0 (Linux; Android 10; Hisense Smart TV) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/100.0.4896.127 Mobile Safari/537.36"
+)
+HISENSE_TABLET = (
+    "Mozilla/5.0 (Linux; Android 12; Hisense Pad HS10) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+)
+FIREFOX_ANDROID_TV = "Mozilla/5.0 (Android 11; TV; rv:128.0) Gecko/128.0 Firefox/128.0"
+FIREFOX_ANDROID_PHONE = "Mozilla/5.0 (Android 14; Mobile; rv:128.0) Gecko/128.0 Firefox/128.0"
+FIREFOX_ANDROID_TABLET = "Mozilla/5.0 (Android 14; Tablet; rv:128.0) Gecko/128.0 Firefox/128.0"
 SAMSUNG_TV_MOBILE = SAMSUNG.replace("Safari/537.36", "Mobile Safari/537.36")
 ANDROID_PHONE = (
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
@@ -106,6 +124,10 @@ def client(db_path, monkeypatch):
         FIRE_TV,
         ANDROID_TV,
         SAMSUNG_TV_MOBILE,
+        HISENSE_VIDAA,
+        HISENSE_NON_ANDROID_TV,
+        HISENSE_MOBILE_TV,
+        FIREFOX_ANDROID_TV,
     ],
 )
 @pytest.mark.parametrize("path", ["/", "/login", "/login?out=1"])
@@ -127,6 +149,9 @@ def test_a_tv_at_the_front_door_goes_to_tv(client, agent, path):
         ANDROID_PHONE_AFT,
         HISENSE_PHONE,
         HISENSE_PHONE_MIXED_CASE,
+        HISENSE_TABLET,
+        FIREFOX_ANDROID_PHONE,
+        FIREFOX_ANDROID_TABLET,
     ],
 )
 def test_other_browsers_stay_on_the_site(client, agent):
