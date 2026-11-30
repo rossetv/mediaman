@@ -289,13 +289,21 @@ class AccessLogFilter(logging.Filter):
         return True
 
 
-#: The requests a TV, the health check, a stream and an open page's downloads strip make
-#: over and over, by method and path.
+#: The requests made over and over, by method and path: a TV's poll and pictures, the phone
+#: remote's look at its TV, stream segments, static files, health checks, an open page's
+#: downloads strip, and any HEAD.
 _ROUTINE_REQUEST_RE = re.compile(
     r"POST /api/tv/device/poll"
-    r"|(?:GET|HEAD) /(?:healthz|api/tvs/[^/]+|api/cast/[^/]+/seg/[^/]+)"
-    r"|GET /api/downloads/strip"
+    r"|HEAD /.*"
+    r"|GET /(?:healthz|readyz|static/.*|api/downloads/strip|api/tvs/[^/]+|api/tv/device/img/.*"
+    r"|api/(?:cast|watch/stream)/[^/]+/seg/[^/]+)"
 )
+
+
+def is_routine_request(method: str, path: str, status: int) -> bool:
+    """Whether a request is one made over and over that went as it should, so its line may be
+    left out or kept quiet; one that failed is never routine."""
+    return 200 <= status < 400 and _ROUTINE_REQUEST_RE.fullmatch(f"{method} {path}") is not None
 
 
 class RoutineAccessFilter(logging.Filter):
@@ -309,10 +317,9 @@ class RoutineAccessFilter(logging.Filter):
         if not (isinstance(args, tuple) and len(args) == 5):
             return True
         _client, method, target, _version, status = args
-        if not (isinstance(status, int) and 200 <= status < 300):
+        if not isinstance(status, int):
             return True
-        path = str(target).partition("?")[0]
-        return _ROUTINE_REQUEST_RE.fullmatch(f"{method} {path}") is None
+        return not is_routine_request(str(method), str(target).partition("?")[0], status)
 
 
 class SaidFilter(logging.Filter):

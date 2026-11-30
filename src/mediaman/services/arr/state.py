@@ -25,13 +25,15 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from typing import TYPE_CHECKING, Any, Final, Literal, NotRequired, TypedDict
 
 import requests
 
 from mediaman.services.arr._transport import ArrError, SearchUnanswered
 from mediaman.services.arr._types import (
+    ArrQueueItem,
     ArrSeason,
     ArrSeasonStatistics,
     RadarrMovie,
@@ -43,6 +45,10 @@ if TYPE_CHECKING:
     from mediaman.services.arr.base import ArrClient
 
 logger = logging.getLogger(__name__)
+
+# Caches are built on _READS and wait on their queue reads, so those need a pool of their own.
+_READS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="arr-read")
+_QUEUE_READS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="arr-queue")
 
 #: Item has every file present.
 ACTION_IN_LIBRARY: Final = "in_library"
@@ -398,6 +404,21 @@ def _queue_progress(
     return progress, held
 
 
+def _index_and_queue(
+    client: ArrClient, *, items_getter: str, cache_name: str
+) -> tuple[dict[int, RadarrMovie] | dict[int, SonarrSeries], list[ArrQueueItem]]:
+    """The library index and the queue, read together. The queue read ends before this returns,
+    even when the library read fails: left running it would read on after its caller has gone."""
+    queue_read = _QUEUE_READS.submit(client.get_queue)
+    try:
+        index = _build_arr_index(client, items_getter=items_getter, cache_name=cache_name)
+    except BaseException:
+        if not queue_read.cancel():
+            wait([queue_read])
+        raise
+    return index, queue_read.result()
+
+
 def build_radarr_cache(client: ArrClient | None) -> RadarrCaches:
     """Build the per-request Radarr cache fragment. Returns a partial
     ``ArrCaches`` containing only the Radarr keys; combine with
@@ -417,12 +438,9 @@ def build_radarr_cache(client: ArrClient | None) -> RadarrCaches:
             "radarr_queue_tmdb_ids": set(),
             "radarr_queue_progress": {},
         }
-    movies = _build_arr_index(
-        client,
-        items_getter="get_movies",
-        cache_name="build_radarr_cache",
+    movies, queue = _index_and_queue(
+        client, items_getter="get_movies", cache_name="build_radarr_cache"
     )
-    queue = client.get_queue()
     progress, held = _queue_progress(queue, "movie")
     return {
         "radarr_movies": movies,  # type: ignore[typeddict-item]
@@ -446,12 +464,9 @@ def build_sonarr_cache(client: ArrClient | None) -> SonarrCaches:
             "sonarr_queue_tmdb_ids": set(),
             "sonarr_queue_progress": {},
         }
-    series = _build_arr_index(
-        client,
-        items_getter="get_series",
-        cache_name="build_sonarr_cache",
+    series, queue = _index_and_queue(
+        client, items_getter="get_series", cache_name="build_sonarr_cache"
     )
-    queue = client.get_queue()
     progress, held = _queue_progress(queue, "series")
     return {
         "sonarr_series": series,  # type: ignore[typeddict-item]
@@ -459,6 +474,42 @@ def build_sonarr_cache(client: ArrClient | None) -> SonarrCaches:
         "sonarr_queue_progress": progress,
         "sonarr_queue_attention": held,
     }
+
+
+def _start_cache[Cache](
+    name: str,
+    build_cache: Callable[[ArrClient | None], Cache],
+    build_client: Callable[[sqlite3.Connection, str], ArrClient | None],
+    conn: sqlite3.Connection,
+    secret_key: str,
+    started: list[Future[Any]],
+) -> Callable[[], Cache]:
+    """Start reading one service's cache, adding the read to *started*; the returned call waits
+    for it. A failure is logged and gives the cache of a service that is not set up."""
+    errors = (requests.RequestException, SafeHTTPError, ArrError, sqlite3.Error)
+
+    def failed() -> Cache:
+        logger.warning(
+            "%s cache build failed; search results will not reflect %s state",
+            name,
+            name,
+            exc_info=True,
+        )
+        return build_cache(None)
+
+    try:
+        read = _READS.submit(build_cache, build_client(conn, secret_key))
+    except errors:
+        return failed
+    started.append(read)
+
+    def result() -> Cache:
+        try:
+            return read.result()
+        except errors:
+            return failed()
+
+    return result
 
 
 def annotate_download_states(
@@ -482,28 +533,24 @@ def annotate_download_states(
         conn:  Open SQLite connection.
         secret_key: Application secret for decrypting Arr settings.
     """
-    import requests as _requests
-
     from mediaman.services.arr.build import build_radarr_from_db, build_sonarr_from_db
-    from mediaman.services.infra import SafeHTTPError
 
+    # Each client is built here, on this thread's connection; the two services are read together.
+    started: list[Future[Any]] = []
     try:
-        radarr_cache = build_radarr_cache(build_radarr_from_db(conn, secret_key))
-    except (_requests.RequestException, SafeHTTPError, ArrError, sqlite3.Error):
-        logger.warning(
-            "Radarr cache build failed; search results will not reflect Radarr state",
-            exc_info=True,
+        radarr = _start_cache(
+            "Radarr", build_radarr_cache, build_radarr_from_db, conn, secret_key, started
         )
-        radarr_cache = build_radarr_cache(None)
-
-    try:
-        sonarr_cache = build_sonarr_cache(build_sonarr_from_db(conn, secret_key))
-    except (_requests.RequestException, SafeHTTPError, ArrError, sqlite3.Error):
-        logger.warning(
-            "Sonarr cache build failed; search results will not reflect Sonarr state",
-            exc_info=True,
+        sonarr = _start_cache(
+            "Sonarr", build_sonarr_cache, build_sonarr_from_db, conn, secret_key, started
         )
-        sonarr_cache = build_sonarr_cache(None)
+        radarr_cache, sonarr_cache = radarr(), sonarr()
+    except BaseException:
+        # An error nothing here handles must not leave the other read running after the request.
+        for read in started:
+            read.cancel()
+        wait(started)
+        raise
 
     caches: ArrCaches = {**radarr_cache, **sonarr_cache}
     for r in results:

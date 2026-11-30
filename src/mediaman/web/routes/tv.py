@@ -12,6 +12,7 @@ import contextlib
 import hmac
 import json
 import logging
+import math
 import re
 import secrets
 import sqlite3
@@ -33,6 +34,7 @@ from mediaman.core.time import now_utc
 from mediaman.crypto import generate_tv_resume_ticket, validate_tv_resume_ticket
 from mediaman.db import close_db, get_db
 from mediaman.services.cast.tickets import TICKET_SECONDS
+from mediaman.services.infra import disk_cache
 from mediaman.services.media_meta import plex_stream
 from mediaman.services.media_meta.plex_quality import ORIGINAL, TvQuality
 from mediaman.services.media_meta.plex_stream import (
@@ -48,8 +50,10 @@ from mediaman.services.tv.codes import CODE_SECONDS, get_codes
 from mediaman.services.tv.players import (
     Broke,
     Choice,
+    Claim,
     Left,
     NotPlaying,
+    Pickup,
     Play,
     Players,
     Report,
@@ -98,7 +102,7 @@ router = APIRouter(route_class=_StreamRoute)
 images = APIRouter()
 
 _CODE_RE = re.compile(r"[0-9]{6}")
-_POLL_MS = {"pairing": 2000, "idle": 3000, "playing": 1000, "searching": 1000}
+_POLL_MS = {"pairing": 2000, "idle": 3000, "playing": 1000, "searching": 1000, "phone": 1000}
 
 # What follows may take Plex long to say: apart from the server's worker threads, and from a
 # start's answer.
@@ -123,6 +127,8 @@ _SAVE_BUDGET_S = 2.0
 _CODE_LIMITER = RateLimiter(max_attempts=30, window_seconds=600)
 _POLL_LIMITER = RateLimiter(max_attempts=150, window_seconds=60)
 _ASK_LIMITER = RateLimiter(max_attempts=30, window_seconds=60)
+# Twice what a TV asking on each one-second poll asks.
+_RESUME_LIMITER = RateLimiter(max_attempts=120, window_seconds=60)
 # Only wrong codes count: there are a million, and a hundred may be open.
 _WRONG_LIMITER = RateLimiter(max_attempts=10, window_seconds=300, key="actor")
 _WRONG_ADDRESS_LIMITER = RateLimiter(max_attempts=30, window_seconds=300)
@@ -397,7 +403,7 @@ def restart_for_loud(request: Request, username: str) -> None:
     players = get_players()
     for held in repo.owned(get_db(), username):
         play = players.to_resume(held.token_hash or "")
-        if play is None or play.user != username:
+        if play is None or play.over or play.user != username:
             continue
         done = _change_play(request, held, play.id, lambda was: was.choice, asker=username)
         if isinstance(done, Response):
@@ -471,6 +477,9 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
         play["loud_available"] = plex_stream.loud_available()
     searching, typed = players.search(key)
     waits = "playing" if play is not None else "searching" if searching else "idle"
+    if waits == "idle" and players.phone_near(key):
+        # A phone with the remote or Play on open may send a command at any moment.
+        waits = "phone"
     return respond_ok(
         {
             "state": "ready",
@@ -547,8 +556,10 @@ def device_ask(request: Request, body: _AskBody, x_tv_token: _Token = "") -> Res
     if held is None:
         return _refused(request)
     key = hash_token(x_tv_token)
-    if not _ASK_LIMITER.check(key):
-        return _too_many(_ASK_LIMITER.retry_after(key))
+    # A pick-up is asked again on every poll until it starts: it has a budget of its own.
+    limiter = _RESUME_LIMITER if body.what == "resume" else _ASK_LIMITER
+    if not limiter.check(key):
+        return _too_many(limiter.retry_after(key))
     if body.decodes is not None:
         # What failed as the TV asks is of now, whatever it was told to forget before.
         get_players().note_decodes(key, body.decodes.decodes(), settled=True)
@@ -562,8 +573,11 @@ def device_ask(request: Request, body: _AskBody, x_tv_token: _Token = "") -> Res
 
 
 def _resume_state(players: Players, play: Play) -> dict[str, Any]:
-    """What it takes to start *play* again as it was, and where it had got to."""
+    """What it takes to start *play* again as it was, and where it had got to; a start of a lost
+    play also stands for that play, whose ticket its TV may hold yet."""
+    lost = {"lost": play.resumed} if play.resumed is not None else {}
     return {
+        **lost,
         "user": play.user,
         "user_id": play.user_id,
         "rating_key": play.rating_key,
@@ -577,6 +591,24 @@ def _resume_state(players: Players, play: Play) -> dict[str, Any]:
         "paused": play.state == "paused" or (play.paused and play.state in ("starting", "loading")),
         "boot": players.boot,
         "at": now_utc().timestamp(),
+    }
+
+
+def _kept_state(players: Players, play: Play) -> dict[str, Any]:
+    """What a restart is to go on with of *play*: itself, or, at its end, the episode after it,
+    from that episode's own saved place, and paused where nothing was to start it by itself."""
+    item = play.next_item
+    if not play.over or item is None:
+        return _resume_state(players, play)
+    choice = _next_choice(play.choice)
+    return {
+        **_resume_state(players, play),
+        "rating_key": item["rating_key"],
+        "place": None,
+        "subtitle": choice.subtitle,
+        "audio": choice.audio,
+        "paused": play.upnext_at is None,
+        "next": True,
     }
 
 
@@ -608,12 +640,12 @@ def _lost_change(state: dict[str, Any]) -> str | None:
 
 
 def _stands_for(state: dict[str, Any] | None, play_id: str | None) -> bool:
-    """Whether the TV's resume record is that of *play_id*: the play it names, or the one a change
-    still starting took the place of."""
+    """Whether the TV's resume record is that of *play_id*: the play it names, the one a change
+    still starting took the place of, or the lost play it is a start of."""
     if state is None or not isinstance(play_id, str):
         return False
     was = state.get("was")
-    return state.get("play_id") == play_id or (
+    return play_id in (state.get("play_id"), state.get("lost")) or (
         isinstance(was, dict) and was.get("play_id") == play_id
     )
 
@@ -624,16 +656,54 @@ def _usual(choice: Choice) -> Choice:
 
 
 def _start_resumed(
-    request: Request, held: repo.Tv, rating_key: str, choice: Choice, **how: Any
+    request: Request, held: repo.Tv, lost: str, rating_key: str, choice: Choice, **how: Any
 ) -> int | Response:
-    """Start again what played; where Plex refuses its tracks, once more with its person's usual
-    ones, so that a restart never leaves the TV on a track it cannot play."""
-    done = _start_on(request, held, rating_key, choice, **how)
+    """Start again what played as *lost*; where Plex refuses its tracks, once more with its
+    person's usual ones, so that a restart never leaves the TV on a track it cannot play."""
     usual = _usual(choice)
+    done = _start_on(
+        request, held, rating_key, choice, resumed=lost, retry_tracks=usual != choice, **how
+    )
     if isinstance(done, Response) and usual != choice and _error_of(done) == "track_unavailable":
         logger.info("tv %d: Plex refused the tracks it played in; it goes on in the usual", held.id)
-        done = _start_on(request, held, rating_key, usual, **how)
+        done = _start_on(request, held, rating_key, usual, resumed=lost, **how)
     return done
+
+
+# Why a lost play is not started again, as whether it may be says.
+_UNFREE: dict[Pickup, str] = {
+    "starting": "a pick-up of it is starting already",
+    "started": "a pick-up of it has started already",
+    "taken": "something else has played since",
+}
+
+# Why a lost play is not started again, as the claim on it says.
+_UNCLAIMED: dict[Claim, str] = {
+    "busy": "it is starting again already",
+    "later": "a start that failed is tried again later",
+    "spent": "it was tried for too long",
+}
+
+
+def _try_later(wait_s: float) -> Response:
+    """The pick-up is asked again once Plex may answer: a TV tries again after any 5xx."""
+    answer = respond_err("unreachable", status=503)
+    answer.headers["Retry-After"] = str(max(1, math.ceil(wait_s)))
+    return answer
+
+
+def _may_pass(answer: Response | None) -> bool:
+    """Whether a start failed for what may pass by itself: Plex, or too many streams."""
+    return answer is None or answer.status_code >= 500 or answer.status_code == 429
+
+
+def _put_back_resume(key: str, play_id: str, before: dict[str, Any] | None) -> None:
+    """A start of a lost play not taken: the TV's resume record is again the lost play's."""
+    conn = get_db()
+    if before is None:
+        repo.end_resume_plays(conn, [play_id])
+    else:
+        repo.put_back_resume_play(conn, key, play_id, str(before["play_id"]), before)
 
 
 def _resumed_via(state: dict[str, Any]) -> str:
@@ -645,7 +715,7 @@ def _resume_ticket(request: Request, players: Players, held: repo.Tv) -> str | N
     play = players.to_resume(held.token_hash or "")
     if play is None:
         return None
-    state = {"key": held.token_hash, **_resume_state(players, play)}
+    state = {"key": held.token_hash, **_kept_state(players, play)}
     return generate_tv_resume_ticket(
         state=state, ttl_s=_RESUME_SECONDS, secret_key=request.app.state.config.secret_key
     )
@@ -675,10 +745,14 @@ def _server_resume(request: Request, held: repo.Tv, report: Report) -> bool:
         why = f"it last played {away:.0f}s ago"
     elif find_user_id(conn, user) != user_id or not repo.is_paired(conn, key, user):
         why = "its person is no longer paired"
-    elif not players.may_resume(key, str(state.get("boot")), user, rating_key, latest=True):
-        why = "something else has played since"
-    elif not players.claim_resume(key, report.play_id):
-        why = "it is starting again already"
+    elif (
+        pickup := players.may_resume(
+            key, report.play_id, str(state.get("boot")), user, rating_key, latest=True
+        )
+    ) != "free":
+        why = _UNFREE[pickup]
+    elif (claim := players.claim_resume(key, report.play_id)) != "claimed":
+        why = _UNCLAIMED[claim]
     if why is not None:
         logger.info("tv %d: no server resume: %s", held.id, why)
         return False
@@ -687,21 +761,26 @@ def _server_resume(request: Request, held: repo.Tv, report: Report) -> bool:
     start_s = min(report.position_s, place + _RESUME_AHEAD_S) if report.position_s else place
     logger.info("tv %d: server resume of %s at %.0fs for %s", held.id, rating_key, start_s, user)
     choice = _resumed_choice(state)
-    done = _start_resumed(
-        request,
-        replace(held, owner=user, owner_id=user_id),
-        rating_key,
-        choice,
-        start_s=start_s,
-        unchanged=_lost_change(state),
-        asked_s=min(max(0.0, away), _SERVER_RESUME_SECONDS),
-        paused=report.state == "paused"
-        or (report.state == "loading" and bool(state.get("paused"))),
-        pressed=False,
-        via=_resumed_via(state),
-    )
+    done: int | Response | None = None
+    try:
+        done = _start_resumed(
+            request,
+            replace(held, owner=user, owner_id=user_id),
+            report.play_id,
+            rating_key,
+            choice,
+            start_s=start_s,
+            unchanged=_lost_change(state),
+            asked_s=min(max(0.0, away), _SERVER_RESUME_SECONDS),
+            paused=report.state == "paused"
+            or (report.state == "loading" and bool(state.get("paused"))),
+            pressed=False,
+            via=_resumed_via(state),
+        )
+    finally:
+        if not isinstance(done, int):
+            players.release_resume(key, report.play_id)
     if isinstance(done, Response):
-        players.release_resume(key, report.play_id)
         logger.info("tv %d: server resume of %s failed: %s", held.id, rating_key, done.status_code)
         return False
     return True
@@ -724,44 +803,62 @@ def _resume(request: Request, held: repo.Tv, body: _Ask) -> int | Response:
         logger.info("tv: a pick-up was refused: no good ticket for this TV")
         return _refusal(NotPlaying())
     why = None
+    players, play_id = get_players(), str(state.get("play_id"))
+    # The episode after the one that ended, which the TV knows no place of.
+    following = bool(state.get("next"))
     kept = repo.resume_state(conn, key)
     latest = _stands_for(kept, state.get("play_id"))
-    if latest and kept is not None and "was" in kept:
+    if latest and kept is not None and "was" in kept and not following:
         state["was"] = kept["was"]
     if find_user_id(conn, user) != user_id or not repo.is_paired(conn, key, user):
         why = "its person is no longer paired"
-    elif not get_players().may_resume(key, str(state.get("boot")), user, rating_key, latest=latest):
-        why = "something else has played since"
-    elif not get_players().claim_resume(key, str(state.get("play_id"))):
-        why = "it is starting again already"
+    elif (
+        pickup := players.may_resume(
+            key, play_id, str(state.get("boot")), user, rating_key, latest=latest
+        )
+    ) == "starting":
+        return _try_later(0)
+    elif pickup == "started":
+        # Asked before the TV was told of the start: it is to play that one.
+        return respond_ok()
+    elif pickup == "taken":
+        why = _UNFREE[pickup]
+    elif (claim := players.claim_resume(key, play_id)) in ("later", "busy"):
+        return _try_later(players.resume_wait(key))
+    elif claim != "claimed":
+        why = _UNCLAIMED[claim]
     if why is not None:
         logger.info("tv: a pick-up was refused: %s", why)
         return _refusal(NotPlaying())
     logger.info("tv: a pick-up after a restart or a dropped network goes on")
     choice = _resumed_choice(state)
     away = max(0.0, now_utc().timestamp() - float(state.get("at") or 0))
-    start_s = body.position_s
+    start_s = None if following else body.position_s
     was = state.get("was")
     if start_s is not None:
         start_s = min(start_s, float(state.get("place") or 0) + _RESUME_AHEAD_S)
     elif isinstance(was, dict) and isinstance(was.get("place"), (int, float)):
         # A TV that never loaded the change knows no place of it: the play it replaced had one.
         start_s = float(was["place"])
-    done = _start_resumed(
-        request,
-        replace(held, owner=user, owner_id=user_id),
-        rating_key,
-        choice,
-        start_s=start_s,
-        unchanged=_lost_change(state),
-        # Anything its person started elsewhere while the TV was away is newer.
-        asked_s=min(away, _RESUME_SECONDS),
-        paused=body.paused,
-        pressed=False,
-        via=_resumed_via(state),
-    )
-    if isinstance(done, Response):
-        get_players().release_resume(key, str(state.get("play_id")))
+    done: int | Response | None = None
+    try:
+        done = _start_resumed(
+            request,
+            replace(held, owner=user, owner_id=user_id),
+            play_id,
+            rating_key,
+            choice,
+            start_s=start_s,
+            unchanged=_lost_change(state),
+            # Anything its person started elsewhere while the TV was away is newer.
+            asked_s=min(away, _RESUME_SECONDS),
+            paused=bool(state.get("paused")) if following else body.paused,
+            pressed=False,
+            via=_resumed_via(state),
+        )
+    finally:
+        if not isinstance(done, int):
+            players.release_resume(key, play_id)
     return done
 
 
@@ -778,11 +875,16 @@ def device_unpair(request: Request, x_tv_token: _Token = "") -> Response:
 
 @router.get("/api/tv/device/art/{play_id}")
 def device_art(request: Request, play_id: str) -> Response:
-    """The picture of what plays, under a name only its TV and its person were told."""
+    """The picture of what plays, under a name only its TV and its person were told: an episode's
+    own, and a film's wide backdrop, which fills the screen as its poster cannot."""
     playing = get_players().art(play_id)
     if playing is None:
         return _refused(request)
-    user, rating_key = playing
+    user, rating_key, episode = playing
+    if not episode:
+        art = _serve_art(request.app.state.config, rating_key, "private")
+        if art is not None:
+            return art
     return api_watch_thumb(request, rating_key, user)
 
 
@@ -909,12 +1011,17 @@ def _start_on(
     asker: str | None = None,
     via: str = "phone",
     unchanged: str | None = None,
+    resumed: str | None = None,
+    retry_tracks: bool = False,
 ) -> int | Response:
     """Play a title on the TV, as its owner's stream; the command's id, or the refusal.
 
     *start_s* None goes on from the saved place. With *over* it starts only while that plays, and
     with *after* only while that is the last play to have ended, with nothing started since.
     *asked_by* is the session that asks, where one does, and nothing starts once it has ended.
+    A *resumed* start, of the lost play of that id, that fails for what may pass is taken back from the TV, to
+    be tried again, rather than left on it as failed; with *retry_tracks*, so is one whose tracks
+    Plex refused, to be tried at once with others.
     """
     user, user_id, key = held.owner, held.owner_id, held.token_hash
     if user is None or user_id is None or key is None:
@@ -932,6 +1039,7 @@ def _start_on(
     command: list[int] = []
     plex: list[PlexWatch] = []
     items: list[PlexItem] = []
+    lost: list[dict[str, Any] | None] = []
 
     def go(manager: StreamManager, began: float) -> Response:
         conn = get_db()
@@ -967,8 +1075,12 @@ def _start_on(
             reduce_loud=track_choices.reduces_loud(conn, user),
             via=via,
             unchanged=unchanged,
+            resumed=resumed,
+            kind=item.type,
         )
         was = _played_before(conn, key, over, rating_key, players)
+        if resumed:
+            lost.append(repo.resume_state(conn, key))
         command.append(
             players.begin(key, play, over=over, after=after, by_itself=by_itself, pressed=pressed)
         )
@@ -997,9 +1109,25 @@ def _start_on(
         return _refusal(exc)
     finally:
         if begun and (answer is None or answer.status_code != 200):
-            error = "unreachable" if answer is None else _error_of(answer)
-            players.failed(key, begun[0].id, error)
+            tracks_refused = (
+                retry_tracks and answer is not None and _error_of(answer) == "track_unavailable"
+            )
+            # Dropped as the TV stopped answering while Plex started it: the TV is to ask again.
+            dropped = resumed is not None and players.dropped(key, begun[0].id)
+            # Stopped, or replaced by another play, meanwhile.
+            gone = not dropped and not players.holds(key, begun[0].id)
+            if resumed and (dropped or (not gone and (_may_pass(answer) or tracks_refused))):
+                # The record first: an ask between the two finds the lost play's.
+                _put_back_resume(key, begun[0].id, lost[0])
+                players.withdraw(key, begun[0].id)
+            else:
+                if gone:
+                    repo.end_resume_plays(get_db(), [begun[0].id])
+                error = "unreachable" if answer is None else _error_of(answer)
+                players.failed(key, begun[0].id, error)
             _carry_out(players)
+            if dropped:
+                answer = _try_later(0)
     if answer.status_code != 200:
         return answer
     if begun[0].next_state == "unknown":
@@ -1252,21 +1380,24 @@ def _start_next(
         with contextlib.suppress(NotPlaying, Stale):
             get_players().cancel(held.token_hash or "", play.id)
         return respond_err("no_next", status=409)
-    # Track ids are of one title; that subtitles are off is not.
-    choice = replace(play.choice, audio=None)
-    if choice.subtitle != "off":
-        choice = replace(choice, subtitle=None)
     return _start_on(
         request,
         held,
         item["rating_key"],
-        choice,
+        _next_choice(play.choice),
         over=play.id,
         by_itself=by_itself,
         asked_by=asked_by,
         asker=asker,
         via=play.via,
     )
+
+
+def _next_choice(choice: Choice) -> Choice:
+    """The choice the episode after one played in starts in: track ids are of one title; that
+    subtitles are off is not."""
+    choice = replace(choice, audio=None)
+    return choice if choice.subtitle == "off" else replace(choice, subtitle=None)
 
 
 # ── the person ──
@@ -1433,13 +1564,18 @@ def pair_tv(request: Request, body: _PairBody, username: _Username) -> Response:
 
 
 @router.get("/api/tvs")
-def own_tvs(username: _Username) -> Response:
+def own_tvs(username: _Username, near: bool = False) -> Response:
+    """The person's TVs; *near* says Play on is open, as the bar on every page, which reads this
+    too, is not."""
     limited = _limited(_READ_LIMITER, username)
     if limited is not None:
         return limited
     players = get_players()
     conn = get_db()
     theirs = [_as(held, username) for held in repo.owned(conn, username)]
+    if near:
+        for held in theirs:
+            players.phone_seen(held.token_hash or "")
     shown = [_shown(held) for held in theirs]
     _carry_out(players)
     return respond_ok({"tvs": shown})
@@ -1482,6 +1618,7 @@ def own_tv(tv_id: _TvId, username: _Username) -> Response:
     held = _own(username, tv_id)
     if isinstance(held, Response):
         return held
+    get_players().phone_seen(held.token_hash or "")
     shown = _shown(held)
     _carry_out(get_players())
     return respond_ok({"tv": shown})
@@ -2030,7 +2167,14 @@ def _img_tv(tv_id: int, kind: str, ref: str, k: str, secret_key: str) -> repo.Tv
     return held if repo.viewer(get_db(), held.id) is not None else None
 
 
-_IMG_CACHE = "private, max-age=86400"
+# A TV's pictures are the same for everyone, and a shared cache may keep them, but for a day at most:
+# unpairing ends the TV's key in their address, but a copy kept on the way is served till it expires.
+# A TMDB file's name changes with it.
+_IMG_CACHE = "public, max-age=86400, s-maxage=86400"
+_TMDB_IMG_CACHE = "public, max-age=2592000, s-maxage=86400, immutable"
+_MISSING_IMG_CACHE = "public, max-age=300"
+# A title Plex has just been given may have its pictures a moment later.
+_MISSING_PLEX_IMG_CACHE = "public, max-age=30"
 
 
 def _plex_art(request: Request, rating_key: str) -> Response:
@@ -2061,5 +2205,13 @@ async def device_img(request: Request, tv_id: _TvId, kind: str, ref: str, k: str
     else:
         answer = await tmdb_image_response(kind.removeprefix("tmdb-"), ref, lambda: True)
     if answer.status_code == 200:
-        answer.headers["Cache-Control"] = _IMG_CACHE
+        answer.headers["Cache-Control"] = _IMG_CACHE if kind.startswith("plex") else _TMDB_IMG_CACHE
+    elif answer.status_code == 404:
+        answer.headers["Cache-Control"] = (
+            _MISSING_PLEX_IMG_CACHE if kind.startswith("plex") else _MISSING_IMG_CACHE
+        )
+    else:
+        answer.headers["Cache-Control"] = "no-store"
+        if answer.status_code == 503:
+            answer.headers.setdefault("Retry-After", str(math.ceil(disk_cache.BACKOFF_S)))
     return answer

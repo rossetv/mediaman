@@ -237,3 +237,23 @@ def test_a_viewer_can_reconfirm_their_password(guarded_app, conn, viewer_client)
 
     assert resp.status_code == 204
     assert [(m, p) for m, p, _ in reached] == [("POST", "/api/auth/reauth")]
+
+
+def test_the_session_check_runs_on_the_guards_own_threads(
+    guarded_app, conn, viewer_client, monkeypatch
+):
+    from mediaman.web.middleware import viewer_guard
+
+    seen = []
+    real = viewer_guard.anyio.to_thread.run_sync
+
+    async def spy(func, *args, limiter=None, **kwargs):
+        seen.append(limiter)
+        return await real(func, *args, limiter=limiter, **kwargs)
+
+    monkeypatch.setattr(viewer_guard.anyio.to_thread, "run_sync", spy)
+    app, _reached = guarded_app
+
+    viewer_client(app, conn).get("/search")
+
+    assert seen and all(limiter is viewer_guard._SESSION_CHECKS for limiter in seen)
