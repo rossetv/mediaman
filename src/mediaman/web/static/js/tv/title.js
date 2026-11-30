@@ -175,9 +175,11 @@
   /* A title's card, opening it. */
   function titleCard(track, item, sub) {
     var ref = item.library_ref || item.ref;
-    return card(track, 'poster', item.poster || item.poster_url, item.title, item.title, sub, function () {
+    var made = card(track, 'poster', item.poster || item.poster_url, item.title, item.title, sub, function () {
       if (ref) TV.screen.push('title', { ref: ref, title: item.title, kind: item.kind });
     });
+    TV.rows.standIn(made.mmPic, item.title, item.kind === 'show' || item.kind === 'tv');
+    return made;
   }
 
   /* Whether the app's focus is lost to the top bar, or nowhere: a screen whose content came late
@@ -323,7 +325,9 @@
 
     var art = s.el.appendChild(node('div', 'tvt-art'));
     var backdrop = usable(d.backdrop_url) || usable(d.poster_url);
+    TV.rows.standIn(art, d.title || s.args.title, d.kind === 'show');
     if (backdrop) show(art, backdrop);
+    else art.classList.add('is-none');
     s.page = new Page(s.el);
 
     var head = s.page.node.appendChild(node('div', 'tvt-head is-set'));
@@ -643,6 +647,7 @@
     var made = card(track, 'wide', ep.thumb_url, label, ep.title || label, ep.title ? label : '', function () {
       if (ep.key) play(s, String(ep.key), going ? null : 0);
     });
+    TV.rows.standIn(made.mmPic, s.data.title || s.args.title, true);
     if (ep.watched) made.mmPic.appendChild(node('span', 'tvt-tick'));
     if (going && ep.progress_pct) {
       var bar = made.mmPic.appendChild(node('span', 'tvt-bar')).appendChild(node('i'));

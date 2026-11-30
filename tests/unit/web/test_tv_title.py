@@ -436,3 +436,11 @@ def test_a_season_answered_late_after_failing_keeps_the_focus_in_its_row(
 def test_a_title_the_server_cannot_read_says_what_is_not_answering(how: str, words: str) -> None:
     out = _title("troubled", how)
     assert words in out["said"] and out["focus"] == {"text": "Try again", "shown": True}
+
+
+def test_a_title_with_no_art_stands_in_tinted_by_its_title_as_the_site_does() -> None:
+    out = _run("titleNoArt")
+    # Harimogu Harry and Har Har Gange take tints 3 and 1 on the site's own cards too.
+    assert out["art"] == [True, "3", True]
+    assert out["episodes"] == [[True, "3", True]]
+    assert out["films"] == [[True, "1", False]]

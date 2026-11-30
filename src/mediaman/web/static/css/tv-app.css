@@ -176,6 +176,48 @@ html.tv-ptr .tva-bar.is-root .tva-back { opacity: 0; visibility: hidden; }
 @-webkit-keyframes tvx-rise { from { opacity: 0; -webkit-transform: translateY(40px); } to { opacity: 1; -webkit-transform: none; } }
 @keyframes tvx-rise { from { opacity: 0; transform: translateY(40px); } to { opacity: 1; transform: none; } }
 
+/* ── a title with no art ── */
+
+/* A title with no picture, or one that failed (rows.js standIn()): its box (.is-none) and the hero
+   behind it ([data-noart]) are drawn on purpose, a dark gradient in one of six tints with a faint
+   glyph of a film or a show, as the site's own cards are, so it reads as a title with no art and
+   not as an error. The tints are the site's, mixed by hand: this floor has no color-mix(). */
+.is-none[data-tint], [data-noart][data-tint] { background-color: #1c1c20;
+  background-image: radial-gradient(120% 70% at 20% 0%, rgba(90, 111, 156, .34), rgba(90, 111, 156, 0) 70%),
+    linear-gradient(165deg, rgba(90, 111, 156, .3), rgba(90, 111, 156, .08) 75%);
+  box-shadow: inset 0 0 0 1px rgba(90, 111, 156, .18); }
+.is-none[data-tint="1"], [data-noart][data-tint="1"] { background-color: #1c1c20;
+  background-image: radial-gradient(120% 70% at 20% 0%, rgba(63, 138, 134, .34), rgba(63, 138, 134, 0) 70%),
+    linear-gradient(165deg, rgba(63, 138, 134, .3), rgba(63, 138, 134, .08) 75%);
+  box-shadow: inset 0 0 0 1px rgba(63, 138, 134, .18); }
+.is-none[data-tint="2"], [data-noart][data-tint="2"] { background-color: #1c1c20;
+  background-image: radial-gradient(120% 70% at 20% 0%, rgba(125, 90, 158, .34), rgba(125, 90, 158, 0) 70%),
+    linear-gradient(165deg, rgba(125, 90, 158, .3), rgba(125, 90, 158, .08) 75%);
+  box-shadow: inset 0 0 0 1px rgba(125, 90, 158, .18); }
+.is-none[data-tint="3"], [data-noart][data-tint="3"] { background-color: #1c1c20;
+  background-image: radial-gradient(120% 70% at 20% 0%, rgba(156, 100, 72, .34), rgba(156, 100, 72, 0) 70%),
+    linear-gradient(165deg, rgba(156, 100, 72, .3), rgba(156, 100, 72, .08) 75%);
+  box-shadow: inset 0 0 0 1px rgba(156, 100, 72, .18); }
+.is-none[data-tint="4"], [data-noart][data-tint="4"] { background-color: #1c1c20;
+  background-image: radial-gradient(120% 70% at 20% 0%, rgba(90, 132, 88, .34), rgba(90, 132, 88, 0) 70%),
+    linear-gradient(165deg, rgba(90, 132, 88, .3), rgba(90, 132, 88, .08) 75%);
+  box-shadow: inset 0 0 0 1px rgba(90, 132, 88, .18); }
+.is-none[data-tint="5"], [data-noart][data-tint="5"] { background-color: #1c1c20;
+  background-image: radial-gradient(120% 70% at 20% 0%, rgba(148, 80, 111, .34), rgba(148, 80, 111, 0) 70%),
+    linear-gradient(165deg, rgba(148, 80, 111, .3), rgba(148, 80, 111, .08) 75%);
+  box-shadow: inset 0 0 0 1px rgba(148, 80, 111, .18); }
+/* The glyph stands above the title's name, which goes to the foot of the box. */
+.tvc-pic[data-tint].is-none:before, .tvt-pic[data-tint].is-none:before, .tvh-blank:before { content: ''; position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+  background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='rgba(255,255,255,.16)' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'><rect x='3' y='3' width='18' height='18' rx='2.5'/><path d='M7.5 3v18M16.5 3v18M3 7.5h4.5M3 12h18M3 16.5h4.5M16.5 7.5H21M16.5 16.5H21'/></svg>") 50% 32% / auto 24% no-repeat; }
+.tvc-pic[data-tv].is-none:before, .tvt-pic[data-tv].is-none:before, .tvh-blank[data-tv]:before {
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='rgba(255,255,255,.16)' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'><rect x='2.5' y='4' width='19' height='13' rx='2'/><path d='M8 20.5h8'/><path d='M10.2 7.9v5.2l4.3-2.6z' fill='rgba(255,255,255,.16)'/></svg>"); }
+.tvh-blank:before { background-position: 50% 50%; }
+.tvc-pic[data-tint].is-none .tvc-ph { top: auto; max-height: 100%; -webkit-box-sizing: border-box; box-sizing: border-box; }
+.tvt-pic[data-tint].is-none .tvt-ph { -webkit-box-align: end; -webkit-align-items: flex-end; align-items: flex-end; }
+/* A backdrop's edge is the screen's: only a card's box is edged in its tint. */
+.tvt-art[data-tint], .tvh-art[data-tint] { box-shadow: none; }
+.tvh-blank.is-none[data-tint] { box-shadow: 0 40px 90px -20px rgba(0, 0, 0, .75), inset 0 0 0 1px rgba(255, 255, 255, .08); }
+
 /* ── reduced motion: no growth and no slide, only fades of .15 s ── */
 
 @media (prefers-reduced-motion: reduce) {
