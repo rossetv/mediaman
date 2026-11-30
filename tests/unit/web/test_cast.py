@@ -431,6 +431,17 @@ def test_a_cast_lost_in_a_restart_or_to_the_reaper_is_only_gone(alice, clock, mo
         assert "reason" not in resp.json()
 
 
+def test_a_cast_whose_phone_went_quiet_keeps_the_place_the_tv_read_to(alice, tv, conn, clock):
+    started = _cast(alice)
+    _progress(alice, started["stream_id"])
+    clock.now += 120
+    assert tv.get(_segment_url(started["url"])).status_code == 200
+    _reaped(alice, conn, clock, started)
+
+    row = conn.execute("SELECT position_s FROM watch_progress WHERE rating_key = '101'").fetchone()
+    assert row["position_s"] == 8.0
+
+
 def test_starting_needs_a_session_and_is_not_open_to_other_origins(alice, tv):
     assert _start(tv).status_code == 401
     assert "access-control-allow-origin" not in _start(alice).headers

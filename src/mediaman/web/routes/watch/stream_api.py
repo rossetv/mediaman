@@ -62,6 +62,7 @@ from mediaman.services.media_meta.plex_stream import (
     Tracks,
     TrackUnavailable,
     get_stream_manager,
+    save_places_with,
     seen_in,
 )
 from mediaman.services.media_meta.plex_watch import (
@@ -906,6 +907,16 @@ def _save(stream: StreamInfo, username: str, position_s: float, played_s: float)
     )
     get_stream_manager().note_saved(username, stream, position_s, played_s)
     return watched
+
+
+def _save_tv_place(username: str, stream: StreamInfo, position_s: float, played_s: float) -> None:
+    try:
+        _save(stream, username, position_s, played_s)
+    except sqlite3.Error:
+        logger.warning("watch: the place a TV read to could not be saved")
+
+
+save_places_with(_save_tv_place)
 
 
 async def _progress_body(request: Request) -> _ProgressRequest:
