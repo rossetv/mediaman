@@ -4873,6 +4873,10 @@ scenarios.copies = async (name, arg, more) => ({
   },
 })[name](arg, more);
 
-scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => {
-  process.stdout.write(JSON.stringify(out));
-}, (e) => { console.error(e); process.exit(1); });
+module.exports = { tv, ready, film, SCREENS, OK, RIGHT, BACK };
+
+if (require.main === module) {
+  scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => {
+    process.stdout.write(JSON.stringify(out));
+  }, (e) => { console.error(e); process.exit(1); });
+}
