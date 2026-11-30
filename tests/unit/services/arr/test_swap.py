@@ -1,0 +1,382 @@
+"""Swapping a title's file for a copy that plays, through Radarr or Sonarr, never leaving the
+title with no file."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from mediaman.services.arr import swap
+from mediaman.services.infra import SafeHTTPError
+
+GIB = 1 << 30
+
+
+def _release(guid: str, title: str, episodes: tuple[int, ...] = (), height: int = 2160) -> dict:
+    return {
+        "guid": guid,
+        "indexerId": 4,
+        "title": title,
+        "quality": {"quality": {"name": f"WEBDL-{height}p", "resolution": height}},
+        "rejected": False,
+        "downloadAllowed": True,
+        "mappedEpisodeInfo": [{"id": e} for e in episodes],
+    }
+
+
+class FakeRadarr:
+    """Radarr holding one film whose file is on disk; it imports as Radarr does, deleting the
+    old file before it puts the new one in."""
+
+    def __init__(self, root: Path) -> None:
+        self.folder = root / "Film (2020)"
+        self.folder.mkdir(parents=True)
+        self.old = self.folder / "Film.2160p.DV.mkv"
+        self.old.write_bytes(b"old picture")
+        self.file: dict | None = {"id": 801, "path": str(self.old), "sceneName": "Film.2160p.DV"}
+        self.releases = [_release("dv", "Film.2160p.DV.x"), _release("hdr", "Film.2160p.HDR10")]
+        self.queue: list[dict] = []
+        # The queue's state of the download, one per look at it, the last kept.
+        self.states = ["downloading", "importPending"]
+        self.free = 4 * GIB
+        self.import_keeps_new = True
+        self.next_id = 801
+        self.done: list[tuple] = []
+        # What was in the safety folder while the import ran.
+        self.safe_during_import: list[str] = []
+
+    def get_movie_by_id(self, movie_id):
+        movie = {"id": movie_id, "path": str(self.folder), "hasFile": self.file is not None}
+        return movie | ({"movieFile": self.file} if self.file else {})
+
+    def find_releases(self, **ids):
+        self.done.append(("search", ids))
+        return self.releases
+
+    def grab_release(self, guid, indexer_id):
+        self.done.append(("grab", guid))
+        title = next(r["title"] for r in self.releases if r["guid"] == guid)
+        self.queue = [{"movieId": 55, "title": title, "downloadId": "D1"}]
+
+    def get_queue(self):
+        state = self.states.pop(0) if len(self.states) > 1 else self.states[0]
+        for entry in self.queue:
+            entry["trackedDownloadState"] = state
+        return self.queue
+
+    def manual_import_candidates(self, *, download_id=None, folder=None):
+        return [
+            {"path": "/downloads/D1/film.mkv", "size": GIB, "quality": {}, "rejections": []},
+            {"path": "/downloads/D1/sample.mkv", "size": 1, "rejections": [{"reason": "Sample"}]},
+        ]
+
+    def free_space_at(self, path):
+        return self.free
+
+    def run_manual_import(self, files, *, import_mode="move"):
+        self.done.append(("import", [f["path"] for f in files], files[0]["downloadId"]))
+        safe = self.folder.parent / swap.SAFETY_FOLDER
+        self.safe_during_import = sorted(os.listdir(safe)) if safe.exists() else []
+        os.unlink(self.old)
+        if self.import_keeps_new:
+            self.next_id += 1
+            new = self.folder / f"Film.{self.next_id}.mkv"
+            new.write_bytes(b"new picture")
+            self.file = {"id": self.next_id, "path": str(new)}
+            self.queue = []
+        else:
+            self.file = None
+        return {"id": 31}
+
+    def get_command(self, command_id):
+        return {"id": command_id, "status": "completed"}
+
+    def rescan_movie(self, movie_id):
+        self.done.append(("rescan", movie_id))
+        self.file = {"id": 803, "path": str(self.old)} if self.old.exists() else None
+
+    def find_or_create_tag(self, label):
+        return 3
+
+    def add_movie_tag(self, movie_id, tag_id):
+        self.done.append(("tag", movie_id, tag_id))
+
+    def refuse_terms_for_movie_tag(self, tag_id, terms):
+        self.done.append(("refuse", tag_id, tuple(terms)))
+
+
+class FakePlex:
+    def __init__(self) -> None:
+        self.scanned: list[tuple[int, str]] = []
+        section = lambda n: SimpleNamespace(  # noqa: E731
+            update=lambda path: self.scanned.append((n, path))
+        )
+        self.server = SimpleNamespace(library=SimpleNamespace(sectionByID=section))
+
+
+@pytest.fixture
+def radarr(tmp_path):
+    return FakeRadarr(tmp_path / "movies")
+
+
+@pytest.fixture
+def plex():
+    return FakePlex()
+
+
+@pytest.fixture(autouse=True)
+def _services(monkeypatch, radarr, plex):
+    waits = []
+
+    def wait(seconds):
+        waits.append(seconds)
+        assert len(waits) < 50, "the swap waited on with nothing changing"
+
+    monkeypatch.setattr(swap, "_sleep", wait)
+    monkeypatch.setattr(swap, "build_radarr_from_db", lambda conn, secret: radarr)
+    monkeypatch.setattr(swap, "build_plex_from_db", lambda conn, secret: plex)
+
+
+def _press(conn, key="401", *, dolby_vision=True, service="radarr", arr_id=55, episode_id=None):
+    return swap.press(
+        conn,
+        swap.Pressed(
+            rating_key=key,
+            username="alice",
+            name="Film",
+            media_id=key,
+            section_id="1",
+            service=service,
+            arr_id=arr_id,
+            episode_id=episode_id,
+            height=2160,
+            dolby_vision=dolby_vision,
+        ),
+    )
+
+
+def _swapped(conn, key="401"):
+    _press(conn, key)
+    swap.run(conn, "secret", key)
+    return swap.load(conn, key)
+
+
+def test_the_copy_is_grabbed_and_imported_by_hand_with_the_old_file_kept_until_then(
+    conn, radarr, plex
+):
+    done = _swapped(conn)
+
+    assert done.step == "done" and done.done_count == 1
+    assert ("grab", "hdr") in radarr.done
+    assert ("import", ["/downloads/D1/film.mkv"], "D1") in radarr.done
+    # The old file was held by its safety link while the service replaced it.
+    assert radarr.safe_during_import == ["radarr-801-Film.2160p.DV.mkv"]
+    assert os.listdir(radarr.folder.parent / swap.SAFETY_FOLDER) == []
+    assert plex.scanned == [(1, str(radarr.folder))]
+
+
+def test_a_title_the_import_leaves_with_no_file_gets_its_old_file_back(conn, radarr):
+    radarr.import_keeps_new = False
+
+    after = _swapped(conn)
+
+    assert radarr.old.read_bytes() == b"old picture"
+    assert ("rescan", 55) in radarr.done
+    assert after.step == "retry" and after.done_count == 0
+    assert "old copy is still there" in after.reason
+
+
+def test_without_room_for_the_copy_nothing_is_imported(conn, radarr):
+    radarr.free = GIB + GIB // 2
+
+    after = _swapped(conn)
+
+    assert after.step == "retry" and "room" in after.reason
+    assert not any(d[0] == "import" for d in radarr.done)
+    assert radarr.old.exists()
+
+
+def test_the_swap_goes_on_with_the_room_check_alone_where_no_hard_link_can_be_made(
+    conn, radarr, monkeypatch
+):
+    def no_link(src, dst):
+        raise OSError(18, "Invalid cross-device link")
+
+    monkeypatch.setattr(swap.os, "link", no_link)
+
+    assert _swapped(conn).step == "done"
+    assert radarr.safe_during_import == []
+
+
+def test_a_failed_download_leaves_the_old_file_and_is_tried_again_daily(conn, radarr):
+    radarr.states = ["downloading", "failed"]
+
+    after = _swapped(conn)
+
+    assert after.step == "retry" and "download failed" in after.reason
+    assert radarr.old.exists() and radarr.file["id"] == 801
+    radarr.states = ["importPending"]
+    swap.run(conn, "secret", "401")
+    # The release that failed is not grabbed again.
+    assert swap.load(conn, "401").step == "waiting"
+
+
+def test_no_copy_found_waits_and_the_daily_look_swaps_one_in_without_a_new_press(
+    conn, radarr, monkeypatch
+):
+    radarr.releases = [_release("dv", "Film.2160p.DV.x")]
+    assert _swapped(conn).step == "waiting"
+
+    radarr.releases.append(_release("hdr", "Film.2160p.HDR10"))
+    monkeypatch.setattr(swap, "start", lambda secret, key: swap.run(conn, secret, key))
+    swap.look_again(conn, "secret")
+
+    assert swap.load(conn, "401").step == "done"
+
+
+def test_a_title_is_replaced_twice_and_no_more_and_looks_that_find_nothing_do_not_count(
+    conn, radarr
+):
+    radarr.releases = []
+    assert _swapped(conn).step == "waiting"
+    for guid in ("a", "b"):
+        radarr.releases = [_release(guid, f"Film.2160p.{guid}")]
+        radarr.states = ["importPending"]
+        radarr.old = Path(radarr.file["path"])
+        assert _swapped(conn).step == "done"
+
+    pressed, started = _press(conn)
+
+    assert pressed.step == "limit" and not started
+    assert pressed.reason and "twice" in pressed.reason
+
+
+def test_a_press_while_the_swap_is_under_way_starts_nothing(conn):
+    _press(conn)
+
+    again, started = _press(conn, "402")
+
+    assert (again.rating_key, again.step, started) == ("401", "looking", False)
+
+
+def test_a_dolby_vision_swap_marks_the_title_to_refuse_dolby_vision(conn, radarr):
+    _swapped(conn)
+
+    assert ("tag", 55, 3) in radarr.done
+    assert ("refuse", 3, swap.REFUSED_TERMS) in radarr.done
+
+
+def test_another_failure_takes_the_first_other_release_and_marks_nothing(conn, radarr):
+    radarr.releases = [_release("dv", "Film.2160p.DV"), _release("dv2", "Film.2160p.DV.Other")]
+    _press(conn, dolby_vision=False)
+    swap.run(conn, "secret", "401")
+
+    # The release of the file there now is passed over.
+    assert ("grab", "dv2") in radarr.done
+    assert not any(d[0] in ("tag", "refuse") for d in radarr.done)
+
+
+def test_a_film_radarr_no_longer_has_cannot_be_swapped(conn, radarr):
+    def gone(movie_id):
+        raise SafeHTTPError(404, "not found", "http://radarr.test/api/v3/movie/55")
+
+    radarr.get_movie_by_id = gone
+
+    after = _swapped(conn)
+
+    assert after.step == "not_in_arr" and "Radarr" in after.reason
+
+
+class FakeSonarr:
+    """A series whose episodes 9001 and 9002 share one file, and 9003 has its own."""
+
+    def __init__(self, root: Path) -> None:
+        self.folder = root / "Show"
+        (self.folder / "Season 01").mkdir(parents=True)
+        self.both = self.folder / "Season 01" / "Show.S01E07E08.mkv"
+        self.both.write_bytes(b"old")
+        self.releases: dict[int, list[dict]] = {}
+        self.queue: list[dict] = []
+        self.done: list[tuple] = []
+        self.file_id = 701
+
+    def get_episodes(self, series_id):
+        both = {"hasFile": True, "episodeFileId": self.file_id}
+        return [
+            {"id": 9001, "seasonNumber": 1, "episodeNumber": 7, **both},
+            {"id": 9002, "seasonNumber": 1, "episodeNumber": 8, **both},
+            {
+                "id": 9003,
+                "seasonNumber": 1,
+                "episodeNumber": 9,
+                "hasFile": True,
+                "episodeFileId": 703,
+            },
+        ]
+
+    def get_episode_files(self, series_id):
+        return [{"id": self.file_id, "path": str(self.both)}, {"id": 703, "path": "/x/e9.mkv"}]
+
+    def get_series_by_id(self, series_id):
+        return {"id": series_id, "path": str(self.folder)}
+
+    def find_releases(self, **ids):
+        self.done.append(("search", ids))
+        return self.releases.get(ids.get("episodeId"), [])
+
+    def grab_release(self, guid, indexer_id):
+        self.done.append(("grab", guid))
+        self.queue = [
+            {"episodeId": 9001, "title": "Show.S01", "downloadId": "S1", "status": "completed"}
+        ]
+
+    def get_queue(self):
+        return self.queue
+
+    def manual_import_candidates(self, *, download_id=None, folder=None):
+        return [
+            {"path": "/dl/e0708.mkv", "size": 5, "episodes": [{"id": 9001}, {"id": 9002}]},
+            {"path": "/dl/e09.mkv", "size": 5, "episodes": [{"id": 9003}]},
+        ]
+
+    def free_space_at(self, path):
+        return 4 * GIB
+
+    def run_manual_import(self, files, *, import_mode="move"):
+        self.done.append(("import", [(f["path"], tuple(f["episodeIds"])) for f in files]))
+        self.file_id = 702
+        return {"id": 32}
+
+    def get_command(self, command_id):
+        return {"status": "completed"}
+
+    def find_or_create_tag(self, label):
+        return 3
+
+    def add_series_tag(self, series_id, tag_id):
+        self.done.append(("tag", series_id, tag_id))
+
+    def refuse_terms_for_series_tag(self, tag_id, terms):
+        self.done.append(("refuse", tag_id))
+
+
+def test_a_file_of_two_episodes_is_replaced_as_a_whole_and_no_other_episode_is_touched(
+    conn, tmp_path, monkeypatch
+):
+    sonarr = FakeSonarr(tmp_path / "tv")
+    monkeypatch.setattr(swap, "build_sonarr_from_db", lambda conn, secret: sonarr)
+    sonarr.releases[9001] = [
+        _release("one", "Show.S01E07", (9001,)),
+        _release("both", "Show.S01E07E08", (9001, 9002)),
+    ]
+    _press(conn, "201", service="sonarr", arr_id=77, episode_id=9001)
+
+    swap.run(conn, "secret", "201")
+
+    assert sonarr.done[0] == ("search", {"episodeId": 9001})
+    assert ("grab", "both") in sonarr.done
+    assert ("import", [("/dl/e0708.mkv", (9001, 9002))]) in sonarr.done
+    assert swap.load(conn, "201").step == "done"
