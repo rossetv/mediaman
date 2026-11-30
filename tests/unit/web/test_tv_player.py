@@ -458,3 +458,8 @@ def test_a_play_the_server_converted_says_so_unless_a_quality_was_picked_by_hand
     assert said["shown"] and said["text"].endswith("Original didn’t play on this TV — playing 1080p")
     assert not _copies("said", "hand")["shown"]
     assert not _copies("said", "original")["shown"]
+
+
+def test_the_notice_names_the_quality_the_server_converted_to_over_the_picture_width() -> None:
+    said = _copies("said", "named")
+    assert said["text"].endswith("playing 720p")

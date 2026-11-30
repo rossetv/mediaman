@@ -5262,7 +5262,7 @@ scenarios.copies = async (name, arg, more) => ({
   },
   // What a play says as it plays converted: by the server (`why`), or of a hand-picked quality.
   async said(how) {
-    const t = await copied(how === 'hand' ? { copied: null, quality: '1080p', original_why: 'browser_cannot_play' } : how === 'original' ? { copied: 'hevc-mp4' } : { copied: null, quality: 'original', original_why: 'browser_cannot_play' });
+    const t = await copied(how === 'hand' ? { copied: null, quality: '1080p', original_why: 'browser_cannot_play' } : how === 'original' ? { copied: 'hevc-mp4' } : { copied: null, quality: 'original', original_why: 'browser_cannot_play', played_quality: how === 'named' ? '720p-3000' : undefined });
     t.video.videoWidth = 1920;
     t.video.fire('playing');
     await t.step(1000);

@@ -154,3 +154,10 @@ def test_an_image_subtitle_withholds_an_original_the_tv_plays_and_says_why(tv, a
     play = _playing(tv, amy, home, "32", hevc_ts=True)
 
     assert (play["copied"], play["original_why"]) == (None, "image_subtitles")
+
+
+def test_a_converted_play_tells_the_tv_the_quality_it_plays_at(tv, amy, home):
+    play = _playing(tv, amy, home, "32", hevc_ts=True)
+
+    assert play["quality"] == "original"
+    assert play["played_quality"]
