@@ -12,6 +12,7 @@ import contextlib
 import hmac
 import json
 import logging
+import math
 import re
 import secrets
 import sqlite3
@@ -48,6 +49,7 @@ from mediaman.services.tv.codes import CODE_SECONDS, get_codes
 from mediaman.services.tv.players import (
     Broke,
     Choice,
+    Claim,
     Left,
     NotPlaying,
     Play,
@@ -628,12 +630,44 @@ def _start_resumed(
 ) -> int | Response:
     """Start again what played; where Plex refuses its tracks, once more with its person's usual
     ones, so that a restart never leaves the TV on a track it cannot play."""
-    done = _start_on(request, held, rating_key, choice, **how)
+    done = _start_on(request, held, rating_key, choice, resumed=True, **how)
     usual = _usual(choice)
     if isinstance(done, Response) and usual != choice and _error_of(done) == "track_unavailable":
         logger.info("tv %d: Plex refused the tracks it played in; it goes on in the usual", held.id)
-        done = _start_on(request, held, rating_key, usual, **how)
+        done = _start_on(request, held, rating_key, usual, resumed=True, **how)
     return done
+
+
+# Why a lost play is not started again, as the claim on it says.
+_UNCLAIMED: dict[Claim, str] = {
+    "busy": "it is starting again already",
+    "later": "a start that failed is tried again later",
+    "spent": "it was tried for too long",
+}
+
+
+def _try_later(wait_s: float) -> Response:
+    """The pick-up is asked again once Plex may answer: a TV tries again after any 5xx."""
+    answer = respond_err("unreachable", status=503)
+    answer.headers["Retry-After"] = str(max(1, math.ceil(wait_s)))
+    return answer
+
+
+def _may_pass(answer: Response | None) -> bool:
+    """Whether a start failed for what may pass by itself: Plex, or too many streams."""
+    return answer is None or answer.status_code >= 500 or answer.status_code == 429
+
+
+def _put_back_resume(key: str, play_id: str, before: dict[str, Any] | None) -> None:
+    """A start of a lost play not taken: the TV's resume record is again the lost play's."""
+    conn = get_db()
+    kept = repo.resume_state(conn, key)
+    if kept is None or kept.get("play_id") != play_id:
+        return
+    if before is None:
+        repo.end_resume_plays(conn, [play_id])
+    else:
+        repo.set_resume_play(conn, key, str(before["play_id"]), before)
 
 
 def _resumed_via(state: dict[str, Any]) -> str:
@@ -677,8 +711,8 @@ def _server_resume(request: Request, held: repo.Tv, report: Report) -> bool:
         why = "its person is no longer paired"
     elif not players.may_resume(key, str(state.get("boot")), user, rating_key, latest=True):
         why = "something else has played since"
-    elif not players.claim_resume(key, report.play_id):
-        why = "it is starting again already"
+    elif (claim := players.claim_resume(key, report.play_id)) != "claimed":
+        why = _UNCLAIMED[claim]
     if why is not None:
         logger.info("tv %d: no server resume: %s", held.id, why)
         return False
@@ -687,21 +721,25 @@ def _server_resume(request: Request, held: repo.Tv, report: Report) -> bool:
     start_s = min(report.position_s, place + _RESUME_AHEAD_S) if report.position_s else place
     logger.info("tv %d: server resume of %s at %.0fs for %s", held.id, rating_key, start_s, user)
     choice = _resumed_choice(state)
-    done = _start_resumed(
-        request,
-        replace(held, owner=user, owner_id=user_id),
-        rating_key,
-        choice,
-        start_s=start_s,
-        unchanged=_lost_change(state),
-        asked_s=min(max(0.0, away), _SERVER_RESUME_SECONDS),
-        paused=report.state == "paused"
-        or (report.state == "loading" and bool(state.get("paused"))),
-        pressed=False,
-        via=_resumed_via(state),
-    )
+    done: int | Response | None = None
+    try:
+        done = _start_resumed(
+            request,
+            replace(held, owner=user, owner_id=user_id),
+            rating_key,
+            choice,
+            start_s=start_s,
+            unchanged=_lost_change(state),
+            asked_s=min(max(0.0, away), _SERVER_RESUME_SECONDS),
+            paused=report.state == "paused"
+            or (report.state == "loading" and bool(state.get("paused"))),
+            pressed=False,
+            via=_resumed_via(state),
+        )
+    finally:
+        if not isinstance(done, int):
+            players.release_resume(key, report.play_id)
     if isinstance(done, Response):
-        players.release_resume(key, report.play_id)
         logger.info("tv %d: server resume of %s failed: %s", held.id, rating_key, done.status_code)
         return False
     return True
@@ -724,16 +762,19 @@ def _resume(request: Request, held: repo.Tv, body: _Ask) -> int | Response:
         logger.info("tv: a pick-up was refused: no good ticket for this TV")
         return _refusal(NotPlaying())
     why = None
+    players, play_id = get_players(), str(state.get("play_id"))
     kept = repo.resume_state(conn, key)
     latest = _stands_for(kept, state.get("play_id"))
     if latest and kept is not None and "was" in kept:
         state["was"] = kept["was"]
     if find_user_id(conn, user) != user_id or not repo.is_paired(conn, key, user):
         why = "its person is no longer paired"
-    elif not get_players().may_resume(key, str(state.get("boot")), user, rating_key, latest=latest):
+    elif not players.may_resume(key, str(state.get("boot")), user, rating_key, latest=latest):
         why = "something else has played since"
-    elif not get_players().claim_resume(key, str(state.get("play_id"))):
-        why = "it is starting again already"
+    elif (claim := players.claim_resume(key, play_id)) == "later":
+        return _try_later(players.resume_wait(key))
+    elif claim != "claimed":
+        why = _UNCLAIMED[claim]
     if why is not None:
         logger.info("tv: a pick-up was refused: %s", why)
         return _refusal(NotPlaying())
@@ -747,21 +788,24 @@ def _resume(request: Request, held: repo.Tv, body: _Ask) -> int | Response:
     elif isinstance(was, dict) and isinstance(was.get("place"), (int, float)):
         # A TV that never loaded the change knows no place of it: the play it replaced had one.
         start_s = float(was["place"])
-    done = _start_resumed(
-        request,
-        replace(held, owner=user, owner_id=user_id),
-        rating_key,
-        choice,
-        start_s=start_s,
-        unchanged=_lost_change(state),
-        # Anything its person started elsewhere while the TV was away is newer.
-        asked_s=min(away, _RESUME_SECONDS),
-        paused=body.paused,
-        pressed=False,
-        via=_resumed_via(state),
-    )
-    if isinstance(done, Response):
-        get_players().release_resume(key, str(state.get("play_id")))
+    done: int | Response | None = None
+    try:
+        done = _start_resumed(
+            request,
+            replace(held, owner=user, owner_id=user_id),
+            rating_key,
+            choice,
+            start_s=start_s,
+            unchanged=_lost_change(state),
+            # Anything its person started elsewhere while the TV was away is newer.
+            asked_s=min(away, _RESUME_SECONDS),
+            paused=body.paused,
+            pressed=False,
+            via=_resumed_via(state),
+        )
+    finally:
+        if not isinstance(done, int):
+            players.release_resume(key, play_id)
     return done
 
 
@@ -909,12 +953,15 @@ def _start_on(
     asker: str | None = None,
     via: str = "phone",
     unchanged: str | None = None,
+    resumed: bool = False,
 ) -> int | Response:
     """Play a title on the TV, as its owner's stream; the command's id, or the refusal.
 
     *start_s* None goes on from the saved place. With *over* it starts only while that plays, and
     with *after* only while that is the last play to have ended, with nothing started since.
     *asked_by* is the session that asks, where one does, and nothing starts once it has ended.
+    A *resumed* start, of a lost play, that fails for what may pass is taken back from the TV, to
+    be tried again, rather than left on it as failed.
     """
     user, user_id, key = held.owner, held.owner_id, held.token_hash
     if user is None or user_id is None or key is None:
@@ -932,6 +979,7 @@ def _start_on(
     command: list[int] = []
     plex: list[PlexWatch] = []
     items: list[PlexItem] = []
+    lost: list[dict[str, Any] | None] = []
 
     def go(manager: StreamManager, began: float) -> Response:
         conn = get_db()
@@ -969,6 +1017,8 @@ def _start_on(
             unchanged=unchanged,
         )
         was = _played_before(conn, key, over, rating_key, players)
+        if resumed:
+            lost.append(repo.resume_state(conn, key))
         command.append(
             players.begin(key, play, over=over, after=after, by_itself=by_itself, pressed=pressed)
         )
@@ -997,8 +1047,12 @@ def _start_on(
         return _refusal(exc)
     finally:
         if begun and (answer is None or answer.status_code != 200):
-            error = "unreachable" if answer is None else _error_of(answer)
-            players.failed(key, begun[0].id, error)
+            if resumed and _may_pass(answer):
+                players.withdraw(key, begun[0].id)
+                _put_back_resume(key, begun[0].id, lost[0])
+            else:
+                error = "unreachable" if answer is None else _error_of(answer)
+                players.failed(key, begun[0].id, error)
             _carry_out(players)
     if answer.status_code != 200:
         return answer
