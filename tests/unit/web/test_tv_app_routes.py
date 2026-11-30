@@ -15,12 +15,13 @@ from datetime import timedelta
 import pytest
 
 from mediaman.core.time import now_utc
+from mediaman.services.downloads import strip
 from mediaman.services.media_meta.plex_watch import PlexWatch
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth import tv_viewer
 from mediaman.web.repository.watch_progress import save_progress
-from mediaman.web.responses import respond_ok
-from mediaman.web.routes import poster, tv_app
+from mediaman.web.responses import respond_err, respond_ok
+from mediaman.web.routes import downloads_strip, poster, tv_app
 from mediaman.web.routes import tv as tv_routes
 from mediaman.web.routes.search import _seasons, download
 from mediaman.web.routes.users.sessions import router as sessions_router
@@ -265,6 +266,50 @@ def test_a_row_still_being_made_is_not_begun_again_by_the_next_home(tv, home, li
     assert len(began) == 1
 
 
+def test_home_answers_in_time_when_the_downloads_list_hangs(tv, home, library, monkeypatch):
+    release = threading.Event()
+
+    def hangs(*args, **kwargs):
+        release.wait(10)
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(tv_app, "_ROW_DEADLINE_S", 0.3)
+    monkeypatch.setattr(strip, "WAIT_S", 1.0)
+    monkeypatch.setattr(downloads_strip, "_make", hangs)
+    try:
+        began = time.monotonic()
+        rows = tv.get("app/home").json()["rows"]
+        took = time.monotonic() - began
+    finally:
+        release.set()
+    # Each of the rows with cards used to wait on the list on its own.
+    assert took < 0.9
+    assert {row["id"] for row in rows} >= {"recent", "movies"}
+
+
+def test_a_late_row_fetched_while_home_is_still_making_it_is_not_made_twice(
+    tv, home, library, monkeypatch
+):
+    release = threading.Event()
+    began: list[int] = []
+
+    def slow(*args, **kwargs):
+        began.append(1)
+        release.wait(10)
+        return respond_ok({"items": []})
+
+    monkeypatch.setattr(tv_app, "_ROW_DEADLINE_S", 0.2)
+    monkeypatch.setattr(tv_app, "api_watch_recommended", slow)
+    try:
+        rows = {row["id"]: row for row in tv.get("app/home").json()["rows"]}
+        assert rows["recommended"]["pending"] is True
+        threading.Timer(0.3, release.set).start()
+        assert tv.get("app/row/recommended").json() == {"ok": True, "items": [], "after": None}
+    finally:
+        release.set()
+    assert len(began) == 1
+
+
 def test_a_row_pages_on_from_where_it_ended(tv, home, library):
     first = tv.client.get("/api/tv/device/app/row/movies", headers={"X-TV-Token": tv.token}).json()
     assert len(first["items"]) == 2
@@ -291,6 +336,20 @@ def test_search_finds_the_librarys_titles_and_asks_tmdb_only_of_three_letters_or
     assert (found["elsewhere"], asked) == ([], [])
     tv.get("app/search?q=glass")
     assert asked == [("glass", "amy")]
+
+
+def test_search_says_when_tmdb_failed_and_not_when_it_found_nothing(tv, home, library, monkeypatch):
+    found = tv.get("app/search?q=glass").json()
+    assert "elsewhere_failed" not in found
+    monkeypatch.setattr(
+        tv_app,
+        "api_watch_search_tmdb",
+        lambda *a, **k: respond_err("tmdb_request_failed", status=502),
+    )
+    failed = tv.get("app/search?q=glass").json()
+    assert failed["elsewhere_failed"] is True
+    assert [c["ref"] for c in failed["library"]] == ["movie-101"]
+    assert "elsewhere_failed" not in tv.get("app/search?q=glass&only=library").json()
 
 
 def test_a_search_of_the_library_alone_never_asks_tmdb(tv, home, library, monkeypatch):
