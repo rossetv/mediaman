@@ -42,13 +42,17 @@ def test_a_title_read_again_says_on_its_eye_whether_it_is_watched() -> None:
     assert _run("eyeReadAgain") == ["true", "Mark as not watched"]
 
 
+def test_a_season_s_undone_keep_names_the_show_and_season() -> None:
+    assert _run("seasonUndone")[-1] == "Keep undone for Night Shift, Season 2."
+
+
 def test_keeping_a_scheduled_movie_shows_it_in_place_and_undo_brings_the_date_back() -> None:
     out = _run("keepScheduled")
     assert out["call"] == ["post", "/api/watch/keep", {"media_item_id": "m1", "days": 30}]
     assert (out["toast"], out["undo"]) == ("Kept Copperline for 30 days.", True)
     assert (out["kept"], out["fact"]) == (True, "after")
     assert out["undoCall"] == ["post", "/api/watch/unkeep", {"media_item_id": "m1"}]
-    assert out["afterUndo"] == "Keep undone."
+    assert out["afterUndo"] == "Keep undone for Copperline."
 
 
 def test_a_keep_the_server_says_cannot_be_undone_offers_no_undo() -> None:

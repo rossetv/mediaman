@@ -233,8 +233,10 @@
   --g-veil:      rgb(0 0 0 / .252);          /* behind a side panel */
   /* A tooltip, label or chip that can sit over light content: solid, never a --s* veil. */
   --g-tip:       #2c2c30;
-  /* Under a chip tinted with a see-through colour, so its coloured words hold over a white picture. */
-  --g-chip-floor: inset 0 0 0 99px rgb(0 0 0 / .42);
+  /* Under a chip tinted with a see-through colour, so its coloured words hold over a white picture.
+     A background layer, never a wide inset shadow: WebKit fills a pill narrower than its spread black.
+     A chip with a border, even a clear one, takes it with background-repeat: no-repeat, so it stays inside the border. */
+  --g-chip-floor: linear-gradient(rgb(0 0 0 / .42) 0 0);
   /* Words on a picture. */
   --g-hero-scrim:
     linear-gradient(0deg, rgb(0 0 0 / .78) 0%, rgb(0 0 0 / .5) 38%, transparent 72%),

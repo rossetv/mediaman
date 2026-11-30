@@ -1056,3 +1056,9 @@ def test_the_storage_legend_names_other_only_when_something_is_outside_the_libra
     out = _run("storageLegend")
     assert [c.split(" ")[0] for c in out["none"]] == ["Movies", "TV", "Anime"]
     assert out["some"][-1] == "Other 10 GB (0.1%)"
+
+
+def test_the_storage_key_gives_no_shares_when_the_types_add_up_to_more_than_is_used() -> None:
+    out = _run("storageLegend")
+    assert out["counted"][0] == "Movies 2 TB (25%)"
+    assert not any("%" in chip for chip in out["overCounted"]), out["overCounted"]

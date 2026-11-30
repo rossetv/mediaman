@@ -84,10 +84,10 @@
 }
 .hx-tools.is-stuck { border-bottom-color: var(--hair); }
 /* A day's head is words alone, and a picture blurred under them can be near white: they sit on a floor. */
-.hx-day__top.is-stuck { box-shadow: var(--g-chip-floor); }
+.hx-day__top.is-stuck { background-image: var(--g-chip-floor); background-repeat: no-repeat; }
 /* What passes under is lighter than the glass, the blur being all the band adds: the field and the
    pills, whose words sit on a veil, take a floor under it there, so those words still hold. */
-.hx-tools.is-stuck :is(.hx-search input, .hx-group:not([aria-pressed="true"]), .hx-chip) { box-shadow: var(--g-chip-floor); }
+.hx-tools.is-stuck :is(.hx-search input, .hx-group:not([aria-pressed="true"]), .hx-chip) { background-image: var(--g-chip-floor); background-repeat: no-repeat; }
 /* A day's head stuck under the tools draws the line instead. */
 .hx-tools.is-stuck.has-day { border-bottom-color: transparent; }
 .hx-search { position: relative; }
