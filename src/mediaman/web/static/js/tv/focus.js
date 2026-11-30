@@ -86,12 +86,14 @@
     return nearest(same, middle(from));
   }
 
-  /* The item whose centre is nearest `x`. */
+  /* The item whose centre is nearest `x`; of those within a pixel of the nearest, the leftmost, so
+     that sub-pixel layout differences between engines do not decide a tie. */
   function nearest(items, x) {
-    var best = items[0], least = Infinity;
-    for (var i = 0; i < items.length; i++) {
-      var off = Math.abs(middle(items[i]) - x);
-      if (off < least) { least = off; best = items[i]; }
+    var least = Infinity, best = null, i, off;
+    for (i = 0; i < items.length; i++) least = Math.min(least, Math.abs(middle(items[i]) - x));
+    for (i = 0; i < items.length; i++) {
+      off = Math.abs(middle(items[i]) - x);
+      if (off <= least + 1 && (!best || middle(items[i]) < middle(best))) best = items[i];
     }
     return best;
   }
