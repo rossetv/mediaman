@@ -2168,7 +2168,8 @@ const scenarios = {
     u.run();
     await u.step(50);
     u.video.fire('loadedmetadata');
-    const behind = at - u.video.currentTime;
+    // Where it was put, as it may play on a moment from there before its length is known.
+    const behind = at - u.video.sets[0];
     const other = tv({ kept: 'old' });
     Object.assign(other.store, t.store);
     other.answers.poll = () => ready({ play: film({ play_id: 'p9' }) });
@@ -2177,7 +2178,7 @@ const scenarios = {
     other.video.fire('loadedmetadata');
     t.answers.poll = GONE;
     await t.step(3000);
-    return { behind, other: other.video.currentTime, store: t.store };
+    return { behind, other: other.video.sets[0], store: t.store };
   },
   async stopsWhileAway() {
     const t = await playing();

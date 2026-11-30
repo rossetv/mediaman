@@ -263,8 +263,8 @@ def test_no_page_has_a_style_in_its_markup_which_old_browsers_refuse() -> None:
 
 
 def test_a_browser_that_lands_off_its_place_is_put_right_twice_and_then_left() -> None:
-    # once as it loads, and twice as it plays
-    assert _run("landsOff") == {"sets": 3, "state": "playing", "at": True}
+    # once as it loads, again once its length is known, and twice as it plays
+    assert _run("landsOff") == {"sets": 4, "state": "playing", "at": True}
 
 
 @pytest.mark.parametrize("how", ["plays", "paused", "slow"])
@@ -714,7 +714,7 @@ def test_a_paused_film_whose_stream_ended_stays_paused_until_a_key() -> None:
 def test_a_picture_that_fails_is_tried_again_before_it_is_called_an_error() -> None:
     out = _run("tries")
     assert 100 <= out["at"] <= 102
-    assert (out["early"], out["late"]) == ("buffering", "error")
+    assert (out["early"], out["late"]) == ("playing", "error")
     assert "Try again" in out["said"] and out["ask"] == "again"
     assert "three screens" in out["then"]
 
