@@ -202,6 +202,8 @@ def test_settings_moves_within_a_column_and_crosses_to_the_row_level_with_the_fo
     assert out["cross"].startswith("Skip intros")
     # Up from the right column's top goes to the top bar, not across to the left column.
     assert out["up"] == "Home"
+    # Down from the right column's foot goes to the left column's row below it.
+    assert out["below"].startswith("Reduce loud") and out["belowUnpair"].startswith("Reduce loud")
 
 
 def test_the_faded_hint_comes_back_for_a_pointer_that_travels_not_one_that_drifts() -> None:

@@ -130,7 +130,7 @@
   }
 
   /* The page is two columns: Up and Down keep to the focus's column, Up from its top going to the
-     top bar; Left and Right, with nothing further in the row, cross to the other column's row
+     top bar and Down from its foot to the other column's row below, if any; Left and Right, with nothing further in the row, cross to the other column's row
      level with it. Where there is nowhere to go, the focus nudges. */
   function moveIn(el, what) {
     var at = TV.focus.current(), cols = el.querySelectorAll('.tvs-col');
@@ -140,6 +140,12 @@
     if (!row) return false;
     if (what === 'up' || what === 'down') {
       var next = rows[rows.indexOf(row) + (what === 'down' ? 1 : -1)];
+      // Down at the foot of a column goes on to the nearest row below it in the other column.
+      var across = what === 'down' && !next ? rowsIn(cols[1 - mine]) : [], below = Infinity;
+      for (i = 0; i < across.length; i++) {
+        var drop = middle(across[i]) - middle(row);
+        if (drop > 0 && drop < below) { below = drop; next = across[i]; }
+      }
       TV.focus.into(next || (what === 'up' ? document.getElementById('tva-bar') : null), what);
       return true;
     }

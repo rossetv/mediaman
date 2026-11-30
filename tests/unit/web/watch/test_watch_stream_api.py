@@ -1600,6 +1600,29 @@ def test_an_original_the_browser_kept_as_failing_is_offered_and_not_played(
     assert answer["qualities"][0]["id"] == "original"
 
 
+@pytest.mark.parametrize(
+    ("sound", "codecs"),
+    [
+        ({"eac3_fmp4": True}, "eac3,aac"),
+        ({"eac3": True, "ac3": True}, None),
+        ({}, None),
+    ],
+)
+def test_a_browser_that_decodes_dolby_sound_in_the_copys_segments_is_sent_it(
+    alice, plex, monkeypatch, sound, codecs
+):
+    _hevc(monkeypatch)
+    decodes = {"hevc_mp4": True, "main10": True, "hdr": True, **sound}
+    body = {"rating_key": "400", "quality": "original", "decodes": decodes}
+
+    assert alice.post("/api/watch/stream", json=body).status_code == 200
+
+    decision = [c for c in plex.calls if c["path"].endswith("/decision")][-1]
+    profile = decision["params"]["X-Plex-Client-Profile-Extra"]
+    assert (f"audioCodec={codecs}&" in profile) if codecs else ("audioCodec=aac&" in profile)
+    assert ("audio.channels" in profile) is (codecs is None)
+
+
 def test_a_start_reads_the_title_from_plex_once(alice, plex, monkeypatch):
     read: list[str] = []
     node = ET.fromstring(

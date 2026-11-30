@@ -71,3 +71,15 @@ def test_a_tv_refused_a_file_that_cannot_play_offers_the_swap_and_one_press_star
     # One request, no question first; the steps are said where the refusal was.
     assert out["posts"] == ["/api/watch/another-copy/9001"]
     assert "Getting another copy" in out["pressed"]["text"] and out["pressed"]["buttons"] == []
+
+
+def test_a_chromecast_started_with_no_player_takes_text_subtitles_as_tracks_and_airplay_not() -> (
+    None
+):
+    out = _run("aloneTracks")
+    assert out["cast"] == {
+        "asked": [True],
+        "windowed": ["35"],
+        "vtt": "/api/cast/t/subtitles/35.vtt",
+    }
+    assert out["airplay"]["asked"] == [None]

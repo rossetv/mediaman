@@ -89,6 +89,7 @@ from mediaman.web.routes.watch.stream_api import (
     _save,
     _scanned_library_ids,
     _StreamRoute,
+    _window_of,
     plex_failure,
     previous_of,
 )
@@ -259,6 +260,7 @@ class _Command(_Body):
         "again",
         "cancel",
         "stop",
+        "loud",
     ]
     play_id: _PlayId | None = None
     position_s: _Seconds | None = None
@@ -268,6 +270,8 @@ class _Command(_Body):
     subtitle: _Subtitle | None = None
     #: Of ``subtitles``: the audio to play, which the phone keeps for the title once it plays.
     audio: Annotated[str, Field(pattern=r"^[0-9]{1,18}$")] | None = None
+    #: Of ``loud``: Reduce loud sounds for the person whose play ``play_id`` is.
+    reduce_loud: StrictBool | None = None
 
 
 def _read[B: _Body](model: type[B]) -> Callable[[Request], Coroutine[Any, Any, B]]:
@@ -1296,17 +1300,22 @@ def _change_play(
     *,
     asker: str,
     asked_by: str | None = None,
+    undo: Callable[[], None] = lambda: None,
 ) -> int | Response:
     """Start what plays again with its tracks or quality changed; the command's id, or the refusal.
 
-    Where the change does not start, what played starts again as it was, from the same place, and
-    the refusal says so with ``kept`` and the id of the play that goes on.
+    Where the change does not start, *undo* puts back what it changed outside the play, then what
+    played starts again as it was, from the same place, and the refusal says so with ``kept`` and
+    the id of the play that goes on.
     """
     players, key = get_players(), held.token_hash or ""
     try:
         was = players.current(key, play_id)
     except (NotPlaying, Stale) as exc:
         return _refusal(exc)
+    swapped = _swap_subtitle(players, key, was, change(was))
+    if swapped is not None:
+        return swapped
     done = _carry_on(
         request,
         held,
@@ -1319,6 +1328,7 @@ def _change_play(
     )
     if not isinstance(done, Response):
         return done
+    undo()
     try:
         failed = players.current(key)
     except NotPlaying:
@@ -1346,6 +1356,44 @@ def _change_play(
     except NotPlaying:
         return done
     return respond_err(_error_of(done), status=done.status_code, kept=True, play_id=going_on)
+
+
+def _swap_subtitle(players: Players, key: str, was: Play, choice: Choice) -> int | Response | None:
+    """Change *was*'s subtitle to *choice*'s in place, where its TV draws both over the picture of
+    the same stream; the command its TV acks the change with, or None where the play must restart.
+    """
+    tracks, subtitle = was.tracks, choice.subtitle
+    drawable = tracks.get("text_subtitles") or []
+    if (
+        replace(was.choice, subtitle=subtitle) != choice
+        or subtitle == was.choice.subtitle
+        or tracks.get("subtitle_burned") is not False
+        or (subtitle != "off" and subtitle not in drawable)
+        or was.stream_id is None
+        or was.over
+        or was.state == "failed"
+        or not players.is_on(key)
+        # A restart stops it instead.
+        or not repo.is_paired(get_db(), key, was.user)
+    ):
+        return None
+    shown = None if subtitle == "off" else subtitle
+    window = None
+    if shown is not None:
+        try:
+            sources = (
+                get_stream_manager().peek(was.stream_id, was.user).info.get("text_subtitles", {})
+            )
+        except StreamGone:
+            return None
+        window = _window_of(sources.get(shown))
+    swapped = {**tracks, "subtitle": shown, "subtitle_window_s": window, "subtitle_why": None}
+    try:
+        sent = players.retrack(key, was.id, was.stream_id, choice, swapped)
+    except (NotPlaying, Stale, TvOff) as exc:
+        return _refusal(exc)
+    repo.note_resume(get_db(), key, was.id, _resume_state(players, was))
+    return sent
 
 
 def _phone_subtitles(play: Play, subtitle: str | None) -> Choice:
@@ -1823,6 +1871,54 @@ def _change_quality(
     )
 
 
+def _change_loud(
+    request: Request, held: repo.Tv, play_id: str, on: bool, asker: str, asked_by: str
+) -> int | Response:
+    """Turn Reduce loud sounds *on* or off for whoever plays *play_id* on the TV, and start it again
+    where it is: anyone who steers the TV may, for the person of what plays on it and nobody else.
+    """
+    players, key, conn = get_players(), held.token_hash or "", get_db()
+    try:
+        play = players.current(key, play_id)
+    except (NotPlaying, Stale) as exc:
+        return _refusal(exc)
+    # As a restart is refused: nothing is changed for a play that would not start again.
+    if play.state in ("ended", "upnext", "still") or not repo.is_paired(conn, key, play.user):
+        return _refusal(NotPlaying())
+    had = track_choices.reduces_loud(conn, play.user)
+    if had != on:
+        track_choices.set_reduces_loud(conn, play.user, on)
+    # A play that already levels as asked is not started again: its id is None.
+    done: int | Response = respond_ok({"id": None, "tv": _shown(held)})
+    if play.reduce_loud != on:
+
+        def undo() -> None:
+            track_choices.set_reduces_loud(conn, play.user, had)
+
+        done = _change_play(
+            request,
+            held,
+            play.id,
+            lambda was: was.choice,
+            asked_by=asked_by,
+            asker=asker,
+            undo=undo,
+        )
+        if isinstance(done, Response):
+            # Refused before the restart was tried, too: the setting stays as it was.
+            undo()
+            return done
+    if had != on:
+        logger.info(
+            "tv %d: %s turned Reduce loud sounds %s for %s",
+            held.id,
+            asker,
+            "on" if on else "off",
+            play.user,
+        )
+    return done
+
+
 def _run(
     request: Request, held: repo.Tv, body: _Command, asked_by: str, asker: str
 ) -> int | Response:
@@ -1831,6 +1927,10 @@ def _run(
         if body.quality is None:
             return missing
         return _change_quality(request, held, body.play_id, body.quality, asker, asked_by)
+    if body.kind == "loud":
+        if body.reduce_loud is None or body.play_id is None:
+            return missing
+        return _change_loud(request, held, body.play_id, body.reduce_loud, asker, asked_by)
     if body.kind == "subtitles":
         # An explicit null clears the TV's own choice, so the person's stored one plays again.
         if "subtitle" not in body.model_fields_set:
