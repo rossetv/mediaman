@@ -126,6 +126,7 @@ async function page(opts = {}) {
     }
     if (url.startsWith('/api/watch/another-copy/')) {
       // The swap as the server has it: none yet, until a press, or what the scenario sets.
+      if (method === 'GET' && api.copyHold) await new Promise((r) => { api.copyHold.push(r); });
       if (method === 'GET') return api.copySwap || { step: null, reason: null, tried: false };
       api.copySwap = api.copySwap || { step: 'looking', reason: null, tried: true };
       return api.copySwap;
@@ -1569,6 +1570,35 @@ const scenarios = {
     await p.pass(300);
     return { offered, pressed, downloading, done, sent: p.sent() };
   },
+  // The swap's first answer is slow: the card offers nothing before it, and a title that cannot be swapped never gets the offer.
+  async anotherCopyBeforeAnswer() {
+    const p = await page();
+    p.api.copyHold = [];
+    p.api.copySwap = { step: 'not_in_arr', reason: null, tried: false };
+    await p.open();
+    p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable_dolby_vision_5' });
+    await p.pass(1100);
+    const card = () => ({ title: p.$('[data-card-title]').textContent, labels: p.acts() });
+    const waiting = card();
+    p.api.copyHold.forEach((release) => release());
+    await settle();
+    await p.pass(100);
+    return { waiting, answered: card() };
+  },
+  // The TV could not open the converted stream that took an original's place: the card offers the swap; where
+  // the original was never left, it says what it said before.
+  async failedAfterConversion() {
+    const out = {};
+    for (const [name, more] of [['left', { quality: 'best', original_why: 'dolby_vision' }], ['kept', { quality: 'best', original_why: 'image_subtitles' }], ['never', { quality: 'original' }]]) {
+      const p = await page();
+      await p.open();
+      p.api.tvs[0].play = aPlay({ state: 'failed', error: 'tv', ...more });
+      await p.pass(1100);
+      await settle();
+      out[name] = { line: p.$('[data-card-line]').textContent, labels: p.acts() };
+    }
+    return out;
+  },
   // What each end says on the card, with only the way to watch it here; a swap under way as the
   // card opens is shown as it is and nothing is asked.
   async anotherCopyEnds() {
@@ -2809,6 +2839,8 @@ scenarios.qualities = async () => ({
   converted: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: 'original', copied: null }) })] }),
   tooBig: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: 'original', copied: null, original_why: 'too_big_to_level' }) })] }),
   cast: await qualityRows({ tvs: [], cast: { now: aCast({ quality: 'auto' }) } }),
+  // The server converted it and says why this TV cannot show the picture as it is.
+  cannotShow: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: 'best', copied: null, original_why: 'dolby_vision' }) })] }),
 });
 
 /* The address each picture on the remote is asked at: the playing episode's and the next one's. */
