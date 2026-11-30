@@ -1812,6 +1812,33 @@ const scenarios = {
     return out;
   },
 
+  /* A start the browser refused, a slow start's card over it, then data: the card goes and
+     the press of Play is asked for again. */
+  async refused_slow_then_data(p) {
+    const v = p.video;
+    await streamPlays(p, 100);
+    playOn(p, 5);
+    v.play = function () { this.plays++; return Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' })); };
+    p.replies.push(answer('1080p-8000'));
+    p.hlsList[0].emit('hlsError', loadError('fragLoadError', 410, { error: 'gone' }));
+    await settle();
+    const h = p.hlsList[p.hlsList.length - 1];
+    h.emit('hlsManifestParsed');
+    await settle();
+    const seen = () => ({
+      message: messageState(p) && messageState(p).text,
+      said: p.toasts.filter((t) => !t.gone).map((t) => t.text),
+      big: !p.q('.player-start').hidden,
+    });
+    const out = { refused: seen() };
+    await pass(p, 30500);
+    out.slow = seen();
+    h.emit('hlsFragLoaded');
+    await settle();
+    out.loaded = seen();
+    return out;
+  },
+
   /* A cast from the player hands its way how long the server keeps the stream. */
   async away_cast_lasts(p) {
     await streamPlays(p, 30);

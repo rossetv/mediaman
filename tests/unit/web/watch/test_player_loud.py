@@ -53,3 +53,12 @@ def test_a_refused_start_that_then_fails_leaves_only_the_card_that_says_so(marku
     assert out["before"] == ["Press Play to start."]
     assert out["message"] is not None
     assert (out["said"], out["big"]) == ([], False)
+
+
+def test_a_card_that_clears_itself_over_a_refused_start_gives_back_the_ask_for_play(markup):  # noqa: F811
+    out = run(markup, "refused_slow_then_data")
+    asks = {"said": ["Press Play to carry on from 1:45."], "big": True}
+    assert out["refused"] == {"message": None, **asks}
+    # The card stands alone while it shows.
+    assert out["slow"] == {"message": "This is taking too long to start.", "said": [], "big": False}
+    assert out["loaded"] == {"message": None, **asks}
