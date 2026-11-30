@@ -258,11 +258,13 @@ def _serve_art(
 
     conn = get_db()
     plex_base, plex_token, cred_err = _load_plex_credentials(conn, config.secret_key)
-    art = (
-        None
-        if cred_err is not None
-        else _fetch_plex_art(conn, rating_key, cast(str, plex_base), cast(str, plex_token), width)
-    )
+    base, token = cast(str, plex_base), cast(str, plex_token)
+    if cred_err is not None:
+        art = None
+    elif width == _ART_WIDTH:
+        art = _fetch_plex_art(conn, rating_key, base, token)
+    else:
+        art = _fetch_plex_art(conn, rating_key, base, token, width)
     if art is None:
         # An old copy beats none while Plex cannot give a new one.
         return None if stat is None else _cached_response(cached_path, stat, scope, request)

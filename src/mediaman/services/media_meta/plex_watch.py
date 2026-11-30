@@ -13,6 +13,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import date
 from typing import Any, Literal
+from urllib.parse import parse_qs, urlencode
 from xml.etree.ElementTree import Element, ParseError
 
 import defusedxml.ElementTree as ET
@@ -39,6 +40,10 @@ _IMAGE_TYPES = frozenset({"image/jpeg", "image/png", "image/webp", "image/gif"})
 _RATING_KEY_RE = re.compile(r"[0-9]{1,18}")
 # Plex image paths are plain: no query, fragment, percent-escapes or dot segments.
 _IMAGE_PATH_RE = re.compile(r"/library/[A-Za-z0-9_\-/]+")
+_PHOTO_TRANSCODE = "/photo/:/transcode"
+_PHOTO_SIZE_RE = re.compile(r"[0-9]{1,4}")
+# The safe client names the transport exception it gave up on; these mean Plex never answered.
+_CONNECT_FAILURE_SNIPPET = re.compile(r"transport error: (ConnectionError|ConnectTimeout)$")
 
 _MAX_MARKERS = 20
 _MAX_CHAPTERS = 200
@@ -65,6 +70,10 @@ class PlexNotConfigured(PlexError):
 
 class PlexUnavailable(PlexError):
     """Plex cannot be reached, answered 5xx, or sent something unreadable."""
+
+
+class PlexUnreachable(PlexUnavailable):
+    """Plex did not answer at all: the connection was refused or timed out."""
 
 
 class PlexItemNotFound(PlexError):
@@ -222,6 +231,32 @@ def _iso_date(value: str | None) -> str | None:
         return None
 
 
+def sized_image_path(thumb_path: str, width: int) -> str:
+    """The path of Plex's copy of *thumb_path* fitted to *width* and half as tall again: a 2:3
+    poster fills it, a 16:9 still keeps the width. ``PlexWatch.fetch_image`` fetches it."""
+    query = urlencode({"width": width, "height": width * 3 // 2, "url": thumb_path})
+    return f"{_PHOTO_TRANSCODE}?{query}"
+
+
+def _image_paths(path: str) -> tuple[str, str | None]:
+    """(original, sized) for an image path: a plain library path has no sized one. Raises
+    PlexItemNotFound for anything else, so no caller text reaches Plex but a library path."""
+    original, sized = path, None
+    if path.startswith(f"{_PHOTO_TRANSCODE}?"):
+        asked = parse_qs(path.removeprefix(f"{_PHOTO_TRANSCODE}?"), keep_blank_values=True)
+        if asked.keys() != {"width", "height", "url"} or any(len(v) != 1 for v in asked.values()):
+            raise PlexItemNotFound("Image not found in Plex")
+        width, height, original = asked["width"][0], asked["height"][0], asked["url"][0]
+        if not (_PHOTO_SIZE_RE.fullmatch(width) and _PHOTO_SIZE_RE.fullmatch(height)):
+            raise PlexItemNotFound("Image not found in Plex")
+        sized = (
+            f"{_PHOTO_TRANSCODE}?{urlencode({'width': width, 'height': height, 'url': original})}"
+        )
+    if not _IMAGE_PATH_RE.fullmatch(original) or "//" in original:
+        raise PlexItemNotFound("Image not found in Plex")
+    return original, sized
+
+
 def _check_key(rating_key: str) -> str:
     key = str(rating_key)
     if not _RATING_KEY_RE.fullmatch(key):
@@ -375,9 +410,13 @@ class PlexWatch:
                 exc.status_code,
                 log_snippet(exc.body_snippet.replace(self._token, "***"), 120),
             )
+            if exc.status_code == 0 and _CONNECT_FAILURE_SNIPPET.match(exc.body_snippet):
+                raise PlexUnreachable("Plex could not be reached") from None
             raise PlexUnavailable("Plex could not be reached") from None
         except requests.RequestException as exc:
             logger.warning("plex_watch.request_failed error=%s", type(exc).__name__)
+            if isinstance(exc, requests.ConnectionError):
+                raise PlexUnreachable("Plex could not be reached") from None
             raise PlexUnavailable("Plex could not be reached") from None
 
     def _xml(self, path: str) -> Element:
@@ -570,10 +609,24 @@ class PlexWatch:
         return found[:_SUBTITLES_FOUND_MAX]
 
     def fetch_image(self, thumb_path: str) -> tuple[bytes, str]:
-        """Fetch a Plex-relative image (``/library/...``); returns (bytes, content_type)."""
-        if not _IMAGE_PATH_RE.fullmatch(thumb_path) or "//" in thumb_path:
-            raise PlexItemNotFound("Image not found in Plex")
-        resp = self._get(thumb_path, max_bytes=_IMAGE_MAX_BYTES)
+        """Fetch a Plex-relative image (``/library/...``), or the sized copy a path from
+        ``sized_image_path`` names; returns (bytes, content_type).
+
+        A sized copy Plex's transcoder cannot give, an error or an original over the body cap,
+        is fetched as the original instead, unless Plex did not answer at all.
+        """
+        original, sized = _image_paths(thumb_path)
+        if sized is not None:
+            try:
+                return self._image(sized)
+            except PlexUnreachable:
+                raise
+            except PlexError:
+                pass
+        return self._image(original)
+
+    def _image(self, path: str) -> tuple[bytes, str]:
+        resp = self._get(path, max_bytes=_IMAGE_MAX_BYTES)
         try:
             content_type = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
             return resp.content, content_type if content_type in _IMAGE_TYPES else "image/jpeg"
