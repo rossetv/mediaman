@@ -115,6 +115,8 @@ async function open(world, { player = false, playOn = true, sdk = 'good', chrome
       if (tv.answers === 'never') return new Promise(() => {});
       if (!tv.answers) return Promise.reject('load_media_failed');
       const m = new Media(tv, request);
+      // The receiver lists the tracks a master playlist's groups hold as its own.
+      if (tv.listed && /master\.m3u8$/.test(request.media.contentId)) m.media = Object.assign({}, m.media, { tracks: tv.listed });
       if (tv.forgetful) m.media = Object.assign({}, m.media, { customData: undefined });
       tv.media.forEach((old) => old.say('IDLE', { idleReason: 'INTERRUPTED' }));
       tv.media = [m];
@@ -1511,6 +1513,47 @@ const scenarios = {
     w.tv.refuses = true;
     out.refused = await step({ subtitle: '33' });
     return out;
+  },
+  // Subtitles read in windows come with the stream's master playlist, as a group the TV lists.
+  async groupTracks() {
+    const run = async (listed) => {
+      const w = world();
+      const page = await casting(w);
+      page.play.keep({ quality: 'best', subtitle: '31', given: { subtitle: '31' }, next: null });
+      page.play.leave();
+      await w.clock.advance(10000);
+      const ticket = (n) => '/api/cast/ticket' + n + '/';
+      let n = 1;
+      page.replies['/api/cast/stream'] = (body) => {
+        n += 1;
+        return Promise.resolve({
+          stream_id: 'st' + n, url: ticket(n) + 'index.m3u8', master_url: ticket(n) + 'master.m3u8', duration_s: 2000,
+          quality: body.quality, subtitle: body.subtitle, subtitle_burned: !body.text_tracks,
+          subtitle_vtt: body.text_tracks ? ticket(n) + 'subtitles/' + body.subtitle + '.vtt' : null,
+          text_subtitles: body.text_tracks ? ['35', '36'] : [], text_subtitles_windowed: body.text_tracks ? ['35'] : [],
+          subtitle_tracks: [{ id: '35', label: 'English' }, { id: '36', label: 'Polski (SRT)' }], markers: [], chapters: [],
+        });
+      };
+      w.tv.listed = listed && ((url) => [7, 8].map((id, i) => ({ trackId: id, type: 'TEXT', trackContentId: url + 'subtitles/' + ['35', '36'][i] + '.m3u8' })));
+      const step = async (change) => {
+        page.posts.length = 0;
+        w.tv.calls.length = 0;
+        const loads = w.tv.loads.length;
+        if (listed) w.tv.listed = w.tv.listed.call ? w.tv.listed('https://media.example' + ticket(n + 1)) : w.tv.listed;
+        const answer = await refused(page.sender.start(change));
+        await settle();
+        if (w.tv.media[0] && w.tv.loads.length > loads) w.tv.media[0].say('PLAYING');
+        await settle();
+        return {
+          answer, asked: page.posts.filter(([url]) => url === '/api/cast/stream').map(([, b]) => [b.subtitle, b.text_tracks]),
+          loads: w.tv.loads.slice(loads).map((l) => [l.url, (l.tracks || []).length]),
+          stopped: page.posts.filter(([url]) => /\/stop$/.test(url)).map(([url]) => url.split('/')[4]),
+          calls: w.tv.calls.slice(), shown: page.sender.now().subtitle_id, state: page.sender.now().state,
+        };
+      };
+      return { on: await step({ subtitle: '35' }), other: await step({ subtitle: '36' }), off: await step({ subtitle: 'off' }) };
+    };
+    return { listed: await run(true), unlisted: await run(false) };
   },
   // A refused change whose old stream is opened again, and what the person does meanwhile.
   async reopening() {

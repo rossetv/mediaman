@@ -573,8 +573,11 @@
     var info = ms.media || {};
     /* A receiver that is not Google's own may not give back what it was sent beside the address. */
     return !!info.customData && info.customData.stream === stream.stream_id ||
-      !!stream.url && info.contentId === stream.url;
+      !!stream.url && (info.contentId === stream.url || info.contentId === masterOf(stream.url));
   }
+
+  /* The stream with its text subtitles as a group, beside its own address. */
+  function masterOf(url) { return new URL('master.m3u8', url).href; }
 
   /* What the TV has named so far: nothing, where it has not spoken. */
   function mediaOn(session) { return session.getSessionObj().media || []; }
@@ -624,7 +627,9 @@
     noteKept(p);
 
     var cast = global.chrome.cast.media;
-    var info = new cast.MediaInfo(p.stream.url, HLS);
+    /* A subtitle read in windows is whole only in the master playlist's group. */
+    var group = (stream.text_subtitles_windowed || []).length > 0;
+    var info = new cast.MediaInfo(group ? masterOf(p.stream.url) : p.stream.url, HLS);
     info.streamType = cast.StreamType.BUFFERED;
     if (p.duration) info.duration = p.duration;
     info.metadata = metadataOf(p.title, p.stream.url);
@@ -632,7 +637,7 @@
     var request = new cast.LoadRequest(info);
     request.currentTime = p.place;
     request.autoplay = !p.paused;
-    textTracks(p, stream, info, request);
+    if (!group) textTracks(p, stream, info, request);
 
     return new Promise(function (resolve, reject) {
       var timer = setTimeout(failed, LOAD_WAIT_MS);
@@ -646,6 +651,11 @@
         var ms = mediaOf(p.session, p.stream);
         if (!ms) { failed(); return; }
         p.attach(ms);
+        if (group && stream.subtitle_vtt) {
+          var shown = trackOf(p, stream.subtitle);
+          if (shown === null) { burnedIn(p, stream).then(resolve, reject); return; }
+          ms.editTracksInfo(new cast.EditTracksInfoRequest([shown]), function () {}, function () {});
+        }
         p.ready = 1;
         p.emit('loadedmetadata', 'durationchange');
         p.update();
@@ -678,16 +688,35 @@
 
   function subtitleUrl(p, id) { return new URL('subtitles/' + id + '.vtt', p.stream.url).href; }
 
+  /* The id of the TV's track that shows subtitle `id`: one given beside the stream, or one of
+     its master playlist's group; null where the TV lists none. */
+  function trackOf(p, id) {
+    var urls = [subtitleUrl(p, id), new URL('subtitles/' + id + '.m3u8', p.stream.url).href];
+    var tracks = safely(function () { return p.ms.media.tracks || []; }, []);
+    var track = tracks.filter(function (t) {
+      return urls.indexOf(safely(function () { return new URL(t.trackContentId, p.stream.url).href; }, '')) !== -1;
+    })[0];
+    return track ? track.trackId : null;
+  }
+
+  /* A TV that lists none of the group's tracks has the subtitle drawn into the picture instead. */
+  function burnedIn(p, stream) {
+    var old = p.stream.stream_id;
+    return openStream(p.title.rating_key, stream.quality || 'auto', stream.subtitle, stream.audio, true).then(function (data) {
+      stopOnServer(old);
+      return load(p, Object.assign({}, stream, {
+        stream_id: data.stream_id, url: data.url, expires_in_s: data.expires_in_s, position_s: p.at(),
+        text_subtitles: data.text_subtitles, text_subtitles_windowed: data.text_subtitles_windowed,
+        subtitle_vtt: data.subtitle_vtt,
+      }));
+    });
+  }
+
   /* The ids of the TV's tracks that show `subtitle` ("off" for none) as the stream plays on, or
      null where only another stream can: one burned into the picture, or not given as a track. */
   function tracksFor(p, subtitle) {
     var given = p.keep && p.keep.given || {};
-    var tracks = safely(function () { return p.ms.media.tracks || []; }, []);
-    function idOf(id) {
-      var url = subtitleUrl(p, id);
-      var track = tracks.filter(function (t) { return t.trackContentId === url; })[0];
-      return track ? track.trackId : null;
-    }
+    function idOf(id) { return trackOf(p, id); }
     if (given.subtitle && idOf(given.subtitle) === null) return null;
     if (subtitle === 'off') return [];
     var id = subtitle ? idOf(subtitle) : null;
@@ -1212,8 +1241,9 @@
     });
   }
 
-  function openStream(key, quality, subtitle, audio) {
-    var ask = { rating_key: key, quality: quality, page: me, asked_s: 0, text_tracks: true };
+  /* `burn` draws the subtitle into the picture, for a TV that cannot show it as a track. */
+  function openStream(key, quality, subtitle, audio, burn) {
+    var ask = { rating_key: key, quality: quality, page: me, asked_s: 0, text_tracks: !burn };
     if (subtitle) ask.subtitle = subtitle;
     if (audio) ask.audio = audio;
     return limited(START_WAIT_MS, function (signal) {
@@ -1306,9 +1336,12 @@
       paused: about ? false : p.paused,
       title: about ? about.title : p.title,
       text_subtitles: data.text_subtitles,
+      text_subtitles_windowed: data.text_subtitles_windowed,
       subtitle: data.subtitle,
       subtitle_vtt: data.subtitle_vtt,
       subtitle_tracks: data.subtitle_tracks,
+      quality: asked.quality,
+      audio: asked.audio,
     }).then(function () {
       p.cut = false;
       p.mine = true;
