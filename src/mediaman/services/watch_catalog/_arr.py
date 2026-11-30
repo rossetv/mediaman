@@ -32,6 +32,7 @@ from mediaman.services.arr.seasons import (
 )
 from mediaman.services.arr.state import (
     ACTION_DOWNLOADING,
+    ACTION_NEEDS_ATTENTION,
     ACTION_QUEUED,
     ArrCaches,
     RadarrCaches,
@@ -88,15 +89,20 @@ class ArrView:
 
     def state(self, kind: str, tmdb_id: int) -> tuple[str | None, int | None]:
         """(download state, percent done) of a TMDB title; the percent only while queued or
-        downloading."""
+        downloading. One in the queue that Radarr or Sonarr will not bring in without a person
+        needs attention, as the downloads page says, not downloading."""
         media_type = "movie" if kind == "movie" else "tv"
         state = compute_download_state(media_type, tmdb_id, self.caches)
         if state not in (ACTION_QUEUED, ACTION_DOWNLOADING):
             return state, None
         if media_type == "movie":
             progress = self.caches.get("radarr_queue_progress", {})
+            held = self.caches.get("radarr_queue_attention", set())
         else:
             progress = self.caches.get("sonarr_queue_progress", {})
+            held = self.caches.get("sonarr_queue_attention", set())
+        if state == ACTION_DOWNLOADING and tmdb_id in held:
+            return ACTION_NEEDS_ATTENTION, None
         return state, progress.get(tmdb_id, 0)
 
     def sonarr_tracked(self, tmdb_id: int) -> bool:
