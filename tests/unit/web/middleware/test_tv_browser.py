@@ -62,6 +62,7 @@ HISENSE_PHONE = (
     "Mozilla/5.0 (Linux; Android 10; Hisense Infinity H50) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
 )
+HISENSE_PHONE_MIXED_CASE = HISENSE_PHONE.replace("Hisense", "HISENSE").replace("Mobile", "MOBILE")
 HISENSE_VIDAA = (
     "Mozilla/5.0 (Linux; Hisense; VIDAA 5.0) AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/94.0.4606.128 Safari/537.36"
@@ -147,6 +148,7 @@ def test_a_tv_at_the_front_door_goes_to_tv(client, agent, path):
         ANDROID_PHONE,
         ANDROID_PHONE_AFT,
         HISENSE_PHONE,
+        HISENSE_PHONE_MIXED_CASE,
         HISENSE_TABLET,
         FIREFOX_ANDROID_PHONE,
         FIREFOX_ANDROID_TABLET,
