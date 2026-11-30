@@ -223,10 +223,16 @@
   }
 
   /* A path through each run; an area closes down to *base*. A line's run of one point is a
-     small ring its stroke fills in, a solid dot, and has no area. */
+     ring with a smaller one inside it, which even the thinnest stroke fills in to a solid
+     dot, and has no area. */
   function pathOf(runs, x, y, base) {
     return runs.map(function (run) {
-      if (run.length === 1) return base ? '' : 'M' + (x(run[0]) - 1).toFixed(1) + ' ' + y(run[0]) + 'a1 1 0 1 0 2 0a1 1 0 1 0 -2 0';
+      if (run.length === 1) {
+        if (base) return '';
+        var at = Number(x(run[0]));
+        return 'M' + (at - 1).toFixed(1) + ' ' + y(run[0]) + 'a1 1 0 1 0 2 0a1 1 0 1 0 -2 0' +
+          'M' + (at - 0.5).toFixed(1) + ' ' + y(run[0]) + 'a.5 .5 0 1 0 1 0a.5 .5 0 1 0 -1 0';
+      }
       var d = 'M' + run.map(function (p) { return x(p) + ' ' + y(p); }).join('L');
       if (!base) return d;
       for (var k = run.length - 1; k >= 0; k--) d += 'L' + x(run[k]) + ' ' + base(run[k]);
@@ -456,6 +462,7 @@
     this.moves.forEach(function (a) { if (a && a.cancel) a.cancel(); });
     this.moves = [];
     this.run = null;
+    this.shift = 0;
   };
 
   /* Slide the window on to *end* over the time to the next answer; with less motion it steps. */
@@ -465,7 +472,6 @@
     this.stop();
     this.end = end;
     this.place();
-    this.shift = 0;
     if (reduce() || !this.slide.animate) return;
     var shift = (end - from) * this.k;
     this.shift = shift;
@@ -494,6 +500,8 @@
       if (this.tickAt[at]) continue;
       var s = el('span', 'act-x__t', tickText(at, step, m.span));
       s.style.left = ((at - this.anchor) * k).toFixed(1) + 'px';
+      // Measuring gives it a first look; with its fade on, one born outside would fade out from full.
+      s.style.transition = 'none';
       this.track.append(s);
       this.tickAt[at] = s;
       made.push(s);
@@ -512,6 +520,8 @@
       var x = (key - anchor) * k + off;
       n.classList.toggle('is-out', x - n._w / 2 < 0 || x + shift + n._w / 2 > w);
     });
+    // Each new label's look is settled before its fade is put back, so it never fades from full.
+    made.forEach(function (n) { void getComputedStyle(n).opacity; n.style.transition = ''; });
   };
 
   /* The points inside the window. */
@@ -1386,6 +1396,9 @@
       allCharts().forEach(function (ch) {
         ch.box.classList.add('is-broken');
         ch.note('Can’t show this graph · trying again');
+        // What a screen reader hears is put right by the next paint that works.
+        var named = ch.box.closest('.act-grow') || ch.box;
+        named.setAttribute('aria-label', named._label + ', ' + period.note + '. Can’t show this graph. Trying again.' + (named === ch.box ? '' : ' Show larger'));
       });
     }
   }
@@ -1396,6 +1409,14 @@
     signedOff = true;
     failed = true;
     paintFoot();
+    if (!data) {
+      // With nothing drawn yet, the skeleton would wait for an answer that never comes.
+      pane.textContent = '';
+      var s = el('div', 'space-say');
+      s.setAttribute('role', 'status');
+      pane.append(add(s, el('b', '', 'Signed out'), el('span', '', 'Sign in again to see it live.')));
+      built = false;
+    }
     return true;
   }
 
@@ -1562,6 +1583,7 @@
     var chart = new Chart(name + '-big', from.kind, { tip: from.opts.tip, said: say, big: true });
     chart.box.tabIndex = 0;
     chart.box.setAttribute('role', 'img');
+    chart.box._label = spec.title;
     var plot = el('div', 'act-big__plot');
     var yAxis = el('div', 'act-big__y');
     yAxis.setAttribute('aria-hidden', 'true');

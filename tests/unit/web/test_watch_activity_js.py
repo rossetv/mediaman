@@ -74,11 +74,11 @@ def test_with_reduced_motion_numbers_change_at_once_and_nothing_slides_in():
     assert out == {"arriving": False, "frames": 0, "down": "300\u00a0MB/s"}
 
 
-def test_with_motion_numbers_count_and_the_sections_come_in():
+def test_with_motion_a_new_figure_rolls_in_and_the_sections_come_in():
     out = _run("motion")
     assert out["arriving"] is True
     assert out["frames"] > 0
-    assert out["down"] == "300\u00a0MB/s"  # where the count ends
+    assert out["down"] == "300\u00a0MB/s"  # the new figure, written once
 
 
 def test_a_graph_breaks_between_the_readings_either_side_of_a_gap_and_stays_as_drawn():
@@ -118,11 +118,6 @@ def test_a_24_hour_tooltip_says_the_day_of_a_point_that_is_not_today():
     out = _run("day")
     assert out["before"] == "Fri 27 Nov, 12:43"  # reading 3, in en-GB and UTC
     assert out["today"] == "12:00"
-
-
-def test_a_frame_that_began_before_the_count_shows_no_value_beyond_either_end():
-    shown = _run("early")
-    assert set(shown) <= {"100 MB/s", "300 MB/s"}
 
 
 def test_with_the_servers_size_set_memory_is_in_gb_and_free_and_the_rest_add_up():
@@ -299,6 +294,28 @@ def test_the_times_under_a_graph_fall_on_round_boundaries_and_slide_with_it():
     assert out["1hShown"] == ["11:15", "11:30", "11:45"]
 
 
+def test_a_new_time_label_is_measured_with_its_fade_off_so_one_outside_never_flashes():
+    out = _run("labelFirstLook")
+    assert out["measured"] and set(out["measured"]) == {"none"}
+    assert out["after"] == [""]  # the fade is back once it is laid out
+
+
+def test_a_label_is_shown_only_once_it_is_whole_from_where_the_slide_starts_to_its_end():
+    out = _run("cutLabel")
+    # 12:00:00 ends answer 3's slide whole, at 270 px, but starts it 10 px further right, cut.
+    assert out["shown"] == [False, False, False, True]
+    # Drawn anew at 200 px wide, the slide before it no longer counts.
+    assert out["wider"] is True
+
+
+def test_the_same_answer_drawn_again_after_a_long_jump_keeps_the_newest_reading_at_the_edge():
+    assert _run("sameEnd") == {"slid": 300, "again": 300}
+
+
+def test_a_grown_graph_s_name_for_a_screen_reader_starts_its_sentence_with_a_capital():
+    assert ", the last minute. Now 50%" in _run("bigSaid")
+
+
 def test_a_bucket_still_filling_is_never_drawn_and_appears_once_at_its_final_value():
     out = _read("partial")
     assert (out["first"], out["then"]) == (100, 101)
@@ -309,8 +326,10 @@ def test_a_bucket_still_filling_is_never_drawn_and_appears_once_at_its_final_val
 
 def test_a_reading_with_none_beside_it_is_drawn_as_a_dot_you_can_see():
     line = _run("lone")["line"]
-    assert line.startswith("M") and line.count("a") == 2  # a ring of two arcs, not a speck
-    assert "a1 1 0 1 0 2 0" in line  # small enough that its stroke fills it in
+    radii = sorted(float(r) for r in re.findall(r"a([\d.]+) ", line))
+    assert radii[-1] == 1  # a ring 1 px out, not a speck
+    # One within half the thinnest 1.5 px stroke as well, so the dot has no hollow centre.
+    assert radii[0] <= 0.75
 
 
 def test_a_period_s_first_graph_is_drawn_at_its_own_scale_with_one_fade_and_no_stretch():
@@ -354,6 +373,9 @@ def test_a_paint_that_throws_shows_the_graphs_broken_logs_once_and_the_asking_go
     )
     assert all(c == {"broken": False, "note": None} for c in out["mended"])
     assert out["down"] == "300 MB/s"
+    # A screen reader hears it too, and the graph's summary is back once it mends.
+    assert all("Can’t show this graph" in said for said in out["brokenSaid"])
+    assert all("Can’t" not in said and " now " in said.lower() for said in out["mendedSaid"])
 
 
 def test_a_401_handed_back_stops_the_asking_and_says_signed_out_not_unreachable():
@@ -361,6 +383,21 @@ def test_a_401_handed_back_stops_the_asking_and_says_signed_out_not_unreachable(
     assert (out["asked"], out["waiting"]) == (0, 0)
     assert out["foot"] == "Signed out · sign in again to see it live"
     assert out["graph"] is True  # what was drawn stays; no failure screen over it
+
+
+def test_a_401_before_anything_has_come_takes_the_skeleton_down_and_says_signed_out():
+    out = _run("signedOutFirst")
+    assert out["skeleton"] is False
+    assert out["say"].startswith("Signed out")
+    assert out["foot"] == "Signed out · sign in again to see it live"
+
+
+def test_the_asking_goes_on_after_a_fetch_that_fails_before_the_first_answer_and_after():
+    out = _run("askingGoesOn")
+    assert out["before"] == {"asked": 2, "say": "Activity could not be loaded"}
+    assert out["drawn"] is True
+    assert out["after"] == 3  # the answer that mends it, then two more that fail
+    assert out["foot"] == "Can’t reach mediaman · trying again"
 
 
 def test_a_new_figure_is_written_once_and_rolls_in_from_the_side_it_moved_from():
