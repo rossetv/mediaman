@@ -19,6 +19,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, replace
 from functools import partial
 from typing import Annotated, Any
+from xml.etree.ElementTree import Element
 
 from fastapi import APIRouter, Cookie, Depends, Query, Request
 from fastapi.routing import APIRoute
@@ -29,7 +30,7 @@ from starlette.responses import Response
 from mediaman.core.time import now_utc, parse_iso_strict_utc
 from mediaman.db import get_db
 from mediaman.services.cast.tickets import TICKET_SECONDS, Recipe, Ticket, get_ticket_store
-from mediaman.services.cast.tracks import Pick, is_text
+from mediaman.services.cast.tracks import Pick, Track, is_text
 from mediaman.services.media_meta import subtitle_files
 from mediaman.services.media_meta.plex_quality import (
     ORIGINAL,
@@ -115,6 +116,9 @@ class _CastRequest(_StartRequest):
     #: else their defaults.
     audio: str | None = Field(default=None, pattern=r"^[0-9]{1,18}$")
     subtitle: str | None = Field(default=None, pattern=r"^(off|[0-9]{1,18})$")
+    #: The sender gives the TV a text subtitle as a track of its own, which the receiver reads
+    #: whole: one held whole is left out of the picture.
+    text_tracks: bool = False
 
 
 @router.post("/api/cast/stream")
@@ -185,6 +189,8 @@ def _start(
             info = _progress_info(item)
             # Kept on the server for the subtitle route: where each one the TV draws is read.
             drawable = subtitle_files.sources(node, subtitles) if draws else {}
+            if decodes is None and body.text_tracks:
+                drawable = _held_whole(node, subtitles)
             info["text_subtitles"] = drawable
             if pick.subtitle in drawable:
                 pick = replace(pick, drawn=True)
@@ -265,10 +271,17 @@ def _start(
         except PlexError as exc:
             return plex_failure(exc)
         store = get_ticket_store()
-        # A person's Cast is started again after a restart, its subtitle burned in as a Cast draws
-        # none; a paired TV starts its own again.
+        # A person's Cast is started again after a restart with the subtitle it burned in, as the
+        # TV keeps the ones it was given as tracks; a paired TV starts its own again.
         recipe = (
-            Recipe(body.rating_key, quality, started.audio, started.subtitle) if check else None
+            Recipe(
+                body.rating_key,
+                quality,
+                started.audio,
+                started.subtitle if started.burn else None,
+            )
+            if check
+            else None
         )
         try:
             token = store.issue(stream_id, username, session_hash, live=stream_lives, recipe=recipe)
@@ -333,6 +346,12 @@ def _start(
     finally:
         if previous is not None:
             previous.cancel()
+
+
+def _held_whole(node: Element, subtitles: list[Track]) -> dict[str, dict[str, object]]:
+    """Where each text subtitle that the route gives whole in one answer is read."""
+    found = subtitle_files.sources(node, subtitles)
+    return {track: source for track, source in found.items() if _window_of(source) is None}
 
 
 # A hanging Plex holds these workers; more asks queue behind them instead of each starting a thread.
@@ -542,6 +561,10 @@ def _start_again(request: Request, user: str, recipe: Recipe) -> str | None:
         return None
     chosen = Pick(recipe.audio, recipe.subtitle)
     level = track_choices.reduces_loud(conn, user)
+    info = _progress_info(item)
+    # The TV may still ask for a subtitle it was given as a track before the restart.
+    node, _, subtitles = title_tracks(conn, plex, recipe.rating_key)
+    info["text_subtitles"] = _held_whole(node, subtitles)
     # Asked for before any page, so that a page that plays the title meanwhile keeps it.
     try:
         return manager.start(
@@ -549,7 +572,7 @@ def _start_again(request: Request, user: str, recipe: Recipe) -> str | None:
             recipe.rating_key,
             recipe.quality,
             chosen.burn,
-            _progress_info(item),
+            info,
             tv=TvTracks(audio=chosen.audio, subtitle=chosen.subtitle),
             page="",
             asked_ago=math.inf,
@@ -564,7 +587,7 @@ def _start_again(request: Request, user: str, recipe: Recipe) -> str | None:
             recipe.rating_key,
             recipe.quality,
             False,
-            _progress_info(item),
+            info,
             tv=TvTracks(),
             page="",
             asked_ago=math.inf,

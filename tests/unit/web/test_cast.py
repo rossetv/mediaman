@@ -75,6 +75,13 @@ ITEM = """<MediaContainer librarySectionID="{section}"><Video type="movie" ratin
 <Chapter tag="The shore" startTimeOffset="3000000" endTimeOffset="6000000"/>
 </Video></MediaContainer>"""
 
+# A subtitle file beside the video, which Plex gives whole.
+BESIDE = (
+    '<Stream id="33" streamType="3" codec="srt" key="/library/streams/33" languageCode="eng"'
+    ' displayTitle="English (SRT External)"/>'
+)
+SIDECAR = b"1\r\n00:00:02,499 --> 00:00:06,416\r\nSigns.\r\n\r\n"
+
 
 class FakeResponse:
     def __init__(self, status: int, body: bytes = b"") -> None:
@@ -124,6 +131,8 @@ class FakePlex:
             )
         if path.endswith("/base/index.m3u8"):
             return FakeResponse(500 if self.reads_fail else 200, self.playlist.encode())
+        if path.startswith("/library/streams/"):
+            return FakeResponse(200, SIDECAR)
         if path.endswith(".ts") and "/base/" in path:
             return FakeResponse(500 if self.reads_fail else 200, b"video bytes")
         return FakeResponse(200, b"<MediaContainer/>")
@@ -1950,3 +1959,60 @@ def test_a_cast_that_lost_its_stream_as_it_started_again_is_forgotten(
     )
     assert read == [404]
     assert _kept_rows(conn) == 0
+
+
+@pytest.fixture
+def beside(monkeypatch):
+    monkeypatch.setitem(globals(), "ITEM", ITEM.replace("</Part>", f"{BESIDE}</Part>"))
+
+
+def test_a_cast_that_takes_text_tracks_has_a_subtitle_beside_the_video_left_out_of_the_picture(
+    alice, plex, beside
+):
+    started = _cast(alice, subtitle="33", text_tracks=True)
+
+    decided = plex.decision()
+    assert decided["subtitles"] == "none" and "subtitleStreamID" not in decided
+    assert (started["subtitle"], started["subtitle_burned"], started["text_subtitles"]) == (
+        "33",
+        False,
+        ["33"],
+    )
+    assert started["subtitle_vtt"] == started["url"].replace("index.m3u8", "subtitles/33.vtt")
+
+
+@pytest.mark.parametrize(("subtitle", "text_tracks"), [("31", True), ("33", False)])
+def test_a_subtitle_inside_the_video_or_one_for_a_cast_without_text_tracks_is_burned_in(
+    alice, plex, beside, subtitle, text_tracks
+):
+    started = _cast(alice, subtitle=subtitle, text_tracks=text_tracks)
+
+    decided = plex.decision()
+    assert (decided["subtitles"], decided["subtitleStreamID"]) == ("burn", subtitle)
+    assert (started["subtitle_burned"], started["subtitle_vtt"]) == (True, None)
+
+
+def test_the_chromecast_reads_the_whole_subtitle_with_its_ticket_from_any_origin(alice, tv, beside):
+    vtt = _cast(alice, subtitle="33", text_tracks=True)["subtitle_vtt"]
+
+    resp = tv.get(vtt)
+    preflight = tv.options(vtt)
+
+    assert resp.status_code == 200, resp.text
+    assert resp.headers["content-type"].startswith("text/vtt")
+    assert "00:00:02.499 --> 00:00:06.416" in resp.text and TOKEN not in resp.text
+    assert resp.headers["access-control-allow-origin"] == "*"
+    assert preflight.status_code == 204
+    assert preflight.headers["access-control-allow-origin"] == "*"
+
+
+def test_a_cast_whose_subtitle_is_a_track_goes_on_after_a_restart_with_it_unburned_and_readable(
+    alice, tv, clock, kept, monkeypatch, beside
+):
+    started = _cast(alice, subtitle="33", text_tracks=True)
+    again = _restart(monkeypatch, clock)
+
+    assert tv.get(started["url"]).status_code == 200
+    decided = next(p for path, p in again.calls if path == f"{TRANSCODE}/decision")
+    assert decided["subtitles"] == "none" and "subtitleStreamID" not in decided
+    assert tv.get(started["subtitle_vtt"]).status_code == 200

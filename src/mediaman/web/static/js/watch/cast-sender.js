@@ -13,7 +13,8 @@
  *   MM.castSender.stop()       a promise of {position_s, saved}
  *   MM.castSender.holds(key)   whether this browser plays the title on a TV
  *
- * The TV gets the address of one stream, with a ticket in it, and no session. That address is never
+ * The TV gets the address of one stream, with a ticket in it, and no session; the ticket reads the
+ * stream's text subtitles too, given to the TV as tracks it shows or hides as it plays. That address is never
  * stored here: a page that comes later reads it from the TV. What is stored is bound to the account
  * that is signed in, and is not there for another.
  *
@@ -631,6 +632,7 @@
     var request = new cast.LoadRequest(info);
     request.currentTime = p.place;
     request.autoplay = !p.paused;
+    textTracks(p, stream, info, request);
 
     return new Promise(function (resolve, reject) {
       var timer = setTimeout(failed, LOAD_WAIT_MS);
@@ -650,6 +652,65 @@
         changed();
         resolve();
       }, failed);
+    });
+  }
+
+  /* The text subtitles the server leaves out of the picture go to the TV as tracks of their own,
+     read by the stream's ticket, so that one is turned on or off there as the stream plays on. */
+  function textTracks(p, stream, info, request) {
+    var ids = stream.text_subtitles || [];
+    if (!ids.length) return;
+    var cast = global.chrome.cast.media;
+    var named = {};
+    (stream.subtitle_tracks || []).forEach(function (t) { named[t.id] = t; });
+    info.tracks = ids.map(function (id, i) {
+      var track = new cast.Track(i + 1, cast.TrackType.TEXT);
+      track.trackContentId = subtitleUrl(p, id);
+      track.trackContentType = 'text/vtt';
+      track.subtype = cast.TextTrackType.SUBTITLES;
+      track.name = named[id] ? named[id].label : '';
+      if (named[id] && named[id].language) track.language = named[id].language;
+      return track;
+    });
+    var shown = stream.subtitle_vtt ? ids.indexOf(stream.subtitle) : -1;
+    request.activeTrackIds = shown === -1 ? [] : [shown + 1];
+  }
+
+  function subtitleUrl(p, id) { return new URL('subtitles/' + id + '.vtt', p.stream.url).href; }
+
+  /* The ids of the TV's tracks that show `subtitle` ("off" for none) as the stream plays on, or
+     null where only another stream can: one burned into the picture, or not given as a track. */
+  function tracksFor(p, subtitle) {
+    var given = p.keep && p.keep.given || {};
+    var tracks = safely(function () { return p.ms.media.tracks || []; }, []);
+    function idOf(id) {
+      var url = subtitleUrl(p, id);
+      var track = tracks.filter(function (t) { return t.trackContentId === url; })[0];
+      return track ? track.trackId : null;
+    }
+    if (given.subtitle && idOf(given.subtitle) === null) return null;
+    if (subtitle === 'off') return [];
+    var id = subtitle ? idOf(subtitle) : null;
+    return id === null ? null : [id];
+  }
+
+  function showSubtitle(p, subtitle, ids) {
+    var ms = p.ms;
+    return new Promise(function (resolve, reject) {
+      var over = within(function (ok) {
+        if (!ok) { reject(refusal('failed', NOT_TAKEN)); return; }
+        if (p.done || ms !== p.ms) { reject(refusal('superseded')); return; }
+        var keep = p.keep || {};
+        p.keep = Object.assign({}, keep, {
+          subtitle: subtitle,
+          given: Object.assign({}, keep.given, { subtitle: subtitle === 'off' ? null : subtitle }),
+        });
+        note(p);
+        noteKept(p);
+        changed();
+        resolve();
+      });
+      ms.editTracksInfo(new global.chrome.cast.media.EditTracksInfoRequest(ids), function () { over(true); }, function () { over(false); });
     });
   }
 
@@ -1152,7 +1213,7 @@
   }
 
   function openStream(key, quality, subtitle, audio) {
-    var ask = { rating_key: key, quality: quality, page: me, asked_s: 0 };
+    var ask = { rating_key: key, quality: quality, page: me, asked_s: 0, text_tracks: true };
     if (subtitle) ask.subtitle = subtitle;
     if (audio) ask.audio = audio;
     return limited(START_WAIT_MS, function (signal) {
@@ -1168,6 +1229,9 @@
     var keep = p.keep || {};
     var step = change.next ? keep.next : change.previous ? keep.previous : null;
     if (p.lost !== null || (change.next || change.previous ? !step : !!p.wait)) return Promise.reject(refusal('failed', NOT_TAKEN));
+    var onlySubtitle = Object.keys(change).every(function (k) { return k === 'subtitle'; });
+    var ids = onlySubtitle && p.ms && !p.changing ? tracksFor(p, change.subtitle) : null;
+    if (ids) return showSubtitle(p, change.subtitle, ids);
     var asked = {
       quality: change.quality || keep.quality || 'auto',
       /* A subtitle of null asks for the person's own choice, kept on the server. */
@@ -1241,6 +1305,10 @@
       duration_s: data.duration_s,
       paused: about ? false : p.paused,
       title: about ? about.title : p.title,
+      text_subtitles: data.text_subtitles,
+      subtitle: data.subtitle,
+      subtitle_vtt: data.subtitle_vtt,
+      subtitle_tracks: data.subtitle_tracks,
     }).then(function () {
       p.cut = false;
       p.mine = true;
