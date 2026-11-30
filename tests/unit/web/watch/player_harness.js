@@ -6157,9 +6157,22 @@ const scenarios = {
     await pickRow(p, 'tv-5');
     await settle();
     p.elsewhere.tv = () => Promise.resolve({ tv: Object.assign({}, LIVING, { last: { reason: 'stopped', rating_key: '501', position_s: 88 } }) });
-    const said = p.win.MM.tvStopped ? p.win.MM.tvStopped(5) : null;
+    // What the remote's Undo does: the TV plays it again from its place.
+    let sentBack = 0;
+    const playing = Object.assign({}, LIVING, { play: { play_id: 'p2', rating_key: '501', state: 'playing', position_s: 88 } });
+    const back = () => { sentBack += 1; p.elsewhere.tv = () => Promise.resolve({ tv: playing }); return Promise.resolve(playing); };
+    const said = p.win.MM.tvStopped ? p.win.MM.tvStopped(5, back) : null;
     await settle();
-    return { said, notes: p.toasts.filter((t) => !t.gone).map((t) => t.text), other: p.win.MM.tvStopped ? p.win.MM.tvStopped(6) : null };
+    const live = () => p.toasts.filter((t) => !t.gone);
+    const out = { said, notes: live().map((t) => t.text), undo: live().map((t) => (t.action ? t.action.label : null)), other: p.win.MM.tvStopped ? p.win.MM.tvStopped(6) : null };
+    const offered = live().filter((t) => t.action)[0];
+    if (offered) {
+      offered.gone = true;
+      offered.action.onClick();
+      await settle();
+    }
+    out.undone = { sentBack, away: awayState(p).away, notes: live().map((t) => t.text) };
+    return out;
   },
 
   /* Stopped on the TV by its own remote, unpaired, or lost. */

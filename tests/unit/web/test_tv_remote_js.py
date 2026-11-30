@@ -1452,4 +1452,16 @@ def test_a_failed_save_of_reduce_loud_ends_the_starting_and_goes_back_with_one_m
 
 def test_a_stop_the_page_s_player_says_itself_is_not_said_twice() -> None:
     out = _run("stopSaidByPage")
-    assert out == {"toasts": [], "heard": [7], "open": False}
+    assert (out["toasts"], out["heard"], out["open"]) == ([], [7], False)
+    # The page's note is given the Undo, which plays it on the TV again where it stopped.
+    assert out["undo"] == "function"
+    assert out["again"] == [
+        {
+            "rating_key": "9001",
+            "position_s": 1200,
+            "quality": "auto",
+            "autoplay": True,
+            "after": "p1",
+        }
+    ]
+    assert out["told"] == 7

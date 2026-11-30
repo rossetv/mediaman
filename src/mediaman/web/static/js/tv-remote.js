@@ -326,8 +326,8 @@
   }
   // `whose` names the person a film of someone else's was started by.
   /* The page's player hears of its TV's stop at once, and says it itself while it asks for a
-     press of Play (MM.tvStopped, true then): one note, not two. */
-  function saidByPage(id) { return !!global.MM.tvStopped && global.MM.tvStopped(id) === true; }
+     press of Play (MM.tvStopped, true then): one note, not two, which offers *back*, the Undo. */
+  function saidByPage(id, back) { return !!global.MM.tvStopped && global.MM.tvStopped(id, back || null) === true; }
 
   function place_kept(before, last, whose) {
     var place = whose ? ' ' + whose + '’s place' : ' Your place';
@@ -945,12 +945,14 @@
     var body = playBody(was.p, was.key, was.at);
     if (over) body.over = over;
     if (after) body.after = after;
-    MM.api.post(LIST + '/' + encodeURIComponent(was.id) + '/play', body).then(function (data) {
-      if (!data.tv) return;
+    // What the TV is then, or nothing where it did not take it.
+    return MM.api.post(LIST + '/' + encodeURIComponent(was.id) + '/play', body).then(function (data) {
+      if (!data.tv) return null;
       if (!tv || tv.id !== was.id) { tv = null; heardAt = 0; gone = null; }
       hear(data.tv, at);
       render();
       tick();
+      return data.tv;
     }, function (err) {
       // An undo of a stop that finds the TV used since: nothing may be playing now.
       refuse(after && err.error === 'stale' ? { error: 'stale_after' } : err);
@@ -969,9 +971,9 @@
       if (then) { then(last || p); return; }
       // Only one's own, on a paired TV, is offered back: a Chromecast has let go of its session.
       var back = !was.ended && was.id !== CAST && p.mine !== false
-        ? function () { giveBack({ id: was.id, key: p.rating_key, at: last && last.position_s != null ? last.position_s : was.at, p: p }, null, p.play_id); }
+        ? function () { return giveBack({ id: was.id, key: p.rating_key, at: last && last.position_s != null ? last.position_s : was.at, p: p }, null, p.play_id); }
         : null;
-      if (!was.ended && saidByPage(was.id)) { if (isOpen) close(); }
+      if (!was.ended && saidByPage(was.id, back)) { if (isOpen) close(); }
       else sayClosing(was.ended ? 'Nothing plays on ' + was.name + ' now.' : place_kept('Stopped.', last, p.mine === false ? p.by : null), back);
       render();
       tick();
