@@ -89,6 +89,12 @@ def test_back_tapped_twice_with_keyups_goes_up_two_levels(gap) -> None:
     assert out["after"] == ["home", 1]
 
 
+def test_back_tapped_twice_on_a_tv_with_keyups_for_arrows_alone_goes_up_two_levels() -> None:
+    out = _run("arrowUps", "300")
+    assert out["errors"] == []
+    assert out["after"] == ["home", 1]
+
+
 @pytest.mark.parametrize("how", ["keys", "pointer", "wheel", "phone"])
 def test_the_app_put_away_reloads_only_once_keys_and_pointer_stop_and_no_phone_is_typing(
     how,
