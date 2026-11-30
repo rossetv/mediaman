@@ -227,6 +227,7 @@ const scenarios = {
   async confirm() {
     const p = await asked();
     const out = { open: p.isOpen(), rows: p.rows(), boxes: p.doc.querySelectorAll('.coll-item input').map((b) => b.checked),
+      standIns: p.doc.querySelectorAll('.coll-item__poster').map((b) => [b.getAttribute('data-tint'), b.hasAttribute('data-noart')]),
       out: p.doc.querySelectorAll('.coll-out p').map((n) => n.textContent), go: p.go().textContent, posts: p.posts.length };
     await p.tick(1, false);
     out.fewer = p.go().textContent;

@@ -93,6 +93,10 @@ def test_a_download_with_no_small_poster_has_its_poster_beside_the_name(out) -> 
     assert out["pictures"]["older"][2] == ["dw__pic", "/api/poster/2?w=360"]
 
 
+def test_a_download_with_no_poster_stands_in_with_its_tint_and_kind(out) -> None:
+    assert out["pictures"]["standIns"] == [[True, False, False], [True, True, True]]
+
+
 def test_a_card_stays_in_place_while_its_progress_moves(out) -> None:
     assert out["live"] == {"same": True, "line": "55% · 9 min left", "fill": "55"}
 

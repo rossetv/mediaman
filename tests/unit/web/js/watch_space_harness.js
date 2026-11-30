@@ -1584,13 +1584,14 @@ const scenarios = {
     const payload = { title: 'He said "Hi" & <b>', tvdb_id: 371980, season_number: 2 };
     const p = await page(undefined, (s) => {
       s.deleted = [{ id: 1, title: payload.title, poster_url: '/api/poster/5', deleted_ago: '2 days ago', reclaimed: '21.0 GB', redownload: payload },
-        { id: 2, title: 'Old', poster_url: '', deleted_ago: 'yesterday', reclaimed: '8.7 GB', redownload: null }];
+        { id: 2, title: 'Old', kind: 'show', poster_url: '', deleted_ago: 'yesterday', reclaimed: '8.7 GB', redownload: null }];
     });
     await p.open('deleted');
     const li = p.all('#space-deleted .space-item');
+    const standIns = p.all('#space-deleted .space-mini').map((n) => [n.getAttribute('data-tint') !== null, n.hasAttribute('data-noart'), n.hasAttribute('data-tv')]);
     const b = li[0].querySelector('.space-redo');
     const out = { head: p.one('#space-deleted .space-list-head small').textContent, history: p.one('#space-deleted .space-more').href, rows: li.map((n) => n.textContent), buttons: li.map((n) => n.querySelectorAll('button').length),
-      posters: p.all('#space-deleted img').map((i) => [i.src, i.alt]) };
+      posters: p.all('#space-deleted img').map((i) => [i.src, i.alt]), standIns };
     p.server.holding = 'redownload';
     b.focus();
     await p.click(b);

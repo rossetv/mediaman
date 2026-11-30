@@ -899,6 +899,16 @@ const scenarios = {
     h.doc.querySelector('.pv-menu [data-act="details"]').click();
     return { opened: h.details, open: h.title() };
   },
+  // A card with no poster: its preview stands in with the card's tint and kind until a wide picture comes.
+  async standIn() {
+    const h = load();
+    const box = h.link('show').querySelector('.watch-card__poster');
+    box.querySelector('img').remove();
+    [['data-tint', '3'], ['data-tv', ''], ['data-noart', '']].forEach(([name, value]) => box.setAttribute(name, value));
+    await h.rest('show');
+    const pic = h.pv().querySelector('.pv__picture');
+    return [pic.getAttribute('data-tint'), pic.hasAttribute('data-tv'), pic.hasAttribute('data-noart')];
+  },
   async picture() {
     const h = load();
     await h.rest('film');

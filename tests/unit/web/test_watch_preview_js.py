@@ -820,3 +820,7 @@ def test_a_preview_on_its_way_offers_no_download_of_a_kind_that_cannot_be_downlo
 
 def test_a_download_all_in_is_importing_in_its_preview() -> None:
     assert _run("downloadWords") == ["Downloading 40%", "Importing"]
+
+
+def test_the_preview_of_a_card_with_no_poster_stands_in_with_the_card_s_tint_and_kind() -> None:
+    assert _run("standIn") == ["3", True, True]
