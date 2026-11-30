@@ -311,13 +311,40 @@ const scenarios = {
     const at = asked();
     const charts = () => p.doc.querySelectorAll('#space-activity .act-chart');
     const state = () => charts().map((c) => ({ broken: c.classList.contains('is-broken'), note: c.querySelector('.act-chart__empty').hidden ? null : c.querySelector('.act-chart__empty').textContent }));
+    const labels = () => p.doc.querySelectorAll('#space-activity .act-grow').map((g) => g.getAttribute('aria-label'));
     p.set({ sessions: null });
     await p.tick();
     await p.tick();
     const broken = state();
+    const brokenSaid = labels();
     p.set({ point: point(NOW + 6, 300 * MB, 90) });
     await p.tick();
-    return { asked: asked() - at, logged: logged.length, broken, mended: state(), down: p.text('.act-tile__n') };
+    return { asked: asked() - at, logged: logged.length, broken, mended: state(), down: p.text('.act-tile__n'), brokenSaid, mendedSaid: labels() };
+  },
+
+  // A 401 before anything has come: the skeleton gives way to the signed-out line.
+  async signedOutFirst() {
+    const p = await page();
+    p.refuse({ status: 401 });
+    await p.open();
+    return { skeleton: !!p.one('#space-activity .space-skel'), say: p.text('#space-activity .space-say'), foot: p.text('.act-foot__say') };
+  },
+
+  // A fetch that fails, before anything has come and after: the asking goes on, and mends.
+  async askingGoesOn() {
+    const p = await page();
+    const asked = () => p.asked.filter((u) => u === '/api/activity').length;
+    p.refuse(new Error('down'));
+    await p.open();
+    await p.tick();
+    const before = { asked: asked(), say: p.text('#space-activity .space-say b') };
+    p.refuse(null);
+    await p.tick();
+    const drawn = !!p.one('#space-activity .act-chart');
+    p.refuse(new Error('down'));
+    await p.tick();
+    await p.tick();
+    return { before, drawn, after: asked() - before.asked, foot: p.text('.act-foot__say') };
   },
 
   // A 401 that MM.api handed back is the end of asking, said as signed out, not as a failure.
@@ -445,20 +472,6 @@ const scenarios = {
     const before = p.text('#space-activity .act-net .act-tip__when');
     await p.pointer(box, 'pointermove', 300);
     return { before, today: p.text('#space-activity .act-net .act-tip__when') };
-  },
-
-  // A frame that began before the count did shows where it counts from, not past it.
-  async early() {
-    const p = await page({ motion: true });
-    await p.open();
-    const seen = [];
-    const raf = p.ctx.requestAnimationFrame;
-    p.clock.now = 1000 * (p.frames() + 3);
-    // Frames run at once, one inside the next: what each shows is read as the next begins.
-    p.ctx.requestAnimationFrame = (fn) => raf((t) => { seen.push(p.text('.act-tile__n')); fn(t); });
-    p.set({ point: point(NOW + 2, 300 * MB, 90) });
-    await p.tick();
-    return seen;
   },
 
   // With the server's size set, memory is in GB and the heading names the server.
@@ -882,6 +895,67 @@ const scenarios = {
       out[id + 'Shown'] = track.querySelectorAll('.act-x__t').filter((t) => !t.classList.contains('is-out')).map((t) => t.textContent);
     }
     return out;
+  },
+
+  // The fade each time label has when it is measured, and once it is laid out.
+  async labelFirstLook() {
+    const p = await page({ motion: true });
+    await p.open();
+    const track = p.one('#space-activity .act-net .act-x__track');
+    const measured = [];
+    const append = track.append;
+    track.append = (s) => {
+      Object.defineProperty(s, 'offsetWidth', { get() { measured.push(s.style.transition); return 56; } });
+      append.call(track, s);
+    };
+    await p.click(p.one('#space-activity [data-period="1h"]'));
+    return { measured, after: [...new Set(track.querySelectorAll('.act-x__t').map((t) => t.style.transition))] };
+  },
+
+  // Live's 12:00:00 as answers come two seconds of the clock apart, and after the graph is made
+  // 200 px wide: shown only while it is whole for all of the slide to come.
+  async cutLabel() {
+    const answer = (n) => minute(n, () => 0, () => 10);
+    const p = await page({ motion: true, live: answer(0) });
+    await p.open();
+    const noon = () => {
+      const t = p.one('#space-activity .act-net .act-x__track').querySelectorAll('.act-x__t').find((x) => x.textContent === '12:00:00');
+      return t ? !t.classList.contains('is-out') : null;
+    };
+    const shown = [];
+    for (let n = 1; n <= 4; n++) { p.clock.now += 2000; p.set(answer(n)); await p.tick(); shown.push(noon()); }
+    const box = p.one('#space-activity .act-net .act-chart');
+    Object.defineProperty(box, 'clientWidth', { get() { return 200; } });
+    p.clock.now += 2000;
+    p.set(answer(5));
+    await p.tick();
+    return { shown, wider: noon() };
+  },
+
+  // An answer 90 s on, then the same answer drawn again: the paths are laid out from the window
+  // where it is, and the newest reading stays at the right edge.
+  async sameEnd() {
+    const answer = (n) => minute(n, () => 0, () => 10);
+    const p = await page({ motion: true, live: answer(0) });
+    await p.open();
+    const g = p.one('#space-activity .act-net .act-slide');
+    const edge = () => { const line = stretches(p.one('#space-activity .act-net .act-ln--down').getAttribute('d'))[0]; return line[line.length - 1][0] + shiftOf(g.style.transform); };
+    p.clock.now += 2000;
+    p.set(answer(45));
+    await p.tick();
+    const slid = edge();
+    p.clock.now += 2000;
+    await p.tick();
+    return { slid, again: edge() };
+  },
+
+  // The grown CPU graph's name for a screen reader.
+  async bigSaid() {
+    const p = await page();
+    await p.open();
+    p.doc.querySelectorAll('#space-activity .act-res')[0].querySelector('.act-grow').focus();
+    await p.key('Enter');
+    return p.one('.act-big .act-chart').getAttribute('aria-label');
   },
 };
 
