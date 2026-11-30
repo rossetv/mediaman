@@ -1878,6 +1878,7 @@
   var COPY_OFFER = 'Get another copy replaces it with a version that plays everywhere. It takes a few minutes.';
   var COPY_FAILED = 'Couldn’t start it. Nothing changed. Try again in a moment.';
   var COPY_NOT_EITHER = 'The new copy didn&rsquo;t play here either.';
+  var COPY_NOT_PLAYED = 'The original didn’t play here, and neither did a converted copy.';
   /* What each end says: its title, line and note; `says` where the server's own words for it name
      what went wrong, and are said in place of the line and the note. */
   var COPY_ENDS = {
@@ -1892,7 +1893,9 @@
      (old), offered again. */
   var copy = null;
   function copyOffered() {
-    return /^unplayable/.test(play.error || '') && Boolean(play.rating_key && me && me.viewer && window.TV && window.TV.api);
+    // The TV failing to open a converted stream that took an original's place is no better than an unplayable file.
+    var left = play.error === 'tv' && (fellBackOf === play.play_id || convertedSaid === play.play_id);
+    return (/^unplayable/.test(play.error || '') || left) && Boolean(play.rating_key && me && me.viewer && window.TV && window.TV.api);
   }
   function copyStop() {
     if (copy && copy.timer) clearTimeout(copy.timer);
@@ -1902,7 +1905,7 @@
   function copyNow() {
     if (copy && copy.play !== play.play_id) copyStop();
     if (!copy) {
-      copy = { play: play.play_id, key: play.rating_key, data: null, error: null, asked: false, lost: false, timer: null, polling: false, heard: false, old: false, oldAtPress: false, presses: 0, posting: false };
+      copy = { play: play.play_id, key: play.rating_key, answered: false, data: null, error: null, asked: false, lost: false, timer: null, polling: false, heard: false, old: false, oldAtPress: false, presses: 0, posting: false };
       copyPoll(copy);
     }
     return copy;
@@ -1938,9 +1941,11 @@
     window.TV.api.get(COPY_PATH + encodeURIComponent(c.key), function (status, got) {
       c.polling = false;
       if (copy !== c || copyEnded(c.data)) return;
-      // An answer that could not be read leaves the page as it is.
+      // An answer that could not be read leaves the page as it is, the offer where none came yet.
       var changed = status === 200 && got && copyTake(c, got, sent || early !== c.presses || c.posting);
-      if (changed) show();
+      var first = !c.answered;
+      c.answered = true;
+      if (changed || first) show();
       copySchedule(c);
     });
   }
@@ -2005,7 +2010,9 @@
       var told = end[3] && data.reason ? esc(data.reason) : '';
       return page(middle(end[0], told || end[1] + (end[2] ? '<div class="cn">' + end[2] + '</div>' : ''), [['Back', 's']]));
     }
-    var why = c.old ? COPY_NOT_EITHER : play.error === 'unplayable_dolby_vision_5' ? 'Its Dolby Vision picture can’t play on this TV, and Plex can’t convert it.' : 'Plex can’t play this file.';
+    // Nothing is offered before the server has said whether the title can be swapped at all.
+    if (!c.answered && !c.asked) return page(middle('One moment', 'Checking this title.', [['Back', 's']], SPIN));
+    var why = c.old ? COPY_NOT_EITHER : play.error === 'tv' ? COPY_NOT_PLAYED : play.error === 'unplayable_dolby_vision_5' ? 'Its Dolby Vision picture can’t play on this TV, and Plex can’t convert it.' : 'Plex can’t play this file.';
     return page(middle('This file can&rsquo;t play here', why + '<div class="cn">' + COPY_OFFER + (c.error ? '<br>' + c.error : '') + '</div>',
       [['Get another copy', 'g'], ['Back', 's']]));
   }

@@ -49,6 +49,21 @@ def test_a_film_whose_swap_is_done_and_still_cannot_play_is_offered_the_swap_aga
     assert out["ready"]["buttons"] == ["Play", "Back"]
 
 
+def test_the_tv_offers_a_swap_when_the_converted_stream_that_replaced_the_original_fails_too() -> None:
+    left = _run("anotherCopyAfterConversion", "left")
+    assert left["buttons"] == ["Get another copy", "Back"]
+    assert "neither did a converted copy" in left["says"]
+    # A film that never left its original and fails is told as before: try again.
+    assert "Get another copy" not in _run("anotherCopyAfterConversion", "plain")["buttons"]
+
+
+def test_the_tv_offers_no_swap_before_the_server_has_said_what_can_be_done() -> None:
+    out = _run("anotherCopyBeforeAnswer")
+    assert "Get another copy" not in out["waiting"]["buttons"]
+    assert "This can’t be swapped" in out["answered"]["says"]
+    assert out["answered"]["buttons"] == ["Back"]
+
+
 def test_the_tv_asks_a_download_every_thirty_seconds_and_nothing_while_hidden() -> None:
     out = _run("anotherCopyPolling")
     assert out["within20s"] == 0 and out["within31s"] == 1

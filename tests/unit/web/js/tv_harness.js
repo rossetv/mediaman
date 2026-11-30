@@ -1293,6 +1293,23 @@ const PLAYER = {
     await t.step(3100);
     return { offered, polled, pressed, replacing, ready: page() };
   },
+  // A film whose original was converted for this TV, or one that never was, then fails to open on the TV
+  // (the error a TV reports of a picture it cannot decode): the swap is offered only after the conversion.
+  async anotherCopyAfterConversion(left) {
+    const t = await inApp(left === 'left' ? { quality: 'original', original_why: 'browser_cannot_play' } : {}, { id: 1, name: 'maren' });
+    t.answers['app/another-copy/101'] = { ok: true, step: null, reason: null, tried: false };
+    await cannotPlay(t, 'tv');
+    return { says: t.says().replace(/^mediaman /, ''), buttons: t.buttons() };
+  },
+  // The first answer of the swap is slow, and says the title cannot be swapped at all: no offer before it.
+  async anotherCopyBeforeAnswer() {
+    const t = await inApp({}, { id: 1, name: 'maren' });
+    t.answers['app/another-copy/101'] = [200, { ok: true, step: 'not_in_arr', reason: null, tried: false }, null, 3000];
+    await cannotPlay(t, 'unplayable_dolby_vision_5');
+    const waiting = { says: t.says().replace(/^mediaman /, ''), buttons: t.buttons() };
+    await t.step(3500);
+    return { waiting, answered: { says: t.says().replace(/^mediaman /, ''), buttons: t.buttons() } };
+  },
   // How often the TV asks: a download only every thirty seconds, none while its page is hidden, at once
   // as it shows again; and a step the server no longer has gives the offer back.
   async anotherCopyPolling() {
