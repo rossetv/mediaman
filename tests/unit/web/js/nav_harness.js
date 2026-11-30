@@ -394,6 +394,7 @@ const scenarios = {
       importing: at(mine('a', 'almost_ready', { percent: 100 })),
       importingTwo: at(mine('a', 'almost_ready', { percent: 100 }), mine('b', 'downloading', { percent: 100 })),
       inAndQueued: at(mine('a', 'almost_ready', { percent: 100 }), mine('b', 'queued')),
+      inAndQueuedTwo: at(mine('a', 'almost_ready', { percent: 100 }), mine('b', 'queued'), mine('c', 'queued')),
       halfIn: at(mine('a', 'almost_ready', { percent: 100 }), mine('b', 'downloading', { percent: 40 })),
       inAndStuck: at(mine('a', 'almost_ready', { percent: 100 }), mine('b', 'needs_attention')),
       downAndStuck: at(mine('a', 'downloading', { percent: 40 }), mine('b', 'needs_attention')),
@@ -416,7 +417,7 @@ const scenarios = {
       { key: 'b', state: 'almost_ready', percent: 100, minutes_left: null, mine: true, title: 'Arrival', href: '/' },
     ] });
     p.click('chip');
-    return p.$('pop-list').children.map((r) => r.querySelector('.dl-pop__line').textContent);
+    return p.$('pop-list').children.map((r) => [r.querySelector('.dl-pop__line').textContent, r.querySelector('.dl-pop__bar i') ? r.querySelector('.dl-pop__bar i').style.width : null]);
   },
   pop() {
     let tell;
