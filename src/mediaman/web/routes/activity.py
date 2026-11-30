@@ -43,6 +43,7 @@ def api_activity_history(
             "period": period,
             "now": now,
             "since": history.since(conn),
+            "step": history.PERIODS[period][2],
             "points": history.period(conn, period, now),
         }
     )
