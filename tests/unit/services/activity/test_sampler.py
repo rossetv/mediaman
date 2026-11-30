@@ -252,9 +252,9 @@ def test_a_source_that_hangs_is_down_once_the_budget_is_spent_and_then_left_alon
     configure(conn, secret_key)
     sampler = Sampler(read_own=own, cores=lambda: 10, budget=1.0)
     stack.hang.add("nzbget")
-    started = time.monotonic()
     r = sampler.read(conn, secret_key, now=1000.0)
-    assert time.monotonic() - started < 3.0  # the budget is 1 s; NZBGet would take 10
+    # Back while NZBGet is still held: the reading did not wait for it.
+    assert not stack.released.is_set()
     assert r.sources == {"plex": "ok", "nzbget": "down", "docker": "ok"}
     asked = len([u for u in stack.calls if u.startswith(NZB)])
     sampler.read(conn, secret_key, now=1000.0 + RETRY_AFTER - 1)
@@ -279,9 +279,9 @@ def test_whoever_asks_while_a_reading_is_taken_gets_the_one_before_at_once(
         if len([u for u in stack.calls if u.startswith(PLEX)]) > asked:
             break
         time.sleep(0.01)
-    started = time.monotonic()
     assert sampler.read(conn, secret_key, now=1010.0, max_age=1) is first
-    assert time.monotonic() - started < 0.1
+    # The other reading is still stuck on Plex, so this answer did not wait for it.
+    assert taking.is_alive()
     stack.released.set()
     taking.join(5)
 
@@ -358,8 +358,33 @@ def test_a_docker_address_that_cannot_be_read_is_docker_down(conn, secret_key, s
     assert r.sources == {"plex": "ok", "nzbget": "ok", "docker": "down"}
 
 
+def _spend_budget_when_one_is_left(monkeypatch, stack):
+    """Make the reading's budget run out the moment every container but the held one has
+    answered, with no wall time deciding it: the clock the sampler reads jumps past its
+    deadline and its wait for the containers ends then."""
+    from concurrent import futures as cf
+
+    from mediaman.services.activity import sampler as mod
+
+    clock = [1000.0]
+    monkeypatch.setattr(mod.time, "monotonic", lambda: clock[0])
+    real_wait = cf.wait
+
+    def wait(fs, timeout=None):
+        fs = list(fs)
+        # Only the containers' wait (four) is cut short; the three sources are waited for.
+        while not all(f.done() for f in fs):
+            if len(fs) == 4 and stack.slow_entered.is_set() and sum(not f.done() for f in fs) == 1:
+                clock[0] += 100
+                return real_wait(fs, timeout=0)
+            real_wait(fs, timeout=0.01)
+        return real_wait(fs, timeout=0)
+
+    monkeypatch.setattr(mod, "wait", wait)
+
+
 def test_a_container_too_slow_to_answer_is_told_once_with_how_many_and_not_as_a_proxy_fault(
-    conn, secret_key, fake_http, fake_response, own, caplog
+    conn, secret_key, fake_http, fake_response, own, caplog, monkeypatch
 ):
     class OneSlow(Stack):
         def __call__(self, method, url, **kwargs):
@@ -367,14 +392,17 @@ def test_a_container_too_slow_to_answer_is_told_once_with_how_many_and_not_as_a_
                 import requests
 
                 self.calls.append(url)
+                self.slow_entered.set()
                 self.released.wait(10)
                 raise requests.ConnectionError("cut")
             return super().__call__(method, url, **kwargs)
 
     stack = OneSlow(fake_response)
+    stack.slow_entered = threading.Event()
     fake_http.handler(stack)
     configure(conn, secret_key)
-    sampler = Sampler(read_own=own, cores=lambda: 10, budget=0.5)
+    sampler = Sampler(read_own=own, cores=lambda: 10, budget=5.0)
+    _spend_budget_when_one_is_left(monkeypatch, stack)
     # The package logger's own level, not the root's: another test may have left it at INFO.
     with caplog.at_level("DEBUG", logger="mediaman"):
         r = sampler.read(conn, secret_key, now=1000.0)

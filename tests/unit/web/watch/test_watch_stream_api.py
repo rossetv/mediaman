@@ -1421,9 +1421,14 @@ def test_a_segment_nobody_reads_gives_its_read_back_when_its_time_runs_out(monke
         if message["type"] == "http.response.body":
             await asyncio.sleep(3600)
 
+    async def _given():
+        while not given_back:
+            await asyncio.sleep(0.005)
+
     async def main():
         sending = asyncio.create_task(answer(scope, receive, send))
-        await asyncio.sleep(0.2)
+        # Until the deadline gives the read back, however slow the machine; never cancelled first.
+        await asyncio.wait_for(_given(), 10)
         held = list(given_back)
         sending.cancel()
         with contextlib.suppress(asyncio.CancelledError):

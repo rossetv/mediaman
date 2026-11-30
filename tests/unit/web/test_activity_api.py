@@ -115,9 +115,8 @@ def test_a_source_that_hangs_does_not_hold_the_answer_past_the_budget(
     configure(conn, secret_key)
     stack.hang.add("nzbget")
     client = authed_client(app_factory(router, conn=conn), conn)
-    started = time.monotonic()
     body = client.get("/api/activity").json()
-    assert time.monotonic() - started < 3.0  # the budget is 1 s; NZBGet would take 10
+    assert not stack.released.is_set()  # answered while NZBGet was still held
     assert body["sources"] == {"plex": "ok", "nzbget": "down", "docker": "ok"}
 
 
