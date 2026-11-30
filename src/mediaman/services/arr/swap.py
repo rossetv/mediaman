@@ -13,8 +13,8 @@ releases named Dolby Vision for it, and Plex is asked to scan the folder.
 
 Each title's swap is kept in ``title_swaps`` step by step, so that leaving the page, a restart
 and the daily look carry it on. A swap that found no copy, or found one but could not finish,
-is looked at again daily under the press already given, until it is done or the title has had
-the most replacements.
+is looked at again daily under the press already given, one title at a time, until it is done,
+the title has had the most replacements.
 """
 
 from __future__ import annotations
@@ -526,7 +526,7 @@ def _covers(release: Mapping[str, Any], searched: int | None) -> set[int]:
 
 def _choose(client: ArrClient, swap: Swap, file: _File | None) -> Mapping[str, Any] | None:
     """The release to grab: of the film, or holding just the episodes of the file, none grabbed
-    for the title before nor the release of the file there now."""
+    or refused for the title before nor the release of the file there now."""
     if swap.service == "radarr":
         releases = client.find_releases(movieId=swap.arr_id)
     else:
@@ -635,6 +635,7 @@ def _look(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: s
                 conn,
                 swap,
                 _REFUSED.format(service=service),
+                grabbed=tried,
                 **_hand_back(conn, swap),
             )
         # The service may have had the grab with no answer back in time: followed as grabbed.
@@ -1162,20 +1163,31 @@ _running: set[str] = set()
 _running_lock = threading.Lock()
 
 
-def start(secret_key: str, rating_key: str) -> None:
-    """Carry the title's swap on in the background, unless it is carried on already."""
+def _claim(rating_key: str) -> bool:
+    """Whether the title's swap was free to carry on, now taken."""
     with _running_lock:
         if rating_key in _running:
-            return
+            return False
         _running.add(rating_key)
-    threading.Thread(
-        target=_work, args=(secret_key, rating_key), name="title-swap", daemon=True
-    ).start()
+        return True
+
+
+def start(secret_key: str, rating_key: str) -> None:
+    """Carry the title's swap on in the background, unless it is carried on already."""
+    if _claim(rating_key):
+        threading.Thread(
+            target=_work, args=(secret_key, rating_key), name="title-swap", daemon=True
+        ).start()
 
 
 def _work(secret_key: str, rating_key: str) -> None:
+    _carry_on(get_db(), secret_key, rating_key)
+
+
+def _carry_on(conn: sqlite3.Connection, secret_key: str, rating_key: str) -> None:
+    """Run the swap the caller claimed, and free it."""
     try:
-        run(get_db(), secret_key, rating_key)
+        run(conn, secret_key, rating_key)
     except Exception:  # rationale: background job runner; the daily look carries the swap on
         logger.exception("swap: the swap of %s failed", rating_key)
     finally:
@@ -1257,8 +1269,9 @@ def _settle_spare(
 
 
 def look_again(conn: sqlite3.Connection, secret_key: str) -> None:
-    """The daily look: carry on each swap that found no copy or could not finish, under the
-    press already given, and each one under way that nothing carries on since a restart. The safety links no swap holds are settled first, while no swap runs that may be
+    """The daily look: carry on, one title at a time, each swap that found no copy or could not
+    finish, under the press already given, and each one under way that nothing carries on since
+    a restart. The safety links no swap holds are settled first, while no swap runs that may be
     making one."""
     with _running_lock:
         if not _running:
@@ -1267,4 +1280,5 @@ def look_again(conn: sqlite3.Connection, secret_key: str) -> None:
         "SELECT rating_key FROM title_swaps WHERE step IN (?, ?, ?, ?, ?)", (*AGAIN, *UNDER_WAY)
     ).fetchall()
     for row in rows:
-        start(secret_key, row["rating_key"])
+        if _claim(row["rating_key"]):
+            _carry_on(conn, secret_key, row["rating_key"])
