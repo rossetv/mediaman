@@ -6,16 +6,24 @@ again rather than refused, and never left holding a ticket for a start that came
 
 from __future__ import annotations
 
+import contextlib
+import threading
+from contextlib import contextmanager
+
 import pytest
 
 from mediaman.services.media_meta.plex_stream import StreamManager
 from mediaman.services.media_meta.plex_watch import PlexUnavailable, PlexWatch
+from mediaman.services.tv.players import Players
 from mediaman.web.routes import tv as tv_routes
 from tests.unit.web.test_tv import (  # noqa: F401
+    Killed,
     _lost_with_ticket,
     _play,
+    _plex_down,
     _restart,
     _resume,
+    _start_anew,
     _still_showing,
     amy,
     app,
@@ -134,3 +142,96 @@ def test_a_tv_asking_on_every_poll_for_its_pick_up_is_never_turned_away_for_aski
     clock.now += 61
     tv.poll()
     assert _resume(tv, ticket, position_s=905).status_code == 200
+
+
+def test_a_pick_up_asked_as_the_servers_start_of_it_fails_is_told_to_ask_again(
+    tv, home, amy, monkeypatch, plex, clock
+):
+    lost, ticket = _lost_with_ticket(tv, home, amy, monkeypatch, plex, clock)
+    tv.poll()
+    deciding, fail = threading.Event(), threading.Event()
+
+    def hangs_then_fails(self, *args, **kwargs):
+        deciding.set()
+        fail.wait(10)
+        raise PlexUnavailable("down")
+
+    monkeypatch.setattr(StreamManager, "start", hangs_then_fails)
+    server = threading.Thread(target=_still_showing, args=(tv, lost), kwargs={"position_s": 905})
+    server.start()
+    assert deciding.wait(10)
+    real = tv_routes.find_user_id
+
+    def fails_meanwhile(conn, user):
+        # The ask has read what the TV may go on with; the start fails before it decides.
+        fail.set()
+        server.join(10)
+        return real(conn, user)
+
+    monkeypatch.setattr(tv_routes, "find_user_id", fails_meanwhile)
+    assert _resume(tv, ticket, position_s=905).status_code == 503
+
+
+def test_a_pick_up_asked_as_a_failed_start_of_it_is_taken_back_is_told_to_ask_again(
+    tv, home, amy, monkeypatch, plex, clock
+):
+    lost, ticket = _lost_with_ticket(tv, home, amy, monkeypatch, plex, clock)
+    tv.poll()
+    _plex_down(monkeypatch, at="stream")
+    real, asked = Players.withdraw, []
+
+    def withdraw(self, key, play_id):
+        real(self, key, play_id)
+        asked.append(_resume(tv, ticket, position_s=905).status_code)
+
+    monkeypatch.setattr(Players, "withdraw", withdraw)
+    _still_showing(tv, lost, position_s=905)
+    assert asked == [503]
+
+
+@contextmanager
+def _killed_as_plex_decides(monkeypatch, plex, clock, start):
+    """mediaman dies as by SIGKILL as Plex decides on the start *start* makes: nothing of that
+    start is tidied up. Within, mediaman has started anew."""
+    dead, buried = threading.Event(), threading.Event()
+    real = tv_routes._start_cast
+
+    def killed(*args, **kwargs):
+        monkeypatch.setattr(tv_routes, "_start_cast", real)
+        _start_anew(monkeypatch, plex, clock)
+        dead.set()
+        # A process killed outright runs no ``finally``: this one runs none until the test is over.
+        buried.wait(10)
+        raise Killed
+
+    def run():
+        with contextlib.suppress(Killed):
+            start()
+
+    monkeypatch.setattr(tv_routes, "_start_cast", killed)
+    dying = threading.Thread(target=run, daemon=True)
+    dying.start()
+    assert dead.wait(10)
+    try:
+        yield
+    finally:
+        buried.set()
+        dying.join(10)
+
+
+@pytest.mark.parametrize("how", ["ticket", "server"])
+def test_a_tv_picks_up_its_film_after_mediaman_is_killed_while_picking_it_up(
+    tv, home, amy, monkeypatch, plex, clock, how
+):
+    lost, ticket = _lost_with_ticket(tv, home, amy, monkeypatch, plex, clock)
+    tv.poll()
+    with _killed_as_plex_decides(
+        monkeypatch, plex, clock, lambda: _starting(tv, lost, ticket, how)
+    ):
+        tv.poll()
+        if how == "ticket":
+            assert _resume(tv, ticket, position_s=905).status_code == 200
+            play = tv.poll()["play"]
+        else:
+            play = _still_showing(tv, lost, position_s=905)["play"]
+        assert (play["by"], play["start_s"], bool(play["url"])) == ("amy", 905, True)

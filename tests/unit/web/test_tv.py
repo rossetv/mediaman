@@ -1656,15 +1656,22 @@ def test_the_server_starts_nothing_again_long_after_the_tv_last_told_of_it(
     assert _still_showing(tv, lost, position_s=905)["play"] is None
 
 
-def test_the_server_starts_a_lost_play_once_and_the_tvs_own_pick_up_then_starts_nothing(
-    tv, home, amy, monkeypatch, plex, clock
+@pytest.mark.parametrize("how", ["server", "ticket"])
+def test_a_lost_play_starts_once_and_a_pick_up_asked_after_is_told_it_goes_on(
+    tv, home, amy, monkeypatch, plex, clock, how
 ):
     _play(amy, home)
     ticket = tv.poll("playing", 900)["resume"]
     lost = tv.poll()["play"]["play_id"]
     _restart(monkeypatch, plex, clock)
-    started = _still_showing(tv, lost, position_s=905)["play"]["play_id"]
-    assert _resume(tv, ticket, position_s=905).status_code == 409
+    if how == "server":
+        _still_showing(tv, lost, position_s=905)
+    else:
+        tv.poll()
+        assert _resume(tv, ticket, position_s=905).status_code == 200
+    started = tv.poll()["play"]["play_id"]
+    # Sent before the TV was told of the start, it is not refused: the TV would give up.
+    assert _resume(tv, ticket, position_s=905).status_code == 200
     assert _still_showing(tv, lost, position_s=905)["play"]["play_id"] == started
 
 
