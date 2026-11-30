@@ -103,3 +103,32 @@ def test_a_tv_that_asks_too_often_is_held_back_before_anything_is_asked(
 
     assert resp.status_code == 429 and resp.headers["Retry-After"]
     assert started == ["401"]
+
+
+def test_the_tv_reads_where_the_swap_is_without_pressing(tv, home, arr, conn, started):
+    assert tv.get("app/another-copy/401").json() == {
+        "ok": True,
+        "step": None,
+        "reason": None,
+        "tried": False,
+    }
+
+    tv.post("app/another-copy/401", {})
+    told = tv.get("app/another-copy/401").json()
+
+    assert told["ok"] is True and told["step"] is not None and told["tried"] is True
+    assert started == ["401"]
+
+
+def test_a_tv_with_nobody_chosen_or_no_pairing_reads_nothing(tv, home, arr, conn):
+    conn.execute("UPDATE tvs SET viewer_id = NULL")
+    conn.commit()
+    assert tv.get("app/another-copy/401").status_code == 409
+    assert tv.get("app/another-copy/401", token="x" * 43).status_code == 404
+
+
+def test_an_older_tv_sending_the_dropped_field_is_still_answered(tv, home, arr, started):
+    resp = tv.post("app/another-copy/401", {"nothing_to_delete": True})
+
+    assert resp.status_code == 200, resp.text
+    assert started == ["401"]
