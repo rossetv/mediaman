@@ -10,7 +10,7 @@ const { makeDocument, settle } = require('../js/fake_dom.js');
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 
 /* *gets*: what each ask of the server's state answers, in turn (the last for ever); 'down' is no answer.
-   *post*: 'ok', 'down' (never reached), or the status the server refused with. */
+   *post*: 'ok', 'down' (never reached), the status the server refused with, or what it answered. */
 function page({ gets, post = 'ok' }) {
   const doc = makeDocument();
   doc.hidden = false;
@@ -34,6 +34,7 @@ function page({ gets, post = 'ok' }) {
     post() {
       calls.post++;
       if (post === 'ok') return Promise.resolve({});
+      if (typeof post === 'object') return Promise.resolve(post);
       return Promise.reject(post === 'down' ? fail(0, 'network_error') : fail(post, 'refused'));
     },
     messageOf: (err, fallback) => fallback,
@@ -42,6 +43,8 @@ function page({ gets, post = 'ok' }) {
   const seen = { back: 0, play: 0 };
   const card = {
     open: (o = {}) => ctx.MM.anotherCopy.open(host, { key: '42', onBack: () => { seen.back++; }, onPlay: () => { seen.play++; }, ...o }),
+    follow: (key = '42', o = {}) => { const views = []; const ctl = ctx.MM.anotherCopy.follow(key, (v) => views.push(v), o); return { ctl, views }; },
+    host,
     shown: () => host.children.length === 0 ? null : read(host.children[0]),
     button: (label) => host.querySelectorAll('button').find((b) => b.textContent === label).listeners.click[0],
     press: (label) => card.button(label)({}),
@@ -121,6 +124,46 @@ const scenarios = {
       out[step] = { shown: p.shown(), waiting: p.waiting() };
     }
     return out;
+  },
+  // The press's own answer says an end at once, with no wait for the next ask.
+  async pressAnsweredAtOnce() {
+    const p = page({ gets: [idle], post: at('limit') });
+    p.open();
+    await settle();
+    p.press('Get another copy');
+    await settle();
+    return { shown: p.shown(), waiting: p.waiting() };
+  },
+  // Where the server says what went wrong, those are the words of the end, in place of the general ones.
+  async endInTheServersWords() {
+    const out = {};
+    for (const step of ['retry', 'not_in_arr', 'waiting']) {
+      const p = page({ gets: [{ step, reason: 'Radarr said so.', tried: true }] });
+      p.open();
+      await settle();
+      out[step] = p.shown();
+    }
+    return out;
+  },
+  // A host that is a card already is drawn into, and gives the focus to itself.
+  async bare() {
+    const p = page({ gets: [idle] });
+    p.host.className = 'player-card player-message';
+    p.open({ bare: true });
+    await settle();
+    const card = p.host.children[0];
+    return { class: card.className, buttons: p.shown().buttons };
+  },
+  // Followed with no card at all: what is said comes as the swap goes, once for each change.
+  async follows() {
+    const p = page({ gets: [idle, at('looking'), at('looking'), at('done')] });
+    const f = p.follow();
+    await settle();
+    f.ctl.press();
+    await settle();
+    await p.tick();
+    await p.tick();
+    return f.views.map((v) => v.name);
   },
   // A card closed stops asking, and an answer that comes after it draws nothing.
   async closed() {

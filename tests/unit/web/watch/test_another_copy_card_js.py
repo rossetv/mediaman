@@ -105,3 +105,25 @@ def test_a_press_without_an_answer_goes_on_when_the_swap_is_under_way() -> None:
 
 def test_a_server_that_cannot_be_asked_still_lets_the_swap_be_offered() -> None:
     assert _run("stateDown")["buttons"] == ["Get another copy", "Back"]
+
+
+def test_the_press_own_answer_says_an_end_with_no_wait_for_the_next_ask() -> None:
+    out = _run("pressAnsweredAtOnce")
+    assert out["shown"]["title"] == "Swapped as often as allowed" and out["waiting"] == 0
+
+
+def test_an_end_the_server_explains_is_said_in_its_words_and_the_general_ones_go() -> None:
+    out = _run("endInTheServersWords")
+    for step in ("retry", "not_in_arr"):
+        assert out[step]["lines"] == ["Radarr said so."] and out[step]["notes"] == []
+    # What the server says of waiting is not what the card says: the card's words stay.
+    assert "Nothing was removed" in out["waiting"]["lines"][0]
+
+
+def test_a_host_that_is_a_card_already_is_drawn_into_without_a_card_of_its_own() -> None:
+    out = _run("bare")
+    assert out["class"] == "copy-card is-bare" and out["buttons"] == ["Get another copy", "Back"]
+
+
+def test_following_with_no_card_says_each_change_of_the_swap_once() -> None:
+    assert _run("follows") == ["offer", "run-looking", "done"]
