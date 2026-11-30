@@ -407,7 +407,9 @@ def test_a_count_that_never_rose_on_this_tv_is_not_taken_for_no_sound() -> None:
     assert (out["first"], out["kept"], out["counts"], out["told"]["eac3"]) == ([], None, None, True)
 
 
-def test_a_proof_kept_from_sound_not_sent_as_dolby_is_forgotten_and_its_stereo_runs_out_alone() -> None:
+def test_a_proof_kept_from_sound_not_sent_as_dolby_is_forgotten_and_its_stereo_runs_out_alone() -> (
+    None
+):
     out = _copies("silent", "0", "old")
     assert out["oldCounts"] is None
     assert (out["first"], out["counts"]) == ([], None)
