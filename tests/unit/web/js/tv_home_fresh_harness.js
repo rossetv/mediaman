@@ -220,6 +220,50 @@ const SCENARIOS = {
     // The next page is asked for from where the row had got to, and a key slides the row again.
     return { ...out, next: t.paths('app/row/films?after=p3').length, keyMove: moves[moves.length - 1], errors: t.errors };
   },
+  // A row's next page still on its way as Home is read again, with a title of that page come to the
+  // row's front: the late page is not added, and the row pages on from where Home now has it.
+  async lateRowPage() {
+    const home = (first, after) => ({ hero: null, rows: [
+      { id: 'continue', title: 'Continue watching', items: cards('c', 3), after: null },
+      { id: 'films', title: 'Films', items: first, after },
+    ] });
+    const t = await opened({ answer: home(cards('f', 12), 'p2') });
+    // Answered after Home is read again, though well within the wait for an answer.
+    t.answers['app/row/films?after=p2'] = [200, { items: cards('f', 24).slice(12), after: 'p3' }, null, 5000];
+    const films = () => t.find('.tvr-trk')[1];
+    await t.go(DOWN, ...Array(7).fill(RIGHT));
+    const asked = t.paths('app/row/films?after=p2').length;
+    t.answers['app/home'] = home([card('f13')].concat(cards('f', 11)), 'q2');
+    t.answers['app/row/films?after=q2'] = { items: [card('f12')].concat(cards('f', 24).slice(13)), after: null };
+    // Back from standby, Home is read at once.
+    t.hide(true);
+    t.hide(false);
+    await t.step(6000);
+    const refs = films().children.map((c) => c.mmCard.ref);
+    await t.go(RIGHT);
+    return {
+      homes: t.homes(), asked, count: refs.length, unique: new Set(refs).size === refs.length,
+      next: t.paths('app/row/films?after=q2').length, now: films().children.length, errors: t.errors,
+    };
+  },
+  // A row's next page still on its way as Home is read again, with the focus on the row's last card:
+  // the row asks again at once, from where Home now has it, with no key pressed.
+  async lateAtEnd() {
+    const home = (after) => ({ hero: null, rows: [
+      { id: 'continue', title: 'Continue watching', items: cards('c', 3), after: null },
+      { id: 'films', title: 'Films', items: cards('f', 12), after },
+    ] });
+    const t = await opened({ answer: home('p2') });
+    t.answers['app/row/films?after=p2'] = [200, { items: cards('f', 24).slice(12), after: 'p3' }, null, 5000];
+    const films = () => t.find('.tvr-trk')[1];
+    await t.go(DOWN, ...Array(11).fill(RIGHT));
+    t.answers['app/home'] = home('q2');
+    t.answers['app/row/films?after=q2'] = { items: cards('f', 24).slice(12), after: null };
+    t.hide(true);
+    t.hide(false);
+    await t.step(6000);
+    return { homes: t.homes(), next: t.paths('app/row/films?after=q2').length, now: films().children.length, errors: t.errors };
+  },
   // A row a pointer paged, with three new cards come at its start as Home is read again: the cards
   // that showed still show, and the focus with them.
   async pagedFront() {
