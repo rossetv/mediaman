@@ -30,7 +30,11 @@ def test_a_restart_mid_play_picks_up_the_tvs_own_play_with_its_place_and_tracks(
     assert round(out["asked"]["position_s"]) == out["at"]
     assert out["resumed"]["via"] == "tv" and out["resumed"]["loaded"]
     # The player shows the tracks it went on with: French, and the subtitles chosen.
-    assert out["on"] == ["FrenchStereo", "EnglishHard of hearing"]
+    assert out["on"] == [
+        "FrenchStereo",
+        "EnglishHard of hearing",
+        "OriginalAs it is, where the TV plays it",
+    ]
     assert out["toasts"] == []
     back = out["back"]
     assert back["up"] and back["top"] == "title" and back["focused"] == back["button"]
