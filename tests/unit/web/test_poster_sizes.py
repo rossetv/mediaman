@@ -3,6 +3,7 @@ keeps what is used, and answers a browser's revalidation with 304."""
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import os
 import threading
@@ -251,6 +252,55 @@ class TestCacheAge:
         _refreshed()
         assert _get(client, "&kind=art").content == b"new"
 
+    def test_a_refresh_that_fails_is_not_tried_again_on_every_hit(self, client, plex, tmp_path):
+        _get(client)
+        _age(_cache_file(tmp_path, "12345"), 31)
+        plex.fails = True
+        fetched = len(plex.urls)
+        _get(client)
+        _refreshed()
+        tried = len(plex.urls)
+
+        for _ in range(2):
+            assert _get(client).status_code == 200
+            _refreshed()
+
+        assert tried > fetched
+        assert len(plex.urls) == tried
+
+
+def _sent(response) -> bytes:
+    """The body *response* sends once the route has returned it."""
+    parts: list[bytes] = []
+
+    async def receive():
+        await asyncio.Event().wait()
+
+    async def send(message):
+        if message["type"] == "http.response.body":
+            parts.append(message.get("body", b""))
+
+    asyncio.run(response({"type": "http", "method": "GET", "headers": []}, receive, send))
+    return b"".join(parts)
+
+
+class TestServedWhole:
+    @pytest.mark.parametrize("change", ["swept", "replaced"])
+    def test_a_cached_picture_is_sent_as_it_was_when_the_file_goes_meanwhile(
+        self, client, plex, tmp_path, change
+    ):
+        from mediaman.web.routes import poster as poster_mod
+
+        _get(client)
+        path = _cache_file(tmp_path, "12345")
+        response = poster_mod._serve_poster(client.app.state.config, "12345", "public")
+        if change == "swept":
+            path.unlink()
+        else:
+            path.write_bytes(b"a far longer picture")
+
+        assert _sent(response) == b"picture"
+
 
 class TestLeastRecentlyUsed:
     def test_the_sweep_keeps_a_poster_that_was_served_and_drops_one_that_was_not(
@@ -340,6 +390,28 @@ class TestRevalidation:
         last_modified = _get(client).headers["last-modified"]
 
         assert _get(client, "", {"If-Modified-Since": last_modified}).status_code == 304
+
+    @pytest.mark.parametrize("query", ["", "&kind=art"])
+    def test_a_picture_fetched_on_a_miss_carries_the_validators_a_hit_does(
+        self, client, plex, query
+    ):
+        first = _get(client, query)
+        again = _get(client, query)
+
+        assert first.headers["etag"] == again.headers["etag"]
+        assert first.headers["last-modified"] == again.headers["last-modified"]
+
+    def test_a_picture_replaced_before_its_fetch_time_is_kept_is_not_answered_304(
+        self, client, plex, tmp_path
+    ):
+        _get(client)
+        etag = _get(client).headers["etag"]
+        # Same size, same fetch time: the moment between the picture's write and its sidecar's.
+        _cache_file(tmp_path, "12345").write_bytes(b"pictur2")
+
+        r = _get(client, "", {"If-None-Match": etag})
+
+        assert (r.status_code, r.content) == (200, b"pictur2")
 
     def test_a_stale_etag_gets_the_picture(self, client, plex):
         _get(client)
