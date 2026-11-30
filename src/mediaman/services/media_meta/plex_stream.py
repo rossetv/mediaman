@@ -118,6 +118,8 @@ REAPED_KEEP_SECONDS = 600.0
 TV_READ_SAVED_WITHIN_SECONDS = 60.0
 # How far ahead of what it shows a TV may have read.
 TV_READ_AHEAD_SECONDS = 30.0
+# How long a stream a TV reads is quiet before the place it read to is saved; it plays on.
+TV_QUIET_SAVE_SECONDS = 4 * 60.0
 # How long Plex's word on whether it would copy a file's video is kept.
 COPY_VERDICT_KEEP_SECONDS = 3600.0
 # How long a question Plex failed to answer is not asked again.
@@ -540,6 +542,8 @@ class _Stream:
     read_from_s: float | None = None
     read_last: bool = False
     tv_read_at: float = float("-inf")
+    #: The read whose place was last held to save, by when it was.
+    noted_read_at: float = float("-inf")
 
     @property
     def item(self) -> tuple[str, str]:
@@ -1460,8 +1464,10 @@ class StreamManager:
                 or viewing is None
                 or viewing.saved_order > stream.order
                 or stream.tv_read_at <= viewing.saved_at + TV_READ_SAVED_WITHIN_SECONDS
+                or stream.tv_read_at <= stream.noted_read_at
             ):
                 continue
+            stream.noted_read_at = stream.tv_read_at
             saved = viewing.saved_position_s or 0.0
             place = min(
                 max(saved, stream.read_from_s - TV_READ_AHEAD_SECONDS),
@@ -1513,6 +1519,12 @@ class StreamManager:
                 > (TV_IDLE_TIMEOUT_SECONDS if s.tv_read else IDLE_TIMEOUT_SECONDS)
             ]
             stopped = self._end(ended, now)
+            # A cast whose page sleeps may never be saved by it: its place so far.
+            self._note_unsaved(
+                s
+                for s in self._streams.values()
+                if s.tv_read and now - s.last_access > TV_QUIET_SAVE_SECONDS
+            )
             live = [s.session_id for s in self._streams.values()]
         self._save_places()
         for stream in stopped:
