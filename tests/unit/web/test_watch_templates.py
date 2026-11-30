@@ -302,7 +302,7 @@ def test_banner_poster_waits_for_the_backdrop_and_every_picture_may_fail() -> No
 
     assert [re.search(r'src="([^"]*)"', i).group(1) for i in images] == [
         "/api/poster/1?kind=art",
-        "/api/poster/1",
+        "/api/poster/1?w=200",
         "/api/poster/1",
     ]
     assert ['loading="lazy"' in i for i in images] == [False, True, True]
