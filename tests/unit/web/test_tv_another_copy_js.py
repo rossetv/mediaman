@@ -1,8 +1,9 @@
-"""tv.js under node: another copy of a film whose Dolby Vision picture cannot play on the TV."""
+"""tv.js under node: the swap of a film that cannot play on the TV, offered and followed there."""
 
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -10,84 +11,76 @@ import pytest
 from tests.helpers.node_batch import run_node
 
 HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
+JS = Path(__file__).resolve().parents[3] / "src/mediaman/web/static/js"
 
 
-def _copy(answer: str):
+def _run(scenario: str, *args: str):
     result = run_node(
-        HARNESS, "player", "anotherCopy", answer, node_args=("--expose-internals",), timeout=60
+        HARNESS, "player", scenario, *args, node_args=("--expose-internals",), timeout=60
     )
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
 
 
-def test_the_tv_asks_first_and_back_puts_the_question_away_with_nothing_sent() -> None:
-    out = _copy("ok")
-    assert out["failed"]["says"].endswith("Back Get another copy")
-    assert "deletes this copy" in out["failed"]["says"] and out["failed"]["held"] == "Back"
-    assert out["asked"]["says"].startswith("Replace this copy?")
-    # The safe answer has the focus, and Back is that answer.
-    assert out["asked"]["held"] == "Cancel"
-    assert out["cancelled"] == out["failed"]
-    assert out["sent"] == [{}]
+def test_the_tv_offers_the_swap_with_one_button_and_follows_it_to_the_new_copy() -> None:
+    out = _run("anotherCopy", "ok")
+    offered = out["offered"]
+    assert offered["buttons"] == ["Get another copy", "Back"]
+    # The button that starts it has the focus; nothing is asked first.
+    assert offered["held"] == "Get another copy"
+    assert "Plex can’t convert it" in offered["says"]
+    assert out["pressed"]["posts"] == [{}]
+    assert "Getting another copy" in out["pressed"]["page"]["says"]
+    assert out["pressed"]["page"]["buttons"] == ["Back"]
+    assert "Downloading it" in out["downloading"]["says"]
+    assert out["done"]["buttons"] == ["Play", "Back"]
+    assert "Another copy is ready" in out["done"]["says"]
+    # Once it ends, the server is asked no more; Play plays the title again.
+    assert out["polledAfter"] == 0 and out["again"] == "again"
+
+
+def test_a_file_plex_cannot_play_at_all_is_offered_the_swap_as_well() -> None:
+    out = _run("anotherCopy", "plain")["offered"]
+    assert out["buttons"] == ["Get another copy", "Back"]
+    assert "Plex can’t play this file." in out["says"]
 
 
 @pytest.mark.parametrize(
-    ("answer", "said", "retry"),
+    ("step", "said"),
     [
-        ("ok", "Another copy is on its way", False),
-        ("unreachable", "couldn’t reach Radarr or Sonarr. Nothing changed.", True),
-        ("no_other_copy", "Nothing changed.", True),
-        ("silent", "No answer came back", False),
+        ("waiting", "No other copy yet"),
+        ("retry", "Radarr said so."),
+        ("limit", "Swapped as often as allowed"),
+        ("not_in_arr", "Radarr said so."),
     ],
 )
-def test_what_asking_came_to_is_said_on_the_tv(answer, said, retry) -> None:
-    out = _copy(answer)
-    assert out["asking"]["says"].startswith("Asking for another copy")
-    assert said in out["said"]["says"] and out["said"]["held"] == "Back"
-    assert out["said"]["says"].endswith("Try again") is retry
+def test_each_end_of_the_swap_is_said_on_the_tv_with_only_the_way_back(step, said) -> None:
+    out = _run("anotherCopyEnds", step)
+    assert said in out["says"]
+    assert out["buttons"] == ["Back"] and out["asked"] == 0 and out["posts"] == 0
 
 
-def test_a_copy_deleted_but_not_requested_is_asked_for_again_with_nothing_to_delete() -> None:
-    out = _copy("removed_not_requested")
-    assert "The old copy is deleted" in out["said"]["says"]
-    assert out["sent"] == [{}, {"nothing_to_delete": True}]
-    assert out["again"]["says"].startswith("Another copy is on its way")
+def test_a_press_that_never_arrived_puts_the_offer_back_and_says_so() -> None:
+    out = _run("anotherCopyLost")
+    assert out["buttons"] == ["Get another copy", "Back"]
+    assert "Couldn’t start it" in out["says"]
+
+
+def test_back_leaves_the_swap_going_and_asks_the_server_no_more() -> None:
+    out = _run("anotherCopyLeave")
+    assert "Getting another copy" in out["under"]
+    assert out["stop"] == "stop" and out["asked"] == 0 and out["errors"] == []
 
 
 def test_a_tv_with_nobody_chosen_sends_the_person_to_their_phone() -> None:
-    out = _copy("nobody")["failed"]
-    assert (
-        "on your phone or laptop" in out["says"] and "Get another copy deletes" not in out["says"]
-    )
+    out = _run("anotherCopy", "nobody")["offered"]
+    assert "on your phone or laptop" in out["says"] and out["buttons"] == ["Back"]
 
 
-def _wait(answer: str):
-    result = run_node(
-        HARNESS, "player", "anotherCopyWait", answer, node_args=("--expose-internals",), timeout=60
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
-
-
-def test_a_search_that_takes_a_minute_is_waited_for() -> None:
-    out = _wait("slow")
-    assert "Asking for another copy" in out["minute"]
-    assert "Another copy is on its way" in out["after"]
-
-
-def test_no_answer_at_all_says_the_copy_may_still_be_on_its_way() -> None:
-    out = _wait("never")
-    assert "Asking for another copy" in out["minute"]
-    assert "may still be on its way" in out["after"]
-
-
-def test_back_while_asking_leaves_and_the_answer_comes_as_a_word_not_the_page_back() -> None:
-    result = run_node(
-        HARNESS, "player", "anotherCopyLeave", node_args=("--expose-internals",), timeout=60
-    )
-    assert result.returncode == 0, result.stderr
-    out = json.loads(result.stdout)
-    assert "Asking for another copy" in out["asking"]
-    assert out["stop"] == "stop" and "Asking" not in out["stopping"]
-    assert "is ready" in out["left"] and out["after"] == out["left"]
-    assert out["toast"] == "Another copy is on its way" and out["errors"] == []
+def test_the_tv_says_the_swap_in_the_words_of_the_card_on_a_phone() -> None:
+    card = (JS / "watch/another-copy.js").read_text()
+    tv = (JS / "tv.js").read_text()
+    said = re.findall(r"(?:title|line|note): '([^']+)'", card.split("var ENDS")[1].split("};")[0])
+    said += re.findall(r"'([^']+)'", card.split("var STEPS = [")[1].split("]")[0])
+    assert len(said) >= 10
+    assert [words for words in said if words not in tv] == []

@@ -1186,6 +1186,11 @@ async function inApp(more = {}, viewer = { id: 1, name: 'maren' }, cues = false)
   t.buttons = () => [...t.html().matchAll(/id="b\d">(.*?)<\/button>/g)].map((m) => m[1].replace(/<[^>]+>/g, '').replace(/&amp;/g, '&'));
   return t;
 }
+// What plays is found one Plex cannot play, as the next poll says.
+async function cannotPlay(t, error) {
+  t.now = film({ ...TRACKS, rating_key: '101', state: 'failed', error, url: null });
+  await t.step(1100);
+}
 // The panel opened from the controls: right twice from Pause, then OK.
 async function panelOpen(more, viewer, cues) {
   const t = await inApp(more, viewer, cues);
@@ -1231,63 +1236,78 @@ const PLAYER = {
     await t.step(600);
     return { offered, wide, opened, moved, sent: t.paths('tracks').map((c) => c.body), gone: t.panel() === null };
   },
-  // A film whose Dolby Vision picture cannot play here: another copy asked for, the question put
-  // away with Back first, then answered yes. `answer` is the server's; with 'nobody', no person
-  // is chosen on the TV.
-  async anotherCopy(answer) {
-    const viewer = answer === 'nobody' ? null : { id: 1, name: 'maren' };
-    const t = await inApp({ rating_key: '101', state: 'failed', error: 'unplayable_dolby_vision_5', url: null }, viewer);
-    await t.step(1100);
-    const page = () => ({ says: t.says().replace(/^mediaman /, ''), held: t.buttons()[Number((t.held() || 'b-1').slice(1))] || null });
-    const failed = page();
-    if (answer === 'nobody') return { failed };
-    t.answers['app/another-copy/101'] = answer === 'ok' ? { ok: true, asked: 1 } : answer === 'silent' ? [504, null] : [502, { ok: false, error: answer }];
-    t.press(RIGHT); t.press(OK);
-    const asked = page();
-    t.press(BACK);
-    await t.step(50);
-    const cancelled = page();
-    t.press(RIGHT); t.press(OK); t.press(RIGHT); t.press(OK);
-    const asking = page();
-    await t.step(50);
-    const said = page();
-    // Its Try again, where there is one.
-    t.answers['app/another-copy/101'] = { ok: true, asked: 1 };
-    t.press(RIGHT); t.press(OK);
-    await t.step(50);
-    const again = page();
-    return { failed, asked, cancelled, asking, said, again, sent: t.paths('app/another-copy/101').map((c) => c.body) };
-  },
-  // Another copy asked for, whose answer comes after a minute (`answer` 'slow') or never ('never').
-  async anotherCopyWait(answer) {
-    const t = await inApp({ rating_key: '101', state: 'failed', error: 'unplayable_dolby_vision_5', url: null });
-    await t.step(1100);
-    t.answers['app/another-copy/101'] = answer === 'slow' ? [200, { ok: true, asked: 1 }, null, 60000] : undefined;
-    t.press(RIGHT); t.press(OK); t.press(RIGHT); t.press(OK);
-    await t.step(59000);
-    const minute = t.says();
-    await t.step(42000);
-    return { minute, after: t.says() };
-  },
-  // Back pressed while another copy is asked for, whose answer comes half a minute later.
-  async anotherCopyLeave() {
-    const t = await inApp({ rating_key: '101', state: 'failed', error: 'unplayable_dolby_vision_5', url: null });
-    await t.step(1100);
-    t.answers['app/another-copy/101'] = [200, { ok: true, asked: 1 }, null, 30000];
+  // A film that cannot play here: the swap offered with one button and nothing asked first, its steps
+  // as the server has them, and Play at the end. With 'nobody', no person is chosen on the TV; with
+  // 'plain', Plex says no more of why it cannot play the file.
+  async anotherCopy(how) {
+    const error = how === 'plain' ? 'unplayable' : 'unplayable_dolby_vision_5';
+    const viewer = how === 'nobody' ? null : { id: 1, name: 'maren' };
+    const t = await inApp({}, viewer);
     t.answers.ask = { ok: true };
-    t.press(RIGHT); t.press(OK); t.press(RIGHT); t.press(OK);
-    await t.step(100);
-    const asking = t.says();
+    let swap = { step: null, reason: null, tried: false };
+    t.answers['app/another-copy/101'] = (call) => (call.method === 'POST' ? { ok: true, step: 'looking', reason: null, tried: true } : swap);
+    await cannotPlay(t, error);
+    const page = () => ({ says: t.says().replace(/^mediaman /, ''), buttons: t.buttons(), held: t.buttons()[Number((t.held() || 'b-1').slice(1))] || null });
+    const offered = page();
+    if (how === 'nobody') return { offered };
+    const posts = () => t.paths('app/another-copy/101').filter((c) => c.method === 'POST').map((c) => c.body);
+    t.press(OK);
+    swap = { step: 'looking', reason: null, tried: true };
+    await t.step(50);
+    const pressed = { page: page(), posts: posts() };
+    swap = { step: 'downloading', reason: null, tried: true };
+    await t.step(3100);
+    const downloading = page();
+    swap = { step: 'done', reason: null, tried: true };
+    await t.step(3100);
+    const done = page();
+    const gets = () => t.paths('app/another-copy/101').filter((c) => c.method === 'GET').length;
+    const before = gets();
+    await t.step(10000);
+    const polledAfter = gets() - before;
+    t.press(OK);
+    await t.step(50);
+    return { offered, pressed, downloading, done, polledAfter, again: t.last('ask') && t.last('ask').body.what };
+  },
+  // What each end says, where the swap is found so as the page opens: nothing is asked of the server
+  // but the state, and only the way back is offered; the server's own words are said where it has them.
+  async anotherCopyEnds(step) {
+    const t = await inApp();
+    const reason = step === 'not_in_arr' || step === 'retry' ? 'Radarr said so.' : null;
+    t.answers['app/another-copy/101'] = { ok: true, step, reason, tried: true };
+    await cannotPlay(t, 'unplayable');
+    const gets = () => t.paths('app/another-copy/101').length;
+    const before = gets();
+    await t.step(10000);
+    return { says: t.says().replace(/^mediaman /, ''), buttons: t.buttons(), asked: gets() - before, posts: t.paths('app/another-copy/101').filter((c) => c.method === 'POST').length };
+  },
+  // A press that gets no answer, with nothing under way after all: the offer comes back, said not to have started.
+  async anotherCopyLost() {
+    const t = await inApp();
+    t.answers['app/another-copy/101'] = (call) => (call.method === 'POST' ? [504, null] : { ok: true, step: null, reason: null, tried: false });
+    await cannotPlay(t, 'unplayable_dolby_vision_5');
+    t.press(OK);
+    await t.step(3500);
+    return { says: t.says().replace(/^mediaman /, ''), buttons: t.buttons() };
+  },
+  // Back with the swap under way stops this play and asks the server no more; the swap goes on there.
+  async anotherCopyLeave() {
+    const t = await inApp();
+    t.answers.ask = { ok: true };
+    t.answers['app/another-copy/101'] = (call) => ({ ok: true, step: 'downloading', reason: null, tried: true });
+    await cannotPlay(t, 'unplayable_dolby_vision_5');
+    t.press(OK);
+    await t.step(3500);
+    const under = t.says();
     t.press(BACK);
     await t.step(100);
     const stop = t.last('ask') && t.last('ask').body.what;
-    const stopping = t.says();
     t.now = null;
     await t.step(2000);
-    const left = t.says();
-    await t.step(30000);
-    const toast = t.node('tvx-toast');
-    return { asking, stop, stopping, left, after: t.says(), toast: toast ? toast.textContent : null, errors: t.errors };
+    const gets = () => t.paths('app/another-copy/101').filter((c) => c.method === 'GET').length;
+    const before = gets();
+    await t.step(12000);
+    return { under, stop, asked: gets() - before, errors: t.errors };
   },
   // Right to the subtitles, down past Off: the subtitles are sent as such.
   async pickSubtitles() {
