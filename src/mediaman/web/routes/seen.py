@@ -94,7 +94,7 @@ def api_mark_seen(
     """Mark the title watched, a show up to the latest season that is out; with undo=1, take
     back marking it not watched."""
     if not _CHANGE_LIMITER.check(username):
-        return rate_limited()
+        return rate_limited(_CHANGE_LIMITER, username)
     title = _named(username, ref)
     if isinstance(title, JSONResponse):
         return title
@@ -130,7 +130,7 @@ def api_mark_seen(
 def api_unmark_seen(ref: str, user_id: UserId, username: Username, undo: str = "") -> JSONResponse:
     """Mark the title not watched; with undo=1, take back marking it watched."""
     if not _CHANGE_LIMITER.check(username):
-        return rate_limited()
+        return rate_limited(_CHANGE_LIMITER, username)
     title = _named(username, ref)
     if isinstance(title, JSONResponse):
         return title

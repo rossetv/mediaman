@@ -40,6 +40,11 @@ def test_a_sign_in_names_its_device_as_text_or_has_its_dates_alone() -> None:
     assert old.startswith("<b>Safari on iPhone")
 
 
+def test_a_sign_in_kept_signed_in_says_so() -> None:
+    here, other = _run("remembered")
+    assert "Kept signed in" in here and "Kept signed in" not in other
+
+
 def test_a_date_of_another_year_has_its_year() -> None:
     here, _unnamed, old = _run("thisDevice")
     assert "2026" not in here and "Nov 2025," in old

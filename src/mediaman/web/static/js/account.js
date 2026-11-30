@@ -339,6 +339,8 @@
         name.appendChild(el('span', 'dev-here', 'This device'));
       }
       text.appendChild(name);
+      // A line of its own, so it sits the same in every row, however long the name.
+      if (s.remembered) text.appendChild(el('div', 'dev-tags')).appendChild(el('span', 'dev-here dev-kept', 'Kept signed in'));
       var dates = el('div', 'me-sub dev-sub');
       function date(words, iso) {
         var line = dates.appendChild(el('span', '', words + ' '));

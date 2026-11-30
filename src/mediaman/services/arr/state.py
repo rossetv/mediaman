@@ -52,6 +52,8 @@ ACTION_PARTIAL: Final = "partial"
 ACTION_DOWNLOADING: Final = "downloading"
 #: Item is tracked by Arr but has no files and is not in the queue.
 ACTION_QUEUED: Final = "queued"
+#: Item is in the queue, but Radarr or Sonarr will not bring it in without a person.
+ACTION_NEEDS_ATTENTION: Final = "needs_attention"
 
 
 class RadarrCaches(TypedDict):
@@ -59,12 +61,15 @@ class RadarrCaches(TypedDict):
     radarr_queue_tmdb_ids: set[int]
     #: tmdbId -> download percentage 0-100; absent in hand-built caches.
     radarr_queue_progress: NotRequired[dict[int, int]]
+    #: tmdbIds whose queued downloads need a person, none still coming in; absent in hand-built ones.
+    radarr_queue_attention: NotRequired[set[int]]
 
 
 class SonarrCaches(TypedDict):
     sonarr_series: dict[int, SonarrSeries]
     sonarr_queue_tmdb_ids: set[int]
     sonarr_queue_progress: NotRequired[dict[int, int]]
+    sonarr_queue_attention: NotRequired[set[int]]
 
 
 class ArrCaches(RadarrCaches, SonarrCaches):
@@ -289,11 +294,30 @@ def compute_download_state(media_type: str, tmdb_id: int, caches: ArrCaches) -> 
     return _compute_series_state(series, tmdb_id, caches)
 
 
+def download_state(
+    media_type: str, tmdb_id: int, caches: ArrCaches
+) -> tuple[str | None, int | None]:
+    """(download state, percent done) of an item, as every page and the newsletter say it: the
+    percent only while queued or downloading, and one in the queue that Radarr or Sonarr will not
+    bring in without a person needs attention, not downloading."""
+    state = compute_download_state(media_type, tmdb_id, caches)
+    if state not in (ACTION_QUEUED, ACTION_DOWNLOADING):
+        return state, None
+    if media_type == "movie":
+        progress = caches.get("radarr_queue_progress", {})
+        held = caches.get("radarr_queue_attention", set())
+    else:
+        progress = caches.get("sonarr_queue_progress", {})
+        held = caches.get("sonarr_queue_attention", set())
+    if state == ACTION_DOWNLOADING and tmdb_id in held:
+        return ACTION_NEEDS_ATTENTION, None
+    return state, progress.get(tmdb_id, 0)
+
+
 def _build_arr_index(
     client: ArrClient,
     *,
     items_getter: str,
-    queue_tmdb_key: str,
     cache_name: str,
 ) -> dict[int, RadarrMovie] | dict[int, SonarrSeries]:
     """Fetch all library items and build a ``{tmdbId: item}`` index.
@@ -307,8 +331,6 @@ def _build_arr_index(
         client: Configured ``ArrClient`` (never ``None`` — callers guard).
         items_getter: Name of the method to call to fetch all items
             (``"get_movies"`` or ``"get_series"``).
-        queue_tmdb_key: Key under each queue entry's media sub-dict that holds
-            the tmdbId (``"movie"`` for Radarr, ``"series"`` for Sonarr).
         cache_name: Human-readable name for warning messages (``"build_radarr_cache"``
             or ``"build_sonarr_cache"``).
 
@@ -334,15 +356,23 @@ def _build_arr_index(
     return index
 
 
-def _queue_progress(queue: Sequence[Mapping[str, Any]], media_key: str) -> dict[int, int]:
+def _queue_progress(
+    queue: Sequence[Mapping[str, Any]], media_key: str
+) -> tuple[dict[int, int], set[int]]:
     """Return ``{tmdbId: pct}`` for queue entries, summing ``size``/``sizeleft`` per item
-    so a series with several queued episodes reports one overall percentage. An entry the
+    so a series with several queued episodes reports one overall percentage, and the
+    tmdbIds whose entries need a person, as the downloads page reads them. An entry the
     downloads page shows as still searched for is left out.
     """
     from mediaman.services.arr.fetcher._base import clamp_progress
-    from mediaman.services.downloads.download_format import map_episode_state
+    from mediaman.services.downloads.download_format import (
+        attention_reason,
+        map_episode_state,
+        map_queue_state,
+    )
 
     totals: dict[int, list[int]] = {}
+    states: dict[int, list[dict[str, object]]] = {}
     for q in queue:
         tid = (q.get(media_key) or {}).get("tmdbId")
         if not tid:
@@ -355,7 +385,17 @@ def _queue_progress(queue: Sequence[Mapping[str, Any]], media_key: str) -> dict[
         acc = totals.setdefault(tid, [0, 0])
         acc[0] += size
         acc[1] += left
-    return {tid: clamp_progress(size, left) for tid, (size, left) in totals.items()}
+        states.setdefault(tid, []).append(
+            {
+                "status": q.get("status") or "",
+                "tracked_state": q.get("trackedDownloadState") or "",
+                "tracked_status": q.get("trackedDownloadStatus") or "",
+                "attention": attention_reason(q),
+            }
+        )
+    progress = {tid: clamp_progress(size, left) for tid, (size, left) in totals.items()}
+    held = {tid for tid, each in states.items() if map_queue_state(each) == ACTION_NEEDS_ATTENTION}
+    return progress, held
 
 
 def build_radarr_cache(client: ArrClient | None) -> RadarrCaches:
@@ -380,15 +420,15 @@ def build_radarr_cache(client: ArrClient | None) -> RadarrCaches:
     movies = _build_arr_index(
         client,
         items_getter="get_movies",
-        queue_tmdb_key="movie",
         cache_name="build_radarr_cache",
     )
     queue = client.get_queue()
-    progress = _queue_progress(queue, "movie")
+    progress, held = _queue_progress(queue, "movie")
     return {
         "radarr_movies": movies,  # type: ignore[typeddict-item]
         "radarr_queue_tmdb_ids": set(progress),
         "radarr_queue_progress": progress,
+        "radarr_queue_attention": held,
     }
 
 
@@ -409,15 +449,15 @@ def build_sonarr_cache(client: ArrClient | None) -> SonarrCaches:
     series = _build_arr_index(
         client,
         items_getter="get_series",
-        queue_tmdb_key="series",
         cache_name="build_sonarr_cache",
     )
     queue = client.get_queue()
-    progress = _queue_progress(queue, "series")
+    progress, held = _queue_progress(queue, "series")
     return {
         "sonarr_series": series,  # type: ignore[typeddict-item]
         "sonarr_queue_tmdb_ids": set(progress),
         "sonarr_queue_progress": progress,
+        "sonarr_queue_attention": held,
     }
 
 
@@ -469,16 +509,10 @@ def annotate_download_states(
     for r in results:
         tmdb_id = r.get("tmdb_id")
         if tmdb_id and isinstance(tmdb_id, int):
-            media_type = r["media_type"]
-            state = compute_download_state(str(media_type), tmdb_id, caches)
+            state, pct = download_state(str(r["media_type"]), tmdb_id, caches)
             r["download_state"] = state
-            if state in (ACTION_QUEUED, ACTION_DOWNLOADING):
-                progress = (
-                    caches.get("radarr_queue_progress", {})
-                    if media_type == "movie"
-                    else caches.get("sonarr_queue_progress", {})
-                )
-                r["download_pct"] = progress.get(tmdb_id, 0)
+            if pct is not None:
+                r["download_pct"] = pct
 
 
 def is_series_already_tracked(sonarr_client: ArrClient, tvdb_id: int) -> bool:

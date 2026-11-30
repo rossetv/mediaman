@@ -9,6 +9,9 @@
  *   hear(answer), lose()   on the Downloads page, whose own asking brings the
  *                  answer, without its items, so that nothing is asked here.
  *
+ *   importing(state, percent)   all of it is in and the import is all that is
+ *                  left, which every page says as "Importing", with no time left.
+ *
  * lost: mediaman itself has stopped answering, and the rest is as it last was;
  * signedOut: because nobody is signed in any more.
  */
@@ -171,6 +174,7 @@
     last: function () { return state; },
     now: now,
     hear: hear,
-    lose: function () { lose(); }
+    lose: function () { lose(); },
+    importing: function (state, percent) { return state === 'almost_ready' || (state === 'downloading' && percent >= 100); }
   };
 })();

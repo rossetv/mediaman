@@ -31,14 +31,12 @@ from mediaman.services.arr.seasons import (
     show_seasons,
 )
 from mediaman.services.arr.state import (
-    ACTION_DOWNLOADING,
-    ACTION_QUEUED,
     ArrCaches,
     RadarrCaches,
     SonarrCaches,
     build_radarr_cache,
     build_sonarr_cache,
-    compute_download_state,
+    download_state,
 )
 
 logger = logging.getLogger(__name__)
@@ -87,17 +85,8 @@ class ArrView:
         return ("radarr" if kind == "movie" else "sonarr") in self.answering
 
     def state(self, kind: str, tmdb_id: int) -> tuple[str | None, int | None]:
-        """(download state, percent done) of a TMDB title; the percent only while queued or
-        downloading."""
-        media_type = "movie" if kind == "movie" else "tv"
-        state = compute_download_state(media_type, tmdb_id, self.caches)
-        if state not in (ACTION_QUEUED, ACTION_DOWNLOADING):
-            return state, None
-        if media_type == "movie":
-            progress = self.caches.get("radarr_queue_progress", {})
-        else:
-            progress = self.caches.get("sonarr_queue_progress", {})
-        return state, progress.get(tmdb_id, 0)
+        """(download state, percent done) of a TMDB title, as ``arr.state.download_state``."""
+        return download_state("movie" if kind == "movie" else "tv", tmdb_id, self.caches)
 
     def sonarr_tracked(self, tmdb_id: int) -> bool:
         return tmdb_id in self.caches["sonarr_series"]

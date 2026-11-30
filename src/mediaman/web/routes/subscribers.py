@@ -328,7 +328,7 @@ def _generic_invalid_response(request: Request) -> HTMLResponse:
 
 
 @router.get("/unsubscribe", response_class=HTMLResponse)
-def unsubscribe_page(request: Request, token: str = "", email: str = "") -> HTMLResponse:
+def unsubscribe_page(request: Request, token: str = "") -> HTMLResponse:
     """Show the unsubscribe confirmation page. Accepts token= only; the email address is
     derived from the validated token payload.
     """
@@ -367,7 +367,6 @@ def unsubscribe_page(request: Request, token: str = "", email: str = "") -> HTML
 def unsubscribe_confirm(
     request: Request,
     token: str = Form(default=""),
-    email: str = Form(default=""),
 ) -> HTMLResponse:
     """Process the unsubscribe after confirmation. CSRF-exempt: the route is
     HMAC-token-authenticated (the token rides in the form body) and submitted from email

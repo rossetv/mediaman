@@ -58,7 +58,7 @@
   }
 
   function said(err) {
-    if (err && err.status === 429) return SAID.rate_limited;
+    if (err && err.status === 429) return Object.assign({}, SAID.rate_limited, { line: MM.api.messageOf(err, SAID.rate_limited.line) });
     if (err && SAID[err.error]) return SAID[err.error];
     if (!err || err.name === 'AbortError' || err.error === 'network_error' || !(err.status >= 400 && err.status < 500)) return LOST;
     return { title: FAILED, line: MM.api.messageOf(err, 'Nothing changed. Try again in a moment.'), retry: true };

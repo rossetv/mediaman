@@ -347,9 +347,7 @@ def build_arr_items(
                 # NZBGet fetches one download at a time, so the card is done once all of its are.
                 state = _card_state(nzbs, map_state)
                 eta, minutes = _eta(state, _remain_mb(nzbs), download_rate)
-                item = _build_matched_item(
-                    arr, matched_nzb, state, eta, download_rate, minutes_left=minutes
-                )
+                item = _build_matched_item(arr, matched_nzb, state, eta, minutes_left=minutes)
                 _mark_paused(item, nzbs)
                 items.append(item)
             trigger_search(conn, arr, matched_nzb=True, secret_key=secret_key)

@@ -38,6 +38,7 @@ from mediaman.services.media_meta.plex_stream import get_stream_manager
 from mediaman.services.media_meta.plex_watch import PlexError, PlexItem, SubtitleFound
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.middleware import get_current_user
+from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository import language_copies, track_choices
 from mediaman.web.repository.language_copies import Asked
 from mediaman.web.responses import rate_limited, respond_err, respond_ok
@@ -393,7 +394,7 @@ def get_languages(
     """The languages to offer for the title, the household's first, and the copies of it asked
     for with another audio language."""
     if not _LIMITER.check(username):
-        return rate_limited()
+        return rate_limited(refusal(_LIMITER, username))
     if not _valid_key(rating_key):
         return respond_err("not_found", status=404)
     conn = get_db()
@@ -432,7 +433,7 @@ def search_subtitles(
 ) -> Response:
     """The subtitles in *language* Plex can add to the title, best first."""
     if not _LIMITER.check(username):
-        return rate_limited()
+        return rate_limited(refusal(_LIMITER, username))
     if not _valid_key(rating_key):
         return respond_err("not_found", status=404)
     if language not in SUBTITLE_LANGUAGES:
@@ -456,7 +457,7 @@ def add_subtitle(
     """Add to the title the subtitle at *index* of what this person's last search in the
     language found; the id of its track, or null while Plex is still adding it."""
     if not _LIMITER.check(username):
-        return rate_limited()
+        return rate_limited(refusal(_LIMITER, username))
     if not _valid_key(rating_key):
         return respond_err("not_found", status=404)
     conn = get_db()
@@ -532,7 +533,7 @@ def search_copies(
     """The copies of the episode, its season or the movie that Sonarr or Radarr find with
     *language* among their audio, best first, and what each would lose of what plays now."""
     if not _COPY_SEARCH_LIMITER.check(username):
-        return rate_limited()
+        return rate_limited(refusal(_COPY_SEARCH_LIMITER, username))
     conn = get_db()
     title = _arr_title(request, conn, rating_key, language, scope)
     if isinstance(title, Response):
