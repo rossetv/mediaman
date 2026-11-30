@@ -379,7 +379,46 @@ def test_the_tv_tells_what_its_browser_decodes_less_what_did_not_play_on_it_late
         "uhd": False,
         "hdr": False,
         "dv5": False,
+        "ac3": False,
+        "eac3": False,
+        "eac3_fmp4": False,
     }
+
+
+def test_the_tv_tells_the_dolby_sound_its_browser_decodes() -> None:
+    assert _copies("sound", "own") == {"ac3": True, "eac3": True, "eac3_fmp4": True}
+    assert _copies("sound", "none") == {"ac3": False, "eac3": False, "eac3_fmp4": False}
+
+
+def test_a_dolby_copy_with_no_sound_decoded_is_asked_for_again_in_stereo_once_and_kept() -> None:
+    out = _copies("silent", "0", "proven")
+    [asked] = out["first"]
+    assert (asked["what"], asked["paused"]) == ("again", False)
+    sound = ("ac3", "eac3", "eac3_fmp4")
+    assert [asked["decodes"][k] for k in sound] == [False, False, False]
+    assert out["kept"].startswith("surround@")
+    assert out["after"] == 1
+    assert [out["told"][k] for k in sound] == [False, False, False]
+    assert "surround" not in out["told"]["failed"]
+
+
+def test_a_count_that_never_rose_on_this_tv_is_not_taken_for_no_sound() -> None:
+    out = _copies("silent", "0")
+    assert (out["first"], out["kept"], out["counts"], out["told"]["eac3"]) == ([], None, None, True)
+
+
+def test_a_count_seen_rising_on_surround_sound_is_remembered_for_the_plays_after() -> None:
+    assert _copies("counted", "6")["counts"]
+
+
+def test_a_count_seen_rising_on_stereo_sound_is_not_taken_as_proof_for_dolby() -> None:
+    assert _copies("counted", "2")["counts"] is None
+
+
+@pytest.mark.parametrize("bytes_", ["4096", "none"])
+def test_a_dolby_copy_whose_sound_decodes_or_is_not_counted_stays_as_it_is(bytes_) -> None:
+    out = _copies("silent", bytes_)
+    assert (out["first"], out["kept"], out["told"]["eac3"]) == ([], None, True)
 
 
 def test_an_original_the_browser_cannot_decode_is_asked_for_converted_once_and_kept() -> None:
@@ -445,3 +484,20 @@ def test_a_tv_told_to_forget_a_sort_it_kept_as_failing_says_once_that_it_forgot(
     assert out["after"][0] == [left, True]
     assert all(entry == [left, False] for entry in out["after"][1:])
     assert len(out["after"]) > 1
+
+
+@pytest.mark.parametrize(
+    ("how", "told"),
+    [
+        ("hdr", True),
+        ("sdr", False),
+        # Chrome before 98, as on LG's webOS, knows no dynamic-range query: Main 10 stands for HDR.
+        ("old", True),
+        ("old8", False),
+    ],
+)
+def test_hdr_is_told_from_the_display_or_on_an_older_browser_from_main10(how, told) -> None:
+    out = _copies("hdr", how)
+    assert out["told"] is told
+    # An HDR copy that does not decode is asked for converted, its sort told as failed.
+    assert out["failed"] == [["hevc-10-hdr-mp4"]]

@@ -662,6 +662,31 @@ class Players:
             play.state, play.stream_id, play.url, play.tracks = "loading", stream_id, url, tracks
             return True
 
+    def retrack(
+        self,
+        token_hash: str,
+        play_id: str,
+        stream_id: str,
+        choice: Choice,
+        tracks: Mapping[str, Any],
+    ) -> int:
+        """Give *play_id* *choice* and *tracks* over the stream it plays, and return the id of the
+        command its TV acks the change with.
+
+        Raises ``Stale`` where another play, or another stream of it, plays now, and ``TvOff``
+        where the TV does not answer.
+        """
+        with self._lock:
+            tv = self._tv(token_hash)
+            play = self._current(tv, play_id)
+            if play.stream_id != stream_id:
+                raise Stale("another stream plays")
+            if not self._answers(tv):
+                raise TvOff("the TV does not answer")
+            play.choice, play.tracks = choice, tracks
+            tv.sitting, tv.active_at = 0, self._clock()
+            return self._command(tv, "load")
+
     def failed(self, token_hash: str, play_id: str, error: str) -> None:
         with self._lock:
             tv = self._tv(token_hash)

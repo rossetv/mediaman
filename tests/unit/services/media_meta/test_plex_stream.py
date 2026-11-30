@@ -104,6 +104,8 @@ class FakePlex:
         self.decides_by_selection = False
         #: Segment reads answered 502 before the rest are served.
         self.fail_segments = 0
+        #: The status Plex answers a ping with.
+        self.ping_status = 200
 
     def metadata(self) -> bytes:
         streams = "".join(
@@ -163,6 +165,8 @@ class FakePlex:
             variant = self.variant or f"session/{session}/base/index.m3u8"
             master = f"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=8000000\n{variant}\n"
             return FakeResponse(200, master.encode())
+        if path == f"{TRANSCODE}/ping" and self.ping_status != 200:
+            return FakeResponse(self.ping_status)
         if path in (f"{TRANSCODE}/ping", f"{TRANSCODE}/stop"):
             return FakeResponse(200)
         if path == "/transcode/sessions":
@@ -1311,6 +1315,72 @@ def test_pings_use_a_short_timeout(manager, plex, clock):
     manager.reap(clock.now)
 
     assert plex.calls_to("ping")[0]["timeout"][1] <= 5
+
+
+def test_a_ping_plex_answers_404_drops_the_stream_once_without_a_stop(manager, plex, clock, caplog):
+    tv = _start(manager, tv=plex_stream.TvTracks())
+    manager.playlist(tv, "alice")
+    plex.ping_status = 404
+
+    with caplog.at_level(logging.INFO):
+        manager.reap(clock.now)
+        manager.reap(clock.now)
+
+    assert len(plex.calls_to("ping")) == 1
+    assert plex.calls_to("stop") == []
+    with pytest.raises(StreamGone):
+        manager.get(tv, "alice")
+    gone = [r for r in caplog.records if "no longer on Plex" in r.getMessage()]
+    assert [r.levelno for r in gone] == [logging.INFO]
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+@pytest.mark.parametrize("status", [500, 502])
+def test_a_ping_plex_fails_with_a_server_error_keeps_the_stream(manager, plex, clock, status):
+    stream_id = _start(manager)
+    plex.ping_status = status
+
+    manager.reap(clock.now)
+
+    manager.get(stream_id, "alice")
+
+
+def test_a_ping_that_times_out_keeps_the_stream(manager, plex, clock):
+    stream_id = _start(manager)
+    plex.unreachable = True
+
+    manager.reap(clock.now)
+
+    manager.get(stream_id, "alice")
+
+
+def test_a_404_ping_for_a_stream_stopped_meanwhile_does_not_fail(manager, plex, clock):
+    stream_id = _start(manager)
+    plex.ping_status = 404
+    plex.on_call = lambda path: manager.stop(stream_id, "alice") if path.endswith("/ping") else None
+
+    manager.reap(clock.now)
+
+    with pytest.raises(StreamGone):
+        manager.get(stream_id, "alice")
+
+
+def test_a_404_ping_does_not_drop_the_stream_that_replaced_it(manager, plex, clock):
+    first = _start(manager)
+    plex.ping_status = 404
+    replaced: list[str] = []
+
+    def replace(path: str) -> None:
+        if path.endswith("/ping") and not replaced:
+            plex.ping_status = 200
+            manager.stop(first, "alice")
+            replaced.append(_start(manager))
+
+    plex.on_call = replace
+
+    manager.reap(clock.now)
+
+    manager.get(replaced[0], "alice")
 
 
 def test_a_reaper_round_stops_pinging_when_plex_is_slow(manager, plex, clock):
@@ -3212,3 +3282,37 @@ def test_a_stream_its_own_player_read_saves_no_place_by_itself(manager, clock, e
     manager.reap()
 
     assert estimates == []
+
+
+@pytest.mark.parametrize("container", ["mpegts", "mp4"])
+def test_an_original_for_a_player_that_decodes_dolby_sound_keeps_its_channels(
+    manager, plex, container
+):
+    plex.decision = _decision()
+
+    _start(
+        manager,
+        quality="original",
+        tv=plex_stream.TvTracks(container=container, surround=("eac3", "ac3")),
+    )
+
+    params = plex.calls_to("decision")[-1]["params"]
+    profile = params["X-Plex-Client-Profile-Extra"]
+    assert f"container={container}&videoCodec=h264,hevc&audioCodec=eac3,ac3,aac" in profile
+    assert "audio.channels" not in profile and "audioChannelCount" not in params
+    assert params["directStreamAudio"] == "1"
+
+
+def test_an_original_whose_sound_is_levelled_stays_stereo_where_dolby_sound_plays(levelling, plex):
+    plex.decision = _decision()
+
+    _start(
+        levelling,
+        quality="original",
+        tv=plex_stream.TvTracks(surround=("eac3",)),
+        level=True,
+    )
+
+    params = plex.calls_to("decision")[-1]["params"]
+    assert (params["directStreamAudio"], params["audioChannelCount"]) == ("0", "2")
+    assert "audioCodec=aac&" in params["X-Plex-Client-Profile-Extra"]

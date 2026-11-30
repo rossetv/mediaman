@@ -69,7 +69,7 @@ def _fill_tmdb_posters(
             logger.debug("dashboard.poster_lookup_failed title=%r", title, exc_info=True)
             return title, ""
         if best:
-            return title, tmdb_image_url(best.get("poster_path"), "w185") or ""
+            return title, tmdb_image_url(best.get("poster_path"), "w92") or ""
         return title, ""
 
     pool = _get_poster_executor()

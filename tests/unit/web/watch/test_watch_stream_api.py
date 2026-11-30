@@ -37,6 +37,8 @@ from mediaman.web.repository import track_choices
 from mediaman.web.repository.watch_progress import save_progress, unmark_watched
 from mediaman.web.routes.watch import stream_api
 
+_real_get_item = PlexWatch.get_item
+
 PLEX_HOST = "plex-lan.example.test"
 PLEX_URL = f"http://{PLEX_HOST}:32400"
 TOKEN = "tok-Zq81-only-in-tests"
@@ -1567,3 +1569,44 @@ def test_an_original_the_browser_kept_as_failing_is_offered_and_not_played(
     assert (answer["quality"], answer["copied"]) == ("1080p-8000", None)
     assert answer["original_failed"] == "hevc-10-hdr-mp4"
     assert answer["qualities"][0]["id"] == "original"
+
+
+@pytest.mark.parametrize(
+    ("sound", "codecs"),
+    [
+        ({"eac3_fmp4": True}, "eac3,aac"),
+        ({"eac3": True, "ac3": True}, None),
+        ({}, None),
+    ],
+)
+def test_a_browser_that_decodes_dolby_sound_in_the_copys_segments_is_sent_it(
+    alice, plex, monkeypatch, sound, codecs
+):
+    _hevc(monkeypatch)
+    decodes = {"hevc_mp4": True, "main10": True, "hdr": True, **sound}
+    body = {"rating_key": "400", "quality": "original", "decodes": decodes}
+
+    assert alice.post("/api/watch/stream", json=body).status_code == 200
+
+    decision = [c for c in plex.calls if c["path"].endswith("/decision")][-1]
+    profile = decision["params"]["X-Plex-Client-Profile-Extra"]
+    assert (f"audioCodec={codecs}&" in profile) if codecs else ("audioCodec=aac&" in profile)
+    assert ("audio.channels" in profile) is (codecs is None)
+
+
+def test_a_start_reads_the_title_from_plex_once(alice, plex, monkeypatch):
+    read: list[str] = []
+    node = ET.fromstring(
+        '<Video type="movie" ratingKey="101" librarySectionID="1" title="Film"><Media>'
+        f'<Part id="{PART_ID}">{plex.streams}</Part></Media></Video>'
+    )
+
+    def metadata(self, key, query=""):
+        read.append(key)
+        return ET.fromstring("<MediaContainer librarySectionID='1'/>"), node
+
+    monkeypatch.setattr(PlexWatch, "get_item", _real_get_item)
+    monkeypatch.setattr(PlexWatch, "_metadata", metadata)
+
+    assert _start(alice).status_code == 200
+    assert read == ["101"]

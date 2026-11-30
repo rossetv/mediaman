@@ -125,7 +125,8 @@
     return box;
   }
 
-  function posterOf(item) { return poster(item.plex_rating_key ? '/api/poster/' + encodeURIComponent(item.plex_rating_key) : '', item); }
+  // Drawn at most 44 px wide: the narrowest width the poster route serves.
+  function posterOf(item) { return poster(item.plex_rating_key ? '/api/poster/' + encodeURIComponent(item.plex_rating_key) + '?w=100' : '', item); }
 
   function titleLink(node, ref, title) {
     if (!ref) return node;

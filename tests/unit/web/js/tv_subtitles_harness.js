@@ -61,6 +61,21 @@ const scenarios = {
     const t = await playing({}, () => [422, { ok: false, error: 'subtitle_unreadable' }]);
     return { asks: t.paths('ask').map((c) => c.body), mode: track(t).mode, vtt: asked(t).length };
   },
+  // The play goes on with another subtitle of its stream, then with none: the video is not loaded
+  // again, and the track drawn is the one the poll says.
+  async swapped() {
+    const t = await playing({ subtitle_tracks: [...DRAWN.subtitle_tracks, { id: '32', label: 'Français', language: 'fr' }] });
+    let loads = 0;
+    const load = t.video.load;
+    t.video.load = function () { loads += 1; return load.call(this); };
+    const before = asked(t).length;
+    t.now = { ...t.now, subtitle: '32', subtitle_window_s: null };
+    await t.step(1500);
+    const other = { asked: asked(t).slice(before), shown: t.video.tracks.map((k) => [k.label, k.mode]) };
+    t.now = { ...t.now, subtitle: null, subtitle_window_s: null };
+    await t.step(1500);
+    return { loads, other, off: t.video.tracks.map((k) => [k.label, k.mode]) };
+  },
   // Burned in, or a server that says nothing of it: nothing is drawn.
   async burned(how) {
     const t = await playing(how === 'old' ? { subtitle_burned: undefined } : { subtitle_burned: true });

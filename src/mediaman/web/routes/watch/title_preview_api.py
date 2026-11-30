@@ -317,6 +317,8 @@ def _show_from_plex(
         if out["play"] is not None:
             return
         episodes: dict[str, list[PlexEpisode]] = {}
+        if show.seasons and show.last_episodes is not None:
+            episodes[show.seasons[-1].rating_key] = show.last_episodes
 
         def episodes_of(season_key: str) -> list[PlexEpisode]:
             if season_key not in episodes:

@@ -13,6 +13,7 @@
   var KEPT_PLACE = 'mm-tv-place';
   var KEPT_RESUME = 'mm-tv-resume';
   var KEPT_VERSION = 'mm-tv-version';  // of the scripts this page last loaded itself anew for
+  var KEPT_COUNTS = 'mm-tv-counts';    // set once this TV's count of decoded sound has been seen to rise on a surround play
   var KEPT_FAILED = 'mm-tv-failed';    // the sorts of original video that did not play here, as "sort@ms"
   var FAILED_KEPT_MS = 7 * 24 * 3600 * 1000;  // a TV's browser is updated, and may play it then
   var MAX_CODES = 12;        // shown by themselves, with no key pressed
@@ -745,6 +746,8 @@
     if (next.url && loaded !== next.play_id) load(lastPlace(next));
     else if (!next.url && loaded) unload();
     else if (reloadDue) { reloadDue = false; load(position()); }
+    // Another of the stream's text subtitles, or none: the server keeps the stream, and only the drawing changes.
+    else if (was && loaded === next.play_id && lettering(was) !== lettering(next)) takeLettered();
     // The countdown over the credits ran out: mediaman's own is not shown again.
     if (ranOut === next.play_id && next.state === 'upnext' && endsAt && asked !== next.play_id && now() >= autoAt) ask('auto');
     if (next.state === 'failed' && next.error === 'gone' && triedPlay !== next.play_id && tries < 2) {
@@ -905,6 +908,10 @@
           try { return own ? Boolean(video.canPlayType(type)) : Boolean(M && M.isTypeSupported && M.isTypeSupported(type)); } catch (e) { return false; }
         });
       };
+      var sound = function (codec) {
+        var type = 'audio/mp4; codecs="' + codec + '"';
+        try { return own ? Boolean(video.canPlayType(type)) : Boolean(M && M.isTypeSupported && M.isTypeSupported(type)); } catch (e) { return false; }
+      };
       var hevc = function (profile) { return ['hvc1.' + profile, 'hev1.' + profile]; };
       var high = function (query) { return Boolean(window.matchMedia && window.matchMedia(query).matches); };
       var level = 41;
@@ -913,20 +920,30 @@
         level = step[0];
         return false;
       });
+      var main10 = can('mp4', hevc('2.4.L120.90'));
+      var hdr = high('(dynamic-range: high)') || high('(video-dynamic-range: high)');
+      // A browser before Chrome 98, as on LG's webOS, matches neither: a TV that decodes Main 10 is
+      // taken for HDR, and an HDR copy that fails is told as failed and plays converted.
+      if (!hdr && !high('(dynamic-range: standard)')) hdr = main10;
       decodable = {
         h264_level: level,
         hevc_ts: own && can('mp2t', hevc('1.6.L120.90')),
         hevc_mp4: can('mp4', hevc('1.6.L120.90')),
-        main10: can('mp4', hevc('2.4.L120.90')),
+        main10: main10,
         uhd: can('mp4', hevc('2.4.L153.90')),
-        hdr: high('(dynamic-range: high)') || high('(video-dynamic-range: high)'),
+        hdr: hdr,
         dv5: can('mp4', ['dvh1.05.06', 'dvhe.05.06']),
+        // hls.js cannot take Dolby sound out of MPEG-TS, so it plays it in MP4 alone.
+        ac3: own && sound('ac-3'),
+        eac3: own && sound('ec-3'),
+        eac3_fmp4: sound('ec-3'),
       };
       decodableNatively = own;
     }
-    var out = { failed: failedCopies() };
+    var out = { failed: failedCopies().filter(function (kind) { return kind !== SURROUND; }) };
     if (onceFailed && asked === onceFailed.play && out.failed.indexOf(onceFailed.kind) < 0) out.failed.push(onceFailed.kind);
     for (var name in decodable) out[name] = decodable[name];
+    if (keptFailures().some(function (entry) { return entry.split('@')[0] === SURROUND; })) out.ac3 = out.eac3 = out.eac3_fmp4 = false;
     if (DRAWS_TEXT) out.text_subtitles = true;
     return out;
   }
@@ -957,6 +974,29 @@
     else keepFailures(keptFailures().filter(function (entry) { return entry.split('@')[0] !== kind; }).concat(kind + '@' + now()));
     ask('again', true);
     return true;
+  }
+  /* A copy whose picture plays with none of its sound decoded: its Dolby sound is not played here,
+     so this play, and the next ones for a while, are asked for with stereo. Browsers with no count of
+     it are left as they are, as are TVs whose count has not been seen to rise on surround sound: a
+     TV that counts stereo but hands Dolby to a soundbar may not count it. */
+  var SURROUND = 'surround';
+  function surroundPlay() {
+    var list = play.audio_tracks || [];
+    for (var i = 0; i < list.length; i++) {
+      if (play.audio !== undefined ? String(play.audio) === String(list[i].id) : list[i].selected) return list[i].channels > 2;
+    }
+    return false;
+  }
+  function surroundFailed() {
+    var decoded = video.webkitAudioDecodedByteCount;
+    if (decoded > 0 && play && surroundPlay() && !remembered(KEPT_COUNTS)) remember(KEPT_COUNTS, '1');
+    if (!remembered(KEPT_COUNTS)) return;
+    if (!play || convertedOf === play.play_id || decoded !== 0 || counted - countedAtLoad < 5) return;
+    var told = decodes();
+    if (!(told.ac3 || told.eac3 || told.eac3_fmp4)) return;
+    convertedOf = play.play_id;
+    keepFailures(keptFailures().filter(function (entry) { return entry.split('@')[0] !== SURROUND; }).concat(SURROUND + '@' + now()));
+    ask('again', true);
   }
   /* A sort that plays is no longer kept as one that does not. */
   var playedOf = null;
@@ -1018,6 +1058,10 @@
     lettered.asking = {};
     lettered.track.mode = 'showing';
     askCues();
+  }
+
+  function lettering(of) {
+    return [of.subtitle, of.subtitle_burned, of.subtitle_window_s].join('/');
   }
 
   function dropLettered() {
@@ -1571,7 +1615,7 @@
       }
       else if (play.copied && ready && wanted && counted - countedAtLoad >= 2) {
         // Its sound may play on with no picture.
-        if (frames()) copyPlays();
+        if (frames()) { copyPlays(); surroundFailed(); }
         else if (at - loadedAt > COPY_WAIT_MS) copyFailed();
       }
       // A minute of play is worth more tries.

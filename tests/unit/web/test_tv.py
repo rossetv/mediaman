@@ -109,7 +109,7 @@ def plex(monkeypatch, clock) -> FakePlex:
             return None
         return PlexEpisode(str(int(key) + 1), 5, "Windfall", 2880, None, season_index=1)
 
-    def previous_episode(self, key):
+    def previous_episode(self, key, current=None):
         if int(key) <= 501:
             return None
         return PlexEpisode(str(int(key) - 1), 3, "Seeds", 2880, None, season_index=1)
@@ -2130,7 +2130,7 @@ def test_the_remote_is_told_the_episode_before_and_none_before_the_first_or_for_
 
 
 def test_the_episode_before_is_none_where_plex_could_not_say(tv, home, amy, monkeypatch):
-    def fails(self, key):
+    def fails(self, key, current=None):
         raise PlexUnavailable("no")
 
     monkeypatch.setattr(PlexWatch, "previous_episode", fails)
@@ -2593,6 +2593,16 @@ def test_a_tv_that_says_it_decodes_the_video_is_sent_it_as_it_is(tv, home, amy, 
     assert direct == "1"
     assert "container=mpegts&videoCodec=h264,hevc" in profile
     assert _tv_of(amy, home)["play"]["quality"] == "original"
+
+
+def test_a_tv_that_decodes_dolby_sound_is_sent_the_original_with_it_and_its_channels(
+    tv, home, amy, hevc
+):
+    tv.poll(decodes={"hevc_ts": True, "eac3": True, "ac3": True})
+    assert _play(amy, home).status_code == 200
+
+    direct, profile = _profile(hevc)
+    assert "audioCodec=eac3,ac3,aac" in profile and "audio.channels" not in profile
 
 
 def test_a_tv_that_has_not_said_what_it_decodes_is_sent_what_every_tv_plays(tv, home, amy, hevc):

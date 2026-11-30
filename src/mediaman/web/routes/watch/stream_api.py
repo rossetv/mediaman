@@ -167,12 +167,20 @@ class DecodesIn(BaseModel):
     uhd: bool = False
     hdr: bool = False
     dv5: bool = False
+    #: Dolby Digital and Dolby Digital Plus in MPEG-TS segments, and Dolby Digital Plus in
+    #: fragmented MP4 ones.
+    ac3: bool = False
+    eac3: bool = False
+    eac3_fmp4: bool = False
     failed: list[Annotated[str, Field(pattern=r"^[a-z0-9-]{1,40}$")]] = Field(
         default_factory=list, max_length=32
     )
 
     def decodes(self) -> Decodes:
         return Decodes(**self.model_dump(exclude={"failed"}), failed=frozenset(self.failed))
+
+    def surround(self, container: str) -> tuple[str, ...]:
+        return self.decodes().surround(container)
 
 
 class _WatchStartRequest(_StartRequest):
@@ -382,7 +390,7 @@ def previous_of(plex: PlexWatch, item: PlexItem) -> dict[str, Any] | None:
     if item.type != "episode":
         return None
     try:
-        episode = plex.previous_episode(item.rating_key)
+        episode = plex.previous_episode(item.rating_key, item)
     except PlexError:
         return None
     if episode is None:
@@ -529,6 +537,9 @@ def _start(
                     chosen.subtitle if chosen.burn else None,
                     seen,
                     container=copy.container if copy else None,
+                    surround=body.decodes.surround(copy.container)
+                    if copy and body.decodes is not None
+                    else (),
                 ),
                 level=level,
             )
