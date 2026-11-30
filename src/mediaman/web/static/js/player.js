@@ -218,10 +218,12 @@
     dolby_vision: 'Dolby Vision 5 · this browser can’t show it',
     browser_cannot_play: 'This browser can’t show its picture',
   };
+  /* The row's reason for a file nothing can play. */
+  var CANNOT_ROW = { unplayable_dolby_vision_5: 'dolby_vision' };
   /* Why a start was not the original, where the person has it in their own hands: nothing fell back. */
   var KEPT_WHY = { too_big_to_level: 1, image_subtitles: 1, subtitle_unreadable: 1, no_details: 1 };
-  /* What the quality menu says where no start of the title can play, by what the server said. */
   var NOTE_NEITHER = 'The original didn’t play here, and neither did a converted copy.';
+  /* What the quality menu says where no start of the title can play, by what the server said. */
   var NOTES_CANNOT = {
     unplayable_dolby_vision_5: 'Its Dolby Vision picture can’t play in this browser, and Plex can’t convert it.',
     unplayable: 'Plex can’t play this file.',
@@ -663,13 +665,16 @@
     var list = addList(els.qualityMenu);
     list.setAttribute('role', 'group');
     list.setAttribute('aria-label', 'Quality');
-    // Nothing can play it, so no choice here could.
-    if (!cannotWhy) rows.forEach(function (row) {
+    rows.forEach(function (row) {
+      var why = row.kind === 'original' && ROW_WHY[cannotWhy ? CANNOT_ROW[cannotWhy] : originalWhy];
+      // Nothing can play it, so no choice here could: only the Original row stays, for why.
+      if (cannotWhy && !why) return;
       var btn = menuRow(row.label, row.detail);
-      btn.setAttribute('data-quality', row.id);
-      if (row.kind === 'original' && ROW_WHY[originalWhy]) {
+      if (cannotWhy) btn.setAttribute('aria-disabled', 'true');
+      else btn.setAttribute('data-quality', row.id);
+      if (why) {
         btn.classList.add('player-menu-item--two');
-        addSpan(btn.querySelector('.player-menu-main'), 'player-menu-why', ROW_WHY[originalWhy]);
+        addSpan(btn.querySelector('.player-menu-main'), 'player-menu-why', why);
       }
       list.appendChild(btn);
     });

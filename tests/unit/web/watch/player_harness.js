@@ -2089,6 +2089,14 @@ const scenarios = {
     return { ids: menu.ids, ticked: menu.ticked, notes, asked: again.quality, failed: again.decodes.failed, kept: p.storage['mediaman.watch.failed'] };
   },
 
+  /* The same, where the server says why it converted: the Original row says it, and the play says so once. */
+  async original_failed_here_said(p) {
+    p.replies[0] = answer('1080p-8000', { original_failed: 'hevc-10', original_why: 'browser_cannot_play' });
+    await streamPlays(p, 30);
+    const line = p.q('[data-quality="original"]').querySelectorAll('.player-menu-why').map((n) => n.textContent);
+    return { line: line, ticked: menuState(p).ticked, toasts: p.toasts.map((t) => [t.kind, t.text]) };
+  },
+
   /* A sort kept as one this browser does not decode plays: it is kept no more. */
   async original_decodes_plays(p) {
     p.storage['mediaman.watch.failed'] = 'hevc-10@' + (p.win.Date.now() - 1000);
@@ -2115,6 +2123,17 @@ const scenarios = {
 
   /* A start the server refuses, at a saved choice, with each error that says why. */
   refused_unreachable: (p) => refusedStart(p, 502, 'unreachable'),
+
+  /* A file Plex cannot convert and this browser cannot show: no choice plays, and Original still says why. */
+  async cannot_menu(p) {
+    await refusedStart(p, 422, p.win.serverPlays || 'unplayable_dolby_vision_5');
+    const menu = p.q('[data-quality-menu]');
+    return {
+      rows: menu.querySelector('.player-menu-list').querySelectorAll('.player-menu-item').map((b) => b.textContent.trim().replace(/\s+/g, ' ')),
+      pickable: menu.querySelectorAll('[data-quality]').length,
+      notes: menu.querySelectorAll('.player-menu-note').map((n) => n.textContent),
+    };
+  },
 
   /* A file that cannot play here: the card of another copy offers it, one press starts the swap with
      nothing asked first, its steps follow the server, and Play starts the title again. */
