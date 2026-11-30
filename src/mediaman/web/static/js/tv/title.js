@@ -314,7 +314,8 @@
     var kick = d.kind === 'show' ? 'Show' : 'Film';
     head.appendChild(node('div', 'tvt-kick', d.in_library ? kick : kick + ' · Not in your library'));
     var name = String(d.title || s.args.title || '');
-    head.appendChild(node('h1', name.length > 36 ? 'tvt-name is-long' : 'tvt-name', name));
+    // Past about 24 letters a name wraps at 84 px, and two lines of it with a note push the cast row low.
+    head.appendChild(node('h1', name.length > 24 ? 'tvt-name is-long' : 'tvt-name', name));
     head.appendChild(facts(d));
     if (d.overview) head.appendChild(node('p', 'tvt-ov', d.overview));
     s.note = head.appendChild(node('p', 'tvt-note'));
