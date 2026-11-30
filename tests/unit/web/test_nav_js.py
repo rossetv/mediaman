@@ -284,6 +284,12 @@ def test_the_chip_s_icon_has_its_words_in_its_label_and_tooltip() -> None:
     # One still to begin keeps the pair from reading as importing.
     assert out["inAndQueued"]["title"] == "Downloading 2 of yours, 100%"
     assert out["queued"]["title"] == "Waiting to download Ta"
+    # One that will not import is said apart, and counts toward neither importing nor the share.
+    assert out["inAndStuck"]["title"] == "Importing Ta; Tb needs attention"
+    assert out["downAndStuck"]["title"] == "Downloading Ta, 40%; Tb needs attention"
+    assert out["downAndStuck"]["fill"] == "40"
+    assert out["stuck"]["title"] == "Tb needs attention"
+    assert out["stuckTwo"]["title"] == "2 of yours need attention"
     assert out["looking"]["title"] == "Searching for Tc, no copy found yet"
     assert out["both"]["title"].endswith("; still searching for 1")
     assert out["theirsOnly"]["label"] is None
