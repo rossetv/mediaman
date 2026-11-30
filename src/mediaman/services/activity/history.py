@@ -103,8 +103,8 @@ def rows(
 
 
 def store(conn: sqlite3.Connection, point: Point, at: float) -> bool:
-    """Keep *point* as a point of the finest step, average each step's last whole period into
-    the next, and drop what is older than each step keeps. Returns False when a point was kept
+    """Keep *point* as a point of the finest step, average each whole step not yet averaged
+    into the next, and drop what is older than each step keeps. Returns False when a point was kept
     less than a step ago, so no more than one is kept a step."""
     now = int(at)
     last = conn.execute("SELECT MAX(at) FROM activity_samples WHERE tier=0").fetchone()[0]
@@ -116,18 +116,19 @@ def store(conn: sqlite3.Connection, point: Point, at: float) -> bool:
             (now, _encode(point)),
         )
         for (finer, _, _), (tier, step, _) in itertools.pairwise(TIERS):
-            ended = now // step * step - step
-            have = conn.execute(
-                "SELECT 1 FROM activity_samples WHERE tier=? AND at=?", (tier, ended)
-            ).fetchone()
-            if have:
-                continue
-            parts = rows(conn, finer, ended, ended + step)
-            if parts:
-                merged = average(parts)
+            # Every step ended since the newest one kept, not only the last: readings that
+            # stopped for a while left steps before the pause that were never rolled up.
+            newest = conn.execute(
+                "SELECT MAX(at) FROM activity_samples WHERE tier=?", (tier,)
+            ).fetchone()[0]
+            ended = now // step * step
+            groups: dict[int, list[Point]] = {}
+            for p in rows(conn, finer, 0 if newest is None else newest + step, ended):
+                groups.setdefault(int(p["at"]) // step * step, []).append(p)  # type: ignore[call-overload]
+            for at in sorted(groups):
                 conn.execute(
-                    "INSERT INTO activity_samples (tier, at, data) VALUES (?, ?, ?)",
-                    (tier, ended, _encode(merged)),
+                    "INSERT OR IGNORE INTO activity_samples (tier, at, data) VALUES (?, ?, ?)",
+                    (tier, at, _encode(average(groups[at]))),
                 )
         for tier, _, keep in TIERS:
             conn.execute("DELETE FROM activity_samples WHERE tier=? AND at<?", (tier, now - keep))
