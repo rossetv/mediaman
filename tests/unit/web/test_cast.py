@@ -286,26 +286,37 @@ def test_a_slow_plex_naming_the_previous_episode_does_not_stretch_the_ask_past_i
     assert body["url"]
 
 
+def test_the_previous_episode_is_asked_for_while_the_stream_starts(alice, plex, monkeypatch):
+    asked = threading.Event()
+    monkeypatch.setattr(cast, "previous_of", lambda plex, item: asked.set() or {"title": "x"})
+    seen_at_start = []
+    plex.on_start = lambda: seen_at_start.append(asked.wait(2))
+    assert _cast(alice)["previous"] == {"title": "x"}
+    assert seen_at_start == [True]
+
+
 def test_repeated_slow_previous_episode_lookups_do_not_pile_up_threads(monkeypatch):
     held = threading.Event()
     monkeypatch.setattr(cast, "previous_of", lambda plex, item: held.wait(30) or None)
     before = threading.active_count()
     try:
         for _ in range(12):
-            assert cast._previous_within(None, "item", 0.01) is None
+            asked = cast._lookups.submit(cast.previous_of, None, "item")
+            assert cast._previous_within(asked, 0.01) is None
         assert threading.active_count() - before <= 2
     finally:
         held.set()
 
 
-def test_the_previous_episode_is_not_asked_for_once_the_deadline_is_spent(monkeypatch):
-    asked = []
-    monkeypatch.setattr(
-        cast, "previous_of", lambda plex, item: asked.append(item) or {"title": "x"}
-    )
-    assert cast._previous_within(None, "item", 0) is None
-    assert asked == []
-    assert cast._previous_within(None, "item", 5) == {"title": "x"}
+def test_the_previous_episode_is_not_waited_for_once_the_deadline_is_spent(monkeypatch):
+    held = threading.Event()
+    asked = cast._lookups.submit(held.wait, 30)
+    try:
+        began = time.monotonic()
+        assert cast._previous_within(asked, -1) is None
+        assert time.monotonic() - began < 1
+    finally:
+        held.set()
 
 
 def test_a_segment_may_be_kept_by_the_tv_alone_and_not_by_a_proxy(alice, tv):
