@@ -253,6 +253,7 @@ def _start(
                         subtitle=chosen.subtitle if chosen.burn else None,
                         seen=seen,
                         container=copy.container if copy else "mpegts",
+                        surround=decodes.surround(copy.container) if copy and decodes else (),
                     ),
                     level=level,
                 )

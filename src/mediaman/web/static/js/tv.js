@@ -907,6 +907,10 @@
           try { return own ? Boolean(video.canPlayType(type)) : Boolean(M && M.isTypeSupported && M.isTypeSupported(type)); } catch (e) { return false; }
         });
       };
+      var sound = function (codec) {
+        var type = 'audio/mp4; codecs="' + codec + '"';
+        try { return own ? Boolean(video.canPlayType(type)) : Boolean(M && M.isTypeSupported && M.isTypeSupported(type)); } catch (e) { return false; }
+      };
       var hevc = function (profile) { return ['hvc1.' + profile, 'hev1.' + profile]; };
       var high = function (query) { return Boolean(window.matchMedia && window.matchMedia(query).matches); };
       var level = 41;
@@ -928,12 +932,17 @@
         uhd: can('mp4', hevc('2.4.L153.90')),
         hdr: hdr,
         dv5: can('mp4', ['dvh1.05.06', 'dvhe.05.06']),
+        // hls.js cannot take Dolby sound out of MPEG-TS, so it plays it in MP4 alone.
+        ac3: own && sound('ac-3'),
+        eac3: own && sound('ec-3'),
+        eac3_fmp4: sound('ec-3'),
       };
       decodableNatively = own;
     }
-    var out = { failed: failedCopies() };
+    var out = { failed: failedCopies().filter(function (kind) { return kind !== SURROUND; }) };
     if (onceFailed && asked === onceFailed.play && out.failed.indexOf(onceFailed.kind) < 0) out.failed.push(onceFailed.kind);
     for (var name in decodable) out[name] = decodable[name];
+    if (keptFailures().some(function (entry) { return entry.split('@')[0] === SURROUND; })) out.ac3 = out.eac3 = out.eac3_fmp4 = false;
     if (DRAWS_TEXT) out.text_subtitles = true;
     return out;
   }
@@ -964,6 +973,19 @@
     else keepFailures(keptFailures().filter(function (entry) { return entry.split('@')[0] !== kind; }).concat(kind + '@' + now()));
     ask('again', true);
     return true;
+  }
+  /* A copy whose picture plays with none of its sound decoded: its Dolby sound is not played here,
+     so this play, and the next ones for a while, are asked for with stereo. Browsers with no count of
+     it are left as they are. */
+  var SURROUND = 'surround';
+  function surroundFailed() {
+    var decoded = video.webkitAudioDecodedByteCount;
+    if (!play || convertedOf === play.play_id || decoded !== 0 || counted - countedAtLoad < 5) return;
+    var told = decodes();
+    if (!(told.ac3 || told.eac3 || told.eac3_fmp4)) return;
+    convertedOf = play.play_id;
+    keepFailures(keptFailures().filter(function (entry) { return entry.split('@')[0] !== SURROUND; }).concat(SURROUND + '@' + now()));
+    ask('again', true);
   }
   /* A sort that plays is no longer kept as one that does not. */
   var playedOf = null;
@@ -1582,7 +1604,7 @@
       }
       else if (play.copied && ready && wanted && counted - countedAtLoad >= 2) {
         // Its sound may play on with no picture.
-        if (frames()) copyPlays();
+        if (frames()) { copyPlays(); surroundFailed(); }
         else if (at - loadedAt > COPY_WAIT_MS) copyFailed();
       }
       // A minute of play is worth more tries.

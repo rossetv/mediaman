@@ -379,7 +379,33 @@ def test_the_tv_tells_what_its_browser_decodes_less_what_did_not_play_on_it_late
         "uhd": False,
         "hdr": False,
         "dv5": False,
+        "ac3": False,
+        "eac3": False,
+        "eac3_fmp4": False,
     }
+
+
+def test_the_tv_tells_the_dolby_sound_its_browser_decodes() -> None:
+    assert _copies("sound", "own") == {"ac3": True, "eac3": True, "eac3_fmp4": True}
+    assert _copies("sound", "none") == {"ac3": False, "eac3": False, "eac3_fmp4": False}
+
+
+def test_a_dolby_copy_with_no_sound_decoded_is_asked_for_again_in_stereo_once_and_kept() -> None:
+    out = _copies("silent", "0")
+    [asked] = out["first"]
+    assert (asked["what"], asked["paused"]) == ("again", False)
+    sound = ("ac3", "eac3", "eac3_fmp4")
+    assert [asked["decodes"][k] for k in sound] == [False, False, False]
+    assert out["kept"].startswith("surround@")
+    assert out["after"] == 1
+    assert [out["told"][k] for k in sound] == [False, False, False]
+    assert "surround" not in out["told"]["failed"]
+
+
+@pytest.mark.parametrize("bytes_", ["4096", "none"])
+def test_a_dolby_copy_whose_sound_decodes_or_is_not_counted_stays_as_it_is(bytes_) -> None:
+    out = _copies("silent", bytes_)
+    assert (out["first"], out["kept"], out["told"]["eac3"]) == ([], None, True)
 
 
 def test_an_original_the_browser_cannot_decode_is_asked_for_converted_once_and_kept() -> None:

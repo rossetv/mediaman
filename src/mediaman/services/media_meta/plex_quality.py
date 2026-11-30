@@ -216,10 +216,21 @@ class Decodes:
     hdr: bool = False
     #: Dolby Vision profile 5, which has no HDR10 picture under it.
     dv5: bool = False
+    #: Dolby Digital and Dolby Digital Plus in MPEG-TS segments, and Dolby Digital Plus in
+    #: fragmented MP4 ones.
+    ac3: bool = False
+    eac3: bool = False
+    eac3_fmp4: bool = False
     #: Of a TV: it draws a text subtitle over the picture itself, so that none need be burned in.
     text_subtitles: bool = False
     #: ``TvCopy.kind`` of the copies that did not play on it.
     failed: frozenset[str] = field(default_factory=frozenset)
+
+    def surround(self, container: str) -> tuple[str, ...]:
+        """The Dolby codecs, as Plex names them, decoded in segments packaged in *container*."""
+        if container == "mp4":
+            return ("eac3",) if self.eac3_fmp4 else ()
+        return tuple(codec for codec in ("eac3", "ac3") if getattr(self, codec))
 
 
 @dataclass(frozen=True)

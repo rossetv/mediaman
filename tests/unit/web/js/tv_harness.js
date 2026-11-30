@@ -5245,6 +5245,27 @@ scenarios.copies = async (name, arg, more) => ({
     await t.step(12000);
     return { asks: asks(t), kept: t.store['mm-tv-failed'] || '' };
   },
+  // A browser that says it decodes Dolby sound: natively (`own`), or through hls.js (`hls`).
+  async sound(how) {
+    const dolby = (type) => (/^audio\/mp4; codecs="(ec-3|ac-3)"$/.test(type) ? 'probably' : HEVC_TV(type));
+    const t = await copied({}, {}, { can: how === 'none' ? HEVC_TV : dolby });
+    const told = t.paths('poll')[0].body.decodes;
+    return { ac3: told.ac3, eac3: told.eac3, eac3_fmp4: told.eac3_fmp4 };
+  },
+  // A Dolby copy plays its picture, and its sound decodes `bytes` (none: a browser with no count).
+  async silent(bytes) {
+    const dolby = (type) => (/^audio\/mp4; codecs="(ec-3|ac-3)"$/.test(type) ? 'probably' : HEVC_TV(type));
+    const t = await copied({}, {}, { can: dolby });
+    if (bytes !== 'none') t.video.webkitAudioDecodedByteCount = Number(bytes);
+    t.video.videoWidth = 1920;
+    t.video.fire('playing');
+    await t.step(12000);
+    const first = asks(t);
+    // The stream restarted in stereo loads again, and goes on as silent.
+    t.video.fire('playing');
+    await t.step(12000);
+    return { first, after: asks(t).length, kept: t.store['mm-tv-failed'] || null, told: t.last('poll').body.decodes };
+  },
   // Segments come and nothing plays, as where the browser waits for a key: no fault of the sort.
   async buffered() {
     const t = await copied();
