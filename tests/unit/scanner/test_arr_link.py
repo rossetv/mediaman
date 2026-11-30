@@ -145,3 +145,16 @@ def test_library_sync_runs_the_link_step(conn, monkeypatch):
     runner.run_library_sync(conn, "secret")
 
     assert seen == {"r": "radarr", "s": None}
+
+
+def test_an_id_taken_before_the_sibling_copy_existed_is_cleared(conn):
+    arr = [{"id": 11, "tmdbId": 5, "path": "/r/Film (2020)"}]
+    _add(conn, "m4k", "movie", path="/movies4k/Film 2160p/f.mkv", tmdb=5, library=2)
+    link_arr_ids(conn, radarr_client=_radarr(arr), sonarr_client=None)
+    assert _ids(conn, "m4k") == (11, None)
+
+    _add(conn, "m1080", "movie", path="/movies/Film (2020)/f.mkv", tmdb=5)
+    link_arr_ids(conn, radarr_client=_radarr(arr), sonarr_client=None)
+
+    assert _ids(conn, "m4k") == (None, None)
+    assert _ids(conn, "m1080") == (11, None)
