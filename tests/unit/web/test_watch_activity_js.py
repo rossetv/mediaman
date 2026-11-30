@@ -294,16 +294,52 @@ def test_the_times_under_a_graph_fall_on_round_boundaries_and_slide_with_it():
     assert out["live"] == [["11:59:00", 0], ["11:59:20", 100], ["11:59:40", 200], ["12:00:00", 300]]
     assert [t for t, _ in out["1h"]] == ["11:00", "11:15", "11:30", "11:45", "12:00"]
     assert ["Sat", 150] in out["24h"]  # midnight is named by its day
+    # A label that would cross either edge is not shown at all, never cut in two.
+    assert out["liveShown"] == ["11:59:20", "11:59:40"]
+    assert out["1hShown"] == ["11:15", "11:30", "11:45"]
 
 
-def test_a_bucket_still_filling_is_drawn_apart_and_alone_changes_as_it_fills():
-    out = _run("partial")
-    assert out["points"] == 100  # the finished buckets only
-    assert len(out["tail"]) == 1 and len(out["tail"][0]) == 2  # last finished to filling
-    assert out["same"] is True and out["moved"] is True
-    assert out["when"].endswith("so far")
+def test_a_bucket_still_filling_is_never_drawn_and_appears_once_at_its_final_value():
+    out = _read("partial")
+    assert (out["first"], out["then"]) == (100, 101)
+    assert out["kept"] is True  # nothing drawn before moved when it came
+    assert out["tops"] == ["250 MB/s", "250 MB/s"]  # its 5 GB/s so far set no scale
+    assert out["tails"] == 0
 
 
 def test_a_reading_with_none_beside_it_is_drawn_as_a_dot_you_can_see():
     line = _run("lone")["line"]
     assert line.startswith("M") and line.count("a") == 2  # a ring of two arcs, not a speck
+    assert "a1 1 0 1 0 2 0" in line  # small enough that its stroke fills it in
+
+
+def test_a_period_s_first_graph_is_drawn_at_its_own_scale_with_one_fade_and_no_stretch():
+    assert _run("firstDraw") == {"stretches": 0, "fades": 3}
+
+
+def test_the_window_slides_on_without_a_jump_when_the_paths_are_laid_out_again():
+    assert _run("reanchor") == []
+
+
+def test_times_stay_on_local_quarter_hours_and_days_through_a_clock_change():
+    out = _run("clockChange")
+    assert out["spring"]["1h"] == [
+        ["00:30", 0],
+        ["00:45", 75],
+        ["02:00", 150],
+        ["02:15", 225],
+        ["02:30", 300],
+    ]
+    assert out["autumn"]["1h"] == [
+        ["01:30", 0],
+        ["01:45", 75],
+        ["01:00", 150],
+        ["01:15", 225],
+        ["01:30", 300],
+    ]
+    assert out["spring"]["24h"] == [["12:00", 63], ["18:00", 138], ["Sun", 213], ["06:00", 275]]
+    assert out["autumn"]["24h"] == [["12:00", 50], ["18:00", 125], ["Sun", 200], ["06:00", 288]]
+
+
+def test_a_graph_with_nothing_to_draw_says_so_in_a_sentence_of_its_own():
+    assert _read("emptySaid") == "Network, the last hour. Nothing recorded yet. Show larger"
