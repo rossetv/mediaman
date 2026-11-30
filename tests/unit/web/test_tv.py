@@ -1341,6 +1341,41 @@ def test_after_a_restart_the_tv_goes_on_with_the_same_title_where_it_got_to(
     assert play["url"] and _tv_of(amy, home)["play"]["rating_key"] == "101"
 
 
+def test_a_tv_that_holds_its_ticket_is_sent_it_again_only_as_the_play_moves_on(
+    tv, home, amy, clock
+):
+    _play(amy, home, position_s=200)
+    first = tv.poll("playing", 200, 0)
+    mark = first["held"]["resume"]
+    held = tv.poll("playing", 201, 1, held={"resume": mark})
+    assert "resume" not in held and held["held"]["resume"] == mark
+    # A page from before it kept its ticket says nothing of it, and is sent it every time.
+    assert tv.poll("playing", 202, 2)["resume"]
+    # A jump, a pause, or time going by is a ticket of its own.
+    assert tv.poll("playing", 290, 3, held={"resume": mark})["resume"]
+    mark = tv.poll("playing", 290, 3)["held"]["resume"]
+    assert tv.poll("paused", 290, 3, held={"resume": mark})["resume"]
+    mark = tv.poll("paused", 290, 3)["held"]["resume"]
+    clock.now += 31
+    assert tv.poll("paused", 290, 3, held={"resume": mark})["resume"]
+
+
+def test_a_ticket_held_through_polls_that_left_it_out_picks_up_after_a_restart(
+    tv, home, amy, monkeypatch, plex, clock
+):
+    _play(amy, home, position_s=200)
+    answer = tv.poll("playing", 900, 700)
+    ticket, mark = answer["resume"], answer["held"]["resume"]
+    for second in range(1, 15):
+        clock.now += 1
+        assert "resume" not in tv.poll("playing", 900 + second, 700, held={"resume": mark})
+    _restart(monkeypatch, plex, clock)
+    assert tv.poll(held={"resume": mark})["play"] is None
+    assert _resume(tv, ticket, position_s=914).status_code == 200
+    play = tv.poll()["play"]
+    assert (play["by"], play["start_s"], play["paused"]) == ("amy", 914, False)
+
+
 def test_a_tv_paused_as_mediaman_restarted_comes_back_paused(
     tv, home, amy, monkeypatch, plex, clock
 ):
