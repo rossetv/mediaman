@@ -80,6 +80,12 @@ def test_one_person_who_cannot_be_picked_is_told_and_try_again_picks_them() -> N
     assert out["errors"] == []
 
 
+@pytest.mark.parametrize(("who", "top"), [("one", "home"), ("two", "who")])
+def test_a_reload_while_the_splash_waits_opens_cold_not_on_the_splash(who: str, top: str) -> None:
+    out = _run("waitReload", who)
+    assert (out["top"], out["errors"]) == (top, [])
+
+
 def test_a_reload_on_the_profile_error_chooses_the_one_person_again() -> None:
     out = _run("unpickedReload")
     assert (out["top"], out["chose"], out["errors"]) == ("home", [{"user_id": 1}], [])
