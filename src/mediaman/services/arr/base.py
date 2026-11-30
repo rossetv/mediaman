@@ -35,8 +35,9 @@ this module path.  Each name is re-exported below.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, cast
+from urllib.parse import urlencode
 
 import requests
 
@@ -222,3 +223,67 @@ class ArrClient(
     def grab_release(self, guid: str, indexer_id: int) -> None:
         """Have the service download a release ``find_releases`` gave, by its guid."""
         self._post("/api/v3/release", {"guid": guid, "indexerId": indexer_id})
+
+    def get_command(self, command_id: int) -> dict[str, Any]:
+        """The state of a command ``send_command`` or a manual import started, by its id: its
+        ``status`` is queued, started, completed, failed, aborted or cancelled."""
+        data = self._get(f"/api/v3/command/{int(command_id)}")
+        if not isinstance(data, dict):
+            raise ArrUpstreamError(f"Arr returned no command for id {command_id}")
+        return data
+
+    def get_disk_space(self) -> list[dict[str, Any]]:
+        """Each disk the service knows, with its ``path``, ``freeSpace`` and ``totalSpace`` in bytes."""
+        return self._get_list("/api/v3/diskspace")
+
+    def free_space_at(self, path: str) -> int | None:
+        """Bytes free on the disk holding *path*, the deepest mount the service lists above it;
+        None when it lists none of them."""
+        best: tuple[int, int] | None = None
+        for disk in self.get_disk_space():
+            mount = str(disk.get("path") or "").rstrip("/")
+            free = disk.get("freeSpace")
+            if not isinstance(free, int) or not (path == mount or path.startswith(mount + "/")):
+                continue
+            if best is None or len(mount) > best[0]:
+                best = (len(mount), free)
+        return best[1] if best else None
+
+    def manual_import_candidates(
+        self, *, download_id: str | None = None, folder: str | None = None
+    ) -> list[dict[str, Any]]:
+        """The files the service would import from a finished download (``download_id``) or a
+        ``folder``, each with what it matched and why it ``rejections`` them; the items are what
+        ``run_manual_import`` takes once the caller has settled the match."""
+        if (download_id is None) == (folder is None):
+            raise ValueError("give a download_id or a folder, not both and not neither")
+        query = urlencode({"downloadId": download_id} if download_id else {"folder": folder})
+        return self._get_list(f"/api/v3/manualimport?{query}")
+
+    def run_manual_import(
+        self, files: Sequence[Mapping[str, Any]], *, import_mode: str = "move"
+    ) -> dict[str, Any]:
+        """Import *files* by hand, which skips the "not an upgrade" rejection an automatic import
+        makes. Runs in the background: the command that came back, for ``get_command``."""
+        data = self._post(
+            "/api/v3/command",
+            {"name": "ManualImport", "files": list(files), "importMode": import_mode},
+        )
+        if not isinstance(data, dict):
+            raise ArrUpstreamError("Arr returned no command for the manual import")
+        return data
+
+    def find_or_create_tag(self, label: str) -> int:
+        """The id of the tag called *label*, made when there is none. The service keeps labels
+        in lower case."""
+        wanted = label.strip().lower()
+        if not wanted:
+            raise ValueError("a tag needs a label")
+        for tag in self._get_list("/api/v3/tag"):
+            if str(tag.get("label", "")).lower() == wanted and isinstance(tag.get("id"), int):
+                return int(tag["id"])
+        made = self._post("/api/v3/tag", {"label": wanted})
+        tag_id = made.get("id") if isinstance(made, dict) else None
+        if not isinstance(tag_id, int):
+            raise ArrUpstreamError(f"Arr made no tag for {wanted!r}")
+        return tag_id
