@@ -1856,6 +1856,18 @@ def test_a_download_radarr_will_not_import_says_it_needs_attention_and_never_imp
         assert "Importing" not in out[way]["said"], way
 
 
+def test_a_title_opened_stuck_claims_nothing_of_who_mends_it_before_that_is_known() -> None:
+    out = _run("downloadNeedsAttention")["opened"]["first"]
+    assert out["status"] == "Needs attention"
+    assert "admin" not in out["said"]
+
+
+def test_a_poll_that_finds_a_title_stuck_says_at_once_what_mediaman_does_about_it() -> None:
+    out = _run("downloadNeedsAttention")["fixing"]
+    assert out["status"] == "Fixing — finding another copy"
+    assert "admin" not in out["said"]
+
+
 def test_only_a_title_asked_for_on_the_chance_it_opens_says_so_to_the_server() -> None:
     assert _run("aheadMarked") == {"hovered": ["/api/watch/title/movie-120?ahead=1"], "drawn": 1}
 
