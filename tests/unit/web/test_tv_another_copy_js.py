@@ -63,7 +63,9 @@ def test_the_tv_offers_a_swap_when_a_stream_the_server_converted_never_opens() -
     out = _run("anotherCopyServerConverted", "browser_cannot_play")
     assert out["buttons"] == ["Get another copy", "Back"]
     # A setting the viewer holds is no fall back: the file is not blamed.
-    assert "Get another copy" not in _run("anotherCopyServerConverted", "image_subtitles")["buttons"]
+    assert (
+        "Get another copy" not in _run("anotherCopyServerConverted", "image_subtitles")["buttons"]
+    )
 
 
 def test_the_tv_offers_no_swap_before_the_server_has_said_what_can_be_done() -> None:
