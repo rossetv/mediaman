@@ -6,7 +6,7 @@ import itertools
 import logging
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.testclient import TestClient
 
 from mediaman.web.middleware import request_timing
@@ -46,6 +46,20 @@ def client(caplog):
 
     @app.get("/static/{name}")
     def _static(name: str):
+        return Response(status_code=304) if name == "cached.css" else {}
+
+    @app.head("/watch")
+    def _watch_head():
+        return None
+
+    @app.get("/api/tvs/{tv_id}")
+    def _tv(tv_id: str):
+        if tv_id == "gone":
+            raise HTTPException(status_code=404)
+        return {}
+
+    @app.get("/api/tv/device/img/{tv_id}/{kind}/{ref}")
+    def _tv_picture(tv_id: str, kind: str, ref: str):
         return {}
 
     @app.get("/boom")
@@ -83,6 +97,10 @@ def test_a_token_in_the_address_never_reaches_the_log(client, caplog, taking):
     [
         ("POST", "/api/tv/device/poll"),
         ("GET", "/static/app.css"),
+        ("GET", "/static/cached.css"),
+        ("GET", "/api/tvs/7"),
+        ("GET", "/api/tv/device/img/7/poster/abc"),
+        ("HEAD", "/watch"),
     ],
 )
 @pytest.mark.parametrize(("seconds", "level"), [(0.05, logging.DEBUG), (1.5, logging.INFO)])
@@ -94,6 +112,14 @@ def test_a_routine_request_is_logged_quietly_unless_it_is_slow(
     client.request(method, path)
 
     assert [lvl for lvl, _ in _lines(caplog)] == [level]
+
+
+def test_a_routine_request_that_fails_is_logged_in_full(client, caplog, taking):
+    taking(0.01)
+
+    client.get("/api/tvs/gone")
+
+    assert [lvl for lvl, _ in _lines(caplog)] == [logging.INFO]
 
 
 @pytest.mark.parametrize("break_", ["%0A", "%0D", "%0D%0A"])
