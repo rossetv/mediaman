@@ -4,6 +4,7 @@ title's place while no player follows it."""
 
 from __future__ import annotations
 
+import functools
 import json
 from pathlib import Path
 from typing import Any
@@ -1197,3 +1198,47 @@ def test_a_press_during_the_count_keeps_the_credits_and_the_last_ones_are_not_co
 
 def test_where_the_person_does_not_skip_by_themselves_nothing_counts_or_skips() -> None:
     assert _run("skips")["off"] == [None, []]
+
+
+@functools.cache
+def _text_tracks() -> Any:
+    return _run("textTracks")
+
+
+def test_text_subtitles_go_to_the_tv_as_tracks_read_by_the_streams_ticket() -> None:
+    first = _text_tracks()["burnedToText"]
+    ticket = "https://media.example/api/cast/ticket2/subtitles/"
+    assert first["asked"] == [["33", True]]
+    assert first["load"] == {
+        "tracks": [
+            [1, "TEXT", "SUBTITLES", ticket + "33.vtt", "text/vtt", "English (SRT)", "en"],
+            [2, "TEXT", "SUBTITLES", ticket + "34.vtt", "text/vtt", "Polski (SRT)", "pl"],
+        ],
+        "active": [1],
+    }
+
+
+@pytest.mark.parametrize(
+    ("step", "call", "shown"),
+    [("textToText", "tracks 2", "34"), ("off", "tracks ", "off"), ("on", "tracks 1", "33")],
+)
+def test_a_text_subtitle_is_changed_on_the_tv_as_the_stream_plays_on(
+    step: str, call: str, shown: str
+) -> None:
+    out = _text_tracks()[step]
+    assert (out["answer"], out["asked"], out["load"]) == ("taken", [], None)
+    assert (out["calls"], out["shown"], out["state"]) == ([call], shown, "playing")
+
+
+def test_a_subtitle_burned_into_the_picture_or_not_a_track_starts_another_stream() -> None:
+    out = _text_tracks()
+    assert out["notATrack"]["asked"] == [["31", True]]
+    assert out["notATrack"]["load"]["active"] == []
+    # Away from a burned one, the picture must change too.
+    assert out["toTrackAgain"]["asked"] == [["34", True]]
+    assert out["toTrackAgain"]["load"]["active"] == [2]
+
+
+def test_a_subtitle_change_the_tv_refuses_is_refused_and_what_shows_stays() -> None:
+    out = _text_tracks()["refused"]
+    assert (out["answer"]["code"], out["asked"], out["shown"]) == ("failed", [], "34")
