@@ -73,14 +73,16 @@
   /* The item of a wrapped row nearest `from` by centre on the line next to its own, `ahead` -1 for
      up and 1 for down; null at the first and last line. */
   function nextLine(items, from, ahead) {
-    var top = from.getBoundingClientRect().top, line = null, i, t;
+    // A line is told by half an item's height, as lineOf does: the focus scale lifts the focused
+    // chip's rect by a pixel or two, which must not make its own line look like the next.
+    var box = from.getBoundingClientRect(), top = box.top, slack = box.height / 2, line = null, i, t;
     for (i = 0; i < items.length; i++) {
       t = items[i].getBoundingClientRect().top;
-      if ((t - top) * ahead > 1 && (line === null || (t - line) * ahead < 0)) line = t;
+      if ((t - top) * ahead > slack && (line === null || (t - line) * ahead < 0)) line = t;
     }
     if (line === null) return null;
     var same = [];
-    for (i = 0; i < items.length; i++) if (Math.abs(items[i].getBoundingClientRect().top - line) <= 1) same.push(items[i]);
+    for (i = 0; i < items.length; i++) if (Math.abs(items[i].getBoundingClientRect().top - line) < slack) same.push(items[i]);
     return nearest(same, middle(from));
   }
 
