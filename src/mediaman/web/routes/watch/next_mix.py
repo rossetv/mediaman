@@ -217,6 +217,21 @@ class Mixer:
             cards.append(card)
         return cards
 
+    def first_reads(self) -> list[tuple[str, Seed, int]]:
+        """The read each kind of weight starts on, kind by kind: its seed in turn that is not at
+        its end, and the page of it."""
+        reads = []
+        for kind, held in self._kinds.items():
+            if not held.source.weight:
+                continue
+            seeds = held.source.seeds[:MAX_SEEDS]
+            for step in range(len(seeds)):
+                at = (held.turn + step) % len(seeds)
+                if held.places[at][0] <= _MAX_PAGE:
+                    reads.append((kind, seeds[at], held.places[at][0]))
+                    break
+        return reads
+
     def state(self) -> MixState:
         for kind, held in self._kinds.items():
             self._state.places[kind] = (held.turn, held.places, held.ids)

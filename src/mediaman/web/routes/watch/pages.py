@@ -14,6 +14,7 @@ import re
 import sqlite3
 import time
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Concatenate, ParamSpec, TypeVar, cast
 from urllib.parse import parse_qsl, quote, urlencode
@@ -28,7 +29,12 @@ from mediaman.core.title_path import title_path
 from mediaman.services import watch_catalog as catalog
 from mediaman.services.arr import build as arr_build
 from mediaman.services.downloads import strip
-from mediaman.services.infra import allowed_outbound_hosts, get_bool_setting, get_string_setting
+from mediaman.services.infra import (
+    SafeHTTPError,
+    allowed_outbound_hosts,
+    get_bool_setting,
+    get_string_setting,
+)
 from mediaman.services.infra.settings_reader import plex_is_configured
 from mediaman.services.media_meta.plex_quality import quality_rows
 from mediaman.services.media_meta.plex_watch import (
@@ -39,6 +45,7 @@ from mediaman.services.media_meta.plex_watch import (
     PlexNotConfigured,
     PlexSeason,
     PlexShow,
+    PlexUnavailable,
     PlexWatch,
     is_in_libraries,
 )
@@ -57,6 +64,7 @@ from mediaman.web.repository.asked import has_any
 from mediaman.web.repository.library_query import count_titles
 from mediaman.web.repository.watch_progress import (
     MIN_RESUME_SECONDS,
+    ContinueCard,
     WatchProgress,
     continue_watching,
     get_progress,
@@ -104,7 +112,13 @@ _NEXT_EPISODE_CACHE_MAX = 500
 _next_episode_cache: dict[str, tuple[float, Any]] = {}
 # How long a good reachability answer is reused when a page load makes no other Plex call.
 _REACHABLE_TTL_S = 30.0
+# A Plex that failed is not tried again for this long, so loads in between do not each wait out
+# its connect timeout.
+_UNREACHABLE_TTL_S = 10.0
+# Positive: Plex answered, good until then. Negative: Plex failed, skipped until its negation.
 _reachable_until = [0.0]
+# The Continue watching episodes are read from Plex together on these threads.
+_EPISODE_READS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="watch-episode")
 _KEY_RE = re.compile(r"[0-9]{1,18}")
 # The only places the player's Back may return to; anything else falls back to the item's own page.
 # Watch's old address is still read, as a way back saved before Watch moved to the root.
@@ -534,15 +548,59 @@ def _get_item(plex: PlexWatch, rating_key: str) -> PlexItem:
     return plex.get_item(rating_key)
 
 
+class _Refused(PlexUnavailable):
+    """A read turned away by the memory of Plex being down, without asking it."""
+
+
+def _remember_down(exc: PlexError) -> None:
+    """Skip Plex for a few seconds after it could not be reached. An answer with an error
+    status says Plex is up, one item failing says nothing of the rest, and a refused read
+    never asked."""
+    if isinstance(exc, _Refused):
+        return
+    if plex_error_code(exc) == "unreachable" and not isinstance(exc.__context__, SafeHTTPError):
+        _reachable_until[0] = -(time.monotonic() + _UNREACHABLE_TTL_S)
+
+
+def _read_item(plex: PlexWatch, rating_key: str) -> PlexItem:
+    """One queued read: refused at once while Plex is remembered down, so reads that were
+    waiting for a thread do not each wait out the connect timeout again."""
+    if -_reachable_until[0] > time.monotonic():
+        raise _Refused("Plex could not be reached")
+    try:
+        return plex.get_item(rating_key)
+    except PlexItemNotFound:
+        raise
+    except PlexError as exc:
+        _remember_down(exc)
+        raise
+
+
+def _reloading(request: Request) -> bool:
+    """Whether the browser is reloading the page, as Try again does."""
+    cache = request.headers.get("cache-control", "")
+    return "max-age=0" in cache or "no-cache" in cache
+
+
 class _OptionalPlex:
     """Plex for a page that can be built without it: opened on first use, and after the
     first failure (not set up, unreachable) every later call is skipped and answers None."""
 
-    def __init__(self, request: Request, conn: sqlite3.Connection, error: str | None) -> None:
+    def __init__(
+        self,
+        request: Request,
+        conn: sqlite3.Connection,
+        error: str | None,
+        *,
+        fresh: bool = False,
+    ) -> None:
+        if fresh:
+            _reachable_until[0] = 0.0
         self._request = request
         self._conn = conn
         self._plex: PlexWatch | None = None
         self._spent = 0
+        self._reads: dict[str, Future[PlexItem]] = {}
         self.error = error
 
     @property
@@ -554,14 +612,53 @@ class _OptionalPlex:
         the budget is spent."""
         if self.error is not None or self.exhausted:
             return None
+        if -_reachable_until[0] > time.monotonic():
+            self.error = "unreachable"
+            return None
         self._spent += cost
         if self._plex is None:
             try:
                 self._plex = open_plex(self._request, self._conn)
             except PlexError as exc:
-                self.error = plex_error_code(exc)
+                self._fail(exc)
                 return None
         return self._plex
+
+    def _fail(self, exc: PlexError) -> None:
+        self.error = plex_error_code(exc)
+        _remember_down(exc)
+        for read in self._reads.values():
+            read.cancel()
+
+    def read_items(self, keys: Sequence[str]) -> None:
+        """Start reading these items from Plex together; item() hands each over later, and
+        counts it against the budget then, as a read made in its turn would."""
+        plex = self._open(0) if keys else None
+        if plex is None:
+            return
+        for key in keys[: _PLEX_LOOKUP_BUDGET - self._spent]:
+            self._reads[key] = _EPISODE_READS.submit(_read_item, plex, key)
+
+    def drop_reads(self) -> list[Future[PlexItem]]:
+        """Cancel the reads begun by read_items that nothing took; those already under way come
+        back, to wait for or leave."""
+        reads = list(self._reads.values())
+        for read in reads:
+            read.cancel()
+        self._reads.clear()
+        return reads
+
+    def end_reads(self) -> None:
+        """Drop the unused reads and wait for those under way: left running after a page that
+        failed they would go on asking Plex once it has gone."""
+        wait(self.drop_reads())
+
+    def item(self, key: str) -> PlexItem | None:
+        """The item *key*, from the read begun by read_items when there is one."""
+        read = self._reads.pop(key, None)
+        if read is None:
+            return self.call(_get_item, key)
+        return self.call(lambda _plex: read.result())
 
     def call(
         self, fn: Callable[Concatenate[PlexWatch, P], T], *args: P.args, **kwargs: P.kwargs
@@ -574,7 +671,7 @@ class _OptionalPlex:
         except PlexItemNotFound:
             return None
         except PlexError as exc:
-            self.error = plex_error_code(exc)
+            self._fail(exc)
             return None
 
     def _cached(self, key: str, cost: int, fetch: Callable[[PlexWatch], T]) -> T | None:
@@ -592,7 +689,7 @@ class _OptionalPlex:
         except PlexItemNotFound:
             answer = None
         except PlexError as exc:
-            self.error = plex_error_code(exc)
+            self._fail(exc)
             return None
         if len(_next_episode_cache) >= _NEXT_EPISODE_CACHE_MAX:
             _next_episode_cache.clear()
@@ -623,7 +720,7 @@ class _OptionalPlex:
 
     def check_reachable(self) -> None:
         """When the page made no Plex call, ping Plex so one that is down is still reported.
-        Only a good answer is reused (for 30 s), so Try again sees a Plex that came back."""
+        A good answer is reused for 30 s, a failure for 10 s."""
         if self.error is not None or self._spent:
             return
         now = time.monotonic()
@@ -638,6 +735,11 @@ def _added(value: str) -> datetime:
     return parse_iso_strict_utc(value) or datetime.min.replace(tzinfo=UTC)
 
 
+def _finds_next(entry: ContinueCard) -> bool:
+    """Whether the card is for the episode after the one played, not the one to resume."""
+    return entry.find_next or (entry.progress.seen and not resumable(entry.progress))
+
+
 def _continue_watching(
     conn: sqlite3.Connection,
     username: str,
@@ -649,7 +751,15 @@ def _continue_watching(
     """This person's Continue watching cards, and the banner, which stands for the first."""
     cards: list[dict[str, Any]] = []
     banner: dict[str, Any] | None = None
-    for entry in continue_watching(conn, username):
+    entries = continue_watching(conn, username)
+    plex.read_items(
+        [
+            e.progress.rating_key
+            for e in entries
+            if e.progress.show_rating_key in shows and not _finds_next(e)
+        ][:_CONTINUE_LIMIT]
+    )
+    for entry in entries:
         if len(cards) >= _CONTINUE_LIMIT:
             break
         progress = entry.progress
@@ -683,7 +793,7 @@ def _continue_watching(
         show = shows.get(progress.show_rating_key)
         if show is None:
             continue
-        if entry.find_next or (progress.seen and not resumable(progress)):
+        if _finds_next(entry):
             watched = show_progress(conn, username, show.key)
             episode = _next_unwatched(plex, show.key, key, watched)
             if episode is None:
@@ -711,7 +821,7 @@ def _continue_watching(
                 banner["episodes_href"] = _episodes_href(show.key, episode.season_index)
             continue
 
-        item = plex.call(_get_item, key)
+        item = plex.item(key)
         if item is None and plex.error is None and not plex.exhausted:
             continue  # the episode is gone from Plex
         pct, left = progress_fields(progress)
@@ -941,7 +1051,7 @@ def watch_shell(
     libraries = lib.scanned_library_ids(conn)
     now = now_utc()
     set_up = plex_is_configured(conn)
-    plex = _OptionalPlex(request, conn, None if set_up else "not_set_up")
+    plex = _OptionalPlex(request, conn, None if set_up else "not_set_up", fresh=_reloading(request))
 
     movies = lib.newest_first(lib.library_movies(conn, libraries))
     shows = lib.newest_first(lib.library_shows(conn, libraries))
@@ -957,7 +1067,13 @@ def watch_shell(
 
     films = {m.key: m for m in movies}
     by_key = {s.key: s for s in shows}
-    continue_row, banner = _continue_watching(conn, username, plex, films, by_key, marks)
+    try:
+        continue_row, banner = _continue_watching(conn, username, plex, films, by_key, marks)
+    except BaseException:
+        plex.end_reads()
+        raise
+    # A page that gets this far does not wait for a read it did not use.
+    plex.drop_reads()
     plex.check_reachable()
     seen_films = lib.seen_films(conn, username, libraries)
     leaving_row = [
