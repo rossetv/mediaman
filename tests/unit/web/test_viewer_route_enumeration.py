@@ -30,8 +30,7 @@ _VIEWER_MAY_REACH = {
             "/movie/{name}",
             "/profile",
             "/profile/{section}",
-            "/storage",
-            "/storage/{tab}",
+            "/profile/{section}/{sub}",
             "/genre/{slug}",
             "/person/{ref}",
             "/all/{row}",
@@ -236,7 +235,7 @@ def test_every_route_refuses_a_viewer_unless_it_is_meant_for_one(guarded_app, co
             continue
         if reached:
             wrong.append((method, template, "handler reached", resp.status_code))
-        elif method == "GET" and not template.startswith("/api/"):
+        elif method in ("GET", "HEAD") and not template.startswith("/api/"):
             if (resp.status_code, resp.headers.get("location")) != (303, "/"):
                 wrong.append((method, template, "not redirected", resp.status_code))
         elif (resp.status_code, resp.json()) != (403, {"error": "forbidden"}):

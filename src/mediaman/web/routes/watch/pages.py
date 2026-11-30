@@ -1119,8 +1119,9 @@ def watch_shell(
 _TITLE_SEGMENT_RE = re.compile(r"(?:.*-)?(?:tmdb|rec|pick)?[0-9]{1,18}")
 _SEASON_SEGMENT_RE = re.compile(r"season-[0-9]{1,4}")
 _SECTION_RE = re.compile(r"[a-z][a-z0-9-]{0,39}")
+_PROFILE_SUBS = frozenset({("subtitles", "language")})
 _STORAGE_TABS = frozenset({"scheduled", "deleted", "activity"})
-_GENRE_RE = re.compile(r"[a-z0-9-]{1,40}")
+_GENRE_RE = re.compile(r"[A-Za-z0-9-]{1,40}")
 _PERSON_RE = re.compile(r"[0-9]{1,18}(?:-.*)?")
 _ROW_RE = re.compile(r"[a-z_]{1,40}")
 
@@ -1157,6 +1158,11 @@ def pane_at(request: Request) -> Response:
 @router.api_route("/profile/{section}", methods=["GET", "HEAD"], response_class=HTMLResponse)
 def profile_section_at(request: Request, section: str) -> Response:
     return _shell_at(request, _SECTION_RE.fullmatch(section) is not None)
+
+
+@router.api_route("/profile/{section}/{sub}", methods=["GET", "HEAD"], response_class=HTMLResponse)
+def profile_sub_at(request: Request, section: str, sub: str) -> Response:
+    return _shell_at(request, (section, sub) in _PROFILE_SUBS)
 
 
 @router.api_route("/storage/{tab}", methods=["GET", "HEAD"], response_class=HTMLResponse)

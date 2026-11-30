@@ -28,13 +28,13 @@ _EVERYONE = [
     "/movie/arrival-2016-rec7",
     "/profile",
     "/profile/audio",
-    "/storage",
-    "/storage/scheduled",
-    "/storage/deleted",
-    "/storage/activity",
+    "/profile/subtitles/language",
     "/genre/horror?sort=az",
+    "/genre/Horror",
     "/person/12345-jane-doe",
     "/person/12345",
+    "/person/12345-Jane-Doe",
+    "/person/12345-%C3%A9",
     "/all/library?type=movies",
     "/all/popular_movies",
     "/search?q=dune",
@@ -53,7 +53,8 @@ _NOWHERE = [
     "/storage/bogus",
     "/profile/Audio",
     "/profile/a/b",
-    "/genre/Horror",
+    "/profile/subtitles/Language",
+    "/profile/audio/language",
     "/person/jane",
     "/all/Row-1",
 ]
@@ -98,7 +99,17 @@ def test_a_path_with_no_screen_is_not_found(signed_in, path):
 
 
 @pytest.mark.parametrize(
-    "path", ["/settings/users", "/settings/integrations/plex", "/library", "/settings"]
+    "path",
+    [
+        "/settings/users",
+        "/settings/integrations/plex",
+        "/library",
+        "/settings",
+        "/storage",
+        "/storage/scheduled",
+        "/storage/deleted",
+        "/storage/activity",
+    ],
 )
 def test_settings_and_the_library_serve_watch_to_an_admin(signed_in, path):
     resp = signed_in("admin").get(path)
@@ -113,9 +124,17 @@ def test_a_settings_path_of_no_shape_is_not_found(signed_in, path):
 
 
 @pytest.mark.parametrize(
-    "path", ["/settings/users", "/settings/integrations/plex", "/library", "/settings"]
+    "path",
+    [
+        "/settings/users",
+        "/settings/integrations/plex",
+        "/library",
+        "/settings",
+        "/storage",
+        "/storage/deleted",
+    ],
 )
-def test_a_viewer_is_kept_out_of_settings_and_the_library(signed_in, path):
+def test_a_viewer_is_kept_out_of_settings_storage_and_the_library(signed_in, path):
     resp = signed_in("viewer").get(path)
 
     assert resp.status_code in (302, 303)
