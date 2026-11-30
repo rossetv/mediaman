@@ -101,7 +101,7 @@ def test_throttled_redownload_carries_its_reason_under_message(app_factory, auth
         for _ in range(21):
             resp = _post(client, {"title": "Dune", "tmdb_id": 42})
     assert resp.status_code == 429
-    assert resp.json()["message"] == "Too many redownload requests — slow down"
+    assert resp.json()["message"] == "That’s a lot at once. Wait a minute, then try again."
 
 
 class _OneTitleArr(ArrClient):

@@ -23,6 +23,7 @@ from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.scheduled_actions import resolve_keep_decision
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.middleware import get_current_admin
+from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.models import VALID_KEEP_DURATIONS
 from mediaman.web.repository.delete_intents import (
     _complete_delete_intent as _complete_delete_intent,
@@ -133,7 +134,7 @@ def api_media_keep(
     if not _KEEP_LIMITER.check(username):
         logger.warning("media.keep_throttled user=%s", _sanitise_log_field(username))
         return respond_err(
-            "too_many_requests", status=429, message="Too many keep operations — slow down"
+            "too_many_requests", status=429, message=refusal(_KEEP_LIMITER, username)
         )
 
     conn = get_db()

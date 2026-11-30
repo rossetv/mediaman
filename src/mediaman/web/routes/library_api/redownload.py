@@ -20,6 +20,7 @@ from mediaman.services.infra import SafeHTTPError
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.middleware import get_current_admin
+from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import respond_err
 from mediaman.web.routes.download import drop_arr_cache
 from mediaman.web.routes.library_api._redownload_match import AddRefused
@@ -116,7 +117,7 @@ def api_media_redownload(
 
     if not _REDOWNLOAD_LIMITER.check(username):
         logger.warning("media.redownload_throttled user=%s", _sanitise_log_field(username))
-        text = "Too many redownload requests — slow down"
+        text = refusal(_REDOWNLOAD_LIMITER, username)
         return respond_err(text, status=429, message=text)
 
     title = body.title.strip()[:256]

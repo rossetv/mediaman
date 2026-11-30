@@ -40,6 +40,7 @@ from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.middleware import get_current_admin, get_current_user
 from mediaman.web.auth.password_hash import get_user_email
+from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository.recommended import fetch_recommendations_page
 from mediaman.web.responses import respond_failure
 from mediaman.web.routes.download.confirm import drop_arr_cache
@@ -104,7 +105,7 @@ def api_share_token(
     admin: str = Depends(get_current_admin),
 ) -> JSONResponse:
     if not _SHARE_TOKEN_LIMITER.check(admin):
-        return respond_failure("Too many requests", status=429)
+        return respond_failure(refusal(_SHARE_TOKEN_LIMITER, admin), status=429)
 
     conn = get_db()
     config = request.app.state.config
@@ -348,7 +349,7 @@ def api_download_recommendation(
     admin: str = Depends(get_current_user),
 ) -> JSONResponse:
     if not _DOWNLOAD_ACTION_LIMITER.check(admin):
-        return respond_failure("Too many requests", status=429)
+        return respond_failure(refusal(_DOWNLOAD_ACTION_LIMITER, admin), status=429)
     conn = get_db()
     row = fetch_suggestion_by_id(conn, recommendation_id)
     return _download(
@@ -370,7 +371,7 @@ def api_download_pick(
 ) -> JSONResponse:
     """Download one of the person's own picks; anyone else's is not found."""
     if not _DOWNLOAD_ACTION_LIMITER.check(username):
-        return respond_failure("Too many requests", status=429)
+        return respond_failure(refusal(_DOWNLOAD_ACTION_LIMITER, username), status=429)
     conn = get_db()
     row = user_picks.fetch_pick(conn, username, pick_id)
     return _download(
