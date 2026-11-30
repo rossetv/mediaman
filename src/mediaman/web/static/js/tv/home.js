@@ -438,6 +438,7 @@
     h.readAt = Date.now();
     TV.api.get('app/home', function (status, got) {
       if (h.gone || status !== 200 || !got || !Array.isArray(got.rows)) return;
+      h.fetched = {};
       if (h.sections.length) renewed(h, got);
       // An empty Home takes in what has come since; one that failed keeps its own way to try again.
       else if (h.empty && got.rows.some(holds)) drawn(h, got);
@@ -517,13 +518,13 @@
   }
 
   /* Home on the screen is read again while it is left alone, its focus and its cards kept as they
-     were: Downloads move on and titles come. Long past its time, as a TV wakes from standby, at once. */
-  function freshen() {
+     were: Downloads move on and titles come. `woke`: the TV is back from standby, and Home is read at once. */
+  function freshen(woke) {
     var h = home;
     if (!h) return;
     clearTimeout(h.freshTimer);
-    var now = Date.now(), age = now - h.readAt;
-    var wait = age >= 2 * FRESH_MS ? 0 : Math.max(FRESH_MS - age, stirred + STILL_MS - now);
+    var now = Date.now();
+    var wait = woke === true ? 0 : Math.max(FRESH_MS - (now - h.readAt), stirred + STILL_MS - now);
     if (wait <= 0) {
       // Out of sight, under another screen or a film, it waits to be looked at again.
       var seen = !document.hidden && TV.screen.top() === 'home' && idle();
@@ -535,8 +536,7 @@
 
   document.addEventListener('visibilitychange', TV.safe(function () {
     if (document.hidden || !home) return;
-    home.readAt = 0;
-    freshen();
+    freshen(true);
   }), false);
   document.addEventListener('keydown', TV.safe(stir), true);
   // A drift of a remote held still leaves Home to rest.

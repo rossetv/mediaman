@@ -7,13 +7,15 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from tests.helpers.node_batch import run_node
 
 HARNESS = Path(__file__).parent / "js" / "tv_home_fresh_harness.js"
 
 
-def _run(scenario: str):
-    result = run_node(HARNESS, scenario, node_args=("--expose-internals",), timeout=60)
+def _run(scenario: str, *args: str):
+    result = run_node(HARNESS, scenario, *args, node_args=("--expose-internals",), timeout=60)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
 
@@ -77,3 +79,40 @@ def test_a_home_that_came_up_empty_shows_the_rows_that_come_later() -> None:
     assert out["heads"] == ["Continue watching", "Downloads", "Films"]
     assert "is-off" in out["msg"]
     assert out["errors"] == []
+
+
+@pytest.mark.parametrize("front", ["", "1"])
+def test_a_row_fetched_past_its_first_page_keeps_its_cards_and_focus_as_home_is_read_again(
+    front: str,
+) -> None:
+    out = _run("deep", front)
+    assert out["homes"] == 2 and out["errors"] == []
+    assert out["focused"] == "f33" and out["unique"]
+    # Every card fetched stays; three new ones come at the start.
+    assert out["count"] == (63 if front else 60)
+    # The focus keeps its slot: unmoved, or moved at once by the three new cards, never slid.
+    assert out["moves"] == ([["translateX(-9112px)", "none"]] if front else [])
+    # The next page is asked for from where the row had got to, and keys slide it again.
+    assert out["next"] == 1 and out["keyMove"][1] == ""
+
+
+def test_a_pointer_paged_row_keeps_showing_its_cards_when_new_ones_come_at_its_start() -> None:
+    out = _run("pagedFront")
+    assert out["homes"] == 2 and out["errors"] == []
+    # Paged on six cards; three more before them move the row three cards along, at once.
+    assert (out["was"], out["now"]) == ("translateX(-1608px)", "translateX(-2412px)")
+    assert out["moves"] == [["translateX(-2412px)", "none"]]
+    assert out["focused"] == out["focusedBefore"]
+
+
+def test_home_back_from_a_long_stay_under_another_screen_waits_for_keys_to_stop() -> None:
+    out = _run("under")
+    assert out["top"] == "home" and out["errors"] == []
+    assert out["busy"] == out["first"]
+    assert out["still"] == out["first"] + 1
+
+
+def test_backdrops_fetched_ahead_are_fetched_again_after_home_is_read_again() -> None:
+    out = _run("aheadAgain")
+    assert out["homes"] == 2 and out["errors"] == []
+    assert (out["before"], out["after"]) == (1, 2)

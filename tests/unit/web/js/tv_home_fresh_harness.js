@@ -4,7 +4,12 @@
 'use strict';
 const { tv, ready, film } = require('./tv_harness');
 
-const RIGHT = 39, LEFT = 37, UP = 38;
+const RIGHT = 39, LEFT = 37, UP = 38, DOWN = 40;
+// Each move of a track, with the transition it had as it moved.
+const spyMoves = (track, moves) => {
+  let now = track.style.transform;
+  Object.defineProperty(track.style, 'transform', { get: () => now, set(v) { now = v; moves.push([v, track.style.transition || '']); } });
+};
 const card = (ref, more) => ({ ref, rating_key: ref.replace(/\D/g, ''), title: 'Title ' + ref, year: 2024, kind: 'movie', poster: '/img/' + ref, backdrop: '/art/' + ref, progress: null, state: null, ...more });
 const cards = (prefix, n) => Array.from({ length: n }, (_, i) => card(prefix + (i + 1)));
 const HOME = () => ({
@@ -154,7 +159,86 @@ const SCENARIOS = {
     await t.step(200 * 1000);
     return { said, heads: t.heads(), msg: t.find('.tvh-msg')[0].className, focused: t.focused(), errors: t.errors };
   },
+  // A long row the focus went far along, read again: the cards fetched past its first page stay,
+  // and the focus with them. `front`: three new cards came at the row's start.
+  async deep(front) {
+    const home = (first) => ({ hero: null, rows: [
+      { id: 'continue', title: 'Continue watching', items: cards('c', 3), after: null },
+      { id: 'films', title: 'Films', items: first, after: 'p2' },
+    ] });
+    const t = await opened({ answer: home(cards('f', 30)) });
+    t.answers['app/row/films?after=p2'] = { items: cards('f', 60).slice(30), after: 'p3' };
+    const films = () => t.find('.tvr-trk')[1];
+    t.key(DOWN);
+    await t.step(50);
+    for (let i = 0; i < 32; i += 1) { t.key(RIGHT); await t.step(40); }
+    const was = films().style.transform;
+    const moves = [];
+    spyMoves(films(), moves);
+    const first = front ? cards('n', 3).concat(cards('f', 27)) : cards('f', 30);
+    t.answers['app/home'] = home(first);
+    await t.step(200 * 1000);
+    const refs = films().children.map((c) => c.mmCard.ref);
+    const out = { homes: t.homes(), focused: t.focused(), was, moves: moves.slice(), count: refs.length, unique: new Set(refs).size === refs.length };
+    t.answers['app/row/films?after=p3'] = { items: [card('f61')], after: null };
+    for (let i = 0; i < 30; i += 1) { t.key(RIGHT); await t.step(40); }
+    // The next page is asked for from where the row had got to, and a key slides the row again.
+    return { ...out, next: t.paths('app/row/films?after=p3').length, keyMove: moves[moves.length - 1], errors: t.errors };
+  },
+  // A row a pointer paged, with three new cards come at its start as Home is read again: the cards
+  // that showed still show, and the focus with them.
+  async pagedFront() {
+    const answer = HOME();
+    answer.rows[2].items = cards('f', 30);
+    const t = await opened({ answer });
+    const films = () => t.find('.tvr-trk')[2];
+    t.find('.tvr-pg-r')[2].click();
+    await t.step(50);
+    const was = films().style.transform;
+    const focused = t.focused();
+    const moves = [];
+    spyMoves(films(), moves);
+    const next = HOME();
+    next.rows[2].items = cards('n', 3).concat(cards('f', 30));
+    t.answers['app/home'] = next;
+    await t.step(200 * 1000);
+    return { was, now: films().style.transform, moves, focusedBefore: focused, focused: t.focused(), homes: t.homes(), errors: t.errors };
+  },
+  // Home under another screen for long, then back on it with keys being pressed: not read again
+  // until they stop for a while.
+  async under() {
+    const t = await opened();
+    const first = t.homes();
+    t.win.TV.screen.push('title', { ref: 'c1' });
+    await t.step(7 * 60 * 1000);
+    t.win.TV.screen.pop();
+    await t.step(100);
+    for (let i = 0; i < 8; i += 1) { t.key(i % 2 ? RIGHT : LEFT); await t.step(5000); }
+    const busy = t.homes();
+    await t.step(40 * 1000);
+    return { first, busy, still: t.homes(), top: t.win.TV.screen.top(), errors: t.errors };
+  },
+  // The backdrops fetched ahead are fetched ahead again once Home is read again.
+  async aheadAgain() {
+    const t = await opened({ answer: { hero: null, rows: [{ id: 'films', title: 'Films', items: cards('f', 12), after: null }] } });
+    const asked = (src) => t.asked.filter((s) => s === src).length;
+    t.heroCame();
+    const rested = async (code) => {
+      t.key(code);
+      await t.step(400);
+      t.heroCame();
+      await t.step(400);
+    };
+    await rested(RIGHT);
+    await rested(LEFT);
+    await rested(RIGHT);
+    const before = asked('/art/f3');
+    await t.step(200 * 1000);
+    await rested(LEFT);
+    await rested(RIGHT);
+    return { before, after: asked('/art/f3'), homes: t.homes(), errors: t.errors };
+  },
 };
 
-SCENARIOS[process.argv[2]]().then((out) => process.stdout.write(JSON.stringify(out)),
+SCENARIOS[process.argv[2]](process.argv[3]).then((out) => process.stdout.write(JSON.stringify(out)),
   (e) => { console.error(e); process.exit(1); });
