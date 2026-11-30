@@ -19,7 +19,7 @@ from mediaman.web.auth.password_hash._change_password import (
     change_lock,
     is_same_password,
 )
-from mediaman.web.auth.session_store import create_session, list_sessions_for
+from mediaman.web.auth.session_store import create_session, is_remembered, list_sessions_for
 from mediaman.web.cookies import is_request_secure, set_session_cookie
 from mediaman.web.models.users import ChangePasswordBody
 from mediaman.web.repository import tv as tvs
@@ -131,6 +131,7 @@ def api_change_password(
     client_ip = request_ip
     # Read first: the change ends them.
     signed_out = _others_signed_in(conn, admin, session_token)
+    remember = is_remembered(conn, session_token) if session_token else False
     paired = tvs.owned(conn, admin)
     unpaired = [tv.name for tv in paired]
     if change_password(
@@ -149,6 +150,7 @@ def api_change_password(
             admin,
             user_agent=request.headers.get("user-agent", ""),
             client_ip=client_ip,
+            remember=remember,
         )
         carry_attempt(session_token, new_token)
         response = respond_ok(
@@ -158,7 +160,9 @@ def api_change_password(
                 "unpaired": unpaired,
             }
         )
-        set_session_cookie(response, new_token, secure=is_request_secure(request))
+        set_session_cookie(
+            response, new_token, secure=is_request_secure(request), remember=remember
+        )
         return response
     logger.warning(
         "password.change_rejected user=%s reason=wrong_old_password", _sanitise_log_field(admin)
