@@ -1990,7 +1990,7 @@
   /* A whole percent, 100 only once all of it is in: 99.5 still says Downloading 99%. */
   function wholePct(raw) { return raw >= 100 ? 100 : Math.max(0, Math.min(99, Math.round(raw))); }
 
-  function inFlight(k) { return k.state === 'queued' || k.state === 'downloading'; }
+  function inFlight(k) { return k.state === 'queued' || k.state === 'downloading' || k.state === 'needs_attention'; }
 
   function inGrace(k) { return !!k.sentAt && Date.now() - k.sentAt < DOWNLOAD_GRACE_MS; }
 
@@ -2119,19 +2119,23 @@
       if (cur.addedNow) under.appendChild(note('In your library. Added just now.', 'i-circle-check', 'ttl__note-ok'));
       return;
     }
-    var trouble = k.state === 'queued' || k.state === 'downloading' ? troubleOf(cur) : null;
+    var held = k.state === 'needs_attention';
+    // The row may not list it yet, or ever, being somebody else's: the last poll said what it knew.
+    var trouble = inFlight(k) ? troubleOf(cur) || (held ? k.trouble || { unknown: true } : null) : null;
     if (trouble) {
       // Nothing to press: a line of how it stands, where the in-progress states have a pill.
-      var stuck = trouble.state === 'needs_attention';
+      var stuck = held || trouble.state === 'needs_attention';
       var status = statusLine(stuck ? trouble.fixing || 'Needs attention' : 'Finding another copy',
         stuck ? 'i-triangle-exclamation' : 'i-magnifying-glass', 'ttl__status--warn');
       status.setAttribute('role', 'status');
       status.setAttribute('tabindex', '-1');
       status.setAttribute('data-ttl-act', 'primary');
       under.appendChild(status);
-      var why = !stuck ? '' : trouble.fixing ? trouble.attention || ''
+      // Who mends it is not claimed before it is known.
+      var why = !stuck || trouble.unknown ? '' : trouble.fixing ? trouble.attention || ''
         : fixOf(trouble) || 'It won’t finish until an admin sorts it out';
-      followNote(under, why ? why + '. ' : '');
+      // What Radarr or Sonarr says may end with its own full stop.
+      followNote(under, why ? why.replace(/\.$/, '') + '. ' : '');
       if (rec && d.download && d.download.notify === true) under.appendChild(emailHint(d));
       return;
     }
@@ -2166,7 +2170,8 @@
     if (k.state === 'downloading') {
       var pct = k.pct || 0;
       // All of it is in and still in the queue: the import is all that is left.
-      var said = pct >= 100 ? 'Importing' : 'Downloading ' + pct + '%';
+      var importing = pct >= 100;
+      var said = importing ? 'Importing' : 'Downloading ' + pct + '%';
       actions.appendChild(statePill('dl-state--downloading', withSeasons(said, d), null, true));
       var box = el('div', 'dl-progress');
       var bar = el('progress', 'watch-bar watch-bar--banner');
@@ -2176,7 +2181,7 @@
       box.appendChild(bar);
       var line = el('div', 'dl-progress__line');
       line.appendChild(el('span', '', k.sizeDone && k.sizeTotal ? k.sizeDone + ' of ' + k.sizeTotal : ''));
-      line.appendChild(el('span', '', k.eta || ''));
+      line.appendChild(el('span', '', importing ? '' : k.eta || ''));
       box.appendChild(line);
       under.appendChild(box);
       followNote(under, '');
@@ -3162,7 +3167,8 @@
     MM.api.get(url).then(function (r) {
       var k = stateOf(ref);
       var was = k.state + ':' + k.pct;
-      var sizes = k.sizeDone + k.sizeTotal + k.eta;
+      var said = function () { return k.sizeDone + k.sizeTotal + k.eta + JSON.stringify(k.trouble || null); };
+      var sizes = said();
       // 'unknown' is an Arr that did not answer: no news, so nothing changes.
       if (r.state === 'ready') {
         k.state = 'in_library';
@@ -3176,6 +3182,10 @@
       } else if (r.state === 'queued' || r.state === 'searching') {
         k.state = 'queued';
         k.pct = null;
+      } else if (r.state === 'needs_attention') {
+        k.state = 'needs_attention';
+        k.pct = null;
+        k.trouble = { state: r.state, fixing: r.fixing || '', retrying: !!r.retrying, attention: r.attention || '', attention_hint: r.attention_hint || '' };
       }
       if (k.state + ':' + k.pct !== was) {
         if (c === cur) c.movedAt = Date.now();
@@ -3188,7 +3198,7 @@
         } else {
           redrawActions(ref);
         }
-      } else if (k.sizeDone + k.sizeTotal + k.eta !== sizes) redrawActions(ref);
+      } else if (said() !== sizes) redrawActions(ref);
       if (c !== cur || c.ref !== ref) return;
       if (r.state === 'searching') recheck(c);
       schedulePoll(r.state === 'unknown' ? POLL_SLOW_MS : nextPoll());

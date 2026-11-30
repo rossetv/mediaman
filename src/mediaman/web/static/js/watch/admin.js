@@ -214,7 +214,7 @@
       delete _busy[id];
       var changed = changedMeanwhile(err) || (viaWatch && leavesNoMore(err));
       notSaved(detail, changed);
-      window.UIFeedback.error("Couldn't save keep. " + (changed ? KEEP_CHANGED : MM.api.messageOf(err, 'Try again.')));
+      window.UIFeedback.error(failedWords("Couldn't save keep. ", err, changed ? KEEP_CHANGED : MM.api.messageOf(err, 'Try again.')));
       return false;
     });
   }
@@ -231,12 +231,17 @@
     }, function (err) {
       delete _busy[id];
       notSaved(detail, notToUndo(err));
-      window.UIFeedback.error("Couldn't undo the keep. " + MM.api.messageOf(err, 'Try again.'));
+      window.UIFeedback.error(failedWords("Couldn't undo the keep. ", err, MM.api.messageOf(err, 'Try again.')));
     });
   }
 
   /* Guarded like a keep, on the same flag, so an item never has two requests
      in flight. */
+  /* What a keep that failed says: one refused for too many, the server's words alone. */
+  function failedWords(lead, err, why) {
+    return err && err.status === 429 ? MM.api.messageOf(err, lead + why) : lead + why;
+  }
+
   function removeKeep(wrapper, mediaId) {
     var w = info(wrapper);
     var id = mediaId == null ? w.id : String(mediaId);
@@ -260,7 +265,7 @@
         delete _busy[id];
         var changed = changedMeanwhile(err);
         notSaved(detail, changed);
-        window.UIFeedback.error("Couldn't remove keep. " + (changed ? KEEP_CHANGED : MM.api.messageOf(err, 'Try again.')));
+        window.UIFeedback.error(failedWords("Couldn't remove keep. ", err, changed ? KEEP_CHANGED : MM.api.messageOf(err, 'Try again.')));
         return false;
       });
   }
@@ -896,7 +901,7 @@
         failure = err;
         window.UIFeedback.error(say(changedMeanwhile(err)
           ? SHOW_CHANGED
-          : "Couldn't save keep. " + MM.api.messageOf(err, 'Try again.')));
+          : failedWords("Couldn't save keep. ", err, MM.api.messageOf(err, 'Try again.'))));
         emit(changedMeanwhile(err) ? 'done' : 'failed', rowDetail);
       })).then(function () {
         if (!failure || !state.isOpen()) return;

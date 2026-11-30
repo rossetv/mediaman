@@ -11,6 +11,12 @@ const { Node, makeDocument, build, click } = require('./fake_dom.js');
 Node.prototype.click = function () { click(this.ownerDocument, this); };
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
+// The rule of downloading.js the page shares, which a stand-in for its feed keeps.
+const importing = (() => {
+  const c = { document: { getElementById: () => null }, window: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(JS, 'downloading.js'), 'utf8'), c);
+  return c.window.MM.downloading.importing;
+})();
 
 function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storage, menuless = false) {
   const doc = makeDocument();
@@ -38,7 +44,7 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
   const localStorage = storage || { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
   const win = { listeners: {}, scrollY: 0, location: { hash: '', pathname: '/' }, localStorage, setTimeout: (fn) => fn(), clearTimeout: () => {}, matchMedia: (q) => (/reduced-motion/.test(q) ? { matches: !!reduced } : media), addEventListener(t, fn) { const was = win.listeners[t]; win.listeners[t] = was ? (e) => { was(e); fn(e); } : fn; } };
   win.MM = { dom: { icon: () => doc.createElement('svg') } };
-  if (downloading) win.MM.downloading = downloading;
+  if (downloading) win.MM.downloading = { importing, ...downloading };
   if (pane) win.MM = { ...win.MM, you: pane };
   win.visualViewport = { height: 800, scale: 1, addEventListener(t, fn) { win.listeners['seen ' + t] = fn; } };
   const images = [];
@@ -388,7 +394,14 @@ const scenarios = {
       importing: at(mine('a', 'almost_ready', { percent: 100 })),
       importingTwo: at(mine('a', 'almost_ready', { percent: 100 }), mine('b', 'downloading', { percent: 100 })),
       inAndQueued: at(mine('a', 'almost_ready', { percent: 100 }), mine('b', 'queued')),
+      inAndQueuedTwo: at(mine('a', 'almost_ready', { percent: 100 }), mine('b', 'queued'), mine('c', 'queued')),
+      finding: at(mine('a', 'finding_copy')),
+      inAndFinding: at(mine('a', 'almost_ready', { percent: 100 }), mine('b', 'finding_copy'), mine('c', 'finding_copy')),
       halfIn: at(mine('a', 'almost_ready', { percent: 100 }), mine('b', 'downloading', { percent: 40 })),
+      inAndStuck: at(mine('a', 'almost_ready', { percent: 100 }), mine('b', 'needs_attention')),
+      downAndStuck: at(mine('a', 'downloading', { percent: 40 }), mine('b', 'needs_attention')),
+      stuck: at(mine('b', 'needs_attention')),
+      stuckTwo: at(mine('b', 'needs_attention'), mine('c', 'needs_attention')),
       queued: at(mine('a', 'queued')),
       looking: at(mine('c', 'searching')),
       both: at(mine('a', 'downloading', { percent: 40 }), mine('c', 'stuck')),
@@ -397,6 +410,17 @@ const scenarios = {
     };
   },
   // The chip opens a list of this person's own, and closes it as a menu closes.
+  // One all in, and one only Radarr says so of: each says it imports, with no time left.
+  popImporting() {
+    let tell;
+    const p = page(false, { subscribe(fn) { tell = fn; } });
+    tell({ summary: { total: 2, active: 2, waiting: 0, ready: 0, percent: 100 }, items: [
+      { key: 'a', state: 'downloading', percent: 100, minutes_left: 0, mine: true, title: 'Dune', href: '/' },
+      { key: 'b', state: 'almost_ready', percent: 100, minutes_left: null, mine: true, title: 'Arrival', href: '/' },
+    ] });
+    p.click('chip');
+    return p.$('pop-list').children.map((r) => [r.querySelector('.dl-pop__line').textContent, r.querySelector('.dl-pop__bar i') ? r.querySelector('.dl-pop__bar i').style.width : null]);
+  },
   pop() {
     let tell;
     const p = page(false, { subscribe(fn) { tell = fn; } });

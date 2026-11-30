@@ -173,6 +173,14 @@ const scenarios = {
       heading: p.heading(),
     };
   },
+  async importing() {
+    const p = load([answer([
+      item('In', { percent: 100, minutes_left: 3 }), item('Nearly', { percent: 99, minutes_left: 0 }),
+      item('Waits', { state: 'almost_ready', percent: 100, line: 'Waiting to import' }),
+    ])]);
+    await p.step(10);
+    return Object.fromEntries(p.cards().map((t) => [t, p.line(t)]));
+  },
   async links() {
     const p = load([answer([
       item('Known'), item('Nzb', { ref: null, href: '/?dl=1' }),

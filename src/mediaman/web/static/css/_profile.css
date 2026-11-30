@@ -149,6 +149,9 @@
 .me-lbl { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 15px; overflow-wrap: anywhere; }
 .me-sub { margin-top: 2px; font-size: 13px; line-height: 1.35; color: var(--t3); overflow-wrap: anywhere; }
 .dev-here { padding: 1px 8px; border-radius: var(--r-pill); font-size: 11px; font-weight: 600; color: var(--accent-text); background: var(--rgba-accent-bg); background-image: var(--g-chip-floor); white-space: nowrap; }
+/* Grey, as it says how a sign-in lasts, where blue marks the one in hand. */
+.dev-kept { color: var(--t2); background-color: var(--s3); }
+.dev-tags { display: flex; margin: 3px 0 2px; }
 .dev-sub { display: flex; flex-wrap: wrap; gap: 0 12px; }
 .dev-date { white-space: nowrap; }
 .dev .btn { flex: none; min-height: 32px; padding: 0 12px; border-radius: var(--r-pill); font-size: 13px; }

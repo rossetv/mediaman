@@ -36,6 +36,7 @@ from mediaman.services.openai.search_assist import tonight
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.auth.password_hash import get_user_role
+from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository import search_assist as repo
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.recommended import fetch_recommendations, group_into_batches
@@ -328,7 +329,7 @@ def api_record_search(
     if refused is not None:
         return refused
     if not _WRITE_LIMITER.check(username):
-        return rate_limited()
+        return rate_limited(refusal(_WRITE_LIMITER, username))
     recorded = _records(request, conn, user_id) and repo.record_search(
         conn, user_id, body.q, now_utc()
     )
@@ -487,7 +488,7 @@ def api_ask(
         try:
             found = _named(conn, client, body.like, lambda: _ASK_LIMITER.check(username))
         except disk_cache.Refused:
-            return rate_limited()
+            return rate_limited(refusal(_ASK_LIMITER, username))
         if found is None:
             return not_found()
         named = found
@@ -536,7 +537,7 @@ def api_like(
         # Only a title TMDB is asked for counts against the limit; a cached one is free.
         question = _like_question(conn, client, body.ref, lambda: _ASK_LIMITER.check(username))
     except disk_cache.Refused:
-        return rate_limited()
+        return rate_limited(refusal(_ASK_LIMITER, username))
     except catalog.TmdbUnavailable:
         return respond_err("tmdb_request_failed", status=502)
     if question is None:
@@ -654,7 +655,7 @@ def _answer(
         )
     reserved = _ASK_LIMITER.reserve(username)
     if reserved is None:
-        return rate_limited()
+        return rate_limited(refusal(_ASK_LIMITER, username))
     run_id = repo.start_run(conn, user_id, kind, now_utc())
     if isinstance(run_id, repo.Refused):
         going_id = run_id.run_id
@@ -883,7 +884,7 @@ def api_tonight(
     if client is None:
         return respond_err("unavailable", status=409)
     if not _TONIGHT_LIMITER.check(username):
-        return rate_limited()
+        return rate_limited(refusal(_TONIGHT_LIMITER, username))
     index = _index(conn, client)
     own = person_marks(conn, username)
     plays = person_plays(conn, username)
@@ -930,7 +931,7 @@ def api_tonight_elsewhere(
     if client is None:
         return respond_err("unavailable", status=409)
     if not _ELSEWHERE_LIMITER.check(username):
-        return rate_limited()
+        return rate_limited(refusal(_ELSEWHERE_LIMITER, username))
     own = person_marks(conn, username)
     plays = person_plays(conn, username)
     done = {(p.kind, p.tmdb_id) for p in plays} | set(own.seen)

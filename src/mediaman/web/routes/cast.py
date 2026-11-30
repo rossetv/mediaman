@@ -50,6 +50,7 @@ from mediaman.services.media_meta.plex_watch import PlexError, PlexItemNotFound,
 from mediaman.services.rate_limit import RateLimiter, get_client_ip
 from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.auth.middleware import get_current_user
+from mediaman.web.auth.session_store import session_idle_ended
 from mediaman.web.repository import track_choices
 from mediaman.web.repository.tv import is_paired
 from mediaman.web.responses import respond_err, respond_ok
@@ -311,6 +312,9 @@ def _session_holds(conn: sqlite3.Connection, ticket: Ticket) -> bool:
     ).fetchone()
     if row is None:
         return ticket.session_ends is not None and now_utc().timestamp() >= ticket.session_ends
+    # Idle past its window, it has ended though it is not yet deleted.
+    if session_idle_ended(conn, ticket.session_hash):
+        return False
     ends = parse_iso_strict_utc(row["expires_at"])
     get_ticket_store().note_session_ends(
         ticket.session_hash, None if ends is None else ends.timestamp()

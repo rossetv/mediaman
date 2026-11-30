@@ -47,6 +47,7 @@
   var LIKE_RE = /^(movie|show)-[0-9]{1,18}$|^tmdb-(movie|tv)-[0-9]{1,10}$/;
   var STATE_BADGES = {
     queued: ['i-clock', 'Queued'],
+    needs_attention: ['i-triangle-exclamation', 'Needs attention'],
     in_library: ['i-check', 'Ready'],
     partial: ['i-check', 'Ready']
   };
@@ -242,7 +243,7 @@
     var said = '';
     var kind = state;
     // All of it is in and still in the queue: the import is all that is left.
-    if (state === 'almost_ready' || (state === 'downloading' && item.download_pct >= 100)) {
+    if (window.MM.downloading.importing(state, item.download_pct)) {
       icon = 'i-arrow-down';
       text = 'Importing';
       kind = 'downloading';
@@ -257,7 +258,8 @@
     } else if (STATE_BADGES[state]) {
       icon = STATE_BADGES[state][0];
       text = STATE_BADGES[state][1];
-      if (state !== 'queued') kind = 'in';
+      if (state === 'needs_attention') kind = 'queued';
+      else if (state !== 'queued') kind = 'in';
     } else {
       return null;
     }
