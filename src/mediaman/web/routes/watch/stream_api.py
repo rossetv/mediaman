@@ -86,6 +86,7 @@ logger = logging.getLogger(__name__)
 
 # A CDN or reverse proxy in front of mediaman must neither store nor re-encode video, and
 # nginx must not buffer it.
+_PLAYLIST_TYPE = "application/vnd.apple.mpegurl"
 _STREAM_HEADERS = {"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"}
 
 # The player's played time can run a little ahead of the server's clock for the viewing.
@@ -124,6 +125,10 @@ class _StreamRoute(APIRoute):
         async def with_stream_headers(request: Request) -> Response:
             response = await handler(request)
             response.headers.update(_STREAM_HEADERS)
+            if response.media_type == _PLAYLIST_TYPE:
+                # A player that sends no Accept-Encoding may be handed the playlist unpacked by
+                # a proxy; only the video's bytes must reach it untouched.
+                response.headers["Cache-Control"] = "no-store"
             return response
 
         return with_stream_headers
@@ -661,14 +666,14 @@ def stream_playlist(
 
 
 def playlist_answer(request: Request, text: str) -> Response:
-    """*text* as a playlist, gzipped where the client takes gzip: a long title's runs to hundreds
-    of kilobytes, and ``no-transform`` keeps a proxy from compressing it on the way."""
+    """*text* as a playlist, gzipped only where the client's Accept-Encoding takes gzip: a long
+    title's runs to hundreds of kilobytes."""
     body = text.encode()
     headers = {"Vary": "Accept-Encoding"}
     if _takes_gzip(request.headers.get("accept-encoding", "")):
         body = gzip.compress(body, compresslevel=6, mtime=0)
         headers["Content-Encoding"] = "gzip"
-    return Response(body, media_type="application/vnd.apple.mpegurl", headers=headers)
+    return Response(body, media_type=_PLAYLIST_TYPE, headers=headers)
 
 
 def _takes_gzip(accept_encoding: str) -> bool:
