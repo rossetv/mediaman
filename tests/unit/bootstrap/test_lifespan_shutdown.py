@@ -60,6 +60,26 @@ def test_shutdown_saves_the_places_then_stops_the_reaper_then_every_live_stream(
     assert order == ["places", "reaper", "streams stopped"]
 
 
+def test_the_stream_manager_saves_a_tv_s_place_as_a_page_s_save_does(monkeypatch):
+    from mediaman.services.media_meta import plex_stream
+    from mediaman.web.routes.watch import stream_api
+
+    given: dict = {}
+
+    def init(*args, **kwargs):
+        given.update(kwargs)
+        return SimpleNamespace(reap=lambda: 0, tidy_orphans=lambda: 0, stop_all=lambda: None)
+
+    monkeypatch.setattr(plex_stream, "init_stream_manager", init)
+    monkeypatch.setattr(app_factory, "_tidy_stream_orphans", lambda tidy: None)
+    monkeypatch.setattr(app_factory, "_start_stream_reaper", lambda reap, interval: lambda: None)
+    monkeypatch.setattr(app_factory, "_when_told_to_end", lambda act: lambda: None)
+
+    app_factory._start_watch_streams("k")
+
+    assert given["place_saver"] is stream_api.save_tv_place
+
+
 def _told_to_end(monkeypatch, order: list[str]):
     """What is done at the signal, with each step noted in *order*."""
     from mediaman import db
