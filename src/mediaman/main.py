@@ -78,6 +78,7 @@ def cli_main() -> None:
     # rate-limit-bypass footgun, so only enable proxy_headers when the
     # operator has EXPLICITLY set ``MEDIAMAN_TRUSTED_PROXIES`` to a
     # non-wildcard value (see mediaman.bootstrap.validators.sanitise_trusted_proxies).
+    # The app logs each request itself, with its time (see RequestTimingMiddleware).
     if trusted_proxies:
         uvicorn.run(
             app,
@@ -87,6 +88,7 @@ def cli_main() -> None:
             proxy_headers=True,
             server_header=False,
             date_header=False,
+            access_log=False,
             timeout_graceful_shutdown=_GRACEFUL_SHUTDOWN_SECONDS,
         )
     else:
@@ -97,6 +99,7 @@ def cli_main() -> None:
             proxy_headers=False,
             server_header=False,
             date_header=False,
+            access_log=False,
             timeout_graceful_shutdown=_GRACEFUL_SHUTDOWN_SECONDS,
         )
 
