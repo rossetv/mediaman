@@ -107,11 +107,13 @@ def clamp_progress(size: int, sizeleft: int) -> int:
     """Compute integer progress percentage from size/sizeleft, clamped to [0, 100].
 
     Returns 0 when ``size`` is 0 (avoids division by zero and meaningless 100% on
-    empty payloads).
+    empty payloads). Only a download with nothing left is 100: the last part of one
+    stays at 99, as 100 is read as done.
     """
     if not size:
         return 0
-    return max(0, min(100, round((1 - sizeleft / size) * 100)))
+    done = max(0, min(100, round((1 - sizeleft / size) * 100)))
+    return min(done, 99) if sizeleft > 0 else done
 
 
 def _format_size_fields(size: int, sizeleft: int) -> tuple[str, str]:

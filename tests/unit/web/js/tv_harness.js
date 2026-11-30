@@ -120,6 +120,15 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
   const document = {
     body, createElement: (tag) => (appDoc ? appDoc.createElement(tag) : element()), on: {}, opts: {},
     addEventListener(k, fn, opts) { (this.on[k] = this.on[k] || []).push(fn); if (/wheel/.test(k)) this.opts[k] = opts; },
+    // Only a key made by the page: the browser's own are sent by `press` and `key`.
+    dispatchEvent(e) {
+      made.push(e.key);
+      let stopped = false;
+      e.stopPropagation = () => { stopped = true; };
+      e.preventDefault = () => {};
+      (this.on[e.type] || []).forEach((fn) => fn(e));
+      if (!stopped && this['on' + e.type]) this['on' + e.type](e);
+    },
     querySelector(selector) {
       if (selector === '.mid') return { outerHTML: STAGE };
       if (selector === '.brand') return { outerHTML: STAGE.match(/<div class="brand">.*?<\/div>/s)[0] };
@@ -132,7 +141,7 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
       return (nodes[id] = nodes[id] || traced(Object.assign(classed(element()), { id, nodeType: 1, focus() { if (document.activeElement === this) return; document.activeElement = this; (document.on.focus || []).forEach((fn) => fn({ target: this })); } })));
     },
   };
-  const fullAsks = [];
+  const fullAsks = [], made = [];
   const prefixed = full === 'webkit' || full === 'webkitOld';
   const changed = () => (document.on[prefixed ? 'webkitfullscreenchange' : 'fullscreenchange'] || []).forEach((fn) => fn({}));
   const inFull = { webkit: 'webkitFullscreenElement', webkitOld: 'webkitCurrentFullScreenElement' }[full] || 'fullscreenElement';
@@ -176,6 +185,7 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     setInterval: (fn, ms) => later(fn, ms, ms), unescape, encodeURIComponent, innerWidth: 1920, innerHeight: 1080,
   };
   ctx.window = ctx;
+  ctx.KeyboardEvent = class { constructor(type, init) { Object.assign(this, init, { type }); } };
   // The browser the app needs: history that answers back() with popstate, frames, window events.
   const hist = { entries: [null], at: 0, backs: 0 };
   const winOn = {};
@@ -199,7 +209,7 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     return e;
   };
   return {
-    sent, answers, video, store, fullAsks, order, reloads, trace,
+    sent, answers, video, store, fullAsks, made, order, reloads, trace,
     traceOn() { tracing = true; },
     leaveFull() { document[inFull] = null; changed(); },
     // The TV goes to standby, or comes back from it.
@@ -603,8 +613,8 @@ const SCREENS = `
 const COLD = "TV.people = { cold: function () { log.push('cold'); TV.screen.root('home'); } };";
 const UP = 38, DOWN = 40;
 
-function app({ script = '', kept = 'tok' } = {}) {
-  const t = tv({ kept, app: { script: SCREENS + script } });
+function app({ script = '', kept = 'tok', full = false } = {}) {
+  const t = tv({ kept, full, app: { script: SCREENS + script } });
   t.answers.poll = () => ready({ play: t.now || null });
   t.answers['app/home'] = { rows: [] };
   t.up = () => t.appDoc.getElementById('tva').className === 'tva on';
@@ -1075,6 +1085,18 @@ Object.assign(APP, {
   async titleDownloading(pct = '40.4') {
     const t = await titled(MOVIE({ in_library: false, play: null, download: { state: 'downloading', pct: Number(pct), tmdb_id: 77 } }));
     return t.labels('.tvt-btns .tvt-btn, .tvt-btns .tvt-state');
+  },
+  // A library show with a season on its way: on its tab where it has one, under the title where not.
+  async titleSeasonComing() {
+    const s = SHOW();
+    s.seasons[1].status = 'downloading';
+    const tabbed = await titled(s, 'show-5');
+    const tabs = tabbed.labels('.tvt-tab');
+    const quiet = tabbed.appDoc.querySelector('.tvt-note').textContent;
+    const u = SHOW();
+    u.more_seasons[0].status = 'importing';
+    const untabbed = await titled(u, 'show-5');
+    return { tabs, quiet, note: untabbed.appDoc.querySelector('.tvt-note').textContent, buttons: untabbed.labels('.tvt-btns .tvt-btn') };
   },
   async titleSeasons() {
     const t = await titled(SHOW(), 'show-5');
@@ -2813,6 +2835,41 @@ const scenarios = {
     t.key(BACK);
     return { code, back: t.says(), asks: t.fullAsks.length };
   },
+  // A browser that keeps Escape for leaving full screen tells the page nothing else.
+  async fullLeftAlone(backFirst) {
+    const t = tv({ kept: 'old', full: true });
+    t.answers.poll = () => ready({ poll_ms: 2000 });
+    t.run();
+    await t.step(100);
+    t.key(OK);
+    await t.step(100);
+    if (backFirst) t.key(BACK);
+    t.leaveFull();
+    await t.step(500);
+    return { made: t.made.slice() };
+  },
+  // A field that has the focus keeps Escape for itself, and so does leaving full screen from it.
+  async fullLeftTyping() {
+    const t = tv({ kept: 'old', full: true });
+    t.answers.poll = () => ready({ poll_ms: 2000 });
+    t.run();
+    await t.step(100);
+    t.win.document.activeElement = { tagName: 'INPUT' };
+    t.leaveFull();
+    await t.step(500);
+    return { made: t.made.slice() };
+  },
+  // A TV put away, with its page hidden, takes it out of full screen: no Back is meant.
+  async fullLeftHidden() {
+    const t = tv({ kept: 'old', full: true });
+    t.answers.poll = () => ready({ poll_ms: 2000 });
+    t.run();
+    await t.step(100);
+    t.hide(true);
+    t.leaveFull();
+    await t.step(500);
+    return { made: t.made.slice() };
+  },
   async fullFirstOk(blocked) {
     const t = tv({ kept: 'old', full: true });
     t.answers.poll = () => ready({ play: film() });
@@ -3065,7 +3122,8 @@ const scenarios = {
         await t.step(1500);
         await fails();
       }
-      t.now = { ...t.now, state: 'failed', error: 'tv', url: null };
+      // As the server keeps it: why the TV said it gave up, else that it could not play it.
+      t.now = { ...t.now, state: 'failed', error: t.last('poll').body.report.error || 'tv', url: null };
       await t.step(1500);
     }
     if (how === 'down') await t.step(1000);
@@ -4177,6 +4235,29 @@ Object.assign(PLAYER, {
     t.now = null;
     await t.step(1100);
     return { left, asked, up: t.up(), top: t.top() };
+  },
+  // The app's Back, which tv.js's own keys never see, and the leave of full screen that came with it
+  // are one press, whichever the browser tells of first.
+  async fullLeftAppBack(keyFirst) {
+    const t = await opened({ full: true });
+    if (keyFirst) { t.press(BACK); await t.step(80); }
+    t.leaveFull();
+    if (!keyFirst) { await t.step(80); t.press(BACK); }
+    await t.step(500);
+    return { made: t.made.slice() };
+  },
+  // A film over the app with its controls away: a leave of full screen with no key brings them, and
+  // stops nothing.
+  async fullLeftPlaying() {
+    const t = app({ full: true }).run();
+    t.answers.ask = { ok: true };
+    await t.step(50);
+    await appFilm(t);
+    await t.step(5000);
+    const hidden = t.ov();
+    t.leaveFull();
+    await t.step(500);
+    return { hidden, shown: t.ov(), asked: t.paths('ask').map((c) => c.body.what), made: t.made.slice() };
   },
   // A TV with no app: Back with the controls away brings them, and stops nothing.
   async backNoApp() {
