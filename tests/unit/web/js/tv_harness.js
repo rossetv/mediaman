@@ -4266,6 +4266,7 @@ const POINTER = {
       t.now = film();
       await t.step(1500);
     } else {
+      await t.step(3100);
       t.appDoc.getElementById('h2').click();
     }
     await t.step(300);
