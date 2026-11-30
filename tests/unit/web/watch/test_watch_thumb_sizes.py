@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
@@ -198,3 +201,160 @@ def test_a_thumbnail_plex_does_not_have_is_asked_of_plex_again(client, monkeypat
     answers = [client.get("/api/watch/thumb/511").status_code for _ in range(2)]
 
     assert (answers, len(asks)) == ([404, 404], 2)
+
+
+def test_a_season_of_cold_stills_all_load_while_plex_takes_few_reads_at_once(client, monkeypatch):
+    # Plex times out once more than a few reads arrive together.
+    busy = [0]
+    lock = threading.Lock()
+
+    def read(value):
+        with lock:
+            busy[0] += 1
+            crowded = busy[0] > 4
+        try:
+            time.sleep(0.02)
+            if crowded:
+                raise PlexUnavailable("Plex could not be reached")
+            return value
+        finally:
+            with lock:
+                busy[0] -= 1
+
+    plex = SimpleNamespace(
+        get_item=lambda key: read(
+            SimpleNamespace(rating_key=key, library_section_id="1", thumb=THUMB)
+        ),
+        fetch_image=lambda path: read((b"jpeg", "image/jpeg")),
+    )
+    monkeypatch.setattr(pages, "PlexWatch", lambda *_a, **_k: plex)
+    keys = range(600, 626)
+
+    with ThreadPoolExecutor(len(keys)) as pool:
+        codes = list(
+            pool.map(lambda k: client.get(f"/api/watch/thumb/{k}?w=360").status_code, keys)
+        )
+
+    assert codes == [200] * len(keys)
+
+
+def test_a_still_waiting_too_long_for_a_free_plex_read_is_asked_again_later(
+    client, asked, monkeypatch
+):
+    full = threading.BoundedSemaphore(1)
+    full.acquire()
+    monkeypatch.setattr(browse_api, "_PLEX_READS", full)
+    monkeypatch.setattr(browse_api, "_PLEX_READ_WAIT_S", 0.01)
+
+    r = client.get("/api/watch/thumb/511?w=360")
+
+    assert r.status_code == 503
+    assert int(r.headers["retry-after"]) > 0
+    assert asked == []
+
+
+def test_a_still_asked_while_plex_reads_stall_with_many_queued_is_answered_without_waiting(
+    client, asked, monkeypatch
+):
+    waited = []
+
+    def acquire(blocking=True, timeout=-1):
+        if blocking:
+            waited.append(timeout)
+        return False
+
+    stalled = SimpleNamespace(acquire=acquire, release=lambda: None)
+    monkeypatch.setattr(browse_api, "_PLEX_READS", stalled)
+    monkeypatch.setattr(browse_api, "_PLEX_QUEUE_MAX", 2, raising=False)
+    monkeypatch.setattr(browse_api, "_plex_waiting", 2, raising=False)
+    monkeypatch.setattr(browse_api, "_plex_moved", time.monotonic() - 60, raising=False)
+
+    r = client.get("/api/watch/thumb/511?w=360")
+
+    assert (r.status_code, waited, asked) == (503, [], [])
+
+
+def test_a_still_waiting_too_long_on_the_same_still_already_asked_is_asked_again_later(
+    client, monkeypatch
+):
+    reading = threading.Event()
+    answer = threading.Event()
+
+    def fetch_image(path):
+        reading.set()
+        answer.wait(5)
+        return b"jpeg", "image/jpeg"
+
+    plex = SimpleNamespace(
+        get_item=lambda key: SimpleNamespace(rating_key=key, library_section_id="1", thumb=THUMB),
+        fetch_image=fetch_image,
+    )
+    monkeypatch.setattr(pages, "PlexWatch", lambda *_a, **_k: plex)
+    monkeypatch.setattr(disk_cache, "WAIT_S", 0.01)
+
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(client.get, "/api/watch/thumb/511?w=360")
+        assert reading.wait(5)
+        second = client.get("/api/watch/thumb/511?w=360")
+        answer.set()
+        assert first.result().status_code == 200
+
+    assert second.status_code == 503
+    assert int(second.headers["retry-after"]) > 0
+
+
+def test_a_still_cached_at_another_width_is_served_before_plex_sizes_it(client, asked):
+    original = client.get("/api/watch/thumb/511").content
+
+    assert client.get("/api/watch/thumb/511?w=360").content == original
+
+
+def test_a_still_served_from_another_width_is_then_fetched_at_its_own_without_an_item_read(
+    client, asked, monkeypatch
+):
+    items: list[str] = []
+    plex = pages.PlexWatch()
+    get_item = plex.get_item
+    plex.get_item = lambda key: items.append(key) or get_item(key)
+    original = client.get("/api/watch/thumb/511").content
+
+    first = client.get("/api/watch/thumb/511?w=360").content
+    second = client.get("/api/watch/thumb/511?w=360").content
+
+    assert (first == original, second != original) == (True, True)
+    assert [_width(p) for p in asked[1:]] == ["360"]
+    assert items == ["511"]
+
+
+def test_a_still_sized_from_a_copy_whose_library_is_no_longer_scanned_is_refused(asked):
+    plex = pages.PlexWatch()
+    plex.get_item = lambda key: SimpleNamespace(rating_key=key, library_section_id="2", thumb=THUMB)
+    fetch = browse_api._thumb_fetch(plex, "511", 360, {"1"}, (THUMB, "2"))
+
+    with pytest.raises(PlexItemNotFound):
+        fetch()
+    assert asked == []
+
+
+def test_a_stale_wider_copy_served_for_a_still_is_not_fetched_again_for_it(
+    client, asked, monkeypatch
+):
+    original = client.get("/api/watch/thumb/511").content
+    later = time.time() + browse_api._THUMB_FRESH_S + 60
+    monkeypatch.setattr(disk_cache.time, "time", lambda: later)
+
+    assert client.get("/api/watch/thumb/511?w=360").content == original
+    assert asked.count(THUMB) == 1
+
+
+def test_a_still_cached_at_another_width_is_still_served_while_plex_is_down(client, asked):
+    original = client.get("/api/watch/thumb/511").content
+
+    def down(_path):
+        raise PlexUnavailable("Plex could not be reached")
+
+    pages.PlexWatch().fetch_image = down
+
+    answers = [client.get("/api/watch/thumb/511?w=360") for _ in range(2)]
+
+    assert [(r.status_code, r.content) for r in answers] == [(200, original)] * 2
