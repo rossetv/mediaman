@@ -885,6 +885,16 @@ def _scan(conn: sqlite3.Connection, secret_key: str, section_id: str | None, fol
         logger.warning("swap: Plex was not asked to scan %s", folder, exc_info=True)
 
 
+def _plex_folder(swap: Swap, file: _File) -> str | None:
+    """The new file's folder as Plex names it: the old file's, where the service put the new one
+    in a folder of that name, as it does; else as the service names it."""
+    if not file.path:
+        return None
+    theirs = posixpath.dirname(file.path)
+    old = posixpath.dirname(swap.old_path) if swap.old_path else None
+    return old if old and posixpath.basename(old) == posixpath.basename(theirs) else theirs
+
+
 def _finish(
     conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: str, file: _File
 ) -> Swap:
@@ -896,7 +906,7 @@ def _finish(
             _refuse_dolby_vision(client, swap)
         except _ARR_FAILURES:
             logger.warning("swap: the title was not marked to refuse Dolby Vision", exc_info=True)
-    folder = os.path.dirname(file.path) if file.path else None
+    folder = _plex_folder(swap, file)
     if folder:
         _scan(conn, secret_key, swap.section_id, folder)
     from mediaman.services import watch_catalog

@@ -236,7 +236,7 @@ def test_the_swap_goes_on_with_the_room_check_alone_where_no_hard_link_can_be_ma
     assert "no safety link" in caplog.text and "cross-device" in caplog.text
 
 
-def test_the_safety_link_is_made_by_mediamans_own_path_where_radarr_names_it_another_way(
+def test_the_swap_uses_mediamans_own_paths_where_radarr_names_them_another_way(
     conn, tmp_path, monkeypatch, plex
 ):
     radarr = FakeRadarr(tmp_path / "data" / "movies")
@@ -247,6 +247,8 @@ def test_the_safety_link_is_made_by_mediamans_own_path_where_radarr_names_it_ano
 
     assert _swapped(conn).step == "done"
     assert radarr.safe_during_import == ["radarr-801-Film.2160p.DV.mkv"]
+    # Plex is asked to scan the folder by its own name for it.
+    assert plex.scanned == [(1, str(radarr.folder))]
 
 
 def test_no_safety_link_is_made_outside_the_folders_mediaman_may_delete_from(
