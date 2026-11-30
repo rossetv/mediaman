@@ -514,29 +514,30 @@
     var going = own.filter(function (item) { return COMING.indexOf(item.state) >= 0; });
     var looking = own.filter(function (item) { return LOOKING.indexOf(item.state) >= 0; });
     var kind = moment ? 'ready' : going.length ? 'dl' : looking.length ? 'look' : '';
-    var active = going.filter(function (item) { return item.state === 'downloading' || item.state === 'almost_ready'; });
-    var percent = active.length ? Math.round(active.reduce(function (sum, item) { return sum + (item.percent || 0); }, 0) / active.length) : 0;
+    var importing = function (item) { return window.MM.downloading.importing(item.state, item.percent); };
+    // What still downloads, and its share: the words say it, and the ring draws it.
+    var down = going.filter(function (item) { return item.state === 'downloading' && !importing(item); });
+    var share = down.length ? Math.round(down.reduce(function (sum, item) { return sum + (item.percent || 0); }, 0) / down.length) : 0;
     var words = '';
     if (kind === 'ready') words = moment.title + ' is ready to watch';
     else if (kind === 'dl') {
       // Each part is said apart: what downloads, with its share, what imports, what waits its
       // turn and what Radarr or Sonarr will not import.
-      var importing = function (item) { return window.MM.downloading.importing(item.state, item.percent); };
-      var down = going.filter(function (item) { return item.state === 'downloading' && !importing(item); });
-      var share = down.length ? Math.round(down.reduce(function (sum, item) { return sum + (item.percent || 0); }, 0) / down.length) : 0;
       var parts = [];
-      // [the group, how it is said first, how after another, the same of several]
+      // [the group, how it is said first, after another, of several after another, of several first]
       [
         [down, 'Downloading {}, ' + share + '%', null, null],
         [going.filter(importing), 'Importing {}', '{} is importing', '{} are importing'],
-        [going.filter(function (item) { return item.state === 'queued' || item.state === 'finding_copy'; }),
+        [going.filter(function (item) { return item.state === 'queued'; }),
           'Waiting to download {}', '{} is waiting to download', '{} are waiting to download'],
+        [going.filter(function (item) { return item.state === 'finding_copy'; }),
+          'Finding another copy of {}', 'finding another copy of {}', 'finding other copies of {}', 'Finding other copies of {}'],
         [going.filter(function (item) { return item.state === 'needs_attention'; }), null, '{} needs attention', '{} need attention']
       ].forEach(function (g) {
         var list = g[0];
         if (!list.length) return;
         var who = list.length === 1 ? list[0].title : list.length + ' of yours';
-        var form = parts.length || !g[1] ? (list.length === 1 ? g[2] : g[3]) : g[1];
+        var form = parts.length || !g[1] ? (list.length === 1 ? g[2] : g[3]) : list.length > 1 && g[4] || g[1];
         parts.push(form.replace('{}', who));
       });
       words = parts.join('; ');
@@ -544,8 +545,8 @@
     } else if (kind === 'look') words = 'Searching for ' + (looking.length === 1 ? looking[0].title : looking.length + ' of yours') + ', no copy found yet';
     ['ready', 'dl', 'look'].forEach(function (k) { chip.classList.toggle('is-' + k, kind === k); });
     chip.querySelector('.dl-chip__name').textContent = moment ? moment.title : '';
-    // A little at least, so the ring shows it has begun.
-    chip.style.setProperty('--dl-p', String(kind === 'dl' && active.length ? Math.max(percent, 4) : 0));
+    // A little at least, so the ring shows it has begun; none where nothing downloads.
+    chip.style.setProperty('--dl-p', String(kind === 'dl' && down.length ? Math.max(share, 4) : 0));
     var on = !!kind;
     // A chip about to go takes the focus with it: it goes on to the profile button beside it, once
     // the list is closed, as the phone's sheet holds the rest of the page inert while open.

@@ -284,6 +284,9 @@ def test_the_chip_s_icon_has_its_words_in_its_label_and_tooltip() -> None:
     assert out["halfIn"]["title"] == "Downloading Tb, 40%; Ta is importing"
     assert out["inAndQueued"]["title"] == "Importing Ta; Tb is waiting to download"
     assert out["inAndQueuedTwo"]["title"] == "Importing Ta; 2 of yours are waiting to download"
+    # One finding another copy is said as its row in the list and every card says it.
+    assert out["finding"]["title"] == "Finding another copy of Ta"
+    assert out["inAndFinding"]["title"] == "Importing Ta; finding other copies of 2 of yours"
     assert out["queued"]["title"] == "Waiting to download Ta"
     # One that will not import is said apart, and counts toward neither importing nor the share.
     assert out["inAndStuck"]["title"] == "Importing Ta; Tb needs attention"
@@ -526,3 +529,11 @@ def test_a_page_with_no_menu_back_from_the_history_after_log_out_is_whole_again(
     out = _run("pageshow", menuless=True)
     assert out["fresh"] == ["is-leaving", "is-leaving-flat"]
     assert out["restored"] == []
+
+
+def test_the_chip_s_ring_is_the_share_of_what_still_downloads_and_empty_without_it() -> None:
+    out = _run("chip")
+    assert out["halfIn"]["fill"] == "40"
+    assert out["downAndStuck"]["fill"] == "40"
+    for nothing_downloads in ("importing", "importingTwo", "inAndQueued", "inAndStuck", "stuck"):
+        assert out[nothing_downloads]["fill"] == "0", nothing_downloads
