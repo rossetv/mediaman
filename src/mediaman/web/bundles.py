@@ -48,7 +48,6 @@ _BASE_JS = (
     "js/nav.js",
     "js/broken-poster.js",
 )
-#: The Cast sender reads MM.playOn as it loads, and the remote takes the sender as it finds it.
 #: The panes over Watch and the downloads the nav's pill shows, which no signed-out page draws.
 _SIGNED_IN_ONLY = {
     "css/_history.css",
@@ -69,6 +68,7 @@ def _signed_out(files: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(f for f in files if f not in _SIGNED_IN_ONLY)
 
 
+#: The Cast sender reads MM.playOn as it loads, and the remote takes the sender as it finds it.
 _PLAY_ON_JS = ("js/watch/another-copy.js", "js/watch/play-on.js")
 _REMOTE_JS = ("js/watch/tracks.js", "js/tv-remote.js")
 

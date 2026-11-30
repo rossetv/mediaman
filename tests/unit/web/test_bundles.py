@@ -19,6 +19,10 @@ _KEPT = "public, max-age=31536000, immutable"
 #: the panes over Watch, and the downloads the nav's pill shows.
 _SIGNED_IN = {
     "css/_history.css",
+    "css/_modal.css",
+    "css/_tiles.css",
+    "css/_settings.css",
+    "css/_profile_plex.css",
     "css/_settings_pg.css",
     "css/_settings_pg_panels.css",
     "css/_profile.css",
