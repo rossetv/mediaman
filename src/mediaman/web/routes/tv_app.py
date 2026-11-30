@@ -221,6 +221,11 @@ def _card(request: Request, held: repo.Tv, raw: dict[str, Any]) -> dict[str, Any
     show = raw.get("kind") in ("show", "tv") or ref.startswith(("show-", "tmdb-tv-"))
     pct = raw.get("progress_pct")
     state = raw.get("download_state", raw.get("state"))
+    done = raw.get("download_pct", raw.get("percent"))
+    if state == "almost_ready" or (
+        state == "downloading" and isinstance(done, int | float) and done >= 100
+    ):
+        state = "importing"
     year = raw.get("year")
     poster = raw.get("poster_url")
     return {
@@ -236,7 +241,7 @@ def _card(request: Request, held: repo.Tv, raw: dict[str, Any]) -> dict[str, Any
             else None
         ),
         "progress": pct / 100 if isinstance(pct, int | float) and pct else None,
-        "state": state if state in ("downloading", "queued") else None,
+        "state": state if state in ("downloading", "importing", "queued") else None,
     }
 
 
