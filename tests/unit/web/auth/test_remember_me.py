@@ -200,3 +200,52 @@ def test_signing_out_everywhere_keeps_this_device_remembered(app_factory, authed
     assert resp.status_code == 200
     assert _max_age(resp) == 90 * 86400
     assert [s["remembered"] for s in list_sessions_for(conn, "bob")] == [True]
+
+
+def _remembered_client(app_factory, authed_client, conn, router, **extras):
+    client = authed_client(
+        app_factory(router, conn=conn, **extras), conn, username="bob", with_reauth=True
+    )
+    conn.execute("UPDATE admin_sessions SET remembered = 1 WHERE username = 'bob'")
+    conn.commit()
+    return client
+
+
+def test_changing_the_password_keeps_this_device_remembered(app_factory, authed_client, conn):
+    from mediaman.web.routes.users import router as users_router
+
+    client = _remembered_client(app_factory, authed_client, conn, users_router)
+    with patch("mediaman.web.routes.users.passwords.is_request_secure", return_value=False):
+        resp = client.post(
+            "/api/users/change-password",
+            json={"old_password": "password1234", "new_password": "Harbour-glass-27-quay"},
+        )
+    assert resp.status_code == 200
+    assert _max_age(resp) == 90 * 86400
+    assert [s["remembered"] for s in list_sessions_for(conn, "bob")] == [True]
+
+
+def test_a_forced_password_change_keeps_this_device_remembered(
+    app_factory, authed_client, conn, templates_stub
+):
+    from mediaman.web.routes.force_password_change import (
+        _FORCE_CHANGE_IP_LIMITER,
+        _FORCE_CHANGE_LIMITER,
+    )
+    from mediaman.web.routes.force_password_change import router as force_router
+
+    _FORCE_CHANGE_LIMITER.reset()
+    _FORCE_CHANGE_IP_LIMITER.reset()
+    client = _remembered_client(
+        app_factory, authed_client, conn, force_router, state_extras={"templates": templates_stub}
+    )
+    new = "Harbour-glass-27-quay"
+    with patch("mediaman.web.routes.force_password_change.is_request_secure", return_value=False):
+        resp = client.post(
+            "/force-password-change",
+            data={"old_password": "password1234", "new_password": new, "confirm_password": new},
+            follow_redirects=False,
+        )
+    assert resp.status_code == 302
+    assert _max_age(resp) == 90 * 86400
+    assert [s["remembered"] for s in list_sessions_for(conn, "bob")] == [True]
