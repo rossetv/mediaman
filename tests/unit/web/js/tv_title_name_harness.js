@@ -30,5 +30,6 @@ const { tv, ready, SCREENS } = require('./tv_harness');
   const name = t.appDoc.querySelector('.tvt-name');
   const kick = t.appDoc.querySelector('.tvt-kick');
   const before = kick ? kick.nextSibling === name : false;
-  return { name: name.textContent, className: name.className, kick: kick ? kick.textContent : null, kickBeforeName: before };
+  return { name: name.textContent, className: name.className, kick: kick ? kick.textContent : null, kickBeforeName: before,
+    head: t.appDoc.querySelector('.tvt-head').className };
 })().then((out) => process.stdout.write(JSON.stringify(out)), (e) => { console.error(e); process.exit(1); });

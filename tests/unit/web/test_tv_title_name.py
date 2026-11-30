@@ -77,3 +77,11 @@ def test_the_waiting_page_holds_the_kicker_line_above_the_name(kind: str, kick: 
     name = _name("Dune: Part Two", "waiting", f"kind={kind}")
     assert name["kickBeforeName"] is True
     assert name["kick"] == kick
+
+
+@pytest.mark.parametrize(("kind", "kick"), [("movie", "Film"), ("show", "Show"), ("", "\u00a0")])
+def test_the_failure_page_holds_the_kicker_line_above_the_name(kind: str, kick: str) -> None:
+    name = _name("Dune: Part Two", "failing", f"kind={kind}")
+    assert name["kickBeforeName"] is True
+    assert name["kick"] == kick
+
