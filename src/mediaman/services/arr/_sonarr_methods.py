@@ -499,6 +499,43 @@ class _SonarrMixin:
             return
         change.left_on = stays_on
 
+    def add_series_tag(self, series_id: int, tag_id: int) -> None:
+        """Add a tag to a series, leaving all else on it as it is; one it has is no change."""
+        self._require_series("add_series_tag")  # type: ignore[attr-defined]
+
+        def apply(series: Mapping[str, Any]) -> None:
+            tagged = cast(dict[str, Any], series)
+            tagged["tags"] = [*tagged.get("tags", []), tag_id]
+
+        with self._series_step(series_id):
+            self._unmonitor_with_retry(  # type: ignore[attr-defined]
+                fetch_entity=lambda: self.get_series_by_id(series_id),
+                put_url=f"/api/v3/series/{series_id}",
+                is_already_unmonitored=lambda series: tag_id in (series.get("tags") or []),
+                apply_unmonitor=apply,
+                log_prefix="sonarr.add_series_tag",
+                log_id=f"series_id={series_id}",
+            )
+
+    def refuse_terms_for_series_tag(self, tag_id: int, terms: Sequence[str]) -> None:
+        """Make Sonarr refuse releases named with any of *terms* for what carries the tag, in a
+        release profile of its own for the tag; run again it adds only the terms missing."""
+        self._require_series("refuse_terms_for_series_tag")  # type: ignore[attr-defined]
+        for profile in self._get_list("/api/v3/releaseprofile"):  # type: ignore[attr-defined]
+            if profile.get("tags") != [tag_id]:
+                continue
+            have = list(profile.get("ignored") or [])
+            seen = {t.lower() for t in have}
+            missing = [t for t in terms if t.lower() not in seen]
+            if missing:
+                profile["ignored"] = [*have, *missing]
+                self._put(f"/api/v3/releaseprofile/{profile['id']}", profile)  # type: ignore[attr-defined]
+            return
+        self._post(  # type: ignore[attr-defined]
+            "/api/v3/releaseprofile",
+            {"enabled": True, "required": [], "ignored": list(terms), "tags": [tag_id]},
+        )
+
     def search_series(self, series_id: int) -> None:
         self._require_series("search_series")  # type: ignore[attr-defined]
         self._post("/api/v3/command", {"name": "SeriesSearch", "seriesId": series_id})  # type: ignore[attr-defined]

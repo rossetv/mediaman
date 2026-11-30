@@ -9,7 +9,8 @@ shape.
 from __future__ import annotations
 
 import logging
-from typing import cast
+from collections.abc import Mapping, Sequence
+from typing import Any, cast
 
 from mediaman.services.arr import _library_hold
 from mediaman.services.arr._transport import ArrUpstreamError
@@ -162,3 +163,42 @@ class _RadarrMixin:
             logger.debug("get_movie_by_tmdb: no match for tmdb_id=%s", tmdb_id)
             return None
         return cast(RadarrMovie, data[0])
+
+    def add_movie_tag(self, movie_id: int, tag_id: int) -> None:
+        """Add a tag to a movie, leaving all else on it as it is; one it has is no change."""
+        self._require_movie("add_movie_tag")  # type: ignore[attr-defined]
+
+        def apply(movie: Mapping[str, Any]) -> None:
+            tagged = cast(dict[str, Any], movie)
+            tagged["tags"] = [*tagged.get("tags", []), tag_id]
+
+        self._unmonitor_with_retry(  # type: ignore[attr-defined]
+            fetch_entity=lambda: self.get_movie_by_id(movie_id),
+            put_url=f"/api/v3/movie/{movie_id}",
+            is_already_unmonitored=lambda movie: tag_id in (movie.get("tags") or []),
+            apply_unmonitor=apply,
+            log_prefix="radarr.add_movie_tag",
+            log_id=f"movie_id={movie_id}",
+        )
+
+    def refuse_terms_for_movie_tag(self, tag_id: int, terms: Sequence[str]) -> None:
+        """Make Radarr refuse releases named with any of *terms* for what carries the tag, in a
+        release restriction of its own for the tag; run again it adds only the terms missing."""
+        self._require_movie("refuse_terms_for_movie_tag")  # type: ignore[attr-defined]
+        for restriction in self._get_list("/api/v3/restriction"):  # type: ignore[attr-defined]
+            if restriction.get("tags") != [tag_id]:
+                continue
+            raw = restriction.get("ignored") or ""
+            # Radarr keeps the terms as one comma-separated string; newer builds may use a list.
+            have = [t.strip() for t in raw.split(",")] if isinstance(raw, str) else list(raw)
+            have = [t for t in have if t]
+            missing = [t for t in terms if t.lower() not in {h.lower() for h in have}]
+            if missing:
+                merged = [*have, *missing]
+                restriction["ignored"] = ",".join(merged) if isinstance(raw, str) else merged
+                self._put(f"/api/v3/restriction/{restriction['id']}", restriction)  # type: ignore[attr-defined]
+            return
+        self._post(  # type: ignore[attr-defined]
+            "/api/v3/restriction",
+            {"required": "", "ignored": ",".join(terms), "tags": [tag_id]},
+        )
