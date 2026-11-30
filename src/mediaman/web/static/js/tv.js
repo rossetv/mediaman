@@ -1195,6 +1195,8 @@
     else {
       video.src = play.url;
       video.load();
+      // Given before anything is fetched, it is where the browser starts, not a jump from the start.
+      if (place) putThere();
       start();
     }
     takeLettered();

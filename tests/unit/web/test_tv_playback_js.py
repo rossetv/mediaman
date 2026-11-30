@@ -41,3 +41,15 @@ def test_an_ask_with_no_answer_is_given_up_before_a_proxy_would_cut_it_off() -> 
     # mediaman's own deadline comes first: still waiting at 90 s.
     assert out["waiting"] == "Starting"
     assert "isn’t answering" in out["then"]
+
+
+def test_a_native_stream_is_given_its_place_before_the_browser_fetches_anything() -> None:
+    out = _run("startsAtPlace", "native")
+    assert out["first"]["src"] and out["first"]["sets"] == [1200]
+    # Loaded anew after an error, it is put back where it was at once, too.
+    assert out["src"] and out["again"][:1] == [0]
+
+
+def test_hls_js_is_still_given_its_place_as_its_start() -> None:
+    out = _run("startsAtPlace", "hls")
+    assert out["first"]["start"] == [1200] and out["first"]["sets"] == []
