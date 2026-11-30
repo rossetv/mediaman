@@ -21,6 +21,8 @@
 .tvt-head { position: relative; min-height: 560px; padding: 160px 96px 0; width: 1500px;
   -webkit-transition: opacity .25s cubic-bezier(.2, .8, .2, 1); transition: opacity .25s cubic-bezier(.2, .8, .2, 1);
   -webkit-animation: tvt-rise .25s cubic-bezier(.2, .8, .2, 1) backwards; animation: tvt-rise .25s cubic-bezier(.2, .8, .2, 1) backwards; }
+/* A head that replaces the waiting one appears in place, with no rise. */
+.tvt-head.is-set { -webkit-animation: none; animation: none; }
 /* Moved up, the head dims, and the veil hides all of it under the top bar: nothing reads behind Back
    or the logo. Its rise holds only its start (backwards): one that held its end would hold it at full. */
 .tvt-page.is-deep .tvt-head, .tvt-page.is-deep .tvt-who { opacity: .3; }
