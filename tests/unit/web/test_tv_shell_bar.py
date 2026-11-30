@@ -89,8 +89,10 @@ def test_back_tapped_twice_with_keyups_goes_up_two_levels(gap) -> None:
     assert out["after"] == ["home", 1]
 
 
-@pytest.mark.parametrize("how", ["keys", "phone"])
-def test_the_app_put_away_reloads_only_once_keys_stop_and_no_phone_is_typing(how) -> None:
+@pytest.mark.parametrize("how", ["keys", "pointer", "wheel", "phone"])
+def test_the_app_put_away_reloads_only_once_keys_and_pointer_stop_and_no_phone_is_typing(
+    how,
+) -> None:
     assert _run("errorBusy", how) == {"during": 0, "reloads": 1}
 
 
@@ -127,3 +129,4 @@ def test_down_from_a_rows_first_item_lands_on_the_first_item_lined_up_under_it()
     # From the first wide episode the first face, not the one whose centre is nearer; from the
     # second episode, the nearest as before.
     assert out["at"] == ["e1", "p1", "p3"]
+

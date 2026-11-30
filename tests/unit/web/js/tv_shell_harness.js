@@ -222,8 +222,8 @@ scenarios.errorNoSession = async () => {
   return { hidden: t.appDoc.getElementById('tva').className, reloads: t.reloads.length };
 };
 
-// The app put away while someone is pressing keys, or a phone is asked to type: the page waits
-// for them to stop before it reloads.
+// The app put away while someone is pressing keys, moving a pointer or turning its wheel, or a
+// phone is asked to type: the page waits for them to stop before it reloads.
 scenarios.errorBusy = async (how) => {
   const session = sessionOf();
   const t = await opened({ session });
@@ -233,7 +233,12 @@ scenarios.errorBusy = async (how) => {
   await t.step(2000);
   for (let i = 0; i < 3; i += 1) boom(t);
   // Keys go on, now to tv.js's own screen.
-  for (let i = 0; i < 4; i += 1) { await t.step(10000); if (how !== 'phone') t.key(RIGHT); }
+  for (let i = 0; i < 4; i += 1) {
+    await t.step(10000);
+    if (how === 'keys') t.key(RIGHT);
+    else if (how === 'pointer') t.hover(t.appDoc.body, 100 + i * 50, 500);
+    else if (how === 'wheel') t.wheelApp(120);
+  }
   out.during = t.reloads.length;
   if (how === 'phone') t.answers.poll = () => ready();
   await t.step(31000);
