@@ -31,7 +31,7 @@ def test_a_tv_that_does_not_play_again_after_a_change_is_said_to_have_failed() -
 def test_over_another_persons_play_the_switch_shows_their_setting_and_names_them() -> None:
     out = _run("tracksLoudTheirs")["shown"]
     assert (out["checked"], out["busy"]) == ("false", None)
-    assert "For natalya" in out["text"]
+    assert "natalya’s setting" in out["label"]
 
 
 def test_a_press_over_another_persons_play_changes_theirs_through_the_tv_until_it_plays_again() -> (
@@ -46,9 +46,20 @@ def test_a_press_over_another_persons_play_changes_theirs_through_the_tv_until_i
 
 
 def test_a_change_refused_over_another_persons_play_goes_back_with_one_message() -> None:
-    out = _run("tracksLoudTheirs")["refused"]
+    out = _run("tracksLoudTheirs")["unreachable"]
     assert (out["checked"], out["busy"]) == ("false", None)
     assert out["toasts"] == ["! Couldn’t change Reduce loud sounds. Try again."]
+
+
+def test_a_change_refused_as_the_tv_moved_on_says_so() -> None:
+    out = _run("tracksLoudTheirs")["stale"]
+    assert (out["checked"], out["busy"]) == ("false", None)
+    assert out["toasts"] == ["! Something else plays on the TV now."]
+
+
+def test_a_change_the_tv_already_plays_with_waits_for_no_restart() -> None:
+    out = _run("tracksLoudTheirs")["already"]
+    assert (out["checked"], out["busy"], out["toasts"]) == ("true", None, [])
 
 
 def test_a_failed_ask_for_the_setting_is_asked_again_so_the_switch_is_there() -> None:

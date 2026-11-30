@@ -1983,9 +1983,10 @@
     loudFor = on;
     starting[id] = true;
     render();
-    post({ kind: 'loud', reduce_loud: on, play_id: p.play_id }).then(function () {
+    post({ kind: 'loud', reduce_loud: on, play_id: p.play_id }).then(function (data) {
       loudBusy = false;
-      if (!tv || tv.id !== id) { loudFor = null; delete starting[id]; render(); return; }
+      // No command: the play already levels as asked, and is not started again.
+      if (!tv || tv.id !== id || data.id == null) { loudFor = null; delete starting[id]; render(); return; }
       loudStart = { id: id, from: p.play_id, at: now(), timer: setTimeout(loudStartLate, LOUD_START_MS) };
       // The answer may already show the new play.
       heardStart(play());
@@ -1996,8 +1997,8 @@
       loudFor = null;
       delete starting[id];
       render();
-      // Where the TV is gone or was sent elsewhere, that is what is said.
-      if (sentTo(err) || isGone(err)) refuse(err);
+      // Where the TV is gone, was sent elsewhere or moved on to another play, that is what is said.
+      if (sentTo(err) || isGone(err) || PASSING.indexOf(err.error) !== -1) refuse(err);
       else global.UIFeedback.error(LOUD_UNSAVED);
     });
   }

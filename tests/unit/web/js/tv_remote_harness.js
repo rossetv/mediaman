@@ -162,6 +162,11 @@ async function page(opts = {}) {
       if (!tv.search_asked) throw new APIError('not_asked', 409);
       return { ok: true };
     }
+    // A play that already levels as asked is not started again: the answer has no command.
+    if (body.kind === 'loud' && api.alreadyLevels) {
+      tv.play = { ...tv.play, reduce_loud: body.reduce_loud };
+      return { id: null, tv: copy(tv) };
+    }
     const id = ++api.commandId;
     // The next episode is a new play, unless the TV is made to keep the old one.
     if (body.kind === 'next' && tv.play && !api.keepsPlay) tv.play = aPlay({ ...tv.play, play_id: 'next' + id, rating_key: '9002', position_s: 0 });
@@ -1333,7 +1338,7 @@ const scenarios = {
      puts the switch back. */
   async tracksLoudTheirs() {
     const sw = (p) => p.$('[data-av-loud]');
-    const seen = (p) => sw(p) && { checked: sw(p).getAttribute('aria-checked'), busy: sw(p).getAttribute('aria-busy'), text: sw(p).textContent };
+    const seen = (p) => sw(p) && { checked: sw(p).getAttribute('aria-checked'), busy: sw(p).getAttribute('aria-busy'), text: sw(p).textContent, label: (sw(p).querySelector('.player-av-tag') || {}).textContent };
     const sent = (p) => p.api.calls.filter((c) => /\/commands$/.test(c.url) && c.body.kind === 'loud').map((c) => c.body);
     const hers = (more) => aPlay({ audio: '61', audio_tracks: AUDIO, mine: false, by: 'natalya', reduce_loud: false, ...more });
     const open = async () => {
@@ -1356,11 +1361,19 @@ const scenarios = {
     await p.pass(2500);
     out.started = seen(p);
     out.toasts = p.toasts.slice();
+    for (const why of ['stale', 'unreachable']) {
+      p = await open();
+      p.api.refuseNext = [why];
+      await p.press('[data-av-loud]');
+      await p.pass(600);
+      out[why] = Object.assign(seen(p), { toasts: p.toasts.slice() });
+    }
+    // The TV already plays hers levelled, which the remote had not heard yet.
     p = await open();
-    p.api.refuseNext = ['stale'];
+    p.api.alreadyLevels = true;
     await p.press('[data-av-loud]');
-    await p.pass(600);
-    out.refused = Object.assign(seen(p), { toasts: p.toasts.slice() });
+    await p.pass(10000);
+    out.already = Object.assign(seen(p), { toasts: p.toasts.slice() });
     return out;
   },
   /* The person's Reduce loud sounds asked for as a title plays, the first asks failing. */

@@ -20,7 +20,7 @@
  * Where the state has `loud: {on, available, busy}`, a Reduce loud sounds switch sits under the
  * audio. A press flips it, leaves the chooser open and calls `loud(on)`; while `busy` a press does
  * nothing, and where `available` is false the switch is off and cannot be pressed. With `for`, the
- * name of whoever else's setting it is, the switch says so under its words.
+ * name of whoever else's setting it is, a label under its words says whose it is.
  *
  * Where the state names the title's `key` and watch/languages.js is there, a row under each column
  * leads on to another language: views pushed inside the same glass, which slide (or, with less
@@ -328,11 +328,11 @@
       b.querySelector('.player-av-sub').textContent = off ? LOUD.none : LOUD.sub;
       var who = b.querySelector('[data-av-for]');
       if (l.for && !who) {
-        who = b.querySelector('.player-av-text').appendChild(span('player-av-sub'));
+        who = b.querySelector('.player-av-text').appendChild(span('player-av-tag'));
         who.setAttribute('data-av-for', '');
       }
       if (who && !l.for) who.parentNode.removeChild(who);
-      else if (who) who.textContent = 'For ' + l.for;
+      else if (who) who.textContent = l.for + '’s setting · all their plays';
       b.querySelector('.tog').classList.toggle('on', on);
     }
 
