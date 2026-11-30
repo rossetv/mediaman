@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from tests.helpers.node_batch import run_node
 
 HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
@@ -53,3 +55,16 @@ def test_a_native_stream_is_given_its_place_before_the_browser_fetches_anything(
 def test_hls_js_is_still_given_its_place_as_its_start() -> None:
     out = _run("startsAtPlace", "hls")
     assert out["first"]["start"] == [1200] and out["first"]["sets"] == []
+
+
+@pytest.mark.parametrize(("held", "loads"), [("none", 1), ("ahead", 0)])
+def test_a_native_stream_starved_mid_play_is_loaded_anew_at_its_place_within_ten_seconds(
+    held: str, loads: int
+) -> None:
+    out = _run("starvedReload", held)
+    assert len(out["loads"]) == loads and out["asks"] == 0
+    if loads:
+        assert 8 <= out["loads"][0] <= 11
+        assert out["src"] == "/api/cast/t/index.m3u8" and abs(out["put"]) <= 1
+    # Once: a stream that stays starved is not loaded anew every ten seconds.
+    assert out["later"] == loads
