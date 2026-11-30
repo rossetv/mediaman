@@ -57,7 +57,7 @@
       img.src = c.poster;
       pic.appendChild(img);
     }
-    if (c.state === 'downloading') pic.appendChild(element('span', 'tv-sc-tag', 'Downloading'));
+    if (TV.rows.coming(c)) pic.appendChild(element('span', 'tv-sc-tag', TV.rows.coming(c)));
     button.appendChild(element('span', 'tv-sc-t', c.title || ''));
     if (c.year) button.appendChild(element('span', 'tv-sc-y', String(c.year)));
     button.onclick = TV.safe(function () {

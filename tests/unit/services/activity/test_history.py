@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+
+import pytest
+
 from mediaman.services.activity import history
 
 # Noon on a set day, on a whole hour.
@@ -45,21 +49,93 @@ def test_each_step_keeps_only_its_own_span_so_the_table_stays_bounded(conn):
     assert oldest >= NOON + 2.5 * 3600 - 15 - 3600
 
 
-def test_a_day_reads_its_minutes_and_the_points_after_the_last_whole_minute(conn):
+def test_a_day_reaches_the_present_with_a_newest_bucket_made_from_the_finer_steps(conn):
     for i in range(10):
         history.store(conn, point(i), NOON + i * 15)
-    now = NOON + 9 * 15
-    got = history.period(conn, "24h", now)
-    ats = [p["at"] for p in got]
-    # Two whole minutes, then the two points since, none of them twice.
-    assert ats == [NOON, NOON + 60, NOON + 120, NOON + 135]
+    got = history.period(conn, "24h", NOON + 9 * 15)
+    # Two whole minutes and the minute since, each its own mean as it will be kept, in one
+    # bucket that is still filling.
+    assert [(p["at"], p["down"], p.get("partial")) for p in got] == [
+        (NOON, (1.5 + 5.5 + 8.5) / 3, True)
+    ]
 
 
-def test_a_period_is_drawn_with_at_most_its_number_of_points(conn):
-    points = [{"at": NOON + i, "down": float(i)} for i in range(1000)]
-    got = history.downsample(points, NOON, NOON + 1000, most=100)
-    assert len(got) == 100
-    assert got[0]["down"] == 4.5  # the mean of the first ten
+def test_a_period_is_drawn_with_at_most_a_point_a_step(conn):
+    for i in range(int(1.5 * 3600 / 15)):
+        history.store(conn, point(i), NOON + i * 15)
+    got = history.period(conn, "1h", NOON + 1.5 * 3600)
+    step = history.PERIODS["1h"][2]
+    assert len(got) <= 3600 // step + 1
+    assert all(p["at"] % step == 0 for p in got)
+
+
+def jittered(conn, start: float, end: float) -> None:
+    """A reading every 15 s or so, up to a few seconds late, as the scheduler keeps them."""
+    t, i = start, 0
+    while t < end:
+        history.store(conn, point(float(i % 17), cpu=float(i % 5) * 10), t + (i * 7) % 5)
+        t, i = t + 15, i + 1
+
+
+def final(points) -> dict:
+    return {p["at"]: p for p in points if not p.get("partial")}
+
+
+@pytest.mark.parametrize("name", ["1h", "24h"])
+def test_a_bucket_drawn_once_keeps_its_values_as_readings_come_in(conn, name):
+    jittered(conn, NOON, NOON + 2 * 3600)
+    a = final(history.period(conn, name, NOON + 2 * 3600 + 3))
+    jittered(conn, NOON + 2 * 3600, NOON + 2 * 3600 + 7 * 60)
+    now = NOON + 2 * 3600 + 7 * 60 + 11
+    b = final(history.period(conn, name, now))
+    shared = [at for at in a if at >= now - history.PERIODS[name][1]]
+    assert len(shared) > 15
+    assert all(b.get(at) == a[at] for at in shared)
+
+
+def test_the_same_data_read_at_two_moments_gives_the_same_buckets(conn):
+    # No reading comes between the two reads: only the moment of asking moves.
+    conn.executemany(
+        "INSERT INTO activity_samples (tier, at, data) VALUES (1, ?, ?)",
+        [(NOON + m * 60, json.dumps(point(float(m % 11)))) for m in range(24 * 60)],
+    )
+    conn.commit()
+    end = NOON + 24 * 3600
+    a = final(history.period(conn, "24h", end + 2))
+    b = final(history.period(conn, "24h", end + 200))
+    common = set(a) & set(b)
+    assert len(common) > 200
+    assert all(a[at] == b[at] for at in common)
+
+
+@pytest.mark.parametrize("name", ["7d", "30d"])
+def test_a_long_period_keeps_its_buckets_when_read_again_later(conn, name):
+    hour = 3600
+    start = NOON - 8 * 24 * hour
+    conn.executemany(
+        "INSERT INTO activity_samples (tier, at, data) VALUES (3, ?, ?)",
+        [(start + h * hour, json.dumps(point(float(h % 13)))) for h in range(8 * 24)],
+    )
+    conn.commit()
+    jittered(conn, NOON, NOON + 2 * hour)
+    got = history.period(conn, name, NOON + 2 * hour)
+    jittered(conn, NOON + 2 * hour, NOON + 2 * hour + 20 * 60)
+    again = history.period(conn, name, NOON + 2 * hour + 20 * 60 + 9)
+    a, b = final(got), final(again)
+    common = set(a) & set(b)
+    _, span, step = history.PERIODS[name]
+    assert len(common) >= min(span, 8 * 24 * hour) / step - 2
+    assert all(a[at] == b[at] for at in common)
+    assert got[-1].get("partial")  # the hour still being filled is said to be
+
+
+def test_a_bucket_nobody_measured_is_left_out_not_drawn_across(conn):
+    history.store(conn, point(1), NOON)
+    history.store(conn, point(2), NOON + 15)
+    history.store(conn, point(3), NOON + 600)  # the server was off for nine minutes
+    history.store(conn, point(4), NOON + 615)
+    got = history.period(conn, "1h", NOON + 620)
+    assert [p["at"] for p in got] == [NOON, NOON + 600]
 
 
 def test_since_is_the_oldest_point_kept(conn):

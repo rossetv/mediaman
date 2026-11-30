@@ -21,8 +21,10 @@
   var SVG = 'http://www.w3.org/2000/svg';
 
   var EVERY = 2000;
-  var COUNT_MS = 700;
-  var MORPH_MS = 520;
+  var ROLL_MS = 420;
+  var ROLL_PX = 4;
+  var BAR_MS = 800;
+  var EASE_OUT = 'cubic-bezier(.2,.8,.2,1)'; // --ease-out
   var PERIODS = [
     { id: 'live', label: 'Live', span: 60, note: 'the last minute', every: EVERY },
     { id: '1h', label: '1 h', span: 3600, note: 'the last hour', every: 15000 },
@@ -30,8 +32,6 @@
     { id: '7d', label: '7 d', span: 7 * 86400, note: 'the last 7 days', every: 300000 },
     { id: '30d', label: '30 d', span: 30 * 86400, note: 'the last 30 days', every: 900000 }
   ];
-  var SLOTS = 160; // points a period is drawn with; Live has one every two seconds
-  var LIVE_SLOTS = 31;
   /* One colour per app, the same in the line, the bars, the keys and the graphs. */
   var APPS = [
     { id: 'plex', name: 'Plex' },
@@ -46,10 +46,14 @@
   var on = false; // the tab is on show
   var data = null; // the newest answer
   var failed = false;
+  var signedOff = false; // signed out: nothing is asked again until the tab is opened anew
   var period = PERIODS[0];
   var SHOWS = [{ id: 'all', label: 'All' }, { id: 'needs', label: 'Needs you' }];
   var showing = 'all'; // which of Working on's lines are on show
-  var hist = {}; // by period id: { at, points, since }
+  var hist = {}; // by period id: { now, points, since }
+  var histFailed = {}; // by period id: the last ask for it failed
+  var slideMs = EVERY; // how long a graph takes to slide on: the time between the last two answers
+  var lastAnswer = 0;
   var timer = null;
   var histTimer = null;
   var gen = 0;
@@ -96,9 +100,10 @@
     var mb = Math.round(b / KIB / KIB);
     return gb >= 1 || mb >= KIB ? Math.round(gb) + '\u00a0GB' : mb + '\u00a0MB';
   }
-  /* A graph's scale, in the unit its steps were picked in: whole KB below 1 MB, then MB. */
+  /* A graph's scale, in the unit its steps were picked in: whole KB below 1 MB, MB, then GB. */
   function scaleRate(b) {
     var mb = b / KIB / KIB;
+    if (mb >= 1000) return +(mb / KIB).toFixed(1) + '\u00a0GB/s';
     return mb < 1 ? Math.round(b / KIB) + '\u00a0KB/s' : +mb.toFixed(1) + '\u00a0MB/s';
   }
   /* "1 h 5 min", "2 h", "40 min": as the rest of mediaman writes a time. */
@@ -130,38 +135,26 @@
     if (s < 86400 * 2) return plural(Math.round(s / 3600), 'hour') + ' ago';
     return plural(Math.round(s / 86400), 'day') + ' ago';
   }
-  /* A time under a grown graph: short, so five fit across a phone. */
-  function tickLabel(at, i) {
-    var left = period.span * (4 - i) / 4;
-    if (period.span <= 60) return left + '\u00a0s ago';
-    if (period.span <= 3600) return (left >= 3600 ? '1\u00a0h' : Math.round(left / 60) + '\u00a0min') + ' ago';
-    var d = new Date(at * 1000);
-    if (period.span <= 86400) return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    return d.toLocaleDateString([], period.span <= 7 * 86400 ? { weekday: 'short', day: 'numeric' } : { day: 'numeric', month: 'short' });
-  }
-
   function whenLabel(at) {
     if (period.span <= 60) return clockSec(at);
     var today = new Date(at * 1000).toDateString() === new Date().toDateString();
     return clock(at, period.span > 86400 || !today);
   }
 
-  /* ── Numbers that count to their new value ── */
+  /* ── Numbers that roll to their new value ── */
 
+  /* One change of text per answer, eased in on the compositor from the side it moved from: a
+     number counted frame by frame would lay the page out again on every frame. */
   function count(node, value, fmt) {
     var was = node._v;
     node._v = value;
-    if (node._raf) cancelAnimationFrame(node._raf);
-    if (!known(value) || !known(was) || was === value || reduce() || !on) { node.textContent = fmt(value); return; }
-    var t0 = performance.now();
-    function frame(t) {
-      // A frame's time can come before t0: it is when the frame began.
-      var k = Math.max(0, Math.min(1, (t - t0) / COUNT_MS));
-      var e = 1 - Math.pow(1 - k, 3);
-      node.textContent = fmt(was + (value - was) * e);
-      node._raf = k < 1 ? requestAnimationFrame(frame) : 0;
-    }
-    node._raf = requestAnimationFrame(frame);
+    var text = fmt(value);
+    if (node.textContent === text) return;
+    node.textContent = text;
+    if (!known(value) || !known(was) || reduce() || !on || !node.animate) return;
+    if (node._roll) node._roll.cancel();
+    var from = value > was ? ROLL_PX : -ROLL_PX;
+    node._roll = node.animate([{ opacity: 0.25, transform: 'translateY(' + from + 'px)' }, { opacity: 1, transform: 'none' }], { duration: ROLL_MS, easing: EASE_OUT });
   }
 
   function lower(text) { return text.charAt(0).toLowerCase() + text.slice(1); }
@@ -193,92 +186,125 @@
     return all !== null ? Math.max(0, all - knownSum(p, i)) : null;
   }
 
-  /* ── Graphs ── */
-
-  /* The values of *get* over [start, end] in *n* even steps, from the points either side;
-     a gap longer than *gap* seconds, or a time before the first point, is null. */
-  function slots(points, start, end, n, get, gap) {
-    var out = new Array(n);
-    var j = 0;
-    for (var i = 0; i < n; i++) {
-      var t = start + (end - start) * i / (n - 1);
-      while (j < points.length - 1 && points[j + 1].at <= t) j++;
-      var a = points[j];
-      var b = points[j + 1];
-      var va = a ? get(a) : null;
-      if (!a || a.at > t + gap / 2) { out[i] = null; continue; }
-      if (!b || b.at - a.at > gap) { out[i] = t - a.at <= gap ? va : null; continue; }
-      var vb = get(b);
-      if (!known(va) || !known(vb)) { out[i] = known(va) ? va : null; continue; }
-      // Before the first point its value is held: going on back along the slope can go below 0.
-      out[i] = Math.max(0, va + (vb - va) * Math.max(0, t - a.at) / (b.at - a.at));
-    }
-    return out;
-  }
+  /* ── Graphs ──
+     A point is drawn once, at its own time, and stays as it was drawn: the paths are laid out
+     from a fixed anchor time and the window slides over them by one transform. Only the scale
+     of a rate redraws them, and then each point keeps its place in time. */
 
   function niceMax(v, steps) {
     for (var i = 0; i < steps.length; i++) if (v * 1.1 <= steps[i]) return steps[i];
     return steps[steps.length - 1] * Math.ceil(v * 1.1 / steps[steps.length - 1]);
   }
   var MB = KIB * KIB;
-  // Steps under 1 MB are whole KB, and none is 1 MB: its half would read "512 KB/s".
-  var RATE_STEPS = [500 / KIB, 2, 5, 10, 25, 50, 100, 150, 200, 250, 300, 400, 500, 750, 1000, 1500, 2000].map(function (x) { return x * MB; });
-  var UP_STEPS = [50 / KIB, 100 / KIB, 250 / KIB, 500 / KIB, 1, 2, 5, 10, 25, 50, 100, 250, 500].map(function (x) { return x * MB; });
+  // Steps under 1 MB are whole KB, and none is 1 MB: its half would read "512 KB/s". From
+  // there on whole GB, or a half, so no scale reads "1000 MB/s".
+  var RATE_STEPS = [500 / KIB, 2, 5, 10, 25, 50, 100, 150, 200, 250, 300, 400, 500, 750, KIB, 1.5 * KIB, 2 * KIB, 3 * KIB, 4 * KIB].map(function (x) { return x * MB; });
+  var UP_STEPS = [50 / KIB, 100 / KIB, 250 / KIB, 500 / KIB, 1, 2, 5, 10, 25, 50, 100, 250, 500, 750, KIB, 2 * KIB].map(function (x) { return x * MB; });
+  // How far apart time labels may be: the seconds of Live need more room than "14:00".
+  var TICKS = [10, 15, 20, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 2 * 86400, 7 * 86400];
+  var SPANS_KEPT = 2; // spans the paths run on from their anchor before they are laid out again
 
-  /* A path through the known values, broken where one is not known; an area closes down to
-     *base* (a number or, stacked, the values under it). */
-  function pathOf(xs, ys, area, base) {
-    var d = '';
-    var run = [];
-    function close() {
-      if (!run.length) return;
-      if (run.length === 1) run.push([run[0][0] + 0.01, run[0][1], run[0][2]]);
-      d += 'M' + run.map(function (p) { return p[0].toFixed(1) + ' ' + p[1].toFixed(1); }).join('L');
-      if (area) {
-        for (var k = run.length - 1; k >= 0; k--) d += 'L' + run[k][0].toFixed(1) + ' ' + run[k][2].toFixed(1);
-        d += 'Z';
+  /* The stretches a line is drawn through: it breaks where two points are further apart than
+     *gap* seconds, or where *get* has no value. The points alone decide it, not the window. */
+  function runsOf(pts, get, gap) {
+    var out = [];
+    var run = null;
+    var last = null;
+    pts.forEach(function (p) {
+      var v = get(p);
+      if (!known(v) || (last && p.at - last.at > gap)) run = null;
+      if (known(v)) {
+        if (!run) out.push(run = []);
+        run.push(p);
       }
-      run = [];
-    }
-    for (var i = 0; i < xs.length; i++) {
-      if (ys[i] === null) { close(); continue; }
-      run.push([xs[i], ys[i], !area ? 0 : typeof base === 'number' ? base : base[i]]);
-    }
-    close();
-    return d;
+      last = p;
+    });
+    return out;
   }
 
-  /* A graph: an SVG sized to its box, the series drawn from *model()*, and a crosshair that
-     follows the pointer or a finger dragged along it. */
+  /* A path through each run; an area closes down to *base*. A line's run of one point is a
+     ring with a smaller one inside it, which even the thinnest stroke fills in to a solid
+     dot, and has no area. */
+  function pathOf(runs, x, y, base) {
+    return runs.map(function (run) {
+      if (run.length === 1) {
+        if (base) return '';
+        var at = Number(x(run[0]));
+        return 'M' + (at - 1).toFixed(1) + ' ' + y(run[0]) + 'a1 1 0 1 0 2 0a1 1 0 1 0 -2 0' +
+          'M' + (at - 0.5).toFixed(1) + ' ' + y(run[0]) + 'a.5 .5 0 1 0 1 0a.5 .5 0 1 0 -1 0';
+      }
+      var d = 'M' + run.map(function (p) { return x(p) + ' ' + y(p); }).join('L');
+      if (!base) return d;
+      for (var k = run.length - 1; k >= 0; k--) d += 'L' + x(run[k]) + ' ' + base(run[k]);
+      return d + 'Z';
+    }).join('');
+  }
+
+  function zone(t) { return -new Date(t * 1000).getTimezoneOffset() * 60; }
+
+  /* A time under a graph, on a boundary of its step: "14:00:20", "14:15", "Tue", "16 Nov". */
+  function tickText(t, step, span) {
+    var d = new Date(t * 1000);
+    if (step < 60) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    var midnight = (t + zone(t)) % 86400 === 0;
+    if (step < 86400 && !midnight) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    if (span <= 7 * 86400) return d.toLocaleDateString([], { weekday: 'short' });
+    return d.toLocaleDateString([], { day: 'numeric', month: 'short' });
+  }
+
+  /* A graph: an SVG sized to its box, a time axis under it, and a crosshair that snaps to the
+     nearest point under the pointer, a finger dragged along it or the arrow keys. */
   function Chart(name, kind, opts) {
     var self = this;
     this.name = name;
     this.kind = kind; // 'net' or 'stack'
     this.opts = opts || {};
     this.box = el('div', 'act-chart act-chart--' + kind + (this.opts.big ? ' act-chart--big' : ''));
+    // The grid stands still; the paths slide in a box of their own, which the compositor moves.
+    this.gridSvg = svg('svg', { class: 'act-svg', 'aria-hidden': 'true', focusable: 'false' });
+    this.grid = svg('g', { class: 'act-grid' });
+    this.gridSvg.append(this.grid);
+    this.slide = el('div', 'act-slide');
     this.svg = svg('svg', { class: 'act-svg', 'aria-hidden': 'true', focusable: 'false' });
     this.g = svg('g', { class: 'act-g' });
+    this.slide.append(this.svg);
     if (kind === 'net') {
       this.fill = 'act-fill-' + name;
-      var grad = svg('linearGradient', { id: this.fill, x1: 0, y1: 0, x2: 0, y2: 1 });
-      grad.append(svg('stop', { offset: 0, class: 'act-fill-top' }), svg('stop', { offset: 1, class: 'act-fill-end' }));
-      this.svg.append(add(svg('defs'), grad));
+      this.grad = svg('linearGradient', { id: this.fill, x1: 0, y1: 0, x2: 0, y2: 1, gradientUnits: 'userSpaceOnUse' });
+      this.grad.append(svg('stop', { offset: 0, class: 'act-fill-top' }), svg('stop', { offset: 1, class: 'act-fill-end' }));
+      this.svg.append(add(svg('defs'), this.grad));
+      this.gDown = svg('g');
+      this.gUp = svg('g');
+      this.g.append(this.gUp, this.gDown);
+    } else {
+      this.gStack = svg('g');
+      this.g.append(this.gStack);
     }
+    this.paths = {};
     this.svg.append(this.g);
+    this.over = el('div', 'act-over'); // slides with the graph, under the crosshair
     this.hair = el('div', 'act-hair');
     this.hair.hidden = true;
-    this.tip = el('div', 'act-tip');
-    this.tip.hidden = true;
     this.dots = el('div', 'act-hair__dots');
     this.hair.append(this.dots);
+    this.tip = el('div', 'act-tip');
+    this.tip.hidden = true;
+    add(this.over, this.hair, this.tip);
     this.empty = el('p', 'act-chart__empty');
     this.empty.hidden = true;
-    add(this.box, this.svg, this.hair, this.tip, this.empty);
-    this.vals = null; // what is drawn: { layers: [[values]], max, ... }
-    this.at = null; // the time of each slot
+    add(this.box, this.gridSvg, this.slide, this.over, this.empty);
+    this.axis = el('div', 'act-x');
+    this.axis.setAttribute('aria-hidden', 'true');
+    this.track = el('div', 'act-x__track');
+    this.axis.append(this.track);
+    this.m = null;
     this.w = 0;
     this.h = 0;
-    this.scrub = -1;
+    this.anchor = null; // the time at x 0 of the paths
+    this.end = 0; // the time at the right edge, once the slide has ended
+    this.run = null; // the slide under way: { from, t0, ms }
+    this.moves = [];
+    this.scrubAt = null;
     var down = null;
     this.box.addEventListener('pointermove', function (e) {
       if (down && Math.abs(e.clientX - down.x) > 6) down.moved = true;
@@ -306,100 +332,251 @@
     this.w = w;
     this.h = h;
     this.svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+    this.gridSvg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
     return true;
   };
 
-  /* *m*: { at: [times], layers: [{ cls, vals, fill }], max, up } — net graphs mirror *up*
-     below their line. */
-  Chart.prototype.draw = function (m) {
-    this.size();
-    this.m = m;
-    var w = this.w;
-    var h = this.h;
-    if (!w || !h) return;
-    var n = m.at.length;
-    var xs = m.at.map(function (_, i) { return n > 1 ? i * w / (n - 1) : 0; });
-    var g = this.g;
-    var parts = [];
-    if (this.kind === 'net') {
-      var mid = Math.round(h * 0.69);
-      var room = mid - 4;
-      var below = h - mid - 4;
-      var downY = m.layers[0].vals.map(function (v) { return v === null ? null : mid - Math.min(1, v / m.max) * room; });
-      var upY = m.layers[1].vals.map(function (v) { return v === null ? null : mid + 1 + Math.min(1, v / m.upMax) * below; });
-      parts.push(['path', { class: 'act-area act-area--down', d: pathOf(xs, downY, true, mid), fill: 'url(#' + this.fill + ')' }]);
-      parts.push(['path', { class: 'act-area act-area--up', d: pathOf(xs, upY, true, mid + 1) }]);
-      parts.push(['path', { class: 'act-ln act-ln--down', d: pathOf(xs, downY, false) }]);
-      parts.push(['path', { class: 'act-ln act-ln--up', d: pathOf(xs, upY, false) }]);
-      parts.push(['line', { class: 'act-mid', x1: 0, x2: w, y1: mid + 0.5, y2: mid + 0.5 }]);
-      this.ys = [downY, upY];
-    } else {
-      var top = 3;
-      var under = xs.map(function () { return 0; });
-      var self = this;
-      this.ys = [];
-      m.layers.forEach(function (layer) {
-        var known0 = layer.vals.some(function (v) { return v !== null; });
-        var lo = under.slice();
-        var hi = layer.vals.map(function (v, i) { return v === null ? lo[i] : lo[i] + v; });
-        under = hi;
-        if (!known0) { self.ys.push(null); return; }
-        var y = function (v) { return h - Math.min(1, v / m.max) * (h - top); };
-        var yHi = hi.map(function (v, i) { return layer.vals[i] === null ? null : y(v); });
-        var yLo = lo.map(y);
-        parts.push(['path', { class: 'act-stack ' + layer.cls, d: pathOf(xs, yHi, true, yLo) }]);
-        self.ys.push(yHi);
-      });
-      var total = m.total ? m.total.map(function (v) { return v === null ? null : h - Math.min(1, v / m.max) * (h - top); }) : null;
-      if (total) parts.push(['path', { class: 'act-ln act-ln--total', d: pathOf(xs, total, false) }]);
-      this.totalY = total;
-    }
-    var frag = document.createDocumentFragment();
-    parts.forEach(function (p) { frag.append(svg(p[0], p[1])); });
-    g.textContent = '';
-    g.append(frag);
-    this.xs = xs;
-    if (this.scrub >= 0) this.show(this.scrub);
+  Chart.prototype.path = function (key, parent, cls) {
+    if (!this.paths[key]) parent.append(this.paths[key] = svg('path', { class: cls }));
+    return this.paths[key];
   };
 
-  /* Slide what was drawn one slot to the left over the next two seconds, as Live moves on. */
-  Chart.prototype.slide = function () {
-    if (!this.g.animate || reduce() || !this.xs || this.xs.length < 2) return;
-    var dx = this.xs[1] - this.xs[0];
-    this.g.animate([{ transform: 'translateX(' + dx + 'px)' }, { transform: 'none' }], { duration: EVERY, easing: 'linear' });
+  /* *m*: { pid, span, end, pts, gap, ... } from netModel() or stackModel(). */
+  Chart.prototype.draw = function (m) {
+    var resized = this.size();
+    var w = this.w;
+    var h = this.h;
+    var was = this.m;
+    this.m = m;
+    if (!w || !h) return;
+    // The first graph with points after none is drawn as it is, at its own scale: from an
+    // empty one there is nothing to slide or stretch.
+    var first = m.pts.length > 0 && !this.had;
+    var fresh = resized || this.anchor === null || !was || was.pid !== m.pid || m.end < this.end || first;
+    var fade = m.pts.length > 0 && (first || was.pid !== m.pid);
+    this.had = m.pts.length > 0;
+    // Paths far from their anchor are laid out again from where the window is: the same
+    // place on screen, so the slide goes on through it.
+    var moved = !fresh && m.end - this.anchor > m.span * SPANS_KEPT;
+    if (fresh) {
+      this.anchor = m.end - m.span;
+      this.k = w / m.span;
+      this.end = m.end;
+      this.stop();
+    } else if (moved) {
+      this.anchor = this.end - m.span;
+    }
+    var anchor = this.anchor;
+    var k = this.k;
+    var x = function (p) { return ((p.at - anchor) * k).toFixed(1); };
+    var done = m.pts;
+    var lines;
+    if (this.kind === 'net') {
+      var mid = Math.round(h * 0.69);
+      var top = 6;
+      var room = mid - top;
+      var below = h - mid - 5;
+      var yDown = function (p) { return (mid - Math.min(1, p.down / m.max) * room).toFixed(1); };
+      var yUp = function (p) { return (mid + 1 + Math.min(1, p.up / m.upMax) * below).toFixed(1); };
+      var downRuns = runsOf(done, downOf, m.gap);
+      var upRuns = runsOf(done, upOf, m.gap);
+      this.path('areaUp', this.gUp, 'act-area act-area--up').setAttribute('d', pathOf(upRuns, x, yUp, function () { return mid + 1; }));
+      this.path('lnUp', this.gUp, 'act-ln act-ln--up').setAttribute('d', pathOf(upRuns, x, yUp));
+      this.path('areaDown', this.gDown, 'act-area act-area--down').setAttribute('d', pathOf(downRuns, x, yDown, function () { return mid; }));
+      this.paths.areaDown.setAttribute('fill', 'url(#' + this.fill + ')');
+      this.path('lnDown', this.gDown, 'act-ln act-ln--down').setAttribute('d', pathOf(downRuns, x, yDown));
+      if (!fresh) {
+        this.rescale(this.gDown, this.max, m.max, mid);
+        this.rescale(this.gUp, this.upMax, m.upMax, mid + 1);
+      }
+      this.max = m.max;
+      this.upMax = m.upMax;
+      this.marks = [{ cls: 'is-down', get: function (p) { return p.down; }, y: yDown }, { cls: 'is-up', get: function (p) { return p.up; }, y: yUp }];
+      lines = [[top, ''], [top + room / 2, ''], [mid + 0.5, 'act-base'], [mid + 1 + below, '']];
+      this.grad.setAttribute('y1', top);
+      this.grad.setAttribute('y2', mid);
+    } else {
+      var head = 3;
+      var y = function (v) { return (h - Math.min(1, Math.max(0, v) / m.max) * (h - head)).toFixed(1); };
+      var self = this;
+      m.layers.forEach(function (layer, j) {
+        var lo = function (p) {
+          var s = 0;
+          for (var q = 0; q < j; q++) s += m.layers[q].get(p) || 0;
+          return s;
+        };
+        self.path(layer.id, self.gStack, 'act-stack ' + layer.cls).setAttribute('d',
+          pathOf(runsOf(done, layer.get, m.gap), x, function (p) { return y(lo(p) + layer.get(p)); }, function (p) { return y(lo(p)); }));
+      });
+      var yTotal = function (p) { return y(m.total(p)); };
+      this.path('total', this.gStack, 'act-ln act-ln--total').setAttribute('d', pathOf(runsOf(done, m.total, m.gap), x, yTotal));
+      this.marks = [{ cls: '', get: m.total, y: yTotal }];
+      var parts = this.opts.big ? 4 : 2;
+      lines = [];
+      for (var i = 0; i <= parts; i++) lines.push([head + (h - head) * i / parts - (i === parts ? 0.5 : 0), i === parts ? 'act-base' : '']);
+    }
+    this.lines = lines.map(function (l) { return l[0]; });
+    if (resized) {
+      this.grid.textContent = '';
+      var g = this.grid;
+      lines.forEach(function (l) { g.append(svg('line', { class: l[1], x1: 0, x2: w, y1: l[0], y2: l[0] })); });
+    }
+    if (fresh) this.place();
+    else if (moved && m.end === this.end) { this.stop(); this.place(); }
+    else this.slideTo(m.end);
+    this.ticks(fresh || moved);
+    if (fade && !reduce() && this.slide.animate) {
+      [this.slide, this.track].forEach(function (n) { n.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: 'ease-out' }); });
+    }
+    var at = this.scrubAt;
+    var still = at !== null && this.seen().filter(function (p) { return p.at === at; })[0];
+    if (still) this.show(still);
+    else if (at !== null) this.point(null);
+  };
+
+  /* A new scale: what was drawn at the old one is stretched to the new, once. */
+  Chart.prototype.rescale = function (g, was, now, base) {
+    if (!was || was === now || reduce() || !g.animate) return;
+    var s = now / was;
+    g.animate([{ transform: 'matrix(1,0,0,' + s + ',0,' + (base * (1 - s)).toFixed(1) + ')' }, { transform: 'none' }],
+      { duration: s > 1 ? 320 : 700, easing: s > 1 ? 'cubic-bezier(.2,.8,.2,1)' : 'cubic-bezier(.4,0,.2,1)' });
+  };
+
+  /* Where the window's right edge is on screen now, part way through a slide. */
+  Chart.prototype.shownEnd = function () {
+    var r = this.run;
+    if (!r) return this.end;
+    var f = Math.max(0, Math.min(1, (performance.now() - r.t0) / r.ms));
+    return r.from + (this.end - r.from) * f;
+  };
+
+  Chart.prototype.offset = function () { return -(this.end - this.m.span - this.anchor) * this.k; };
+
+  Chart.prototype.place = function () {
+    var t = 'translateX(' + this.offset().toFixed(1) + 'px)';
+    this.slide.style.transform = t;
+    this.track.style.transform = t;
+  };
+
+  Chart.prototype.stop = function () {
+    this.moves.forEach(function (a) { if (a && a.cancel) a.cancel(); });
+    this.moves = [];
+    this.run = null;
+    this.shift = 0;
+  };
+
+  /* Slide the window on to *end* over the time to the next answer; with less motion it steps. */
+  Chart.prototype.slideTo = function (end) {
+    if (end === this.end) return;
+    var from = this.shownEnd();
+    this.stop();
+    this.end = end;
+    this.place();
+    if (reduce() || !this.slide.animate) return;
+    var shift = (end - from) * this.k;
+    this.shift = shift;
+    var base = this.offset();
+    var o = { duration: slideMs, easing: 'linear' };
+    var kf = function (b) { return [{ transform: 'translateX(' + (b + shift).toFixed(1) + 'px)' }, { transform: 'translateX(' + b.toFixed(1) + 'px)' }]; };
+    this.run = { from: from, t0: performance.now(), ms: slideMs };
+    this.moves = [this.slide.animate(kf(base), o), this.track.animate(kf(base), o), this.over.animate(kf(0), o)];
+  };
+
+  /* The time labels, laid out from the same anchor as the paths, so they slide with them. */
+  Chart.prototype.ticks = function (fresh) {
+    var m = this.m;
+    var k = this.k;
+    var room = m.span <= 60 ? 96 : 72;
+    var step = TICKS.filter(function (s) { return s * k >= room; })[0] || TICKS[TICKS.length - 1];
+    var from = this.end - m.span - step;
+    var first = Math.ceil((from + zone(from)) / step) * step - zone(from);
+    if (fresh || this.tickStep !== step) { this.track.textContent = ''; this.tickAt = {}; this.tickStep = step; }
+    var keep = {};
+    var made = [];
+    for (var t = first; t <= this.end + step; t += step) {
+      // A clock change moves a boundary of hours or days by its hour; quarter hours stay put.
+      var at = step >= 3600 ? t - (zone(t) - zone(first)) : t;
+      keep[at] = true;
+      if (this.tickAt[at]) continue;
+      var s = el('span', 'act-x__t', tickText(at, step, m.span));
+      s.style.left = ((at - this.anchor) * k).toFixed(1) + 'px';
+      // Measuring gives it a first look; with its fade on, one born outside would fade out from full.
+      s.style.transition = 'none';
+      this.track.append(s);
+      this.tickAt[at] = s;
+      made.push(s);
+    }
+    // Each label's width is read once, all together, after the new ones are in.
+    made.forEach(function (n) { n._w = n.offsetWidth; });
+    var all = this.tickAt;
+    var anchor = this.anchor;
+    var off = this.offset();
+    var w = this.w;
+    var shift = this.shift || 0;
+    Object.keys(all).forEach(function (key) {
+      var n = all[key];
+      if (!keep[key]) { n.remove(); delete all[key]; return; }
+      // Shown only if it is whole inside the graph from where this slide starts to its end.
+      var x = (key - anchor) * k + off;
+      n.classList.toggle('is-out', x - n._w / 2 < 0 || x + shift + n._w / 2 > w);
+    });
+    // Each new label's look is settled before its fade is put back, so it never fades from full.
+    made.forEach(function (n) { void getComputedStyle(n).opacity; n.style.transition = ''; });
+  };
+
+  /* The points inside the window. */
+  Chart.prototype.seen = function () {
+    var m = this.m;
+    if (!m) return [];
+    var start = this.end - m.span;
+    var end = this.end;
+    return m.pts.filter(function (p) { return p.at >= start && p.at <= end; });
   };
 
   Chart.prototype.point = function (clientX) {
-    if (clientX === null || !this.xs) { this.scrub = -1; this.hair.hidden = true; this.tip.hidden = true; this.box.classList.remove('is-scrub'); return; }
-    var r = this.box.getBoundingClientRect();
-    var x = clientX - r.left;
-    var n = this.xs.length;
-    var i = Math.max(0, Math.min(n - 1, Math.round(x / Math.max(1, this.w) * (n - 1))));
-    this.show(i);
+    var seen = this.seen();
+    if (clientX === null || !this.w || !seen.length) {
+      this.scrubAt = null;
+      this.hair.hidden = true;
+      this.tip.hidden = true;
+      this.box.classList.remove('is-scrub');
+      return;
+    }
+    var t = this.shownEnd() - this.m.span + (clientX - this.box.getBoundingClientRect().left) / this.k;
+    var best = seen[0];
+    seen.forEach(function (p) { if (Math.abs(p.at - t) < Math.abs(best.at - t)) best = p; });
+    this.show(best);
   };
 
   Chart.prototype.step = function (by) {
-    var n = this.xs ? this.xs.length : 0;
-    if (!n) return;
-    var i = this.scrub < 0 ? n - 1 : Math.max(0, Math.min(n - 1, this.scrub + by));
-    this.show(i);
+    var seen = this.seen();
+    if (!seen.length) return;
+    var at = this.scrubAt;
+    var i = -1;
+    seen.forEach(function (p, j) { if (p.at === at) i = j; });
+    i = i < 0 ? seen.length - 1 : Math.max(0, Math.min(seen.length - 1, i + by));
+    this.show(seen[i]);
   };
 
-  Chart.prototype.show = function (i) {
+  Chart.prototype.edge = function (last) {
+    var seen = this.seen();
+    if (seen.length) this.show(seen[last ? seen.length - 1 : 0]);
+  };
+
+  Chart.prototype.show = function (p) {
     var m = this.m;
-    if (!m || !this.xs) return;
-    this.scrub = i;
-    var x = this.xs[i];
-    var lines = this.opts.tip(m, i);
+    this.scrubAt = p.at;
+    var x = (p.at - (this.end - m.span)) * this.k;
+    var lines = this.opts.tip(m, p);
     this.box.classList.add('is-scrub');
     this.hair.hidden = false;
     this.hair.style.transform = 'translateX(' + x.toFixed(1) + 'px)';
     this.dots.textContent = '';
     var self = this;
-    (this.kind === 'net' ? this.ys : [this.totalY]).forEach(function (ys, k) {
-      if (!ys || ys[i] === null || ys[i] === undefined) return;
-      var d = el('span', 'act-hair__dot' + (self.kind === 'net' ? (k ? ' is-up' : ' is-down') : ''));
-      d.style.transform = 'translateY(' + ys[i].toFixed(1) + 'px)';
+    this.marks.forEach(function (mark) {
+      if (!known(mark.get(p))) return;
+      var d = el('span', 'act-hair__dot' + (mark.cls ? ' ' + mark.cls : ''));
+      d.style.transform = 'translateY(' + mark.y(p) + 'px)';
       self.dots.append(d);
     });
     this.tip.textContent = '';
@@ -423,106 +600,116 @@
     if (this.opts.said) this.opts.said(lines);
   };
 
-  /* ── What each graph draws, for the period on show ── */
+  /* What a graph says over its box: loading, nothing yet, or how far back it reaches. */
+  Chart.prototype.note = function (text, aside) {
+    this.empty.hidden = !text;
+    setText(this.empty, text || '');
+    this.empty.classList.toggle('is-aside', !!aside);
+  };
 
-  function windowOf() {
-    var p = points();
-    var end = period.id === 'live' ? (p.length ? p[p.length - 1].at : Date.now() / 1000) : (hist[period.id] ? hist[period.id].now : Date.now() / 1000);
-    return { start: end - period.span, end: end, n: period.id === 'live' ? LIVE_SLOTS : SLOTS };
-  }
+  /* ── What each graph draws, for the period on show ── */
 
   function points() {
     if (period.id === 'live') return data ? data.live : [];
     return hist[period.id] ? hist[period.id].points : [];
   }
 
-  function gapOf() { return period.id === 'live' ? 20 : Math.max(45, period.span / 60); }
-
-  function times(wnd) {
-    var out = [];
-    for (var i = 0; i < wnd.n; i++) out.push(wnd.start + (wnd.end - wnd.start) * i / (wnd.n - 1));
-    return out;
+  /* How far apart two points may be and still be joined: a missing reading breaks the line. */
+  function gapOf(pts) {
+    // Live's minute starts with the history's readings, 15 s apart, before its own 2 s ones.
+    if (period.id === 'live') return 20;
+    var h = hist[period.id];
+    if (h && known(h.step) && h.step > 0) return h.step * 1.5;
+    var dts = [];
+    for (var i = 1; i < pts.length; i++) dts.push(pts[i].at - pts[i - 1].at);
+    dts.sort(function (a, b) { return a - b; });
+    return dts.length ? dts[dts.length >> 1] * 2.5 : period.span;
   }
 
+  function windowEnd() { return data && known(data.at) ? data.at : Date.now() / 1000; }
+
+  function model() {
+    // A bucket still filling is left out: what is drawn never changes, and the figures of
+    // now come from the newest reading.
+    var pts = points().filter(function (p) { return !p.partial; });
+    var end = windowEnd();
+    var start = end - period.span;
+    return { pid: period.id, span: period.span, end: end, pts: pts, gap: gapOf(pts),
+      seen: pts.filter(function (p) { return p.at >= start && p.at <= end; }) };
+  }
+
+  function highest(pts, get) {
+    var best = null;
+    pts.forEach(function (p) { var v = get(p); if (known(v) && (!best || v > get(best))) best = p; });
+    return best;
+  }
+
+  function downOf(p) { return p.down; }
+  function upOf(p) { return p.up; }
+
+  /* The scale is the peak in the window, rounded up: it shrinks only once that peak has gone. */
   function netModel() {
-    var wnd = windowOf();
-    var p = points();
-    var g = gapOf();
-    var down = slots(p, wnd.start, wnd.end, wnd.n, function (x) { return x.down; }, g);
-    var up = slots(p, wnd.start, wnd.end, wnd.n, function (x) { return x.up; }, g);
-    var hiDown = Math.max.apply(null, down.map(function (v) { return v || 0; }).concat([0]));
-    var hiUp = Math.max.apply(null, up.map(function (v) { return v || 0; }).concat([0]));
-    return {
-      at: times(wnd),
-      layers: [{ vals: down }, { vals: up }],
-      max: niceMax(hiDown, RATE_STEPS),
-      upMax: niceMax(hiUp, UP_STEPS),
-      upKnown: up.some(known)
-    };
+    var m = model();
+    var hiDown = highest(m.seen, downOf);
+    var hiUp = highest(m.seen, upOf);
+    m.max = niceMax(hiDown ? hiDown.down : 0, RATE_STEPS);
+    m.upMax = niceMax(hiUp ? hiUp.up : 0, UP_STEPS);
+    m.upKnown = !!hiUp;
+    m.net = true;
+    return m;
   }
 
   /* CPU (i 0) or memory (i 1), stacked by app with what else runs on top. */
   function stackModel(i) {
-    var wnd = windowOf();
-    var p = points();
-    var g = gapOf();
-    var layers = APPS.map(function (a) {
-      return { id: a.id, cls: 'act-c--' + a.id, vals: slots(p, wnd.start, wnd.end, wnd.n, function (x) { return app(x, a.id, i); }, g) };
-    });
-    layers.push({ id: 'else', cls: 'act-c--other', vals: slots(p, wnd.start, wnd.end, wnd.n, function (x) { return elseOf(x, i); }, g) });
-    var total = slots(p, wnd.start, wnd.end, wnd.n, function (x) { return whole(x, i); }, g);
-    var max = i === 0 ? 100 : memTotal() || 100;
-    return { at: times(wnd), layers: layers, total: total, max: max, i: i };
+    var m = model();
+    m.i = i;
+    m.layers = APPS.map(function (a) {
+      return { id: a.id, cls: 'act-c--' + a.id, get: function (p) { return app(p, a.id, i); } };
+    }).concat([{ id: 'else', cls: 'act-c--other', get: function (p) { return elseOf(p, i); } }]);
+    m.total = function (p) { return whole(p, i); };
+    m.max = i === 0 ? 100 : memTotal() || 100;
+    return m;
   }
 
-  /* From the graph drawn to the next: each value moves from where it was. */
-  function morph(chart, next) {
-    var was = chart.m;
-    if (!was || reduce() || was.at.length !== next.at.length || was.layers.length !== next.layers.length) { chart.draw(next); return; }
-    if (chart._raf) cancelAnimationFrame(chart._raf);
-    var t0 = performance.now();
-    function mix(a, b, k) {
-      return b.map(function (v, i) {
-        var f = a[i];
-        if (v === null && f === null) return null;
-        return (f === null ? 0 : f) + ((v === null ? 0 : v) - (f === null ? 0 : f)) * k;
-      });
-    }
-    var from = JSON.parse(JSON.stringify(was));
-    function frame(t) {
-      var k = Math.max(0, Math.min(1, (t - t0) / MORPH_MS));
-      var e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
-      var m = JSON.parse(JSON.stringify(next));
-      m.layers.forEach(function (layer, j) { layer.vals = k < 1 ? mix(from.layers[j].vals, next.layers[j].vals, e) : next.layers[j].vals; });
-      if (next.total) m.total = k < 1 ? mix(from.total || [], next.total, e) : next.total;
-      if (from.max && next.max) m.max = from.max + (next.max - from.max) * e;
-      if (from.upMax && next.upMax) m.upMax = from.upMax + (next.upMax - from.upMax) * e;
-      chart.draw(m);
-      chart._raf = k < 1 ? requestAnimationFrame(frame) : 0;
-    }
-    chart._raf = requestAnimationFrame(frame);
+  function modelOf(name) {
+    if (name.indexOf('net') === 0) return netModel();
+    return stackModel(name.indexOf('cpu') === 0 ? 0 : 1);
   }
 
-  function netTip(m, i) {
+  function netTip(m, p) {
     return {
-      when: whenLabel(m.at[i]),
+      when: whenLabel(p.at),
       rows: [
-        { cls: 'act-c--dl', name: 'Down', value: rate(m.layers[0].vals[i]) },
-        { cls: 'act-c--up', name: 'Up', value: rate(m.layers[1].vals[i]) }
+        { cls: 'act-c--dl', name: 'Down', value: rate(p.down) },
+        { cls: 'act-c--up', name: 'Up', value: rate(p.up) }
       ]
     };
   }
 
-  function stackTip(m, i) {
+  function stackTip(m, p) {
     var fmt = m.i === 0 ? pct : memFmt();
-    var rows = [{ cls: 'act-c--total', name: m.i === 0 ? 'All of the CPU' : 'All in use', value: fmt(m.total[i]) }];
+    var rows = [{ cls: 'act-c--total', name: m.i === 0 ? 'All of the CPU' : 'All in use', value: fmt(m.total(p)) }];
     m.layers.forEach(function (layer) {
-      var v = layer.vals[i];
-      if (v === null || v === undefined) return;
+      var v = layer.get(p);
+      if (!known(v)) return;
       var a = APPS.filter(function (x) { return x.id === layer.id; })[0];
       rows.push({ cls: layer.cls, name: a ? a.name : 'Everything else', value: fmt(v) });
     });
-    return { when: whenLabel(m.at[i]), rows: rows };
+    return { when: whenLabel(p.at), rows: rows };
+  }
+
+  /* A graph in a sentence, for a screen reader: where it is now and its peak. */
+  function summary(m) {
+    var net = !!m.net;
+    var get = net ? downOf : m.total;
+    var fmt = net ? rate : m.i === 0 ? pct : memFmt();
+    var last = null;
+    m.seen.forEach(function (p) { if (known(get(p))) last = p; });
+    if (!last) return 'Nothing recorded yet.';
+    var hi = highest(m.seen, get);
+    var text = (net ? 'Down ' : '') + 'now ' + fmt(get(last)) + ', at most ' + fmt(get(hi)) + ' at ' + whenLabel(hi.at) + '.';
+    if (net && known(last.up)) text += ' Up now ' + rate(last.up) + '.';
+    return text.charAt(0).toUpperCase() + text.slice(1);
   }
 
   /* ── Drawing the tab ── */
@@ -647,6 +834,16 @@
     slideInk(box, picked, move);
   }
 
+  /* The arrow keys move the crosshair from point to point (by ten with Shift), Home and End
+     to either end. */
+  function readByKeys(chart, e) {
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') chart.step((e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 10 : 1));
+    else if (e.key === 'Home' || e.key === 'End') chart.edge(e.key === 'End');
+    else return false;
+    e.preventDefault();
+    return true;
+  }
+
   /* A graph that grows when it is pressed, or by Enter. */
   function expandable(chart, label) {
     var wrap = el('div', 'act-grow');
@@ -656,10 +853,11 @@
     var hint = el('span', 'act-grow__hint');
     hint.setAttribute('aria-hidden', 'true');
     hint.append(icon('i-expand'));
-    add(wrap, chart.box, hint);
+    add(wrap, chart.box, chart.axis, hint);
     chart.opts.onTap = function () { grow(chart.name); };
     wrap.addEventListener('keydown', function (e) {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); grow(chart.name); }
+      else readByKeys(chart, e);
     });
     wrap.addEventListener('focus', function () { if (wrap.matches(':focus-visible')) chart.step(0); });
     wrap.addEventListener('blur', function () { chart.point(null); });
@@ -719,13 +917,14 @@
     var netBox = el('div', 'act-net');
     N.netMax = el('span', 'act-scale act-scale--top');
     N.upMax = el('span', 'act-scale act-scale--up');
-    var axis = el('div', 'act-axis');
-    N.axisFrom = el('span', 'act-axis__from');
-    var keysLine = el('span', 'act-axis__keys');
-    add(keysLine, el('span', 'act-k act-k--down', 'Down'), el('span', 'act-k act-k--up', 'Up'));
-    add(axis, N.axisFrom, keysLine, el('span', '', 'Now'));
+    var legend = el('ul', 'act-legend');
+    N.kDown = el('span', 'act-legend__v');
+    N.kUp = el('span', 'act-legend__v');
+    add(legend, add(el('li', 'act-k act-k--down'), el('span', 'act-legend__name', 'Down'), N.kDown),
+      add(el('li', 'act-k act-k--up'), el('span', 'act-legend__name', 'Up'), N.kUp));
     N.netGrow = expandable(netChart, 'Network');
-    add(netBox, N.netMax, N.upMax, N.netGrow, axis);
+    add(netChart.box, N.netMax, N.upMax);
+    add(netBox, N.netGrow, legend);
 
     var rows = el('ul', 'act-rows');
     rows.setAttribute('aria-label', 'What’s using the network');
@@ -911,6 +1110,31 @@
       b.style.setProperty('--v', Math.max(0, sg.v || 0));
       b.classList.toggle('is-none', !(sg.v > 0));
     });
+    if (reduce() || !on) { box._at = null; return; }
+    // Measured as the frame begins, in the layout it was going to make anyway.
+    requestAnimationFrame(function () { slideBar(box); });
+  }
+
+  /* Each segment is set at once to its new place, then eased there from its old one by a
+     transform alone, so the bar is laid out once an answer rather than on every frame. */
+  function slideBar(box) {
+    var r = box.getBoundingClientRect();
+    if (!r.width) return;
+    var kids = toArray(box.children);
+    kids.forEach(function (b) { if (b._slide) { b._slide.cancel(); b._slide = null; } });
+    var was = box._at;
+    box._at = kids.map(function (b) { var q = b.getBoundingClientRect(); return [q.left - r.left, q.width, r.width]; });
+    if (!was || was.length !== kids.length || !box.animate) return;
+    kids.forEach(function (b, i) {
+      // Kept as shares of the bar, so a bar that changed width eases from where it was in it.
+      var k = r.width / was[i][2];
+      var x = was[i][0] * k;
+      var w = was[i][1] * k;
+      var now = box._at[i];
+      if (now[1] < 0.5 || Math.abs(x - now[0]) + Math.abs(w - now[1]) < 0.5) return;
+      b._slide = b.animate([{ transform: 'translateX(' + (x - now[0]).toFixed(2) + 'px) scaleX(' + (w / now[1]).toFixed(4) + ')' }, { transform: 'none' }],
+        { duration: BAR_MS, easing: EASE_OUT });
+    });
   }
 
   function keys(list, items) {
@@ -1092,38 +1316,49 @@
   function collecting() {
     if (period.id === 'live') return null;
     var since = data && data.since;
-    var h = hist[period.id];
-    var start = (h ? h.now : Date.now() / 1000) - period.span;
+    var start = windowEnd() - period.span;
     if (since && since <= start + period.span / 40) return null;
     var today = new Date(since * 1000).toDateString() === new Date().toDateString();
     return since ? 'Collecting since ' + clock(since, !today) : 'Collecting from now on';
   }
 
-  function paintCharts(slide) {
+  /* What stands in for a graph with nothing to draw yet: on its way, failed or not begun. */
+  function waiting() {
+    if (period.id === 'live') return data.live.length ? null : 'Nothing recorded yet';
+    var h = hist[period.id];
+    if (!h) return histFailed[period.id] ? 'Can’t load ' + period.note + ' · trying again' : 'Loading ' + period.note + '…';
+    return h.points.some(function (p) { return !p.partial; }) ? null : 'Nothing recorded yet';
+  }
+
+  function paintCharts() {
     var c = collecting();
-    var tooSoon = period.id !== 'live' && !hist[period.id];
-    var nm = null;
+    var wait = waiting();
     setText(N.netNote, period.note);
-    setText(N.axisFrom, period.id === 'live' ? '1 min ago' : period.note.replace(/^the last /, '').replace(/^hour$/, '1 hour') + ' ago');
+    var said = {};
     Object.keys(charts).forEach(function (k) {
       var ch = charts[k];
-      var m = k === 'net' ? netModel() : stackModel(k === 'cpu' ? 0 : 1);
-      if (tooSoon) return;
-      if (k === 'net') nm = m;
-      if (slide && period.id === 'live') { ch.draw(m); ch.slide(); } else morph(ch, m);
-      ch.empty.hidden = !c;
-      ch.empty.textContent = c || '';
-      ch.box.classList.toggle('is-collecting', !!c);
-      ch.collecting = c;
+      var m = modelOf(k);
+      ch.draw(m);
+      ch.note(wait || c, !wait && !!c);
+      said[k] = wait ? wait.replace(/…$/, '') + '.' : summary(m) + (c ? ' ' + c + '.' : '');
+      if (k === 'net') {
+        setText(N.netMax, scaleRate(m.max));
+        setText(N.upMax, scaleRate(m.upMax));
+        // With nothing drawn a scale measures nothing.
+        N.netMax.hidden = !!wait;
+        N.upMax.hidden = !!wait || !m.upKnown;
+      }
     });
-    // The scale says where the graph is going, not a frame part way there.
-    if (nm) { setText(N.netMax, scaleRate(nm.max)); setText(N.upMax, scaleRate(nm.upMax)); N.upMax.hidden = !nm.upKnown; }
-    N.netGrow.setAttribute('aria-label', 'Network, ' + period.note + (c ? ', ' + lower(c) : '') + '. Show larger');
-    [N.cpu, N.mem].forEach(function (card) { card.grow.setAttribute('aria-label', card.grow._label + ', ' + period.note + '. Show larger'); });
+    setText(N.kDown, rate(data.point.down));
+    setText(N.kUp, rate(data.point.up));
+    N.netGrow.setAttribute('aria-label', 'Network, ' + period.note + '. ' + said.net + ' Show larger');
+    [N.cpu, N.mem].forEach(function (card, i) {
+      card.grow.setAttribute('aria-label', card.grow._label + ', ' + period.note + '. ' + said[i ? 'mem' : 'cpu'] + ' Show larger');
+    });
     if (big) big.paint();
   }
 
-  function paint(slide) {
+  function paint() {
     if (!data) return;
     if (!built) build();
     var line = sayLine(data);
@@ -1135,14 +1370,54 @@
     paintWork(data);
     paintPeriods(false);
     paintShows(false);
-    paintCharts(slide);
+    paintCharts();
   }
 
   function paintFoot() {
     if (!foot) return;
     var sayNode = foot.querySelector('.act-foot__say');
     foot.classList.toggle('is-stale', failed);
-    setText(sayNode, failed ? 'Can’t reach mediaman · trying again' : 'Updated live · every 2 s');
+    setText(sayNode, signedOff ? 'Signed out · sign in again to see it live' : failed ? 'Can’t reach mediaman · trying again' : 'Updated live · every 2 s');
+  }
+
+  /* A paint that throws leaves the graphs saying so, once in the console, and the asking going on. */
+  var broken = false;
+  function allCharts() {
+    return Object.keys(charts).map(function (k) { return charts[k]; }).concat(big ? [big.chart] : []);
+  }
+  function safely(fn) {
+    try {
+      fn();
+      if (broken) allCharts().forEach(function (ch) { ch.box.classList.remove('is-broken'); });
+      broken = false;
+    } catch (e) {
+      if (!broken && window.console) console.error(e);
+      broken = true;
+      allCharts().forEach(function (ch) {
+        ch.box.classList.add('is-broken');
+        ch.note('Can’t show this graph · trying again');
+        // What a screen reader hears is put right by the next paint that works.
+        var named = ch.box.closest('.act-grow') || ch.box;
+        named.setAttribute('aria-label', named._label + ', ' + period.note + '. Can’t show this graph. Trying again.' + (named === ch.box ? '' : ' Show larger'));
+      });
+    }
+  }
+
+  /* A 401 that MM.api did not send on to sign-in: asking again would only be refused. */
+  function signedOut(err) {
+    if (!err || err.status !== 401) return false;
+    signedOff = true;
+    failed = true;
+    paintFoot();
+    if (!data) {
+      // With nothing drawn yet, the skeleton would wait for an answer that never comes.
+      pane.textContent = '';
+      var s = el('div', 'space-say');
+      s.setAttribute('role', 'status');
+      pane.append(add(s, el('b', '', 'Signed out'), el('span', '', 'Sign in again to see it live.')));
+      built = false;
+    }
+    return true;
   }
 
   function failure() {
@@ -1162,36 +1437,48 @@
 
   function tick() {
     clearTimeout(timer);
-    if (!on) return;
+    if (!on || signedOff) return;
     var mine = gen;
     MM.api.get('/api/activity').then(function (d) {
       if (mine !== gen || !on) return;
-      var first = !data;
+      var now = performance.now();
+      if (lastAnswer) slideMs = Math.max(EVERY, Math.min(2 * EVERY, now - lastAnswer));
+      lastAnswer = now;
+      // What the server has let go of is kept until it has slid off the left edge.
+      if (data && d.live && d.live.length) {
+        var first = d.live[0].at;
+        var edge = d.at - PERIODS[0].span - 2 * EVERY / 1000;
+        d.live = data.live.filter(function (p) { return p.at < first && p.at >= edge; }).concat(d.live);
+      }
       data = d;
       failed = false;
-      paint(!first);
+      safely(paint);
       paintFoot();
-    }, function () {
+    }, function (err) {
       if (mine !== gen || !on) return;
+      if (signedOut(err)) return;
       failed = true;
       paintFoot();
       if (!data) failure();
-    }).then(function () {
-      if (mine === gen && on) timer = setTimeout(tick, EVERY);
-    });
+    }).then(again, again);
+    function again() { if (mine === gen && on) timer = setTimeout(tick, EVERY); }
   }
 
   function loadHistory(p) {
     clearTimeout(histTimer);
-    if (!on || p.id === 'live') return;
+    if (!on || signedOff || p.id === 'live') return;
     var mine = gen;
     MM.api.get('/api/activity/history?period=' + p.id).then(function (h) {
       if (mine !== gen) return;
       hist[p.id] = h;
-      if (period === p && data) paintCharts(false);
-    }, function () {}).then(function () {
-      if (mine === gen && on && period === p) histTimer = setTimeout(function () { loadHistory(p); }, p.every);
-    });
+      histFailed[p.id] = false;
+      if (period === p && data && built) safely(paintCharts);
+    }, function (err) {
+      if (mine !== gen || signedOut(err)) return;
+      histFailed[p.id] = true;
+      if (period === p && data && built) safely(paintCharts);
+    }).then(again, again);
+    function again() { if (mine === gen && on && period === p) histTimer = setTimeout(function () { loadHistory(p); }, p.every); }
   }
 
   function choose(id) {
@@ -1199,20 +1486,20 @@
     if (!p || p === period) return;
     period = p;
     paintPeriods(true);
-    if (p.id === 'live' || hist[p.id]) paintCharts(false);
-    else setText(N.netNote, p.note);
+    if (data && built) safely(paintCharts);
     loadHistory(p);
   }
 
   function start() {
     if (on) return;
     on = true;
+    signedOff = false;
     gen++;
     if (!data) {
       if (!pane.querySelector('.space-skel')) skeleton();
     } else {
       // Back on show: the graphs are measured again, then counted on from where they were.
-      requestAnimationFrame(function () { Object.keys(charts).forEach(function (k) { charts[k].w = 0; }); paint(false); });
+      requestAnimationFrame(function () { Object.keys(charts).forEach(function (k) { charts[k].w = 0; }); safely(paint); });
     }
     tick();
     loadHistory(period);
@@ -1222,6 +1509,7 @@
     if (!on) return;
     on = false;
     gen++;
+    lastAnswer = 0;
     clearTimeout(timer);
     clearTimeout(histTimer);
     if (big) shrink(false);
@@ -1295,23 +1583,17 @@
     var chart = new Chart(name + '-big', from.kind, { tip: from.opts.tip, said: say, big: true });
     chart.box.tabIndex = 0;
     chart.box.setAttribute('role', 'img');
+    chart.box._label = spec.title;
     var plot = el('div', 'act-big__plot');
     var yAxis = el('div', 'act-big__y');
     yAxis.setAttribute('aria-hidden', 'true');
-    var grid = el('div', 'act-big__grid');
-    grid.setAttribute('aria-hidden', 'true');
-    var xAxis = el('div', 'act-big__x');
-    xAxis.setAttribute('aria-hidden', 'true');
-    add(plot, grid, chart.box, yAxis);
+    add(plot, chart.box, yAxis);
     var legend = el('ul', 'act-big__legend');
     var live = el('p', 'sr-only');
     live.setAttribute('aria-live', 'polite');
     var help = el('p', 'act-big__help', 'Drag along the graph, or use the arrow keys, to read it.');
-    add(layer, head, periods, plot, xAxis, legend, help, live);
-    chart.box.addEventListener('keydown', function (e) {
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); chart.step((e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 10 : 1)); }
-      else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); chart.show(e.key === 'Home' ? 0 : chart.xs.length - 1); }
-    });
+    add(layer, head, periods, plot, chart.axis, legend, help, live);
+    chart.box.addEventListener('keydown', function (e) { readByKeys(chart, e); });
     chart.box.addEventListener('blur', function () { chart.point(null); });
 
     var lift = toArray(panel.querySelectorAll(':scope > .space__head, :scope > .space__panes, :scope > .space__foot'));
@@ -1326,24 +1608,19 @@
       live: live,
       lift: lift,
       paint: function () {
-        var m = name === 'net' ? netModel() : stackModel(name === 'cpu' ? 0 : 1);
-        if (chart.m && period.id === 'live' && chart.m.at.length === m.at.length && !chart._raf) { chart.draw(m); chart.slide(); } else morph(chart, m);
+        var m = modelOf(name);
+        chart.draw(m);
         var c = collecting();
+        var wait = waiting();
         setText(note, period.note + (c ? ' · ' + lower(c) : ''));
-        chart.empty.hidden = !c;
-        chart.empty.textContent = c || '';
-        chart.box.setAttribute('aria-label', spec.title + ', ' + period.note + '. Use the arrow keys to read it.');
+        chart.note(wait || c, !wait && !!c);
+        chart.box.setAttribute('aria-label', spec.title + ', ' + period.note + '. ' + (wait ? wait.replace(/…$/, '') + '.' : summary(m)) + ' Use the arrow keys to read it.');
         var fmt = name === 'net' ? rate : name === 'cpu' ? pct : memFmt();
         var ticks = name === 'net' ? [scaleRate(m.max), scaleRate(m.max / 2), '0', m.upKnown ? scaleRate(m.upMax) : '']
           : axisTicks(m.max, name === 'mem' && memTotal() ? gbTick : fmt, 4);
-        yAxis.replaceChildren.apply(yAxis, ticks.map(function (t, i) { var s = el('span', 'act-big__tick', t); s.style.setProperty('--at', name === 'net' ? [0, 0.345, 0.69, 1][i] : i / 4); return s; }));
-        if (!grid.children.length) {
-          (name === 'net' ? [0, 0.345, 0.69, 1] : [0, 0.25, 0.5, 0.75, 1]).forEach(function (f) { var l = el('span', 'act-big__line'); l.style.setProperty('--at', f); grid.append(l); });
-        }
-        var wnd = windowOf();
-        var xs = [];
-        for (var i = 0; i <= 4; i++) xs.push(i === 4 ? 'Now' : tickLabel(wnd.start + (wnd.end - wnd.start) * i / 4, i));
-        xAxis.replaceChildren.apply(xAxis, xs.map(function (t) { return el('span', '', t); }));
+        var ys = chart.lines || [];
+        if (wait) ticks = [];
+        yAxis.replaceChildren.apply(yAxis, ticks.map(function (t, i) { var s = el('span', 'act-big__tick', t); s.style.top = (ys[i] || 0) + 'px'; return s; }));
         var items = name === 'net'
           ? [['act-c--dl', 'Down', rate(data.point.down)], ['act-c--up', 'Up', rate(data.point.up)]]
           : APPS.filter(function (a) { return appsOf(data.point)[a.id] && (name === 'cpu' || memTotal() || app(data.point, a.id, 1) !== null); }).map(function (a) { return ['act-c--' + a.id, a.name, fmt(app(data.point, a.id, name === 'cpu' ? 0 : 1))]; })
@@ -1414,12 +1691,12 @@
     Object.keys(charts).forEach(function (k) { charts[k].w = 0; });
     paintPeriods(false);
     paintShows(false);
-    paintCharts(false);
+    safely(paintCharts);
   });
 
   // Opened at Activity by its address before this file ran.
   var tabNow = byId('space-tab-activity');
   if (root.classList.contains('is-open') && tabNow && tabNow.getAttribute('aria-selected') === 'true') start();
 
-  watch.activity = { shown: function (yes) { if (yes) start(); else stop(); }, periods: PERIODS, slots: slots, choose: choose, grow: grow, shrink: shrink, isGrown: function () { return !!big; } };
+  watch.activity = { shown: function (yes) { if (yes) start(); else stop(); }, periods: PERIODS, choose: choose, grow: grow, shrink: shrink, isGrown: function () { return !!big; } };
 })();
