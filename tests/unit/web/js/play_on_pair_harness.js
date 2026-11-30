@@ -10,7 +10,7 @@ const { makeDocument, click, settle } = require('./fake_dom.js');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 
-async function loaded(extra) {
+async function loaded(extra, answer) {
   const doc = makeDocument();
   const create = doc.createElement;
   doc.createElement = (tag) => {
@@ -26,6 +26,8 @@ async function loaded(extra) {
   const tv = { id: 7, name: 'TV', kind: 'page', on: true, play: null };
   async function call(method, url, body) {
     calls.push([method, url, body || null]);
+    const told = answer && answer(method, url, body);
+    if (told) return told.refuse ? Promise.reject(told.refuse) : told;
     if (url.split('?')[0] === '/api/tvs') return { tvs: tv.paired ? [tv] : [] };
     if (url === '/api/tvs/pair') { tv.paired = true; return { tv }; }
     if (url === '/api/cast/stream') {
@@ -57,6 +59,7 @@ async function loaded(extra) {
     ...extra,
   });
   vm.runInContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), ctx);
+  vm.runInContext(fs.readFileSync(path.join(JS, 'watch/another-copy.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(JS, 'watch/play-on.js'), 'utf8'), ctx);
   await settle();
   const open = async () => {
@@ -67,8 +70,8 @@ async function loaded(extra) {
   return { win, doc, calls, open };
 }
 
-async function paired() {
-  const { doc, calls, open } = await loaded();
+async function paired(answer) {
+  const { doc, calls, open, win } = await loaded({}, answer);
   await open();
   const $ = (sel) => doc.querySelector('.play-on ' + sel);
   click(doc, $('[data-key="pair"]'));
@@ -77,10 +80,72 @@ async function paired() {
   code.value = '482916';
   code.listeners.input.forEach((fn) => fn({ target: code }));
   await settle();
-  return { doc, $, calls };
+  return { doc, $, calls, win };
+}
+
+/* What a person reads under the TV's row, and the buttons there. */
+function said($) {
+  const box = $('.play-on__say');
+  return box && { text: box.textContent, buttons: box.querySelectorAll('button').map((b) => b.textContent) };
 }
 
 const scenarios = {
+  // A TV refused a file that cannot play: the swap is offered, a press starts it with nothing asked
+  // first, its steps are said where the refusal was, and Play starts the title again at the end.
+  async swap() {
+    let state = { step: null, reason: null, tried: false };
+    const { $, calls, doc } = await paired((method, url) => {
+      if (url === '/api/tvs/7/play' && method === 'POST' && !state.on) return { refuse: { status: 422, error: 'unplayable_dolby_vision_5' } };
+      if (url.startsWith('/api/watch/another-copy/')) return state;
+      return null;
+    });
+    const name = $('[data-key="name"]');
+    name.value = 'Den';
+    name.listeners.input.forEach((fn) => fn({ target: name }));
+    const enter = () => (name.listeners.keydown || []).forEach((fn) => fn({ key: 'Enter', target: name, preventDefault() {}, stopPropagation() {} }));
+    enter();
+    await settle();
+    const out = { offered: said($) };
+    state = { step: 'looking', reason: null, tried: true };
+    click(doc, $('[data-key="another"]'));
+    await settle();
+    out.pressed = said($);
+    out.posts = calls.filter((c) => c[0] === 'POST' && c[1].startsWith('/api/watch/another-copy/')).map((c) => c[1]);
+    return out;
+  },
+  // A refusal of a title whose swap is done already offers another copy; it is not the new one.
+  async swapAgain() {
+    const { $, doc, calls } = await paired((method, url) => {
+      if (url === '/api/tvs/7/play' && method === 'POST') return { refuse: { status: 422, error: 'unplayable_dolby_vision_5' } };
+      if (url.startsWith('/api/watch/another-copy/')) return { step: 'done', reason: null, tried: true };
+      return null;
+    });
+    const name = $('[data-key="name"]');
+    name.value = 'Den';
+    name.listeners.input.forEach((fn) => fn({ target: name }));
+    (name.listeners.keydown || []).forEach((fn) => fn({ key: 'Enter', target: name, preventDefault() {}, stopPropagation() {} }));
+    await settle();
+    return { said: said($), posts: calls.filter((c) => c[0] === 'POST' && c[1].startsWith('/api/watch/another-copy/')).length };
+  },
+  // The swap's first answer is slow: no offer is drawn before it, and a title that cannot be swapped never shows one.
+  async swapBeforeAnswer() {
+    let answer;
+    const first = new Promise((resolve) => { answer = resolve; });
+    const { $, doc, calls } = await paired((method, url) => {
+      if (url === '/api/tvs/7/play' && method === 'POST') return { refuse: { status: 422, error: 'unplayable_dolby_vision_5' } };
+      if (url.startsWith('/api/watch/another-copy/')) return first;
+      return null;
+    });
+    const name = $('[data-key="name"]');
+    name.value = 'Den';
+    name.listeners.input.forEach((fn) => fn({ target: name }));
+    (name.listeners.keydown || []).forEach((fn) => fn({ key: 'Enter', target: name, preventDefault() {}, stopPropagation() {} }));
+    await settle();
+    const waiting = said($);
+    answer({ step: 'not_in_arr', reason: null, tried: false });
+    await settle();
+    return { waiting, answered: said($) };
+  },
   // A way started where no player is asks for its stream while the title's page is read, and
   // the stream of a page that never comes is stopped.
   async alone() {

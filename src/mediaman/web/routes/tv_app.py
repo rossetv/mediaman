@@ -40,7 +40,7 @@ from mediaman.web.routes.downloads_strip import api_downloads_strip
 from mediaman.web.routes.search import assist
 from mediaman.web.routes.search.download import _DownloadRequest, api_download
 from mediaman.web.routes.watch import pages
-from mediaman.web.routes.watch.another_copy_api import _Ask, get_another_copy
+from mediaman.web.routes.watch.another_copy_api import _Ask, another_copy_state, get_another_copy
 from mediaman.web.routes.watch.browse_api import (
     _KeepBody,
     _UnkeepBody,
@@ -709,12 +709,24 @@ def app_another_copy(
     viewer: _RequestsViewer,
     body: Annotated[_Ask, Depends(_read(_Ask))],
 ) -> Response:
-    """Swap the Dolby Vision copy of a title that cannot play for one without, as the person may
-    on Watch."""
+    """Swap the file of a title that cannot play for a copy that plays, as the person may on
+    Watch."""
     if isinstance(viewer, Response):
         return viewer
     answer = get_another_copy(request, rating_key, body, username=viewer.username)
-    error = _body(answer).get("error")
-    outcome = {200: "asked", 429: "rate_limited"}.get(answer.status_code, error or "refused")
+    told = _body(answer)
+    if answer.status_code == 200:
+        outcome = str(told.get("step"))
+    else:
+        outcome = "rate_limited" if answer.status_code == 429 else told.get("error") or "refused"
     tv_viewer.audit(request, viewer, "another_copy", rating_key=rating_key, outcome=outcome)
+    return _relay(request, viewer, answer)
+
+
+@router.get("/api/tv/device/app/another-copy/{rating_key}")
+def app_another_copy_state(request: Request, rating_key: str, viewer: _ReadsViewer) -> Response:
+    """Where the swap of a title is, as the person may see it on Watch."""
+    if isinstance(viewer, Response):
+        return viewer
+    answer = another_copy_state(request, rating_key, username=viewer.username)
     return _relay(request, viewer, answer)

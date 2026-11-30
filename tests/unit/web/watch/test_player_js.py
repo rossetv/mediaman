@@ -212,7 +212,7 @@ def test_an_original_whose_picture_fails_is_kept_as_one_this_browser_does_not_de
     markup, how, kept
 ):
     out = run(markup, "original_decodes", plays=how)
-    assert out["next"] == "1080p-10000"
+    assert out["next"] == "1080p-8000"
     assert (out["kept"] or "").startswith("hevc-10@") is kept
     assert out["failed"] == (["hevc-10"] if kept else [])
 
@@ -221,6 +221,13 @@ def test_an_original_kept_as_failing_here_stays_offered_and_picked_is_tried_agai
     out = run(markup, "original_failed_here", saved={"mediaman.watch.quality": None})
     assert (out["ids"][0], out["ticked"], out["notes"]) == ("original", ["auto"], [])
     assert (out["asked"], out["failed"], out["kept"]) == ("original", [], "")
+
+
+def test_an_original_kept_as_failing_here_says_why_on_its_row_and_that_it_was_converted(markup):
+    out = run(markup, "original_failed_here_said", saved={"mediaman.watch.quality": None})
+    assert out["line"] == ["This browser can’t show its picture"]
+    assert out["ticked"] == ["auto"]
+    assert [kind for kind, _ in out["toasts"]] == ["info"]
 
 
 def test_a_sort_kept_as_not_decoded_that_plays_is_kept_no_more(markup):
@@ -246,11 +253,109 @@ def test_choosing_what_automatic_already_plays_starts_nothing(markup):
     assert (out["ticked"], out["saved"]) == (["1080p-8000"], "1080p-8000")
 
 
-def test_an_original_the_browser_cannot_play_becomes_the_best_conversion(markup):
+def test_an_original_the_browser_cannot_play_becomes_what_automatic_would_pick(markup):
     out = run(markup, "original_unplayable")
-    assert out["starts"] == ["auto", "original", "1080p-10000"]
+    assert out["starts"] == ["auto", "original", "1080p-8000"]
     assert (out["ticked"], out["saved"]) == (["1080p-10000"], "original")
-    assert "1080p · 10 Mbps" in out["toasts"][0]["text"]
+    assert [(t["kind"], t["text"]) for t in out["toasts"]] == [
+        ("info", "Original didn’t play on this browser — playing 1080p")
+    ]
+
+
+def test_an_original_failing_before_anything_loaded_leaves_for_automatics_own_pick(markup):
+    # hls.js reports a starting guess until a segment loads: it must not pick the step down.
+    assert run(markup, "original_fails_early")["starts"] == ["auto", "original", "1080p-8000"]
+
+
+@pytest.mark.parametrize("why", ["start_failed", "image_subtitles", "left"])
+def test_an_original_refused_for_this_play_adapts_to_the_connection_as_automatic_does(markup, why):
+    saved = {"mediaman.watch.quality": "original"}
+    out = run(markup, "original_refused_adapts", saved=saved, plays=why)
+    first = ["original", "1080p-8000"] if why == "left" else ["original"]
+    assert out["first"] == first
+    assert out["down"] == [*first, "720p-4000"]
+    assert out["up"] == [*out["down"], "1080p-8000"]
+    # Only for this play: the viewer's own choice stays Original.
+    assert out["saved"] == "original"
+
+
+def test_a_failed_change_of_tracks_is_an_error_though_a_notice_that_only_told_came_before(markup):
+    saved = {"mediaman.watch.quality": "original"}
+    out = run(markup, "track_failure_after_notice", saved=saved)
+    assert [kind for kind, _ in out] == ["info", "error"]
+    assert out[1][1].startswith("Couldn’t change the audio.")
+
+
+def test_an_original_left_to_the_viewers_own_settings_says_how_to_have_it_on_its_row(markup):
+    out = run(markup, "original_kept_note", saved={"mediaman.watch.quality": "original"})
+    assert out == [
+        "Original isn’t available with these subtitles. Turn them off for Original.",
+    ]
+
+
+def test_an_original_that_keeps_stalling_gives_way_to_what_automatic_would_pick(markup):
+    out = run(markup, "original_stalls", saved={"mediaman.watch.quality": None})
+    assert out["afterOne"] == ["original"]
+    assert out["starts"] == ["original", "1080p-8000"]
+    assert [(t["kind"], t["text"]) for t in out["toasts"]] == [
+        ("info", "Original didn’t play on this browser — playing 1080p")
+    ]
+    # For this play only: what the person chose is not changed.
+    assert out["saved"] is None
+
+
+def test_a_start_the_server_converted_says_so_once_and_stays_converted(markup):
+    out = run(markup, "original_converted_by_server", saved={"mediaman.watch.quality": None})
+    assert out["starts"] == ["original", "1080p-8000"]
+    assert [t["kind"] for t in out["toasts"]] == ["info"]
+    assert "playing 1080p" in out["toasts"][0]["text"]
+    assert (out["ticked"], out["saved"]) == (["1080p-8000"], None)
+
+
+def test_the_original_row_says_why_this_browser_cannot_show_it_and_play_is_converted(markup):
+    out = run(markup, "original_row_cannot_show", saved={"mediaman.watch.quality": None})
+    assert out["line"] == ["Dolby Vision 5 · this browser can’t show it"]
+    assert out["ticked"] == ["1080p-8000"]
+    assert [t["kind"] for t in out["toasts"]] == ["info"]
+
+
+def test_the_notice_that_the_original_was_converted_is_marked_for_the_foot_of_the_player(markup):
+    out = run(markup, "original_converted_by_server", saved={"mediaman.watch.quality": None})
+    assert out["toasts"][0]["classes"] == ["player-notice"]
+
+
+def test_an_original_that_plays_as_it_is_says_so_on_its_row_and_at_the_foot_of_the_menu(markup):
+    out = run(markup, "original_row_direct", plays="plain", saved={"mediaman.watch.quality": None})
+    assert out["sub"] == ["Direct Play · 1080p · no conversion"]
+    assert out["notes"] == ["Original plays the file as stored, so the server does no conversion."]
+
+
+def test_an_original_row_names_its_picture_format_after_its_size(markup):
+    out = run(markup, "original_row_picture", plays="plain", saved={"mediaman.watch.quality": None})
+    assert out == ["Direct Play · 4K Dolby Vision · no conversion"]
+
+
+def test_an_original_that_failed_here_is_no_longer_said_to_play_as_it_is(markup):
+    out = run(markup, "original_stalls", saved={"mediaman.watch.quality": None})
+    assert out["notes"] == [] and out["direct"] == []
+
+
+@pytest.mark.parametrize("why", ["start_failed", "image_subtitles"])
+def test_an_original_the_server_converted_is_not_said_to_play_as_it_is(markup, why):
+    out = run(markup, "original_row_direct", plays=why, saved={"mediaman.watch.quality": None})
+    assert out["sub"] == []
+    assert not any("does no conversion" in note for note in out["notes"])
+
+
+def test_a_conversion_the_server_made_is_said_once_though_no_original_is_listed(markup):
+    out = run(markup, "original_dropped_by_server", saved={"mediaman.watch.quality": None})
+    assert len(out["starts"]) == 2
+    assert [t["kind"] for t in out["toasts"]] == ["info"]
+
+
+def test_an_original_left_off_by_a_setting_is_no_fallback(markup):
+    out = run(markup, "original_off_by_setting", saved={"mediaman.watch.quality": None})
+    assert out["toasts"] == []
 
 
 def test_automatic_steps_down_when_playback_keeps_stalling_and_not_for_seeks(markup):
@@ -310,20 +415,21 @@ def test_an_original_that_was_left_is_not_gone_back_to(markup):
     saved = {"mediaman.watch.quality": "original"}
     out = run(markup, "never_loads", saved=saved)
     assert (out["message"], out["retry"]) == (True, True)
-    assert out["starts"] == ["original", "1080p-10000", "1080p-10000"]
+    # Gone to what Automatic would pick, and down as it goes down; never back to the original.
+    assert out["starts"] == ["original", "1080p-8000", "720p-4000", "480p-1500", "480p-1500"]
     out = run(markup, "original_left", saved=saved)
-    assert out["starts"] == ["original", "original", "1080p-10000", "720p-4000", "1080p-10000"]
+    assert out["starts"] == ["original", "original", "1080p-8000", "720p-4000", "1080p-8000"]
     assert (out["ticked"], out["saved"]) == (["1080p-10000"], "original")
-    assert "Staying on 1080p · 10 Mbps" in out["toasts"][-1]["text"]
+    assert "Staying on 1080p · 8 Mbps" in out["toasts"][-1]["text"]
 
 
 def test_a_connection_that_fails_under_an_original_that_played_gets_one_more_try(markup):
     saved = {"mediaman.watch.quality": "original"}
     out = run(markup, "original_restarts", saved=saved, plays="networkError")
     assert out["once"] == ["original"] * 3
-    assert out["twice"] == ["original"] * 3 + ["1080p-10000"]
+    assert out["twice"] == ["original"] * 3 + ["1080p-8000"]
     out = run(markup, "original_restarts", saved=saved, plays="mediaError")
-    assert out["once"] == ["original", "original", "1080p-10000"]
+    assert out["once"] == ["original", "original", "1080p-8000"]
 
 
 def test_the_quality_that_failed_can_be_picked_to_start_it_again(markup):
@@ -1264,7 +1370,7 @@ def test_automatic_goes_on_from_the_step_it_had_come_to(markup, season):
 def test_an_original_that_could_not_play_is_tried_anew_for_the_next_episode(markup, season):
     saved = {"mediaman.watch.quality": "original"}
     out = run(markup, "next_original", saved=saved, pages=season)
-    assert out["starts"] == ["original", "1080p-10000", "original"]
+    assert out["starts"] == ["original", "1080p-8000", "original"]
 
 
 @pytest.mark.parametrize(
@@ -1456,7 +1562,7 @@ def test_autoplay_turned_on_and_off_over_the_card_starts_and_stops_the_countdown
 def test_autoplay_stays_in_reach_under_qualities_that_scroll(markup):
     out = run(markup, "menu_parts")
     assert (out["heading"], out["group"]) == ("Quality", "Quality")
-    assert (out["scrolls"], out["autoplayScrolls"]) == (3, False)
+    assert (out["scrolls"], out["autoplayScrolls"]) == (4, False)
 
 
 def test_a_menu_fades_at_the_ends_that_have_more(markup):
@@ -3766,41 +3872,6 @@ def test_the_defaults_open_beside_the_player_so_that_it_goes_on_playing(markup):
     assert run(markup, "tracks_one")["link"] == ["Change", "_blank"]
 
 
-def test_a_file_plex_cannot_play_is_said_once_with_no_try_again(markup):
-    out = run(markup, "refused_unplayable", saved={"mediaman.watch.quality": "1080p-8000"})
-    assert out["starts"] == ["1080p-8000"]
-    assert out["message"] == {
-        "text": "This file can't play here. Plex can't play this file.",
-        "button": None,
-    }
-    # The pill names no quality where nothing plays.
-    assert out["pill"] == "Quality"
-
-
-def test_a_dolby_vision_5_file_that_cannot_play_offers_another_copy_asked_about_first(markup):
-    out = run(markup, "another_copy", saved={"mediaman.watch.quality": "1080p-8000"})
-    offered = out["offered"]
-    assert offered["text"] == "This file can't play here"
-    assert offered["line"].startswith(
-        "Its Dolby Vision picture can’t play in this browser, and Plex can’t convert it."
-    )
-    assert "deletes this copy" in offered["note"]
-    # Read to its end: the card is never cut short of what its button does.
-    assert offered["full"] is True
-    assert offered["acts"] == ["Get another copy", "Back"]
-    assert out["declined"] == 0
-    assert out["confirm"]["title"] == "Replace this copy?"
-    assert out["confirm"]["confirmVariant"] == "danger"
-    # The file went but no copy was asked for: said plainly, and asked again with no question,
-    # the copy being gone already.
-    assert out["failed"]["text"] == "The old copy is deleted. The new one wasn’t requested."
-    assert out["failed"]["acts"] == ["Try again", "Back"]
-    assert out["confirms"] == 2
-    assert out["done"]["text"] == "Another copy is on its way"
-    assert out["done"]["acts"] == ["Open Downloads", "Back"]
-    assert out["asked"] == 2
-
-
 def test_plex_out_of_reach_is_still_said_with_try_again(markup):
     out = run(markup, "refused_unreachable", saved={"mediaman.watch.quality": "1080p-8000"})
     assert out["message"] == {"text": "Can't reach Plex right now.", "button": "Try again"}
@@ -3962,83 +4033,14 @@ def test_a_chromecast_is_left_knowing_the_person_skips_intros_and_credits_by_the
     assert elsewhere(markup, "away_auto_skip", "cast")["kept"] is True
 
 
-def test_a_dolby_vision_5_file_whose_copy_is_on_its_way_says_so_with_nothing_to_delete(markup):
-    out = run(
-        markup, "another_copy", saved={"mediaman.watch.quality": "1080p-8000"}, plays="coming"
-    )
-    assert out["offered"]["text"] == "Another copy is on its way"
-    assert out["offered"]["acts"] == ["Open Downloads", "Back"]
-    assert out["asked"] == 0
-
-
-@pytest.mark.parametrize(
-    ("error", "said"),
-    [
-        ("not_in_arr", "doesn’t manage this title"),
-        ("not_set_up", "Ask an admin."),
-    ],
-)
-def test_an_answer_no_retry_can_mend_offers_none(markup, error, said):
-    out = run(
-        markup, "another_copy_final", saved={"mediaman.watch.quality": "1080p-8000"}, plays=error
-    )
-    assert said in out["line"]
-    assert out["acts"] == ["Back"]
-
-
-def test_another_copy_is_asked_for_once_however_often_it_is_pressed_and_a_lost_answer_says_so(
-    markup,
-):
-    out = run(markup, "another_copy_held", saved={"mediaman.watch.quality": "1080p-8000"})
-    assert (out["asked"], out["held"]) == (1, ["Asking…", True])
-    # Deleted and asked for, perhaps, with no answer back: never said to have failed.
-    assert out["text"] == "No answer came back"
-    assert "Downloads" in out["line"]
-    assert out["acts"] == ["Open Downloads", "Back"]
-    assert out["toasts"] == 0
-
-
-def test_a_dolby_vision_5_file_whose_copy_never_came_offers_to_try_again(markup):
-    out = run(markup, "another_copy", saved={"mediaman.watch.quality": "1080p-8000"}, plays="tried")
-    assert out["offered"]["acts"] == ["Try again", "Back"]
-
-
 def test_escape_on_a_question_answers_the_question_and_never_leaves_the_player(markup):
     out = run(markup, "escape_on_question")
     assert out == {"leftWithQuestion": False, "leftAfter": True}
 
 
-def test_a_copy_that_plays_after_all_is_played_again_not_swapped(markup):
-    out = run(
-        markup,
-        "another_copy_final",
-        saved={"mediaman.watch.quality": "1080p-8000"},
-        plays="not_dolby_vision",
-    )
-    assert "Plex sees no Dolby Vision in this copy" in out["line"]
-    assert out["acts"] == ["Try playing again", "Back"]
-
-
 def test_the_seek_bar_s_own_keys_bring_the_controls_back(markup):
     out = run(markup, "seek_keys_show")
     assert out == {"idleBefore": True, "idleAfter": False}
-
-
-def test_a_retry_once_the_copy_is_deleted_says_nothing_is_to_be_deleted_and_asks_if_one_came(
-    markup,
-):
-    out = run(markup, "another_copy_quiet", saved={"mediaman.watch.quality": "1080p-8000"})
-    # Asked about once, then quietly, then about the copy found there before it goes.
-    assert out["bodies"] == [None, {"nothing_to_delete": True}, None]
-    assert out["confirms"] == 2
-    assert out["text"] == "Another copy is on its way"
-
-
-def test_a_copy_found_again_and_not_replaced_leaves_another_copy_to_press_again(markup):
-    out = run(markup, "another_copy_cancelled")
-    for acts in [*out["during"], out["after"]]:
-        assert ["Try again", False] in acts
-        assert not any(label == "Asking…" or disabled for label, disabled in acts)
 
 
 def test_a_refused_start_played_on_a_tv_asks_for_no_press_there_and_the_place_once_back(markup):
@@ -4157,3 +4159,89 @@ def test_what_follows_dropped_is_asked_again_when_the_credits_marker_arrives(
 def test_what_follows_left_unanswered_is_asked_again_at_the_end(pending_next, next_alone):
     out = run(pending_next, "next_pending_dropped", pages={"/found": next_alone})
     assert out == {"before": {"next": False, "card": False}, "card": True}
+
+
+_SAVED = {"mediaman.watch.quality": "1080p-8000"}
+
+
+def test_a_file_nothing_can_play_still_shows_the_original_row_with_why_it_cannot_show_it(markup):
+    out = run(markup, "cannot_menu", saved=_SAVED)
+    assert out["rows"] == ["OriginalDolby Vision 5 · this browser can’t show it"]
+    # Nothing here can be chosen; the note says why.
+    assert out["pickable"] == 0
+    assert "Plex can’t convert it" in out["notes"][0]
+    # Where Plex gives no reason, no row stands for it.
+    out = run(markup, "cannot_menu", saved=_SAVED, plays="unplayable")
+    assert out["rows"] == []
+
+
+@pytest.mark.parametrize(
+    ("code", "reason"),
+    [
+        ("unplayable_dolby_vision_5", "Its Dolby Vision picture can’t play in this browser"),
+        ("unplayable", "Plex can’t play this file."),
+    ],
+)
+def test_a_file_that_cannot_play_shows_the_swap_card_with_one_button_and_no_question(
+    markup, code, reason
+):
+    out = run(markup, "another_copy", saved=_SAVED, plays=code)
+    offered = out["offered"]
+    assert offered["title"] == "This file can’t play here"
+    assert reason in offered["lines"][0]
+    assert offered["buttons"] == ["Get another copy", "Back"]
+    # The card has the words; the message's own title is out of the way.
+    assert offered["ownTitle"] is True
+    assert out["asked"]["posts"] == 1 and out["asked"]["confirms"] == 0
+    assert out["asked"]["shown"]["steps"] == ["now", "next", "next"]
+
+
+def test_a_converted_stream_that_replaced_the_original_and_fails_too_offers_another_copy(markup):
+    out = run(
+        markup, "original_left_and_converted_fails", saved={"mediaman.watch.quality": "original"}
+    )
+    card = out["card"]
+    assert card is not None
+    assert card["title"] == "This file can’t play here"
+    assert card["lines"] == ["The original didn’t play here, and neither did a converted copy."]
+    assert out["retry"] is False
+
+
+def test_a_converted_stream_that_replaced_a_restarted_original_gets_a_restart_before_the_card(
+    markup,
+):
+    out = run(markup, "converted_after_restart_fails", saved={"mediaman.watch.quality": "original"})
+    assert out["first"]["card"] is None
+    assert out["second"]["starts"] > out["first"]["starts"]
+    assert out["second"]["card"] is None
+    assert out["third"] is not None
+
+
+def test_the_swap_card_follows_the_server_to_the_new_copy_and_play_starts_the_title_again(markup):
+    out = run(markup, "another_copy", saved=_SAVED)
+    assert out["downloading"]["steps"] == ["done", "now", "next"]
+    assert out["done"]["title"] == "Another copy is ready"
+    assert out["done"]["buttons"] == ["Play", "Back"]
+    assert out["restarted"] == 1
+
+
+def test_a_swap_already_under_way_shows_its_steps_when_the_card_opens_and_asks_for_nothing(markup):
+    out = run(markup, "another_copy_is", saved=_SAVED)
+    assert out["shown"]["steps"] == ["done", "now", "next"] and out["posts"] == 0
+
+
+def test_a_swap_done_already_is_offered_again_when_the_file_cannot_play_still(markup):
+    out = run(markup, "another_copy_again", saved=_SAVED)
+    assert out["buttons"] == ["Get another copy", "Back"]
+    assert "didn’t play here either" in out["lines"][0]
+
+
+def test_a_title_radarr_and_sonarr_do_not_have_shows_that_in_place_of_the_swap(markup):
+    out = run(markup, "another_copy_is", saved=_SAVED, plays="not_in_arr")
+    assert out["shown"]["title"] == "This can’t be swapped"
+    assert "Radarr doesn’t have this film" in out["shown"]["lines"][0]
+    assert out["shown"]["buttons"] == ["Back"]
+
+
+def test_back_on_the_swap_card_leaves_the_player(markup):
+    assert run(markup, "another_copy_back", saved=_SAVED)["href"] == "/watch/show/77"

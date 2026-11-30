@@ -156,6 +156,49 @@ def test_an_image_subtitle_withholds_an_original_the_tv_plays_and_says_why(tv, a
     assert (play["copied"], play["original_why"]) == (None, "image_subtitles")
 
 
+def test_a_converted_play_tells_the_tv_the_quality_it_plays_at(tv, amy, home):
+    play = _playing(tv, amy, home, "32", hevc_ts=True)
+
+    assert play["quality"] == "original"
+    assert play["played_quality"] == "best"
+
+
+def test_a_tv_that_cannot_decode_the_video_is_told_why_its_original_was_converted(tv, amy, home):
+    play = _playing(tv, amy, home, "31")
+
+    assert (play["copied"], play["played_quality"]) == (None, "best")
+    assert play["original_why"] == "browser_cannot_play"
+
+
+def test_an_original_plex_would_not_copy_is_told_the_start_failed(tv, amy, home, plex):
+    plex.video_decision, plex.subtitle_decision = "transcode", ""
+
+    play = _playing(tv, amy, home, "31", hevc_ts=True)
+
+    assert (play["copied"], play["played_quality"]) == (None, "best")
+    assert play["original_why"] == "start_failed"
+
+
+def test_a_subtitle_segment_of_an_mp4_original_that_fell_back_is_timed_as_mpeg_ts(
+    tv, amy, home, plex
+):
+    plex.video_decision, plex.subtitle_decision = "transcode", ""
+    play = _playing(tv, amy, home, "31", hevc_mp4=True)
+    url = play["url"].replace("index.m3u8", "subtitles/31.vtt")
+
+    window = tv.client.get(f"{url}?from=0&ts=1")
+
+    assert play["played_quality"] == "best"
+    assert window.status_code == 200 and "X-TIMESTAMP-MAP" in window.text
+
+
+def test_a_sort_the_tv_kept_as_failing_is_said_as_one_it_cannot_play(tv, amy, home):
+    play = _playing(tv, amy, home, "31", hevc_ts=True, failed=["hevc"])
+
+    assert (play["copied"], play["original_failed"]) == (None, "hevc")
+    assert play["original_why"] == "browser_cannot_play"
+
+
 FRENCH = '<Stream id="33" streamType="3" codec="srt" languageCode="fra" key="/library/streams/33"/>'
 
 

@@ -43,6 +43,33 @@ def test_toasts_on_a_phone_leave_the_open_keep_menu_alone() -> None:
     assert int(re.search(r"\+ (\d+)px", host).group(1)) >= 44 + 8 + 44 + 4 + 3 * 44 + 12
 
 
+def test_the_notice_that_the_original_was_converted_stands_at_the_foot_not_under_the_title() -> (
+    None
+):
+    notice = _rule(_text("_player.css"), "html.has-player .ui-toast-host:has(.player-notice)")
+    assert re.search(r"(?<![\w-])top:\s*auto", notice)
+    assert re.search(r"(?<![\w-])bottom:\s*calc\(", notice)
+    assert re.search(r"(?<![\w-])left:\s*50%", notice)
+    # The app's own rule for the stack is left as it is for every other toast.
+    assert re.search(
+        r"(?<![\w-])top:\s*var\(--toast-top\)",
+        _rule(_text("_ui_feedback.css"), "html.has-player .ui-toast-host"),
+    )
+
+
+def test_a_card_that_takes_the_focus_by_itself_shows_no_ring_but_its_buttons_keep_theirs() -> None:
+    css = _text("_player.css")
+    assert re.search(r"outline:\s*0", _rule(css, ".player-message:focus"))
+    assert ".player-pill:focus-visible::before { outline: 2px" in re.sub(r"\s+", " ", css)
+
+
+def test_the_quality_menu_is_wide_enough_for_a_rows_reason_on_one_line() -> None:
+    # Absolutely placed in a narrow wrap, a menu with no width shrinks to its minimum and wraps word by word.
+    css = _text("_player.css")
+    width = _rule(css, ".player-menu[data-quality-menu]")
+    assert re.search(r"(?<![\w-])width:\s*min\(340px,\s*calc\(100vw - 24px\)\)", width)
+
+
 def _luminance(level: float) -> float:
     c = level / 255
     return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4

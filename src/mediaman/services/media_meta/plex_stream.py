@@ -196,19 +196,28 @@ _TV_PROFILE = "+".join(
         "&name=audio.channels&value=2&isRequired=true)",
     ]
 )
+# Without it Plex converts HEVC of more than 8 bits, whatever the target allows.
+_HEVC_10_BIT = (
+    "add-limitation(scope=videoCodec&scopeName=hevc&type=upperBound"
+    "&name=video.bitDepth&value=10&replace=true)"
+)
 # A TV's own video, copied as it is, with a TV's sound; nothing else is converted to.
 _TV_COPY_PROFILE = "+".join(
     [
         "add-transcode-target(type=videoProfile&context=streaming&protocol=hls"
         "&container={container}&videoCodec=h264,hevc&audioCodec=aac&replace=true)",
+        _HEVC_10_BIT,
         "add-limitation(scope=videoAudioCodec&scopeName=aac&type=upperBound"
         "&name=audio.channels&value=2&isRequired=true)",
     ]
 )
 # As above, with the Dolby sound the player decodes kept as it is, its channels all kept.
-_SURROUND_COPY_PROFILE = (
-    "add-transcode-target(type=videoProfile&context=streaming&protocol=hls"
-    "&container={container}&videoCodec=h264,hevc&audioCodec={codecs},aac&replace=true)"
+_SURROUND_COPY_PROFILE = "+".join(
+    [
+        "add-transcode-target(type=videoProfile&context=streaming&protocol=hls"
+        "&container={container}&videoCodec=h264,hevc&audioCodec={codecs},aac&replace=true)",
+        _HEVC_10_BIT,
+    ]
 )
 _SURROUND_CODECS = frozenset({"eac3", "ac3"})
 _TV_CONTAINERS = frozenset({"mpegts", "mp4"})

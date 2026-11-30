@@ -127,11 +127,11 @@ async function page(opts = {}) {
       return { audio: (body && body.audio) || null, subtitle: body && body.subtitle !== 'off' ? (body && body.subtitle) || null : null, remembered: method !== 'DELETE', ...api.plays };
     }
     if (url.startsWith('/api/watch/another-copy/')) {
-      if (method === 'GET') return { on_its_way: !!api.copyComing, tried: !!api.copyTried };
-      if (api.copyHold) await new Promise((r) => { api.copyHold.push(r); });
-      const status = { network_error: 0, rate_limited: 429, no_other_copy: 404, not_in_arr: 404, not_set_up: 503 }[api.copyRefused];
-      if (api.copyRefused) throw new APIError(api.copyRefused, status === undefined ? 409 : status, api.copyData);
-      return { asked: 1 };
+      // The swap as the server has it: none yet, until a press, or what the scenario sets.
+      if (method === 'GET' && api.copyHold) await new Promise((r) => { api.copyHold.push(r); });
+      if (method === 'GET') return api.copySwap || { step: null, reason: null, tried: false };
+      api.copySwap = api.copySwap || { step: 'looking', reason: null, tried: true };
+      return api.copySwap;
     }
     if (/^\/api\/(cast|watch)\//.test(url)) return { stream_id: 'c1', url: '/c1' };
     const tv = api.tvs.find((t) => url.startsWith('/api/tvs/' + t.id) && !(api.goneIds || []).includes(t.id));
@@ -1616,8 +1616,8 @@ const scenarios = {
     }
     return out;
   },
-  // A TV that cannot show a Dolby Vision 5 picture offers another copy on its card, asked about
-  // first, and what came of it in its place.
+  // A file the TV cannot play: the card offers the swap with one button and nothing asked first;
+  // the press shows its steps, which follow the server; the new copy is played from the card.
   async anotherCopy() {
     const p = await page();
     await p.open();
@@ -1626,255 +1626,95 @@ const scenarios = {
     const card = () => ({ title: p.$('[data-card-title]').textContent, line: p.$('[data-card-line]').textContent,
       note: p.$('[data-card-note]').hidden ? '' : p.$('[data-card-note]').textContent, labels: p.acts(),
       main: [...p.$('[data-card-actions]').children].filter((b) => b.classList.contains('is-main')).map((b) => b.textContent) });
-    const asked = () => p.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).length;
+    const posts = () => p.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).length;
     const offered = card();
-    p.confirmAnswer = false;
     await p.pressText('Get another copy');
-    const declined = asked();
-    p.confirmAnswer = true;
-    await p.pressText('Get another copy');
-    await settle();
-    return { offered, declined, asked: asked(), confirm: p.confirms[p.confirms.length - 1], after: card(), toasts: p.toasts.length };
+    const pressed = { card: card(), posts: posts(), confirms: p.confirms.length };
+    p.api.copySwap = { step: 'downloading', reason: null, tried: true };
+    await p.pass(3100);
+    const downloading = card();
+    p.api.copySwap = { step: 'done', reason: null, tried: true };
+    await p.pass(30100);
+    const done = card();
+    p.api.calls.length = 0;
+    await p.pressText('Play');
+    await p.pass(300);
+    return { offered, pressed, downloading, done, sent: p.sent() };
   },
-  // What each answer to asking for another copy says on the card.
-  async anotherCopyAnswers() {
+  // The swap's first answer is slow: the card offers nothing before it, and a title that cannot be swapped never gets the offer.
+  async anotherCopyBeforeAnswer() {
+    const p = await page();
+    p.api.copyHold = [];
+    p.api.copySwap = { step: 'not_in_arr', reason: null, tried: false };
+    await p.open();
+    p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable_dolby_vision_5' });
+    await p.pass(1100);
+    const card = () => ({ title: p.$('[data-card-title]').textContent, labels: p.acts() });
+    const waiting = card();
+    p.api.copyHold.forEach((release) => release());
+    await settle();
+    await p.pass(100);
+    return { waiting, answered: card() };
+  },
+  // The TV could not open the converted stream that took an original's place: the card offers the swap; where
+  // the original was never left, it says what it said before.
+  async failedAfterConversion() {
     const out = {};
-    for (const error of ['no_other_copy', 'removed_not_requested', 'rate_limited', 'not_dolby_vision', 'not_in_arr', 'not_set_up', 'dv_unknown']) {
+    for (const [name, more] of [['left', { quality: 'best', original_why: 'dolby_vision' }], ['kept', { quality: 'best', original_why: 'image_subtitles' }], ['never', { quality: 'original' }]]) {
       const p = await page();
       await p.open();
-      p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable_dolby_vision_5' });
+      p.api.tvs[0].play = aPlay({ state: 'failed', error: 'tv', ...more });
       await p.pass(1100);
-      p.api.copyRefused = error;
-      await p.pressText('Get another copy');
       await settle();
-      out[error] = { title: p.$('[data-card-title]').textContent, line: p.$('[data-card-line]').textContent, labels: p.acts() };
+      out[name] = { line: p.$('[data-card-line]').textContent, labels: p.acts() };
     }
     return out;
   },
-  // Refused for too many with the server's own words, as a spent daily cap says them.
-  async anotherCopyDailyCap() {
-    const p = await page();
-    p.win.MM.api.messageOf = (e, f) => (e.data && e.data.message) || f;
-    await p.open();
-    p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable_dolby_vision_5' });
-    await p.pass(1100);
-    p.api.copyRefused = 'rate_limited';
-    p.api.copyData = { message: 'You’ve reached today’s limit. Try again tomorrow.' };
-    await p.pressText('Get another copy');
-    await settle();
-    return { title: p.$('[data-card-title]').textContent, line: p.$('[data-card-line]').textContent };
-  },
-  // Asked again, the same answer comes (`twice`, `removed`), the copy found there again is not
-  // replaced (`cancelled`), or the question is put away (`declined`): the card's button is itself
-  // again, with the focus.
-  async anotherCopyAgain(how) {
-    const p = await page();
-    await p.open();
-    p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable_dolby_vision_5' });
-    await p.pass(1100);
-    p.api.copyRefused = how === 'twice' || how === 'declined' ? 'rate_limited' : 'removed_not_requested';
-    await p.pressText('Get another copy');
-    await settle();
-    const during = [];
-    if (how === 'cancelled') {
-      p.api.copyRefused = 'ask_first';
-      p.confirmAnswer = false;
-      p.pageState.onConfirm = () => during.push([...p.$('[data-card-actions]').children].filter((b) => !b.hidden).map((b) => [b.textContent, b.disabled]));
+  // What each end says on the card, with only the way to watch it here; a swap under way as the
+  // card opens is shown as it is and nothing is asked.
+  async anotherCopyEnds() {
+    const out = {};
+    for (const step of ['downloading', 'waiting', 'retry', 'limit', 'not_in_arr']) {
+      const p = await page();
+      p.api.copySwap = { step, reason: step === 'not_in_arr' ? 'Radarr doesn’t have this film, so mediaman can’t get another copy. Nothing changed.' : null, tried: true };
+      await p.open();
+      p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable' });
+      await p.pass(1100);
+      await settle();
+      out[step] = { title: p.$('[data-card-title]').textContent, line: p.$('[data-card-line]').textContent, labels: p.acts(),
+        posts: p.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).length };
     }
-    if (how === 'declined') p.confirmAnswer = false;
-    const again = [...p.$('[data-card-actions]').children].filter((b) => b.textContent === 'Try again')[0];
-    again.focus();
-    click(p.doc, again);
-    await settle();
-    return { acts: [...p.$('[data-card-actions]').children].filter((b) => !b.hidden).map((b) => [b.textContent, b.disabled]),
-      posts: p.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).map((c) => c.body), confirms: p.confirms.length, during,
-      focus: p.doc.activeElement.textContent };
+    return out;
   },
-  // Asking: the card holds the focus, so that a second Enter presses nothing.
-  async anotherCopyAskingFocus() {
+  // The swap of this title is done already and the play fails again: the card offers another, and the
+  // done the server still holds is not said to be the new copy.
+  async anotherCopyAgain() {
     const p = await page();
+    p.api.copySwap = { step: 'done', reason: null, tried: true };
     await p.open();
-    p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable_dolby_vision_5' });
+    p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable' });
     await p.pass(1100);
-    p.api.copyHold = [];
-    await p.pressText('Get another copy');
-    const at = p.doc.activeElement;
-    const calls = p.api.calls.length;
-    if (at && at.tagName === 'BUTTON') click(p.doc, at);
     await settle();
-    const label = [...p.$('[data-card-actions]').children].map((b) => [b.textContent, b.disabled]);
-    return { focus: at && at.hasAttribute('data-card'), pressed: p.api.calls.length - calls, label };
+    return { title: p.$('[data-card-title]').textContent, line: p.$('[data-card-line]').textContent, labels: p.acts() };
   },
-  // A press refused, and asked about: the copy plays after all, which is played again.
-  async anotherCopyToastPlays() {
-    const q = await page();
-    await q.open();
-    q.api.tvs[0].play = aPlay({ state: 'failed', error: 'unreachable' });
-    await q.pass(1100);
-    q.api.refuse = 'unplayable_dolby_vision_5';
-    await q.press('[data-card-actions] button');
-    await settle();
-    q.api.copyRefused = 'not_dolby_vision';
-    q.undos[q.undos.length - 1]();
-    await settle();
-    const said = q.toasts[q.toasts.length - 1];
-    const label = q.actionLabels[q.actionLabels.length - 1];
-    q.api.refuse = null;
-    q.api.calls.length = 0;
-    q.undos[q.undos.length - 1]();
-    await settle();
-    return { said, label, sent: q.sent() };
-  },
-  // Back while the question is open: it is put away, and nothing is asked for.
-  async anotherCopyBack() {
-    const p = await page();
-    await p.open();
-    p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable_dolby_vision_5' });
-    await p.pass(1100);
-    p.pageState.confirmHeld = true;
-    await p.pressText('Get another copy');
-    await p.step(-1);
-    await settle();
-    return { dismissed: p.pageState.dismissed || 0, open: !!p.pageState.answer,
-      asked: p.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).length };
-  },
-  // The remote closed while another copy is asked for: what came of it is a toast.
+  // The remote closed with the swap under way: nothing more is asked of the server.
   async anotherCopyClosed() {
     const p = await page();
+    p.api.copySwap = { step: 'downloading', reason: null, tried: true };
     await p.open();
     p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable_dolby_vision_5' });
     await p.pass(1100);
-    p.api.copyHold = [];
-    await p.pressText('Get another copy');
-    await p.press('[data-close]');
+    await settle();
+    await p.pressText('Watch here');
     await p.pass(400);
-    p.api.copyRefused = 'no_other_copy';
-    p.api.copyHold.splice(0).forEach((r) => r());
-    await settle();
-    return { toasts: p.toasts };
+    const gets = () => p.api.calls.filter((c) => c.method === 'GET' && c.url.startsWith('/api/watch/another-copy/')).length;
+    await p.pass(400);
+    const before = gets();
+    await p.pass(10000);
+    return { asked: gets() - before };
   },
-  // Escape on the question asked in the sheet: back to the refusal, the sheet still open.
-  async sheetQuestionEscape() {
-    const q = await page({ sheet: true, tvs: [aTv(), aTv({ id: 8, kind: 'page', name: 'Bedroom', play: null })] });
-    await q.open();
-    await q.press('#tv-remote [data-play-on]');
-    q.api.refuse = 'unplayable_dolby_vision_5';
-    await q.press('.play-on [data-key="tv-8"]');
-    await q.pass(300); await settle();
-    await q.press('.play-on [data-key="another"]');
-    const node = q.$('.play-on');
-    const e = { key: 'Escape', target: node, preventDefault() {}, stopPropagation() {} };
-    (node.listeners.keydown || []).forEach((fn) => fn(e));
-    await settle();
-    return { open: !!q.$('.play-on') && q.$('.play-on').open !== false, offered: !!q.$('.play-on [data-key="another"]'), asking: !!q.$('.play-on [data-key="yes"]'),
-      focus: q.doc.activeElement && q.doc.activeElement.getAttribute('data-key') };
-  },
-  // The sheet closed while it asks for a copy deleted already: the toast offers to try again.
-  async sheetAnotherCopyClosedRetry() {
-    const q = await page({ sheet: true, tvs: [aTv(), aTv({ id: 8, kind: 'page', name: 'Bedroom', play: null })] });
-    await q.open();
-    await q.press('#tv-remote [data-play-on]');
-    q.api.refuse = 'unplayable_dolby_vision_5';
-    await q.press('.play-on [data-key="tv-8"]');
-    await q.pass(300); await settle();
-    q.api.copyHold = [];
-    q.api.copyRefused = 'removed_not_requested';
-    await q.press('.play-on [data-key="another"]');
-    await q.press('.play-on [data-key="yes"]');
-    q.win.MM.playOn.close();
-    await q.pass(400);
-    q.api.copyHold.splice(0).forEach((r) => r());
-    await settle();
-    const label = q.actionLabels[q.actionLabels.length - 1];
-    q.api.copyHold = null;
-    q.api.copyRefused = null;
-    const before = q.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).length;
-    if (q.undos.length) q.undos[q.undos.length - 1]();
-    await settle();
-    const after = q.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/'));
-    return { label, asked: after.length - before, quiet: (after[after.length - 1] || {}).body || null, last: q.toasts[q.toasts.length - 1] };
-  },
-  // The sheet closed while it asks, and the copy is not deleted (`why`): Try again asks first.
-  async sheetAnotherCopyClosedAsks(why) {
-    const q = await page({ sheet: true, tvs: [aTv(), aTv({ id: 8, kind: 'page', name: 'Bedroom', play: null })] });
-    await q.open();
-    await q.press('#tv-remote [data-play-on]');
-    q.api.refuse = 'unplayable_dolby_vision_5';
-    await q.press('.play-on [data-key="tv-8"]');
-    await q.pass(300); await settle();
-    q.api.copyHold = [];
-    q.api.copyRefused = why;
-    await q.press('.play-on [data-key="another"]');
-    await q.press('.play-on [data-key="yes"]');
-    q.win.MM.playOn.close();
-    await q.pass(400);
-    q.api.copyHold.splice(0).forEach((r) => r());
-    await settle();
-    q.api.copyHold = null;
-    q.api.copyRefused = null;
-    const posts = () => q.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).length;
-    const before = { posts: posts(), confirms: q.confirms.length };
-    q.confirmAnswer = false;
-    q.undos[q.undos.length - 1]();
-    await settle();
-    return { asked: q.confirms.length - before.confirms, posted: posts() - before.posts };
-  },
-  // The sheet closed while it asks: what came of it is a toast.
-  async sheetAnotherCopyClosed() {
-    const q = await page({ sheet: true, tvs: [aTv(), aTv({ id: 8, kind: 'page', name: 'Bedroom', play: null })] });
-    await q.open();
-    await q.press('#tv-remote [data-play-on]');
-    q.api.refuse = 'unplayable_dolby_vision_5';
-    await q.press('.play-on [data-key="tv-8"]');
-    await q.pass(300); await settle();
-    q.api.copyHold = [];
-    await q.press('.play-on [data-key="another"]');
-    await q.press('.play-on [data-key="yes"]');
-    q.win.MM.playOn.close();
-    await q.pass(400);
-    q.api.copyHold.splice(0).forEach((r) => r());
-    await settle();
-    return { toasts: q.toasts };
-  },
-  // One asked for before that never came: the card and the sheet offer to try again.
-  async anotherCopyTried() {
-    const p = await page();
-    p.api.copyTried = true;
-    await p.open();
-    p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable_dolby_vision_5' });
-    await p.pass(1100);
-    await settle();
-    await p.pass(1100);
-    const card = p.acts();
-    const q = await page({ sheet: true, tvs: [aTv(), aTv({ id: 8, kind: 'page', name: 'Bedroom', play: null })] });
-    q.api.copyTried = true;
-    await q.open();
-    await q.press('#tv-remote [data-play-on]');
-    q.api.refuse = 'unplayable_dolby_vision_5';
-    await q.press('.play-on [data-key="tv-8"]');
-    await q.pass(300); await settle();
-    return { card, sheet: (q.$('.play-on [data-key="another"]') || { textContent: '' }).textContent };
-  },
-  // One asked for already: the card and a refused press say so, and offer nothing to delete.
-  async anotherCopyComing() {
-    const p = await page();
-    p.api.copyComing = true;
-    await p.open();
-    p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable_dolby_vision_5' });
-    await p.pass(1100);
-    await settle();
-    const card = { title: p.$('[data-card-title]').textContent, labels: p.acts() };
-    const q = await page();
-    q.api.copyComing = true;
-    await q.open();
-    q.api.tvs[0].play = aPlay({ state: 'failed', error: 'unreachable' });
-    await q.pass(1100);
-    q.api.refuse = 'unplayable_dolby_vision_5';
-    await q.press('[data-card-actions] button');
-    await settle();
-    return { card, toasts: q.toasts, actions: q.undos.length };
-  },
-  // A press the TV refused for a Dolby Vision 5 picture: a short toast whose Fix… asks first.
+  // A press the TV refused for a file that cannot play: a toast offers the swap, one press on it
+  // starts it, and what it came to is a toast.
   async anotherCopyToast() {
     const q = await page();
     await q.open();
@@ -1884,13 +1724,13 @@ const scenarios = {
     await q.press('[data-card-actions] button');
     await settle();
     const refused = q.toasts.slice();
-    q.api.copyRefused = 'removed_not_requested';
+    const label = q.actionLabels[q.actionLabels.length - 1];
     q.undos[q.undos.length - 1]();
     await settle();
-    return { refused, label: q.actionLabels[0], confirms: q.confirms.length,
-      afterKind: q.toastKinds[q.toastKinds.length - 1], afterAction: q.actionLabels.length > 1 ? q.actionLabels[q.actionLabels.length - 1] : null,
-      asked: q.api.calls.filter((c) => c.url.startsWith('/api/watch/another-copy/') && c.method === 'POST').length,
-      after: q.toasts.slice(refused.length) };
+    q.api.copySwap = { step: 'limit', reason: null, tried: true };
+    await q.pass(3100);
+    return { refused, label, after: q.toasts.slice(refused.length),
+      posts: q.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).length };
   },
   // The sheet from the remote, laid over the foot of its card, beside the same sheet opened by
   // another page's button with a host of its own.
@@ -1963,79 +1803,6 @@ const scenarios = {
       out[error] = p.$('.play-on').textContent;
     }
     return out;
-  },
-  // Another copy pressed twice while the first is unanswered, then an answer that never came, on
-  // the card and in the sheet.
-  async anotherCopyHeld() {
-    const p = await page();
-    await p.open();
-    p.api.tvs[0].play = aPlay({ state: 'failed', error: 'unplayable_dolby_vision_5' });
-    await p.pass(1100);
-    const asked = () => p.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).length;
-    const btn = () => [...p.$('[data-card-actions]').children].find((b) => /copy|Asking/.test(b.textContent));
-    p.api.copyHold = [];
-    await p.pressText('Get another copy');
-    const held = [btn().textContent, btn().disabled];
-    btn().disabled = false;
-    await p.pressText('Asking…');
-    const card = { asked: asked(), held };
-    p.api.copyRefused = 'network_error';
-    p.api.copyHold.splice(0).forEach((r) => r());
-    await settle();
-    Object.assign(card, { title: p.$('[data-card-title]').textContent, line: p.$('[data-card-line]').textContent, labels: p.acts(), toasts: p.toasts.length });
-    return card;
-  },
-  async sheetAnotherCopyHeld() {
-    const q = await page({ sheet: true, tvs: [aTv(), aTv({ id: 8, kind: 'page', name: 'Bedroom', play: null })] });
-    await q.open();
-    await q.press('#tv-remote [data-play-on]');
-    q.api.refuse = 'unplayable_dolby_vision_5';
-    await q.press('.play-on [data-key="tv-8"]');
-    await q.pass(300); await settle();
-    q.api.copyHold = [];
-    await q.press('.play-on [data-key="another"]');
-    await q.press('.play-on [data-key="yes"]');
-    const b = q.$('.play-on [data-key="another"]');
-    const held = [b.textContent, b.disabled];
-    b.disabled = false;
-    await q.press('.play-on [data-key="another"]');
-    const sheet = { asked: q.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).length, held };
-    q.api.copyRefused = 'network_error';
-    q.api.copyHold.splice(0).forEach((r) => r());
-    await settle();
-    sheet.said = q.$('.play-on').textContent;
-    return sheet;
-  },
-  // The sheet: a TV that refused a file whose Dolby Vision 5 picture cannot play, and another copy
-  // asked for from there; or one asked for already.
-  async sheetAnotherCopy(coming) {
-    const p = await page({ sheet: true, tvs: [aTv(), aTv({ id: 8, kind: 'page', name: 'Bedroom', play: null })] });
-    p.api.copyComing = coming === 'coming';
-    await p.open();
-    await p.press('#tv-remote [data-play-on]');
-    p.api.refuse = 'unplayable_dolby_vision_5';
-    await p.press('.play-on [data-key="tv-8"]');
-    await p.pass(300); await settle();
-    const offered = !!p.$('.play-on [data-key="another"]');
-    const refused = p.$('.play-on').textContent;
-    let question = null;
-    if (offered) {
-      await p.press('.play-on [data-key="another"]');
-      question = { text: p.$('.play-on__say').textContent, focus: p.doc.activeElement && p.doc.activeElement.getAttribute('data-key') };
-      await p.press('.play-on [data-key="no"]');
-      question.asked = p.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).length;
-      await p.press('.play-on [data-key="another"]');
-      await p.press('.play-on [data-key="yes"]');
-    }
-    await settle();
-    return {
-      offered,
-      refused,
-      question,
-      asked: p.api.calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/watch/another-copy/')).map((c) => c.url),
-      said: p.$('.play-on').textContent,
-      downloads: !!p.$('.play-on [data-key="downloads"]'),
-    };
   },
   async midway() {
     const p = await page();
@@ -3157,6 +2924,8 @@ scenarios.qualities = async () => ({
   converted: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: 'original', copied: null }) })] }),
   tooBig: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: 'original', copied: null, original_why: 'too_big_to_level' }) })] }),
   cast: await qualityRows({ tvs: [], cast: { now: aCast({ quality: 'auto' }) } }),
+  // The server converted it and says why this TV cannot show the picture as it is.
+  cannotShow: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: 'best', copied: null, original_why: 'dolby_vision' }) })] }),
 });
 
 /* The address each picture on the remote is asked at: the playing episode's and the next one's. */

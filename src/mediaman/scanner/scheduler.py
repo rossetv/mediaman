@@ -55,6 +55,8 @@ _scheduler_connections_lock = threading.Lock()
 _DEFAULT_MISFIRE_GRACE_SECONDS = 3600
 # How soon after a start the hourly searches and import mends first run.
 _FIRST_SEARCHES_AFTER = timedelta(minutes=2)
+# How soon after a start the daily look at swaps first runs.
+_FIRST_SWAP_LOOK_AFTER = timedelta(hours=1)
 
 
 def _track_connection(conn: sqlite3.Connection) -> sqlite3.Connection:
@@ -226,6 +228,7 @@ def _register_maintenance_jobs(
     from mediaman.services.arr.completion import cleanup_recent_downloads
     from mediaman.services.arr.search_trigger import trigger_pending_searches
     from mediaman.services.arr.self_care import look_after_arrs
+    from mediaman.services.arr.swap import look_again
     from mediaman.services.plex_link.sync import read_plays
     from mediaman.services.watch_catalog import fill_title_meta
 
@@ -313,6 +316,17 @@ def _register_maintenance_jobs(
         misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
         # Soon after a start too: a server restarted more often than daily would never reap.
         next_run_time=datetime.now(UTC) + _FIRST_SEARCHES_AFTER,
+    )
+    # Swaps that found no copy, or could not finish, are carried on daily under the press given.
+    scheduler.add_job(
+        lambda: look_again(_open_db_for_job(), secret_key),
+        IntervalTrigger(hours=24),
+        id="title_swaps_daily",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
+        next_run_time=datetime.now(UTC) + _FIRST_SWAP_LOOK_AFTER,
     )
 
 
