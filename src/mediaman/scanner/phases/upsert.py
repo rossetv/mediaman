@@ -29,10 +29,10 @@ from mediaman.crypto import generate_keep_token
 from mediaman.crypto.tokens import keep_token_expiry
 from mediaman.scanner import repository
 from mediaman.scanner.arr_dates import ArrDateCache
+from mediaman.scanner.arr_link import movie_link, season_link
 from mediaman.scanner.fetch import PlexItemFetch
 from mediaman.scanner.repository._protection import fetch_replaced_keep
 from mediaman.scanner.repository.rekeyed import mark_listed_copies
-from mediaman.services.arr.match import index_match_movie, index_match_season
 
 logger = logging.getLogger(__name__)
 
@@ -53,9 +53,10 @@ def upsert_item(
     the key it replaces. The last watch of that key is carried over too.
 
     Delegates to repository.upsert_media_item and
-    repository.update_last_watched.  The Radarr/Sonarr id is matched from
+    repository.update_last_watched.  The Radarr/Sonarr id is linked from
     *arr_cache*'s index, which the caller loads before opening a write
-    transaction; when that arr's list was not loaded the stored id is kept.
+    transaction, by the rule the library sync links by; when that arr's list
+    was not loaded the stored id is kept.
 
     Args:
         conn: Open SQLite connection.
@@ -69,27 +70,30 @@ def upsert_item(
     if not isinstance(file_path, str):
         file_path = ""
     arr_date = arr_cache.get(file_path)
+    media_id = item["plex_rating_key"]
     radarr_id = sonarr_id = None
     set_radarr_id = set_sonarr_id = False
     if media_type == "movie":
         set_radarr_id = arr_cache.radarr_loaded
         tmdb_id = item.get("tmdb_id")
         if set_radarr_id and isinstance(tmdb_id, int):
-            radarr_id = index_match_movie(
-                arr_cache.index, tmdb_id=tmdb_id, plex_file_path=file_path
+            radarr_id = movie_link(
+                conn, arr_cache.index, row_id=media_id, tmdb_id=tmdb_id, file_path=file_path
             )
     else:
         set_sonarr_id = arr_cache.sonarr_loaded
         tvdb_id = item.get("tvdb_id")
         season_number = item.get("season_number")
         if set_sonarr_id and isinstance(tvdb_id, int) and isinstance(season_number, int):
-            sonarr_id = index_match_season(
+            sonarr_id = season_link(
+                conn,
                 arr_cache.index,
+                row_id=media_id,
+                library_id=fetch.library_id,
                 tvdb_id=tvdb_id,
                 season_number=season_number,
-                plex_file_path=file_path,
+                file_path=file_path,
             )
-    media_id = item["plex_rating_key"]
     season = item.get("season_number")
     keeps = repository.take_pruned_keeps(conn, media_id, file_path, season) or fetch_replaced_keep(
         conn, media_id, file_path, season, listed

@@ -45,10 +45,32 @@ def test_enter_in_the_name_field_names_the_tv_and_plays_on_it() -> None:
     ]
 
 
+def test_a_refusal_of_a_title_whose_swap_is_done_offers_another_copy_not_the_old_one() -> None:
+    out = _run("swapAgain")
+    assert out["said"]["buttons"] == ["Get another copy"] and out["posts"] == 0
+
+
+def test_no_swap_is_offered_before_the_server_has_said_the_title_can_be_swapped() -> None:
+    out = _run("swapBeforeAnswer")
+    assert out["waiting"]["buttons"] == []
+    assert "Get another copy" not in out["waiting"]["text"]
+    assert "This can’t be swapped" in out["answered"]["text"]
+    assert out["answered"]["buttons"] == []
+
+
 def test_a_way_with_no_player_asks_for_its_stream_while_the_titles_page_is_read() -> None:
     out = _run("alone")
     assert out["comes"] == {"asked": ["/api/cast/stream"], "stopped": 0}
     assert out["never"] == {"asked": ["/api/cast/stream"], "stopped": 1}
+
+
+def test_a_tv_refused_a_file_that_cannot_play_offers_the_swap_and_one_press_starts_it() -> None:
+    out = _run("swap")
+    assert out["offered"]["buttons"] == ["Get another copy"]
+    assert "Dolby Vision picture can’t play on" in out["offered"]["text"]
+    # One request, no question first; the steps are said where the refusal was.
+    assert out["posts"] == ["/api/watch/another-copy/9001"]
+    assert "Getting another copy" in out["pressed"]["text"] and out["pressed"]["buttons"] == []
 
 
 def test_a_chromecast_started_with_no_player_takes_text_subtitles_as_tracks_and_airplay_not() -> (

@@ -9,6 +9,7 @@ shape.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from typing import cast
 
 from mediaman.services.arr import _library_hold
@@ -162,3 +163,22 @@ class _RadarrMixin:
             logger.debug("get_movie_by_tmdb: no match for tmdb_id=%s", tmdb_id)
             return None
         return cast(RadarrMovie, data[0])
+
+    def add_movie_tag(self, movie_id: int, tag_id: int) -> None:
+        """Add a tag to a movie, leaving all else on it as it is; one it has is no change."""
+        self._require_movie("add_movie_tag")  # type: ignore[attr-defined]
+        self._add_tag(  # type: ignore[attr-defined]
+            read=lambda: self.get_movie_by_id(movie_id),
+            put_url=f"/api/v3/movie/{movie_id}",
+            tag_id=tag_id,
+            what=f"Radarr movie {movie_id}",
+        )
+
+    def refuse_terms_for_movie_tag(
+        self, tag_id: int, terms: Sequence[str], retired: Sequence[str] = ()
+    ) -> None:
+        """Make Radarr refuse releases named with any of *terms* for what carries the tag, in a
+        release profile of its own for the tag, and no longer with *retired*; run again it
+        changes only what is missing or retired."""
+        self._require_movie("refuse_terms_for_movie_tag")  # type: ignore[attr-defined]
+        self._refuse_terms_for_tag(tag_id, terms, retired)  # type: ignore[attr-defined]

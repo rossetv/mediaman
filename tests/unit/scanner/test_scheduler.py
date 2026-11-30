@@ -525,3 +525,29 @@ def test_the_search_throttle_reaper_first_runs_minutes_after_a_start_not_a_day(m
         if c.kwargs.get("id") == "reconcile_stranded_throttle"
     ]
     assert call.kwargs["next_run_time"] - datetime.now(UTC) <= timedelta(minutes=3)
+
+
+@patch("apscheduler.schedulers.background.BackgroundScheduler")
+def test_swaps_are_looked_at_again_daily_from_an_hour_after_a_start(mock_cls, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from mediaman.services.arr import swap
+
+    mock_instance = MagicMock()
+    mock_cls.return_value = mock_instance
+    job_conn = MagicMock()
+    looks = []
+    monkeypatch.setattr(_sched_module, "_open_db_for_job", lambda: job_conn)
+    monkeypatch.setattr(swap, "look_again", lambda conn, key: looks.append((conn, key)))
+
+    start_scheduler(scan_fn=lambda: None, secret_key="the-key")
+
+    (job,) = [
+        c for c in mock_instance.add_job.call_args_list if c.kwargs.get("id") == "title_swaps_daily"
+    ]
+    assert job.args[1].interval == timedelta(hours=24)
+    first = job.kwargs["next_run_time"] - datetime.now(UTC)
+    assert timedelta(minutes=59) < first <= timedelta(hours=1)
+    assert job.kwargs["max_instances"] == 1 and job.kwargs["coalesce"] is True
+    job.args[0]()
+    assert looks == [(job_conn, "the-key")]
