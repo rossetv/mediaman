@@ -14,7 +14,7 @@ releases named Dolby Vision for it, and Plex is asked to scan the folder.
 Each title's swap is kept in ``title_swaps`` step by step, so that leaving the page, a restart
 and the daily look carry it on. A swap that found no copy, or found one but could not finish,
 is looked at again daily under the press already given, one title at a time, until it is done,
-the title has had the most replacements.
+the title has had the most replacements, a different copy is in place or the title is gone.
 """
 
 from __future__ import annotations
@@ -34,6 +34,7 @@ from pathlib import PurePosixPath
 from typing import Any, Literal
 
 import requests
+from plexapi.exceptions import NotFound
 
 from mediaman.core.audit import log_audit
 from mediaman.core.time import now_utc, parse_iso_utc
@@ -110,6 +111,9 @@ _LOST = (
     "{service} couldn’t put the new copy in place, and the old copy couldn’t be put back, so"
     " this title has no file now. mediaman tries again every day."
 )
+# Where a swap ends with nothing swapped.
+_REMOVED = "This title was removed from the library, so mediaman stopped getting another copy."
+_CHANGED = "A different copy is in place now, so mediaman left it as it is."
 
 
 def _service_name(service: str) -> str:
@@ -163,11 +167,12 @@ class Swap:
     updated_at: str = ""
     old_size: int | None = None
     sent: Literal["grab", "import", "lost"] | None = None
+    mark_pending: bool = False
 
 
 # A swap with what ``title_swap_marks`` keeps beside it.
 _SELECT = (
-    "SELECT s.*, m.old_size, m.sent"
+    "SELECT s.*, m.old_size, m.sent, COALESCE(m.mark_pending, 0) AS mark_pending"
     " FROM title_swaps s LEFT JOIN title_swap_marks m ON m.rating_key = s.rating_key"
 )
 
@@ -204,6 +209,7 @@ def _from_row(row: sqlite3.Row) -> Swap:
         updated_at=row["updated_at"],
         old_size=row["old_size"],
         sent=row["sent"],
+        mark_pending=bool(row["mark_pending"]),
     )
 
 
@@ -239,10 +245,11 @@ def _save(conn: sqlite3.Connection, swap: Swap, **changes: Any) -> Swap:
             ),
         )
         conn.execute(
-            "INSERT INTO title_swap_marks (rating_key, old_size, sent) VALUES (?, ?, ?)"
-            " ON CONFLICT(rating_key) DO UPDATE SET old_size = excluded.old_size,"
-            " sent = excluded.sent",
-            (after.rating_key, after.old_size, after.sent),
+            "INSERT INTO title_swap_marks (rating_key, old_size, sent, mark_pending)"
+            " VALUES (?, ?, ?, ?) ON CONFLICT(rating_key) DO UPDATE SET"
+            " old_size = excluded.old_size, sent = excluded.sent,"
+            " mark_pending = excluded.mark_pending",
+            (after.rating_key, after.old_size, after.sent, int(after.mark_pending)),
         )
     return after
 
@@ -460,20 +467,30 @@ def _file(client: ArrClient, swap: Swap) -> _File | None:
     return _File(file_id, path, scene, held, _file_id(record.get("size")))
 
 
-def _plex_file(conn: sqlite3.Connection, secret_key: str, rating_key: str) -> _File | None:
-    """The file Plex plays for the item, by the path mediaman's own disk has it at, as every
-    deletion names a file; None where Plex could not say."""
-    plex = build_plex_from_db(conn, secret_key)
-    if plex is None:
-        return None
+class _NotInPlex(Exception):
+    """Plex no longer has the item."""
+
+
+def _plays(plex: Any, rating_key: str) -> _File | None:
+    """The file *plex* plays for the item, by the path mediaman's own disk has it at, as every
+    deletion names a file; None where Plex could not say. Raises ``_NotInPlex`` where Plex no
+    longer has the item."""
     try:
-        item = plex.server.fetchItem(int(rating_key))  # type: ignore[no-untyped-call]  # rationale: plexapi has no stubs
+        item = plex.server.fetchItem(int(rating_key))
         part = item.media[0].parts[0]
+    except NotFound as exc:
+        raise _NotInPlex(rating_key) from exc
     except Exception:  # rationale: plexapi raises its own errors and the network's; looked at again
         logger.warning("swap: Plex could not say which file %s plays", rating_key, exc_info=True)
         return None
     path = _text(getattr(part, "file", None))
     return _File(0, path, None, size=_file_id(getattr(part, "size", None))) if path else None
+
+
+def _plex_file(conn: sqlite3.Connection, secret_key: str, rating_key: str) -> _File | None:
+    """The file Plex plays for the item, as ``_plays`` gives it; None where Plex is not set up."""
+    plex = build_plex_from_db(conn, secret_key)
+    return None if plex is None else _plays(plex, rating_key)
 
 
 def _same_file(arr: _File, plex: _File) -> bool:
@@ -574,18 +591,28 @@ def _look(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: s
     have room for the copy, and a safety link to the old file is made first, as the service may
     take the copy in itself. The service's file must be the one Plex plays: a press on a copy the
     service does not manage replaces nothing. A title the swap took the file of gets it back
-    first."""
+    first; one whose file is gone otherwise, or that Plex no longer has, is left as it is, as is
+    one whose file is not the one first seen."""
     service = _service_name(swap.service)
     try:
         file = _file(client, swap)
         if file is None and _may_have_taken(swap):
             return _lost(conn, client, swap)
         plays = None
-        if file is not None:
-            plays = _plex_file(conn, secret_key, swap.rating_key)
-            if plays is None:
+        # A title the swap took the file of and could not give it back gets a copy.
+        if file is not None or swap.sent != "lost":
+            try:
+                plays = _plex_file(conn, secret_key, swap.rating_key)
+            except _NotInPlex:
+                return _ended(conn, swap, "not_in_arr", _REMOVED)
+            if file is None:
+                if swap.old_file_id is not None:
+                    return _ended(conn, swap, "not_in_arr", _REMOVED)
+            elif plays is None:
                 return _retry(conn, swap, _UNREACHABLE.format(service="Plex"))
-            if not _same_file(file, plays):
+            elif swap.old_file_id is not None and not _is_old(file, swap):
+                return _ended(conn, swap, "done", _CHANGED)
+            elif not _same_file(file, plays):
                 logger.warning(
                     "swap: %s's file %s is not the one Plex plays for %s, %s",
                     service,
@@ -656,6 +683,23 @@ def _look(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: s
 def _may_have_taken(swap: Swap) -> bool:
     """Whether the swap sent what may have taken the title's file away, not yet found gone."""
     return swap.sent in ("grab", "import") or (swap.sent is None and swap.safety_link is not None)
+
+
+def _ended(conn: sqlite3.Connection, swap: Swap, step: Step, reason: str) -> Swap:
+    """The swap over with nothing swapped, and not counted: the title is gone, or a different
+    copy is in place. The title has a file, or none to put back: the link is let go."""
+    _let_go(swap.safety_link)
+    return _save(
+        conn,
+        swap,
+        step=step,
+        reason=reason,
+        release=None,
+        download_id=None,
+        command_id=None,
+        safety_link=None,
+        sent=None,
+    )
 
 
 def _ours(entry: Mapping[str, Any], swap: Swap) -> bool:
@@ -1091,17 +1135,24 @@ def _plex_folder(swap: Swap, file: _File) -> str | None:
     return old if old and posixpath.basename(old) == posixpath.basename(theirs) else theirs
 
 
+def _marked(client: ArrClient, swap: Swap) -> bool:
+    """Mark the title to refuse Dolby Vision; whether the service took the mark."""
+    try:
+        _refuse_dolby_vision(client, swap)
+    except _ARR_FAILURES:
+        logger.warning("swap: the title was not marked to refuse Dolby Vision", exc_info=True)
+        return False
+    return True
+
+
 def _finish(
     conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: str, file: _File
 ) -> Swap:
-    """The new file is in: the title is marked where its Dolby Vision could not play, Plex scans
-    its folder and the replacement is counted."""
+    """The new file is in: the title is marked where its Dolby Vision could not play, the mark
+    left pending for the daily look where the service did not take it, and Plex scans its
+    folder; the replacement is counted."""
     _let_go(swap.safety_link)
-    if swap.dolby_vision:
-        try:
-            _refuse_dolby_vision(client, swap)
-        except _ARR_FAILURES:
-            logger.warning("swap: the title was not marked to refuse Dolby Vision", exc_info=True)
+    pending = not _marked(client, swap) if swap.dolby_vision else swap.mark_pending
     folder = _plex_folder(swap, file)
     if folder:
         _scan(conn, secret_key, swap.section_id, folder)
@@ -1121,6 +1172,7 @@ def _finish(
         safety_link=None,
         command_id=None,
         sent=None,
+        mark_pending=pending,
     )
 
 
@@ -1129,15 +1181,26 @@ def _client(conn: sqlite3.Connection, secret_key: str, service: str) -> ArrClien
 
 
 def run(conn: sqlite3.Connection, secret_key: str, rating_key: str) -> None:
-    """Carry the title's swap on as far as it goes now: from a look again, or from where it is."""
+    """Carry the title's swap on as far as it goes now: from a look again, or from where it is;
+    and mark the title where its mark is pending."""
     swap = load(conn, rating_key)
-    if swap is None or swap.step in ("done", "limit", "not_in_arr"):
+    if swap is None:
         return
-    if _stop(conn, swap) is not None:
+    over = swap.step in ("done", "limit", "not_in_arr")
+    if over and not swap.mark_pending:
+        return
+    if not over and _stop(conn, swap) is not None:
         return
     client = _client(conn, secret_key, swap.service)
     if client is None:
-        _save(conn, swap, step="not_in_arr", reason=not_in_arr_reason(swap.service, set_up=False))
+        if not over:
+            _save(
+                conn, swap, step="not_in_arr", reason=not_in_arr_reason(swap.service, set_up=False)
+            )
+        return
+    if swap.mark_pending and _marked(client, swap):
+        swap = _save(conn, swap, mark_pending=False)
+    if over:
         return
     if swap.step in AGAIN:
         # A copy down that could not be put in place is tried again; else another is looked for.
@@ -1270,14 +1333,17 @@ def _settle_spare(
 
 def look_again(conn: sqlite3.Connection, secret_key: str) -> None:
     """The daily look: carry on, one title at a time, each swap that found no copy or could not
-    finish, under the press already given, and each one under way that nothing carries on since
-    a restart. The safety links no swap holds are settled first, while no swap runs that may be
-    making one."""
+    finish, under the press already given, each one under way that nothing carries on since a
+    restart, and each done one whose title is still to be marked. The safety links no swap holds
+    are settled first, while no swap runs that may be making one."""
     with _running_lock:
         if not _running:
             _let_go_of_spare_links(conn)
     rows = conn.execute(
-        "SELECT rating_key FROM title_swaps WHERE step IN (?, ?, ?, ?, ?)", (*AGAIN, *UNDER_WAY)
+        "SELECT s.rating_key FROM title_swaps s"
+        " LEFT JOIN title_swap_marks m ON m.rating_key = s.rating_key"
+        " WHERE s.step IN (?, ?, ?, ?, ?) OR m.mark_pending = 1",
+        (*AGAIN, *UNDER_WAY),
     ).fetchall()
     for row in rows:
         if _claim(row["rating_key"]):

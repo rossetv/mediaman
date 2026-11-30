@@ -10,6 +10,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import requests
+from plexapi.exceptions import NotFound
 
 from mediaman.services.arr import swap
 from mediaman.services.infra import SafeHTTPError
@@ -138,6 +140,7 @@ class FakePlex:
 
     def __init__(self, files: dict | None = None) -> None:
         self.files = files or {}
+        self.gone: set[str] = set()
         self.scanned: list[tuple[int, str]] = []
         section = lambda n: SimpleNamespace(  # noqa: E731
             update=lambda path: self.scanned.append((n, path))
@@ -147,6 +150,8 @@ class FakePlex:
         )
 
     def _item(self, key):
+        if str(key) in self.gone:
+            raise NotFound(f"no item {key}")
         path = Path(self.files[str(key)]())
         part = SimpleNamespace(file=str(path), size=path.stat().st_size if path.exists() else None)
         return SimpleNamespace(media=[SimpleNamespace(parts=[part])])
@@ -717,7 +722,67 @@ def test_the_old_copy_is_not_said_to_be_there_once_radarr_took_it_away(conn, rad
     assert after.step == "retry" and "still there" not in after.reason
 
 
+def test_a_mark_radarr_did_not_take_is_tried_again_on_the_daily_look(conn, radarr):
+    tag = radarr.add_movie_tag
+
+    def down(movie_id, tag_id):
+        raise requests.ConnectionError("Radarr is down")
+
+    radarr.add_movie_tag = down
+    assert _swapped(conn).step == "done"
+    radarr.add_movie_tag = tag
+
+    swap.look_again(conn, "secret")
+
+    assert ("tag", 55, 3) in radarr.done and any(d[0] == "refuse" for d in radarr.done)
+    assert [d[0] for d in radarr.done].count("search") == 1
+    assert not swap.load(conn, "401").mark_pending
+
+
 # ── What the daily look leaves alone ──
+
+
+def test_the_daily_look_does_not_fetch_again_a_film_whose_file_was_deleted(conn, radarr):
+    radarr.releases = []
+    assert _swapped(conn).step == "waiting"
+    radarr.old.unlink()
+    radarr.file = None
+    radarr.releases = [_release("hdr", "Film.2160p.HDR10")]
+
+    swap.run(conn, "secret", "401")
+
+    after = swap.load(conn, "401")
+    assert after.step == "not_in_arr" and "removed" in after.reason
+    assert not any(d[0] == "grab" for d in radarr.done)
+
+
+def test_the_daily_look_does_not_fetch_again_a_film_plex_no_longer_has(conn, radarr, plex):
+    radarr.releases = []
+    assert _swapped(conn).step == "waiting"
+    plex.gone.add("401")
+    radarr.releases = [_release("hdr", "Film.2160p.HDR10")]
+
+    swap.run(conn, "secret", "401")
+
+    after = swap.load(conn, "401")
+    assert after.step == "not_in_arr" and "removed" in after.reason
+    assert not any(d[0] == "grab" for d in radarr.done)
+
+
+def test_a_film_whose_file_changed_since_the_press_is_left_with_it_and_not_counted(conn, radarr):
+    radarr.releases = []
+    assert _swapped(conn).step == "waiting"
+    other = radarr.folder / "Film.Remux.mkv"
+    other.write_bytes(b"a picture someone else put in")
+    radarr.file = {"id": 900, "path": str(other), "size": other.stat().st_size}
+    radarr.releases = [_release("hdr", "Film.2160p.HDR10")]
+
+    swap.run(conn, "secret", "401")
+
+    after = swap.load(conn, "401")
+    assert after.step == "done" and after.done_count == 0
+    assert "different copy" in after.reason
+    assert not any(d[0] == "grab" for d in radarr.done)
 
 
 def test_the_daily_look_carries_swaps_on_one_at_a_time_in_its_own_thread(conn, monkeypatch):
