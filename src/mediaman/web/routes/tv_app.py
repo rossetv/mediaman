@@ -88,10 +88,10 @@ _TMDB_PICTURE = re.compile(
 )
 _TMDB_PATH = re.compile(r"/([A-Za-z0-9_-]{1,64}\.(?:jpg|jpeg|png|webp))")
 _TMDB_WIDTHS = (185, 342, 500, 780, 1280)
-# The width Plex sizes a picture to where its address names none: a poster is drawn at most 260 px
+# The least width Plex sizes a picture to: a poster is drawn at most 260 px
 # wide on the TV's 1920 px screen, and an episode's still (thumb_url) on a card 420 px wide.
-_PLEX_POSTER_WIDTH = "300"
-_PLEX_STILL_WIDTH = "600"
+_PLEX_POSTER_WIDTH = 300
+_PLEX_STILL_WIDTH = 600
 #: Keys whose value is a picture: one this TV cannot be given an address for is left out.
 _PICTURE_KEYS = frozenset(
     {
@@ -179,9 +179,10 @@ def _picture(
         address = tv_viewer.img_url(request, held, kind, plex.group(1))
         if kind == "plex-art":
             return address
-        width = query.get("w", [""])[0]
-        if not width.isdigit():
-            width = _PLEX_STILL_WIDTH if still else _PLEX_POSTER_WIDTH
+        asked = query.get("w", [""])[0]
+        least = _PLEX_STILL_WIDTH if still else _PLEX_POSTER_WIDTH
+        # The web page's narrower width would blur on the TV's wider cards.
+        width = max(int(asked), least) if asked.isdigit() else least
         return f"{address}&w={width}"
     if (tmdb := _TMDB_PICTURE.fullmatch(value)) is not None:
         return tv_viewer.img_url(request, held, _tmdb_kind(tmdb.group(1)), tmdb.group(2))
