@@ -419,7 +419,7 @@ def test_once_rated_the_other_names_keep_5_to_1_on_the_card_over_a_white_frame()
 
 
 def test_the_chosen_thumb_s_see_through_wash_has_a_floor_on_the_card() -> None:
-    assert style(".player-rate .rate__hl", PLAYER)["box-shadow"] == "var(--g-chip-floor)"
+    assert style(".player-rate .rate__hl", PLAYER)["background-image"] == "var(--g-chip-floor)"
 
 
 def test_the_bar_the_card_grew_out_of_is_out_of_sight_yet_can_take_the_focus_back() -> None:

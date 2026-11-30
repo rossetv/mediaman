@@ -70,7 +70,10 @@ def test_a_page_with_only_something_to_say_has_a_fingers_button_and_fits_a_phone
 
     assert re.search(r"\.share-note \.btn \{[^}]*min-height: 46px", css)
     sideways = re.search(
-        r"@media \(max-height: 500px\) and \(orientation: landscape\) \{(.*?)\n\}", css, re.S
+        r"@media \(max-height: 500px\) and \(orientation: landscape\) and \(min-aspect-ratio: 4 / 3\) "
+        r"\{(.*?)\n\}",
+        css,
+        re.S,
     )
     assert sideways and re.search(r"\.share-note \.login-card \{ padding: 18px", sideways[1])
 
@@ -153,4 +156,7 @@ def test_a_phone_held_sideways_gives_the_buttons_the_width_of_the_text_and_the_p
     spans = _queries_of(
         _css("_share.css"), ".share-page .watch-banner .share-act", "grid-column: 1 / -1"
     )
-    assert any("orientation: landscape" in query for query in spans)
+    sideways = [query for query in spans if "orientation: landscape" in query]
+    assert sideways
+    # A near-square window is a phone held upright, as on the sign-in page and Watch.
+    assert all("min-aspect-ratio: 4 / 3" in query for query in sideways), sideways

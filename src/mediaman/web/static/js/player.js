@@ -2998,6 +2998,7 @@
     var keep = q('[data-keep]');
     if (!keep || !leaving) return;
     var keepId = leaving.keep_id;
+    var keepTitle = item.title && leaving.season != null ? item.title + ', Season ' + leaving.season : item.title;
     var keeping = false;
     var keepTrigger = keep.querySelector('[data-menu-trigger]');
     var undoing = false;
@@ -3017,7 +3018,7 @@
         /* The next episode may have taken over, and the pill gone with this one. */
         if (moveFocus) (root.contains(keepTrigger) ? keepTrigger : els.play).focus();
         undoing = false;
-        if (window.UIFeedback) window.UIFeedback.toast('Keep undone.', { variant: 'info' });
+        if (window.UIFeedback) window.UIFeedback.toast('Keep undone' + (keepTitle ? ' for ' + keepTitle : '') + '.', { variant: 'info' });
       }).catch(function (err) {
         undoing = false;
         var msg = MM.api.messageOf(err, 'Could not undo. It stays kept for ' + days + ' days.');

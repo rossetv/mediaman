@@ -42,12 +42,12 @@ def _item(key: str, gone: set[str]) -> PlexItem:
     return PlexItem("movie", key, "Film", "", 2020, 6000, library, None, False, media=media)
 
 
-def _release(guid: str, title: str, episodes: tuple[int, ...] = ()) -> dict:
+def _release(guid: str, title: str, episodes: tuple[int, ...] = (), height: int = 2160) -> dict:
     return {
         "guid": guid,
         "indexerId": 4,
         "title": title,
-        "quality": {"quality": {"name": "WEBDL-2160p", "resolution": 2160}},
+        "quality": {"quality": {"name": f"WEBDL-{height}p", "resolution": height}},
         "rejected": False,
         "downloadAllowed": True,
         "mappedEpisodeInfo": [{"id": e} for e in episodes],
@@ -62,6 +62,7 @@ class FakeArr:
         # What was changed in the service, in order.
         self.done: list[tuple] = []
         self.has_file = True
+        self.queue_fails: Exception | None = None
         # The file's dynamic range as the service read it.
         self.range = "DV"
         self.file_id = 801
@@ -120,6 +121,8 @@ class FakeArr:
         self.done.append(("grab", guid))
 
     def get_queue(self):
+        if self.queue_fails:
+            raise self.queue_fails
         return self.queue
 
 
@@ -301,6 +304,32 @@ def test_a_copy_the_service_is_downloading_already_is_not_asked_for_again(alice,
 
     assert _ask(alice).json()["error"] == "already_asked"
     assert arr.searched == [] and arr.done == []
+
+
+def test_where_the_queue_cannot_be_read_nothing_is_removed_or_grabbed(alice, arr, conn):
+    arr.queue.append({"movieId": 55, "trackedDownloadState": "downloading"})
+    arr.queue_fails = SafeHTTPError(503, "down", "http://radarr.test/api/v3/queue")
+
+    resp = _ask(alice)
+
+    assert resp.status_code == 502
+    assert resp.json()["error"] == "unreachable"
+    assert arr.done == [] and _said(conn, "401") == []
+
+
+def test_a_standard_definition_file_is_replaced_at_its_own_height(alice, arr, monkeypatch):
+    sd = PlexMedia(part_id="601", resolution="sd", dovi_profile=5)
+    monkeypatch.setattr(
+        PlexWatch,
+        "get_item",
+        lambda self, key, marks=False: PlexItem(
+            "movie", key, "Film", "", 2020, 6000, "1", None, False, media=sd
+        ),
+    )
+    arr.releases = [_release("remux", "Film.2160p.Remux"), _release("sd", "Film.480p", height=480)]
+
+    assert _ask(alice).status_code == 200
+    assert arr.done == [("delete", 801), ("grab", "sd")]
 
 
 def test_where_every_copy_has_dolby_vision_nothing_is_removed_grabbed_or_recorded(alice, arr, conn):
