@@ -321,6 +321,35 @@ scenarios.wideFirst = async () => {
   return { at, errors: t.errors };
 };
 
+// The seasons dialog: chips wrapping onto two lines, Ask and Cancel under them. Up from each.
+const CHIPS = `TV.screen.add('chips', { draw: function (el) {
+  [[['s1', 96, 0], ['s2', 216, 0], ['s3', 336, 0], ['s4', 456, 0], ['s5', 96, 100], ['s6', 216, 100]],
+    [['ask', 140, 200, 300], ['cancel', 450, 200, 100]]].forEach(function (items) {
+    var r = document.createElement('div');
+    el.appendChild(r);
+    TV.focus.row(r, { column: true });
+    items.forEach(function (it) {
+      var b = document.createElement('button');
+      b.setAttribute('data-f', '');
+      b.id = it[0];
+      b.box = { left: it[1], top: it[2], width: it[3] || 100, height: 80 };
+      r.appendChild(b);
+    });
+  });
+} });`;
+scenarios.upIntoWrapped = async () => {
+  const t = await opened({ script: CHIPS });
+  t.win.TV.screen.push('chips');
+  await t.step(300);
+  const at = [];
+  for (const id of ['ask', 'cancel']) {
+    t.win.TV.focus.to(t.appDoc.getElementById(id));
+    await t.go(UP);
+    at.push(t.focused());
+  }
+  return { at, errors: t.errors };
+};
+
 scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => {
   process.stdout.write(JSON.stringify(out));
 }, (e) => { console.error(e); process.exit(1); });
