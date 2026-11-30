@@ -1363,7 +1363,7 @@ const scenarios = {
       page.pageWait = new Promise((resolve) => { arrive = resolve; });
       page.posts.length = 0;
       const going = refused(page.sender.start({ next: true }));
-      await settle();
+      await w.clock.advance(300);
       const asked = page.posts.map(([url]) => url);
       arrive();
       await settle();
@@ -1371,6 +1371,27 @@ const scenarios = {
       out[comes ? 'comes' : 'never'] = { asked, answer: await going, stopped: page.posts.filter(([url]) => url.endsWith('/st2/stop')).length };
     }
     return out;
+  },
+  // Next pressed again before the page of the first press came: one stream is asked for.
+  async rapidNext() {
+    const w = world();
+    const page = await casting(w);
+    page.play.keep({ quality: 'best', next: { rating_key: '102', label: 'S1 · E5' } });
+    page.play.leave();
+    await w.clock.advance(10000);
+    page.replies['/api/cast/stream'] = () => Promise.resolve({ stream_id: 'st2', url: '/api/cast/ticket2/index.m3u8', duration_s: 2000, markers: [], chapters: [] });
+    page.pages = { '/watch/play/102': { 'data-item': JSON.stringify({ rating_key: '102', title: 'Glass Orchard', subtitle: 'S1 · E5' }), 'data-start-s': '0' } };
+    let arrive;
+    page.pageWait = new Promise((resolve) => { arrive = resolve; });
+    page.posts.length = 0;
+    const one = refused(page.sender.start({ next: true }));
+    await w.clock.advance(100);
+    const two = refused(page.sender.start({ next: true }));
+    await w.clock.advance(2000);
+    arrive();
+    await settle();
+    if (w.tv.media[1]) w.tv.media[1].say('PLAYING');
+    return { asked: page.posts.filter(([url]) => url === '/api/cast/stream').length, one: await one, two: await two };
   },
   // Another stream of it, with no player.
   async other() {
@@ -1390,7 +1411,8 @@ const scenarios = {
       page.posts.length = 0;
       const going = refused(page.sender.start(change));
       const during = page.sender.now() && [page.sender.now().state, page.sender.now().id, page.sender.now().title];
-      await settle();
+      // An episode's stream is asked for once presses settle.
+      await w.clock.advance(300);
       if (w.tv.media[0]) w.tv.media[0].say(more && more.paused ? 'PAUSED' : 'PLAYING');
       const answer = await going;
       const now = page.sender.now();
@@ -1419,7 +1441,9 @@ const scenarios = {
     p.play.leave();
     p.pages = n.page.pages;
     p.replies['/api/cast/stream'] = (body) => { out.track = [body.rating_key, 'subtitle' in body]; return Promise.reject({ error: 'x' }); };
-    await refused(p.sender.start({ next: true }));
+    const tracked = refused(p.sender.start({ next: true }));
+    await own.clock.advance(300);
+    await tracked;
     await run('noPage', (page) => { page.pages = {}; }, { next: true });
     await run('refused', (page) => { page.replies['/api/cast/stream'] = { error: 'rate_limited', status: 429 }; }, { quality: 'low' });
     // Refused, and the stream that played is gone with it: the old one is opened again.
@@ -1907,7 +1931,7 @@ const scenarios = {
     await t.w.clock.advance(60000);
     out.cancelled = { cancelled, still: look(t.page), loads: t.w.tv.loads.length };
     t.page.sender.start({ next: true });
-    await settle();
+    await t.w.clock.advance(300);
     out.cancelled.pressed = t.w.tv.loads.length;
 
     t = await make(false);

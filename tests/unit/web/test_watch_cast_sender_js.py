@@ -806,12 +806,13 @@ def test_another_stream_is_put_on_the_tv_with_no_player(
 
 def test_the_next_episode_ends_the_one_before_at_its_place_and_knows_what_follows() -> None:
     out = _run("other")["next"]
-    assert out["posts"][1] == ["stream/st1/stop", 110, 10]
+    # It played on while presses settled.
+    assert out["posts"][1] == ["stream/st1/stop", 110.3, 10]
     # A subtitle track is one film's own.
     assert _run("other")["track"] == ["102", False]
     assert out["now"][6] == {"rating_key": "103", "label": "S1 · E6"}
     # Its own played time, at its own place.
-    assert out["saves"] == [["st2", 30.5, 0], ["st2", 40.5, 10]]
+    assert out["saves"] == [["st2", 30.2, 0], ["st2", 40.2, 10]]
 
 
 def test_the_previous_episode_starts_from_its_beginning_and_knows_the_one_before_it() -> None:
@@ -843,6 +844,12 @@ def test_the_next_episode_s_stream_is_asked_for_while_its_page_is_read() -> None
     assert (out["comes"]["answer"], out["comes"]["stopped"]) == ("taken", 0)
     assert out["never"]["answer"]["code"] == "unreachable"
     assert out["never"]["stopped"] == 1
+
+
+def test_next_pressed_again_before_its_page_came_asks_for_one_stream() -> None:
+    out = _run("rapidNext")
+    assert out["asked"] == 1
+    assert (out["one"]["code"], out["two"]) == ("superseded", "taken")
 
 
 @pytest.mark.parametrize(
