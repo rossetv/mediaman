@@ -60,6 +60,20 @@ function history(period) {
   return { period, now: NOW, since: NOW - 40 * 86400, points: pts };
 }
 
+// The [x, y] of each point of each stretch of a line's path.
+function stretches(d) {
+  return (d || '').split('M').filter(Boolean).map((s) => s.replace(/h\.01$/, '').split('L').map((q) => q.trim().split(/\s+/).map(Number)));
+}
+function shiftOf(transform) { const m = /translateX\((-?[\d.]+)px\)/.exec(transform || ''); return m ? Number(m[1]) : 0; }
+
+// Live's minute after *n* answers: a point every two seconds, *at* moving the times off the even
+// second, *down* giving each its rate in MB/s.
+function minute(n, at, down) {
+  const pts = [];
+  for (let i = n; i < n + 31; i++) pts.push(point(NOW - 60 + i * 2 + at(i), down(i) * MB, 50));
+  return { at: NOW + n * 2, live: pts, point: pts[30] };
+}
+
 function markup() {
   const pane = (id) => ['div', { class: 'space-pane', id: 'space-' + id, role: 'tabpanel' }];
   const tab = (id) => ['button', { class: 'space-tab', id: 'space-tab-' + id, 'data-space-tab': id }, id, ['span', { class: 'space-tab__count' }]];
@@ -83,10 +97,11 @@ function markup() {
 async function page(opts = {}) {
   const doc = makeDocument();
   const create = doc.createElement;
+  const anims = [];
   const patch = (n) => {
     n.style.setProperty = (k, v) => { n.style[k] = v; };
     n.style.getPropertyValue = (k) => n.style[k] || '';
-    n.animate = () => ({ set onfinish(fn) { fn(); } });
+    n.animate = (frames, o) => { anims.push({ node: n, frames, o }); return { cancel() {}, set onfinish(fn) { fn(); } }; };
     return n;
   };
   doc.createElement = (t) => patch(create(t));
@@ -113,6 +128,7 @@ async function page(opts = {}) {
       toLocaleDateString(l, o) { return super.toLocaleDateString(l && l.length ? l : LOCALE, { ...ZONE, ...o }); }
       toLocaleTimeString(l, o) { return super.toLocaleTimeString(l && l.length ? l : LOCALE, { ...ZONE, ...o }); }
       toDateString() { return this.toISOString().slice(0, 10); }
+      getTimezoneOffset() { return 0; }
       toLocaleString(l, o) { return super.toLocaleString(l && l.length ? l : LOCALE, { ...ZONE, ...o }); }
     },
     CustomEvent: class { constructor(type, init) { Object.assign(this, { type, ...init }); } },
@@ -132,7 +148,7 @@ async function page(opts = {}) {
     asked.push(url);
     if (url === '/api/activity') return Promise.resolve(JSON.parse(JSON.stringify(answer)));
     const m = /period=(\w+)/.exec(url);
-    if (m) return Promise.resolve(history(m[1]));
+    if (m) return opts.history ? opts.history(m[1]) : Promise.resolve(history(m[1]));
     return Promise.reject(new Error('not here'));
   } } };
   vm.createContext(ctx);
@@ -145,7 +161,7 @@ async function page(opts = {}) {
   await settle();
   const one = (sel) => doc.querySelector(sel);
   const p = {
-    doc, ctx, $, one, asked,
+    doc, ctx, $, one, asked, anims,
     frames: () => frames,
     clock,
     timers,
@@ -512,18 +528,197 @@ const scenarios = {
     return { small, ticks: p.doc.querySelectorAll('.act-big__tick').map((t) => t.textContent) };
   },
 
-  async edge() {
-    const p = await page();
-    const s = p.ctx.MMWatch.activity.slots;
-    // The first point comes after the window starts, on a slope up from 10 to 100.
-    return s([{ at: 10, v: 10 }, { at: 20, v: 100 }], 0, 20, 3, (x) => x.v, 40);
+  // Live moves on by one answer: each point keeps its place in the paths and the window slides.
+  async steady() {
+    const answer = (n) => minute(n, () => 0, (i) => 10 + (i * 7) % 40);
+    const p = await page({ motion: true, live: answer(0) });
+    await p.open();
+    const g = p.one('#space-activity .act-net .act-g');
+    const d = () => p.one('#space-activity .act-net .act-ln--down').getAttribute('d');
+    const before = stretches(d())[0];
+    const at = shiftOf(g.style.transform);
+    p.set(answer(1));
+    await p.tick();
+    const slide = p.anims.filter((a) => a.node === g).pop();
+    return {
+      before, after: stretches(d())[0], moved: shiftOf(g.style.transform) - at,
+      slide: slide && slide.frames.map((f) => shiftOf(f.transform)), linear: slide && slide.o.easing,
+    };
   },
 
-  async slots() {
+  // With less motion the window steps on once an answer, without sliding.
+  async stepped() {
+    const answer = (n) => minute(n, () => 0, () => 10);
+    const p = await page({ live: answer(0) });
+    await p.open();
+    const g = p.one('#space-activity .act-net .act-g');
+    const at = shiftOf(g.style.transform);
+    p.set(answer(1));
+    await p.tick();
+    return { moved: shiftOf(g.style.transform) - at, slides: p.anims.filter((a) => a.node === g).length };
+  },
+
+  // A spike of 460 MB/s, its reading 0.7 s off the even second, as Live moves on past it.
+  async scaleHolds() {
+    const answer = (n) => minute(n, (i) => (i % 2 ? 0.7 : 0), (i) => (i === 3 ? 460 : 10));
+    const p = await page({ live: answer(0) });
+    await p.open();
+    const tops = [p.text('.act-scale--top')];
+    for (let n = 1; n <= 4; n++) { p.set(answer(n)); await p.tick(); tops.push(p.text('.act-scale--top')); }
+    return tops;
+  },
+
+  // Readings at uneven times: the crosshair stands on the one nearest the pointer, and stays on
+  // it as the window slides on.
+  async hoverTime() {
+    const answer = (n) => minute(n, (i) => (i % 3) * 0.5, (i) => 10 + i);
+    const p = await page({ live: answer(0) });
+    await p.open();
+    const box = p.one('#space-activity .act-net .act-chart');
+    const read = () => ({ when: p.text('#space-activity .act-net .act-tip__when'), tip: p.text('#space-activity .act-net .act-tip'),
+      hair: p.one('#space-activity .act-net .act-hair').style.transform });
+    // Reading 17 is at 25 s before noon, 175 px along; the pointer is a pixel past it.
+    await p.pointer(box, 'pointermove', 176);
+    const near = read();
+    p.set(answer(1));
+    await p.tick();
+    return { near, after: read() };
+  },
+
+  async keys() {
     const p = await page();
-    const s = p.ctx.MMWatch.activity.slots;
-    const pts = [{ at: 0, v: 0 }, { at: 10, v: 10 }, { at: 100, v: 5 }];
-    return s(pts, 0, 100, 11, (x) => x.v, 20);
+    await p.open();
+    const wrap = p.one('#space-activity .act-net .act-grow');
+    wrap.focus();
+    const when = () => p.text('#space-activity .act-net .act-tip__when');
+    await p.key('ArrowLeft');
+    await p.key('ArrowLeft');
+    const back = when();
+    await p.key('Home');
+    const home = when();
+    await p.key('End');
+    return { back, home, end: when() };
+  },
+
+  // An hour with 20 readings missing after the 39th: the line breaks between the two readings
+  // either side, and stays as drawn while the window slides on.
+  async gap() {
+    const p = await page({ history: (period) => {
+      const h = history(period);
+      h.points = h.points.filter((_, i) => i < 40 || i >= 60);
+      return Promise.resolve(h);
+    } });
+    await p.open();
+    await p.click(p.one('#space-activity [data-period="1h"]'));
+    const g = p.one('#space-activity .act-net .act-g');
+    const d = () => p.one('#space-activity .act-net .act-ln--down').getAttribute('d');
+    const shift = shiftOf(g.style.transform);
+    const runs = stretches(d());
+    const drawn = d();
+    p.set({ at: NOW + 2 });
+    await p.tick();
+    return { runs: runs.length, ends: [runs[0].pop()[0] + shift, runs[1][0][0] + shift], same: d() === drawn };
+  },
+
+  // An hour whose newest bucket is still filling, fetched twice as it fills: the finished
+  // buckets are drawn alike both times, the filling one apart from them.
+  async partial() {
+    let fill = 50;
+    const p = await page({ history: (period) => {
+      const h = history(period);
+      h.step = 36;
+      h.points[100].partial = true;
+      h.points[100].down = fill * MB;
+      return Promise.resolve(h);
+    } });
+    await p.open();
+    await p.click(p.one('#space-activity [data-period="1h"]'));
+    const read = () => ({ line: p.one('#space-activity .act-net .act-ln--down').getAttribute('d'),
+      tail: stretches((p.one('#space-activity .act-net .act-ln--tail.is-down') || { getAttribute: () => '' }).getAttribute('d')) });
+    const first = read();
+    fill = 150;
+    const t = p.timers.filter((x) => x.fn && x.ms === 15000).pop();
+    const fn = t.fn; t.fn = null; fn();
+    await p.tick();
+    const box = p.one('#space-activity .act-net .act-chart');
+    await p.pointer(box, 'pointermove', 300);
+    return { points: stretches(first.line)[0].length, tail: first.tail, same: read().line === first.line, moved: read().tail[0][1][1] !== first.tail[0][1][1],
+      when: p.text('#space-activity .act-net .act-tip__when') };
+  },
+
+  // An hour with a single reading: it is drawn as a dot, with no scale while nothing else is.
+  async lone() {
+    const p = await page({ history: (period) => {
+      const h = history(period);
+      h.points = h.points.slice(50, 51);
+      return Promise.resolve(h);
+    } });
+    await p.open();
+    await p.click(p.one('#space-activity [data-period="1h"]'));
+    const line = p.one('#space-activity .act-net .act-ln--down').getAttribute('d');
+    return { line };
+  },
+
+  // History that began half an hour ago: the line starts at its first reading, and the graph
+  // says from when beside it.
+  async starts() {
+    const p = await page({ live: { since: NOW - 1800 }, history: (period) => {
+      const h = history(period);
+      h.since = NOW - 1800;
+      h.points = h.points.filter((x) => x.at >= NOW - 1800);
+      return Promise.resolve(h);
+    } });
+    await p.open();
+    await p.click(p.one('#space-activity [data-period="1h"]'));
+    const g = p.one('#space-activity .act-net .act-g');
+    const first = stretches(p.one('#space-activity .act-net .act-ln--down').getAttribute('d'))[0][0][0] + shiftOf(g.style.transform);
+    const note = p.one('#space-activity .act-net .act-chart__empty');
+    return { first, note: note.hidden ? null : note.textContent, aside: note.classList.contains('is-aside') };
+  },
+
+  // A period on its way, then one that could not be had.
+  async waits() {
+    const pending = await page({ history: () => new Promise(() => {}) });
+    await pending.open();
+    await pending.click(pending.one('#space-activity [data-period="1h"]'));
+    const failing = await page({ history: () => Promise.reject(new Error('down')) });
+    await failing.open();
+    await failing.click(failing.one('#space-activity [data-period="1h"]'));
+    const note = (p) => { const n = p.one('#space-activity .act-net .act-chart__empty'); return n.hidden ? null : n.textContent; };
+    return { loading: note(pending), failed: note(failing) };
+  },
+
+  // Another period comes in by one fade, never by moving the old graph into the new.
+  async fade() {
+    const p = await page({ motion: true });
+    await p.open();
+    const at = p.frames();
+    const was = p.anims.length;
+    await p.click(p.one('#space-activity [data-period="1h"]'));
+    const fades = p.anims.slice(was).filter((a) => /act-svg/.test(a.node.className) && a.frames[0].opacity === 0).length;
+    return { frames: p.frames() - at, fades };
+  },
+
+  async summary() {
+    const p = await page();
+    await p.open();
+    await p.click(p.one('#space-activity [data-period="1h"]'));
+    return p.one('#space-activity .act-net .act-grow').getAttribute('aria-label');
+  },
+
+  // The times under the graph, and where they stand, for three periods.
+  async ticks() {
+    const p = await page();
+    await p.open();
+    const out = {};
+    for (const id of ['live', '1h', '24h']) {
+      await p.click(p.one('#space-activity [data-period="' + id + '"]'));
+      const track = p.one('#space-activity .act-net .act-x__track');
+      const shift = shiftOf(track.style.transform);
+      out[id] = track.querySelectorAll('.act-x__t').map((t) => [t.textContent, Math.round(parseFloat(t.style.left) + shift)])
+        .filter((t) => t[1] >= 0 && t[1] <= 300);
+    }
+    return out;
   },
 };
 
