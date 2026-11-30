@@ -49,7 +49,13 @@ from mediaman.services.media_meta.plex_stream import (
     seen_in,
     segment_type,
 )
-from mediaman.services.media_meta.plex_watch import PlexError, PlexItemNotFound, is_in_libraries
+from mediaman.services.media_meta.plex_watch import (
+    PlexError,
+    PlexItem,
+    PlexItemNotFound,
+    PlexWatch,
+    is_in_libraries,
+)
 from mediaman.services.rate_limit import RateLimiter, get_client_ip
 from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.auth.middleware import get_current_user
@@ -307,9 +313,24 @@ def _start(
             "original_failed": failed.kind if failed is not None else None,
             "markers": [asdict(m) for m in item.markers],
             "chapters": [asdict(c) for c in item.chapters],
-            "previous": previous_of(plex, item),
+            "previous": _previous_within(plex, item, began + ASK_DEADLINE_SECONDS - manager.now()),
         }
     )
+
+
+def _previous_within(plex: PlexWatch, item: PlexItem, left: float) -> dict[str, Any] | None:
+    """The episode before *item*, if Plex names it within *left* seconds; else None.
+
+    The ask's one deadline is shared with the work before, so a slow Plex must not stretch the
+    answer past it: a start plays without the previous episode.
+    """
+    if left <= 0:
+        return None
+    found: list[dict[str, Any] | None] = []
+    worker = threading.Thread(target=lambda: found.append(previous_of(plex, item)), daemon=True)
+    worker.start()
+    worker.join(left)
+    return found[0] if found else None
 
 
 def _may_still_watch(conn: sqlite3.Connection, ticket: Ticket) -> bool:
