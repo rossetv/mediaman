@@ -1263,6 +1263,9 @@ def test_original_heads_a_tvs_qualities_as_the_default_and_a_cast_has_none() -> 
     assert out["converted"][0] == ["OriginalPlays as Automatic on this TV", True]
     too_big = "Too big to level — turn off Reduce loud sounds"
     assert out["tooBig"][0] == ["Original" + too_big, True]
+    # Said why, not just that it plays converted; the row that plays is the one ticked.
+    assert out["cannotShow"][0] == ["OriginalDolby Vision 5 · this TV can’t show it", False]
+    assert [text for text, ticked in out["cannotShow"] if ticked] == ["1080p8 Mbps"]
     assert not any(text.startswith("Original") for text, _ in out["cast"])
     assert out["cast"][0] == ["AutomaticConverted, smoother on weak Wi-Fi", True]
 
@@ -1359,6 +1362,22 @@ def test_a_file_the_tv_cannot_play_whose_swap_is_done_offers_another_copy_not_th
     out = _run("anotherCopyAgain")
     assert out["labels"] == ["Get another copy", "Watch here"]
     assert "didn’t play here either" in out["line"]
+
+
+def test_the_card_offers_no_swap_before_the_server_has_said_what_can_be_done() -> None:
+    out = _run("anotherCopyBeforeAnswer")
+    assert "Get another copy" not in out["waiting"]["labels"]
+    assert out["answered"]["title"] == "This can’t be swapped"
+    assert out["answered"]["labels"] == ["Watch here"]
+
+
+def test_a_converted_stream_that_took_the_originals_place_and_fails_on_the_tv_offers_the_swap() -> None:
+    out = _run("failedAfterConversion")
+    assert out["left"]["labels"] == ["Get another copy", "Watch here"]
+    assert "neither did a converted copy" in out["left"]["line"]
+    # A setting the person holds left nothing; and an original that never failed is told as before.
+    assert "Get another copy" not in out["kept"]["labels"]
+    assert "Get another copy" not in out["never"]["labels"]
 
 
 def test_each_end_of_the_swap_is_said_on_the_card_with_only_the_way_to_watch_here() -> None:

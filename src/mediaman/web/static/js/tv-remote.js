@@ -75,6 +75,14 @@
     ['medium', '720p', '4 Mbps'],
     ['low', '480p', '1.5 Mbps'],
   ];
+  /* What the Original row says where the server converted it because this TV cannot show its picture. */
+  var ROW_WHY = {
+    dolby_vision: 'Dolby Vision 5 · this TV can’t show it',
+    browser_cannot_play: 'This TV can’t show its picture',
+  };
+  /* Why the server did not start the original, where something fell back: not a setting the person holds. */
+  var FELL_BACK = { start_failed: 1, dolby_vision: 1, browser_cannot_play: 1, plex_converts: 1 };
+  var NOT_EITHER = 'The original didn’t play on the TV, and neither did a converted copy.';
   var FAILED = {
     gone: 'The stream ended.',
     tv: 'The TV couldn’t open the picture.',
@@ -700,7 +708,7 @@
   }
   function startSwap(key, code, aside, on) {
     closeSwap();
-    var s = swap = { key: key, said: null, aside: aside, reason: FAILED[code] || FAILED.unplayable };
+    var s = swap = { key: key, said: null, aside: aside, reason: code === 'tv' ? NOT_EITHER : FAILED[code] || FAILED.unplayable };
     s.ctl = MM.anotherCopy.follow(key, function (v) { if (swap === s) on(s, v); }, { reason: s.reason, failed: true });
     return s;
   }
@@ -710,7 +718,9 @@
   function copyCard(p, n, here) {
     var c = swap && swap.key === p.rating_key && !swap.aside ? swap
       : startSwap(p.rating_key, p.error, false, function (s, v) { s.said = v; render(); });
-    var v = c.said || MM.anotherCopy.say(null, c.reason);
+    // Nothing is offered before the server has said whether the title can be swapped at all.
+    if (!c.said) return { copy: true, ask: true, key: 'copy' + p.rating_key + 'wait', title: 'This can’t play on ' + n, line: 'Checking this title…', acts: [here] };
+    var v = c.said;
     var card = { copy: true, ask: true, key: 'copy' + p.rating_key + v.name + (v.error || '') + (v.label || ''), title: v.title, line: v.line, note: v.note, acts: [here] };
     if (v.kind === 'offer') {
       card.title = 'This can’t play on ' + n;
@@ -1519,7 +1529,9 @@
     if (!p || leaving || isOff() || isLost()) return null;
     // A press that was just made is being carried out.
     if (busy()) return null;
-    if (p.state === 'failed' && /^unplayable/.test(p.error || '')) return copyCard(p, n, here);
+    // The TV failing to open a converted stream that took the original's place is no better than an unplayable file.
+    var convertedFailed = p.error === 'tv' && FELL_BACK[p.original_why];
+    if (p.state === 'failed' && (/^unplayable/.test(p.error || '') || convertedFailed)) return copyCard(p, n, here);
     if (p.state === 'failed') {
       var title = p.error === 'cut_off' ? 'This stopped coming to ' + n : p.error === 'not_coming' ? 'This didn’t start on ' + n : 'This can’t play on ' + n;
       return { key: 'failed' + p.error, title: title, ask: true,
@@ -1696,7 +1708,8 @@
         var on = (what.quality || (cast ? 'auto' : 'original')) === q[0];
         // Null once the stream has started without its video as it is.
         var side = q[2];
-        if (on && q[0] === 'original' && what.copied === null) {
+        if (q[0] === 'original' && ROW_WHY[what.original_why]) side = ROW_WHY[what.original_why];
+        else if (on && q[0] === 'original' && what.copied === null) {
           side = what.original_why === 'too_big_to_level' ? 'Too big to level — turn off Reduce loud sounds' : 'Plays as Automatic on this TV';
         }
         return [q[1], side, on, function () { if (!on && steers) start({ kind: 'quality', quality: q[0] }); }];
