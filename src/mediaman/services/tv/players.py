@@ -45,6 +45,9 @@ _OVER = frozenset({"ended", "upnext", "still", "failed"})
 NextState = Literal["next", "end", "unknown"]
 #: The TV's own word on what it does.
 Reported = Literal["loading", "playing", "paused", "buffering", "ended", "error"]
+#: Why the TV gave up on a stream, where it was not for the picture: the stream stopped coming,
+#: or none of it came.
+Broke = Literal["cut_off", "not_coming"]
 Kind = Literal["play", "pause", "seek", "volume", "mute", "stop", "load"]
 
 #: A newer command takes the place of these, where the TV has not taken them yet.
@@ -96,6 +99,8 @@ class Report:
     can_volume: bool
     #: With an end: the TV has counted down to the next episode itself, over the last credits.
     counted: bool = False
+    #: With an error: why, where it was the stream and not the picture.
+    error: Broke | None = None
 
 
 @dataclass(frozen=True)
@@ -334,7 +339,7 @@ class Players:
             return
         if report.state == "error":
             self._put_aside(play, end=True)
-            play.state, play.error = "failed", "tv"
+            play.state, play.error = "failed", report.error or "tv"
             return
         was = play.state
         if report.state != "loading":

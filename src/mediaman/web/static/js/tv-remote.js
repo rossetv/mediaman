@@ -78,6 +78,8 @@
   var FAILED = {
     gone: 'The stream ended.',
     tv: 'The TV couldn’t open the picture.',
+    cut_off: 'mediaman couldn’t get the rest of it from Plex.',
+    not_coming: 'mediaman couldn’t get it from Plex.',
     unreachable: 'mediaman couldn’t reach Plex.',
     not_found: 'It is no longer in the library.',
     too_many_streams: 'You’re watching on three screens, the most at once.',
@@ -1571,7 +1573,8 @@
     if (busy()) return null;
     if (p.state === 'failed' && p.error === 'unplayable_dolby_vision_5') return copyCard(p, n, here);
     if (p.state === 'failed') {
-      return { key: 'failed' + p.error, title: 'This can’t play on ' + n, ask: true,
+      var title = p.error === 'cut_off' ? 'This stopped coming' : p.error === 'not_coming' ? 'This didn’t start on ' + n : 'This can’t play on ' + n;
+      return { key: 'failed' + p.error, title: title, ask: true,
         line: (FAILED[p.error] || FAILED.tv) + ' Your place is kept.',
         acts: (FOR_GOOD[p.error] ? [] : [['Try again', function () { start({ kind: 'again' }); }]]).concat([here]) };
     }
