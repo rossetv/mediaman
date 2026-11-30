@@ -49,6 +49,8 @@ class FakeRadarr:
         }
         self.releases = [_release("dv", "Film.2160p.DV.x"), _release("hdr", "Film.2160p.HDR10")]
         self.queue: list[dict] = []
+        # The commands Radarr lists, as GET /api/v3/command gives them.
+        self.commands: list[dict] = []
         # The queue's state of the download, one per look at it, the last kept.
         self.states = ["downloading", "importPending"]
         self.free = 4 * GIB
@@ -103,6 +105,9 @@ class FakeRadarr:
 
     def run_manual_import(self, files, *, import_mode="move"):
         self.done.append(("import", [f["path"] for f in files], files[0]["downloadId"]))
+        self.commands.append(
+            {"name": "ManualImport", "status": "completed", "body": {"files": list(files)}}
+        )
         safe = self.folder.parent / swap.SAFETY_FOLDER
         self.safe_during_import = sorted(os.listdir(safe)) if safe.exists() else []
         self.old.unlink(missing_ok=True)
@@ -118,6 +123,9 @@ class FakeRadarr:
 
     def get_command(self, command_id):
         return {"id": command_id, "status": "completed"}
+
+    def get_commands(self):
+        return self.commands
 
     def rescan_movie(self, movie_id):
         self.done.append(("rescan", movie_id))
@@ -705,6 +713,75 @@ def test_a_restart_before_the_import_command_is_saved_still_puts_the_old_file_ba
     swap.run(conn, "secret", "401")
 
     assert radarr.old.read_bytes() == b"old picture"
+
+
+def _timed_out(files, *, import_mode="move"):
+    raise requests.Timeout("no answer")
+
+
+def _restarted(files, *, import_mode="move"):
+    raise Crash
+
+
+@pytest.mark.parametrize("unanswered", [_timed_out, _restarted], ids=["timed out", "restarted"])
+def test_an_import_radarr_queued_with_no_answer_back_keeps_the_old_file_safe_until_it_ends(
+    conn, radarr, monkeypatch, unanswered
+):
+    monkeypatch.setattr(swap, "_IMPORT_FOR", swap.timedelta(0))
+    monkeypatch.setattr(swap, "_LISTED_WITHIN", swap.timedelta(0))
+    radarr.import_keeps_new = False
+    imported = radarr.run_manual_import
+    queued = []
+
+    def queue_it(files, *, import_mode="move"):
+        queued.append(files)
+        radarr.commands = [
+            {"name": "ManualImport", "status": "queued", "body": {"files": list(files)}}
+        ]
+        unanswered(files, import_mode=import_mode)
+
+    radarr.run_manual_import = queue_it
+    _press(conn)
+    try:
+        swap.run(conn, "secret", "401")
+    except Crash:
+        swap.run(conn, "secret", "401")
+
+    waiting = swap.load(conn, "401")
+    assert (waiting.step, waiting.sent) == ("replacing", "import")
+    assert os.listdir(radarr.folder.parent / swap.SAFETY_FOLDER) == ["radarr-801-Film.2160p.DV.mkv"]
+    # The import runs at last: it deletes the old file and fails to put the new one in.
+    imported(queued[0])
+    radarr.commands[0]["status"] = "completed"
+
+    swap.run(conn, "secret", "401")
+
+    assert radarr.old.read_bytes() == b"old picture"
+    assert len(queued) == 1
+
+
+def test_an_import_radarr_does_not_list_yet_is_not_settled_by_the_old_file(
+    conn, radarr, monkeypatch
+):
+    monkeypatch.setattr(swap, "_IMPORT_FOR", swap.timedelta(0))
+    radarr.run_manual_import = _timed_out
+
+    waiting = _swapped(conn)
+
+    assert (waiting.step, waiting.sent) == ("replacing", "import")
+    assert waiting.safety_link is not None and os.path.exists(waiting.safety_link)
+
+
+def test_an_import_radarr_never_listed_is_settled_by_the_titles_file_once_it_would_be(
+    conn, radarr, monkeypatch
+):
+    monkeypatch.setattr(swap, "_LISTED_WITHIN", swap.timedelta(0))
+    radarr.run_manual_import = _timed_out
+
+    after = _swapped(conn)
+
+    assert after.step == "retry" and "still there" in after.reason
+    assert os.listdir(radarr.folder.parent / swap.SAFETY_FOLDER) == []
 
 
 def test_an_import_radarr_no_longer_knows_is_settled_by_the_titles_file(conn, radarr):

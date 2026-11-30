@@ -82,10 +82,11 @@ _DOWNLOAD_EVERY_S = 30.0
 _DOWNLOAD_FOR = timedelta(days=1)
 _IMPORT_EVERY_S = 5.0
 _IMPORT_FOR = timedelta(hours=1)
+_IMPORT_ENDED = frozenset({"completed", "failed", "aborted", "cancelled", "orphaned"})
 # How often Plex is asked whether it has the new file, and how many times: ten minutes.
 _PLEX_EVERY_S = 20.0
 _PLEX_TRIES = 30
-# A grab the queue does not list by then is taken as gone.
+# A grab the queue, or an import the commands, do not list by then is taken as gone.
 _LISTED_WITHIN = requested.LISTED_WITHIN
 
 _ARR_FAILURES = (SafeHTTPError, requests.RequestException, ArrError, ValueError)
@@ -1048,30 +1049,55 @@ def _lost(conn: sqlite3.Connection, client: ArrClient, swap: Swap, **changes: An
     )
 
 
-def _wait_import(client: ArrClient, command_id: int) -> bool:
-    """Wait until the import command ends, for an hour at most, and no longer once the service
-    does not know it: whether it ended or is not known. One still running may yet delete the old
-    file, so the title's file says nothing of how it went until then."""
+def _import_over(client: ArrClient, swap: Swap) -> bool:
+    """Whether the import sent can no longer touch the title's file: its command ended. With no
+    command known back, by the service's list of commands: none of the download is under way,
+    and one is listed as ended or the import was sent long enough ago to be listed by now."""
+    if swap.command_id is not None:
+        status = str(client.get_command(swap.command_id).get("status") or "").lower()
+        return status in _IMPORT_ENDED
+    mine = [c for c in client.get_commands() if _imports(c, swap)]
+    if any(str(c.get("status") or "").lower() not in _IMPORT_ENDED for c in mine):
+        return False
+    # The send is the swap's last change until the import is settled.
+    sent = parse_iso_utc(swap.updated_at)
+    return bool(mine) or sent is None or now_utc() - sent > _LISTED_WITHIN
+
+
+def _imports(command: Mapping[str, Any], swap: Swap) -> bool:
+    """Whether *command* is a manual import that may be of the swap's download: one that names
+    no download is taken as one."""
+    if command.get("name") != "ManualImport":
+        return False
+    body = command.get("body")
+    files = body.get("files") if isinstance(body, Mapping) else None
+    if not isinstance(files, list):
+        return True
+    return any(isinstance(f, Mapping) and f.get("downloadId") == swap.download_id for f in files)
+
+
+def _wait_import(client: ArrClient, swap: Swap) -> bool:
+    """Wait until the import sent is over, for an hour at most, and no longer once the service
+    does not know its command: whether it is over or not known. One still running, or sent with
+    no answer back and not yet listed, may yet delete the old file, so the title's file says
+    nothing of how it went until then."""
     until = now_utc() + _IMPORT_FOR
     while True:
         try:
-            status = str(client.get_command(command_id).get("status") or "").lower()
+            if _import_over(client, swap):
+                return True
         except SafeHTTPError as exc:
-            if 0 < exc.status_code < 500:
-                logger.warning("swap: the service no longer knows import %s", command_id)
+            if swap.command_id is not None and 0 < exc.status_code < 500:
+                logger.warning("swap: the service no longer knows import %s", swap.command_id)
                 return True
             logger.warning("swap: the import could not be followed", exc_info=True)
-            status = ""
         except _ARR_FAILURES:
             logger.warning("swap: the import could not be followed", exc_info=True)
-            status = ""
-        if status in ("completed", "failed", "aborted", "cancelled", "orphaned"):
-            return True
         if now_utc() >= until:
             logger.warning(
-                "swap: import %s had not ended after an hour; it is looked at again at the next"
-                " look",
-                command_id,
+                "swap: the import of %s had not ended after an hour; it is looked at again at the"
+                " next look",
+                swap.name,
             )
             return False
         _sleep(_IMPORT_EVERY_S)
@@ -1080,13 +1106,10 @@ def _wait_import(client: ArrClient, command_id: int) -> bool:
 def _replace(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: str) -> Swap:
     """Import the downloaded copy in place of the old file, which is kept safe meanwhile."""
     service = _service_name(swap.service)
-    if swap.command_id is not None:
-        # Carried on after a restart: the import was sent.
-        if not _wait_import(client, swap.command_id):
+    if swap.sent == "import" or swap.command_id is not None:
+        # Carried on after a restart, or after an import sent with no answer back.
+        if not _wait_import(client, swap):
             return swap
-        return _settle(conn, client, swap, secret_key)
-    if swap.sent == "import":
-        # Sent, and a restart came before its command was saved.
         return _settle(conn, client, swap, secret_key)
     try:
         file = _file(client, swap)
@@ -1120,14 +1143,17 @@ def _replace(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key
     swap = _save(conn, swap, safety_link=link or swap.safety_link, sent="import")
     try:
         command = client.run_manual_import(files, import_mode="auto")
-    except _ARR_FAILURES:
-        logger.warning("swap: the import could not be sent", exc_info=True)
-        return _settle(conn, client, swap, secret_key)
+    except _ARR_FAILURES as exc:
+        if isinstance(exc, SafeHTTPError) and 0 < exc.status_code < 500:
+            logger.warning("swap: %s refused the import", service, exc_info=True)
+            return _settle(conn, client, swap, secret_key)
+        # The service may have had it with no answer back in time: it may yet run.
+        logger.warning("swap: the import was sent without an answer", exc_info=True)
+        command = {}
     command_id = _file_id(command.get("id"))
-    if command_id is None:
-        return _settle(conn, client, swap, secret_key)
-    swap = _save(conn, swap, command_id=command_id)
-    if not _wait_import(client, command_id):
+    if command_id is not None:
+        swap = _save(conn, swap, command_id=command_id)
+    if not _wait_import(client, swap):
         return swap  # still replacing, with the old file's link held
     return _settle(conn, client, swap, secret_key)
 
