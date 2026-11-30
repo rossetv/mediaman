@@ -43,7 +43,9 @@ _IMAGE_PATH_RE = re.compile(r"/library/[A-Za-z0-9_\-/]+")
 _PHOTO_TRANSCODE = "/photo/:/transcode"
 _PHOTO_SIZE_RE = re.compile(r"[0-9]{1,4}")
 # The safe client names the transport exception it gave up on; these mean Plex never answered.
-_CONNECT_FAILURE_SNIPPET = re.compile(r"transport error: (ConnectionError|ConnectTimeout)$")
+_CONNECT_FAILURE_SNIPPET = re.compile(
+    r"transport error: (ConnectionError|ConnectTimeout|ReadTimeout|Timeout)$"
+)
 
 _MAX_MARKERS = 20
 _MAX_CHAPTERS = 200
@@ -73,7 +75,8 @@ class PlexUnavailable(PlexError):
 
 
 class PlexUnreachable(PlexUnavailable):
-    """Plex did not answer at all: the connection was refused or timed out."""
+    """Plex did not answer at all: the connection was refused or timed out, or no answer came
+    in time."""
 
 
 class PlexItemNotFound(PlexError):
@@ -431,7 +434,7 @@ class PlexWatch:
             raise PlexUnavailable("Plex could not be reached") from None
         except requests.RequestException as exc:
             logger.warning("plex_watch.request_failed error=%s", type(exc).__name__)
-            if isinstance(exc, requests.ConnectionError):
+            if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
                 raise PlexUnreachable("Plex could not be reached") from None
             raise PlexUnavailable("Plex could not be reached") from None
 
@@ -637,7 +640,7 @@ class PlexWatch:
         ``sized_image_path`` names; returns (bytes, content_type).
 
         A sized copy Plex's transcoder cannot give, an error or an original over the body cap,
-        is fetched as the original instead, unless Plex did not answer at all.
+        is fetched as the original instead, unless Plex did not answer at all or in time.
         """
         original, sized = _image_paths(thumb_path)
         if sized is not None:
