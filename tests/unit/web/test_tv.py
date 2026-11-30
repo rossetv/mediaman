@@ -11,6 +11,7 @@ import sqlite3
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor, wait
+from datetime import timedelta
 from types import SimpleNamespace
 
 import defusedxml.ElementTree as ET
@@ -1550,7 +1551,22 @@ def test_the_tv_goes_on_no_further_than_a_minute_past_where_it_last_said_it_was(
     _restart(monkeypatch, plex, clock)
     tv.poll()
     assert _resume(tv, ticket, position_s=5000).status_code == 200
-    assert tv.poll()["play"]["start_s"] == 360
+    # The ticket was taken moments ago: a moment's more play is allowed for.
+    assert tv.poll()["play"]["start_s"] == pytest.approx(360, abs=1)
+
+
+def test_a_ticket_held_a_while_before_a_55_second_outage_goes_on_from_where_the_tv_got_to(
+    tv, home, amy, monkeypatch, plex, clock
+):
+    _play(amy, home)
+    ticket = tv.poll("playing", 300)["resume"]
+    issued = tv_routes.now_utc()
+    # The TV played on 25 s under that ticket, then 55 s with mediaman away.
+    monkeypatch.setattr(tv_routes, "now_utc", lambda: issued + timedelta(seconds=80))
+    _restart(monkeypatch, plex, clock)
+    tv.poll()
+    assert _resume(tv, ticket, position_s=380).status_code == 200
+    assert tv.poll()["play"]["start_s"] == 380
 
 
 def test_nothing_goes_on_where_its_person_now_plays_it_on_another_tv(
