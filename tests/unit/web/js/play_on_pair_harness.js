@@ -1,5 +1,6 @@
 // Runs the real play-on.js against the fake DOM and a server that lives in this file, pairs a TV
-// with its code and prints what has the focus then, and what a key in the name field sends.
+// with its code and prints what has the focus then, and what a key in the name field sends; or
+// prints how the TVs are asked for before and after the sheet opens.
 // Usage: node play_on_pair_harness.js <scenario>
 'use strict';
 const fs = require('fs');
@@ -9,7 +10,7 @@ const { makeDocument, click, settle } = require('./fake_dom.js');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 
-async function paired() {
+async function loaded(extra) {
   const doc = makeDocument();
   const create = doc.createElement;
   doc.createElement = (tag) => {
@@ -25,8 +26,9 @@ async function paired() {
   const tv = { id: 7, name: 'TV', kind: 'page', on: true, play: null };
   async function call(method, url, body) {
     calls.push([method, url, body || null]);
-    if (url === '/api/tvs') return { tvs: tv.paired ? [tv] : [] };
+    if (url.split('?')[0] === '/api/tvs') return { tvs: tv.paired ? [tv] : [] };
     if (url === '/api/tvs/pair') { tv.paired = true; return { tv }; }
+    if (url === '/api/cast/stream') return { stream_id: 'st1', url: '/api/cast/t/index.m3u8', duration_s: 60 };
     return { tv };
   }
   const win = {
@@ -47,12 +49,22 @@ async function paired() {
   const ctx = vm.createContext({
     window: win, document: doc, URL, Promise, AbortController,
     setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {},
+    ...extra,
   });
   vm.runInContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(JS, 'watch/play-on.js'), 'utf8'), ctx);
-  const btn = doc.body.appendChild(doc.createElement('button'));
-  win.MM.playOn.open(btn, { what: () => ({ rating_key: '9001', position_s: 0 }) });
   await settle();
+  const open = async () => {
+    const btn = doc.body.appendChild(doc.createElement('button'));
+    win.MM.playOn.open(btn, { what: () => ({ rating_key: '9001', position_s: 0 }) });
+    await settle();
+  };
+  return { win, doc, calls, open };
+}
+
+async function paired() {
+  const { doc, calls, open } = await loaded();
+  await open();
   const $ = (sel) => doc.querySelector('.play-on ' + sel);
   click(doc, $('[data-key="pair"]'));
   await settle();
@@ -64,6 +76,46 @@ async function paired() {
 }
 
 const scenarios = {
+  // A way started where no player is asks for its stream while the title's page is read, and
+  // the stream of a page that never comes is stopped.
+  async alone() {
+    const out = {};
+    for (const comes of [true, false]) {
+      let arrive;
+      const page = new Promise((resolve) => { arrive = resolve; });
+      const player = { 'data-item': JSON.stringify({ rating_key: '9001', title: 'Film' }), 'data-start-s': '0' };
+      const { win, doc, calls } = await loaded({
+        fetch: () => page.then(() => ({ text: () => Promise.resolve(comes ? JSON.stringify(player) : 'null') })),
+        DOMParser: class { parseFromString(html) { const at = JSON.parse(html); return { getElementById: () => at && { getAttribute: (n) => (n in at ? at[n] : null) } }; } },
+      });
+      win.crypto = { getRandomValues: (a) => a.fill(1) };
+      win.location.origin = 'https://mediaman.test';
+      win.MM.playOn.register({
+        id: 'way', label: 'TV', icon: 'play-on-cast', available: () => true,
+        start: (what) => what.open().then(() => ({ name: 'TV', keep() {}, leave() {}, stop: () => Promise.resolve() })),
+      });
+      const btn = doc.body.appendChild(doc.createElement('button'));
+      win.MM.playOn.open(btn, { what: () => ({ rating_key: '9001', position_s: 0 }) });
+      await settle();
+      click(doc, doc.querySelector('.play-on [data-key="way"]'));
+      await settle();
+      const asked = calls.filter((c) => c[0] === 'POST').map((c) => c[1]);
+      arrive();
+      await settle();
+      out[comes ? 'comes' : 'never'] = { asked, stopped: calls.filter((c) => c[1] === '/api/watch/stream/st1/stop').length };
+    }
+    return out;
+  },
+  // Only the open sheet tells the server a phone is near, so that it looks at the TVs more often.
+  async asks() {
+    const { win, calls, open } = await loaded();
+    const gets = () => calls.filter((c) => c[0] === 'GET').map((c) => c[1]);
+    win.MM.playOn.ready(() => {});
+    await settle();
+    const before = gets();
+    await open();
+    return { before, open: gets().slice(before.length) };
+  },
   async focus() {
     const { doc } = await paired();
     const at = doc.activeElement;

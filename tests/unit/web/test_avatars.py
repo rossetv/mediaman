@@ -3,16 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+import io
+import logging
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from unittest import mock
 
 import pytest
+from PIL import Image
 from starlette.requests import Request
 
 from mediaman.services.avatars import drawn, files, photo
 from mediaman.web.auth.password_hash import delete_user
 from mediaman.web.middleware.body_size import BodySizeLimitMiddleware
 from mediaman.web.repository import avatars
-from mediaman.web.routes.avatars import api_upload_avatar, router
+from mediaman.web.routes.avatars import _sized, api_upload_avatar, router
 from tests.helpers.factories import insert_admin_user
 from tests.unit.services.avatars import photos
 
@@ -43,6 +49,10 @@ def stored(conn):
 
 def _id(conn, username="viewer"):
     return avatars.find_user_id(conn, username)
+
+
+def _picture(data: bytes) -> Image.Image:
+    return Image.open(io.BytesIO(data))
 
 
 def test_a_person_who_set_nothing_has_their_default(viewer, conn):
@@ -80,9 +90,9 @@ def test_a_choice_this_version_has_no_drawing_for_shows_the_default(viewer, conn
 @pytest.mark.parametrize(
     ("data", "kind"),
     [
-        (photos.jpeg(), "image/jpeg"),
-        (photos.png(), "image/png"),
-        (photos.webp(), "image/webp"),
+        (photos.real("JPEG"), "image/jpeg"),
+        (photos.real("PNG"), "image/jpeg"),
+        (photos.real("WEBP"), "image/webp"),
     ],
 )
 def test_a_photo_is_served_as_the_type_its_bytes_are(viewer, data, kind):
@@ -90,7 +100,7 @@ def test_a_photo_is_served_as_the_type_its_bytes_are(viewer, data, kind):
     assert sent.json()["kind"] == "photo"
     got = viewer.get(sent.json()["url"])
 
-    assert got.content == data
+    assert _picture(got.content).size == (200, 200)
     assert got.headers["content-type"] == kind
     assert got.headers["x-content-type-options"] == "nosniff"
     assert got.headers["cache-control"] == "private, max-age=31536000, immutable"
@@ -98,18 +108,134 @@ def test_a_photo_is_served_as_the_type_its_bytes_are(viewer, data, kind):
 
 def test_a_photo_is_kept_for_good_only_at_its_own_version(viewer):
     old = viewer.put(_PHOTO, content=photos.png()).json()["url"]
-    new = viewer.put(_PHOTO, content=photos.jpeg()).json()["url"]
+    new = viewer.put(_PHOTO, content=photos.real()).json()["url"]
 
     assert new != old
     assert viewer.get(old).headers["cache-control"] == "private, no-cache"
 
 
 def test_the_metadata_of_a_photo_never_reaches_the_disk(viewer, conn, stored):
-    data = photos.jpeg(200, 200, photos.segment(0xE1, b"Exif\0\0somewhere"))
-    viewer.put(_PHOTO, content=data)
+    exif = Image.Exif()
+    exif[0x010F] = "somewhere"
+    viewer.put(_PHOTO, content=photos.real("JPEG", 600, 400, exif=exif.tobytes()))
 
     (name,) = stored()
-    assert (files.folder(conn) / name).read_bytes() == photos.jpeg()
+    assert b"somewhere" not in (files.folder(conn) / name).read_bytes()
+
+
+def test_a_photo_is_kept_as_a_square_no_wider_than_it_is_ever_served(viewer, conn, stored):
+    viewer.put(_PHOTO, content=photos.real("JPEG", 1200, 800))
+
+    (name,) = stored()
+    kept = _picture((files.folder(conn) / name).read_bytes())
+    assert (kept.format, kept.size) == ("JPEG", (photo.KEPT_SIDE, photo.KEPT_SIDE))
+
+
+@pytest.mark.parametrize(
+    ("asked", "side"), [("", 400), ("&s=96", 96), ("&s=50", 96), ("&s=300", 400), ("&s=9999", 400)]
+)
+def test_a_photo_is_served_at_the_size_asked_for_or_the_next_one_up(viewer, asked, side):
+    url = viewer.put(_PHOTO, content=photos.real("JPEG", 1200, 800)).json()["url"]
+
+    got = viewer.get(url + asked)
+
+    assert (_picture(got.content).size, got.headers["content-type"]) == ((side, side), "image/jpeg")
+    assert got.headers["cache-control"] == "private, max-age=31536000, immutable"
+
+
+def test_a_photo_without_transparency_is_served_as_a_jpeg_and_one_with_it_as_a_png(viewer):
+    clear = Image.new("RGBA", (800, 800), (255, 0, 0, 0))
+    out = io.BytesIO()
+    clear.save(out, "PNG")
+
+    plain = viewer.put(_PHOTO, content=photos.real("PNG", 800, 800)).json()["url"]
+    got = viewer.get(plain + "&s=96")
+    assert (got.headers["content-type"], _picture(got.content).format) == ("image/jpeg", "JPEG")
+
+    see_through = viewer.put(_PHOTO, content=out.getvalue()).json()["url"]
+    got = viewer.get(see_through + "&s=96")
+    assert (got.headers["content-type"], _picture(got.content).format) == ("image/png", "PNG")
+
+
+def _kept_before(conn, data: bytes) -> str:
+    """A photo kept as it was uploaded, as every one was before photos were made smaller."""
+    name = files.write(files.folder(conn), data)
+    avatars.set_upload(conn, _id(conn), name)
+    return name
+
+
+def test_a_large_photo_kept_before_is_served_small_from_a_copy_kept_beside_it(viewer, conn, stored):
+    name = _kept_before(conn, photos.real("WEBP", 2000, 2000))
+    url = avatars.avatar_url(conn, "viewer") + "&s=224"
+
+    first = viewer.get(url).content
+    (files.folder(conn) / name).write_bytes(b"not a photo")
+
+    assert _picture(first).size == (224, 224)
+    assert stored() == {name, f"{name}-224"}
+    assert viewer.get(url).content == first
+
+
+def test_a_photo_kept_larger_than_it_is_now_served_is_still_served(viewer, conn):
+    _kept_before(conn, photos.real("JPEG", 512, 512))
+    url = avatars.avatar_url(conn, "viewer")
+
+    assert _picture(viewer.get(url).content).size == (400, 400)
+    assert _picture(viewer.get(url + "&s=96").content).size == (96, 96)
+
+
+def test_a_part_a_crash_left_does_not_keep_a_copy_from_being_made(viewer, conn, stored, caplog):
+    url = viewer.put(_PHOTO, content=photos.real("JPEG", 1200, 800)).json()["url"]
+    (name,) = stored()
+    where = files.folder(conn)
+    (where / f"{name}-96.part").write_bytes(b"half")
+    (where / f"{name}-96.{'0' * 16}.part").write_bytes(b"half")
+
+    with caplog.at_level("WARNING"):
+        got = viewer.get(url + "&s=96")
+
+    assert _picture(got.content).size == (96, 96)
+    assert files.read(where, f"{name}-96") == got.content
+    assert caplog.records == []
+
+
+def test_two_first_requests_at_once_each_get_the_photo_and_log_nothing(conn, stored, caplog):
+    where = files.folder(conn)
+    name = files.write(where, photos.real("JPEG", 800, 800))
+    both = threading.Barrier(2, timeout=10)
+    shrink = photo.shrink
+
+    def together(data, side):
+        small = shrink(data, side)
+        both.wait()
+        return small
+
+    with (
+        caplog.at_level("DEBUG"),
+        mock.patch.object(photo, "shrink", together),
+        ThreadPoolExecutor(2) as pool,
+    ):
+        answers = list(pool.map(lambda _: _sized(where, name, 96), range(2)))
+
+    assert answers[0] == answers[1] == files.read(where, f"{name}-96")
+    assert stored() == {name, f"{name}-96"}
+    assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
+
+
+def test_a_photo_kept_before_whose_pixels_cannot_be_read_is_served_as_it_is(viewer, conn):
+    _kept_before(conn, photos.webp(1000, 1000))
+
+    assert viewer.get(avatars.avatar_url(conn, "viewer")).content == photos.webp(1000, 1000)
+
+
+def test_the_copies_of_a_photo_go_with_it(viewer, stored):
+    url = viewer.put(_PHOTO, content=photos.real("JPEG", 1200, 800)).json()["url"]
+    viewer.get(url + "&s=96")
+    assert len(stored()) == 2
+
+    viewer.put(_MINE, json={"choice": 1})
+
+    assert stored() == set()
 
 
 def test_each_change_removes_the_photo_it_replaces(viewer, stored):
@@ -132,6 +258,7 @@ def test_each_change_removes_the_photo_it_replaces(viewer, stored):
     [
         (b"<svg/>", 400, "not_a_photo"),
         (photos.png(100, 100), 400, "too_small"),
+        (photos.webp(), 400, "not_a_photo"),
         (photos.png(5000, 5000), 400, "too_large"),
     ],
 )
@@ -278,7 +405,7 @@ def test_another_persons_photo_is_seen_by_admins_only(app, authed_client, viewer
     theirs = viewer.put(_PHOTO, content=photos.png()).json()["url"]
     admins = admin.put(_PHOTO, content=photos.png()).json()["url"]
 
-    assert admin.get(theirs).content == photos.png()
+    assert _picture(admin.get(theirs).content).size == (200, 200)
     assert viewer.get(admins).status_code == 404
     assert viewer.get("/api/avatars/999").status_code == 404
 
@@ -307,7 +434,7 @@ def test_people_paired_with_one_tv_see_each_others_photo_and_nobody_elses(
     theirs = viewer.put(_PHOTO, content=photos.png()).json()["url"]
     _tv(conn, "x", "viewer", "other")
 
-    assert other.get(theirs).content == photos.png()
+    assert _picture(other.get(theirs).content).size == (200, 200)
     assert stranger.get(theirs).status_code == 404
 
 
@@ -350,14 +477,23 @@ def test_a_change_sweeps_the_files_a_crash_left_and_nothing_else(
     authed_client(app, conn).put(_PHOTO, content=photos.png())
     (kept,) = stored()
     where = files.folder(conn)
-    for name in ("a" * 32, "b" * 32 + ".part", "note.txt", kept):
+    old = (
+        "a" * 32,
+        "b" * 32 + ".part",
+        "a" * 32 + "-96",
+        f"{kept}-96.part",
+        f"{kept}-96.{'0' * 16}.part",
+        f"{kept}.{'0' * 16}.part",
+        "note.txt",
+    )
+    for name in (*old, kept, f"{kept}-96"):
         (where / name).touch()
         os.utime(where / name, (1_700_000_000, 1_700_000_000))
     (where / ("c" * 32)).touch()
 
     viewer.put(_MINE, json={"choice": 1})
 
-    assert stored() == {kept, "note.txt", "c" * 32}
+    assert stored() == {kept, f"{kept}-96", "note.txt", "c" * 32}
 
 
 def test_deleting_an_account_removes_its_photo(viewer, conn, stored):
@@ -387,3 +523,12 @@ def test_a_list_of_people_gets_each_ones_avatar(viewer, conn):
         999: drawn.url(drawn.default_choice(999)),
     }
     assert avatars.avatar_url(conn, "nobody") is None
+
+
+def test_a_photo_kept_before_that_breaks_pillow_in_an_unexpected_way_is_served_as_it_is(
+    viewer, conn, monkeypatch
+):
+    _kept_before(conn, photos.real("JPEG", 1000, 1000))
+    monkeypatch.setattr(photo, "shrink", lambda *_: (_ for _ in ()).throw(IndexError("x")))
+
+    assert viewer.get(avatars.avatar_url(conn, "viewer")).status_code == 200

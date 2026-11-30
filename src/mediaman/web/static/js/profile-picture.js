@@ -12,7 +12,7 @@
   /* Safari draws no canvas larger than this each way. */
   var WORK_SIDE = 4096;
   var OUT_MIN = 256;
-  var OUT_MAX = 512;
+  var OUT_MAX = 400;
   var MAX_ZOOM = 4;
   var VIEW = 640;
   var PAD = 32;

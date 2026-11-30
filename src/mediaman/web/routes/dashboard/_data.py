@@ -259,7 +259,8 @@ def _fetch_recently_deleted(conn: sqlite3.Connection, secret_key: str) -> list[d
                 continue
 
             rk = row.plex_rating_key or rk_from_audit_detail(row.detail)
-            poster_url = f"/api/poster/{rk}" if rk else ""
+            # Drawn at most 44 CSS px wide, in the Storage page's list.
+            poster_url = f"/api/poster/{rk}?w=100" if rk else ""
             idx = len(items)
             items.append(
                 {

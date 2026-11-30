@@ -73,7 +73,6 @@ IDLE_TIMEOUT_SECONDS = 180.0
 # A paused TV asks for nothing, and the phone that started it may be asleep.
 # Plex keeps the session as long as the reaper pings it.
 TV_IDLE_TIMEOUT_SECONDS = 2 * 3600.0
-SEGMENT_URL_PREFIX = "/api/watch/stream"
 
 _CLIENT_IDENTIFIER = "mediaman-watch"
 _USER_AGENT = f"mediaman/{__version__}"
@@ -81,9 +80,11 @@ _TRANSCODE = "/video/:/transcode/universal"
 _TIMEOUT: tuple[float, float] = (5.0, 30.0)
 # Stop and ping only nudge Plex, so a hung Plex must not hold them for the full read timeout.
 _QUIET_TIMEOUT: tuple[float, float] = (5.0, 5.0)
-# A start is several Plex calls in a row; the whole of it must end before a proxy in front of
-# mediaman (Cloudflare's origin limit is 100 s) gives up on the request.
+# A start is several Plex calls in a row, which must end in time for what waits on them.
 START_DEADLINE_SECONDS = 45.0
+#: An ask to play, every Plex call and retry of it included, must end before a proxy in front of
+#: mediaman (Cloudflare's origin limit is 100 s) gives up on the request.
+ASK_DEADLINE_SECONDS = 80.0
 #: How long an added subtitle has to show among the item's tracks, and how often it is looked for.
 ADD_SUBTITLE_SECONDS = 30.0
 #: How long an add that had not settled is watched by the reaper, Plex finishing it late.
@@ -112,6 +113,13 @@ LEVEL_FAILURES_ALLOWED = 3
 VIEWING_KEEP_SECONDS = 24 * 3600.0
 # How long a stop or progress beacon that lost the race with the reaper still saves the position.
 REAPED_KEEP_SECONDS = 600.0
+#: How long after a TV's last read a page's save still stands for the place: a TV reads ahead,
+#: and a page that saves as it plays saves this often and more.
+TV_READ_SAVED_WITHIN_SECONDS = 60.0
+# How far ahead of what it shows a TV may have read.
+TV_READ_AHEAD_SECONDS = 30.0
+# How long a stream a TV reads is quiet before the place it read to is saved; it plays on.
+TV_QUIET_SAVE_SECONDS = 4 * 60.0
 # How long Plex's word on whether it would copy a file's video is kept.
 COPY_VERDICT_KEEP_SECONDS = 3600.0
 # How long a question Plex failed to answer is not asked again.
@@ -138,6 +146,8 @@ MAX_READS_PER_USER = MAX_READS_PER_STREAM * MAX_STREAMS_PER_USER
 MAX_READS_TOTAL = 16
 # The whole of a segment read; the read timeout alone would let a trickling body hold its slot.
 SEGMENT_DEADLINE_SECONDS = 60.0
+#: How long a TV's segment read waits before asking Plex again for a segment it failed to give.
+SEGMENT_RETRY_SECONDS = 0.5
 
 # A start holds one of the same threads for as long as Plex takes over it. Of a person's starts at
 # the limit, the oldest is given up once it has run longer than Plex takes when it is well.
@@ -458,6 +468,8 @@ class _Viewing:
     touched: float
     saved_played_s: float = 0.0
     saved_position_s: float | None = None
+    #: When a place was last saved, on the manager's clock.
+    saved_at: float = float("-inf")
     #: The latest start whose stream saved a place.
     saved_order: int = -1
     #: The latest start of the item that succeeded.
@@ -524,6 +536,14 @@ class _Stream:
     level_failures: int = 0
     #: Kinds of levelling failure already logged for this stream.
     level_failures_said: set[str] = field(default_factory=set)
+    #: Segment number -> where in the title that segment starts, in seconds.
+    starts: dict[int, float] = field(default_factory=dict)
+    #: Where the segment a TV read last starts, whether it is the title's last, and when.
+    read_from_s: float | None = None
+    read_last: bool = False
+    tv_read_at: float = float("-inf")
+    #: The read whose place was last held to save, by when it was.
+    noted_read_at: float = float("-inf")
 
     @property
     def item(self) -> tuple[str, str]:
@@ -571,6 +591,11 @@ def _once(call: Callable[[], None]) -> Callable[[], None]:
     return run
 
 
+#: Saves a place of *user*'s stream as a page's save does: (user, stream, place, played, and
+#: whether the TV read the title's last segment).
+PlaceSaver = Callable[[str, StreamInfo, float, float, bool], None]
+
+
 class StreamManager:
     """In-memory map of live streams, guarded by one lock and keyed by an opaque stream id.
 
@@ -586,11 +611,14 @@ class StreamManager:
         allowed_hosts: AllowedHosts = None,
         db: Callable[[], sqlite3.Connection] | None = None,
         leveller: Leveller | None = None,
+        place_saver: PlaceSaver | None = None,
     ) -> None:
         """*db* keeps Plex's own selections held while a start has others selected, so that
         a later run puts back what this one could not; without it they are kept in memory.
-        Without a *leveller*, Reduce loud sounds is unavailable."""
+        Without a *leveller*, Reduce loud sounds is unavailable. *place_saver* saves where a TV
+        read to, for a stream no page saved since: the page that cast it may be asleep."""
         self._credentials = credentials
+        self._place_saver = place_saver
         self._leveller = leveller
         self._allowed_hosts = allowed_hosts
         self._db = db
@@ -642,6 +670,8 @@ class StreamManager:
         # Counts writes of selections begun and ended: a selection read while it stood still
         # was no start's temporary one.
         self._writes = 0
+        # Places of ended streams a TV read on past their page's last save, still to be saved.
+        self._unsaved: list[tuple[str, StreamInfo, float, float, bool]] = []
 
     def now(self) -> float:
         """The time on the manager's clock, in seconds from no set moment."""
@@ -706,6 +736,7 @@ class StreamManager:
         tv: TvTracks | None = None,
         tracks: Tracks | None = None,
         level: bool = False,
+        deadline: float | None = None,
     ) -> str:
         """Open a Plex transcode session at offset 0 and return the new stream id.
 
@@ -729,6 +760,8 @@ class StreamManager:
         packaged so, with a TV's sound. A track *tv* or
         *tracks* names that Plex would not play raises ``TrackUnavailable``.
         With *level* the loud parts of its audio are made quieter, where that can be done.
+        A *deadline* on the manager's clock, that of the whole ask, is the start's, its retry
+        included, in place of one of its own; once it has passed, ``PlexUnavailable`` is raised.
         Raises ``ValueError`` for an unknown quality or a malformed rating key, and
         ``TooManyStreams`` when the user, or mediaman as a whole, is at the limit.
         """
@@ -739,6 +772,8 @@ class StreamManager:
             raise ValueError(f"unknown container {chosen.container!r}")
         if not _RATING_KEY_RE.fullmatch(rating_key):
             raise ValueError("rating key must be numeric")
+        if deadline is not None and self._clock() >= deadline:
+            raise PlexUnavailable("Plex took too long")
         creds = self._creds()
         item = (user, rating_key)
         with self._lock:
@@ -769,6 +804,7 @@ class StreamManager:
                 tv,
                 tracks,
                 level,
+                deadline,
             )
         finally:
             with self._lock:
@@ -804,14 +840,17 @@ class StreamManager:
         tv: TvTracks | None,
         tracks: Tracks | None,
         level: bool,
+        deadline: float | None,
     ) -> str:
         asked = quality
         base, token = creds
         with self._lock:
             ended = self._make_room(user, sparing=rating_key)
+        self._save_places()
         for stream in ended:
             self._call_quietly("stop", stream.session_id)
-        deadline = self._clock() + START_DEADLINE_SECONDS
+        if deadline is None:
+            deadline = self._clock() + START_DEADLINE_SECONDS
         refused = False
         why = ""
         for attempt in range(2):
@@ -819,7 +858,7 @@ class StreamManager:
             with self._lock:
                 self._issued.add(session_id)
             try:
-                child_path, levellable = self._open_session(
+                child_path, levellable, starts = self._open_session(
                     base,
                     token,
                     session_id,
@@ -898,6 +937,7 @@ class StreamManager:
                         info=dict(info or {}),
                         order=order,
                         tv=tv is not None,
+                        starts=starts,
                         loud=(
                             "off"
                             if not level
@@ -906,6 +946,7 @@ class StreamManager:
                             else "unavailable"
                         ),
                     )
+        self._save_places()
         if beaten:
             self._call_quietly("stop", session_id)
             return stream_id
@@ -957,13 +998,11 @@ class StreamManager:
             raise TooManyStreams("too many streams are open")
         return self._end(ending, now)
 
-    def playlist(
-        self, stream_id: str, user: str, *, base_path: str | None = None, by_tv: bool = False
-    ) -> str:
-        """Return the media playlist with every URI rewritten to mediaman's segment route.
+    def playlist(self, stream_id: str, user: str, *, by_tv: bool = False) -> str:
+        """Return the media playlist with every URI rewritten to mediaman's segment route,
+        relative to the playlist's own address, whichever route serves it.
 
-        That route is under *base_path*, by default the signed-in person's own. *by_tv* is a
-        read by a TV with a ticket, which gives the stream a TV's idle time.
+        *by_tv* is a read by a TV with a ticket, which gives the stream a TV's idle time.
         """
         stream = self._touch(stream_id, user, read=True, by_tv=by_tv)
         base, token = self._creds()
@@ -974,7 +1013,7 @@ class StreamManager:
             text = raw.decode("utf-8")
         except UnicodeDecodeError:
             raise PlexUnavailable("Plex sent a playlist that is not text") from None
-        return _rewrite_playlist(text, base_path or f"{SEGMENT_URL_PREFIX}/{stream_id}")
+        return _rewrite_playlist(text)
 
     def claim_read(self, read: SegmentRead) -> None:
         """Take a slot for *read*; give it back with ``release_read``.
@@ -1007,6 +1046,13 @@ class StreamManager:
         """
         content_type = segment_type(name)
         stream = self._touch(read.stream_id, read.user, read=True, by_tv=read.by_tv)
+        with self._lock:
+            number = int(name.split(".", 1)[0])
+            start = stream.starts.get(number)
+            if stream.tv_read and start is not None:
+                stream.read_from_s = start
+                stream.read_last = number == max(stream.starts)
+                stream.tv_read_at = stream.last_access
         base, token = self._creds()
         path = f"{posixpath.dirname(stream.child_path)}/{name}"
 
@@ -1021,6 +1067,16 @@ class StreamManager:
         def send() -> tuple[requests.Response, Callable[[], None]]:
             _reading.read = read
             try:
+                try:
+                    return self._send(
+                        base, token, path, op="segment", deadline=deadline, check=still_wanted
+                    )
+                except PlexUnavailable:
+                    # A TV's own player stops at a failed segment, where a page's asks again.
+                    if not read.by_tv or self._clock() + SEGMENT_RETRY_SECONDS >= deadline:
+                        raise
+                logger.info("plex_stream: a TV's segment failed, asking Plex again")
+                time.sleep(SEGMENT_RETRY_SECONDS)
                 return self._send(
                     base, token, path, op="segment", deadline=deadline, check=still_wanted
                 )
@@ -1205,6 +1261,7 @@ class StreamManager:
             if viewing is not None:
                 viewing.saved_position_s = position_s
                 viewing.saved_played_s = played_s
+                viewing.saved_at = self._clock()
                 viewing.saved_order = max(viewing.saved_order, stream.order)
 
     def _gone(self, stream_id: str, user: str) -> StreamGone:
@@ -1372,6 +1429,7 @@ class StreamManager:
             if stream is None or stream.user != user:
                 raise self._gone(stream_id, user)
             self._end([stream_id], self._clock())
+        self._save_places()
         self._call_quietly("stop", stream.session_id)
 
     def _end(self, ids: list[str], now: float) -> list[_Stream]:
@@ -1382,6 +1440,7 @@ class StreamManager:
         """
         ended = {sid: self._streams.pop(sid) for sid in ids}
         self._drop_levelling(ended.values())
+        self._note_unsaved(ended.values())
         for stream in ended.values():
             viewing = self._viewings.get(stream.item)
             if viewing is not None:
@@ -1391,6 +1450,62 @@ class StreamManager:
         }
         self._reaped.update((sid, (now, s)) for sid, s in ended.items())
         return list(ended.values())
+
+    def _note_unsaved(self, streams: Iterable[_Stream]) -> None:
+        """Hold, to save, the place of each of *streams* a TV read on past the last save of its
+        item's place by a page; the lock must be held.
+
+        The place is where the TV's last read starts, less what it may hold ahead, but never
+        behind the last save, nor further on than the time since that save allows."""
+        for stream in streams:
+            viewing = self._viewings.get(stream.item)
+            if (
+                stream.read_from_s is None
+                or viewing is None
+                or viewing.saved_order > stream.order
+                or stream.tv_read_at <= viewing.saved_at + TV_READ_SAVED_WITHIN_SECONDS
+                or stream.tv_read_at <= stream.noted_read_at
+            ):
+                continue
+            stream.noted_read_at = stream.tv_read_at
+            saved = viewing.saved_position_s or 0.0
+            place = min(
+                max(saved, stream.read_from_s - TV_READ_AHEAD_SECONDS),
+                saved + (stream.tv_read_at - viewing.saved_at),
+            )
+            played = viewing.saved_played_s + (place - saved)
+            self._unsaved.append(
+                (
+                    stream.user,
+                    self._info(stream, stream.last_access),
+                    place,
+                    played,
+                    stream.read_last,
+                )
+            )
+
+    def save_places(self) -> None:
+        """Save where TVs read to in the live streams no page saved since, as before the process
+        ends: a cast plays on past a restart, and its page may be asleep."""
+        with self._lock:
+            self._note_unsaved(self._streams.values())
+        self._save_places()
+
+    def _save_places(self) -> None:
+        """Save the places held by ``_note_unsaved``; the lock must not be held."""
+        with self._lock:
+            unsaved, self._unsaved = self._unsaved, []
+        saver = self._place_saver
+        if saver is None:
+            return
+        for user, info, position_s, played_s, finished in unsaved:
+            try:
+                saver(user, info, position_s, played_s, finished)
+            except Exception:
+                # A place not saved must not keep a stream from being stopped.
+                logger.warning(
+                    "plex_stream: the place a TV read to could not be saved", exc_info=True
+                )
 
     def reap(self, now: float | None = None) -> int:
         """Stop streams idle past their timeout or no longer allowed, and ping the rest; return
@@ -1411,7 +1526,14 @@ class StreamManager:
                 > (TV_IDLE_TIMEOUT_SECONDS if s.tv_read else IDLE_TIMEOUT_SECONDS)
             ]
             stopped = self._end(ended, now)
+            # A cast whose page sleeps may never be saved by it: its place so far.
+            self._note_unsaved(
+                s
+                for s in self._streams.values()
+                if s.tv_read and now - s.last_access > TV_QUIET_SAVE_SECONDS
+            )
             live = [s.session_id for s in self._streams.values()]
+        self._save_places()
         for stream in stopped:
             self._call_quietly("stop", stream.session_id)
         began = self._clock()
@@ -1427,7 +1549,10 @@ class StreamManager:
         with self._lock:
             sessions = [s.session_id for s in self._streams.values()]
             self._drop_levelling(self._streams.values())
+            # A Cast goes on after the restart, and its page may be asleep: its place so far.
+            self._note_unsaved(self._streams.values())
             self._streams.clear()
+        self._save_places()
         threads = [
             threading.Thread(target=self._call_quietly, args=("stop", sid), daemon=True)
             for sid in sessions
@@ -1521,9 +1646,9 @@ class StreamManager:
         tv: TvTracks | None,
         tracks: Tracks | None = None,
         level: bool = False,
-    ) -> tuple[str, bool]:
-        """Open the session; return its child playlist's path and whether its segments are
-        ones that can be levelled."""
+    ) -> tuple[str, bool, dict[int, float]]:
+        """Open the session; return its child playlist's path, whether its segments are
+        ones that can be levelled, and where each segment ends."""
         chosen = tv or tracks
         params = _session_params(
             session_id,
@@ -1580,7 +1705,7 @@ class StreamManager:
         text = playlist.decode("utf-8", "replace")
         if quality == ORIGINAL:
             # A copied video may be packaged in a way mediaman does not serve: know it now.
-            _rewrite_playlist(text, "")
+            _rewrite_playlist(text)
         levellable = _only_ts(text)
         if level and self._leveller is not None and levellable:
             logger.info(
@@ -1588,7 +1713,7 @@ class StreamManager:
                 rating_key,
                 _audio_codec(decided),
             )
-        return child_path, levellable
+        return child_path, levellable, _segment_starts(text)
 
     @contextlib.contextmanager
     def _tracks_selected(
@@ -2293,7 +2418,7 @@ def segment_type(name: str) -> str:
     return _CONTENT_TYPES[name.rsplit(".", 1)[1]]
 
 
-def _rewrite_playlist(text: str, base_path: str) -> str:
+def _rewrite_playlist(text: str) -> str:
     """Rewrite a Plex media playlist so it names only mediaman segment routes.
 
     Any URI that is not a plain segment file name (absolute, rooted, traversing, with a query)
@@ -2307,7 +2432,7 @@ def _rewrite_playlist(text: str, base_path: str) -> str:
         if not line:
             continue
         if not line.startswith("#"):
-            out.append(_segment_url(line, base_path))
+            out.append(_segment_url(line))
             continue
         if extinf := _EXTINF_RE.fullmatch(line):
             out.append(f"#EXTINF:{extinf.group(1)},")
@@ -2316,7 +2441,7 @@ def _rewrite_playlist(text: str, base_path: str) -> str:
             map_tag = _MAP_RE.fullmatch(line)
             if map_tag is None:
                 raise _Unservable("Plex sent a playlist mediaman cannot serve")
-            out.append(f'#EXT-X-MAP:URI="{_segment_url(map_tag.group(1), base_path)}"')
+            out.append(f'#EXT-X-MAP:URI="{_segment_url(map_tag.group(1))}"')
             continue
         if line == "#EXT-X-KEY:METHOD=NONE":
             out.append(line)
@@ -2329,10 +2454,25 @@ def _rewrite_playlist(text: str, base_path: str) -> str:
     return "\n".join(out) + "\n"
 
 
-def _segment_url(name: str, base_path: str) -> str:
+def _segment_starts(playlist: str) -> dict[int, float]:
+    """Where in the title each segment of a media playlist starts, in seconds, by its number."""
+    starts: dict[int, float] = {}
+    at = 0.0
+    length = 0.0
+    for line in (line.strip() for line in playlist.splitlines()):
+        if extinf := _EXTINF_RE.fullmatch(line):
+            length = float(extinf.group(1))
+        elif line and not line.startswith("#") and _SEGMENT_NAME_RE.fullmatch(line):
+            starts[int(line.split(".", 1)[0])] = at
+            at += length
+            length = 0.0
+    return starts
+
+
+def _segment_url(name: str) -> str:
     if not _SEGMENT_NAME_RE.fullmatch(name):
         raise _Unservable("Plex sent a playlist mediaman cannot serve")
-    return f"{base_path}/seg/{name}"
+    return f"seg/{name}"
 
 
 _manager: StreamManager | None = None
@@ -2344,10 +2484,17 @@ def init_stream_manager(
     allowed_hosts: AllowedHosts = None,
     db: Callable[[], sqlite3.Connection] | None = None,
     leveller: Leveller | None = None,
+    place_saver: PlaceSaver | None = None,
 ) -> StreamManager:
     """Create the process-wide manager (replacing any earlier one) and return it."""
     global _manager
-    _manager = StreamManager(credentials, allowed_hosts=allowed_hosts, db=db, leveller=leveller)
+    _manager = StreamManager(
+        credentials,
+        allowed_hosts=allowed_hosts,
+        db=db,
+        leveller=leveller,
+        place_saver=place_saver,
+    )
     return _manager
 
 

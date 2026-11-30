@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import io
 import struct
 import zlib
+
+from PIL import Image
 
 
 def png_chunk(name: bytes, body: bytes) -> bytes:
@@ -86,3 +89,12 @@ def exif(orientation: int, secret: bytes, order: str = "<") -> bytes:
 def orientation_only(orientation: int) -> bytes:
     entry = struct.pack(">HHIHH", 0x0112, 3, 1, orientation, 0)
     return b"MM\0*" + struct.pack(">IH", 8, 1) + entry + struct.pack(">I", 0)
+
+
+def real(kind: str = "JPEG", width: int = 200, height: int = 200, **save: object) -> bytes:
+    """A photo whose pixels can be read: red over blue, the line halfway down."""
+    picture = Image.new("RGB", (width, height), (0, 0, 255))
+    picture.paste((255, 0, 0), (0, 0, width, height // 2))
+    out = io.BytesIO()
+    picture.save(out, kind, **save)
+    return out.getvalue()

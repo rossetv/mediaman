@@ -35,6 +35,8 @@ from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.datastructures import Headers
+from starlette.exceptions import HTTPException
 from starlette.responses import Response
 from starlette.types import Scope
 
@@ -46,11 +48,13 @@ from mediaman.config import ConfigError, load_config
 from mediaman.core.scrub_filter import install_root_filter
 from mediaman.core.time import now_utc
 from mediaman.db.connection import SchemaTooOldError
+from mediaman.web.bundles import build_bundles, preload_link
 
 logger = logging.getLogger(__name__)
 
 # How often idle Watch streams are looked for; a stream is stopped after three idle minutes.
 _STREAM_REAP_INTERVAL_SECONDS = 30.0
+_CAST_SAVE_BUDGET_SECONDS = 2.0
 
 _STATIC_DIR = Path(__file__).parent / "web" / "static"
 
@@ -67,8 +71,12 @@ class _StaticVersion(NamedTuple):
     """Each file's real path, with its size and mtime in nanoseconds."""
 
 
-def _static_version(static_dir: Path) -> _StaticVersion:
-    """A short digest of every file under *static_dir*, so a changed asset gets a new URL."""
+def _static_version(static_dir: Path, bundles: dict[str, bytes] | None = None) -> _StaticVersion:
+    """A short digest of the files under *static_dir* and the bundles, so a changed asset gets a new URL.
+
+    A bundle is hashed as it was joined, so a change to which files it holds, or their order,
+    gets a new URL too.
+    """
     read_at = time.time()
     digest = hashlib.sha256()
     files = {}
@@ -77,21 +85,52 @@ def _static_version(static_dir: Path) -> _StaticVersion:
         files[os.path.realpath(path)] = (stat_result.st_size, stat_result.st_mtime_ns)
         digest.update(path.relative_to(static_dir).as_posix().encode())
         digest.update(path.read_bytes())
+    for name, body in sorted((bundles or {}).items()):
+        digest.update(name.encode())
+        digest.update(body)
     return _StaticVersion(digest.hexdigest()[:12], read_at, files)
 
 
 class _RevalidatedStaticFiles(StaticFiles):
     """Serve /static with ``no-cache``, or kept for good at ``?v=<version>``, on the 200 and the 304.
 
-    The fonts a stylesheet loads carry no version, and a link from before an
-    update carries an old one; for those a browser must check the ETag on every
-    load, which costs a 304 for an unchanged file. Without a *version* every
-    request is checked.
+    A link from before an update carries an old version; for it a browser must
+    check the ETag on every load, which costs a 304 for an unchanged file. Without
+    a *version* every request is checked. *bundles* are served from memory at
+    their path, such as ``bundle/site.css``.
     """
 
-    def __init__(self, *, version: _StaticVersion | None = None, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        *,
+        version: _StaticVersion | None = None,
+        bundles: dict[str, bytes] | None = None,
+        **kwargs: Any,
+    ) -> None:
         super().__init__(**kwargs)
         self._version = version
+        self._bundles = {
+            path: (body, f'"{hashlib.sha256(body).hexdigest()[:32]}"')
+            for path, body in (bundles or {}).items()
+        }
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        bundle = self._bundles.get(path)
+        if bundle is None:
+            return await super().get_response(path, scope)
+        if scope["method"] not in ("GET", "HEAD"):
+            raise HTTPException(status_code=405)
+        body, etag = bundle
+        # Joined at startup, as the version was read, so the version names it for good.
+        current = (
+            self._version is not None
+            and scope.get("query_string", b"") == f"v={self._version.digest}".encode()
+        )
+        headers = {"ETag": etag, "Cache-Control": _KEPT if current else "no-cache"}
+        if etag in Headers(scope=scope).get("if-none-match", ""):
+            return Response(status_code=304, headers=headers)
+        media_type = "text/css" if path.endswith(".css") else "text/javascript"
+        return Response(body, media_type=f"{media_type}; charset=utf-8", headers=headers)
 
     def file_response(
         self,
@@ -116,6 +155,20 @@ class _RevalidatedStaticFiles(StaticFiles):
 
 
 _TEMPLATE_DIR = Path(__file__).parent / "web" / "templates"
+
+
+class _Templates(Jinja2Templates):
+    """Pages that name their first stylesheet and script in a ``Link`` header too.
+
+    A proxy can send it as an Early Hint, so the browser fetches them while the page is made.
+    """
+
+    def TemplateResponse(self, *args: Any, **kwargs: Any) -> Response:  # type: ignore[override]
+        response = super().TemplateResponse(*args, **kwargs)
+        link = preload_link(bytes(response.body))
+        if link:
+            response.headers["Link"] = link
+        return response
 
 
 def _reconcile_delete_intents_in_background(secret_key: str, started_before: str) -> None:
@@ -225,13 +278,14 @@ def _start_watch_streams(secret_key: str) -> Callable[[], None]:
     from mediaman.services.media_meta.plex_level import find_leveller
     from mediaman.services.media_meta.plex_stream import init_stream_manager
     from mediaman.web.routes import tv
-    from mediaman.web.routes.watch.stream_api import read_plex_credentials
+    from mediaman.web.routes.watch.stream_api import read_plex_credentials, save_tv_place
 
     manager = init_stream_manager(
         lambda: read_plex_credentials(get_db(), secret_key),
         allowed_hosts=lambda: allowed_outbound_hosts(get_db()),
         db=get_db,
         leveller=find_leveller(),
+        place_saver=save_tv_place,
     )
 
     def tidy() -> int:
@@ -256,9 +310,21 @@ def _start_watch_streams(secret_key: str) -> Callable[[], None]:
 
     _notification_claims._ending.clear()
 
+    def save_cast_places() -> None:
+        try:
+            manager.save_places()
+        finally:
+            close_db()
+
     def told_to_end() -> None:
         try:
-            tv.save_places()
+            try:
+                tv.save_places()
+            finally:
+                # A busy database must not use up the grace the stop gives the process.
+                saving = threading.Thread(target=save_cast_places, name="cast-places", daemon=True)
+                saving.start()
+                saving.join(_CAST_SAVE_BUDGET_SECONDS)
         finally:
             try:
                 release_claims_on_shutdown(get_db())
@@ -639,15 +705,17 @@ def create_app() -> FastAPI:
     register_security_middleware(app)
     register_error_pages(app)
 
-    version = _static_version(_STATIC_DIR) if _STATIC_DIR.is_dir() else None
-    if version:
+    version = None
+    if _STATIC_DIR.is_dir():
+        bundles = build_bundles(_STATIC_DIR)
+        version = _static_version(_STATIC_DIR, bundles)
         app.mount(
             "/static",
-            _RevalidatedStaticFiles(directory=str(_STATIC_DIR), version=version),
+            _RevalidatedStaticFiles(directory=str(_STATIC_DIR), version=version, bundles=bundles),
             name="static",
         )
 
-    app.state.templates = Jinja2Templates(
+    app.state.templates = _Templates(
         directory=str(_TEMPLATE_DIR), context_processors=[signed_in_avatar]
     )
     # Templates link assets as ``?v={{ static_v }}``; computed once, not per request.

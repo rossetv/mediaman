@@ -223,6 +223,28 @@ def _start(client, rating_key: str = "101", quality: str = "best"):
     return client.post("/api/watch/stream", json={"rating_key": rating_key, "quality": quality})
 
 
+def test_a_player_that_takes_gzip_gets_the_playlist_gzipped(alice):
+    url = _start(alice).json()["playlist"]
+    plain = alice.get(url, headers={"Accept-Encoding": "identity"})
+    packed = alice.get(url, headers={"Accept-Encoding": "gzip"})
+    assert "content-encoding" not in plain.headers
+    assert packed.headers["content-encoding"] == "gzip"
+    assert packed.text == plain.text
+
+
+def test_an_ask_whose_title_took_plex_too_long_gives_up_before_the_proxy_does(
+    alice, plex, clock, monkeypatch
+):
+    def slow(self, key, marks):
+        clock.now += plex_stream.ASK_DEADLINE_SECONDS
+        return _item(key)
+
+    monkeypatch.setattr(PlexWatch, "get_item", slow)
+    resp = _start(alice)
+    assert (resp.status_code, resp.json()) == (502, {"ok": False, "error": "unreachable"})
+    assert not any(c["path"] == f"{TRANSCODE}/decision" for c in plex.calls)
+
+
 def _stream(client, rating_key: str = "101") -> str:
     resp = _start(client, rating_key)
     assert resp.status_code == 200, resp.text
@@ -313,14 +335,15 @@ def test_started_stream_plays_through_mediaman_with_no_store_headers(alice, plex
     playlist = alice.get(resp.json()["playlist"])
     assert playlist.status_code == 200
     assert playlist.headers["content-type"] == "application/vnd.apple.mpegurl"
-    assert f"/api/watch/stream/{stream_id}/seg/00000.ts" in playlist.text.splitlines()
+    assert "seg/00000.ts" in playlist.text.splitlines()
 
     segment = alice.get(f"/api/watch/stream/{stream_id}/seg/00000.ts")
     assert segment.status_code == 200
     assert segment.content == b"video bytes"
     assert segment.headers["content-type"] == "video/mp2t"
+    assert playlist.headers["cache-control"] == "no-store"
+    assert segment.headers["cache-control"] == NO_STORE
     for r in (playlist, segment):
-        assert r.headers["cache-control"] == NO_STORE
         assert r.headers["x-accel-buffering"] == "no"
 
 
@@ -692,6 +715,21 @@ def test_stop_with_a_bad_body_still_stops(alice, conn):
 def _reap_after_idle(clock) -> None:
     clock.now += plex_stream.IDLE_TIMEOUT_SECONDS + 1
     assert plex_stream.get_stream_manager().reap() == 1
+
+
+def test_a_manager_given_no_saver_saves_no_place_a_tv_read_to(alice, conn):
+    manager = plex_stream.get_stream_manager()
+    stream_id = _stream(alice)
+    read = plex_stream.SegmentRead(stream_id, "alice", by_tv=True)
+    manager.claim_read(read)
+    segment = manager.segment(read, "00000.ts")
+    b"".join(segment.chunks)
+    segment.close()
+    manager.release_read(read)
+
+    manager.end(stream_id, "alice")
+
+    assert _progress_rows(conn) == []
 
 
 def test_a_stop_arriving_after_the_reaper_still_saves_the_final_position(alice, conn, clock):
@@ -1398,9 +1436,14 @@ def test_a_segment_nobody_reads_gives_its_read_back_when_its_time_runs_out(monke
         if message["type"] == "http.response.body":
             await asyncio.sleep(3600)
 
+    async def _given():
+        while not given_back:
+            await asyncio.sleep(0.005)
+
     async def main():
         sending = asyncio.create_task(answer(scope, receive, send))
-        await asyncio.sleep(0.2)
+        # Until the deadline gives the read back, however slow the machine; never cancelled first.
+        await asyncio.wait_for(_given(), 10)
         held = list(given_back)
         sending.cancel()
         with contextlib.suppress(asyncio.CancelledError):

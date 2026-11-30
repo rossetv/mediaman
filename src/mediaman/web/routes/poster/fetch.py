@@ -63,13 +63,45 @@ _MISSING_POSTER_PAUSE_SECONDS = 180.0
 _MISSING_POSTERS_MAX = 1024
 _MISSING_POSTERS: dict[str, float] = {}
 
-# Cards show posters at most a few hundred pixels wide; asking Plex for this size keeps an
-# original of many megabytes under the body cap.
-_POSTER_WIDTH = 600
-_POSTER_HEIGHT = 900
-# The Watch banner fills the page width, so its backdrop is asked for at full-screen size.
-_ART_WIDTH = 1920
-_ART_HEIGHT = 1080
+# The widths a poster is served at: about twice the CSS width of what draws it, so a retina
+# screen stays sharp, from a storage thumbnail (100) up to the TV card (360) and the title
+# page (600). Asking Plex for a set size also keeps an original of many megabytes under the
+# body cap. A poster asked for with no width is the 600 one it always was.
+POSTER_WIDTHS = (100, 200, 300, 360, 600)
+POSTER_WIDTH = 600
+# A backdrop for a phone or a small window, and one for a full screen.
+ART_WIDTHS = (1280, 1920)
+ART_WIDTH = 1920
+
+# A picture asked while Plex cannot be reached is asked for again after this many seconds.
+_UNREACHABLE_RETRY_SECONDS = 30
+
+# TMDB's poster sizes, narrowest first; "original" is whatever was uploaded.
+_TMDB_POSTER_SIZES = (92, 154, 185, 342, 500, 780)
+_TMDB_IMAGE_RE = re.compile(r"(https://image\.tmdb\.org/t/p/)[a-z0-9]+(/[^/?#]+)")
+
+_WIDTH_RE = re.compile(r"[0-9]{1,5}")
+_RATING_KEY_RE = re.compile(r"[0-9]{1,12}")
+
+
+def snap_width[D](asked: str | None, widths: tuple[int, ...], default: D) -> int | D:
+    """The narrowest of *widths* at least *asked* wide, the widest for a wider ask, and
+    *default* when *asked* is missing or no positive number of ASCII digits."""
+    if not asked or not _WIDTH_RE.fullmatch(asked) or int(asked) == 0:
+        return default
+    return next((w for w in widths if w >= int(asked)), widths[-1])
+
+
+class PlexUnreachable(Exception):
+    """Plex could not be reached, or failed, when asked for a picture it may well hold."""
+
+
+def unreachable_response() -> Response:
+    """The answer for a picture asked while Plex cannot be reached: try again shortly."""
+    return Response(
+        status_code=503,
+        headers={"Retry-After": str(_UNREACHABLE_RETRY_SECONDS), "Cache-Control": "no-store"},
+    )
 
 
 def _make_poster_client(conn: sqlite3.Connection) -> SafeHTTPClient:
@@ -107,7 +139,7 @@ def is_valid_rating_key(rating_key: str) -> bool:
     path-traversal sequences and long keys before they touch a URL template or filesystem
     path.
     """
-    return bool(rating_key) and rating_key.isdigit() and len(rating_key) <= 12
+    return _RATING_KEY_RE.fullmatch(rating_key) is not None
 
 
 def safe_mime(remote_type: str | None) -> str:
@@ -237,7 +269,8 @@ def _fetch_plex_image(
     http_client: SafeHTTPClient | None,
 ) -> tuple[bytes | None, str]:
     """Fetch one of an item's Plex images (``thumb`` or ``art``); (content, content_type), or
-    (None, 'image/jpeg') when Plex has none.
+    (None, 'image/jpeg') when Plex has none. Raises PlexUnreachable when the last ask could not
+    reach Plex, timed out or met a server error, so an outage is not taken for a missing picture.
 
     Asks Plex's photo transcoder for a copy at the size shown first, so an original over the
     body cap still shows, and falls back to the original when the transcoder answers with an
@@ -246,12 +279,18 @@ def _fetch_plex_image(
     """
     client = http_client if http_client is not None else _POSTER_HTTP
     image_path = f"/library/metadata/{rating_key}/{image}"
-    query = urlencode({"width": width, "height": height, "minSize": 1, "url": image_path})
+    query = urlencode(
+        {"width": width, "height": height, "minSize": 1, "upscale": 0, "url": image_path}
+    )
+    unreachable = False
     for url in (f"{plex_base}/photo/:/transcode?{query}", f"{plex_base}{image_path}"):
         try:
             response = client.get(url, headers={"X-Plex-Token": plex_token})
             return response.content, safe_mime(response.headers.get("Content-Type"))
         except SafeHTTPError as exc:
+            unreachable = exc.status_code >= 500 or (
+                exc.status_code == 0 and exc.body_snippet.startswith("transport error")
+            )
             logger.warning(
                 "Plex %s fetch failed for rating_key=%s (%s): %s",
                 image,
@@ -265,15 +304,24 @@ def _fetch_plex_image(
             logger.warning(
                 "Failed to fetch Plex %s for rating_key=%s", image, rating_key, exc_info=True
             )
+            unreachable = True
             if _is_connect_failure(exc):
                 break
+    if unreachable:
+        raise PlexUnreachable(rating_key)
     return None, "image/jpeg"
 
 
 def fetch_plex_poster(
-    plex_base: str, plex_token: str, rating_key: str, *, http_client: SafeHTTPClient | None = None
+    plex_base: str,
+    plex_token: str,
+    rating_key: str,
+    *,
+    width: int = POSTER_WIDTH,
+    http_client: SafeHTTPClient | None = None,
 ) -> tuple[bytes | None, str]:
-    """Fetch a poster from Plex; returns (content, content_type) or (None, 'image/jpeg').
+    """Fetch a poster from Plex at *width*; returns (content, content_type) or
+    (None, 'image/jpeg'), and raises PlexUnreachable when Plex cannot be reached.
 
     http_client defaults to _POSTER_HTTP; callers that need the SSRF allowlist pass one from
     _make_poster_client.
@@ -283,18 +331,23 @@ def fetch_plex_poster(
         plex_token,
         rating_key,
         image="thumb",
-        width=_POSTER_WIDTH,
-        height=_POSTER_HEIGHT,
+        width=width,
+        height=width * 3 // 2,
         http_client=http_client,
     )
 
 
 def fetch_plex_art(
-    conn: sqlite3.Connection, rating_key: str, plex_base: str, plex_token: str
+    conn: sqlite3.Connection,
+    rating_key: str,
+    plex_base: str,
+    plex_token: str,
+    width: int = ART_WIDTH,
 ) -> tuple[bytes, str] | None:
-    """Fetch the wide backdrop Plex holds for an item; None when it has none.
+    """Fetch the wide backdrop Plex holds for an item at *width*; None when it has none.
 
-    An item with no backdrop is not asked for again for a few minutes, as with a poster.
+    An item with no backdrop is not asked for again for a few minutes, as with a poster; one
+    asked while Plex cannot be reached raises PlexUnreachable and is not marked as missing.
     """
     pause_key = f"{rating_key}:art"
     now = monotonic()
@@ -305,8 +358,8 @@ def fetch_plex_art(
         plex_token,
         rating_key,
         image="art",
-        width=_ART_WIDTH,
-        height=_ART_HEIGHT,
+        width=width,
+        height=width * 9 // 16,
         http_client=_make_poster_client(conn),
     )
     if content is None:
@@ -388,61 +441,95 @@ def _fetch_allowed_poster_bytes(
     return None, None
 
 
+def _tmdb_sized(url: str, width: int) -> str | None:
+    """*url*, a TMDB image address, at the narrowest TMDB poster size covering *width*; None
+    for an address that is not TMDB's."""
+    found = _TMDB_IMAGE_RE.fullmatch(url)
+    if found is None:
+        return None
+    size = next((f"w{w}" for w in _TMDB_POSTER_SIZES if w >= width), "original")
+    return f"{found.group(1)}{size}{found.group(2)}"
+
+
 def fetch_arr_poster(
     conn: sqlite3.Connection,
     rating_key: str,
     config: Config,
     *,
+    width: int = POSTER_WIDTH,
     http_client: SafeHTTPClient | None = None,
-) -> tuple[bytes | None, str | None]:
-    """Try to fetch a poster from Radarr/Sonarr TMDB data for a media item.
+) -> tuple[bytes | None, str | None, bool]:
+    """Try to fetch a poster from Radarr/Sonarr TMDB data for a media item, at *width*.
 
     Uses the stored radarr_id / sonarr_id on the media_items row rather than the title:
     matching by title would let two items sharing a title poison each other's cached poster.
-    Returns (content_bytes, content_type) or (None, None), and the caller responds 404
-    rather than guess a replacement.
+    Returns (content_bytes, content_type, sized) or (None, None, False), and the caller
+    responds 404 rather than guess a replacement. *sized* is False for a poster from a host
+    that cannot be asked for a size, which comes at whatever size it was uploaded.
     """
     row = fetch_arr_ids(conn, rating_key)
     if not row:
-        return None, None
+        return None, None, False
 
     poster_url, _title = _resolve_arr_poster_url(conn, row, config)
     if not poster_url:
-        return None, None
-    return _fetch_allowed_poster_bytes(
-        poster_url,
+        return None, None, False
+    sized_url = _tmdb_sized(poster_url, width)
+    content, content_type = _fetch_allowed_poster_bytes(
+        sized_url or poster_url,
         allowed_hosts=allowed_outbound_hosts(conn),
         http_client=http_client,
     )
+    return content, content_type, sized_url is not None
 
 
 def resolve_poster_content(
-    conn: sqlite3.Connection, rating_key: str, plex_base: str, plex_token: str, config: Config
-) -> tuple[bytes | None, str, Response | None]:
-    """Fetch poster bytes from Plex with Radarr/Sonarr fallback.
+    conn: sqlite3.Connection,
+    rating_key: str,
+    plex_base: str,
+    plex_token: str,
+    config: Config,
+    width: int = POSTER_WIDTH,
+    *,
+    fallback_when_unreachable: bool = True,
+) -> tuple[bytes | None, str, Response | None, bool, bool]:
+    """Fetch poster bytes from Plex at *width*, with Radarr/Sonarr fallback.
 
-    Returns (content, content_type, None), or (None, '', 404_response) when no source has a
-    poster. One SafeHTTPClient is built per request and threaded through both Plex and the
+    Returns (content, content_type, None, sized, outage), *sized* False for a poster that came
+    at its uploaded size rather than *width*, *outage* True for one from the fallback while
+    Plex could not be reached; (None, '', 404_response, False, False) when no source has a
+    poster, or a 503 one when Plex cannot be reached and the fallback has none, or is not
+    asked as *fallback_when_unreachable* is False.
+
+    One SafeHTTPClient is built per request and threaded through both Plex and the
     Arr fallback, so the freshly composed SSRF allowlist reaches every fetch and a
     misconfigured plex_url cannot mask an allowlist gap.
     """
     now = monotonic()
     if _MISSING_POSTERS.get(rating_key, 0.0) > now:
-        return None, "", Response(status_code=404)
+        return None, "", Response(status_code=404), False, False
     poster_client = _make_poster_client(conn)
-    content, content_type = fetch_plex_poster(
-        plex_base, plex_token, rating_key, http_client=poster_client
-    )
-    # Fallback: fetch poster from Radarr/Sonarr via TMDB if Plex has none
-    if content is None:
-        content, fallback_type = fetch_arr_poster(
-            conn, rating_key, config, http_client=poster_client
+    unreachable = False
+    try:
+        content, content_type = fetch_plex_poster(
+            plex_base, plex_token, rating_key, width=width, http_client=poster_client
         )
-        if content is None:
-            logger.info("Poster unavailable for rating_key=%s — returning 404", rating_key)
-            if len(_MISSING_POSTERS) >= _MISSING_POSTERS_MAX:
-                _MISSING_POSTERS.clear()
-            _MISSING_POSTERS[rating_key] = now + _MISSING_POSTER_PAUSE_SECONDS
-            return None, "", Response(status_code=404)
-        content_type = fallback_type or "image/jpeg"
-    return content, content_type, None
+    except PlexUnreachable:
+        content, content_type, unreachable = None, "image/jpeg", True
+    if content is not None:
+        return content, content_type, None, True, False
+    if unreachable and not fallback_when_unreachable:
+        return None, "", unreachable_response(), False, False
+    # Fallback: fetch poster from Radarr/Sonarr via TMDB if Plex has none
+    content, fallback_type, sized = fetch_arr_poster(
+        conn, rating_key, config, width=width, http_client=poster_client
+    )
+    if content is not None:
+        return content, fallback_type or "image/jpeg", None, sized, unreachable
+    if unreachable:
+        return None, "", unreachable_response(), False, False
+    logger.info("Poster unavailable for rating_key=%s — returning 404", rating_key)
+    if len(_MISSING_POSTERS) >= _MISSING_POSTERS_MAX:
+        _MISSING_POSTERS.clear()
+    _MISSING_POSTERS[rating_key] = now + _MISSING_POSTER_PAUSE_SECONDS
+    return None, "", Response(status_code=404), False, False

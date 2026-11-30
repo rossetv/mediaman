@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import logging
 import re
@@ -16,6 +17,8 @@ import defusedxml.ElementTree as ET
 import pytest
 from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
+from PIL import Image
+from starlette.responses import Response
 
 from mediaman.app_factory import _TEMPLATE_DIR
 from mediaman.crypto import generate_tv_resume_ticket, validate_tv_resume_ticket
@@ -56,6 +59,7 @@ from mediaman.web.repository import avatars, track_choices
 from mediaman.web.repository import tv as repo
 from mediaman.web.repository.track_choices import Defaults, set_defaults
 from mediaman.web.repository.watch_progress import get_progress, save_progress
+from mediaman.web.routes import poster
 from mediaman.web.routes import tv as tv_routes
 from mediaman.web.routes import tv_page as tv_page_routes
 from mediaman.web.routes.watch import stream_api, tracks_api
@@ -1280,11 +1284,22 @@ def test_both_screens_can_tell_that_mediaman_restarted(tv, home, amy, monkeypatc
     assert _tv_of(amy, home)["boot"] == after["boot"]
 
 
-def _restart(monkeypatch, plex, clock) -> None:
-    """mediaman starts anew: what plays and the streams are gone, the database stays."""
+def _start_anew(monkeypatch, plex, clock) -> None:
+    """A new run of mediaman on the same database: nothing held in memory, and Plex tidied as a
+    start does."""
     monkeypatch.setattr(players, "_players", Players(clock=clock))
+    monkeypatch.setattr(tickets, "_store", TicketStore(clock=clock))
     fresh = StreamManager(lambda: (PLEX_URL, TOKEN), session=plex, clock=clock)
     monkeypatch.setattr(plex_stream, "_manager", fresh)
+    fresh.put_back_held()
+    fresh.tidy_orphans()
+
+
+def _restart(monkeypatch, plex, clock) -> None:
+    """mediaman stops as a deploy stops it, saving places and ending streams, and starts anew."""
+    tv_routes.save_places()
+    plex_stream.get_stream_manager().stop_all()
+    _start_anew(monkeypatch, plex, clock)
 
 
 class Killed(Exception):
@@ -1300,7 +1315,7 @@ def kill_as_plex_decides(monkeypatch, plex, clock, tv) -> dict:
     def killed(*args, **kwargs):
         told["answer"] = tv.poll()
         monkeypatch.setattr(tv_routes, "_start_cast", real)
-        _restart(monkeypatch, plex, clock)
+        _start_anew(monkeypatch, plex, clock)
         raise Killed
 
     monkeypatch.setattr(tv_routes, "_start_cast", killed)
@@ -1643,33 +1658,142 @@ def test_the_server_starts_nothing_again_long_after_the_tv_last_told_of_it(
     assert _still_showing(tv, lost, position_s=905)["play"] is None
 
 
-def test_the_server_starts_a_lost_play_once_and_the_tvs_own_pick_up_then_starts_nothing(
-    tv, home, amy, monkeypatch, plex, clock
+@pytest.mark.parametrize("how", ["server", "ticket"])
+def test_a_lost_play_starts_once_and_a_pick_up_asked_after_is_told_it_goes_on(
+    tv, home, amy, monkeypatch, plex, clock, how
 ):
     _play(amy, home)
     ticket = tv.poll("playing", 900)["resume"]
     lost = tv.poll()["play"]["play_id"]
     _restart(monkeypatch, plex, clock)
-    started = _still_showing(tv, lost, position_s=905)["play"]["play_id"]
-    assert _resume(tv, ticket, position_s=905).status_code == 409
+    if how == "server":
+        _still_showing(tv, lost, position_s=905)
+    else:
+        tv.poll()
+        assert _resume(tv, ticket, position_s=905).status_code == 200
+    started = tv.poll()["play"]["play_id"]
+    # Sent before the TV was told of the start, it is not refused: the TV would give up.
+    assert _resume(tv, ticket, position_s=905).status_code == 200
     assert _still_showing(tv, lost, position_s=905)["play"]["play_id"] == started
 
 
-def test_a_server_resume_that_plex_refuses_is_tried_again_and_then_given_up(
+def _plex_down(monkeypatch, *, at: str = "item") -> dict:
+    """Plex fails, before a start has begun on the TV ("item") or after ("stream"), until "down"
+    is set False."""
+    plex_is = {"down": True}
+    working_item, working_start = PlexWatch._metadata, StreamManager.start
+
+    def item(self, key, query=""):
+        if plex_is["down"]:
+            raise PlexUnavailable("down")
+        return working_item(self, key, query)
+
+    def start(self, *args, **kwargs):
+        if plex_is["down"]:
+            raise PlexUnavailable("down")
+        return working_start(self, *args, **kwargs)
+
+    if at == "item":
+        monkeypatch.setattr(PlexWatch, "_metadata", item)
+    else:
+        monkeypatch.setattr(StreamManager, "start", start)
+    return plex_is
+
+
+def _lost_with_ticket(tv, home, amy, monkeypatch, plex, clock) -> tuple[str, str]:
+    _play(amy, home)
+    ticket = tv.poll("playing", 900)["resume"]
+    lost = tv.poll()["play"]["play_id"]
+    _restart(monkeypatch, plex, clock)
+    return lost, ticket
+
+
+def test_a_server_resume_plex_fails_after_it_began_leaves_no_error_and_goes_on_once_plex_answers(
     tv, home, amy, monkeypatch, plex, clock
 ):
-    lost = _playing_then_restart(tv, home, amy, monkeypatch, plex, clock)
-
-    working = PlexWatch._metadata
-
-    def down(self, key, query=""):
-        raise PlexUnavailable("down")
-
-    monkeypatch.setattr(PlexWatch, "_metadata", down)
-    for _ in range(players.RESUME_TRIES):
-        assert _still_showing(tv, lost, position_s=905)["play"] is None
-    monkeypatch.setattr(PlexWatch, "_metadata", working)
+    lost, ticket = _lost_with_ticket(tv, home, amy, monkeypatch, plex, clock)
+    plex_is = _plex_down(monkeypatch, at="stream")
     assert _still_showing(tv, lost, position_s=905)["play"] is None
+    assert tv.poll()["play"] is None
+    # The TV's own pick-up, asked at once, is told to ask again.
+    waiting = _resume(tv, ticket, position_s=905)
+    assert waiting.status_code == 503 and int(waiting.headers["Retry-After"]) >= 1
+    plex_is["down"] = False
+    clock.now += 61
+    tv.poll()
+    assert _resume(tv, ticket, position_s=905).status_code == 200
+    play = tv.poll()["play"]
+    assert (play["by"], play["start_s"], play["state"], bool(play["url"])) == (
+        "amy",
+        905,
+        "loading",
+        True,
+    )
+
+
+def test_a_pick_up_plex_fails_is_tried_again_further_apart_until_plex_answers(
+    tv, home, amy, monkeypatch, plex, clock
+):
+    lost, ticket = _lost_with_ticket(tv, home, amy, monkeypatch, plex, clock)
+    plex_is = _plex_down(monkeypatch)
+    assert _still_showing(tv, lost, position_s=905)["play"] is None
+    for _ in range(5):
+        clock.now += 61
+        tv.poll()
+        assert _resume(tv, ticket, position_s=905).status_code == 502
+        # Asked again at once, it is told to wait rather than refused.
+        assert _resume(tv, ticket, position_s=905).status_code == 503
+    plex_is["down"] = False
+    clock.now += 61
+    tv.poll()
+    assert _resume(tv, ticket, position_s=905).status_code == 200
+    assert tv.poll()["play"]["start_s"] == 905
+
+
+@pytest.mark.parametrize(("after", "status"), [(1799, 200), (1801, 409)])
+def test_a_pick_up_plex_keeps_failing_is_given_up_half_an_hour_after_the_first_try(
+    tv, home, amy, monkeypatch, plex, clock, after, status
+):
+    lost, ticket = _lost_with_ticket(tv, home, amy, monkeypatch, plex, clock)
+    plex_is = _plex_down(monkeypatch)
+    assert _still_showing(tv, lost, position_s=905)["play"] is None
+    plex_is["down"] = False
+    clock.now += after
+    tv.poll()
+    assert _resume(tv, ticket, position_s=905).status_code == status
+    assert (tv.poll()["play"] is not None) == (status == 200)
+
+
+@pytest.mark.parametrize(
+    ("how", "paused"), [("countdown", False), ("still", True), ("press", True)]
+)
+def test_a_restart_at_an_episodes_end_goes_on_with_the_next_episode(
+    tv, home, amy, monkeypatch, plex, clock, how, paused
+):
+    if how == "still":
+        monkeypatch.setattr(players, "ASK_AFTER_SECONDS", 0)
+    assert _play(amy, home, "501", autoplay=how != "press").status_code == 200
+    tv.poll("playing", 2870)
+    over = tv.poll("ended", 2880)
+    assert over["play"]["state"] == ("still" if how == "still" else "upnext")
+    _restart(monkeypatch, plex, clock)
+    assert tv.poll()["play"] is None
+    assert _resume(tv, over["resume"], position_s=2880).status_code == 200
+    play = tv.poll()["play"]
+    assert (play["rating_key"], play["start_s"], play["paused"]) == ("502", 0, paused)
+
+
+def test_an_up_next_cancelled_before_a_restart_starts_nothing_after_it(
+    tv, home, amy, monkeypatch, plex, clock
+):
+    _play(amy, home, "501")
+    tv.poll("playing", 2870)
+    ticket = tv.poll("ended", 2880)["resume"]
+    assert _command(amy, home, "cancel").status_code == 200
+    assert tv.poll()["resume"] is None
+    _restart(monkeypatch, plex, clock)
+    tv.poll()
+    assert _resume(tv, ticket).status_code == 409
 
 
 def test_a_phone_that_slept_through_the_film_starts_it_on_the_tv_from_the_saved_place(
@@ -2144,8 +2268,10 @@ def test_a_stream_nobody_reads_at_all_still_ends(tv, home, amy, manager, clock):
     assert not _lives(manager, stream_id)
 
 
-def test_the_art_of_what_plays_is_there_while_it_plays(tv, home, amy, monkeypatch):
+def test_the_art_of_what_plays_is_there_while_it_plays(tv, home, amy, monkeypatch, tmp_path):
     asked = []
+    monkeypatch.setattr(poster, "_get_cache_dir", lambda data_dir: tmp_path)
+    monkeypatch.setattr(poster, "_fetch_plex_art", lambda conn, key, base, token: None)
 
     def thumb(request, rating_key, username):
         asked.append((rating_key, username))
@@ -2158,6 +2284,67 @@ def test_the_art_of_what_plays_is_there_while_it_plays(tv, home, amy, monkeypatc
     assert asked == [("101", "amy")]
     _command(amy, home, "stop")
     assert tv.client.get(art).status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("rating_key", "has_art", "shown"),
+    [("101", True, b"wide"), ("101", False, b"thumb"), ("501", True, b"thumb")],
+)
+def test_a_films_art_is_its_wide_backdrop_and_an_episodes_its_own_picture(
+    tv, home, amy, monkeypatch, tmp_path, rating_key, has_art, shown
+):
+    monkeypatch.setattr(poster, "_get_cache_dir", lambda data_dir: tmp_path)
+    monkeypatch.setattr(
+        poster,
+        "_fetch_plex_art",
+        lambda conn, key, base, token: (b"wide", "image/jpeg") if has_art else None,
+    )
+    monkeypatch.setattr(
+        tv_routes,
+        "api_watch_thumb",
+        lambda request, rating_key, username: Response(content=b"thumb", media_type="image/jpeg"),
+    )
+    _play(amy, home, rating_key)
+    resp = tv.client.get(tv.poll()["play"]["art_url"])
+    assert (resp.status_code, resp.content) == (200, shown)
+
+
+def test_an_episode_plex_gives_no_number_shows_its_own_picture_not_a_backdrop(
+    tv, home, amy, monkeypatch, tmp_path
+):
+    working = PlexWatch._metadata
+
+    def unnumbered(self, key, query=""):
+        root = ET.fromstring(EPISODE.replace(' index="4"', "").format(key=key, media=MEDIA))
+        return (root, root[0]) if key == "509" else working(self, key, query)
+
+    monkeypatch.setattr(PlexWatch, "_metadata", unnumbered)
+    monkeypatch.setattr(poster, "_get_cache_dir", lambda data_dir: tmp_path)
+    monkeypatch.setattr(poster, "_fetch_plex_art", lambda *args: (b"wide", "image/jpeg"))
+    monkeypatch.setattr(
+        tv_routes,
+        "api_watch_thumb",
+        lambda request, rating_key, username: Response(content=b"thumb", media_type="image/jpeg"),
+    )
+    _play(amy, home, "509")
+    assert tv.client.get(tv.poll()["play"]["art_url"]).content == b"thumb"
+
+
+@pytest.mark.parametrize("door", ["/api/tvs?near=1", "/api/tvs/{id}"])
+def test_an_idle_tv_polls_each_second_while_a_phone_has_it_open(tv, home, amy, clock, door):
+    assert tv.poll()["poll_ms"] == 3000
+    assert amy.get(door.format(id=home)).status_code == 200
+    assert tv.poll()["poll_ms"] == 1000
+    clock.now += 11
+    assert tv.poll()["poll_ms"] == 3000
+
+
+def test_the_list_of_tvs_every_page_reads_leaves_an_idle_tv_polling_at_its_usual_pace(
+    tv, home, amy
+):
+    tv.poll()
+    assert amy.get("/api/tvs").status_code == 200
+    assert tv.poll()["poll_ms"] == 3000
 
 
 def test_subtitles_cleared_on_a_tv_go_back_to_the_persons_own_choice(
@@ -2197,7 +2384,17 @@ def test_the_tv_shows_each_persons_picture_a_photo_under_a_name_only_it_was_told
     assert set(shown) == {"amy", "bob"} and shown["bob"] == bobs
     # The TV has no session: the photo comes to it by the name it was told alone.
     assert shown["amy"].startswith(f"/api/tv/device/avatar/{home}/")
-    assert tv.client.get(shown["amy"]).content == data
+    # The TV is sent a sized copy of the picture, not the stored bytes.
+    sent = tv.client.get(shown["amy"])
+    assert sent.status_code == 200 and sent.headers["content-type"] in ("image/jpeg", "image/png")
+    with (
+        Image.open(io.BytesIO(sent.content)) as shown_picture,
+        Image.open(io.BytesIO(data)) as kept,
+    ):
+        assert shown_picture.size[0] == shown_picture.size[1] <= min(kept.size)
+        assert shown_picture.convert("RGB").getpixel((0, 0)) == pytest.approx(
+            kept.convert("RGB").getpixel((0, 0)), abs=12
+        )
     path, query = shown["amy"].split("?")
     for wrong in (path[:-1] + "x", path[:-1], f"{path}0", path.rsplit("/", 1)[0] + "/1"):
         assert tv.client.get(f"{wrong}?{query}").status_code == 404

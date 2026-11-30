@@ -1,4 +1,4 @@
-"""Pairing a TV in the Play on sheet: play-on.js run under node against a fake DOM."""
+"""Asking for the TVs and pairing one in the Play on sheet: play-on.js run under node against a fake DOM."""
 
 from __future__ import annotations
 
@@ -14,6 +14,12 @@ def _run(scenario: str) -> dict:
     result = run_node(HARNESS, scenario)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
+
+
+def test_only_the_open_sheet_asks_for_the_tvs_as_a_phone_that_is_near() -> None:
+    out = _run("asks")
+    assert out["before"] and set(out["before"]) == {"/api/tvs"}
+    assert out["open"] and set(out["open"]) == {"/api/tvs?near=1"}
 
 
 def test_a_tv_just_paired_gives_the_focus_to_its_name_not_to_play() -> None:
@@ -37,3 +43,9 @@ def test_enter_in_the_name_field_names_the_tv_and_plays_on_it() -> None:
         ["PATCH", "/api/tvs/7", {"name": "Den"}],
         ["POST", "/api/tvs/7/play", {"rating_key": "9001", "position_s": 0}],
     ]
+
+
+def test_a_way_with_no_player_asks_for_its_stream_while_the_titles_page_is_read() -> None:
+    out = _run("alone")
+    assert out["comes"] == {"asked": ["/api/cast/stream"], "stopped": 0}
+    assert out["never"] == {"asked": ["/api/cast/stream"], "stopped": 1}
