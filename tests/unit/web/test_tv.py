@@ -1630,6 +1630,15 @@ def test_the_server_waits_to_be_told_what_the_tv_decodes_before_it_starts_it_aga
     assert _still_showing(tv, lost, position_s=905)["play"]["start_s"] == 905
 
 
+def test_a_page_that_never_says_what_it_decodes_is_started_again_all_the_same(
+    tv, home, amy, monkeypatch, plex, clock
+):
+    lost = _playing_then_restart(tv, home, amy, monkeypatch, plex, clock)
+    report = {"play_id": lost, "state": "playing", "position_s": 905, "played_s": 60}
+    plays = [tv.post("poll", {"ack": tv.ack, "report": report}).json()["play"] for _ in range(2)]
+    assert plays[0] is None and plays[1]["start_s"] == 905
+
+
 def _playing_then_restart(tv, home, amy, monkeypatch, plex, clock, at=900.0, **body) -> str:
     _play(amy, home, **body)
     play_id = tv.poll("playing", at)["play"]["play_id"]
