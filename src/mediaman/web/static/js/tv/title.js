@@ -334,6 +334,8 @@
     var kick = kickOf(d.kind);
     head.appendChild(node('div', 'tvt-kick', d.in_library ? kick : kick + ' · Not in your library'));
     var name = String(d.title || s.args.title || '');
+    // Shown by the CSS once the art is missing or broken, as Home's hero shows one.
+    TV.rows.standIn(head.appendChild(node('span', 'tvt-blank is-none')), name, d.kind === 'show');
     nameOf(head, name);
     head.appendChild(facts(d));
     if (d.overview) head.appendChild(node('p', 'tvt-ov', d.overview));

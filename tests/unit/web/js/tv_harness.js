@@ -5118,12 +5118,14 @@ Object.assign(APP, {
     const t = await titled(SHOW({ title: 'Harimogu Harry', backdrop_url: null, poster_url: null, episodes: [EPISODE(1)] }), 'show-5');
     const pic = (n) => [n.classList.contains('is-none'), n.getAttribute('data-tint'), n.getAttribute('data-tv') !== null];
     const art = pic(t.appDoc.querySelector('.tvt-art'));
+    const blank = t.appDoc.querySelector('.tvt-head .tvt-blank');
+    const poster = blank && pic(blank);
     const episodes = t.appDoc.querySelectorAll('.is-eps .tvt-pic').map(pic);
     t.answers['app/person/7'] = { ok: true, tmdb_configured: true, total: 1, person: { name: 'Ana Lund' },
       items: [{ ref: 'movie-9', title: 'Har Har Gange', kind: 'movie', poster_url: null, in_library: true }] };
     t.win.TV.screen.push('person', { id: 7, name: 'Ana Lund' });
     await t.step(400);
-    return { art, episodes, films: t.appDoc.querySelectorAll('.tvt-card.is-poster .tvt-pic').map(pic) };
+    return { art, poster, episodes, films: t.appDoc.querySelectorAll('.tvt-card.is-poster .tvt-pic').map(pic) };
   },
   // Episodes with no picture: the words in its place are not said again under it.
   async titleNoPicture() {
