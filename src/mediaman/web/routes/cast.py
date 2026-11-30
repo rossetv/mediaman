@@ -19,6 +19,7 @@ from collections.abc import Callable, Coroutine
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, replace
 from functools import partial
+from itertools import chain, count
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Cookie, Depends, Query, Request
@@ -733,10 +734,10 @@ def cast_subtitle_playlist(request: Request, ticket: str, track_id: str) -> Resp
     duration = max(float(stream.info.get("duration_s") or 0), 1.0)
     window = _window_of(source)
     if window is None:
-        segments = [(duration, f"{track_id}.vtt")]
+        segments = [(duration, f"{track_id}.vtt?ts=1")]
     else:
         segments = [
-            (min(window, duration - at), f"{track_id}.vtt?from={at}")
+            (min(window, duration - at), f"{track_id}.vtt?from={at}&ts=1")
             for at in range(0, math.ceil(duration), window)
         ]
     lines = [
@@ -765,7 +766,7 @@ def _master_playlist(stream: StreamInfo) -> str:
         label, language = names.get(track, ["", None])
         # A name is free text from the file, and must be one a group holds once.
         name = _UNQUOTABLE_RE.sub("", label or "").strip() or "Subtitles"
-        name = next(n for n in (name, *(f"{name} ({i})" for i in range(2, 99))) if n not in taken)
+        name = next(n for n in chain([name], (f"{name} ({i})" for i in count(2))) if n not in taken)
         taken.add(name)
         attrs = f'TYPE=SUBTITLES,GROUP-ID="text",NAME="{name}"'
         if isinstance(language, str) and _LANGUAGE_RE.fullmatch(language):
@@ -801,6 +802,7 @@ def cast_subtitle(
     ticket: str,
     track_id: str,
     from_s: Annotated[int, Query(alias="from", ge=0, le=1_000_000)] = 0,
+    ts: Annotated[int, Query(ge=0, le=1)] = 0,
 ) -> Response:
     """A text subtitle the TV draws over the ticket's stream, as the player's own route gives it."""
     held = _read_ticket(request, ticket)
@@ -809,7 +811,8 @@ def cast_subtitle(
     answer = stream_subtitle(held.stream_id, track_id, username=held.user, from_s=from_s)
     if answer.status_code == 410:
         return _refused(request)
-    if answer.status_code == 200:
+    # Only the playlist's segments take the line: a side-loaded whole file is read from zero.
+    if answer.status_code == 200 and ts:
         _time_cues_as_segments_do(answer, held)
     return _for_tv(answer)
 
