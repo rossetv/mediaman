@@ -1637,6 +1637,25 @@ const scenarios = {
     return { primary: primary(p).text, bar: bar && bar.value };
   },
 
+  // A download all in, still in the queue or waiting to import: on opening, and as a poll says so.
+  async importing() {
+    const opened = (pct, status) => {
+      const p = load({ routes: {
+        '/api/watch/title/tmdb-movie-77': Object.assign({}, MOVIE_DL, { download: Object.assign({}, MOVIE_DL.download, { state: 'downloading', pct, answered: true }) }),
+        '/api/download/status?service=radarr&tmdb_id=77': status,
+      } });
+      p.run();
+      return openCard(p, 'tmdb-movie-77').then(() => p);
+    };
+    const seen = (p) => ({ primary: primary(p).text, bar: p.q('.dl-progress progress').value });
+    const full = await opened(100, { state: 'downloading', progress: 100 });
+    const polled = await opened(63, { state: 'almost_ready', progress: 0 });
+    const before = seen(polled);
+    polled.tick();
+    await settle();
+    return { full: seen(full), before, after: seen(polled) };
+  },
+
   // A queued download that never moves is polled every 5 s for two minutes, then every 30 s;
   // closing stops it.
   async pollBacksOff() {

@@ -1072,8 +1072,8 @@ Object.assign(APP, {
     out.after = { label: ask.textContent, off: /\bis-off\b/.test(ask.className) };
     return out;
   },
-  async titleDownloading() {
-    const t = await titled(MOVIE({ in_library: false, play: null, download: { state: 'downloading', pct: 40.4, tmdb_id: 77 } }));
+  async titleDownloading(pct = '40.4') {
+    const t = await titled(MOVIE({ in_library: false, play: null, download: { state: 'downloading', pct: Number(pct), tmdb_id: 77 } }));
     return t.labels('.tvt-btns .tvt-btn, .tvt-btns .tvt-state');
   },
   async titleSeasons() {

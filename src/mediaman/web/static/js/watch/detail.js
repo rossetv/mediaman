@@ -2162,7 +2162,9 @@
     }
     if (k.state === 'downloading') {
       var pct = k.pct || 0;
-      actions.appendChild(statePill('dl-state--downloading', withSeasons('Downloading ' + pct + '%', d), null, true));
+      // All of it is in and still in the queue: the import is all that is left.
+      var said = pct >= 100 ? 'Importing' : 'Downloading ' + pct + '%';
+      actions.appendChild(statePill('dl-state--downloading', withSeasons(said, d), null, true));
       var box = el('div', 'dl-progress');
       var bar = el('progress', 'watch-bar watch-bar--banner');
       bar.max = 100;
@@ -3164,7 +3166,7 @@
         k.pct = null;
       } else if (r.state === 'downloading' || r.state === 'almost_ready') {
         k.state = 'downloading';
-        k.pct = Math.max(0, Math.min(100, Math.round(r.progress || 0)));
+        k.pct = r.state === 'almost_ready' ? 100 : Math.max(0, Math.min(100, Math.round(r.progress || 0)));
         k.sizeDone = r.size_done || '';
         k.sizeTotal = r.size_total || '';
         k.eta = r.eta || '';
