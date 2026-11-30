@@ -52,12 +52,13 @@ def test_an_original_that_freezes_with_more_of_it_in_hand_is_converted_for_this_
 
 
 @pytest.mark.parametrize(
-    ("error", "said"),
+    ("error", "title", "said"),
     [
-        ("cut_off", "couldn’t get the rest of it from Plex"),
-        ("not_coming", "couldn’t get it from Plex"),
+        ("cut_off", "This stopped coming", "couldn’t get the rest of it from Plex"),
+        ("not_coming", "This didn&rsquo;t start", "couldn’t get it from Plex"),
     ],
 )
-def test_a_tv_page_opened_again_says_why_a_play_was_given_up_on(error, said) -> None:
+def test_a_tv_page_opened_again_says_why_a_play_was_given_up_on(error, title, said) -> None:
     says = _run("reloaded", error)["says"]
-    assert said in says and "open the picture" not in says
+    assert title in says and said in says
+    assert "open the picture" not in says and "can&rsquo;t play here" not in says
