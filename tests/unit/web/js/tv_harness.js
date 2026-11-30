@@ -3315,6 +3315,17 @@ const scenarios = {
     await u.step(4000);
     return { whilePlaying, stuck, idle, kept: u.store, back: u.says() };
   },
+  // mediaman is rolled back to a version whose poll refuses what this page newly sends.
+  async rolledBack() {
+    const t = await playing();
+    const answer = t.answers.poll;
+    t.answers.poll = (call) => ('held' in call.body ? [422, { detail: 'Invalid body' }] : answer(call));
+    const from = t.sent.length;
+    await t.step(15000);
+    const polls = t.sent.slice(from).filter((c) => c.path === 'poll');
+    const refused = polls.filter((c) => 'held' in c.body).length;
+    return { refused, answered: polls.length - refused, playing: !t.video.paused, says: t.says() };
+  },
   async unpairs() {
     const t = tv({ kept: 'old' });
     t.answers.poll = ready();
