@@ -19,7 +19,7 @@ from mediaman.web.bundles import BUNDLES
 _KINDS = {
     "css": "css/_base.css",
     "js": "js/nav.js",
-    "font": "fonts/fontawesome/webfonts/fa-solid-900.woff2",
+    "image": "icons/favicon.png",
     "vendor": "vendor/hls/LICENSE",
 }
 
