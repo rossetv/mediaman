@@ -368,6 +368,8 @@
 .dl-chip__play > .ico { font-size: 9px; }
 .dl-chip__say:empty { display: none; }
 .dl-chip__say { margin-right: 4px; font-size: 13px; font-weight: 600; color: var(--t1); font-variant-numeric: tabular-nums; }
+/* The time after the share, lighter. */
+.dl-chip__say > span { font-weight: 400; color: var(--t3); }
 .dl-chip.is-ready .dl-chip__say { display: none; }
 /* An admin's pill with nothing on its way: the arrow alone, no ring. */
 .dl-chip:not(.is-dl):not(.is-look):not(.is-ready) .dl-chip__ring { opacity: 0; }
@@ -764,7 +766,8 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   .dl-chip__track { stroke: GrayText; }
   .dl-chip__dot,
   .dl-pop__dot { background: Mark; forced-color-adjust: none; }
-  .dl-pop__bar > i { background: Highlight; forced-color-adjust: none; }
+  .dl-pop__bar > i,
+  .dl-pop__bar.is-importing > i { background: Highlight; forced-color-adjust: none; }
   .dl-pop__act { border: 1px solid ButtonText; }
 }
 
