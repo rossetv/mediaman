@@ -3340,6 +3340,17 @@ const scenarios = {
     const refused = polls.filter((c) => 'held' in c.body).length;
     return { refused, answered: polls.length - refused, playing: !t.video.paused, says: t.says() };
   },
+  // One poll is refused for a reason of its own, and mediaman answers again after it.
+  async refusedOnce() {
+    const t = await playing();
+    const answer = t.answers.poll;
+    let refuse = true;
+    t.answers.poll = (call) => (refuse ? ((refuse = false), [422, { detail: 'Invalid body' }]) : answer(call));
+    const from = t.sent.length;
+    await t.step(15000);
+    const polls = t.sent.slice(from).filter((c) => c.path === 'poll');
+    return { polls: polls.length, held: polls.slice(1).every((c) => 'held' in c.body) };
+  },
   async unpairs() {
     const t = tv({ kept: 'old' });
     t.answers.poll = ready();

@@ -843,8 +843,13 @@ def test_a_new_run_of_mediaman_is_told_what_the_tv_decodes_at_once() -> None:
 
 def test_a_server_rolled_back_to_a_poll_that_refuses_what_is_new_is_polled_without_it() -> None:
     out = _run("rolledBack")
-    assert out["refused"] == 1 and out["answered"] >= 3
+    assert out["refused"] == 2 and out["answered"] >= 3
     assert out["playing"] and "answering" not in out["says"]
+
+
+def test_one_refused_poll_does_not_stop_the_tv_sending_what_it_holds() -> None:
+    out = _run("refusedOnce")
+    assert out["polls"] >= 3 and out["held"]
 
 
 def test_the_tv_unpairs_itself_only_after_a_yes() -> None:
