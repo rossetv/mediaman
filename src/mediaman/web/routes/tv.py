@@ -120,6 +120,9 @@ _TICKET_FRESH_S = 30.0
 # How long after the TV last told mediaman of it what it played starts again on it, by mediaman's
 # own doing, after a restart.
 _SERVER_RESUME_SECONDS = 600.0
+# Polls after a restart that may say nothing of what the TV decodes before it is started again
+# without it: a page that says it does so in its second.
+_UNTOLD_POLLS = 2
 # How far behind the place saved last a phone may start a title on a TV: one further back was
 # heard of the TV before the phone slept, not chosen.
 _BEHIND_SAVED_S = 15.0
@@ -542,8 +545,11 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
     # just below starts with it.
     if body.decodes is not None:
         players.note_decodes(key, body.decodes.decodes(), settled=body.forgot)
+        untold = 0
+    else:
+        untold = players.note_untold(key)
     _carry_out(players)
-    if play is None and report is not None and _server_resume(request, held, report):
+    if play is None and report is not None and _server_resume(request, held, report, untold):
         play, commands = players.poll(key, ack=body.ack, active=False, report=None)
     _note_resume(players, key)
     if play is not None:
@@ -842,11 +848,12 @@ def _mark(*parts: object) -> str:
     return sha256(text.encode()).hexdigest()[:16]
 
 
-def _server_resume(request: Request, held: repo.Tv, report: Report) -> bool:
+def _server_resume(request: Request, held: repo.Tv, report: Report, untold: int) -> bool:
     """Start again what played on the TV as mediaman restarted, as the TV still shows it.
 
     A TV whose page is from before it could ask for this itself is told of what plays in the
-    poll's answer alone: the play started here is what it loads. Whether it started.
+    poll's answer alone: the play started here is what it loads. *untold* polls have said
+    nothing of what it decodes. Whether it started.
     """
     key, conn, players = held.token_hash or "", get_db(), get_players()
     state = repo.resume_state(conn, key)
@@ -862,8 +869,9 @@ def _server_resume(request: Request, held: repo.Tv, report: Report) -> bool:
         why = "mediaman did not restart"
     elif report.state == "ended":
         why = "the title ended"
-    elif players.decodes(key) is None:
-        # A stream picked now could be one the TV cannot play: its next poll says.
+    elif players.decodes(key) is None and untold < _UNTOLD_POLLS:
+        # A stream picked now could be one the TV cannot play: its next poll says, unless its
+        # page is from before it said at all.
         why = "what the TV decodes is not yet told"
     elif away > _SERVER_RESUME_SECONDS:
         why = f"it last played {away:.0f}s ago"
