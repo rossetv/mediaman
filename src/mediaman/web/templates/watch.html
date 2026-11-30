@@ -15,27 +15,8 @@
 {% block head %}
 {# Not deferred: it marks a page opened straight after signing in before the first paint. #}
 <script src="/static/js/watch/arrive.js?v={{ static_v }}"></script>
-<link rel="stylesheet" href="/static/css/_watch_browse.css?v={{ static_v }}">
-<link rel="stylesheet" href="/static/css/_watch_making.css?v={{ static_v }}">
-<link rel="stylesheet" href="/static/css/_watch_search.css?v={{ static_v }}">
-<link rel="stylesheet" href="/static/css/_watch_ask.css?v={{ static_v }}">
-<link rel="stylesheet" href="/static/css/_watch_grid.css?v={{ static_v }}">
-<link rel="stylesheet" href="/static/css/_watch_asked.css?v={{ static_v }}">
-<link rel="stylesheet" href="/static/css/_watch_downloading.css?v={{ static_v }}">
-<link rel="stylesheet" href="/static/css/_watch_explore.css?v={{ static_v }}">
-<link rel="stylesheet" href="/static/css/_ratings.css?v={{ static_v }}">
-<link rel="stylesheet" href="/static/css/_watch_cards.css?v={{ static_v }}">
-<link rel="stylesheet" href="/static/css/_watch_detail.css?v={{ static_v }}">
-<link rel="stylesheet" href="/static/css/_watch_cast.css?v={{ static_v }}">
-<link rel="stylesheet" href="/static/css/_watch_collection.css?v={{ static_v }}">
-<link rel="stylesheet" href="/static/css/_watch_preview.css?v={{ static_v }}">
-<link rel="stylesheet" href="/static/css/_watch_next.css?v={{ static_v }}">
-<link rel="stylesheet" href="/static/css/_you.css?v={{ static_v }}">
-{% if is_admin %}
-<link rel="stylesheet" href="/static/css/_watch_list.css?v={{ static_v }}">
-<link rel="stylesheet" href="/static/css/_watch_space.css?v={{ static_v }}">
-<link rel="stylesheet" href="/static/css/_watch_activity.css?v={{ static_v }}">
-{% endif %}
+<link rel="stylesheet" href="/static/bundle/watch.css?v={{ static_v }}">
+{% if is_admin %}<link rel="stylesheet" href="/static/bundle/watch-admin.css?v={{ static_v }}">{% endif %}
 {% endblock %}
 
 {% macro row_section(row) -%}
@@ -215,40 +196,7 @@
 </div>
 
 <script type="application/json" id="watch-page-data">{{ page_data | tojson }}</script>
-<script src="/static/js/watch/core.js?v={{ static_v }}" defer></script>
-<script src="/static/js/watch/address.js?v={{ static_v }}" defer></script>
-<script src="/static/js/watch/you.js?v={{ static_v }}" defer></script>
-<script src="/static/js/watch/keep.js?v={{ static_v }}" defer></script>
-<script src="/static/js/ratings.js?v={{ static_v }}" defer></script>
-<script src="/static/js/watch/card-tools.js?v={{ static_v }}" defer></script>
-<script src="/static/js/watch/marks.js?v={{ static_v }}" defer></script>
-<script src="/static/js/watch/search.js?v={{ static_v }}" defer></script>
-<script src="/static/js/watch/ask.js?v={{ static_v }}" defer></script>
-<script src="/static/js/watch/tonight.js?v={{ static_v }}" defer></script>
-<script src="/static/js/watch/rows-load.js?v={{ static_v }}" defer></script>
-<script src="/static/js/watch/making.js?v={{ static_v }}" defer></script>
-<script src="/static/js/watch/grid.js?v={{ static_v }}" defer></script>
-<script src="/static/js/watch/expand.js?v={{ static_v }}" defer></script>
-<script src="/static/js/watch/browse.js?v={{ static_v }}" defer></script>
-<script src="/static/js/watch/library.js?v={{ static_v }}" defer></script>
-<script src="/static/js/watch/downloading.js?v={{ static_v }}" defer></script>
-<script src="/static/js/watch/asked.js?v={{ static_v }}" defer></script>
-<script src="/static/js/watch/cast.js?v={{ static_v }}" defer></script>
-<script src="/static/js/watch/collection.js?v={{ static_v }}" defer></script>
-<script src="/static/js/watch/airplay.js?v={{ static_v }}" defer></script>
-<script src="/static/js/watch/languages.js?v={{ static_v }}" defer></script>
-<script src="/static/js/watch/detail.js?v={{ static_v }}" defer></script>
-<script src="/static/js/watch/carry.js?v={{ static_v }}" defer></script>
-<script src="/static/js/watch/preview.js?v={{ static_v }}" defer></script>
-{% if is_admin %}
-<script src="/static/js/watch/admin.js?v={{ static_v }}" defer></script>
-<script src="/static/js/watch/space.js?v={{ static_v }}" defer></script>
-<script src="/static/js/watch/activity.js?v={{ static_v }}" defer></script>
-{% endif %}
-<script src="/static/js/watch/explore.js?v={{ static_v }}" defer></script>
-<script src="/static/js/watch/watchnext.js?v={{ static_v }}" defer></script>
-<script src="/static/js/watch.js?v={{ static_v }}" defer></script>
-<script src="/static/js/watch-rows.js?v={{ static_v }}" defer></script>
+<script src="/static/bundle/{{ 'watch-admin' if is_admin else 'watch' }}.js?v={{ static_v }}" defer></script>
 {% endblock %}
 
 {% block overlays %}{# The sign-in page's two lights: the frame the two pages meet on, as one signs in or out. #}
