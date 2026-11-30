@@ -79,9 +79,9 @@
 
 /* ── Graphs ── */
 .act-net { position: relative; flex: none; margin: 8px 0 2px; }
-.act-scale { position: absolute; z-index: 2; left: 0; padding: 0 6px 0 0; border-radius: 0 var(--r-xs) var(--r-xs) 0; background: rgb(var(--g-tint) / .72); font-size: 11px; line-height: 16px; color: var(--t3); font-variant-numeric: tabular-nums; pointer-events: none; }
-.act-scale--top { top: 0; }
-.act-scale--up { bottom: 26px; }
+.act-scale { position: absolute; z-index: 2; left: 0; padding: 0 6px 0 0; border-radius: 0 var(--r-xs) var(--r-xs) 0; background: rgb(var(--g-tint) / .72); font-size: 12px; line-height: 16px; color: var(--t3); font-variant-numeric: tabular-nums; pointer-events: none; }
+.act-scale--top { top: 8px; }
+.act-scale--up { top: auto; bottom: 7px; }
 .act-grow {
   position: relative;
   display: block;
@@ -94,7 +94,7 @@
 .act-grow__hint {
   position: absolute;
   z-index: 3;
-  bottom: 6px;
+  bottom: 30px;
   right: 6px;
   display: grid;
   place-items: center;
@@ -110,27 +110,29 @@
   transition: opacity var(--dur) var(--ease-out), transform var(--dur) var(--ease-out);
 }
 .act-grow:focus-visible .act-grow__hint { opacity: 1; transform: none; }
-.act-grow:has(.is-scrub) .act-grow__hint { opacity: 0; }
 @media (hover: hover) {
   .act-grow:hover .act-grow__hint { opacity: 1; transform: none; }
 }
-.act-chart { position: relative; height: 132px; overflow: hidden; touch-action: pan-y; }
-.act-chart--net {
-  border-top: 1px dashed color-mix(in srgb, var(--t1) 16%, transparent);
-  border-bottom: 1px dashed color-mix(in srgb, var(--t1) 16%, transparent);
-}
+/* Out of the crosshair's way while a graph is read. */
+.act-grow:has(.is-scrub) .act-grow__hint { opacity: 0; }
+/* Above the times under it, so a hover card that hangs below covers them. */
+.act-chart { position: relative; z-index: 1; height: 132px; overflow: hidden; touch-action: pan-y; }
 .act-chart--stack { overflow: visible; clip-path: inset(-400px 0); height: 64px; margin-top: 10px; border-radius: var(--r-xs); background: rgb(255 255 255 / .03); }
 .act-fill-top { stop-color: var(--accent); stop-opacity: .4; }
 .act-fill-end { stop-color: var(--accent); stop-opacity: 0; }
 .act-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; overflow: visible; }
 .act-g { will-change: transform; }
+/* A calm grid: dashed guides, one solid line where a rate is nothing. */
+.act-grid line { stroke: color-mix(in srgb, var(--t1) 11%, transparent); stroke-width: 1; stroke-dasharray: 2 4; shape-rendering: crispEdges; }
+.act-grid .act-base { stroke: color-mix(in srgb, var(--t1) 24%, transparent); stroke-dasharray: none; }
 .act-area--up { fill: rgb(255 255 255 / .08); }
-.act-ln { fill: none; stroke-width: 1.75; stroke-linejoin: round; stroke-linecap: round; }
-.act-ln--down { stroke: var(--accent); }
-.act-ln--up { stroke: rgb(255 255 255 / .78); stroke-width: 1.5; }
-.act-ln--total { stroke: rgb(255 255 255 / .85); stroke-width: 1.25; }
-.act-mid { stroke: color-mix(in srgb, var(--t1) 26%, transparent); stroke-width: 1; }
-.act-stack { fill: color-mix(in srgb, var(--c) 72%, transparent); stroke: color-mix(in srgb, var(--c) 92%, #000); stroke-width: .5; }
+.act-ln { fill: none; stroke-width: 1.75; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.act-ln--down, .act-ln--tail.is-down { stroke: var(--accent); }
+.act-ln--up, .act-ln--tail.is-up { stroke: rgb(255 255 255 / .78); stroke-width: 1.5; }
+.act-ln--total, .act-ln--tail { stroke: rgb(255 255 255 / .85); stroke-width: 1.25; }
+/* A bucket still filling: drawn apart, as it may yet change. */
+.act-ln--tail { stroke-dasharray: 2 3; opacity: .6; }
+.act-stack { fill: color-mix(in srgb, var(--c) 72%, transparent); stroke: color-mix(in srgb, var(--c) 92%, #000); stroke-width: .5; vector-effect: non-scaling-stroke; }
 .act-stack.act-c--other { fill: rgb(142 142 147 / .38); }
 .act-chart__empty {
   position: absolute;
@@ -149,9 +151,28 @@
   pointer-events: none;
 }
 .act-chart__empty[hidden] { display: none; }
-.act-chart--stack .act-chart__empty { font-size: 11px; padding: 3px 9px; }
+.act-chart__empty.is-aside { left: 8px; transform: translateY(-50%); }
+.act-chart--stack .act-chart__empty { padding: 2px 9px; }
 
-/* The crosshair and its figures. */
+/* The times under a graph slide with it, and fade out at either edge. */
+.act-x {
+  position: relative;
+  height: 18px;
+  margin-top: 6px;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--t3);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 18px, #000 calc(100% - 18px), transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 18px, #000 calc(100% - 18px), transparent);
+}
+.act-x__track { position: absolute; inset: 0; will-change: transform; }
+.act-x__t { position: absolute; top: 0; white-space: nowrap; transform: translateX(-50%); }
+
+/* The crosshair and its figures, on a layer that slides with the graph. */
+.act-over { position: absolute; z-index: 2; inset: 0; pointer-events: none; }
 .act-hair { position: absolute; z-index: 2; top: 0; bottom: 0; left: 0; width: 1px; background: rgb(255 255 255 / .55); pointer-events: none; }
 .act-hair__dots { position: absolute; inset: 0 auto 0 0; }
 .act-hair__dot {
@@ -190,10 +211,11 @@
 .act-tip__name { color: rgb(255 255 255 / .86); }
 .act-tip__v { font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; }
 
-.act-axis { display: flex; justify-content: space-between; align-items: center; margin-top: 7px; font-size: 11px; color: var(--t3); }
-.act-axis__keys { display: inline-flex; gap: 14px; color: var(--t2); }
-.act-k { display: inline-flex; align-items: center; gap: 6px; }
+.act-legend { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 8px; font-size: 12px; line-height: 16px; }
+.act-k { display: inline-flex; align-items: center; gap: 7px; }
 .act-k::before { content: ""; width: 12px; height: 2px; border-radius: 2px; }
+.act-legend__name { color: var(--t2); }
+.act-legend__v { color: var(--t1); font-variant-numeric: tabular-nums; }
 .act-k--down::before { background: var(--accent); }
 .act-k--up::before { background: rgb(255 255 255 / .78); }
 
@@ -266,7 +288,7 @@
 .act-key { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: baseline; gap: 8px; font-size: 12px; line-height: 1.4; }
 .act-key .space-dot { width: 8px; height: 8px; align-self: start; margin-top: 4px; }
 .act-key__name { color: var(--t2); min-width: 0; }
-.act-key__note { color: var(--t3); font-size: 11px; }
+.act-key__note { color: var(--t3); font-size: 12px; }
 .act-key__note::before { content: " · "; }
 .act-key__note[hidden] { display: none; }
 .act-key__val { color: var(--t1); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -349,20 +371,18 @@
 .act-big__plot { position: relative; flex: 1 1 auto; min-height: 220px; max-height: 460px; margin: 18px 0 0 56px; }
 .act-big .act-chart { position: absolute; inset: 0; height: auto; margin: 0; border-radius: 0; background: none; transform-origin: 0 0; }
 .act-big .act-chart:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 4px; }
-.act-big .act-chart--net { border: 0; }
-.act-big__grid, .act-big__y { position: absolute; inset: 0; pointer-events: none; }
-.act-big__line { position: absolute; left: 0; right: 0; top: calc(var(--at) * 100%); border-top: 1px dashed rgb(255 255 255 / .12); }
+.act-big .act-chart--stack { overflow: hidden; clip-path: none; }
+.act-big__y { position: absolute; inset: 0; pointer-events: none; }
 .act-big__tick {
   position: absolute;
   right: calc(100% + 8px);
-  top: calc(var(--at) * 100%);
   transform: translateY(-50%);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--t3);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.act-big__x { display: flex; justify-content: space-between; margin: 8px 0 0 56px; font-size: 11px; color: var(--t3); font-variant-numeric: tabular-nums; }
+.act-big .act-x { margin: 8px 0 0 56px; }
 .act-big__legend { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 20px; margin-top: 18px; }
 .act-big__help { margin-top: 14px; font-size: 12px; color: var(--t3); }
 .act-big .act-tip { top: 8px; font-size: 13px; }
@@ -375,7 +395,7 @@
   .act-tile { padding: 10px 11px 11px; }
   .act-big { padding: 14px 16px calc(16px + env(safe-area-inset-bottom, 0px)); }
   .act-big__plot { min-height: 0; margin-left: 50px; }
-  .act-big__x { margin-left: 50px; }
+  .act-big .act-x { margin-left: 50px; }
 }
 /* A phone on its side: the panel is short, so the grown graph keeps its room. */
 @media (max-height: 500px) {
@@ -393,6 +413,13 @@
 
 @media (forced-colors: active) {
   .act-seg, .space-dot, .act-line, .act-line__fill, .act-stack, .act-ln, .act-area--down, .act-area--up { forced-color-adjust: none; }
+  .act-grid line { stroke: GrayText; }
+  .act-ln--down, .act-ln--tail.is-down { stroke: Highlight; }
+  .act-ln--up, .act-ln--total, .act-ln--tail, .act-ln--tail.is-up { stroke: CanvasText; }
+  .act-hair { background: CanvasText; }
+  .act-k::before { forced-color-adjust: none; background: CanvasText; }
+  .act-k--down::before { background: Highlight; }
+  .act-c--up .space-dot { background: CanvasText; }
   .act-line { outline: 1px solid CanvasText; }
   .act-periods { outline: 1px solid CanvasText; }
   .act-period[aria-checked="true"] { text-decoration: underline; text-underline-offset: 4px; }

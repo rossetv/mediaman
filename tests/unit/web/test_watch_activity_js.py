@@ -81,8 +81,11 @@ def test_with_motion_numbers_count_and_the_sections_come_in():
     assert out["down"] == "300\u00a0MB/s"  # where the count ends
 
 
-def test_a_graph_is_broken_where_the_history_has_a_gap():
-    assert _run("slots") == [0, 10, 10, 10, None, None, None, None, None, None, 5]
+def test_a_graph_breaks_between_the_readings_either_side_of_a_gap_and_stays_as_drawn():
+    out = _run("gap")
+    assert out["runs"] == 2
+    assert out["ends"] == [117, 180]  # readings 39 and 60, 3 px apart each
+    assert out["same"] is True  # the window slid on; nothing drawn was drawn again
 
 
 def test_an_answer_on_its_way_when_the_tab_is_hidden_does_not_ask_again():
@@ -96,21 +99,24 @@ def test_a_card_taller_than_its_graph_stays_inside_the_pane_so_every_row_shows()
     assert out["tall"] == "-14.0px"  # never above the pane's own top edge
 
 
-def test_the_crosshair_reads_the_slot_under_the_pointer_and_its_tip_turns_back_at_the_right():
+def test_the_crosshair_reads_the_reading_nearest_the_pointer_and_its_tip_turns_back_at_the_right():
     out = _run("slot")
-    assert "140 MB/s" in out["mid"]["text"]  # slot 79, part way from 10 to 200 MB/s
-    assert out["mid"]["hair"] == "translateX(149.1px)"
+    assert "200\u00a0MB/s" in out["mid"]["text"]  # x 149 is nearest reading 50, at 150 px
+    assert out["mid"]["hair"] == "translateX(150.0px)"
     assert out["left"] == "translateX(12.0px)"  # beside the pointer
     assert out["right"] == "translateX(208.0px)"  # 300 px less 12 and the tip's 80
 
 
-def test_before_the_first_point_a_graph_holds_its_value_and_never_goes_below_zero():
-    assert _run("edge") == [10, 10, 100]
+def test_a_line_starts_at_its_first_reading_and_says_beside_it_from_when():
+    out = _run("starts")
+    assert out["first"] == 150  # half an hour into the hour, not before
+    assert out["note"] == "Collecting since 11:30"
+    assert out["aside"] is True
 
 
 def test_a_24_hour_tooltip_says_the_day_of_a_point_that_is_not_today():
     out = _run("day")
-    assert out["before"] == "Fri 27 Nov, 12:45"  # en-GB in UTC, as the harness writes dates
+    assert out["before"] == "Fri 27 Nov, 12:43"  # reading 3, in en-GB and UTC
     assert out["today"] == "12:00"
 
 
@@ -203,11 +209,14 @@ def test_a_small_cpu_share_reads_under_a_tenth_not_zero_and_rounds_up_to_whole()
 
 
 def _honest(label: str) -> bool:
-    """A round figure in the unit it names: whole KB, or MB to at most a half."""
-    m = re.fullmatch(r"(\d+)(\.5)? (KB|MB)/s", label)
+    """A round figure in the unit it names: whole KB, MB under a thousand, or GB, the last two
+    to at most a half."""
+    m = re.fullmatch(r"(\d+)(\.5)? (KB|MB|GB)/s", label)
     if m is None:
         return False
-    return m[3] == "MB" or (not m[2] and int(m[1]) % 50 == 0)
+    if m[3] == "MB":
+        return int(m[1]) < 1000
+    return m[3] == "GB" or (not m[2] and int(m[1]) % 50 == 0)
 
 
 def test_every_network_scale_reads_as_a_round_figure_down_up_and_halfway():
@@ -235,3 +244,66 @@ def test_needs_you_shows_only_what_waits_on_an_admin_and_says_when_nothing_does(
     assert out["checked"] == "true"
     assert out["calm"][0][0] == "Nothing needs you"
     assert out["back"] > 1 and out["focused"] == "all"
+
+
+def test_as_live_moves_on_each_point_keeps_its_place_and_the_window_slides_by_one_transform():
+    out = _run("steady")
+    # One new at the right; the oldest is kept until it has slid off the left edge.
+    assert out["after"][:-1] == out["before"]
+    assert out["moved"] == -10  # two seconds of a 300 px minute
+    assert out["slide"] == [0, -10] and out["linear"] == "linear"
+
+
+def test_with_reduced_motion_the_window_steps_once_an_answer():
+    assert _run("stepped") == {"moved": -10, "slides": 0}
+
+
+def test_the_scale_holds_while_its_peak_is_in_the_window_and_shrinks_once_it_has_gone():
+    assert _read("scaleHolds") == ["750 MB/s"] * 4 + ["25 MB/s"]
+
+
+def test_the_crosshair_stands_on_the_nearest_reading_and_stays_on_it_as_the_window_slides():
+    out = _read("hoverTime")
+    assert out["near"]["when"] == "11:59:35"  # reading 17, not the even 11:59:36
+    assert "27 MB/s" in out["near"]["tip"]
+    assert out["near"]["hair"] == "translateX(175.0px)"
+    assert out["after"]["when"] == "11:59:35"
+    assert out["after"]["hair"] == "translateX(165.0px)"
+
+
+def test_the_arrow_keys_move_a_graph_s_crosshair_from_reading_to_reading():
+    assert _run("keys") == {"back": "11:59:58", "home": "11:59:00", "end": "12:00:00"}
+
+
+def test_a_period_on_its_way_or_failed_says_so_over_the_graph():
+    out = _run("waits")
+    assert out["loading"] == "Loading the last hour…"
+    assert out["failed"] == "Can’t load the last hour · trying again"
+
+
+def test_another_period_fades_in_once_and_nothing_is_eased_from_the_old_graph():
+    assert _run("fade") == {"frames": 0, "fades": 3}
+
+
+def test_a_screen_reader_hears_a_graph_s_value_now_and_its_peak():
+    assert "Down now 200 MB/s, at most 200 MB/s at 11:30." in _read("summary")
+
+
+def test_the_times_under_a_graph_fall_on_round_boundaries_and_slide_with_it():
+    out = _run("ticks")
+    assert out["live"] == [["11:59:00", 0], ["11:59:20", 100], ["11:59:40", 200], ["12:00:00", 300]]
+    assert [t for t, _ in out["1h"]] == ["11:00", "11:15", "11:30", "11:45", "12:00"]
+    assert ["Sat", 150] in out["24h"]  # midnight is named by its day
+
+
+def test_a_bucket_still_filling_is_drawn_apart_and_alone_changes_as_it_fills():
+    out = _run("partial")
+    assert out["points"] == 100  # the finished buckets only
+    assert len(out["tail"]) == 1 and len(out["tail"][0]) == 2  # last finished to filling
+    assert out["same"] is True and out["moved"] is True
+    assert out["when"].endswith("so far")
+
+
+def test_a_reading_with_none_beside_it_is_drawn_as_a_dot_you_can_see():
+    line = _run("lone")["line"]
+    assert line.startswith("M") and line.count("a") == 2  # a ring of two arcs, not a speck
