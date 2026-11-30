@@ -258,6 +258,8 @@ def _fetch_recently_deleted(conn: sqlite3.Connection, secret_key: str) -> list[d
             ):
                 continue
 
+            # The library row is gone once its title is deleted, so the stored type is the one left.
+            media_type = row.media_type or (stored.media_type if stored else None)
             rk = row.plex_rating_key or rk_from_audit_detail(row.detail)
             # Drawn at most 44 CSS px wide, in the Storage page's list.
             poster_url = f"/api/poster/{rk}?w=100" if rk else ""
@@ -267,8 +269,8 @@ def _fetch_recently_deleted(conn: sqlite3.Connection, secret_key: str) -> list[d
                     "id": row.audit_id,
                     "media_item_id": row.media_item_id,
                     "title": title,
-                    "media_type": row.media_type or "",
-                    "kind": "movie" if normalise_media_type(row.media_type) == "movie" else "show",
+                    "media_type": media_type or "",
+                    "kind": "movie" if normalise_media_type(media_type) == "movie" else "show",
                     "poster_url": poster_url,
                     "deleted_ago": days_ago(row.created_at),
                     "reclaimed": format_bytes(row.space_reclaimed_bytes),

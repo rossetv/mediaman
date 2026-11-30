@@ -251,6 +251,16 @@ class TestApiDashboardDeleted:
             "a1": "show",
         }
 
+    def test_a_deleted_season_stays_a_show_after_its_library_row_is_gone(
+        self, app_factory, authed_client, conn
+    ):
+        client = authed_client(app_factory(dashboard_router, conn=conn), conn)
+        _insert_deleted_with_identity(conn, "gone", title="Ember Coast", media_type="tv_season")
+
+        item = client.get("/api/dashboard/deleted").json()["items"][0]
+
+        assert (item["kind"], item["media_type"]) == ("show", "tv_season")
+
 
 class TestApiDashboardReclaimedChart:
     def test_chart_requires_auth(self, app_factory, conn):
