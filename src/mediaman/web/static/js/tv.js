@@ -2237,7 +2237,23 @@
     } catch (e) { refusedFull(); }
   }
   function refusedFull() { retryAt = now() + RETRY_MS; }
-  function fullChanged() { if (!isFull()) fullAsked = false; }
+  /* A browser keeps Escape to leave full screen and gives the page no key for it: with no Back of its
+     own in the moment after, leaving was the Back, and is said as one. */
+  var LEFT_BACK_MS = 150;
+  function fullChanged() {
+    if (isFull()) return;
+    fullAsked = false;
+    var left = now();
+    setTimeout(function () {
+      var at = document.activeElement;
+      if (backAt >= left || (at && /^(INPUT|TEXTAREA)$/.test(at.tagName || ''))) return;
+      try {
+        var back = new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true, cancelable: true });
+        if (back.keyCode !== 27) Object.defineProperty(back, 'keyCode', { value: 27 });
+        document.dispatchEvent(back);
+      } catch (e) { /* A browser without constructed keys leaves it at leaving full screen. */ }
+    }, LEFT_BACK_MS);
+  }
   ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'MSFullscreenChange'].forEach(function (name) {
     document.addEventListener(name, fullChanged);
   });
