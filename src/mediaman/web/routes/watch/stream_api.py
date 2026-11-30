@@ -177,18 +177,10 @@ class DecodesIn(BaseModel):
     )
 
     def decodes(self) -> Decodes:
-        return Decodes(
-            **self.model_dump(exclude={"failed", *_SOUND}), failed=frozenset(self.failed)
-        )
+        return Decodes(**self.model_dump(exclude={"failed"}), failed=frozenset(self.failed))
 
     def surround(self, container: str) -> tuple[str, ...]:
-        """The Dolby codecs, as Plex names them, decoded in segments packaged in *container*."""
-        if container == "mp4":
-            return ("eac3",) if self.eac3_fmp4 else ()
-        return tuple(codec for codec in ("eac3", "ac3") if getattr(self, codec))
-
-
-_SOUND = frozenset({"ac3", "eac3", "eac3_fmp4"})
+        return self.decodes().surround(container)
 
 
 class _WatchStartRequest(_StartRequest):
