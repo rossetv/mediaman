@@ -109,17 +109,30 @@ def _convert_row(name: str) -> QualityRow:
 
 
 def _basic_rows() -> list[QualityRow]:
-    return [
+    """The choices where Plex gave no size or bitrate: Original, which the start decides, and
+    the basic three."""
+    rows: list[QualityRow] = [
         {
-            "id": name,
-            "kind": "convert",
-            "label": name.capitalize(),
-            "detail": f"{height}p",
-            "height": height,
-            "bitrate_kbps": kbps,
+            "id": ORIGINAL,
+            "kind": "original",
+            "label": "Original",
+            "detail": "",
+            "height": None,
+            "bitrate_kbps": None,
         }
-        for name, (height, kbps) in _BASIC.items()
     ]
+    for name, (height, kbps) in _BASIC.items():
+        rows.append(
+            {
+                "id": name,
+                "kind": "convert",
+                "label": name.capitalize(),
+                "detail": f"{height}p",
+                "height": height,
+                "bitrate_kbps": kbps,
+            }
+        )
+    return rows
 
 
 def too_big_to_level(item: PlexItem) -> bool:

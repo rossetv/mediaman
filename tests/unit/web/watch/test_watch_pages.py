@@ -1319,10 +1319,10 @@ class TestPlayerPage:
             "480p-1500",
         ]
 
-    def test_a_title_without_media_details_has_the_three_basic_qualities(self, get):
+    def test_a_title_without_media_details_has_original_and_the_basic_three(self, get):
         offered = get("/watch/play/100").json()["qualities"]
 
-        assert [q["id"] for q in offered] == ["best", "medium", "low"]
+        assert [q["id"] for q in offered] == ["original", "best", "medium", "low"]
 
     def test_resume_starts_at_the_saved_position(self, get, conn):
         _play(conn, "aoife", "100", position=1200, duration=6000, item="100")

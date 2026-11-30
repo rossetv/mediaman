@@ -264,7 +264,7 @@ def _may_play_original(
     return manager.copies_video(item.rating_key, f"{media.part_id}:{media.part_size}", username)
 
 
-def _original_why(
+def original_why_for(
     manager: StreamManager,
     item: PlexItem,
     username: str,
@@ -497,11 +497,13 @@ def _start(
         rows = quality_rows(item)
         playable = rows if original or copy is not None else without_original(rows)
         # Said so that the person knows how to have it; a sort the browser kept as failing is
-        # said by ``original_failed``.
+        # also said by ``original_failed``, and was learned from a picture it could not play.
         original_why = (
             None
-            if original or copy is not None or failed is not None
-            else _original_why(
+            if original or copy is not None
+            else "browser_cannot_play"
+            if failed is not None
+            else original_why_for(
                 manager,
                 item,
                 username,

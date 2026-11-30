@@ -78,7 +78,23 @@ def test_a_low_bitrate_source_keeps_its_own_resolution(media, expected):
 )
 def test_without_media_details_the_basic_three_are_offered(media):
     assert _ids(media) == BASIC
-    assert [r["detail"] for r in quality_rows(_item(media))] == ["1080p", "720p", "480p"]
+    converts = [r for r in quality_rows(_item(media)) if r["kind"] == "convert"]
+    assert [r["detail"] for r in converts] == ["1080p", "720p", "480p"]
+
+
+@pytest.mark.parametrize(
+    "media",
+    [None, PlexMedia(), _media(kbps=None), _media(kbps=0), PlexMedia(bitrate_kbps=9000)],
+    ids=["no media", "empty", "no bitrate", "zero bitrate", "no size"],
+)
+def test_original_is_offered_first_and_plain_without_media_details(media):
+    first = quality_rows(_item(media))[0]
+    assert (first["id"], first["kind"], first["label"], first["detail"]) == (
+        "original",
+        "original",
+        "Original",
+        "",
+    )
 
 
 def test_original_comes_first():
