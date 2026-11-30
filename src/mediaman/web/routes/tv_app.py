@@ -88,6 +88,10 @@ _TMDB_PICTURE = re.compile(
 )
 _TMDB_PATH = re.compile(r"/([A-Za-z0-9_-]{1,64}\.(?:jpg|jpeg|png|webp))")
 _TMDB_WIDTHS = (185, 342, 500, 780, 1280)
+# The width Plex sizes a picture to where its address names none: a poster is drawn at most 260 px
+# wide on the TV's 1920 px screen, and an episode's still (thumb_url) on a card 420 px wide.
+_PLEX_POSTER_WIDTH = "300"
+_PLEX_STILL_WIDTH = "600"
 #: Keys whose value is a picture: one this TV cannot be given an address for is left out.
 _PICTURE_KEYS = frozenset(
     {
@@ -160,14 +164,25 @@ def _tmdb_kind(size: str) -> str:
     return f"tmdb-w{next(w for w in _TMDB_WIDTHS if w >= width)}"
 
 
-def _picture(request: Request, held: repo.Tv, value: str, *, named: bool) -> str | None:
-    """This TV's address of the picture *value* names; None for one it has no address for."""
+def _picture(
+    request: Request, held: repo.Tv, value: str, *, named: bool, still: bool = False
+) -> str | None:
+    """This TV's address of the picture *value* names, a *still* of an episode or not; None for
+    one it has no address for."""
     if (plex := _PLEX_PICTURE.fullmatch(value)) is not None:
         query = parse_qs(plex.group(2) or "")
         if "source" in query:
             return None
         kind = {None: "plex", "art": "plex-art"}.get(query.get("kind", [None])[0])
-        return tv_viewer.img_url(request, held, kind, plex.group(1)) if kind else None
+        if kind is None:
+            return None
+        address = tv_viewer.img_url(request, held, kind, plex.group(1))
+        if kind == "plex-art":
+            return address
+        width = query.get("w", [""])[0]
+        if not width.isdigit():
+            width = _PLEX_STILL_WIDTH if still else _PLEX_POSTER_WIDTH
+        return f"{address}&w={width}"
     if (tmdb := _TMDB_PICTURE.fullmatch(value)) is not None:
         return tv_viewer.img_url(request, held, _tmdb_kind(tmdb.group(1)), tmdb.group(2))
     if named and (path := _TMDB_PATH.fullmatch(value)) is not None:
@@ -183,7 +198,7 @@ def _pictures(request: Request, held: repo.Tv, value: Any, key: str = "") -> Any
         return [_pictures(request, held, v, key) for v in value]
     if isinstance(value, str):
         named = key in _PICTURE_KEYS
-        shown = _picture(request, held, value, named=named)
+        shown = _picture(request, held, value, named=named, still=key == "thumb_url")
         if shown is not None or named:
             return shown
     return value
