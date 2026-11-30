@@ -4260,6 +4260,8 @@ const POINTER = {
     if (how === 'click' || how === 'early') {
       if (how === 'click') await t.step(3100);
       (t.win.document.on.mousedown || []).forEach((fn) => fn({ target: t.appDoc.getElementById('h3') }));
+    } else if (how === 'toast') {
+      t.win.TV.toast('Added to your list');
     } else if (how === 'film') {
       t.now = film();
       await t.step(1500);

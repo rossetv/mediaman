@@ -354,6 +354,8 @@
   var toastTimer = null;
   TV.toast = function (words, isHtml) {
     if (!toastNode) return;
+    // Both stand on one line at the foot: the news takes the tip's place.
+    untip();
     if (isHtml) toastNode.innerHTML = words; else toastNode.textContent = words;
     toastNode.className = 'tvx-toast on';
     clearTimeout(toastTimer);
