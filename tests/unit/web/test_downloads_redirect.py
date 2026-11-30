@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -15,6 +16,7 @@ from fastapi.testclient import TestClient
 import mediaman
 from mediaman.db import set_connection
 from mediaman.main import create_app
+from mediaman.services.downloads import requested
 from mediaman.services.downloads.strip import StripItem
 from mediaman.web.auth.password_hash import create_user
 from mediaman.web.auth.session_store import create_session
@@ -65,6 +67,10 @@ def _payload(*_args, **_kwargs):
     }
 
 
+# Stuck Movie, Ember Coast and Salt Road.
+_ASKED = (603, 11, 13)
+
+
 @pytest.fixture
 def signed_in(conn, monkeypatch, secret_key):
     """A client of the real app signed in as a person of the given role."""
@@ -82,6 +88,9 @@ def signed_in(conn, monkeypatch, secret_key):
             role=role,
             must_change_password=must_change,
         )
+        # A viewer is told of their own downloads alone: these are theirs.
+        for tmdb_id in _ASKED:
+            requested.record(conn, "person", "movie", tmdb_id, datetime(2026, 11, 30, tzinfo=UTC))
         client = TestClient(app)
         client.cookies.set("session_token", create_session(conn, "person"))
         return client
@@ -131,7 +140,8 @@ def test_a_viewer_is_told_nothing_an_admin_alone_uses_by_the_downloads_api(signe
     assert not item.get("attention") and not item.get("attention_hint")
     assert not item.get("arr_link") and not item.get("arr_id")
     assert not item.get("abandon_visible")
-    assert "Other Film" in str(page)
+    # nor anybody else's download, which only NZBGet holds
+    assert "Other Film" not in str(page)
     assert "WEB-DL" not in str(page) and "radarr.internal" not in str(page)
 
 
@@ -147,6 +157,16 @@ def test_an_admin_is_told_what_to_act_on_by_the_downloads_api(signed_in):
 def test_watch_carries_the_abandon_dialog_and_its_script_for_an_admin_alone(signed_in, role):
     html = signed_in(role).get("/").text
 
+    assert ('id="abandon-modal"' in html) is (role == "admin")
+    assert ("/static/js/dl-abandon.js" in html) is (role == "admin")
+
+
+@pytest.mark.parametrize("path", ["/pair", "/no/such/page"])
+@pytest.mark.parametrize("role", ["admin", "viewer"])
+def test_the_abandon_dialog_and_its_script_come_with_the_panel_on_every_page(signed_in, role, path):
+    html = signed_in(role).get(path, headers={"Accept": "text/html"}).text
+
+    assert 'id="dl-pop"' in html
     assert ('id="abandon-modal"' in html) is (role == "admin")
     assert ("/static/js/dl-abandon.js" in html) is (role == "admin")
 
@@ -206,7 +226,9 @@ def downloading(monkeypatch):
         lambda *_a: {"movie": True, "show": False},
     )
     strip.shared.clear()
-    film = StripItem(key="radarr:1", title="Ember Coast", kind="movie", state="downloading")
+    film = StripItem(
+        key="radarr:1", title="Ember Coast", kind="movie", state="downloading", tmdb_id=11
+    )
     strip.shared.get(lambda _before: strip.Strip((replace(film, percent=40),), soon=2))
     yield
     strip.shared.clear()
@@ -221,7 +243,11 @@ def test_downloading_on_watch_lists_the_downloads_without_javascript(signed_in, 
     shown = _noscript_downloads(signed_in("viewer").get("/?dl=1").text)
 
     assert "Ember Coast" in shown and "40%" in shown
-    assert "2 coming soon" in shown
+    assert "coming soon" not in shown
+
+
+def test_downloading_on_watch_tells_an_admin_of_every_title_coming_soon(signed_in, downloading):
+    assert "2 coming soon" in _noscript_downloads(signed_in("admin").get("/?dl=1").text)
 
 
 def test_watch_lists_the_downloads_without_javascript_only_when_downloading_is_asked_for(
@@ -263,7 +289,7 @@ def test_downloading_without_javascript_lists_the_last_answer_past_its_time_with
 
     clock = [1000.0]
     held = strip.Shared(clock=lambda: clock[0])
-    film = StripItem(key="radarr:3", title="Salt Road", kind="movie", state="queued")
+    film = StripItem(key="radarr:3", title="Salt Road", kind="movie", state="queued", tmdb_id=13)
     held.get(lambda _before: strip.Strip((film,)))
     clock[0] += strip.HOLD_S + 1  # past its time, not yet stale
     monkeypatch.setattr(strip, "shared", held)
@@ -279,7 +305,7 @@ def _held_answer(monkeypatch, age_s, outage=""):
 
     clock = [1000.0]
     held = strip.Shared(clock=lambda: clock[0])
-    film = StripItem(key="radarr:3", title="Salt Road", kind="movie", state="queued")
+    film = StripItem(key="radarr:3", title="Salt Road", kind="movie", state="queued", tmdb_id=13)
     held.get(lambda _before: strip.Strip((film,), outage=outage))
     clock[0] += age_s
     monkeypatch.setattr(strip, "shared", held)
