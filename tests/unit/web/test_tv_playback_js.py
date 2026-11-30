@@ -44,6 +44,12 @@ def test_another_title_after_the_tries_were_stopped_is_tried_again_by_itself() -
     assert "Try again in a moment" in out["then"]
 
 
+def test_a_title_started_from_a_phone_while_a_try_waits_gets_its_own_six_tries() -> None:
+    out = _run("unreachable", "phone")
+    # One try for the first title; the other title is tried six times from the start.
+    assert out["asks"] == ["again"] * 7
+
+
 def test_an_ask_with_no_answer_is_given_up_before_a_proxy_would_cut_it_off() -> None:
     out = _run("askUnanswered")
     assert out["asked"] == ["again"]

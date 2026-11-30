@@ -724,7 +724,7 @@
     resuming = askAgain = null;
     if (!was) cameFrom(next);
     if (!was || was.play_id !== next.play_id) {
-      if (!was || was.play_id !== retryOf) retriesOver();
+      if (!was || was.play_id !== retryOf || was.rating_key !== next.rating_key) retriesOver();
       unload();
       rouse();
       asked = null;
