@@ -251,3 +251,39 @@ def test_a_still_waiting_too_long_for_a_free_plex_read_is_asked_again_later(
     assert r.status_code == 503
     assert int(r.headers["retry-after"]) > 0
     assert asked == []
+
+
+def test_a_still_cached_at_another_width_is_served_before_plex_sizes_it(client, asked):
+    original = client.get("/api/watch/thumb/511").content
+
+    assert client.get("/api/watch/thumb/511?w=360").content == original
+
+
+def test_a_still_served_from_another_width_is_then_fetched_at_its_own_without_an_item_read(
+    client, asked, monkeypatch
+):
+    items: list[str] = []
+    plex = pages.PlexWatch()
+    get_item = plex.get_item
+    plex.get_item = lambda key: items.append(key) or get_item(key)
+    original = client.get("/api/watch/thumb/511").content
+
+    first = client.get("/api/watch/thumb/511?w=360").content
+    second = client.get("/api/watch/thumb/511?w=360").content
+
+    assert (first == original, second != original) == (True, True)
+    assert [_width(p) for p in asked[1:]] == ["360"]
+    assert items == ["511"]
+
+
+def test_a_still_cached_at_another_width_is_still_served_while_plex_is_down(client, asked):
+    original = client.get("/api/watch/thumb/511").content
+
+    def down(_path):
+        raise PlexUnavailable("Plex could not be reached")
+
+    pages.PlexWatch().fetch_image = down
+
+    answers = [client.get("/api/watch/thumb/511?w=360") for _ in range(2)]
+
+    assert [(r.status_code, r.content) for r in answers] == [(200, original)] * 2
