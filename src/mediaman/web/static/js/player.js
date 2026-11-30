@@ -2105,6 +2105,7 @@
     startBtn.hidden = true;
     if (pressNote) window.UIFeedback.dismiss(pressNote);
     pressNote = null;
+    pressUndo = null;
   }
   /* Where it would carry on from, said again as that moves; a note gone meanwhile comes back. */
   function sayPress() {
@@ -2112,10 +2113,23 @@
     var at = position();
     var text = at >= 1 ? 'Press Play to carry on from ' + fmt(at) + '.' : 'Press Play to start.';
     if (pressNote && pressNote.isConnected && !pressNote.classList.contains('is-leaving')) {
-      if (pressNote.textContent !== text) pressNote.textContent = text;
+      var words = (pressNote.querySelector && pressNote.querySelector('.ui-toast__msg')) || pressNote;
+      if (words.textContent !== text) words.textContent = text;
       return;
     }
-    pressNote = window.UIFeedback.toast(text, { variant: 'info', duration: UNTIL_PRESSED, stay: true });
+    var opts = { variant: 'info', duration: UNTIL_PRESSED, stay: true };
+    if (pressUndo) opts.action = { label: 'Undo', onClick: undoStop };
+    pressNote = window.UIFeedback.toast(text, opts);
+  }
+  /* The TV just stopped from the remote plays it again from its place, and the page follows it there. */
+  var pressUndo = null; // what the remote does for it, while the note offers it
+  function undoStop() {
+    var back = pressUndo;
+    pressUndo = null;
+    pressNote = null;
+    Promise.resolve(back && back()).then(function (tv) {
+      if (tv && tv.play && isThis(tv.play) && !away) followTv(tv);
+    });
   }
   onVideo('seeked', sayPress);
   onVideo('play', function () {
@@ -4628,9 +4642,10 @@
   /* The remote on this page stopped the TV: it is looked at now, not at its next turn. The remote
      says so itself, unless this page asks for a press (true), which says where it carries on from. */
   var remoteStopped = false;
-  MM.tvStopped = function (id) {
+  MM.tvStopped = function (id, back) {
     if (!onTv() || String(away.tv.id) !== String(id)) return false;
     remoteStopped = true;
+    pressUndo = waitsForPress ? back : null;
     lookAtTv();
     return waitsForPress;
   };

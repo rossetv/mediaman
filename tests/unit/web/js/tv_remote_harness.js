@@ -1020,12 +1020,20 @@ const scenarios = {
   async stopSaidByPage() {
     const p = await page();
     const heard = [];
-    p.win.MM.tvStopped = (id) => { heard.push(id); return true; };
+    let back = null;
+    p.win.MM.tvStopped = (id, undo) => { heard.push(id); back = undo; return true; };
     await p.open();
     await p.pass(1000);
     await p.press('[data-stop]');
     await p.pass(1000);
-    return { toasts: p.toasts, heard, open: p.isOpen() };
+    const out = { toasts: p.toasts, heard, open: p.isOpen(), undo: typeof back };
+    // The page offers the Undo: it plays it on the TV again, as the remote's own does.
+    const sent = p.sent().length;
+    const tvAfter = back && (await back());
+    await p.pass(1000);
+    out.again = p.sent().slice(sent);
+    out.told = !!tvAfter && tvAfter.id;
+    return out;
   },
   // Undo of a stop, refused because the TV has been used since: it does not say something plays.
   async undoStopStale() {

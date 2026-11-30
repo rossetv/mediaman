@@ -4033,6 +4033,9 @@ def test_a_stop_from_the_remote_is_heard_at_once_and_said_here_only_while_a_pres
     if mode == "refused":
         assert out["said"] is True
         assert out["notes"] == ["Press Play to carry on from 1:28."]
+        # The one note keeps the remote's Undo, which plays it on the TV again and follows it there.
+        assert out["undo"] == ["Undo"]
+        assert out["undone"] == {"sentBack": 1, "away": True, "notes": []}
     else:
         assert out["said"] is False
         assert out["notes"] == [], "the remote says it"
