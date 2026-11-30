@@ -195,7 +195,7 @@
     film.download_state = state;
     film.download_pct = pct;
     film.can_request = false;
-    film.why_not = state === 'queued' || state === 'downloading' ? 'requested' : 'held';
+    film.why_not = state === 'queued' || state === 'downloading' || state === 'needs_attention' ? 'requested' : 'held';
   }
 
   /* The row of the view, in its place and scrolled to where it was. */

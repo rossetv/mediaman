@@ -1841,6 +1841,33 @@ def test_a_title_opened_while_it_downloads_shows_its_sizes_and_time_left_at_the_
     assert events == 1  # the share did not move, so nothing else is told
 
 
+def test_a_title_all_in_says_importing_and_no_time_left() -> None:
+    out = _run("downloadingAllIn")
+    assert "Importing" in out["primary"]
+    assert out["line"] == "7.4 GB of 7.4 GB"
+
+
+def test_a_download_radarr_will_not_import_says_it_needs_attention_and_never_importing() -> None:
+    out = _run("downloadNeedsAttention")
+    for way in ("opened", "polled"):
+        assert out[way]["primary"] is None, way
+        assert out[way]["status"] == "Needs attention", way
+        assert out[way]["bar"] is False, way
+        assert "Importing" not in out[way]["said"], way
+
+
+def test_a_title_opened_stuck_claims_nothing_of_who_mends_it_before_that_is_known() -> None:
+    out = _run("downloadNeedsAttention")["opened"]["first"]
+    assert out["status"] == "Needs attention"
+    assert "admin" not in out["said"]
+
+
+def test_a_poll_that_finds_a_title_stuck_says_at_once_what_mediaman_does_about_it() -> None:
+    out = _run("downloadNeedsAttention")["fixing"]
+    assert out["status"] == "Fixing — finding another copy"
+    assert "admin" not in out["said"]
+
+
 def test_only_a_title_asked_for_on_the_chance_it_opens_says_so_to_the_server() -> None:
     assert _run("aheadMarked") == {"hovered": ["/api/watch/title/movie-120?ahead=1"], "drawn": 1}
 
@@ -2046,3 +2073,8 @@ def test_a_season_picked_on_a_show_is_named_in_the_address_without_a_new_entry()
         "hash": "#title=show-300&season=1",
         "moves": [["replace", "/#title=show-300&season=1"]],
     }
+
+
+def test_what_radarr_says_with_its_own_full_stop_is_not_given_a_second() -> None:
+    out = _run("troubled")["fixingStopped"]
+    assert out["note"] == "Not an upgrade for existing movie file. Follow it in Downloading."

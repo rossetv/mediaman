@@ -7,6 +7,12 @@ const path = require('path');
 const vm = require('vm');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
+// The rule of downloading.js the page shares.
+const importing = (() => {
+  const c = { document: { getElementById: () => null }, window: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(JS, 'downloading.js'), 'utf8'), c);
+  return c.window.MM.downloading.importing;
+})();
 const { Node, makeDocument, build, click, settle } = require('./fake_dom');
 
 const CARD_PX = 160;
@@ -136,6 +142,7 @@ async function load(opts = {}) {
     removeEventListener: (t, fn) => { listeners[t] = (listeners[t] || []).filter((f) => f !== fn); },
   };
   ctx.window = ctx;
+  ctx.MM.downloading = { importing };
   vm.createContext(ctx);
   ['core/dom.js', 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/search.js', 'watch/rows-load.js', 'watch/grid.js', 'watch/expand.js', 'watch/browse.js', 'watch/library.js']
     .forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx, { filename: f }));

@@ -280,10 +280,20 @@ def test_the_chip_s_icon_has_its_words_in_its_label_and_tooltip() -> None:
     assert out["two"]["title"] == "Downloading 2 of yours, 50%"
     assert out["importing"]["label"] == "Importing Ta. Your downloads"
     assert out["importingTwo"]["title"] == "Importing 2 of yours"
-    assert out["halfIn"]["title"] == "Downloading 2 of yours, 70%"
-    # One still to begin keeps the pair from reading as importing.
-    assert out["inAndQueued"]["title"] == "Downloading 2 of yours, 100%"
+    # Each part is said apart, a share only of what downloads.
+    assert out["halfIn"]["title"] == "Downloading Tb, 40%; Ta is importing"
+    assert out["inAndQueued"]["title"] == "Importing Ta; Tb is waiting to download"
+    assert out["inAndQueuedTwo"]["title"] == "Importing Ta; 2 of yours are waiting to download"
+    # One finding another copy is said as its row in the list and every card says it.
+    assert out["finding"]["title"] == "Finding another copy of Ta"
+    assert out["inAndFinding"]["title"] == "Importing Ta; finding other copies of 2 of yours"
     assert out["queued"]["title"] == "Waiting to download Ta"
+    # One that will not import is said apart, and counts toward neither importing nor the share.
+    assert out["inAndStuck"]["title"] == "Importing Ta; Tb needs attention"
+    assert out["downAndStuck"]["title"] == "Downloading Ta, 40%; Tb needs attention"
+    assert out["downAndStuck"]["fill"] == "40"
+    assert out["stuck"]["title"] == "Tb needs attention"
+    assert out["stuckTwo"]["title"] == "2 of yours need attention"
     assert out["looking"]["title"] == "Searching for Tc, no copy found yet"
     assert out["both"]["title"].endswith("; still searching for 1")
     assert out["theirsOnly"]["label"] is None
@@ -303,6 +313,11 @@ def test_the_chip_opens_a_list_of_the_person_s_own_alone() -> None:
         {"text": "Past LivesSearching… no copy found yet", "href": "/?dl=1"},
         {"text": "ArrivalReady to watchPlay", "href": "/watch/movie/9"},
     ]
+
+
+def test_one_all_in_says_importing_in_the_list_with_no_time_left() -> None:
+    # Drawn alike, each with its bar full.
+    assert _run("popImporting") == [["Importing", "100%"], ["Importing", "100%"]]
 
 
 def test_the_list_closes_on_escape_a_press_outside_and_once_nothing_of_theirs_is_left() -> None:
@@ -514,3 +529,11 @@ def test_a_page_with_no_menu_back_from_the_history_after_log_out_is_whole_again(
     out = _run("pageshow", menuless=True)
     assert out["fresh"] == ["is-leaving", "is-leaving-flat"]
     assert out["restored"] == []
+
+
+def test_the_chip_s_ring_is_the_share_of_what_still_downloads_and_empty_without_it() -> None:
+    out = _run("chip")
+    assert out["halfIn"]["fill"] == "40"
+    assert out["downAndStuck"]["fill"] == "40"
+    for nothing_downloads in ("importing", "importingTwo", "inAndQueued", "inAndStuck", "stuck"):
+        assert out[nothing_downloads]["fill"] == "0", nothing_downloads
