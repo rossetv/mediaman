@@ -3729,6 +3729,22 @@ const PEOPLE = {
     const asks = t.sent.map((c) => c.path).filter((p) => p === 'viewer' || p === 'app/home');
     return { top: t.top(), chose: (t.last('viewer') || {}).body || null, asks, errors: t.errors };
   },
+  // One person, nobody chosen, and mediaman slow to take them: what shows until Home comes.
+  async oneSlow(late) {
+    const t = peopleApp({ who: [AMY], viewer: null });
+    const choose = t.answers.viewer;
+    t.answers.viewer = (call) => [200, choose(call), null, 400];
+    t.run({ late: late === 'late' });
+    if (late === 'late') { await t.step(50); t.parsed(); }
+    await t.step(100);
+    const shows = () => {
+      const screens = t.appDoc.getElementById('tva-screens');
+      return { up: t.up(), top: t.top() || null, splash: screens.querySelectorAll('.tv-scr').some((n) => /class="spin/.test(n.innerHTML || '')), bar: !/tv-wait/.test(t.appDoc.documentElement.className) };
+    };
+    const during = shows();
+    await t.step(600);
+    return { during, after: shows() };
+  },
   // A TV that went straight to Home last time asks for Home as it first polls, and once.
   async early(hinted) {
     const t = peopleApp({ who: [AMY], store: hinted ? { 'mm-tv-one': '1' } : {} });

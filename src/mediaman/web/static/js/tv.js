@@ -3012,6 +3012,7 @@
     moved: travelled,                // (mousemove event) whether the pointer itself went somewhere
     esc: esc,                        // text made safe for markup
     initials: initials,              // (name, most): what stands for a face with no picture
+    splash: BOOT,                    // the markup of the page's own splash
     // Poll now; or 'pair' and 'unpair', as the idle screen's own buttons do.
     tell: function (what) {
       if (what === 'pair') act('n');
