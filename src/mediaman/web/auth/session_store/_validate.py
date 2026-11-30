@@ -29,6 +29,7 @@ from typing import cast
 from mediaman.core.time import parse_iso_strict_utc
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth._session_fingerprint import (
+    _bound_ip,
     _client_fingerprint,
     _fingerprint_mode,
     _legacy_loose_fingerprint,
@@ -55,6 +56,7 @@ _cleanup_lock = threading.Lock()
 _SESSION_REFRESH_MIN_INTERVAL = timedelta(seconds=60)
 
 _IDLE_TIMEOUT_HOURS = 24
+_REMEMBERED_IDLE_TIMEOUT_DAYS = 30
 
 
 def _parse_last_used(raw: str | None, username: str) -> datetime | None:
@@ -85,7 +87,7 @@ def _fetch_session_row(conn: sqlite3.Connection, token_hash: str) -> sqlite3.Row
     return cast(
         sqlite3.Row | None,
         conn.execute(
-            "SELECT username, expires_at, last_used_at, fingerprint "
+            "SELECT username, expires_at, last_used_at, fingerprint, remembered "
             "FROM admin_sessions WHERE token_hash = ? LIMIT 1",
             (token_hash,),
         ).fetchone(),
@@ -114,7 +116,12 @@ def _idle_expired(
         )
         _try_delete_session(conn, token_hash, reason="corrupt_timestamp")
         return True
-    if last_dt is not None and now_dt - last_dt > timedelta(hours=_IDLE_TIMEOUT_HOURS):
+    idle_limit = (
+        timedelta(days=_REMEMBERED_IDLE_TIMEOUT_DAYS)
+        if row["remembered"]
+        else timedelta(hours=_IDLE_TIMEOUT_HOURS)
+    )
+    if last_dt is not None and now_dt - last_dt > idle_limit:
         logger.info("session.idle_expired user=%s", _sanitise_log_field(row["username"]))
         _try_delete_session(conn, token_hash, reason="idle_expired")
         return True
@@ -169,11 +176,12 @@ def _fingerprint_mismatch(
         _try_delete_session(conn, token_hash, reason="fingerprint_unverifiable")
         return True
 
-    current_fp = _client_fingerprint(user_agent, client_ip, mode=mode)
+    bound_ip = _bound_ip(client_ip, remembered=bool(row["remembered"]), mode=mode)
+    current_fp = _client_fingerprint(user_agent, bound_ip, mode=mode)
     if (
         current_fp != stored_fp
         and mode == "loose"
-        and _legacy_loose_fingerprint(user_agent, client_ip) == stored_fp
+        and _legacy_loose_fingerprint(user_agent, bound_ip) == stored_fp
     ):
         _upgrade_fingerprint(conn, row, token_hash, current_fp)
         return False

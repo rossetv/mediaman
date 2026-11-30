@@ -349,6 +349,10 @@
         dates.appendChild(document.createTextNode(' '));
         date('Signed in', s.created_at);
       }
+      if (s.remembered) {
+        dates.appendChild(document.createTextNode(' '));
+        dates.appendChild(el('span', '', 'Remembered'));
+      }
       text.appendChild(dates);
       row.appendChild(text);
       if (s.current || !s.public_id) return;

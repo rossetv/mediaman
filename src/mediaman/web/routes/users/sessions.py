@@ -17,6 +17,7 @@ from mediaman.web.auth.session_store import (
     create_session,
     destroy_all_sessions_for,
     end_other_session,
+    is_remembered,
     list_sessions_for,
 )
 from mediaman.web.cookies import is_request_secure, set_session_cookie
@@ -51,6 +52,7 @@ _SESSION_SAFE_KEYS = (
     "current",
     "device_label",
     "public_id",
+    "remembered",
 )
 
 
@@ -100,7 +102,8 @@ def api_revoke_other_sessions(
     # so a thief who held a ticket cannot perform one last privileged
     # action between the destroy and the new-session create.
     revoke_all_reauth_for(conn, admin)
-    # The caller's own session is destroyed too, but replaced below.
+    remember = is_remembered(conn, session_token) if session_token else False
+    # The caller's own session is destroyed too, but replaced below, remembered as it was.
     ended = max(destroy_all_sessions_for(conn, admin) - 1, 0)
     end_plays_of(admin)
     # A TV goes on as a person with no session of theirs: it is to be paired again.
@@ -112,6 +115,7 @@ def api_revoke_other_sessions(
         admin,
         user_agent=request.headers.get("user-agent", ""),
         client_ip=client_ip,
+        remember=remember,
     )
     carry_attempt(session_token, new_token)
 
@@ -121,7 +125,7 @@ def api_revoke_other_sessions(
             "message": "Other sessions revoked. You are now logged in with a fresh token.",
         }
     )
-    set_session_cookie(response, new_token, secure=is_request_secure(request))
+    set_session_cookie(response, new_token, secure=is_request_secure(request), remember=remember)
     logger.info("session.revoke_all user=%s revoked=%d", _sanitise_log_field(admin), ended)
     security_event(
         conn,

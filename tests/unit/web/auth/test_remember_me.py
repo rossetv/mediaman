@@ -1,0 +1,202 @@
+"""Keep me signed in: how long a remembered session lasts, what it is bound to and what ends it."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+from fastapi.templating import Jinja2Templates
+from fastapi.testclient import TestClient
+
+import mediaman.web
+from mediaman.db import init_db
+from mediaman.web.auth import session_store
+from mediaman.web.auth.password_hash import change_password, create_user
+from mediaman.web.auth.session_store import (
+    create_session,
+    destroy_all_sessions_for,
+    list_sessions_for,
+    validate_session,
+)
+from mediaman.web.routes.auth import _limiter
+from mediaman.web.routes.auth import router as auth_router
+from tests.helpers.opened_dbs import close_opened_dbs  # noqa: F401
+
+_SAFARI = (
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 "
+    "(KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"
+)
+_FIREFOX = "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0"
+_HOME = "198.51.100.20"
+_MOBILE = "203.0.113.80"
+_START = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+_PASSWORD = "correct horse battery 1"
+
+
+@pytest.fixture
+def conn(db_path):
+    c = init_db(str(db_path))
+    create_user(c, "alice", _PASSWORD, enforce_policy=False)
+    yield c
+    c.close()
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """The session store's clock, stepped by the test."""
+    now = [_START]
+    monkeypatch.setattr(session_store, "now_utc", lambda: now[0])
+    monkeypatch.setenv("MEDIAMAN_FINGERPRINT_MODE", "loose")
+
+    def step(**delta):
+        now[0] += timedelta(**delta)
+
+    return step
+
+
+def _use(conn, token, *, ip=_HOME, ua=_SAFARI):
+    return validate_session(conn, token, user_agent=ua, client_ip=ip)
+
+
+def _remembered(conn, **kw):
+    return create_session(conn, "alice", user_agent=_SAFARI, client_ip=_HOME, remember=True, **kw)
+
+
+def test_a_remembered_session_outlives_a_day_of_use(conn, clock):
+    token = _remembered(conn)
+    for _ in range(8):
+        clock(hours=6)
+        assert _use(conn, token) == "alice"
+
+
+def test_a_session_not_remembered_ends_at_a_day_however_used(conn, clock):
+    token = create_session(conn, "alice", user_agent=_SAFARI, client_ip=_HOME)
+    for _ in range(3):
+        clock(hours=7)
+        assert _use(conn, token) == "alice"
+    clock(hours=3, seconds=1)
+    assert _use(conn, token) is None
+
+
+def test_a_remembered_session_lasts_thirty_days_from_its_last_use(conn, clock):
+    token = _remembered(conn)
+    clock(days=29)
+    assert _use(conn, token) == "alice"
+    clock(days=30, seconds=1)
+    assert _use(conn, token) is None
+
+
+def test_a_remembered_session_ends_ninety_days_after_sign_in_even_in_use(conn, clock):
+    token = _remembered(conn)
+    for _ in range(9):
+        clock(days=10)
+        assert _use(conn, token) == "alice"
+    clock(seconds=1)
+    assert _use(conn, token) is None
+
+
+def test_a_remembered_session_keeps_on_another_network(conn, clock):
+    token = _remembered(conn)
+    clock(minutes=5)
+    assert _use(conn, token, ip=_MOBILE) == "alice"
+    assert _use(conn, token, ip=_HOME) == "alice"
+
+
+def test_a_session_not_remembered_still_ends_on_another_network(conn, clock):
+    token = create_session(conn, "alice", user_agent=_SAFARI, client_ip=_HOME)
+    assert _use(conn, token, ip=_MOBILE) is None
+
+
+def test_a_remembered_session_is_still_bound_to_its_browser(conn, clock):
+    token = _remembered(conn)
+    assert _use(conn, token, ua=_FIREFOX) is None
+    assert _use(conn, token) is None
+
+
+def test_a_remembered_session_keeps_its_network_in_strict_mode(conn, clock, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_FINGERPRINT_MODE", "strict")
+    token = _remembered(conn)
+    assert _use(conn, token, ip=_MOBILE) is None
+
+
+def test_a_password_change_ends_a_remembered_session(conn, clock):
+    token = _remembered(conn)
+    assert change_password(conn, "alice", _PASSWORD, "another long passphrase 2")
+    assert _use(conn, token) is None
+
+
+def test_signing_out_everywhere_ends_a_remembered_session(conn, clock):
+    token = _remembered(conn)
+    destroy_all_sessions_for(conn, "alice")
+    assert _use(conn, token) is None
+
+
+def test_the_devices_list_says_which_sessions_are_remembered(conn, clock):
+    _remembered(conn)
+    clock(minutes=1)
+    create_session(conn, "alice", user_agent=_SAFARI, client_ip=_HOME)
+    assert [s["remembered"] for s in list_sessions_for(conn, "alice")] == [False, True]
+
+
+@pytest.fixture
+def client(app_factory, conn):
+    _limiter.reset()
+    templates = Jinja2Templates(directory=str(Path(mediaman.web.__file__).parent / "templates"))
+    app = app_factory(auth_router, conn=conn, state_extras={"templates": templates})
+    return TestClient(app)
+
+
+def _sign_in(client, **extra):
+    with patch("mediaman.web.routes.auth.is_request_secure", return_value=False):
+        return client.post(
+            "/login",
+            data={"username": "alice", "password": _PASSWORD, **extra},
+            headers={"user-agent": _SAFARI},
+            follow_redirects=False,
+        )
+
+
+def _max_age(resp) -> int:
+    header = resp.headers["set-cookie"].lower()
+    return int(header.split("max-age=")[1].split(";")[0])
+
+
+def test_signing_in_ticked_keeps_the_cookie_until_the_session_cap(client, conn):
+    resp = _sign_in(client, remember="1")
+    assert resp.status_code == 302
+    assert _max_age(resp) == 90 * 86400
+    assert [s["remembered"] for s in list_sessions_for(conn, "alice")] == [True]
+
+
+def test_signing_in_unticked_is_a_one_day_session(client, conn):
+    resp = _sign_in(client)
+    assert _max_age(resp) == 86400
+    assert [s["remembered"] for s in list_sessions_for(conn, "alice")] == [False]
+
+
+def test_the_box_comes_ticked_and_keeps_an_untick_through_a_refusal(client):
+    box = '<input id="remember" type="checkbox" name="remember" value="1"'
+    assert box + " checked" in client.get("/login").text
+    refused = client.post("/login", data={"username": "alice", "password": "wrong"}).text
+    assert box in refused and box + " checked" not in refused
+    ticked = client.post(
+        "/login", data={"username": "alice", "password": "wrong", "remember": "1"}
+    ).text
+    assert box + " checked" in ticked
+
+
+def test_signing_out_everywhere_keeps_this_device_remembered(app_factory, authed_client, conn):
+    from mediaman.web.routes.users import router as users_router
+
+    client = authed_client(
+        app_factory(users_router, conn=conn), conn, username="bob", with_reauth=True
+    )
+    conn.execute("UPDATE admin_sessions SET remembered = 1 WHERE username = 'bob'")
+    conn.commit()
+    with patch("mediaman.web.routes.users.sessions.is_request_secure", return_value=False):
+        resp = client.post("/api/users/sessions/revoke-others")
+    assert resp.status_code == 200
+    assert _max_age(resp) == 90 * 86400
+    assert [s["remembered"] for s in list_sessions_for(conn, "bob")] == [True]
