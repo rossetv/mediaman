@@ -161,6 +161,16 @@ def test_watch_carries_the_abandon_dialog_and_its_script_for_an_admin_alone(sign
     assert ("/static/js/dl-abandon.js" in html) is (role == "admin")
 
 
+@pytest.mark.parametrize("path", ["/pair", "/no/such/page"])
+@pytest.mark.parametrize("role", ["admin", "viewer"])
+def test_the_abandon_dialog_and_its_script_come_with_the_panel_on_every_page(signed_in, role, path):
+    html = signed_in(role).get(path, headers={"Accept": "text/html"}).text
+
+    assert 'id="dl-pop"' in html
+    assert ('id="abandon-modal"' in html) is (role == "admin")
+    assert ("/static/js/dl-abandon.js" in html) is (role == "admin")
+
+
 def test_an_admins_watch_page_keeps_each_id_once(signed_in):
     html = signed_in("admin").get("/").text
 
@@ -233,7 +243,11 @@ def test_downloading_on_watch_lists_the_downloads_without_javascript(signed_in, 
     shown = _noscript_downloads(signed_in("viewer").get("/?dl=1").text)
 
     assert "Ember Coast" in shown and "40%" in shown
-    assert "2 coming soon" in shown
+    assert "coming soon" not in shown
+
+
+def test_downloading_on_watch_tells_an_admin_of_every_title_coming_soon(signed_in, downloading):
+    assert "2 coming soon" in _noscript_downloads(signed_in("admin").get("/?dl=1").text)
 
 
 def test_watch_lists_the_downloads_without_javascript_only_when_downloading_is_asked_for(

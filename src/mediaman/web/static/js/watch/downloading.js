@@ -442,12 +442,6 @@
     if (calm) setText(calm.querySelector('.dw__line'), soon ? soon + ' coming soon' : '');
   }
 
-  function hearAll(data) {
-    if (!data || !Array.isArray(data.upcoming)) return;
-    soon = data.upcoming.length;
-    tellSoon();
-  }
-
   function say(titles) {
     if (!titles.length) return;
     var end = titles.length > 1 ? ' and ' + titles[titles.length - 1] + ' are' : ' is';
@@ -662,8 +656,7 @@
       return node;
     },
     paint: paint,
-    items: function () { return last ? last.items : []; },
-    hearAll: hearAll
+    items: function () { return last ? last.items : []; }
   };
   window.MM.downloading.subscribe(draw);
   starting = false;

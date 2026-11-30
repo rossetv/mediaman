@@ -188,6 +188,16 @@ def test_the_strip_says_how_many_titles_are_coming_soon(services, viewer):
     assert _get(viewer).json()["soon"] == 1
 
 
+def test_a_viewer_is_told_only_of_their_own_titles_coming_soon(services, viewer, conn):
+    radarr = services[0]
+    mine, theirs = _movie(13, "Lanterns", isAvailable=False), _movie(20, "Tides", isAvailable=False)
+    radarr.get_movies.return_value = [*radarr.get_movies.return_value, mine, theirs]
+    assert _get(viewer).json()["soon"] == 1
+    assert viewer.get("/api/downloads").json()["strip"]["soon"] == 1
+    _as_admin(conn, asked=False)
+    assert _get(viewer).json()["soon"] == 2
+
+
 def test_the_downloads_page_gives_a_viewer_no_release_name(services, viewer, conn):
     _queue(services, [])
     named, obfuscated = "Some.Film.2024.1080p.WEB-GRP.nzb", "aB3xK9qLm2Zt"
