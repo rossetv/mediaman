@@ -39,6 +39,7 @@ from mediaman.web.middleware.rate_limit import rate_limit
 from mediaman.web.responses import respond_failure
 from mediaman.web.routes.download import drop_arr_cache
 from mediaman.web.routes.downloads_strip import (
+    STRIP_DRAWN_WIDTH,
     coming_of,
     current,
     held_poster,
@@ -113,15 +114,15 @@ def _in_library(
 
 
 def _poster(item: dict[str, object], index: catalog.LibraryIndex) -> str:
-    """Its poster at mediaman's own address: TMDB's, the one TMDB told of its title before, or
-    the library's; "" when the app knows none."""
-    own = tmdb_image_url(item.get("poster_url") or "", "w342")
-    if own:
-        return own
-    tmdb_id, kind = tmdb_id_of(item), kind_of(item)
-    known = held_poster(kind, tmdb_id) if tmdb_id else ""
-    ref = None if known else library_title(index, kind, tmdb_id, str(item["title"]))
-    return known or (title_art(ref.partition("-")[2])["poster_url"] if ref else "")
+    """Its poster at mediaman's own address, at the size the strip asks for it: TMDB's, the one
+    TMDB told of its title before, or the library's; "" when the app knows none."""
+    poster = tmdb_image_url(item.get("poster_url") or "", "w342")
+    if not poster:
+        tmdb_id, kind = tmdb_id_of(item), kind_of(item)
+        known = held_poster(kind, tmdb_id) if tmdb_id else ""
+        ref = None if known else library_title(index, kind, tmdb_id, str(item["title"]))
+        poster = known or (title_art(ref.partition("-")[2])["poster_url"] if ref else "")
+    return sized_poster(poster, STRIP_DRAWN_WIDTH)
 
 
 def _scores(
