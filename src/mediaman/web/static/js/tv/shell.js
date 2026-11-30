@@ -697,8 +697,9 @@
       restore = null;
       return;
     }
+    // Who is watching puts up the first screen, maybe only once the one person is chosen.
     if (TV.people && TV.people.cold) TV.people.cold();
-    if (!levels.length) push('home', {}, 'root');
+    else push('home', {}, 'root');
   }
 
   function wire() {
