@@ -5079,6 +5079,11 @@ Object.assign(PEOPLE, {
     const out = { down: await go(DOWN), right: await go(RIGHT), next: await go(RIGHT), end: await go(RIGHT), left: await go(LEFT), cross: await go(LEFT) };
     t.win.TV.focus.to(named('Pair another'));
     out.up = await go(UP);
+    // Down from either of the right column's foot buttons goes to the left column's row below.
+    t.win.TV.focus.to(named('Leave the app'));
+    out.below = await go(DOWN);
+    t.win.TV.focus.to(named('Unpair this'));
+    out.belowUnpair = await go(DOWN);
     return out;
   },
   // Cold, with two people: Up on the picker leaves the focus on the faces, and the top bar's tabs
