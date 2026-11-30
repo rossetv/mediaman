@@ -837,6 +837,14 @@ def test_with_no_episode_before_none_is_started() -> None:
     )
 
 
+def test_the_next_episode_s_stream_is_asked_for_while_its_page_is_read() -> None:
+    out = _run("slowPage")
+    assert out["comes"]["asked"] == ["/api/cast/stream"]
+    assert (out["comes"]["answer"], out["comes"]["stopped"]) == ("taken", 0)
+    assert out["never"]["answer"]["code"] == "unreachable"
+    assert out["never"]["stopped"] == 1
+
+
 @pytest.mark.parametrize(
     ("name", "code"), [("noPage", "unreachable"), ("refused", "rate_limited"), ("lost", "failed")]
 )
