@@ -67,14 +67,21 @@ from mediaman.web.responses import respond_err
 logger = logging.getLogger(__name__)
 
 
-def refusal(seconds: int) -> str:
-    """What a person over a limit is told, with *seconds* left to wait: a burst waits minutes, a
-    day's limit hours."""
+def _wait(seconds: int) -> str:
     minutes = math.ceil(seconds / 60)
-    if minutes <= 60:
-        wait = "a minute" if minutes <= 1 else f"{minutes} minutes"
-        return f"That’s a lot at once. Wait {wait}, then try again."
-    return f"That’s the most for one day. Try again in {math.ceil(minutes / 60)} hours."
+    if minutes < 60:
+        return "a minute" if minutes <= 1 else f"{minutes} minutes"
+    hours = math.ceil(minutes / 60)
+    return "an hour" if hours == 1 else f"{hours} hours"
+
+
+def refusal(limiter: RateLimiter, key: str) -> str:
+    """What *key*, refused by *limiter*, is told: how long to wait, and whether it is the day's
+    limit or a burst that was too much."""
+    wait = _wait(limiter.retry_after(key))
+    if limiter.day_spent(key):
+        return f"That’s the most for one day. Try again in {wait}."
+    return f"That’s a lot at once. Wait {wait}, then try again."
 
 
 # rationale: every ``Any`` in this decorator is intentional structural
@@ -154,7 +161,7 @@ def rate_limit(
                 return respond_err(
                     "too_many_requests",
                     status=429,
-                    message=refusal(limiter.retry_after(limited)),
+                    message=refusal(limiter, limited),
                 )
 
             return fn(*args, **kwargs)

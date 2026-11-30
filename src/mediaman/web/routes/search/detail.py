@@ -219,9 +219,7 @@ def api_detail(
     if media_type not in ("movie", "tv"):
         raise HTTPException(status_code=400, detail="media_type must be 'movie' or 'tv'")
     if not _QUERY_LIMITER.check(admin):
-        return respond_err(
-            "too_many_requests", status=429, message=refusal(_QUERY_LIMITER.retry_after(admin))
-        )
+        return respond_err("too_many_requests", status=429, message=refusal(_QUERY_LIMITER, admin))
 
     conn = get_db()
     secret_key = request.app.state.config.secret_key

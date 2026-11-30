@@ -35,3 +35,19 @@ def test_a_refusal_over_the_daily_cap_says_it_is_the_days_limit():
     assert _refusal(limiter)[1]["message"] == (
         "That’s the most for one day. Try again in 24 hours."
     )
+
+
+def test_a_long_burst_window_is_not_called_the_days_limit():
+    limiter = RateLimiter(max_attempts=1, window_seconds=7200, key="actor")
+
+    assert _refusal(limiter)[1]["message"] == (
+        "That’s a lot at once. Wait 2 hours, then try again."
+    )
+
+
+def test_a_wait_of_exactly_an_hour_reads_an_hour():
+    limiter = RateLimiter(max_attempts=1, window_seconds=3600, key="actor")
+
+    assert _refusal(limiter)[1]["message"] == (
+        "That’s a lot at once. Wait an hour, then try again."
+    )
