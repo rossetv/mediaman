@@ -203,10 +203,11 @@ def write_poster_cache(
     rating_key: str,
     content: bytes,
     content_type: str,
+    fetched: float | None = None,
 ) -> None:
     """Write poster content atomically (temp file in the same directory, then os.replace), then
     trigger an LRU sweep. On failure the temp file is removed explicitly, or it would orphan
-    disk space until the next sweep.
+    disk space until the next sweep. *fetched* is the fetch time to keep for it, now without.
     """
     temp_path: str | None = None
     try:
@@ -218,6 +219,8 @@ def write_poster_cache(
         # Persist the served mime so subsequent cache hits return the
         # same Content-Type rather than always claiming image/jpeg.
         write_sidecar_mime(cached_path, content_type)
+        if fetched is not None:
+            os.utime(_sidecar_path(cached_path), (fetched, fetched))
         # Opportunistic LRU sweep — if the cache directory has grown
         # past the soft cap, delete oldest entries until back under.
         maybe_sweep_cache(cache_dir)

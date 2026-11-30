@@ -137,6 +137,13 @@ def _age(path, days: float) -> None:
     os.utime(_sidecar(path), (then, then))
 
 
+def _later(path, seconds: float) -> None:
+    """Make *seconds* pass for the picture at *path*: its fetch and use times move back."""
+    for held in (path, _sidecar(path)):
+        then = held.stat().st_mtime - seconds
+        os.utime(held, (then, then))
+
+
 class TestWidths:
     @pytest.mark.parametrize(
         ("asked", "width"),
@@ -315,6 +322,39 @@ class TestArrFallbackWidths:
 
         assert answers == [b"elsewhere"] * 2
         assert len(plex.urls) == tried
+
+    @pytest.mark.parametrize(
+        ("told", "name"),
+        [
+            ("https://m.media-amazon.com/images/abc.jpg", "12345:original"),
+            ("https://image.tmdb.org/t/p/original/abc.jpg", "12345:w100"),
+        ],
+    )
+    def test_a_poster_from_elsewhere_got_while_plex_was_down_gives_way_minutes_later(
+        self, client, plex, arr_poster, tmp_path, told, name
+    ):
+        arr_poster[0] = told
+        plex.fails, plex.down, plex.body = False, True, b"elsewhere"
+        _get(client, "&w=100")
+        _later(_cache_file(tmp_path, name), 10 * 60)
+        plex.down, plex.body = False, b"plex"
+
+        assert _get(client, "&w=100").content == b"elsewhere"
+        _refreshed()
+        assert _get(client, "&w=100").content == b"plex"
+
+    def test_a_poster_from_elsewhere_got_while_plex_was_down_is_not_fetched_again_at_once(
+        self, client, plex, arr_poster
+    ):
+        plex.fails, plex.down = False, True
+        _get(client, "&w=100")
+        fetched = len(plex.urls)
+        plex.down = False
+
+        _get(client, "&w=100")
+        _refreshed()
+
+        assert len(plex.urls) == fetched
 
     def test_an_old_plex_poster_is_kept_while_plex_is_down_and_radarr_has_one(
         self, client, plex, arr_poster, tmp_path

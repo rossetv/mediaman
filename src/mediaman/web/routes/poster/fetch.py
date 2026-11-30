@@ -492,11 +492,12 @@ def resolve_poster_content(
     width: int = POSTER_WIDTH,
     *,
     fallback_when_unreachable: bool = True,
-) -> tuple[bytes | None, str, Response | None, bool]:
+) -> tuple[bytes | None, str, Response | None, bool, bool]:
     """Fetch poster bytes from Plex at *width*, with Radarr/Sonarr fallback.
 
-    Returns (content, content_type, None, sized), *sized* False for a poster that came at its
-    uploaded size rather than *width*; (None, '', 404_response, False) when no source has a
+    Returns (content, content_type, None, sized, outage), *sized* False for a poster that came
+    at its uploaded size rather than *width*, *outage* True for one from the fallback while
+    Plex could not be reached; (None, '', 404_response, False, False) when no source has a
     poster, or a 503 one when Plex cannot be reached and the fallback has none, or is not
     asked as *fallback_when_unreachable* is False.
 
@@ -506,7 +507,7 @@ def resolve_poster_content(
     """
     now = monotonic()
     if _MISSING_POSTERS.get(rating_key, 0.0) > now:
-        return None, "", Response(status_code=404), False
+        return None, "", Response(status_code=404), False, False
     poster_client = _make_poster_client(conn)
     unreachable = False
     try:
@@ -516,19 +517,19 @@ def resolve_poster_content(
     except PlexUnreachable:
         content, content_type, unreachable = None, "image/jpeg", True
     if content is not None:
-        return content, content_type, None, True
+        return content, content_type, None, True, False
     if unreachable and not fallback_when_unreachable:
-        return None, "", unreachable_response(), False
+        return None, "", unreachable_response(), False, False
     # Fallback: fetch poster from Radarr/Sonarr via TMDB if Plex has none
     content, fallback_type, sized = fetch_arr_poster(
         conn, rating_key, config, width=width, http_client=poster_client
     )
     if content is not None:
-        return content, fallback_type or "image/jpeg", None, sized
+        return content, fallback_type or "image/jpeg", None, sized, unreachable
     if unreachable:
-        return None, "", unreachable_response(), False
+        return None, "", unreachable_response(), False, False
     logger.info("Poster unavailable for rating_key=%s — returning 404", rating_key)
     if len(_MISSING_POSTERS) >= _MISSING_POSTERS_MAX:
         _MISSING_POSTERS.clear()
     _MISSING_POSTERS[rating_key] = now + _MISSING_POSTER_PAUSE_SECONDS
-    return None, "", Response(status_code=404), False
+    return None, "", Response(status_code=404), False, False
