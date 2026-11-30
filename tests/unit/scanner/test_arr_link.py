@@ -18,13 +18,23 @@ def conn(db_path):
 
 
 def _add(
-    conn, key, media_type, *, path, tmdb=None, tvdb=None, season=None, radarr=None, sonarr=None
+    conn,
+    key,
+    media_type,
+    *,
+    path,
+    tmdb=None,
+    tvdb=None,
+    season=None,
+    radarr=None,
+    sonarr=None,
+    library=1,
 ):
     conn.execute(
         "INSERT INTO media_items (id, title, media_type, season_number, plex_library_id, "
         "plex_rating_key, added_at, file_path, file_size_bytes, tmdb_id, tvdb_id, "
-        "radarr_id, sonarr_id) VALUES (?, 't', ?, ?, 1, ?, '2020-01-01', ?, 0, ?, ?, ?, ?)",
-        (key, media_type, season, key, path, tmdb, tvdb, radarr, sonarr),
+        "radarr_id, sonarr_id) VALUES (?, 't', ?, ?, ?, ?, '2020-01-01', ?, 0, ?, ?, ?, ?)",
+        (key, media_type, season, library, key, path, tmdb, tvdb, radarr, sonarr),
     )
     conn.commit()
 
@@ -79,6 +89,22 @@ def test_an_id_shared_by_two_arr_entries_is_not_guessed(conn):
     link_arr_ids(conn, radarr_client=radarr, sonarr_client=None)
 
     assert _ids(conn, "m1") == (None, None)
+
+
+def test_a_second_copy_sharing_the_id_is_not_linked_by_the_id(conn):
+    _add(conn, "m1", "movie", path="/movies/Film (2020)/f.mkv", tmdb=5)
+    _add(conn, "m4k", "movie", path="/movies-4k/Film (2020) 4K/f.mkv", tmdb=5, library=2)
+    _add(conn, "s1", "tv", path="/tv/Show/Season 1", tvdb=9, season=1)
+    _add(conn, "s4k", "tv", path="/tv-4k/Show 4K/Season 1", tvdb=9, season=1, library=2)
+    radarr = _radarr([{"id": 11, "tmdbId": 5, "path": "/r/Film (2020)"}])
+    sonarr = _sonarr([{"id": 21, "tvdbId": 9, "path": "/t/Show", "seasons": [{"seasonNumber": 1}]}])
+
+    link_arr_ids(conn, radarr_client=radarr, sonarr_client=sonarr)
+
+    assert _ids(conn, "m1") == (11, None)
+    assert _ids(conn, "m4k") == (None, None)
+    assert _ids(conn, "s1") == (None, 21)
+    assert _ids(conn, "s4k") == (None, None)
 
 
 def test_an_unreachable_service_keeps_its_stored_ids(conn):

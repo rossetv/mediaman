@@ -12,6 +12,7 @@ import requests
 
 from mediaman.db import init_db
 from mediaman.scanner import _scan_library, engine, repository
+from mediaman.scanner.arr_link import link_arr_ids
 from mediaman.scanner.deletions import DeletionExecutor
 from mediaman.scanner.engine import ScanEngine
 from mediaman.services.infra import SafeHTTPError
@@ -354,6 +355,32 @@ class TestArrIdsAndTrackedFiles:
         self._scan(conn, mock_plex, "movie", radarr_client=radarr)
         assert self._row(conn, "100")["radarr_id"] == 7
         assert radarr.get_movies.call_count == 1
+
+    def test_a_full_scan_keeps_the_link_the_sync_made_by_id(self, conn, mock_plex):
+        mock_plex.get_movie_items.return_value = [self._movie()]
+        radarr = MagicMock()
+        radarr.get_movies.return_value = [{"id": 7, "tmdbId": 603, "path": "/movies/Matrix"}]
+        ScanEngine(
+            conn=conn,
+            plex_client=mock_plex,
+            library_ids=["1"],
+            library_types={"1": "movie"},
+            secret_key="k",
+            dry_run=True,
+        ).sync_library()
+        link_arr_ids(conn, radarr_client=radarr, sonarr_client=None)
+        assert self._row(conn, "100")["radarr_id"] == 7
+        self._scan(conn, mock_plex, "movie", radarr_client=radarr)
+        assert self._row(conn, "100")["radarr_id"] == 7
+
+    def test_a_full_scan_links_no_second_copy_by_id(self, conn, mock_plex):
+        insert_media_item(conn, id="200", plex_rating_key="200", plex_library_id=2)
+        conn.execute("UPDATE media_items SET tmdb_id = 603 WHERE id = '200'")
+        mock_plex.get_movie_items.return_value = [self._movie()]
+        radarr = MagicMock()
+        radarr.get_movies.return_value = [{"id": 7, "tmdbId": 603, "path": "/movies/Matrix"}]
+        self._scan(conn, mock_plex, "movie", radarr_client=radarr)
+        assert self._row(conn, "100")["radarr_id"] is None
 
     def test_radarr_down_keeps_the_stored_radarr_id(self, conn, mock_plex):
         insert_media_item(conn, id="100", plex_rating_key="100", radarr_id=7)
