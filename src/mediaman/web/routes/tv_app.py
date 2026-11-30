@@ -475,11 +475,15 @@ def app_row(request: Request, kind: str, viewer: _ReadsViewer, after: str = "") 
         if whole is None:
             return respond_err("not_found", status=404)
         # A row Home sent pending is still being made: wait on that one, never begin it again.
-        try:
-            raws, _end = _making((viewer.username, kind), whole).result()
-        except Exception:
-            # Home dropped it, still queued, after it was found here, or it failed: made here once.
-            logger.info("tv.app.row row=%s made again", kind, exc_info=True)
+        running = _in_flight((viewer.username, kind))
+        raws = None
+        if running is not None:
+            try:
+                raws, _end = running.result()
+            except Exception:
+                # Home dropped it, still queued, after it was found here, or it failed.
+                logger.info("tv.app.row row=%s made again", kind, exc_info=True)
+        if raws is None:
             raws, _end = whole()
         return respond_ok({"items": _cards(request, viewer.tv, raws), "after": None})
     running = None if after else _in_flight((viewer.username, kind))
