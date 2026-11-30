@@ -91,7 +91,7 @@ def test_a_choice_this_version_has_no_drawing_for_shows_the_default(viewer, conn
     ("data", "kind"),
     [
         (photos.real("JPEG"), "image/jpeg"),
-        (photos.real("PNG"), "image/png"),
+        (photos.real("PNG"), "image/jpeg"),
         (photos.real("WEBP"), "image/webp"),
     ],
 )
@@ -405,7 +405,7 @@ def test_another_persons_photo_is_seen_by_admins_only(app, authed_client, viewer
     theirs = viewer.put(_PHOTO, content=photos.png()).json()["url"]
     admins = admin.put(_PHOTO, content=photos.png()).json()["url"]
 
-    assert admin.get(theirs).content == photos.png()
+    assert _picture(admin.get(theirs).content).size == (200, 200)
     assert viewer.get(admins).status_code == 404
     assert viewer.get("/api/avatars/999").status_code == 404
 
@@ -434,7 +434,7 @@ def test_people_paired_with_one_tv_see_each_others_photo_and_nobody_elses(
     theirs = viewer.put(_PHOTO, content=photos.png()).json()["url"]
     _tv(conn, "x", "viewer", "other")
 
-    assert other.get(theirs).content == photos.png()
+    assert _picture(other.get(theirs).content).size == (200, 200)
     assert stranger.get(theirs).status_code == 404
 
 
@@ -523,3 +523,12 @@ def test_a_list_of_people_gets_each_ones_avatar(viewer, conn):
         999: drawn.url(drawn.default_choice(999)),
     }
     assert avatars.avatar_url(conn, "nobody") is None
+
+
+def test_a_photo_kept_before_that_breaks_pillow_in_an_unexpected_way_is_served_as_it_is(
+    viewer, conn, monkeypatch
+):
+    _kept_before(conn, photos.real("JPEG", 1000, 1000))
+    monkeypatch.setattr(photo, "shrink", lambda *_: (_ for _ in ()).throw(IndexError("x")))
+
+    assert viewer.get(avatars.avatar_url(conn, "viewer")).status_code == 200

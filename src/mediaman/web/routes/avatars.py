@@ -198,7 +198,7 @@ def _sized(where: pathlib.Path, name: str, side: int) -> bytes | None:
         return None
     try:
         small = photo.shrink(data, side)
-    except photo.PhotoError:
+    except Exception:
         # Kept as the copy too, so it is tried once and not on every request.
         logger.warning("could not make an avatar smaller", exc_info=True)
         small = data

@@ -791,7 +791,7 @@
       token.textContent = '';
       if (what) {
         var chip = el('span');
-        chip.appendChild(what.face !== undefined ? face(what.face, what.person) : what.icon);
+        chip.appendChild(what.face !== undefined ? face(what.face, what.person, true) : what.icon);
         chip.appendChild(el('span', 'watch-search__name', what.name));
         token.appendChild(chip);
         if (moves(chip)) chip.animate([{ opacity: 0, transform: 'scale(.7)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: spring() });
@@ -1565,7 +1565,6 @@
         var img = node.appendChild(el('img'));
         img.src = src;
         img.alt = '';
-        img.loading = 'lazy';
         img.decoding = 'async';
         img.setAttribute('data-broken-on-error', '');
       }
