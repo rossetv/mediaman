@@ -121,7 +121,8 @@ def _see_through(picture: Image.Image) -> bool:
     if not picture.has_transparency_data:
         return False
     if picture.mode in ("RGBA", "LA", "PA"):
-        return picture.getchannel("A").getextrema()[0] < 255
+        lowest = picture.getchannel("A").getextrema()[0]
+        return not isinstance(lowest, tuple) and lowest < 255
     return True
 
 
