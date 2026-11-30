@@ -100,7 +100,7 @@ router = APIRouter(route_class=_StreamRoute)
 images = APIRouter()
 
 _CODE_RE = re.compile(r"[0-9]{6}")
-_POLL_MS = {"pairing": 2000, "idle": 3000, "playing": 1000, "searching": 1000}
+_POLL_MS = {"pairing": 2000, "idle": 3000, "playing": 1000, "searching": 1000, "phone": 1000}
 
 # What follows may take Plex long to say: apart from the server's worker threads, and from a
 # start's answer.
@@ -473,6 +473,9 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
         play["loud_available"] = plex_stream.loud_available()
     searching, typed = players.search(key)
     waits = "playing" if play is not None else "searching" if searching else "idle"
+    if waits == "idle" and players.phone_near(key):
+        # A phone with the remote or Play on open may send a command at any moment.
+        waits = "phone"
     return respond_ok(
         {
             "state": "ready",
@@ -1517,6 +1520,8 @@ def own_tvs(username: _Username) -> Response:
     players = get_players()
     conn = get_db()
     theirs = [_as(held, username) for held in repo.owned(conn, username)]
+    for held in theirs:
+        players.phone_seen(held.token_hash or "")
     shown = [_shown(held) for held in theirs]
     _carry_out(players)
     return respond_ok({"tvs": shown})
@@ -1559,6 +1564,7 @@ def own_tv(tv_id: _TvId, username: _Username) -> Response:
     held = _own(username, tv_id)
     if isinstance(held, Response):
         return held
+    get_players().phone_seen(held.token_hash or "")
     shown = _shown(held)
     _carry_out(get_players())
     return respond_ok({"tv": shown})
