@@ -32,6 +32,7 @@ from mediaman.web.auth.return_path import safe_return_path
 from mediaman.web.auth.session_store import (
     create_session,
     destroy_session,
+    keep_signed_in,
     remembered_until,
     validate_session,
 )
@@ -88,8 +89,14 @@ def login_page(request: Request, out: str = Query(default="")) -> HTMLResponse:
             "signed_out": out == "1",
             "dropped": out == "safety",
             "expired": out == "expired",
+            "keep_box": _offers_keep(),
         },
     )
+
+
+def _offers_keep() -> bool:
+    """Whether the sign-in page shows Keep me signed in: not when the admin turned it off."""
+    return keep_signed_in(get_db()) != "off"
 
 
 def _render_rate_limited(
@@ -108,6 +115,7 @@ def _render_rate_limited(
             # Only the posted username comes back (the template escapes it); never the password.
             "username": username,
             "remember": remember,
+            "keep_box": _offers_keep(),
         },
     )
     response.status_code = 429
@@ -148,6 +156,7 @@ def _handle_failed_login(
             # Only the posted username comes back (the template escapes it); never the password.
             "username": typed,
             "remember": remember,
+            "keep_box": _offers_keep(),
         },
     )
 
@@ -214,6 +223,8 @@ def login_submit(
     typed = username
     # From here on the account's own name, so capital variants share its lock and session.
     username = account_name(conn, typed)
+    # A box posted from a page left open before Keep me signed in was turned off counts for nothing.
+    remember = remember and keep_signed_in(conn) != "off"
     if not authenticate(conn, username, password, client_ip=client_ip):
         _success_limiter.release(client_ip, success)
         return _handle_failed_login(conn, username, typed, remember, client_ip, request)
