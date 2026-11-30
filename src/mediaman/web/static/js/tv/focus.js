@@ -79,6 +79,8 @@
     if (opts.vertical) return items[row.mmLast >= 0 && row.mmLast < items.length ? row.mmLast : dir === 'up' ? items.length - 1 : 0];
     if (!opts.column && row.mmLast >= 0 && row.mmLast < items.length) return items[row.mmLast];
     if (!from || items.length < 2) return items[0];
+    // Up into a row wrapped onto several lines (the seasons' chips), its first, where reading starts.
+    if (dir === 'up' && items[items.length - 1].getBoundingClientRect().top > items[0].getBoundingClientRect().bottom) return items[0];
     // Down from the first of a row of several, the first under it that starts where it starts,
     // though a narrower one's centre lies nearer: the rows share a left edge. A row's one wide item,
     // and Up, as on a keyboard, take the nearest centre.

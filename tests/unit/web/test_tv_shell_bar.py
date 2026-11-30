@@ -143,3 +143,10 @@ def test_a_rows_one_wide_item_and_up_from_a_first_item_land_under_the_centre() -
     # Down from the full-width field and Up from Space: the key under each one's centre, not the
     # first key.
     assert out["at"] == ["field", "k3", "space", "k2"]
+
+
+def test_up_into_a_row_wrapped_onto_several_lines_lands_on_its_first_item() -> None:
+    out = _run("upIntoWrapped")
+    assert out["errors"] == []
+    # From Ask and from Cancel under the seasons' chips: the first chip, not one nearest a centre.
+    assert out["at"] == ["s1", "s1"]
