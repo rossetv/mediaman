@@ -117,6 +117,7 @@ def link_arr_ids(
                 file_path=row["file_path"],
             )
             column, current = "radarr_id", row["radarr_id"]
+            listed = row["tmdb_id"] is not None and row["tmdb_id"] in index.movies
         else:
             if series is None or row["season_number"] is None:
                 continue
@@ -130,6 +131,11 @@ def link_arr_ids(
                 file_path=row["file_path"],
             )
             column, current = "sonarr_id", row["sonarr_id"]
+            listed = row["tvdb_id"] is not None and row["tvdb_id"] in index.series
         if found is not None and found != current:
             conn.execute(f"UPDATE media_items SET {column} = ? WHERE id = ?", (found, row["id"]))
+        elif found is None and current is not None and listed:
+            # The entry is listed yet this row no longer links to it: the id was
+            # taken by id alone before a sibling copy existed, so it is not ours.
+            conn.execute(f"UPDATE media_items SET {column} = NULL WHERE id = ?", (row["id"],))
     conn.commit()
