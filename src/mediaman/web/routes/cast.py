@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import math
+import re
 import sqlite3
 import threading
 from collections.abc import Callable, Coroutine
@@ -19,7 +20,6 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, replace
 from functools import partial
 from typing import Annotated, Any
-from xml.etree.ElementTree import Element
 
 from fastapi import APIRouter, Cookie, Depends, Query, Request
 from fastapi.routing import APIRoute
@@ -34,6 +34,7 @@ from mediaman.services.cast.tracks import Pick, Track, is_text
 from mediaman.services.media_meta import subtitle_files
 from mediaman.services.media_meta.plex_quality import (
     ORIGINAL,
+    QUALITY_PRESETS,
     Decodes,
     TvQuality,
     too_big_to_level,
@@ -42,6 +43,7 @@ from mediaman.services.media_meta.plex_quality import (
 from mediaman.services.media_meta.plex_stream import (
     ASK_DEADLINE_SECONDS,
     StreamGone,
+    StreamInfo,
     StreamManager,
     StreamReplaced,
     TooManyStreams,
@@ -90,6 +92,9 @@ logger = logging.getLogger(__name__)
 router = APIRouter(route_class=_StreamRoute)
 
 _PLAYLIST_TYPE = "application/vnd.apple.mpegurl"
+_TRACK_ID_RE = re.compile(r"[0-9]{1,18}")
+_LANGUAGE_RE = re.compile(r"[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*")
+_UNQUOTABLE_RE = re.compile(r'["\x00-\x1f\x7f]')
 
 # Keyed by stream: a segment every few seconds, and a seek's burst.
 _STREAM_LIMITER = RateLimiter(max_attempts=240, window_seconds=60)
@@ -116,8 +121,8 @@ class _CastRequest(_StartRequest):
     #: else their defaults.
     audio: str | None = Field(default=None, pattern=r"^[0-9]{1,18}$")
     subtitle: str | None = Field(default=None, pattern=r"^(off|[0-9]{1,18})$")
-    #: The sender gives the TV a text subtitle as a track of its own, which the receiver reads
-    #: whole: one held whole is left out of the picture.
+    #: The sender gives the TV its text subtitles as tracks of their own, which it reads whole
+    #: or, from the stream's master playlist, in windows: each is left out of the picture.
     text_tracks: bool = False
 
 
@@ -188,10 +193,12 @@ def _start(
             draws = decodes is not None and decodes.text_subtitles
             info = _progress_info(item)
             # Kept on the server for the subtitle route: where each one the TV draws is read.
-            drawable = subtitle_files.sources(node, subtitles) if draws else {}
-            if decodes is None and body.text_tracks:
-                drawable = _held_whole(node, subtitles)
-            info["text_subtitles"] = drawable
+            drawable = (
+                subtitle_files.sources(node, subtitles)
+                if draws or (decodes is None and body.text_tracks)
+                else {}
+            )
+            _keep_text_subtitles(info, drawable, subtitles)
             if pick.subtitle in drawable:
                 pick = replace(pick, drawn=True)
             chosen_track = next((t for t in subtitles if t["id"] == pick.subtitle), None)
@@ -313,6 +320,8 @@ def _start(
             {
                 "stream_id": stream_id,
                 "url": f"/api/cast/{token}/index.m3u8",
+                # The stream with its text subtitles as a group, for a TV that picks its own.
+                "master_url": f"/api/cast/{token}/master.m3u8",
                 "expires_in_s": int(TICKET_SECONDS),
                 "duration_s": item.duration_s,
                 "quality": body.quality,
@@ -325,6 +334,10 @@ def _start(
                 else None,
                 # Those of the title's subtitles that the TV can draw, which leave the picture be.
                 "text_subtitles": list(drawable),
+                # Of those, the ones read in windows, which only the master playlist gives whole.
+                "text_subtitles_windowed": [
+                    track for track, source in drawable.items() if _window_of(source) is not None
+                ],
                 "subtitle_window_s": _window_of(drawable.get(pick.subtitle or ""))
                 if pick.drawn
                 else None,
@@ -348,10 +361,15 @@ def _start(
             previous.cancel()
 
 
-def _held_whole(node: Element, subtitles: list[Track]) -> dict[str, dict[str, object]]:
-    """Where each text subtitle that the route gives whole in one answer is read."""
-    found = subtitle_files.sources(node, subtitles)
-    return {track: source for track, source in found.items() if _window_of(source) is None}
+def _keep_text_subtitles(
+    info: dict[str, Any], drawable: dict[str, dict[str, object]], subtitles: list[Track]
+) -> None:
+    """Keep with a stream where each text subtitle left out of its picture is read, and the
+    name and language its master playlist gives each."""
+    info["text_subtitles"] = drawable
+    info["subtitle_names"] = {
+        t["id"]: [t["label"], t["language"]] for t in subtitles if t["id"] in drawable
+    }
 
 
 # A hanging Plex holds these workers; more asks queue behind them instead of each starting a thread.
@@ -564,7 +582,7 @@ def _start_again(request: Request, user: str, recipe: Recipe) -> str | None:
     info = _progress_info(item)
     # The TV may still ask for a subtitle it was given as a track before the restart.
     node, _, subtitles = title_tracks(conn, plex, recipe.rating_key)
-    info["text_subtitles"] = _held_whole(node, subtitles)
+    _keep_text_subtitles(info, subtitle_files.sources(node, subtitles), subtitles)
     # Asked for before any page, so that a page that plays the title meanwhile keeps it.
     try:
         return manager.start(
@@ -653,6 +671,8 @@ def _head(content_type: str) -> Response:
 
 
 @router.options("/api/cast/{ticket}/index.m3u8")
+@router.options("/api/cast/{ticket}/master.m3u8")
+@router.options("/api/cast/{ticket}/subtitles/{track_id}.m3u8")
 @router.options("/api/cast/{ticket}/seg/{name}")
 @router.options("/api/cast/{ticket}/poster")
 @router.options("/api/cast/{ticket}/subtitles/{track_id}.vtt")
@@ -674,6 +694,83 @@ def cast_playlist(request: Request, ticket: str) -> Response:
     except PlexError as exc:
         return _for_tv(plex_failure(exc))
     return _for_tv(playlist_answer(request, text))
+
+
+@router.api_route("/api/cast/{ticket}/master.m3u8", methods=["GET", "HEAD"])
+def cast_master(request: Request, ticket: str) -> Response:
+    """The ticket's stream as the one variant of a master playlist, with its text subtitles as
+    a group: an AirPlay or Cast TV shows them as tracks of its own."""
+    held = _read_ticket(request, ticket)
+    if isinstance(held, Response):
+        return held
+    if request.method == "HEAD":
+        return _head(_PLAYLIST_TYPE)
+    try:
+        stream = get_stream_manager().peek(held.stream_id, held.user)
+    except StreamGone:
+        return _refused(request)
+    return _for_tv(playlist_answer(request, _master_playlist(stream)))
+
+
+@router.api_route("/api/cast/{ticket}/subtitles/{track_id}.m3u8", methods=["GET", "HEAD"])
+def cast_subtitle_playlist(request: Request, ticket: str, track_id: str) -> Response:
+    """One of the master playlist's text subtitles: its windows, or the whole of one beside
+    the video, across the title."""
+    held = _read_ticket(request, ticket)
+    if isinstance(held, Response):
+        return held
+    try:
+        stream = get_stream_manager().peek(held.stream_id, held.user)
+    except StreamGone:
+        return _refused(request)
+    source = stream.info.get("text_subtitles", {}).get(track_id)
+    if source is None or not _TRACK_ID_RE.fullmatch(track_id):
+        return _for_tv(respond_err("not_found", status=404))
+    if request.method == "HEAD":
+        return _head(_PLAYLIST_TYPE)
+    duration = max(float(stream.info.get("duration_s") or 0), 1.0)
+    window = _window_of(source)
+    if window is None:
+        segments = [(duration, f"{track_id}.vtt")]
+    else:
+        segments = [
+            (min(window, duration - at), f"{track_id}.vtt?from={at}")
+            for at in range(0, math.ceil(duration), window)
+        ]
+    lines = [
+        "#EXTM3U",
+        "#EXT-X-VERSION:3",
+        f"#EXT-X-TARGETDURATION:{math.ceil(max(length for length, _ in segments))}",
+        "#EXT-X-MEDIA-SEQUENCE:0",
+        "#EXT-X-PLAYLIST-TYPE:VOD",
+    ]
+    for length, uri in segments:
+        lines += [f"#EXTINF:{length:.3f},", uri]
+    lines.append("#EXT-X-ENDLIST")
+    return _for_tv(playlist_answer(request, "\n".join(lines) + "\n"))
+
+
+def _master_playlist(stream: StreamInfo) -> str:
+    names = stream.info.get("subtitle_names", {})
+    lines = ["#EXTM3U", "#EXT-X-VERSION:3"]
+    taken: set[str] = set()
+    for track in stream.info.get("text_subtitles", {}):
+        if not _TRACK_ID_RE.fullmatch(track):
+            continue
+        label, language = names.get(track, ["", None])
+        # A name is free text from the file, and must be one a group holds once.
+        name = _UNQUOTABLE_RE.sub("", label or "").strip() or "Subtitles"
+        name = next(n for n in (name, *(f"{name} ({i})" for i in range(2, 99))) if n not in taken)
+        taken.add(name)
+        attrs = f'TYPE=SUBTITLES,GROUP-ID="text",NAME="{name}"'
+        if isinstance(language, str) and _LANGUAGE_RE.fullmatch(language):
+            attrs += f',LANGUAGE="{language}"'
+        lines.append(f'#EXT-X-MEDIA:{attrs},DEFAULT=NO,AUTOSELECT=YES,URI="subtitles/{track}.m3u8"')
+    # The one variant: its figure only has to be there, as nothing is picked from it.
+    kbps = QUALITY_PRESETS[stream.quality][1] if stream.quality in QUALITY_PRESETS else 40_000
+    group = ',SUBTITLES="text"' if taken else ""
+    lines += [f"#EXT-X-STREAM-INF:BANDWIDTH={kbps * 1000}{group}", "index.m3u8"]
+    return "\n".join(lines) + "\n"
 
 
 @router.get("/api/cast/{ticket}/poster")
