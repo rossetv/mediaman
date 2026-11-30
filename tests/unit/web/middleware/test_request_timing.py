@@ -180,3 +180,42 @@ def test_the_line_carries_the_address_the_rate_limiter_sees(
 
     ((_level, line),) = _lines(caplog)
     assert line.endswith(f"ms {logged}")
+
+
+def test_logging_a_request_does_not_feed_the_shared_address_watcher(client, taking, monkeypatch):
+    from mediaman.services.rate_limit import ip_resolver
+
+    monkeypatch.setattr(ip_resolver, "_read_default_gateway", lambda: "172.17.0.1")
+    ip_resolver.clear_cache()
+    taking(0.01)
+
+    TestClient(client.app, client=("172.17.0.1", 4000)).get("/watch")
+
+    assert ip_resolver._shared_lookups == 0
+    assert ip_resolver._shared_peers == []
+    ip_resolver.clear_cache()
+
+
+def test_logging_a_request_repeats_no_forwarded_header_warning(client, caplog, taking, monkeypatch):
+    from mediaman.services.rate_limit.ip_resolver import clear_cache
+
+    monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "10.0.0.0/8")
+    clear_cache()
+    taking(0.01)
+    caplog.set_level(logging.WARNING)
+
+    behind_proxy = TestClient(client.app, client=("10.0.0.1", 4000))
+    behind_proxy.get("/watch", headers={"x-forwarded-for": "not-an-ip, 10.0.0.2"})
+    clear_cache()
+
+    assert [r for r in caplog.records if r.name.endswith("ip_resolver")] == []
+
+
+def test_a_failing_address_lookup_never_replaces_the_apps_answer(client, taking, monkeypatch):
+    def _boom(*_a, **_k):
+        raise RuntimeError("lookup failed")
+
+    monkeypatch.setattr(request_timing, "get_client_ip", _boom)
+    taking(0.01)
+
+    assert TestClient(client.app).get("/watch").status_code == 200

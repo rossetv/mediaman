@@ -50,6 +50,10 @@ class RequestTimingMiddleware:
             seconds = perf_counter() - start
             # The decoded path, as routed, so that an encoded spelling of a credential is masked.
             path = quote(scope["path"], safe="/:@!$&'()*+,;=~")
+            try:
+                client = get_client_ip(Request(scope), quiet=True)
+            except Exception:
+                client = "unknown"
             routine = seconds < _SLOW_SECONDS and is_routine_request(scope["method"], path, status)
             logger.log(
                 logging.DEBUG if routine else logging.INFO,
@@ -58,5 +62,5 @@ class RequestTimingMiddleware:
                 path,
                 status,
                 round(seconds * 1000),
-                get_client_ip(Request(scope)),
+                client,
             )
