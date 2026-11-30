@@ -784,6 +784,8 @@
     if (!was) cameFrom(next);
     if (!was || was.play_id !== next.play_id) {
       if (!was || was.play_id !== retryOf || was.rating_key !== next.rating_key) retriesOver();
+      // The server answers a fallback's ask with a new play of the same title, which says it.
+      if (was && fellBackOf === was.play_id && was.rating_key === next.rating_key) fellBackOf = next.play_id;
       unload();
       rouse();
       asked = null;
