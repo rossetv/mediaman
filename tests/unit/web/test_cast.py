@@ -6,8 +6,8 @@ import logging
 import sqlite3
 import threading
 import time
-from dataclasses import replace
 from concurrent.futures import Future
+from dataclasses import replace
 from urllib.parse import urljoin, urlsplit
 
 import defusedxml.ElementTree as ET
@@ -2118,9 +2118,7 @@ def test_a_subtitle_of_a_stream_in_fragmented_mp4_has_no_timestamp_map(
     monkeypatch.setattr(
         type(manager),
         "peek",
-        lambda self, *a: (
-            lambda s: replace(s, info={**s.info, "container": "mp4"})
-        )(real(*a)),
+        lambda self, *a: (lambda s: replace(s, info={**s.info, "container": "mp4"}))(real(*a)),
     )
 
     window = tv.get(urljoin(_master(started["url"]), "subtitles/31.vtt?from=0&ts=1"))
@@ -2132,7 +2130,7 @@ def _master_of(names: dict, tracks: list[str]) -> list[str]:
     stream = StreamInfo(
         rating_key="1",
         quality="best",
-        info={"text_subtitles": {t: "x" for t in tracks}, "subtitle_names": names},
+        info={"text_subtitles": dict.fromkeys(tracks, "x"), "subtitle_names": names},
     )
     return cast._master_playlist(stream).splitlines()
 
@@ -2163,7 +2161,9 @@ def test_a_subtitle_beside_the_video_is_one_segment_of_the_whole_title(alice, tv
 
     playlist = tv.get(urljoin(_master(started["url"]), "subtitles/33.m3u8"))
 
-    assert [line for line in playlist.text.splitlines() if not line.startswith("#")] == ["33.vtt?ts=1"]
+    assert [line for line in playlist.text.splitlines() if not line.startswith("#")] == [
+        "33.vtt?ts=1"
+    ]
     assert "#EXTINF:6000.000," in playlist.text
 
 

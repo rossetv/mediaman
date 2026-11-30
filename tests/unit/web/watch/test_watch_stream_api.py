@@ -1593,6 +1593,7 @@ def test_a_browser_that_decodes_dolby_sound_in_the_copys_segments_is_sent_it(
     assert (f"audioCodec={codecs}&" in profile) if codecs else ("audioCodec=aac&" in profile)
     assert ("audio.channels" in profile) is (codecs is None)
 
+
 def test_a_start_reads_the_title_from_plex_once(alice, plex, monkeypatch):
     read: list[str] = []
     node = ET.fromstring(
