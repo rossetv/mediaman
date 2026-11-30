@@ -1222,6 +1222,17 @@ const PLAYER = {
     const again = page();
     return { failed, asked, cancelled, asking, said, again, sent: t.paths('app/another-copy/101').map((c) => c.body) };
   },
+  // Another copy asked for, whose answer comes after a minute (`answer` 'slow') or never ('never').
+  async anotherCopyWait(answer) {
+    const t = await inApp({ rating_key: '101', state: 'failed', error: 'unplayable_dolby_vision_5', url: null });
+    await t.step(1100);
+    t.answers['app/another-copy/101'] = answer === 'slow' ? [200, { ok: true, asked: 1 }, null, 60000] : undefined;
+    t.press(RIGHT); t.press(OK); t.press(RIGHT); t.press(OK);
+    await t.step(59000);
+    const minute = t.says();
+    await t.step(42000);
+    return { minute, after: t.says() };
+  },
   // Right to the subtitles, down past Off: the subtitles are sent as such.
   async pickSubtitles() {
     const t = await panelOpen();
