@@ -146,3 +146,29 @@ def test_the_blurred_fill_of_the_hero_asks_the_smallest_poster() -> None:
     html = _ENV.get_template("_watch_hero.html").module.pictures({"poster_url": "/api/poster/12"})
     fill = next(t for t in html.split("<img") if "watch-banner__bg--fill" in t)
     assert 'src="/api/poster/12?w=200"' in fill
+
+
+def test_the_hero_backdrop_offers_both_widths_the_art_route_serves_across_the_viewport() -> None:
+    html = _ENV.get_template("_watch_hero.html").module.pictures(
+        {
+            "backdrop_url": "/api/poster/1?kind=art",
+            "next_backdrop_url": "/api/poster/1?kind=art&source=tmdb",
+        }
+    )
+    art = next(t for t in html.split("<img") if "watch-banner__bg--art" in t)
+    assert 'src="/api/poster/1?kind=art"' in art
+    assert (
+        'srcset="/api/poster/1?kind=art&amp;w=1280 1280w, /api/poster/1?kind=art&amp;w=1920 1920w"'
+        in art
+    )
+    assert 'sizes="100vw"' in art
+    assert 'fetchpriority="high"' in art and "data-wide-art" in art and "data-next-src" in art
+    blur = next(t for t in html.split("<img") if "mm-bg-blur" in t)
+    assert 'src="/api/poster/1?kind=art&amp;w=1280"' in blur
+
+
+def test_a_hero_backdrop_that_is_not_ours_is_left_as_one_address() -> None:
+    html = _ENV.get_template("_watch_hero.html").module.pictures(
+        {"backdrop_url": "/api/watch/img/tmdb/w1280/a.jpg"}
+    )
+    assert "srcset" not in html
