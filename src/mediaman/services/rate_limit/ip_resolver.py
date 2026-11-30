@@ -270,11 +270,18 @@ _SHARED_GATEWAY_WARNING = (
     "own address reaches it."
 )
 _SHARED_NETWORK_WARNING = (
-    "Every client so far has reached mediaman from %s, the own address of a network "
-    "it runs on rather than any device's, so they all share one address and one set "
-    "of rate limits: one person's failed sign-ins lock everyone out. If mediaman runs "
-    "in a container on a bridge network, run the container with host networking so "
-    "each client's own address reaches it."
+    "Every client so far has reached mediaman from %s, the base address of a network "
+    "it is on (such as a Docker bridge), not a device's own address, so they all share "
+    "one address and one set of rate limits: one person's failed sign-ins lock everyone "
+    "out. If mediaman runs in a container, run it with host networking so each client's "
+    "own address reaches mediaman."
+)
+_SHARED_NETWORKS_WARNING = (
+    "Every client so far has reached mediaman from %s, the base addresses of networks "
+    "it is on (such as Docker bridges), not devices' own addresses, so they all share "
+    "those addresses and their rate limits: one person's failed sign-ins lock everyone "
+    "out. If mediaman runs in a container, run it with host networking so each client's "
+    "own address reaches mediaman."
 )
 _UNLISTED_PROXY_WARNING = (
     "Every client so far has reached mediaman from %s, which sends X-Forwarded-For "
@@ -327,7 +334,8 @@ def _watch_for_shared_address(peer: str | None, trusted: bool, forwarded: bool) 
         elif _shared_peers == [gateway]:
             warning = _SHARED_GATEWAY_WARNING
         elif all(seen in networks for seen in _shared_peers):
-            warning = _SHARED_NETWORK_WARNING
+            several = len(_shared_peers) > 1
+            warning = _SHARED_NETWORKS_WARNING if several else _SHARED_NETWORK_WARNING
         else:
             # One device on the network so far, which is no cause for alarm.
             return

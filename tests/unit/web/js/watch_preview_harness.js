@@ -1483,6 +1483,16 @@ const scenarios = {
     return out;
   },
   /* A title queued elsewhere while the reply about it is on the way. */
+  /* What the preview says of a download as it goes, and once all of it is in. */
+  async downloadWords() {
+    const of = async (pct) => {
+      const h = load({ api: { 'tmdb-movie-9': { ...OUTSIDE, download: { ...OUTSIDE.download, state: 'downloading', pct } } } });
+      await h.rest('outside', 450);
+      await h.pass(1000);
+      return h.text('.pv__first');
+    };
+    return [await of(40), await of(100)];
+  },
   async queuedOnItsWay() {
     const h = load({ api: { 'tmdb-movie-9': undefined } });
     await h.rest('outside', 450);

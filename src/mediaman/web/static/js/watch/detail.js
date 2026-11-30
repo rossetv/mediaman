@@ -1011,7 +1011,7 @@
     var st = dl.state || null;
     if (st) {
       k.state = st;
-      k.pct = st === 'downloading' && typeof dl.pct === 'number' ? Math.max(0, Math.min(100, Math.round(dl.pct)))
+      k.pct = st === 'downloading' && typeof dl.pct === 'number' ? wholePct(dl.pct)
         : st === 'downloading' ? k.pct : null;
       k.tracked = false;
     } else if (dl.answered === true && !inGrace(k)) {
@@ -1987,6 +1987,9 @@
     return known[ref];
   }
 
+  /* A whole percent, 100 only once all of it is in: 99.5 still says Downloading 99%. */
+  function wholePct(raw) { return raw >= 100 ? 100 : Math.max(0, Math.min(99, Math.round(raw))); }
+
   function inFlight(k) { return k.state === 'queued' || k.state === 'downloading'; }
 
   function inGrace(k) { return !!k.sentAt && Date.now() - k.sentAt < DOWNLOAD_GRACE_MS; }
@@ -2162,7 +2165,9 @@
     }
     if (k.state === 'downloading') {
       var pct = k.pct || 0;
-      actions.appendChild(statePill('dl-state--downloading', withSeasons('Downloading ' + pct + '%', d), null, true));
+      // All of it is in and still in the queue: the import is all that is left.
+      var said = pct >= 100 ? 'Importing' : 'Downloading ' + pct + '%';
+      actions.appendChild(statePill('dl-state--downloading', withSeasons(said, d), null, true));
       var box = el('div', 'dl-progress');
       var bar = el('progress', 'watch-bar watch-bar--banner');
       bar.max = 100;
@@ -3164,7 +3169,7 @@
         k.pct = null;
       } else if (r.state === 'downloading' || r.state === 'almost_ready') {
         k.state = 'downloading';
-        k.pct = Math.max(0, Math.min(100, Math.round(r.progress || 0)));
+        k.pct = r.state === 'almost_ready' ? 100 : wholePct(r.progress || 0);
         k.sizeDone = r.size_done || '';
         k.sizeTotal = r.size_total || '';
         k.eta = r.eta || '';

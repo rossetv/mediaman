@@ -414,6 +414,16 @@ def test_a_title_arriving_mid_download_shows_its_real_percent_at_once() -> None:
     assert _run("arrivesDownloading") == {"primary": "Downloading 63%", "bar": 63}
 
 
+def test_a_download_all_in_says_it_is_importing_until_it_is_in_the_library() -> None:
+    assert _run("importing") == {
+        "full": {"primary": "Importing", "bar": 100},
+        "before": {"primary": "Downloading 63%", "bar": 63},
+        "after": {"primary": "Importing", "bar": 100},
+        # The last half of a percent is still downloading.
+        "nearly": [{"primary": "Downloading 99%", "bar": 99}] * 2,
+    }
+
+
 def test_a_queued_download_that_does_not_move_is_polled_less_often_and_not_after_close() -> None:
     out = _run("pollBacksOff")
     assert out["early"] == [5000]

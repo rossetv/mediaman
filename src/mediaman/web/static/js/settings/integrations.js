@@ -30,13 +30,14 @@
   window.MM = window.MM || {};
   MM.settings = MM.settings || {};
 
-  /* `fields` are what a service must have to be checked, `also` what else its check reads. */
+  /* `fields` are what a service must have to be checked, `also` what else its check reads.
+     An `optional` one left unset is out of the list's count. */
   var AUTO_CHECKS = [
     { service: 'plex',    fields: ['plex_url', 'plex_token'] },
     { service: 'sonarr',  fields: ['sonarr_url', 'sonarr_api_key'] },
     { service: 'radarr',  fields: ['radarr_url', 'radarr_api_key'] },
     { service: 'nzbget',  fields: ['nzbget_url'], also: ['nzbget_username', 'nzbget_password'] },
-    { service: 'docker',  fields: ['docker_proxy_url'] },
+    { service: 'docker',  fields: ['docker_proxy_url'], optional: true },
     { service: 'mailgun', fields: ['mailgun_domain', 'mailgun_api_key'], also: ['mailgun_from_address'] },
     { service: 'openai',  fields: ['openai_api_key'] },
     { service: 'tmdb',    fields: ['tmdb_read_token'] },
@@ -350,7 +351,11 @@
     if (!line) return;
     if (line.getAttribute('data-idle') === null) line.setAttribute('data-idle', line.textContent);
     var failed = f.down + f.refused;
-    var all = document.querySelectorAll('[data-conn]').length;
+    var all = Array.prototype.filter.call(document.querySelectorAll('[data-conn]'), function (el) {
+      if (!el.classList.contains('off')) return true;
+      var service = el.getAttribute('data-conn');
+      return !AUTO_CHECKS.some(function (c) { return c.optional && c.service === service; });
+    }).length;
     var ok = document.querySelectorAll('[data-conn].ok').length;
     var waiting = document.querySelectorAll('[data-conn].untested').length;
     var text = failed ? failureWords(f)

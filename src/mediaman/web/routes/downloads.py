@@ -31,9 +31,11 @@ from mediaman.services.downloads.download_queue import (
 from mediaman.services.downloads.download_queue.items import DownloadsResponse
 from mediaman.services.downloads.nzbget import NzbgetError
 from mediaman.services.infra import SafeHTTPError
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.watch_catalog import tmdb_image_url
 from mediaman.web.auth.middleware import get_current_admin, get_current_user, resolve_page_session
 from mediaman.web.auth.password_hash import get_user_role
+from mediaman.web.middleware.rate_limit import rate_limit
 from mediaman.web.responses import respond_failure
 from mediaman.web.routes.download import drop_arr_cache
 from mediaman.web.routes.downloads_strip import (
@@ -53,6 +55,10 @@ from mediaman.web.routes.watch.card_marks import scored
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+# One bucket per admin across abandon, resume and try-again, which each call Radarr, Sonarr or NZBGet.
+_ITEM_ACTION_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, max_per_day=300, key="actor")
 
 
 class AbandonRequest(BaseModel):
@@ -295,6 +301,7 @@ def downloads_api(request: Request, admin: str = Depends(get_current_user)) -> J
 
 
 @router.post("/api/downloads/{dl_id:path}/abandon")
+@rate_limit(_ITEM_ACTION_LIMITER, key="actor")
 def downloads_abandon(
     request: Request,
     body: AbandonRequest,
@@ -367,6 +374,7 @@ def _abandon(request: Request, body: AbandonRequest, dl_id: str) -> JSONResponse
 
 
 @router.post("/api/downloads/{dl_id:path}/resume")
+@rate_limit(_ITEM_ACTION_LIMITER, key="actor")
 def downloads_resume(
     request: Request,
     body: ItemRequest,
@@ -402,6 +410,7 @@ def downloads_resume(
 
 
 @router.post("/api/downloads/{dl_id:path}/try-again")
+@rate_limit(_ITEM_ACTION_LIMITER, key="actor")
 def downloads_try_again(
     request: Request,
     body: ItemRequest,

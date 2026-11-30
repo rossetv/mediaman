@@ -1072,8 +1072,8 @@ Object.assign(APP, {
     out.after = { label: ask.textContent, off: /\bis-off\b/.test(ask.className) };
     return out;
   },
-  async titleDownloading() {
-    const t = await titled(MOVIE({ in_library: false, play: null, download: { state: 'downloading', pct: 40.4, tmdb_id: 77 } }));
+  async titleDownloading(pct = '40.4') {
+    const t = await titled(MOVIE({ in_library: false, play: null, download: { state: 'downloading', pct: Number(pct), tmdb_id: 77 } }));
     return t.labels('.tvt-btns .tvt-btn, .tvt-btns .tvt-state');
   },
   async titleSeasons() {
@@ -4260,6 +4260,8 @@ const POINTER = {
     if (how === 'click' || how === 'early') {
       if (how === 'click') await t.step(3100);
       (t.win.document.on.mousedown || []).forEach((fn) => fn({ target: t.appDoc.getElementById('h3') }));
+    } else if (how === 'toast') {
+      t.win.TV.toast('Added to your list');
     } else if (how === 'film') {
       t.now = film();
       await t.step(1500);

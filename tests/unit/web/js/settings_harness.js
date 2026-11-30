@@ -2649,10 +2649,11 @@ const scenarios = {
       const item = h.add('a', { className: 'stx-link' });
       item.setAttribute('data-sec', 'integrations');
       const line = h.add('span', { className: 'stx-link__sub', textContent: 'Plex, the *arrs, mail, AI' }, item);
-      ['plex', 'sonarr', 'omdb'].forEach((svc) => h.add('span', { className: 'conn untested' }).setAttribute('data-conn', svc));
+      ['plex', 'sonarr', 'omdb', 'docker'].forEach((svc) => h.add('span', { className: 'conn untested' }).setAttribute('data-conn', svc));
       h.ctx.MM.api = { post: (u) => (plex === 'down' && u.includes('/plex') ? Promise.reject({ status: 502 }) : Promise.resolve({})), messageOf: () => 'x' };
       ['plex_url', 'plex_token', 'sonarr_url', 'sonarr_api_key'].forEach((id) => h.add('input', { id, value: 'v' }));
       h.add('input', { id: 'omdb_api_key', value: '' });
+      h.add('input', { id: 'docker_proxy_url', value: '' });
       h.ctx.MM.settings.integrations.init();
       h.timers.forEach((t) => t.fn());
       await h.flush();
