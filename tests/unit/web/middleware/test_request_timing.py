@@ -1,0 +1,110 @@
+"""Each request leaves one line saying how long it took, with no credential in it."""
+
+from __future__ import annotations
+
+import itertools
+import logging
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from mediaman.web.middleware import request_timing
+from mediaman.web.middleware.request_timing import RequestTimingMiddleware
+
+_LOGGER = "mediaman.web.middleware.request_timing"
+
+
+@pytest.fixture
+def taking(monkeypatch):
+    """Make every request take *seconds* by the middleware's clock."""
+
+    def _set(seconds: float) -> None:
+        ticks = itertools.count(step=seconds)
+        monkeypatch.setattr(request_timing, "perf_counter", lambda: next(ticks))
+
+    return _set
+
+
+@pytest.fixture
+def client(caplog):
+    caplog.set_level(logging.DEBUG, logger=_LOGGER)
+    app = FastAPI()
+    app.add_middleware(RequestTimingMiddleware)
+
+    @app.get("/watch")
+    def _watch():
+        return {}
+
+    @app.get("/keep/{token}")
+    def _keep(token: str):
+        return {}
+
+    @app.post("/api/tv/device/poll")
+    def _poll():
+        return {}
+
+    @app.get("/static/{name}")
+    def _static(name: str):
+        return {}
+
+    @app.get("/boom")
+    def _boom():
+        raise RuntimeError("boom")
+
+    return TestClient(app, raise_server_exceptions=False)
+
+
+def _lines(caplog) -> list[tuple[int, str]]:
+    return [(r.levelno, r.getMessage()) for r in caplog.records if r.name == _LOGGER]
+
+
+def test_a_request_logs_its_method_path_status_and_time(client, caplog, taking):
+    taking(0.25)
+
+    client.get("/watch")
+
+    assert _lines(caplog) == [(logging.INFO, "GET /watch 200 250ms")]
+
+
+def test_a_token_in_the_address_never_reaches_the_log(client, caplog, taking):
+    taking(0.01)
+
+    client.get("/keep/k3eps3cr3tt0k3n0123?token=q5ecretvalue")
+
+    ((_level, line),) = _lines(caplog)
+    assert line.startswith("GET /keep/*** 200 ")
+    assert "k3eps3cr3tt0k3n0123" not in line
+    assert "q5ecretvalue" not in line
+
+
+@pytest.mark.parametrize(
+    ("method", "path"), [("POST", "/api/tv/device/poll"), ("GET", "/static/app.css")]
+)
+@pytest.mark.parametrize(("seconds", "level"), [(0.05, logging.DEBUG), (1.5, logging.INFO)])
+def test_a_routine_request_is_logged_quietly_unless_it_is_slow(
+    client, caplog, taking, method, path, seconds, level
+):
+    taking(seconds)
+
+    client.request(method, path)
+
+    assert [lvl for lvl, _ in _lines(caplog)] == [level]
+
+
+def test_a_request_that_fails_is_logged_as_a_server_error(client, caplog, taking):
+    taking(0.1)
+
+    client.get("/boom")
+
+    assert _lines(caplog) == [(logging.INFO, "GET /boom 500 100ms")]
+
+
+def test_the_app_logs_a_request_turned_away_by_its_other_middleware(guarded_app, caplog):
+    app, _reached = guarded_app
+    caplog.set_level(logging.DEBUG, logger=_LOGGER)
+
+    TestClient(app).post("/api/settings", headers={"origin": "https://elsewhere.example"})
+
+    ((_level, line),) = _lines(caplog)
+    assert line.startswith("POST /api/settings 403 ")
