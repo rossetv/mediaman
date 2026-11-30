@@ -33,12 +33,21 @@ def test_with_two_people_a_cold_open_asks_who_is_watching_on_the_face_picked_las
 
 
 def test_with_one_person_paired_a_cold_open_goes_straight_to_home() -> None:
-    assert _run("one", "chosen") == {"top": "home", "log": ["home"], "chose": None, "focused": "h1"}
+    out = _run("one", "chosen")
+    assert out == {
+        "top": "home",
+        "log": ["home"],
+        "chose": None,
+        "focused": "h1",
+        "asks": ["app/home"],
+    }
 
 
-def test_with_one_person_and_nobody_chosen_the_tv_picks_them_and_opens_home_again() -> None:
+def test_with_one_person_and_nobody_chosen_the_tv_picks_them_before_it_asks_for_home() -> None:
     out = _run("one", "none")
     assert (out["top"], out["chose"], out["focused"]) == ("home", {"user_id": 1}, "h1")
+    # Home asked for with nobody chosen would be refused.
+    assert out["asks"] == ["viewer", "app/home"]
 
 
 def test_a_reload_within_a_minute_opens_where_it_was_without_asking_who_is_watching() -> None:
