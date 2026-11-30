@@ -37,6 +37,7 @@ from __future__ import annotations
 from mediaman.services.infra.http import (
     SafeHTTPClient,
     SafeHTTPError,
+    no_answer,
 )
 from mediaman.services.infra.path_safety import (
     disk_usage_allowed_roots,
@@ -93,6 +94,7 @@ __all__ = [
     "get_string_setting",
     "is_safe_outbound_url",
     "is_same_disk",
+    "no_answer",
     "parse_delete_roots_env",
     "path_within_delete_roots",
     "remove_empty_folders",

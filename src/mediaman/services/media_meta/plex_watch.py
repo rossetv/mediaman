@@ -20,7 +20,7 @@ import defusedxml.ElementTree as ET
 import requests
 
 from mediaman.core.format import log_snippet
-from mediaman.services.infra import SafeHTTPClient, SafeHTTPError
+from mediaman.services.infra import SafeHTTPClient, SafeHTTPError, no_answer
 
 logger = logging.getLogger(__name__)
 
@@ -42,10 +42,6 @@ _RATING_KEY_RE = re.compile(r"[0-9]{1,18}")
 _IMAGE_PATH_RE = re.compile(r"/library/[A-Za-z0-9_\-/]+")
 _PHOTO_TRANSCODE = "/photo/:/transcode"
 _PHOTO_SIZE_RE = re.compile(r"[0-9]{1,4}")
-# The safe client names the transport exception it gave up on; these mean Plex never answered.
-_CONNECT_FAILURE_SNIPPET = re.compile(
-    r"transport error: (ConnectionError|ConnectTimeout|ReadTimeout|Timeout)$"
-)
 
 _MAX_MARKERS = 20
 _MAX_CHAPTERS = 200
@@ -429,12 +425,12 @@ class PlexWatch:
                 exc.status_code,
                 log_snippet(exc.body_snippet.replace(self._token, "***"), 120),
             )
-            if exc.status_code == 0 and _CONNECT_FAILURE_SNIPPET.match(exc.body_snippet):
+            if no_answer(exc):
                 raise PlexUnreachable("Plex could not be reached") from None
             raise PlexUnavailable("Plex could not be reached") from None
         except requests.RequestException as exc:
             logger.warning("plex_watch.request_failed error=%s", type(exc).__name__)
-            if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
+            if no_answer(exc):
                 raise PlexUnreachable("Plex could not be reached") from None
             raise PlexUnavailable("Plex could not be reached") from None
 
