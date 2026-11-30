@@ -5770,12 +5770,30 @@ scenarios.copies = async (name, arg, more) => ({
   },
   // What a play says as it plays converted: by the server (`why`), or of a hand-picked quality.
   async said(how) {
-    const t = await copied(how.startsWith('why:') ? { copied: null, quality: 'original', original_why: how.slice(4) } : how === 'hand' ? { copied: null, quality: '1080p', original_why: 'browser_cannot_play' } : how === 'original' ? { copied: 'hevc-mp4' } : { copied: null, quality: 'original', original_why: 'browser_cannot_play', played_quality: how === 'named' ? '720p-3000' : undefined });
+    const t = await copied(how.startsWith('why:') ? { copied: null, quality: 'original', original_why: how.slice(4) } : how === 'hand' ? { copied: null, quality: '1080p', original_why: 'browser_cannot_play' } : how === 'original' ? { copied: 'hevc-mp4' } : { copied: null, quality: 'original', original_why: 'start_failed', played_quality: how === 'named' ? '720p-3000' : undefined });
     t.video.videoWidth = 1920;
     t.video.fire('playing');
     await t.step(1000);
     const sk = t.node('sk');
     return { shown: sk.className === 'sk on', text: sk.innerHTML.replace(/<[^>]+>/g, '') };
+  },
+  // An original that fails to decode here is asked for again, and the server answers with a new
+  // play, converted, that it knows did not play (`same`: the same play, kept by an older server).
+  async fellBack(id) {
+    const t = await copied({ copied: 'hevc-mp4', quality: 'original' });
+    t.video.fire('loadedmetadata');
+    t.video.error = { code: 3 };
+    t.video.fire('error');
+    await t.step(1500);
+    const asked = asks(t).map((a) => a.what);
+    t.video.error = null;
+    t.now = film({ play_id: id === 'same' ? 'p1' : 'p2', state: 'loading', copied: null, quality: 'original', original_why: 'browser_cannot_play', original_failed: 'hevc-mp4', played_quality: '1080p-8000' });
+    await t.step(3000);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(1500);
+    const sk = t.node('sk');
+    return { asked, shown: sk.className === 'sk on', text: sk.innerHTML.replace(/<[^>]+>/g, '') };
   },
   // A converted play that errors is loaded again, as before.
   async convertedError() {

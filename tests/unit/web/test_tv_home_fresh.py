@@ -111,6 +111,21 @@ def test_a_row_fetched_past_its_first_page_keeps_its_cards_and_focus_as_home_is_
     assert out["next"] == 1 and out["keyMove"][1] == ""
 
 
+def test_a_rows_page_answered_after_home_is_read_again_is_dropped_and_the_row_pages_on() -> None:
+    out = _run("lateRowPage")
+    assert out["homes"] == 2 and out["asked"] == 1 and out["errors"] == []
+    # The late page, from the old first page's end, is not added: no title shows twice. The row
+    # asks again from where Home now has it, and takes that page in.
+    assert (out["count"], out["unique"]) == (24, True)
+    assert (out["next"], out["now"]) == (1, 24)
+
+
+def test_a_row_focused_on_its_last_card_pages_on_after_its_late_page_is_dropped() -> None:
+    out = _run("lateAtEnd")
+    assert out["homes"] == 2 and out["errors"] == []
+    assert (out["next"], out["now"]) == (1, 24)
+
+
 def test_a_pointer_paged_row_keeps_showing_its_cards_when_new_ones_come_at_its_start() -> None:
     out = _run("pagedFront")
     assert out["homes"] == 2 and out["errors"] == []

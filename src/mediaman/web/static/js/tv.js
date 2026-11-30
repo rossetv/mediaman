@@ -784,6 +784,8 @@
     if (!was) cameFrom(next);
     if (!was || was.play_id !== next.play_id) {
       if (!was || was.play_id !== retryOf || was.rating_key !== next.rating_key) retriesOver();
+      // The server answers a fallback's ask with a new play of the same title, which says it.
+      if (was && fellBackOf === was.play_id && was.rating_key === next.rating_key) fellBackOf = next.play_id;
       unload();
       rouse();
       asked = null;
@@ -1034,7 +1036,7 @@
   var fellBackOf = null;     // the play whose original gave way to a converted stream, which says so once it plays
   var stallsOf = null, stallsCount = 0, stallsAt = 0;   // the stalls of one play's original, and when the last was
   var jumped = false;        // the film's place moved on its own account (a seek) and has not played on since
-  var convertedSaid = null;  // the play whose converted stream was said
+  var convertedSaid = null;  // the play whose converted stream stood in for its original
   var onceFailed = null;     // {play, kind}: a sort told as failed with the one ask that converts the play, and never kept
   function copyFailed(suspected) {
     if (!play || !play.copied || convertedOf === play.play_id || (counted - countedAtLoad > 30 && suspected !== 'stalls')) return false;
@@ -1598,12 +1600,16 @@
     tell();
   }
 
-  /* An original that did not play here, or that the server converted, plays converted: said once, for
-     this play only; the viewer's choice is not touched. A quality picked by hand needs no word. */
+  /* An original that did not play here, or that the server failed to start, plays converted: said once,
+     for this play only; the viewer's choice is not touched. One known beforehand to play converted on
+     this TV failed at nothing, so is not said, though it is kept as converted should that fail too. A
+     quality picked by hand needs no word. */
   function sayConverted() {
     if (!play || convertedSaid === play.play_id || play.copied || (play.quality || 'original') !== 'original') return;
-    if (fellBackOf !== play.play_id && (!play.original_why || KEPT_WHY[play.original_why])) return;
+    var failed = fellBackOf === play.play_id || play.original_why === 'start_failed';
+    if (!failed && (!play.original_why || KEPT_WHY[play.original_why])) return;
     convertedSaid = play.play_id;
+    if (!failed) return;
     var w = video.videoWidth;
     var named = /^\d+p/.exec(play.played_quality || '');
     var of = named ? named[0] : w >= 1900 ? '1080p' : w >= 1260 ? '720p' : w >= 840 ? '480p' : '';
