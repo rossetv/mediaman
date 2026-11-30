@@ -116,3 +116,9 @@ def test_backdrops_fetched_ahead_are_fetched_again_after_home_is_read_again() ->
     out = _run("aheadAgain")
     assert out["homes"] == 2 and out["errors"] == []
     assert (out["before"], out["after"]) == (1, 2)
+
+
+def test_a_card_opens_its_title_page_with_its_name_and_kind_to_show_at_once() -> None:
+    out = _run("open")
+    assert out["errors"] == []
+    assert out["args"] == {"ref": "d1", "title": "Title d1", "kind": "movie"}

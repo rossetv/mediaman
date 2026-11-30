@@ -231,7 +231,7 @@
     return {
       wide: row.id === 'continue',
       chip: row.id === 'tonight' ? 'AI' : '',
-      open: function (card) { if (card.ref) TV.screen.push('title', { ref: card.ref }); },
+      open: function (card) { if (card.ref) TV.screen.push('title', { ref: card.ref, title: card.title, kind: card.kind }); },
       onFocus: function (card, button, how) {
         var at = rowOf(h, button);
         if (how !== 'pointer') scrollTo(h, at);
