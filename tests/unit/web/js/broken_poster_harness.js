@@ -93,7 +93,7 @@ const fits = {
 /* A picture of mediaman's own image route, given 'error', 'load', 'tick' (the waits end) and 'found' or 'missing'
    (the answer to the try behind it); each step tells whether it is marked, how many tries were made, and how
    often its address was set. Others change it under way. */
-function own(steps, { src = '/api/watch/img/tmdb/w342/a.jpg', next, early, wide, calm } = {}) {
+function own(steps, { src = '/api/watch/img/tmdb/w342/a.jpg', next, early, wide, calm, tinted } = {}) {
   timers = [];
   probes = [];
   reduced = !!calm;
@@ -110,7 +110,10 @@ function own(steps, { src = '/api/watch/img/tmdb/w342/a.jpg', next, early, wide,
   img.isConnected = true;
   img.hidden = false;
   if (next) img.dataset.nextSrc = next;
-  img.parentNode = { querySelectorAll: () => [] };
+  // A card's poster box, which draws its own stand-in where it is marked as having no picture.
+  const attrs = tinted ? { 'data-tint': '2' } : {};
+  img.parentNode = { querySelectorAll: () => [], hasAttribute: (a) => a in attrs, setAttribute: (a, v) => { attrs[a] = v; }, removeAttribute: (a) => { delete attrs[a]; } };
+  const box = [];
   run(early ? [img] : []);
   const waits = timers.map(([, ms]) => ms);
   const seen = [];
@@ -133,11 +136,13 @@ function own(steps, { src = '/api/watch/img/tmdb/w342/a.jpg', next, early, wide,
     }
     waits.push(...timers.filter((t) => !before.includes(t)).map(([, ms]) => ms));
     seen.push([img.dataset.broken === undefined ? false : img.dataset.broken || true, probes.length, set]);
+    box.push('data-noart' in attrs);
   });
-  return { seen, fades, waits };
+  return { seen, fades, waits, box };
 }
 const tries = {
   comesBack: own(['error', 'tick', 'found', 'load', 'faded']),
+  tintedBack: own(['error', 'tick', 'found', 'load', 'faded'], { tinted: true }),
   second: own(['error', 'tick', 'missing', 'tick', 'found', 'load', 'faded']),
   calm: own(['error', 'tick', 'found', 'load', 'frame'], { calm: true }),
   early: own(['tick', 'found'], { early: true }),

@@ -630,3 +630,11 @@ def test_a_card_shows_what_critics_scored_it_and_nothing_where_none_is_known() -
         None,
         None,
     ]
+
+
+def test_a_card_with_no_poster_asks_for_no_picture_and_is_tinted_by_its_title_and_kind() -> None:
+    assert _run("noArt") == [
+        [False, True, "1", False],
+        [False, True, "5", True],
+        [True, False, "5", False],
+    ]

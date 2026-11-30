@@ -1020,3 +1020,34 @@ def test_a_long_library_row_draws_its_first_page_and_where_to_go_on() -> None:
 
     whole = _Tree(_watch(rows=[{**row, "next": None}]))
     assert len(whole.having("data-mark")) == 5 and not whole.having("data-row-next")
+
+
+def test_a_card_with_no_poster_asks_for_no_picture_and_is_tinted_by_its_title_and_kind() -> None:
+    items = [
+        _card(title="Har Har Gange", poster_url=None),
+        _card(kind="show", title="Harry", poster_url=None, href="/watch/show/15722"),
+        _card(title="Brightwater"),
+    ]
+    html = _watch(rows=[{"title": "Trending", "items": items}])
+    posters = re.findall(r'<span class="watch-card__poster"([^>]*)>\s*(<img)?', html)
+
+    assert posters == [
+        (' data-tint="1" data-noart', ""),
+        (' data-tint="5" data-tv data-noart', ""),
+        (' data-tint="5"', "<img"),
+    ]
+
+
+def test_a_banner_with_no_picture_draws_its_stand_in_tinted_by_its_title_and_kind() -> None:
+    banner = {
+        "title": "Harimogu Harry",
+        "ref": "show-26963",
+        "line": "TV",
+        "progress_pct": None,
+        "primary": {"label": "Play", "href": "/watch/play/1"},
+        "episodes_href": None,
+    }
+    html = _watch(banner=banner)
+
+    assert '<span class="watch-banner__blank" data-tint="2" data-tv aria-hidden="true">' in html
+    assert '<img class="watch-banner__' not in html

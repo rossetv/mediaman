@@ -153,7 +153,8 @@
 <article class="watch-card{% if item.mark_key or item.tmdb_ref or item.admin %} has-tools{% if tools_shown > 2 %} has-three-tools{% endif %}{% endif %}" {% if item.leaving_id %}data-leaving-id="{{ item.leaving_id }}" data-leaving-seasons="{{ (item.leaving_seasons or [])|tojson|forceescape }}"{% else %}data-keep-id="{{ item.keep_id or '' }}"{% endif %}{% if item.mark_key %} data-mark="{{ item.mark_kind }}/{{ item.mark_key }}"{% elif item.tmdb_ref %} data-mark="{{ item.tmdb_ref }}"{% endif %}{% if item.tmdb_ref %} data-tmdb-ref="{{ item.tmdb_ref }}"{% if item.level %} data-level="{{ item.level }}"{% endif %}{% endif %}{% if item.dismiss_ref %} data-dismiss-ref="{{ item.dismiss_ref }}"{% endif %}{% if item.key %} data-key="{{ item.key }}"{% endif %}{% if item.tone %} data-tone="{{ item.tone }}"{% endif %}{% if item.admin %} data-admin="{{ item.admin|tojson|forceescape }}"{% endif %}>
   {% set ref = title_ref(item) %}
   <a class="watch-card__link"{% if item.href %} href="{{ item.href }}"{% else %} tabindex="0"{% endif %}{% if ref %} data-title-ref="{{ ref }}"{% endif %}>
-    <span class="watch-card__poster">
+    {#- With no picture, or one that fails, the poster is a gradient tinted by the title's length, with a glyph of its kind. #}
+    <span class="watch-card__poster" data-tint="{{ (item.title or '')|length % 6 }}"{% if item.kind in ("show", "season", "episode") or ref.startswith(("show-", "tmdb-tv-")) %} data-tv{% endif %}{% if not item.poster_url %} data-noart{% endif %}>
       {% if item.poster_url %}<img src="{{ item.poster_url }}" alt="" loading="lazy" data-broken-on-error>{% endif %}
       {{ scores(item) }}
       <span class="watch-card__title">{{ item.title }}</span>

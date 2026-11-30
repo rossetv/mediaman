@@ -112,6 +112,15 @@ def test_a_stand_in_stays_until_the_picture_is_wholly_over_it() -> None:
     assert out["failsAgain"][3] is True
 
 
+def test_a_card_s_box_shows_its_no_art_stand_in_from_the_failure_until_the_picture_is_over_it() -> (
+    None
+):
+    out = _run()["tries"]
+    assert out["tintedBack"]["box"] == [True, True, True, True, False]
+    # A box that draws no stand-in of its own is left alone.
+    assert not any(out["comesBack"]["box"])
+
+
 def test_only_a_picture_still_wanted_at_that_address_is_tried_again() -> None:
     out = {name: got["seen"][-1] for name, got in _run()["tries"].items()}
     assert out["otherWaiting"] == [False, 0, 0]

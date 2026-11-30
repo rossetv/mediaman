@@ -120,7 +120,7 @@
     var ref = item.ref || (at ? at[1] + '-' + at[2] : '');
     if (ref) link.setAttribute('data-title-ref', ref);
     link.href = safePath(item.href) || '/';
-    var poster = el('span', 'watch-card__poster');
+    var poster = core.posterBox(item);
     var posterUrl = safePath(item.poster_url);
     if (posterUrl) {
       var img = el('img');
@@ -205,7 +205,7 @@
     if (item.kind === 'movie' || item.kind === 'show') link.setAttribute('data-kind', item.kind);
     if (item.in_library) link.setAttribute('data-in-library', '');
     link.href = safePath(item.href) || '#title=' + encodeURIComponent(item.ref || '');
-    var poster = el('span', 'watch-card__poster');
+    var poster = core.posterBox(item);
     var posterUrl = safePath(item.poster_url);
     if (posterUrl) {
       var img = el('img');

@@ -39,6 +39,12 @@
     }
     delete img.dataset.retrying;
     img.dataset.broken = '';
+    if (inTintedBox(img)) img.parentNode.setAttribute('data-noart', '');
+  }
+
+  // A card's poster box draws its own stand-in once told it has no picture.
+  function inTintedBox(img) {
+    return !!img.parentNode && !!img.parentNode.hasAttribute && img.parentNode.hasAttribute('data-tint');
   }
 
   // A banner's blurred copy of its picture goes on to the next picture with it: a first
@@ -137,7 +143,9 @@
   }
 
   function settle(img) {
-    if (img.dataset.broken === COMING) delete img.dataset.broken;
+    if (img.dataset.broken !== COMING) return;
+    delete img.dataset.broken;
+    if (inTintedBox(img)) img.parentNode.removeAttribute('data-noart');
   }
 
   /* Fades the picture in over its stand-in, or a banner's stand-ins, which lie over it, out. */
