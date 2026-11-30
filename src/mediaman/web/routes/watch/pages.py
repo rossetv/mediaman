@@ -1392,7 +1392,8 @@ def _episode_row(
         "number": episode.index,
         "title": episode.title,
         "minutes": _minutes(episode.duration_s),
-        "thumb_url": f"/api/watch/thumb/{episode.rating_key}",
+        # A still drawn at most 176 px wide.
+        "thumb_url": f"/api/watch/thumb/{episode.rating_key}?w=360",
         "key": episode.rating_key,
         "state": state,
         "watched": seen,
@@ -1451,13 +1452,34 @@ def _is_on_a_tv(conn: sqlite3.Connection, username: str, rating_key: str) -> boo
     return any(held.token_hash and players.plays(held.token_hash, rating_key) for held in theirs)
 
 
+def _following(
+    plex: PlexWatch, episode: PlexItem, origin: str | None
+) -> tuple[dict[str, str] | None, str]:
+    """The player's next episode, and whether one follows: ``next``, ``end`` or ``unknown``."""
+    try:
+        following = plex.next_episode(episode.rating_key, episode)
+    except PlexError:
+        return None, "unknown"
+    if following is None:
+        return None, "end"
+    label = episode_label(following.season_index, following.index)
+    return {
+        "href": play_href(following.rating_key, origin=_origin_for(origin, following)),
+        "label": f"{label} — {following.title}" if following.title else label,
+    }, "next"
+
+
 @router.get("/watch/play/{rating_key}", response_class=HTMLResponse)
 def play_page(
     request: Request,
     rating_key: str,
     resume: str = "",
     origin: str | None = Query(None, alias="from"),
+    next_part: str = Query("", alias="next"),
 ) -> Response:
+    """The player. What follows an episode costs Plex reads, so the page a person opens leaves
+    it ``pending``, as does ``next=later``, which the player asks for to take another page in
+    place; it then asks ``next=only`` for that alone. A page fetched otherwise says it."""
     resolved = resolve_page_session(request)
     if isinstance(resolved, RedirectResponse):
         return resolved
@@ -1509,18 +1531,18 @@ def play_page(
         if item.parent_index is not None:
             show_href += f"?season={item.parent_index}"
         back_href = show_href
-        try:
-            following = plex.next_episode(rating_key)
-        except PlexError:
-            following = None
-            next_state = "unknown"
-        if following is not None:
-            label = episode_label(following.season_index, following.index)
-            next_state = "next"
-            next_episode = {
-                "href": play_href(following.rating_key, origin=_origin_for(origin, following)),
-                "label": f"{label} — {following.title}" if following.title else label,
-            }
+        if next_part == "later" or (
+            next_part != "only" and request.headers.get("sec-fetch-mode") == "navigate"
+        ):
+            next_state = "pending"
+        else:
+            next_episode, next_state = _following(plex, item, origin)
+        if next_part == "only":
+            return _render(
+                request,
+                "_watch_player_next.html",
+                {"next": next_episode, "next_state": next_state, "show_href": show_href},
+            )
 
     back_href = origin or back_href
     progress = get_progress(conn, username, [rating_key]).get(rating_key)

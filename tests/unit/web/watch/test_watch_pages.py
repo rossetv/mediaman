@@ -146,7 +146,7 @@ class FakePlex:
         self._check()
         return list(self.episodes.get(season_key, []))
 
-    def next_episode(self, key: str) -> PlexEpisode | None:
+    def next_episode(self, key: str, _current: PlexItem | None = None) -> PlexEpisode | None:
         self._check()
         for i, (show, episode) in enumerate(self._order):
             if episode.rating_key == key:
@@ -1147,7 +1147,7 @@ class TestShowTitle:
         assert [s["selected"] for s in body["seasons"]] == [True, False]
         assert [e["state"] for e in body["episodes"]] == ["watched", "in_progress"]
         assert body["episodes"][1]["minutes_left"] == 30
-        assert body["episodes"][0]["thumb_url"] == "/api/watch/thumb/511"
+        assert body["episodes"][0]["thumb_url"] == "/api/watch/thumb/511?w=360"
         assert (body["year"], body["year_end"], body["season_count"], body["genres"]) == (
             2021,
             2024,
@@ -1298,7 +1298,7 @@ class TestPlayerPage:
     def test_a_next_episode_plex_cannot_give_is_unknown_not_the_end(
         self, get, plex, monkeypatch, error
     ):
-        def fail(_key):
+        def fail(_key, _current=None):
             raise error
 
         monkeypatch.setattr(plex, "next_episode", fail)
