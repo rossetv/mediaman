@@ -104,6 +104,8 @@
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tvt-sub { display: block; font-size: 24px; color: rgba(255, 255, 255, .74); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tvt-card.is-face .tvt-cap, .tvt-card.is-face .tvt-sub { margin-left: -20px; margin-right: -20px; }
+/* The first face's circle starts at the safe margin, so its words keep to the circle's width. */
+.tvt-card.is-face:first-child .tvt-cap, .tvt-card.is-face:first-child .tvt-sub { margin-left: 0; margin-right: 0; }
 .tvt-card.is-face .tvt-cap { margin-top: 10px; white-space: normal; max-height: 62px; }
 /* With no picture, the words standing in its place are not said again under it. */
 .tvt-pic.is-none ~ .is-same { visibility: hidden; }
