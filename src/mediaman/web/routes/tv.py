@@ -89,6 +89,7 @@ from mediaman.web.routes.watch.stream_api import (
     _save,
     _scanned_library_ids,
     _StreamRoute,
+    _window_of,
     plex_failure,
     previous_of,
 )
@@ -1305,6 +1306,9 @@ def _change_play(
         was = players.current(key, play_id)
     except (NotPlaying, Stale) as exc:
         return _refusal(exc)
+    swapped = _swap_subtitle(players, key, was, change(was))
+    if swapped is not None:
+        return swapped
     done = _carry_on(
         request,
         held,
@@ -1344,6 +1348,50 @@ def _change_play(
     except NotPlaying:
         return done
     return respond_err(_error_of(done), status=done.status_code, kept=True, play_id=going_on)
+
+
+def _swap_subtitle(players: Players, key: str, was: Play, choice: Choice) -> int | Response | None:
+    """Change *was*'s subtitle to *choice*'s in place, where its TV draws both over the picture of
+    the same stream; the command its TV acks the change with, or None where the play must restart.
+    """
+    tracks, subtitle = was.tracks, choice.subtitle
+    drawable = tracks.get("text_subtitles") or []
+    if (
+        replace(was.choice, subtitle=subtitle) != choice
+        or subtitle == was.choice.subtitle
+        or tracks.get("subtitle_burned") is not False
+        or (subtitle != "off" and subtitle not in drawable)
+        or was.stream_id is None
+        or was.over
+        or was.state == "failed"
+        or not players.is_on(key)
+        # A restart stops it instead.
+        or not repo.is_paired(get_db(), key, was.user)
+    ):
+        return None
+    shown = None if subtitle == "off" else subtitle
+    window = None
+    if shown is not None:
+        try:
+            sources = (
+                get_stream_manager().peek(was.stream_id, was.user).info.get("text_subtitles", {})
+            )
+        except StreamGone:
+            return None
+        window = _window_of(sources.get(shown))
+    was.tracks = {
+        **tracks,
+        "subtitle": shown,
+        "subtitle_window_s": window,
+        "subtitle_why": None,
+    }
+    was.choice = choice
+    try:
+        sent = players.send(key, "load", was.id)
+    except (NotPlaying, Stale, TvOff) as exc:
+        return _refusal(exc)
+    repo.note_resume(get_db(), key, was.id, _resume_state(players, was))
+    return sent
 
 
 def _phone_subtitles(play: Play, subtitle: str | None) -> Choice:
