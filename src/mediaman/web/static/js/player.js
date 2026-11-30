@@ -2087,7 +2087,7 @@
       if (pressNote.textContent !== text) pressNote.textContent = text;
       return;
     }
-    pressNote = window.UIFeedback.toast(text, { variant: 'info', duration: UNTIL_PRESSED });
+    pressNote = window.UIFeedback.toast(text, { variant: 'info', duration: UNTIL_PRESSED, stay: true });
   }
   onVideo('seeked', sayPress);
   onVideo('play', function () {

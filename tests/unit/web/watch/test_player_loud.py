@@ -37,6 +37,8 @@ def test_a_start_the_browser_refuses_waits_at_its_place_and_asks_for_play(
     out = run(page, "sound_refused")
     assert out["waiting"] == {"paused": True, "muted": False, "controls": True, "said": [said]}
     assert out["big"] == {"shown": True, "label": "Play"}
+    # Newer notes never push it out while the start waits.
+    assert out["stays"] == [True]
     # The place it carries on from follows a move, and a note taken away comes back.
     assert out["seeked"] == ["Press Play to carry on from 11:40."]
     assert out["back"] == ["Press Play to carry on from 12:40."]
