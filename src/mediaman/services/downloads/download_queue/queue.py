@@ -104,6 +104,8 @@ def parse_nzb_queue(
         remain_mb = max(0, raw_remain_mb) if isinstance(raw_remain_mb, int | float) else 0
         done_mb = file_mb - remain_mb
         pct = max(0, round(done_mb / file_mb * 100)) if file_mb > 0 else 0
+        # 100 is read as done, so the last part of one still coming stays at 99.
+        pct = min(pct, 99) if remain_mb > 0 else pct
         raw_status = nzb.get("Status", "")
         status = raw_status if isinstance(raw_status, str) else ""
         paused_alone = status.upper() == "PAUSED" and not queue_paused
