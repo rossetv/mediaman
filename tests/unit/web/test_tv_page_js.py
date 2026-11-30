@@ -671,7 +671,7 @@ def test_ok_and_back_cancel_the_countdown_and_play_now_is_a_move_away(how: str, 
 def test_the_countdown_says_its_seconds_once_and_ticks_only_its_number() -> None:
     out = _run("upnextKeys", "wait")
     # Seen, then heard: nothing more is asked of anyone, who need only wait.
-    assert "Next episode in 9 Next episode in 9 seconds. S1" in out["line"]
+    assert "Next episode in 9 s Next episode in 9 seconds. S1" in out["line"]
     assert "Press" not in out["line"]
     assert (out["written"], out["count"], out["drain"]) == (0, "7", "9s")
 
