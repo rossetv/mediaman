@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers.assets import loaded_files
 from tests.helpers.node_batch import run_node
 from tests.unit.web._css import rules, style
 
@@ -47,9 +48,10 @@ def test_tv_html_loads_every_app_file_after_tv_js_with_no_inline_script_or_style
     loaded = _run("files")
     assert sorted(loaded) == sorted(f"js/tv/{f.name}" for f in APP_JS)
     assert loaded[:3] == ["js/tv/api.js", "js/tv/focus.js", "js/tv/shell.js"]
-    assert html.index("/static/js/tv.js") < html.index("/static/js/tv/api.js")
-    for css in ("tv-app", "tv-rows", "tv-title", "tv-search", "tv-people"):
-        assert f"/static/css/{css}.css?v=" in html
+    files = loaded_files(html)
+    assert [f for f in files if f.endswith(".js")] == ["js/tv.js", *loaded]
+    sheets = ("tv", "tv-app", "tv-rows", "tv-title", "tv-search", "tv-people")
+    assert [f for f in files if f.endswith(".css")] == [f"css/{css}.css" for css in sheets]
     assert "style=" not in html and not re.search(r"<script(?![^>]*\ssrc=)[^>]*>", html)
 
 

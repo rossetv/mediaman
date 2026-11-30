@@ -35,6 +35,8 @@ from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.datastructures import Headers
+from starlette.exceptions import HTTPException
 from starlette.responses import Response
 from starlette.types import Scope
 
@@ -46,6 +48,7 @@ from mediaman.config import ConfigError, load_config
 from mediaman.core.scrub_filter import install_root_filter
 from mediaman.core.time import now_utc
 from mediaman.db.connection import SchemaTooOldError
+from mediaman.web.bundles import build_bundles, preload_link
 
 logger = logging.getLogger(__name__)
 
@@ -83,15 +86,43 @@ def _static_version(static_dir: Path) -> _StaticVersion:
 class _RevalidatedStaticFiles(StaticFiles):
     """Serve /static with ``no-cache``, or kept for good at ``?v=<version>``, on the 200 and the 304.
 
-    The fonts a stylesheet loads carry no version, and a link from before an
-    update carries an old one; for those a browser must check the ETag on every
-    load, which costs a 304 for an unchanged file. Without a *version* every
-    request is checked.
+    A link from before an update carries an old version; for it a browser must
+    check the ETag on every load, which costs a 304 for an unchanged file. Without
+    a *version* every request is checked. *bundles* are served from memory at
+    their path, such as ``bundle/site.css``.
     """
 
-    def __init__(self, *, version: _StaticVersion | None = None, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        *,
+        version: _StaticVersion | None = None,
+        bundles: dict[str, bytes] | None = None,
+        **kwargs: Any,
+    ) -> None:
         super().__init__(**kwargs)
         self._version = version
+        self._bundles = {
+            path: (body, f'"{hashlib.sha256(body).hexdigest()[:32]}"')
+            for path, body in (bundles or {}).items()
+        }
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        bundle = self._bundles.get(path)
+        if bundle is None:
+            return await super().get_response(path, scope)
+        if scope["method"] not in ("GET", "HEAD"):
+            raise HTTPException(status_code=405)
+        body, etag = bundle
+        # Joined at startup, as the version was read, so the version names it for good.
+        current = (
+            self._version is not None
+            and scope.get("query_string", b"") == f"v={self._version.digest}".encode()
+        )
+        headers = {"ETag": etag, "Cache-Control": _KEPT if current else "no-cache"}
+        if etag in Headers(scope=scope).get("if-none-match", ""):
+            return Response(status_code=304, headers=headers)
+        media_type = "text/css" if path.endswith(".css") else "text/javascript"
+        return Response(body, media_type=f"{media_type}; charset=utf-8", headers=headers)
 
     def file_response(
         self,
@@ -116,6 +147,20 @@ class _RevalidatedStaticFiles(StaticFiles):
 
 
 _TEMPLATE_DIR = Path(__file__).parent / "web" / "templates"
+
+
+class _Templates(Jinja2Templates):
+    """Pages that name their first stylesheet and script in a ``Link`` header too.
+
+    A proxy can send it as an Early Hint, so the browser fetches them while the page is made.
+    """
+
+    def TemplateResponse(self, *args: Any, **kwargs: Any) -> Response:  # type: ignore[override]
+        response = super().TemplateResponse(*args, **kwargs)
+        link = preload_link(bytes(response.body))
+        if link:
+            response.headers["Link"] = link
+        return response
 
 
 def _reconcile_delete_intents_in_background(secret_key: str, started_before: str) -> None:
@@ -643,11 +688,13 @@ def create_app() -> FastAPI:
     if version:
         app.mount(
             "/static",
-            _RevalidatedStaticFiles(directory=str(_STATIC_DIR), version=version),
+            _RevalidatedStaticFiles(
+                directory=str(_STATIC_DIR), version=version, bundles=build_bundles(_STATIC_DIR)
+            ),
             name="static",
         )
 
-    app.state.templates = Jinja2Templates(
+    app.state.templates = _Templates(
         directory=str(_TEMPLATE_DIR), context_processors=[signed_in_avatar]
     )
     # Templates link assets as ``?v={{ static_v }}``; computed once, not per request.

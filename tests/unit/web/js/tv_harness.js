@@ -11,10 +11,10 @@ const template = (name) => fs.readFileSync(path.join(WEB, '../templates', name),
 // What the stage holds as the page is opened.
 const STAGE = template('tv.html').match(/<main id="s">(.*?)<\/main>/s)[1]
   .replace(/\{% include "([^"]+)" %\}/g, (all, name) => template(name)).replace(/\{#.*?#\}/gs, '');
-// The TV app's own markup and files, as tv.html has them, in its order.
+// The TV app's own markup, as tv.html has it, and its files in the order the page's bundle joins them.
 const APP_MARKUP = template('tv.html').match(/<div id="tva".*?(?=\n\s*<script)/s)[0]
   .replace(/\{% include "([^"]+)" %\}/g, (all, name) => template(name)).replace(/\{#.*?#\}/gs, '');
-const APP_FILES = template('tv.html').match(/\/static\/js\/tv\/[\w-]+\.js/g).map((src) => src.replace('/static/', ''));
+const APP_FILES = fs.readFileSync(path.join(WEB, '../bundles.py'), 'utf8').match(/js\/tv\/[\w-]+\.js/g);
 const { parse, appDocument } = require('./tv_dom');
 
 // `full`: the browser has the Fullscreen API and goes full screen a moment after it is asked;

@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from mediaman.app_factory import _STATIC_DIR, _RevalidatedStaticFiles, _static_version, create_app
 from mediaman.db import set_connection
 from mediaman.web import register_security_middleware
+from mediaman.web.bundles import BUNDLES
 
 _KINDS = {
     "css": "css/_base.css",
@@ -115,7 +116,8 @@ def test_a_rendered_page_loads_its_css_and_js_with_the_version(get_page, path, s
 
 def test_watch_with_downloading_open_loads_no_script_twice_for_an_admin(get_page):
     loaded, _ = get_page("/?dl=1", True)
-    files = [urlsplit(u).path for u in loaded]
+    paths = [urlsplit(u).path.removeprefix("/static/") for u in loaded]
+    files = [f for p in paths for f in BUNDLES.get(p.removeprefix("bundle/"), (p,))]
     assert sorted(files) == sorted(set(files))
 
 

@@ -9,12 +9,8 @@
   <link rel="icon" type="image/svg+xml" sizes="16x16" href="/static/icons/favicon-16.svg?v={{ static_v }}">
   <link rel="icon" type="image/svg+xml" href="/static/icons/favicon.svg?v={{ static_v }}">
   <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/tv.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/tv-app.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/tv-rows.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/tv-title.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/tv-search.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/tv-people.css?v={{ static_v }}">
+  {# Its styles and scripts, each joined at startup in the order they ran as tags apart (mediaman/web/bundles.py). #}
+  <link rel="stylesheet" href="/static/bundle/tv.css?v={{ static_v }}">
 </head>
 <body data-base="{{ base_url }}" data-v="{{ static_v }}" data-hls="/static/vendor/hls/hls.min.js?v={{ static_v }}">
   <video id="v" preload="auto" playsinline></video>
@@ -33,18 +29,6 @@
     </header>
   </div></div>
   <div id="tvx" class="tvx"><div class="tvx-toast" id="tvx-toast" role="status"></div></div>
-  <script src="/static/js/tv.js?v={{ static_v }}"></script>
-  <script src="/static/js/tv/api.js?v={{ static_v }}"></script>
-  <script src="/static/js/tv/focus.js?v={{ static_v }}"></script>
-  <script src="/static/js/tv/shell.js?v={{ static_v }}"></script>
-  <script src="/static/js/tv/rows.js?v={{ static_v }}"></script>
-  <script src="/static/js/tv/home.js?v={{ static_v }}"></script>
-  <script src="/static/js/tv/title.js?v={{ static_v }}"></script>
-  <script src="/static/js/tv/person.js?v={{ static_v }}"></script>
-  <script src="/static/js/tv/search.js?v={{ static_v }}"></script>
-  <script src="/static/js/tv/keyboard.js?v={{ static_v }}"></script>
-  <script src="/static/js/tv/tracks.js?v={{ static_v }}"></script>
-  <script src="/static/js/tv/people.js?v={{ static_v }}"></script>
-  <script src="/static/js/tv/settings.js?v={{ static_v }}"></script>
+  <script src="/static/bundle/tv.js?v={{ static_v }}"></script>
 </body>
 </html>
