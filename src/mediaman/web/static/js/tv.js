@@ -1569,7 +1569,7 @@
     other: [COPY_FAILED, 'Nothing changed. Try again in a moment.', 'retry'],
   };
   var copy = null;           // {play, step, said}: what asking for another copy of the play came to
-  var COPY_WAIT_MS = 100000; // Radarr or Sonarr may search every indexer for up to 90 s
+  var SWAP_WAIT_MS = 100000; // Radarr or Sonarr may search every indexer for up to 90 s
   function copyOffered() {
     return play.error === 'unplayable_dolby_vision_5' && Boolean(play.rating_key && me && me.viewer && window.TV && window.TV.api);
   }
@@ -1596,7 +1596,7 @@
       // A copy come there since: asked about first, as it would be deleted.
       copyStep(error === 'ask_first' && body.nothing_to_delete ? 'ask' : 'said');
       show();
-    }, COPY_WAIT_MS);
+    }, SWAP_WAIT_MS);
   }
   function copyName() {
     return esc(play.title) + (play.season !== null && play.season !== undefined ? ' S' + play.season + ' E' + play.episode : '');
