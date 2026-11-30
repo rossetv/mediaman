@@ -502,19 +502,12 @@ class _SonarrMixin:
     def add_series_tag(self, series_id: int, tag_id: int) -> None:
         """Add a tag to a series, leaving all else on it as it is; one it has is no change."""
         self._require_series("add_series_tag")  # type: ignore[attr-defined]
-
-        def apply(series: Mapping[str, Any]) -> None:
-            tagged = cast(dict[str, Any], series)
-            tagged["tags"] = [*tagged.get("tags", []), tag_id]
-
         with self._series_step(series_id):
-            self._unmonitor_with_retry(  # type: ignore[attr-defined]
-                fetch_entity=lambda: self.get_series_by_id(series_id),
+            self._add_tag(  # type: ignore[attr-defined]
+                read=lambda: self.get_series_by_id(series_id),
                 put_url=f"/api/v3/series/{series_id}",
-                is_already_unmonitored=lambda series: tag_id in (series.get("tags") or []),
-                apply_unmonitor=apply,
-                log_prefix="sonarr.add_series_tag",
-                log_id=f"series_id={series_id}",
+                tag_id=tag_id,
+                what=f"Sonarr series {series_id}",
             )
 
     def refuse_terms_for_series_tag(self, tag_id: int, terms: Sequence[str]) -> None:

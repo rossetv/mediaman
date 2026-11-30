@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 
 from mediaman.services.arr.base import ArrClient, ArrKindMismatch
@@ -104,6 +106,26 @@ def test_tagging_a_series_without_tags_adds_them(sonarr, fake_http, fake_respons
     fake_http.queue("PUT", fake_response(status=202, content=b""))
     sonarr.add_series_tag(1, 5)
     assert _calls(fake_http, "PUT")[0][2]["json"] == {"id": 1, "monitored": True, "tags": [5]}
+
+
+def test_tagging_a_movie_whose_tags_are_null_adds_the_tag(radarr, fake_http, fake_response):
+    fake_http.queue("GET", fake_response(json_data={"id": 1, "tags": None}))
+    fake_http.queue("PUT", fake_response(status=202, content=b""))
+    radarr.add_movie_tag(1, 5)
+    assert _calls(fake_http, "PUT")[0][2]["json"] == {"id": 1, "tags": [5]}
+
+
+def test_a_failed_tag_put_reads_again_and_never_logs_an_unmonitor(
+    radarr, fake_http, fake_response, caplog
+):
+    fake_http.queue("GET", fake_response(json_data={"id": 1, "tags": []}))
+    fake_http.queue("PUT", fake_response(status=500, json_data={"message": "busy"}))
+    fake_http.queue("GET", fake_response(json_data={"id": 1, "tags": [5]}))
+    with caplog.at_level(logging.DEBUG):
+        radarr.add_movie_tag(1, 5)
+    assert len(_calls(fake_http, "PUT")) == 1
+    assert len(_calls(fake_http, "GET")) == 2
+    assert "unmonitor" not in caplog.text.lower()
 
 
 def test_radarr_restriction_is_made_for_the_tag_when_there_is_none(

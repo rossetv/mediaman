@@ -35,7 +35,7 @@ this module path.  Each name is re-exported below.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, cast
 from urllib.parse import urlencode
 
@@ -63,6 +63,8 @@ logger = logging.getLogger(__name__)
 
 # The first version of each that honours ``skipRedownload``, by the client's kind.
 _SKIPS_REDOWNLOAD_FROM = {"series": (4,), "movie": (4, 7, 2)}
+#: Tries a tag write gets before its failure is raised.
+_TAG_TRIES = 3
 #: An interactive search waits on the slowest indexer, which the service gives a minute.
 _RELEASE_SEARCH_TIMEOUT: tuple[float, float] = (5.0, 90.0)
 
@@ -287,3 +289,28 @@ class ArrClient(
         if not isinstance(tag_id, int):
             raise ArrUpstreamError(f"Arr made no tag for {wanted!r}")
         return tag_id
+
+    def _add_tag(
+        self, *, read: Callable[[], Mapping[str, Any]], put_url: str, tag_id: int, what: str
+    ) -> None:
+        """Put the record *read* gives back whole with *tag_id* added; one it has is no change.
+        A put that fails is tried again from a fresh read, up to ``_TAG_TRIES`` times."""
+        for attempt in range(1, _TAG_TRIES + 1):
+            record = dict(read())
+            tags = record.get("tags") or []
+            if tag_id in tags:
+                return
+            record["tags"] = [*tags, tag_id]
+            try:
+                self._put(put_url, record)
+                return
+            except (SafeHTTPError, requests.RequestException, ValueError):
+                if attempt == _TAG_TRIES:
+                    raise
+                logger.warning(
+                    "Tagging %s with tag %d failed (try %d of %d); reading it again",
+                    what,
+                    tag_id,
+                    attempt,
+                    _TAG_TRIES,
+                )
