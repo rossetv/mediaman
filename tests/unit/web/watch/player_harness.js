@@ -1049,6 +1049,8 @@ function languagesServer(p) {
   api.get = (url) => {
     if (!/\/api\/watch\/languages\//.test(url)) return get(url);
     asked.push('GET ' + url);
+    // `busy`: the server's words of a refusal for too many.
+    if (p.busy && /\/(subtitles|audio)\?/.test(url)) return Promise.reject(Object.assign(new Error('busy'), { status: 429, error: 'too_many_requests', data: { message: p.busy } }));
     if (/\/subtitles\?/.test(url)) return Promise.resolve({ found: [{ file: 'Coast.S01E01.srt', forced: false, hearing_impaired: false }, { file: 'Coast.SDH.srt', forced: false, hearing_impaired: true }] });
     if (/\/audio\?/.test(url)) {
       return Promise.resolve({ service: 'Sonarr', have: { languages: ['en', 'de'], quality: '1080p', size_bytes: 1e9 }, found: [
@@ -1427,6 +1429,23 @@ const scenarios = {
     out.fresh = box(p).querySelectorAll('.lp-fresh').map((r) => r.getAttribute('data-subtitle'));
     out.picked = p.calls.filter((c) => /\/api\/watch\/tracks\//.test(c.url)).map((c) => c.body);
     out.asked = asked;
+    return out;
+  },
+
+  /* Searches refused for too many: each view says the server's words. */
+  async languages_busy(p) {
+    const out = {};
+    for (const [name, at] of [['subtitles', 1], ['audio', 0]]) {
+      const q = boot(fs.readFileSync(process.argv[2], 'utf8'), false, null, undefined);
+      q.busy = 'You’ve reached today’s limit. Try again tomorrow.';
+      q.win.MM.api.messageOf = (err, fallback) => (err && err.data && err.data.message) || fallback;
+      await languagesOpen(q);
+      click(box(q).querySelectorAll('.lp-more')[at]);
+      await settle();
+      click(box(q).querySelector('.lp-opt[data-code="pt"]'));
+      await onward(q);
+      out[name] = box(q).querySelector('.lp-empty--error').textContent;
+    }
     return out;
   },
 
@@ -6150,7 +6169,8 @@ const scenarios = {
      the page answers the remote, and what it says at once, before its next look at the TV. */
   async away_tv_remote_stop(p) {
     const v = p.video;
-    if (p.win.serverPlays === 'refused') v.play = function () { this.plays++; return Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' })); };
+    const mode = p.win.serverPlays;
+    if (/^refused/.test(mode)) v.play = function () { this.plays++; return Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' })); };
     await streamPlays(p, 0);
     await settle();
     await openSheet(p);
@@ -6160,18 +6180,30 @@ const scenarios = {
     // What the remote's Undo does: the TV plays it again from its place.
     let sentBack = 0;
     const playing = Object.assign({}, LIVING, { play: { play_id: 'p2', rating_key: '501', state: 'playing', position_s: 88 } });
-    const back = () => { sentBack += 1; p.elsewhere.tv = () => Promise.resolve({ tv: playing }); return Promise.resolve(playing); };
+    // `refused_fails`: the TV is not given it back, which the remote says itself.
+    const back = mode === 'refused_fails' ? () => { sentBack += 1; return Promise.resolve(null); }
+      : () => { sentBack += 1; p.elsewhere.tv = () => Promise.resolve({ tv: playing }); return Promise.resolve(playing); };
     const said = p.win.MM.tvStopped ? p.win.MM.tvStopped(5, back) : null;
     await settle();
     const live = () => p.toasts.filter((t) => !t.gone);
     const out = { said, notes: live().map((t) => t.text), undo: live().map((t) => (t.action ? t.action.label : null)), other: p.win.MM.tvStopped ? p.win.MM.tvStopped(6) : null };
+    if (mode === 'refused_late') {
+      // As long as the remote offers its own Undo, and no longer.
+      p.tick(7900);
+      await settle();
+      out.before = live().map((t) => (t.action ? t.action.label : null));
+      p.tick(200);
+      await settle();
+      out.later = { notes: live().map((t) => t.text), undo: live().map((t) => (t.action ? t.action.label : null)) };
+      return out;
+    }
     const offered = live().filter((t) => t.action)[0];
     if (offered) {
       offered.gone = true;
       offered.action.onClick();
       await settle();
     }
-    out.undone = { sentBack, away: awayState(p).away, notes: live().map((t) => t.text) };
+    out.undone = { sentBack, away: awayState(p).away, notes: live().map((t) => t.text), undo: live().map((t) => (t.action ? t.action.label : null)) };
     return out;
   },
 

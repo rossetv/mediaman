@@ -2064,6 +2064,9 @@
   var ownPlay = false;       // the play event to come is the page's own
   var waitsForPress = false; // the browser would not start it: it waits for a press of Play
   var pressNote = null;      // the note that says so, while it shows
+  var pressUndo = null;      // after a stop from the remote, what its Undo does, while the note offers it
+  var UNDO_MS = 8000;        // as long as the remote offers its own Undo
+  var undoTimer = null;
   var UNTIL_PRESSED = 2147483647; // the longest a timer waits: the note goes with the play
   /* Over the picture while it waits, where a thumb finds it on a phone as well. */
   var startBtn = document.createElement('button');
@@ -2106,6 +2109,7 @@
     if (pressNote) window.UIFeedback.dismiss(pressNote);
     pressNote = null;
     pressUndo = null;
+    clearTimeout(undoTimer);
   }
   /* Where it would carry on from, said again as that moves; a note gone meanwhile comes back. */
   function sayPress() {
@@ -2118,18 +2122,35 @@
       return;
     }
     var opts = { variant: 'info', duration: UNTIL_PRESSED, stay: true };
-    if (pressUndo) opts.action = { label: 'Undo', onClick: undoStop };
+    if (pressUndo) {
+      opts.action = { label: 'Undo', onClick: undoStop };
+      clearTimeout(undoTimer);
+      undoTimer = setTimeout(endUndo, UNDO_MS);
+    }
     pressNote = window.UIFeedback.toast(text, opts);
   }
-  /* The TV just stopped from the remote plays it again from its place, and the page follows it there. */
-  var pressUndo = null; // what the remote does for it, while the note offers it
+  /* The TV just stopped from the remote plays it again from its place, and the page follows it
+     there; one that did not take it is said by the remote, and the note comes back. */
   function undoStop() {
     var back = pressUndo;
     pressUndo = null;
     pressNote = null;
+    clearTimeout(undoTimer);
     Promise.resolve(back && back()).then(function (tv) {
-      if (tv && tv.play && isThis(tv.play) && !away) followTv(tv);
+      if (tv && tv.play && isThis(tv.play)) {
+        if (!away) followTv(tv);
+      } else {
+        sayPress();
+      }
     });
+  }
+  /* Its time over, the note says what to press, and offers it no more. */
+  function endUndo() {
+    if (!pressUndo) return;
+    pressUndo = null;
+    if (pressNote) window.UIFeedback.dismiss(pressNote);
+    pressNote = null;
+    sayPress();
   }
   onVideo('seeked', sayPress);
   onVideo('play', function () {

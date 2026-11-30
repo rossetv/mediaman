@@ -4035,7 +4035,29 @@ def test_a_stop_from_the_remote_is_heard_at_once_and_said_here_only_while_a_pres
         assert out["notes"] == ["Press Play to carry on from 1:28."]
         # The one note keeps the remote's Undo, which plays it on the TV again and follows it there.
         assert out["undo"] == ["Undo"]
-        assert out["undone"] == {"sentBack": 1, "away": True, "notes": []}
+        assert out["undone"] == {"sentBack": 1, "away": True, "notes": [], "undo": []}
     else:
         assert out["said"] is False
         assert out["notes"] == [], "the remote says it"
+
+
+def test_a_language_search_refused_for_too_many_says_the_server_s_words(markup):
+    out = run(markup, "languages_busy")
+    for view in ("subtitles", "audio"):
+        assert "You’ve reached today’s limit. Try again tomorrow." in out[view], view
+
+
+def test_the_undo_on_the_note_after_a_stop_goes_when_the_remote_s_own_would(markup):
+    out = elsewhere(markup, "away_tv_remote_stop", "refused_late")
+    assert out["before"] == ["Undo"]
+    assert out["later"] == {"notes": ["Press Play to carry on from 1:28."], "undo": [None]}
+
+
+def test_an_undo_the_tv_does_not_take_puts_the_note_back(markup):
+    out = elsewhere(markup, "away_tv_remote_stop", "refused_fails")
+    assert out["undone"] == {
+        "sentBack": 1,
+        "away": False,
+        "notes": ["Press Play to carry on from 1:28."],
+        "undo": [None],
+    }
