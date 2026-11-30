@@ -1376,6 +1376,10 @@ def test_a_library_title_shows_the_banners_picture_then_the_backdrop_then_the_po
     assert out["poster"]["end"] == stand_in
 
 
+def test_a_phone_asks_for_the_backdrop_at_the_narrower_width() -> None:
+    assert _run("pictureOnAPhone") == "/api/poster/120?kind=art&w=1280"
+
+
 def test_art_that_is_no_wide_picture_gives_way_to_the_backdrop_before_the_poster() -> None:
     out = _run("pictures")
 

@@ -132,7 +132,7 @@ def test_addresses_and_keys_from_a_reply_are_never_taken_on_trust() -> None:
     assert _run("hostile") == {
         "first": False,
         "trailer": False,
-        "pictures": ["/api/poster/1?kind=art"],
+        "pictures": ["/api/poster/1?kind=art&w=1280"],
         "then": [],
         "posts": [],
     }
@@ -241,7 +241,7 @@ def test_a_press_on_the_picture_or_words_is_the_cards_and_a_modified_one_the_lin
 
 def test_without_a_wide_picture_the_poster_stands_in() -> None:
     assert _run("art") == {
-        "srcs": ["/api/poster/1?kind=art", "/img/b.jpg"],
+        "srcs": ["/api/poster/1?kind=art&w=1280", "/img/b.jpg"],
         "standIn": True,
     }
 

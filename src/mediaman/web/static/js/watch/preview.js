@@ -318,7 +318,7 @@
 
   function ownArt(ref) {
     var key = LIBRARY_RE.exec(ref);
-    return key ? '/api/poster/' + key[1] + '?kind=art' : '';
+    return key ? '/api/poster/' + key[1] + '?kind=art&w=1280' : ''; // the panel is at most 480 wide
   }
 
   function width() { return window.innerWidth >= 1600 ? 480 : window.innerWidth >= 1000 ? 400 : 360; }

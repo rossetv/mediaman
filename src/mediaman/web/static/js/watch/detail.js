@@ -1391,7 +1391,7 @@
 
   function ownPicture(ref) {
     var key = /^(?:movie|show)-([0-9]+)$/.exec(ref || '');
-    return key && '/api/poster/' + key[1] + '?kind=art';
+    return key && '/api/poster/' + key[1] + '?kind=art' + (wide() ? '' : '&w=1280'); // under 700 wide a backdrop is covered by 1280
   }
 
   /* Wide pictures to try in turn. For a title in the library the first is the
