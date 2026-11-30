@@ -29,9 +29,9 @@
   -webkit-transition: opacity .25s cubic-bezier(.2, .8, .2, 1); transition: opacity .25s cubic-bezier(.2, .8, .2, 1); }
 .tvt-page.is-deep ~ .tvt-veil { opacity: 1; }
 .tvt-kick { font-size: 26px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: rgba(255, 255, 255, .86); }
-.tvt-name { max-width: 1250px; margin: 14px 0 8px; padding-bottom: 16px; font-size: 84px; line-height: 1.04; font-weight: 700; letter-spacing: -.02em;
-  max-height: 191px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; word-wrap: break-word; }
-.tvt-name.is-long { font-size: 64px; max-height: 150px; }
+.tvt-name { max-width: 1250px; margin: 14px 0 8px; padding-bottom: .08em; font-size: 84px; line-height: 1.04; font-weight: 700; letter-spacing: -.02em;
+  max-height: 2.16em; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; word-wrap: break-word; }
+.tvt-name.is-long { font-size: 64px; }
 .tvt-meta { margin: 0; font-size: 28px; color: rgba(255, 255, 255, .86); }
 .tvt-meta span { display: inline-block; margin-right: 22px; vertical-align: middle; }
 .tvt-meta .tvt-cert { padding: 0 10px; font-size: 24px; font-weight: 700; line-height: 34px; border: 2px solid rgba(255, 255, 255, .6); border-radius: 6px; }

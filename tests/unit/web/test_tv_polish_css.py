@@ -27,10 +27,22 @@ def test_the_small_print_on_the_tv_reads_from_a_sofa(selector: str, sheet: str) 
     assert px(style(selector, sheet)["font-size"]) >= MIN_READABLE
 
 
+def _length(value: str, name: dict[str, str]) -> float:
+    """A length in px, from px or from em of the name's font size."""
+    return float(value[:-2]) * px(name["font-size"]) if value.endswith("em") else px(value)
+
+
 def _line(name: dict[str, str]) -> float:
     """A line's height in px, from a line-height given in px or as a multiple of the font size."""
     height = name["line-height"]
     return px(height) if height.endswith("px") else float(height) * px(name["font-size"])
+
+
+def _name(selectors: tuple[str, ...], sheet: str) -> dict[str, str]:
+    name: dict[str, str] = {"padding-bottom": "0px"}
+    for selector in selectors:
+        name.update(style(selector, sheet))
+    return name
 
 
 @pytest.mark.parametrize(
@@ -46,13 +58,31 @@ def test_a_clamped_name_holds_two_whole_lines_above_its_padding(
     selectors: tuple[str, ...], sheet: str
 ) -> None:
     """Boxes are border-box on the TV, so the room under the last line comes out of max-height."""
-    name: dict[str, str] = {"padding-bottom": "0px"}
-    for selector in selectors:
-        name.update(style(selector, sheet))
+    name = _name(selectors, sheet)
     assert name["overflow"] == "hidden"
     assert name["-webkit-line-clamp"] == "2"
-    room = px(name["max-height"]) - px(name["padding-bottom"])
+    room = _length(name["max-height"], name) - _length(name["padding-bottom"], name)
     assert room >= 2 * _line(name)
+
+
+@pytest.mark.parametrize(
+    ("selectors", "sheet"),
+    [
+        ((".tvh-title",), "tv-rows.css"),
+        ((".tvt-name",), "tv-title.css"),
+        ((".tvt-name", ".tvt-name.is-long"), "tv-title.css"),
+    ],
+)
+def test_a_clamped_names_padding_shows_its_descenders_but_never_the_top_of_a_third_line(
+    selectors: tuple[str, ...], sheet: str
+) -> None:
+    """At line-height 1.04 a descender runs about .05em under the line box, and the tallest
+    letters of the line clamped away start about .14em under it; the padding sits between."""
+    name = _name(selectors, sheet)
+    font = px(name["font-size"])
+    padding = _length(name["padding-bottom"], name)
+    assert 0.06 * font <= padding <= 0.1 * font
+    assert _length(name["max-height"], name) <= 2 * _line(name) + padding + 1
 
 
 def test_the_pointers_arrows_stand_inside_the_safe_margin() -> None:
