@@ -3895,6 +3895,14 @@ const PEOPLE = {
     await t.step(100);
     return { shown, top: t.top(), chose: t.paths('viewer').map((c) => c.body), errors: t.errors };
   },
+  // A reload within a minute while the splash waited for the first screen: a cold open.
+  async waitReload(who) {
+    const t = peopleApp({ who: who === 'one' ? [AMY] : [AMY, BOB], viewer: who === 'one' ? null : AMY });
+    t.store['mm-tv-route'] = JSON.stringify({ route: [{ name: 'wait', args: {} }], f: -1, at: 1e12 - 1000 });
+    t.run();
+    await t.step(100);
+    return { top: t.top(), errors: t.errors };
+  },
   // A reload within a minute of that failure: the one person is chosen again, not the failure shown.
   async unpickedReload() {
     const t = peopleApp({ who: [AMY], viewer: null });
