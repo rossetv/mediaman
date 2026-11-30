@@ -548,9 +548,16 @@ def _get_item(plex: PlexWatch, rating_key: str) -> PlexItem:
     return plex.get_item(rating_key)
 
 
+class _Refused(PlexUnavailable):
+    """A read turned away by the memory of Plex being down, without asking it."""
+
+
 def _remember_down(exc: PlexError) -> None:
     """Skip Plex for a few seconds after it could not be reached. An answer with an error
-    status says Plex is up, and one item failing says nothing of the rest."""
+    status says Plex is up, one item failing says nothing of the rest, and a refused read
+    never asked."""
+    if isinstance(exc, _Refused):
+        return
     if plex_error_code(exc) == "unreachable" and not isinstance(exc.__context__, SafeHTTPError):
         _reachable_until[0] = -(time.monotonic() + _UNREACHABLE_TTL_S)
 
@@ -559,7 +566,7 @@ def _read_item(plex: PlexWatch, rating_key: str) -> PlexItem:
     """One queued read: refused at once while Plex is remembered down, so reads that were
     waiting for a thread do not each wait out the connect timeout again."""
     if -_reachable_until[0] > time.monotonic():
-        raise PlexUnavailable("Plex could not be reached")
+        raise _Refused("Plex could not be reached")
     try:
         return plex.get_item(rating_key)
     except PlexItemNotFound:

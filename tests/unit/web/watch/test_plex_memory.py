@@ -88,6 +88,21 @@ def test_trying_again_asks_plex_though_it_was_remembered_down(monkeypatch):
     assert plex.calls == 2
 
 
+def test_a_read_refused_by_the_memory_does_not_renew_it(monkeypatch):
+    plex = HangingPlex(requests.ConnectionError())
+    waiting = _load(monkeypatch, plex)
+    pages._reachable_until[0] = -(time.monotonic() + 60)
+    waiting._reads["1"] = pages._EPISODE_READS.submit(pages._read_item, plex, "1")
+    waiting._reads["1"].exception()
+    pages._reachable_until[0] = -(time.monotonic() - 1)
+
+    waiting._plex = plex  # type: ignore[assignment]
+    assert waiting.item("1") is None
+
+    assert -pages._reachable_until[0] < time.monotonic()
+    assert plex.calls == 0
+
+
 @pytest.mark.parametrize(
     ("cache_control", "reloading"),
     [("max-age=0", True), ("no-cache", True), ("", False), ("max-age=60", False)],
