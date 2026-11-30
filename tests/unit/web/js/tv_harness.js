@@ -3006,7 +3006,8 @@ const scenarios = {
   },
   // A film hls.js plays, whose stream fails as it plays on from what it holds: Plex is gone. With
   // `how` 'again', the server starts it anew each time and each new stream fails too; with
-  // 'decode', the failure is hls.js's of decoding the original's picture.
+  // 'decode', the failure is hls.js's of decoding the original's picture; 'converted', of decoding
+  // a converted stream, which has no other to give way to.
   async hlsFails(how) {
     const t = tv({ kept: 'old', can: (type) => (/mpegurl/i.test(type) ? '' : 'probably') });
     const made = [];
@@ -3025,14 +3026,14 @@ const scenarios = {
     t.win.MediaSource = { isTypeSupported: () => true };
     t.answers.poll = () => ready({ play: t.now });
     t.answers.ask = how === 'down' ? [502, { ok: false, error: 'unreachable' }] : { ok: true };
-    t.now = film({ copied: 'hevc-mp4' });
+    t.now = film({ copied: how === 'converted' ? null : 'hevc-mp4' });
     t.run();
     await t.step(50);
     t.video.fire('loadedmetadata');
     t.video.fire('playing');
     await t.step(5000);
     const moving = t.last('poll').body.report.state;
-    const type = how === 'decode' ? 'media' : 'network';
+    const type = how === 'decode' || how === 'converted' ? 'media' : 'network';
     // Its buffer runs out after the first failure.
     const fails = async () => {
       for (let i = 0; i < 3; i += 1) { made[made.length - 1].fail(type); t.video.stuck = true; await t.step(1500); }
@@ -3048,6 +3049,10 @@ const scenarios = {
       await t.step(1500);
     }
     if (how === 'down') await t.step(1000);
+    if (how === 'converted') {
+      t.now = { ...t.now, state: 'failed', error: 'tv', url: null };
+      await t.step(1500);
+    }
     return {
       moving, asks: asks(t), says: t.says(), kept: t.store['mm-tv-failed'] || null,
       reports: [...new Set(t.paths('poll').map((c) => c.body.report && c.body.report.state).filter(Boolean))],

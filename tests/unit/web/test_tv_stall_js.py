@@ -79,3 +79,10 @@ def test_hls_that_cannot_decode_the_original_has_it_converted_and_its_sort_kept(
     out = _run("hlsFails", "decode")
     [asked] = out["asks"]
     assert asked["decodes"]["failed"] == ["hevc-mp4"] and out["kept"].startswith("hevc-mp4@")
+
+
+def test_a_converted_stream_hls_cannot_decode_is_not_started_again_or_blamed_on_plex() -> None:
+    out = _run("hlsFails", "converted")
+    assert out["asks"] == [] and out["kept"] is None
+    assert "error" in out["reports"]
+    assert "couldn’t open the picture" in out["says"] and "Plex" not in out["says"]
