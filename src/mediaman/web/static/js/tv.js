@@ -24,6 +24,7 @@
   var PUT_AGAIN_MS = 1500;
   var GIVE_UP_MS = 4000;
   var BROKEN_MS = 45000;
+  var STARVED_MS = 9000;     // a native player that froze with nothing in hand never asks again for a segment that failed
   var ASK_MS = 95000;        // past mediaman's own deadline for a play, inside the 100 s of the proxy in front of it
   var COPY_WAIT_MS = 10000;  // an original that has come but shows nothing by then does not play here
   var PAUSED_DIM_MS = 300000;
@@ -729,6 +730,7 @@
       wanted = !next.paused;
       counted = next.played_s || 0;
       breaks = 0;
+      starvedAgain = false;
       waitWhy = '';
       skipped = {};
       upCard = null;
@@ -870,6 +872,7 @@
   var movedAt = 0, lastTime = 0, lastTick = now();
   var loadedAt = 0, countedAtLoad = 0;   // when the stream was loaded, and what had played by then
   var breaks = 0, reloadDue = false, broken = false, overAt = null;
+  var starvedAgain = false;  // whether the stream was loaded anew as it starved, and has not played a minute since
   var falteredAt = 0;
   var canVolume = null;
   // Whether the play was told that its sound could not be levelled.
@@ -1408,6 +1411,10 @@
       show();
       return;
     }
+    reloadSoon(from);
+  }
+  /* Loaded anew from `from` at the server's next answer, the wait shown meanwhile. */
+  function reloadSoon(from) {
     place = from;
     there = false;
     stalled = true;
@@ -1520,6 +1527,12 @@
       }
       // Some browsers stop short of the end and never say so.
       if (stalled && at - movedAt > 5000 && video.duration && time > video.duration - 3) finish();
+      // The same stream, loaded anew where it stands, asks for that segment again: once, and not
+      // counted as a break.
+      else if (ready && wanted && !hls && !starvedAgain && asked !== play.play_id && at - movedAt > STARVED_MS && starved()) {
+        starvedAgain = true;
+        reloadSoon(position());
+      }
       else if (wanted && at - movedAt > BROKEN_MS) {
         // Frozen again once its stream was loaded anew and came, with more of it in hand: Plex
         // answers, and it is the picture that does not play here.
@@ -1533,6 +1546,7 @@
       }
       // A minute of play is worth more tries.
       if (counted - (play.played_s || 0) > 60) { breaks = 0; }
+      if (counted - countedAtLoad > 60) starvedAgain = false;
       if (ready && wanted && there && time - play.start_s > 60) tries = 0;
       lastTime = time;
       if (there && ready && at - keptAt > STORE_MS) keepPlace(time);

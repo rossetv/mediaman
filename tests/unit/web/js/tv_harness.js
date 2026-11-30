@@ -5325,16 +5325,21 @@ const PLAYBACK = {
     const t = await playing({ start_s: 300 }, 3000);
     const loads = [];
     const load = t.video.load;
-    t.video.load = function () { loads.push(t.win.Date.now()); return load.call(this); };
+    t.video.load = function () { if (this.attrs.src) loads.push(t.win.Date.now()); return load.call(this); };
     const at = t.video.time;
     const frozeAt = t.win.Date.now();
     t.video.stuck = true;
     t.video.buffered = { length: 1, start: () => 0, end: () => at + (held === 'ahead' ? 30 : 0.5) };
     await t.step(12000);
-    return {
+    const out = {
       loads: loads.map((l) => Math.round((l - frozeAt) / 1000)), src: t.video.attrs.src || null,
       put: Math.round((t.video.sets[t.video.sets.length - 1] || 0) - at), asks: t.paths('ask').length,
     };
+    // Loaded anew, it starts and freezes again: no more loads till the break given up on as before.
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(30000);
+    return { ...out, later: loads.length };
   },
   // A seek the browser takes a while over shows the wait's pill within a second, the controls kept.
   async slowSeek() {
