@@ -80,7 +80,7 @@ def test_the_stream_manager_saves_a_tv_s_place_as_a_page_s_save_does(monkeypatch
     assert given["place_saver"] is stream_api.save_tv_place
 
 
-def _told_to_end(monkeypatch, order: list[str]):
+def _told_to_end(monkeypatch, order: list[str], save_places=None):
     """What is done at the signal, with each step noted in *order*."""
     from mediaman import db
     from mediaman.services.media_meta import plex_stream
@@ -89,7 +89,7 @@ def _told_to_end(monkeypatch, order: list[str]):
         reap=lambda: 0,
         tidy_orphans=lambda: 0,
         stop_all=lambda: None,
-        save_places=lambda: order.append("streams"),
+        save_places=save_places or (lambda: order.append("streams")),
     )
     monkeypatch.setattr(plex_stream, "init_stream_manager", lambda *a, **k: manager)
     monkeypatch.setattr(app_factory, "_tidy_stream_orphans", lambda tidy: None)
@@ -120,8 +120,8 @@ def test_at_the_signal_the_claims_are_given_back_after_the_places_even_where_sav
     act = _told_to_end(monkeypatch, order)
     with pytest.raises(RuntimeError):
         act()
-    # What TVs read to is saved too, before the database closes.
-    assert order == ["places", "streams", "claims", "closed"]
+    # What TVs read to is saved too, on a thread of its own, before the database closes.
+    assert order == ["places", "streams", "closed", "claims", "closed"]
 
 
 def test_a_start_after_a_release_lets_a_tick_claim_again(monkeypatch):
@@ -192,4 +192,32 @@ def test_at_the_signal_the_database_is_closed_even_where_the_claims_cannot_be_gi
     act = _told_to_end(monkeypatch, order)
     with pytest.raises(RuntimeError):
         act()
-    assert order == ["streams", "closed"]
+    assert order == ["streams", "closed", "closed"]
+
+
+def test_at_the_signal_a_cast_place_save_that_hangs_does_not_hold_up_the_rest(monkeypatch):
+    """A busy database must not use up the grace a stop gives the process."""
+    from mediaman.services.downloads import _notification_claims
+
+    order: list[str] = []
+    stuck = threading.Event()
+
+    def save() -> None:
+        order.append("streams")
+        stuck.wait(10)
+
+    monkeypatch.setattr(tv, "save_places", lambda: order.append("places"))
+    monkeypatch.setattr(
+        _notification_claims, "release_claims_on_shutdown", lambda db: order.append("claims")
+    )
+    monkeypatch.setattr(app_factory, "_CAST_SAVE_BUDGET_SECONDS", 0.05)
+    act = _told_to_end(monkeypatch, order, save_places=save)
+    acting = threading.Thread(target=act)
+    try:
+        acting.start()
+        acting.join(5)
+        assert not acting.is_alive()
+        assert order == ["places", "streams", "claims", "closed"]
+    finally:
+        stuck.set()
+        acting.join(10)

@@ -54,6 +54,7 @@ logger = logging.getLogger(__name__)
 
 # How often idle Watch streams are looked for; a stream is stopped after three idle minutes.
 _STREAM_REAP_INTERVAL_SECONDS = 30.0
+_CAST_SAVE_BUDGET_SECONDS = 2.0
 
 _STATIC_DIR = Path(__file__).parent / "web" / "static"
 
@@ -309,12 +310,21 @@ def _start_watch_streams(secret_key: str) -> Callable[[], None]:
 
     _notification_claims._ending.clear()
 
+    def save_cast_places() -> None:
+        try:
+            manager.save_places()
+        finally:
+            close_db()
+
     def told_to_end() -> None:
         try:
             try:
                 tv.save_places()
             finally:
-                manager.save_places()
+                # A busy database must not use up the grace the stop gives the process.
+                saving = threading.Thread(target=save_cast_places, name="cast-places", daemon=True)
+                saving.start()
+                saving.join(_CAST_SAVE_BUDGET_SECONDS)
         finally:
             try:
                 release_claims_on_shutdown(get_db())
