@@ -124,6 +124,8 @@ class Strip:
     outage: str = ""
     #: How many titles are coming soon: not downloading yet, so not among the items.
     soon: int = 0
+    #: The kind ("movie" or "tv") and TMDB id of each of them, to say how many a person asked for.
+    coming: tuple[tuple[str, int], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -391,12 +393,14 @@ def payload(
     admin: bool = False,
     keep: Collection[str] = (),
     only: Collection[str] | None = None,
+    soon: int | None = None,
 ) -> dict[str, Any]:
     """What a page is told: the same for an admin and a viewer, but that a viewer, as anyone
     not said to be an admin, is told of a service that does not answer only that downloads are
     not available, and of one that needs attention not what Radarr or Sonarr says of it. The
     items of *keep*'s keys are told past the first MAX_ITEMS too. With *only*, of those keys
-    alone, counted as if there were no others."""
+    alone, counted as if there were no others. *soon* is how many titles are coming soon, when
+    not all of them."""
     stale = answer.age_s > STALE_S
     items: list[StripItem] = []
     for item in answer.strip.items:
@@ -418,7 +422,7 @@ def payload(
             for n, item in enumerate(items)
             if n < MAX_ITEMS or item.key in keep
         ],
-        "soon": answer.strip.soon,
+        "soon": answer.strip.soon if soon is None else soon,
         "age_ms": round(answer.age_s * 1000),
     }
 

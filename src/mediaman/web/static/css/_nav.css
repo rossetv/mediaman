@@ -368,6 +368,7 @@
 .dl-chip__play > .ico { font-size: 9px; }
 .dl-chip__say:empty { display: none; }
 .dl-chip__say { margin-right: 4px; font-size: 13px; font-weight: 600; color: var(--t1); font-variant-numeric: tabular-nums; }
+.dl-chip__say > b { font-weight: 600; }
 /* The time after the share, lighter. */
 .dl-chip__say > span { font-weight: 400; color: var(--t3); }
 .dl-chip.is-ready .dl-chip__say { display: none; }

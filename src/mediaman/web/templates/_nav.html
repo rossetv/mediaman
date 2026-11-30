@@ -82,6 +82,9 @@
     {% if is_viewer %}<p class="dl-pop__foot">{{ icon("i-lock") }}Other people’s downloads aren’t shown.</p>{% endif %}
   </div>
 </div>
+{# Abandon, which the panel offers an admin on whatever page it opens on. #}
+{% if not is_viewer %}{% include "_dl_abandon_modal.html" %}
+<script src="/static/js/dl-abandon.js?v={{ static_v }}" defer></script>{% endif %}
 
 {# Profile menu — a direct child of <body>, so nav.js can make the rest of the page inert under the sheet #}
 <div class="profile-menu" id="profile-menu">

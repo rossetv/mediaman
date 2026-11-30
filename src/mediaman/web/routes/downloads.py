@@ -39,15 +39,18 @@ from mediaman.web.middleware.rate_limit import rate_limit
 from mediaman.web.responses import respond_failure
 from mediaman.web.routes.download import drop_arr_cache
 from mediaman.web.routes.downloads_strip import (
+    coming_of,
     current,
     held_poster,
     in_library,
     is_tmdb_id,
+    kind_of,
     known_year,
     library_of,
     library_title,
     mark_playable,
     title_ref,
+    tmdb_id_of,
     with_retrying,
 )
 from mediaman.web.routes.poster.title_art import title_art
@@ -85,25 +88,15 @@ def _ring(
 
     def make(before: strip.Strip) -> strip.Strip:
         items = mark_playable(conn, strip.collect(data, before.items, now_utc()), index)
-        return strip.Strip(tuple(items), data["outage"], len(data["upcoming"]))
+        upcoming = data["upcoming"]
+        return strip.Strip(tuple(items), data["outage"], len(upcoming), coming_of(upcoming))
 
     answer = strip.on_page.offer(make, asked_at)
     if answer is None:
         return None
     own = None if admin else requested.mine(conn, username, answer.strip.items)
-    return {**strip.payload(answer, admin=admin, only=own), "items": []}
-
-
-def _tmdb_id_of(item: dict[str, object]) -> int | None:
-    """The TMDB id of a download: its own, or the one in a film's id."""
-    dl_id, title, tmdb_id = str(item["id"]), str(item["title"]), item.get("tmdb_id")
-    if isinstance(tmdb_id, int) and tmdb_id:
-        return tmdb_id
-    return int(dl_id.rpartition("#")[2]) if is_film_id(dl_id, title) else None
-
-
-def _kind_of(item: dict[str, object]) -> str:
-    return "movie" if item.get("media_type") == "movie" else "tv"
+    soon = None if admin else requested.coming_mine(conn, username, answer.strip.coming)
+    return {**strip.payload(answer, admin=admin, only=own, soon=soon), "items": []}
 
 
 def _in_library(
@@ -114,7 +107,7 @@ def _in_library(
 ) -> bool:
     """Whether the title of a recent download is there to play."""
     done = parse_iso_utc(str(item.get("completed_at") or "")) or now_utc()
-    return in_library(conn, index, _kind_of(item), _tmdb_id_of(item), str(item["title"]), done, arr)
+    return in_library(conn, index, kind_of(item), tmdb_id_of(item), str(item["title"]), done, arr)
 
 
 def _poster(item: dict[str, object], index: catalog.LibraryIndex) -> str:
@@ -123,7 +116,7 @@ def _poster(item: dict[str, object], index: catalog.LibraryIndex) -> str:
     own = tmdb_image_url(item.get("poster_url") or "", "w342")
     if own:
         return own
-    tmdb_id, kind = _tmdb_id_of(item), _kind_of(item)
+    tmdb_id, kind = tmdb_id_of(item), kind_of(item)
     known = held_poster(kind, tmdb_id) if tmdb_id else ""
     ref = None if known else library_title(index, kind, tmdb_id, str(item["title"]))
     return known or (title_art(ref.partition("-")[2])["poster_url"] if ref else "")
@@ -137,7 +130,7 @@ def _scores(
     its title and year, where *arr* or TMDB told that, for the background job to ask OMDb of."""
     cards: list[dict[str, Any]] = []
     for item in items:
-        tmdb_id, kind = _tmdb_id_of(item), _kind_of(item)
+        tmdb_id, kind = tmdb_id_of(item), kind_of(item)
         if tmdb_id is None or not is_tmdb_id(tmdb_id):
             continue
         cards.append(
@@ -177,13 +170,13 @@ def _page_payload(
 
     def shown(item: dict[str, object]) -> dict[str, object]:
         title = item.get("label") or item["title"]
-        tmdb_id = _tmdb_id_of(item)
+        tmdb_id = tmdb_id_of(item)
         page_item = {
             **item,
             "title": title,
             "poster_url": _poster(item, index),
-            "title_ref": title_ref(index, held, _kind_of(item), tmdb_id, str(item["title"])),
-            "scores": scores.get((_kind_of(item), tmdb_id)) if tmdb_id else None,
+            "title_ref": title_ref(index, held, kind_of(item), tmdb_id, str(item["title"])),
+            "scores": scores.get((kind_of(item), tmdb_id)) if tmdb_id else None,
         }
         page_item.pop("retry_key", None)
         page_item.pop("attention_reasons", None)
@@ -197,7 +190,7 @@ def _page_payload(
         "recent": [shown(item) for item in data["recent"]],
     }
     # Radarr's years are asked for only when a film is among them.
-    films = any(_kind_of(item) == "movie" for item in page["recent"])
+    films = any(kind_of(item) == "movie" for item in page["recent"])
     arr = catalog.arr_view(conn, secret_key) if films else None
     for item in page["recent"]:
         if not _in_library(conn, item, index, arr):
@@ -340,8 +333,8 @@ def _mark_askers(
     """Mark each download *username* asked for as theirs; an admin is told who else asked."""
     hero = [data["hero"]] if data["hero"] else []
     for item in [*hero, *data["queue"], *data["upcoming"]]:
-        tmdb_id = _tmdb_id_of(item)
-        names = asked.get((_kind_of(item), tmdb_id), []) if tmdb_id else []
+        tmdb_id = tmdb_id_of(item)
+        names = asked.get((kind_of(item), tmdb_id), []) if tmdb_id else []
         item["mine"] = username in names
         if admin:
             item["asked_by"] = [name for name in names if name != username]

@@ -109,6 +109,12 @@ def askers(conn: sqlite3.Connection) -> dict[tuple[str, int], list[str]]:
     return found
 
 
+def coming_mine(conn: sqlite3.Connection, username: str, coming: Iterable[tuple[str, int]]) -> int:
+    """How many of the titles *coming*, by kind and TMDB id, *username* has a request open of."""
+    names = askers(conn)
+    return sum(username in names.get(key, ()) for key in coming)
+
+
 def mine(
     conn: sqlite3.Connection, username: str, items: Iterable[StripItem]
 ) -> dict[str, datetime]:

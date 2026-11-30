@@ -105,3 +105,9 @@ def test_reduced_motion_keeps_the_light_and_drops_the_growth() -> None:
             inside = any(sel.startswith(b) for b in BUTTONS) and " " in sel
             if inside and (":hover" in sel or ":focus-visible" in sel) and "transform" in decls:
                 assert sel in reduce, f"{sel} grows under reduced motion"
+
+
+def test_the_pill_s_percent_is_as_heavy_as_the_words_beside_it():
+    css = (CSS / "_nav.css").read_text(encoding="utf-8")
+
+    assert re.search(r"\.dl-chip__say > b \{ font-weight: 600; \}", css)

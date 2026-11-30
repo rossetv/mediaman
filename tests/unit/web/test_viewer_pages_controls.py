@@ -78,6 +78,12 @@ def make_client(app_factory, conn):
         app = app_factory(router, conn=conn)
         app.mount("/static", StaticFiles(directory=str(_WEB / "static")), name="static")
         app.state.templates = Jinja2Templates(directory=str(_WEB / "templates"))
+
+        @app.middleware("http")
+        async def _role(request, call_next):
+            request.state.user_role = role  # as the real app's middleware sets it for the nav
+            return await call_next(request)
+
         client = TestClient(app, raise_server_exceptions=True)
         client.cookies.set("session_token", create_session(conn, "person"))
         return client
