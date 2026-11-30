@@ -3106,7 +3106,10 @@ const scenarios = {
       t.now = { ...t.now, state: 'failed', error: 'tv', url: null };
       await t.step(1500);
     }
-    return { asks: asks(t), erredAt, says: t.says(), kept: t.store['mm-tv-failed'] || null };
+    // What the TV goes on telling the server it decodes, for the next play.
+    await t.step(2000);
+    const told = t.last('poll').body.decodes.failed;
+    return { asks: asks(t), erredAt, says: t.says(), kept: t.store['mm-tv-failed'] || null, told };
   },
   // An original whose picture fails to decode once it has shown frames, or as it froze.
   async decodeLate(when) {
@@ -3124,7 +3127,8 @@ const scenarios = {
     t.video.error = { code: 3 };
     t.video.fire('error');
     await t.step(1500);
-    return { asks: asks(t), kept: t.store['mm-tv-failed'] || null };
+    await t.step(2000);
+    return { asks: asks(t), kept: t.store['mm-tv-failed'] || null, told: t.last('poll').body.decodes.failed };
   },
   // A film that stops for `ms`, then plays on: what the wait shows at each moment of it.
   async waits(ms) {
