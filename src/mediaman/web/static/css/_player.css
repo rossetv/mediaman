@@ -532,6 +532,8 @@
 }
 .player-menu-list.has-more-above { --above: 28px; }
 .player-menu-list.has-more-below { --below: 28px; }
+.player-menu-list:empty { display: none; }
+.player-menu-list:empty + .player-menu-note { padding-top: 0; }
 .player-menu-title { flex: none; padding: 8px 12px 6px; font-size: 12px; font-weight: 600; color: var(--t2); }
 /* What the row is on the left, the detail of it on the right, then the tick. */
 .player-menu-item--split { display: flex; align-items: center; gap: 12px; }
