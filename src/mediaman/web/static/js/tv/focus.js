@@ -79,6 +79,15 @@
     if (opts.vertical) return items[row.mmLast >= 0 && row.mmLast < items.length ? row.mmLast : dir === 'up' ? items.length - 1 : 0];
     if (!opts.column && row.mmLast >= 0 && row.mmLast < items.length) return items[row.mmLast];
     if (!from || items.length < 2) return items[0];
+    // From the first of its row, the first under or over it that starts where it starts, though a
+    // narrower one's centre lies nearer: the rows share a left edge.
+    var edge = rowOf(from) && itemsOf(rowOf(from))[0] === from ? from.getBoundingClientRect() : null;
+    for (var j = 0; edge && j < items.length; j++) {
+      var box = items[j].getBoundingClientRect();
+      if (box.right <= edge.left) continue;
+      if (box.left < edge.right && Math.abs(box.left - edge.left) < edge.width / 2) return items[j];
+      break;
+    }
     var x = middle(from), best = items[0], least = Infinity;
     for (var i = 0; i < items.length; i++) {
       var off = Math.abs(middle(items[i]) - x);

@@ -2,7 +2,7 @@
 'use strict';
 const { tv, ready, film, SCREENS, OK, RIGHT, BACK } = require('./tv_harness');
 
-const UP = 38, DOWN = 40;
+const UP = 38, DOWN = 40, LEFT = 37;
 
 const TICKER = "TV.screen.add('ticker', { draw: function (el) { rowOf(el, ['x1', 'x2']); }, scroll: function (dir) { log.push('scroll ' + dir); return true; } });";
 
@@ -207,6 +207,34 @@ scenarios.errorBusy = async (how) => {
   await t.step(31000);
   out.reloads = t.reloads.length;
   return out;
+};
+
+// A title page's rows as they line up: wide episodes over narrower faces, all from the same left
+// edge. Down from the first episode, and from the second.
+const STACK = `TV.screen.add('stack', { draw: function (el) {
+  [[['e1', 96, 420], ['e2', 544, 420]], [['p1', 96, 140], ['p2', 302, 140], ['p3', 508, 140]]].forEach(function (items) {
+    var r = document.createElement('div');
+    el.appendChild(r);
+    TV.focus.row(r, { column: true });
+    items.forEach(function (it) {
+      var b = document.createElement('button');
+      b.setAttribute('data-f', '');
+      b.id = it[0];
+      b.box = { left: it[1], top: 0, width: it[2], height: 200 };
+      r.appendChild(b);
+    });
+  });
+} });`;
+scenarios.firstDown = async () => {
+  const t = await opened({ script: STACK });
+  t.win.TV.screen.push('stack');
+  await t.step(300);
+  const at = [t.focused()];
+  await t.go(DOWN);
+  at.push(t.focused());
+  await t.go(UP, RIGHT, DOWN);
+  at.push(t.focused());
+  return { at, errors: t.errors };
 };
 
 scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => {

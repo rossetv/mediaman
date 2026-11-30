@@ -104,3 +104,11 @@ def test_a_page_that_keeps_failing_is_reloaded_twice_and_then_left_as_the_plain_
 def test_a_browser_with_no_session_storage_is_not_reloaded_in_a_loop() -> None:
     out = _run("errorNoSession")
     assert out == {"hidden": "tva", "reloads": 0}
+
+
+def test_down_from_a_rows_first_item_lands_on_the_first_item_lined_up_under_it() -> None:
+    out = _run("firstDown")
+    assert out["errors"] == []
+    # From the first wide episode the first face, not the one whose centre is nearer; from the
+    # second episode, the nearest as before.
+    assert out["at"] == ["e1", "p1", "p3"]
