@@ -54,6 +54,7 @@ logger = logging.getLogger(__name__)
 
 # How often idle Watch streams are looked for; a stream is stopped after three idle minutes.
 _STREAM_REAP_INTERVAL_SECONDS = 30.0
+_CAST_SAVE_BUDGET_SECONDS = 2.0
 
 _STATIC_DIR = Path(__file__).parent / "web" / "static"
 
@@ -277,13 +278,14 @@ def _start_watch_streams(secret_key: str) -> Callable[[], None]:
     from mediaman.services.media_meta.plex_level import find_leveller
     from mediaman.services.media_meta.plex_stream import init_stream_manager
     from mediaman.web.routes import tv
-    from mediaman.web.routes.watch.stream_api import read_plex_credentials
+    from mediaman.web.routes.watch.stream_api import read_plex_credentials, save_tv_place
 
     manager = init_stream_manager(
         lambda: read_plex_credentials(get_db(), secret_key),
         allowed_hosts=lambda: allowed_outbound_hosts(get_db()),
         db=get_db,
         leveller=find_leveller(),
+        place_saver=save_tv_place,
     )
 
     def tidy() -> int:
@@ -308,9 +310,21 @@ def _start_watch_streams(secret_key: str) -> Callable[[], None]:
 
     _notification_claims._ending.clear()
 
+    def save_cast_places() -> None:
+        try:
+            manager.save_places()
+        finally:
+            close_db()
+
     def told_to_end() -> None:
         try:
-            tv.save_places()
+            try:
+                tv.save_places()
+            finally:
+                # A busy database must not use up the grace the stop gives the process.
+                saving = threading.Thread(target=save_cast_places, name="cast-places", daemon=True)
+                saving.start()
+                saving.join(_CAST_SAVE_BUDGET_SECONDS)
         finally:
             try:
                 release_claims_on_shutdown(get_db())

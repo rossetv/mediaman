@@ -754,8 +754,9 @@ def test_a_start_that_is_not_answered_is_waited_for_ten_seconds() -> None:
 def test_a_chromecast_that_is_starting_is_waited_for_once_it_is_chosen() -> None:
     out = _called_off()
     waiting, over = out["cast"]
-    assert waiting == []
-    assert over == [STOP_OLD, "go"]
+    # Its stream is asked for while the title's page is read, and stopped as it is called off.
+    assert waiting == ["cast/stream"]
+    assert over == ["cast/stream", "watch/stream/c1/stop", STOP_OLD, "go"]
     assert out["unchosen"] == [STOP_OLD, "go"]
 
 

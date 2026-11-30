@@ -131,7 +131,9 @@ def test_being_told_to_end_frees_the_emails_a_tick_claimed_and_none_is_sent_twic
     radarr = MagicMock()
     radarr.get_movies.side_effect = movies
     monkeypatch.setattr("mediaman.services.arr.build.build_radarr_from_db", lambda *a: radarr)
-    manager = SimpleNamespace(reap=lambda: 0, tidy_orphans=lambda: 0, stop_all=lambda: None)
+    manager = SimpleNamespace(
+        reap=lambda: 0, tidy_orphans=lambda: 0, stop_all=lambda: None, save_places=lambda: None
+    )
     monkeypatch.setattr(plex_stream, "init_stream_manager", lambda *a, **k: manager)
     monkeypatch.setattr(app_factory, "_tidy_stream_orphans", lambda tidy: None)
     monkeypatch.setattr(app_factory, "_start_stream_reaper", lambda reap, interval: lambda: None)
