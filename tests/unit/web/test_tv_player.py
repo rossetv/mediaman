@@ -248,7 +248,7 @@ def test_a_long_track_list_fades_where_there_is_more() -> None:
 
 
 def test_the_panel_does_not_jump_where_focus_scrolls_despite_prevent_scroll() -> None:
-    assert _run("focusScroll") == [0, 0]
+    assert _run("focusScroll") == [0, 0, 0]
 
 
 @pytest.mark.parametrize("how", ["still", "drift", "click"])
