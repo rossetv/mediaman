@@ -701,7 +701,7 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   .dl-pop__line { font-size: 14px; }
   .dl-pop__hint,
   .dl-pop__who { font-size: 13px; }
-  .dl-pop__act { min-height: 40px; font-size: 14px; }
+  .dl-pop__act { min-height: 44px; font-size: 14px; }
   /* Ready, on a phone: the tick alone, its words in its label and the toast. A phone has no room
      for the meter's bar and figure beside it, so the figure stays, whole, and the bar gives way. */
   .dl-chip__say,
