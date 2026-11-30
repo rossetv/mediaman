@@ -52,7 +52,7 @@ from mediaman.web.repository.kept import fetch_keeps
 from mediaman.web.repository.library_query import TitleSearch
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.poster import is_not_modified
-from mediaman.web.routes.poster.fetch import ART_WIDTH, POSTER_WIDTHS, snap_width
+from mediaman.web.routes.poster.fetch import POSTER_WIDTHS, snap_width
 from mediaman.web.routes.watch import all_titles
 from mediaman.web.routes.watch.pages import (
     is_valid_key,
@@ -68,11 +68,6 @@ SEARCH_LIMIT = 60
 _THUMB_CACHE = "private, max-age=86400"
 _THUMB_FRESH_S = 7 * 86400
 _THUMB_STALE_S = 30 * 86400
-# A TV draws a card 240 CSS pixels wide on a 1.5x screen, and a phone an episode still about
-# 176 wide on a 2x one; a width asked for comes from the poster widths.
-_THUMB_WIDTH = 360
-# The TV draws the picture of what plays full screen, and asks for it with no width.
-_NOW_PLAYING_PATH = "/api/tv/device/art/"
 
 # The timed keeps, under the same labels the newsletter keep uses; forever is an admin's.
 _FOREVER = "forever"
@@ -318,16 +313,19 @@ def api_watch_thumb(
     username: str = Depends(get_current_user),
     w: str | None = None,
 ) -> Response:
-    """An item's Plex picture, sized by Plex: ?w= as for /api/poster, 360 wide without it.
+    """An item's Plex picture: at the poster width ?w= snaps to, as for /api/poster, or the
+    original without one."""
+    return thumb_response(request, rating_key, username, snap_width(w, POSTER_WIDTHS, None))
 
-    The picture carries an ETag, and a browser that sends it back is answered 304.
+
+def thumb_response(request: Request, rating_key: str, username: str, width: int | None) -> Response:
+    """An item's Plex picture, sized by Plex to *width*, or the original for None.
+
+    Fetches from Plex count against *username*'s thumbnail limit. The picture carries an ETag,
+    and a browser that sends it back is answered 304.
     """
     if not is_valid_key(rating_key):
         return Response(status_code=404)
-    if w is None and request.url.path.startswith(_NOW_PLAYING_PATH):
-        width = ART_WIDTH
-    else:
-        width = snap_width(w, POSTER_WIDTHS, _THUMB_WIDTH)
     conn = get_db()
     libraries = {str(s) for s in lib.scanned_library_ids(conn)}
     try:
@@ -339,17 +337,17 @@ def api_watch_thumb(
         item = plex.get_item(rating_key)
         if not is_in_libraries(item, libraries) or not item.thumb:
             raise PlexItemNotFound("Thumbnail not in the scanned libraries")
-        content, content_type = plex.fetch_image(sized_image_path(item.thumb, width))
-        etag = f'"{hashlib.blake2b(content, digest_size=16).hexdigest()}"'
+        path = item.thumb if width is None else sized_image_path(item.thumb, width)
+        content, content_type = plex.fetch_image(path)
         return content, {
             "mime": content_type,
             "section": str(item.library_section_id),
-            "etag": etag,
+            "etag": _etag(content),
         }
 
     try:
         content, info = disk_cache.img().get_or_fetch(
-            f"img:plexthumb:{rating_key}:w{width}",
+            f"img:plexthumb:{rating_key}" + ("" if width is None else f":w{width}"),
             _THUMB_FRESH_S,
             _THUMB_STALE_S,
             fetch,
@@ -364,10 +362,16 @@ def api_watch_thumb(
     # A cached thumb stays hidden once its library is no longer scanned.
     if info.get("section") not in libraries:
         return Response(status_code=404)
-    headers = {"Cache-Control": _THUMB_CACHE, "ETag": info["etag"]}
-    if is_not_modified(request, info["etag"]):
+    # A thumb cached before thumbs carried an ETag is given one from its bytes.
+    etag = info.get("etag") or _etag(content)
+    headers = {"Cache-Control": _THUMB_CACHE, "ETag": etag}
+    if is_not_modified(request, etag):
         return Response(status_code=304, headers=headers)
     return Response(content=content, media_type=info.get("mime", "image/jpeg"), headers=headers)
 
 
-__all__ = ["library_items", "router"]
+def _etag(content: bytes) -> str:
+    return f'"{hashlib.blake2b(content, digest_size=16).hexdigest()}"'
+
+
+__all__ = ["library_items", "router", "thumb_response"]

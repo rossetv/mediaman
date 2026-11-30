@@ -27,7 +27,7 @@ from mediaman.services.media_meta.plex_stream import (
     Tracks,
     TvTracks,
 )
-from mediaman.services.media_meta.plex_watch import PlexWatch
+from mediaman.services.media_meta.plex_watch import PlexWatch, sized_image_path
 
 PLEX_URL = "http://plex.test:32400"
 TOKEN = "SECRET-TOKEN-123"
@@ -45,6 +45,7 @@ _READS = [
         r"/library/metadata/\d+/children",
         r"/library/metadata/\d+/thumb/\d+",
         r"/library/parts/\d+/indexes/sd/\d+",
+        r"/photo/:/transcode",
         r"/status/sessions/history/all",
         r"/transcode/sessions",
         re.escape(TRANSCODE) + r"/(decision|start\.m3u8|ping|stop)",
@@ -239,6 +240,7 @@ def test_scan_watch_stream_and_cast_send_plex_only_reads_and_track_selections(pl
     watch.next_episode("202")
     watch.previous_episode("202")
     watch.fetch_image("/library/metadata/123/thumb/1")
+    watch.fetch_image(sized_image_path("/library/metadata/123/thumb/1", 360))
     watch.fetch_preview("55", 1000)
     audio, _subtitles = tracks_of(watch.item_node("123"))
     assert [t["id"] for t in audio] == ["6", "7"]

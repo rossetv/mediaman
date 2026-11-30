@@ -150,7 +150,7 @@ def test_a_viewer_gets_their_own_downloads_with_a_title_to_open(services, viewer
     harbour, ember = body["items"]
     assert (ember["state"], ember["percent"]) == ("downloading", 40)
     assert (ember["ref"], ember["href"]) == ("tmdb-movie-11", "/movie/ember-coast-2024-tmdb11")
-    assert ember["poster_url"] == "/api/watch/img/tmdb/w185/p11.jpg"
+    assert ember["poster_url"] == "/api/watch/img/tmdb/w342/p11.jpg"
     assert ember["art_url"] == "/api/watch/img/tmdb/w1280/f11.jpg"
     assert (harbour["ref"], harbour["href"]) == ("movie-900", "/watch/movie/900")
     assert body["summary"] == {
@@ -296,10 +296,10 @@ def test_a_title_radarr_has_no_picture_of_gets_those_tmdb_told_of(services, view
     held[11] = {"poster_url": "/api/watch/img/tmdb/w342/a.jpg", "backdrop_url": "/art/b.jpg"}
     harbour, ember = _get(viewer).json()["items"]
     assert (ember["poster_url"], ember["art_url"]) == (
-        "/api/watch/img/tmdb/w185/a.jpg",
+        "/api/watch/img/tmdb/w342/a.jpg",
         "/art/b.jpg",
     )
-    assert harbour["poster_url"] == "/api/watch/img/tmdb/w185/p12.jpg"
+    assert harbour["poster_url"] == "/api/watch/img/tmdb/w342/p12.jpg"
     assert ids == [11]
 
 
@@ -671,7 +671,8 @@ def test_a_film_not_out_yet_keeps_its_request_open(services, viewer, conn):
     assert open_requests == 1
 
 
-def test_a_library_poster_in_the_strip_is_asked_at_the_size_it_is_drawn(services, viewer, conn):
+def test_a_library_poster_in_the_strip_is_asked_at_its_largest_drawing(services, viewer, conn):
+    # The Downloading page draws the strip's poster as a whole card, up to 170 CSS px wide.
     insert_media_item(conn, id="900", title="Dry Harbour", media_type="movie")
     conn.execute("UPDATE media_items SET tmdb_id = 12")
     conn.execute(
@@ -680,4 +681,4 @@ def test_a_library_poster_in_the_strip_is_asked_at_the_size_it_is_drawn(services
     conn.commit()
     _queue(services, [_movie(12, "Dry Harbour", images=[])])
     (harbour,) = _get(viewer).json()["items"]
-    assert harbour["poster_url"] == "/api/poster/900?w=100"
+    assert harbour["poster_url"] == "/api/poster/900?w=360"

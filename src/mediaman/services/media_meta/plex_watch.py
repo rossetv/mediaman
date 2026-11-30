@@ -233,8 +233,13 @@ def _iso_date(value: str | None) -> str | None:
 
 def sized_image_path(thumb_path: str, width: int) -> str:
     """The path of Plex's copy of *thumb_path* fitted to *width* and half as tall again: a 2:3
-    poster fills it, a 16:9 still keeps the width. ``PlexWatch.fetch_image`` fetches it."""
-    query = urlencode({"width": width, "height": width * 3 // 2, "url": thumb_path})
+    poster fills it, a 16:9 still keeps the width, and a smaller original is not enlarged.
+    ``PlexWatch.fetch_image`` fetches it."""
+    return _sized_path(str(width), str(width * 3 // 2), thumb_path)
+
+
+def _sized_path(width: str, height: str, url: str) -> str:
+    query = urlencode({"width": width, "height": height, "upscale": 0, "url": url})
     return f"{_PHOTO_TRANSCODE}?{query}"
 
 
@@ -244,14 +249,18 @@ def _image_paths(path: str) -> tuple[str, str | None]:
     original, sized = path, None
     if path.startswith(f"{_PHOTO_TRANSCODE}?"):
         asked = parse_qs(path.removeprefix(f"{_PHOTO_TRANSCODE}?"), keep_blank_values=True)
-        if asked.keys() != {"width", "height", "url"} or any(len(v) != 1 for v in asked.values()):
+        if asked.keys() != {"width", "height", "upscale", "url"} or any(
+            len(v) != 1 for v in asked.values()
+        ):
             raise PlexItemNotFound("Image not found in Plex")
         width, height, original = asked["width"][0], asked["height"][0], asked["url"][0]
-        if not (_PHOTO_SIZE_RE.fullmatch(width) and _PHOTO_SIZE_RE.fullmatch(height)):
+        if not (
+            _PHOTO_SIZE_RE.fullmatch(width)
+            and _PHOTO_SIZE_RE.fullmatch(height)
+            and asked["upscale"] == ["0"]
+        ):
             raise PlexItemNotFound("Image not found in Plex")
-        sized = (
-            f"{_PHOTO_TRANSCODE}?{urlencode({'width': width, 'height': height, 'url': original})}"
-        )
+        sized = _sized_path(width, height, original)
     if not _IMAGE_PATH_RE.fullmatch(original) or "//" in original:
         raise PlexItemNotFound("Image not found in Plex")
     return original, sized

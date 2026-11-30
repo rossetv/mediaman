@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import hashlib
 import os
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -56,17 +58,20 @@ def client(tmp_path, monkeypatch):
 
 
 class _Plex:
-    """Stands in for Plex: answers every picture asked, or fails them all."""
+    """Stands in for Plex: answers every picture asked, fails them all, or hangs until let go."""
 
     def __init__(self) -> None:
         self.urls: list[str] = []
         self.body = b"picture"
         self.fails = False
+        self.hangs = threading.Event()
+        self.hangs.set()
         self.stub = MagicMock()
         self.stub.get.side_effect = self._get
 
     def _get(self, url, **_kwargs):
         self.urls.append(url)
+        self.hangs.wait(3)
         if self.fails:
             raise SafeHTTPError(404, "not found", url)
         resp = MagicMock()
@@ -79,8 +84,11 @@ class _Plex:
 
 
 @pytest.fixture
-def plex():
+def plex(monkeypatch):
+    from mediaman.web.routes import poster as poster_mod
+
     fake = _Plex()
+    monkeypatch.setattr(poster_mod, "_REFRESHES", ThreadPoolExecutor(max_workers=2))
     with (
         patch("mediaman.web.routes.poster.fetch._POSTER_HTTP", fake.stub),
         patch(
@@ -90,6 +98,16 @@ def plex():
         patch("mediaman.web.routes.poster._fetch_arr_poster", return_value=(None, None)),
     ):
         yield fake
+        fake.hangs.set()
+        _refreshed()
+
+
+def _refreshed() -> None:
+    """Wait for the background refreshes begun so far."""
+    from mediaman.web.routes import poster as poster_mod
+
+    poster_mod._REFRESHES.shutdown(wait=True)
+    poster_mod._REFRESHES = ThreadPoolExecutor(max_workers=2)
 
 
 def _get(client, query: str = "", headers: dict[str, str] | None = None, key: str = "12345"):
@@ -102,9 +120,15 @@ def _cache_file(tmp_path, name: str):
     return tmp_path / "poster_cache" / f"{hashlib.sha256(name.encode()).hexdigest()}.jpg"
 
 
+def _sidecar(path):
+    return path.with_suffix(".jpg.mime")
+
+
 def _age(path, days: float) -> None:
+    """Make the picture at *path* fetched and last served *days* ago."""
     then = time.time() - days * _DAY
     os.utime(path, (then, then))
+    os.utime(_sidecar(path), (then, then))
 
 
 class TestWidths:
@@ -120,10 +144,11 @@ class TestWidths:
             "width": width,
             "height": str(int(width) * 3 // 2),
             "minSize": "1",
+            "upscale": "0",
             "url": "",
         }
 
-    @pytest.mark.parametrize("asked", ["", "&w=", "&w=wide", "&w=-3", "&w=0"])
+    @pytest.mark.parametrize("asked", ["", "&w=", "&w=wide", "&w=-3", "&w=0", "&w=²"])
     def test_without_a_usable_width_the_poster_is_the_card_size_it_always_was(
         self, client, plex, asked
     ):
@@ -161,9 +186,42 @@ class TestCacheAge:
         _age(_cache_file(tmp_path, "12345"), 31)
         plex.body = b"new"
 
-        assert _get(client).content == b"new"
+        assert _get(client).content == b"old"
+        _refreshed()
         assert _get(client).content == b"new"
         assert len(plex.urls) == 2
+
+    @pytest.mark.parametrize(("query", "name"), [("", "12345"), ("&kind=art", "12345:art")])
+    def test_an_old_picture_is_answered_at_once_while_plex_hangs(
+        self, client, plex, tmp_path, query, name
+    ):
+        plex.body = b"old"
+        _get(client, query)
+        _age(_cache_file(tmp_path, name), 31)
+        plex.hangs.clear()
+
+        answers = [_get(client, query) for _ in range(3)]
+
+        assert not plex.hangs.is_set()
+        assert [(r.status_code, r.content) for r in answers] == [(200, b"old")] * 3
+        plex.body = b"new"
+        plex.hangs.set()
+        _refreshed()
+        assert len(plex.urls) == 2
+        assert _get(client, query).content == b"new"
+
+    def test_a_poster_cached_before_its_fetch_time_was_kept_is_served_and_refreshed(
+        self, client, plex, tmp_path
+    ):
+        plex.body = b"old"
+        _get(client)
+        path = _cache_file(tmp_path, "12345")
+        _sidecar(path).unlink()
+        plex.body = b"new"
+
+        assert _get(client).content == b"old"
+        _refreshed()
+        assert _get(client).content == b"new"
 
     def test_a_poster_cached_this_month_is_not_fetched_again(self, client, plex, tmp_path):
         _get(client)
@@ -177,6 +235,8 @@ class TestCacheAge:
         _age(_cache_file(tmp_path, "12345"), 31)
         plex.fails = True
 
+        _get(client)
+        _refreshed()
         r = _get(client)
 
         assert (r.status_code, r.content) == (200, b"old")
@@ -187,6 +247,8 @@ class TestCacheAge:
         _age(_cache_file(tmp_path, "12345:art"), 31)
         plex.body = b"new"
 
+        _get(client, "&kind=art")
+        _refreshed()
         assert _get(client, "&kind=art").content == b"new"
 
 
@@ -207,6 +269,27 @@ class TestLeastRecentlyUsed:
 
         cache_mod.maybe_sweep_cache(tmp_path / "poster_cache")
 
+        assert used.exists() and _sidecar(used).exists()
+        assert not unused.exists() and not _sidecar(unused).exists()
+
+    def test_a_poster_read_by_something_else_is_not_kept_for_it(
+        self, client, plex, tmp_path, monkeypatch
+    ):
+        from mediaman.web.routes.poster import cache as cache_mod
+
+        _get(client, key="111")
+        _get(client, key="222")
+        used, unused = _cache_file(tmp_path, "111"), _cache_file(tmp_path, "222")
+        _age(used, 3)
+        _age(unused, 2)
+        _get(client, key="111")
+        # A backup reading the file moves its access time on a relatime or strictatime mount.
+        os.utime(unused, (time.time(), unused.stat().st_mtime))
+        monkeypatch.setattr(cache_mod, "_CACHE_DIR_MAX_BYTES", 30)
+        monkeypatch.setattr(cache_mod, "_CACHE_GC_RECHECK_EVERY", 1)
+
+        cache_mod.maybe_sweep_cache(tmp_path / "poster_cache")
+
         assert used.exists()
         assert not unused.exists()
 
@@ -214,11 +297,23 @@ class TestLeastRecentlyUsed:
         _get(client)
         path = _cache_file(tmp_path, "12345")
         _age(path, 29)
-        fetched = path.stat().st_mtime
+        fetched = _sidecar(path).stat().st_mtime
 
         _get(client)
 
-        assert path.stat().st_mtime == fetched
+        assert _sidecar(path).stat().st_mtime == fetched
+        assert path.stat().st_mtime > fetched
+
+    def test_a_poster_marked_as_served_keeps_its_etag(self, client, plex, tmp_path):
+        _get(client)
+        etag = _get(client).headers["etag"]
+        path = _cache_file(tmp_path, "12345")
+        then = time.time() - 2 * 3600
+        os.utime(path, (then, then))
+
+        _get(client)
+
+        assert _get(client).headers["etag"] == etag
 
 
 class TestRevalidation:

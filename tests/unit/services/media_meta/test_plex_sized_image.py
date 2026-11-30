@@ -59,7 +59,12 @@ def test_a_sized_picture_is_the_transcoders_copy_fitted_to_the_width() -> None:
     (url,) = http.urls
     parts = urlsplit(url)
     assert f"{parts.scheme}://{parts.netloc}{parts.path}" == f"{BASE}/photo/:/transcode"
-    assert parse_qs(parts.query) == {"width": ["360"], "height": ["540"], "url": [THUMB]}
+    assert parse_qs(parts.query) == {
+        "width": ["360"],
+        "height": ["540"],
+        "upscale": ["0"],
+        "url": [THUMB],
+    }
     assert TOKEN not in url
     assert http.headers == [{"X-Plex-Token": TOKEN}]
 
@@ -105,13 +110,14 @@ def test_a_picture_asked_with_no_width_is_the_original() -> None:
 @pytest.mark.parametrize(
     "path",
     [
-        "/photo/:/transcode?width=360&height=540&url=%2Fstatus%2Fsessions",
-        "/photo/:/transcode?width=360&height=540&url=http%3A%2F%2Fevil.example%2Flibrary%2Fx",
-        "/photo/:/transcode?width=360&height=540&url=%2Flibrary%2F..%2Fstatus",
-        "/photo/:/transcode?width=360&height=540",
-        "/photo/:/transcode?width=wide&height=540&url=%2Flibrary%2Fmetadata%2F1%2Fthumb",
-        "/photo/:/transcode?width=360&height=540&url=%2Flibrary%2Fa&url=%2Flibrary%2Fb",
-        "/photo/:/transcode?width=360&height=540&url=%2Flibrary%2Fa&X-Plex-Token=abc",
+        "/photo/:/transcode?width=360&height=540&upscale=0&url=%2Fstatus%2Fsessions",
+        "/photo/:/transcode?width=360&height=540&upscale=0&url=http%3A%2F%2Fevil.example%2Flibrary%2Fx",
+        "/photo/:/transcode?width=360&height=540&upscale=0&url=%2Flibrary%2F..%2Fstatus",
+        "/photo/:/transcode?width=360&height=540&upscale=0",
+        "/photo/:/transcode?width=360&height=540&upscale=1&url=%2Flibrary%2Fmetadata%2F1%2Fthumb",
+        "/photo/:/transcode?width=wide&height=540&upscale=0&url=%2Flibrary%2Fmetadata%2F1%2Fthumb",
+        "/photo/:/transcode?width=360&height=540&upscale=0&url=%2Flibrary%2Fa&url=%2Flibrary%2Fb",
+        "/photo/:/transcode?width=360&height=540&upscale=0&url=%2Flibrary%2Fa&X-Plex-Token=abc",
     ],
 )
 def test_a_sized_path_that_is_not_one_of_a_library_picture_is_refused(path: str) -> None:
