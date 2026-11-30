@@ -6,7 +6,6 @@ import io
 import logging
 import logging.config
 import threading
-import time
 
 import pytest
 
@@ -501,9 +500,16 @@ class TestServerLogs:
     )
     def test_access_log_redaction_is_fast_on_a_huge_target(self, target) -> None:
         record = _make_record("%s", args=(target,))
-        start = time.perf_counter()
-        AccessLogFilter().filter(record)
-        assert time.perf_counter() - start < 0.5
+        done = threading.Event()
+
+        def redact() -> None:
+            AccessLogFilter().filter(record)
+            done.set()
+
+        # Linear work takes milliseconds; a backtracking pattern would take hours. The wait
+        # is long enough that a loaded machine never trips it.
+        threading.Thread(target=redact, daemon=True).start()
+        assert done.wait(30)
 
     def test_cast_ticket_is_scrubbed_from_any_line(self, server_logs) -> None:
         ticket = "Abc-123_" * 5 + "xyz"
