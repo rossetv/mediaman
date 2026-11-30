@@ -86,7 +86,9 @@ def test_the_failure_page_holds_the_kicker_line_above_the_name(kind: str, kick: 
     assert name["kick"] == kick
 
 
-@pytest.mark.parametrize(("more", "rises"), [(("waiting",), True), ((), False), (("failing",), False)])
+@pytest.mark.parametrize(
+    ("more", "rises"), [(("waiting",), True), ((), False), (("failing",), False)]
+)
 def test_only_the_first_head_of_an_open_rises(more: tuple[str, ...], rises: bool) -> None:
     head = _name("Dune: Part Two", *more)["head"].split()
     assert ("is-set" not in head) is rises
