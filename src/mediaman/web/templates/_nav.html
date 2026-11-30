@@ -1,8 +1,9 @@
 {# Nav surfaces.
    - .nav-glass    — the bar: no row of its own, but islands of glass over the top of the page:
                      the brand, the way back to Watch (on Watch the search), and .nav-end
-   - .nav-end      — one island at the end: on Watch the storage meter, the download chip while
-                     one of this person's own downloads is on its way, and the profile button
+   - .nav-end      — one island at the end: on Watch the storage meter, the download pill (a
+                     viewer's while one of their own is on its way, an admin's always), and the
+                     profile button
    - .profile-menu — what the profile button opens: a menu under it on desktop,
                      a bottom sheet on phones. On Watch the button opens the pane
                      over it instead (_you.html, watch/you.js).
@@ -44,14 +45,17 @@
   <noscript><a class="nav-noscript" href="/?dl=1">Downloads</a></noscript>
   <div class="nav-end">
   {% block nav_end %}{% endblock %}
-  {# Only while one of this person's own requests downloads or is looked for (nav.js). An icon
-     alone, to keep the bar narrow: its label and tooltip give the words. #}
+  {# A viewer's only while one of their own requests downloads or is looked for; an admin's always
+     (nav.js). How far along and how long is left beside the icon; its label and tooltip give the
+     rest. The dot: one needs attention. #}
   <span class="dl-chip-slot">
     <button type="button" class="dl-chip" aria-haspopup="dialog" aria-expanded="false" aria-controls="dl-pop" tabindex="-1">
       <span class="dl-chip__icon" aria-hidden="true">
         <svg class="dl-chip__ring" viewBox="0 0 24 24" focusable="false"><circle class="dl-chip__track" cx="12" cy="12" r="10.5"/><circle class="dl-chip__fill" cx="12" cy="12" r="10.5" pathLength="100"/></svg>
         {{ icon("i-download", "dl-chip__down") }}{{ icon("i-magnifying-glass", "dl-chip__look") }}
+        <i class="dl-chip__dot"></i>
       </span>
+      <span class="dl-chip__say" aria-hidden="true"></span>
       <span class="dl-chip__ready" aria-hidden="true">{{ icon("i-check", "dl-chip__ok") }}<span class="dl-chip__said">Ready<span class="dl-chip__colon">:</span></span><span class="dl-chip__name"></span><span class="dl-chip__play">{{ icon("i-play") }}Play</span></span>
     </button>
   </span>
@@ -63,19 +67,24 @@
   </div>
 </header>
 
-{# What the download chip opens: this person's own downloads, as glass under the bar on desktop
-   and a bottom sheet on phones. nav.js fills the list. #}
-<div class="dl-pop" id="dl-pop" role="dialog" aria-labelledby="dl-pop-title" inert>
-  <div class="dl-pop__panel">
+{# What the download pill opens: as glass under the bar on desktop and a bottom sheet on phones.
+   An admin's is everybody's downloads; a viewer's only their own. dl-panel.js fills the list. #}
+<div class="dl-pop" id="dl-pop" role="dialog" aria-labelledby="dl-pop-title" inert{% if not is_viewer %} data-admin{% endif %}>
+  <div class="dl-pop__panel" tabindex="-1">
     <div class="dl-pop__head">
-      <h2 class="dl-pop__title" id="dl-pop-title">Your downloads</h2>
-      <a class="dl-pop__all" href="/?dl=1" data-dl-open>See on Watch</a>
-      <button type="button" class="dl-pop__close" aria-label="Close your downloads">{{ icon("i-xmark") }}</button>
+      <div class="dl-pop__titles">
+        <h2 class="dl-pop__title" id="dl-pop-title">{{ "Your downloads" if is_viewer else "Downloads" }}</h2>
+        <p class="dl-pop__sub">{{ "Only what you asked for" if is_viewer else "Everyone’s requests" }}</p>
+      </div>
+      <button type="button" class="dl-pop__close" aria-label="Close downloads">{{ icon("i-xmark") }}</button>
     </div>
     <div class="dl-pop__list"></div>
-    <p class="dl-pop__foot">Only what you asked for. Other people’s downloads aren’t shown.</p>
+    {% if is_viewer %}<p class="dl-pop__foot">{{ icon("i-lock") }}Other people’s downloads aren’t shown.</p>{% endif %}
   </div>
 </div>
+{# Abandon, which the panel offers an admin on whatever page it opens on. #}
+{% if not is_viewer %}{% include "_dl_abandon_modal.html" %}
+<script src="/static/js/dl-abandon.js?v={{ static_v }}" defer></script>{% endif %}
 
 {# Profile menu — a direct child of <body>, so nav.js can make the rest of the page inert under the sheet #}
 <div class="profile-menu" id="profile-menu">

@@ -2,7 +2,7 @@
  * title. It works from what every poster card carries
  * (.watch-card__link, data-title-ref or a Continue watching card's
  * data-dismiss-ref), so a row or grid that draws cards needs nothing more; a downloading
- * card (.dw__link, or a coming one's .dwx__small-link) opens one the same way.
+ * card (.dw__link) opens one the same way.
  * A finger held still on a poster opens it too, as wide as a phone allows; it stays once the
  * finger lifts, and a tap outside it, a scroll or Escape closes it. A keyboard or a screen
  * reader has what is in it from the card and the title detail. Find more like this is in the
@@ -21,7 +21,7 @@
   var icon = window.MM.dom.icon;
   var safePath = core.safePath;
 
-  var LINK = '.watch-card__link, .dw__link, .dwx__small-link';
+  var LINK = '.watch-card__link, .dw__link';
   var REF_RE = /^[a-z]+(-[a-z]+)?-[0-9]{1,18}$/;
   var PICK_RE = /^(rec|pick)-[0-9]{1,10}$/;
   var LIBRARY_RE = /^(?:movie|show)-([0-9]+)$/;
@@ -101,14 +101,14 @@
 
   /* ── What a card says ── */
 
-  function cardOf(link) { return link.closest('.watch-card, .dw, .dwx'); }
+  function cardOf(link) { return link.closest('.watch-card, .dw'); }
 
   /* What it grows out of: a downloading card's link is its picture, whole. */
   function posterOf(link) {
-    return link.querySelector('.watch-card__poster, .dwx__pic') || (link.classList.contains('dw__link') ? link : null);
+    return link.querySelector('.watch-card__poster') || (link.classList.contains('dw__link') ? link : null);
   }
 
-  function onPicture(link, target) { return link === posterOf(link) || !!target.closest('.watch-card__poster, .dwx__pic'); }
+  function onPicture(link, target) { return link === posterOf(link) || !!target.closest('.watch-card__poster'); }
 
   function refOf(link) {
     var card = cardOf(link);

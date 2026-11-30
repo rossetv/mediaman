@@ -201,7 +201,7 @@
         node.scrollTop = scrolled;
       }
       var top = above ? rect.top - gap - h : rect.bottom + gap;
-      var at = trigger.closest('.space-pane, .dwx') ? rect.right - w : rect.left;
+      var at = trigger.closest('.space-pane') ? rect.right - w : rect.left;
       var left = Math.max(edge, Math.min(at, window.innerWidth - w - edge));
       node.classList.toggle('is-above', above);
       node.style.top = top + 'px';
