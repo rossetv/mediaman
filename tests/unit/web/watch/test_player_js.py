@@ -4192,7 +4192,9 @@ def test_a_file_that_cannot_play_shows_the_swap_card_with_one_button_and_no_ques
 
 
 def test_a_converted_stream_that_replaced_the_original_and_fails_too_offers_another_copy(markup):
-    out = run(markup, "original_left_and_converted_fails", saved={"mediaman.watch.quality": "original"})
+    out = run(
+        markup, "original_left_and_converted_fails", saved={"mediaman.watch.quality": "original"}
+    )
     card = out["card"]
     assert card is not None
     assert card["title"] == "This file can’t play here"

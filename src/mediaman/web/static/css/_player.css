@@ -538,8 +538,12 @@
 /* What the row is on the left, the detail of it on the right, then the tick. */
 .player-menu-item--split { display: flex; align-items: center; gap: 12px; }
 .player-menu-main { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.player-menu-item--two { padding-block: 7px; white-space: normal; }
-.player-menu-item--two .player-menu-main { display: flex; flex-direction: column; gap: 1px; overflow: visible; }
+/* The row's name, its detail and its tick on one line, and under them the reason, across the whole row. */
+.player-menu-item--two { display: grid; grid-template-columns: minmax(0, 1fr) auto 12px; align-items: center; column-gap: 12px; row-gap: 1px; padding-block: 7px; white-space: normal; }
+.player-menu-item--two .player-menu-main { display: contents; }
+.player-menu-item--two .player-menu-side { grid-column: 2; grid-row: 1; }
+.player-menu-item--two .player-menu-tick { grid-column: 3; grid-row: 1; }
+.player-menu-item--two :is(.player-menu-why, .player-menu-sub) { grid-column: 1 / -1; grid-row: 2; }
 /* Why a row cannot play here, under its name. */
 .player-menu-why, .player-menu-sub { font-size: 12px; line-height: 1.35; color: var(--t2); text-wrap: pretty; }
 .player-menu-why::before { content: '⚠︎ '; color: var(--warning); }
@@ -551,7 +555,7 @@
 
 .player-menu--wide { width: 340px; }
 /* Wide enough for a row's reason to stand on one line; on a phone from the left margin to the pill's edge. */
-.player-menu[data-quality-menu] { width: min(340px, calc(100vw - 72px)); }
+.player-menu[data-quality-menu] { width: min(340px, calc(100vw - 24px)); }
 .player-chapter-name { max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
 .player-chapters .player-pill { gap: 8px; }
 
@@ -967,6 +971,8 @@
   .player-seek-row { gap: 8px; font-size: 12px; }
   .player-controls { gap: 2px; }
   .player-pill { padding: 0 10px; }
+  /* The controls leave less room right of the pill than the quality menu is wide: it stands against the screen's edge. */
+  .player:not(.is-away) .player-menu[data-quality-menu] { position: fixed; right: 12px; bottom: calc(var(--player-foot) + 48px); }
   .player-wide { display: none; }
   .player-frame { width: 168px; }
   .player-bubble-text { max-width: 220px; }

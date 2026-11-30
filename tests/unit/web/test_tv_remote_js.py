@@ -1371,7 +1371,9 @@ def test_the_card_offers_no_swap_before_the_server_has_said_what_can_be_done() -
     assert out["answered"]["labels"] == ["Watch here"]
 
 
-def test_a_converted_stream_that_took_the_originals_place_and_fails_on_the_tv_offers_the_swap() -> None:
+def test_a_converted_stream_that_took_the_originals_place_and_fails_on_the_tv_offers_the_swap() -> (
+    None
+):
     out = _run("failedAfterConversion")
     assert out["left"]["labels"] == ["Get another copy", "Watch here"]
     assert "neither did a converted copy" in out["left"]["line"]

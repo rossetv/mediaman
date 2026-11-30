@@ -49,7 +49,9 @@ def test_a_film_whose_swap_is_done_and_still_cannot_play_is_offered_the_swap_aga
     assert out["ready"]["buttons"] == ["Play", "Back"]
 
 
-def test_the_tv_offers_a_swap_when_the_converted_stream_that_replaced_the_original_fails_too() -> None:
+def test_the_tv_offers_a_swap_when_the_converted_stream_that_replaced_the_original_fails_too() -> (
+    None
+):
     left = _run("anotherCopyAfterConversion", "left")
     assert left["buttons"] == ["Get another copy", "Back"]
     assert "neither did a converted copy" in left["says"]
