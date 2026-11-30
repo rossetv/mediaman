@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -13,6 +14,7 @@ from fastapi.testclient import TestClient
 import mediaman.web
 from mediaman.db import init_db
 from mediaman.web.auth import session_store
+from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.auth.password_hash import change_password, create_user
 from mediaman.web.auth.session_store import (
     create_session,
@@ -217,6 +219,26 @@ def test_signing_out_everywhere_keeps_this_device_remembered_to_its_cap(
         resp = client.post("/api/users/sessions/revoke-others")
     assert resp.status_code == 200
     _kept_to_its_cap(resp, conn, ends)
+
+
+def test_signing_out_everywhere_counts_only_sessions_still_signed_in(
+    app_factory, authed_client, conn, monkeypatch
+):
+    # The request's own sweep is held off, so the idle session is still a row to count.
+    monkeypatch.setattr(session_store._validate, "_last_cleanup_at", time.monotonic())
+    from mediaman.web.routes.users import router as users_router
+
+    client, _ = _remembered_client(app_factory, authed_client, conn, users_router)
+    idle = create_session(conn, "bob", user_agent=_SAFARI, client_ip=_HOME)
+    create_session(conn, "bob", user_agent=_SAFARI, client_ip=_HOME)
+    conn.execute(
+        "UPDATE admin_sessions SET last_used_at = ? WHERE token_hash = ?",
+        ((datetime.now(UTC) - timedelta(hours=25)).isoformat(), hash_token(idle)),
+    )
+    conn.commit()
+    with patch("mediaman.web.routes.users.sessions.is_request_secure", return_value=False):
+        resp = client.post("/api/users/sessions/revoke-others")
+    assert resp.json()["revoked"] == 1
 
 
 def test_changing_the_password_keeps_this_device_remembered_to_its_cap(
