@@ -315,6 +315,8 @@
         var img = document.createElement('img');
         img.setAttribute('src', url);
         img.setAttribute('alt', '');
+        img.setAttribute('loading', 'lazy');
+        img.setAttribute('decoding', 'async');
         img.setAttribute('data-broken-on-error', '');
         span.appendChild(img);
       } else if (!name || unsigned) {

@@ -188,6 +188,11 @@ function tucking(h) {
 }
 
 const scenarios = {
+  // A person's picture in a row loads as it nears the screen, off the main thread.
+  avatarPicture: () => {
+    const img = open().root.querySelector('.avatar img');
+    return { src: img.getAttribute('src'), loading: img.getAttribute('loading'), decoding: img.getAttribute('decoding') };
+  },
   close: (h = open({ search: '?action=kept&event=5', filters: { action: 'kept' } })) => {
     const moves = watchMoves(h);
     const first = h.rows()[0];

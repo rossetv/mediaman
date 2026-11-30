@@ -2,7 +2,7 @@
    Decorative, so the name must stand beside it or name the control it sits in. #}
 {% macro avatar(name, url=none) -%}
 {%- if url -%}
-<span class="avatar avatar--pic" aria-hidden="true"><img src="{{ url }}" alt="" data-broken-on-error></span>
+<span class="avatar avatar--pic" aria-hidden="true"><img src="{{ url }}" alt="" loading="lazy" decoding="async" data-broken-on-error></span>
 {%- else -%}
 {%- set name = name or '' -%}
 {%- set words = (name.split('@') | first).replace('.', ' ').replace('_', ' ').replace('-', ' ').split() -%}
