@@ -523,9 +523,11 @@ def test_a_cast_whose_tv_read_the_last_segment_is_watched(alice, tv, conn, clock
     assert row["credited_at"] is not None
 
 
-def _unsaved_cast(alice, tv, conn, clock, plex, stored_s: float | None, segment: int):
+def _unsaved_cast(
+    alice, tv, conn, clock, plex, stored_s: float | None, segment: int, wall_s: float = 60
+):
     """The row of a cast of the 6000 second film, stored at *stored_s* before, that no page
-    saved; a minute in its TV read *segment*, of ten seconds each, and it was reaped."""
+    saved; *wall_s* in its TV read *segment*, of ten seconds each, and it was reaped."""
     if stored_s is not None:
         save_progress(
             conn,
@@ -544,12 +546,12 @@ def _unsaved_cast(alice, tv, conn, clock, plex, stored_s: float | None, segment:
         + "#EXT-X-ENDLIST\n"
     )
     started = _cast(alice)
-    clock.now += 60
+    clock.now += wall_s
     url = started["url"].replace("index.m3u8", f"seg/{segment:05d}.ts")
     assert tv.get(url).status_code == 200
     _reaped(alice, conn, clock, started)
     return conn.execute(
-        "SELECT position_s, watched FROM watch_progress WHERE rating_key = '101'"
+        "SELECT position_s, watched, credited_at FROM watch_progress WHERE rating_key = '101'"
     ).fetchone()
 
 
@@ -569,6 +571,39 @@ def test_a_cast_no_page_saved_resumed_near_the_end_is_watched_once_its_tv_reads_
     row = _unsaved_cast(alice, tv, conn, clock, plex, 5900.0, 599)
 
     assert row["watched"] == 1
+
+
+def test_a_cast_no_page_saved_never_moves_a_watched_place_back(alice, tv, conn, clock, plex):
+    row = _unsaved_cast(alice, tv, conn, clock, plex, 5900.0, 590)
+
+    assert (row["position_s"], row["watched"]) == (5900.0, 1)
+
+
+def test_a_cast_no_page_saved_leaves_a_title_marked_watched_watched(alice, tv, conn, clock, plex):
+    save_progress(
+        conn,
+        username="alice",
+        rating_key="101",
+        media_item_id=None,
+        show_rating_key=None,
+        position_s=0,
+        duration_s=6000,
+        played_s=0,
+        now=now_utc(),
+    )
+    conn.execute("UPDATE watch_progress SET watched = 1")
+    conn.commit()
+    row = _unsaved_cast(alice, tv, conn, clock, plex, None, 10)
+
+    assert row["watched"] == 1
+
+
+def test_a_cast_no_page_saved_whose_tv_read_only_the_end_is_not_counted_as_a_play(
+    alice, tv, conn, clock, plex
+):
+    row = _unsaved_cast(alice, tv, conn, clock, plex, None, 599, wall_s=400)
+
+    assert (row["watched"], row["credited_at"]) == (0, None)
 
 
 def test_starting_needs_a_session_and_is_not_open_to_other_origins(alice, tv):
