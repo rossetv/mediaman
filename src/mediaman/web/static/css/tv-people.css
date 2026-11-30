@@ -114,6 +114,9 @@
 .is-on .tvs-knob:before { opacity: 1; }
 .is-on .tvs-knob:after { -webkit-transform: translateX(40px); transform: translateX(40px); }
 .is-wait .tvs-knob { opacity: .4; }
+/* One the server cannot do: off, faint, and its note says why. */
+.is-off .tvs-knob { opacity: .35; }
+.is-off .tvs-label { color: rgba(255, 255, 255, .6); }
 .tvs-people { display: -webkit-box; display: -webkit-flex; display: flex; -webkit-flex-wrap: wrap; flex-wrap: wrap; margin-bottom: 8px; }
 .tvs-person { display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-align: center; -webkit-align-items: center; align-items: center;
   max-width: 400px; margin: 0 28px 16px 0; }

@@ -14,8 +14,9 @@
  * where `on` is the name of the TV that plays it, or null for this device. With no tracks the
  * control is hidden.
  *
- * Where the state has `loud: {on}`, a Reduce loud sounds switch sits under the audio. A press flips
- * it, leaves the chooser open and calls `loud(on)`.
+ * Where the state has `loud: {on, available, busy}`, a Reduce loud sounds switch sits under the
+ * audio. A press flips it, leaves the chooser open and calls `loud(on)`; while `busy` a press does
+ * nothing, and where `available` is false the switch is off and cannot be pressed.
  *
  * Where the state names the title's `key` and watch/languages.js is there, a row under each column
  * leads on to another language: views pushed inside the same glass, which slide (or, with less
@@ -35,7 +36,7 @@
   var FADE_MS = 150;
   var LIT_MS = 3000;         // subtitles just added stay lit         // the control's words, from what played to what plays
   var DEFAULTS_HREF = '/?you=profile/audio';
-  var LOUD = { main: 'Reduce loud sounds', sub: 'Quieter explosions, clearer speech' };
+  var LOUD = { main: 'Reduce loud sounds', sub: 'Quieter explosions, clearer speech · Stereo while on', none: 'Not available on this server' };
   var TV_ICON = 'play-on-tv'; // of _play_on.html
 
   var reduce = global.matchMedia ? global.matchMedia('(prefers-reduced-motion: reduce)') : null;
@@ -294,30 +295,41 @@
     }
 
     function loudRow() {
-      var l = state.loud;
-      if (!l) return [];
+      if (!state.loud) return [];
       var wrap = document.createElement('div');
       wrap.className = 'player-av-loud';
       var b = document.createElement('button');
       b.type = 'button';
       b.className = 'player-av-row player-av-switch';
       b.setAttribute('role', 'switch');
-      b.setAttribute('aria-checked', String(!!l.on));
       b.setAttribute('data-av-loud', '');
       var words = span('player-av-text');
       words.appendChild(span('player-av-main', LOUD.main));
-      words.appendChild(span('player-av-sub', LOUD.sub));
+      words.appendChild(span('player-av-sub'));
       b.appendChild(words);
-      b.appendChild(span('tog' + (l.on ? ' on' : '')));
+      b.appendChild(span('tog'));
+      paintLoud(b, state.loud);
       wrap.appendChild(b);
       return [wrap];
     }
 
-    function flipLoud(b) {
-      var on = b.getAttribute('aria-checked') !== 'true';
+    /* In place, so that the knob slides from where it was. */
+    function paintLoud(b, l) {
+      var off = l.available === false;
+      var on = !off && !!l.on;
       b.setAttribute('aria-checked', String(on));
+      /* Still reached by Tab, so that why it is off can be heard. */
+      if (off) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled');
+      if (l.busy) b.setAttribute('aria-busy', 'true'); else b.removeAttribute('aria-busy');
+      b.querySelector('.player-av-sub').textContent = off ? LOUD.none : LOUD.sub;
       b.querySelector('.tog').classList.toggle('on', on);
-      state = Object.assign({}, state, { loud: { on: on } });
+    }
+
+    function flipLoud(b) {
+      if (b.getAttribute('aria-disabled') === 'true' || b.getAttribute('aria-busy') === 'true') return;
+      var on = b.getAttribute('aria-checked') !== 'true';
+      state = Object.assign({}, state, { loud: Object.assign({}, state.loud, { on: on }) });
+      paintLoud(b, state.loud);
       if (opts.loud) opts.loud(on);
     }
 
@@ -731,16 +743,17 @@
         var said = JSON.stringify(next);
         if (said === seen) return;
         seen = said;
-        /* The switch already shows what a flip of it made: the knob is left to finish its slide. */
-        var flipped = !!state && !!next && JSON.stringify(state.loud || null) === JSON.stringify(next.loud || null) &&
+        /* Only the switch changed, as a flip of it does: it is painted in place, its knob left to slide. */
+        var loudOnly = !!state && !!next && !!state.loud && !!next.loud &&
           JSON.stringify(Object.assign({}, state, { loud: null })) === JSON.stringify(Object.assign({}, next, { loud: null }));
         state = fresh ? withFresh(next) : next;
         showState();
+        if (!box || !stack.length || !stack[0].menu) return;
+        var sw = loudOnly && stack[0].el.querySelector('[data-av-loud]');
+        if (sw) { paintLoud(sw, state.loud); return; }
         /* What it offers changed under it: the menu is drawn again in place, the focus still in it. */
-        if (box && stack.length && stack[0].menu && !flipped) {
-          if (stack.length === 1) redrawMenu();
-          else stack[0] = menuView();
-        }
+        if (stack.length === 1) redrawMenu();
+        else stack[0] = menuView();
       },
       state: function () { return state; },
       /* While it changes the control says what played; then it fades over to what plays. */

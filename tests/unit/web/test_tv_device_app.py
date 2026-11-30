@@ -526,7 +526,12 @@ def test_a_title_started_on_the_tv_in_another_audio_comes_back_the_same_after_a_
 
 def test_the_tv_sets_the_chosen_persons_playback_settings(tv, home, conn):
     resp = tv.post("settings", {"auto_skip": False})
-    assert resp.json() == {"ok": True, "auto_skip": False, "reduce_loud": False}
+    assert resp.json() == {
+        "ok": True,
+        "auto_skip": False,
+        "reduce_loud": False,
+        "loud_available": False,
+    }
     assert track_choices.skips_on_tv(conn, "amy") is False
     assert tv.post("settings", {"auto_skip": "no"}).status_code == 422
 
@@ -563,7 +568,12 @@ def test_reduce_loud_sounds_changed_on_the_tv_answers_before_what_plays_starts_a
 def test_an_empty_settings_post_changes_nothing_and_returns_the_current_values(tv, home, conn):
     tv.post("settings", {"auto_skip": False})
     resp = tv.post("settings", {})
-    assert resp.json() == {"ok": True, "auto_skip": False, "reduce_loud": False}
+    assert resp.json() == {
+        "ok": True,
+        "auto_skip": False,
+        "reduce_loud": False,
+        "loud_available": False,
+    }
     assert track_choices.skips_on_tv(conn, "amy") is False
 
 
