@@ -1649,25 +1649,36 @@ def command_tv(request: Request, tv_id: _TvId, body: _CommandBody, username: _Us
     return respond_ok({"id": done, "tv": _shown(held)})
 
 
+def _change_quality(
+    request: Request,
+    held: repo.Tv,
+    play_id: str | None,
+    quality: TvQuality,
+    asker: str,
+    asked_by: str | None = None,
+) -> int | Response:
+    """Start what plays again at *quality*, which the TV keeps as *asker*'s choice."""
+    repo.set_quality(get_db(), held.id, asker, quality)
+    if quality == ORIGINAL:
+        _try_original_again(held.token_hash or "")
+    return _change_play(
+        request,
+        held,
+        play_id,
+        lambda play: replace(play.choice, quality=quality),
+        asked_by=asked_by,
+        asker=asker,
+    )
+
+
 def _run(
     request: Request, held: repo.Tv, body: _Command, asked_by: str, asker: str
 ) -> int | Response:
     missing = respond_err("invalid", status=422)
     if body.kind == "quality":
-        quality = body.quality
-        if quality is None:
+        if body.quality is None:
             return missing
-        repo.set_quality(get_db(), held.id, asker, quality)
-        if quality == ORIGINAL:
-            _try_original_again(held.token_hash or "")
-        return _change_play(
-            request,
-            held,
-            body.play_id,
-            lambda play: replace(play.choice, quality=quality),
-            asked_by=asked_by,
-            asker=asker,
-        )
+        return _change_quality(request, held, body.play_id, body.quality, asker, asked_by)
     if body.kind == "subtitles":
         # An explicit null clears the TV's own choice, so the person's stored one plays again.
         if "subtitle" not in body.model_fields_set:
@@ -1769,6 +1780,8 @@ class _Tracks(_Body):
     #: A field left out keeps what plays; a null subtitle plays the person's choice for the title.
     audio: _Audio | None = None
     subtitle: _Subtitle | None = None
+    #: Sent alone: the quality to play at, kept as the person's on this TV, as from their phone.
+    quality: TvQuality | None = None
 
 
 class _Settings(_Body):
@@ -1897,15 +1910,16 @@ def device_play(request: Request, viewer: _DeviceViewer, body: _DevicePlayBody) 
 
 @router.post("/api/tv/device/tracks")
 def device_tracks(request: Request, viewer: _DeviceViewer, body: _TracksBody) -> Response:
-    """Change the audio or subtitles of what plays, from the TV.
+    """Change the audio, subtitles or quality of what plays, from the TV.
 
-    The chosen person's own title keeps the change for the title, as their phone would; anyone
-    else's has it for this play alone.
+    The chosen person's own title keeps a change of tracks for the title, as their phone would;
+    anyone else's has it for this play alone.
     """
     if isinstance(viewer, Response):
         return viewer
     sent = body.model_fields_set & {"audio", "subtitle"}
-    if not sent:
+    quality = "quality" in body.model_fields_set
+    if quality == bool(sent) or (quality and body.quality is None):
         return respond_err("invalid", status=422)
     limited = tv_viewer.limited(tv_viewer.PLAYS, viewer.key)
     if limited is not None:
@@ -1914,6 +1928,9 @@ def device_tracks(request: Request, viewer: _DeviceViewer, body: _TracksBody) ->
         play = get_players().current(viewer.key, body.play_id)
     except (NotPlaying, Stale) as exc:
         return _refusal(exc)
+    if body.quality is not None:
+        changed = _change_quality(request, viewer.tv, play.id, body.quality, viewer.username)
+        return changed if isinstance(changed, Response) else respond_ok({"id": changed})
     changes = {name: getattr(body, name) for name in sent}
     done = _change_play(
         request,

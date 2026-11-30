@@ -38,6 +38,7 @@ from mediaman.web.routes.downloads_strip import api_downloads_strip
 from mediaman.web.routes.search import assist
 from mediaman.web.routes.search.download import _DownloadRequest, api_download
 from mediaman.web.routes.watch import pages
+from mediaman.web.routes.watch.another_copy_api import _Ask, get_another_copy
 from mediaman.web.routes.watch.browse_api import (
     _KeepBody,
     _UnkeepBody,
@@ -541,3 +542,21 @@ def app_request(
             media_type=body.media_type,
         )
     return _relay(request, viewer, answer, outcome=outcome)
+
+
+@router.post("/api/tv/device/app/another-copy/{rating_key}")
+def app_another_copy(
+    request: Request,
+    rating_key: str,
+    viewer: _RequestsViewer,
+    body: Annotated[_Ask, Depends(_read(_Ask))],
+) -> Response:
+    """Swap the Dolby Vision copy of a title that cannot play for one without, as the person may
+    on Watch."""
+    if isinstance(viewer, Response):
+        return viewer
+    answer = get_another_copy(request, rating_key, body, username=viewer.username)
+    error = _body(answer).get("error")
+    outcome = {200: "asked", 429: "rate_limited"}.get(answer.status_code, error or "refused")
+    tv_viewer.audit(request, viewer, "another_copy", rating_key=rating_key, outcome=outcome)
+    return _relay(request, viewer, answer)

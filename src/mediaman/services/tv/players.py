@@ -317,6 +317,8 @@ class Players:
             play = tv.play
             art = f"/api/tv/device/art/{play.id}"
             shown = self._shown(play) | {
+                "rating_key": play.rating_key,
+                "quality": play.choice.quality,
                 "url": play.url,
                 "art_url": art,
                 "start_s": play.start_s,
