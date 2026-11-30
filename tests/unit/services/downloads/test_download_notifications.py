@@ -1557,9 +1557,9 @@ class TestEmailWatchButton:
             "https://mm.example/show/dune-tmdb42"
         ]
 
-    def test_a_season_is_opened_on_its_season(self):
+    def test_a_season_opens_its_show_at_an_address_watch_keeps(self):
         assert self._links("https://mm.example", media_type="tv", season_number=2) == [
-            "https://mm.example/show/dune-tmdb42/season-2"
+            "https://mm.example/show/dune-tmdb42"
         ]
 
     def test_its_address_names_a_title_watch_knows_and_sign_in_leads_back_to_it(self):

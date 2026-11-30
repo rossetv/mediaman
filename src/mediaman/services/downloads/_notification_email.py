@@ -263,7 +263,6 @@ def _watch_url(row: ClaimedNotificationRow, base_url: str, year: str = "") -> st
         f"tmdb-{kind}-{row.tmdb_id}",
         row.title,
         year=int(year) if year.isdigit() else None,
-        season=row.season_number,
     )
     return site + path
 
