@@ -3895,6 +3895,33 @@ const PEOPLE = {
     await t.step(100);
     return { shown, top: t.top(), chose: t.paths('viewer').map((c) => c.body), errors: t.errors };
   },
+  // Back on the profile error asks to leave, as on Home and the picker.
+  async unpickedBack() {
+    const t = peopleApp({ who: [AMY], viewer: null });
+    t.answers.viewer = [500, { ok: false }];
+    t.run();
+    await t.step(100);
+    const top = t.top();
+    t.key(BACK);
+    await t.step(150);
+    const dialog = t.appDoc.querySelector('.tvx-dlg');
+    return { top, dialog: dialog && dialog.textContent };
+  },
+  // Try again pressed while another choice of the one person is still asked, which then fails.
+  async unpickedOverlap() {
+    const t = peopleApp({ who: [AMY], viewer: null });
+    t.answers.viewer = [500, { ok: false }];
+    t.run();
+    await t.step(100);
+    t.answers.viewer = () => [500, { ok: false }, null, 400];
+    t.win.TV.people.gone();
+    await t.step(50);
+    t.key(OK);
+    await t.step(20);
+    const during = t.top();
+    await t.step(600);
+    return { during, top: t.top(), focused: (t.win.TV.focus.current() || {}).textContent || null, errors: t.errors };
+  },
   // A reload within a minute while the splash waited for the first screen: a cold open.
   async waitReload(who) {
     const t = peopleApp({ who: who === 'one' ? [AMY] : [AMY, BOB], viewer: who === 'one' ? null : AMY });

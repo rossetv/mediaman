@@ -27,6 +27,7 @@
   var known = null;          // the last answer of `me`: the people with their ids
   var waiting = false;       // a cold open came before the first poll was taken in
   var fixing = false;        // a person who left is being replaced
+  var queued = null;         // what to draw, asked for while that was under way, should it fail
   var whoEl = null;          // the picker, while it is up
   var whoCold = false;       // the picker came up on a cold open, not from Settings or a removal
   var opened = false;        // the app has opened on this page
@@ -237,7 +238,6 @@
       var row = TV.focus.row(msg.appendChild(element('div', 'tvh-btns')));
       TV.focus.to(row.appendChild(button('tvh-btn', 'Try again', pickOne)));
     },
-    back: function () { return true; },
   });
   function home() {
     TV.screen.root('home');
@@ -254,11 +254,18 @@
   /* The chosen person is no longer one of this TV's: the picker again, or the one person left,
      chosen. `orElse` draws what is to show where neither came of it. */
   function replace(orElse) {
-    if (fixing) return;
+    // One asked for meanwhile is not made twice: where this one comes to nothing, its `orElse` draws.
+    if (fixing) { if (orElse) queued = orElse; return; }
     fixing = true;
     var was = watching;
+    var settle = function () {
+      fixing = false;
+      var also = queued;
+      queued = null;
+      return orElse || also;
+    };
     me(function (got) {
-      if (!got) { fixing = false; if (orElse) orElse(); return; }
+      if (!got) { var failed = settle(); if (failed) failed(); return; }
       // Who left is told, and who watches now, where the TV moved on by itself.
       var said = was ? '<b>' + TV.esc(was) + '</b> is no longer on this TV.' : '';
       if (got.people.length === 1) {
@@ -267,20 +274,20 @@
           if (orElse) orElse(); else TV.screen.root('home');
           if (said && next.name !== was) TV.toast(said + ' <b>' + TV.esc(next.name) + '</b> is watching now.', true);
         }, function (went) {
-          fixing = false;
-          if (went || !orElse) return false;
-          orElse();
+          var failed = settle();
+          if (went || !failed) return false;
+          failed();
           return true;
         });
         return;
       }
-      fixing = false;
+      var none = settle();
       paintMe();
       if (got.people.length > 1) {
         if (TV.screen.top() === 'who') fillWho(whoEl, got.people);
         else TV.screen.root('who', {});
         if (said) TV.toast(said, true);
-      } else if (orElse) orElse();
+      } else if (none) none();
     });
   }
 

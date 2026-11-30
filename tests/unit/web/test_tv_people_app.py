@@ -80,6 +80,17 @@ def test_one_person_who_cannot_be_picked_is_told_and_try_again_picks_them() -> N
     assert out["errors"] == []
 
 
+def test_back_on_the_profile_error_asks_to_leave() -> None:
+    out = _run("unpickedBack")
+    assert out["top"] == "unpicked" and out["dialog"].startswith("Leave mediaman?")
+
+
+def test_try_again_while_another_choice_fails_ends_on_the_profile_error_not_the_splash() -> None:
+    out = _run("unpickedOverlap")
+    assert out["during"] == "wait"
+    assert (out["top"], out["focused"], out["errors"]) == ("unpicked", "Try again", [])
+
+
 @pytest.mark.parametrize(("who", "top"), [("one", "home"), ("two", "who")])
 def test_a_reload_while_the_splash_waits_opens_cold_not_on_the_splash(who: str, top: str) -> None:
     out = _run("waitReload", who)
