@@ -174,8 +174,11 @@ class _RadarrMixin:
             what=f"Radarr movie {movie_id}",
         )
 
-    def refuse_terms_for_movie_tag(self, tag_id: int, terms: Sequence[str]) -> None:
+    def refuse_terms_for_movie_tag(
+        self, tag_id: int, terms: Sequence[str], retired: Sequence[str] = ()
+    ) -> None:
         """Make Radarr refuse releases named with any of *terms* for what carries the tag, in a
-        release profile of its own for the tag; run again it adds only the terms missing."""
+        release profile of its own for the tag, and no longer with *retired*; run again it
+        changes only what is missing or retired."""
         self._require_movie("refuse_terms_for_movie_tag")  # type: ignore[attr-defined]
-        self._refuse_terms_for_tag(tag_id, terms)  # type: ignore[attr-defined]
+        self._refuse_terms_for_tag(tag_id, terms, retired)  # type: ignore[attr-defined]

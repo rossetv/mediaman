@@ -315,19 +315,24 @@ class ArrClient(
                     _TAG_TRIES,
                 )
 
-    def _refuse_terms_for_tag(self, tag_id: int, terms: Sequence[str]) -> None:
-        """Have a release profile of the tag's own refuse releases named with any of *terms*;
-        run again it adds only the terms missing. Older builds keep the terms as one
-        comma-separated string, which is kept as a string."""
+    def _refuse_terms_for_tag(
+        self, tag_id: int, terms: Sequence[str], retired: Sequence[str] = ()
+    ) -> None:
+        """Have a release profile of the tag's own refuse releases named with any of *terms*,
+        and no longer with *retired*, terms an earlier build put there; run again it changes
+        only what is missing or retired. Older builds keep the terms as one comma-separated
+        string, which is kept as a string."""
+        gone = {t.lower() for t in retired}
         for profile in self._get_list("/api/v3/releaseprofile"):
             if profile.get("tags") != [tag_id]:
                 continue
             raw = profile.get("ignored") or []
-            have = [t.strip() for t in raw.split(",")] if isinstance(raw, str) else list(raw)
-            have = [t for t in have if t]
+            had = [t.strip() for t in raw.split(",")] if isinstance(raw, str) else list(raw)
+            had = [t for t in had if t]
+            have = [t for t in had if t.lower() not in gone]
             seen = {t.lower() for t in have}
             missing = [t for t in terms if t.lower() not in seen]
-            if missing:
+            if missing or have != had:
                 merged = [*have, *missing]
                 profile["ignored"] = ",".join(merged) if isinstance(raw, str) else merged
                 self._put(f"/api/v3/releaseprofile/{profile['id']}", profile)

@@ -62,9 +62,13 @@ MOST_REPLACEMENTS = 2
 SPACE_MARGIN = 1 << 30
 #: The hidden folder at the library's root that holds the safety links.
 SAFETY_FOLDER = ".mediaman-swap"
-#: The tag that marks a swapped title in Radarr or Sonarr, and the release names it refuses.
+#: The tag that marks a swapped title in Radarr or Sonarr, and the release names it refuses: one
+#: term, a regular expression as both services take one, slashes and flag included. A plain term
+#: is matched anywhere in the name, so "DV" would refuse every DVD and "Adventure".
 NO_DV_TAG = "mediaman-no-dv"
-REFUSED_TERMS = ("DV", "DoVi", "Dolby Vision")
+REFUSED_TERMS = (r"/\b(DV|DoVi|Dolby[ ._-]?Vision)\b/i",)
+# The plain terms an earlier build put in the profile, taken out again.
+_RETIRED_TERMS = ("DV", "DoVi", "Dolby Vision")
 
 # How often a download and an import are looked at, and for how long.
 _DOWNLOAD_EVERY_S = 30.0
@@ -723,10 +727,10 @@ def _refuse_dolby_vision(client: ArrClient, swap: Swap) -> None:
     tag = client.find_or_create_tag(NO_DV_TAG)
     if swap.service == "radarr":
         client.add_movie_tag(swap.arr_id, tag)
-        client.refuse_terms_for_movie_tag(tag, REFUSED_TERMS)
+        client.refuse_terms_for_movie_tag(tag, REFUSED_TERMS, _RETIRED_TERMS)
     else:
         client.add_series_tag(swap.arr_id, tag)
-        client.refuse_terms_for_series_tag(tag, REFUSED_TERMS)
+        client.refuse_terms_for_series_tag(tag, REFUSED_TERMS, _RETIRED_TERMS)
 
 
 def _scan(conn: sqlite3.Connection, secret_key: str, section_id: str | None, folder: str) -> None:

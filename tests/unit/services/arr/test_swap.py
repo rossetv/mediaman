@@ -4,6 +4,7 @@ title with no file."""
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -104,8 +105,8 @@ class FakeRadarr:
     def add_movie_tag(self, movie_id, tag_id):
         self.done.append(("tag", movie_id, tag_id))
 
-    def refuse_terms_for_movie_tag(self, tag_id, terms):
-        self.done.append(("refuse", tag_id, tuple(terms)))
+    def refuse_terms_for_movie_tag(self, tag_id, terms, retired=()):
+        self.done.append(("refuse", tag_id, tuple(terms), tuple(retired)))
 
 
 class FakePlex:
@@ -266,7 +267,22 @@ def test_a_dolby_vision_swap_marks_the_title_to_refuse_dolby_vision(conn, radarr
     _swapped(conn)
 
     assert ("tag", 55, 3) in radarr.done
-    assert ("refuse", 3, swap.REFUSED_TERMS) in radarr.done
+    refused = next(d for d in radarr.done if d[0] == "refuse")
+    assert refused[1] == 3 and refused[2] == swap.REFUSED_TERMS
+    # The plain terms an earlier build wrote are taken out of the profile.
+    assert {"DV", "Dolby Vision"} <= set(refused[3])
+
+
+def test_the_refused_term_names_dolby_vision_and_nothing_else():
+    (term,) = swap.REFUSED_TERMS
+    # As Radarr and Sonarr read a term: a regular expression between slashes, flags after.
+    body, flags = term[1:].rsplit("/", 1)
+    pattern = re.compile(body, re.IGNORECASE if "i" in flags else 0)
+
+    for name in ("Film.2160p.DV.HDR10", "Film.DoVi.x265", "Film.2160p.Dolby.Vision", "Film dv"):
+        assert pattern.search(name), name
+    for name in ("Film.1985.DVDRip", "Adventure.Time.S01", "Film.DVD9", "Film.HDR10"):
+        assert not pattern.search(name), name
 
 
 def test_another_failure_takes_the_first_other_release_and_marks_nothing(conn, radarr):
@@ -359,7 +375,7 @@ class FakeSonarr:
     def add_series_tag(self, series_id, tag_id):
         self.done.append(("tag", series_id, tag_id))
 
-    def refuse_terms_for_series_tag(self, tag_id, terms):
+    def refuse_terms_for_series_tag(self, tag_id, terms, retired=()):
         self.done.append(("refuse", tag_id))
 
 
