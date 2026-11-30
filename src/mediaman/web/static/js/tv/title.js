@@ -353,7 +353,7 @@
     var going = leavingNow(s);
     if (going) button(row, going.season !== undefined && going.season !== null ? 'Keep season ' + going.season : 'Keep', '', function () { keep(s); });
     if (s.undo) button(row, 'Undo keep', '', function () { unkeep(s); });
-    s.note.textContent = noteOf(s);
+    s.note.textContent = noteOf(s) || (s.asked || flight || coming ? '' : untabbedComing(d));
     if (was >= 0) {
       var items = row.querySelectorAll('[data-f]');
       var then = items.length ? items[Math.min(was, items.length - 1)] : s.el.querySelector('[data-f]');
@@ -370,9 +370,9 @@
   var STATES = {
     downloading: 'Downloading', queued: 'Queued', searching: 'Looking for a copy', stuck: 'Needs attention',
     needs_attention: 'Needs attention', in_library: 'Arriving soon', partial: 'Partly downloaded',
-    finding_copy: 'Looking for a copy', asked: 'Asked for',
+    finding_copy: 'Looking for a copy', asked: 'Asked for', importing: 'Importing', wanted: 'Wanted',
   };
-  var COMING = { downloading: 1, queued: 1, needs_attention: 1, finding_copy: 1, asked: 1 };
+  var COMING = { downloading: 1, queued: 1, needs_attention: 1, finding_copy: 1, asked: 1, searching: 1, importing: 1, wanted: 1 };
   function stateOf(dl) {
     var said = STATES[dl.state] || 'On its way';
     if (dl.state !== 'downloading' || typeof dl.pct !== 'number') return said;
@@ -384,6 +384,21 @@
   function seasonsComing(d) {
     var all = d.kind === 'show' ? (d.seasons || []).concat(d.more_seasons || []) : [];
     for (var i = 0; i < all.length; i++) if (COMING[all[i].status]) return STATES[all[i].status];
+    return '';
+  }
+
+  function seasonName(season) { return season.name || (season.number ? 'Season ' + season.number : 'Specials'); }
+
+  /* The first season on its way that has no tab to say so, as 'Season 3 · Downloading'; or ''. */
+  function untabbedComing(d) {
+    var listed = d.seasons || [], keyed = 0;
+    for (var k = 0; k < listed.length; k++) if (listed[k].key) keyed++;
+    var all = d.kind === 'show' ? listed.concat(d.more_seasons || []) : [];
+    for (var i = 0; i < all.length; i++) {
+      // A show of one season has no tabs, only its heading.
+      var tabbed = keyed > 1 && i < listed.length && all[i].key;
+      if (COMING[all[i].status] && !tabbed) return seasonName(all[i]) + ' · ' + STATES[all[i].status];
+    }
     return '';
   }
 
@@ -458,7 +473,8 @@
     });
     s.tabs = tabs;
     for (var i = 0; i < shown.length; i++) {
-      var tab = button(tabs, shown[i].name || (shown[i].number ? 'Season ' + shown[i].number : 'Specials'), '', chooser(s, shown[i]), shown[i].watched ? 'tvt-tab is-seen' : 'tvt-tab');
+      var coming = COMING[shown[i].status] ? ' · ' + STATES[shown[i].status] : '';
+      var tab = button(tabs, seasonName(shown[i]) + coming, '', chooser(s, shown[i]), shown[i].watched ? 'tvt-tab is-seen' : 'tvt-tab');
       tab.mmNumber = shown[i].number;
     }
     // A pointer pages the tabs as it does a row of cards.
@@ -620,7 +636,7 @@
       };
     };
     for (var i = 0; i < list.length; i++) {
-      var chip = button(chips, list[i].name || (list[i].number ? 'Season ' + list[i].number : 'Specials'), '', null, 'tvt-chip is-on');
+      var chip = button(chips, seasonName(list[i]), '', null, 'tvt-chip is-on');
       chip.onclick = TV.safe(toggle(chip, list[i].number));
       chosen.push(list[i].number);
     }

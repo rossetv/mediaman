@@ -1530,14 +1530,17 @@ const scenarios = {
   },
   async failed() {
     const out = {};
-    for (const error of ['unplayable_dolby_vision_5', 'unreachable']) {
+    for (const error of ['unplayable_dolby_vision_5', 'unreachable', 'cut_off', 'not_coming', 'tv']) {
       const p = await page();
       await p.open();
       p.api.tvs[0].play = aPlay({ state: 'failed', error });
       await p.pass(1100);
       out[error] = {
+        title: p.card(),
         line: p.$('[data-card-line]').textContent,
         labels: p.acts(),
+        bar: p.bar().says,
+        status: p.line(),
       };
     }
     return out;
