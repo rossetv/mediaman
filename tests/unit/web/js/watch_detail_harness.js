@@ -1359,19 +1359,21 @@ const scenarios = {
 
   // A download Radarr will not import, as the title says it from the start, or as a poll comes to say it.
   async downloadNeedsAttention() {
-    const run = async (opened) => {
+    const run = async (opened, said) => {
       const p = load({ routes: {
         '/api/watch/title/tmdb-movie-77': Object.assign({}, MOVIE_DL, { download: Object.assign({}, MOVIE_DL.download, opened) }),
-        '/api/download/status?service=radarr&tmdb_id=77': { state: 'needs_attention', progress: 100, size_done: '7.4 GB', size_total: '7.4 GB', eta: '' },
+        '/api/download/status?service=radarr&tmdb_id=77': { state: 'needs_attention', progress: 100, size_done: '7.4 GB', size_total: '7.4 GB', eta: '', ...said },
       } });
       p.run();
       await openCard(p, 'tmdb-movie-77');
+      const first = { status: p.text('[data-ttl-part="under"] .ttl__status'), said: p.text('[data-ttl-part="under"]') };
       p.tick();
       await settle();
-      return { primary: primary(p) && primary(p).text, status: p.text('[data-ttl-part="under"] .ttl__status'), bar: !!p.q('.dl-progress'),
+      return { first, primary: primary(p) && primary(p).text, status: p.text('[data-ttl-part="under"] .ttl__status'), bar: !!p.q('.dl-progress'),
         said: p.text('[data-ttl-part="actions"]') + p.text('[data-ttl-part="under"]') };
     };
-    return { opened: await run({ state: 'needs_attention', pct: null }), polled: await run({ state: 'downloading', pct: 100 }) };
+    return { opened: await run({ state: 'needs_attention', pct: null }), polled: await run({ state: 'downloading', pct: 100 }),
+      fixing: await run({ state: 'downloading', pct: 100 }, { retrying: true, fixing: 'Fixing — finding another copy', attention: '', attention_hint: '' }) };
   },
 
   async downloadMovie() {
