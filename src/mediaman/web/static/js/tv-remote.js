@@ -187,6 +187,10 @@
   // A Chromecast is steered without mediaman.
   function isOff() { return offline && !isCast(); }
   function name() { return (tv && tv.name) || (gone && gone.tv.name) || 'the TV'; }
+  // A stream that stopped or never came is not the TV failing to play: said as its card says it.
+  function failedSay(p, n, other) {
+    return p.error === 'cut_off' ? 'Stopped coming to ' + n : p.error === 'not_coming' ? 'Didn’t start on ' + n : other + n;
+  }
   function duration() { var p = about(); return (p && p.duration_s) || 0; }
   // By the attribute: an SVG icon has no such property.
   function setHidden(el, off) { if (el.hasAttribute('hidden') !== off) el.toggleAttribute('hidden', off); }
@@ -1234,7 +1238,7 @@
     var n = name();
     var line1 = coming ? 'Bringing it here' : gone ? 'Stopped on ' + n + (onward(gone.last) && !isCast() ? ' · tap to resume' : ' · tap to see why')
       : away ? 'Can’t reach mediaman' : isLost() ? (reconnecting() ? 'Reconnecting to ' + n + '…' : n + ' isn’t answering')
-        : p.state === 'failed' ? 'Can’t play on ' + n
+        : p.state === 'failed' ? failedSay(p, n, 'Can’t play on ')
           : p.state === 'still' ? 'Still watching on ' + n + '?'
             : p.state === 'upnext' && p.upnextAt != null ? 'Next episode in ' + Math.max(0, Math.ceil((p.upnextAt - now()) / 1000)) + ' s'
               : p.state === 'ended' || p.state === 'upnext' ? 'Finished on ' + n
@@ -1295,7 +1299,7 @@
       if (reconnecting()) return { text: 'Reconnecting to ' + n + '…', tone: 'warn', ico: 'spin' };
       return { text: n + ' isn’t answering · ' + fmt(lostFor()), tone: 'bad', ico: 'dot', retry: tryTv };
     }
-    if (p.state === 'failed') return { text: 'Couldn’t play on ' + n, tone: 'bad', ico: 'dot' };
+    if (p.state === 'failed') return { text: failedSay(p, n, 'Couldn’t play on '), tone: 'bad', ico: 'dot' };
     if (p.state === 'still') return { text: 'Paused · waiting for you' };
     if (p.state === 'upnext') return { text: 'Finished' + (p.episode_title ? ' · ' + p.episode_title : '') };
     if (p.state === 'ended') return { text: '' };
@@ -1573,7 +1577,7 @@
     if (busy()) return null;
     if (p.state === 'failed' && p.error === 'unplayable_dolby_vision_5') return copyCard(p, n, here);
     if (p.state === 'failed') {
-      var title = p.error === 'cut_off' ? 'This stopped coming' : p.error === 'not_coming' ? 'This didn’t start on ' + n : 'This can’t play on ' + n;
+      var title = p.error === 'cut_off' ? 'This stopped coming to ' + n : p.error === 'not_coming' ? 'This didn’t start on ' + n : 'This can’t play on ' + n;
       return { key: 'failed' + p.error, title: title, ask: true,
         line: (FAILED[p.error] || FAILED.tv) + ' Your place is kept.',
         acts: (FOR_GOOD[p.error] ? [] : [['Try again', function () { start({ kind: 'again' }); }]]).concat([here]) };

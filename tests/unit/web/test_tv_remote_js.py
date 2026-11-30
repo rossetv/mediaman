@@ -941,13 +941,23 @@ def test_a_file_plex_cannot_play_is_said_with_no_try_again_unlike_an_outage() ->
 
 def test_a_stream_the_tv_gave_up_on_as_it_stopped_coming_is_said_so_not_called_the_tvs() -> None:
     out = _run("failed")
-    assert out["cut_off"]["title"] == "This stopped coming"
+    assert out["cut_off"]["title"] == "This stopped coming to Living room"
     assert out["cut_off"]["line"].startswith("mediaman couldn’t get the rest of it from Plex.")
     assert out["not_coming"]["title"] == "This didn’t start on Living room"
     assert out["not_coming"]["line"].startswith("mediaman couldn’t get it from Plex.")
     assert "Try again" in out["cut_off"]["labels"] and "Try again" in out["not_coming"]["labels"]
     assert out["tv"]["title"] == "This can’t play on Living room"
     assert out["tv"]["line"].startswith("The TV couldn’t open the picture.")
+
+
+def test_the_bar_and_status_line_say_a_stream_that_stopped_coming_as_its_card_does() -> None:
+    out = _run("failed")
+    assert out["cut_off"]["bar"] == "Stopped coming to Living room"
+    assert out["cut_off"]["status"] == "Stopped coming to Living room"
+    assert out["not_coming"]["bar"] == "Didn’t start on Living room"
+    assert out["not_coming"]["status"] == "Didn’t start on Living room"
+    assert out["tv"]["bar"] == "Can’t play on Living room"
+    assert out["tv"]["status"] == "Couldn’t play on Living room"
 
 
 def test_a_dolby_vision_5_file_the_tv_cannot_show_offers_another_copy_asked_about_first() -> None:

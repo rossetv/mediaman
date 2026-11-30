@@ -1539,6 +1539,8 @@ const scenarios = {
         title: p.card(),
         line: p.$('[data-card-line]').textContent,
         labels: p.acts(),
+        bar: p.bar().says,
+        status: p.line(),
       };
     }
     return out;
