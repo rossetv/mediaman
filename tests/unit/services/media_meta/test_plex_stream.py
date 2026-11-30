@@ -3212,3 +3212,37 @@ def test_a_stream_its_own_player_read_saves_no_place_by_itself(manager, clock, e
     manager.reap()
 
     assert estimates == []
+
+
+@pytest.mark.parametrize("container", ["mpegts", "mp4"])
+def test_an_original_for_a_player_that_decodes_dolby_sound_keeps_its_channels(
+    manager, plex, container
+):
+    plex.decision = _decision()
+
+    _start(
+        manager,
+        quality="original",
+        tv=plex_stream.TvTracks(container=container, surround=("eac3", "ac3")),
+    )
+
+    params = plex.calls_to("decision")[-1]["params"]
+    profile = params["X-Plex-Client-Profile-Extra"]
+    assert f"container={container}&videoCodec=h264,hevc&audioCodec=eac3,ac3,aac" in profile
+    assert "audio.channels" not in profile and "audioChannelCount" not in params
+    assert params["directStreamAudio"] == "1"
+
+
+def test_an_original_whose_sound_is_levelled_stays_stereo_where_dolby_sound_plays(levelling, plex):
+    plex.decision = _decision()
+
+    _start(
+        levelling,
+        quality="original",
+        tv=plex_stream.TvTracks(surround=("eac3",)),
+        level=True,
+    )
+
+    params = plex.calls_to("decision")[-1]["params"]
+    assert (params["directStreamAudio"], params["audioChannelCount"]) == ("0", "2")
+    assert "audioCodec=aac&" in params["X-Plex-Client-Profile-Extra"]
