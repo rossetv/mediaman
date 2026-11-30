@@ -509,7 +509,7 @@
     },
     close: function (how) {
       // Forward to All titles: it has the focus, and its place once the page is back at its scroll.
-      var ahead = how === 'pop' && gridNode() && (gridNode().hidden || gridNode().hasAttribute('inert')) && new URLSearchParams(window.location.search).get('all') === 'library';
+      var ahead = how === 'pop' && gridNode() && (gridNode().hidden || gridNode().hasAttribute('inert')) && new URLSearchParams(watch.address.location().search).get('all') === 'library';
       var from = ahead ? takeOff(panelSpots()) : null;
       hide(ahead || how === 'push');
       if (ahead) Promise.resolve().then(function () {

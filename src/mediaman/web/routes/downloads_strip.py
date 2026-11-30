@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from mediaman.core.time import now_utc, parse_iso_utc
+from mediaman.core.title_path import title_path
 from mediaman.db import get_db
 from mediaman.services import watch_catalog as catalog
 from mediaman.services.arr.fetcher._base import is_film_id
@@ -265,7 +266,7 @@ def _with_title(
     return replace(
         item,
         ref=ref,
-        href=catalog.library_href(held) or f"/#title={ref}",
+        href=catalog.library_href(held) or title_path(ref, item.title, year=year),
         poster_url=poster,
         art_url=art,
         year=year,

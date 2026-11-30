@@ -26,6 +26,7 @@ from starlette.responses import Response
 from mediaman.core.audit import log_audit
 from mediaman.core.format import normalise_media_type
 from mediaman.core.time import now_utc, parse_iso_strict_utc
+from mediaman.core.title_path import title_path
 from mediaman.crypto import sign_poster_url
 from mediaman.db import get_db
 from mediaman.services.rate_limit import RateLimiter, get_client_ip
@@ -192,15 +193,19 @@ def _lengths(execute_at: datetime, now: datetime) -> list[dict[str, object]]:
 def _watch_href(row: VerifiedKeepAction, kind: str) -> str:
     """The title's own address on the Watch page, which signing in leads back to."""
     if kind == "movie":
-        ref = title_ref("movie", row.plex_rating_key)
+        ref, title = title_ref("movie", row.plex_rating_key), row.title
     else:
         media = (
             get_db()
-            .execute("SELECT show_rating_key FROM media_items WHERE id = ?", (row.media_item_id,))
+            .execute(
+                "SELECT show_rating_key, show_title FROM media_items WHERE id = ?",
+                (row.media_item_id,),
+            )
             .fetchone()
         )
         ref = title_ref("show", media["show_rating_key"] if media else None)
-    return f"/#title={ref}" if ref else ""
+        title = (media["show_title"] if media else None) or ""
+    return title_path(ref, title) if ref else ""
 
 
 def _keep_context(

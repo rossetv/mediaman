@@ -71,8 +71,15 @@
 
   function newId() { return Math.random().toString(36).slice(2, 10); }
 
-  function write(how, m, url) {
-    window.history[how](Object.assign({}, how === 'replaceState' ? window.history.state : null, { mm: m }), '', url);
+  function write(how, m, to) {
+    window.history[how](Object.assign({}, how === 'replaceState' ? window.history.state : null, { mm: m }), '', shown(inner(to)));
+  }
+
+  /* The bar shows the address as its path: one opened at an old ?/# link, or a path whose name is not the title's. */
+  function settle() {
+    var l = window.location;
+    var want = shown(currentUrl());
+    if (l.pathname + l.search + l.hash !== want) window.history.replaceState(window.history.state, '', want);
   }
 
   /* An entry the page did not push: a fresh load, or a link followed in it. */
@@ -81,17 +88,191 @@
     ats[mark().id] = mark().at;
   }
 
-  function currentUrl() { return window.location.pathname + window.location.search + window.location.hash; }
+  /* ── Paths ──
+     The layers read and write the page's address as it always was, the query and the hash of
+     "/"; the bar shows it as a path: /show/severance-9530, /settings/users, /storage/deleted.
+     The number at the end of a title's path decides; its name is only for people. */
+
+  var H_KEYS = ['q', 'user', 'action', 'title', 'since', 'until', 'date', 'page', 'event']; // the History pane's own
+  var STORAGE = /^#storage(?:-(scheduled|deleted|activity))?$/;
+  var TITLE = /^#title=([^&]+)(?:&season=([0-9]{1,4}))?$/;
+  var names = {}; // what each title's (and person's) path says before its number, by ref
+
+  /* Lower case, accents dropped, every run of anything but a-z and 0-9 one "-", as the server's. */
+  function slug(text) {
+    return String(text || '').normalize('NFKD').replace(/\p{Mn}/gu, '').toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '').slice(0, 60).replace(/-+$/, '');
+  }
+
+  function said(ref) {
+    var n = names[ref];
+    if (!n) return '';
+    if (n.raw !== undefined) return n.raw;
+    return [n.slug, n.kind === 'movie' && n.year ? n.year : ''].filter(Boolean).join('-');
+  }
+
+  /* What a title, or a person, is called, for its path; the bar follows if it shows it. */
+  function name(ref, title, year, kind) {
+    var n = names[ref] || {};
+    var next = {
+      slug: title ? slug(title) : n.raw !== undefined ? n.raw : n.slug || '',
+      year: year ? String(year) : n.raw !== undefined ? '' : n.year || '',
+      kind: kind === 'movie' ? kind : kind === 'show' || kind === 'tv' ? 'show' : n.kind
+    };
+    if (/^(movie|tmdb-movie)-/.test(ref)) next.kind = 'movie';
+    names[ref] = next;
+    if (!started) return;
+    settle();
+  }
+
+  function titlePath(ref) {
+    var m = /^(movie|show)-([0-9]{1,18})$|^tmdb-(movie|tv)-([0-9]{1,10})$|^(rec|pick)-([0-9]{1,10})$/.exec(ref);
+    if (!m) return null;
+    var kind = m[1] || (m[3] === 'tv' ? 'show' : m[3]) || (names[ref] && names[ref].kind) || 'movie';
+    var rest = said(ref);
+    return '/' + kind + '/' + (rest ? rest + '-' : '') + (m[2] || (m[4] ? 'tmdb' + m[4] : m[5] + m[6]));
+  }
+
+  /* The ref a title's path names, and what stands before its number. */
+  function refOf(kind, segment) {
+    var m = /^(?:(.*?)-)?(tmdb|rec|pick)?([0-9]{1,18})$/.exec(segment);
+    if (!m || (m[2] && m[3].length > 10)) return null;
+    var ref = !m[2] ? kind + '-' + m[3] : m[2] === 'tmdb' ? 'tmdb-' + (kind === 'show' ? 'tv' : 'movie') + '-' + m[3] : m[2] + '-' + m[3];
+    if (!names[ref] || names[ref].raw !== undefined) names[ref] = { raw: m[1] || '', kind: kind };
+    return ref;
+  }
+
+  /* The address a path stands for: "/" with the query and hash the layers read. */
+  function plain(pathname, search, hash) {
+    var query = new URLSearchParams(search);
+    var own = []; // what the path says, first
+    var m;
+    var path = pathname.replace(/(.)\/+$/, '$1');
+    if ((m = /^\/(movie|show)\/([^/]+)(?:\/season-([0-9]{1,4}))?$/.exec(path))) {
+      var ref = refOf(m[1], m[2]);
+      if (!ref) return null;
+      hash = '#title=' + ref + (m[3] && m[1] === 'show' && /^show-/.test(ref) ? '&season=' + Number(m[3]) : '');
+    } else if ((m = /^\/(profile|settings|history|account)((?:\/[a-z-]+){0,2})$/.exec(path))) {
+      var pane = m[1] === 'account' ? 'profile' : m[1];
+      own.push(['you', pane + m[2]]);
+      if (pane === 'history') {
+        var h = new URLSearchParams();
+        if (query.has('h')) h = new URLSearchParams(query.get('h'));
+        else H_KEYS.forEach(function (k) { query.getAll(k).forEach(function (v) { h.append(k, v); }); query.delete(k); });
+        query.delete('h');
+        if (h.toString()) own.push(['h', h.toString()]);
+      }
+    } else if ((m = /^\/storage(?:\/(scheduled|deleted|activity))?$/.exec(path))) {
+      hash = '#storage' + (m[1] ? '-' + m[1] : '');
+    } else if ((m = /^\/genre\/([A-Za-z0-9-]{1,40})$/.exec(path))) {
+      own.push(['genre', m[1].toLowerCase()]);
+    } else if ((m = /^\/person\/([0-9]{1,18})(?:-([^/]*))?$/.exec(path))) {
+      own.push(['person', m[1]]);
+      if (!names['person-' + m[1]] || names['person-' + m[1]].raw !== undefined) names['person-' + m[1]] = { raw: m[2] || '' };
+    } else if ((m = /^\/all\/([a-z_]{1,40})$/.exec(path))) {
+      own.push(['all', m[1]]);
+    } else if (path === '/library') {
+      own.push(['all', 'library']);
+    } else if (path === '/downloads') {
+      own.push(['dl', '1']);
+    } else if (path !== '/search' && path !== '/') {
+      return null;
+    }
+    own.forEach(function (kv) { query.delete(kv[0]); });
+    var out = new URLSearchParams(own.map(function (kv) { return kv[0] + '=' + encodeURIComponent(kv[1]); }).join('&'));
+    query.forEach(function (v, k) { out.append(k, v); });
+    var text = out.toString();
+    return '/' + (text ? '?' + text : '') + (hash || '');
+  }
+
+  /* A same-site address in its parts; one that starts with ? or # is *at*'s. Null for any other. */
+  function parts(to, at) {
+    to = String(to);
+    var cut = to.indexOf('#');
+    var hash = cut < 0 ? '' : to.slice(cut);
+    var rest = cut < 0 ? to : to.slice(0, cut);
+    cut = rest.indexOf('?');
+    var search = cut < 0 ? '' : rest.slice(cut);
+    var pathname = cut < 0 ? rest : rest.slice(0, cut);
+    if (!pathname && at) {
+      pathname = at.pathname;
+      if (cut < 0) search = at.search;
+    }
+    if (!/^\/(?![\/\\])/.test(pathname)) return null;
+    return { pathname: pathname, search: search === '?' ? '' : search, hash: hash === '#' ? '' : hash };
+  }
+
+  /* *to*, as the layers read it: a path of the page's own becomes "/" with its query and hash. */
+  function inner(to) {
+    var u = parts(to, here());
+    if (!u) return to;
+    return plain(u.pathname, u.search, u.hash) || u.pathname + u.search + u.hash;
+  }
+
+  /* *to* as the bar shows it: the part of it on top as its path, what is under it as before. */
+  function shown(to) {
+    var u = parts(to);
+    if (!u || u.pathname !== '/') return to;
+    var q = new URLSearchParams(u.search);
+    var hash = u.hash;
+    var path = '/';
+    var m;
+    var take = function (k) { var v = q.get(k); q.delete(k); return v; };
+    var title = TITLE.exec(hash);
+    var ref = title && decodeURIComponent(title[1]);
+    if (ref && titlePath(ref)) {
+      path = titlePath(ref) + (title[2] && /^show-/.test(ref) ? '/season-' + title[2] : '');
+      hash = '';
+    } else if (/^(profile|settings|history)(\/[a-z-]+){0,2}$/.test(q.get('you') || '')) {
+      path = '/' + take('you');
+      var h = take('h');
+      if (path === '/history') {
+        var clash = H_KEYS.some(function (k) { return q.has(k); });
+        if (clash) q = new URLSearchParams('h=' + encodeURIComponent(h || '') + (q.toString() ? '&' + q : ''));
+        else if (h) q = new URLSearchParams(h + (q.toString() ? '&' + q : ''));
+      }
+    } else if ((m = STORAGE.exec(hash))) {
+      path = '/storage' + (m[1] ? '/' + m[1] : '');
+      hash = '';
+    } else if ((q.get('q') || '').trim()) {
+      path = '/search';
+    } else if (/^[a-z0-9-]{1,40}$/.test(q.get('genre') || '')) {
+      path = '/genre/' + take('genre');
+    } else if (/^[0-9]{1,18}$/.test(q.get('person') || '')) {
+      var id = take('person');
+      var who = said('person-' + id);
+      path = '/person/' + id + (who ? '-' + who : '');
+    } else if (q.get('dl') === '1') {
+      take('dl');
+      path = '/downloads';
+    } else if (/^[a-z_]{1,40}$/.test(q.get('all') || '')) {
+      path = '/all/' + take('all');
+    }
+    var text = q.toString();
+    return path + (text ? '?' + text : '') + hash;
+  }
+
+  function currentUrl() {
+    var l = window.location;
+    return plain(l.pathname, l.search, l.hash) || l.pathname + l.search + l.hash;
+  }
+
+  /* The address as the layers read it, in place of window.location. */
+  function here() {
+    var l = window.location;
+    return parts(currentUrl()) || { pathname: l.pathname, search: l.search, hash: l.hash };
+  }
 
   function url(params, hash) {
-    var query = new URLSearchParams(window.location.search);
+    var at = here();
+    var query = new URLSearchParams(at.search);
     Object.keys(params || {}).forEach(function (key) {
       if (params[key] === null || params[key] === undefined) query.delete(key);
       else query.set(key, params[key]);
     });
     var text = query.toString();
-    var tail = hash === undefined ? window.location.hash : hash ? '#' + hash : '';
-    return window.location.pathname + (text ? '?' + text : '') + tail;
+    var tail = hash === undefined ? at.hash : hash ? '#' + hash : '';
+    return at.pathname + (text ? '?' + text : '') + tail;
   }
 
   /* ── Layers ── */
@@ -103,9 +284,10 @@
   function value(name) { return values[name] === undefined ? null : values[name]; }
 
   function readNow(l) {
+    var at = here();
     var got = l.read({
-      params: new URLSearchParams(window.location.search),
-      hash: (window.location.hash || '').replace(/^#/, ''),
+      params: new URLSearchParams(at.search),
+      hash: at.hash.replace(/^#/, ''),
       entry: (mark() || {}).entry || null
     });
     return got === null || got === undefined ? null : String(got);
@@ -174,6 +356,7 @@
   }
 
   function push(name, to) {
+    to = inner(to);
     var was = mark();
     if (was && was.entry === name && name !== null && to === currentUrl()) return;
     // What opens over a preview takes its entry: the preview's own never stays behind it.
@@ -220,6 +403,7 @@
   }
 
   function replace(name, to) {
+    to = inner(to);
     stamp();
     moveTo(to);
     if (started) route('replace', name);
@@ -321,6 +505,7 @@
     arriving = { y: saved, rows: rowsNow };
     var placed = route('pop', null);
     arriving = null;
+    settle();
     if (placed || saved === undefined) stopPlacing();
     else putBackTo(saved);
     refocus();
@@ -633,14 +818,53 @@
     if (!to || to.indexOf('/watch/play/') !== 0) return;
     var href = to.split('?');
     var query = new URLSearchParams(href[1]);
-    var hash = window.location.hash;
-    query.set('from', window.location.pathname + window.location.search + (/^#title=/.test(hash) ? hash : ''));
+    var at = here();
+    query.set('from', shown(at.pathname + at.search + (/^#title=/.test(at.hash) ? at.hash : '')));
     link.setAttribute('href', href[0] + '?' + query);
   }
 
   // Before the browser follows it, in this tab or in another.
   ['click', 'auxclick', 'contextmenu'].forEach(function (type) {
     document.addEventListener(type, onPlayLink, true);
+  });
+
+  /* A link to the page's own old address leads to its path. Its href stays as it is, as the
+     code that opened it may still read it, and is put back once a new tab or a menu has it. */
+  function pathOfLink(link) {
+    var href = link && link.getAttribute('href');
+    if (!href || !/^(\/(?![\/\\])|#title=)/.test(href) || link.hasAttribute('download')) return null;
+    var to = inner(href);
+    return (parts(to) || {}).pathname === '/' ? { to: to, bar: shown(to), href: href } : null;
+  }
+
+  function onAwayLink(e) {
+    var link = e.target && e.target.closest && e.target.closest('a');
+    var at = pathOfLink(link);
+    if (!at || at.bar === at.href) return;
+    link.setAttribute('href', at.bar);
+    setTimeout(function () { if (link.getAttribute('href') === at.bar) link.setAttribute('href', at.href); });
+  }
+
+  document.addEventListener('auxclick', onAwayLink, true);
+  document.addEventListener('contextmenu', onAwayLink, true);
+
+  /* A plain click nothing on the page took: a title or a panel of this page opens over it as
+     its hash once did, anything else loads at its path. */
+  window.addEventListener('click', function (e) {
+    if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !started) return;
+    var link = e.target && e.target.closest && e.target.closest('a');
+    if (!link || (link.target && link.target !== '_self')) return;
+    var at = pathOfLink(link);
+    if (!at) return;
+    var now = currentUrl();
+    if (at.to.split('#')[0] === now.split('#')[0] && at.to !== now) {
+      e.preventDefault();
+      window.history.pushState(null, '', at.bar);
+      onPop();
+    } else if (at.bar !== at.href) {
+      e.preventDefault();
+      window.location.assign(at.bar);
+    }
   });
 
   /* ── Start ── */
@@ -667,6 +891,7 @@
     startPlacing();
     if (route('start', null) || saved === undefined) stopPlacing();
     else putBackTo(saved);
+    settle();
     putRowsBack(document);
   }
 
@@ -687,6 +912,11 @@
     layer: layer,
     start: start,
     url: url,
+    location: here,
+    path: function (to) { return shown(inner(to)); },
+    plain: inner,
+    name: name,
+    slug: slug,
     push: push,
     replace: replace,
     back: back,

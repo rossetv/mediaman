@@ -21,7 +21,7 @@ def _run(scenario: str) -> dict:
 def test_back_closes_a_deep_linked_pane_and_stays_on_watch() -> None:
     out = _run("deepLinkBack")
     assert out["opened"] == {
-        "entries": ["/", "/?you=profile"],
+        "entries": ["/", "/profile"],
         "shown": True,
         "title": "Profile",
         "focus": "panel",
@@ -36,20 +36,20 @@ def test_back_while_dirty_asks_with_keep_editing_focused_and_stays_until_discard
 ):
     out = _run("backWhileDirty")
     assert out["asked"] == {
-        "at": "/?you=profile/email",
+        "at": "/profile/email",
         "title": "Email",
         "q": "Discard what you typed?",
         "focus": "Keep editing",
     }
-    assert out["kept"]["at"] == "/?you=profile/email"
+    assert out["kept"]["at"] == "/profile/email"
     assert out["kept"]["discarded"] == 0
-    assert out["discarded"] == {"at": "/?you=profile", "title": "Profile", "discarded": 1}
+    assert out["discarded"] == {"at": "/profile", "title": "Profile", "discarded": 1}
 
 
 def test_every_way_out_of_a_dirty_view_asks_first_and_moves_nothing() -> None:
     out = _run("everyWayOut")
     for way in ("close", "veil", "escape", "up", "step", "link", "pull", "back"):
-        assert out[way] == [True, "/?you=profile/email"], way
+        assert out[way] == [True, "/profile/email"], way
     assert out["unload"] == [True, ""]
     assert out["clean"] is False
     assert out["assigned"] == []
@@ -64,9 +64,9 @@ def test_opening_focuses_the_panel_holds_the_page_and_tab_wraps_inside_it() -> N
 
 def test_an_old_settings_link_opens_its_section_and_closing_gives_the_focus_back() -> None:
     out = _run("focusReturns")
-    assert out["opened"] == ["/?you=settings/general", "Settings", ["/settings?pane=1"]]
+    assert out["opened"] == ["/settings/general", "Settings", ["/settings?pane=1"]]
     # Escape on a section of a narrow pane goes back to the list first
-    assert out["list"] == ["/?you=settings", "Settings"]
+    assert out["list"] == ["/settings", "Settings"]
     assert out["fromLink"] == ["/", "open-settings"]
     # opened by its address, the pane gives the focus to the profile button
     assert out["deep"] == ["/", "btn"]
@@ -74,27 +74,27 @@ def test_an_old_settings_link_opens_its_section_and_closing_gives_the_focus_back
 
 def test_old_hashes_become_the_panes_places_and_unknown_places_are_profile() -> None:
     assert _run("oldHashes") == {
-        "section": "/?you=settings/libraries",
-        "card": "/?you=settings/integrations/openai",
-        "plex": "/?you=profile/plex",
-        "unknown": "/?you=profile&h=q%3Dx",
-        "history": "/?you=history&h=action%3Dplays",
-        "viewer": "/?q=dune",
+        "section": "/settings/libraries",
+        "card": "/settings/integrations/openai",
+        "plex": "/profile/plex",
+        "unknown": "/profile",
+        "history": "/history?action=plays",
+        "viewer": "/search?q=dune",
     }
 
 
 def test_a_redirect_to_login_is_followed_with_the_pane_as_next_and_its_hash_kept() -> None:
     assert _run("loginRedirect") == {
-        "plain": ["/login?out=expired&next=%2F%3Fyou%3Dsettings%2Flibraries"],
+        "plain": ["/login?out=expired&next=%2Fsettings%2Flibraries"],
         "hash": [
-            "/login?out=expired&next=%2F%3Fyou%3Dsettings%2Flibraries%26h%3Dq%253Dx#title=movie-1"
+            "/login?out=expired&next=%2Fmovie%2F1%3Fyou%3Dsettings%252Flibraries%26h%3Dq%253Dx"
         ],
     }
 
 
 def test_a_group_that_did_not_load_says_so_shows_profile_and_is_asked_for_again() -> None:
     out = _run("didNotLoad")
-    assert out["first"] == ["/?you=profile", "Profile", ["That did not load. Try again."]]
+    assert out["first"] == ["/profile", "Profile", ["That did not load. Try again."]]
     assert out["tries"] == 2
 
 
@@ -127,8 +127,8 @@ def test_with_reduced_motion_the_pane_is_put_away_after_its_fast_fade() -> None:
 
 def test_history_s_filters_go_in_h_with_only_its_own_keys() -> None:
     out = _run("historyAddress")
-    assert out["pushed"] == ["/?you=history&h=q%3Ddune%2B2%26action%3Dplays", 3, "dune 2"]
-    assert out["replaced"] == ["/?you=history&h=page%3D2", 3]
+    assert out["pushed"] == ["/history?q=dune+2&action=plays", 3, "dune 2"]
+    assert out["replaced"] == ["/history?page=2", 3]
 
 
 def test_a_form_no_script_took_is_kept_from_posting_to_watch() -> None:
@@ -145,7 +145,7 @@ def test_a_place_without_a_view_of_its_own_shows_the_nearest_and_says_where_it_i
 
 
 def test_the_pane_opened_over_a_title_closes_it() -> None:
-    assert _run("overATitle") == "/?you=profile"
+    assert _run("overATitle") == "/profile"
 
 
 def test_a_narrow_pane_titles_an_open_settings_section_by_its_own_name_and_follows_the_width() -> (
@@ -163,20 +163,20 @@ def test_a_drag_from_the_panel_that_ends_on_the_veil_keeps_the_pane_and_a_press_
     None
 ):
     out = _run("veilDrag")
-    assert out["dragged"] == [True, "/?you=profile"]
+    assert out["dragged"] == [True, "/profile"]
     assert out["pressed"] == [False, "/"]
 
 
 def test_with_nothing_unsaved_up_and_the_close_button_still_work() -> None:
     out = _run("stillCloses")
     assert out["ups"] == [False, False]
-    assert out["upped"] == ["/?you=profile", "Profile", False]
+    assert out["upped"] == ["/profile", "Profile", False]
     assert out["closed"] == ["/", False, False, False]
 
 
 def test_forward_to_a_group_still_loading_shows_it_once_when_it_comes() -> None:
     out = _run("forwardWhileLoading")
-    assert out["waiting"] == ["/?you=history", True, True]
+    assert out["waiting"] == ["/history", True, True]
     assert out["came"] == ["History", False]
     assert out["told"] == ["hidden history history", "shown history history"]
     assert out["fetched"] == ["/history?pane=1"]
@@ -249,7 +249,7 @@ def test_a_pull_down_on_the_content_at_its_top_closes_the_sheet_and_a_scroll_doe
     assert out["top"]["at"] == "/"
     for way in ("scrolled", "up", "side", "inner", "innerStart"):
         assert out[way]["kept"] == [False] * len(out[way]["kept"]), way
-        assert out[way]["at"] == "/?you=profile", way
+        assert out[way]["at"] == "/profile", way
 
 
 def test_a_sheet_pulled_up_gives_less_the_further_it_is_pulled_never_past_36px_and_comes_back() -> (
@@ -262,7 +262,7 @@ def test_a_sheet_pulled_up_gives_less_the_further_it_is_pulled_never_past_36px_a
     # pulled 10, 100, 300 then 3000 px: each further pixel gives less than the last
     assert (gave[1] - gave[0]) / 90 > (gave[2] - gave[1]) / 200 > (gave[3] - gave[2]) / 2700
     assert gave[3] <= 36 and gave[3] > 30
-    assert out["after"] == ["", "/?you=profile"]
+    assert out["after"] == ["", "/profile"]
 
 
 def test_a_step_moves_the_old_title_out_and_the_new_in_and_with_reduced_motion_only_fades() -> None:
@@ -330,7 +330,7 @@ def test_stepping_between_a_narrow_and_a_wide_view_moves_the_panel_s_edge_and_ne
     assert into["hub"] == [["translateX(0px)", "translateX(-440px)"]]
     assert into["title"] == [["330px", "110px"]] and into["old"] == [["330px", "110px"]]
     assert into["after"] == [False, 0]
-    assert full["at"] == "/?you=history&h=action%3Dplays"
+    assert full["at"] == "/history?action=plays"
 
 
 def test_settings_opens_wider_than_history_and_the_edge_moves_all_the_way_from_the_hub() -> None:
@@ -391,10 +391,10 @@ def test_with_reduced_motion_a_back_that_fades_out_stays_at_its_start_and_one_th
 
 def test_a_profile_view_a_step_below_another_goes_back_to_that_one() -> None:
     out = _run("nestedProfile")
-    assert out["deep"] == ["/?you=profile/subtitles/language", "Subtitle language", False]
-    assert out["escaped"] == ["/?you=profile/subtitles", "Subtitles"]
-    assert out["upped"] == ["/?you=profile/subtitles", "Subtitles"]
-    assert out["hub"] == ["/?you=profile", "Profile", True]
+    assert out["deep"] == ["/profile/subtitles/language", "Subtitle language", False]
+    assert out["escaped"] == ["/profile/subtitles", "Subtitles"]
+    assert out["upped"] == ["/profile/subtitles", "Subtitles"]
+    assert out["hub"] == ["/profile", "Profile", True]
 
 
 def test_the_page_is_marked_while_a_view_with_a_saving_foot_shows_and_not_after() -> None:

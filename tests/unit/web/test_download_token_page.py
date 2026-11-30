@@ -887,7 +887,7 @@ class TestDownloadPagePeople:
         assert f'<span class="ttl__credit-label">{credit}</span><span>L. M.</span>' in page
 
 
-def _template_page(**item) -> str:
+def _template_page(watch_href: str = "/", **item) -> str:
     from pathlib import Path
 
     import jinja2
@@ -895,7 +895,9 @@ def _template_page(**item) -> str:
     templates = Path(__file__).parents[3] / "src" / "mediaman" / "web" / "templates"
     env = jinja2.Environment(loader=jinja2.FileSystemLoader(templates), autoescape=True)
     item = {"title": "Dune", "media_type": "movie", "tmdb_id": 42, **item}
-    return env.get_template("download.html").render(state="confirm", item=item)
+    return env.get_template("download.html").render(
+        state="confirm", item=item, watch_href=watch_href
+    )
 
 
 def _previews(page: str) -> dict[str, str]:
@@ -990,30 +992,24 @@ class TestLinkPreview:
 
 class TestWatchLink:
     @pytest.mark.parametrize(
-        ("item", "href"),
+        ("kind", "tmdb_id", "item", "href"),
         [
-            ({}, "/#title=tmdb-movie-42"),
-            ({"media_type": "tv"}, "/#title=tmdb-tv-42"),
-            ({"tmdb_id": None}, "/"),
-            ({"tmdb_id": "//evil.example"}, "/"),
+            ("movie", 42, {"title": "Dune", "year": 2021}, "/movie/dune-2021-tmdb42"),
+            ("tv", 42, {"title": "Dune"}, "/show/dune-tmdb42"),
+            ("movie", None, {"title": "Dune"}, "/"),
         ],
     )
-    def test_it_opens_the_title_itself_on_this_site(self, item, href):
-        page = _template_page(download_state="in_library", **item)
-
-        assert f'<a class="btn btn--lg watch-btn--play" href="{href}">' in page
-        assert "evil" not in page.split("page-bootstrap")[0]
-
-    def test_its_title_is_one_watch_opens(self):
+    def test_it_opens_the_title_itself_on_this_site(self, kind, tmdb_id, item, href):
         from mediaman.web.auth.return_path import safe_return_path
-        from mediaman.web.routes.watch.catalog_api import REF_RE
+        from mediaman.web.routes.download.confirm import _watch_href
 
-        href = re.search(
-            r'watch-btn--play" href="([^"]+)"', _template_page(download_state="in_library")
-        )
-        assert href is not None
-        path, _, ref = href[1].partition("#title=")
-        assert REF_RE.fullmatch(ref) and safe_return_path(path) == "/"
+        assert _watch_href(item, kind, tmdb_id) == href
+        assert safe_return_path(href) == href
+
+    def test_the_page_links_to_it(self):
+        page = _template_page(download_state="in_library", watch_href="/movie/dune-tmdb42")
+
+        assert '<a class="btn btn--lg watch-btn--play" href="/movie/dune-tmdb42">' in page
 
 
 class TestDownloadPageCast:

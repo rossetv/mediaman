@@ -281,7 +281,7 @@ def test_a_swap_leaves_the_page_where_the_person_had_it() -> None:
 def test_a_deep_linked_pane_gets_the_page_under_it_so_back_closes_it_and_stays() -> None:
     out = _run("paneDeepLinked")
     assert out["opened"] == ["open pane settings start"]
-    assert out["entries"] == ["/?x=1", "/?you=settings&x=1"]
+    assert out["entries"] == ["/?x=1", "/settings?x=1"]
     assert out["back"] == ["/?x=1", ["leave null", "close pane pop"]]
     # a reload of the pane's own entry puts nothing more under it
     assert (out["reloaded"], out["still"]) == (1, ["open pane profile start"])
@@ -289,9 +289,9 @@ def test_a_deep_linked_pane_gets_the_page_under_it_so_back_closes_it_and_stays()
 
 def test_back_while_the_pane_holds_it_is_taken_back_and_made_again_only_when_let_go() -> None:
     out = _run("paneHoldsBack")
-    assert out["asked"] == ["/?you=settings", ["leave profile"], "go 1"]
-    assert out["kept"] == ["/?you=settings", []]
-    assert out["twice"] == ["/?you=settings", ["leave null"]]
+    assert out["asked"] == ["/settings", ["leave profile"], "go 1"]
+    assert out["kept"] == ["/settings", []]
+    assert out["twice"] == ["/settings", ["leave null"]]
     assert out["let"] == ["/", ["close pane pop"], "go -2"]
 
 
@@ -308,4 +308,95 @@ def test_the_tab_names_what_is_open_and_goes_back_to_the_pages_own_title_when_it
         "Watch \u00b7 Mediaman",
         "Scheduled \u00b7 Mediaman",
         "Watch \u00b7 Mediaman",
+    ]
+
+
+def test_the_bar_names_a_title_as_the_servers_links_do() -> None:
+    vectors = json.loads((Path(__file__).parents[2] / "fixtures" / "title_paths.json").read_text())
+    out = _run("sharedVectors")
+    assert out["slugs"] == [slug for _, slug in vectors["slugs"]]
+    assert out["paths"] == [[v["path"], True] for v in vectors["paths"]]
+
+
+def test_each_kind_of_path_opens_what_its_old_address_did_and_stays_as_typed() -> None:
+    by_path = {at: (log, bar, inner) for at, log, bar, inner in _run("typedPaths")}
+    assert by_path["/movie/her-2013-1"] == (
+        ["open title movie-1 start"],
+        "/movie/her-2013-1",
+        "#title=movie-1",
+    )
+    assert by_path["/show/x-1/season-2"][2] == "#title=show-1&season=2"
+    assert by_path["/storage/deleted"][0] == ["open storage deleted start"]
+    assert by_path["/search?q=heat"][0] == ["open search heat start"]
+    assert by_path["/genre/action?type=movie"][0] == ["open explore action movie start"]
+    assert by_path["/person/12-jane-doe"] == (
+        ["open explore 12 start"],
+        "/person/12-jane-doe",
+        "?person=12",
+    )
+    assert by_path["/all/movies?sort=az"][0] == ["open grid movies az start"]
+    # a title over a grid keeps the grid under it
+    assert by_path["/movie/1?all=movies"][0] == [
+        "open grid movies start",
+        "open title movie-1 start",
+    ]
+    assert by_path["/show/nope"][0] == []
+    assert by_path["/person/9010-Silas-Thorne"][::2] == (
+        ["open explore 9010 start"],
+        "?person=9010",
+    )
+    assert by_path["/person/9010-%C3%A9"][::2] == (["open explore 9010 start"], "?person=9010")
+    assert by_path["/genre/Drama"][1:] == ("/genre/drama", "?genre=drama")
+
+
+def test_panes_and_pages_read_as_their_old_addresses_and_back_again() -> None:
+    assert _run("paneAndPagePaths") == [
+        ["/downloads", "/?dl=1", "/downloads"],
+        ["/library", "/?all=library", "/all/library"],
+        ["/history?user=4&page=2", "/?you=history&h=user%3D4%26page%3D2", "/history?user=4&page=2"],
+        [
+            "/settings/integrations/plex",
+            "/?you=settings%2Fintegrations%2Fplex",
+            "/settings/integrations/plex",
+        ],
+        ["/account", "/?you=profile", "/profile"],
+        ["/profile?h=x", "/?you=profile&h=x", "/profile"],
+    ]
+
+
+def test_an_old_link_opens_as_before_and_the_bar_then_shows_its_path() -> None:
+    assert _run("oldLinks") == [
+        [["open grid movies start", "open title movie-1 start"], "/movie/1?all=movies", 1],
+        [["open storage scheduled start"], "/storage/scheduled", 1],
+        [["open search heat start"], "/search?q=heat", 1],
+        [["open explore action movie start"], "/genre/action?type=movie", 1],
+        # a pane gets the page under it, as a deep link to it always did
+        [["open pane history start"], "/history?user=4", 2],
+    ]
+
+
+def test_a_wrong_name_opens_the_title_and_its_own_name_corrects_the_bar_in_place() -> None:
+    out = _run("wrongName")
+    assert out["opened"] == ["open title movie-77 start"]
+    assert (out["named"], out["other"]) == ("/movie/amelie-2001-77", "/movie/amelie-2001-77")
+    assert (out["entries"], out["calls"]) == (1, [])
+
+
+def test_any_name_opens_a_person_and_their_own_name_corrects_the_bar_in_place() -> None:
+    out = _run("wrongPersonName")
+    assert out["opened"] == ["open explore 9010 start"]
+    assert (out["named"], out["entries"]) == ("/person/9010-silas-thorne", 1)
+
+
+def test_what_opens_pushes_its_path_and_back_and_forward_follow_it() -> None:
+    out = _run("pushAndBackByPath")
+    assert out["pushed"] == ["push /all/movies", "push /movie/heat-1995-1?all=movies"]
+    assert out["back"] == ["/all/movies", ["close title pop"]]
+    assert out["forward"] == ["/movie/heat-1995-1?all=movies", ["open title movie-1 pop"]]
+
+
+def test_the_player_is_sent_back_to_the_path_without_a_panel_over_it() -> None:
+    assert _run("playFromPath") == [
+        "/watch/play/7?from=%2Fshow%2Fseverance-9",
+        "/watch/play/7?from=%2Fall%2Fmovies",
     ]

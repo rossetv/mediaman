@@ -27,7 +27,7 @@ function load(data, frames, still = true) {
     addEventListener: () => {},
     MM: { api: { get: (url) => Promise.resolve(replies[url]) } },
     MMWatch: {
-      address: { layer(def) { layers.push(def); }, push() {}, replace() {}, back() {}, retitle() {}, url: () => '/', top: () => 'explore' },
+      address: { layer(def) { layers.push(def); }, push() {}, replace() {}, back() {}, retitle() {}, url: () => '/', top: () => 'explore', location: () => ctx.location, name() {} },
     },
   };
   ctx.window = ctx;

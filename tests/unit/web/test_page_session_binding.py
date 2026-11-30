@@ -37,9 +37,8 @@ class TestPageSessionBinding:
             headers={"User-Agent": "Mozilla/5.0 Firefox"},
             follow_redirects=False,
         )
-        # Past the session check the old page is a redirect to Watch, not to /login.
-        assert resp.status_code == 302
-        assert resp.headers["location"] == "/?all=library"
+        # Past the session check the page is served, not a redirect to /login.
+        assert resp.status_code == 200
 
     def test_library_redirects_on_different_ua(self, app_factory, conn, templates_stub):
         """Stolen cookie replayed with a different UA → redirect to /login, which says why once."""

@@ -622,7 +622,7 @@
 
   /* The card that was opened takes the focus back, unless its title opens again over the page. */
   function focusOpened() {
-    if (!opened || /^#title=/.test(window.location.hash)) return;
+    if (!opened || /^#title=/.test((window.MMWatch.address ? window.MMWatch.address.location() : window.location).hash)) return;
     var active = document.activeElement;
     if (active && active !== document.body) return;
     var link = toArray(grid.querySelectorAll('.watch-card__link')).filter(function (a) {

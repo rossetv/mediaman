@@ -9,7 +9,6 @@ import contextlib
 import logging
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -22,6 +21,7 @@ from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.middleware import get_current_user, resolve_page_session
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import respond_err
+from mediaman.web.routes.watch.pages import watch_shell
 
 from ._enrichment import (
     _MAX_QUERY_LEN,
@@ -48,12 +48,12 @@ def _normalise_shelf(raw: Iterable[dict[str, object]], limit: int) -> list[dict[
 
 @router.get("/search")
 def search_page(request: Request, q: str = "") -> Response:
-    """Send the old search page to the Watch page, keeping a usable query."""
+    """The Watch page, searching for *q*."""
     resolved = resolve_page_session(request)
     if isinstance(resolved, RedirectResponse):
         return resolved
-    q = q.strip()[:_MAX_QUERY_LEN]
-    return RedirectResponse(f"/?{urlencode({'q': q})}" if q else "/", status_code=302)
+    username, conn = resolved
+    return watch_shell(request, username, conn, q=q.strip()[:_MAX_QUERY_LEN])
 
 
 @router.get("/api/search")

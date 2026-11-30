@@ -1511,6 +1511,17 @@ def test_back_steps_through_the_history_only_where_the_app_led_here(markup) -> N
     }
 
 
+def test_back_steps_back_to_a_title_path_but_not_to_a_pane(markup) -> None:
+    assert run(markup, "backFromPaths") == [
+        ["/movie/her-2013-412", 1],
+        ["/show/severance-9530", 1],
+        ["/show/severance-9530/season-2", 1],
+        ["/movie/dune-2021-tmdb438631", 1],
+        ["/profile", 0],
+        ["/storage/deleted", 0],
+    ]
+
+
 @pytest.mark.parametrize(
     ("back_href", "through"), [("/watch/show/77", 1), ("/watch/show/77?season=3", 0)]
 )

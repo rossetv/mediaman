@@ -151,16 +151,19 @@ function load(opts = {}) {
   const explored = [];
   const waited = []; // whether a title waited under each Explore page as it closed
   const winListeners = {};
-  const entries = (opts.before || []).concat({ state: opts.state || null, search: '', hash: loc.hash });
+  const entries = (opts.before || []).concat({ state: opts.state || null, pathname: '/', search: '', hash: loc.hash });
   let at = entries.length - 1;
 
   function setUrl(url) {
-    const u = new URL(url, loc.origin);
+    const u = new URL(url, loc.origin + loc.pathname + loc.search + loc.hash);
+    loc.pathname = u.pathname;
     loc.search = u.search;
     loc.hash = u.hash;
   }
   const url = () => loc.pathname + loc.search + loc.hash;
-  const entry = (state) => ({ state, search: loc.search, hash: loc.hash });
+  // The address as the layers read it: the bar shows it as a path (watch/address.js, tested on its own).
+  const read = (to) => (ctx.MMWatch && ctx.MMWatch.address ? ctx.MMWatch.address.plain(to) : to);
+  const entry = (state) => ({ state, pathname: loc.pathname, search: loc.search, hash: loc.hash });
 
   const card = (ref, title) => ['article', { class: 'watch-card', 'data-keep-id': '' },
     ['a', { class: 'watch-card__link', href: '/watch/movie/1', 'data-title-ref': ref },
@@ -212,9 +215,9 @@ function load(opts = {}) {
     location: loc,
     history: {
       state: opts.state || null,
-      pushState(state, _t, to) { history.push(['push', to]); this.state = state; setUrl(to); entries.splice(++at); entries[at] = entry(state); },
+      pushState(state, _t, to) { history.push(['push', read(to)]); this.state = state; setUrl(to); entries.splice(++at); entries[at] = entry(state); },
       replaceState(state, _t, to) {
-        if (to !== undefined && to !== url()) { history.push(['replace', to]); setUrl(to); }
+        if (to !== undefined && to !== url()) { history.push(['replace', read(to)]); setUrl(to); }
         this.state = state;
         entries[at] = entry(state);
       },
@@ -223,6 +226,7 @@ function load(opts = {}) {
         history.push(['go', by]);
         at += by;
         this.state = entries[at].state;
+        loc.pathname = entries[at].pathname || '/';
         loc.search = entries[at].search;
         loc.hash = entries[at].hash;
         (winListeners.popstate || []).slice().forEach((fn) => fn({}));
@@ -298,7 +302,7 @@ function load(opts = {}) {
   const fireWindow = (type) => (winListeners[type] || []).slice().forEach((fn) => fn({}));
   const popstate = () => (winListeners.popstate || []).forEach((fn) => fn({}));
   const message = (e) => (winListeners.message || []).forEach((fn) => fn(e));
-  return { answers, message, ctx, doc, toasts, timers, gets, aheads, posts, events, history, entries, explored, waited, loc, routes, clock, run, ttl, q, text, tick, key, popstate, fireWindow };
+  return { answers, message, ctx, doc, toasts, timers, gets, aheads, posts, events, history, entries, explored, waited, get loc() { return ctx.MMWatch.address.location(); }, routes, clock, run, ttl, q, text, tick, key, popstate, fireWindow };
 }
 
 function primary(p) {

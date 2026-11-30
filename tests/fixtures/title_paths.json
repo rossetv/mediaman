@@ -1,0 +1,24 @@
+{
+  "slugs": [
+    ["Severance", "severance"],
+    ["Amélie", "amelie"],
+    ["Love, Death & Robots", "love-death-robots"],
+    ["M3GAN 2.0", "m3gan-2-0"],
+    ["  --The Office (US)--  ", "the-office-us"],
+    ["Straße", "stra-e"],
+    ["千と千尋の神隠し", ""],
+    ["", ""],
+    ["Pokémon: The First Movie — Mewtwo Strikes Back, The Complete Edition", "pokemon-the-first-movie-mewtwo-strikes-back-the-complete-edi"]
+  ],
+  "paths": [
+    {"ref": "show-9530", "title": "Severance", "path": "/show/severance-9530"},
+    {"ref": "show-9530", "title": "Severance", "season": 2, "path": "/show/severance-9530/season-2"},
+    {"ref": "movie-412", "title": "Her", "year": 2013, "path": "/movie/her-2013-412"},
+    {"ref": "movie-412", "title": "Her", "path": "/movie/her-412"},
+    {"ref": "show-9530", "title": "", "path": "/show/9530"},
+    {"ref": "tmdb-movie-438631", "title": "Dune", "year": 2021, "path": "/movie/dune-2021-tmdb438631"},
+    {"ref": "tmdb-tv-95396", "title": "Severance", "path": "/show/severance-tmdb95396"},
+    {"ref": "rec-7", "title": "Arrival", "year": 2016, "kind": "movie", "path": "/movie/arrival-2016-rec7"},
+    {"ref": "pick-12", "title": "Dark", "kind": "tv", "path": "/show/dark-pick12"}
+  ]
+}
