@@ -185,6 +185,8 @@ class PlexShow:
     library_section_id: str
     thumb: str | None
     seasons: list[PlexSeason]
+    # The last season's episodes, read for the year it last aired; None without a season.
+    last_episodes: list[PlexEpisode] | None = None
 
 
 @dataclass(frozen=True)
@@ -355,6 +357,11 @@ def _chapters(node: Element, duration_s: int) -> tuple[PlexChapter, ...]:
     return tuple(sorted(found, key=lambda c: (c.start_s, c.end_s))[:_MAX_CHAPTERS])
 
 
+def _episodes(container: Element, nodes: list[Element]) -> list[PlexEpisode]:
+    episodes = [_episode(n, container) for n in nodes if n.get("type") == "episode"]
+    return sorted(episodes, key=lambda e: e.index)
+
+
 def _episode(node: Element, container: Element) -> PlexEpisode:
     return PlexEpisode(
         rating_key=node.get("ratingKey", ""),
@@ -513,7 +520,7 @@ class PlexWatch:
         seasons = self._seasons(show_key)
         genre = node.find("Genre")
         year_first = _int(node.get("year"))
-        year_last = self._last_aired_year(seasons[-1]) if seasons else None
+        year_last, last_episodes = self._last_season(seasons[-1]) if seasons else (None, None)
         if year_last is not None and year_first is not None:
             year_last = max(year_last, year_first)
         return PlexShow(
@@ -526,23 +533,27 @@ class PlexWatch:
             library_section_id=node.get("librarySectionID", container.get("librarySectionID", "")),
             thumb=node.get("thumb"),
             seasons=seasons,
+            last_episodes=last_episodes,
         )
 
-    def _last_aired_year(self, season: PlexSeason) -> int | None:
-        _, nodes = self._children(season.rating_key)
+    def _last_season(self, season: PlexSeason) -> tuple[int | None, list[PlexEpisode]]:
+        """The year the season last aired, and its episodes as ``get_season_episodes``."""
+        container, nodes = self._children(season.rating_key)
         years = [
             y for n in nodes if (y := _int((n.get("originallyAvailableAt") or "")[:4])) is not None
         ]
-        return max(years) if years else None
+        return (max(years) if years else None), _episodes(container, nodes)
 
     def get_season_episodes(self, season_key: str) -> list[PlexEpisode]:
-        container, nodes = self._children(season_key)
-        episodes = [_episode(n, container) for n in nodes if n.get("type") == "episode"]
-        return sorted(episodes, key=lambda e: e.index)
+        return _episodes(*self._children(season_key))
 
-    def next_episode(self, episode_rating_key: str) -> PlexEpisode | None:
-        """The episode after this one, crossing into the next season; None after the last."""
-        current = self.get_item(episode_rating_key)
+    def next_episode(
+        self, episode_rating_key: str, current: PlexItem | None = None
+    ) -> PlexEpisode | None:
+        """The episode after this one, crossing into the next season; None after the last.
+        *current*: the episode as already read, so that it is not read again."""
+        if current is None or current.rating_key != episode_rating_key:
+            current = self.get_item(episode_rating_key)
         if (
             current.type != "episode"
             or not current.parent_rating_key
