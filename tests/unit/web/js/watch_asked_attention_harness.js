@@ -10,7 +10,15 @@ const mod = { exports: {} };
 new Function('require', 'module', '__dirname', source)(require, mod, __dirname);
 const { load, item, settle } = mod.exports;
 
+const lineOf = (t) => t.doc.querySelectorAll('.asked-state').map((s) => [s.querySelector('.asked-state__text').textContent, s.querySelector('use').getAttribute('href')]);
+
 const scenarios = {
+  // All of it in and the import all that is left: its line says Importing, as its poster's badge does.
+  async importing() {
+    const t = load({ items: [item(1, 'downloading', { download_state: 'downloading', download_pct: 100 })] });
+    await settle();
+    return lineOf(t);
+  },
   // Its line says it needs attention, with the warning icon; one still coming in says Downloading.
   async needsAttention() {
     const t = load({ items: [item(1, 'downloading', { download_state: 'needs_attention' }), item(2, 'downloading', { download_state: 'downloading', download_pct: 40 })] });
