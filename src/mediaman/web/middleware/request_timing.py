@@ -1,8 +1,8 @@
 """Log how long each request took: one line of method, path, status and milliseconds.
 
 Pure ASGI. The time runs until the app returns, so a streamed answer counts in full.
-Only the path is logged, never the query, and a credential in the path is masked as
-in uvicorn's access log.
+Only the path is logged, never the query, encoded again so that no line break in it can
+start a line of its own, and a credential in it is masked as in uvicorn's access log.
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import re
 from time import perf_counter
+from urllib.parse import quote
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -52,7 +53,8 @@ class RequestTimingMiddleware:
             await self.app(scope, receive, send_noting_status)
         finally:
             seconds = perf_counter() - start
-            path = scope["path"]
+            # The decoded path, as routed, so that an encoded spelling of a credential is masked.
+            path = quote(scope["path"], safe="/:@!$&'()*+,;=~")
             routine = seconds < _SLOW_SECONDS and _ROUTINE_PATH_RE.fullmatch(path)
             logger.log(
                 logging.DEBUG if routine else logging.INFO,
