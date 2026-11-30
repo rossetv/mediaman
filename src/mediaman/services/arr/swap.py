@@ -335,12 +335,14 @@ def shown(conn: sqlite3.Connection, swap: Swap) -> Swap:
     return _ahead(swap, _others(conn, swap)) or swap
 
 
-def _stop(conn: sqlite3.Connection, swap: Swap) -> Swap | None:
+def _stop(conn: sqlite3.Connection, client: ArrClient | None, swap: Swap) -> Swap | None:
     """Where the swaps sharing the file stop this one now: done where one of them replaced the
     file since this one was pressed, at the limit once the file has had the most replacements,
-    and held where it is behind one pressed before it that is not over; None where it goes on."""
+    and held where it is behind one pressed before it that is not over; None where it goes on.
+    A swap stopped done or at the limit has its copy taken off the queue."""
     others = _others(conn, swap)
     if any(o.step == "done" and o.updated_at > swap.pressed_at for o in others):
+        _drop_download(client, swap)
         # The file was replaced: the old one is not put back beside it.
         _let_go(swap.safety_link)
         return _save(
@@ -355,7 +357,17 @@ def _stop(conn: sqlite3.Connection, swap: Swap) -> Swap | None:
             sent=None,
         )
     if swap.done_count + sum(o.done_count for o in others) >= MOST_REPLACEMENTS:
-        return _save(conn, swap, step="limit", reason=_SAYS["limit"], **_hand_back(conn, swap))
+        _drop_download(client, swap)
+        return _save(
+            conn,
+            swap,
+            step="limit",
+            reason=_SAYS["limit"],
+            release=None,
+            download_id=None,
+            command_id=None,
+            **_hand_back(conn, swap),
+        )
     return swap if _ahead(swap, others) is not None else None
 
 
@@ -660,7 +672,7 @@ def _look(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: s
                 episode_ids=file.episode_ids or swap.episode_ids,
             )
         # The episodes of the file are known now: a swap of another of them may share it.
-        if (stopped := _stop(conn, swap)) is not None:
+        if (stopped := _stop(conn, client, swap)) is not None:
             return stopped
         chosen = _choose(client, swap, file)
         title_folder = _title_folder(client, swap) if chosen is not None else None
@@ -721,8 +733,7 @@ def _ended(
     copy is in place. The title has a file, or none to put back: the link is let go. A copy
     grabbed is taken off the service's queue, so that it does not put it in."""
     _let_go(swap.safety_link)
-    if swap.download_id or swap.release:
-        _drop_download(client, swap)
+    _drop_download(client, swap)
     return _save(
         conn,
         swap,
@@ -736,9 +747,12 @@ def _ended(
     )
 
 
-def _drop_download(client: ArrClient, swap: Swap) -> None:
-    """Take the swap's download off the service's queue, and its release with it: by its id,
-    else by its release's name, never as the title's one download, which may be another's."""
+def _drop_download(client: ArrClient | None, swap: Swap) -> None:
+    """Take the swap's download, if it grabbed one, off the service's queue, and its release with
+    it: by its id, else by its release's name, never as the title's one download, which may be
+    another's."""
+    if client is None or not (swap.download_id or swap.release):
+        return
     try:
         queue = client.get_queue()
         entry = (
@@ -1172,7 +1186,7 @@ def _replace(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key
             _let_go(swap.safety_link)
             return _retry(conn, swap, _NO_ROOM, safety_link=None)
         return _retry(conn, swap, _NO_ROOM)
-    if (stopped := _stop(conn, swap)) is not None:
+    if (stopped := _stop(conn, client, swap)) is not None:
         return stopped
     link = _keep_safe(conn, swap, file, title_folder)
     swap = _save(
@@ -1326,9 +1340,9 @@ def run(conn: sqlite3.Connection, secret_key: str, rating_key: str, *, follow: b
     over = swap.step in ("done", "limit", "not_in_arr")
     if over and not swap.mark_pending:
         return
-    if not over and _stop(conn, swap) is not None:
-        return
     client = _client(conn, secret_key, swap.service)
+    if not over and _stop(conn, client, swap) is not None:
+        return
     if client is None:
         if not over:
             _save(

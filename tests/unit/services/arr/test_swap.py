@@ -610,6 +610,37 @@ def test_a_film_that_reached_the_limit_while_its_copy_came_down_is_not_replaced(
     assert radarr.old.exists()
 
 
+def _replaced_since_the_press(conn, key="402"):
+    conn.execute(
+        "UPDATE title_swaps SET step = 'done', done_count = 1, updated_at = '2999-01-01'"
+        " WHERE rating_key = ?",
+        (key,),
+    )
+
+
+@pytest.mark.parametrize(
+    "stopped", [_replaced_twice_long_ago, _replaced_since_the_press], ids=["limit", "replaced"]
+)
+def test_a_swap_stopped_by_another_of_its_film_takes_its_copy_off_the_queue(
+    conn, radarr, stopped
+):
+    _press(conn)
+    _press(conn, "402")
+    queue = radarr.get_queue
+
+    def meanwhile():
+        stopped(conn)
+        return queue()
+
+    radarr.get_queue = meanwhile
+
+    swap.run(conn, "secret", "401")
+
+    assert any(d[:2] == ("remove", 7) for d in radarr.done) and radarr.queue == []
+    assert radarr.old.exists()
+    assert os.listdir(radarr.folder.parent / swap.SAFETY_FOLDER) == []
+
+
 def test_a_dolby_vision_swap_marks_the_title_to_refuse_dolby_vision(conn, radarr):
     _swapped(conn)
 
