@@ -1263,14 +1263,16 @@ def test_a_stop_of_mediaman_keeps_the_place_of_what_plays(tv, home, amy, conn):
 def test_a_place_that_cannot_be_saved_in_time_does_not_hold_a_stop(tv, home, amy, monkeypatch):
     _play(amy, home)
     tv.poll("playing", 70)
-    told, waited = threading.Event(), []
+    entered, told, waited = threading.Event(), threading.Event(), []
 
     def hangs(*args):
+        entered.set()
         waited.append(told.wait(10))
 
     monkeypatch.setattr(tv_routes, "_save", hangs)
     tv_routes.save_places(budget=0.01)
-    assert waited == []
+    # Back before the save it began has ended, however slowly that thread came to it.
+    assert entered.wait(10) and waited == []
     told.set()
 
 
