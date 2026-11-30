@@ -294,7 +294,7 @@ def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
             " episode_ids = excluded.episode_ids, height = excluded.height,"
             " dolby_vision = excluded.dolby_vision, step = excluded.step,"
             " reason = excluded.reason, release = NULL, download_id = NULL, grabbed_at = NULL,"
-            " old_file_id = NULL, old_path = NULL, safety_link = NULL, command_id = NULL,"
+            " old_file_id = NULL, old_path = NULL, command_id = NULL,"
             " pressed_at = excluded.pressed_at, updated_at = excluded.updated_at",
             (
                 asked.rating_key,
@@ -834,7 +834,6 @@ def _settle(
         logger.warning("swap: %s could not be read after the import", service, exc_info=True)
         return swap
     if file is not None and file.id != swap.old_file_id:
-        _let_go(swap.safety_link)
         return _finish(conn, client, swap, secret_key, file)
     if file is None and swap.old_file_id is not None:
         if not _put_back(conn, swap.safety_link, swap.old_path):
@@ -891,6 +890,7 @@ def _finish(
 ) -> Swap:
     """The new file is in: the title is marked where its Dolby Vision could not play, Plex scans
     its folder and the replacement is counted."""
+    _let_go(swap.safety_link)
     if swap.dolby_vision:
         try:
             _refuse_dolby_vision(client, swap)
@@ -980,9 +980,63 @@ def _work(secret_key: str, rating_key: str) -> None:
             _running.discard(rating_key)
 
 
+def _safety_folders(roots: list[str]) -> list[str]:
+    """The safety folders in each of *roots* and in the folders just below it, where a library's
+    root is."""
+    found: list[str] = []
+    for root in roots:
+        try:
+            with os.scandir(root) as entries:
+                below = [e.path for e in entries if e.is_dir(follow_symlinks=False)]
+        except OSError:
+            continue
+        for folder in (root, *below):
+            here = os.path.join(folder, SAFETY_FOLDER)
+            if os.path.isdir(here) and not os.path.islink(here):
+                found.append(here)
+    return found
+
+
+def _let_go_of_spare_links(conn: sqlite3.Connection) -> None:
+    """Remove the safety links no swap holds, as a restart between making one and noting it
+    leaves. Only a hard link whose file has another name too, the old file itself or the one
+    the service moved it to, is removed: one that is its file's only name is left, and logged,
+    for a person to look at."""
+    roots = _delete_roots(conn)
+    held = {
+        os.path.realpath(row["safety_link"])
+        for row in conn.execute(
+            "SELECT safety_link FROM title_swaps WHERE safety_link IS NOT NULL"
+        ).fetchall()
+    }
+    for folder in _safety_folders(roots):
+        try:
+            with os.scandir(folder) as entries:
+                spare = [
+                    e
+                    for e in entries
+                    if e.is_file(follow_symlinks=False) and os.path.realpath(e.path) not in held
+                ]
+            for entry in spare:
+                if entry.stat(follow_symlinks=False).st_nlink < 2:
+                    logger.warning(
+                        "swap: %s is held by no swap and is the only copy of its file; it is left"
+                        " for a person to look at",
+                        entry.path,
+                    )
+                elif path_within_delete_roots(entry.path, roots):
+                    _let_go(entry.path)
+        except OSError:
+            logger.warning("swap: the safety folder %s could not be read", folder, exc_info=True)
+
+
 def look_again(conn: sqlite3.Connection, secret_key: str) -> None:
     """The daily look: carry on each swap that found no copy or could not finish, under the
-    press already given, and each one under way that nothing carries on since a restart."""
+    press already given, and each one under way that nothing carries on since a restart. The
+    safety links no swap holds are removed first, while no swap runs that may be making one."""
+    with _running_lock:
+        if not _running:
+            _let_go_of_spare_links(conn)
     rows = conn.execute(
         "SELECT rating_key FROM title_swaps WHERE step IN (?, ?, ?, ?, ?)", (*AGAIN, *UNDER_WAY)
     ).fetchall()
