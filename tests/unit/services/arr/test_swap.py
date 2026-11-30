@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -717,6 +718,39 @@ def test_the_old_copy_is_not_said_to_be_there_once_radarr_took_it_away(conn, rad
 
 
 # ── What the daily look leaves alone ──
+
+
+def test_the_daily_look_carries_swaps_on_one_at_a_time_in_its_own_thread(conn, monkeypatch):
+    _press(conn, "401")
+    _press(conn, "402", arr_id=56)
+    ran = []
+    monkeypatch.setattr(
+        swap,
+        "run",
+        lambda conn, secret, key: ran.append((key, threading.current_thread(), set(swap._running))),
+    )
+
+    swap.look_again(conn, "secret")
+
+    here = threading.current_thread()
+    assert sorted(ran, key=lambda r: r[0]) == [("401", here, {"401"}), ("402", here, {"402"})]
+
+
+def test_a_release_radarr_refused_is_not_picked_again(conn, radarr):
+    grab = radarr.grab_release
+
+    def refuse(guid, indexer_id):
+        radarr.done.append(("grab", guid))
+        raise SafeHTTPError(400, "rejected", "http://radarr.test/api/v3/release")
+
+    radarr.grab_release = refuse
+    assert _swapped(conn).step == "retry"
+    radarr.grab_release = grab
+
+    swap.run(conn, "secret", "401")
+
+    assert [d for d in radarr.done if d[0] == "grab"] == [("grab", "hdr")]
+    assert swap.load(conn, "401").step == "waiting"
 
 
 class FakeSonarr:
