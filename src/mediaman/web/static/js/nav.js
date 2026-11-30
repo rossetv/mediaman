@@ -519,11 +519,17 @@
     var words = '';
     if (kind === 'ready') words = moment.title + ' is ready to watch';
     else if (kind === 'dl') {
-      var what = going.length === 1 ? going[0].title : going.length + ' of yours';
+      // One Radarr or Sonarr will not import is said apart from the rest.
+      var stuck = going.filter(function (item) { return item.state === 'needs_attention'; });
+      var rest = going.filter(function (item) { return item.state !== 'needs_attention'; });
+      var what = rest.length === 1 ? rest[0].title : rest.length + ' of yours';
       // All in and only the import left, for every one the chip names.
-      var importing = going.every(function (item) { return window.MM.downloading.importing(item.state, item.percent); });
-      words = importing ? 'Importing ' + what
+      var importing = rest.every(function (item) { return window.MM.downloading.importing(item.state, item.percent); });
+      words = !rest.length ? '' : importing ? 'Importing ' + what
         : active.length ? 'Downloading ' + what + ', ' + percent + '%' : 'Waiting to download ' + what;
+      if (stuck.length) {
+        words += (words ? '; ' : '') + (stuck.length === 1 ? stuck[0].title + ' needs attention' : stuck.length + ' of yours need attention');
+      }
       if (looking.length) words += '; still searching for ' + looking.length;
     } else if (kind === 'look') words = 'Searching for ' + (looking.length === 1 ? looking[0].title : looking.length + ' of yours') + ', no copy found yet';
     ['ready', 'dl', 'look'].forEach(function (k) { chip.classList.toggle('is-' + k, kind === k); });
