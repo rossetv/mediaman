@@ -270,16 +270,18 @@ _SHARED_GATEWAY_WARNING = (
     "own address reaches it."
 )
 _SHARED_NETWORK_WARNING = (
-    "Every client so far has reached mediaman from %s, the base address of a Docker "
-    "network it is on, not a device's own address, so they all share one address and "
-    "one set of rate limits: one person's failed sign-ins lock everyone out. Run the "
-    "container with host networking so each client's own address reaches mediaman."
+    "Every client so far has reached mediaman from %s, the base address of a network "
+    "it is on (such as a Docker bridge), not a device's own address, so they all share "
+    "one address and one set of rate limits: one person's failed sign-ins lock everyone "
+    "out. If mediaman runs in a container, run it with host networking so each client's "
+    "own address reaches mediaman."
 )
 _SHARED_NETWORKS_WARNING = (
-    "Every client so far has reached mediaman from %s, the base addresses of Docker "
-    "networks it is on, not devices' own addresses, so they all share those addresses "
-    "and their rate limits: one person's failed sign-ins lock everyone out. Run the "
-    "container with host networking so each client's own address reaches mediaman."
+    "Every client so far has reached mediaman from %s, the base addresses of networks "
+    "it is on (such as Docker bridges), not devices' own addresses, so they all share "
+    "those addresses and their rate limits: one person's failed sign-ins lock everyone "
+    "out. If mediaman runs in a container, run it with host networking so each client's "
+    "own address reaches mediaman."
 )
 _UNLISTED_PROXY_WARNING = (
     "Every client so far has reached mediaman from %s, which sends X-Forwarded-For "
