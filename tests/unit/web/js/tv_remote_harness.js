@@ -118,7 +118,7 @@ async function page(opts = {}) {
     }
     if (api.fail) throw new APIError(...api.fail);
     if (method === 'POST' && api.hold) await new Promise((r) => { api.hold.push(r); });
-    if (url === '/api/tvs') return { tvs: copy(api.tvs) };
+    if (url.split('?')[0] === '/api/tvs') return { tvs: copy(api.tvs) };
     // A choice of tracks, kept: what then plays for the person.
     if (/^\/api\/watch\/tracks\//.test(url)) {
       if (method === 'GET') return { remembered: false, ...api.kept };
@@ -2485,7 +2485,7 @@ const scenarios = {
       await f.open();
       Object.assign(f.api.tvs[0], { play: null, last: { ...aPlay(), reason: 'stopped' } });
       const one = f.win.MM.api.get;
-      f.win.MM.api.get = (u, o) => (u === '/api/tvs' ? Promise.reject(new Error('down')) : one(u, o));
+      f.win.MM.api.get = (u, o) => (u.split('?')[0] === '/api/tvs' ? Promise.reject(new Error('down')) : one(u, o));
       await f.pass(1100);
       f.cast.now = aCast();
       f.cast.change(null);
