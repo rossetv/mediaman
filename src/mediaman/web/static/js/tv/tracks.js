@@ -9,7 +9,8 @@
  * `kept` is true until tv.js has it, so that the panel stays as the picture starts again. It sits in tv.js's notes
  * layer (#k), which tv.js scales to the window on every browser.
  *
- * A change goes to /api/tv/device/tracks and restarts the picture where it is. On a play someone
+ * A change goes to /api/tv/device/tracks and restarts the picture where it is, but for a subtitle
+ * the TV draws itself, which is swapped over the picture as it plays. On a play someone
  * else started it is for that play alone: the server keeps nobody's choices for it.
  */
 (function () {
@@ -235,7 +236,7 @@
         var ok = status === 200 && got.ok !== false;
         if (ok && !gone) {
           close();
-          // The picture starts again with the change: the next poll carries it.
+          // The next poll carries the change: the picture starts again with it, or a drawn subtitle is swapped.
           if (window.MMTV) window.MMTV.tell();
         }
         if (ok) return;
