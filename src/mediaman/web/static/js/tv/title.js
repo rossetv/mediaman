@@ -284,7 +284,7 @@
       if (listed) { fill(s, listed); return; }
       if (quiet) return;
       s.page.node.textContent = '';
-      var head = s.page.node.appendChild(node('div', 'tvt-head'));
+      var head = s.page.node.appendChild(node('div', 'tvt-head is-set'));
       head.appendChild(node('div', 'tvt-kick', s.args.kind ? kickOf(s.args.kind) : '\u00a0'));
       if (s.args.title) nameOf(head, s.args.title);
       var why = got && got.error === 'tmdb_not_configured' ? 'This title cannot be looked up: the film database is not set up.'
@@ -324,7 +324,7 @@
     if (backdrop) show(art, backdrop);
     s.page = new Page(s.el);
 
-    var head = s.page.node.appendChild(node('div', 'tvt-head'));
+    var head = s.page.node.appendChild(node('div', 'tvt-head is-set'));
     var kick = kickOf(d.kind);
     head.appendChild(node('div', 'tvt-kick', d.in_library ? kick : kick + ' · Not in your library'));
     var name = String(d.title || s.args.title || '');
