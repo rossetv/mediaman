@@ -4616,12 +4616,24 @@
   }
 
   function stoppedAt(at) {
+    // The ask for a press says where it carries on from; else a remote that stopped it says so.
+    var said = waitsForPress || remoteStopped;
+    remoteStopped = false;
     pendingStart = at;
     restHere();
     els.play.focus();
-    // The ask for a press says where it carries on from.
-    if (!waitsForPress) toast(at || anew === null ? 'Stopped. Your place is saved at ' + fmt(at) + '.' : 'Stopped.');
+    if (!said) toast(at || anew === null ? 'Stopped. Your place is saved at ' + fmt(at) + '.' : 'Stopped.');
   }
+
+  /* The remote on this page stopped the TV: it is looked at now, not at its next turn. The remote
+     says so itself, unless this page asks for a press (true), which says where it carries on from. */
+  var remoteStopped = false;
+  MM.tvStopped = function (id) {
+    if (!onTv() || String(away.tv.id) !== String(id)) return false;
+    remoteStopped = true;
+    lookAtTv();
+    return waitsForPress;
+  };
 
   /* A paused TV asks for nothing, and what nothing asks for is ended: the place once more, and
      nothing played since, counts as use and as no save. */
@@ -5446,6 +5458,7 @@
   }
 
   function followTv(tv) {
+    remoteStopped = false;
     away = { tv: tv };
     if (tv.play && tv.play.position_s) pendingStart = tv.play.position_s;
     swapping = false;

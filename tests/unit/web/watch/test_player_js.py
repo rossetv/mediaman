@@ -4022,3 +4022,17 @@ def test_the_words_under_the_spinner_stay_while_a_failing_start_is_tried_again(m
     assert out["before"] == "Still starting…"
     assert out["restarted"] == {"streams": 2, "notice": "Still starting…"}
     assert out["waits"] == "Still starting…"
+
+
+@pytest.mark.parametrize("mode", ["refused", "tvs"])
+def test_a_stop_from_the_remote_is_heard_at_once_and_said_here_only_while_a_press_is_asked(
+    markup, mode
+):
+    out = elsewhere(markup, "away_tv_remote_stop", mode)
+    assert out["other"] is False, "another TV's stop is not this page's"
+    if mode == "refused":
+        assert out["said"] is True
+        assert out["notes"] == ["Press Play to carry on from 1:28."]
+    else:
+        assert out["said"] is False
+        assert out["notes"] == [], "the remote says it"

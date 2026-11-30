@@ -1448,3 +1448,8 @@ def test_a_failed_save_of_reduce_loud_ends_the_starting_and_goes_back_with_one_m
     assert out["on"] == "false"
     assert not out["line"].startswith("Starting on")
     assert out["toasts"] == ["! Couldn’t change Reduce loud sounds. Try again."]
+
+
+def test_a_stop_the_page_s_player_says_itself_is_not_said_twice() -> None:
+    out = _run("stopSaidByPage")
+    assert out == {"toasts": [], "heard": [7], "open": False}

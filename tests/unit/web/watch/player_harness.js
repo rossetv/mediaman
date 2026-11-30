@@ -6146,6 +6146,22 @@ const scenarios = {
     return out;
   },
 
+  /* Stopped from the remote while the page asks for a press (`serverPlays` 'refused') or not: what
+     the page answers the remote, and what it says at once, before its next look at the TV. */
+  async away_tv_remote_stop(p) {
+    const v = p.video;
+    if (p.win.serverPlays === 'refused') v.play = function () { this.plays++; return Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' })); };
+    await streamPlays(p, 0);
+    await settle();
+    await openSheet(p);
+    await pickRow(p, 'tv-5');
+    await settle();
+    p.elsewhere.tv = () => Promise.resolve({ tv: Object.assign({}, LIVING, { last: { reason: 'stopped', rating_key: '501', position_s: 88 } }) });
+    const said = p.win.MM.tvStopped ? p.win.MM.tvStopped(5) : null;
+    await settle();
+    return { said, notes: p.toasts.filter((t) => !t.gone).map((t) => t.text), other: p.win.MM.tvStopped ? p.win.MM.tvStopped(6) : null };
+  },
+
   /* Stopped on the TV by its own remote, unpaired, or lost. */
   async away_tv_over(p) {
     await streamPlays(p, 30);
