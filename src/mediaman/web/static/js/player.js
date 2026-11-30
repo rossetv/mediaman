@@ -877,6 +877,8 @@
     autoTop = row.id;
     if (good.quality === 'original' && !good.override) good = choice();
     saySwapped(row.label);
+    // The converted stream gets a restart of its own before another copy is offered.
+    fatalRestartUsed = false;
     restartStream(true);
   }
 
