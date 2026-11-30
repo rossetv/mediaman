@@ -2144,13 +2144,19 @@
       }
     });
   }
-  /* Its time over, the note says what to press, and offers it no more. */
+  /* Its time over, the note offers it no more: its button goes, and the note stays where it is. */
   function endUndo() {
     if (!pressUndo) return;
     pressUndo = null;
-    if (pressNote) window.UIFeedback.dismiss(pressNote);
-    pressNote = null;
-    sayPress();
+    var undo = pressNote && pressNote.isConnected && pressNote.querySelector('.ui-toast__action');
+    if (!undo) {
+      sayPress();
+      return;
+    }
+    if (pressNote.contains(document.activeElement)) els.play.focus({ preventScroll: true });
+    undo.remove();
+    // Nor is it the newest Undo, which Ctrl+Z presses.
+    pressNote.classList.remove('ui-toast--action', 'ui-toast--undo');
   }
   onVideo('seeked', sayPress);
   onVideo('play', function () {

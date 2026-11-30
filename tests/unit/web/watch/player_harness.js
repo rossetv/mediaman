@@ -524,7 +524,10 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
       toast(text, opts) {
         const t = {
           kind: (opts && opts.variant) || 'toast', text: text, action: opts && opts.action, duration: opts && opts.duration, stay: !!(opts && opts.stay),
-          isConnected: true, classList: { contains: (c) => c === 'is-leaving' && !!t.gone },
+          isConnected: true, classList: { contains: (c) => c === 'is-leaving' && !!t.gone, remove() {} },
+          // Its button, as ui-feedback.js draws one, which can be taken off it.
+          querySelector: (sel) => (sel === '.ui-toast__action' && t.action ? { remove() { delete t.action; } } : null),
+          contains: () => false,
           get textContent() { return this.text; }, set textContent(v) { this.text = v; },
         };
         toasts.push(t);
@@ -6192,9 +6195,12 @@ const scenarios = {
       p.tick(7900);
       await settle();
       out.before = live().map((t) => (t.action ? t.action.label : null));
+      const note = live()[0];
+      const made = p.toasts.length;
       p.tick(200);
       await settle();
-      out.later = { notes: live().map((t) => t.text), undo: live().map((t) => (t.action ? t.action.label : null)) };
+      out.later = { notes: live().map((t) => t.text), undo: live().map((t) => (t.action ? t.action.label : null)),
+        same: live()[0] === note, made: p.toasts.length - made };
       return out;
     }
     const offered = live().filter((t) => t.action)[0];
