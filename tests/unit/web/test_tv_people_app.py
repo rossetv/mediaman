@@ -50,6 +50,19 @@ def test_with_one_person_and_nobody_chosen_the_tv_picks_them_before_it_asks_for_
     assert out["asks"] == ["viewer", "app/home"]
 
 
+def test_a_tv_that_went_straight_to_home_asks_for_home_alongside_its_first_poll() -> None:
+    out = _run("early", "hinted")
+    assert out["before"] == ["poll", "app/home"]
+    # The answer that came early is the one Home is drawn from.
+    assert (out["top"], out["homes"], out["hint"]) == ("home", 1, "1")
+
+
+def test_a_tv_with_no_word_of_going_straight_to_home_waits_for_the_poll_and_learns_it() -> None:
+    out = _run("early")
+    assert out["before"] == ["poll"]
+    assert (out["top"], out["homes"], out["hint"]) == ("home", 1, "1")
+
+
 def test_a_reload_within_a_minute_opens_where_it_was_without_asking_who_is_watching() -> None:
     assert _run("reload") == {"top": "home", "picks": []}
 

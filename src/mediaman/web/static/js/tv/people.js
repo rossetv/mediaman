@@ -20,6 +20,7 @@
 
   var WHO = 'mm-tv-who';
   var LEFT = 'mm-tv-left';
+  var ONE = 'mm-tv-one';     // the last poll had one person here, chosen: a cold open goes straight to Home
   var HINT_MS = 8000;        // the way back fades after this long with no key, as the idle screen dims
 
   var seen = null;           // the last poll that said the TV is ready
@@ -112,6 +113,8 @@
 
   /* Watch as `person`; `then` runs once the server has it, `after` whatever came of it, told whether it went. */
   function choose(person, then, after) {
+    // Home asked for ahead was asked as whoever watched before.
+    TV.api.forget();
     TV.api.post('viewer', { user_id: person.id }, function (status, got) {
       var went = status === 200 && Boolean(got.people);
       if (after) after(went);
@@ -326,6 +329,8 @@
     if (!got || got.state !== 'ready') return;
     var before = seen;
     seen = got;
+    var one = (got.people || []).length === 1 && got.viewer ? '1' : null;
+    if (one !== stored(ONE)) store(ONE, one);
     if (waiting) { waiting = false; decide(); }
     else if (before && !sameList(before, got)) {
       // A phone paired this TV or left it: the picker shows who is here now.
@@ -357,4 +362,6 @@
   };
 
   if (stored(LEFT)) { away = true; leave(); }
+  // Home is asked for alongside tv.js's first poll, where that poll will most likely open it.
+  else if (stored(ONE) && stored('mm-tv')) TV.api.ahead('app/home');
 })();
