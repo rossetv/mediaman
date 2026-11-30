@@ -173,11 +173,12 @@ class Swap:
     old_size: int | None = None
     sent: Literal["grab", "import", "lost"] | None = None
     mark_pending: bool = False
+    sent_at: str | None = None  # when the last import was sent
 
 
 # A swap with what ``title_swap_marks`` keeps beside it.
 _SELECT = (
-    "SELECT s.*, m.old_size, m.sent, COALESCE(m.mark_pending, 0) AS mark_pending"
+    "SELECT s.*, m.old_size, m.sent, COALESCE(m.mark_pending, 0) AS mark_pending, m.sent_at"
     " FROM title_swaps s LEFT JOIN title_swap_marks m ON m.rating_key = s.rating_key"
 )
 
@@ -215,6 +216,7 @@ def _from_row(row: sqlite3.Row) -> Swap:
         old_size=row["old_size"],
         sent=row["sent"],
         mark_pending=bool(row["mark_pending"]),
+        sent_at=row["sent_at"],
     )
 
 
@@ -225,7 +227,7 @@ def load(conn: sqlite3.Connection, rating_key: str) -> Swap | None:
 
 def _save(conn: sqlite3.Connection, swap: Swap, **changes: Any) -> Swap:
     """*swap* with *changes*, written."""
-    after = replace(swap, **changes)
+    after = replace(swap, updated_at=now_utc().isoformat(), **changes)
     with conn:
         conn.execute(
             "UPDATE title_swaps SET episode_ids = ?, step = ?, reason = ?, done_count = ?,"
@@ -245,16 +247,22 @@ def _save(conn: sqlite3.Connection, swap: Swap, **changes: Any) -> Swap:
                 after.old_path,
                 after.safety_link,
                 after.command_id,
-                now_utc().isoformat(),
+                after.updated_at,
                 after.rating_key,
             ),
         )
         conn.execute(
-            "INSERT INTO title_swap_marks (rating_key, old_size, sent, mark_pending)"
-            " VALUES (?, ?, ?, ?) ON CONFLICT(rating_key) DO UPDATE SET"
+            "INSERT INTO title_swap_marks (rating_key, old_size, sent, mark_pending, sent_at)"
+            " VALUES (?, ?, ?, ?, ?) ON CONFLICT(rating_key) DO UPDATE SET"
             " old_size = excluded.old_size, sent = excluded.sent,"
-            " mark_pending = excluded.mark_pending",
-            (after.rating_key, after.old_size, after.sent, int(after.mark_pending)),
+            " mark_pending = excluded.mark_pending, sent_at = excluded.sent_at",
+            (
+                after.rating_key,
+                after.old_size,
+                after.sent,
+                int(after.mark_pending),
+                after.sent_at,
+            ),
         )
     return after
 
@@ -421,8 +429,8 @@ def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
         conn.execute(
             "INSERT INTO title_swap_marks (rating_key) VALUES (?) ON CONFLICT(rating_key)"
             " DO UPDATE SET old_size = CASE WHEN ? THEN old_size END,"
-            " sent = CASE WHEN ? THEN sent END",
-            (asked.rating_key, held, held),
+            " sent = CASE WHEN ? THEN sent END, sent_at = CASE WHEN ? THEN sent_at END",
+            (asked.rating_key, held, held, held),
         )
     swap = load(conn, asked.rating_key)
     assert swap is not None  # written just now
@@ -1087,8 +1095,7 @@ def _import_over(client: ArrClient, swap: Swap) -> bool:
     mine = [c for c in client.get_commands() if _imports(c, swap)]
     if any(str(c.get("status") or "").lower() not in _IMPORT_ENDED for c in mine):
         return False
-    # The send is the swap's last change until the import is settled.
-    sent = parse_iso_utc(swap.updated_at)
+    sent = parse_iso_utc(swap.sent_at)
     return bool(mine) or sent is None or now_utc() - sent > _LISTED_WITHIN
 
 
@@ -1168,7 +1175,13 @@ def _replace(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key
     if (stopped := _stop(conn, swap)) is not None:
         return stopped
     link = _keep_safe(conn, swap, file, title_folder)
-    swap = _save(conn, swap, safety_link=link or swap.safety_link, sent="import")
+    swap = _save(
+        conn,
+        swap,
+        safety_link=link or swap.safety_link,
+        sent="import",
+        sent_at=now_utc().isoformat(),
+    )
     try:
         command = client.run_manual_import(files, import_mode="auto")
     except _ARR_FAILURES as exc:

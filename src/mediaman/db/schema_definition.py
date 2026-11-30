@@ -142,12 +142,14 @@ CREATE INDEX IF NOT EXISTS idx_title_swaps_step ON title_swaps(step);
 -- More of a title swap, by its rating key: old_size is the size of the file it replaces, as the
 -- service gives it; sent what the swap sent that may take that file away, until the title is
 -- seen with a file again: 'grab', 'import', or 'lost' where it was taken and not put back;
--- mark_pending is 1 while the title is still to be marked to refuse Dolby Vision.
+-- mark_pending is 1 while the title is still to be marked to refuse Dolby Vision; sent_at is
+-- when the last import was sent.
 CREATE TABLE IF NOT EXISTS title_swap_marks (
     rating_key TEXT PRIMARY KEY,
     old_size INTEGER,
     sent TEXT CHECK (sent IN ('grab', 'import', 'lost')),
-    mark_pending INTEGER NOT NULL DEFAULT 0
+    mark_pending INTEGER NOT NULL DEFAULT 0,
+    sent_at TEXT
 );
 
 -- Each safety link a swap made, with the path on mediaman's disk of the library file it links
