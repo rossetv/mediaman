@@ -341,8 +341,9 @@ def test_started_stream_plays_through_mediaman_with_no_store_headers(alice, plex
     assert segment.status_code == 200
     assert segment.content == b"video bytes"
     assert segment.headers["content-type"] == "video/mp2t"
+    assert playlist.headers["cache-control"] == "no-store"
+    assert segment.headers["cache-control"] == NO_STORE
     for r in (playlist, segment):
-        assert r.headers["cache-control"] == NO_STORE
         assert r.headers["x-accel-buffering"] == "no"
 
 

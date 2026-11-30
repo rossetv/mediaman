@@ -220,7 +220,7 @@ def test_a_tv_plays_the_stream_with_no_session(alice, tv):
     assert segment_url == _segment_url(url)
     segment = tv.get(segment_url)
     assert (segment.status_code, segment.content) == (200, b"video bytes")
-    assert playlist.headers["cache-control"] == "no-store, no-transform"
+    assert playlist.headers["cache-control"] == "no-store"
     for resp in (playlist, segment):
         assert resp.headers["access-control-allow-origin"] == "*"
         assert "access-control-allow-credentials" not in resp.headers
@@ -237,6 +237,18 @@ def test_a_tv_that_takes_gzip_gets_the_playlist_gzipped(alice, tv):
         assert "accept-encoding" in resp.headers["vary"].lower()
     refused = tv.get(url, headers={"Accept-Encoding": "gzip;q=0, deflate"})
     assert "content-encoding" not in refused.headers
+
+
+def test_a_player_that_sends_no_accept_encoding_gets_a_plain_playlist_a_proxy_may_unpack(alice, tv):
+    url = _cast(alice)["url"]
+    bare = tv.get(url, headers={"Accept-Encoding": ""})
+    assert "content-encoding" not in bare.headers
+    assert bare.text.startswith("#EXTM3U")
+    packed = tv.get(url, headers={"Accept-Encoding": "gzip"})
+    assert packed.headers["content-encoding"] == "gzip"
+    assert "accept-encoding" in packed.headers["vary"].lower()
+    for resp in (bare, packed, tv.head(url)):
+        assert "no-transform" not in resp.headers["cache-control"]
 
 
 def test_an_ask_whose_title_took_plex_too_long_gives_up_before_the_proxy_does(
