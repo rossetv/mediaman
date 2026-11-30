@@ -700,13 +700,10 @@ def _may_pass(answer: Response | None) -> bool:
 def _put_back_resume(key: str, play_id: str, before: dict[str, Any] | None) -> None:
     """A start of a lost play not taken: the TV's resume record is again the lost play's."""
     conn = get_db()
-    kept = repo.resume_state(conn, key)
-    if kept is None or kept.get("play_id") != play_id:
-        return
     if before is None:
         repo.end_resume_plays(conn, [play_id])
     else:
-        repo.set_resume_play(conn, key, str(before["play_id"]), before)
+        repo.put_back_resume_play(conn, key, play_id, str(before["play_id"]), before)
 
 
 def _resumed_via(state: dict[str, Any]) -> str:
