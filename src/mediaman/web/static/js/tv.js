@@ -1592,6 +1592,12 @@
       if (copy !== mine) return;
       var error = status === 200 ? 'ok' : status === 429 ? 'rate_limited' : got && got.error;
       if (!COPIED[error]) error = !status || status >= 500 ? 'lost' : 'other';
+      // Left meanwhile, the asking went on at the server: what came of it is a word, not the page back.
+      if (!copyNow() || mine.left) {
+        copy = null;
+        if (window.TV.toast) window.TV.toast(COPIED[error][0]);
+        return;
+      }
       mine.said = COPIED[error];
       // A copy come there since: asked about first, as it would be deleted.
       copyStep(error === 'ask_first' && body.nothing_to_delete ? 'ask' : 'said');
@@ -1604,7 +1610,7 @@
   /* The failed play's page while another copy is asked about; null where none is. */
   function copyPage() {
     var c = copyOffered() ? copyNow() : null;
-    if (!c || (c.step === 'said' && !c.said)) return null;
+    if (!c || c.left || (c.step === 'said' && !c.said)) return null;
     if (c.step === 'ask') {
       return page(middle('Replace this copy?', 'This copy of ' + copyName() + ' is deleted now.<br>One without Dolby Vision downloads in its place and shows under Downloads.',
         [['Cancel', 'gc'], ['Replace copy', 'gy']]));
@@ -2290,8 +2296,7 @@
     if (shown === 'next') { act('c'); return true; }
     if (shown === 'credits') { act('w'); return true; }
     if (shown === 'err' && copyNow() && copyNow().step === 'ask') { act('gc'); return true; }
-    // What is asked for goes on: Back meanwhile leaves nothing half done.
-    if (shown === 'err' && copyNow() && copyNow().step === 'asking') return true;
+    if (shown === 'err' && copyNow() && copyNow().step === 'asking') copyNow().left = true;
     if (shown === 'err' || shown === 'ended') { act('s'); return true; }
     if (shown === 'buf' && mayLetGo()) { act('x'); return true; }
     return shown === 'pause' || shown === 'buf' || shown === 'load' || shown === 'soon' || shown === 'still';

@@ -79,3 +79,15 @@ def test_no_answer_at_all_says_the_copy_may_still_be_on_its_way() -> None:
     out = _wait("never")
     assert "Asking for another copy" in out["minute"]
     assert "may still be on its way" in out["after"]
+
+
+def test_back_while_asking_leaves_and_the_answer_comes_as_a_word_not_the_page_back() -> None:
+    result = run_node(
+        HARNESS, "player", "anotherCopyLeave", node_args=("--expose-internals",), timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+    out = json.loads(result.stdout)
+    assert "Asking for another copy" in out["asking"]
+    assert out["stop"] == "stop" and "Asking" not in out["stopping"]
+    assert "is ready" in out["left"] and out["after"] == out["left"]
+    assert out["toast"] == "Another copy is on its way" and out["errors"] == []

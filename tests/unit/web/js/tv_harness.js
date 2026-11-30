@@ -1233,6 +1233,26 @@ const PLAYER = {
     await t.step(42000);
     return { minute, after: t.says() };
   },
+  // Back pressed while another copy is asked for, whose answer comes half a minute later.
+  async anotherCopyLeave() {
+    const t = await inApp({ rating_key: '101', state: 'failed', error: 'unplayable_dolby_vision_5', url: null });
+    await t.step(1100);
+    t.answers['app/another-copy/101'] = [200, { ok: true, asked: 1 }, null, 30000];
+    t.answers.ask = { ok: true };
+    t.press(RIGHT); t.press(OK); t.press(RIGHT); t.press(OK);
+    await t.step(100);
+    const asking = t.says();
+    t.press(BACK);
+    await t.step(100);
+    const stop = t.last('ask') && t.last('ask').body.what;
+    const stopping = t.says();
+    t.now = null;
+    await t.step(2000);
+    const left = t.says();
+    await t.step(30000);
+    const toast = t.node('tvx-toast');
+    return { asking, stop, stopping, left, after: t.says(), toast: toast ? toast.textContent : null, errors: t.errors };
+  },
   // Right to the subtitles, down past Off: the subtitles are sent as such.
   async pickSubtitles() {
     const t = await panelOpen();
