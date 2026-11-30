@@ -277,6 +277,14 @@ const scenarios = {
     await settle();
     return { before, scripts: page.scripts, there: page.way.available(), changes: page.changes > 0, options: page.options };
   },
+  // Once the page is idle, Google's script is there before the sheet opens.
+  async idle() {
+    const w = world();
+    const page = await open(w, { player: true });
+    const before = page.scripts.slice();
+    await w.clock.advance(5000);
+    return { before, scripts: page.scripts, there: page.way.available() };
+  },
   // A script that failed once, and then comes.
   async retries() {
     const out = {};

@@ -1,7 +1,7 @@
 /* Playing on a Chromecast or a TV with Google Cast: a way of Play on (watch/play-on.js), and what
  * keeps a title's place and goes on with it while the TV plays and no player follows it. The script
- * is on a page only where an admin allows Google's; Google's own is asked for when somebody opens
- * Play on, or while a title plays on a TV.
+ * is on a page only where an admin allows Google's; Google's own is asked for once the page is idle,
+ * so that the TVs are known by the time somebody opens Play on, or while a title plays on a TV.
  *
  *   MM.castSender.now()        what plays where no player of this page follows it, or null
  *   MM.castSender.over()       how the last such play went by itself, or null
@@ -49,6 +49,8 @@
   var PAGE_WAIT_MS = 15000;
   /* How long Chrome may search before there is no TV. */
   var SEARCH_MS = 4000;
+  /* How long after it opens a page that is never idle loads Google's script all the same. */
+  var IDLE_MS = 3000;
   var COUNTDOWN_MS = 10000;
   /* Where the person skips them by themselves, an intro or credits a scene follows count down
      this long first, as in the player, and a press keeps them. */
@@ -270,6 +272,8 @@
     var rec = readStored(RECORD);
     if (account && rec && rec.account && rec.account !== account) forgetStored();
   }
+  /* Whether this browser noted a play, of this account or another, as the page opened. */
+  var noted = readStored(RECORD) !== null;
   forgetOthers();
 
   /* ---- a play ------------------------------------------------------------- */
@@ -1544,6 +1548,13 @@
       release: release,
       watched: watched,
     });
+    /* On a player's page, where Play on is pressed; not where a play was noted, as the script
+       joins what plays; nor once it failed: a press asks again. */
+    if (!noted && document.getElementById('player')) {
+      var preload = function () { if (!failed) loadSdk().catch(function () {}); };
+      if (global.requestIdleCallback) global.requestIdleCallback(preload, { timeout: IDLE_MS });
+      else setTimeout(preload, IDLE_MS);
+    }
   }
 
   /* What plays with no player, once it is known to be this person's. */
