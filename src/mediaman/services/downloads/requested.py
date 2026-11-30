@@ -94,6 +94,21 @@ def settle(
         )
 
 
+def askers(conn: sqlite3.Connection) -> dict[tuple[str, int], list[str]]:
+    """Who has a request open of each title, by its kind ("movie" or "tv") and TMDB id, in the
+    order they asked."""
+    found: dict[tuple[str, int], list[str]] = {}
+    for media_type, tmdb_id, username in conn.execute(
+        "SELECT r.media_type, r.tmdb_id, u.username FROM user_download_requests r"
+        " JOIN admin_users u ON u.id = r.user_id WHERE r.done_at IS NULL"
+        " ORDER BY r.requested_at, r.id"
+    ):
+        names = found.setdefault((media_type, tmdb_id), [])
+        if username not in names:
+            names.append(username)
+    return found
+
+
 def mine(
     conn: sqlite3.Connection, username: str, items: Iterable[StripItem]
 ) -> dict[str, datetime]:

@@ -157,6 +157,12 @@ class ArrClient(
             )
         return out
 
+    def get_calendar(self, start: str, end: str) -> list[dict[str, Any]]:
+        """What the service expects out from *start* to *end* (ISO dates), of what it monitors:
+        Radarr's films, Sonarr's episodes each with its series."""
+        extra = "&includeSeries=true" if self.spec.kind == "series" else ""
+        return self._get_list(f"/api/v3/calendar?start={start}&end={end}&unmonitored=false{extra}")
+
     def remove_from_queue(self, queue_id: int) -> bool:
         """Remove a queue record and its download from the download client, and blocklist its
         release so it is not grabbed again; no search is started, the caller starts its own.

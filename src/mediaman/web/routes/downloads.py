@@ -21,7 +21,7 @@ from mediaman.services import watch_catalog as catalog
 from mediaman.services.arr.build import build_nzbget_from_db
 from mediaman.services.arr.fetcher._base import is_film_id
 from mediaman.services.arr.import_retry import try_again
-from mediaman.services.downloads import strip
+from mediaman.services.downloads import coming_up, requested, strip
 from mediaman.services.downloads.abandon import abandon_movie, abandon_seasons, abandon_series
 from mediaman.services.downloads.download_queue import (
     VIEWER_OUTAGE,
@@ -295,9 +295,69 @@ def downloads_api(request: Request, admin: str = Depends(get_current_user)) -> J
     config = request.app.state.config
     is_admin = get_user_role(conn, admin) == "admin"
     data, ring = _page_payload(conn, config.secret_key, admin=is_admin)
+    _mark_askers(data, requested.askers(conn), admin, admin=is_admin)
     if not is_admin:
+        data.pop("rate", None)
         _for_viewer(data)
     return JSONResponse({**data, "strip": ring})
+
+
+def _mark_askers(
+    data: DownloadsResponse,
+    asked: dict[tuple[str, int], list[str]],
+    username: str,
+    *,
+    admin: bool,
+) -> None:
+    """Mark each download *username* asked for as theirs; an admin is told who else asked."""
+    hero = [data["hero"]] if data["hero"] else []
+    for item in [*hero, *data["queue"], *data["upcoming"]]:
+        tmdb_id = _tmdb_id_of(item)
+        names = asked.get((_kind_of(item), tmdb_id), []) if tmdb_id else []
+        item["mine"] = username in names
+        if admin:
+            item["asked_by"] = [name for name in names if name != username]
+
+
+@router.get("/api/downloads/coming-up")
+def downloads_coming_up(
+    request: Request, username: str = Depends(get_current_user)
+) -> JSONResponse:
+    """What Radarr and Sonarr expect out soon, soonest first: an admin is told of all of it and
+    who asked, a viewer only of what they asked for."""
+    conn = get_db()
+    secret_key = request.app.state.config.secret_key
+    admin = get_user_role(conn, username) == "admin"
+    asked = requested.askers(conn)
+    index = library_of(conn, secret_key)
+    held = catalog.held_arr_view()
+    items: list[dict[str, object]] = []
+    for coming in coming_up.soon(conn, secret_key, today=now_utc().date()):
+        names = asked.get((coming.kind, coming.tmdb_id), [])
+        mine = username in names
+        if not admin and not mine:
+            continue
+        ref = title_ref(index, held, coming.kind, coming.tmdb_id, coming.title)
+        item: dict[str, object] = {
+            "title": coming.title,
+            "kind": coming.kind,
+            "date": coming.date,
+            "season": coming.season,
+            "episode": coming.episode,
+            "poster_url": tmdb_image_url(coming.poster, "w342")
+            or held_poster(coming.kind, coming.tmdb_id)
+            or (
+                title_art(ref.partition("-")[2])["poster_url"]
+                if ref and catalog.library_href(ref)
+                else ""
+            ),
+            "href": catalog.library_href(ref) or f"/#title={ref}",
+            "mine": mine,
+        }
+        if admin:
+            item["asked_by"] = [name for name in names if name != username]
+        items.append(item)
+    return JSONResponse({"items": items})
 
 
 @router.post("/api/downloads/{dl_id:path}/abandon")
