@@ -312,6 +312,11 @@ def test_after_a_restart_the_tv_picks_the_film_up_where_it_got_to_by_itself() ->
     assert abs(out["put"] - out["at"]) < 2
 
 
+def test_a_pick_up_says_what_the_tv_decodes_as_a_new_run_of_mediaman_may_not_know_it() -> None:
+    (wish,) = _run("resumes", "restart")["asks"]
+    assert isinstance(wish.get("decodes"), dict) and wish["decodes"]
+
+
 def test_a_film_paused_as_mediaman_restarted_comes_back_paused() -> None:
     out = _run("resumes", "paused")
     assert out["asks"][0]["paused"] is True and not out["playing"]

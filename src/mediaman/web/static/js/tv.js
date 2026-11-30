@@ -711,7 +711,8 @@
     // Asked again, it goes on over the same last picture.
     pickingUp = seen || (pickingUp && askAgain === kept);
     mode = 'resuming';
-    var wish = { play_id: kept.id, what: 'resume', ticket: kept.ticket, paused: Boolean(paused) };
+    // A new run of mediaman may not yet know what this TV decodes, and picks a stream now.
+    var wish = { play_id: kept.id, what: 'resume', ticket: kept.ticket, paused: Boolean(paused), decodes: decodes() };
     if (at) wish.position_s = Math.max(0, at);
     send('ask', token, wish, ASK_MS, function (status) {
       if (mode !== 'resuming') return;
