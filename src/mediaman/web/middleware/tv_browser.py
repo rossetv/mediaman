@@ -11,13 +11,19 @@ from mediaman.web.middleware._asgi import AnswerFirstMiddleware
 _TV_MARKS = (
     "SMART-TV",
     "SmartTV",
-    "Tizen",
     "Web0S",
     "webOS",
     "NetCast",
     "HbbTV",
     "BRAVIA",
     "VIDAA",
+    "InettvBrowser",
+    "SonyDTV",
+    "NETTV",
+    "Viera",
+    "Hisense",
+    "Android TV",
+    "; AFT",  # Fire TV model names, e.g. "; AFTMM Build"
 )
 
 # Only the doors: an address opened on purpose, such as a title's player or an emailed link, stays.
@@ -26,7 +32,10 @@ _DOORS = frozenset({"/", "/login", "/watch"})
 
 def is_tv_browser(user_agent: str) -> bool:
     """Whether *user_agent* is a TV's own browser."""
-    return any(mark in user_agent for mark in _TV_MARKS)
+    if any(mark in user_agent for mark in _TV_MARKS):
+        return True
+    # Tizen also runs Samsung phones and watches, which say "Mobile"; a TV does not.
+    return "Tizen" in user_agent and "Mobile" not in user_agent
 
 
 class TvBrowserMiddleware(AnswerFirstMiddleware):
