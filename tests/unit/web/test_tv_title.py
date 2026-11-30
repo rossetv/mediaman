@@ -277,3 +277,130 @@ def test_a_page_moved_up_under_the_top_bar_is_veiled_there_and_its_head_dimmed()
         for media in (None, reduced):
             rise = style(head, "tv-title.css", media)["animation"]
             assert not re.search(r"\b(both|forwards)\b", rise), (head, media, rise)
+
+
+TITLE_HARNESS = Path(__file__).parent / "js" / "tv_title_harness.js"
+
+
+def _title(scenario: str, arg: str | None = None):
+    args = (scenario,) + ((arg,) if arg is not None else ())
+    result = run_node(TITLE_HARNESS, *args, node_args=("--expose-internals",), timeout=60)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_a_film_opened_by_its_tmdb_ref_that_has_arrived_opens_as_the_library_film() -> None:
+    out = _title("arrived", "movie:")
+    assert out["asked"] == ["app/title/tmdb-movie-77", "app/title/movie-101"]
+    assert out["buttons"][0].startswith("Resume") and out["focus"]["text"].startswith("Resume")
+    # A restart opens the library film, not the TMDB one.
+    assert out["kept"] == "movie-101" and out["errors"] == []
+
+
+def test_a_film_whose_library_title_then_fails_opens_as_its_tmdb_title() -> None:
+    out = _title("jumpFails")
+    assert out["asked"] == ["app/title/tmdb-movie-77", "app/title/movie-101"]
+    assert (out["name"], out["fail"]) == ("Glass Orchard", 0)
+    assert out["focus"]["shown"] and "Ana Lund" in out["focus"]["text"]
+    # Opened again, it looks for the library's title again.
+    assert out["kept"] == "tmdb-movie-77" and out["errors"] == []
+
+
+def test_a_show_that_has_arrived_has_its_seasons_and_asks_for_them_by_its_library_ref() -> None:
+    out = _title("arrived", "show:")
+    assert out["buttons"][0] == "Play S1 E2" and out["tabs"] == ["Season 1", "Season 2"]
+    assert out["asked"][-1] == "app/title/show-5/season/2"
+
+
+@pytest.mark.parametrize(("kind", "held"), [("movie", "movie-101"), ("show", "show-5")])
+def test_a_tmdb_ref_answered_with_the_library_title_is_not_asked_for_again(
+    kind: str, held: str
+) -> None:
+    out = _title("arrived", f"{kind}:held")
+    assert [p for p in out["asked"] if "/season/" not in p] == [
+        f"app/title/tmdb-{'tv-55' if kind == 'show' else 'movie-77'}"
+    ]
+    assert out["kept"] == held and out["errors"] == []
+    if kind == "show":
+        assert out["asked"][-1] == "app/title/show-5/season/2"
+
+
+def test_keep_and_its_note_are_of_the_season_on_screen_and_a_second_press_sends_nothing() -> None:
+    out = _title("keepSeason")
+    assert out["before"] == {
+        "note": "Season 2 leaves in 2 days",
+        "buttons": ["Play S1 E2", "Keep season 2"],
+    }
+    assert out["keeps"] == [{"media_item_id": "k2", "days": 30}]
+    # Kept, the note still warns of the other season leaving, which Keep now names.
+    kept = {
+        "note": "Season 2 kept for 30 days · Season 1 leaves in 5 days",
+        "buttons": ["Play S1 E2", "Keep season 1", "Undo keep season 2"],
+    }
+    assert {k: out["kept"][k] for k in kept} == kept and out["kept"]["said"] == ""
+    # Not Keep season 1, which took the pressed button's place: a second OK would keep it.
+    assert out["kept"]["focus"] == {"text": "Undo keep season 2", "shown": True}
+    assert out["third"] == kept and out["other"] == kept
+    assert out["unkeeps"] == 1 and out["undone"]["said"] == "No longer kept."
+    assert out["undone"]["focus"] == {"text": "Keep season 1", "shown": True}
+    assert out["errors"] == []
+
+
+def test_a_keep_answered_after_the_focus_moved_off_it_leaves_the_focus_where_it_is() -> None:
+    moved = _title("keepMoved", "moved")
+    assert moved["before"] == {"text": "Play S1 E2", "shown": True}
+    assert moved["after"] == moved["before"] and moved["errors"] == []
+    assert moved["buttons"] == ["Play S1 E2", "Undo keep season 1"]
+    # Still on the pressed Keep, the focus follows it to Undo.
+    stayed = _title("keepMoved", "stayed")
+    assert stayed["after"] == {"text": "Undo keep season 1", "shown": True}
+
+
+def test_a_season_that_fails_to_load_offers_try_again_and_the_focus_stays_on_screen() -> None:
+    out = _title("seasonFails")
+    assert out["failed"]["said"].startswith("This season could not be loaded.")
+    assert out["failed"]["focus"] == {"text": "Season 2", "shown": True}
+    assert out["down"] == {"text": "Try again", "shown": True}
+    # Pressed, the row says it is loading and the focus goes back to the season's tab.
+    assert out["asking"] == {
+        "said": "Loading the episodes…",
+        "focus": {"text": "Season 2", "shown": True},
+    }
+    assert out["loaded"] == ["Episode 1", "Episode 2"] and out["asked"] == 2
+    assert out["errors"] == []
+
+
+@pytest.mark.parametrize("how", ["fail", "ok"])
+def test_a_season_answered_twice_keeps_its_episodes_and_the_focus_on_them(how: str) -> None:
+    out = _title("lateSeason", how)
+    assert out["asked"] == 2
+    assert out["eps"] == ["Episode 1", "Episode 2"]
+    assert out["focus"]["shown"] and "Episode 2" in out["focus"]["text"]
+    assert out["errors"] == []
+
+
+# Loaded, the focus lands where the row does: on the episode next up (the show plays its E2).
+@pytest.mark.parametrize(("how", "lands"), [("ok", "Next upEpisode 2"), ("fail", "Try again")])
+def test_a_season_answered_late_after_failing_keeps_the_focus_in_its_row(
+    how: str, lands: str
+) -> None:
+    out = _title("seasonRace", how)
+    assert out["retry"] == {"text": "Try again", "shown": True} and out["asked"] == 2
+    assert out["after"]["shown"] and lands in out["after"]["text"]
+    # Down goes on from the row, not back to the top of the screen.
+    assert out["down"]["shown"] and "Ana Lund" in out["down"]["text"]
+    assert out["errors"] == []
+
+
+@pytest.mark.parametrize(
+    ("how", "words"),
+    [
+        ("502:tmdb_request_failed:tmdb-movie-77", "film database is not answering"),
+        ("500::movie-101", "mediaman or Plex is not answering"),
+        ("500::tmdb-movie-77", "mediaman or Plex is not answering"),
+        ("503:tmdb_not_configured:tmdb-movie-77", "film database is not set up"),
+    ],
+)
+def test_a_title_the_server_cannot_read_says_what_is_not_answering(how: str, words: str) -> None:
+    out = _title("troubled", how)
+    assert words in out["said"] and out["focus"] == {"text": "Try again", "shown": True}

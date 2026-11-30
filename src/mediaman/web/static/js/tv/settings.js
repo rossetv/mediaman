@@ -14,6 +14,9 @@
       none: 'Not available on this server', can: 'loud_available' },
   ];
 
+  var READ_TRIES = 3;      // the first read of the switches is tried this often, a few seconds apart
+  var READ_GAP_MS = 2500;
+
   function element(tag, className, text) {
     var node = document.createElement(tag);
     if (className) node.className = className;
@@ -74,6 +77,7 @@
     function flip(which) {
       return function () {
         var node = nodes[which.key];
+        if (node.mmOn === null && unread) { say(false); read(0); return; }
         if (node.mmOn === null || node.mmOff) return;
         var was = node.mmOn, body = {};
         body[which.key] = !was;
@@ -85,8 +89,21 @@
         });
       };
     }
-    // An empty body changes nothing and answers what is set.
-    TV.api.post('settings', {}, took);
+    // An empty body changes nothing and answers what is set. Where it is not answered, it is asked
+    // again quietly; after that the switches say so, and a press on one asks once more.
+    var unread = false;
+    function say(failed) {
+      unread = failed;
+      for (var i = 0; i < SWITCHES.length; i++) nodes[SWITCHES[i].key].mmNote.textContent = failed ? 'Couldn’t load · Press to try again' : SWITCHES[i].note;
+    }
+    function read(tried) {
+      TV.api.post('settings', {}, function (status, got) {
+        if (took(status, got)) return;
+        if (tried + 1 < READ_TRIES) setTimeout(TV.safe(function () { read(tried + 1); }), READ_GAP_MS);
+        else say(true);
+      });
+    }
+    read(0);
   }
 
   function drawPeople(part, list) {
@@ -185,6 +202,8 @@
       var here = section(right, 'People on this TV');
       var listed = here.appendChild(element('div', 'tvs-list'));
       TV.people.me(function (got) {
+        // Where the server does not answer, the people already drawn stay.
+        if (!got && listed.firstChild) return;
         while (listed.firstChild) listed.removeChild(listed.firstChild);
         drawPeople(listed, got ? got.people : []);
         if (got) signedIn(got.people.length);
