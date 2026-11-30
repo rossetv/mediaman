@@ -115,7 +115,9 @@ def test_a_browser_that_draws_no_subtitles_says_none_plays_converted(markup):  #
 
 def test_drawn_subtitles_are_left_to_an_iphones_own_full_screen_and_placed_again_after(markup):  # noqa: F811
     out = run(markup, "drawn_own_fullscreen")
-    assert {line for line, _ in out["inline"]} != {"auto"}
+    one, two, wrapped = (line for line, _ in out["inline"][:3])
+    # Chrome sets a cue's first line where it is told and the rest below: longer ones start higher.
+    assert one < -1 and two == wrapped == one - 1
     assert out["full"] == [["auto", 80]] * len(out["full"]) and out["full"]
     assert out["after"] == out["inline"]
     # Kept clear of the picture's sides, as on the TV.

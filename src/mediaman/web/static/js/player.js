@@ -5429,15 +5429,28 @@
     var gap = (box.height - high) / 2 + Math.max(CUE_GAP, high * 0.04);
     if (!root.classList.contains('is-idle')) gap = Math.max(gap, box.bottom - q('.player-seek-row').getBoundingClientRect().top + CUE_GAP);
     if (HANGS) return Math.round(Math.max(10, 100 - gap / box.height * 100) * 10) / 10;
-    // The height of a line as the player's ::cue rule sets it.
-    var line = Math.max(17, Math.min(0.036 * window.innerHeight, 0.021 * window.innerWidth)) * 1.3;
-    return -1 - Math.ceil(gap / line);
+    return -1 - Math.ceil(gap / (cueFont() * 1.3));
+  }
+
+  /* The size of a cue's letters as the player's ::cue rule sets it. */
+  function cueFont() {
+    return Math.max(17, Math.min(0.036 * window.innerHeight, 0.021 * window.innerWidth));
+  }
+
+  /* The lines a cue takes on screen, as near as can be told: Chrome puts its first on the line it is
+     given and the rest below, so a cue of more lines is given a higher one. A letter is about half
+     as wide as it is high. */
+  function cueRows(text) {
+    var lines = String(text).replace(/<[^>]*>/g, '').split('\n'), n = 0;
+    var most = local.getBoundingClientRect().width * CUE_WIDTH / 100 / (cueFont() * 0.5);
+    for (var i = 0; i < lines.length; i++) n += Math.max(1, Math.ceil(lines[i].length / most));
+    return n;
   }
 
   function lift(cue) {
     cue.size = CUE_WIDTH;
     cue.snapToLines = cueLine === 'auto' || !HANGS;
-    cue.line = cueLine;
+    cue.line = cueLine === 'auto' || HANGS ? cueLine : cueLine - cueRows(cue.text) + 1;
     if (HANGS) cue.lineAlign = cueLine === 'auto' ? 'start' : 'end';
   }
 
