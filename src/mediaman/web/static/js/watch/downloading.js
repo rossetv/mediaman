@@ -3,8 +3,7 @@
  * fills with colour as its title comes in; one that is done says so for a
  * minute, then its poster goes to the front of Recently added. With nothing
  * of theirs downloading the row is not there; while downloads cannot be read it
- * stays as one slim card that opens Downloading. Its heading opens it too
- * (watch/dlgrid.js).
+ * stays as one slim card that opens Downloading. Its heading opens it too.
  * Needs downloading.js, watch/core.js and watch/rows-load.js.
  */
 (function () {

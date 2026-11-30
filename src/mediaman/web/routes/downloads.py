@@ -319,6 +319,19 @@ def _mark_askers(
             item["asked_by"] = [name for name in names if name != username]
 
 
+_WAITING_STATES = frozenset({"queued", "paused", "finding_copy", "searching", "stuck"})
+
+
+def _waiting_titles(data: DownloadsResponse) -> set[tuple[str, int]]:
+    """The titles listed as waiting to download, which Coming up does not repeat."""
+    hero = [data["hero"]] if data["hero"] else []
+    return {
+        (_kind_of(item), tmdb_id)
+        for item in [*hero, *data["queue"], *data["upcoming"]]
+        if item.get("state") in _WAITING_STATES and (tmdb_id := _tmdb_id_of(item))
+    }
+
+
 @router.get("/api/downloads/coming-up")
 def downloads_coming_up(
     request: Request, username: str = Depends(get_current_user)
@@ -332,7 +345,10 @@ def downloads_coming_up(
     index = library_of(conn, secret_key)
     held = catalog.held_arr_view()
     items: list[dict[str, object]] = []
+    waiting = _waiting_titles(with_retrying(conn, build_downloads_response(conn, secret_key)))
     for coming in coming_up.soon(conn, secret_key, today=now_utc().date()):
+        if (coming.kind, coming.tmdb_id) in waiting:
+            continue
         names = asked.get((coming.kind, coming.tmdb_id), [])
         mine = username in names
         if not admin and not mine:

@@ -455,7 +455,7 @@ def test_a_focus_in_what_holds_still_over_the_page_gets_no_room_that_would_scrol
         if "position: sticky" in body
     }
     # A title's overlay scrolls itself, under its own padding for its bar.
-    assert sticky == {".watch-all__head", ".dlg__head", ".ttl__bar"}
+    assert sticky == {".watch-all__head", ".ttl__bar"}
 
 
 def test_the_skip_link_lands_clear_of_the_bar_at_every_width() -> None:

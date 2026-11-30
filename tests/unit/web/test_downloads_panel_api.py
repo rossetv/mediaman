@@ -106,9 +106,16 @@ SOON = [
 ]
 
 
-def _coming(app_factory, conn, me: str) -> dict:
+def _coming(app_factory, conn, me: str, waiting: list[dict] | None = None) -> dict:
     client = _client(app_factory, conn, me)
-    with patch("mediaman.web.routes.downloads.coming_up.soon", return_value=SOON):
+
+    def payload(*_args, **_kw):
+        return {**_payload(), "upcoming": waiting or []}
+
+    with (
+        patch("mediaman.web.routes.downloads.coming_up.soon", return_value=SOON),
+        patch("mediaman.web.routes.downloads.build_downloads_response", side_effect=payload),
+    ):
         return client.get("/api/downloads/coming-up").json()
 
 
@@ -128,6 +135,18 @@ def test_a_viewer_sees_only_what_they_asked_for_coming_up(app_factory, conn):
     items = _coming(app_factory, conn, "sam")["items"]
     assert [i["title"] for i in items] == ["Orchard Road"]
     assert "asked_by" not in items[0]
+
+
+def test_a_title_waiting_to_download_is_not_repeated_in_coming_up(app_factory, conn):
+    searching = {**_item("radarr:Orchard#1", 1), "state": "searching"}
+    items = _coming(app_factory, conn, "alex", [searching])["items"]
+    assert [i["title"] for i in items] == ["Saltmarsh", "Kite Season"]
+
+
+def test_a_title_downloading_now_still_shows_what_is_coming_up_for_it(app_factory, conn):
+    # Only a title waiting to download is not repeated; one in progress may have a next episode.
+    items = _coming(app_factory, conn, "alex")["items"]
+    assert [i["title"] for i in items] == ["Saltmarsh", "Orchard Road", "Kite Season"]
 
 
 def test_a_poster_is_given_at_mediaman_s_own_address_and_never_another_site_s(app_factory, conn):

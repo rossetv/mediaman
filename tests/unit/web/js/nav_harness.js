@@ -33,7 +33,7 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
     ['button', { class: 'dl-pop__close', id: 'pop-close' }], ['div', { class: 'dl-pop__list', id: 'pop-list' }]]]));
   if (menuless) doc.getElementById('profile-menu').remove();
   doc.body.appendChild(build(doc, ['main', { id: 'main' }, ['div', { id: 'main-content', tabindex: '-1' }], ['button', { id: 'elsewhere' }, 'x'],
-    ['div', { class: 'dlg__head' }, ['a', { id: 'dl-back', href: '/' }, 'Back']], ['a', { id: 'dl-link', href: '/?dl=1', 'data-dl-open': '' }, 'Downloads']]));
+    ['div', { class: 'watch-all__head' }, ['a', { id: 'dl-back', href: '/' }, 'Back']], ['a', { id: 'dl-link', href: '/?dl=1', 'data-dl-open': '' }, 'Downloads']]));
   doc.body.appendChild(build(doc, ['div', { id: 'already-inert' }]));
   if (pane) doc.body.appendChild(build(doc, ['div', { id: 'you', hidden: '' }]));
   const $ = (id) => doc.getElementById(id);
