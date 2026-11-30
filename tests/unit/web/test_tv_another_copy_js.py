@@ -96,6 +96,12 @@ def test_each_end_of_the_swap_is_said_on_the_tv_with_only_the_way_back(step, sai
     assert out["buttons"] == ["Back"] and out["asked"] == 0 and out["posts"] == 0
 
 
+def test_the_wait_for_a_copy_names_dolby_vision_where_that_is_why_the_file_cannot_play() -> None:
+    said = _run("anotherCopyEnds", "waiting-dolby")["says"]
+    assert "No copy without Dolby Vision is available yet. Nothing was removed." in said
+    assert "No copy that plays here" in _run("anotherCopyEnds", "waiting")["says"]
+
+
 def test_a_press_that_never_arrived_puts_the_offer_back_and_says_so() -> None:
     out = _run("anotherCopyLost")
     assert out["buttons"] == ["Get another copy", "Back"]
@@ -117,6 +123,7 @@ def test_the_tv_says_the_swap_in_the_words_of_the_card_on_a_phone() -> None:
     card = (JS / "watch/another-copy.js").read_text()
     tv = (JS / "tv.js").read_text()
     said = re.findall(r"(?:title|line|note): '([^']+)'", card.split("var ENDS")[1].split("};")[0])
+    said += re.findall(r"lineDolby: '([^']+)'", card)
     said += re.findall(r"'([^']+)'", card.split("var STEPS = [")[1].split("]")[0])
     assert len(said) >= 10
     assert [words for words in said if words not in tv] == []

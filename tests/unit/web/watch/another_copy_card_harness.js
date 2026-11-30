@@ -185,6 +185,17 @@ const scenarios = {
     }
     return out;
   },
+  // The wait for a copy, for a file whose Dolby Vision is why it cannot play, and for one that fails otherwise.
+  async waitingWhy() {
+    const out = {};
+    for (const [name, reason] of [['dolby', 'Its Dolby Vision 5 picture needs a Dolby Vision screen.'], ['other', 'Its picture needs a screen this browser lacks.']]) {
+      const p = page({ gets: [at('waiting')] });
+      p.open({ reason });
+      await settle();
+      out[name] = p.shown().lines;
+    }
+    return out;
+  },
   // The press's own answer says an end at once, with no wait for the next ask.
   async pressAnsweredAtOnce() {
     const p = page({ gets: [idle], post: at('limit') });

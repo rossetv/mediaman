@@ -36,7 +36,7 @@
   /* What each end says. Nothing was removed unless the new copy is in. *says* is where the server's
      own words for it, which name what went wrong, are said in place of the line and the note. */
   var ENDS = {
-    waiting: { title: 'No other copy yet', line: 'No copy that plays here is available yet. Nothing was removed.', note: 'mediaman checks again daily and swaps it in when one appears.' },
+    waiting: { title: 'No other copy yet', line: 'No copy that plays here is available yet. Nothing was removed.', lineDolby: 'No copy without Dolby Vision is available yet. Nothing was removed.', note: 'mediaman checks again daily and swaps it in when one appears.' },
     retry: { title: 'Couldn’t finish getting a copy', line: 'mediaman found a copy but couldn’t finish. The file you have is untouched.', note: 'mediaman tries again daily.', says: true },
     limit: { title: 'Swapped as often as allowed', line: 'This title has had its copy swapped as many times as mediaman allows. Nothing changed.' },
     not_in_arr: { title: 'This can’t be swapped', line: 'Radarr or Sonarr doesn’t have this title, so mediaman has nowhere to get another copy from. Nothing changed.', says: true },
@@ -59,7 +59,8 @@
     if (ENDS[s]) {
       var e = ENDS[s];
       var told = e.says && data.reason;
-      return { name: s, kind: 'end', title: e.title, line: told || e.line, note: told ? '' : e.note || '' };
+      var plain = e.lineDolby && /Dolby Vision/.test(why || '') ? e.lineDolby : e.line;
+      return { name: s, kind: 'end', title: e.title, line: told || plain, note: told ? '' : e.note || '' };
     }
     return { name: 'offer', kind: 'offer', title: OFFER_TITLE, line: data && data.again ? NOT_EITHER : why || (data && data.reason) || UNPLAYABLE, note: OFFER_NOTE, label: data && data.tried ? 'Try again' : 'Get another copy' };
   }
