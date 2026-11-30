@@ -93,12 +93,15 @@ def test_original_comes_first_once_plex_says_it_copies_the_video():
         (_media(plain=False), False),
         (_media(3840, 2160), False),
         (_media(kbps=None), False),
-        (_media(), True),
     ],
-    ids=["no media", "not plain h264", "4K", "no bitrate", "subtitle chosen"],
+    ids=["no media", "not plain h264", "4K", "no bitrate"],
 )
 def test_original_is_not_offered_for(media, subtitle):
     assert may_copy(_item(media, subtitle=subtitle)) is False
+
+
+def test_a_subtitle_plex_has_selected_does_not_withhold_original():
+    assert may_copy(_item(_media(), subtitle=True)) is True
 
 
 @pytest.mark.parametrize(

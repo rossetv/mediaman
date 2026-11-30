@@ -130,9 +130,10 @@ def too_big_to_level(item: PlexItem) -> bool:
 
 def may_copy(item: PlexItem, *, level: bool = False) -> bool:
     """True when the item's video could be sent as it is to a browser, its sound levelled with
-    *level*; Plex's own decision has the last word."""
+    *level*; Plex's own decision has the last word. A subtitle Plex has selected plays no part:
+    mediaman names its own, or none."""
     media = item.media
-    if media is None or not media.plain_h264 or item.subtitle_selected or not media.bitrate_kbps:
+    if media is None or not media.plain_h264 or not media.bitrate_kbps:
         return False
     height = _height_class(media)
     return height is not None and height <= 1080 and not (level and too_big_to_level(item))
