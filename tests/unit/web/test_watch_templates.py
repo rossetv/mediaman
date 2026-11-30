@@ -506,7 +506,7 @@ def test_another_language_loads_on_the_title_page_and_the_player_alone():
     bundled = sorted(name for name, files in BUNDLES.items() if "js/watch/languages.js" in files)
     # Every other page, sign-in and a download's page among them, extends base.html.
     assert holders == ["watch_player.html"]
-    assert bundled == ["watch-admin.js", "watch.js"]
+    assert bundled == ["watch.js"]
 
 
 def test_a_phone_s_keyboard_offers_search_and_leaves_what_is_typed_alone() -> None:
