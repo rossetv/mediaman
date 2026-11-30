@@ -816,8 +816,13 @@ def test_an_import_radarr_does_not_list_yet_is_not_settled_by_the_old_file(
 ):
     monkeypatch.setattr(swap, "_IMPORT_FOR", swap.timedelta(0))
     radarr.run_manual_import = _timed_out
+    _press(conn)
+    # The swap last changed long before its import is sent, as a daily look's retry has it.
+    conn.execute("UPDATE title_swaps SET updated_at = '2000-01-01T00:00:00+00:00'")
 
-    waiting = _swapped(conn)
+    swap.run(conn, "secret", "401")
+
+    waiting = swap.load(conn, "401")
 
     assert (waiting.step, waiting.sent) == ("replacing", "import")
     assert waiting.safety_link is not None and os.path.exists(waiting.safety_link)
