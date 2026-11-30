@@ -18,7 +18,9 @@
  * TV shows the app (someone is chosen on it), the page asks now and then, to see such an ask come.
  *
  * Audio & subtitles is the player's own chooser (watch/tracks.js): a pick is kept for the title
- * (PUT /api/watch/tracks/<key>), then the TV starts the picture again where it is, with it.
+ * (PUT /api/watch/tracks/<key>), then the TV starts the picture again where it is, with it. Its
+ * Reduce loud sounds is the person's own (PUT /api/account/playback); over someone else's play on
+ * a TV it is theirs, which the TV changes and starts their play again with (command `loud`).
  *
  * The episode before starts as any title does, POST /api/tvs/<id>/play from its beginning, with the
  * quality, autoplay and subtitles Off that the next episode keeps. A step to another episode and a
@@ -665,7 +667,7 @@
     var at = now();
     if (id === CAST) return postCast(body);
     var stopper = new AbortController();
-    var late = setTimeout(function () { stopper.abort(); }, body.kind === 'next' || body.kind === 'again' || body.kind === 'quality' || body.kind === 'subtitles' ? 110000 : ANSWER_MS);
+    var late = setTimeout(function () { stopper.abort(); }, body.kind === 'next' || body.kind === 'again' || body.kind === 'quality' || body.kind === 'subtitles' || body.kind === 'loud' ? 110000 : ANSWER_MS);
     return MM.api.post(LIST + '/' + encodeURIComponent(id) + '/commands', body, { signal: stopper.signal }).then(function (data) {
       clearTimeout(late);
       if (data.tv && tv && tv.id === id) hear(data.tv, at);
@@ -1841,22 +1843,27 @@
       audio: p.audio || null, subtitle: p.subtitle && p.subtitle !== 'off' ? p.subtitle : null,
       audio_tracks: p.audio_tracks || [], subtitle_tracks: p.subtitle_tracks || [],
       remembered: !!kept.remembered, defaults: kept.defaults || null,
-      loud: p.mine !== false && typeof loudOn === 'boolean' ? { on: loudOn, available: loudAvailable, busy: loudBusy || !!loudStart } : null,
+      loud: loudState(p),
       title: p.title, series: episode(p), on: name(),
     }, change || {});
+  }
+
+  /* Someone else's play on a TV levels as their own setting says, which the play carries. */
+  function loudState(p) {
+    var busy = loudBusy || !!loudStart;
+    if (p.mine !== false) return typeof loudOn === 'boolean' ? { on: loudOn, available: loudAvailable, busy: busy } : null;
+    if (isCast() || typeof p.reduce_loud !== 'boolean') return null;
+    return { on: busy && loudFor !== null ? loudFor : p.reduce_loud, available: loudAvailable, busy: busy, for: p.by };
   }
 
   /* What the TV plays, or played; a pick only while it may be steered. */
   var loudAsked = false;
   function showTracks(what, steers) {
     if (!chooser) return;
-    // The switch is there when the sheet opens, not after it: asked once, as soon as a title plays.
+    // The switch is there when the sheet opens, not after it: asked as soon as a title plays.
     if (what && what.rating_key != null && loudOn === null && !loudAsked) {
       loudAsked = true;
-      var key = String(what.rating_key);
-      MM.api.get(tracksUrl(key)).then(function (data) {
-        if (heardKept(key, data)) showTracks(play(), canSteer());
-      }, function () { /* not known: the switch waits for the sheet */ });
+      askLoud(String(what.rating_key), 1);
     }
     chooser.set(what ? trackState(what) : null);
     // While Reduce loud sounds is saved and the picture starts again, the sheet stays open on its busy switch.
@@ -1865,6 +1872,21 @@
     avWrap.classList.toggle('is-dead', !held);
     if (!held) chooser.close(false);
     else if (chooser.isOpen()) underTracks(true);
+  }
+
+  /* A failed ask is asked again a little later, a few times, so that the switch is not missing for
+     the whole play. */
+  var LOUD_ASKS = 3;
+  var LOUD_ASK_MS = 2000; // before the second ask; twice as long before each after it
+  function askLoud(key, tries) {
+    MM.api.get(tracksUrl(key)).then(function (data) {
+      if (heardKept(key, data)) showTracks(play(), canSteer());
+    }, function () {
+      if (tries >= LOUD_ASKS) return;
+      setTimeout(function () {
+        if (loudOn === null && !ended) askLoud(key, tries + 1);
+      }, LOUD_ASK_MS * Math.pow(2, tries - 1));
+    });
   }
 
   function tracksUrl(key) { return '/api/watch/tracks/' + encodeURIComponent(key); }
@@ -1878,12 +1900,14 @@
   var loudBusy = false;     // a save is not answered yet
   var loudAvailable = true; // whether this server can level at all, as it last said
   var loudStart = null;     // {id, from, at, timer} while a TV started again is waited for
+  var loudFor = null;       // what was pressed over someone else's play, shown while it is busy
 
   function endLoudStart() {
     if (!loudStart) return;
     clearTimeout(loudStart.timer);
     delete starting[loudStart.id];
     loudStart = null;
+    loudFor = null;
     render();
   }
 
@@ -1918,6 +1942,7 @@
      TV's again itself; a Chromecast is started again here. */
   function pickLoud(on) {
     var p = play();
+    if (p && p.mine === false && !isCast()) { pickTheirLoud(p, on); return; }
     if (!p || loudBusy || loudStart || !loudAvailable || on === loudSaved) { render(); return; }
     var id = tv.id;
     loudBusy = true;
@@ -1948,6 +1973,35 @@
 
   // Another person's play is not started again by the server.
   function canStart(p) { return p.mine !== false; }
+
+  /* Over someone else's play the TV changes their setting and starts their play again itself; the
+     switch is busy as over one's own, until the new play plays. */
+  function pickTheirLoud(p, on) {
+    if (loudBusy || loudStart || !loudAvailable || on === p.reduce_loud) { render(); return; }
+    var id = tv.id;
+    loudBusy = true;
+    loudFor = on;
+    starting[id] = true;
+    render();
+    post({ kind: 'loud', reduce_loud: on, play_id: p.play_id }).then(function (data) {
+      loudBusy = false;
+      // No command: the play already levels as asked, and is not started again.
+      if (!tv || tv.id !== id || data.id == null) { loudFor = null; delete starting[id]; render(); return; }
+      loudStart = { id: id, from: p.play_id, at: now(), timer: setTimeout(loudStartLate, LOUD_START_MS) };
+      // The answer may already show the new play.
+      heardStart(play());
+      render();
+    }, function (err) {
+      err = err || {};
+      loudBusy = false;
+      loudFor = null;
+      delete starting[id];
+      render();
+      // Where the TV is gone, was sent elsewhere or moved on to another play, that is what is said.
+      if (sentTo(err) || isGone(err) || PASSING.indexOf(err.error) !== -1) refuse(err);
+      else global.UIFeedback.error(LOUD_UNSAVED);
+    });
+  }
 
   /* Kept for the title, then the TV or Chromecast starts the picture again where it is, with what
      the server says now plays for the person. Only a change to tracks it cannot play goes back to
