@@ -24,7 +24,7 @@ const HOME = () => ({
 /* Home opened on a fake TV, each picture asked for logged in turn; `decodes`: its pictures have
    decode(), each answered by the test through t.decoded(). */
 async function opened({ answer = HOME(), decodes = false } = {}) {
-  const t = tv({ kept: 'tok', app: { script: "TV.screen.add('title', { draw: function () {} });" } });
+  const t = tv({ kept: 'tok', app: { script: "TV.screen.add('title', { draw: function (el, args) { window.titleArgs = args; } });" } });
   const make = t.appDoc.createElement;
   t.asked = [];
   t.waits = [];
@@ -244,6 +244,13 @@ const SCENARIOS = {
     t.answers['app/home'] = next;
     await t.step(200 * 1000);
     return { homes: t.homes(), was, focused: t.focused(), moves, paged, now: row.style.transform, errors: t.errors };
+  },
+  // A card opened by OK: what its title page is given to show while it is asked for.
+  async open() {
+    const t = await opened();
+    await t.go(DOWN, 13);
+    await t.step(300);
+    return { args: t.win.titleArgs || null, errors: t.errors };
   },
   // Home under another screen for long, then back on it with keys being pressed: not read again
   // until they stop for a while.
