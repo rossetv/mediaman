@@ -255,6 +255,11 @@ const scenarios = {
     await settle();
     return p.rows();
   },
+  async remembered() {
+    const p = page({ get: () => Promise.resolve({ sessions: [session(9, { current: true, remembered: true }), session(5, { device_label: 'Safari on iPhone' })] }) });
+    await settle();
+    return p.rows();
+  },
   // one device signed out: refused first, then gone
   async signOutOne() {
     const list = [session(9, { current: true }), session(5, { device_label: 'Safari on iPhone', public_id: 'a/b' }), session(6)];

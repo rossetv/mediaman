@@ -206,6 +206,17 @@ def test_back_on_a_tv_without_the_app_brings_the_controls_and_stops_nothing() ->
     assert _run("backNoApp") == {"hidden": "ov hide", "shown": "ov", "asked": 0}
 
 
+@pytest.mark.parametrize("key_first", ["1", ""])
+def test_an_apps_back_and_the_leave_of_full_screen_it_made_are_one_back(key_first: str) -> None:
+    assert _run("fullLeftAppBack", key_first) == {"made": []}
+
+
+def test_a_keyless_leave_of_full_screen_in_a_film_brings_its_controls_and_stops_nothing() -> None:
+    out = _run("fullLeftPlaying")
+    assert (out["hidden"], out["shown"]) == ("ov hide", "ov")
+    assert out["asked"] == [] and out["made"] == []
+
+
 @pytest.mark.parametrize("how", ["title", "ref"])
 def test_episodes_stops_the_episode_and_opens_its_shows_title_screen_once(how: str) -> None:
     out = _run("episodes", how)

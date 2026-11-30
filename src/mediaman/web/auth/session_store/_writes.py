@@ -18,11 +18,36 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from datetime import datetime, timedelta
+
+from mediaman.web.auth.session_store._keep import keep_signed_in
 
 # rationale: bind to the package logger, not ``__name__`` — the session
 # store is one logging unit; a record from this private module must
 # still surface under ``mediaman.web.auth.session_store``.
 logger = logging.getLogger(__package__)
+
+_HARD_EXPIRY_DAYS = 1
+#: How long a session may lie unused before it ends; a remembered one, longer.
+_IDLE_TIMEOUT = timedelta(hours=24)
+_REMEMBERED_IDLE_TIMEOUT = timedelta(days=30)
+
+#: A row idle longer than its kind allows, as `validate_session` would find it. The
+#: parameters are `_idle_params`.
+_IDLE_SQL = "(last_used_at IS NOT NULL AND last_used_at < CASE WHEN remembered THEN ? ELSE ? END)"
+#: A row past its end, by its hard expiry, by a remembered one's sign-in being a day old while
+#: Keep me signed in is off, or by lying idle. The parameters are `_ended_params`.
+_ENDED_SQL = f"(expires_at < ? OR (remembered AND created_at < ?) OR {_IDLE_SQL})"
+
+
+def _idle_params(now: datetime) -> tuple[str, str]:
+    return ((now - _REMEMBERED_IDLE_TIMEOUT).isoformat(), (now - _IDLE_TIMEOUT).isoformat())
+
+
+def _ended_params(now: datetime, keep: str) -> tuple[str, str, str, str]:
+    # No stored time sorts before "", so a remembered row ends by its sign-in only when off.
+    signed_in_by = (now - timedelta(days=_HARD_EXPIRY_DAYS)).isoformat() if keep == "off" else ""
+    return (now.isoformat(), signed_in_by, *_idle_params(now))
 
 
 def _exec_with_commit(conn: sqlite3.Connection, sql: str, params: tuple[object, ...]) -> None:
@@ -96,15 +121,15 @@ def _refresh_last_used_with_commit(conn: sqlite3.Connection, token_hash: str, no
 
 
 def _cleanup_expired_with_commit(conn: sqlite3.Connection, now_iso: str) -> None:
-    """Sweep expired session rows inside a short write transaction.
+    """Sweep ended session rows (`_ENDED_SQL`) inside a short write transaction.
 
     The matching reauth tickets are also swept so the table cannot grow
     indefinitely with rows whose owning session is gone. The reauth sweep
     is best-effort — a failure here never aborts the session sweep.
 
-    The ``expires_at < ?`` comparison is a LEXICOGRAPHIC string
+    The ``expires_at < ?`` and ``last_used_at < ?`` comparisons are LEXICOGRAPHIC string
     compare, which only equals a chronological compare because every
-    stored ``expires_at`` uses the identical canonical format
+    stored timestamp uses the identical canonical format
     ``now_utc().isoformat()`` → ``+00:00`` (no ``Z`` suffix, fixed offset
     spelling, fixed fractional precision). ``create_session`` is the sole
     writer and always uses that format, so the ordering is sound. A row
@@ -113,8 +138,8 @@ def _cleanup_expired_with_commit(conn: sqlite3.Connection, now_iso: str) -> None
     """
     _exec_with_commit(
         conn,
-        "DELETE FROM admin_sessions WHERE expires_at < ?",
-        (now_iso,),
+        f"DELETE FROM admin_sessions WHERE {_ENDED_SQL}",
+        _ended_params(datetime.fromisoformat(now_iso), keep_signed_in(conn)),
     )
     # rationale: best-effort reauth sweep — a failure here must not abort the
     # session sweep that already ran, so we do not re-raise; but the failure
