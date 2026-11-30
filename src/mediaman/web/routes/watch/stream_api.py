@@ -937,25 +937,30 @@ def save_tv_place(
     """Save where a TV read to; short of the title's last segment, that guess neither marks
     it watched nor counts as a play.
 
-    With no save of the viewing in this process, it is never further on than the place stored
-    for the title, where the viewing resumed, plus the time since the viewing began."""
-    if stream.saved_position_s is None:
+    With no save of the viewing in this process, the guess only moves the stored place on, to
+    no further than the place plus the time since the viewing began, and never unwatches it."""
+    duration = stream.info.get("duration_s") or 0.0
+    mark = WATCHED_FRACTION * duration
+    credits_s = stream.info.get("credits_s")
+    if credits_s is not None:
+        mark = min(mark, credits_s)
+    floor = stream.saved_position_s
+    if floor is None:
         try:
             row = get_progress(get_db(), username, [stream.rating_key]).get(stream.rating_key)
         except sqlite3.Error:
             logger.warning("watch: the place a TV read to could not be saved")
             return
-        position_s = min(position_s, (row.position_s if row else 0.0) + stream.elapsed_s)
+        floor = row.position_s if row else 0.0
+        if floor + stream.elapsed_s < position_s:
+            position_s = floor + stream.elapsed_s
+            finished = False
+        position_s = max(position_s, floor)
+        if row is not None and row.watched and (duration <= 0 or position_s < mark):
+            return
     if not finished:
-        duration = stream.info.get("duration_s") or 0.0
         if duration > 0:
-            mark = WATCHED_FRACTION * duration
-            credits_s = stream.info.get("credits_s")
-            if credits_s is not None:
-                mark = min(mark, credits_s)
-            position_s = min(
-                position_s, max(mark - _SHORT_OF_MARK_SECONDS, stream.saved_position_s or 0.0)
-            )
+            position_s = min(position_s, max(mark - _SHORT_OF_MARK_SECONDS, floor))
         credit = (
             min(CREDIT_SECONDS, WATCHED_FRACTION * duration) if duration > 0 else CREDIT_SECONDS
         )
