@@ -392,7 +392,12 @@ const scenarios = {
     // The third of the words is on the next line.
     parts.forEach((n, i) => { n.getBoundingClientRect = () => ({ top: i >= 4 ? 20 : 0, bottom: i >= 4 ? 40 : 20, left: 0, right: 0, width: 0, height: 20 }); });
     p.fire('resize');
-    return { text: p.text(count), seps: parts.filter((n) => n.classList.contains('dlg__sep')).map((n) => n.style.visibility || '') };
+    // Only the dot goes: the spaces round it stay to be read.
+    const dots = parts.filter((n) => n.classList.contains('dlg__sep')).map((n) => {
+      const dot = n.querySelector('.dlg__dot');
+      return [n.style.visibility || '', dot ? dot.style.visibility || '' : 'no dot'];
+    });
+    return { text: p.text(count), seps: dots };
   },
   // A card's line wrapped, its sizes ending the first: no dot is left at that line's end.
   async footWraps() {
@@ -406,7 +411,8 @@ const scenarios = {
     const keep = say.querySelector('.dwx__keep');
     keep.getBoundingClientRect = () => ({ top: 20, bottom: 40, left: 0, right: 0, width: 0, height: 20 });
     p.fire('resize');
-    return { text: p.text(say), kept: p.text(keep), sep: sep && sep.style.visibility };
+    const dot = sep && sep.querySelector('.dlg__dot');
+    return { text: p.text(say), kept: p.text(keep), sep: sep && [sep.style.visibility || '', dot ? dot.style.visibility : 'no dot'] };
   },
   async allIn() {
     const p = load({

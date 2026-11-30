@@ -833,12 +833,13 @@ def test_opened_from_the_profile_pane_the_address_leaves_the_pane(out) -> None:
 def test_a_wrapped_head_leaves_no_dot_at_the_end_of_a_line(out) -> None:
     run = out["countWraps"]
     assert run["text"] == "1 importing · 1 downloading · 1 looking for a copy"
-    assert run["seps"] == ["", "hidden"]
+    # the dot alone is hidden, its spaces left for a screen reader
+    assert run["seps"] == [["", ""], ["", "hidden"]]
 
 
 def test_a_card_s_wrapped_line_leaves_no_dot_after_its_sizes(out) -> None:
     assert out["footWraps"] == {
         "text": "11.7 GB of 11.7 GB · 1 episode importing",
         "kept": "1 episode importing",
-        "sep": "hidden",
+        "sep": ["", "hidden"],
     }
