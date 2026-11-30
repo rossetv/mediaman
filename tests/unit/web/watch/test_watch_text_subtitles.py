@@ -8,9 +8,12 @@ import logging
 from dataclasses import replace
 from urllib.parse import urlsplit
 
+import defusedxml.ElementTree as ET
 import pytest
 
+from mediaman.services.media_meta import subtitle_files
 from mediaman.services.media_meta.plex_watch import PlexWatch
+from tests.unit.services.media_meta.test_subtitle_files import _calls, _fake, tiny_mkv
 from tests.unit.web.watch.test_watch_stream_api import (  # noqa: F401
     TRANSCODE,
     FakeResponse,
@@ -22,28 +25,61 @@ from tests.unit.web.watch.test_watch_stream_api import (  # noqa: F401
     plex,
 )
 
-FORCED_SRT = '<Stream id="31" streamType="3" codec="srt" languageCode="eng" forced="1"/>'
-FORCED_PGS = '<Stream id="32" streamType="3" codec="pgs" languageCode="eng" forced="1"/>'
-AUDIO = '<Stream id="21" streamType="2" languageCode="eng" selected="1"/>'
+FORCED_SRT = '<Stream id="31" streamType="3" index="2" codec="srt" languageCode="eng" forced="1"/>'
+FORCED_PGS = '<Stream id="32" streamType="3" index="3" codec="pgs" languageCode="eng" forced="1"/>'
+BESIDE_SRT = (
+    '<Stream id="33" streamType="3" codec="srt" key="/library/streams/33" languageCode="eng"'
+    ' forced="1"/>'
+)
+AUDIO = '<Stream id="21" streamType="2" index="1" languageCode="eng" selected="1"/>'
 
-SRT = b"1\r\n00:00:02,499 --> 00:00:06,416\r\nSigns.\r\n\r\n2\r\n01:00:00,000 --> 01:00:01,000\r\nEnd.\r\n"
+SIDECAR = b"1\r\n00:00:02,499 --> 00:00:06,416\r\nSigns.\r\n\r\n2\r\n01:00:00,000 --> 01:00:01,000\r\nEnd.\r\n"
+
+
+@pytest.fixture(autouse=True)
+def _forget(monkeypatch):
+    monkeypatch.setattr(subtitle_files, "_unreadable", {})
 
 
 @pytest.fixture
-def film(monkeypatch, plex):
-    """Title 400, whose video Plex copies, with a subtitle Plex has selected by itself."""
+def video(tmp_path):
+    path = tmp_path / "Film (2020).mkv"
+    path.write_bytes(tiny_mkv([(2499, 6416, "Signs.")]))
+    return path
+
+
+@pytest.fixture
+def film(monkeypatch, plex, video):
+    """Title 400, whose video Plex copies and mediaman can see, with a subtitle Plex has
+    selected by itself."""
     detailed = replace(_item("400"), subtitle_selected=True)
     monkeypatch.setattr(PlexWatch, "get_item", lambda self, key, marks: detailed)
+    monkeypatch.setattr(
+        PlexWatch,
+        "_metadata",
+        lambda self, key, query="": (
+            None,
+            ET.fromstring(
+                f'<Video><Media><Part file="{plex.file}">{plex.streams}</Part></Media></Video>'
+            ),
+        ),
+    )
+    plex.file = str(video)
     asked = plex.request
 
     def request(method, url, **kwargs):
-        if urlsplit(url).path == f"{TRANSCODE}/subtitles":
-            plex.calls.append({"path": urlsplit(url).path, "params": dict(kwargs["params"])})
-            return FakeResponse(200, SRT)
+        if urlsplit(url).path == "/library/streams/33.srt":
+            plex.calls.append({"path": urlsplit(url).path, "params": {}})
+            return FakeResponse(200, SIDECAR)
         return asked(method, url, **kwargs)
 
     monkeypatch.setattr(plex, "request", request)
     return detailed
+
+
+@pytest.fixture
+def ffmpeg(tmp_path, monkeypatch):
+    return _fake(tmp_path, monkeypatch)
 
 
 def _play(client, streams: str, plex, *, text: bool = True, **extra):
@@ -60,7 +96,9 @@ def _offers_original(answer) -> bool:
     return any(r["id"] == "original" for r in answer["qualities"])
 
 
-def test_a_forced_text_subtitle_picked_by_itself_keeps_original_and_is_drawn(alice, plex, film):
+def test_a_forced_text_subtitle_picked_by_itself_keeps_original_and_is_drawn(
+    alice, plex, film, ffmpeg
+):
     answer = _play(alice, FORCED_SRT, plex)
 
     assert (answer["quality"], answer["subtitle"], answer["subtitle_burned"]) == (
@@ -68,15 +106,18 @@ def test_a_forced_text_subtitle_picked_by_itself_keeps_original_and_is_drawn(ali
         "31",
         False,
     )
-    assert answer["original_why"] is None
+    assert (answer["original_why"], answer["subtitle_why"]) == (None, None)
     sid = answer["stream_id"]
     assert answer["subtitle_vtt"] == f"/api/watch/stream/{sid}/subtitles/31.vtt"
+    assert (answer["subtitle_window_s"], answer["text_subtitles"]) == (300, ["31"])
     asked = [c["params"] for c in plex.calls if "subtitles" in c["params"]]
     assert {p["subtitles"] for p in asked} == {"none"}
     assert not any("subtitleStreamID" in p for p in asked)
 
 
-def test_an_image_subtitle_is_burned_and_says_so_where_original_would_play(alice, plex, film):
+def test_an_image_subtitle_is_burned_and_says_so_where_original_would_play(
+    alice, plex, film, ffmpeg
+):
     answer = _play(alice, FORCED_PGS, plex)
 
     assert not _offers_original(answer)
@@ -88,37 +129,82 @@ def test_an_image_subtitle_is_burned_and_says_so_where_original_would_play(alice
     assert answer["original_why"] == "image_subtitles"
 
 
-def test_a_player_that_draws_no_subtitles_has_a_text_one_burned_as_before(alice, plex, film):
+def test_a_player_that_draws_no_subtitles_has_a_text_one_burned_as_before(
+    alice, plex, film, ffmpeg
+):
     answer = _play(alice, FORCED_SRT, plex, text=False)
 
     assert (answer["subtitle_burned"], answer["subtitle_vtt"]) == (True, None)
     assert not _offers_original(answer)
-    assert answer["text_subtitles"] == ["31"]
+    assert answer["text_subtitles"] == []
 
 
-def test_the_subtitle_comes_as_webvtt_with_its_timing_kept(alice, plex, film):
+def test_a_window_of_the_subtitle_comes_as_webvtt_at_the_titles_own_times(
+    alice, plex, film, ffmpeg, video
+):
     answer = _play(alice, FORCED_SRT, plex)
 
-    resp = alice.get(answer["subtitle_vtt"])
+    resp = alice.get(answer["subtitle_vtt"], params={"from": 420})
 
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("text/vtt")
     assert resp.headers["cache-control"] == "private, max-age=3600"
+    assert resp.text == "WEBVTT\n\n00:05:01.250 --> 00:05:03.000\nIn it.\n\n"
+    asked = _calls(ffmpeg)[0]
+    assert asked[asked.index("-i") + 1 :][:3] == [f"file:{video}", "-map", "0:2"]
+
+
+def test_a_subtitle_beside_the_video_comes_whole_from_plex(alice, plex, film):
+    answer = _play(alice, BESIDE_SRT, plex)
+
+    assert (answer["subtitle_burned"], answer["subtitle_window_s"]) == (False, None)
+    resp = alice.get(answer["subtitle_vtt"])
+
     assert resp.text == (
         "WEBVTT\n\n00:00:02.499 --> 00:00:06.416\nSigns.\n\n01:00:00.000 --> 01:00:01.000\nEnd.\n\n"
     )
-    (asked,) = [c["params"] for c in plex.calls if c["path"] == f"{TRANSCODE}/subtitles"]
-    assert (asked["path"], asked["subtitleStreamID"]) == ("/library/metadata/400", "31")
+    assert [c["path"] for c in plex.calls if c["path"].startswith("/library/streams")] == [
+        "/library/streams/33.srt"
+    ]
 
 
-def test_the_subtitle_is_refused_to_another_person_and_for_a_track_not_text(alice, bob, plex, film):
+def test_the_subtitle_is_refused_to_another_person_and_for_a_track_not_drawn(
+    alice, bob, plex, film, ffmpeg
+):
     answer = _play(alice, FORCED_SRT + FORCED_PGS, plex)
     sid = answer["stream_id"]
 
     assert bob.get(answer["subtitle_vtt"]).status_code == 410
     assert alice.get(f"/api/watch/stream/{sid}/subtitles/32.vtt").status_code == 404
     assert alice.get(f"/api/watch/stream/{sid}/subtitles/99.vtt").status_code == 404
-    assert not any(c["path"] == f"{TRANSCODE}/subtitles" for c in plex.calls)
+    assert _calls(ffmpeg) == []
+
+
+def test_a_text_subtitle_in_a_file_mediaman_cannot_see_is_burned_and_says_why(
+    alice, plex, film, ffmpeg, tmp_path
+):
+    plex.file = str(tmp_path / "elsewhere" / "Film (2020).mkv")
+
+    answer = _play(alice, FORCED_SRT, plex)
+
+    assert (answer["subtitle_burned"], answer["subtitle_vtt"]) == (True, None)
+    assert (answer["subtitle_why"], answer["original_why"]) == (
+        "subtitle_unreadable",
+        "subtitle_unreadable",
+    )
+
+
+def test_a_subtitle_ffmpeg_cannot_read_says_so_and_burns_from_the_next_start(
+    alice, plex, film, tmp_path, monkeypatch
+):
+    _fake(tmp_path, monkeypatch, fail=True)
+    answer = _play(alice, FORCED_SRT, plex)
+
+    resp = alice.get(answer["subtitle_vtt"])
+
+    assert (resp.status_code, resp.json()["error"]) == (422, "subtitle_unreadable")
+    again = _play(alice, FORCED_SRT, plex)
+    assert (again["subtitle_burned"], again["subtitle_why"]) == (True, "subtitle_unreadable")
 
 
 @pytest.mark.parametrize(

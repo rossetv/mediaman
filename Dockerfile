@@ -34,8 +34,10 @@ RUN pip install --no-cache-dir --require-hashes -r requirements.lock \
     && pip install --no-cache-dir --no-deps . \
     && python -m compileall -q /opt/venv
 
-# Stage: ffmpeg — a static ffmpeg with only what "Reduce loud sounds" runs: it
-# levels AAC audio (ADTS) and remuxes MPEG-TS. A distro ffmpeg pulls in
+# Stage: ffmpeg — a static ffmpeg with only what mediaman runs: "Reduce loud sounds"
+# levels AAC audio (ADTS) and remuxes MPEG-TS, and the player's text subtitles are
+# read out of Matroska and MP4 files as SubRip (zlib for Matroska's compressed
+# tracks). A distro ffmpeg pulls in
 # hundreds of MB of codec libraries; this binary is a few MB. Source is the
 # official release tarball, pinned by SHA256 (the build fails on a mismatch).
 FROM python:3.12.16-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b AS ffmpeg
@@ -44,7 +46,7 @@ ARG FFMPEG_VERSION=7.1.5
 ARG FFMPEG_SHA256=de668509caf9e35e3cd162473441fdb29538c6d96ed080292b3cf9e6fc5d558f
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends build-essential ca-certificates curl xz-utils \
+    && apt-get install -y --no-install-recommends build-essential ca-certificates curl xz-utils zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 RUN curl -fsSL --retry 3 -o ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" \
@@ -55,9 +57,9 @@ RUN curl -fsSL --retry 3 -o ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-${
         --disable-doc --disable-debug --disable-ffplay --disable-ffprobe \
         --disable-avdevice --disable-swscale --disable-x86asm \
         --enable-static --disable-shared \
-        --enable-protocol=pipe,file \
-        --enable-demuxer=aac,mpegts --enable-muxer=adts,mpegts \
-        --enable-decoder=aac --enable-encoder=aac \
+        --enable-protocol=pipe,file --enable-zlib \
+        --enable-demuxer=aac,mpegts,matroska,mov --enable-muxer=adts,mpegts,srt \
+        --enable-decoder=aac,subrip,srt,ass,ssa,webvtt,movtext,text --enable-encoder=aac,subrip \
         --enable-parser=aac,h264,hevc \
         --enable-bsf=aac_adtstoasc,h264_mp4toannexb,hevc_mp4toannexb,extract_extradata \
         --enable-filter=acompressor,alimiter,aresample,aformat,anull,abuffer,abuffersink,buffer,buffersink,format,null,copy \
@@ -91,7 +93,11 @@ RUN ffmpeg -hide_banner -encoders | grep -qw aac \
     && ffmpeg -hide_banner -muxers | grep -qw mpegts \
     && ffmpeg -hide_banner -filters | grep -qw acompressor \
     && ffmpeg -hide_banner -filters | grep -qw alimiter \
-    && ffmpeg -hide_banner -filters | grep -qw aresample
+    && ffmpeg -hide_banner -filters | grep -qw aresample \
+    && ffmpeg -hide_banner -demuxers | grep -qw matroska \
+    && ffmpeg -hide_banner -demuxers | grep -qw mov \
+    && ffmpeg -hide_banner -encoders | grep -qw subrip \
+    && ffmpeg -hide_banner -muxers | grep -qw srt
 ENV PATH="/opt/venv/bin:$PATH"
 # The app's own leveller, with its exact ffmpeg arguments, levels two real segments (the second
 # warmed up by the first), or the build fails.

@@ -99,8 +99,6 @@ _SEGMENT_CHUNK_BYTES = 256 * 1024
 MAX_LEVELLED_ORIGINAL_READS = 2
 _PLAYLIST_MAX_BYTES = 4 * 1024 * 1024
 _SUBTITLE_MAX_BYTES = 8 * 1024 * 1024
-# Plex may read the whole file to take out a subtitle stored inside it.
-_SUBTITLE_TIMEOUT: tuple[float, float] = (5.0, 60.0)
 #: How long a segment read waits for the segment before it to be levelled, to warm up from it.
 WARM_UP_WAIT_SECONDS = 2.0
 # Enough for each of a TV's reads at once to find the segment before it.
@@ -1311,39 +1309,19 @@ class StreamManager:
             self._copies[(rating_key, file)] = verdict
         return verdict.copied
 
-    def subtitle_text(self, rating_key: str, subtitle_id: str) -> bytes:
-        """The item's subtitle track *subtitle_id* as text, as Plex's transcoder gives it.
-
-        Only reads: the question has a session of its own, which is given back. Raises
-        ``PlexError`` where Plex cannot give it.
-        """
-        if not (_RATING_KEY_RE.fullmatch(rating_key) and _ID_RE.fullmatch(subtitle_id)):
+    def subtitle_file(self, subtitle_id: str, ext: str) -> bytes:
+        """The subtitle file beside a video that Plex lists as track *subtitle_id*, whose
+        extension is *ext*. Only reads. Raises ``PlexError`` where Plex cannot give it."""
+        if not _ID_RE.fullmatch(subtitle_id) or ext not in ("srt", "ass", "ssa", "vtt"):
             raise PlexItemNotFound("Item not found in Plex")
         base, token = self._creds()
-        session_id = SESSION_PREFIX + secrets.token_urlsafe(16)
-        with self._lock:
-            self._issued.add(session_id)
-        try:
-            return self._get(
-                base,
-                token,
-                f"{_TRANSCODE}/subtitles",
-                op="subtitles",
-                params={
-                    "path": f"/library/metadata/{rating_key}",
-                    "mediaIndex": "0",
-                    "partIndex": "0",
-                    "subtitleStreamID": subtitle_id,
-                    # Styled ASS comes as plain text rather than burned.
-                    "advancedSubtitles": "text",
-                    "session": session_id,
-                },
-                extra_headers={"X-Plex-Session-Identifier": session_id},
-                max_bytes=_SUBTITLE_MAX_BYTES,
-                timeout=_SUBTITLE_TIMEOUT,
-            )
-        finally:
-            self._call_quietly("stop", session_id)
+        return self._get(
+            base,
+            token,
+            f"/library/streams/{subtitle_id}.{ext}",
+            op="subtitle file",
+            max_bytes=_SUBTITLE_MAX_BYTES,
+        )
 
     def reaped(self, stream_id: str, user: str) -> StreamInfo:
         """Return a stream of *user*'s the reaper stopped lately, for a late save of its progress.

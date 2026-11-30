@@ -19,7 +19,7 @@ from dataclasses import asdict, replace
 from typing import Annotated, Any
 from xml.etree.ElementTree import Element
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Request
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
@@ -32,6 +32,7 @@ from mediaman.services.cast.tickets import Ticket, get_ticket_store
 from mediaman.services.cast.tracks import Pick, Track, is_text, resolve, tracks_of
 from mediaman.services.infra import SafeHTTPClient, allowed_outbound_hosts
 from mediaman.services.infra.settings_reader import get_setting, get_string_setting
+from mediaman.services.media_meta import subtitle_files
 from mediaman.services.media_meta.plex_quality import (
     ORIGINAL,
     Decodes,
@@ -107,8 +108,8 @@ _waiting: Counter[str] = Counter()
 _ITEM_TIMEOUT = (3.0, 7.0)
 
 _START_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, key="actor")
-# Each holds a worker thread while Plex takes the subtitle out of the file.
-_SUBTITLE_LIMITER = RateLimiter(max_attempts=20, window_seconds=60, key="actor")
+# A player asks for a window every few minutes, and again after each seek.
+_SUBTITLE_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, key="actor")
 
 
 class _StreamRoute(APIRoute):
@@ -256,9 +257,10 @@ def _original_why(
     *,
     level: bool,
     unburned: bool,
+    burned_why: str,
 ) -> str:
     """Why *item*'s original is not offered to *username*, as a code the player words;
-    *unburned* is whether it would be, were no subtitle burned in."""
+    *unburned* is whether it would be, were no subtitle burned in, and *burned_why* why one is."""
     media = item.media
     if media is None or not media.bitrate_kbps:
         return "no_details"
@@ -270,7 +272,7 @@ def _original_why(
         return "browser_cannot_play"
     if level and too_big_to_level(item):
         return "too_big_to_level"
-    return "image_subtitles" if unburned else "plex_converts"
+    return burned_why if unburned else "plex_converts"
 
 
 @router.post("/api/watch/stream")
@@ -449,10 +451,16 @@ def _start(
                 "count": item.preview_count,
             }
         level = track_choices.reduces_loud(conn, username)
-        text_ids = [t["id"] for t in subtitles if is_text(t)]
-        info["text_subtitles"] = text_ids
-        if body.text_subtitles and pick.subtitle in text_ids:
+        # Kept on the server for the subtitle route: where each one the player draws is read.
+        drawable = subtitle_files.sources(node, subtitles) if body.text_subtitles else {}
+        info["text_subtitles"] = drawable
+        if pick.subtitle in drawable:
             pick = replace(pick, drawn=True)
+        chosen = next((t for t in subtitles if t["id"] == pick.subtitle), None)
+        # A text subtitle the player would draw, but that cannot be read here, is burned in.
+        unreadable = (
+            body.text_subtitles and chosen is not None and is_text(chosen) and not pick.drawn
+        )
         # Of more than plain H.264, what the browser says it decodes goes to it as it is.
         decodes = body.decodes.decodes() if body.decodes is not None else None
         # What the video could go as, were no subtitle burned in.
@@ -482,6 +490,7 @@ def _start(
                 decodes,
                 level=level,
                 unburned=could or could_copy is not None or could_fail is not None,
+                burned_why="subtitle_unreadable" if unreadable else "image_subtitles",
             )
         )
         quality = resolve_quality(playable, body.quality)
@@ -562,7 +571,11 @@ def _start(
             if pick.drawn and pick.subtitle is not None
             else None,
             # Those of the title's subtitles that a player can draw, which leave the picture be.
-            "text_subtitles": text_ids,
+            "text_subtitles": list(drawable),
+            "subtitle_window_s": _window_of(drawable.get(pick.subtitle or ""))
+            if pick.drawn
+            else None,
+            "subtitle_why": "subtitle_unreadable" if unreadable else None,
             "audio_tracks": audio,
             "subtitle_tracks": subtitles,
             "loud": loud,
@@ -575,25 +588,44 @@ def _start(
     )
 
 
+def _window_of(source: dict[str, Any] | None) -> int | None:
+    """The seconds each answer of a subtitle's route holds, or None where one holds it whole."""
+    return None if source is None or "external" in source else subtitle_files.WINDOW_S
+
+
 def stream_subtitle(
-    stream_id: str, track_id: str, username: str = Depends(get_current_user)
+    stream_id: str,
+    track_id: str,
+    username: str = Depends(get_current_user),
+    from_s: Annotated[int, Query(alias="from", ge=0, le=1_000_000)] = 0,
 ) -> Response:
-    """One of the text subtitles of the title the person's stream plays, as WebVTT."""
+    """One of the text subtitles of the title the person's stream plays, as WebVTT: the cues
+    that start in the window from *from_s*, or the whole of one beside the video."""
     manager = get_stream_manager()
     try:
         stream = manager.peek(stream_id, username)
     except StreamGone as exc:
         return _gone_answer(exc)
-    if track_id not in stream.info.get("text_subtitles", ()):
+    source = stream.info.get("text_subtitles", {}).get(track_id)
+    if source is None:
         return respond_err("not_found", status=404)
     if not _SUBTITLE_LIMITER.check(username):
         return respond_err("rate_limited", status=429)
     try:
-        raw = manager.subtitle_text(stream.rating_key, track_id)
+        if "external" in source:
+            text = to_webvtt(manager.subtitle_file(track_id, source["external"]))
+        else:
+            text = subtitle_files.window(source["file"], source["index"], from_s)
     except PlexError as exc:
         return plex_failure(exc)
+    except subtitle_files.Unreadable:
+        return respond_err("subtitle_unreadable", status=422)
+    except subtitle_files.Busy:
+        busy = respond_err("busy", status=503)
+        busy.headers["Retry-After"] = str(_RETRY_AFTER_SECONDS)
+        return busy
     return Response(
-        to_webvtt(raw),
+        text,
         media_type="text/vtt",
         # Its stream's alone, whose id a new start changes.
         headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"},
