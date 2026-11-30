@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.services.downloads import requested
 from mediaman.services.downloads.coming_up import Coming
+from mediaman.services.downloads.strip import Answer, Strip, StripItem
 from mediaman.web.auth.session_store import create_session
 from mediaman.web.routes.downloads import router as downloads_router
 from tests.helpers.factories import insert_admin_user
@@ -84,11 +85,31 @@ def test_an_admin_is_told_who_asked_for_each_download_and_which_are_their_own(ap
     ]
 
 
-def test_a_viewer_is_told_which_are_theirs_and_never_who_else_asked(app_factory, conn):
+def test_a_viewer_is_told_only_of_their_own_and_never_who_else_asked(app_factory, conn):
     body = _downloads(app_factory, conn, "sam")
-    assert [i["mine"] for i in _every(body)] == [True, False, False]
+    assert [(i["title"], i["mine"]) for i in _every(body)] == [("T radarr:A#1", True)]
     assert all("asked_by" not in i for i in _every(body))
     assert "maya" not in str(body)
+    # nobody else's download, by its title or its place in the queue
+    assert "T radarr:B#2" not in str(body) and "T sonarr:C" not in str(body)
+    assert body["subtitle"] == "1 item in progress"
+
+
+def test_a_title_s_page_is_told_whether_it_is_coming_soon_whoever_asked_for_it(app_factory, conn):
+    client = _client(app_factory, conn, "sam")
+    upcoming = {**_item("radarr:Kite#9", 9), "state": "upcoming"}
+
+    def payload(*_args, **_kw):
+        return {**_payload(), "upcoming": [upcoming]}
+
+    with patch("mediaman.web.routes.downloads.build_downloads_response", side_effect=payload):
+        told = client.get("/api/downloads?soon=tmdb-movie-9&soon=movie-4").json()
+        other = client.get("/api/downloads?soon=tmdb-movie-8").json()
+        plain = client.get("/api/downloads").json()
+    assert (told["soon"], other["soon"]) == (True, False)
+    # of the title alone: the download itself is still nobody else's to see
+    assert told["upcoming"] == [] and "Kite" not in str(told)
+    assert "soon" not in plain
 
 
 def test_only_an_admin_is_told_nzbget_s_speed(app_factory, conn):
@@ -106,17 +127,18 @@ SOON = [
 ]
 
 
-def _coming(app_factory, conn, me: str, waiting: list[dict] | None = None) -> dict:
+def _coming(app_factory, conn, me: str, waiting: list[StripItem] | None = None) -> dict:
     client = _client(app_factory, conn, me)
-
-    def payload(*_args, **_kw):
-        return {**_payload(), "upcoming": waiting or []}
-
+    shared = Answer(Strip(tuple(waiting or [])), 0.0)
     with (
         patch("mediaman.web.routes.downloads.coming_up.soon", return_value=SOON),
-        patch("mediaman.web.routes.downloads.build_downloads_response", side_effect=payload),
+        patch("mediaman.web.routes.downloads.current", return_value=shared),
+        patch("mediaman.web.routes.downloads.build_downloads_response") as built,
     ):
-        return client.get("/api/downloads/coming-up").json()
+        body = client.get("/api/downloads/coming-up").json()
+    # what is waiting is read from the answer every page shares, not asked of the services again
+    assert not built.called
+    return body
 
 
 def test_an_admin_sees_everything_coming_up_with_who_asked(app_factory, conn):
@@ -138,14 +160,15 @@ def test_a_viewer_sees_only_what_they_asked_for_coming_up(app_factory, conn):
 
 
 def test_a_title_waiting_to_download_is_not_repeated_in_coming_up(app_factory, conn):
-    searching = {**_item("radarr:Orchard#1", 1), "state": "searching"}
+    searching = StripItem("radarr::1", "Orchard Road", "movie", "searching", tmdb_id=1)
     items = _coming(app_factory, conn, "alex", [searching])["items"]
     assert [i["title"] for i in items] == ["Saltmarsh", "Kite Season"]
 
 
 def test_a_title_downloading_now_still_shows_what_is_coming_up_for_it(app_factory, conn):
     # Only a title waiting to download is not repeated; one in progress may have a next episode.
-    items = _coming(app_factory, conn, "alex")["items"]
+    going = StripItem("sonarr::3", "Saltmarsh", "show", "downloading", 40, tmdb_id=3)
+    items = _coming(app_factory, conn, "alex", [going])["items"]
     assert [i["title"] for i in items] == ["Saltmarsh", "Orchard Road", "Kite Season"]
 
 
