@@ -29,7 +29,12 @@ from mediaman.core.title_path import title_path
 from mediaman.services import watch_catalog as catalog
 from mediaman.services.arr import build as arr_build
 from mediaman.services.downloads import strip
-from mediaman.services.infra import allowed_outbound_hosts, get_bool_setting, get_string_setting
+from mediaman.services.infra import (
+    SafeHTTPError,
+    allowed_outbound_hosts,
+    get_bool_setting,
+    get_string_setting,
+)
 from mediaman.services.infra.settings_reader import plex_is_configured
 from mediaman.services.media_meta.plex_quality import quality_rows
 from mediaman.services.media_meta.plex_watch import (
@@ -40,6 +45,7 @@ from mediaman.services.media_meta.plex_watch import (
     PlexNotConfigured,
     PlexSeason,
     PlexShow,
+    PlexUnavailable,
     PlexWatch,
     is_in_libraries,
 )
@@ -542,11 +548,47 @@ def _get_item(plex: PlexWatch, rating_key: str) -> PlexItem:
     return plex.get_item(rating_key)
 
 
+def _remember_down(exc: PlexError) -> None:
+    """Skip Plex for a few seconds after it could not be reached. An answer with an error
+    status says Plex is up, and one item failing says nothing of the rest."""
+    if plex_error_code(exc) == "unreachable" and not isinstance(exc.__context__, SafeHTTPError):
+        _reachable_until[0] = -(time.monotonic() + _UNREACHABLE_TTL_S)
+
+
+def _read_item(plex: PlexWatch, rating_key: str) -> PlexItem:
+    """One queued read: refused at once while Plex is remembered down, so reads that were
+    waiting for a thread do not each wait out the connect timeout again."""
+    if -_reachable_until[0] > time.monotonic():
+        raise PlexUnavailable("Plex could not be reached")
+    try:
+        return plex.get_item(rating_key)
+    except PlexItemNotFound:
+        raise
+    except PlexError as exc:
+        _remember_down(exc)
+        raise
+
+
+def _reloading(request: Request) -> bool:
+    """Whether the browser is reloading the page, as Try again does."""
+    cache = request.headers.get("cache-control", "")
+    return "max-age=0" in cache or "no-cache" in cache
+
+
 class _OptionalPlex:
     """Plex for a page that can be built without it: opened on first use, and after the
     first failure (not set up, unreachable) every later call is skipped and answers None."""
 
-    def __init__(self, request: Request, conn: sqlite3.Connection, error: str | None) -> None:
+    def __init__(
+        self,
+        request: Request,
+        conn: sqlite3.Connection,
+        error: str | None,
+        *,
+        fresh: bool = False,
+    ) -> None:
+        if fresh:
+            _reachable_until[0] = 0.0
         self._request = request
         self._conn = conn
         self._plex: PlexWatch | None = None
@@ -577,8 +619,7 @@ class _OptionalPlex:
 
     def _fail(self, exc: PlexError) -> None:
         self.error = plex_error_code(exc)
-        if self.error == "unreachable":
-            _reachable_until[0] = -(time.monotonic() + _UNREACHABLE_TTL_S)
+        _remember_down(exc)
         for read in self._reads.values():
             read.cancel()
 
@@ -589,7 +630,7 @@ class _OptionalPlex:
         if plex is None:
             return
         for key in keys[: _PLEX_LOOKUP_BUDGET - self._spent]:
-            self._reads[key] = _EPISODE_READS.submit(plex.get_item, key)
+            self._reads[key] = _EPISODE_READS.submit(_read_item, plex, key)
 
     def item(self, key: str) -> PlexItem | None:
         """The item *key*, from the read begun by read_items when there is one."""
@@ -989,7 +1030,7 @@ def watch_shell(
     libraries = lib.scanned_library_ids(conn)
     now = now_utc()
     set_up = plex_is_configured(conn)
-    plex = _OptionalPlex(request, conn, None if set_up else "not_set_up")
+    plex = _OptionalPlex(request, conn, None if set_up else "not_set_up", fresh=_reloading(request))
 
     movies = lib.newest_first(lib.library_movies(conn, libraries))
     shows = lib.newest_first(lib.library_shows(conn, libraries))
