@@ -1102,7 +1102,8 @@ def _lost(conn: sqlite3.Connection, client: ArrClient, swap: Swap, **changes: An
 def _import_over(client: ArrClient, swap: Swap) -> bool:
     """Whether the import sent can no longer touch the title's file: its command ended. With no
     command known back, by the service's list of commands: none of the download is under way,
-    and one is listed as ended or the import was sent long enough ago to be listed by now."""
+    and one queued since the send is listed as ended, as an earlier one of the download may be
+    listed still, or the import was sent long enough ago to be listed by now."""
     if swap.command_id is not None:
         status = str(client.get_command(swap.command_id).get("status") or "").lower()
         return status in _IMPORT_ENDED
@@ -1110,7 +1111,10 @@ def _import_over(client: ArrClient, swap: Swap) -> bool:
     if any(str(c.get("status") or "").lower() not in _IMPORT_ENDED for c in mine):
         return False
     sent = parse_iso_utc(swap.sent_at)
-    return bool(mine) or sent is None or now_utc() - sent > _LISTED_WITHIN
+    if sent is None:
+        return True
+    queued = (parse_iso_utc(_text(c.get("queued"))) for c in mine)
+    return any(q is not None and q >= sent for q in queued) or now_utc() - sent > _LISTED_WITHIN
 
 
 def _imports(command: Mapping[str, Any], swap: Swap) -> bool:
