@@ -573,9 +573,13 @@ class PlexWatch:
                     return following[0]
         return None
 
-    def previous_episode(self, episode_rating_key: str) -> PlexEpisode | None:
-        """The episode before this one, crossing back a season; None before the first."""
-        current = self.get_item(episode_rating_key)
+    def previous_episode(
+        self, episode_rating_key: str, current: PlexItem | None = None
+    ) -> PlexEpisode | None:
+        """The episode before this one, crossing back a season; None before the first.
+        *current*: the episode as already read, so that it is not read again."""
+        if current is None or current.rating_key != episode_rating_key:
+            current = self.get_item(episode_rating_key)
         if (
             current.type != "episode"
             or not current.parent_rating_key

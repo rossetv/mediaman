@@ -280,6 +280,22 @@ def test_previous_episode_is_the_nearest_before_in_the_season() -> None:
     assert (prev.rating_key, prev.season_index, prev.index) == ("102", 1, 2)
 
 
+def test_previous_episode_of_an_episode_already_read_reads_only_what_precedes() -> None:
+    routes = _show_routes()
+    routes["/library/metadata/103"] = _container(
+        '<Video ratingKey="103" type="episode" index="3" parentIndex="1" parentRatingKey="11" '
+        'grandparentRatingKey="10" title="x"/>'
+    )
+    watch, http = _watch(routes)
+    current = watch.get_item("103")
+    http.calls.clear()
+
+    prev = watch.previous_episode("103", current)
+
+    assert prev is not None and prev.rating_key == "102"
+    assert [url.removeprefix(BASE) for url, _ in http.calls] == ["/library/metadata/11/children"]
+
+
 def test_previous_episode_crosses_back_to_the_last_of_the_season_before() -> None:
     routes = _show_routes()
     routes["/library/metadata/200"] = _container(
