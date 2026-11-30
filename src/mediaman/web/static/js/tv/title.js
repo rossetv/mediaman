@@ -377,7 +377,7 @@
     var said = STATES[dl.state] || 'On its way';
     if (dl.state !== 'downloading' || typeof dl.pct !== 'number') return said;
     // All of it is in and still in the queue: the import is all that is left.
-    return Math.round(dl.pct) >= 100 ? 'Importing' : said + ' · ' + Math.round(dl.pct) + '%';
+    return dl.pct >= 100 ? 'Importing' : said + ' · ' + Math.min(99, Math.round(dl.pct)) + '%';
   }
 
   /* What the first of a show's seasons on its way is doing, or '' where none is. */

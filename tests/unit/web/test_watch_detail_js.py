@@ -419,6 +419,8 @@ def test_a_download_all_in_says_it_is_importing_until_it_is_in_the_library() -> 
         "full": {"primary": "Importing", "bar": 100},
         "before": {"primary": "Downloading 63%", "bar": 63},
         "after": {"primary": "Importing", "bar": 100},
+        # The last half of a percent is still downloading.
+        "nearly": [{"primary": "Downloading 99%", "bar": 99}] * 2,
     }
 
 

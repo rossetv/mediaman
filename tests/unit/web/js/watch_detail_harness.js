@@ -1653,7 +1653,11 @@ const scenarios = {
     const before = seen(polled);
     polled.tick();
     await settle();
-    return { full: seen(full), before, after: seen(polled) };
+    const nearly = await opened(99.5, { state: 'downloading', progress: 99.6 });
+    const nearlyOpened = seen(nearly);
+    nearly.tick();
+    await settle();
+    return { full: seen(full), before, after: seen(polled), nearly: [nearlyOpened, seen(nearly)] };
   },
 
   // A queued download that never moves is polled every 5 s for two minutes, then every 30 s;

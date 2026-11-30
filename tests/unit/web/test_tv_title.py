@@ -112,6 +112,7 @@ def test_a_title_already_downloading_offers_no_request() -> None:
 
 def test_a_download_done_and_still_in_the_queue_says_it_is_importing() -> None:
     assert _run("titleDownloading", "100") == ["Importing"]
+    assert _run("titleDownloading", "99.5") == ["Downloading · 99%"]
 
 
 def test_a_show_asks_only_for_the_seasons_left_ticked() -> None:
