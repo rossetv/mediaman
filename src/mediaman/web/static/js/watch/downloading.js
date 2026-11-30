@@ -63,9 +63,9 @@
 
   /* ── What a card says ── */
 
-  /* As the server words it, and every card: "under a minute left", "20 min left", "1 h 5 min left". */
+  /* As the server words it, and every card: "<1m left", "20 min left", "1 h 5 min left". */
   function left(minutes) {
-    if (minutes < 1) return 'under a minute left';
+    if (minutes < 1) return '<1m left';
     if (minutes < 60) return minutes + ' min left';
     return Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + minutes % 60 + ' min' : '') + ' left';
   }
