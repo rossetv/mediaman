@@ -509,7 +509,7 @@ def test_a_press_on_a_copy_radarr_does_not_manage_replaces_nothing(conn, radarr,
 
     after = _swapped(conn)
 
-    assert after.step == "not_in_arr" and "isn't Radarr's file" in after.reason
+    assert after.step == "not_in_arr" and "isn’t Radarr’s file" in after.reason
     assert not any(d[0] == "grab" for d in radarr.done)
 
 
