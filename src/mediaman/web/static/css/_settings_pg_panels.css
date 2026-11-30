@@ -99,14 +99,14 @@
 /* On glass a brand's letters are lifted toward white and its tint gets a floor, so each holds 4.5:1
    over a white page on the lit row of an open card. */
 .setg-pg .glyph { background-image: var(--g-chip-floor); }
-.setg-pg .gy-plex    { background: var(--brand-plex-bg);    color: color-mix(in srgb, var(--brand-plex) 65%, var(--t1)); }
-.setg-pg .gy-sonarr  { background: var(--brand-sonarr-bg);  color: color-mix(in srgb, var(--brand-sonarr) 65%, var(--t1)); }
-.setg-pg .gy-radarr  { background: var(--brand-radarr-bg);  color: color-mix(in srgb, var(--brand-radarr) 65%, var(--t1)); }
-.setg-pg .gy-nzbget  { background: var(--rgba-overlay-sm); color: var(--t2); }
-.setg-pg .gy-mailgun { background: var(--brand-mailgun-bg); color: color-mix(in srgb, var(--brand-mailgun) 65%, var(--t1)); }
-.setg-pg .gy-openai  { background: var(--brand-openai-bg);  color: color-mix(in srgb, var(--brand-openai) 65%, var(--t1)); }
-.setg-pg .gy-tmdb    { background: var(--brand-tmdb-bg);    color: color-mix(in srgb, var(--brand-tmdb) 65%, var(--t1)); }
-.setg-pg .gy-omdb    { background: var(--brand-omdb-bg);    color: color-mix(in srgb, var(--brand-omdb) 65%, var(--t1)); }
+.setg-pg .gy-plex    { background-color: var(--brand-plex-bg);    color: color-mix(in srgb, var(--brand-plex) 65%, var(--t1)); }
+.setg-pg .gy-sonarr  { background-color: var(--brand-sonarr-bg);  color: color-mix(in srgb, var(--brand-sonarr) 65%, var(--t1)); }
+.setg-pg .gy-radarr  { background-color: var(--brand-radarr-bg);  color: color-mix(in srgb, var(--brand-radarr) 65%, var(--t1)); }
+.setg-pg .gy-nzbget  { background-color: var(--rgba-overlay-sm); color: var(--t2); }
+.setg-pg .gy-mailgun { background-color: var(--brand-mailgun-bg); color: color-mix(in srgb, var(--brand-mailgun) 65%, var(--t1)); }
+.setg-pg .gy-openai  { background-color: var(--brand-openai-bg);  color: color-mix(in srgb, var(--brand-openai) 65%, var(--t1)); }
+.setg-pg .gy-tmdb    { background-color: var(--brand-tmdb-bg);    color: color-mix(in srgb, var(--brand-tmdb) 65%, var(--t1)); }
+.setg-pg .gy-omdb    { background-color: var(--brand-omdb-bg);    color: color-mix(in srgb, var(--brand-omdb) 65%, var(--t1)); }
 
 /* The services are one list: a row each, with its answer as a pill, that opens into its card.
    The badge, the dividers, every field, Save and Test start on one gutter, and the fields, the
