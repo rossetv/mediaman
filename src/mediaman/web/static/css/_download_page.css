@@ -63,9 +63,9 @@
   --accent-text: var(--g-accent-text);
   --danger-text: var(--g-danger-text);
 }
-.share-eps .dl-ep-status-pill { box-shadow: var(--g-chip-floor); }
+.share-eps .dl-ep-status-pill { background-image: var(--g-chip-floor); }
 /* Ready is the end of the wait: solid green, as the steps above are when all are done. */
-.share-eps .dl-ep-status-pill.ready { background: var(--success); color: #00210b; box-shadow: none; }
+.share-eps .dl-ep-status-pill.ready { background: var(--success); color: #00210b; }
 
 /* ── Under the hero ── */
 

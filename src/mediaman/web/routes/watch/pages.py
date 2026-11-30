@@ -1301,6 +1301,9 @@ def play_page(
     )
     # Where the title plays somewhere else it is gone on with from there, however far that is.
     place_s = progress.position_s if progress is not None and progress.played else None
+    leaving = leaving_info(pending, now)
+    if leaving is not None and pending is not None and pending.season_number is not None:
+        leaving["season"] = pending.season_number
     return _render(
         request,
         "watch_player.html",
@@ -1320,7 +1323,7 @@ def play_page(
             "next": next_episode,
             "next_state": next_state,
             "show_href": show_href,
-            "leaving": leaving_info(pending, now),
+            "leaving": leaving,
         },
     )
 
