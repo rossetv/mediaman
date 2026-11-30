@@ -117,6 +117,14 @@ def test_at_most_two_toasts_on_a_phone_where_a_new_undo_takes_the_place_of_the_o
     }
 
 
+def test_a_toast_that_stays_is_never_dropped_to_make_room_for_newer_ones() -> None:
+    assert _run("kept") == {
+        "phone": ["Stays", "c"],
+        "phoneUndo": ["Stays", "2 Undo"],
+        "wide": ["Stays", "c", "d"],
+    }
+
+
 def test_the_undo_shortcut_is_told_and_pressed_for_the_newest_undo_and_no_other_action() -> None:
     out = _run("shortcuts")
     assert out["other"] == {"told": [["Try again", None]], "pressed": []}

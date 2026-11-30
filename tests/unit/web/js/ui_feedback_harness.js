@@ -235,6 +235,7 @@ function stays(names, phone) {
   names.forEach((name) => {
     if (/Undo$/.test(name)) ui.toast(name, { action: { label: 'x', onClick() {} } });
     else if (/Error$/.test(name)) ui.error(name);
+    else if (/Stays$/.test(name)) ui.toast(name, { stay: true });
     else ui.toast(name);
   });
   return doc.querySelectorAll('.ui-toast:not(.is-leaving)').map((t) => t.textContent.replace(/x$/, ''));
@@ -246,6 +247,11 @@ const onPhone = () => ({
   phoneUndo: stays(['1 Undo', '2 Undo', '3 Undo'], true),
   undoStays: stays(['1 Undo', 'a', 'b'], true),
   errorStays: stays(['1 Undo', 'Error', '2 Undo'], true),
+});
+const kept = () => ({
+  phone: stays(['Stays', 'a', 'b', 'c'], true),
+  phoneUndo: stays(['Stays', '1 Undo', '2 Undo'], true),
+  wide: stays(['Stays', 'a', 'b', 'c', 'd'], false),
 });
 /* Which toasts' buttons are told with the shortcut, and which one Ctrl+Z presses, as each of *labels* has come in turn. */
 function shortcut(labels) {
@@ -300,5 +306,5 @@ function leaving() {
   };
   return { yes: answer(1), no: answer(0) };
 }
-const scenarios = { confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
+const scenarios = { confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
 Promise.resolve(scenarios[process.argv[2]]()).then((out) => console.log(JSON.stringify(out)));

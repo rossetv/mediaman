@@ -523,7 +523,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
       error(text) { toasts.push({ kind: 'error', text: text }); },
       toast(text, opts) {
         const t = {
-          kind: (opts && opts.variant) || 'toast', text: text, action: opts && opts.action, duration: opts && opts.duration,
+          kind: (opts && opts.variant) || 'toast', text: text, action: opts && opts.action, duration: opts && opts.duration, stay: !!(opts && opts.stay),
           isConnected: true, classList: { contains: (c) => c === 'is-leaving' && !!t.gone },
           get textContent() { return this.text; }, set textContent(v) { this.text = v; },
         };
@@ -1708,6 +1708,7 @@ const scenarios = {
     });
     const big = () => p.q('.player-start');
     const out = { waiting: seen() };
+    out.stays = p.toasts.filter((t) => !t.gone).map((t) => t.stay);
     out.big = { shown: !big().hidden, label: big().getAttribute('aria-label') };
     v.currentTime = 700;
     fire(v, 'seeked');
