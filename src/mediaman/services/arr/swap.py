@@ -1029,11 +1029,6 @@ _running: set[str] = set()
 _running_lock = threading.Lock()
 
 
-def running(rating_key: str) -> bool:
-    with _running_lock:
-        return rating_key in _running
-
-
 def start(secret_key: str, rating_key: str) -> None:
     """Carry the title's swap on in the background, unless it is carried on already."""
     with _running_lock:
