@@ -45,4 +45,7 @@ def test_a_drawn_subtitle_is_burned_in_once_an_airplay_tv_is_chosen() -> None:
 
 
 def test_an_airplay_tv_chosen_while_the_stream_starts_gets_the_subtitle_burned_in() -> None:
-    assert _run("airplayChosenWhileStarting") == [{"text_subtitles": True}, {"text_subtitles": False}]
+    assert _run("airplayChosenWhileStarting") == [
+        {"text_subtitles": True},
+        {"text_subtitles": False},
+    ]
