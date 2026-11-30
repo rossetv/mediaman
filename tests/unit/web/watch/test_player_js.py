@@ -4210,9 +4210,7 @@ def test_a_converted_stream_that_replaced_the_original_and_fails_too_offers_anot
 def test_a_converted_stream_that_replaced_a_restarted_original_gets_a_restart_before_the_card(
     markup,
 ):
-    out = run(
-        markup, "converted_after_restart_fails", saved={"mediaman.watch.quality": "original"}
-    )
+    out = run(markup, "converted_after_restart_fails", saved={"mediaman.watch.quality": "original"})
     assert out["first"]["card"] is None
     assert out["second"]["starts"] > out["first"]["starts"]
     assert out["second"]["card"] is None
