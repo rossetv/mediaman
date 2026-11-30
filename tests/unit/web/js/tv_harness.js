@@ -311,6 +311,8 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
   };
 }
 
+// What the TV last told the server it decodes: polls tell it only as it changes.
+const toldLast = (t) => t.paths('poll').filter((c) => c.body.decodes).pop().body.decodes;
 const ready = (more) => ({ ok: true, state: 'ready', id: 1, name: 'Living room', owner: 'maren', play: null, commands: [], poll_ms: 1000, ...more });
 const film = (more) => ({
   play_id: 'p1', by: 'maren', state: 'loading', url: '/api/cast/t/index.m3u8', title: 'Glass Orchard', year: 2024, season: 1, episode: 4, episode_title: 'The Knife',
@@ -3191,7 +3193,7 @@ const scenarios = {
     }
     // What the TV goes on telling the server it decodes, for the next play.
     await t.step(2000);
-    const told = t.last('poll').body.decodes.failed;
+    const told = toldLast(t).failed;
     return { asks: asks(t), erredAt, says: t.says(), kept: t.store['mm-tv-failed'] || null, told };
   },
   // An original whose picture fails to decode once it has shown frames, or as it froze.
@@ -3211,7 +3213,7 @@ const scenarios = {
     t.video.fire('error');
     await t.step(1500);
     await t.step(2000);
-    return { asks: asks(t), kept: t.store['mm-tv-failed'] || null, told: t.last('poll').body.decodes.failed };
+    return { asks: asks(t), kept: t.store['mm-tv-failed'] || null, told: toldLast(t).failed };
   },
   // A film that stops for `ms`, then plays on: what the wait shows at each moment of it.
   async waits(ms) {
@@ -5312,7 +5314,7 @@ scenarios.copies = async (name, arg, more) => ({
     const first = asks(t);
     t.video.fire('error');
     await t.step(1500);
-    return { first, kept: t.store['mm-tv-failed'] || null, after: asks(t).length, failed: t.last('poll').body.decodes.failed };
+    return { first, kept: t.store['mm-tv-failed'] || null, after: asks(t).length, failed: toldLast(t).failed };
   },
   // Its sound plays on, with no picture; or a picture, which clears the sort kept as failing.
   async noPicture(what) {
@@ -5342,7 +5344,7 @@ scenarios.copies = async (name, arg, more) => ({
     // The stream restarted in stereo loads again, and goes on as silent.
     t.video.fire('playing');
     await t.step(12000);
-    return { first, after: asks(t).length, kept: t.store['mm-tv-failed'] || null, counts: t.store['mm-tv-counts'] || null, told: t.last('poll').body.decodes };
+    return { first, after: asks(t).length, kept: t.store['mm-tv-failed'] || null, counts: t.store['mm-tv-counts'] || null, told: toldLast(t) };
   },
   // A count seen rising on a play of `channels` channels of sound: does this TV keep it as proven?
   async counted(channels) {
@@ -5362,16 +5364,35 @@ scenarios.copies = async (name, arg, more) => ({
     await t.step(12000);
     return { asks: asks(t), kept: t.store['mm-tv-failed'] || null };
   },
+  // Which polls tell what the TV decodes: from the start, after a failed poll, after a restart
+  // of mediaman, and after a sort fails here.
+  async once() {
+    const t = await copied({ copied: null }, {}, { kept: 'tok' });
+    const told = async (ms, from = t.paths('poll').length) => { await t.step(ms); return t.paths('poll').slice(from).map((c) => Boolean(c.body.decodes)); };
+    const start = await told(3000, 0);
+    t.answers.poll = [502, { ok: false }];
+    await t.step(1500);
+    t.answers.poll = () => ready({ play: t.now, boot: t.boot });
+    const failed = await told(3000);
+    t.boot = 'b';
+    const restarted = await told(3000);
+    t.now = film({ copied: 'hevc-mp4', play_id: 'p2' });
+    await t.step(1500);
+    t.video.error = { code: 3 };
+    t.video.fire('error');
+    const sort = await told(3000);
+    return { start, failed, restarted, sort, last: t.paths('poll').filter((c) => c.body.decodes).pop().body.decodes.failed };
+  },
   // Original was picked for this TV: the poll says to forget a sort (`sort`) or every sort.
   async forget(how) {
     const t = await copied({}, { 'mm-tv-failed': 'hevc-mp4@' + (1e12 - DAY) + ' h264@' + (1e12 - DAY) });
-    const before = t.last('poll').body.decodes.failed;
+    const before = toldLast(t).failed;
     t.answers.poll = () => ready({ play: t.now, forget_failed: how === 'sort' ? 'hevc-mp4' : true });
     await t.step(1500);
     t.answers.poll = () => ready({ play: t.now });
     const polled = t.paths('poll').length;
     await t.step(3500);
-    const after = t.paths('poll').slice(polled).map((c) => [c.body.decodes.failed, Boolean(c.body.forgot)]);
+    const after = t.paths('poll').slice(polled).map((c) => [c.body.decodes ? c.body.decodes.failed : null, Boolean(c.body.forgot)]);
     return { before, after, kept: t.store['mm-tv-failed'] || null };
   },
   // A converted play that errors is loaded again, as before.
