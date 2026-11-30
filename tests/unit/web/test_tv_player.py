@@ -486,7 +486,7 @@ def test_a_tv_told_to_forget_a_sort_it_kept_as_failing_says_once_that_it_forgot(
     assert len(out["after"]) > 1
 
 
-def test_what_the_tv_decodes_is_told_once_and_again_only_after_a_gap_a_restart_or_a_change() -> None:
+def test_what_the_tv_decodes_is_told_once_then_only_after_a_gap_a_restart_or_a_change() -> None:
     out = _copies("once")
     assert out["start"][0] and not any(out["start"][1:]) and len(out["start"]) > 1
     # A failed poll may be mediaman going down: the next that is answered tells it all again.
