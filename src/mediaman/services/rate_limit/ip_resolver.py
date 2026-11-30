@@ -283,6 +283,14 @@ _SHARED_NETWORKS_WARNING = (
     "out. If mediaman runs in a container, run it with host networking so each client's "
     "own address reaches mediaman."
 )
+_SHARED_GATEWAY_AND_NETWORKS_WARNING = (
+    "Every client so far has reached mediaman from %s, the default gateway of the network "
+    "it runs on, or from %s, not from devices' own addresses, so they all share those "
+    "addresses and their rate limits: one person's failed sign-ins lock everyone out. If a "
+    "reverse proxy sits at the gateway, list it in MEDIAMAN_TRUSTED_PROXIES. If mediaman "
+    "runs in a container, run it with host networking so each client's own address "
+    "reaches mediaman."
+)
 _UNLISTED_PROXY_WARNING = (
     "Every client so far has reached mediaman from %s, which sends X-Forwarded-For "
     "but is not in MEDIAMAN_TRUSTED_PROXIES, so they all share one address and one "
@@ -291,24 +299,29 @@ _UNLISTED_PROXY_WARNING = (
 )
 
 
+def _joined(addresses: list[str]) -> str:
+    return " and ".join(filter(None, (", ".join(addresses[:-1]), addresses[-1])))
+
+
 def _watch_for_shared_address(peer: str | None, trusted: bool, forwarded: bool) -> None:
-    """Warn once when the first clients all reach us from one private address.
+    """Warn once when the first private-address clients all reach us from one address.
 
     That address is the network gateway, or a network's own address, behind a
     container network that rewrites source addresses (a Docker bridge, for
     one), or a reverse proxy missing from the trusted list. Either way every
     client shares one address and one set of rate limits. A container on more
     than one network can hand clients over as each network's own address, so
-    several of those still count as one shared address.
+    several of those still count as one shared address. Clients from public
+    or trusted addresses say nothing of it either way, so they are passed over.
     """
     global _shared_lookups, _shared_forwarded, _shared_watched
-    if _shared_watched or not peer:
+    if _shared_watched or not peer or trusted:
         return
     try:
         addr = unmap_ipv4(ipaddress.ip_address(peer))
     except ValueError:
-        addr = None
-    if addr is not None and addr.is_loopback:
+        return
+    if addr.is_loopback or not addr.is_private:
         return
     gateway = _default_gateway()
     networks = _local_network_addresses()
@@ -316,9 +329,6 @@ def _watch_for_shared_address(peer: str | None, trusted: bool, forwarded: bool) 
         if _shared_watched:
             return
         address = str(addr)
-        if trusted or addr is None or not addr.is_private:
-            _shared_watched = True
-            return
         if address not in _shared_peers:
             if _shared_peers and not all(seen in networks for seen in (*_shared_peers, address)):
                 _shared_watched = True
@@ -329,18 +339,25 @@ def _watch_for_shared_address(peer: str | None, trusted: bool, forwarded: bool) 
         if _shared_lookups < _SHARED_LOOKUPS:
             return
         _shared_watched = True
+        others = [seen for seen in _shared_peers if seen != gateway]
+        shared: tuple[str | None, ...]
         if _shared_forwarded:
-            warning = _UNLISTED_PROXY_WARNING
-        elif _shared_peers == [gateway]:
-            warning = _SHARED_GATEWAY_WARNING
-        elif all(seen in networks for seen in _shared_peers):
-            several = len(_shared_peers) > 1
-            warning = _SHARED_NETWORKS_WARNING if several else _SHARED_NETWORK_WARNING
-        else:
+            warning, shared = _UNLISTED_PROXY_WARNING, (_joined(_shared_peers),)
+        elif not others:
+            warning, shared = _SHARED_GATEWAY_WARNING, (gateway,)
+        elif not all(seen in networks for seen in _shared_peers):
             # One device on the network so far, which is no cause for alarm.
             return
-        shared = ", ".join(_shared_peers)
-    logger.warning(warning, shared)
+        elif len(others) < len(_shared_peers):
+            several = len(others) > 1
+            bases = "the base addresses of networks" if several else "the base address of a network"
+            where = f"{bases} it is on ({_joined(others)})"
+            warning, shared = _SHARED_GATEWAY_AND_NETWORKS_WARNING, (gateway, where)
+        elif len(others) > 1:
+            warning, shared = _SHARED_NETWORKS_WARNING, (_joined(others),)
+        else:
+            warning, shared = _SHARED_NETWORK_WARNING, (others[0],)
+    logger.warning(warning, *shared)
 
 
 def unmap_ipv4(addr: IPv4Address | IPv6Address) -> IPv4Address | IPv6Address:
