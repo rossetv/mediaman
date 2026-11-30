@@ -818,6 +818,35 @@ def test_a_release_radarr_refused_is_not_picked_again(conn, radarr):
     assert swap.load(conn, "401").step == "waiting"
 
 
+# ── Done once Plex has it ──
+
+
+def test_the_swap_is_done_only_once_plex_has_the_new_file(conn, radarr, plex):
+    # Plex still has the old file at its first two looks after the import.
+    behind: list[str] = []
+
+    def playing():
+        if radarr.file and radarr.file["id"] != 801 and len(behind) < 2:
+            behind.append(swap.load(conn, "401").step)
+            return radarr.old
+        return radarr.playing()
+
+    plex.files["401"] = playing
+
+    assert _swapped(conn).step == "done"
+    assert behind == ["replacing", "replacing"]
+
+
+def test_a_swap_whose_new_file_plex_never_shows_is_done_after_ten_minutes(
+    conn, radarr, plex, waits, caplog
+):
+    plex.files["401"] = lambda: radarr.old
+
+    assert _swapped(conn).step == "done"
+    assert waits.count(swap._PLEX_EVERY_S) * swap._PLEX_EVERY_S == 600
+    assert "after ten minutes" in caplog.text
+
+
 class FakeSonarr:
     """A series whose episodes 9001 and 9002 share one file, and 9003 has its own."""
 
