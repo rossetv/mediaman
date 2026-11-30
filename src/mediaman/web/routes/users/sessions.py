@@ -26,6 +26,7 @@ from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.plex_link import carry_attempt
 from mediaman.web.routes.tv import end_plays_of, leave_every_tv
 from mediaman.web.routes.users.crud import _reserve
+from mediaman.web.routes.users.passwords import _others_signed_in
 from mediaman.web.routes.users.rate_limits import (
     _SESSIONS_LIST_LIMITER,
     _SESSIONS_REVOKE_LIMITER,
@@ -103,8 +104,9 @@ def api_revoke_other_sessions(
     # action between the destroy and the new-session create.
     revoke_all_reauth_for(conn, admin)
     ends = remembered_until(conn, session_token)
-    # The caller's own session is destroyed too, but replaced below, remembered as it was.
-    ended = max(destroy_all_sessions_for(conn, admin) - 1, 0)
+    # Counted before the delete: a session idle past its window but not yet swept was not signed in.
+    ended = _others_signed_in(conn, admin, session_token)
+    destroy_all_sessions_for(conn, admin)
     end_plays_of(admin)
     # A TV goes on as a person with no session of theirs: it is to be paired again.
     leave_every_tv(request, admin)
