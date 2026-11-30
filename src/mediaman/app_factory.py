@@ -70,8 +70,12 @@ class _StaticVersion(NamedTuple):
     """Each file's real path, with its size and mtime in nanoseconds."""
 
 
-def _static_version(static_dir: Path) -> _StaticVersion:
-    """A short digest of every file under *static_dir*, so a changed asset gets a new URL."""
+def _static_version(static_dir: Path, bundles: dict[str, bytes] | None = None) -> _StaticVersion:
+    """A short digest of the files under *static_dir* and the bundles, so a changed asset gets a new URL.
+
+    A bundle is hashed as it was joined, so a change to which files it holds, or their order,
+    gets a new URL too.
+    """
     read_at = time.time()
     digest = hashlib.sha256()
     files = {}
@@ -80,6 +84,9 @@ def _static_version(static_dir: Path) -> _StaticVersion:
         files[os.path.realpath(path)] = (stat_result.st_size, stat_result.st_mtime_ns)
         digest.update(path.relative_to(static_dir).as_posix().encode())
         digest.update(path.read_bytes())
+    for name, body in sorted((bundles or {}).items()):
+        digest.update(name.encode())
+        digest.update(body)
     return _StaticVersion(digest.hexdigest()[:12], read_at, files)
 
 
@@ -684,13 +691,13 @@ def create_app() -> FastAPI:
     register_security_middleware(app)
     register_error_pages(app)
 
-    version = _static_version(_STATIC_DIR) if _STATIC_DIR.is_dir() else None
-    if version:
+    version = None
+    if _STATIC_DIR.is_dir():
+        bundles = build_bundles(_STATIC_DIR)
+        version = _static_version(_STATIC_DIR, bundles)
         app.mount(
             "/static",
-            _RevalidatedStaticFiles(
-                directory=str(_STATIC_DIR), version=version, bundles=build_bundles(_STATIC_DIR)
-            ),
+            _RevalidatedStaticFiles(directory=str(_STATIC_DIR), version=version, bundles=bundles),
             name="static",
         )
 
