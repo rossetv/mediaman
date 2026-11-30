@@ -10,6 +10,8 @@
   var D = TV.detail;
   if (!TV.screen || !D) return;
 
+  var BIG_LINE = 120;   // taller than one line of an 84 px name (94 px), short of two (181)
+
   function draw(el, args) {
     var s = { el: el, args: args || {}, gone: false };
     el.mmPerson = s;
@@ -41,7 +43,9 @@
     pic.appendChild(D.node('span', 'tvt-ph', window.MMTV.initials(name, 2)));
     if (D.usable(photo)) D.show(pic, photo);
     var words = head.appendChild(D.node('div', 'tvt-words'));
-    words.appendChild(D.node('h1', String(name || '').length > 28 ? 'tvt-name is-long' : 'tvt-name', name || ''));
+    var big = String(name || '').length <= 28, named = words.appendChild(D.node('h1', big ? 'tvt-name' : 'tvt-name is-long', name || ''));
+    // Wide letters wrap sooner; read before the first paint, so the name never shows at the big size.
+    if (big && (named.offsetHeight || 0) > BIG_LINE) named.className = 'tvt-name is-long';
     return words;
   }
 
