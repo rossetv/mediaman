@@ -8,6 +8,7 @@ TMDB, OpenAI and the Arrs are not set up."""
 
 from __future__ import annotations
 
+import contextlib
 import threading
 import time
 from concurrent.futures import Future
@@ -333,6 +334,19 @@ def test_a_row_home_was_making_that_failed_is_made_afresh(tv, home, library, mon
     resp = tv.get(f"app/row/{kind}")
     assert resp.status_code == 200
     assert len(resp.json()["items"]) == (2 if kind == "movies" else 0)
+
+
+def test_a_failing_row_home_is_not_making_is_made_once_per_ask(tv, home, library, monkeypatch):
+    tried: list[int] = []
+
+    def down(*args, **kwargs):
+        tried.append(1)
+        raise RuntimeError("plex hangs up")
+
+    monkeypatch.setattr(tv_app, "api_watch_recommended", down)
+    with contextlib.suppress(RuntimeError):
+        tv.get("app/row/recommended")
+    assert len(tried) == 1
 
 
 def test_a_row_pages_on_from_where_it_ended(tv, home, library):
