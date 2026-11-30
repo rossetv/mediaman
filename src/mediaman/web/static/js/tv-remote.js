@@ -526,7 +526,7 @@
   function askAll() {
     var at = now();
     return get('', 'tvs').then(function (all) {
-      heardAsks(all);
+      heardAsks(all, at);
       all = withCast(all);
       others = all.filter(function (t) { return t.play; });
       var mine = tv && all.filter(function (t) { return t.id === tv.id; })[0];
@@ -548,9 +548,12 @@
   var askShut = null; // the TV whose ask the person closed, till it asks anew
   var typeTimer = null;
   var typeSending = false;
-  var typeSent = null; // the words the TV was last given
+  var typeSent = null; // the words the TV was last given, or was last heard to hold
+  var typeDoneAt = 0; // when the last words sent were answered
+  var typeLost = false; // the last words sent did not reach the TV: they stay in the box
 
-  function heardAsks(all) {
+  /* `at`: when the list was asked for. */
+  function heardAsks(all, at) {
     var asking = all.filter(function (t) { return t.search_asked && t.kind !== CAST; });
     inApp = all.some(function (t) { return t.on && !!t.viewer && !t.play; });
     if (askShut !== null && !asking.some(function (t) { return t.id === askShut; })) askShut = null;
@@ -560,7 +563,13 @@
     // A new ask opens on the words typed for it so far.
     if (!was || !asker || was.id !== asker.id) {
       typeSent = asker ? asker.search_text || '' : null;
+      typeLost = false;
       if (askText) askText.value = typeSent || '';
+    } else if (askText && !typeSending && !typeLost && at > typeDoneAt && askText.value.slice(0, 200) === typeSent) {
+      // Words typed on the TV itself show here, unless this phone has words of its own still to send;
+      // a list asked for before the last words were answered may not hold them yet.
+      typeSent = asker.search_text || '';
+      askText.value = typeSent;
     }
     renderAsk();
   }
@@ -597,6 +606,7 @@
     typeSending = true;
     MM.api.post(LIST + '/' + encodeURIComponent(id) + '/search', { text: text }).then(function () {
       typeSent = text;
+      typeLost = false;
     }, function (err) {
       if (err && (err.status === 409 || err.status === 404)) {
         if (asker && asker.id === id) { asker = null; renderAsk(); }
@@ -604,10 +614,12 @@
       } else {
         // Sent again with the next change, not at once.
         typeSent = text;
+        typeLost = true;
         say('That didn’t reach ' + told + '. Try again.');
       }
     }).then(function () {
       typeSending = false;
+      typeDoneAt = now();
       if (asker && asker.id === id && askText.value.slice(0, 200) !== typeSent) sendWords();
     });
   }

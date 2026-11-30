@@ -4,7 +4,8 @@
  * The field is a real <input> so the remote's own microphone can dictate into it; it takes the
  * browser's focus only when OK is pressed on it, so arrowing past never opens a TV's own keyboard.
  * Each change asks the library at once, and TMDB too once typing rests. "Type on your phone" asks
- * the TV's phones for the words, which come back on tv.js's poll as search_text.
+ * the TV's phones for the words, which come back on tv.js's poll as search_text; words typed here
+ * meanwhile go to the phones' box.
  */
 (function () {
   'use strict';
@@ -19,6 +20,7 @@
   var SEEN_PX = 866;       // of the results, what the stage shows below their top
   var UNDER_BAR_PX = 90;   // a row brought up stops this far down, clear of the top bar's shade
   var SLOW_MS = 300;       // an answer longer in coming than this says "Searching…"
+  var TELL_MS = 300;       // typing here at rest this long, while phones are asked, shows them the words
   var HEADINGS = { library: 'In your library', elsewhere: 'Not in your library' };
 
   var can = null;          // what this TV may do (GET me): {ai: bool}, once known
@@ -188,6 +190,7 @@
     s.asked = null;
     row(s, 'ask', '', null);
     showAsk(s, q);
+    tellSoon(s);
     if (!q) {
       row(s, 'library', '', null);
       row(s, 'elsewhere', '', null);
@@ -314,7 +317,7 @@
     var on = !s.phoneOn;
     var text = unsplit(s.field.value.slice(0, 200));
     // Till the stop is answered, a poll that finds no ask is the stop finishing, not the ask running out.
-    if (!on) s.stopping = true;
+    if (!on) { s.stopping = true; clearTimeout(s.tell); }
     TV.api.post('search-ask', on ? { on: true, text: text } : { on: false }, function (status) {
       if (!on) s.stopping = false;
       if (now !== s) return;
@@ -325,8 +328,26 @@
     });
   }
 
-  /* What a phone typed, as tv.js's poll brings it. */
-  function polled(answer) {
+  /* Words typed here while phones are asked go to them, one request at a time, the newest last.
+     `s.typed` is what the server holds: a phone's words brought by the poll are not sent back. */
+  function tellSoon(s) {
+    clearTimeout(s.tell);
+    if (s.phoneOn) s.tell = setTimeout(TV.safe(function () { tellPhones(s); }), TELL_MS);
+  }
+  function tellPhones(s) {
+    var text = unsplit(s.field.value.slice(0, 200));
+    if (now !== s || !s.phoneOn || s.stopping || s.telling || text === s.typed) return;
+    s.telling = true;
+    TV.api.post('search-ask', { on: true, text: text, typed: true }, function (status) {
+      s.telling = false;
+      s.toldAt = window.MMTV && window.MMTV.pollsSent ? window.MMTV.pollsSent() : 0;
+      if (status === 200) s.typed = text;
+      if (status === 200 && unsplit(s.field.value.slice(0, 200)) !== text) tellPhones(s);
+    });
+  }
+
+  /* What a phone typed, as tv.js's poll brings it: the `sent`th poll sent. */
+  function polled(answer, sent) {
     var s = now;
     if (answer && answer.state === 'ready') viewer = answer.viewer ? answer.viewer.id : null;
     if (!s || !answer || answer.state !== 'ready') return;
@@ -341,6 +362,8 @@
     if (s.phoneOn) s.phoneSeen = true;
     var text = answer.search_text;
     if (!s.phoneOn || typeof text !== 'string' || text === s.typed) return;
+    // A poll sent before the TV's own words were answered may bring the words they replaced.
+    if (s.telling || sent <= s.toldAt) return;
     s.typed = text;
     if (text === s.field.value) return;
     s.field.value = text;
@@ -359,7 +382,7 @@
   }
 
   function draw(el, args) {
-    var s = { el: el, args: args, rows: {}, seq: 0, rest: null, asked: null, phoneOn: false, phoneSeen: false, typed: null, lastLeft: null, askNo: 0 };
+    var s = { el: el, args: args, rows: {}, seq: 0, rest: null, tell: null, telling: false, toldAt: 0, asked: null, phoneOn: false, phoneSeen: false, typed: null, lastLeft: null, askNo: 0 };
     now = s;
     // Its own box: the shell moves the screen in by the screen's own class.
     var page = el.appendChild(element('div', 'tv-search'));
@@ -492,6 +515,7 @@
       }
       kept = { who: viewer, q: s.field.value, rows: rows };
       clearTimeout(s.rest);
+      clearTimeout(s.tell);
       if (s.phoneOn) TV.api.post('search-ask', { on: false });
     },
   });

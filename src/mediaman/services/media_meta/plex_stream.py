@@ -323,6 +323,9 @@ class StreamInfo:
     order: int = 0
     #: Reduce loud sounds: "off", "on", "failed" (for the rest of the stream) or "unavailable".
     loud: str = "off"
+    #: The codec of the sound sent as the file holds it, as Plex names it; None where Plex
+    #: converts the sound, or its decision does not say.
+    sound_copied: str | None = None
 
 
 @dataclass(frozen=True)
@@ -548,8 +551,9 @@ class _Stream:
     tv_read: bool = False
     #: Whether a TV may go on reading; asked by the reaper, without the lock.
     allowed: Callable[[], bool] | None = None
-    #: As ``StreamInfo.loud``.
+    #: As ``StreamInfo.loud`` and ``StreamInfo.sound_copied``.
     loud: str = "off"
+    sound_copied: str | None = None
     #: Segment number -> the last audio frames of that segment as levelled, to warm up the next.
     tails: dict[int, tuple[bytes, ...]] = field(default_factory=dict)
     #: Numbers of the segments being levelled now.
@@ -882,7 +886,7 @@ class StreamManager:
             with self._lock:
                 self._issued.add(session_id)
             try:
-                child_path, levellable, starts = self._open_session(
+                child_path, levellable, starts, sound_copied = self._open_session(
                     base,
                     token,
                     session_id,
@@ -962,6 +966,7 @@ class StreamManager:
                         order=order,
                         tv=tv is not None,
                         starts=starts,
+                        sound_copied=sound_copied,
                         loud=(
                             "off"
                             if not level
@@ -1276,6 +1281,7 @@ class StreamManager:
             saved_position_s=viewing.saved_position_s if viewing else None,
             order=stream.order,
             loud=stream.loud,
+            sound_copied=stream.sound_copied,
         )
 
     def note_saved(self, user: str, stream: StreamInfo, position_s: float, played_s: float) -> None:
@@ -1688,9 +1694,10 @@ class StreamManager:
         tv: TvTracks | None,
         tracks: Tracks | None = None,
         level: bool = False,
-    ) -> tuple[str, bool, dict[int, float]]:
+    ) -> tuple[str, bool, dict[int, float], str | None]:
         """Open the session; return its child playlist's path, whether its segments are
-        ones that can be levelled, and where each segment ends."""
+        ones that can be levelled, where each segment ends, and the codec of its sound where
+        Plex sends it as it is."""
         chosen = tv or tracks
         params = _session_params(
             session_id,
@@ -1755,7 +1762,7 @@ class StreamManager:
                 rating_key,
                 _audio_codec(decided),
             )
-        return child_path, levellable, _segment_starts(text)
+        return child_path, levellable, _segment_starts(text), _sound_copied(decided)
 
     @contextlib.contextmanager
     def _tracks_selected(
@@ -2407,6 +2414,17 @@ def _audio_codec(body: bytes) -> str:
     playing = [s for s in audio if s.get("selected") == "1"] or audio
     codec = playing[0].get("codec", "") if playing else ""
     return codec if re.fullmatch(r"[A-Za-z0-9_.-]{1,20}", codec) else "unknown"
+
+
+def _sound_copied(body: bytes) -> str | None:
+    """The codec of the audio track a decision sends as it is; None where Plex converts it or
+    the decision does not say."""
+    audio = [s for s in _decided_streams(body) if s.get("streamType") == "2"]
+    playing = [s for s in audio if s.get("selected") == "1"] or audio
+    if not playing or playing[0].get("decision") != "copy":
+        return None
+    codec = playing[0].get("codec", "")
+    return codec if re.fullmatch(r"[A-Za-z0-9_.-]{1,20}", codec) else None
 
 
 def _check_tracks(body: bytes, tv: Tracks) -> None:

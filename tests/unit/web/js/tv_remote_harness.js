@@ -160,6 +160,7 @@ async function page(opts = {}) {
     // A TV's Search takes a phone's words only while it asks for them.
     if (/\/search$/.test(url)) {
       if (!tv.search_asked) throw new APIError('not_asked', 409);
+      tv.search_text = body.text;
       return { ok: true };
     }
     // A play that already levels as asked is not started again: the answer has no command.
@@ -2669,6 +2670,20 @@ Object.assign(scenarios, {
     const p = await page({ tvs: [browsing({ search_asked: true, search_text: 'the bl' })] });
     await p.pass(1000);
     return { value: p.$('[data-ask-text]').value, posts: p.api.calls.filter((c) => c.method === 'POST').length };
+  },
+  // Words typed on the TV itself show in the box; the phone's own words, once sent, stay.
+  async typeFromTv() {
+    const p = await page({ tvs: [browsing({ search_asked: true, search_text: 'du' })] });
+    await p.pass(1000);
+    p.api.tvs[0].search_text = 'dune';
+    await p.pass(5000);
+    const fromTv = p.$('[data-ask-text]').value;
+    const field = p.$('[data-ask-text]');
+    field.value = 'dune p';
+    await p.on('[data-ask-text]', 'input');
+    await p.pass(5000);
+    const posts = p.api.calls.filter((c) => c.method === 'POST').map((c) => c.body.text);
+    return { fromTv, mine: field.value, posts };
   },
   // A phone's keyboard covers the window's foot: the box stands above it, and goes back with it.
   async typeKeyboard() {

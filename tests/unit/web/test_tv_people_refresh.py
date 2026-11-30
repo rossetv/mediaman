@@ -19,20 +19,20 @@ def _run(scenario: str):
 
 def test_a_failed_first_read_of_the_switches_is_asked_again_without_a_word() -> None:
     out = _run("settingsReadRetries")
-    assert out["first"] == {"posts": 1, "waiting": [True, True]}
+    assert out["first"] == {"posts": 1, "waiting": [True, True, True]}
     assert out["posts"] == 3
-    assert (out["checked"], out["waiting"]) == (["true", "false"], [False, False])
+    assert (out["checked"], out["waiting"]) == (["true", "false", "true"], [False, False, False])
     assert "Couldn’t load" not in out["said"] and out["toast"] == ""
 
 
 def test_when_the_switches_cannot_be_read_they_say_so_and_a_press_asks_again() -> None:
     out = _run("settingsReadFails")
     assert out["failed"]["posts"] == 3
-    assert out["failed"]["said"].count("Couldn’t load") == 2
+    assert out["failed"]["said"].count("Couldn’t load") == 3
     # It stops asking by itself.
     assert out["stops"] == 3
     assert out["posts"] == 4
-    assert (out["checked"], out["waiting"]) == (["true", "false"], [False, False])
+    assert (out["checked"], out["waiting"]) == (["true", "false", "true"], [False, False, False])
     assert "Couldn’t load" not in out["said"]
 
 

@@ -36,7 +36,7 @@ from mediaman.db import close_db, get_db
 from mediaman.services.cast.tickets import TICKET_SECONDS
 from mediaman.services.infra import disk_cache
 from mediaman.services.media_meta import plex_stream
-from mediaman.services.media_meta.plex_quality import ORIGINAL, TvQuality
+from mediaman.services.media_meta.plex_quality import ORIGINAL, Decodes, TvQuality
 from mediaman.services.media_meta.plex_stream import (
     StreamGone,
     StreamManager,
@@ -540,8 +540,9 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
     play, commands = players.poll(key, ack=body.ack, active=body.active, report=report)
     # Once polled, as a TV first met is kept only once it has been seen: a restart's resume
     # just below starts with it.
+    rich = repo.hdr_surround(get_db(), held.id)
     if body.decodes is not None:
-        players.note_decodes(key, body.decodes.decodes(), settled=body.forgot)
+        players.note_decodes(key, _switched(body.decodes.decodes(), rich), settled=body.forgot)
     _carry_out(players)
     told = body.held is not None
     if play is None and report is not None and _server_resume(request, held, report, told):
@@ -562,6 +563,7 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
         "people": repo.people(get_db(), held.id),
         "avatars": _avatars(held, device=True),
         "viewer": _viewer_of(held),
+        "hdr_surround": rich,
     }
     marks = {
         "resume": _resume_part(request, players, held, answer, kept.resume if kept else None),
@@ -599,6 +601,14 @@ def _note_resume(players: Players, key: str) -> None:
     # A change still starting keeps, in its record, the tracks that last played.
     if noted is not None and noted.stream_id is not None:
         repo.note_resume(get_db(), key, noted.id, _resume_state(players, noted))
+
+
+def _switched(decodes: Decodes, rich: bool) -> Decodes:
+    """What a TV decodes, less HDR and Dolby sound where its switch for them is off: it is
+    sent SDR pictures and stereo sound, whatever it says, as an older page says it all."""
+    if rich:
+        return decodes
+    return replace(decodes, hdr=False, dv5=False, ac3=False, eac3=False, eac3_fmp4=False)
 
 
 def _loud_of(players: Players, key: str, play_id: str) -> str | None:
@@ -651,7 +661,8 @@ def device_ask(request: Request, body: _AskBody, x_tv_token: _Token = "") -> Res
         return _too_many(limiter.retry_after(key))
     if body.decodes is not None:
         # What failed as the TV asks is of now, whatever it was told to forget before.
-        get_players().note_decodes(key, body.decodes.decodes(), settled=True)
+        decodes = _switched(body.decodes.decodes(), repo.hdr_surround(get_db(), held.id))
+        get_players().note_decodes(key, decodes, settled=True)
     if body.what == "resume":
         done = _resume(request, held, body)
     else:
@@ -1342,6 +1353,8 @@ def _take_stream(answer: Response, manager: StreamManager, held: repo.Tv, play: 
         manager.allow(
             stream_id, user, partial(_may_go_on, key, user, play.id, lambda: manager.now() < until)
         )
+        # The source track's channels do not say what is sent: Plex may convert it to stereo.
+        tracks["sound_copied"] = manager.peek(stream_id, user).sound_copied
         taken = players.loaded(key, play.id, stream_id=stream_id, url=started["url"], tracks=tracks)
     except StreamGone as exc:
         return _gone_answer(exc)
@@ -2181,11 +2194,16 @@ class _Tracks(_Body):
 class _Settings(_Body):
     auto_skip: StrictBool | None = None
     reduce_loud: StrictBool | None = None
+    #: Of the TV, for whoever watches on it: off plays SDR pictures and stereo sound.
+    hdr_surround: StrictBool | None = None
 
 
 class _SearchAsk(_Body):
     on: bool
     text: Annotated[str, Field(max_length=200)] = ""
+    #: Words typed on the TV itself while it asks, for its phones to show: they change only the
+    #: words, and never ask anew.
+    typed: bool = False
 
 
 _ChosenBody = Annotated[_Chosen, Depends(_read(_Chosen))]
@@ -2368,8 +2386,15 @@ def device_settings(
         track_choices.set_reduces_loud(conn, viewer.username, body.reduce_loud)
         # Starting new Plex sessions takes a while; the answer does not wait for them.
         after.add_task(restart_for_loud, request, viewer.username)
+    if body.hdr_surround is not None:
+        repo.set_hdr_surround(conn, viewer.tv.id, body.hdr_surround)
+        # A start before the TV next tells what it decodes is sent as the switch now says.
+        told = get_players().decodes(viewer.key)
+        if told is not None and not body.hdr_surround:
+            get_players().note_decodes(viewer.key, _switched(told, False))
     return respond_ok(
         {
+            "hdr_surround": repo.hdr_surround(conn, viewer.tv.id),
             "auto_skip": track_choices.skips_on_tv(conn, viewer.username),
             "reduce_loud": track_choices.reduces_loud(conn, viewer.username),
             "loud_available": plex_stream.loud_available(),
@@ -2388,6 +2413,10 @@ def device_search_ask(held: _DeviceTv, body: _SearchAskBody) -> Response:
         return limited
     if not body.text.isprintable():
         return respond_err("invalid", status=422)
+    if body.typed:
+        if not body.on or not get_players().type_search(key, body.text):
+            return respond_err("not_asked", status=409)
+        return respond_ok({"search_asked": True})
     get_players().ask_search(key, body.on, body.text)
     return respond_ok({"search_asked": body.on})
 

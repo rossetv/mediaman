@@ -156,11 +156,15 @@ def test_settings_from_the_avatar_menu_takes_the_focus_and_back_returns_it_to_th
 def test_settings_reads_the_persons_switches_and_turns_back_one_that_was_not_saved() -> None:
     out = _run("settings")
     read = out["read"]
-    assert (read["top"], read["body"], read["switches"]) == ("settings", {}, ["true", "false"])
+    assert (read["top"], read["body"], read["switches"]) == (
+        "settings",
+        {},
+        ["true", "false", "true"],
+    )
     assert "Signed in asamy" in read["said"] and "Unpair this TV" in read["said"]
-    assert out["skipped"] == {"body": {"auto_skip": False}, "switches": ["false", "false"]}
+    assert out["skipped"] == {"body": {"auto_skip": False}, "switches": ["false", "false", "true"]}
     loud = out["loud"]
-    assert loud["body"] == {"reduce_loud": True} and loud["switches"] == ["false", "false"]
+    assert loud["body"] == {"reduce_loud": True} and loud["switches"] == ["false", "false", "true"]
     assert loud["toast"]
 
 
@@ -245,6 +249,15 @@ def test_settings_moves_within_a_column_and_crosses_to_the_row_level_with_the_fo
     assert out["up"] == "Home"
     # Down from the right column's foot goes to the left column's row below it.
     assert out["below"].startswith("Reduce loud") and out["belowUnpair"].startswith("Reduce loud")
+
+
+def test_settings_never_lands_on_unpair_by_where_the_focus_came_from_and_crossing_back_returns() -> (
+    None
+):
+    out = _run("settingsSafe")
+    assert (out["down"], out["right"]) == ("Leave the app", "Leave the app")
+    assert out["back"].startswith("Reduce loud")
+    assert out["left"].startswith("Reduce loud") and out["again"].startswith("HDR and surround")
 
 
 def test_the_faded_hint_comes_back_for_a_pointer_that_travels_not_one_that_drifts() -> None:
