@@ -40,6 +40,7 @@ dependencies = [
     "defusedxml~=0.7",
     "pydantic~=2.14",
     "urllib3>=2.8.0,<3",
+    "pillow~=13.0",
 ]
 
 [project.optional-dependencies]
