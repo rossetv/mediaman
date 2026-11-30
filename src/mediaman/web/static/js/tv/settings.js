@@ -10,7 +10,8 @@
 
   var SWITCHES = [
     { key: 'auto_skip', label: 'Skip intros and credits', note: 'By itself, where the film marks them' },
-    { key: 'reduce_loud', label: 'Reduce loud sounds', note: 'Evens out loud scenes against quiet speech' },
+    { key: 'reduce_loud', label: 'Reduce loud sounds', note: 'Quieter explosions, clearer speech · Stereo while on',
+      none: 'Not available on this server', can: 'loud_available' },
   ];
 
   function element(tag, className, text) {
@@ -49,21 +50,31 @@
       node.setAttribute('role', 'switch');
       var words = node.appendChild(element('span', 'tvs-words'));
       words.appendChild(element('span', 'tvs-label', SWITCHES[i].label));
-      words.appendChild(element('span', 'tvs-note', SWITCHES[i].note));
+      node.mmNote = words.appendChild(element('span', 'tvs-note', SWITCHES[i].note));
       node.appendChild(element('span', 'tvs-knob'));
       shown(node, null);
       nodes[SWITCHES[i].key] = node;
     }
+    /* Where the server says it cannot do what a switch asks, the switch shows off and says so. */
+    function can(which, got) {
+      var node = nodes[which.key], off = Boolean(which.can) && got[which.can] === false;
+      node.mmOff = off;
+      node.classList[off ? 'add' : 'remove']('is-off');
+      if (off) node.setAttribute('aria-disabled', 'true'); else node.removeAttribute('aria-disabled');
+      node.mmNote.textContent = off ? which.none : which.note;
+    }
     function took(status, got) {
-      for (var key in nodes) {
-        if (nodes.hasOwnProperty(key)) shown(nodes[key], status === 200 && typeof got[key] === 'boolean' ? got[key] : nodes[key].mmOn);
+      for (var i = 0; i < SWITCHES.length; i++) {
+        var key = SWITCHES[i].key;
+        if (status === 200) can(SWITCHES[i], got);
+        shown(nodes[key], nodes[key].mmOff ? false : status === 200 && typeof got[key] === 'boolean' ? got[key] : nodes[key].mmOn);
       }
       return status === 200;
     }
     function flip(which) {
       return function () {
         var node = nodes[which.key];
-        if (node.mmOn === null) return;
+        if (node.mmOn === null || node.mmOff) return;
         var was = node.mmOn, body = {};
         body[which.key] = !was;
         shown(node, !was);

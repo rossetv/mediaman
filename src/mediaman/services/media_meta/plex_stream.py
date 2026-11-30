@@ -52,7 +52,7 @@ from mediaman.services.infra.http.streaming import (
     _SizeCapExceeded,
 )
 from mediaman.services.media_meta import held_selections
-from mediaman.services.media_meta.plex_level import Leveller
+from mediaman.services.media_meta.plex_level import Leveller, tail_of
 from mediaman.services.media_meta.plex_quality import (
     LEVELLED_SEGMENT_MAX_BYTES,
     ORIGINAL,
@@ -1108,6 +1108,10 @@ class StreamManager:
             if read.unwanted:
                 raise StreamGone("the segment is no longer wanted") from None
             kind = getattr(exc, "kind", type(exc).__name__)
+            # The next segment warms up from this one as it plays, so its join does not click.
+            # Levelled sound lags one AAC frame and this does not, so a join to a levelled
+            # neighbour drops or repeats a frame: lining them up would mean rewriting Plex's TS.
+            tail = tail_of(body)
             with self._levelled:
                 if stream.loud != "on":
                     return body
@@ -1118,6 +1122,8 @@ class StreamManager:
                 if given_up:
                     stream.loud = "failed"
                     self._drop_levelling([stream])
+                else:
+                    self._keep_tail(stream, read, number, tail)
             if new_kind:
                 logger.warning(
                     "plex_stream: levelling a segment failed (%s, exit %s); it plays unlevelled",
@@ -1135,12 +1141,20 @@ class StreamManager:
                 stream.levelling.discard(number)
                 self._levelled.notify_all()
         with self._levelled:
-            if stream.loud == "on" and self._streams.get(read.stream_id) is stream:
+            if stream.loud == "on":
                 stream.level_failures = 0
-                stream.tails[number] = levelled.tail
-                while len(stream.tails) > _TAILS_KEPT:
-                    del stream.tails[next(iter(stream.tails))]
+                self._keep_tail(stream, read, number, levelled.tail)
         return levelled.data
+
+    def _keep_tail(
+        self, stream: _Stream, read: SegmentRead, number: int, tail: tuple[bytes, ...]
+    ) -> None:
+        """Keep *tail* as the warm-up for the segment after *number*; the lock must be held."""
+        if not tail or self._streams.get(read.stream_id) is not stream:
+            return
+        stream.tails[number] = tail
+        while len(stream.tails) > _TAILS_KEPT:
+            del stream.tails[next(iter(stream.tails))]
 
     def _drop_levelling(self, streams: Iterable[_Stream]) -> None:
         """Forget what levelling *streams* holds and wake whoever waits on it; the lock must
@@ -1481,6 +1495,7 @@ class StreamManager:
             level and self._leveller is not None,
         )
         session_header = {"X-Plex-Session-Identifier": session_id}
+        decided = b""
         # start.m3u8 answers 400 unless a decision for the same session came first.
         for action in ("decision", "start.m3u8"):
             # The session keeps the tracks its decision found selected, whatever is selected later.
@@ -1502,6 +1517,7 @@ class StreamManager:
                 )
             if action == "decision":
                 _check_playable(body)
+                decided = body
             if action == "decision" and quality == ORIGINAL and not _video_copied(body):
                 raise _Unservable("Plex would not copy the video")
             if action == "decision" and chosen is not None:
@@ -1525,7 +1541,14 @@ class StreamManager:
         if quality == ORIGINAL:
             # A copied video may be packaged in a way mediaman does not serve: know it now.
             _rewrite_playlist(text, "")
-        return child_path, _only_ts(text)
+        levellable = _only_ts(text)
+        if level and self._leveller is not None and levellable:
+            logger.info(
+                "plex_stream: reducing loud sounds of item %s (%s audio)",
+                rating_key,
+                _audio_codec(decided),
+            )
+        return child_path, levellable
 
     @contextlib.contextmanager
     def _tracks_selected(
@@ -2001,7 +2024,10 @@ class StreamManager:
         except requests.RequestException as exc:
             failure = type(exc).__name__
         else:
-            if response.status_code == 200:
+            # A write that took may answer with any success; a read must bring its body.
+            if response.status_code == 200 or (
+                method == "PUT" and 200 <= response.status_code < 300
+            ):
                 return response, go_on
             response.close()
             logger.warning("plex_stream: %s answered HTTP %s", op, response.status_code)
@@ -2152,6 +2178,14 @@ def _decided_streams(body: bytes) -> list[Element]:
     return [s for m in chosen for s in m.iter("Stream")]
 
 
+def _audio_codec(body: bytes) -> str:
+    """The codec of the audio track a decision plays, as Plex names it."""
+    audio = [s for s in _decided_streams(body) if s.get("streamType") == "2"]
+    playing = [s for s in audio if s.get("selected") == "1"] or audio
+    codec = playing[0].get("codec", "") if playing else ""
+    return codec if re.fullmatch(r"[A-Za-z0-9_.-]{1,20}", codec) else "unknown"
+
+
 def _check_tracks(body: bytes, tv: Tracks) -> None:
     """Raise ``TrackUnavailable`` unless Plex decided on each track *tv* names.
 
@@ -2275,6 +2309,11 @@ def init_stream_manager(
     global _manager
     _manager = StreamManager(credentials, allowed_hosts=allowed_hosts, db=db, leveller=leveller)
     return _manager
+
+
+def loud_available() -> bool:
+    """Whether this server can reduce loud sounds: it found a working ffmpeg at startup."""
+    return _manager is not None and _manager._leveller is not None
 
 
 def get_stream_manager() -> StreamManager:

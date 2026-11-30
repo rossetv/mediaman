@@ -30,13 +30,12 @@ def test_what_the_tv_runs_is_es5() -> None:
     }
 
 
-@pytest.mark.parametrize("state", ["unavailable", "failed"])
-def test_the_tv_says_once_that_reduce_loud_sounds_is_not_working(state) -> None:
-    out = _run("loudBroken", state)
+def test_the_tv_says_once_that_reduce_loud_sounds_is_not_working() -> None:
+    out = _run("loudBroken", "failed")
     assert out["whileNull"] == 0
     assert out["first"] == {
         "shown": True,
-        "text": "Reduce loud sounds isn’t working right now. The sound plays as it comes.",
+        "text": "Reduce loud sounds isn’t working on this video. The sound plays as normal.",
     }
     # Each poll says it again; the TV does not.
     assert out["polled"] == 1

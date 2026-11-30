@@ -1588,20 +1588,34 @@ const scenarios = {
   async player(name, arg) { return PLAYER[name](arg); },
   async skip(name, arg) { return SKIPS[name](arg); },
   // A play whose stream could not level its sound, as the polls say it, and for how long.
-  async loudBroken(state) {
+  // `can`: 'no' where the server cannot level at all.
+  async loudBroken(state, can) {
     const t = await skipping({ loud: null }, 2000);
     const said = () => t.written.filter((w) => w.includes('isn’t working')).length;
     const whileNull = said();
-    t.now = film({ loud: state });
+    const available = can !== 'no';
+    t.now = film({ loud: state, loud_available: available });
     await t.step(1500);
     const first = note(t);
     await t.step(20000);
     const polled = said();
-    t.now = film({ loud: 'on' });
+    t.now = film({ loud: 'on', loud_available: available });
     await t.step(1500);
-    t.now = film({ loud: state });
+    t.now = film({ loud: state, loud_available: available });
     await t.step(1500);
     return { whileNull, first, polled, again: said() };
+  },
+  // How long that note stays: looked at 4.5 s and 6.5 s after it came.
+  async loudKept() {
+    const t = await skipping({ loud: null }, 2000);
+    t.now = film({ loud: 'failed' });
+    let waited = 0;
+    while (!note(t).shown && waited < 3000) { await t.step(100); waited += 100; }
+    const came = note(t).shown;
+    await t.step(4500);
+    const later = note(t).shown;
+    await t.step(2000);
+    return { came, later, after: note(t).shown };
   },
 
   async rests(name) {
@@ -3452,6 +3466,26 @@ const PEOPLE = {
     loud.click();
     await t.step(50);
     return { read, skipped, loud: { body: t.last('settings').body, switches: switches(), toast: t.appDoc.getElementById('tvx-toast').textContent } };
+  },
+
+  /* Settings on a server that cannot reduce loud sounds, for a person who has it on; then a press of it. */
+  async settingsLoudUnavailable() {
+    const t = peopleApp({ who: [AMY] });
+    t.answers.settings = (call) => ({ ok: true, auto_skip: true, reduce_loud: true, loud_available: false, ...call.body });
+    t.run();
+    await t.step(50);
+    t.win.TV.screen.push('settings');
+    await t.step(50);
+    const loud = t.appDoc.querySelectorAll('.tvs-switch')[1];
+    const sent = t.sent.filter((c) => c.path === 'settings').length;
+    loud.click();
+    await t.step(50);
+    return {
+      checked: loud.getAttribute('aria-checked'),
+      disabled: loud.getAttribute('aria-disabled'),
+      note: loud.querySelector('.tvs-note').textContent,
+      sent: t.sent.filter((c) => c.path === 'settings').length - sent,
+    };
   },
 };
 scenarios.people = (name, arg) => PEOPLE[name](arg);
