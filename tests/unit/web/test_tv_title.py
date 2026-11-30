@@ -368,6 +368,26 @@ def test_the_seasons_beside_the_one_rested_on_are_asked_ahead_and_drawn_at_once(
     assert out["errors"] == []
 
 
+def test_a_season_chosen_while_it_is_asked_ahead_is_not_asked_twice() -> None:
+    out = _title("aheadChosen", "ok")
+    assert out["waiting"] == "Loading the episodes…" and out["asked"] == 1
+    assert out["eps"] == ["Episode 1", "Episode 2"] and out["on"] == "Season 2"
+    assert out["asked"] == 1 and out["errors"] == []
+
+
+def test_a_season_asked_ahead_that_fails_once_chosen_is_asked_again() -> None:
+    out = _title("aheadChosen", "fail")
+    assert out["eps"] == ["Episode 1", "Episode 2"] and out["asked"] == 2
+    assert out["errors"] == []
+
+
+def test_a_season_asked_ahead_comes_in_without_drawing_over_the_season_chosen_since() -> None:
+    out = _title("aheadChosen", "away")
+    assert out["on"] == "Season 1" and out["eps"] == ["Episode 1", "Episode 2"]
+    assert out["focus"]["shown"] and "Episode 2" in out["focus"]["text"]
+    assert out["errors"] == []
+
+
 def test_a_season_that_fails_to_load_offers_try_again_and_the_focus_stays_on_screen() -> None:
     out = _title("seasonFails")
     assert out["failed"]["said"].startswith("This season could not be loaded.")

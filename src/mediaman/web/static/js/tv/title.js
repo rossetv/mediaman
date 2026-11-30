@@ -315,6 +315,7 @@
     s.data = d;
     s.seasons = {};
     s.ahead = {};
+    s.waiting = null;
     s.leaving = d.kind === 'show' ? (d.leaving_seasons || []).slice() : d.leaving ? [d.leaving] : [];
     s.go = playOf(d);
     s.next = d.kind === 'show' && s.go ? s.go.key : null;
@@ -550,6 +551,7 @@
     for (var i = 0; i < tabs.length; i++) tabs[i].classList[tabs[i].mmNumber === season.number ? 'add' : 'remove']('is-on');
     var heading = s.eps.section.querySelector('.tvt-h') || s.eps.section.insertBefore(node('h2', 'tvt-h'), s.eps.section.firstChild);
     heading.textContent = (season.name || 'Season ' + season.number) + (season.episode_count ? ' · ' + plural(season.episode_count, 'episode', 'episodes') : '');
+    s.waiting = null;
     if (s.seasons[season.number]) episodes(s, s.seasons[season.number]);
     else askSeason(s, season);
     actions(s);
@@ -564,9 +566,13 @@
     // The last season's row may have been slid along: the words stand at its start.
     ready(track, 0);
     if (back) TV.focus.to(tabOf(s, season.number) || s.el.querySelector('[data-f]'));
+    s.waiting = season.number;
+    // Asked ahead and still out: that answer draws it.
+    if (s.ahead[season.number]) return;
     TV.api.get('app/title/' + encodeURIComponent(s.args.ref) + '/season/' + season.number, function (status, got) {
       // An answer to a season asked for twice, the first already in, would redraw it from under the focus.
       if (s.gone || s.season !== season.number || s.seasons[season.number]) return;
+      s.waiting = null;
       if (status === 200 && got.ok !== false) {
         s.seasons[season.number] = got.episodes || [];
         episodes(s, s.seasons[season.number]);
@@ -590,13 +596,20 @@
     asked[season.number] = true;
     TV.api.get('app/title/' + encodeURIComponent(s.args.ref) + '/season/' + season.number, function (status, got) {
       if (s.gone || s.ahead !== asked || s.seasons[season.number]) return;
+      var waited = s.waiting === season.number;
       if (status !== 200 || got.ok === false) {
         asked[season.number] = false;
+        // Chosen while it was out: asked again, so that its failure is said where the person is.
+        if (waited) askSeason(s, season);
         return;
       }
       s.seasons[season.number] = got.episodes || [];
-      // Rested on while it was asked for: it stands in for the ask still out.
-      if (s.season === season.number) episodes(s, s.seasons[season.number]);
+      // Chosen while it was out and still waiting: it stands in for the ask that was not made.
+      // Anything else on screen, a Try again or an episode of another season, is left as it is.
+      if (waited) {
+        s.waiting = null;
+        episodes(s, s.seasons[season.number]);
+      }
     });
   }
 
