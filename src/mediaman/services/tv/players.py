@@ -308,7 +308,9 @@ class Players:
         if tv.play is None:
             return
         self._put_aside(tv.play, end=True)
-        self._ended.append(tv.play.id)
+        # A start of a lost play the TV dropped keeps its record, for that play's to be put back.
+        if not (reason == "lost" and tv.play.hidden):
+            self._ended.append(tv.play.id)
         tv.last = {"reason": reason, **_summary(tv.play), "by": tv.play.user, "stopped_by": by}
         tv.last_id = tv.play.id
         tv.play = None
@@ -447,6 +449,13 @@ class Players:
         with self._lock:
             play = self._tv(token_hash).play
             return play is not None and play.id == play_id
+
+    def dropped(self, token_hash: str, play_id: str) -> bool:
+        """Whether *play_id* was the last to play on the TV, dropped as the TV stopped answering."""
+        with self._lock:
+            tv = self._tv(token_hash)
+            last = tv.last or {}
+            return tv.play is None and tv.last_id == play_id and last.get("reason") == "lost"
 
     def art(self, play_id: str) -> tuple[str, str, bool] | None:
         """The person and the title of a play, and whether it is an episode."""

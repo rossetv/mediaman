@@ -19,6 +19,8 @@ from mediaman.web.repository import tv as repo
 from mediaman.web.routes import tv as tv_routes
 from tests.unit.web.test_tv import (  # noqa: F401
     Killed,
+    Tv,
+    _command,
     _lost_with_ticket,
     _play,
     _plex_down,
@@ -244,32 +246,17 @@ def test_a_play_on_as_a_failed_pick_up_is_put_back_is_what_a_later_restart_goes_
 ):
     lost, ticket = _lost_with_ticket(tv, home, amy, monkeypatch, plex, clock)
     tv.poll()
-    working = StreamManager.start
     plex_is = _plex_down(monkeypatch, at="stream")
-    real, failed, played = repo.resume_state, [], []
+    real, played = repo.put_back_resume_play, []
 
-    def start(self, *args, **kwargs):
-        failed.append(1)
-        raise PlexUnavailable("down")
-
-    def play_on_once(conn, key):
-        kept = real(conn, key)
-        # The phone's Play on lands as the failed start puts the lost play's record back.
-        if failed and not played:
-            played.append(None)
-            plex_is["down"] = False
-            monkeypatch.setattr(StreamManager, "start", working)
-            played[0] = _play(amy, home, "103").status_code
-        return kept
-
-    monkeypatch.setattr(StreamManager, "start", start)
-    monkeypatch.setattr(repo, "resume_state", play_on_once)
-    _still_showing(tv, lost, position_s=905)
-    monkeypatch.setattr(repo, "resume_state", real)
-    if not played:
-        monkeypatch.setattr(StreamManager, "start", working)
+    def play_on_first(*args, **kwargs):
+        # The phone's Play on lands just as the failed start puts the lost play's record back.
         plex_is["down"] = False
         played.append(_play(amy, home, "103").status_code)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(repo, "put_back_resume_play", play_on_first)
+    _still_showing(tv, lost, position_s=905)
     assert played == [200]
     ticket = tv.poll("playing", 300)["resume"]
     clock.now += 6
@@ -278,6 +265,57 @@ def test_a_play_on_as_a_failed_pick_up_is_put_back_is_what_a_later_restart_goes_
     tv.poll()
     assert _resume(tv, ticket, position_s=320).status_code == 200
     assert tv.poll()["play"]["rating_key"] == "103"
+
+
+@pytest.mark.parametrize("by", ["stop", "play_on"])
+def test_a_pick_up_the_phone_stops_or_replaces_as_it_starts_never_comes_back(
+    tv, home, amy, monkeypatch, plex, clock, by
+):
+    lost, ticket = _lost_with_ticket(tv, home, amy, monkeypatch, plex, clock)
+    tv.poll()
+    real = Players.begin
+
+    def phone_meanwhile(self, *args, **kwargs):
+        command = real(self, *args, **kwargs)
+        # Once: the phone's own Play on begins too.
+        monkeypatch.setattr(Players, "begin", real)
+        if by == "stop":
+            assert _command(amy, home, "stop").status_code == 200
+        else:
+            assert _play(amy, home, "103").status_code == 200
+        return command
+
+    monkeypatch.setattr(Players, "begin", phone_meanwhile)
+    _resume(tv, ticket, position_s=905)
+    tv.poll()
+    _restart(monkeypatch, plex, clock)
+    tv.poll()
+    assert _resume(tv, ticket, position_s=905).status_code == 409
+
+
+def test_a_pick_up_whose_tv_is_dropped_by_another_request_is_still_there_after_a_restart(
+    app, tv, home, amy, monkeypatch, plex, clock
+):
+    other = Tv(app)
+    other.pair(amy)
+    lost, ticket = _lost_with_ticket(tv, home, amy, monkeypatch, plex, clock)
+    tv.poll()
+    other.poll()
+    working = StreamManager.start
+
+    def tv_silent_meanwhile(self, *args, **kwargs):
+        clock.now += HOLD_SECONDS + 1
+        # The other TV's poll drops this one and clears what ended.
+        other.poll()
+        raise PlexUnavailable("down")
+
+    monkeypatch.setattr(StreamManager, "start", tv_silent_meanwhile)
+    assert _resume(tv, ticket, position_s=905).status_code >= 500
+    monkeypatch.setattr(StreamManager, "start", working)
+    _restart(monkeypatch, plex, clock)
+    tv.poll()
+    assert _resume(tv, ticket, position_s=905).status_code == 200
+    assert tv.poll()["play"]["rating_key"] == "101"
 
 
 @contextmanager
