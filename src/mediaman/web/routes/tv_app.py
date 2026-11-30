@@ -229,34 +229,33 @@ def _strip_held(request: Request) -> Held:
     return held
 
 
-def _strip_seasons(request: Request) -> dict[str, tuple[str, tuple[int, ...]]]:
-    """The seasons the downloads strip holds of each show, with the state it says of it."""
+def _strip_seasons(request: Request) -> dict[str, tuple[str, int, tuple[int, ...]]]:
+    """The seasons the downloads strip holds of each show, with the state and percent it says of
+    them."""
     try:
         answer = downloads_strip.current(get_db(), request.app.state.config.secret_key)
     except strip.Unavailable:
         return {}
-    held: dict[str, tuple[str, tuple[int, ...]]] = {}
+    held: dict[str, tuple[str, int, tuple[int, ...]]] = {}
     for item in answer.strip.items:
         if item.seasons:
             for ref in (f"tmdb-tv-{item.tmdb_id}" if item.tmdb_id else "", item.ref):
                 if ref:
-                    held[ref] = (item.state, item.seasons)
+                    held[ref] = (item.state, item.percent, item.seasons)
     return held
 
 
 def _seasons_said(
-    body: dict[str, Any], ref: str, held: dict[str, tuple[str, tuple[int, ...]]]
+    body: dict[str, Any], ref: str, held: dict[str, tuple[str, int, tuple[int, ...]]]
 ) -> None:
-    """Each season of a show said as the strip says it where it holds that season, and a season
-    Sonarr only wants as "wanted", never "queued"."""
+    """Each season of a show said as the strip says it where it holds that season."""
     found = next((held[r] for r in (body.get("tmdb_ref"), ref) if r in held), None)
+    if found is None:
+        return
+    state, done, numbers = found
     for season in [*(body.get("seasons") or []), *(body.get("more_seasons") or [])]:
-        if not isinstance(season, dict):
-            continue
-        if found and season.get("number") in found[1]:
-            season["status"] = _coming(found[0], None) or season.get("status")
-        elif season.get("status") == "queued":
-            season["status"] = "wanted"
+        if isinstance(season, dict) and season.get("number") in numbers:
+            season["status"] = _coming(state, done) or season.get("status")
 
 
 def _held_as(
@@ -324,6 +323,11 @@ def _card(
         "progress": pct / 100 if isinstance(pct, int | float) and pct else None,
         "state": _coming(state, done),
     }
+
+
+def _on_its_way(raws: Any) -> list[Any]:
+    """Library titles found, each said as the Downloads row says it where the row holds it."""
+    return [{"download_state": None, **raw} if isinstance(raw, dict) else raw for raw in raws or []]
 
 
 def _cards(request: Request, held: repo.Tv, raws: Any) -> list[dict[str, Any]]:
@@ -469,15 +473,14 @@ def app_search(request: Request, viewer: _ReadsViewer, q: str = "", only: str = 
     if isinstance(viewer, Response):
         return viewer
     term = q.strip()[:_MAX_QUERY]
-    library = _cards(
-        request, viewer.tv, _body(api_watch_search(q=term, username=viewer.username))["items"]
-    )
+    found = _body(api_watch_search(q=term, username=viewer.username))["items"]
+    library = _cards(request, viewer.tv, _on_its_way(found))
     elsewhere: list[dict[str, Any]] = []
     if len(term) >= _TMDB_MIN_CHARS and only != "library":
         answer = api_watch_search_tmdb(request, q=term, username=viewer.username)
         if answer.status_code == 200:
             body = _body(answer)
-            library += _cards(request, viewer.tv, body.get("held", []))
+            library += _cards(request, viewer.tv, _on_its_way(body.get("held", [])))
             elsewhere = _cards(request, viewer.tv, body.get("items", []))
     return respond_ok({"library": library, "elsewhere": elsewhere})
 
