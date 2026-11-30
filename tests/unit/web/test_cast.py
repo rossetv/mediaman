@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 import threading
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import defusedxml.ElementTree as ET
 import pytest
@@ -149,6 +149,7 @@ def plex(monkeypatch, clock) -> FakePlex:
     manager = StreamManager(lambda: (PLEX_URL, TOKEN), session=fake, clock=clock)
     monkeypatch.setattr(plex_stream, "_manager", manager)
     monkeypatch.setattr(tickets, "_store", TicketStore(clock=clock))
+    monkeypatch.setattr(plex_stream, "SEGMENT_RETRY_SECONDS", 0)
 
     def metadata(self, key, query=""):
         if not key.startswith(("1", "3")):
@@ -204,13 +205,17 @@ def _ticket(url: str) -> str:
     return url.split("/")[3]
 
 
+def _first_uri(playlist: str) -> str:
+    return next(line for line in playlist.splitlines() if not line.startswith("#"))
+
+
 def test_a_tv_plays_the_stream_with_no_session(alice, tv):
     url = _cast(alice)["url"]
     assert url.startswith("/api/cast/")
     playlist = tv.get(url)
     assert playlist.status_code == 200
     assert playlist.headers["content-type"] == "application/vnd.apple.mpegurl"
-    segment_url = next(line for line in playlist.text.splitlines() if line.startswith("/"))
+    segment_url = urljoin(url, _first_uri(playlist.text))
     assert segment_url == _segment_url(url)
     segment = tv.get(segment_url)
     assert (segment.status_code, segment.content) == (200, b"video bytes")
@@ -218,6 +223,34 @@ def test_a_tv_plays_the_stream_with_no_session(alice, tv):
     for resp in (playlist, segment):
         assert resp.headers["access-control-allow-origin"] == "*"
         assert "access-control-allow-credentials" not in resp.headers
+
+
+def test_a_tv_that_takes_gzip_gets_the_playlist_gzipped(alice, tv):
+    url = _cast(alice)["url"]
+    plain = tv.get(url, headers={"Accept-Encoding": "identity"})
+    assert "content-encoding" not in plain.headers
+    packed = tv.get(url, headers={"Accept-Encoding": "deflate, gzip;q=0.8"})
+    assert packed.headers["content-encoding"] == "gzip"
+    assert packed.text == plain.text
+    for resp in (plain, packed):
+        assert "accept-encoding" in resp.headers["vary"].lower()
+    refused = tv.get(url, headers={"Accept-Encoding": "gzip;q=0, deflate"})
+    assert "content-encoding" not in refused.headers
+
+
+def test_an_ask_whose_title_took_plex_too_long_gives_up_before_the_proxy_does(
+    alice, plex, clock, monkeypatch
+):
+    looked_up = PlexWatch._metadata
+
+    def slow(self, key, query=""):
+        clock.now += plex_stream.ASK_DEADLINE_SECONDS
+        return looked_up(self, key, query)
+
+    monkeypatch.setattr(PlexWatch, "_metadata", slow)
+    resp = _start(alice)
+    assert (resp.status_code, resp.json()) == (502, {"ok": False, "error": "unreachable"})
+    assert not any(path == f"{TRANSCODE}/decision" for path, _ in plex.calls)
 
 
 def test_a_segment_may_be_kept_by_the_tv_alone_and_not_by_a_proxy(alice, tv):
@@ -1050,7 +1083,7 @@ def test_a_player_that_may_airplay_gets_its_own_stream_for_a_tv_with_no_session(
     assert url.startswith("/api/cast/")
     playlist = tv.get(url)
     assert playlist.status_code == 200
-    segment_url = next(line for line in playlist.text.splitlines() if line.startswith("/"))
+    segment_url = urljoin(url, _first_uri(playlist.text))
     assert segment_url == _segment_url(url)
     assert tv.get(segment_url).content == b"video bytes"
     # The same stream as the player's, not a second one on Plex.
@@ -1118,7 +1151,7 @@ def test_a_paused_tv_keeps_its_stream_for_two_hours_and_no_longer(alice, tv, clo
 def test_a_player_that_may_airplay_but_reads_alone_is_reaped_as_any_player(alice, tv, clock):
     started = _watch(alice, airplay=True)
     playlist = alice.get(started["playlist"])
-    segment = next(line for line in playlist.text.splitlines() if line.startswith("/"))
+    segment = urljoin(started["playlist"], _first_uri(playlist.text))
     assert alice.get(segment).status_code == 200
     tv.head(started["airplay"])
     clock.now += IDLE_TIMEOUT_SECONDS + 1
@@ -1229,6 +1262,23 @@ def test_a_cast_whose_session_ran_out_goes_on_after_a_restart(
     _cleanup_expired_with_commit(conn, "2026-01-01T00:00:00+00:00")
     _restart(monkeypatch, clock)
     assert tv.get(_segment_url(url)).status_code == 200
+
+
+def test_a_cast_whose_title_took_plex_too_long_to_find_after_a_restart_is_tried_again_later(
+    alice, tv, clock, kept, monkeypatch
+):
+    url = _cast(alice)["url"]
+    again = _restart(monkeypatch, clock)
+    looked_up = PlexWatch._metadata
+
+    def slow(self, key, query=""):
+        clock.now += plex_stream.ASK_DEADLINE_SECONDS
+        return looked_up(self, key, query)
+
+    monkeypatch.setattr(PlexWatch, "_metadata", slow)
+    failed = tv.get(_segment_url(url))
+    assert failed.status_code == 503
+    assert _starts(again) == 0
 
 
 def test_a_cast_plex_cannot_start_again_is_tried_again_a_little_later(
