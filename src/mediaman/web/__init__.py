@@ -18,6 +18,7 @@ from mediaman.web.middleware.csrf import CSRFOriginMiddleware
 from mediaman.web.middleware.force_password_change import ForcePasswordChangeMiddleware
 from mediaman.web.middleware.obscure_405 import Obscure405Middleware
 from mediaman.web.middleware.security_headers import SecurityHeadersMiddleware
+from mediaman.web.middleware.tv_browser import TvBrowserMiddleware
 from mediaman.web.middleware.viewer_guard import ViewerGuardMiddleware
 
 if TYPE_CHECKING:
@@ -72,18 +73,22 @@ def register_security_middleware(app: FastAPI) -> None:
     #     on a multi-gigabyte upload.
     #   Obscure405: rewrites /api/* 405 → 401 before CSRF sees the response.
     #   CSRFOrigin: rejects cross-origin mutations before handlers run.
+    #   TvBrowser: sends a TV's browser from the front door to /tv, before
+    #     ForcePasswordChange could send it to a form made for a keyboard.
     #   ForcePasswordChange: funnels flagged admins to the change page.
     #   ViewerGuard: keeps non-admins to the viewer allowlist; inside
     #     ForcePasswordChange so a flagged viewer is funnelled first.
     app.add_middleware(ViewerGuardMiddleware)
     app.add_middleware(ForcePasswordChangeMiddleware)
+    app.add_middleware(TvBrowserMiddleware)
     app.add_middleware(CSRFOriginMiddleware)
     app.add_middleware(Obscure405Middleware)
     # BodySizeLimit must be added BEFORE SecurityHeaders so that
     # SecurityHeaders is outermost of the two.
     # Starlette's add_middleware is LIFO — last added is outermost.
     # With this ordering the execution chain is:
-    #   SecurityHeaders → TrustedHost → BodySizeLimit → Obscure405 → CSRF → ForcePasswordChange
+    #   SecurityHeaders → TrustedHost → BodySizeLimit → Obscure405 → CSRF → TvBrowser
+    #     → ForcePasswordChange
     #     → ViewerGuard
     # SecurityHeaders wraps the send of everything inside it, so 413 responses
     # (emitted directly by BodySizeLimit's raw ASGI send) have the security
