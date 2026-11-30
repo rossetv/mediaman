@@ -833,7 +833,7 @@
     var f = frame();
     var id = String(who.person_id);
     var mine = { kind: 'person', id: id, host: f.host, title: f.title, turn: 0, timer: null };
-    var photo = stage().face(who.profile_url, who.name);
+    var photo = stage().face(who.profile_url, who.name, true);
     var heads = {};
     var say = speaker();
     var shown = new Set(); // the titles listed so far
@@ -889,6 +889,7 @@
       if (!img) {
         img = el('img');
         img.alt = '';
+        img.decoding = 'async';
         img.setAttribute('data-broken-on-error', '');
         photo.insertBefore(img, photo.firstChild);
         img.src = src;
