@@ -38,3 +38,19 @@ def test_a_name_that_would_wrap_at_the_big_size_is_drawn_smaller(title: str, sma
 def test_a_short_name_of_wide_letters_that_wraps_at_the_big_size_is_drawn_smaller() -> None:
     name = _name("劇場版 呪術廻戦 0 東京都立呪術高等専門学校", "wraps")
     assert "is-long" in name["className"].split()
+
+
+@pytest.mark.parametrize(
+    ("title", "more", "small"),
+    [
+        ("Dune: Part Two", (), False),
+        ("The Gypsy Pygmy Jumping Quickly", (), True),
+        ("劇場版 呪術廻戦 0 東京都立呪術高等専門学校", ("wraps",), True),
+    ],
+)
+def test_the_waiting_page_draws_the_name_at_the_size_the_loaded_page_will(
+    title: str, more: tuple[str, ...], small: bool
+) -> None:
+    name = _name(title, "waiting", *more)
+    assert name["name"] == title
+    assert ("is-long" in name["className"].split()) is small
