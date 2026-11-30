@@ -619,14 +619,14 @@ def _look(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: s
             try:
                 plays = _plex_file(conn, secret_key, swap.rating_key)
             except _NotInPlex:
-                return _ended(conn, swap, "not_in_arr", _REMOVED)
+                return _ended(conn, client, swap, "not_in_arr", _REMOVED)
             if file is None:
                 if swap.old_file_id is not None:
-                    return _ended(conn, swap, "not_in_arr", _REMOVED)
+                    return _ended(conn, client, swap, "not_in_arr", _REMOVED)
             elif plays is None:
                 return _retry(conn, swap, _UNREACHABLE.format(service="Plex"))
             elif swap.old_file_id is not None and not _is_old(file, swap):
-                return _ended(conn, swap, "done", _CHANGED)
+                return _ended(conn, client, swap, "done", _CHANGED)
             elif not _same_file(file, plays):
                 logger.warning(
                     "swap: %s's file %s is not the one Plex plays for %s, %s",
@@ -659,7 +659,7 @@ def _look(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: s
         free = _room(client, swap, file, title_folder) if chosen is not None else None
     except SafeHTTPError as exc:
         if exc.status_code == 404:
-            return _ended(conn, swap, "not_in_arr", not_in_arr_reason(swap.service))
+            return _ended(conn, client, swap, "not_in_arr", not_in_arr_reason(swap.service))
         logger.warning("swap: %s could not be read", service, exc_info=True)
         return _retry(conn, swap, _UNREACHABLE.format(service=service))
     except _ARR_FAILURES:
@@ -706,10 +706,15 @@ def _may_have_taken(swap: Swap) -> bool:
     return swap.sent in ("grab", "import") or (swap.sent is None and swap.safety_link is not None)
 
 
-def _ended(conn: sqlite3.Connection, swap: Swap, step: Step, reason: str) -> Swap:
+def _ended(
+    conn: sqlite3.Connection, client: ArrClient, swap: Swap, step: Step, reason: str
+) -> Swap:
     """The swap over with nothing swapped, and not counted: the title is gone, or a different
-    copy is in place. The title has a file, or none to put back: the link is let go."""
+    copy is in place. The title has a file, or none to put back: the link is let go. A copy
+    grabbed is taken off the service's queue, so that it does not put it in."""
     _let_go(swap.safety_link)
+    if swap.download_id or swap.release:
+        _drop_download(client, swap)
     return _save(
         conn,
         swap,
@@ -721,6 +726,25 @@ def _ended(conn: sqlite3.Connection, swap: Swap, step: Step, reason: str) -> Swa
         safety_link=None,
         sent=None,
     )
+
+
+def _drop_download(client: ArrClient, swap: Swap) -> None:
+    """Take the swap's download off the service's queue, and its release with it: by its id,
+    else by its release's name, never as the title's one download, which may be another's."""
+    try:
+        queue = client.get_queue()
+        entry = (
+            _download_of(queue, swap)
+            if swap.download_id
+            else next((e for e in queue if _ours(e, swap) and e.get("title") == swap.release), None)
+        )
+        queue_id = entry.get("id") if entry is not None else None
+        if isinstance(queue_id, int):
+            client.remove_from_queue(queue_id)
+    except _ARR_FAILURES:
+        logger.warning(
+            "swap: the download of %s could not be taken off the queue", swap.name, exc_info=True
+        )
 
 
 def _deleted(conn: sqlite3.Connection, swap: Swap) -> bool:
@@ -757,6 +781,9 @@ def _download(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_ke
     """Follow the download until it is down, fails, or a day has gone."""
     until = now_utc() + _DOWNLOAD_FOR
     while True:
+        if _deleted(conn, swap):
+            # Not followed to its end: the service would put it in, bringing the title back.
+            return _ended(conn, client, swap, "not_in_arr", _REMOVED)
         try:
             entry = _download_of(client.get_queue(), swap)
             if entry is None:
@@ -1017,7 +1044,7 @@ def _lost(conn: sqlite3.Connection, client: ArrClient, swap: Swap, **changes: An
     said to have no file, the link is kept, and the swap goes on to get it a copy. A title
     mediaman deleted meanwhile is left deleted, and the swap ends."""
     if _deleted(conn, swap):
-        return _ended(conn, swap, "not_in_arr", _REMOVED)
+        return _ended(conn, client, swap, "not_in_arr", _REMOVED)
     service = _service_name(swap.service)
     if not _put_back(conn, swap.safety_link, swap.old_path):
         logger.error(
