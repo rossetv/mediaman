@@ -639,13 +639,19 @@ class _OptionalPlex:
         for key in keys[: _PLEX_LOOKUP_BUDGET - self._spent]:
             self._reads[key] = _EPISODE_READS.submit(_read_item, plex, key)
 
-    def end_reads(self) -> None:
-        """Drop the reads begun by read_items that nothing took, and wait for those under way:
-        left running they would go on asking Plex after the page has gone."""
-        for read in self._reads.values():
+    def drop_reads(self) -> list[Future[PlexItem]]:
+        """Cancel the reads begun by read_items that nothing took; those already under way come
+        back, to wait for or leave."""
+        reads = list(self._reads.values())
+        for read in reads:
             read.cancel()
-        wait(self._reads.values())
         self._reads.clear()
+        return reads
+
+    def end_reads(self) -> None:
+        """Drop the unused reads and wait for those under way: left running after a page that
+        failed they would go on asking Plex once it has gone."""
+        wait(self.drop_reads())
 
     def item(self, key: str) -> PlexItem | None:
         """The item *key*, from the read begun by read_items when there is one."""
@@ -1063,8 +1069,11 @@ def watch_shell(
     by_key = {s.key: s for s in shows}
     try:
         continue_row, banner = _continue_watching(conn, username, plex, films, by_key, marks)
-    finally:
+    except BaseException:
         plex.end_reads()
+        raise
+    # A page that gets this far does not wait for a read it did not use.
+    plex.drop_reads()
     plex.check_reachable()
     seen_films = lib.seen_films(conn, username, libraries)
     leaving_row = [
