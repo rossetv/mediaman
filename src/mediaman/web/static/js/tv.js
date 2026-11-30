@@ -707,7 +707,7 @@
     var was = play;
     play = next;
     if (!next) {
-      if (was) { unload(); if (mode !== 'conn' && mode !== 'code' && mode !== 'taken') mode = 'idle'; hook('end', was); }
+      if (was) { unload(); dropLettered(); if (mode !== 'conn' && mode !== 'code' && mode !== 'taken') mode = 'idle'; hook('end', was); }
       asked = null;
       return;
     }
@@ -893,6 +893,7 @@
     var out = { failed: failedCopies() };
     if (onceFailed && asked === onceFailed.play && out.failed.indexOf(onceFailed.kind) < 0) out.failed.push(onceFailed.kind);
     for (var name in decodable) out[name] = decodable[name];
+    if (DRAWS_TEXT) out.text_subtitles = true;
     return out;
   }
   function failedCopies() {
@@ -951,6 +952,190 @@
     return code === 4 && (ready || described === loaded) && !played;
   }
 
+  /* ── subtitles drawn over the picture ── */
+
+  /* A text subtitle the server leaves out of the picture is drawn here, as a track of the video's,
+     so that the original can play with it. It comes in windows of the title's time, read from the
+     file as they are asked for, one ahead. */
+  var DRAWS_TEXT = typeof video.addTextTrack === 'function' && typeof window.VTTCue === 'function';
+  var CUES_AGAIN_MS = 10000;  // a window that failed is not asked for again before this
+  var CUES_WAIT_MS = 90000;   // the server may read a window for a minute
+  var lettered = null;        // {key, url, size, track, loaded, asking}
+  var cueTracks = {};         // a video keeps every track it is given: one for each subtitle
+  var unreadables = {};       // the subtitles the server could not read, started again burned in
+
+  /* What the play says of the subtitle to draw. Its address is the stream's own, with the
+     ticket in it. */
+  function takeLettered() {
+    var id = play.subtitle;
+    if (!DRAWS_TEXT || id === null || id === undefined || play.subtitle_burned !== false) { dropLettered(); return; }
+    var key = play.rating_key + '/' + id;
+    var url = play.url.replace(/index\.m3u8$/, 'subtitles/' + encodeURIComponent(id) + '.vtt');
+    // The same subtitle of a new stream has the same cues: only the address is new.
+    if (!lettered || lettered.key !== key) {
+      dropLettered();
+      var sub = {}, list = play.subtitle_tracks || [];
+      for (var i = 0; i < list.length; i++) if (String(list[i].id) === String(id)) sub = list[i];
+      var track = cueTracks[key] || (cueTracks[key] = video.addTextTrack('subtitles', sub.label || '', sub.language || ''));
+      lettered = { key: key, track: track, loaded: {} };
+    }
+    lettered.url = url;
+    lettered.size = play.subtitle_window_s || 0;
+    lettered.asking = {};
+    lettered.track.mode = 'showing';
+    askCues();
+  }
+
+  function dropLettered() {
+    if (!lettered) return;
+    var track = lettered.track;
+    lettered = null;
+    while (track.cues && track.cues.length) track.removeCue(track.cues[0]);
+    track.mode = 'disabled';
+  }
+
+  /* The window where the film is, then the one after it: one at a time, as the server reads few
+     at once. */
+  function askCues() {
+    var mine = lettered;
+    if (!mine) return;
+    var size = mine.size, end = play && play.duration_s;
+    var at = size ? Math.floor(Math.max(0, position()) / size) * size : 0;
+    var wanted = size ? [at, at + size] : [0];
+    for (var i = 0; i < wanted.length; i++) {
+      var from = wanted[i];
+      if (mine.loaded[from]) continue;
+      if (!mine.asking[from] && (!size || !end || from < end)) askWindow(mine, from);
+      return;
+    }
+  }
+
+  function askWindow(mine, from) {
+    var url = mine.url, xhr = new XMLHttpRequest(), over = false;
+    mine.asking[from] = url;
+    function again(ms) {
+      setTimeout(function () {
+        if (mine.asking[from] === url) delete mine.asking[from];
+        if (lettered === mine) askCues();
+      }, ms);
+    }
+    var late = setTimeout(function () {
+      if (over) return;
+      over = true;
+      xhr.abort();
+      again(CUES_AGAIN_MS);
+    }, CUES_WAIT_MS);
+    xhr.onreadystatechange = function () {
+      if (xhr.readyState !== 4 || over) return;
+      over = true;
+      clearTimeout(late);
+      // A newer stream's address asks for itself.
+      if (lettered !== mine || mine.url !== url) return;
+      var status = xhr.status;
+      if (status === 503 || status === 429) { again((parseFloat(xhr.getResponseHeader('Retry-After')) || 2) * 1000); return; }
+      if (status === 422) { unreadable(mine); return; }
+      // Refused or gone: asking again changes nothing, so it plays on without them.
+      if (status === 404 || status === 410) return;
+      if (status !== 200) { again(CUES_AGAIN_MS); return; }
+      delete mine.asking[from];
+      if (!mine.loaded[from]) {
+        var cues = parseCues(xhr.responseText);
+        for (var i = 0; i < cues.length; i++) { lift(cues[i]); mine.track.addCue(cues[i]); }
+        mine.loaded[from] = true;
+      }
+      askCues();
+    };
+    xhr.open('GET', url + (mine.size ? '?from=' + from : ''), true);
+    xhr.send();
+  }
+
+  /* The server could not read it after all: the same play again, which burns it into the
+     picture. Once, should it say so again. */
+  function unreadable(mine) {
+    var first = !unreadables[mine.key];
+    unreadables[mine.key] = true;
+    dropLettered();
+    if (first && play) ask('again', true);
+  }
+
+  /* WebVTT as the server writes it: a time line, then the cue's lines. */
+  function parseCues(text) {
+    var out = [], blocks = String(text || '').replace(/\r\n?/g, '\n').split(/\n{2,}/);
+    for (var b = 0; b < blocks.length; b++) {
+      var lines = blocks[b].split('\n'), at = 0;
+      while (at < lines.length && lines[at].indexOf('-->') < 0) at += 1;
+      if (at === lines.length) continue;
+      var times = lines[at].split('-->');
+      var start = stamp(times[0]), end = stamp(times[1]);
+      var words = lines.slice(at + 1).join('\n').replace(/\n+$/, '');
+      if (!isNaN(start) && !isNaN(end) && words) out.push(new window.VTTCue(start, end, words));
+    }
+    return out;
+  }
+  function stamp(text) {
+    var parts = String(text).replace(/^\s+/, '').split(/\s+/)[0].split(':'), sum = 0;
+    for (var i = 0; i < parts.length; i++) sum = sum * 60 + Number(parts[i]);
+    return sum;
+  }
+
+  /* Browsers lay cues over the whole video, its bars and all: they are kept over the foot of the
+     picture, and above the controls while those show. Hung from their foot where the browser
+     can; else, as in Chrome, on a line counted up from the bottom, as they grow upwards. */
+  var CUE_GAP = 0.025;       // of the screen's height, under the cues
+  var HANGS = Boolean(window.VTTCue) && 'lineAlign' in window.VTTCue.prototype;
+  var cueLine = 'auto';      // a percent of the screen's height where cues hang, a line, or the browser's own
+
+  function placeCues() {
+    var line = cueEnd();
+    if (line === cueLine) return;
+    cueLine = line;
+    if (!lettered) return;
+    var track = lettered.track;
+    for (var i = 0; track.cues && i < track.cues.length; i++) lift(track.cues[i]);
+    // Chrome moves a cue already on screen only once it is shown again.
+    var up = [];
+    for (i = 0; track.activeCues && i < track.activeCues.length; i++) up.push(track.activeCues[i]);
+    for (i = 0; i < up.length; i++) { track.removeCue(up[i]); track.addCue(up[i]); }
+  }
+
+  function cueEnd() {
+    var high = window.innerHeight, wide = window.innerWidth;
+    if (!high || !wide || !video.videoWidth || !video.videoHeight) return 'auto';
+    var picture = video.videoHeight * Math.min(wide / video.videoWidth, high / video.videoHeight);
+    var gap = (high - picture) / 2 + Math.max(CUE_GAP * high, picture * 0.04);
+    // The controls' own place on the stage, whatever they are sliding from.
+    var controls = document.getElementById('bt');
+    if (controls && !(hidden && shown === 'play') && !panel) {
+      var scale = Math.min(wide / 1920, high / 1080);
+      gap = Math.max(gap, (high - 1080 * scale) / 2 + (64 + controls.offsetHeight) * scale + CUE_GAP * high);
+    }
+    if (HANGS) return Math.round(Math.max(10, 100 - gap / high * 100) * 10) / 10;
+    // The height of a line: browsers size cues to a twentieth of the video's height, tv.css spaces them.
+    var line = 0.05 * high * 1.3;
+    return -1 - Math.ceil(gap / line);
+  }
+
+  var CUE_WIDTH = 80;        // percent of the screen's width a cue may take, clear of its edges
+
+  function lift(cue) {
+    cue.size = CUE_WIDTH;
+    cue.snapToLines = cueLine === 'auto' || !HANGS;
+    cue.line = cueLine === 'auto' || HANGS ? cueLine : cueLine - rows(cue.text) + 1;
+    if (HANGS) cue.lineAlign = cueLine === 'auto' ? 'start' : 'end';
+  }
+  /* The lines a cue takes on screen, as near as can be told: Chrome puts its first on the line it is
+     given and the rest below, so a cue of more lines is given a higher one. A letter is about half
+     as wide as cues are high, a twentieth of the screen. */
+  function rows(text) {
+    var lines = String(text).replace(/<[^>]*>/g, '').split('\n'), most = window.innerWidth * CUE_WIDTH / 100 / (0.05 * window.innerHeight * 0.5), n = 0;
+    for (var i = 0; i < lines.length; i++) n += Math.max(1, Math.ceil(lines[i].length / most));
+    return n;
+  }
+
+  video.addEventListener('timeupdate', askCues);
+  video.addEventListener('seeking', askCues);
+  video.addEventListener('loadedmetadata', placeCues);
+
   /* Whether the video holds nothing past where it stands: what froze it is what has not come. */
   function starved() {
     var held = video.buffered, at = video.currentTime;
@@ -986,6 +1171,7 @@
       video.load();
       start();
     }
+    takeLettered();
   }
 
   function loadHls(id, url) {
@@ -2187,6 +2373,7 @@
     var node = document.getElementById('ov');
     // The panel is over the controls: they go while it is open, so that none shows through it.
     if (node) node.className = (hidden && shown === 'play' ? 'ov hide' : 'ov') + (shown === 'pause' ? ' paused' : '') + (tipping ? ' seeking' : '') + (panel ? ' tk-on' : '');
+    placeCues();
   }
 
   // What plays, waits for a film or counts down; the rest are still pictures.
@@ -2534,6 +2721,7 @@
       notes.style.webkitTransform = move;
       notes.style.transform = move;
     }
+    placeCues();
   }
   window.onresize = fit;
   fit();

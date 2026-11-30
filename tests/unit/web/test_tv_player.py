@@ -50,6 +50,12 @@ def test_subtitles_picked_in_their_column_are_sent_as_subtitles() -> None:
     assert _run("pickSubtitles") == [{"play_id": "p1", "subtitle": "31"}]
 
 
+def test_the_panel_says_which_subtitles_give_up_the_original() -> None:
+    assert _run("subtitleSides", "cues") == ["Forced · Plays converted"]
+    # A TV that draws no subtitles converts for every one: none is set apart.
+    assert _run("subtitleSides", "none") == ["Forced"]
+
+
 def test_a_refused_change_keeps_the_panel_and_says_why() -> None:
     out = _run("refused")
     assert out["open"] and "isn’t there any more" in out["said"]

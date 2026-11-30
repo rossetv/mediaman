@@ -44,6 +44,12 @@
     ['medium', '720p', '4 Mbps'],
     ['low', '480p', '1.5 Mbps'],
   ];
+  /* Why Original plays converted, where the person can change it. */
+  var NOT_ORIGINAL = {
+    too_big_to_level: 'Too big to level — turn off Reduce loud sounds',
+    image_subtitles: 'Not with these subtitles — turn them off',
+    subtitle_unreadable: 'Not with these subtitles — turn them off',
+  };
 
   function element(tag, className, text) {
     var node = document.createElement(tag);
@@ -139,8 +145,12 @@
     if (subtitles.length) {
       var none = play.subtitle === null || play.subtitle === 'off' || (play.subtitle === undefined && !anySelected(subtitles));
       choices = [{ id: 'off', words: ['Off', ''], on: none }];
+      // Those the TV cannot draw over the picture itself are burned into a converted one.
+      var drawn = typeof window.VTTCue === 'function' && play.text_subtitles;
       for (i = 0; i < subtitles.length; i++) {
-        choices.push({ id: String(subtitles[i].id), words: about(subtitles[i], false), on: play.subtitle !== undefined ? String(play.subtitle) === String(subtitles[i].id) : Boolean(subtitles[i].selected) });
+        var words = about(subtitles[i], false);
+        if (drawn && drawn.indexOf(String(subtitles[i].id)) < 0) words[1] = (words[1] ? words[1] + ' · ' : '') + 'Plays converted';
+        choices.push({ id: String(subtitles[i].id), words: words, on: play.subtitle !== undefined ? String(play.subtitle) === String(subtitles[i].id) : Boolean(subtitles[i].selected) });
       }
       column('Subtitles', 'subtitle', choices);
     }
@@ -149,7 +159,7 @@
       var q = QUALITIES[i], on = (play.quality || 'original') === q[0], side = q[2];
       // Null once the stream has started without its video as it is.
       if (on && q[0] === 'original' && play.copied === null) {
-        side = play.original_why === 'too_big_to_level' ? 'Too big to level — turn off Reduce loud sounds' : 'Plays as Automatic on this TV';
+        side = NOT_ORIGINAL[play.original_why] || 'Plays as Automatic on this TV';
       }
       choices.push({ id: q[0], words: [q[1], side], on: on });
     }

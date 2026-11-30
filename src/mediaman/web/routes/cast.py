@@ -17,9 +17,10 @@ import threading
 from collections.abc import Callable, Coroutine
 from dataclasses import asdict, replace
 from functools import partial
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Cookie, Depends, Request
+from fastapi import APIRouter, Cookie, Depends, Query, Request
+from fastapi.routing import APIRoute
 from pydantic import Field
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response
@@ -27,7 +28,8 @@ from starlette.responses import Response
 from mediaman.core.time import now_utc, parse_iso_strict_utc
 from mediaman.db import get_db
 from mediaman.services.cast.tickets import TICKET_SECONDS, Recipe, Ticket, get_ticket_store
-from mediaman.services.cast.tracks import Pick
+from mediaman.services.cast.tracks import Pick, is_text
+from mediaman.services.media_meta import subtitle_files
 from mediaman.services.media_meta.plex_quality import (
     ORIGINAL,
     Decodes,
@@ -64,12 +66,14 @@ from mediaman.web.routes.watch.stream_api import (
     _scanned_library_ids,
     _StartRequest,
     _StreamRoute,
+    _window_of,
     pick_tracks,
     plex_failure,
     previous_of,
     selected,
     session_lasts,
     stream_lives,
+    stream_subtitle,
     title_tracks,
 )
 
@@ -93,7 +97,7 @@ _CORS = {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Range",
-    "Access-Control-Expose-Headers": "Content-Length, Content-Type",
+    "Access-Control-Expose-Headers": "Content-Length, Content-Type, Retry-After",
     "Access-Control-Max-Age": "600",
 }
 
@@ -142,7 +146,8 @@ def _start(
     checks of its own.
 
     An original goes to a TV as it is where *decodes*, what the TV says it plays, takes it; else,
-    as everything goes to a Cast, converted to what every TV plays.
+    as everything goes to a Cast, converted to what every TV plays. A TV that says it draws
+    ``text_subtitles`` has a text subtitle left out of the picture, read at ``subtitle_vtt``.
     """
     conn = get_db()
     try:
@@ -164,6 +169,16 @@ def _start(
             conn, username, item, audio, subtitles, audio_id=body.audio, subtitle=body.subtitle
         )
         level = track_choices.reduces_loud(conn, username)
+        draws = decodes is not None and decodes.text_subtitles
+        info = _progress_info(item)
+        # Kept on the server for the subtitle route: where each one the TV draws is read.
+        drawable = subtitle_files.sources(node, subtitles) if draws else {}
+        info["text_subtitles"] = drawable
+        if pick.subtitle in drawable:
+            pick = replace(pick, drawn=True)
+        chosen_track = next((t for t in subtitles if t["id"] == pick.subtitle), None)
+        # A text subtitle the TV would draw, but that cannot be read here, is burned in.
+        unreadable = draws and chosen_track is not None and is_text(chosen_track) and not pick.drawn
         # A burned subtitle is drawn into a new picture, so the video is never copied.
         copy = (
             tv_copy(item, decodes, level=level)
@@ -184,17 +199,12 @@ def _start(
             else None
         )
         # Said so that the person knows how to have it.
-        original_why = (
-            "too_big_to_level"
-            if copy is None
-            and level
-            and decodes is not None
-            and body.quality == ORIGINAL
-            and not pick.burn
-            and too_big_to_level(item)
-            and tv_copy(item, decodes, level=False) is not None
-            else None
-        )
+        original_why = None
+        if decodes is not None and body.quality == ORIGINAL and copy is None:
+            if level and too_big_to_level(item) and tv_copy(item, decodes, level=False) is not None:
+                original_why = "too_big_to_level"
+            elif pick.burn and tv_copy(item, decodes, level=level) is not None:
+                original_why = "subtitle_unreadable" if unreadable else "image_subtitles"
 
         def start(chosen: Pick) -> str:
             return manager.start(
@@ -202,13 +212,13 @@ def _start(
                 body.rating_key,
                 quality,
                 chosen.burn,
-                _progress_info(item),
+                info,
                 fallback="best",
                 page=body.page,
                 asked_ago=body.asked_s + manager.now() - began,
                 tv=TvTracks(
                     audio=chosen.audio,
-                    subtitle=chosen.subtitle,
+                    subtitle=chosen.subtitle if chosen.burn else None,
                     seen=seen,
                     container=copy.container if copy else "mpegts",
                 ),
@@ -219,14 +229,14 @@ def _start(
         try:
             stream_id = start(pick)
         except TrackUnavailable:
-            started = Pick(body.audio, subtitle)
+            started = Pick(body.audio, subtitle, drawn=subtitle in drawable)
             if started == pick:
                 raise
             # Tracks only the person's defaults or their choice for the title named: what
             # Plex selects plays rather than nothing.
             logger.warning("cast: Plex would not play the tracks picked")
             stream_id = start(started)
-            pick = Pick(body.audio or selected(audio), subtitle)
+            pick = Pick(body.audio or selected(audio), subtitle, drawn=started.drawn)
     except TooManyStreams:
         return respond_err("too_many_streams", status=429)
     except TrackUnavailable:
@@ -236,7 +246,8 @@ def _start(
     except PlexError as exc:
         return plex_failure(exc)
     store = get_ticket_store()
-    # A person's Cast is started again after a restart; a paired TV starts its own again.
+    # A person's Cast is started again after a restart, its subtitle burned in as a Cast draws
+    # none; a paired TV starts its own again.
     recipe = Recipe(body.rating_key, quality, started.audio, started.subtitle) if check else None
     try:
         token = store.issue(stream_id, username, session_hash, live=stream_lives, recipe=recipe)
@@ -273,6 +284,17 @@ def _start(
             "quality": body.quality,
             "audio": pick.audio,
             "subtitle": pick.subtitle,
+            "subtitle_burned": pick.burn,
+            # The subtitle the TV draws over the picture itself.
+            "subtitle_vtt": f"/api/cast/{token}/subtitles/{pick.subtitle}.vtt"
+            if pick.drawn and pick.subtitle is not None
+            else None,
+            # Those of the title's subtitles that the TV can draw, which leave the picture be.
+            "text_subtitles": list(drawable),
+            "subtitle_window_s": _window_of(drawable.get(pick.subtitle or ""))
+            if pick.drawn
+            else None,
+            "subtitle_why": "subtitle_unreadable" if unreadable else None,
             "audio_tracks": audio,
             "subtitle_tracks": subtitles,
             "loud": loud,
@@ -563,6 +585,7 @@ def _head(content_type: str) -> Response:
 @router.options("/api/cast/{ticket}/index.m3u8")
 @router.options("/api/cast/{ticket}/seg/{name}")
 @router.options("/api/cast/{ticket}/poster")
+@router.options("/api/cast/{ticket}/subtitles/{track_id}.vtt")
 def cast_preflight() -> Response:
     return _for_tv(Response(status_code=204))
 
@@ -601,6 +624,31 @@ def cast_poster(request: Request, ticket: str) -> Response:
     if poster.status_code != 200:
         return _for_tv(respond_err("not_found", status=404))
     return _for_tv(poster)
+
+
+def cast_subtitle(
+    request: Request,
+    ticket: str,
+    track_id: str,
+    from_s: Annotated[int, Query(alias="from", ge=0, le=1_000_000)] = 0,
+) -> Response:
+    """A text subtitle the TV draws over the ticket's stream, as the player's own route gives it."""
+    held = _read_ticket(request, ticket)
+    if isinstance(held, Response):
+        return held
+    answer = stream_subtitle(held.stream_id, track_id, username=held.user, from_s=from_s)
+    if answer.status_code == 410:
+        return _refused(request)
+    return _for_tv(answer)
+
+
+# Not a stream route: a subtitle may be kept by the TV.
+router.add_api_route(
+    "/api/cast/{ticket}/subtitles/{track_id}.vtt",
+    cast_subtitle,
+    methods=["GET"],
+    route_class_override=APIRoute,
+)
 
 
 class _SegmentRoute(_StreamRoute):

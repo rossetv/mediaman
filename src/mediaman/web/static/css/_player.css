@@ -39,6 +39,14 @@
   background: var(--bg);
 }
 .player-hold { pointer-events: none; --pop-y: 0; }
+/* Subtitles the player draws: the app's type on a dark band that holds over any picture. Sized to
+   the screen, as the video fills it; a caption style set on the device still wins. */
+.player-video::cue {
+  font: 500 max(17px, min(3.6vh, 2.1vw)) / 1.3 -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  color: #fff;
+  background: rgb(0 0 0 / .62);
+  text-shadow: 0 1px 2px rgb(0 0 0 / .6);
+}
 
 /* Controls fade out while playing and nobody touches anything. Each piece fades itself, and a bar
    only its shade: glass under a fading parent blurs none of the picture while it fades. */
@@ -524,6 +532,8 @@
 }
 .player-menu-list.has-more-above { --above: 28px; }
 .player-menu-list.has-more-below { --below: 28px; }
+.player-menu-list:empty { display: none; }
+.player-menu-list:empty + .player-menu-note { padding-top: 0; }
 .player-menu-title { flex: none; padding: 8px 12px 6px; font-size: 12px; font-weight: 600; color: var(--t2); }
 /* What the row is on the left, the detail of it on the right, then the tick. */
 .player-menu-item--split { display: flex; align-items: center; gap: 12px; }
