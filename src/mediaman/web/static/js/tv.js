@@ -19,6 +19,7 @@
   var MAX_CODES = 12;        // shown by themselves, with no key pressed
   var RESTARTED_MS = 8000;
   var LOST_AFTER = 8000;
+  var TOLD_GAP_MS = 10000;   // longer than any wait between polls: the page slept, and mediaman may have restarted
   var OVERLAY_MS = 4000;
   var STALL_MS = 1500;
   var SEEK_WAIT_MS = 600;    // a seek within what the browser holds is over long before
@@ -453,6 +454,7 @@
 
   var loop = 0, pollTimer = null, polling = false, again = false, polledAt = 0;
   var forgot = false;        // the sorts the poll was told to forget are forgotten, and not yet said
+  var toldDecodes = null;    // what mediaman was last told this TV decodes, and in which of its runs
   var lastDone = 0, active = false;
 
   function heard() {
@@ -477,7 +479,11 @@
   function poll() {
     if (!token || polling) return;
     var mine = loop;
-    var data = { ack: lastDone, active: active, decodes: decodes() };
+    var data = { ack: lastDone, active: active };
+    // Told once, and again as it changes, or as mediaman may have restarted and forgotten it: a
+    // poll that failed, or an answer from another run.
+    var can = decodes(), canSaid = JSON.stringify(can);
+    if (forgot || canSaid + ' ' + boot !== toldDecodes || now() - polledAt > TOLD_GAP_MS) data.decodes = can;
     if (forgot) data.forgot = true;
     if (play && play.url && loaded === play.play_id) try { data.report = report(); } catch (e) { /* Nothing to report. */ }
     else if (letGo && letGo.held && letGo.report) data.report = letGo.report;
@@ -489,6 +495,7 @@
       if (mine !== loop || !token) { if (token) pollSoon(1000); return; }
       if (status === 404 && got.error === 'not_found') { heard(); refused(); return; }
       if (status !== 200) {
+        toldDecodes = null;
         if (data.active) active = true;
         pollSoon(retry ? retry * 1000 : 2000);
         if (status === 429) heard(); else missed(false);
@@ -496,6 +503,7 @@
       }
       var wasAway = now() - heardAt > LOST_AFTER;
       if (data.forgot) forgot = false;
+      if (data.decodes) toldDecodes = canSaid + ' ' + got.boot;
       heard();
       // First, so that nothing a TV's browser throws below ends the polling.
       pollSoon(again ? 500 : got.poll_ms || 3000);
@@ -950,14 +958,17 @@
   function failedCopies() {
     return keptFailures().map(function (entry) { return entry.split('@')[0]; });
   }
+  var failedKept = null;     // as stored, read once
   function keptFailures() {
-    return (remembered(KEPT_FAILED) || '').split(' ').filter(function (entry) {
+    if (failedKept === null) failedKept = remembered(KEPT_FAILED) || '';
+    return failedKept.split(' ').filter(function (entry) {
       var at = Number(entry.split('@')[1]);
       return entry && !isNaN(at) && now() - at < FAILED_KEPT_MS;
     });
   }
   function keepFailures(kept) {
-    remember(KEPT_FAILED, kept.slice(-32).join(' '));
+    failedKept = kept.slice(-32).join(' ');
+    remember(KEPT_FAILED, failedKept);
   }
 
   /* An original whose picture this browser cannot decode plays converted, once, from where it

@@ -480,10 +480,20 @@ def test_a_converted_stream_that_errors_is_loaded_again_and_nothing_is_kept() ->
 def test_a_tv_told_to_forget_a_sort_it_kept_as_failing_says_once_that_it_forgot(how, left) -> None:
     out = _copies("forget", how)
     assert out["before"] == ["hevc-mp4", "h264"]
-    # The first poll after says so; those after it do not.
+    # The first poll after says so, with what is left; those after it say nothing more.
     assert out["after"][0] == [left, True]
-    assert all(entry == [left, False] for entry in out["after"][1:])
+    assert all(entry == [None, False] for entry in out["after"][1:])
     assert len(out["after"]) > 1
+
+
+def test_what_the_tv_decodes_is_told_once_and_again_only_after_a_gap_a_restart_or_a_change() -> None:
+    out = _copies("once")
+    assert out["start"][0] and not any(out["start"][1:]) and len(out["start"]) > 1
+    # A failed poll may be mediaman going down: the next that is answered tells it all again.
+    assert out["failed"][0] and not any(out["failed"][1:])
+    # The first answer from a new run of mediaman is followed by a poll that tells it.
+    assert out["restarted"][:2] == [False, True] and not any(out["restarted"][2:])
+    assert out["sort"].count(True) == 1 and out["last"] == ["hevc-mp4"]
 
 
 @pytest.mark.parametrize(
