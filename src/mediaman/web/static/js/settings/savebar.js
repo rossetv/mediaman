@@ -395,7 +395,7 @@
     ssrf_blocked: 'One of the addresses points somewhere mediaman may not connect to.',
     invalid_url: 'One of the addresses is not a valid http or https URL.',
     url_too_long: 'One of the addresses is too long.',
-    too_many_requests: 'Too many saves — slow down for a moment.',
+    too_many_requests: 'That’s a lot at once. Wait a minute, then try again.',
     settings_decrypt_failed: 'Saved secrets could not be read — check the secret key.',
   };
 
@@ -462,7 +462,7 @@
     if (data && typeof data.detail === 'string') return data.detail;
     if (data && data.message) return data.message;
     if (data && data.error) return SAVE_ERROR_WORDS[data.error] || 'Save failed — try again.';
-    if (statusCode === 429) return 'Too many saves — slow down for a moment.';
+    if (statusCode === 429) return 'That’s a lot at once. Wait a minute, then try again.';
     return 'Save failed — try again.';
   }
 

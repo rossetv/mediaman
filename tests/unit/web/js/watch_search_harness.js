@@ -107,7 +107,7 @@ function load(data, opened = '', at = null, categories = { tmdb_configured: true
       },
     },
   };
-  if (downloading) ctx.MM.downloading = Object.assign(downloading, { importing });
+  ctx.MM.downloading = Object.assign(downloading || {}, { importing });
   ctx.window = ctx;
   vm.createContext(ctx);
   doc.body.appendChild(build(doc, ['header', { class: 'nav-glass wbar' },
@@ -898,6 +898,13 @@ const scenarios = {
       texts: badges.map((b) => b.textContent),
       said: badges.map((b) => b.querySelectorAll('.sr-only').map((n) => n.textContent)),
       owned: p.ctx.MMWatch.search.tmdbCard({ ...TM, in_library: true, download_state: 'in_library' }).querySelector('.watch-badge--state').className,
+      shared: (() => {
+        const own = p.ctx.MM.downloading.importing;
+        p.ctx.MM.downloading.importing = (state, pct) => state === 'downloading' && pct >= 90;
+        const text = p.ctx.MMWatch.search.tmdbCard({ ...TM, download_state: 'downloading', download_pct: 95 }).querySelector('.watch-badge--state').textContent;
+        p.ctx.MM.downloading.importing = own;
+        return text;
+      })(),
       stuck: ((b) => b && [b.textContent, b.className])(p.ctx.MMWatch.search.tmdbCard({ ...TM, download_state: 'needs_attention', download_pct: 100 }).querySelector('.watch-badge--state')),
     };
   },

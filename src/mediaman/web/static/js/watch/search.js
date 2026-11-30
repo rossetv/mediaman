@@ -243,7 +243,7 @@
     var said = '';
     var kind = state;
     // All of it is in and still in the queue: the import is all that is left.
-    if (state === 'almost_ready' || (state === 'downloading' && item.download_pct >= 100)) {
+    if (window.MM.downloading.importing(state, item.download_pct)) {
       icon = 'i-arrow-down';
       text = 'Importing';
       kind = 'downloading';
