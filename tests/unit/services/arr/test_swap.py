@@ -37,7 +37,12 @@ class FakeRadarr:
         self.folder.mkdir(parents=True)
         self.old = self.folder / "Film.2160p.DV.mkv"
         self.old.write_bytes(b"old picture")
-        self.file: dict | None = {"id": 801, "path": str(self.old), "sceneName": "Film.2160p.DV"}
+        self.file: dict | None = {
+            "id": 801,
+            "path": str(self.old),
+            "sceneName": "Film.2160p.DV",
+            "size": len(b"old picture"),
+        }
         self.releases = [_release("dv", "Film.2160p.DV.x"), _release("hdr", "Film.2160p.HDR10")]
         self.queue: list[dict] = []
         # The queue's state of the download, one per look at it, the last kept.
@@ -54,6 +59,10 @@ class FakeRadarr:
     def _theirs(self, path: str) -> str:
         mine, theirs = self.seen_as
         return theirs + path.removeprefix(mine) if mine else path
+
+    def playing(self) -> Path:
+        """The file Plex plays: Radarr's, once it has scanned it."""
+        return Path(self.file["path"]) if self.file else self.old
 
     def get_movie_by_id(self, movie_id):
         movie = {
@@ -92,12 +101,12 @@ class FakeRadarr:
         self.done.append(("import", [f["path"] for f in files], files[0]["downloadId"]))
         safe = self.folder.parent / swap.SAFETY_FOLDER
         self.safe_during_import = sorted(os.listdir(safe)) if safe.exists() else []
-        os.unlink(self.old)
+        self.old.unlink(missing_ok=True)
         if self.import_keeps_new:
             self.next_id += 1
             new = self.folder / f"Film.{self.next_id}.mkv"
-            new.write_bytes(b"new picture")
-            self.file = {"id": self.next_id, "path": str(new)}
+            new.write_bytes(b"a new picture")
+            self.file = {"id": self.next_id, "path": str(new), "size": new.stat().st_size}
             self.queue = []
         else:
             self.file = None
@@ -108,7 +117,10 @@ class FakeRadarr:
 
     def rescan_movie(self, movie_id):
         self.done.append(("rescan", movie_id))
-        self.file = {"id": 803, "path": str(self.old)} if self.old.exists() else None
+        if self.old.exists():
+            self.file = {"id": 803, "path": str(self.old), "size": self.old.stat().st_size}
+        else:
+            self.file = None
 
     def find_or_create_tag(self, label):
         return 3
@@ -146,13 +158,18 @@ def radarr(tmp_path):
 
 @pytest.fixture
 def plex(radarr):
-    return FakePlex({"401": lambda: radarr.old})
+    return FakePlex({"401": radarr.playing})
+
+
+@pytest.fixture
+def waits() -> list[float]:
+    """The swap's waits, in seconds."""
+    return []
 
 
 @pytest.fixture(autouse=True)
-def _services(monkeypatch, radarr, plex, tmp_path):
+def _services(monkeypatch, radarr, plex, tmp_path, waits):
     monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
-    waits = []
 
     def wait(seconds):
         waits.append(seconds)
@@ -243,7 +260,7 @@ def test_the_swap_uses_mediamans_own_paths_where_radarr_names_them_another_way(
     # Radarr has the library at /movies; mediaman and Plex have it at <tmp>/data/movies.
     radarr.seen_as = (str(tmp_path / "data"), "")
     monkeypatch.setattr(swap, "build_radarr_from_db", lambda conn, secret: radarr)
-    plex.files["401"] = lambda: radarr.old
+    plex.files["401"] = radarr.playing
 
     assert _swapped(conn).step == "done"
     assert radarr.safe_during_import == ["radarr-801-Film.2160p.DV.mkv"]
@@ -336,28 +353,37 @@ def test_a_press_keeps_the_safety_link_a_swap_holds(conn):
     assert pressed.safety_link == "/m/.mediaman-swap/x"
 
 
+def _made(conn, link, original):
+    """The link noted as made for *original*, as a swap notes it before making it."""
+    conn.execute(
+        "INSERT INTO title_swap_links (link, original, made_at) VALUES (?, ?, '2026-12-01')",
+        (str(link), str(original)),
+    )
+
+
 def _links(radarr, conn):
-    """A safety folder holding a spare link, one a swap holds, and a file's only copy."""
+    """A safety folder holding a spare link to the old file, one a swap holds, and one whose
+    library file is not known."""
     safe = radarr.folder.parent / swap.SAFETY_FOLDER
     safe.mkdir()
-    for name in ("spare", "held"):
+    for name in ("spare", "held", "unknown"):
         os.link(radarr.old, safe / name)
-    (safe / "only").write_bytes(b"an old picture no other name has")
+    _made(conn, safe / "spare", radarr.old)
     _press(conn)
     conn.execute("UPDATE title_swaps SET step = 'done', safety_link = ?", (str(safe / "held"),))
     return safe
 
 
-def test_the_daily_look_removes_the_safety_links_no_swap_holds_and_keeps_only_copies(
+def test_the_daily_look_removes_a_spare_link_to_the_library_file_and_keeps_unknown_ones(
     conn, radarr, caplog
 ):
     safe = _links(radarr, conn)
 
     swap.look_again(conn, "secret")
 
-    assert sorted(os.listdir(safe)) == ["held", "only"]
+    assert sorted(os.listdir(safe)) == ["held", "unknown"]
     assert radarr.old.read_bytes() == b"old picture"
-    assert "only copy" in caplog.text
+    assert "not known" in caplog.text
 
 
 def test_the_daily_look_leaves_the_safety_links_alone_while_a_swap_runs(conn, radarr, monkeypatch):
@@ -366,7 +392,40 @@ def test_the_daily_look_leaves_the_safety_links_alone_while_a_swap_runs(conn, ra
 
     swap.look_again(conn, "secret")
 
-    assert sorted(os.listdir(safe)) == ["held", "only", "spare"]
+    assert sorted(os.listdir(safe)) == ["held", "spare", "unknown"]
+
+
+def test_a_spare_link_is_put_back_where_its_library_file_is_gone_though_a_seed_shares_it(
+    conn, radarr, tmp_path
+):
+    # The old file is a hard link of a download still seeding; the library's name went.
+    seeding = tmp_path / "downloads" / "Film.2160p.DV.mkv"
+    seeding.parent.mkdir()
+    os.link(radarr.old, seeding)
+    safe = radarr.folder.parent / swap.SAFETY_FOLDER
+    safe.mkdir()
+    os.link(radarr.old, safe / "spare")
+    _made(conn, safe / "spare", radarr.old)
+    radarr.old.unlink()
+
+    swap.look_again(conn, "secret")
+
+    assert radarr.old.read_bytes() == b"old picture"
+    assert os.listdir(safe) == []
+
+
+def test_a_spare_link_to_a_file_no_longer_at_its_library_path_is_left(conn, radarr, caplog):
+    safe = radarr.folder.parent / swap.SAFETY_FOLDER
+    safe.mkdir()
+    os.link(radarr.old, safe / "spare")
+    _made(conn, safe / "spare", radarr.old)
+    radarr.old.unlink()
+    radarr.old.write_bytes(b"another picture")
+
+    swap.look_again(conn, "secret")
+
+    assert os.listdir(safe) == ["spare"]
+    assert "left for a person" in caplog.text
 
 
 def test_a_failed_download_leaves_the_old_file_and_is_tried_again_daily(conn, radarr):
@@ -522,6 +581,142 @@ def test_a_film_radarr_no_longer_has_cannot_be_swapped(conn, radarr):
     after = _swapped(conn)
 
     assert after.step == "not_in_arr" and "Radarr" in after.reason
+
+
+# ── Nothing leaves a title with no file ──
+
+
+def _imports_itself_and_loses_it(radarr):
+    """Radarr taking the download in itself as an upgrade once it is down: it deletes the old
+    file, then fails to move the new one in."""
+    queue = radarr.get_queue
+
+    def imported():
+        entries = queue()
+        if entries and entries[0]["trackedDownloadState"] == "importPending":
+            radarr.old.unlink()
+            radarr.file = None
+            radarr.queue = []
+            return []
+        return entries
+
+    radarr.get_queue = imported
+
+
+def test_a_copy_radarr_takes_in_itself_and_loses_leaves_the_old_file_put_back(conn, radarr):
+    _imports_itself_and_loses_it(radarr)
+
+    after = _swapped(conn)
+
+    assert radarr.old.read_bytes() == b"old picture"
+    assert ("rescan", 55) in radarr.done
+    assert after.step == "retry" and "still there" in after.reason
+
+
+def test_without_room_for_the_release_nothing_is_grabbed(conn, radarr):
+    radarr.releases = [_release("hdr", "Film.2160p.HDR10") | {"size": 3 * GIB + GIB // 2}]
+
+    after = _swapped(conn)
+
+    assert after.step == "retry" and "room" in after.reason
+    assert not any(d[0] == "grab" for d in radarr.done)
+
+
+def test_a_restart_before_the_import_command_is_saved_still_puts_the_old_file_back(conn, radarr):
+    radarr.import_keeps_new = False
+    imported = radarr.run_manual_import
+
+    def then_crash(files, *, import_mode="move"):
+        imported(files, import_mode=import_mode)
+        raise Crash
+
+    radarr.run_manual_import = then_crash
+    _press(conn)
+    with pytest.raises(Crash):
+        swap.run(conn, "secret", "401")
+    radarr.run_manual_import = imported
+
+    swap.run(conn, "secret", "401")
+
+    assert radarr.old.read_bytes() == b"old picture"
+
+
+def test_an_import_radarr_no_longer_knows_is_settled_by_the_titles_file(conn, radarr):
+    radarr.import_keeps_new = False
+
+    def trimmed(command_id):
+        raise SafeHTTPError(404, "not found", "http://radarr.test/api/v3/command/31")
+
+    radarr.get_command = trimmed
+
+    after = _swapped(conn)
+
+    assert radarr.old.read_bytes() == b"old picture"
+    assert after.step == "retry" and after.safety_link is None
+
+
+def test_an_import_that_never_ends_is_settled_by_the_titles_file_after_the_wait(
+    conn, radarr, monkeypatch
+):
+    monkeypatch.setattr(swap, "_IMPORT_FOR", swap.timedelta(0))
+    radarr.get_command = lambda command_id: {"status": "started"}
+
+    assert _swapped(conn).step == "done"
+
+
+def test_an_old_file_radarr_still_lists_after_a_failed_import_is_put_back(conn, radarr):
+    def failed(files, *, import_mode="move"):
+        radarr.old.unlink()  # Radarr's record of the file stays
+        return {"id": 31}
+
+    radarr.run_manual_import = failed
+    radarr.get_command = lambda command_id: {"status": "failed"}
+
+    after = _swapped(conn)
+
+    assert radarr.old.read_bytes() == b"old picture"
+    assert after.step == "retry" and "still there" in after.reason
+
+
+def test_a_download_that_fails_after_radarr_took_the_old_file_says_the_title_has_none(
+    conn, radarr, monkeypatch
+):
+    monkeypatch.setattr(swap.os, "link", _no_link)
+    radarr.states = ["downloading", "failed"]
+    queue = radarr.get_queue
+
+    def took_it():
+        entries = queue()
+        if entries and entries[0]["trackedDownloadState"] == "failed":
+            radarr.old.unlink()
+            radarr.file = None
+        return entries
+
+    radarr.get_queue = took_it
+
+    after = _swapped(conn)
+
+    assert after.step == "retry" and "still there" not in after.reason
+    assert "no file now" in after.reason
+
+
+def test_the_old_copy_is_not_said_to_be_there_once_radarr_took_it_away(conn, radarr, monkeypatch):
+    monkeypatch.setattr(swap.os, "link", _no_link)
+    monkeypatch.setattr(swap, "_DOWNLOAD_FOR", swap.timedelta(0))
+    radarr.states = ["importing"]
+    _press(conn)
+    swap.run(conn, "secret", "401")
+    # Radarr is still importing it when the day is up, and has deleted the old file.
+    radarr.old.unlink()
+    radarr.file = None
+
+    swap.run(conn, "secret", "401")
+
+    after = swap.load(conn, "401")
+    assert after.step == "retry" and "still there" not in after.reason
+
+
+# ── What the daily look leaves alone ──
 
 
 class FakeSonarr:
