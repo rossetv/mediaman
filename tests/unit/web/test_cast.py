@@ -1265,6 +1265,19 @@ def test_a_cast_goes_on_after_a_restart_with_the_same_title_quality_and_tracks(
     assert _ticket(url) not in "\n".join(conn.iterdump())
 
 
+def test_an_airplay_tv_goes_on_after_a_restart_with_the_players_title_and_quality(
+    alice, tv, clock, kept, monkeypatch
+):
+    url = _watch(alice, airplay=True, quality="medium")["airplay"]
+    assert tv.get(_segment_url(url)).status_code == 200
+    again = _restart(monkeypatch, clock)
+    for path in (url, _segment_url(url)):
+        assert tv.get(path).status_code == 200, path
+    assert _starts(again) == 1
+    params = again.decision()
+    assert (params["path"], params["videoResolution"]) == ("/library/metadata/101", "1280x720")
+
+
 def test_a_cast_that_goes_on_after_a_restart_reduces_loud_sounds_as_its_person_now_asks(
     alice, tv, conn, clock, kept, monkeypatch
 ):

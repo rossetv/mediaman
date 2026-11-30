@@ -29,7 +29,7 @@ from starlette.responses import Response, StreamingResponse
 from mediaman.core.scrub_filter import register_secret
 from mediaman.core.time import now_utc, parse_iso_strict_utc
 from mediaman.db import get_db
-from mediaman.services.cast.tickets import Ticket, get_ticket_store
+from mediaman.services.cast.tickets import Recipe, Ticket, get_ticket_store
 from mediaman.services.cast.tracks import Pick, Track, is_text, resolve, tracks_of
 from mediaman.services.infra import SafeHTTPClient, allowed_outbound_hosts
 from mediaman.services.infra.settings_reader import get_setting, get_string_setting
@@ -559,10 +559,26 @@ def _start(
     airplay = None
     if body.airplay:
         # Bound to this one stream and this session: it ends with either, as a Cast's does. The
-        # stream is the player's, so the ticket's running out leaves it.
-        token = get_ticket_store().issue(
-            stream_id, username, session_hash, live=stream_lives, holds_stream=False
+        # stream is the player's, so the ticket's running out leaves it. Kept as a Cast is, so that
+        # a restart starts the TV's stream again, converted for a TV and its subtitle burned in.
+        recipe = Recipe(
+            body.rating_key, "best" if quality == ORIGINAL else quality, pick.audio, pick.subtitle
         )
+        store = get_ticket_store()
+        try:
+            token = store.issue(
+                stream_id,
+                username,
+                session_hash,
+                live=stream_lives,
+                holds_stream=False,
+                recipe=recipe,
+            )
+        except sqlite3.Error:
+            logger.warning("watch: an AirPlay address could not be kept past a restart")
+            token = store.issue(
+                stream_id, username, session_hash, live=stream_lives, holds_stream=False
+            )
         airplay = f"/api/cast/{token}/index.m3u8"
     return respond_ok(
         {
