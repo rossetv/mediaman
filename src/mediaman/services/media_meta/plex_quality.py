@@ -1,7 +1,7 @@
 """The player's quality choices for one Plex item, and which of them a request gets.
 
-Rows are plain JSON-ready dicts, best first: Original (only once Plex has said it would copy
-the video), Automatic, then the conversions the source is good enough for. An item Plex gives
+Rows are plain JSON-ready dicts, best first: Original, the source's video as it is, which every
+title offers, Automatic, then the conversions the source is good enough for. An item Plex gives
 no media details for gets the three basic choices.
 
 A TV's Original is the source's video as it is, where what the TV says it decodes takes it:
@@ -139,25 +139,22 @@ def may_copy(item: PlexItem, *, level: bool = False) -> bool:
     return height is not None and height <= 1080 and not (level and too_big_to_level(item))
 
 
-def quality_rows(item: PlexItem, *, original: bool = False) -> list[QualityRow]:
-    """The choices for *item*; *original* is whether its video may be sent as it is."""
+def quality_rows(item: PlexItem) -> list[QualityRow]:
+    """The choices for *item*, Original among them whatever its video; whether that plays on a
+    device is for the start to say."""
     media = item.media
     height = _height_class(media) if media is not None else None
     if media is None or height is None or not media.bitrate_kbps:
         return _basic_rows()
-    rows: list[QualityRow] = []
-    if original:
-        rows.append(
-            {
-                "id": ORIGINAL,
-                "kind": "original",
-                "label": f"Original ({f'{height}p' if height >= 720 else 'SD'})",
-                "detail": _mbps(media.bitrate_kbps),
-                "height": height,
-                "bitrate_kbps": media.bitrate_kbps,
-            }
-        )
-    rows.append(
+    rows: list[QualityRow] = [
+        {
+            "id": ORIGINAL,
+            "kind": "original",
+            "label": f"Original ({f'{height}p' if height >= 720 else 'SD'})",
+            "detail": _mbps(media.bitrate_kbps),
+            "height": height,
+            "bitrate_kbps": media.bitrate_kbps,
+        },
         {
             "id": "auto",
             "kind": "auto",
@@ -165,8 +162,8 @@ def quality_rows(item: PlexItem, *, original: bool = False) -> list[QualityRow]:
             "detail": "",
             "height": None,
             "bitrate_kbps": None,
-        }
-    )
+        },
+    ]
     own = min(height, 1080)
     names = [n for n, (h, kbps) in _STEPS.items() if h <= own and kbps < media.bitrate_kbps]
     if not any(_STEPS[n][0] == own for n in names):

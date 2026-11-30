@@ -926,23 +926,23 @@ def test_the_start_answer_holds_nothing_of_plex(alice, plex):
         assert secret not in text
 
 
-def test_an_original_plex_stops_copying_plays_as_automatic_and_is_taken_off(alice, plex):
+def test_an_original_plex_stops_copying_plays_as_automatic_and_says_why(alice, plex):
     assert _start(alice, "400", "original").json()["quality"] == "original"
     plex.video_decision = "transcode"
 
     body = _start(alice, "400", "original").json()
 
-    assert body["quality"] == "1080p-8000"
-    assert "original" not in [r["id"] for r in body["qualities"]]
+    assert (body["quality"], body["original_why"]) == ("1080p-8000", "start_failed")
+    assert body["qualities"][0]["id"] == "original"
 
 
-def test_original_is_not_offered_when_plex_would_convert_it(alice, plex):
+def test_original_says_why_when_plex_would_convert_it(alice, plex):
     plex.video_decision = "transcode"
 
-    body = _start(alice, "400", "720p-4000").json()
+    body = _start(alice, "400", "original").json()
 
-    assert body["quality"] == "720p-4000"
-    assert "original" not in [r["id"] for r in body["qualities"]]
+    assert (body["quality"], body["original_why"]) == ("1080p-8000", "plex_converts")
+    assert body["qualities"][0]["id"] == "original"
 
 
 def test_the_stream_remembers_where_its_preview_frames_are(alice, plex):
@@ -1457,10 +1457,11 @@ def test_a_segment_nobody_reads_gives_its_read_back_when_its_time_runs_out(monke
 
 
 @pytest.mark.parametrize(
-    ("level", "original", "why"), [(True, False, "too_big_to_level"), (False, True, None)]
+    ("level", "quality", "why"),
+    [(True, "1080p-8000", "too_big_to_level"), (False, "original", None)],
 )
 def test_an_original_too_big_to_level_is_said_so_while_sound_is_levelled(
-    alice, conn, monkeypatch, level, original, why
+    alice, conn, monkeypatch, level, quality, why
 ):
     detailed = _item("400")
     big = replace(detailed, media=replace(detailed.media, bitrate_kbps=90000))
@@ -1469,38 +1470,36 @@ def test_an_original_too_big_to_level_is_said_so_while_sound_is_levelled(
 
     body = _start(alice, "400", "original").json()
 
-    assert ("original" in [r["id"] for r in body["qualities"]], body["original_why"]) == (
-        original,
-        why,
-    )
+    assert (body["quality"], body["original_why"]) == (quality, why)
 
 
-def _hevc(monkeypatch) -> None:
+def _hevc(monkeypatch, **video) -> None:
     detailed = _item("400")
-    hevc = replace(detailed.media, plain_h264=False, video_codec="hevc", bit_depth=10, hdr=True)
+    video = {"bit_depth": 10, "hdr": True, **video}
+    hevc = replace(detailed.media, plain_h264=False, video_codec="hevc", **video)
     monkeypatch.setattr(
         PlexWatch, "get_item", lambda self, key, marks: replace(detailed, media=hevc)
     )
 
 
 @pytest.mark.parametrize(
-    ("decodes", "copied"),
+    ("decodes", "copied", "why"),
     [
-        ({"hevc_mp4": True, "main10": True, "hdr": True}, "hevc-10-hdr-mp4"),
-        ({"hevc_mp4": True, "main10": True}, None),
-        (None, None),
+        ({"hevc_mp4": True, "main10": True, "hdr": True}, "hevc-10-hdr-mp4", None),
+        ({"hevc_mp4": True, "main10": True}, None, "browser_cannot_play"),
+        (None, None, "browser_cannot_play"),
     ],
 )
 def test_a_browser_that_decodes_the_video_is_sent_it_as_it_is(
-    alice, plex, monkeypatch, decodes, copied
+    alice, plex, monkeypatch, decodes, copied, why
 ):
     _hevc(monkeypatch)
     body = {"rating_key": "400", "quality": "original", "decodes": decodes}
 
     answer = alice.post("/api/watch/stream", json=body).json()
 
-    assert answer["copied"] == copied
-    assert ("original" in [r["id"] for r in answer["qualities"]]) is bool(copied)
+    assert (answer["copied"], answer["original_why"]) == (copied, why)
+    assert answer["qualities"][0]["id"] == "original"
     decision = [c for c in plex.calls if c["path"].endswith("/decision")][-1]
     profile = decision["params"].get("X-Plex-Client-Profile-Extra", "")
     assert ("container=mp4&videoCodec=h264,hevc" in profile) is bool(copied)
@@ -1555,6 +1554,35 @@ def test_a_segment_cut_short_reaches_a_client_of_the_real_server_cut_short(
     # Said once, as what it is, and no traceback of the server's.
     assert "a segment ended part way" in caplog.text
     assert "Exception in ASGI application" not in caplog.text
+
+
+def test_a_dolby_vision_5_original_the_browser_cannot_show_goes_straight_to_a_conversion(
+    alice, plex, monkeypatch
+):
+    _hevc(monkeypatch, hdr=False, dovi_profile=5)
+    decodes = {"hevc_mp4": True, "main10": True, "hdr": True, "uhd": True}
+    body = {"rating_key": "400", "quality": "original", "decodes": decodes}
+
+    answer = alice.post("/api/watch/stream", json=body).json()
+
+    assert (answer["quality"], answer["original_why"]) == ("1080p-8000", "dolby_vision")
+    assert answer["qualities"][0]["id"] == "original"
+    decisions = [c["params"] for c in plex.calls if c["path"].endswith("/decision")]
+    assert [p.get("maxVideoBitrate") for p in decisions] == ["8000"]
+
+
+def test_an_original_plex_would_convert_for_the_browser_plays_converted_and_says_so(
+    alice, plex, monkeypatch
+):
+    _hevc(monkeypatch)
+    plex.video_decision = "transcode"
+    decodes = {"hevc_mp4": True, "main10": True, "hdr": True}
+    body = {"rating_key": "400", "quality": "original", "decodes": decodes}
+
+    answer = alice.post("/api/watch/stream", json=body).json()
+
+    assert (answer["quality"], answer["copied"]) == ("1080p-8000", None)
+    assert answer["original_why"] == "start_failed"
 
 
 def test_an_original_the_browser_kept_as_failing_is_offered_and_not_played(

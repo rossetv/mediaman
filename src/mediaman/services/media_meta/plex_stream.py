@@ -201,6 +201,9 @@ _TV_COPY_PROFILE = "+".join(
     [
         "add-transcode-target(type=videoProfile&context=streaming&protocol=hls"
         "&container={container}&videoCodec=h264,hevc&audioCodec=aac&replace=true)",
+        # Without it Plex converts HEVC of more than 8 bits, whatever the target allows.
+        "add-limitation(scope=videoCodec&scopeName=hevc&type=upperBound"
+        "&name=video.bitDepth&value=10&replace=true)",
         "add-limitation(scope=videoAudioCodec&scopeName=aac&type=upperBound"
         "&name=audio.channels&value=2&isRequired=true)",
     ]
