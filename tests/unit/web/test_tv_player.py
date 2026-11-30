@@ -445,3 +445,20 @@ def test_a_tv_told_to_forget_a_sort_it_kept_as_failing_says_once_that_it_forgot(
     assert out["after"][0] == [left, True]
     assert all(entry == [left, False] for entry in out["after"][1:])
     assert len(out["after"]) > 1
+
+
+@pytest.mark.parametrize(
+    ("how", "told"),
+    [
+        ("hdr", True),
+        ("sdr", False),
+        # Chrome before 98, as on LG's webOS, knows no dynamic-range query: Main 10 stands for HDR.
+        ("old", True),
+        ("old8", False),
+    ],
+)
+def test_hdr_is_told_from_the_display_or_on_an_older_browser_from_main10(how, told) -> None:
+    out = _copies("hdr", how)
+    assert out["told"] is told
+    # An HDR copy that does not decode is asked for converted, its sort told as failed.
+    assert out["failed"] == [["hevc-10-hdr-mp4"]]

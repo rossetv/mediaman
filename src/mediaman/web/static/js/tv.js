@@ -913,13 +913,18 @@
         level = step[0];
         return false;
       });
+      var main10 = can('mp4', hevc('2.4.L120.90'));
+      var hdr = high('(dynamic-range: high)') || high('(video-dynamic-range: high)');
+      // A browser before Chrome 98, as on LG's webOS, matches neither: a TV that decodes Main 10 is
+      // taken for HDR, and an HDR copy that fails is told as failed and plays converted.
+      if (!hdr && !high('(dynamic-range: standard)')) hdr = main10;
       decodable = {
         h264_level: level,
         hevc_ts: own && can('mp2t', hevc('1.6.L120.90')),
         hevc_mp4: can('mp4', hevc('1.6.L120.90')),
-        main10: can('mp4', hevc('2.4.L120.90')),
+        main10: main10,
         uhd: can('mp4', hevc('2.4.L153.90')),
-        hdr: high('(dynamic-range: high)') || high('(video-dynamic-range: high)'),
+        hdr: hdr,
         dv5: can('mp4', ['dvh1.05.06', 'dvhe.05.06']),
       };
       decodableNatively = own;
