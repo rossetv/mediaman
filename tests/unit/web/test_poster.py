@@ -1175,7 +1175,7 @@ class TestOversizedPlexPoster:
 
 
 class TestPlexTransportFailures:
-    """A slow transcoder still falls back to the original; an unreachable Plex is asked once."""
+    """A Plex that does not answer, or not in time, is asked once."""
 
     @staticmethod
     def _transport_error(url, cause):
@@ -1201,15 +1201,13 @@ class TestPlexTransportFailures:
         stub.get.side_effect = get
         return fetch_plex_poster("https://plex", "tok", "12345", http_client=stub), urls
 
-    def test_original_is_served_after_the_transcoder_read_times_out(self):
-        (content, _), urls = self._fetch(requests.exceptions.ReadTimeout("slow"))
-
-        assert content == b"original"
-        assert len(urls) == 2
-
     @pytest.mark.parametrize(
         "cause",
-        [requests.exceptions.ConnectionError("refused"), requests.exceptions.ConnectTimeout("t")],
+        [
+            requests.exceptions.ConnectionError("refused"),
+            requests.exceptions.ConnectTimeout("t"),
+            requests.exceptions.ReadTimeout("slow"),
+        ],
     )
     def test_unreachable_plex_is_asked_once_and_told_apart_from_a_missing_poster(self, cause):
         from mediaman.web.routes.poster.fetch import PlexUnreachable

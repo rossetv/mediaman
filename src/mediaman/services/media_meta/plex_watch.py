@@ -20,7 +20,7 @@ import defusedxml.ElementTree as ET
 import requests
 
 from mediaman.core.format import log_snippet
-from mediaman.services.infra import SafeHTTPClient, SafeHTTPError
+from mediaman.services.infra import SafeHTTPClient, SafeHTTPError, no_answer
 
 logger = logging.getLogger(__name__)
 
@@ -42,8 +42,6 @@ _RATING_KEY_RE = re.compile(r"[0-9]{1,18}")
 _IMAGE_PATH_RE = re.compile(r"/library/[A-Za-z0-9_\-/]+")
 _PHOTO_TRANSCODE = "/photo/:/transcode"
 _PHOTO_SIZE_RE = re.compile(r"[0-9]{1,4}")
-# The safe client names the transport exception it gave up on; these mean Plex never answered.
-_CONNECT_FAILURE_SNIPPET = re.compile(r"transport error: (ConnectionError|ConnectTimeout)$")
 
 _MAX_MARKERS = 20
 _MAX_CHAPTERS = 200
@@ -73,7 +71,8 @@ class PlexUnavailable(PlexError):
 
 
 class PlexUnreachable(PlexUnavailable):
-    """Plex did not answer at all: the connection was refused or timed out."""
+    """Plex did not answer at all: the connection was refused or timed out, or no answer came
+    in time."""
 
 
 class PlexItemNotFound(PlexError):
@@ -426,12 +425,12 @@ class PlexWatch:
                 exc.status_code,
                 log_snippet(exc.body_snippet.replace(self._token, "***"), 120),
             )
-            if exc.status_code == 0 and _CONNECT_FAILURE_SNIPPET.match(exc.body_snippet):
+            if no_answer(exc):
                 raise PlexUnreachable("Plex could not be reached") from None
             raise PlexUnavailable("Plex could not be reached") from None
         except requests.RequestException as exc:
             logger.warning("plex_watch.request_failed error=%s", type(exc).__name__)
-            if isinstance(exc, requests.ConnectionError):
+            if no_answer(exc):
                 raise PlexUnreachable("Plex could not be reached") from None
             raise PlexUnavailable("Plex could not be reached") from None
 
@@ -637,7 +636,7 @@ class PlexWatch:
         ``sized_image_path`` names; returns (bytes, content_type).
 
         A sized copy Plex's transcoder cannot give, an error or an original over the body cap,
-        is fetched as the original instead, unless Plex did not answer at all.
+        is fetched as the original instead, unless Plex did not answer at all or in time.
         """
         original, sized = _image_paths(thumb_path)
         if sized is not None:
