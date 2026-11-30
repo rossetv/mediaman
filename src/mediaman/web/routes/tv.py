@@ -1379,15 +1379,9 @@ def _swap_subtitle(players: Players, key: str, was: Play, choice: Choice) -> int
         except StreamGone:
             return None
         window = _window_of(sources.get(shown))
-    was.tracks = {
-        **tracks,
-        "subtitle": shown,
-        "subtitle_window_s": window,
-        "subtitle_why": None,
-    }
-    was.choice = choice
+    swapped = {**tracks, "subtitle": shown, "subtitle_window_s": window, "subtitle_why": None}
     try:
-        sent = players.send(key, "load", was.id)
+        sent = players.retrack(key, was.id, was.stream_id, choice, swapped)
     except (NotPlaying, Stale, TvOff) as exc:
         return _refusal(exc)
     repo.note_resume(get_db(), key, was.id, _resume_state(players, was))
