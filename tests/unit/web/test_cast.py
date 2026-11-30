@@ -524,10 +524,20 @@ def test_a_cast_whose_tv_read_the_last_segment_is_watched(alice, tv, conn, clock
 
 
 def _unsaved_cast(
-    alice, tv, conn, clock, plex, stored_s: float | None, segment: int, wall_s: float = 60
+    alice,
+    tv,
+    conn,
+    clock,
+    plex,
+    stored_s: float | None,
+    segment: int,
+    wall_s: float = 60,
+    *,
+    marked: bool = False,
 ):
-    """The row of a cast of the 6000 second film, stored at *stored_s* before, that no page
-    saved; *wall_s* in its TV read *segment*, of ten seconds each, and it was reaped."""
+    """The row of a cast of the 6000 second film, whose credits begin at 5000, stored at
+    *stored_s* before, and *marked* watched, that no page saved; *wall_s* in its TV read
+    *segment*, of ten seconds each, and it was reaped."""
     if stored_s is not None:
         save_progress(
             conn,
@@ -540,6 +550,9 @@ def _unsaved_cast(
             played_s=0,
             now=now_utc(),
         )
+    if marked:
+        conn.execute("UPDATE watch_progress SET watched = 1")
+        conn.commit()
     plex.playlist = (
         "#EXTM3U\n#EXT-X-TARGETDURATION:10\n"
         + "".join(f"#EXTINF:10.0,\n{n:05d}.ts\n" for n in range(600))
@@ -579,23 +592,43 @@ def test_a_cast_no_page_saved_never_moves_a_watched_place_back(alice, tv, conn, 
     assert (row["position_s"], row["watched"]) == (5900.0, 1)
 
 
-def test_a_cast_no_page_saved_leaves_a_title_marked_watched_watched(alice, tv, conn, clock, plex):
-    save_progress(
-        conn,
-        username="alice",
-        rating_key="101",
-        media_item_id=None,
-        show_rating_key=None,
-        position_s=0,
-        duration_s=6000,
-        played_s=0,
-        now=now_utc(),
-    )
-    conn.execute("UPDATE watch_progress SET watched = 1")
-    conn.commit()
-    row = _unsaved_cast(alice, tv, conn, clock, plex, None, 10)
+@pytest.mark.parametrize(
+    ("stored_s", "segment", "wall_s"), [(0, 1, 60), (0, 560, 6000), (3000, 540, 2600)]
+)
+def test_a_cast_no_page_saved_leaves_a_title_marked_watched_watched(
+    alice, tv, conn, clock, plex, stored_s, segment, wall_s
+):
+    row = _unsaved_cast(alice, tv, conn, clock, plex, stored_s, segment, wall_s, marked=True)
 
     assert row["watched"] == 1
+
+
+def test_a_cast_no_page_saved_of_a_title_marked_watched_that_reads_the_end_saves_it(
+    alice, tv, conn, clock, plex
+):
+    row = _unsaved_cast(alice, tv, conn, clock, plex, 0, 599, 6000, marked=True)
+
+    assert (row["position_s"], row["watched"]) == (5960.0, 1)
+
+
+@pytest.mark.parametrize(
+    ("stored_s", "wall_s"),
+    [
+        # Short of the mark where the stream stopped for a restart, and played through.
+        (2990, 2955),
+        (4999, 455),
+        (4900, 1040),
+        # An ending watched again.
+        (4000, 1900),
+    ],
+)
+def test_a_cast_no_page_saved_resumed_short_of_the_mark_is_watched_once_its_tv_reads_the_end(
+    alice, tv, conn, clock, plex, stored_s, wall_s
+):
+    row = _unsaved_cast(alice, tv, conn, clock, plex, stored_s, 599, wall_s)
+
+    assert row["watched"] == 1
+    assert row["credited_at"] is not None
 
 
 def test_a_cast_no_page_saved_whose_tv_read_only_the_end_is_not_counted_as_a_play(

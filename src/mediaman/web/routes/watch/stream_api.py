@@ -954,9 +954,10 @@ def save_tv_place(
         floor = row.position_s if row else 0.0
         if floor + stream.elapsed_s < position_s:
             position_s = floor + stream.elapsed_s
-            finished = False
+            # The time a restart took is not counted, so a cap that reaches the mark is trusted.
+            finished = finished and duration > 0 and position_s >= mark
         position_s = max(position_s, floor)
-        if row is not None and row.watched and (duration <= 0 or position_s < mark):
+        if row is not None and row.watched and (not finished or duration <= 0 or position_s < mark):
             return
     if not finished:
         if duration > 0:
