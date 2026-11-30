@@ -509,6 +509,8 @@
       var wasAway = now() - heardAt > LOST_AFTER;
       if (data.forgot) forgot = false;
       if (data.decodes) toldDecodes = canSaid + ' ' + got.boot;
+      // A new run of mediaman, which may pick a stream for this TV at once, is told it soon.
+      else if (toldDecodes !== canSaid + ' ' + got.boot) again = true;
       heard();
       // First, so that nothing a TV's browser throws below ends the polling.
       pollSoon(again ? 500 : got.poll_ms || 3000);

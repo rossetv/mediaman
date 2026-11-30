@@ -832,6 +832,10 @@ def test_a_server_that_does_not_answer_shows_only_where_nothing_plays() -> None:
     assert out["kept"] == {"mm-tv": "old"} and "is ready" in out["back"]
 
 
+def test_a_new_run_of_mediaman_is_told_what_the_tv_decodes_at_once() -> None:
+    assert _run("newRun") == [False, True]
+
+
 def test_a_server_rolled_back_to_a_poll_that_refuses_what_is_new_is_polled_without_it() -> None:
     out = _run("rolledBack")
     assert out["refused"] == 1 and out["answered"] >= 3
