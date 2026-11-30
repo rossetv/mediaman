@@ -120,6 +120,7 @@
     var want = art || poster;
     if (want === img.getAttribute('data-of')) return;
     img.setAttribute('data-of', want);
+    if (pic) core.standIn(img.parentNode, item, want);
     img.removeAttribute('data-broken');
     img.removeAttribute('data-next-src');
     if (art && poster) img.setAttribute('data-next-src', poster);
@@ -538,7 +539,7 @@
     link.setAttribute('href', core.safePath(item.href));
     link.setAttribute('data-title-ref', item.ref);
     link.setAttribute('data-kind', item.kind === 'movie' ? 'movie' : 'show');
-    var poster = link.appendChild(el('span', 'watch-card__poster'));
+    var poster = link.appendChild(core.posterBox(item));
     var src = core.safePath(item.poster_url);
     if (src) {
       var img = poster.appendChild(el('img', 'is-loaded'));

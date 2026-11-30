@@ -67,7 +67,8 @@
 .tv-sc-alt { position: absolute; left: 20px; right: 20px; top: 50%; -webkit-transform: translateY(-50%); transform: translateY(-50%);
   font-size: 26px; font-weight: 600; text-align: center; color: rgba(255, 255, 255, .74); overflow: hidden; max-height: 136px; }
 .tv-sc-tag { position: absolute; left: 12px; bottom: 12px; padding: 4px 14px; border-radius: 980px; background: rgba(28, 28, 32, .94); font-size: 24px; font-weight: 600; }
-.tv-sc-t { display: block; margin-top: 26px; font-size: 26px; font-weight: 600; line-height: 1.25; max-height: 65px; overflow: hidden;
+/* Two lines' room for every title, shown or not, so that the years under a row line up. */
+.tv-sc-t { display: block; margin-top: 26px; font-size: 26px; font-weight: 600; line-height: 1.25; height: 65px; overflow: hidden;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .tv-sc-pic.is-none ~ .tv-sc-t { visibility: hidden; }
 .tv-sc-y { display: block; margin-top: 4px; font-size: 24px; color: rgba(255, 255, 255, .74); }

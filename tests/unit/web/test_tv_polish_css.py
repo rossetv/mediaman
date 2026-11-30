@@ -135,3 +135,21 @@ def test_a_long_name_on_whos_watching_ends_in_an_ellipsis() -> None:
     assert name["display"] == "-webkit-box"
     assert name["-webkit-line-clamp"] == "2"
     assert name["overflow"] == "hidden"
+
+
+def _selectors(sheet: str) -> list[str]:
+    return [sel for _, sels, _ in rules(sheet) for sel in sels]
+
+
+def test_a_search_card_without_art_gets_the_glyph_and_its_name_at_the_foot() -> None:
+    """A search result with no picture stands in as a row's card does: the film or show glyph
+    above, the name at the foot of the box and not in its middle."""
+    app = _selectors("tv-app.css")
+    assert ".tv-sc-pic[data-tint].is-none:before" in app
+    assert ".tv-sc-pic[data-tv].is-none:before" in app
+    foot = [
+        d
+        for _, sels, d in rules("tv-app.css")
+        if ".tv-sc-pic[data-tint].is-none .tv-sc-alt" in sels
+    ]
+    assert foot and foot[0]["top"] == "auto" and foot[0]["bottom"] == "0"

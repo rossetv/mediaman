@@ -21,8 +21,26 @@
   var MIN_ART_RATIO = 1.4;
   var MIN_ART_WIDTH = 700;
 
+  // With a width-based srcset the browser reports the picture in CSS pixels, so its real width is
+  // that scaled by the chosen candidate's width over the width it is drawn at (the screen's, if unseen).
+  function pixelWidth(img) {
+    var chosen = /[?&]w=([0-9]+)/.exec(img.currentSrc || '');
+    var drawn = (img.getBoundingClientRect && img.getBoundingClientRect().width) || innerWidth;
+    return img.hasAttribute('sizes') && chosen && drawn ? img.naturalWidth * chosen[1] / drawn : img.naturalWidth;
+  }
+
   function unfit(img) {
-    return img.naturalWidth < MIN_ART_WIDTH || img.naturalWidth < MIN_ART_RATIO * img.naturalHeight;
+    return pixelWidth(img) < MIN_ART_WIDTH || img.naturalWidth < MIN_ART_RATIO * img.naturalHeight;
+  }
+
+  // A srcset is drawn over src, so an address set by hand replaces it, not clears it: with none
+  // left for a moment, the old src would be fetched.
+  function setSrc(img, src) {
+    if (img.hasAttribute('srcset')) {
+      img.srcset = src;
+      img.removeAttribute('sizes');
+    }
+    img.src = src;
   }
 
   // ``data-next-src`` names one more picture to try before the mark. The image
@@ -33,12 +51,18 @@
     if (next) {
       delete img.dataset.nextSrc;
       img.dataset.retrying = '';
-      img.src = next;
+      setSrc(img, next);
       if (img.hasAttribute('data-wide-art') && img.parentNode) follow(img.parentNode, next);
       return;
     }
     delete img.dataset.retrying;
     img.dataset.broken = '';
+    if (inTintedBox(img)) img.parentNode.setAttribute('data-noart', '');
+  }
+
+  // A card's poster box draws its own stand-in once told it has no picture.
+  function inTintedBox(img) {
+    return !!img.parentNode && !!img.parentNode.hasAttribute && img.parentNode.hasAttribute('data-tint');
   }
 
   // A banner's blurred copy of its picture goes on to the next picture with it: a first
@@ -48,15 +72,15 @@
       if (copy.getAttribute('src') === src) return;
       delete copy.dataset.nextSrc;
       delete copy.dataset.broken;
-      copy.src = src;
+      setSrc(copy, src);
     });
   }
 
-  // This route fails where it is asked too much at once or its source is slow,
-  // so the same address may well answer a little later. What it refuses it goes on
+  // These routes fail where they are asked too much at once or their source is slow,
+  // so the same address may well answer a little later. What one refuses it goes on
   // refusing for a minute, so the last try comes after that; one between comes while a
   // person still waits on the page.
-  var OWN_ROUTE = '/api/watch/img/';
+  var OWN_ROUTES = ['/api/watch/img/', '/api/watch/thumb/'];
   var RETRY_MS = [3000, 20000, 65000];
   // Pictures that failed together are asked for again a few at a time.
   var ABREAST = 4;
@@ -69,7 +93,7 @@
 
   function failedToLoad(img) {
     var src = img.getAttribute('src') || '';
-    var again = !img.dataset.nextSrc && src.indexOf(OWN_ROUTE) === 0;
+    var again = !img.dataset.nextSrc && OWN_ROUTES.some(function (route) { return src.indexOf(route) === 0; });
     fail(img);
     if (!again) { tried.delete(img); return; }
     var state = tried.get(img);
@@ -127,7 +151,7 @@
       img.decoding = 'sync'; // or it can be drawn empty for a frame
       // Safari keeps the failure for an address set where it already stands.
       img.removeAttribute('src');
-      img.src = state.src;
+      setSrc(img, state.src);
     };
     probe.onerror = function () {
       answered();
@@ -137,7 +161,9 @@
   }
 
   function settle(img) {
-    if (img.dataset.broken === COMING) delete img.dataset.broken;
+    if (img.dataset.broken !== COMING) return;
+    delete img.dataset.broken;
+    if (inTintedBox(img)) img.parentNode.removeAttribute('data-noart');
   }
 
   /* Fades the picture in over its stand-in, or a banner's stand-ins, which lie over it, out. */

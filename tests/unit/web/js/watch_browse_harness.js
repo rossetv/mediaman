@@ -1275,6 +1275,16 @@ const scenarios = {
   cardStop: async () => load().ctx.MMWatch.browse.card(card('movie-11', { in_library: true, mark_kind: 'movie', mark_key: '11', tmdb_ref: 'tmdb-movie-11' }))
     .querySelectorAll('.card-tool').map((b) => b.getAttribute('tabindex')),
 
+  // The tint of each of the titles the test names, as the cards built here take it.
+  tints: async () => JSON.parse(process.argv[3]).map((title) => load().ctx.MMWatch.core.tint(title)),
+
+  // A title with no poster: no picture is asked for, and its box says its tint and kind.
+  noArt: async () => [card('tmdb-movie-5', { title: 'Har Har Gange', poster_url: null }), card('tmdb-tv-6', { kind: 'show', title: 'Harry', poster_url: null }),
+    card('tmdb-movie-7', { title: 'Brightwater' })].map((item) => {
+    const poster = load().ctx.MMWatch.browse.card(item).querySelector('.watch-card__poster');
+    return [!!poster.querySelector('img'), poster.hasAttribute('data-noart'), poster.getAttribute('data-tint'), poster.hasAttribute('data-tv')];
+  }),
+
   // A pick has its thumb and eye whether the library holds it or not.
   async pickMore() {
     const p = load({ routes: {

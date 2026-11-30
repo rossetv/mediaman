@@ -211,7 +211,8 @@ function load(opts = {}) {
         : /max-height/.test(f) ? !!opts.short : /reduced-motion/.test(f) ? !!opts.still : false)) }),
     requestAnimationFrame: (fn) => fn(),
     innerHeight: 900,
-    innerWidth: 1280,
+    innerWidth: opts.width || 1280,
+    devicePixelRatio: opts.ratio || 1,
     location: loc,
     history: {
       state: opts.state || null,
@@ -576,7 +577,18 @@ const scenarios = {
       focus: p.doc.activeElement === p.q('#ttl-title'), locked: p.doc.documentElement.classList.contains('has-ttl'),
       hash: p.loc.hash, history: p.history.slice() };
     await settle();
-    return { afterModifiers, loading, loaded: { busy: p.ttl().getAttribute('aria-busy'), meta: p.text('[data-ttl-part="meta"]'), primary: primary(p) } };
+    const hero = p.q('.ttl__hero');
+    return { afterModifiers, loading, loaded: { busy: p.ttl().getAttribute('aria-busy'), meta: p.text('[data-ttl-part="meta"]'), primary: primary(p),
+      tint: hero.getAttribute('data-tint'), tv: hero.hasAttribute('data-tv') } };
+  },
+
+  // A title with no picture anywhere: its hero gives up the skeleton for its short, tinted head.
+  async openWithNoPicture() {
+    const p = load({ routes: { '/api/watch/title/tmdb-movie-77': { ...MOVIE_DL, backdrop_url: null, poster_url: null } } });
+    p.run();
+    click(p.doc, p.doc.querySelector('[data-title-ref="tmdb-movie-77"]'));
+    await settle();
+    return { skeleton: !p.q('[data-ttl-part="hero-skel"]').hidden, short: p.ttl().classList.contains('is-short') };
   },
 
   // A pick's card opens and closes over rows held in the page's own parts: what the document is
@@ -3493,6 +3505,26 @@ const scenarios = {
     await settle();
     const field = p.q('.ttl-share__input');
     return { value: field && field.value, readOnly: field && field.readOnly, focused: p.doc.activeElement === field, label: p.text('[data-ttl-act="share"]') };
+  },
+
+  async pictureOnAPhone() {
+    const p = load({ narrow: true, pictures: 'pending', routes: { '/api/watch/title/movie-120': LIB_MOVIE } });
+    p.run();
+    p.ctx.MMWatch.detail.open('movie-120', {});
+    await settle();
+    return hero(p).art;
+  },
+
+  async pictureOnABigScreen() {
+    const out = {};
+    for (const [name, opts] of Object.entries({ wide: { width: 1920 }, sharp: { width: 1280, ratio: 2 }, plain: {} })) {
+      const p = load({ ...opts, pictures: 'pending', routes: { '/api/watch/title/movie-120': LIB_MOVIE } });
+      p.run();
+      p.ctx.MMWatch.detail.open('movie-120', {});
+      await settle();
+      out[name] = hero(p).art;
+    }
+    return out;
   },
 
   async pictures() {

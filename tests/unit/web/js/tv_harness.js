@@ -231,16 +231,18 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     // The TV goes to standby, or comes back from it.
     hide(hidden) { document.hidden = hidden; (document.on.visibilitychange || []).forEach((fn) => fn({})); },
     ov: () => (document.getElementById('ov') || {}).className,
-    run() {
+    // `late`: the page's DOMContentLoaded waits for parsed(), as on a TV whose first poll is in before it.
+    run({ late = false } = {}) {
       const context = vm.createContext(ctx);
       vm.runInContext(SOURCE, context);
       if (app) {
         APP_FILES.filter((f) => f !== app.omit).forEach((f) => vm.runInContext(fs.readFileSync(path.join(WEB, f), 'utf8'), context, { filename: f }));
         if (app.script) vm.runInContext(app.script, context);
-        (document.on.DOMContentLoaded || []).forEach((fn) => fn({}));
+        if (!late) this.parsed();
       }
       return this;
     },
+    parsed() { (document.on.DOMContentLoaded || []).forEach((fn) => fn({})); },
     appDoc, hist, errors, win: ctx, press, fireWin,
     // A pointer's move over a node, at x, y.
     hover(node, x, y = 0) {
@@ -311,6 +313,8 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
   };
 }
 
+// What the TV last told the server it decodes: polls tell it only as it changes.
+const toldLast = (t) => t.paths('poll').filter((c) => c.body.decodes).pop().body.decodes;
 const ready = (more) => ({ ok: true, state: 'ready', id: 1, name: 'Living room', owner: 'maren', play: null, commands: [], poll_ms: 1000, ...more });
 const film = (more) => ({
   play_id: 'p1', by: 'maren', state: 'loading', url: '/api/cast/t/index.m3u8', title: 'Glass Orchard', year: 2024, season: 1, episode: 4, episode_title: 'The Knife',
@@ -1510,6 +1514,14 @@ async function homeOpened({ answer = HOME_ROWS(), script = '', more = {} } = {})
 }
 
 const HOME = {
+  // The page tells mediaman once, a while after it loads, how long its first poll and Home took.
+  async check() {
+    const t = await homeOpened({ more: { check: { ok: true } } });
+    const early = t.paths('check').length;
+    await t.step(25000);
+    await t.step(120000);
+    return { early, sent: t.paths('check').map((c) => c.body) };
+  },
   // Rows that are well formed are drawn, the rest left out; the focus comes to the first card.
   async drawn() {
     const t = await homeOpened();
@@ -3191,7 +3203,7 @@ const scenarios = {
     }
     // What the TV goes on telling the server it decodes, for the next play.
     await t.step(2000);
-    const told = t.last('poll').body.decodes.failed;
+    const told = toldLast(t).failed;
     return { asks: asks(t), erredAt, says: t.says(), kept: t.store['mm-tv-failed'] || null, told };
   },
   // An original whose picture fails to decode once it has shown frames, or as it froze.
@@ -3211,7 +3223,7 @@ const scenarios = {
     t.video.fire('error');
     await t.step(1500);
     await t.step(2000);
-    return { asks: asks(t), kept: t.store['mm-tv-failed'] || null, told: t.last('poll').body.decodes.failed };
+    return { asks: asks(t), kept: t.store['mm-tv-failed'] || null, told: toldLast(t).failed };
   },
   // A film that stops for `ms`, then plays on: what the wait shows at each moment of it.
   async waits(ms) {
@@ -3302,6 +3314,42 @@ const scenarios = {
     u.answers.poll = ready();
     await u.step(4000);
     return { whilePlaying, stuck, idle, kept: u.store, back: u.says() };
+  },
+  // mediaman restarts between two polls, none of them failing: the polls from the first answer
+  // from its new run on, and whether each said what the TV decodes.
+  async newRun() {
+    const t = await playing();
+    const answer = t.answers.poll;
+    let boot = 'a';
+    t.answers.poll = (call) => ({ ...answer(call), boot });
+    await t.step(5000);
+    boot = 'b';
+    const from = t.sent.length;
+    while (t.sent.length === from) await t.step(100);
+    await t.step(700);
+    return t.sent.slice(from).filter((c) => c.path === 'poll').map((c) => 'decodes' in c.body);
+  },
+  // mediaman is rolled back to a version whose poll refuses what this page newly sends.
+  async rolledBack() {
+    const t = await playing();
+    const answer = t.answers.poll;
+    t.answers.poll = (call) => ('held' in call.body ? [422, { detail: 'Invalid body' }] : answer(call));
+    const from = t.sent.length;
+    await t.step(15000);
+    const polls = t.sent.slice(from).filter((c) => c.path === 'poll');
+    const refused = polls.filter((c) => 'held' in c.body).length;
+    return { refused, answered: polls.length - refused, playing: !t.video.paused, says: t.says() };
+  },
+  // One poll is refused for a reason of its own, and mediaman answers again after it.
+  async refusedOnce() {
+    const t = await playing();
+    const answer = t.answers.poll;
+    let refuse = true;
+    t.answers.poll = (call) => (refuse ? ((refuse = false), [422, { detail: 'Invalid body' }]) : answer(call));
+    const from = t.sent.length;
+    await t.step(15000);
+    const polls = t.sent.slice(from).filter((c) => c.path === 'poll');
+    return { polls: polls.length, held: polls.slice(1).every((c) => 'held' in c.body) };
   },
   async unpairs() {
     const t = tv({ kept: 'old' });
@@ -3669,7 +3717,44 @@ const PEOPLE = {
   async one(chosen) {
     const t = peopleApp({ who: [AMY], viewer: chosen === 'chosen' ? AMY : null }).run();
     await t.step(50);
-    return { top: t.top(), log: t.log(), chose: (t.last('viewer') || {}).body || null, focused: t.focused() };
+    const asks = t.sent.map((c) => c.path).filter((p) => p === 'viewer' || p === 'app/home');
+    return { top: t.top(), log: t.log(), chose: (t.last('viewer') || {}).body || null, focused: t.focused(), asks };
+  },
+  // One person, nobody chosen, and the first poll in before the page has loaded: picked before Home.
+  async oneLate() {
+    const t = peopleApp({ who: [AMY], viewer: null }).run({ late: true });
+    await t.step(50);
+    t.parsed();
+    await t.step(50);
+    const asks = t.sent.map((c) => c.path).filter((p) => p === 'viewer' || p === 'app/home');
+    return { top: t.top(), chose: (t.last('viewer') || {}).body || null, asks, errors: t.errors };
+  },
+  // One person, nobody chosen, and mediaman slow to take them: what shows until Home comes.
+  async oneSlow(late) {
+    const t = peopleApp({ who: [AMY], viewer: null });
+    const choose = t.answers.viewer;
+    t.answers.viewer = (call) => [200, choose(call), null, 400];
+    t.run({ late: late === 'late' });
+    if (late === 'late') { await t.step(50); t.parsed(); }
+    await t.step(100);
+    const shows = () => {
+      const screens = t.appDoc.getElementById('tva-screens');
+      return { up: t.up(), top: t.top() || null, splash: screens.querySelectorAll('.tv-scr').some((n) => /class="spin/.test(n.innerHTML || '')), bar: !/tv-wait/.test(t.appDoc.documentElement.className) };
+    };
+    const during = shows();
+    await t.step(600);
+    return { during, after: shows() };
+  },
+  // A TV that went straight to Home last time asks for Home as it first polls, and once.
+  async early(hinted) {
+    const t = peopleApp({ who: [AMY], store: hinted ? { 'mm-tv-one': '1' } : {} });
+    const answer = t.answers.poll;
+    t.answers.poll = (call) => [200, answer(call), null, 300];
+    t.run();
+    await t.step(100);
+    const before = t.sent.map((c) => c.path);
+    await t.step(600);
+    return { before, top: t.top(), homes: t.paths('app/home').length, hint: t.store['mm-tv-one'] || null };
   },
   // A reload within a minute opens where it was, with no question of who watches.
   async reload() {
@@ -3833,10 +3918,28 @@ function handover({ who = [AMY], viewer = AMY, store = {}, version = 'aaa', scri
   s.start = (more) => { s.n += 1; s.play = film({ play_id: 'p' + s.n, ...TRACKS, ...more }); return s.play; };
   // mediaman restarts: nothing plays, and the TV picks up what did with its ticket.
   s.restart = () => { s.boot += 'b'; s.play = null; };
-  t.answers.poll = () => ready({
-    boot: s.boot, v: s.v, people: s.who.map((p) => p.name), avatars: {}, viewer: view(), search_asked: s.asked,
-    play: s.play, resume: s.play ? ticket(s.play) : null,
-  });
+  // As mediaman does, what the TV holds is left out while it stands: its ticket, its people, and
+  // what of the play does not change as it plays.
+  s.tickets = 0;
+  s.full = 0;
+  const LIVE = ['play_id', 'state', 'played_s', 'paused', 'paused_by', 'upnext_in_s', 'still_in_s', 'error', 'unchanged', 'loud'];
+  t.answers.poll = (call) => {
+    const held = (call.body && call.body.held) || {};
+    const kept = (name, mark) => call.body && call.body.held && held[name] === mark;
+    const resume = s.play ? 'mark-' + s.play.play_id + '-' + s.boot : '';
+    const me = { name: 'Living room', people: s.who.map((p) => p.name), avatars: {}, viewer: view() };
+    const marks = { resume, me: JSON.stringify(me) };
+    const answer = ready({ boot: s.boot, v: s.v, search_asked: s.asked, play: s.play, held: marks });
+    if (!kept('resume', resume)) { answer.resume = s.play ? ticket(s.play) : null; s.tickets += 1; }
+    if (kept('me', marks.me)) { delete answer.name; delete answer.people; delete answer.avatars; delete answer.viewer; } else Object.assign(answer, me);
+    if (s.play) {
+      const live = {}, lasting = {};
+      Object.keys(s.play).forEach((k) => { (LIVE.includes(k) ? live : lasting)[k] = s.play[k]; });
+      marks.play = JSON.stringify(lasting);
+      answer.play = kept('play', marks.play) ? live : (s.full += 1, { ...s.play });
+    }
+    return answer;
+  };
   t.answers.me = me;
   t.answers.viewer = (call) => { s.viewer = s.who.filter((p) => p.id === call.body.user_id)[0]; return me(); };
   t.answers['app/home'] = () => s.home;
@@ -3895,6 +3998,7 @@ const HANDOVER = {
     await t.plays();
     await t.step(3000);
     const at = Math.round(t.video.time);
+    const polls = t.paths('poll').length, tickets = t.s.tickets, full = t.s.full;
     t.s.restart();
     await t.step(1100);
     const asked = t.last('ask').body;
@@ -3911,7 +4015,7 @@ const HANDOVER = {
     t.s.play = null;
     await t.step(1100);
     return {
-      played: t.paths('play').map((c) => c.body.rating_key), tracks: t.paths('tracks').map((c) => c.body), at, asked,
+      played: t.paths('play').map((c) => c.body.rating_key), tracks: t.paths('tracks').map((c) => c.body), at, asked, polls, tickets, full,
       resumed: { title: resumed.title, via: resumed.via, audio: resumed.audio, subtitle: resumed.subtitle, start: resumed.start_s, loaded: Boolean(loaded) },
       on, toasts: t.toasts(), back: { up: t.up(), top: t.top(), button, focused: t.focusedIs() }, errors: t.errors,
     };
@@ -5035,6 +5139,21 @@ Object.assign(APP, {
     await t.step(300);
     return { before, paged, hovered, clicked: on(), errors: t.errors };
   },
+  // A show with no art: its backdrop and its episodes' stills stand in tinted by the show's title,
+  // with the show glyph; a film's poster card by its own title.
+  async titleNoArt() {
+    const t = await titled(SHOW({ title: 'Harimogu Harry', backdrop_url: null, poster_url: null, episodes: [EPISODE(1)] }), 'show-5');
+    const pic = (n) => [n.classList.contains('is-none'), n.getAttribute('data-tint'), n.getAttribute('data-tv') !== null];
+    const art = pic(t.appDoc.querySelector('.tvt-art'));
+    const blank = t.appDoc.querySelector('.tvt-head .tvt-blank');
+    const poster = blank && pic(blank);
+    const episodes = t.appDoc.querySelectorAll('.is-eps .tvt-pic').map(pic);
+    t.answers['app/person/7'] = { ok: true, tmdb_configured: true, total: 1, person: { name: 'Ana Lund' },
+      items: [{ ref: 'movie-9', title: 'Har Har Gange', kind: 'movie', poster_url: null, in_library: true }] };
+    t.win.TV.screen.push('person', { id: 7, name: 'Ana Lund' });
+    await t.step(400);
+    return { art, poster, episodes, films: t.appDoc.querySelectorAll('.tvt-card.is-poster .tvt-pic').map(pic) };
+  },
   // Episodes with no picture: the words in its place are not said again under it.
   async titleNoPicture() {
     const t = await titled(SHOW({ episodes: [EPISODE(1), EPISODE(2, { title: null }), EPISODE(3, { thumb_url: '/api/tv/device/img/1/e3?k=a' })] }), 'show-5');
@@ -5112,11 +5231,57 @@ Object.assign(HOME, {
     return [bare, broken, whole].map((c) => c.querySelector('.tvc-pic').classList.contains('is-none'));
   },
 });
+Object.assign(HOME, {
+  // Cards with no art, or whose picture fails: their box takes the tint of their title, and a show's
+  // the show glyph; a card whose picture loads is tinted too, for the day it fails.
+  async noArt() {
+    const answer = { rows: [{ id: 'films', title: 'Films', after: null, items: [
+      cardOf('f1', { title: 'Har Har Gange', poster: null }),
+      cardOf('f2', { title: 'Harry', kind: 'show', poster: null }),
+      cardOf('f3', { title: 'Brightwater' }),
+      cardOf('f4', { title: 'Har Har Gange' }),
+    ] }] };
+    const t = await homeOpened({ answer });
+    const cards = t.cardsIn(0);
+    cards[3].querySelector('img').onerror();
+    return cards.slice(0, 4).map((c) => {
+      const pic = c.querySelector('.tvc-pic');
+      return [pic.classList.contains('is-none'), pic.getAttribute('data-tint'), pic.getAttribute('data-tv') !== null];
+    });
+  },
+  // A hero with neither backdrop nor poster, or whose pictures both fail, is a wash in its title's
+  // tint with a stand-in where the poster goes; one with a picture has none.
+  async heroNoArt() {
+    const answer = { rows: [{ id: 'films', title: 'Films', after: null, items: [
+      cardOf('f1', { title: 'Harimogu Harry', kind: 'show', poster: null, backdrop: null }),
+      cardOf('f2', { title: 'Brightwater', backdrop: '/art/f2', poster: '/img/f2' }),
+      cardOf('f3', { title: 'Har Har Gange', backdrop: '/art/f3', poster: '/img/f3' }),
+    ] }] };
+    const t = await homeOpened({ answer });
+    await t.step(400);
+    const top = () => {
+      const layer = t.find('.tvh-art').filter((n) => !/is-old/.test(n.className)).pop();
+      const blank = layer.querySelector('.tvh-blank');
+      return { tint: layer.getAttribute('data-noart') !== null ? layer.getAttribute('data-tint') : null,
+        blank: blank ? [blank.getAttribute('data-tint'), blank.getAttribute('data-tv') !== null] : null };
+    };
+    const bare = top();
+    t.key(RIGHT);
+    await t.step(400);
+    const pictured = top();
+    t.key(RIGHT);
+    await t.step(400);
+    t.find('.tvh-back').pop().onerror();
+    t.find('.tvh-poster').filter((n) => n.tagName === 'IMG').pop().onerror();
+    await t.step(400);
+    return { bare, pictured, broken: top() };
+  },
+});
 Object.assign(SEARCH, {
   // A result with no poster, or one that fails to load: the title stands in its place alone.
   async noPicture() {
     const t = await onSearch({ 'app/search?q=dune&only=library': { library: [], elsewhere: [] },
-      'app/search?q=dune': { library: [], elsewhere: [aCard('Dune', { poster: null }), aCard('Dune Two'), aCard('Dune Three')] } });
+      'app/search?q=dune': { library: [], elsewhere: [aCard('Dune', { poster: null }), aCard('Dune Two', { kind: 'show' }), aCard('Dune Three')] } });
     t.key(OK);
     await t.step(20);
     await t.input('dune');
@@ -5124,7 +5289,8 @@ Object.assign(SEARCH, {
     await t.step(600);
     const cards = t.appDoc.querySelectorAll('.tv-sc');
     cards[1].querySelector('img').onerror();
-    return cards.map((c) => c.querySelector('.tv-sc-pic').classList.contains('is-none'));
+    const pic = (c) => c.querySelector('.tv-sc-pic');
+    return cards.map((c) => [pic(c).classList.contains('is-none'), pic(c).getAttribute('data-tint') !== null, pic(c).getAttribute('data-tv') !== null]);
   },
 });
 Object.assign(scenarios, {
@@ -5240,7 +5406,7 @@ scenarios.copies = async (name, arg, more) => ({
     const first = asks(t);
     t.video.fire('error');
     await t.step(1500);
-    return { first, kept: t.store['mm-tv-failed'] || null, after: asks(t).length, failed: t.last('poll').body.decodes.failed };
+    return { first, kept: t.store['mm-tv-failed'] || null, after: asks(t).length, failed: toldLast(t).failed };
   },
   // Its sound plays on, with no picture; or a picture, which clears the sort kept as failing.
   async noPicture(what) {
@@ -5270,7 +5436,7 @@ scenarios.copies = async (name, arg, more) => ({
     // The stream restarted in stereo loads again, and goes on as silent.
     t.video.fire('playing');
     await t.step(12000);
-    return { first, after: asks(t).length, kept: t.store['mm-tv-failed'] || null, counts: t.store['mm-tv-counts'] || null, told: t.last('poll').body.decodes };
+    return { first, after: asks(t).length, kept: t.store['mm-tv-failed'] || null, counts: t.store['mm-tv-counts'] || null, told: toldLast(t) };
   },
   // A count seen rising on a play of `channels` channels of sound: does this TV keep it as proven?
   async counted(channels) {
@@ -5290,16 +5456,35 @@ scenarios.copies = async (name, arg, more) => ({
     await t.step(12000);
     return { asks: asks(t), kept: t.store['mm-tv-failed'] || null };
   },
+  // Which polls tell what the TV decodes: from the start, after a failed poll, after a restart
+  // of mediaman, and after a sort fails here.
+  async once() {
+    const t = await copied({ copied: null }, {}, { kept: 'tok' });
+    const told = async (ms, from = t.paths('poll').length) => { await t.step(ms); return t.paths('poll').slice(from).map((c) => Boolean(c.body.decodes)); };
+    const start = await told(3000, 0);
+    t.answers.poll = [502, { ok: false }];
+    await t.step(1500);
+    t.answers.poll = () => ready({ play: t.now, boot: t.boot });
+    const failed = await told(3000);
+    t.boot = 'b';
+    const restarted = await told(3000);
+    t.now = film({ copied: 'hevc-mp4', play_id: 'p2' });
+    await t.step(1500);
+    t.video.error = { code: 3 };
+    t.video.fire('error');
+    const sort = await told(3000);
+    return { start, failed, restarted, sort, last: t.paths('poll').filter((c) => c.body.decodes).pop().body.decodes.failed };
+  },
   // Original was picked for this TV: the poll says to forget a sort (`sort`) or every sort.
   async forget(how) {
     const t = await copied({}, { 'mm-tv-failed': 'hevc-mp4@' + (1e12 - DAY) + ' h264@' + (1e12 - DAY) });
-    const before = t.last('poll').body.decodes.failed;
+    const before = toldLast(t).failed;
     t.answers.poll = () => ready({ play: t.now, forget_failed: how === 'sort' ? 'hevc-mp4' : true });
     await t.step(1500);
     t.answers.poll = () => ready({ play: t.now });
     const polled = t.paths('poll').length;
     await t.step(3500);
-    const after = t.paths('poll').slice(polled).map((c) => [c.body.decodes.failed, Boolean(c.body.forgot)]);
+    const after = t.paths('poll').slice(polled).map((c) => [c.body.decodes ? c.body.decodes.failed : null, Boolean(c.body.forgot)]);
     return { before, after, kept: t.store['mm-tv-failed'] || null };
   },
   // A converted play that errors is loaded again, as before.
