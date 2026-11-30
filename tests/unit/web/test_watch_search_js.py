@@ -301,6 +301,12 @@ def test_a_download_badge_names_its_percentage_and_a_library_one_its_class() -> 
     assert out["owned"].endswith("watch-badge--in")
 
 
+def test_a_download_radarr_will_not_import_says_it_needs_attention_and_never_importing() -> None:
+    text, cls = _run("stateBadges")["stuck"]
+    assert text == "Needs attention"
+    assert cls.endswith("watch-badge--queued")
+
+
 def test_a_poster_both_searches_found_stays_and_one_whose_state_changed_is_drawn_anew() -> None:
     out = _run("kept")
     assert out["waiting"] is True
@@ -1626,6 +1632,7 @@ def test_what_is_downloading_leads_the_results_from_what_the_page_knows_already(
     assert out["heads"] == ["Downloading", "In your library"]
     assert out["status"].startswith("1 downloading, 1 in your library")
     assert out["later"] == "50% · 14 min left"
+    assert out["allIn"] == "Importing", "all in, it imports, with no time left"
     assert out["done"] == [[], ["In your library", "Available to download"]]
     # Found alone, it is not said that nothing matches.
     assert out["alone"] == [[salt], ["Downloading"], False]

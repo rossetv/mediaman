@@ -401,7 +401,7 @@
 
   function lineOf(item) {
     if (item.state === 'ready') return playable(item) ? 'Ready to watch' : item.line || 'In your library soon';
-    if (item.state === 'almost_ready') return item.line || 'Almost ready';
+    if (window.MM.downloading.importing(item.state, item.percent)) return item.line || 'Importing';
     if (item.state === 'needs_attention') return item.fixing || item.line || 'Needs attention';
     if (item.state === 'finding_copy') return 'Finding another copy';
     if (item.state === 'queued') return item.line || 'Waiting to download';
@@ -521,7 +521,7 @@
     else if (kind === 'dl') {
       var what = going.length === 1 ? going[0].title : going.length + ' of yours';
       // All in and only the import left, for every one the chip names.
-      var importing = going.every(function (item) { return item.state === 'almost_ready' || item.percent >= 100; });
+      var importing = going.every(function (item) { return window.MM.downloading.importing(item.state, item.percent); });
       words = importing ? 'Importing ' + what
         : active.length ? 'Downloading ' + what + ', ' + percent + '%' : 'Waiting to download ' + what;
       if (looking.length) words += '; still searching for ' + looking.length;

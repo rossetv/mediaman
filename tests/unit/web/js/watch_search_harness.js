@@ -6,6 +6,12 @@ const path = require('path');
 const vm = require('vm');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js/watch');
+// The rule of downloading.js the page shares, which a stand-in for its feed keeps.
+const importing = (() => {
+  const c = { document: { getElementById: () => null }, window: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(JS, '../downloading.js'), 'utf8'), c);
+  return c.window.MM.downloading.importing;
+})();
 const { Node, makeDocument, build, click, settle } = require('./fake_dom');
 
 const LIB = { ref: 'movie-1', title: 'Orchard Keepers', href: '/watch/movie/1', subtitle: 'Movie', keep_id: '7', leaving_days: 3 };
@@ -101,7 +107,7 @@ function load(data, opened = '', at = null, categories = { tmdb_configured: true
       },
     },
   };
-  if (downloading) ctx.MM.downloading = downloading;
+  if (downloading) ctx.MM.downloading = Object.assign(downloading, { importing });
   ctx.window = ctx;
   vm.createContext(ctx);
   doc.body.appendChild(build(doc, ['header', { class: 'nav-glass wbar' },
@@ -892,6 +898,7 @@ const scenarios = {
       texts: badges.map((b) => b.textContent),
       said: badges.map((b) => b.querySelectorAll('.sr-only').map((n) => n.textContent)),
       owned: p.ctx.MMWatch.search.tmdbCard({ ...TM, in_library: true, download_state: 'in_library' }).querySelector('.watch-badge--state').className,
+      stuck: ((b) => b && [b.textContent, b.className])(p.ctx.MMWatch.search.tmdbCard({ ...TM, download_state: 'needs_attention', download_pct: 100 }).querySelector('.watch-badge--state')),
     };
   },
 
@@ -1507,6 +1514,9 @@ const scenarios = {
     strip.items = [{ ...items[0], percent: 50 }, items[1]];
     tell();
     out.later = look()[0][1];
+    strip.items = [{ ...items[0], percent: 100, minutes_left: 0 }, items[1]];
+    tell();
+    out.allIn = look()[0][1];
     strip.items = [items[1]];
     tell();
     out.done = [look(), p.heads()];

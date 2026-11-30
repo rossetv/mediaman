@@ -155,14 +155,23 @@ def test_downloads_are_grouped_needs_attention_first_with_their_counts(out) -> N
     run = out["groups"]
     assert run["order"] == [
         ["Needs attention · 3", "Windward", "Tallow Hill", "Pale Harbour"],
-        ["Downloading · 3", "Ember Coast", "Honest Forger", "Sundial"],
+        ["Importing · 1", "Sundial"],
+        ["Downloading · 2", "Ember Coast", "Honest Forger"],
         ["Looking for a copy · 3", "Quiet Engines", "Cobblestone", "Finchley"],
         ["Coming soon · 2", "Lanterns", "Orchard"],
     ]
     assert run["title"] == "Downloading"
     assert run["count"] == (
-        "3 need attention · 3 downloading · 3 looking for a copy · 2 coming soon"
+        "3 need attention · 1 importing · 2 downloading · 3 looking for a copy · 2 coming soon"
     )
+
+
+def test_one_all_in_is_importing_with_no_time_left_and_counted_apart(out) -> None:
+    assert out["allIn"] == {
+        "order": [["Importing · 1", "Brightwater"], ["Downloading · 1", "Ember Coast"]],
+        "count": "1 importing · 1 downloading",
+        "line": "Importing",
+    }
 
 
 def test_queued_rows_that_sat_under_up_next_on_the_old_page_wait_their_turn_under_downloading(
@@ -409,8 +418,8 @@ def test_stop_tracking_comes_after_the_poster_and_the_words(out) -> None:
 
 def test_an_episode_inside_a_pack_says_so(out) -> None:
     run = out["packEpisode"]
-    assert run["words"] == ["In pack", "30%", "Importing"]
-    assert run["pack"] == [True, False, False]
+    assert run["words"] == ["In pack", "30%", "Importing", "Importing"]
+    assert run["pack"] == [True, False, False, False]
 
 
 def test_one_failed_asking_is_no_news_two_are_told_and_each_asks_later(out) -> None:
@@ -571,6 +580,7 @@ def test_placeholders_take_the_filled_grid_s_layout_heading_line_and_cards(out) 
     assert run["waiting"]["kids"] == [
         "grid-group dlg-skel-head hidden",
         "dlg-skel hidden",
+        "grid-group dlg-skel-head hidden",
         "dlg-skel hidden",
     ]
     # the line under the title keeps its room, and says nothing
@@ -588,10 +598,10 @@ def test_placeholders_follow_the_row_s_groups_and_hold_the_buttons_their_cards_h
 def test_the_answer_fades_the_placeholders_out_where_they_stood_and_then_drops_them(out) -> None:
     run = out["placeholderLayout"]
     assert run["filling"] == {
-        "going": 3,
-        "outs": 3,
+        "going": 4,
+        "outs": 4,
         "count": 0,
-        "countText": "2 downloading · 1 coming soon",
+        "countText": "1 importing · 1 downloading · 1 coming soon",
     }
     assert run["gone"] == 0
 
