@@ -277,3 +277,73 @@ def test_a_page_moved_up_under_the_top_bar_is_veiled_there_and_its_head_dimmed()
         for media in (None, reduced):
             rise = style(head, "tv-title.css", media)["animation"]
             assert not re.search(r"\b(both|forwards)\b", rise), (head, media, rise)
+
+
+TITLE_HARNESS = Path(__file__).parent / "js" / "tv_title_harness.js"
+
+
+def _title(scenario: str, arg: str | None = None):
+    args = (scenario,) + ((arg,) if arg is not None else ())
+    result = run_node(TITLE_HARNESS, *args, node_args=("--expose-internals",), timeout=60)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_a_film_opened_by_its_tmdb_ref_that_has_arrived_opens_as_the_library_film() -> None:
+    out = _title("arrived", "movie")
+    assert out["asked"] == ["app/title/tmdb-movie-77", "app/title/movie-101"]
+    assert out["buttons"][0].startswith("Resume") and out["focus"]["text"].startswith("Resume")
+    # A restart opens the library film, not the TMDB one.
+    assert out["kept"] == "movie-101" and out["errors"] == []
+
+
+def test_a_show_that_has_arrived_has_its_seasons_and_asks_for_them_by_its_library_ref() -> None:
+    out = _title("arrived", "show")
+    assert out["buttons"][0] == "Play S1 E2" and out["tabs"] == ["Season 1", "Season 2"]
+    assert out["asked"][-1] == "app/title/show-5/season/2"
+
+
+def test_keep_and_its_note_are_of_the_season_on_screen_and_a_second_press_sends_nothing() -> None:
+    out = _title("keepSeason")
+    assert out["before"] == {
+        "note": "Season 2 leaves in 2 days",
+        "buttons": ["Play S1 E2", "Keep season 2"],
+    }
+    assert out["keeps"] == [{"media_item_id": "k2", "days": 30}]
+    assert out["kept"]["note"] == "Season 2 kept for 30 days" and out["kept"]["said"] == ""
+    # A season still leaving, put on screen, is warned of over the season kept.
+    assert out["other"] == {
+        "note": "Season 1 leaves in 5 days",
+        "buttons": ["Play S1 E2", "Keep season 1", "Undo keep"],
+    }
+    assert out["unkeeps"] == 1 and out["undone"]["said"] == "No longer kept."
+    assert out["errors"] == []
+
+
+def test_a_season_that_fails_to_load_offers_try_again_and_the_focus_stays_on_screen() -> None:
+    out = _title("seasonFails")
+    assert out["failed"]["said"].startswith("This season could not be loaded.")
+    assert out["failed"]["focus"] == {"text": "Season 2", "shown": True}
+    assert out["down"] == {"text": "Try again", "shown": True}
+    # Pressed, the row says it is loading and the focus goes back to the season's tab.
+    assert out["asking"] == {
+        "said": "Loading the episodes…",
+        "focus": {"text": "Season 2", "shown": True},
+    }
+    assert out["loaded"] == ["Episode 1", "Episode 2"] and out["asked"] == 2
+    assert out["errors"] == []
+
+
+@pytest.mark.parametrize(
+    ("how", "words"),
+    [
+        ("502:plex_unreachable", "Plex"),
+        ("500:", "mediaman"),
+        ("503:tmdb_not_configured", "film database is not set up"),
+    ],
+)
+def test_a_title_the_server_cannot_read_says_what_is_not_answering(how: str, words: str) -> None:
+    out = _title("troubled", how)
+    assert words in out["said"] and out["focus"] == {"text": "Try again", "shown": True}
+    if not how.startswith("503"):
+        assert "film database" not in out["said"]
