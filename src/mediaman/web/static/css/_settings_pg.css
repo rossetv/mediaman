@@ -150,9 +150,10 @@
 /* A field that wants the width, such as an address, goes under its words. */
 .setg-pg .setg-row:has(> div > .inp--fluid) { flex-direction: column; align-items: stretch; gap: 8px; }
 .setg-pg .setg-row:has(> div > .inp--fluid) > * { flex: none; }
-/* What the switch lacks, and the fold of what OpenAI gets, run under the words and the switch: the
-   whole row wide, so they never fit beside them, with their words held to the help's measure. */
+/* What the switch lacks, the fold of what OpenAI gets, and a note on a choice run under the words and
+   the control: the whole row wide, so they never fit beside them, with their words held to the help's measure. */
 .setg-pg .setg-row > .ai-need, .setg-pg .setg-row > .fold-more { flex: 1 1 100%; max-width: none; }
+.setg-pg .setg-row > .setg-row-note { flex: 1 1 100%; margin: 6px 0 0; }
 .setg-pg .setg-row > .ai-need p, .setg-pg .setg-row > .fold-more > div { max-width: 60ch; }
 .setg-pg .setg-row-lbl { font-size: 15px; }
 .setg-pg .setg-row-sub { font-size: 12.5px; color: var(--t3); margin-top: 2px; line-height: 1.4; max-width: 60ch; }

@@ -1008,6 +1008,7 @@ class TestListSessionsExplicitConstruction:
             "current",
             "device_label",
             "public_id",
+            "remembered",
         }
 
 
