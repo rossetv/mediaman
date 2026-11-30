@@ -68,10 +68,11 @@ def payload_for(
     Recently added, and what critics scored each title as the ratings cache holds it: as the
     row's cards have them, and as /api/downloads gives them, as title_ref and scores. Each
     item says whether *username* asked for it (mine) and when (asked_at), for the top bar and
-    the row, which show only those: all of them, however many others there are."""
+    the row, which show only those: all of them, however many others there are. A viewer is
+    told of their own alone."""
     asked = requested.mine(conn, username, answer.strip.items)
     admin = get_user_role(conn, username) == "admin"
-    shown = strip.payload(answer, admin=admin, keep=asked.keys())
+    shown = strip.payload(answer, admin=admin, keep=asked.keys(), only=None if admin else asked)
     scored(conn, shown["items"])
     for item in shown["items"]:
         at = asked.get(item["key"])

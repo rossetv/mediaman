@@ -7,10 +7,10 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from typing import Any
+from typing import Annotated, Any
 
 import requests
-from fastapi import APIRouter, Depends, HTTPException, Path, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from starlette.responses import Response
@@ -39,6 +39,7 @@ from mediaman.web.middleware.rate_limit import rate_limit
 from mediaman.web.responses import respond_failure
 from mediaman.web.routes.download import drop_arr_cache
 from mediaman.web.routes.downloads_strip import (
+    current,
     held_poster,
     in_library,
     is_tmdb_id,
@@ -75,18 +76,22 @@ def _ring(
     data: DownloadsResponse,
     asked_at: float,
     index: catalog.LibraryIndex,
+    username: str,
     *,
     admin: bool,
 ) -> dict[str, object] | None:
-    """What /api/downloads/strip says of what is downloading, its items left out, of what was
-    just read: nobody is asked for it."""
+    """What /api/downloads/strip says to *username* of what is downloading, its items left out,
+    of what was just read: nobody is asked for it."""
 
     def make(before: strip.Strip) -> strip.Strip:
         items = mark_playable(conn, strip.collect(data, before.items, now_utc()), index)
         return strip.Strip(tuple(items), data["outage"], len(data["upcoming"]))
 
     answer = strip.on_page.offer(make, asked_at)
-    return {**strip.payload(answer, admin=admin), "items": []} if answer else None
+    if answer is None:
+        return None
+    own = None if admin else requested.mine(conn, username, answer.strip.items)
+    return {**strip.payload(answer, admin=admin, only=own), "items": []}
 
 
 def _tmdb_id_of(item: dict[str, object]) -> int | None:
@@ -152,7 +157,7 @@ def _scores(
 
 
 def _page_payload(
-    conn: sqlite3.Connection, secret_key: str, *, admin: bool
+    conn: sqlite3.Connection, secret_key: str, username: str, *, admin: bool
 ) -> tuple[DownloadsResponse, dict[str, object] | None]:
     """The downloads with posters at mediaman's own address, so a browser here never calls
     TMDB or another service, and films of one title by their labels; and what the header's
@@ -199,13 +204,7 @@ def _page_payload(
             item["readiness"] = "unknown"
     if not admin and data["outage"]:
         page["outage"], page["unreachable"], page["refused"] = VIEWER_OUTAGE, [], []
-        # In the words of downloads_subtitle, with no word of which service is down.
-        rows, coming = (1 if page["hero"] else 0) + len(page["queue"]), len(page["upcoming"])
-        soon = f"{coming} coming soon" if coming else ""
-        page["subtitle"] = (
-            f"{downloads_subtitle(rows, coming)} · some may be missing" if rows else soon
-        )
-    return page, _ring(conn, data, asked_at, index, admin=admin)
+    return page, _ring(conn, data, asked_at, index, username, admin=admin)
 
 
 def _former_id(item: dict[str, object]) -> str | None:
@@ -255,6 +254,26 @@ def _lookup_dl_item(
     return None
 
 
+def _own_only(payload: DownloadsResponse) -> None:
+    """Leave only the downloads the viewer asked for, as _mark_askers marked them, and say how
+    many in the words of downloads_subtitle, with no word of which service is down."""
+    hero = payload["hero"]
+    payload["hero"] = hero if hero and hero.get("mine") is True else None
+    payload["queue"] = [item for item in payload["queue"] if item.get("mine") is True]
+    payload["upcoming"] = [item for item in payload["upcoming"] if item.get("mine") is True]
+    # Who has had what lately is nobody else's business, and nothing a viewer reads uses it.
+    payload["recent"] = []
+    rows = (1 if payload["hero"] else 0) + len(payload["queue"])
+    coming = len(payload["upcoming"])
+    if not payload["outage"]:
+        payload["subtitle"] = downloads_subtitle(rows, coming)
+        return
+    soon = f"{coming} coming soon" if coming else ""
+    payload["subtitle"] = (
+        f"{downloads_subtitle(rows, coming)} · some may be missing" if rows else soon
+    )
+
+
 def _for_viewer(payload: DownloadsResponse) -> None:
     """Clear what only an admin uses on every item: Abandon, where Radarr and Sonarr are and
     what they say is wrong, the names of releases, and the ids and dates kept for the server's
@@ -290,16 +309,25 @@ def downloads_page(request: Request) -> Response:
 
 
 @router.get("/api/downloads")
-def downloads_api(request: Request, admin: str = Depends(get_current_user)) -> JSONResponse:
+def downloads_api(
+    request: Request,
+    admin: str = Depends(get_current_user),
+    soon: Annotated[list[str] | None, Query()] = None,
+) -> JSONResponse:
+    """Everybody's downloads for an admin, a viewer's own for them. With *soon*, the refs a
+    title is known by, "soon" says whether it is coming soon: of anybody's, as a title's page
+    says it, with nothing of who asked or how far along it is."""
     conn = get_db()
     config = request.app.state.config
     is_admin = get_user_role(conn, admin) == "admin"
-    data, ring = _page_payload(conn, config.secret_key, admin=is_admin)
+    data, ring = _page_payload(conn, config.secret_key, admin, admin=is_admin)
+    told = {"soon": any(i.get("title_ref") in soon for i in data["upcoming"])} if soon else {}
     _mark_askers(data, requested.askers(conn), admin, admin=is_admin)
     if not is_admin:
         data.pop("rate", None)
+        _own_only(data)
         _for_viewer(data)
-    return JSONResponse({**data, "strip": ring})
+    return JSONResponse({**data, "strip": ring, **told})
 
 
 def _mark_askers(
@@ -319,16 +347,21 @@ def _mark_askers(
             item["asked_by"] = [name for name in names if name != username]
 
 
-_WAITING_STATES = frozenset({"queued", "paused", "finding_copy", "searching", "stuck"})
+_WAITING_STATES = frozenset({"queued", "finding_copy", "searching", "stuck"})
 
 
-def _waiting_titles(data: DownloadsResponse) -> set[tuple[str, int]]:
-    """The titles listed as waiting to download, which Coming up does not repeat."""
-    hero = [data["hero"]] if data["hero"] else []
+def _waiting_titles(conn: sqlite3.Connection, secret_key: str) -> set[tuple[str, int]]:
+    """The titles listed as waiting to download, which Coming up does not repeat: as the shared
+    answer of /api/downloads/strip has them, which the services are asked for only when it is
+    past its time."""
+    try:
+        items = current(conn, secret_key).strip.items
+    except strip.Unavailable:
+        return set()
     return {
-        (_kind_of(item), tmdb_id)
-        for item in [*hero, *data["queue"], *data["upcoming"]]
-        if item.get("state") in _WAITING_STATES and (tmdb_id := _tmdb_id_of(item))
+        ("movie" if item.kind == "movie" else "tv", item.tmdb_id)
+        for item in items
+        if item.state in _WAITING_STATES and item.tmdb_id
     }
 
 
@@ -345,7 +378,7 @@ def downloads_coming_up(
     index = library_of(conn, secret_key)
     held = catalog.held_arr_view()
     items: list[dict[str, object]] = []
-    waiting = _waiting_titles(with_retrying(conn, build_downloads_response(conn, secret_key)))
+    waiting = _waiting_titles(conn, secret_key)
     for coming in coming_up.soon(conn, secret_key, today=now_utc().date()):
         if (coming.kind, coming.tmdb_id) in waiting:
             continue

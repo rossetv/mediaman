@@ -1604,14 +1604,16 @@ def test_what_a_person_asked_for_comes_after_continue_watching_and_before_the_re
 def test_what_is_downloading_comes_with_the_page_between_continue_watching_and_what_was_asked_for(
     app_factory, conn, library, plex, monkeypatch, admin, user
 ):
-    """It is the same for an admin and a viewer."""
+    """It is the same for an admin and a viewer, of what they asked for."""
     _play(conn, user, "100", position=900, duration=3600, item="100")
+    for tmdb_id in (1, 2):
+        requested.record(conn, user, "movie", tmdb_id, datetime.now(UTC) - timedelta(days=1))
     item = strip.StripItem(
-        key="radarr::1", title="Dune", kind="movie", state="downloading", percent=42
+        key="radarr::1", title="Dune", kind="movie", state="downloading", percent=42, tmdb_id=1
     )
     ready = strip.StripItem(
         key="radarr::2", title="Sicario", kind="movie", state="ready", ready_seconds=50,
-        tmdb_id=2, ref="tmdb-movie-2",
+        tmdb_id=2, ref="tmdb-movie-2", finished_at=time.time(),
     )  # fmt: skip
     held = strip.Shared()
     held.get(lambda _before: strip.Strip((item, ready)))
