@@ -490,9 +490,10 @@ def _thumb_at_another_width(
     others: list[int | None] = [*wider, None]
     for other in others:
         try:
+            # Taken as fresh until stale, so a copy only looked at is not fetched again.
             image = disk_cache.img().get_or_fetch(
                 _thumb_key(rating_key, other),
-                _THUMB_FRESH_S,
+                _THUMB_STALE_S,
                 _THUMB_STALE_S,
                 _thumb_fetch(plex, rating_key, other, libraries),
                 allow_fetch=lambda: False,

@@ -326,6 +326,17 @@ def test_a_still_served_from_another_width_is_then_fetched_at_its_own_without_an
     assert items == ["511"]
 
 
+def test_a_stale_wider_copy_served_for_a_still_is_not_fetched_again_for_it(
+    client, asked, monkeypatch
+):
+    original = client.get("/api/watch/thumb/511").content
+    later = time.time() + browse_api._THUMB_FRESH_S + 60
+    monkeypatch.setattr(disk_cache.time, "time", lambda: later)
+
+    assert client.get("/api/watch/thumb/511?w=360").content == original
+    assert asked.count(THUMB) == 1
+
+
 def test_a_still_cached_at_another_width_is_still_served_while_plex_is_down(client, asked):
     original = client.get("/api/watch/thumb/511").content
 
