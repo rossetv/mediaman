@@ -86,7 +86,12 @@ class FakeRadarr:
     def grab_release(self, guid, indexer_id):
         self.done.append(("grab", guid))
         title = next(r["title"] for r in self.releases if r["guid"] == guid)
-        self.queue = [{"movieId": 55, "title": title, "downloadId": "D1"}]
+        self.queue = [{"id": 7, "movieId": 55, "title": title, "downloadId": "D1"}]
+
+    def remove_from_queue(self, queue_id):
+        self.done.append(("remove", queue_id, self.queue[0]["trackedDownloadState"]))
+        self.queue = [e for e in self.queue if e["id"] != queue_id]
+        return True
 
     def get_queue(self):
         state = self.states.pop(0) if len(self.states) > 1 else self.states[0]
@@ -1069,7 +1074,7 @@ def test_a_swap_waiting_for_room_holds_no_link_and_makes_a_fresh_one_when_it_tri
 
 def _deleted_by_mediaman(conn, radarr, *, still_listed=False):
     """mediaman's scheduled deletion removing the film, as it notes it."""
-    radarr.old.unlink()
+    radarr.old.unlink(missing_ok=True)
     if not still_listed:
         radarr.file = None
     with conn:
@@ -1110,6 +1115,44 @@ def test_a_film_mediaman_deletes_that_radarr_still_lists_is_not_put_back(conn, r
 
     assert not radarr.old.exists() and after.safety_link is None
     assert os.listdir(radarr.folder.parent / swap.SAFETY_FOLDER) == []
+
+
+def _deleted_while_downloading(conn, radarr):
+    radarr.states = ["downloading"]
+    queue = radarr.get_queue
+
+    def deleted_meanwhile():
+        entries = queue()
+        if entries and radarr.old.exists():
+            _deleted_by_mediaman(conn, radarr)
+        return entries
+
+    radarr.get_queue = deleted_meanwhile
+
+
+def test_a_film_mediaman_deletes_while_its_copy_downloads_has_the_download_taken_off_the_queue(
+    conn, radarr
+):
+    _deleted_while_downloading(conn, radarr)
+
+    after = _swapped(conn)
+
+    assert after.step == "not_in_arr" and "removed" in after.reason
+    assert ("remove", 7, "downloading") in radarr.done and radarr.queue == []
+
+
+def test_a_download_that_cannot_be_taken_off_the_queue_still_ends_the_swap(conn, radarr, caplog):
+    _deleted_while_downloading(conn, radarr)
+
+    def unreachable(queue_id):
+        raise requests.ConnectionError("no route")
+
+    radarr.remove_from_queue = unreachable
+
+    after = _swapped(conn)
+
+    assert after.step == "not_in_arr" and after.safety_link is None
+    assert "could not be taken off the queue" in caplog.text
 
 
 # ── Done once Plex has it ──
