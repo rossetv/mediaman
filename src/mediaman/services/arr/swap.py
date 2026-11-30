@@ -2,13 +2,14 @@
 or Sonarr, on one press, without the title ever being left with no file.
 
 Nothing is deleted to make way: the copy is grabbed with the old file in place and downloads.
-Once it is down, and the library's disk has room for it, a hard link to the old file is kept in a
-hidden folder at the library's root and the copy is imported by hand, which takes it even where
-the service ranks it below the old file as no upgrade. The service deletes the old file a moment
-before it puts the new one in; the link is let go once it has the new one, and put back in the
-old file's place where the title ended with none. For a file that could not play for its Dolby
-Vision, the title is then marked in the service so that it refuses releases named Dolby Vision
-for it, and Plex is asked to scan the folder.
+Before the grab, the library's disk is checked for room for it and a hard link to the old file
+is kept in a hidden folder at the library's root, as the service may take the copy in itself as
+an upgrade once it is down. One it does not take itself is imported by hand, which takes it even
+where the service ranks it below the old file as no upgrade. Either way the service deletes the
+old file a moment before it puts the new one in; the link is let go once the title has the new
+one, and put back in the old file's place wherever the title ended with none. For a file that
+could not play for its Dolby Vision, the title is then marked in the service so that it refuses
+releases named Dolby Vision for it, and Plex is asked to scan the folder.
 
 Each title's swap is kept in ``title_swaps`` step by step, so that leaving the page, a restart
 and the daily look carry it on. A swap that found no copy, or found one but could not finish,
@@ -160,6 +161,15 @@ class Swap:
     command_id: int | None = None
     pressed_at: str = ""
     updated_at: str = ""
+    old_size: int | None = None
+    sent: Literal["grab", "import", "lost"] | None = None
+
+
+# A swap with what ``title_swap_marks`` keeps beside it.
+_SELECT = (
+    "SELECT s.*, m.old_size, m.sent"
+    " FROM title_swaps s LEFT JOIN title_swap_marks m ON m.rating_key = s.rating_key"
+)
 
 
 def _ids(text: str | None) -> tuple[int, ...]:
@@ -192,11 +202,13 @@ def _from_row(row: sqlite3.Row) -> Swap:
         command_id=row["command_id"],
         pressed_at=row["pressed_at"],
         updated_at=row["updated_at"],
+        old_size=row["old_size"],
+        sent=row["sent"],
     )
 
 
 def load(conn: sqlite3.Connection, rating_key: str) -> Swap | None:
-    row = conn.execute("SELECT * FROM title_swaps WHERE rating_key = ?", (rating_key,)).fetchone()
+    row = conn.execute(_SELECT + " WHERE s.rating_key = ?", (rating_key,)).fetchone()
     return _from_row(row) if row else None
 
 
@@ -226,14 +238,20 @@ def _save(conn: sqlite3.Connection, swap: Swap, **changes: Any) -> Swap:
                 after.rating_key,
             ),
         )
+        conn.execute(
+            "INSERT INTO title_swap_marks (rating_key, old_size, sent) VALUES (?, ?, ?)"
+            " ON CONFLICT(rating_key) DO UPDATE SET old_size = excluded.old_size,"
+            " sent = excluded.sent",
+            (after.rating_key, after.old_size, after.sent),
+        )
     return after
 
 
 def _retry(conn: sqlite3.Connection, swap: Swap, said: str, **changes: Any) -> Swap:
     """Tried again every day, for the reason *said*; the old copy is said to be there only where
-    the title still has it."""
-    kept = replace(swap, **changes).old_file_id is not None
-    still = " The old copy is still there." if kept else ""
+    its file is on disk."""
+    path = replace(swap, **changes).old_path
+    still = " The old copy is still there." if path and os.path.exists(path) else ""
     reason = f"{said}{still} mediaman tries again every day."
     return _save(conn, swap, step="retry", reason=reason, **changes)
 
@@ -274,7 +292,7 @@ def _others(conn: sqlite3.Connection, swap: Swap) -> list[Swap]:
     """The other swaps of the same film, or of a file holding any of this one's episodes."""
     episodes = set(swap.episode_ids) | ({swap.episode_id} if swap.episode_id else set())
     rows = conn.execute(
-        "SELECT * FROM title_swaps WHERE service = ? AND arr_id = ? AND rating_key != ?",
+        _SELECT + " WHERE s.service = ? AND s.arr_id = ? AND s.rating_key != ?",
         (swap.service, swap.arr_id, swap.rating_key),
     ).fetchall()
     return [s for s in map(_from_row, rows) if _shares(s, swap.service, swap.arr_id, episodes)]
@@ -303,6 +321,8 @@ def _stop(conn: sqlite3.Connection, swap: Swap) -> Swap | None:
     and held where it is behind one pressed before it that is not over; None where it goes on."""
     others = _others(conn, swap)
     if any(o.step == "done" and o.updated_at > swap.pressed_at for o in others):
+        # The file was replaced: the old one is not put back beside it.
+        _let_go(swap.safety_link)
         return _save(
             conn,
             swap,
@@ -311,9 +331,11 @@ def _stop(conn: sqlite3.Connection, swap: Swap) -> Swap | None:
             release=None,
             download_id=None,
             command_id=None,
+            safety_link=None,
+            sent=None,
         )
     if swap.done_count + sum(o.done_count for o in others) >= MOST_REPLACEMENTS:
-        return _save(conn, swap, step="limit", reason=_SAYS["limit"])
+        return _save(conn, swap, step="limit", reason=_SAYS["limit"], **_hand_back(conn, swap))
     return swap if _ahead(swap, others) is not None else None
 
 
@@ -326,7 +348,7 @@ def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
     now = now_utc().isoformat()
     with write_transaction(conn):
         rows = conn.execute(
-            "SELECT * FROM title_swaps WHERE service = ? AND arr_id = ?",
+            _SELECT + " WHERE s.service = ? AND s.arr_id = ?",
             (asked.service, asked.arr_id),
         ).fetchall()
         sharing = [
@@ -339,6 +361,9 @@ def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
         ahead = min((s for s in others if s.step in _NOT_OVER), key=_order, default=None)
         done = sum(s.done_count for s in sharing)
         step: Step = "limit" if done >= MOST_REPLACEMENTS else "looking"
+        # The file the swap replaces is known still while the swap holds a link to it or took it
+        # away.
+        held = mine is not None and (mine.safety_link is not None or mine.sent == "lost")
         conn.execute(
             "INSERT INTO title_swaps (rating_key, username, name, media_id, section_id, service,"
             " arr_id, episode_id, episode_ids, height, dolby_vision, step, reason, pressed_at,"
@@ -350,7 +375,8 @@ def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
             " episode_ids = excluded.episode_ids, height = excluded.height,"
             " dolby_vision = excluded.dolby_vision, step = excluded.step,"
             " reason = excluded.reason, release = NULL, download_id = NULL, grabbed_at = NULL,"
-            " old_file_id = NULL, old_path = NULL, command_id = NULL,"
+            " old_file_id = CASE WHEN ? THEN title_swaps.old_file_id END,"
+            " old_path = CASE WHEN ? THEN title_swaps.old_path END, command_id = NULL,"
             " pressed_at = excluded.pressed_at, updated_at = excluded.updated_at",
             (
                 asked.rating_key,
@@ -368,13 +394,22 @@ def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
                 _SAYS.get(step),
                 now,
                 now,
+                held,
+                held,
             ),
+        )
+        conn.execute(
+            "INSERT INTO title_swap_marks (rating_key) VALUES (?) ON CONFLICT(rating_key)"
+            " DO UPDATE SET old_size = CASE WHEN ? THEN old_size END,"
+            " sent = CASE WHEN ? THEN sent END",
+            (asked.rating_key, held, held),
         )
     swap = load(conn, asked.rating_key)
     assert swap is not None  # written just now
-    if step == "looking" and ahead is not None:
+    started = step != "limit"
+    if started and ahead is not None:
         return ahead, False
-    return swap, step == "looking"
+    return swap, started
 
 
 # ── The swap's work, step by step ──
@@ -451,6 +486,19 @@ def _same_file(arr: _File, plex: _File) -> bool:
     return posixpath.basename(arr.path) == posixpath.basename(plex.path)
 
 
+def _is_old(file: _File, swap: Swap) -> bool:
+    """Whether *file* is the one the swap replaces: by its id, or, as the service gives a file
+    put back a new id, by its size and its name."""
+    if file.id == swap.old_file_id:
+        return True
+    return (
+        swap.old_size is not None
+        and file.size == swap.old_size
+        and bool(file.path and swap.old_path)
+        and posixpath.basename(file.path or "") == posixpath.basename(swap.old_path or "")
+    )
+
+
 def _title_folder(client: ArrClient, swap: Swap) -> str | None:
     """The folder of the film or the series in the service."""
     title: Mapping[str, Any] = (
@@ -522,16 +570,21 @@ def _note_grab(conn: sqlite3.Connection, swap: Swap, guid: str) -> None:
 
 
 def _look(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: str) -> Swap:
-    """Search for a copy and grab it, with the old file left as it is. The service's file must
-    be the one Plex plays: a press on a copy the service does not manage replaces nothing."""
+    """Search for a copy and grab it, with the old file left as it is. The library's disk must
+    have room for the copy, and a safety link to the old file is made first, as the service may
+    take the copy in itself. The service's file must be the one Plex plays: a press on a copy the
+    service does not manage replaces nothing. A title the swap took the file of gets it back
+    first."""
     service = _service_name(swap.service)
     try:
         file = _file(client, swap)
+        if file is None and _may_have_taken(swap):
+            return _lost(conn, client, swap)
         plays = None
         if file is not None:
             plays = _plex_file(conn, secret_key, swap.rating_key)
             if plays is None:
-                return _retry(conn, swap, _UNREACHABLE.format(service="Plex"), old_file_id=file.id)
+                return _retry(conn, swap, _UNREACHABLE.format(service="Plex"))
             if not _same_file(file, plays):
                 logger.warning(
                     "swap: %s's file %s is not the one Plex plays for %s, %s",
@@ -541,17 +594,21 @@ def _look(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: s
                     plays.path,
                 )
                 return _save(conn, swap, step="not_in_arr", reason=_not_its_file(swap.service))
-        swap = _save(
-            conn,
-            swap,
-            old_file_id=file.id if file else None,
-            old_path=plays.path if plays else None,
-            episode_ids=(file.episode_ids if file else ()) or swap.episode_ids,
-        )
+        if file is not None:
+            swap = _save(
+                conn,
+                swap,
+                old_file_id=file.id,
+                old_path=plays.path if plays else swap.old_path,
+                old_size=file.size,
+                episode_ids=file.episode_ids or swap.episode_ids,
+            )
         # The episodes of the file are known now: a swap of another of them may share it.
         if (stopped := _stop(conn, swap)) is not None:
             return stopped
         chosen = _choose(client, swap, file)
+        title_folder = _title_folder(client, swap) if chosen is not None else None
+        free = _room(client, swap, file, title_folder) if chosen is not None else None
     except SafeHTTPError as exc:
         if exc.status_code == 404:
             return _save(conn, swap, step="not_in_arr", reason=not_in_arr_reason(swap.service))
@@ -561,14 +618,25 @@ def _look(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: s
         logger.warning("swap: %s could not be read", service, exc_info=True)
         return _retry(conn, swap, _UNREACHABLE.format(service=service))
     if chosen is None:
-        return _save(conn, swap, step="waiting", reason=_SAYS["waiting"])
+        return _save(conn, swap, step="waiting", reason=_SAYS["waiting"], **_hand_back(conn, swap))
+    if free is None or free < (_file_id(chosen.get("size")) or 0) + SPACE_MARGIN:
+        return _retry(conn, swap, _NO_ROOM, **_hand_back(conn, swap))
+    if file is not None:
+        link = _keep_safe(conn, swap, file, title_folder) or swap.safety_link
+        swap = _save(conn, swap, safety_link=link, sent=swap.sent or "grab")
     guid = chosen["guid"]
+    tried = (*swap.grabbed, _mark(guid))
     try:
         client.grab_release(guid, chosen["indexerId"])
     except _ARR_FAILURES as exc:
         if isinstance(exc, SafeHTTPError) and 0 < exc.status_code < 500:
             logger.warning("swap: %s refused the grab", service, exc_info=True)
-            return _retry(conn, swap, _REFUSED.format(service=service))
+            return _retry(
+                conn,
+                swap,
+                _REFUSED.format(service=service),
+                **_hand_back(conn, swap),
+            )
         # The service may have had the grab with no answer back in time: followed as grabbed.
         logger.warning("swap: the grab was sent without an answer", exc_info=True)
     _note_grab(conn, swap, guid)
@@ -577,11 +645,16 @@ def _look(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: s
         swap,
         step="downloading",
         reason=_SAYS["downloading"],
-        grabbed=(*swap.grabbed, _mark(guid)),
+        grabbed=tried,
         release=_text(chosen.get("title")),
         download_id=None,
         grabbed_at=now_utc().isoformat(),
     )
+
+
+def _may_have_taken(swap: Swap) -> bool:
+    """Whether the swap sent what may have taken the title's file away, not yet found gone."""
+    return swap.sent in ("grab", "import") or (swap.sent is None and swap.safety_link is not None)
 
 
 def _ours(entry: Mapping[str, Any], swap: Swap) -> bool:
@@ -610,9 +683,12 @@ def _download(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_ke
             entry = _download_of(client.get_queue(), swap)
             if entry is None:
                 file = _file(client, swap)
-                if file is not None and file.id != swap.old_file_id:
+                if file is not None and not _is_old(file, swap):
                     # The service put it in place itself: it took the copy as an upgrade.
                     return _finish(conn, client, swap, secret_key, file)
+                if file is None and _may_have_taken(swap):
+                    # It took the old file away for a copy it did not put in.
+                    return _lost(conn, client, swap)
         except _ARR_FAILURES:
             logger.warning("swap: the download could not be followed", exc_info=True)
         else:
@@ -621,11 +697,11 @@ def _download(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_ke
                 if download_id and download_id != swap.download_id:
                     swap = _save(conn, swap, download_id=download_id)
                 if _tracked(entry) in _FAILED_STATES:
-                    return _gone(conn, swap, _DOWNLOAD_FAILED)
+                    return _gone(conn, client, swap, _DOWNLOAD_FAILED)
                 if download_id and _is_down(entry):
                     return _save(conn, swap, step="replacing", reason=_SAYS["replacing"])
             elif swap.download_id or _listed_by_now(swap):
-                return _gone(conn, swap, _DOWNLOAD_FAILED)
+                return _gone(conn, client, swap, _DOWNLOAD_FAILED)
         if now_utc() >= until:
             return _retry(conn, swap, _NOT_DOWN)
         _sleep(_DOWNLOAD_EVERY_S)
@@ -644,9 +720,17 @@ def _listed_by_now(swap: Swap) -> bool:
     return grabbed is None or now_utc() - grabbed > _LISTED_WITHIN
 
 
-def _gone(conn: sqlite3.Connection, swap: Swap, reason: str) -> Swap:
-    """A download that will not come: the next look searches again."""
-    return _retry(conn, swap, reason, release=None, download_id=None)
+def _gone(conn: sqlite3.Connection, client: ArrClient, swap: Swap, reason: str) -> Swap:
+    """A download that will not come: the next look searches again. A title the service took
+    the old file of meanwhile gets it back."""
+    try:
+        file = _file(client, swap)
+    except _ARR_FAILURES:
+        logger.warning("swap: the title's file could not be read", exc_info=True)
+    else:
+        if file is None and _may_have_taken(swap):
+            return _lost(conn, client, swap, release=None, download_id=None)
+    return _retry(conn, swap, reason, release=None, download_id=None, **_hand_back(conn, swap))
 
 
 def _importable(candidates: Sequence[Mapping[str, Any]], swap: Swap) -> list[dict[str, Any]]:
@@ -701,6 +785,16 @@ def _free_at(client: ArrClient, folder: str, mine: str | None) -> int | None:
         return shutil.disk_usage(mine).free
     except OSError:
         return None
+
+
+def _room(
+    client: ArrClient, swap: Swap, file: _File | None, title_folder: str | None
+) -> int | None:
+    """Bytes free on the library's disk where the copy goes: the old file's folder, else the
+    title's."""
+    folder = posixpath.dirname(file.path) if file and file.path else title_folder
+    mine = os.path.dirname(swap.old_path) if file and swap.old_path else None
+    return _free_at(client, folder, mine) if folder else None
 
 
 def _delete_roots(conn: sqlite3.Connection) -> list[str]:
@@ -773,6 +867,13 @@ def _keep_safe(
                 return link
             logger.warning("swap: no safety link for %s: %s is another file", swap.name, link)
             return None
+        with conn:
+            conn.execute(
+                "INSERT INTO title_swap_links (link, original, made_at) VALUES (?, ?, ?)"
+                " ON CONFLICT(link) DO UPDATE SET original = excluded.original,"
+                " made_at = excluded.made_at",
+                (link, mine, now_utc().isoformat()),
+            )
         os.link(mine, link)
     except OSError as exc:
         logger.warning("swap: no safety link for %s could be made to %s: %s", swap.name, mine, exc)
@@ -818,21 +919,74 @@ def _put_back(conn: sqlite3.Connection, link: str | None, path: str | None) -> b
     return True
 
 
-def _waited(client: ArrClient, command_id: int) -> str | None:
-    """How the import command ended: completed or failed; None while it runs or is unread."""
+def _hand_back(conn: sqlite3.Connection, swap: Swap) -> dict[str, Any]:
+    """Let go of the swap's safety link where the old file is in its place, else put the old file
+    back from it: the changes to save, none where it could not be, as the link stays held. A
+    swap that took the title's file and could not give it back stays marked so."""
+    if swap.safety_link:
+        if not _put_back(conn, swap.safety_link, swap.old_path):
+            return {}
+        return {"safety_link": None, "sent": None}
+    return {"sent": "lost" if swap.sent == "lost" else None}
+
+
+def _lost(conn: sqlite3.Connection, client: ArrClient, swap: Swap, **changes: Any) -> Swap:
+    """The title has no file, the old one taken away for a copy that is not in: it is put back
+    from its safety link and the service asked to look again. Where it cannot be, the title is
+    said to have no file, the link is kept, and the swap goes on to get it a copy."""
+    service = _service_name(swap.service)
+    if not _put_back(conn, swap.safety_link, swap.old_path):
+        logger.error(
+            "swap: %s has no file now: %s took the old one away for a copy it did not put"
+            " in, and the old one could not be put back",
+            swap.name,
+            service,
+        )
+        return _save(
+            conn,
+            swap,
+            step="retry",
+            reason=_LOST.format(service=service),
+            command_id=None,
+            sent="lost",
+            **changes,
+        )
+    try:
+        (client.rescan_movie if swap.service == "radarr" else client.rescan_series)(swap.arr_id)
+    except _ARR_FAILURES:
+        logger.warning("swap: %s was not asked to look again", service, exc_info=True)
+    return _retry(
+        conn,
+        swap,
+        _NOT_TAKEN.format(service=service),
+        safety_link=None,
+        command_id=None,
+        sent=None,
+        **changes,
+    )
+
+
+def _wait_import(client: ArrClient, command_id: int) -> None:
+    """Wait until the import command ends, for an hour at most, and no longer once the service
+    does not know it."""
     until = now_utc() + _IMPORT_FOR
     while True:
         try:
             status = str(client.get_command(command_id).get("status") or "").lower()
+        except SafeHTTPError as exc:
+            if 0 < exc.status_code < 500:
+                logger.warning("swap: the service no longer knows import %s", command_id)
+                return
+            logger.warning("swap: the import could not be followed", exc_info=True)
+            status = ""
         except _ARR_FAILURES:
             logger.warning("swap: the import could not be followed", exc_info=True)
             status = ""
-        if status == "completed":
-            return status
-        if status in ("failed", "aborted", "cancelled", "orphaned"):
-            return "failed"
+        if status in ("completed", "failed", "aborted", "cancelled", "orphaned"):
+            return
         if now_utc() >= until:
-            return None
+            logger.warning("swap: import %s had not ended after an hour", command_id)
+            return
         _sleep(_IMPORT_EVERY_S)
 
 
@@ -841,11 +995,17 @@ def _replace(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key
     service = _service_name(swap.service)
     if swap.command_id is not None:
         # Carried on after a restart: the import was sent.
-        return _settle(conn, client, swap, secret_key, _waited(client, swap.command_id))
+        _wait_import(client, swap.command_id)
+        return _settle(conn, client, swap, secret_key)
+    if swap.sent == "import":
+        # Sent, and a restart came before its command was saved.
+        return _settle(conn, client, swap, secret_key)
     try:
         file = _file(client, swap)
-        if file is not None and file.id != swap.old_file_id:
+        if file is not None and not _is_old(file, swap):
             return _finish(conn, client, swap, secret_key, file)
+        if file is None and _may_have_taken(swap):
+            return _lost(conn, client, swap)
         assert swap.download_id is not None  # a download is down before it is replaced
         files = _importable(client.manual_import_candidates(download_id=swap.download_id), swap)
         title_folder = _title_folder(client, swap)
@@ -853,76 +1013,48 @@ def _replace(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key
         logger.warning("swap: %s could not be read", service, exc_info=True)
         return _retry(conn, swap, _UNREACHABLE.format(service=service))
     if not files:
-        return _gone(conn, swap, _NOT_TAKEN.format(service=service))
-    folder = posixpath.dirname(file.path) if file and file.path else title_folder
-    mine = os.path.dirname(swap.old_path) if file and swap.old_path else None
+        return _gone(conn, client, swap, _NOT_TAKEN.format(service=service))
     size = sum(int(f.pop("size")) for f in files)
     try:
-        free = _free_at(client, folder, mine) if folder else None
+        free = _room(client, swap, file, title_folder)
     except _ARR_FAILURES:
         free = None
     if free is None or free < size + SPACE_MARGIN:
         return _retry(conn, swap, _NO_ROOM)
     if (stopped := _stop(conn, swap)) is not None:
         return stopped
-    swap = _save(
-        conn,
-        swap,
-        old_file_id=file.id if file else None,
-        safety_link=_keep_safe(conn, swap, file, title_folder),
-    )
+    link = _keep_safe(conn, swap, file, title_folder)
+    swap = _save(conn, swap, safety_link=link or swap.safety_link, sent="import")
     try:
         command = client.run_manual_import(files, import_mode="auto")
     except _ARR_FAILURES:
         logger.warning("swap: the import could not be sent", exc_info=True)
-        return _settle(conn, client, swap, secret_key, "failed")
+        return _settle(conn, client, swap, secret_key)
     command_id = _file_id(command.get("id"))
     if command_id is None:
-        return _settle(conn, client, swap, secret_key, "failed")
+        return _settle(conn, client, swap, secret_key)
     swap = _save(conn, swap, command_id=command_id)
-    return _settle(conn, client, swap, secret_key, _waited(client, command_id))
+    _wait_import(client, command_id)
+    return _settle(conn, client, swap, secret_key)
 
 
-def _settle(
-    conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: str, ended: str | None
-) -> Swap:
-    """Once the import has ended: done where the service has the new file; where it has none,
-    the old file is put back from its safety link."""
-    if ended is None:
-        return swap  # still importing: carried on at the next look
+def _settle(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: str) -> Swap:
+    """Once the import has ended, or can no longer be followed, by the title's file in the
+    service: done where it has the new one; where it has none, the old file is put back from its
+    safety link; where it has the old one, the old file is made sure of on disk."""
     service = _service_name(swap.service)
     try:
         file = _file(client, swap)
     except _ARR_FAILURES:
         logger.warning("swap: %s could not be read after the import", service, exc_info=True)
-        return swap
-    if file is not None and file.id != swap.old_file_id:
+        return swap  # settled at the next look
+    if file is not None and not _is_old(file, swap):
         return _finish(conn, client, swap, secret_key, file)
     if file is None and swap.old_file_id is not None:
-        if not _put_back(conn, swap.safety_link, swap.old_path):
-            logger.error(
-                "swap: %s has no file now: %s took the old one away for a copy it did not put"
-                " in, and the old one could not be put back",
-                swap.name,
-                service,
-            )
-            return _save(
-                conn,
-                swap,
-                step="retry",
-                reason=_LOST.format(service=service),
-                old_file_id=None,
-                old_path=None,
-                safety_link=None,
-                command_id=None,
-            )
-        try:
-            (client.rescan_movie if swap.service == "radarr" else client.rescan_series)(swap.arr_id)
-        except _ARR_FAILURES:
-            logger.warning("swap: %s was not asked to look again", service, exc_info=True)
-    else:
-        _let_go(swap.safety_link)
-    return _retry(conn, swap, _NOT_TAKEN.format(service=service), safety_link=None, command_id=None)
+        return _lost(conn, client, swap)
+    return _retry(
+        conn, swap, _NOT_TAKEN.format(service=service), command_id=None, **_hand_back(conn, swap)
+    )
 
 
 def _refuse_dolby_vision(client: ArrClient, swap: Swap) -> None:
@@ -987,6 +1119,7 @@ def _finish(
         old_path=None,
         safety_link=None,
         command_id=None,
+        sent=None,
     )
 
 
@@ -1068,10 +1201,11 @@ def _safety_folders(roots: list[str]) -> list[str]:
 
 
 def _let_go_of_spare_links(conn: sqlite3.Connection) -> None:
-    """Remove the safety links no swap holds, as a restart between making one and noting it
-    leaves. Only a hard link whose file has another name too, the old file itself or the one
-    the service moved it to, is removed: one that is its file's only name is left, and logged,
-    for a person to look at."""
+    """Settle the safety links no swap holds, as a restart between making one and noting it
+    leaves: one whose library file is gone is put back in its place, one that is that file still
+    is removed, and any other, or one whose library file is not known, is left, and logged, for
+    a person to look at. A hard link may be the last library copy of a file a seeding folder
+    shares, so its other names say nothing."""
     roots = _delete_roots(conn)
     held = {
         os.path.realpath(row["safety_link"])
@@ -1079,31 +1213,53 @@ def _let_go_of_spare_links(conn: sqlite3.Connection) -> None:
             "SELECT safety_link FROM title_swaps WHERE safety_link IS NOT NULL"
         ).fetchall()
     }
+    made = conn.execute("SELECT link, original FROM title_swap_links").fetchall()
+    known = {os.path.realpath(row["link"]): row["original"] for row in made}
     for folder in _safety_folders(roots):
         try:
             with os.scandir(folder) as entries:
                 spare = [
-                    e
+                    e.path
                     for e in entries
                     if e.is_file(follow_symlinks=False) and os.path.realpath(e.path) not in held
                 ]
-            for entry in spare:
-                if entry.stat(follow_symlinks=False).st_nlink < 2:
-                    logger.warning(
-                        "swap: %s is held by no swap and is the only copy of its file; it is left"
-                        " for a person to look at",
-                        entry.path,
-                    )
-                elif path_within_delete_roots(entry.path, roots):
-                    _let_go(entry.path)
+            for link in spare:
+                _settle_spare(conn, link, known.get(os.path.realpath(link)), roots)
         except OSError:
             logger.warning("swap: the safety folder %s could not be read", folder, exc_info=True)
+    gone = [(row["link"],) for row in made if not os.path.lexists(row["link"])]
+    with conn:
+        conn.executemany("DELETE FROM title_swap_links WHERE link = ?", gone)
+
+
+def _settle_spare(
+    conn: sqlite3.Connection, link: str, original: str | None, roots: list[str]
+) -> None:
+    if original is None:
+        logger.warning(
+            "swap: %s is held by no swap and the library file it keeps is not known; it is left"
+            " for a person to look at",
+            link,
+        )
+    elif not os.path.lexists(original):
+        if _put_back(conn, link, original):
+            logger.warning("swap: %s was put back from %s, which no swap held", original, link)
+    elif os.path.samefile(link, original):
+        if path_within_delete_roots(link, roots):
+            _let_go(link)
+    else:
+        logger.warning(
+            "swap: %s is held by no swap and is not the file at %s now; it is left for a person"
+            " to look at",
+            link,
+            original,
+        )
 
 
 def look_again(conn: sqlite3.Connection, secret_key: str) -> None:
     """The daily look: carry on each swap that found no copy or could not finish, under the
-    press already given, and each one under way that nothing carries on since a restart. The
-    safety links no swap holds are removed first, while no swap runs that may be making one."""
+    press already given, and each one under way that nothing carries on since a restart. The safety links no swap holds are settled first, while no swap runs that may be
+    making one."""
     with _running_lock:
         if not _running:
             _let_go_of_spare_links(conn)

@@ -106,8 +106,9 @@ CREATE INDEX IF NOT EXISTS idx_language_copies_season ON language_copies(season_
 -- episode the one pressed and every one its file holds), the Plex library to scan once it is
 -- in, its height and whether it could not play for its Dolby Vision. step is where the swap is,
 -- with reason in a person's words; done_count the replacements completed. Of the copy under
--- way: the marks of the releases grabbed for the title, the release, its download, when it was
--- grabbed, the file it replaces, the safety link to that file and the import command.
+-- way: the marks of the releases grabbed for the title or refused for it, the release, its
+-- download, when it was grabbed, the file it replaces (as the swap first saw it), the safety link
+-- to that file and the import command.
 CREATE TABLE IF NOT EXISTS title_swaps (
     rating_key TEXT PRIMARY KEY,
     username TEXT NOT NULL,
@@ -137,6 +138,23 @@ CREATE TABLE IF NOT EXISTS title_swaps (
 );
 CREATE INDEX IF NOT EXISTS idx_title_swaps_target ON title_swaps(service, arr_id);
 CREATE INDEX IF NOT EXISTS idx_title_swaps_step ON title_swaps(step);
+
+-- More of a title swap, by its rating key: old_size is the size of the file it replaces, as the
+-- service gives it; sent what the swap sent that may take that file away, until the title is
+-- seen with a file again: 'grab', 'import', or 'lost' where it was taken and not put back.
+CREATE TABLE IF NOT EXISTS title_swap_marks (
+    rating_key TEXT PRIMARY KEY,
+    old_size INTEGER,
+    sent TEXT CHECK (sent IN ('grab', 'import', 'lost'))
+);
+
+-- Each safety link a swap made, with the path on mediaman's disk of the library file it links
+-- to, written before the link is: a link no swap holds is put back there or let go by it.
+CREATE TABLE IF NOT EXISTS title_swap_links (
+    link TEXT PRIMARY KEY,
+    original TEXT NOT NULL,
+    made_at TEXT NOT NULL
+);
 
 -- Plex's own selection of an item's part, held while a start has other tracks selected on Plex,
 -- until it is put back. A NULL id was not changed.
