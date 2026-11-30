@@ -8,6 +8,7 @@ response.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import sqlite3
 import sys
@@ -32,6 +33,7 @@ from mediaman.services.media_meta.plex_watch import (
     PlexNotConfigured,
     PlexUnavailable,
     is_in_libraries,
+    sized_image_path,
 )
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.scheduled_actions import (
@@ -49,6 +51,13 @@ from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.kept import fetch_keeps
 from mediaman.web.repository.library_query import TitleSearch
 from mediaman.web.responses import respond_err, respond_ok
+from mediaman.web.routes.poster import is_not_modified
+from mediaman.web.routes.poster.fetch import (
+    ART_WIDTHS,
+    POSTER_WIDTHS,
+    snap_width,
+    unreachable_response,
+)
 from mediaman.web.routes.watch import all_titles
 from mediaman.web.routes.watch.pages import (
     is_valid_key,
@@ -64,6 +73,7 @@ SEARCH_LIMIT = 60
 _THUMB_CACHE = "private, max-age=86400"
 _THUMB_FRESH_S = 7 * 86400
 _THUMB_STALE_S = 30 * 86400
+_THUMB_OUTAGE_HOLD_S = 10.0
 
 # The timed keeps, under the same labels the newsletter keep uses; forever is an admin's.
 _FOREVER = "forever"
@@ -304,8 +314,27 @@ def api_watch_unkeep(
 
 @router.get("/api/watch/thumb/{rating_key}")
 def api_watch_thumb(
-    request: Request, rating_key: str, username: str = Depends(get_current_user)
+    request: Request,
+    rating_key: str,
+    username: str = Depends(get_current_user),
+    w: str | None = None,
 ) -> Response:
+    """An item's Plex picture: at the narrowest poster or backdrop width that covers ?w=, as
+    for /api/poster, or the original without one. An episode's still is drawn as wide as a
+    backdrop."""
+    return thumb_response(
+        request, rating_key, username, snap_width(w, POSTER_WIDTHS + ART_WIDTHS, None)
+    )
+
+
+def thumb_response(request: Request, rating_key: str, username: str, width: int | None) -> Response:
+    """An item's Plex picture, sized by Plex to *width*, or the original for None.
+
+    Fetches from Plex count against *username*'s thumbnail limit. The picture carries an ETag,
+    and a browser that sends it back is answered 304. While Plex cannot be reached the answer
+    is a 503 to ask again shortly, held only for a few seconds, so an ask soon after it is
+    back is answered.
+    """
     if not is_valid_key(rating_key):
         return Response(status_code=404)
     conn = get_db()
@@ -319,31 +348,48 @@ def api_watch_thumb(
         item = plex.get_item(rating_key)
         if not is_in_libraries(item, libraries) or not item.thumb:
             raise PlexItemNotFound("Thumbnail not in the scanned libraries")
-        content, content_type = plex.fetch_image(item.thumb)
-        return content, {"mime": content_type, "section": str(item.library_section_id)}
+        path = item.thumb if width is None else sized_image_path(item.thumb, width)
+        content, content_type = plex.fetch_image(path)
+        return content, {
+            "mime": content_type,
+            "section": str(item.library_section_id),
+            "etag": _etag(content),
+        }
 
     try:
         content, info = disk_cache.img().get_or_fetch(
-            f"img:plexthumb:{rating_key}",
+            f"img:plexthumb:{rating_key}" + ("" if width is None else f":w{width}"),
             _THUMB_FRESH_S,
             _THUMB_STALE_S,
             fetch,
             allow_fetch=lambda: _THUMB_LIMITER.check(username),
+            hold_s=_thumb_hold,
         )
     except disk_cache.Refused:
         return Response(status_code=429)
     except (PlexItemNotFound, PlexNotConfigured):
         return Response(status_code=404)
     except PlexUnavailable:
-        return Response(status_code=503)
+        return unreachable_response()
     # A cached thumb stays hidden once its library is no longer scanned.
     if info.get("section") not in libraries:
         return Response(status_code=404)
-    return Response(
-        content=content,
-        media_type=info.get("mime", "image/jpeg"),
-        headers={"Cache-Control": _THUMB_CACHE},
-    )
+    # A thumb cached before thumbs carried an ETag is given one from its bytes.
+    etag = info.get("etag") or _etag(content)
+    headers = {"Cache-Control": _THUMB_CACHE, "ETag": etag}
+    if is_not_modified(request, etag):
+        return Response(status_code=304, headers=headers)
+    return Response(content=content, media_type=info.get("mime", "image/jpeg"), headers=headers)
 
 
-__all__ = ["library_items", "router"]
+def _thumb_hold(failure: Exception) -> float:
+    """A moment for an outage, so a page of thumbnails does not wait on Plex once for each;
+    none for a missing thumbnail."""
+    return _THUMB_OUTAGE_HOLD_S if isinstance(failure, PlexUnavailable) else 0.0
+
+
+def _etag(content: bytes) -> str:
+    return f'"{hashlib.blake2b(content, digest_size=16).hexdigest()}"'
+
+
+__all__ = ["library_items", "router", "thumb_response"]

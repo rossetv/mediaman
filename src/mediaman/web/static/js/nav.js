@@ -662,13 +662,15 @@
     });
   }
 
-  // A changed picture is loaded before it takes the place of the one on show; the last change wins.
+  // A changed picture is loaded, at the size each place draws it, before it takes the place of the one on show; the last change wins.
   var newest = null;
   document.addEventListener('mm:avatar', function (e) {
-    var picture = newest = new Image();
-    picture.onload = function () {
-      if (picture !== newest) return;
-      document.querySelectorAll('.profile-btn .avatar, .profile-who .avatar').forEach(function (avatar) {
+    var change = newest = {};
+    var url = e.detail.url;
+    document.querySelectorAll('.profile-btn .avatar, .profile-who .avatar').forEach(function (avatar) {
+      var picture = new Image();
+      picture.onload = function () {
+        if (change !== newest) return;
         var img = document.createElement('img');
         img.alt = '';
         img.src = picture.src;
@@ -676,9 +678,11 @@
         avatar.className = 'avatar avatar--pic';
         avatar.textContent = '';
         avatar.appendChild(img);
-      });
-    };
-    picture.src = e.detail.url;
+      };
+      // The sizes the server keeps: 96 for the bar's button, 224 for the menu's head.
+      var size = avatar.closest('.profile-btn') ? 96 : 224;
+      picture.src = url.indexOf('/api/avatars/') === 0 ? url + (url.indexOf('?') < 0 ? '?' : '&') + 's=' + size : url;
+    });
   });
 
   // Back brings the page as it was left, open menu and all.

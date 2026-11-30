@@ -95,7 +95,7 @@ def test_the_photo_is_zoomed_within_its_limits_by_keys_pinch_and_wheel() -> None
 def test_the_square_around_the_circle_is_cut_out_small_as_a_jpeg_or_a_png() -> None:
     out = _run("cut")
     assert out["plain"]["from"] == [100, 0, 600, 600]
-    assert (out["plain"]["size"], out["plain"]["type"]) == ([512, 512], "image/jpeg")
+    assert (out["plain"]["size"], out["plain"]["type"]) == ([400, 400], "image/jpeg")
     # never under what the server takes
     assert (out["small"]["size"], out["small"]["type"]) == ([256, 256], "image/png")
     assert out["huge"]["work"] == [4096, 2731]

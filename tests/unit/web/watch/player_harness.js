@@ -864,8 +864,8 @@ function elsewhereOf(mode) {
     gets: [],                  // answers to looks for TVs; the TVs when there are none left
     get(url) {
       e.sent.push({ get: url });
-      if (/tvs$/.test(url) && e.gets.length) return e.gets.shift()();
-      if (/tvs$/.test(url)) return mode === 'absent' || mode === 'airOnly' || mode === 'mmsAlone' ? e.refuse(404, 'http_404') : mode === 'offline' ? e.refuse(0, 'network_error') : Promise.resolve({ tvs: e.tvs });
+      if (/tvs(\?near=1)?$/.test(url) && e.gets.length) return e.gets.shift()();
+      if (/tvs(\?near=1)?$/.test(url)) return mode === 'absent' || mode === 'airOnly' || mode === 'mmsAlone' ? e.refuse(404, 'http_404') : mode === 'offline' ? e.refuse(0, 'network_error') : Promise.resolve({ tvs: e.tvs });
       return e.tv ? e.tv() : Promise.resolve({ tv: Object.assign({}, LIVING, { play: { rating_key: '501', state: 'playing', position_s: 40 } }) });
     },
     post(url, body, opts) {
@@ -6170,13 +6170,14 @@ const scenarios = {
     key(' ');
     key('ArrowRight');
     click(p.q('[data-play]'));
-    click(p.q('[data-next-btn]'));
+    if (p.q('[data-next-btn]')) click(p.q('[data-next-btn]')); // a film has none
     p.online();
     p.comeBack();
     p.tick(60000);
     await settle();
     out.startsThere = p.starts().length + p.elsewhere.casts;
     out.state = awayState(p);
+    out.art = p.q('[data-away-art]').getAttribute('src');
     click(p.q('[data-bring]'));
     await settle();
     out.startsHere = p.starts().length;
@@ -7367,7 +7368,8 @@ const scenarios = {
     way.play.keep = (kept) => { steps.push('keep'); way.kept = kept; };
     if (how === 'airplay') p.win.MM.playOn.register({ id: 'airplay', label: 'AirPlay', icon: 'x', leads: true, available: () => true });
     else p.win.MM.playOn.register(way);
-    p.pages['/watch/play/501?resume=1'] = { html: '<div id="player" data-item=\'{"title":"The Long Coast","subtitle":"S2 · E4","duration_s":3000}\' data-start-s="640" data-show-href="/watch/show/77" data-next=\'{"href":"/watch/play/502","label":"S2 · E5"}\'></div>' };
+    const show = how === 'film' ? '' : ' data-show-href="/watch/show/77"';
+    p.pages['/watch/play/501?resume=1'] = { html: '<div id="player" data-item=\'{"title":"The Long Coast","subtitle":"S2 · E4","duration_s":3000}\' data-start-s="640"' + show + ' data-next=\'{"href":"/watch/play/502","label":"S2 · E5"}\'></div>' };
     const b = p.win.MM.playOn.button('/watch/play/501?resume=1', 'btn');
     doc.body.appendChild(b);
     const out = { key: b.getAttribute('data-play-on-key'), label: b.getAttribute('aria-label'), isOn: b.classList.contains('is-on') };
@@ -7401,6 +7403,7 @@ const scenarios = {
     const asked = p.elsewhere.starts()[0];
     out.asked = { key: asked.rating_key, quality: asked.quality, asked_s: asked.asked_s };
     out.stream = way.stream && { at: way.stream.position_s, url: way.stream.url, title: way.stream.title.title };
+    out.image = way.stream && way.stream.title.image;
     out.kept = way.kept && { next: way.kept.next, tracks: way.kept.given.subtitle_tracks.length, audio: way.kept.audio, given: way.kept.given.audio, audios: (way.kept.given.audio_tracks || []).length };
     out.says = said();
     out.ended = p.calls.filter((c) => /\/api\/watch\/stream\/c1\/stop$/.test(c.url)).length;

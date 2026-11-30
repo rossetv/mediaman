@@ -61,6 +61,7 @@ class TestRatingKeyValidation:
         assert _validate_rating_key("abc") is False
         assert _validate_rating_key("") is False
         assert _validate_rating_key("12a") is False
+        assert _validate_rating_key("1²") is False
 
     def test_rejects_oversized_rating_key(self):
         from mediaman.web.routes.poster import _validate_rating_key
@@ -457,7 +458,7 @@ class TestArrPosterByStoredId:
 
         config = load_config()
 
-        bytes_, ctype = _fetch_arr_poster(conn, "r1", config)
+        bytes_, ctype, _sized = _fetch_arr_poster(conn, "r1", config)
         assert bytes_ is None
         assert ctype is None
 
@@ -513,7 +514,7 @@ class TestArrPosterByStoredId:
             mock_resp.headers = {"Content-Type": "image/jpeg"}
             mock_http.get.return_value = mock_resp
 
-            bytes_, ctype = _fetch_arr_poster(conn, "r1", config)
+            bytes_, ctype, _sized = _fetch_arr_poster(conn, "r1", config)
 
             # The fetched URL must be the RIGHT one (matching stored id 2020).
             assert mock_http.get.call_args[0][0].endswith("RIGHT.jpg")
@@ -676,8 +677,9 @@ class TestPosterTimeoutFallback:
 
         return TestClient(app), conn
 
-    def test_plex_timeout_returns_404_not_500(self, tmp_path):
-        """If the Plex fetch times out and there is no Arr fallback, return 404."""
+    def test_plex_timeout_returns_503_not_500(self, tmp_path):
+        """If the Plex fetch times out and there is no Arr fallback, Plex may only be slow for
+        now: return 503, not 500 nor a 404 that says there is no poster."""
         from unittest.mock import patch
 
         from mediaman.web.routes.poster import sign_poster_url
@@ -698,7 +700,7 @@ class TestPosterTimeoutFallback:
             signed = sign_poster_url("12345", self._KEY)
             r = client.get(signed)
 
-        assert r.status_code == 404
+        assert r.status_code == 503
 
 
 class TestPosterPublicRateLimit:
@@ -1154,7 +1156,7 @@ class TestOversizedPlexPoster:
         stub.get.side_effect = failure
         r = self._fetch(self._app(tmp_path), stub)
 
-        assert r.status_code == 404
+        assert r.status_code == 503
         assert stub.get.call_count == 1
 
     def test_the_log_hides_the_token_even_when_it_straddles_the_cut_and_cannot_forge_lines(
@@ -1179,12 +1181,12 @@ class TestPlexTransportFailures:
     def _transport_error(url, cause):
         return SafeHTTPError(0, f"transport error: {type(cause).__name__}", url)
 
-    def _fetch(self, transcode_cause):
+    def _fetch(self, transcode_cause, urls=None):
         from unittest.mock import MagicMock
 
         from mediaman.web.routes.poster.fetch import fetch_plex_poster
 
-        urls: list[str] = []
+        urls = [] if urls is None else urls
 
         def get(url, **kwargs):
             urls.append(url)
@@ -1209,10 +1211,13 @@ class TestPlexTransportFailures:
         "cause",
         [requests.exceptions.ConnectionError("refused"), requests.exceptions.ConnectTimeout("t")],
     )
-    def test_unreachable_plex_is_asked_once(self, cause):
-        (content, _), urls = self._fetch(cause)
+    def test_unreachable_plex_is_asked_once_and_told_apart_from_a_missing_poster(self, cause):
+        from mediaman.web.routes.poster.fetch import PlexUnreachable
 
-        assert content is None
+        urls: list[str] = []
+        with pytest.raises(PlexUnreachable):
+            self._fetch(cause, urls)
+
         assert len(urls) == 1
 
 

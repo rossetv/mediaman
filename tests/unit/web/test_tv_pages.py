@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.app_factory import _TEMPLATE_DIR
 from mediaman.web.routes.tv_page import router
+from tests.helpers.assets import loaded_files
 
 _TEMPLATES = Jinja2Templates(directory=str(_TEMPLATE_DIR))
 
@@ -99,12 +100,13 @@ def test_the_tvs_page_loads_nothing_but_its_own_files(app):
         "people",
         "settings",
     ]
-    assert re.findall(r'<script src="([^"?]+)', page) == [
-        "/static/js/tv.js",
-        *(f"/static/js/tv/{name}.js" for name in app_files),
+    files = loaded_files(page)
+    assert [f for f in files if f.endswith(".js")] == [
+        "js/tv.js",
+        *(f"js/tv/{name}.js" for name in app_files),
     ]
-    assert page.count("<script") == 13
-    assert page.count("<link") == 10
+    assert page.count("<script") == 1
+    assert page.count("<link") == 5
     assert all(
         href.startswith("/static/") for href in re.findall(r'<link [^>]*href="([^"]+)', page)
     )

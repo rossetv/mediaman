@@ -1500,6 +1500,34 @@ const scenarios = {
     return out;
   },
 
+  // The small posters in the results ask the smallest TMDB size and load as they near the screen.
+  async miniPictures() {
+    const poster = (url) => ({ key: 'r::1', title: 'The Órchard Gate', kind: 'movie', state: 'downloading', percent: 42, minutes_left: 14, ref: TM.ref, href: '/#title=' + TM.ref, poster_url: url });
+    const strip = { items: [poster('/api/watch/img/tmdb/w342/f.jpg'), { ...poster('/api/poster/7'), key: 'r::2' }, { ...poster('/api/watch/img/tmdb/w185/g.jpg'), key: 'r::3' }] };
+    const p = load(ADMIN, '', null, undefined, { downloading: { last: () => strip, subscribe() {} } });
+    p.type('orchard');
+    return p.results.querySelectorAll('.results-dl .watch-mini img').map((i) => ({ src: i.src, loading: i.loading, decoding: i.decoding }));
+  },
+
+  // The photo at the top of a person's page is in view at once, so it is never lazy.
+  async faceAttrs() {
+    const p = await ready(ADMIN, '', '/');
+    p.ctx.MMWatch.explore.openPerson(MARA, null);
+    await settle();
+    const i = p.doc.querySelector('.explore-photo img');
+    const out = { src: i.src, loading: i.loading, decoding: i.decoding };
+    await p.answer('/api/watch/person/9001', { tmdb_configured: true, person: { ...MARA, photo_url: '/api/watch/img/tmdb/w342/p.jpg' }, items: [], total: 0, in_library: 0, next_page: null });
+    out.sharpLoading = p.doc.querySelector('.explore-photo img').loading;
+    return out;
+  },
+
+  // A face drawn anywhere else than at the top of a person's page stays lazy.
+  async faceElsewhere() {
+    const p = await ready(ADMIN, '', '/');
+    const f = p.ctx.MMWatch.search.stage.face('/api/watch/img/tmdb/w185/p.jpg', 'Mara Ellison');
+    return { loading: f.querySelector('img').loading };
+  },
+
   // What is downloading leads what was found, from what the page knows already.
   async downloading() {
     const items = [
@@ -3353,6 +3381,7 @@ scenarios.like = async () => {
   out.sent = p.sent('/like').map((c) => c[2]);
   out.page = [p.url(), p.$('watch-search-token').textContent, p.head(), p.shown()];
   out.face = tokenFace(p);
+  out.faceLoading = p.$('watch-search-token').querySelector('.watch-face img').loading || '';
   // Marked broken as broken-poster.js does, the poster no longer matches the rule that hides the sparkle.
   const img = p.$('watch-search-token').querySelector('.watch-face img');
   const poster = () => img.matches('img:not([data-broken])');
