@@ -2998,7 +2998,7 @@
     var keep = q('[data-keep]');
     if (!keep || !leaving) return;
     var keepId = leaving.keep_id;
-    var keepTitle = item.title;
+    var keepTitle = item.title && leaving.season != null ? item.title + ', Season ' + leaving.season : item.title;
     var keeping = false;
     var keepTrigger = keep.querySelector('[data-menu-trigger]');
     var undoing = false;

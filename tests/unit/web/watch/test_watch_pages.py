@@ -1370,7 +1370,7 @@ class TestPlayerPage:
         assert ctx["item"]["subtitle"] == "S1 · E2 — Episode 512"
         assert ctx["next"] == {"href": "/watch/play/521", "label": "S2 · E1 — Episode 521"}
         assert ctx["show_href"] == ctx["back_href"] == "/watch/show/500?season=1"
-        assert ctx["leaving"] == {"days": 4, "keep_id": "501"}
+        assert ctx["leaving"] == {"days": 4, "keep_id": "501", "season": 1}
 
     def test_next_episode_in_another_season_carries_that_season_as_the_origin(self, get):
         origin = quote("/watch/show/500?season=1", safe="")

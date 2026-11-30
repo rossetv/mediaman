@@ -1019,7 +1019,7 @@ def _episode(n: int, **changes: Any) -> dict[str, Any]:
 @pytest.fixture(scope="module")
 def season(tmp_path_factory) -> dict[str, Path]:
     """The pages of the episodes that follow the one open, by address."""
-    changes = {3: {"leaving": {"days": 2, "keep_id": "88"}}}
+    changes = {3: {"leaving": {"days": 2, "keep_id": "88", "season": 2}}}
     return {
         f"/watch/play/{500 + n}": _markup(tmp_path_factory, _episode(n, **changes.get(n, {})))
         for n in range(2, 24)
@@ -1110,7 +1110,7 @@ def test_undoing_a_keep_puts_the_focus_where_it_can_be(markup, season, where, fo
     pages = {**season, "/plain": season["/watch/play/504"]}
     out = run(markup, "keep_undone", plays=where, pages=pages)
     assert (out["focus"], out["undone"]) == (focus, ["88"])
-    assert out["toasts"][-1] == "Keep undone for The Long Coast."
+    assert out["toasts"][-1] == "Keep undone for The Long Coast, Season 2."
 
 
 @pytest.mark.parametrize(
