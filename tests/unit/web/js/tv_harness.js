@@ -5249,6 +5249,199 @@ scenarios.copies = async (name, arg, more) => ({
   },
 })[name](arg, more);
 
+/* ── a play's recoveries: Plex out of reach, an ask that outlasts the proxy, a stream started at
+   its place, one starved mid-play, a slow seek, hls.js fetched ahead, a restart picked up by the
+   server (test_tv_playback_js.py) ── */
+
+const FAST_FORWARD = 417;
+const PLAYBACK = {
+  // Plex can't be reached: the TV asks again by itself, further apart each time, for about three
+  // minutes, each try failing as a new play. `how` 'key': someone presses a key after the first try.
+  async unreachable(how) {
+    const t = await playing();
+    const from = t.win.Date.now();
+    const times = [];
+    let n = 1;
+    t.answers.ask = () => {
+      times.push(Math.round((t.win.Date.now() - from) / 1000));
+      n += 1;
+      t.now = film({ play_id: 'p' + n, state: 'failed', error: 'unreachable', url: null });
+      return [502, { ok: false, error: 'unreachable' }];
+    };
+    t.now = film({ state: 'failed', error: 'unreachable', url: null });
+    await t.step(3000);
+    const trying = t.says();
+    if (how === 'key') {
+      await t.step(5000);
+      t.key(LEFT);
+    }
+    await t.step(240000);
+    return { trying, times, asks: t.paths('ask').map((c) => c.body.what), then: t.says() };
+  },
+  // Try again asked, and no answer comes: given up on before a proxy's 100 s would cut it.
+  async askUnanswered() {
+    const t = await playing();
+    t.now = film({ state: 'failed', error: 'tv', url: null });
+    await t.step(1000);
+    t.key(OK);
+    await t.step(90000);
+    const waiting = t.says();
+    await t.step(6000);
+    return { asked: t.paths('ask').map((c) => c.body.what), waiting, then: t.says() };
+  },
+  // A film to go on from 1200 s: the place is given before the browser fetches anything, natively
+  // or as hls.js's start; and again as its stream is loaded anew after an error.
+  async startsAtPlace(how) {
+    const hlsOnly = how === 'hls';
+    const t = tv({ kept: 'old', can: hlsOnly ? (type) => (/mpegurl/i.test(type) ? '' : 'probably') : null });
+    const made = [];
+    if (hlsOnly) {
+      class Hls { constructor(config) { made.push(config); } on() {} loadSource() {} attachMedia() {} destroy() {} }
+      Hls.Events = { ERROR: 'error', MANIFEST_PARSED: 'parsed' };
+      Hls.ErrorTypes = { MEDIA_ERROR: 'media', NETWORK_ERROR: 'network' };
+      t.win.Hls = Hls;
+      t.win.MediaSource = { isTypeSupported: () => true };
+    }
+    t.answers.poll = () => ready({ play: t.now });
+    t.now = film({ start_s: 1200 });
+    t.run();
+    await t.step(50);
+    const first = { src: t.video.attrs.src || null, sets: t.video.sets.slice(), start: made.map((c) => c.startPosition) };
+    if (hlsOnly) return { first };
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(3000);
+    const place = t.video.time;
+    t.video.sets.length = 0;
+    t.video.error = { code: 2 };
+    t.video.fire('error');
+    await t.step(1100);
+    return { first, again: t.video.sets.map((s) => Math.round(s - place)), src: t.video.attrs.src || null };
+  },
+  // A native stream that freezes mid-play with nothing more in hand (`held` 'none') is loaded anew,
+  // the same ticket at the same place, well before it is given up on; one with more in hand ('ahead') is not.
+  async starvedReload(held) {
+    const t = await playing({ start_s: 300 }, 3000);
+    const loads = [];
+    const load = t.video.load;
+    t.video.load = function () { loads.push(t.win.Date.now()); return load.call(this); };
+    const at = t.video.time;
+    const frozeAt = t.win.Date.now();
+    t.video.stuck = true;
+    t.video.buffered = { length: 1, start: () => 0, end: () => at + (held === 'ahead' ? 30 : 0.5) };
+    await t.step(12000);
+    return {
+      loads: loads.map((l) => Math.round((l - frozeAt) / 1000)), src: t.video.attrs.src || null,
+      put: Math.round((t.video.sets[t.video.sets.length - 1] || 0) - at), asks: t.paths('ask').length,
+    };
+  },
+  // A seek the browser takes a while over shows the wait's pill within a second, the controls kept.
+  async slowSeek() {
+    const t = await playing({}, 3000);
+    t.video.inert = true;
+    t.press(FAST_FORWARD);
+    t.video.seeking = true;
+    await t.step(1100);
+    const during = { pill: t.node('nw').className, ov: t.ov() };
+    t.video.seeking = false;
+    t.video.inert = false;
+    t.video.time = t.video.sets[t.video.sets.length - 1];
+    await t.step(1000);
+    return { during, after: t.node('nw').className };
+  },
+  // A TV with no HLS of its own fetches hls.js once Home has settled, and a film started meanwhile
+  // waits for that same script rather than fetching it again. `how` 'native': a TV that plays HLS itself.
+  async hlsAhead(how) {
+    const t = tv({ kept: 'old', can: how === 'native' ? null : (type) => (/mpegurl/i.test(type) ? '' : 'probably') });
+    t.win.MediaSource = { isTypeSupported: () => true };
+    t.answers.poll = () => ready({ play: t.now });
+    t.now = null;
+    t.run();
+    const scripts = () => t.win.document.body.children.filter((n) => n.src === '/hls.js');
+    await t.step(1000);
+    const early = scripts().length;
+    await t.step(6000);
+    const soon = scripts().length;
+    if (how === 'native') return { early, soon };
+    t.now = film();
+    await t.step(1100);
+    const made = [];
+    class Hls { constructor(config) { made.push(config); } on() {} loadSource() {} attachMedia() {} destroy() {} }
+    Hls.Events = { ERROR: 'error', MANIFEST_PARSED: 'parsed' };
+    Hls.ErrorTypes = { MEDIA_ERROR: 'media', NETWORK_ERROR: 'network' };
+    t.win.Hls = Hls;
+    scripts()[0].onload();
+    return { early, soon, playing: scripts().length, start: made.map((c) => c.startPosition) };
+  },
+  // mediaman restarts under a film played from the app and, back, has started it again by itself:
+  // its first poll carries the new play, which the TV plays from its place with nothing pressed.
+  async serverResumes() {
+    const t = handover().run();
+    await t.step(50);
+    await t.keys(OK);
+    await t.step(1050);
+    await t.keys(OK);
+    await t.plays();
+    await t.step(3000);
+    const at = Math.round(t.video.time);
+    const poll = t.answers.poll;
+    t.answers.poll = [502, null];
+    t.video.stuck = true;
+    await t.step(3000);
+    const was = t.s.play;
+    t.s.boot += 'b';
+    t.s.start({ ...was, start_s: at });
+    t.s.play.play_id = 'p' + t.s.n;
+    t.answers.poll = poll;
+    t.video.stuck = false;
+    t.video.calls.length = 0;
+    await t.step(3000);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(600);
+    return {
+      at, asks: t.paths('ask').length, loaded: Boolean(t.video.attrs.src), put: Math.round(t.video.sets[t.video.sets.length - 1]),
+      played: t.video.calls.includes('play'), playing: !t.video.paused, report: t.last('poll').body.report,
+      up: t.up(), asksPress: /restarted|Press OK/.test(t.says()), errors: t.errors,
+    };
+  },
+};
+scenarios.playback = (name, arg) => PLAYBACK[name](arg);
+
+Object.assign(PLAYER, {
+  // Back held down in the player: one Back, its repeats ignored, whether the browser marks them
+  // (`how` 'flag') or not.
+  async backHeld(how) {
+    const t = await inApp();
+    t.answers.ask = { ok: true };
+    const before = t.ov();
+    t.press(BACK);
+    for (let i = 0; i < 8; i += 1) { await t.step(50); t.press(BACK, how === 'flag' ? { repeat: true } : {}); }
+    await t.step(100);
+    return { before, after: t.ov(), asked: t.paths('ask').map((c) => c.body.what), playing: !t.video.paused };
+  },
+  // With the controls away, Left and Right step back and on at once and bring the controls with the
+  // seek's bubble; held, they step a few times a second; once let go, the arrows move the focus again.
+  async arrowsHidden() {
+    const t = await inApp();
+    await t.step(4500);
+    const hidden = t.ov();
+    const from = t.video.time;
+    const focus = t.held();
+    t.press(RIGHT);
+    const first = { step: Math.round(t.video.sets[t.video.sets.length - 1] - from), ov: t.ov(), focus: t.held() };
+    const sets = t.video.sets.length;
+    for (let i = 0; i < 20; i += 1) { await t.step(50); t.press(RIGHT, { repeat: true }); }
+    const held = { steps: t.video.sets.length - sets, focus: t.held() };
+    await t.step(1000);
+    const before = t.video.sets.length;
+    t.press(LEFT);
+    const shown = { seeks: t.video.sets.length - before, focus: t.held() };
+    t.press(LEFT);
+    return { hidden, focus, first, held, shown, back: Math.round(t.video.sets[t.video.sets.length - 1] - t.video.time) };
+  },
+});
+
 module.exports = { tv, ready, film, SCREENS, OK, RIGHT, BACK };
 
 if (require.main === module) {

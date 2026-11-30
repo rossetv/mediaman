@@ -695,6 +695,10 @@
   var endsAt = 0;            // of the countdown
   var tries = 0;             // of a play whose stream ended under it, by itself
   var triedPlay = null;
+  // Plex out of reach is asked again by itself, further apart each time, for about three minutes,
+  // until someone presses a key. Each try that fails is a new play: they are counted till one plays.
+  var RETRY_S = [5, 10, 20, 40, 40, 40];
+  var retries = 0, retryTimer = null, retryStopped = false;
   var lostChange = null;     // the play picked up without the change of tracks a restart lost, and its words, till said
   var UNCHANGED = {          // the words, and the picture before them
     subtitles: ['Subtitles weren’t changed. Try again.', 'subs'],
@@ -709,6 +713,7 @@
     if (!next) {
       if (was) { unload(); dropLettered(); if (mode !== 'conn' && mode !== 'code' && mode !== 'taken') mode = 'idle'; hook('end', was); }
       asked = null;
+      retriesOver();
       return;
     }
     if (mode === 'conn' || mode === 'unpair' || mode === 'taken' || mode === 'code' || mode === 'restarted' || mode === 'resuming') mode = 'idle';
@@ -741,7 +746,27 @@
       tries += 1;
       ask('again', true);
     }
+    if (retrying() && !retryTimer && asked !== next.play_id) retryTimer = setTimeout(retryPlex, RETRY_S[retries] * 1000);
     sayLoud();
+  }
+
+  function retrying() {
+    return Boolean(play) && play.state === 'failed' && play.error === 'unreachable' && !retryStopped &&
+      retries < RETRY_S.length && (!askNote || askNote === WHY.unreachable || askNote === WHY.silent);
+  }
+  function retryPlex() {
+    retryTimer = null;
+    if (!retrying()) return;
+    retries += 1;
+    ask('again', true);
+  }
+  /* A play that plays, or none, ends a run of tries; `stopped`, a key ends it for the play. */
+  function retriesOver(stopped) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+    if (stopped) { retryStopped = true; return; }
+    retries = 0;
+    retryStopped = false;
   }
 
   /* Said once, over the film, while its sound stays unlevelled; none is known till it streams.
@@ -1395,6 +1420,7 @@
   }
   function begun() {
     begunOf = play && play.play_id;
+    retriesOver();
     if (!ready) begunThere = false;
     triesAnew();
     atPlace();
@@ -1749,6 +1775,7 @@
     unplayable_dolby_vision_5: 'Its Dolby Vision picture can’t play on this TV, and Plex can’t convert it.<br>' +
       'Choose ‘Get another copy’ on your phone or laptop to swap in one that plays.',
   };
+  var RETRYING = 'mediaman couldn’t reach Plex. Your place is kept.<br>Trying again by itself.';
   /* What no try can mend: the page offers no Try again for it. */
   var FOR_GOOD = { unplayable: 1, unplayable_dolby_vision_5: 1 };
 
@@ -2151,7 +2178,7 @@
         acts = [['Back', 's'], ['Get another copy', 'g']];
         why = 'Its Dolby Vision picture can’t play on this TV, and Plex can’t convert it.<br>Get another copy deletes this copy and downloads one without Dolby Vision.';
       }
-      return page(middle(title, askNote || why || WHY.tv, acts));
+      return page(middle(title, retrying() ? RETRYING : askNote || why || WHY.tv, acts));
     },
   };
   var FOCUS = { play: 1, pause: 1 };
@@ -2511,6 +2538,10 @@
   function pressed() {
     active = true;
     keyAt = now();
+    if (retryTimer || retries) {
+      retriesOver(true);
+      if (shown === 'err') show();
+    }
     if (codes > 1) codes = 1;
     return lights();
   }
