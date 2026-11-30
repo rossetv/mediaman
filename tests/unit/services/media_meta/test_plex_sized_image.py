@@ -74,7 +74,6 @@ def test_a_sized_picture_is_the_transcoders_copy_fitted_to_the_width() -> None:
     [
         SafeHTTPError(500, "transcoder busy", BASE),
         SafeHTTPError(200, "response body too large: declared 9000000 > cap 8388608", BASE),
-        SafeHTTPError(0, "transport error: ReadTimeout", BASE),
         SafeHTTPError(404, "not found", BASE),
     ],
 )
@@ -90,7 +89,9 @@ def test_the_original_is_served_when_the_transcoder_fails(failure: Exception) ->
     [
         SafeHTTPError(0, "transport error: ConnectionError", BASE),
         SafeHTTPError(0, "transport error: ConnectTimeout", BASE),
+        SafeHTTPError(0, "transport error: ReadTimeout", BASE),
         requests.ConnectionError("refused"),
+        requests.ReadTimeout("timed out"),
     ],
 )
 def test_an_unreachable_plex_is_asked_once_not_for_the_original_too(failure: Exception) -> None:
