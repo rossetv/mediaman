@@ -25,11 +25,13 @@ def test_a_refusal_says_how_long_to_wait_in_the_same_shape():
     assert body == {
         "ok": False,
         "error": "too_many_requests",
-        "message": "That's a lot at once. Wait a minute, then try again.",
+        "message": "That’s a lot at once. Wait a minute, then try again.",
     }
 
 
-def test_a_refusal_over_the_daily_cap_names_the_hours_left():
+def test_a_refusal_over_the_daily_cap_says_it_is_the_days_limit():
     limiter = RateLimiter(max_attempts=10, window_seconds=60, max_per_day=1, key="actor")
 
-    assert "Wait 24 hours, then try again." in _refusal(limiter)[1]["message"]
+    assert _refusal(limiter)[1]["message"] == (
+        "That’s the most for one day. Try again in 24 hours."
+    )
