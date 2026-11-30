@@ -1950,3 +1950,11 @@ def test_a_cast_that_lost_its_stream_as_it_started_again_is_forgotten(
     )
     assert read == [404]
     assert _kept_rows(conn) == 0
+
+
+@pytest.mark.parametrize("body", [{}, {"quality": "auto"}])
+def test_an_automatic_cast_answers_automatic_and_says_what_plays(alice, plex, body):
+    started = _cast(alice, **body)
+
+    assert started["quality"] == "auto"
+    assert started["played_quality"] == "best"
