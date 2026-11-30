@@ -27,6 +27,7 @@ def test_art_too_square_or_too_small_for_a_wide_hero_counts_as_failed() -> None:
         "poster": False,
         "srcset": False,
         "srcsetTiny": True,
+        "srcsetHalf": False,
         "failed": True,
         "earlyPortrait": True,
         "earlyWide": False,
