@@ -285,6 +285,7 @@
       if (quiet) return;
       s.page.node.textContent = '';
       var head = s.page.node.appendChild(node('div', 'tvt-head'));
+      head.appendChild(node('div', 'tvt-kick', s.args.kind ? kickOf(s.args.kind) : '\u00a0'));
       if (s.args.title) nameOf(head, s.args.title);
       var why = got && got.error === 'tmdb_not_configured' ? 'This title cannot be looked up: the film database is not set up.'
         : trouble(status, { gone: 'This title is not here any more.', other: 'This title could not be opened.',
