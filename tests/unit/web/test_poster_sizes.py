@@ -406,6 +406,22 @@ class TestCacheAge:
 
         assert _get(client).headers["cache-control"] == "public, max-age=300"
 
+    @pytest.mark.parametrize(("query", "name"), [("", "12345"), ("&kind=art", "12345:art")])
+    def test_an_old_picture_keeps_its_own_age_when_the_refresh_lands_first(
+        self, client, plex, tmp_path, monkeypatch, query, name
+    ):
+        from mediaman.web.routes import poster as poster_mod
+
+        plex.body = b"old"
+        _get(client, query)
+        _age(_cache_file(tmp_path, name), 31)
+        plex.body = b"new"
+        monkeypatch.setattr(poster_mod._REFRESHES, "submit", lambda run: run())
+
+        r = _get(client, query)
+
+        assert (r.content, r.headers["cache-control"]) == (b"old", "public, max-age=300")
+
     def test_a_poster_cached_over_a_month_ago_is_fetched_again(self, client, plex, tmp_path):
         plex.body = b"old"
         _get(client)

@@ -1061,7 +1061,7 @@ def episodes(monkeypatch):
         root = ET.fromstring(text.format(key=key, section="1"))
         return root, root[0]
 
-    def previous_episode(self, key):
+    def previous_episode(self, key, current=None):
         if state["fails"]:
             raise PlexUnavailable("no")
         return PlexEpisode("100", 3, "Seeds", 2880, None, season_index=1)

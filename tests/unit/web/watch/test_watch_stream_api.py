@@ -37,6 +37,8 @@ from mediaman.web.repository import track_choices
 from mediaman.web.repository.watch_progress import save_progress, unmark_watched
 from mediaman.web.routes.watch import stream_api
 
+_real_get_item = PlexWatch.get_item
+
 PLEX_HOST = "plex-lan.example.test"
 PLEX_URL = f"http://{PLEX_HOST}:32400"
 TOKEN = "tok-Zq81-only-in-tests"
@@ -1590,3 +1592,20 @@ def test_a_browser_that_decodes_dolby_sound_in_the_copys_segments_is_sent_it(
     profile = decision["params"]["X-Plex-Client-Profile-Extra"]
     assert (f"audioCodec={codecs}&" in profile) if codecs else ("audioCodec=aac&" in profile)
     assert ("audio.channels" in profile) is (codecs is None)
+
+def test_a_start_reads_the_title_from_plex_once(alice, plex, monkeypatch):
+    read: list[str] = []
+    node = ET.fromstring(
+        '<Video type="movie" ratingKey="101" librarySectionID="1" title="Film"><Media>'
+        f'<Part id="{PART_ID}">{plex.streams}</Part></Media></Video>'
+    )
+
+    def metadata(self, key, query=""):
+        read.append(key)
+        return ET.fromstring("<MediaContainer librarySectionID='1'/>"), node
+
+    monkeypatch.setattr(PlexWatch, "get_item", _real_get_item)
+    monkeypatch.setattr(PlexWatch, "_metadata", metadata)
+
+    assert _start(alice).status_code == 200
+    assert read == ["101"]

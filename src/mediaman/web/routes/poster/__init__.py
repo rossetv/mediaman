@@ -289,15 +289,19 @@ def _refresh_later(path: Path, refresh: Callable[[], bool | None]) -> None:
 
 
 def _cached_response(
-    path: Path, held: tuple[bytes, os.stat_result], scope: str, request: Request | None
+    path: Path,
+    held: tuple[bytes, os.stat_result],
+    fetched: float | None,
+    scope: str,
+    request: Request | None,
 ) -> Response:
-    """The cached picture *held* read from *path*, or a 304 to a browser that holds it.
+    """The cached picture *held* read from *path*, fetched at *fetched*, or a 304 to a browser
+    that holds it.
 
     Its Last-Modified is the fetch time, which marking it as served leaves alone.
     """
     content, stat = held
     _touch_cache_entry(path, stat)
-    fetched = _fetched_at(path)
     return _picture_response(
         content, _read_sidecar_mime(path), fetched or stat.st_mtime, scope, request, fetched
     )
@@ -347,8 +351,7 @@ def _fresh_response(
     return _picture_response(content, content_type, kept, scope, request, kept)
 
 
-def _is_stale(path: Path) -> bool:
-    fetched = _fetched_at(path)
+def _is_stale(fetched: float | None) -> bool:
     return fetched is None or time.time() - fetched >= _CACHE_REFRESH_SECONDS
 
 
@@ -402,9 +405,11 @@ def _serve_art(
     # The full-screen backdrop keeps the cache name it had before there were two widths.
     name = f"{rating_key}:art" if width == _ART_WIDTH else f"{rating_key}:art:w{width}"
     cached_path = _cache_path(cache_dir, name)
+    # The fetch time is read before the picture, which a refresh replaces before it.
+    fetched = _fetched_at(cached_path)
     held = _read_cached(cached_path)
     if held is not None:
-        if _is_stale(cached_path):
+        if _is_stale(fetched):
 
             def refresh() -> bool | None:
                 try:
@@ -416,7 +421,7 @@ def _serve_art(
                 return art is not None
 
             _refresh_later(cached_path, refresh)
-        return _cached_response(cached_path, held, scope, request)
+        return _cached_response(cached_path, held, fetched, scope, request)
 
     try:
         art = _fetch_art(config, rating_key, width)
@@ -444,12 +449,15 @@ def _serve_poster(
     cached_path = _cache_path(cache_dir, name)
     original = _cache_path(cache_dir, f"{rating_key}:original")
     path = cached_path
+    # The fetch time is read before the picture, which a refresh replaces before it.
+    fetched = _fetched_at(cached_path)
     held = _read_cached(cached_path)
     if held is None:
         path = original
+        fetched = _fetched_at(original)
         held = _read_cached(original)
     if held is not None:
-        if _is_stale(path):
+        if _is_stale(fetched):
 
             def refresh() -> bool | None:
                 poster = _fetch_poster(config, rating_key, width, refresh=True)
@@ -467,7 +475,7 @@ def _serve_poster(
                 return True
 
             _refresh_later(path, refresh)
-        return _cached_response(path, held, scope, request)
+        return _cached_response(path, held, fetched, scope, request)
 
     poster = _fetch_poster(config, rating_key, width)
     if isinstance(poster, Response):

@@ -390,7 +390,7 @@ def previous_of(plex: PlexWatch, item: PlexItem) -> dict[str, Any] | None:
     if item.type != "episode":
         return None
     try:
-        episode = plex.previous_episode(item.rating_key)
+        episode = plex.previous_episode(item.rating_key, item)
     except PlexError:
         return None
     if episode is None:

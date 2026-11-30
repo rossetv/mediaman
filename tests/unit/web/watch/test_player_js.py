@@ -662,7 +662,7 @@ def test_the_lock_screen_shows_the_show_s_poster_and_its_buttons_steer_the_playe
     assert (out["forward"], out["backward"]) == (110, 80)
     # A scrub moves the video once, where it stops; a single place at once.
     assert out["seeks"] == [720, 1500]
-    assert out["opened"] == ["/watch/play/502"]
+    assert out["opened"] == ["/watch/play/502?next=later"]
 
 
 def test_the_lock_screen_s_bar_is_told_the_length_place_and_rate(markup):
@@ -1051,7 +1051,7 @@ def test_the_old_stream_is_saved_and_stopped_before_the_new_one_starts(in_place)
     stop, page, start = in_place["order"]
     assert (stop.endswith("/stop"), page, start) == (
         True,
-        "/watch/play/502",
+        "/watch/play/502?next=later",
         "/api/watch/stream",
     )
     assert in_place["stop"]["position_s"] == 2997
@@ -1093,7 +1093,7 @@ def test_the_next_link_and_the_card_go_on_in_place_once_each(markup, season):
     assert (out["newTabKept"], out["stays"], out["cardLeaves"]) == (True, True, True)
     # The link under the keyboard is the new episode's, and still has the focus.
     assert out["first"] == {
-        "pages": ["/watch/play/502"],
+        "pages": ["/watch/play/502?next=later"],
         "focus": "/watch/play/503",
         "urls": ["/watch/play/502"],
     }
@@ -1157,7 +1157,11 @@ def test_a_next_episode_that_cannot_be_reached_is_said_and_can_be_tried_again(
 
 @pytest.mark.parametrize(
     ("there", "shown"),
-    [("still", "/api/watch/thumb/502"), ("backdrop", "/api/poster/77?kind=art"), ("none", None)],
+    [
+        ("still", "/api/watch/thumb/502?w=1280"),
+        ("backdrop", "/api/poster/77?kind=art"),
+        ("none", None),
+    ],
 )
 def test_the_card_and_the_question_carry_a_picture_of_the_next_episode_where_there_is_one(
     markup, there, shown
@@ -1197,7 +1201,7 @@ def test_a_place_that_could_not_be_saved_at_the_change_over_is_sent_again(markup
     stop = "/api/watch/stream/s1/stop"
     assert out["failed"] == [[stop, 120]]
     # Before the next episode is asked for, and taken, so not sent a third time.
-    assert out["retried"][:2] == [stop, "/watch/play/502"]
+    assert out["retried"][:2] == [stop, "/watch/play/502?next=later"]
     assert (out["body"], out["again"]) == ([stop, 120], 0)
     assert stop not in out["left"]
 
@@ -4101,3 +4105,55 @@ def test_an_undo_the_tv_does_not_take_puts_the_note_back(markup):
         "notes": ["Press Play to carry on from 1:28."],
         "undo": [None],
     }
+
+
+@pytest.fixture(scope="module")
+def pending_next(tmp_path_factory) -> Path:
+    return _markup(tmp_path_factory, {**EPISODE, "next": None, "next_state": "pending"})
+
+
+@pytest.fixture(scope="module")
+def next_alone(tmp_path_factory) -> Path:
+    html = _ENV.get_template("_watch_player_next.html").render(
+        next=EPISODE["next"], next_state="next", show_href=EPISODE["show_href"]
+    )
+    path = tmp_path_factory.mktemp("player") / "next.html"
+    path.write_text(html)
+    return path
+
+
+def test_a_page_that_left_what_follows_pending_asks_for_it_alone_and_offers_it(
+    pending_next, next_alone
+):
+    out = run(pending_next, "next_pending", pages={"/watch/play/1?next=only": next_alone})
+    assert out["asked"][0] == "/watch/play/1?next=only"
+    assert (out["next"], out["waits"], out["card"]) == ("/watch/play/502", False, True)
+
+
+def test_what_follows_dropped_is_asked_again_after_2_s_then_after_8_s(pending_next, next_alone):
+    pages = {"/watch/play/1?next=only": next_alone}
+    out = run(pending_next, "next_pending_drop2", pages=pages)
+    assert out["first"] is False and out["next"] == "/watch/play/502"
+    assert out["asks"] == [2, 3]
+    out = run(pending_next, "next_pending_drop3", pages=pages)
+    assert out["next"] == "/watch/play/502"
+    # Not asked again before the longer wait is out.
+    assert out["asks"] == [3, 3, 4]
+
+
+def test_what_follows_dropped_for_good_is_not_asked_for_ever(pending_next, next_alone):
+    out = run(pending_next, "next_pending_drop4", pages={"/watch/play/1?next=only": next_alone})
+    assert out["next"] is None and out["asks"][1] == out["asks"][2]
+
+
+def test_what_follows_dropped_is_asked_again_when_the_credits_marker_arrives(
+    pending_next, next_alone
+):
+    pages = {"/watch/play/1?next=only": next_alone}
+    out = run(pending_next, "next_pending_drop1", pages=pages)
+    assert out["next"] == "/watch/play/502"
+
+
+def test_what_follows_left_unanswered_is_asked_again_at_the_end(pending_next, next_alone):
+    out = run(pending_next, "next_pending_dropped", pages={"/found": next_alone})
+    assert out == {"before": {"next": False, "card": False}, "card": True}

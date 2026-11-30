@@ -218,7 +218,30 @@ def test_the_next_episode_carries_its_still_and_the_show_s_backdrop_in_its_place
     next_episode = {"href": "/watch/play/502?from=%2Fwatch", "label": "S2 · E5"}
     _, page = _render({**EPISODE, "next": next_episode})
     still = next(a for t, a in page.elements if t == "img" and "data-still" in a and "src" in a)
-    assert still["src"] == "/api/watch/thumb/502"
+    # As wide as a backdrop: the card is drawn up to 440 px wide.
+    assert still["src"] == "/api/watch/thumb/502?w=1280"
     assert still["data-fallback"] == "/api/poster/77?kind=art"
     # Nothing of it shows until it is there.
     assert "hidden" in still
+
+
+def test_a_next_episode_still_to_come_keeps_its_place_and_offers_nothing():
+    _, page = _render({**LAST_EPISODE, "next_state": "pending"})
+    slot = [a for _, a in page.elements if "data-next-wait" in a]
+    assert [(a["class"], a["aria-hidden"]) for a in slot] == [("player-btn", "true")]
+    assert not any("Next episode" in c for c in page.controls())
+    assert not any("data-upnext" in a for _, a in page.elements)
+
+
+def test_what_follows_asked_for_alone_carries_what_the_player_fills_in():
+    html = _ENV.get_template("_watch_player_next.html").render(
+        next=EPISODE["next"], next_state="next", show_href=EPISODE["show_href"]
+    )
+    page = _Page()
+    page.feed(html)
+    root = page.player()
+    assert (json.loads(root["data-next"]), root["data-next-state"]) == (EPISODE["next"], "next")
+    slots = [a["data-slot"] for _, a in page.elements if "data-slot" in a]
+    assert slots == ["next", "upnext"]
+    assert any("Next episode: S2 · E5" in c for c in page.controls())
+    assert any("data-upnext" in a for _, a in page.elements)
