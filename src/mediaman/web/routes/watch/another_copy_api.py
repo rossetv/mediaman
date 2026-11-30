@@ -37,6 +37,7 @@ from mediaman.services.downloads import requested
 from mediaman.services.media_meta.plex_watch import PlexError, PlexItem, PlexItemNotFound
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.middleware import get_current_user
+from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import rate_limited, respond_err, respond_ok
 from mediaman.web.routes.search.download import _check_rate_limits
 from mediaman.web.routes.watch.languages_api import (
@@ -552,7 +553,7 @@ def get_another_copy(
     if limited is not None:
         return limited
     if not _SEARCH_LIMITER.check(username):
-        return rate_limited()
+        return rate_limited(refusal(_SEARCH_LIMITER, username))
     if not _valid_key(rating_key):
         return respond_err("not_found", status=404)
     conn = get_db()

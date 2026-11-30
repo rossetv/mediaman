@@ -132,6 +132,7 @@ function load(opts) {
   const here = () => new URL(tab.entries[tab.index].url, 'http://mm');
   const listeners = {};
   const fire = (type, e) => (listeners[type] || []).slice().forEach((fn) => fn(e || { type }));
+  p.fire = fire;
   const go = (by) => {
     const to = tab.index + by;
     if (to < 0 || to >= tab.entries.length || !by) return;
@@ -378,6 +379,53 @@ const scenarios = {
     p.click(p.q('#elsewhere'));
     await p.step(400);
     return { log: p.log, at: p.at(), open: p.open() };
+  },
+  // The head's count wrapped on a narrow screen: no dot is left at a line's end.
+  async countWraps() {
+    const p = load({
+      url: '/?dl=1',
+      all: [all([dl('Brightwater', { progress: 100 }), dl('Ember Coast', { progress: 40 }), dl('Quiet Engines', { state: 'searching' })])],
+    });
+    await p.step(100);
+    const count = p.q('#watch-dl .dlg__count');
+    const parts = count.children;
+    // The third of the words is on the next line.
+    parts.forEach((n, i) => { n.getBoundingClientRect = () => ({ top: i >= 4 ? 20 : 0, bottom: i >= 4 ? 40 : 20, left: 0, right: 0, width: 0, height: 20 }); });
+    p.fire('resize');
+    // Only the dot goes: the spaces round it stay to be read.
+    const dots = parts.filter((n) => n.classList.contains('dlg__sep')).map((n) => {
+      const dot = n.querySelector('.dlg__dot');
+      return [n.style.visibility || '', dot ? dot.style.visibility || '' : 'no dot'];
+    });
+    return { text: p.text(count), seps: dots };
+  },
+  // A card's line wrapped, its sizes ending the first: no dot is left at that line's end.
+  async footWraps() {
+    const p = load({
+      url: '/?dl=1',
+      all: [all([dl('Brightwater', { progress: 100, size_done: '11.7 GB', size_total: '11.7 GB', episode_summary: '1 episode importing' })])],
+    });
+    await p.step(100);
+    const say = p.card('Brightwater').querySelector('.dwx__say');
+    const sep = say.querySelector('.dlg__sep');
+    const keep = say.querySelector('.dwx__keep');
+    keep.getBoundingClientRect = () => ({ top: 20, bottom: 40, left: 0, right: 0, width: 0, height: 20 });
+    p.fire('resize');
+    const dot = sep && sep.querySelector('.dlg__dot');
+    return { text: p.text(say), kept: p.text(keep), sep: sep && [sep.style.visibility || '', dot ? dot.style.visibility : 'no dot'] };
+  },
+  async allIn() {
+    const p = load({
+      url: '/?dl=1',
+      all: [all([
+        dl('Brightwater', { progress: 100, minutes_left: 0, size_done: '11.7 GB', size_total: '11.7 GB' }),
+        dl('Ember Coast', { progress: 89, minutes_left: 0, size_done: '10.4 GB', size_total: '11.7 GB' }),
+      ])],
+    });
+    await p.step(100);
+    const order = [];
+    p.q('#watch-dl .dlg__grid').children.forEach((n) => (n.classList.contains('grid-group') ? order.push([p.text(n)]) : order[order.length - 1].push(p.text(n.querySelector('.dw__title')))));
+    return { order, count: p.text(p.q('.dlg__count')), line: p.text(p.card('Brightwater').querySelector('.dw__line')) };
   },
   async groups() {
     const why = 'Import failed, path does not exist';
@@ -718,7 +766,7 @@ const scenarios = {
   },
   async packEpisode() {
     const ep = (label, over) => ({ label, title: 'Weir', state: 'downloading', progress: 30, is_pack_episode: false, ...over });
-    const p = load({ url: '/?dl=1', all: [all([dl('Brightwater', { media_type: 'series', has_pack: true, episodes: [ep('S01E01', { is_pack_episode: true }), ep('S01E02'), ep('S01E03', { state: 'almost_ready', progress: 100 })] })])] });
+    const p = load({ url: '/?dl=1', all: [all([dl('Brightwater', { media_type: 'series', has_pack: true, episodes: [ep('S01E01', { is_pack_episode: true }), ep('S01E02'), ep('S01E03', { state: 'almost_ready', progress: 100 }), ep('S01E04', { progress: 100 })] })])] });
     await p.step(100);
     const c = p.card('Brightwater');
     return { words: c.querySelectorAll('.dwx__ep-s').map((n) => p.text(n)), pack: c.querySelectorAll('.dwx__ep').map((n) => n.classList.contains('is-pack')),

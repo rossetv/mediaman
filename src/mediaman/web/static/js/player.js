@@ -141,6 +141,9 @@
   var SLOW_NOTICE_MS = 8000;
   /* A start that has brought nothing of the video for this long is said to take too long. */
   var START_SLOW_MS = 30000;
+  /* Segments the server fails in a row before a start gives up on its stream, where hls.js would
+     try each for half a minute. */
+  var FAILS_IN_ROW = 3;
   /* A title that starts sooner than this shows neither its name nor a spinner. */
   var INTRO_AFTER_MS = 300;
   /* The longest a busy server may ask for before it is asked again. */
@@ -401,6 +404,7 @@
   var startedAt = null;      // when the stream that has not played yet was asked for
   var waitingSince = null;   // when the picture began to wait
   var bytesAt = -Infinity;   // when a segment last brought any
+  var failsInRow = 0;        // segments of the stream the server failed since one last came
   var switching = false;     // the next episode's page is on its way
   var swapping = false;      // the old stream is torn down; its pause event is not the person's
   var dragging = false;
@@ -1323,9 +1327,10 @@
   var slowTimer = null;
   function watchStart() {
     var gen = generation;
+    var from = Date.now();
     clearTimeout(slowTimer);
     slowTimer = setTimeout(function check() {
-      if (gen !== generation || away || startedAt === null || bytesAt >= startedAt || shown(els.message)) return;
+      if (gen !== generation || away || startedAt === null || bytesAt >= from || shown(els.message)) return;
       if (lost || noneSince !== null) { slowTimer = setTimeout(check, SLOW_NOTICE_MS); return; }
       showMessage(MSG_START_SLOW, startAgain);
     }, START_SLOW_MS);
@@ -1460,7 +1465,8 @@
     if (lost) endHungStart();
     endLost();
     noneSince = null;
-    startedAt = Date.now();
+    // One started again before the last played goes on under the same words.
+    if (startedAt === null) startedAt = Date.now();
     watchStart();
     dropAim();
     starting = true;
@@ -1703,6 +1709,7 @@
       },
     });
     hls = h;
+    failsInRow = 0;
     var waits = true;        // for the playlist
     watchSlow(function () { return waits && h === hls; }, function () { loseLoads(h, 'manifest'); });
     h.on(Hls.Events.MEDIA_ATTACHING, function () { offerTv(h); });
@@ -1719,6 +1726,7 @@
     });
     h.on(Hls.Events.FRAG_LOADED, function () {
       if (h !== hls) return;
+      failsInRow = 0;
       bytesAt = Date.now();
       taken();
       reached();
@@ -1907,6 +1915,12 @@
       });
       return;
     }
+    if (status >= 500 && data.details === Hls.ErrorDetails.FRAG_LOAD_ERROR && !streamPlayed && !data.fatal &&
+        ++failsInRow >= FAILS_IN_ROW) {
+      h.stopLoad();
+      fatalError(data);
+      return;
+    }
     if (data.fatal) fatalError(data);
   }
 
@@ -2050,6 +2064,9 @@
   var ownPlay = false;       // the play event to come is the page's own
   var waitsForPress = false; // the browser would not start it: it waits for a press of Play
   var pressNote = null;      // the note that says so, while it shows
+  var pressUndo = null;      // after a stop from the remote, what its Undo does, while the note offers it
+  var UNDO_MS = 8000;        // as long as the remote offers its own Undo
+  var undoTimer = null;
   var UNTIL_PRESSED = 2147483647; // the longest a timer waits: the note goes with the play
   /* Over the picture while it waits, where a thumb finds it on a phone as well. */
   var startBtn = document.createElement('button');
@@ -2079,9 +2096,10 @@
     waitsForPress = true;
     showWait();
   }
-  /* A card stands alone while it shows; one that goes by itself gives the ask for a press back. */
+  /* A card stands alone while it shows; one that goes by itself gives the ask for a press back.
+     While it plays elsewhere there is nothing here to press Play for. */
   function showWait() {
-    if (!waitsForPress || shown(els.message)) return;
+    if (!waitsForPress || shown(els.message) || isAway()) return;
     startBtn.hidden = false;
     sayPress();
   }
@@ -2090,17 +2108,55 @@
     startBtn.hidden = true;
     if (pressNote) window.UIFeedback.dismiss(pressNote);
     pressNote = null;
+    pressUndo = null;
+    clearTimeout(undoTimer);
   }
   /* Where it would carry on from, said again as that moves; a note gone meanwhile comes back. */
   function sayPress() {
-    if (!waitsForPress || shown(els.message) || !window.UIFeedback) return;
+    if (!waitsForPress || shown(els.message) || isAway() || !window.UIFeedback) return;
     var at = position();
     var text = at >= 1 ? 'Press Play to carry on from ' + fmt(at) + '.' : 'Press Play to start.';
     if (pressNote && pressNote.isConnected && !pressNote.classList.contains('is-leaving')) {
-      if (pressNote.textContent !== text) pressNote.textContent = text;
+      var words = (pressNote.querySelector && pressNote.querySelector('.ui-toast__msg')) || pressNote;
+      if (words.textContent !== text) words.textContent = text;
       return;
     }
-    pressNote = window.UIFeedback.toast(text, { variant: 'info', duration: UNTIL_PRESSED, stay: true });
+    var opts = { variant: 'info', duration: UNTIL_PRESSED, stay: true };
+    if (pressUndo) {
+      opts.action = { label: 'Undo', onClick: undoStop };
+      clearTimeout(undoTimer);
+      undoTimer = setTimeout(endUndo, UNDO_MS);
+    }
+    pressNote = window.UIFeedback.toast(text, opts);
+  }
+  /* The TV just stopped from the remote plays it again from its place, and the page follows it
+     there; one that did not take it is said by the remote, and the note comes back. */
+  function undoStop() {
+    var back = pressUndo;
+    pressUndo = null;
+    pressNote = null;
+    clearTimeout(undoTimer);
+    Promise.resolve(back && back()).then(function (tv) {
+      if (tv && tv.play && isThis(tv.play)) {
+        if (!away) followTv(tv);
+      } else {
+        sayPress();
+      }
+    });
+  }
+  /* Its time over, the note offers it no more: its button goes, and the note stays where it is. */
+  function endUndo() {
+    if (!pressUndo) return;
+    pressUndo = null;
+    var undo = pressNote && pressNote.isConnected && pressNote.querySelector('.ui-toast__action');
+    if (!undo) {
+      sayPress();
+      return;
+    }
+    if (pressNote.contains(document.activeElement)) els.play.focus({ preventScroll: true });
+    undo.remove();
+    // Nor is it the newest Undo, which Ctrl+Z presses.
+    pressNote.classList.remove('ui-toast--action', 'ui-toast--undo');
   }
   onVideo('seeked', sayPress);
   onVideo('play', function () {
@@ -4548,6 +4604,7 @@
     setLoading(false);
     render();
     showPlayState();
+    showWait();
   }
 
   function bringHere() {
@@ -4600,11 +4657,25 @@
   }
 
   function stoppedAt(at) {
+    // The ask for a press says where it carries on from; else a remote that stopped it says so.
+    var said = waitsForPress || remoteStopped;
+    remoteStopped = false;
     pendingStart = at;
     restHere();
     els.play.focus();
-    toast(at || anew === null ? 'Stopped. Your place is saved at ' + fmt(at) + '.' : 'Stopped.');
+    if (!said) toast(at || anew === null ? 'Stopped. Your place is saved at ' + fmt(at) + '.' : 'Stopped.');
   }
+
+  /* The remote on this page stopped the TV: it is looked at now, not at its next turn. The remote
+     says so itself, unless this page asks for a press (true), which says where it carries on from. */
+  var remoteStopped = false;
+  MM.tvStopped = function (id, back) {
+    if (!onTv() || String(away.tv.id) !== String(id)) return false;
+    remoteStopped = true;
+    pressUndo = waitsForPress ? back : null;
+    lookAtTv();
+    return waitsForPress;
+  };
 
   /* A paused TV asks for nothing, and what nothing asks for is ended: the place once more, and
      nothing played since, counts as use and as no save. */
@@ -4785,6 +4856,7 @@
 
   function showAway() {
     var on = isAway();
+    if (on) hideWait();
     var plays = !!away && !!away.play;
     var silent = plays && video.canVolume === false;
     root.classList.toggle('is-on-tv', onTv() || !!goneFrom && !opening());
@@ -5428,6 +5500,7 @@
   }
 
   function followTv(tv) {
+    remoteStopped = false;
     away = { tv: tv };
     if (tv.play && tv.play.position_s) pendingStart = tv.play.position_s;
     swapping = false;

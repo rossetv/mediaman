@@ -13,7 +13,7 @@ from mediaman.services.arr.build import build_radarr_from_db, build_sonarr_from_
 from mediaman.services.arr.state import (
     build_radarr_cache,
     build_sonarr_cache,
-    compute_download_state,
+    download_state,
 )
 from mediaman.services.infra import SafeHTTPError
 
@@ -31,7 +31,7 @@ def _annotate_rec_download_states(
     secret_key: str,
 ) -> None:
     """Annotate recommendation items in place with their Arr download state (in_library,
-    partial, downloading or queued) from the Radarr and Sonarr caches; items without
+    partial, downloading, needs_attention or queued) from the Radarr and Sonarr caches; items without
     tmdb_id are skipped.
     """
     radarr_client = build_radarr_from_db(conn, secret_key)
@@ -56,10 +56,6 @@ def _annotate_rec_download_states(
         tmdb_id = item.get("tmdb_id")
         if not tmdb_id:
             continue
-        state = compute_download_state(
-            item.get("media_type") or "movie",
-            tmdb_id,
-            caches,
-        )
+        state, _pct = download_state(item.get("media_type") or "movie", tmdb_id, caches)
         if state is not None:
             item["download_state"] = state

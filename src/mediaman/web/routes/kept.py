@@ -26,6 +26,7 @@ from mediaman.services.scheduled_actions import format_expiry, parse_execute_at
 from mediaman.services.scheduled_actions.days_left import days_left
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.middleware import get_current_admin, resolve_admin_page_session
+from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.models import ACTION_PROTECTED_FOREVER
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.kept import (
@@ -134,7 +135,7 @@ def api_unprotect(
     if not _UNPROTECT_LIMITER.check(username):
         logger.warning("media.unprotect_throttled user=%s", _sanitise_log_field(username))
         return respond_err(
-            "too_many_requests", status=429, message="Too many unprotect operations -- slow down"
+            "too_many_requests", status=429, message=refusal(_UNPROTECT_LIMITER, username)
         )
 
     conn = get_db()

@@ -22,6 +22,7 @@ from mediaman.services.arr._types import RadarrMovie, SonarrSeries
 from mediaman.services.arr.state import (
     ACTION_DOWNLOADING,
     ACTION_IN_LIBRARY,
+    ACTION_NEEDS_ATTENTION,
     ACTION_PARTIAL,
     ACTION_QUEUED,
     season_on_disk,
@@ -218,7 +219,7 @@ class _Row:
             state = self._season_state(entry, request.season, state)
         if state in (ACTION_IN_LIBRARY, ACTION_PARTIAL):
             return ("arriving" if self._just_came(request, entry) else None), None
-        if state == ACTION_DOWNLOADING:
+        if state in (ACTION_DOWNLOADING, ACTION_NEEDS_ATTENTION):
             return "downloading", None
         if state != ACTION_QUEUED:
             return None, None
@@ -252,7 +253,7 @@ class _Row:
             return None
         if season_on_disk(season):
             return ACTION_IN_LIBRARY
-        if state == ACTION_DOWNLOADING:
+        if state in (ACTION_DOWNLOADING, ACTION_NEEDS_ATTENTION):
             return state
         return ACTION_QUEUED if season.get("monitored") and entry.get("monitored", True) else None
 
