@@ -151,6 +151,23 @@ const SCENARIOS = {
     await t.step(200 * 1000);
     return { was, now: films().style.transform, homes: t.homes(), errors: t.errors };
   },
+  // A card a pointer lies on, in a row it did not page, stays under it as Home is read again.
+  async hovered() {
+    const t = await opened();
+    await t.go(DOWN, DOWN);
+    const films = () => t.find('.tvr-trk')[2];
+    const target = films().children[3];
+    t.hover(t.appDoc.body, 900, 300);
+    t.hover(target, 600, 400);
+    await t.step(50);
+    const was = films().style.transform;
+    const focus = t.focused();
+    const next = HOME();
+    next.rows[2].items.push(card('f13'));
+    t.answers['app/home'] = next;
+    await t.step(200 * 1000);
+    return { was, now: films().style.transform, focus, focused: t.focused(), homes: t.homes(), errors: t.errors };
+  },
   // A Home that came up empty is read again too, and shows the rows that have come since.
   async fromEmpty() {
     const t = await opened({ answer: { hero: null, rows: [] } });

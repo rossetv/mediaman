@@ -189,6 +189,7 @@
   function focused(state, item, at, how) {
     state.at = at;
     state.awake = true;
+    state.pointed = how === 'pointer';
     if (how !== 'pointer') { state.look = -1; slide(state, at); }
     live(state);
     more(state);
@@ -271,8 +272,8 @@
       // Put in its new place at once: the cards came or went under it, nobody moved it.
       var look = state.track.style;
       look.webkitTransition = look.transition = 'none';
-      // A row a pointer paged stays on the cards it was paged to.
-      if (state.look < 0) slide(state, state.at);
+      // A row a pointer paged, or lies on, stays on the cards it was paged to.
+      if (state.look < 0 && !state.pointed) slide(state, state.at);
       else state.pager.shift(state.pager.x + shifted * size);
       // Read, so that the browser takes the move in before its transition is back.
       void state.track.offsetWidth;

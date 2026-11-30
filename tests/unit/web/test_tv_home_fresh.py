@@ -73,6 +73,13 @@ def test_a_row_paged_by_a_pointer_stays_paged_as_home_is_read_again() -> None:
     assert out["errors"] == []
 
 
+def test_a_card_a_pointer_lies_on_stays_under_it_as_home_is_read_again() -> None:
+    out = _run("hovered")
+    assert out["homes"] == 2 and out["errors"] == []
+    assert out["focus"] == "f4" and out["focused"] == "f4"
+    assert out["now"] == out["was"]
+
+
 def test_a_home_that_came_up_empty_shows_the_rows_that_come_later() -> None:
     out = _run("fromEmpty")
     assert out["said"] == ["Nothing to watch yet"]
