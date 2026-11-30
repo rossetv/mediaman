@@ -9,8 +9,8 @@ shape.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
-from typing import Any, cast
+from collections.abc import Sequence
+from typing import cast
 
 from mediaman.services.arr import _library_hold
 from mediaman.services.arr._transport import ArrUpstreamError
@@ -167,18 +167,11 @@ class _RadarrMixin:
     def add_movie_tag(self, movie_id: int, tag_id: int) -> None:
         """Add a tag to a movie, leaving all else on it as it is; one it has is no change."""
         self._require_movie("add_movie_tag")  # type: ignore[attr-defined]
-
-        def apply(movie: Mapping[str, Any]) -> None:
-            tagged = cast(dict[str, Any], movie)
-            tagged["tags"] = [*tagged.get("tags", []), tag_id]
-
-        self._unmonitor_with_retry(  # type: ignore[attr-defined]
-            fetch_entity=lambda: self.get_movie_by_id(movie_id),
+        self._add_tag(  # type: ignore[attr-defined]
+            read=lambda: self.get_movie_by_id(movie_id),
             put_url=f"/api/v3/movie/{movie_id}",
-            is_already_unmonitored=lambda movie: tag_id in (movie.get("tags") or []),
-            apply_unmonitor=apply,
-            log_prefix="radarr.add_movie_tag",
-            log_id=f"movie_id={movie_id}",
+            tag_id=tag_id,
+            what=f"Radarr movie {movie_id}",
         )
 
     def refuse_terms_for_movie_tag(self, tag_id: int, terms: Sequence[str]) -> None:
