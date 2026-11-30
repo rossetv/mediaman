@@ -8,6 +8,7 @@ from pathlib import Path
 import jinja2
 
 from mediaman.crypto import sign_tmdb_image_url
+from tests.unit.web._css import px, style
 
 WEB = Path(__file__).resolve().parents[3] / "src/mediaman/web"
 _ENV = jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
@@ -82,8 +83,20 @@ def test_a_hero_with_no_picture_keeps_no_room_for_one_on_a_phone() -> None:
     phone = re.search(r"@media \(max-width: 699\.98px\) \{(.*?)\n\}", _css("_share.css"), re.S)
 
     assert phone and re.search(
-        r"\.share-hero:not\(:has\(> img:not\(\[data-broken\]\)\)\) \{ --top: 104px", phone[1]
+        r"\.share-hero:not\(:has\(> img:not\(\[data-broken\]\)\)\) \{ --top: 176px", phone[1]
     )
+
+
+def test_a_hero_with_no_picture_shows_its_glyph_above_the_title_on_a_phone() -> None:
+    glyph = style(".share-page .share-hero > .watch-banner__blank::before", "_share.css", "(max-width: 699.98px)")
+    # The banner's own rule drops the glyph under 600 wide; this one, more specific, keeps it.
+    assert glyph["content"] == '""'
+    assert glyph["left"] == "50%"
+    # In the room --top keeps above the title, below the bar.
+    assert px(glyph["top"]) >= 64
+    assert px(glyph["top"]) + px(glyph["width"]) <= 176
+    tint = style(".share-page .share-hero > .watch-banner__blank", "_share.css", "(max-width: 699.98px)")
+    assert "var(--tint)" in tint["background"]
 
 
 def test_the_backdrop_waits_to_be_known_for_a_wide_picture_before_it_shows() -> None:
