@@ -372,7 +372,7 @@
     needs_attention: 'Needs attention', in_library: 'Arriving soon', partial: 'Partly downloaded',
     finding_copy: 'Looking for a copy', asked: 'Asked for', importing: 'Importing', wanted: 'Wanted',
   };
-  var COMING = { downloading: 1, queued: 1, needs_attention: 1, finding_copy: 1, asked: 1 };
+  var COMING = { downloading: 1, queued: 1, needs_attention: 1, finding_copy: 1, asked: 1, searching: 1, importing: 1, wanted: 1 };
   function stateOf(dl) {
     var said = STATES[dl.state] || 'On its way';
     if (dl.state !== 'downloading' || typeof dl.pct !== 'number') return said;

@@ -229,6 +229,36 @@ def _strip_held(request: Request) -> Held:
     return held
 
 
+def _strip_seasons(request: Request) -> dict[str, tuple[str, tuple[int, ...]]]:
+    """The seasons the downloads strip holds of each show, with the state it says of it."""
+    try:
+        answer = downloads_strip.current(get_db(), request.app.state.config.secret_key)
+    except strip.Unavailable:
+        return {}
+    held: dict[str, tuple[str, tuple[int, ...]]] = {}
+    for item in answer.strip.items:
+        if item.seasons:
+            for ref in (f"tmdb-tv-{item.tmdb_id}" if item.tmdb_id else "", item.ref):
+                if ref:
+                    held[ref] = (item.state, item.seasons)
+    return held
+
+
+def _seasons_said(
+    body: dict[str, Any], ref: str, held: dict[str, tuple[str, tuple[int, ...]]]
+) -> None:
+    """Each season of a show said as the strip says it where it holds that season, and a season
+    Sonarr only wants as "wanted", never "queued"."""
+    found = next((held[r] for r in (body.get("tmdb_ref"), ref) if r in held), None)
+    for season in [*(body.get("seasons") or []), *(body.get("more_seasons") or [])]:
+        if not isinstance(season, dict):
+            continue
+        if found and season.get("number") in found[1]:
+            season["status"] = _coming(found[0], None) or season.get("status")
+        elif season.get("status") == "queued":
+            season["status"] = "wanted"
+
+
 def _held_as(
     state: object, done: object, refs: tuple[object, ...], held: Held
 ) -> tuple[object, object]:
@@ -505,6 +535,9 @@ def app_title(request: Request, ref: str, viewer: _ReadsViewer) -> Response:
         if state == "ready":
             state = "in_library"
         extra["download"] = {**download, "state": _coming(state, done) or state, "pct": done}
+    if body.get("kind") == "show":
+        _seasons_said(body, ref, _strip_seasons(request))
+        extra["seasons"], extra["more_seasons"] = body.get("seasons"), body.get("more_seasons")
     return _relay(request, viewer, answer, **extra)
 
 

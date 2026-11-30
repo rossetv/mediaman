@@ -166,3 +166,28 @@ def test_a_title_page_says_what_homes_downloads_row_says_of_it(
     )
     got = tv.get(f"app/title/tmdb-movie-{tmdb_id}").json()["download"]
     assert (got["state"], got["pct"]) == said
+
+
+def test_a_shows_seasons_are_said_as_the_downloads_row_says_them(tv, home, monkeypatch):
+    monkeypatch.setattr(
+        tv_app,
+        "_strip_seasons",
+        lambda request: {"tmdb-tv-7": ("downloading", (2,))},
+        raising=False,
+    )
+    seasons = [{"number": n, "status": "queued"} for n in (1, 2, 3)]
+    monkeypatch.setattr(
+        tv_app,
+        "api_watch_title",
+        lambda ref, request, username: respond_ok(
+            {
+                "kind": "show",
+                "tmdb_ref": "tmdb-tv-7",
+                "seasons": seasons[:2],
+                "more_seasons": [*seasons[2:], {"number": 4, "status": "not_asked"}],
+            }
+        ),
+    )
+    got = tv.get("app/title/tmdb-tv-7").json()
+    said = [s["status"] for s in [*got["seasons"], *got["more_seasons"]]]
+    assert said == ["wanted", "downloading", "wanted", "not_asked"]
