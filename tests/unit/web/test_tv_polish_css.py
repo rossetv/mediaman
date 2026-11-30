@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.unit.web._css import px, style
+from tests.unit.web._css import px, rules, style
 
 MIN_READABLE = 24
 SAFE_MARGIN = 96
@@ -106,15 +106,28 @@ def test_an_arrow_stands_on_a_fade_that_a_pointer_reaches_through() -> None:
         assert px(fade["width"]) > SAFE_MARGIN + disc
 
 
-def test_a_cast_face_starts_where_the_cast_heading_starts() -> None:
-    """A face's card is as wide as its circle, so the circle sits at the row's edge, under the
-    heading's first letter."""
+@pytest.mark.parametrize("words", [".tvt-cap", ".tvt-sub"])
+def test_a_cast_cards_words_start_where_the_cast_heading_starts(words: str) -> None:
+    """A face's card is as wide as the words under it, so that no card's words run out past the
+    safe margin, and the first card's start under the heading's first letter."""
     heading = style(".tvt-h", "tv-title.css")
     strip = style(".tvt-strip", "tv-title.css")
     assert px(heading["padding"].split()[1]) == px(strip["padding"].split()[1])
+    margins = [
+        decls[side]
+        for _, selectors, decls in rules("tv-title.css")
+        if any("is-face" in sel and sel.endswith(words) for sel in selectors)
+        for side in ("margin-left", "margin-right")
+        if side in decls
+    ]
+    assert all(m in ("0", "0px") for m in margins), margins
+
+
+def test_a_cast_face_sits_in_the_middle_of_its_card() -> None:
     card = style(".tvt-card.is-face", "tv-title.css")
     circle = style(".tvt-card.is-face .tvt-pic", "tv-title.css")
-    assert px(card["width"]) == px(circle["width"])
+    assert px(card["width"]) > px(circle["width"])
+    assert circle["margin"] in ("0 auto", "0px auto")
 
 
 def test_a_long_name_on_whos_watching_ends_in_an_ellipsis() -> None:
@@ -122,13 +135,3 @@ def test_a_long_name_on_whos_watching_ends_in_an_ellipsis() -> None:
     assert name["display"] == "-webkit-box"
     assert name["-webkit-line-clamp"] == "2"
     assert name["overflow"] == "hidden"
-
-
-@pytest.mark.parametrize("words", [".tvt-cap", ".tvt-sub"])
-def test_the_words_under_the_first_cast_face_stay_inside_the_safe_margin(words: str) -> None:
-    """The words under a face run wider than its circle; the first face's circle starts at the
-    margin, so its words may not run out to the left of it."""
-    first: dict[str, str] = {}
-    for selector in (f".tvt-card.is-face {words}", f".tvt-card.is-face:first-child {words}"):
-        first.update(style(selector, "tv-title.css"))
-    assert first["margin-left"] == "0" or px(first["margin-left"]) >= 0

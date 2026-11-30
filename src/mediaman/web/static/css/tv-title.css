@@ -85,11 +85,12 @@
 .tva .tvt-card { position: relative; display: inline-block; vertical-align: top; width: 236px; margin-right: 26px; padding: 0; text-align: left;
   background: none; white-space: normal; }
 .tvt-card.is-wide { width: 420px; }
-/* As wide as its circle, so that the circle sits at the row's edge; the words under it run wider. */
-.tvt-card.is-face { width: 140px; margin-right: 66px; text-align: center; }
+/* As wide as the words under its circle, so that the first card's words start under the heading's
+   first letter and no card's run into the safe margin. */
+.tvt-card.is-face { width: 180px; margin-right: 26px; text-align: center; }
 .tvt-pic { position: relative; display: block; width: 236px; height: 354px; overflow: hidden; border-radius: 14px; background: #1c1f26; }
 .tvt-card.is-wide .tvt-pic { width: 420px; height: 236px; }
-.tvt-card.is-face .tvt-pic { width: 140px; height: 140px; border-radius: 50%; background: #2a3448; background: linear-gradient(145deg, #3a4a63, #1a2233); }
+.tvt-card.is-face .tvt-pic { width: 140px; height: 140px; margin: 0 auto; border-radius: 50%; background: #2a3448; background: linear-gradient(145deg, #3a4a63, #1a2233); }
 .tvt-pic img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0;
   -webkit-transition: opacity .25s cubic-bezier(.2, .8, .2, 1); transition: opacity .25s cubic-bezier(.2, .8, .2, 1); }
 .tvt-pic.is-in img { opacity: 1; }
@@ -103,9 +104,6 @@
 .tvt-cap { display: block; margin-top: 14px; font-size: 25px; font-weight: 600; line-height: 1.25; color: rgba(255, 255, 255, .86);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tvt-sub { display: block; font-size: 24px; color: rgba(255, 255, 255, .74); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tvt-card.is-face .tvt-cap, .tvt-card.is-face .tvt-sub { margin-left: -20px; margin-right: -20px; }
-/* The first face's circle starts at the safe margin, so its words keep to the circle's width. */
-.tvt-card.is-face:first-child .tvt-cap, .tvt-card.is-face:first-child .tvt-sub { margin-left: 0; margin-right: 0; }
 .tvt-card.is-face .tvt-cap { margin-top: 10px; white-space: normal; max-height: 62px; }
 /* With no picture, the words standing in its place are not said again under it. */
 .tvt-pic.is-none ~ .is-same { visibility: hidden; }
