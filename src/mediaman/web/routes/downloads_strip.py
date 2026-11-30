@@ -28,6 +28,7 @@ from mediaman.web.auth.password_hash import get_user_role
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.seen_titles import person_marks
 from mediaman.web.responses import respond_err, respond_ok
+from mediaman.web.routes.poster.fetch import POSTER_WIDTHS, snap_width
 from mediaman.web.routes.poster.title_art import title_art
 from mediaman.web.routes.watch.card_marks import card_marks, marked, scored
 
@@ -239,14 +240,25 @@ def in_library(
     return read is not None and read >= done
 
 
+_DRAWN_WIDTH = 36  # CSS px of the strip's poster, its widest drawing
+
+
+def small_poster(url: str) -> str:
+    """*url* asking for the size the strip draws its poster at: the narrowest of TMDB's
+    widths and of the library's that covers it at twice the pixels."""
+    if url.startswith("/api/poster/") and "?" not in url:
+        return f"{url}?w={snap_width(str(_DRAWN_WIDTH * 2), POSTER_WIDTHS, POSTER_WIDTHS[-1])}"
+    return url.replace("/api/watch/img/tmdb/w342/", "/api/watch/img/tmdb/w185/", 1)
+
+
 def _with_title(
     item: StripItem, index: catalog.LibraryIndex, arr: catalog.ArrView, *, shown: bool
 ) -> StripItem:
-    poster = catalog.tmdb_image_url(item.poster_url, "w342") or ""
+    poster = catalog.tmdb_image_url(item.poster_url, "w185") or ""
     kind = "movie" if item.kind == "movie" else "tv"
     if item.tmdb_id is None or not is_tmdb_id(item.tmdb_id):
         poster = poster or _library_poster(index, kind, None, item.title)
-        return replace(item, poster_url=poster)
+        return replace(item, poster_url=small_poster(poster))
     held = held_ref(index, arr, kind, item.tmdb_id, item.title)
     ref = held or f"tmdb-{kind}-{item.tmdb_id}"
     art = _fanart(item, arr)
@@ -267,7 +279,7 @@ def _with_title(
         item,
         ref=ref,
         href=catalog.library_href(held) or title_path(ref, item.title, year=year),
-        poster_url=poster,
+        poster_url=small_poster(poster),
         art_url=art,
         year=year,
         size_bytes=_file_size(item, arr) if item.state == "ready" else None,
