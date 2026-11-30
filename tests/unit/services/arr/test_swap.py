@@ -48,10 +48,21 @@ class FakeRadarr:
         self.done: list[tuple] = []
         # What was in the safety folder while the import ran.
         self.safe_during_import: list[str] = []
+        # The start of the paths on disk, and what Radarr, in a container of its own, calls it.
+        self.seen_as = ("", "")
+
+    def _theirs(self, path: str) -> str:
+        mine, theirs = self.seen_as
+        return theirs + path.removeprefix(mine) if mine else path
 
     def get_movie_by_id(self, movie_id):
-        movie = {"id": movie_id, "path": str(self.folder), "hasFile": self.file is not None}
-        return movie | ({"movieFile": self.file} if self.file else {})
+        movie = {
+            "id": movie_id,
+            "path": self._theirs(str(self.folder)),
+            "hasFile": self.file is not None,
+        }
+        file = self.file and {**self.file, "path": self._theirs(self.file["path"])}
+        return movie | ({"movieFile": file} if file else {})
 
     def find_releases(self, **ids):
         self.done.append(("search", ids))
@@ -139,7 +150,8 @@ def plex(radarr):
 
 
 @pytest.fixture(autouse=True)
-def _services(monkeypatch, radarr, plex):
+def _services(monkeypatch, radarr, plex, tmp_path):
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
     waits = []
 
     def wait(seconds):
@@ -210,16 +222,85 @@ def test_without_room_for_the_copy_nothing_is_imported(conn, radarr):
     assert radarr.old.exists()
 
 
-def test_the_swap_goes_on_with_the_room_check_alone_where_no_hard_link_can_be_made(
-    conn, radarr, monkeypatch
-):
-    def no_link(src, dst):
-        raise OSError(18, "Invalid cross-device link")
+def _no_link(src, dst):
+    raise OSError(18, "Invalid cross-device link")
 
-    monkeypatch.setattr(swap.os, "link", no_link)
+
+def test_the_swap_goes_on_with_the_room_check_alone_where_no_hard_link_can_be_made(
+    conn, radarr, monkeypatch, caplog
+):
+    monkeypatch.setattr(swap.os, "link", _no_link)
 
     assert _swapped(conn).step == "done"
     assert radarr.safe_during_import == []
+    assert "no safety link" in caplog.text and "cross-device" in caplog.text
+
+
+def test_the_safety_link_is_made_by_mediamans_own_path_where_radarr_names_it_another_way(
+    conn, tmp_path, monkeypatch, plex
+):
+    radarr = FakeRadarr(tmp_path / "data" / "movies")
+    # Radarr has the library at /movies; mediaman and Plex have it at <tmp>/data/movies.
+    radarr.seen_as = (str(tmp_path / "data"), "")
+    monkeypatch.setattr(swap, "build_radarr_from_db", lambda conn, secret: radarr)
+    plex.files["401"] = lambda: radarr.old
+
+    assert _swapped(conn).step == "done"
+    assert radarr.safe_during_import == ["radarr-801-Film.2160p.DV.mkv"]
+
+
+def test_no_safety_link_is_made_outside_the_folders_mediaman_may_delete_from(
+    conn, radarr, monkeypatch, tmp_path, caplog
+):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(elsewhere))
+
+    assert _swapped(conn).step == "done"
+    assert radarr.safe_during_import == []
+    assert not (radarr.folder.parent / swap.SAFETY_FOLDER).exists()
+    assert "MEDIAMAN_DELETE_ROOTS" in caplog.text
+
+
+def test_a_title_left_with_no_file_and_no_link_to_put_back_says_so_and_logs_an_error(
+    conn, radarr, monkeypatch, caplog
+):
+    radarr.import_keeps_new = False
+    monkeypatch.setattr(swap.os, "link", _no_link)
+
+    after = _swapped(conn)
+
+    assert after.step == "retry" and "no file now" in after.reason
+    assert "still there" not in after.reason
+    assert any(r.levelname == "ERROR" and "no file now" in r.getMessage() for r in caplog.records)
+
+
+def test_the_old_file_is_not_put_back_outside_the_folders_mediaman_may_delete_from(
+    conn, radarr, monkeypatch, tmp_path
+):
+    radarr.import_keeps_new = False
+    imported = radarr.run_manual_import
+
+    def roots_changed(files, *, import_mode="move"):
+        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path / "elsewhere"))
+        return imported(files, import_mode=import_mode)
+
+    radarr.run_manual_import = roots_changed
+    (tmp_path / "elsewhere").mkdir()
+
+    after = _swapped(conn)
+
+    assert not radarr.old.exists() and "no file now" in after.reason
+    assert os.listdir(radarr.folder.parent / swap.SAFETY_FOLDER) == ["radarr-801-Film.2160p.DV.mkv"]
+
+
+def test_a_title_that_never_had_a_file_is_not_told_its_old_copy_is_there(conn, radarr):
+    radarr.file = None
+    radarr.import_keeps_new = False
+
+    after = _swapped(conn)
+
+    assert after.step == "retry" and "old copy" not in after.reason
 
 
 def test_a_failed_download_leaves_the_old_file_and_is_tried_again_daily(conn, radarr):
