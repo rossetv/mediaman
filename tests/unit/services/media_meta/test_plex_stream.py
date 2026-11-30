@@ -3313,6 +3313,10 @@ def test_an_original_for_a_player_that_decodes_dolby_sound_keeps_its_channels(
     assert f"container={container}&videoCodec=h264,hevc&audioCodec=eac3,ac3,aac" in profile
     assert "audio.channels" not in profile and "audioChannelCount" not in params
     assert params["directStreamAudio"] == "1"
+    assert (
+        "add-limitation(scope=videoCodec&scopeName=hevc&type=upperBound"
+        "&name=video.bitDepth&value=10&replace=true)" in profile.split("+")
+    )
 
 
 def test_an_original_whose_sound_is_levelled_stays_stereo_where_dolby_sound_plays(levelling, plex):
