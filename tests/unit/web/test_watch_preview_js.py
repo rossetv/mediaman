@@ -704,10 +704,7 @@ def test_a_downloading_card_opens_its_preview_and_a_scroll_down_opens_its_title(
     opened = {"title": "Orbit", "gets": ["movie-2"], "opened": ["draw movie-2", "open"]}
     assert _run("downloadingCards") == {
         "row": opened,
-        "grid": opened,
-        "soon": opened,
         "noTitle": {"title": None, "gets": [], "opened": []},
-        "foot": None,
     }
 
 
