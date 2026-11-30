@@ -160,9 +160,11 @@
 
     var own = viewer && viewer.name === play.by;
     var series = play.season !== null && play.season !== undefined;
-    var line = box.appendChild(element('p', 'tk-k', own ?
-      whose(viewer.name) + ' choice, kept for ' + (series ? 'every episode of ' : '') + play.title + '.' :
-      'For this play only.' + (play.by ? ' ' + whose(play.by) + ' choices stay as they are.' : '')));
+    // A quality is kept for the person chosen here, on this TV alone, whoever's play it is.
+    var line = box.appendChild(element('p', 'tk-k', (own ?
+      whose(viewer.name) + ' audio and subtitles, kept for ' + (series ? 'every episode of ' : '') + play.title + '.' :
+      'Audio and subtitles for this play only' + (play.by ? '; ' + whose(play.by) + ' stay as they are.' : '.')) +
+      ' Quality, kept as ' + whose(viewer.name) + ' on this TV.'));
     line.setAttribute('role', 'status');
 
     function anySelected(list) {
