@@ -377,6 +377,21 @@ class TestServerLogs:
                 "//api//TV/device//avatar/7//abc.DEF-123",
                 "GET //api//TV/device//avatar/7//*** HTTP/1.1",
             ),
+            (
+                "GET",
+                "/api/tv/device/art/abc.DEF-123?v=1",
+                "GET /api/tv/device/art/***?v=1 HTTP/1.1",
+            ),
+            (
+                "GET",
+                "//api//TV/device//art//abc.DEF-123",
+                "GET //api//TV/device//art//*** HTTP/1.1",
+            ),
+            (
+                "GET",
+                "/api/tv/device/img/7/poster/42?k=abc.DEF-123&w=300",
+                "GET /api/tv/device/img/7/poster/42?k=***&w=300 HTTP/1.1",
+            ),
             ("GET", "//keep/abc.DEF-123", "GET //keep/*** HTTP/1.1"),
             ("GET", "/keep//abc.DEF-123", "GET /keep//*** HTTP/1.1"),
             ("GET", "/KEEP/abc.DEF-123", "GET /KEEP/*** HTTP/1.1"),
