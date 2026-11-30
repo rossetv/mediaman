@@ -481,8 +481,8 @@ class Players:
 
         Only where nothing else has played on it since, and the person plays the title on no other
         TV: after a restart, nothing at all, and only the play *latest* says was the last begun on
-        it and never ended; in the same run, only where the play was dropped because the TV stopped
-        answering.
+        it and never ended; in the same run, or where a start of it after the restart was, only
+        where the play was dropped because the TV stopped answering.
         """
         with self._lock:
             tv = self._tv(token_hash)
@@ -496,14 +496,14 @@ class Players:
                     continue
                 if play.user == user and play.rating_key == rating_key:
                     return "taken"
-            if boot != self.boot:
-                return "free" if latest and tv.last is None else "taken"
             last = tv.last or {}
             dropped = (last.get("reason"), last.get("by"), last.get("rating_key")) == (
                 "lost",
                 user,
                 rating_key,
             )
+            if boot != self.boot:
+                return "free" if dropped or (latest and tv.last is None) else "taken"
             return "free" if dropped else "taken"
 
     def due_note(self, token_hash: str) -> Play | None:

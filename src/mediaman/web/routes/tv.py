@@ -1108,7 +1108,11 @@ def _start_on(
             tracks_refused = (
                 retry_tracks and answer is not None and _error_of(answer) == "track_unavailable"
             )
-            if resumed and (_may_pass(answer) or tracks_refused):
+            # Taken off the TV while Plex started it, as when the TV stops answering: asked again.
+            dropped = (
+                resumed is not None and answer is not None and _error_of(answer) == "superseded"
+            )
+            if resumed and (_may_pass(answer) or tracks_refused or dropped):
                 # The record first: an ask between the two finds the lost play's.
                 _put_back_resume(key, begun[0].id, lost[0])
                 players.withdraw(key, begun[0].id)
@@ -1116,6 +1120,8 @@ def _start_on(
                 error = "unreachable" if answer is None else _error_of(answer)
                 players.failed(key, begun[0].id, error)
             _carry_out(players)
+            if dropped:
+                answer = _try_later(0)
     if answer.status_code != 200:
         return answer
     if begun[0].next_state == "unknown":
