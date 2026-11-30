@@ -5275,7 +5275,7 @@ const PLAYBACK = {
       times.push(Math.round((t.win.Date.now() - from) / 1000));
       n += 1;
       // 'phone': the first try is still waiting for its answer when another title is started.
-      if (!(how === 'phone' && n === 2)) t.now = film({ play_id: 'p' + n, state: 'failed', error: 'unreachable', url: null });
+      if (!(how === 'phone' && n === 2)) t.now = film({ play_id: 'p' + n, rating_key: t.now.rating_key, state: 'failed', error: 'unreachable', url: null });
       return [502, { ok: false, error: 'unreachable' }];
     };
     t.now = film({ state: 'failed', error: 'unreachable', url: null });
