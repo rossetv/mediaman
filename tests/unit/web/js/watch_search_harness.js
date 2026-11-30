@@ -1511,10 +1511,21 @@ const scenarios = {
 
   // The photo at the top of a person's page is in view at once, so it is never lazy.
   async faceAttrs() {
-    const p = await ready(ADMIN, '', '/?person=9001');
-    await p.answer('/api/watch/person/9001', { tmdb_configured: true, person: { ...MARA, photo_url: '/api/watch/img/tmdb/w342/p.jpg' }, items: [], total: 0, in_library: 0, next_page: null });
+    const p = await ready(ADMIN, '', '/');
+    p.ctx.MMWatch.explore.openPerson(MARA, null);
+    await settle();
     const i = p.doc.querySelector('.explore-photo img');
-    return { src: i.src, loading: i.loading, decoding: i.decoding };
+    const out = { src: i.src, loading: i.loading, decoding: i.decoding };
+    await p.answer('/api/watch/person/9001', { tmdb_configured: true, person: { ...MARA, photo_url: '/api/watch/img/tmdb/w342/p.jpg' }, items: [], total: 0, in_library: 0, next_page: null });
+    out.sharpLoading = p.doc.querySelector('.explore-photo img').loading;
+    return out;
+  },
+
+  // A face drawn anywhere else than at the top of a person's page stays lazy.
+  async faceElsewhere() {
+    const p = await ready(ADMIN, '', '/');
+    const f = p.ctx.MMWatch.search.stage.face('/api/watch/img/tmdb/w185/p.jpg', 'Mara Ellison');
+    return { loading: f.querySelector('img').loading };
   },
 
   // What is downloading leads what was found, from what the page knows already.
