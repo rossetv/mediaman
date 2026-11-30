@@ -124,22 +124,24 @@ scenarios.restPaging = async () => {
   return { early, first, second, shown, later: scrolls(t), errors: t.errors };
 };
 
-scenarios.heldBack = async (how) => {
+// `gap`: ms between the held key's repeats, or between two presses of a double tap.
+scenarios.heldBack = async (how, gap = '30') => {
   const t = await opened();
   t.win.TV.screen.push('detail', { ref: 'a' });
   await t.step(300);
   t.win.TV.screen.push('detail', { ref: 'b' });
   await t.step(300);
   const first = t.press(BACK);
-  for (let i = 0; i < 4; i += 1) {
-    await t.step(30);
+  for (let i = 0; i < (how === 'twice' ? 1 : 4); i += 1) {
+    await t.step(Number(gap));
     t.press(BACK, how === 'repeat' ? { repeat: true } : {});
   }
   await t.step(500);
   const held = t.win.TV.screen.top() === 'detail' && t.hist.at;
+  const after = [t.win.TV.screen.top(), t.hist.at];
   t.press(BACK);
   await t.step(500);
-  return { prevented: first.prevented, held, then: t.hist.at, top: t.win.TV.screen.top(), errors: t.errors };
+  return { prevented: first.prevented, held, after, then: t.hist.at, top: t.win.TV.screen.top(), errors: t.errors };
 };
 
 scenarios.errorBurst = async (how) => {
@@ -186,6 +188,25 @@ scenarios.errorNoSession = async () => {
   for (let i = 0; i < 3; i += 1) boom(t);
   await t.step(5000);
   return { hidden: t.appDoc.getElementById('tva').className, reloads: t.reloads.length };
+};
+
+// The app put away while someone is pressing keys, or a phone is asked to type: the page waits
+// for them to stop before it reloads.
+scenarios.errorBusy = async (how) => {
+  const session = sessionOf();
+  const t = await opened({ session });
+  const out = {};
+  if (how === 'phone') t.answers.poll = () => ready({ search_asked: true });
+  else t.key(RIGHT);
+  await t.step(2000);
+  for (let i = 0; i < 3; i += 1) boom(t);
+  // Keys go on, now to tv.js's own screen.
+  for (let i = 0; i < 4; i += 1) { await t.step(10000); if (how !== 'phone') t.key(RIGHT); }
+  out.during = t.reloads.length;
+  if (how === 'phone') t.answers.poll = () => ready();
+  await t.step(31000);
+  out.reloads = t.reloads.length;
+  return out;
 };
 
 scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => {
