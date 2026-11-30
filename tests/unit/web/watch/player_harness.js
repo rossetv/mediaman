@@ -2407,6 +2407,9 @@ const scenarios = {
     p.replies.push(answer('1080p-8000'));
     fire(p.video, 'waiting');
     await streamPlays(p, 200);
+    const row = p.q('[data-quality="original"]');
+    out.direct = row.querySelectorAll('.player-menu-sub').map((n) => n.textContent);
+    out.notes = p.q('[data-quality-menu]').querySelectorAll('.player-menu-note').map((n) => n.textContent);
     return Object.assign(out, menuState(p), { starts: p.starts(), toasts: p.toasts });
   },
 

@@ -661,7 +661,7 @@
 
   /* Whether the Original listed is what plays as it is: nothing says it is converted or failed here. */
   function playsAsStored() {
-    return !cannotWhy && !originalWhy && offered !== false && rows.some(function (r) { return r.kind === 'original'; });
+    return !cannotWhy && !originalWhy && !leftSaid && offered !== false && rows.some(function (r) { return r.kind === 'original'; });
   }
 
   function buildQualityMenu() {
@@ -864,6 +864,8 @@
     leftSaid = true;
     swapNotice = 'Original didn’t play on this browser — playing ' + label;
     swapInfo = true;
+    // Its row no longer says it plays as stored.
+    buildQualityMenu();
   }
 
   /* This browser cannot play the source as it is: what Automatic would choose can. */

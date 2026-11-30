@@ -330,6 +330,11 @@ def test_an_original_that_plays_as_it_is_says_so_on_its_row_and_at_the_foot_of_t
     assert out["notes"] == ["Original plays the file as stored, so the server does no conversion."]
 
 
+def test_an_original_that_failed_here_is_no_longer_said_to_play_as_it_is(markup):
+    out = run(markup, "original_stalls", saved={"mediaman.watch.quality": None})
+    assert out["notes"] == [] and out["direct"] == []
+
+
 @pytest.mark.parametrize("why", ["start_failed", "image_subtitles"])
 def test_an_original_the_server_converted_is_not_said_to_play_as_it_is(markup, why):
     out = run(markup, "original_row_direct", plays=why, saved={"mediaman.watch.quality": None})
