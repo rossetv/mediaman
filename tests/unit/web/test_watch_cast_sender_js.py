@@ -32,6 +32,10 @@ def test_googles_script_is_asked_for_once_and_only_when_play_on_is_opened() -> N
     }
 
 
+def test_google_s_script_is_asked_for_once_the_page_is_idle_before_the_sheet_opens() -> None:
+    assert _run("idle") == {"before": [], "scripts": [SDK], "there": True}
+
+
 @pytest.mark.parametrize("browser", ["notChrome", "plainHttp", "noSheet"])
 def test_a_browser_that_cannot_cast_is_offered_nothing_and_loads_nothing(browser: str) -> None:
     assert _run("unable")[browser] == {"ways": 0, "scripts": []}
