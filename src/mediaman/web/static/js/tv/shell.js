@@ -57,7 +57,7 @@
   var TIP_SEEN_MS = 3000;          // a click goes through the tip's first moments without putting it away: it may not have been read
   var TOAST_MS = 4000;
   var BACK_WAIT_MS = 1000;         // a browser that never answers history.back() with popstate
-  var BACK_REPEAT_MS = 40;         // a Back this soon after another is a held key's repeat, where the TV does not say so
+  var BACK_REPEAT_MS = 120;        // a Back this soon after another is a held key's repeat, where the TV does not say so
   var BACK_TWICE_MS = 1000;        // a popstate of no Back of the app's this soon after a Back key is that key again
   var QUIET_MS = 30000;            // with no key for this long, and nothing open, a new version may load
   var OK_HOLD_MS = 300;            // an OK this soon on what a pushed screen gave the focus to is the press that opened it, twice
@@ -67,13 +67,16 @@
   function fail() {
     broken = true;
     show(false);
+    // Keys now go to tv.js's screens alone, and still hold the reload off.
+    document.addEventListener('keydown', function () { stirredAt = Date.now(); }, true);
   }
-  /* The app is put away, and the page loads itself anew once nothing plays. A page that has done
-     so twice lately stays as it is: tv.js alone. */
+  /* The app is put away, and the page loads itself anew once nothing plays, no key has been pressed
+     for a while and no phone is typing to it. A page that has done so twice lately stays as it is:
+     tv.js alone. */
   function reloadWhenIdle() {
     setTimeout(function () {
       try {
-        if (window.MMTV.mode() !== 'idle') { reloadWhenIdle(); return; }
+        if (window.MMTV.mode() !== 'idle' || asked || Date.now() - stirredAt < QUIET_MS) { reloadWhenIdle(); return; }
         var kept = JSON.parse(sessionStorage.getItem(CRASHES) || 'null');
         var fresh = !(kept && Date.now() - kept.at < CRASHES_MS);
         if (!fresh && kept.n >= CRASHES_MAX) return;
@@ -696,7 +699,8 @@
     window.addEventListener('pagehide', TV.safe(keepRoute), false);
     window.addEventListener('beforeunload', TV.safe(keepRoute), false);
     window.MMTV.onMode(TV.safe(check));
-    window.MMTV.onPoll(TV.safe(function (got) { asked = Boolean(got && (got.search_asked || got.search_text)); }));
+    // Not put away with the app: a phone typing holds off the reload after a crash too.
+    window.MMTV.onPoll(function (got) { asked = Boolean(got && (got.search_asked || got.search_text)); });
     window.MMTV.holdReload(TV.safe(busy));
     window.MMTV.onReload(TV.safe(keepRoute));
     var ready = TV.safe(function () {

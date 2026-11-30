@@ -55,13 +55,28 @@ def test_a_pointer_resting_at_a_screens_foot_keeps_scrolling_it_until_it_hides()
     assert out["later"] == out["shown"]
 
 
-@pytest.mark.parametrize("how", ["repeat", "fast"])
-def test_a_held_back_goes_up_one_level_not_several(how) -> None:
-    out = _run("heldBack", how)
+@pytest.mark.parametrize(
+    ("how", "gap"), [("repeat", "30"), ("fast", "30"), ("fast", "60"), ("fast", "100")]
+)
+def test_a_held_back_goes_up_one_level_not_several(how, gap) -> None:
+    out = _run("heldBack", how, gap)
     assert out["errors"] == []
     assert out["prevented"] is True
     # Three levels deep: the held key took one off, the press after it another.
     assert (out["held"], out["then"], out["top"]) == (2, 1, "home")
+
+
+@pytest.mark.parametrize("gap", ["200", "300"])
+def test_back_pressed_twice_quickly_goes_up_two_levels(gap) -> None:
+    out = _run("heldBack", "twice", gap)
+    assert out["errors"] == []
+    # From two screens over Home, both presses went up a level.
+    assert out["after"] == ["home", 1]
+
+
+@pytest.mark.parametrize("how", ["keys", "phone"])
+def test_the_app_put_away_reloads_only_once_keys_stop_and_no_phone_is_typing(how) -> None:
+    assert _run("errorBusy", how) == {"during": 0, "reloads": 1}
 
 
 def test_three_errors_within_a_minute_put_the_app_away_and_reload_the_page_once_it_is_idle() -> (
