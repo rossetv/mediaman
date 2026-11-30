@@ -7,6 +7,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from tests.helpers.node_batch import run_node
 
 HARNESS = Path(__file__).parent / "js" / "tv_starved_harness.js"
@@ -47,3 +49,15 @@ def test_a_converted_picture_that_freezes_with_more_of_it_in_hand_says_it_cant_p
 def test_an_original_that_freezes_with_more_of_it_in_hand_is_converted_for_this_play() -> None:
     out = _run("original", "ahead")
     assert out["converted"] and out["kept"] is None
+
+
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        ("cut_off", "couldn’t get the rest of it from Plex"),
+        ("not_coming", "couldn’t get it from Plex"),
+    ],
+)
+def test_a_tv_page_opened_again_says_why_a_play_was_given_up_on(error, said) -> None:
+    says = _run("reloaded", error)["says"]
+    assert said in says and "open the picture" not in says

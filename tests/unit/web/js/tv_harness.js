@@ -3065,7 +3065,8 @@ const scenarios = {
         await t.step(1500);
         await fails();
       }
-      t.now = { ...t.now, state: 'failed', error: 'tv', url: null };
+      // As the server keeps it: why the TV said it gave up, else that it could not play it.
+      t.now = { ...t.now, state: 'failed', error: t.last('poll').body.report.error || 'tv', url: null };
       await t.step(1500);
     }
     if (how === 'down') await t.step(1000);

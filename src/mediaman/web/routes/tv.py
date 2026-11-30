@@ -46,6 +46,7 @@ from mediaman.services.openai.client import get_openai_key
 from mediaman.services.rate_limit import RateLimiter, get_client_ip
 from mediaman.services.tv.codes import CODE_SECONDS, get_codes
 from mediaman.services.tv.players import (
+    Broke,
     Choice,
     Left,
     NotPlaying,
@@ -184,6 +185,7 @@ class _ReportIn(_Body):
     muted: bool = False
     can_volume: bool = False
     counted: bool = False
+    error: Broke | None = None
 
 
 class _Poll(_Body):

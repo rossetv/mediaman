@@ -1160,6 +1160,7 @@
       volume: video.volume, muted: Boolean(video.muted), can_volume: canVolume,
     };
     if (overAt !== null && ranOut === play.play_id) out.counted = true;
+    if (broken && cutOffOf === play.play_id) out.error = begunOf === play.play_id ? 'cut_off' : 'not_coming';
     return out;
   }
 
@@ -1548,6 +1549,7 @@
     silent: 'mediaman isn’t answering.<br>Try again in a moment.',
     unreachable: 'mediaman couldn’t reach Plex. Your place is kept.<br>Try again in a moment.',
     cut_off: 'mediaman couldn’t get the rest of it from Plex. Your place is kept.<br>Try again in a moment.',
+    not_coming: 'mediaman couldn’t get it from Plex. Your place is kept.<br>Try again in a moment.',
     refused: 'mediaman couldn’t do that just now.<br>Try again in a moment.',
     no_next: 'There is no next episode.',
     not_playing: 'This isn’t playing on the TV any more.<br>Start it again on your phone or computer.',
@@ -1957,8 +1959,7 @@
       // Asked again, Plex would refuse the same tracks: the server plays the usual ones.
       var again = play.error === 'track_unavailable' ? 'Play with my usual tracks' : 'Try again';
       var acts = FOR_GOOD[play.error] ? [['Back', 's']] : [[again, 'r'], ['Back', 's']];
-      var why = WHY[play.error], title = 'This can&rsquo;t play here';
-      if (play.error === 'tv' && cutOffOf === play.play_id) { why = WHY.cut_off; title = 'This stopped coming'; }
+      var why = WHY[play.error], title = STOPPED[play.error] || 'This can&rsquo;t play here';
       // Back comes first: the button that deletes is never the one pressed by the way.
       if (copyOffered()) {
         acts = [['Back', 's'], ['Get another copy', 'g']];
@@ -1968,6 +1969,8 @@
     },
   };
   var FOCUS = { play: 1, pause: 1 };
+  // A stream given up on as it stopped coming, or never came: the TV could open what came.
+  var STOPPED = { cut_off: 'This stopped coming', not_coming: 'This didn&rsquo;t start' };
 
   function faltering() { return now() - falteredAt >= NET_GRACE_MS; }
 
