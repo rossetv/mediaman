@@ -86,7 +86,7 @@ def _fetch_session_row(conn: sqlite3.Connection, token_hash: str) -> sqlite3.Row
     return cast(
         sqlite3.Row | None,
         conn.execute(
-            "SELECT username, expires_at, last_used_at, fingerprint, remembered "
+            "SELECT username, created_at, expires_at, last_used_at, fingerprint, issued_ip, remembered "
             "FROM admin_sessions WHERE token_hash = ? LIMIT 1",
             (token_hash,),
         ).fetchone(),
@@ -99,10 +99,12 @@ def _idle_expired(
     last_dt: datetime | None,
     token_hash: str,
     now_dt: datetime,
+    keep: str | None,
 ) -> bool:
     """Phase 2: idle-expiry check; delete the session and return True when expired.
 
-    Returns ``True`` if the caller must treat the session as invalid
+    *keep* is `keep_signed_in` for a remembered row, which has the longer idle window, and None
+    for any other. Returns ``True`` if the caller must treat the session as invalid
     (corrupt timestamp or beyond the idle window) and a delete has been
     issued. Returns ``False`` when the session is still within its idle
     window.
@@ -115,7 +117,7 @@ def _idle_expired(
         )
         _try_delete_session(conn, token_hash, reason="corrupt_timestamp")
         return True
-    idle_limit = _REMEMBERED_IDLE_TIMEOUT if row["remembered"] else _IDLE_TIMEOUT
+    idle_limit = _IDLE_TIMEOUT if keep is None else _REMEMBERED_IDLE_TIMEOUT
     if last_dt is not None and now_dt - last_dt > idle_limit:
         logger.info("session.idle_expired user=%s", _sanitise_log_field(row["username"]))
         _try_delete_session(conn, token_hash, reason="idle_expired")
@@ -131,6 +133,7 @@ def _fingerprint_mismatch(
     client_ip: str | None,
     *,
     request_supplied: bool,
+    keep: str | None,
 ) -> bool:
     """Phase 3: fingerprint check; delete the session and return True on mismatch.
 
@@ -156,6 +159,13 @@ def _fingerprint_mismatch(
     A loose-mode row stored before the loose fingerprint hashed only the
     UA's stable parts still matches on its whole-UA hash, and is then
     rewritten to the current form, so a deploy signs nobody out.
+
+    A remembered row (*keep* is `keep_signed_in` for it, None for any other row) roams only
+    while Keep me signed in is set to any network. Switched to the same network only, a row
+    that roamed is bound to the network it signed in from: its first use from there rebinds
+    it, a use from any other network signs it out, and so does any use when that network was
+    never known. Switched back to any network, a row bound to the network it signed in from
+    roams again from its next use, wherever that is.
     """
     stored_fp = row["fingerprint"]
     mode = _fingerprint_mode()
@@ -171,12 +181,20 @@ def _fingerprint_mismatch(
         _try_delete_session(conn, token_hash, reason="fingerprint_unverifiable")
         return True
 
-    bound_ip = _bound_ip(client_ip, remembered=bool(row["remembered"]), mode=mode)
+    bound_ip = _bound_ip(client_ip, roams=keep == "anywhere", mode=mode)
     current_fp = _client_fingerprint(user_agent, bound_ip, mode=mode)
     if (
         current_fp != stored_fp
         and mode == "loose"
         and _legacy_loose_fingerprint(user_agent, bound_ip) == stored_fp
+    ):
+        _upgrade_fingerprint(conn, row, token_hash, current_fp)
+        return False
+    if (
+        current_fp != stored_fp
+        and keep is not None
+        and mode != "strict"
+        and _rebinds(row, stored_fp, current_fp, user_agent, roams=bound_ip is None, mode=mode)
     ):
         _upgrade_fingerprint(conn, row, token_hash, current_fp)
         return False
@@ -192,6 +210,27 @@ def _fingerprint_mismatch(
         _try_delete_session(conn, token_hash, reason="fingerprint_mismatch")
         return True
     return False
+
+
+def _rebinds(
+    row: sqlite3.Row,
+    stored_fp: str,
+    current_fp: str,
+    user_agent: str | None,
+    *,
+    roams: bool,
+    mode: str,
+) -> bool:
+    """Whether a remembered row bound as Keep me signed in was before it changed takes the
+    binding asked for now: roaming, from one bound to the network it signed in from; bound to
+    that network, from one that roamed."""
+    issued_ip = row["issued_ip"]
+    if not issued_ip:
+        return False
+    issued_fp = _client_fingerprint(user_agent, issued_ip, mode=mode)
+    if roams:
+        return stored_fp == issued_fp
+    return stored_fp == _client_fingerprint(user_agent, None, mode=mode) and current_fp == issued_fp
 
 
 def _upgrade_fingerprint(
