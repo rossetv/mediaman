@@ -818,6 +818,17 @@ def test_a_release_radarr_refused_is_not_picked_again(conn, radarr):
     assert swap.load(conn, "401").step == "waiting"
 
 
+def test_a_press_after_there_was_no_room_goes_on_with_the_copy_already_down(conn, radarr):
+    radarr.free = GIB + GIB // 2
+    assert _swapped(conn).step == "retry"
+    radarr.free = 4 * GIB
+
+    after = _swapped(conn)
+
+    assert after.step == "done"
+    assert [d[0] for d in radarr.done].count("grab") == 1
+
+
 # ── Done once Plex has it ──
 
 

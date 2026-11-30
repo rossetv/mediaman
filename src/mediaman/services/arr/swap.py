@@ -354,7 +354,7 @@ def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
     """Start the swap the press asks for: the swap to tell of then, and whether it was started.
     None is started once the file has had the most replacements, nor while a swap of the film,
     or of a file holding the episode, is not over: the press waits behind that one, whose state
-    is told for it."""
+    is told for it. A press on a swap whose copy is down goes on from that download."""
     episodes = {asked.episode_id} if asked.episode_id else set()
     now = now_utc().isoformat()
     with write_transaction(conn):
@@ -371,10 +371,11 @@ def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
             return _ahead(mine, others) or mine, False
         ahead = min((s for s in others if s.step in _NOT_OVER), key=_order, default=None)
         done = sum(s.done_count for s in sharing)
-        step: Step = "limit" if done >= MOST_REPLACEMENTS else "looking"
-        # The file the swap replaces is known still while the swap holds a link to it or took it
-        # away.
-        held = mine is not None and (mine.safety_link is not None or mine.sent == "lost")
+        kept = mine is not None and mine.step in AGAIN and mine.download_id is not None
+        step: Step = "limit" if done >= MOST_REPLACEMENTS else "downloading" if kept else "looking"
+        # The file the swap replaces is known still while its download is kept, or while the
+        # swap holds a link to it or took it away.
+        held = kept or (mine is not None and (mine.safety_link is not None or mine.sent == "lost"))
         conn.execute(
             "INSERT INTO title_swaps (rating_key, username, name, media_id, section_id, service,"
             " arr_id, episode_id, episode_ids, height, dolby_vision, step, reason, pressed_at,"
@@ -383,9 +384,12 @@ def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
             " name = excluded.name, media_id = excluded.media_id,"
             " section_id = excluded.section_id, service = excluded.service,"
             " arr_id = excluded.arr_id, episode_id = excluded.episode_id,"
-            " episode_ids = excluded.episode_ids, height = excluded.height,"
+            " episode_ids = CASE WHEN ? THEN title_swaps.episode_ids"
+            " ELSE excluded.episode_ids END, height = excluded.height,"
             " dolby_vision = excluded.dolby_vision, step = excluded.step,"
-            " reason = excluded.reason, release = NULL, download_id = NULL, grabbed_at = NULL,"
+            " reason = excluded.reason, release = CASE WHEN ? THEN title_swaps.release END,"
+            " download_id = CASE WHEN ? THEN title_swaps.download_id END,"
+            " grabbed_at = CASE WHEN ? THEN title_swaps.grabbed_at END,"
             " old_file_id = CASE WHEN ? THEN title_swaps.old_file_id END,"
             " old_path = CASE WHEN ? THEN title_swaps.old_path END, command_id = NULL,"
             " pressed_at = excluded.pressed_at, updated_at = excluded.updated_at",
@@ -405,6 +409,10 @@ def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
                 _SAYS.get(step),
                 now,
                 now,
+                kept,
+                kept,
+                kept,
+                kept,
                 held,
                 held,
             ),
