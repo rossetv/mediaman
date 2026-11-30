@@ -52,7 +52,7 @@ from mediaman.web.repository.kept import fetch_keeps
 from mediaman.web.repository.library_query import TitleSearch
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.poster import is_not_modified
-from mediaman.web.routes.poster.fetch import POSTER_WIDTHS, snap_width
+from mediaman.web.routes.poster.fetch import ART_WIDTHS, POSTER_WIDTHS, snap_width
 from mediaman.web.routes.watch import all_titles
 from mediaman.web.routes.watch.pages import (
     is_valid_key,
@@ -313,9 +313,12 @@ def api_watch_thumb(
     username: str = Depends(get_current_user),
     w: str | None = None,
 ) -> Response:
-    """An item's Plex picture: at the poster width ?w= snaps to, as for /api/poster, or the
-    original without one."""
-    return thumb_response(request, rating_key, username, snap_width(w, POSTER_WIDTHS, None))
+    """An item's Plex picture: at the narrowest poster or backdrop width that covers ?w=, as
+    for /api/poster, or the original without one. An episode's still is drawn as wide as a
+    backdrop."""
+    return thumb_response(
+        request, rating_key, username, snap_width(w, POSTER_WIDTHS + ART_WIDTHS, None)
+    )
 
 
 def thumb_response(request: Request, rating_key: str, username: str, width: int | None) -> Response:

@@ -485,7 +485,7 @@
       var after = next && /^\/watch\/play\/([0-9]+)/.exec(next.href);
       return {
         item: item,
-        image: el.getAttribute('data-show-href') ? '/api/watch/thumb/' + key : '/api/poster/' + key + '?kind=art',
+        image: el.getAttribute('data-show-href') ? '/api/watch/thumb/' + key + '?w=1280' : '/api/poster/' + key + '?kind=art',
         place: parseFloat(el.getAttribute('data-start-s')) || 0,
         next: after ? { rating_key: after[1], label: next.label } : null,
       };

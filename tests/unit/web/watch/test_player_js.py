@@ -2565,6 +2565,14 @@ def test_a_tv_is_given_the_place_and_nothing_is_started_here_while_it_plays(mark
     assert (out["starts"], out["startsThere"], out["state"]["message"]) == (1, 1, None)
 
 
+def test_the_picture_of_an_episode_on_a_tv_is_asked_at_twice_the_width_it_is_drawn(markup):
+    assert elsewhere(markup, "away_tv")["art"] == "/api/watch/thumb/501?w=1280"
+
+
+def test_a_title_started_on_a_cast_names_its_picture_at_the_width_a_tv_draws_it(markup):
+    assert elsewhere(markup, "away_title_ways", "plain")["image"] == "/api/watch/thumb/501?w=1280"
+
+
 def test_brought_here_it_goes_on_at_the_tvs_place(markup):
     out = elsewhere(markup, "away_tv")
     assert (out["startsHere"], out["from"], out["after"]["away"]) == (2, 77, False)
