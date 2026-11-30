@@ -24,15 +24,15 @@ TIERS: tuple[tuple[int, int, int], ...] = (
     (3, 3600, 30 * 24 * 3600),
 )
 STEP = TIERS[0][1]
-# The tier each period reads, and how far back it goes.
-PERIODS: dict[str, tuple[int, int]] = {
-    "1h": (0, 3600),
-    "24h": (1, 24 * 3600),
-    "7d": (2, 7 * 24 * 3600),
-    "30d": (3, 30 * 24 * 3600),
+# The tier each period reads, how far back it goes, and the width of its buckets: at most
+# about 240 a period, each a whole number of the tier's steps. An hour's buckets are two steps
+# wide, as a reading can come a few seconds late and leave a single step empty.
+PERIODS: dict[str, tuple[int, int, int]] = {
+    "1h": (0, 3600, 30),
+    "24h": (1, 24 * 3600, 360),
+    "7d": (3, 7 * 24 * 3600, 3600),
+    "30d": (3, 30 * 24 * 3600, 3 * 3600),
 }
-# Points a period is drawn with at most: about one for every two pixels of the widest graph.
-MAX_POINTS = 240
 _FIGURES = ("down", "up", "dl", "watch", "mm", "cpu", "mem_pct", "plex_mem_pct")
 
 
@@ -134,32 +134,38 @@ def store(conn: sqlite3.Connection, point: Point, at: float) -> bool:
     return True
 
 
-def downsample(
-    points: Sequence[Point], start: float, end: float, most: int = MAX_POINTS
-) -> list[Point]:
-    """At most *most* points over [start, end]: those that share a slot are averaged."""
-    if len(points) <= most:
-        return list(points)
-    width = (end - start) / most
-    slots: dict[int, list[Point]] = {}
-    for p in points:
-        slots.setdefault(int((float(p["at"]) - start) // width), []).append(p)  # type: ignore[arg-type]
-    return [average(slots[k]) for k in sorted(slots)]
+def _steps(conn: sqlite3.Connection, tier: int, start: int, last: int) -> list[Point]:
+    """The points of *tier* from *start*, and after them those of its steps not ended by
+    the *last* reading kept, made from the finer steps just as they will be kept."""
+    found = rows(conn, tier, start)
+    if tier == 0:
+        return found
+    step = TIERS[tier][1]
+    groups: dict[int, list[Point]] = {}
+    for p in _steps(conn, tier - 1, max(start, last // step * step), last):
+        groups.setdefault(int(p["at"]) // step * step, []).append(p)  # type: ignore[call-overload]
+    return found + [{**average(groups[at]), "at": at} for at in sorted(groups)]
 
 
 def period(conn: sqlite3.Connection, name: str, now: float) -> list[Point]:
-    """The points of a period, oldest first: those of its own step, then the finer ones that
-    came after its last whole period, so the graph reaches the present."""
-    tier, span = PERIODS[name]
-    start = now - span
-    points: list[Point] = []
-    after = start
-    for t in range(tier, -1, -1):
-        found = rows(conn, t, after)
-        if found:
-            points += found
-            after = float(found[-1]["at"]) + TIERS[t][1]  # type: ignore[arg-type]
-    return downsample(points, start, now)
+    """The points of a period, oldest first, one a bucket of the period's step: each bucket
+    covers a fixed stretch of time whatever *now* is, so a bucket once whole keeps its values.
+    A bucket the readings have not yet passed is marked partial; one with no reading is left
+    out."""
+    tier, span, step = PERIODS[name]
+    last = conn.execute("SELECT MAX(at) FROM activity_samples WHERE tier=0").fetchone()[0]
+    last = int(now if last is None else last)
+    start = math.ceil((now - span) / step) * step
+    buckets: dict[int, list[Point]] = {}
+    for p in _steps(conn, tier, start, last):
+        buckets.setdefault(int(p["at"]) // step * step, []).append(p)  # type: ignore[call-overload]
+    out = []
+    for at in sorted(buckets):
+        point = {**average(buckets[at]), "at": at}
+        if at + step > last:
+            point["partial"] = True
+        out.append(point)
+    return out
 
 
 def since(conn: sqlite3.Connection) -> int | None:
