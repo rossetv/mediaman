@@ -224,11 +224,24 @@ def test_an_episode_still_is_fetched_wide_enough_for_the_widest_card_it_is_drawn
     shown = tv_app._pictures(
         _Request(app),
         _held(tv),
-        {"thumb_url": "/api/watch/thumb/101", "poster_url": "/api/poster/101?w=100"},
+        {"thumb_url": "/api/watch/thumb/101", "poster_url": "/api/poster/101"},
     )
     widths = _plex_widths(tv, monkeypatch, [shown["thumb_url"], shown["poster_url"]])
-    # A width the page asked for is kept.
-    assert widths == ["600", "100"]
+    assert widths == ["600", "300"]
+
+
+def test_a_narrow_width_the_web_page_asks_is_widened_to_the_tvs_card(tv, home, app, monkeypatch):
+    shown = tv_app._pictures(
+        _Request(app),
+        _held(tv),
+        {
+            "thumb_url": "/api/watch/thumb/101?w=360",
+            "poster_url": "/api/poster/101?w=100",
+            "poster": "/api/poster/102?w=780",
+        },
+    )
+    addresses = [shown["thumb_url"], shown["poster_url"], shown["poster"]]
+    assert _plex_widths(tv, monkeypatch, addresses) == ["600", "300", "1280"]
 
 
 def test_home_is_the_chosen_persons_not_the_tv_owners(tv, home, library, conn):
