@@ -100,14 +100,20 @@ RUN ffmpeg -hide_banner -encoders | grep -qw aac \
     && ffmpeg -hide_banner -muxers | grep -qw srt
 ENV PATH="/opt/venv/bin:$PATH"
 # The app's own leveller, with its exact ffmpeg arguments, levels two real segments (the second
-# warmed up by the first), or the build fails.
+# warmed up by the first), and its subtitle reader takes a text subtitle out of a Matroska file,
+# or the build fails.
 RUN --mount=type=bind,source=tests/fixtures/level,target=/tmp/level \
+    --mount=type=bind,source=tests/fixtures/subtitles,target=/tmp/subtitles \
     python -c "import pathlib, sys; \
 from mediaman.services.media_meta.plex_level import find_leveller; \
+from mediaman.services.media_meta.subtitle_files import _extract; \
 leveller = find_leveller() or sys.exit('no working ffmpeg'); \
 first, second = (pathlib.Path('/tmp/level', n).read_bytes() for n in ('00000.ts', '00001.ts')); \
 out = leveller.level(second, leveller.level(first).tail); \
-print('levelled two segments, the second', len(second), '->', len(out.data), 'bytes')"
+print('levelled two segments, the second', len(second), '->', len(out.data), 'bytes'); \
+vtt = _extract('/tmp/subtitles/text.mkv', 0, 0, 5); \
+'Signs.' in vtt or sys.exit('no subtitle read: ' + vtt); \
+print('read a text subtitle out of a Matroska file')"
 
 RUN mkdir -p /data && chown mediaman:mediaman /data
 VOLUME /data
