@@ -20,6 +20,7 @@ from mediaman.web.auth.password_hash._change_password import password_changed_at
 from mediaman.web.auth.reauth import reauth_seconds_left
 from mediaman.web.repository import avatars, track_choices
 from mediaman.web.repository import search_assist as assist_repo
+from mediaman.web.routes.watch.pages import watch_shell
 
 router = APIRouter()
 
@@ -67,7 +68,7 @@ def account_page(request: Request) -> Response:
         request.query_params.get("pane") != "1"
         or request.headers.get("sec-fetch-mode") == "navigate"
     ):
-        return RedirectResponse("/?you=profile", status_code=302)
+        return watch_shell(request, username, conn)
     sync.read_when_opened(conn, request.app.state, username)
 
     templates = cast(Jinja2Templates, request.app.state.templates)

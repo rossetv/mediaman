@@ -4,7 +4,6 @@
 
 {% if state == "confirm" %}
 {% set season = none if item.season_number is not defined or item.season_number is none else 'Specials' if item.season_number == 0 else 'Season %d' % item.season_number %}
-{% set watch_href = '/' ~ ('#title=tmdb-%s-%d' % ('movie' if item.media_type == 'movie' else 'tv', item.tmdb_id) if item.tmdb_id is integer else '') %}
 {% endif %}
 
 {% block title %}

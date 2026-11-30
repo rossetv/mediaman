@@ -223,7 +223,7 @@ def _empty(conn: sqlite3.Connection, type_: str, admin: bool) -> dict[str, str]:
         return {
             "title": title,
             "link": "Show all titles",
-            "href": "/?all=library",
+            "href": "/all/library",
             "filter": "",
         }
     if not admin:

@@ -14,6 +14,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
+from mediaman.core.title_path import title_path
 from mediaman.crypto import (
     generate_poll_token,
     sign_tmdb_image_url,
@@ -489,6 +490,18 @@ def _poll_token(item: dict[str, object], tmdb_id: int | None, secret_key: str) -
     )
 
 
+def _watch_href(item: dict[str, object], kind: str, tmdb_id: int | None) -> str:
+    """Where the title opens on Watch once it is there; "/" without a TMDB id."""
+    if tmdb_id is None:
+        return "/"
+    year = item.get("year")
+    return title_path(
+        f"tmdb-{kind}-{tmdb_id}",
+        str(item.get("title") or ""),
+        year=year if isinstance(year, int) else None,
+    )
+
+
 @router.get("/download/{token}", response_class=HTMLResponse)
 def download_page(request: Request, token: str) -> HTMLResponse:
     config = request.app.state.config
@@ -562,5 +575,6 @@ def download_page(request: Request, token: str) -> HTMLResponse:
             "token": token,
             "poll_token": _poll_token(item, tmdb_id, config.secret_key),
             "preview_url": preview_url,
+            "watch_href": _watch_href(item, mt, tmdb_id),
         },
     )

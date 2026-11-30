@@ -17,7 +17,7 @@ from functools import cache
 from typing import cast
 from zoneinfo import available_timezones
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
@@ -91,6 +91,7 @@ from mediaman.web.routes.settings.testers import (
 from mediaman.web.routes.settings.testers import (
     invalidate_test_cache_for_keys as _invalidate_test_cache_for_keys,
 )
+from mediaman.web.routes.watch.pages import settings_section_valid, watch_shell
 
 # Re-export the cache dict under the name tests import directly.
 TEST_CACHE = _TEST_CACHE
@@ -148,6 +149,19 @@ def _timezones() -> list[str]:
     return sorted(zone for zone in available_timezones() if zone.startswith(_ZONE_REGIONS))
 
 
+@router.get("/settings/{section}", response_class=HTMLResponse)
+@router.get("/settings/{section}/{sub}", response_class=HTMLResponse)
+def settings_section_page(request: Request, section: str, sub: str | None = None) -> Response:
+    """The Watch page, open at a part of Settings."""
+    resolved = resolve_admin_page_session(request)
+    if isinstance(resolved, RedirectResponse):
+        return resolved
+    if not settings_section_valid(section, sub):
+        raise HTTPException(status_code=404)
+    username, conn = resolved
+    return watch_shell(request, username, conn)
+
+
 @router.get("/settings", response_class=HTMLResponse)
 def settings_page(request: Request) -> Response:
     resolved = resolve_admin_page_session(request)
@@ -158,7 +172,7 @@ def settings_page(request: Request) -> Response:
         request.query_params.get("pane") != "1"
         or request.headers.get("sec-fetch-mode") == "navigate"
     ):
-        return RedirectResponse("/?you=settings", status_code=302)
+        return watch_shell(request, username, conn)
 
     # Skip every encrypted secret — the page only ever shows '****' for
     # them, so decrypting just to throw the plaintext away is wasted

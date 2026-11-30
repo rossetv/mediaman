@@ -29,6 +29,7 @@ from fastapi.responses import JSONResponse
 
 from mediaman.core.format import format_bytes
 from mediaman.core.time import now_iso, now_utc
+from mediaman.core.title_path import title_path
 from mediaman.db import get_db
 from mediaman.services import watch_catalog as catalog
 from mediaman.services.arr.state import ACTION_IN_LIBRARY, ACTION_PARTIAL
@@ -723,7 +724,7 @@ def _movie_title(
             overview=item.summary,
             runtime_min=round(item.duration_s / 60) or None,
         )
-        origin = f"/#title={ref}"
+        origin = title_path(ref, out["title"], year=item.year)
         if progress is not None and resumable(progress):
             pct, left = progress_fields(progress)
             out["play"] = {
@@ -885,7 +886,7 @@ def _show_title(
     out["tmdb_ref"] = tmdb_ref(title_key("tv", listed.tmdb_id))
     tmdb_seasons: list[dict[str, Any]] = []
     arr_view = begin_arr_view(conn, request.app.state.config.secret_key)
-    origin = f"/#title={ref}"
+    origin = title_path(ref, listed.title)
     try:
         plex = open_plex(request, conn)
         show = plex.get_show(listed.key)
@@ -1488,7 +1489,7 @@ def api_watch_title_season(
     except PlexError as exc:
         return respond_err(plex_error_code(exc), status=503)
     # The player's Back opens the show on this season.
-    origin = f"/#title={ref}&season={number}"
+    origin = title_path(ref, listed.title, season=number)
     client = _tmdb_client(request, conn)
     found, pending = None, False
     if client is not None and not _is_described(season, episodes):

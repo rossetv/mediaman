@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from mediaman.core.time import now_utc
+from mediaman.core.title_path import title_path
 from mediaman.db import get_db
 from mediaman.services import watch_catalog as catalog
 from mediaman.services.infra import (
@@ -230,13 +231,21 @@ def _tmdb_id(
     return next((tmdb_id for tmdb_id, held in index.shows_by_tmdb.items() if held == ref), None)
 
 
+def _origin(out: dict[str, Any]) -> str:
+    """The title's own address, which the player's Back returns to."""
+    year = out.get("year")
+    return title_path(
+        out["ref"], out.get("title") or "", year=year if isinstance(year, int) else None
+    )
+
+
 def _movie_play(out: dict[str, Any], conn: sqlite3.Connection, username: str, key: str) -> None:
     progress = get_progress(conn, username, [key]).get(key)
     resume = resumable(progress)
     pct, left = progress_fields(progress) if progress and resume else (None, None)
     out["play"] = {
         "label": "Resume" if resume else "Play",
-        "href": play_href(key, resume=resume, origin=f"/#title={out['ref']}"),
+        "href": play_href(key, resume=resume, origin=_origin(out)),
         "progress_pct": pct,
         "minutes_left": left,
     }
@@ -274,7 +283,7 @@ def _show_resume(out: dict[str, Any], conn: sqlite3.Connection, username: str, k
     pct, left = progress_fields(last)
     out["play"] = {
         "label": "Resume",
-        "href": play_href(last.rating_key, resume=True, origin=f"/#title={out['ref']}"),
+        "href": play_href(last.rating_key, resume=True, origin=_origin(out)),
         "progress_pct": pct,
         "minutes_left": left,
     }
@@ -315,7 +324,7 @@ def _show_from_plex(
             return episodes[season_key]
 
         counted = lib.show_seen(conn, username, libraries, show_key=key).get(key)
-        origin = f"/#title={out['ref']}"
+        origin = _origin(out)
         progress = seen_titles.with_covered(
             conn, username, libraries, key, show_progress(conn, username, key)
         )
