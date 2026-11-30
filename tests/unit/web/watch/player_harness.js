@@ -2377,6 +2377,57 @@ const scenarios = {
     return Object.assign(menuState(p), { starts: p.starts(), toasts: p.toasts });
   },
 
+  /* A connection that cannot carry the original: one stall is nothing, a second soon after is not. */
+  async original_stalls(p) {
+    const out = {};
+    p.replies[0] = answer('original');
+    await streamPlays(p, 30);
+    playOn(p, 10);
+    fire(p.video, 'waiting');
+    out.afterOne = p.starts();
+    fire(p.video, 'playing');
+    playOn(p, 5);
+    p.replies.push(answer('1080p-8000'));
+    fire(p.video, 'waiting');
+    await streamPlays(p, 200);
+    return Object.assign(out, menuState(p), { starts: p.starts(), toasts: p.toasts });
+  },
+
+  /* The server converts a start of the original it lists, and says why; the stream then fails once. */
+  async original_converted_by_server(p) {
+    p.replies[0] = answer('1080p-8000', { original_why: 'start_failed' });
+    await streamPlays(p, 30);
+    p.held.answer = (body) => answer(body.quality, { original_why: 'start_failed' });
+    p.hlsList[p.hlsList.length - 1].emit('hlsError', { fatal: true, type: 'networkError' });
+    await streamPlays(p, 30);
+    return Object.assign(menuState(p), { starts: p.starts(), toasts: p.toasts });
+  },
+
+  /* The server lists the original with a reason this browser cannot show it, and converts the start. */
+  async original_row_cannot_show(p) {
+    p.replies[0] = answer('1080p-8000', { original_why: 'dolby_vision' });
+    await streamPlays(p, 30);
+    const line = p.q('[data-quality="original"]').querySelectorAll('.player-menu-why').map((n) => n.textContent);
+    return Object.assign(menuState(p), { line: line, toasts: p.toasts });
+  },
+
+  /* The server leaves no original in the list, and converts: said once, though each restart is told so. */
+  async original_dropped_by_server(p) {
+    p.replies[0] = answer('1080p-8000', { qualities: [AUTO].concat(ROWS), original_why: 'start_failed' });
+    await streamPlays(p, 30);
+    p.held.answer = (body) => answer(body.quality, { qualities: [AUTO].concat(ROWS), original_why: 'start_failed' });
+    p.hlsList[p.hlsList.length - 1].emit('hlsError', { fatal: true, type: 'networkError' });
+    await streamPlays(p, 30);
+    return { starts: p.starts(), toasts: p.toasts };
+  },
+
+  /* No original is offered because of a setting the person holds: nothing fell back. */
+  async original_off_by_setting(p) {
+    p.replies[0] = answer('1080p-8000', { qualities: [AUTO].concat(ROWS), original_why: 'image_subtitles' });
+    await streamPlays(p, 30);
+    return { toasts: p.toasts };
+  },
+
   /* An original that played is started anew, and that stream fails before its first frame. */
   async original_restarts(p) {
     const last = () => p.hlsList[p.hlsList.length - 1];

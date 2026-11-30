@@ -213,6 +213,13 @@
     subtitle_unreadable: 'These subtitles can’t be shown over the original picture. Turn them off for Original.',
     plex_converts: 'Plex converts this file, so Original isn’t available.',
   };
+  /* What the Original row says, by what the server said of it, where this browser cannot show its picture. */
+  var ROW_WHY = {
+    dolby_vision: 'Dolby Vision 5 · this browser can’t show it',
+    browser_cannot_play: 'This browser can’t show its picture',
+  };
+  /* Why a start was not the original, where the person has it in their own hands: nothing fell back. */
+  var KEPT_WHY = { too_big_to_level: 1, image_subtitles: 1, subtitle_unreadable: 1, no_details: 1 };
   /* What the quality menu says where no start of the title can play, by what the server said. */
   var NOTES_CANNOT = {
     unplayable_dolby_vision_5: 'Its Dolby Vision picture can’t play in this browser, and Plex can’t convert it.',
@@ -480,6 +487,8 @@
   var streamPlayed;
   var originalPlayed;
   var swapNotice;            // toast to show once the stream that takes over plays
+  var swapInfo = false;      // whether that toast only tells, where it is not an error
+  var leftSaid = false;      // whether this play was said to have left the original already
   var rolling;               // playback has moved since the last start, seek or stall
   var autoTop;               // the best quality Automatic may step up to
   var stalls;
@@ -525,6 +534,7 @@
     streamPlayed = false;
     originalPlayed = false;
     swapNotice = null;
+    leftSaid = false;
     stopRolling();
     autoTop = null;
     stalls = 0;
@@ -651,6 +661,10 @@
     if (!cannotWhy) rows.forEach(function (row) {
       var btn = menuRow(row.label, row.detail);
       btn.setAttribute('data-quality', row.id);
+      if (row.kind === 'original' && ROW_WHY[originalWhy]) {
+        btn.classList.add('player-menu-item--two');
+        addSpan(btn.querySelector('.player-menu-main'), 'player-menu-why', ROW_WHY[originalWhy]);
+      }
       list.appendChild(btn);
     });
     if (cannotWhy) addNote(els.qualityMenu, NOTES_CANNOT[cannotWhy] || NOTES_CANNOT.unplayable);
@@ -776,6 +790,7 @@
     }
     reverts = 0;
     swapNotice = null;
+    leftSaid = false;
     override = null;
     stalls = 0;
     stopWatching();
@@ -803,6 +818,7 @@
       var stays = good.quality === 'original' && good.override || good.quality;
       var row = findRow(stays) || rowFor(good.override || good.quality);
       swapNotice = "Couldn't change the quality." + (row ? ' Staying on ' + rowText(row) + '.' : '');
+      swapInfo = false;
       setQuality(good.quality);
     } else {
       /* A step of Automatic's own that failed is not tried again soon. */
@@ -811,14 +827,43 @@
     override = good.override;
   }
 
-  /* This browser cannot play the source as it is: the best conversion can. */
+  /* What Automatic would start on: its own first pick, or lower where the connection measured slower. */
+  function fallbackRow() {
+    var converts = convertRows();
+    var top = rowFor('auto');
+    var kbps = (hls && hls.bandwidthEstimate || 0) / 1000;
+    if (!top || !kbps) return top;
+    var fits = converts.filter(function (r) { return r.bitrate_kbps <= kbps * 0.8; })[0] || converts[converts.length - 1];
+    return converts.indexOf(fits) > converts.indexOf(top) ? fits : top;
+  }
+
+  /* The original did not play here: say so once the converted stream plays. Only for this play. */
+  function saySwapped(label) {
+    leftSaid = true;
+    swapNotice = 'Original didn’t play on this browser — playing ' + label;
+    swapInfo = true;
+  }
+
+  /* This browser cannot play the source as it is: what Automatic would choose can. */
   function leaveOriginal() {
-    var row = convertRows()[0];
+    var row = fallbackRow();
     if (!row) { fail(); return; }
     override = row.id;
     if (good.quality === 'original' && !good.override) good = choice();
-    swapNotice = "The original can't play here. Playing " + rowText(row) + ' instead.';
+    saySwapped(row.label);
     restartStream(true);
+  }
+
+  /* The server answered a start of the original with a converted stream. */
+  function keepServerFallback(data) {
+    var row = (data.qualities || []).filter(function (r) { return r.id === playing; })[0];
+    saySwapped(row ? row.label : playing);
+    // Listed, the original is asked for again at each restart: this play stays on what plays.
+    if ((data.qualities || []).some(function (r) { return r.kind === 'original'; })) {
+      override = playing;
+      if (good.quality === 'original' && !good.override) good = choice();
+      streamChoice = choice();
+    }
   }
 
   /* What the server's answer to a start says about the qualities. */
@@ -833,6 +878,9 @@
       // Offered after it failed here, it plays only once picked.
       offered = !originalFailed && (data.qualities || []).some(function (r) { return r.kind === 'original'; });
       originalWhy = data.original_why || null;
+      if (quality === 'original' && !override && playing !== 'original' && originalWhy && !KEPT_WHY[originalWhy] && !leftSaid) {
+        keepServerFallback(data);
+      }
     }
     if (asked() === 'auto' && wants() === 'auto') autoTop = playing;
     var changed = data.qualities && data.qualities.length &&
@@ -874,7 +922,7 @@
     if (noneSince !== null) noneSince = Date.now();
     stalled = true;
     if (lost || noneSince !== null) return;
-    if (wants() !== 'auto' || !countSlow()) watchWait();
+    if (!stepsDown() || !countSlow()) watchWait();
   }
 
   /* While the picture waits it is looked at every so often: a connection may be slow, or drop
@@ -897,6 +945,9 @@
       if (waits()) loseLoads(h, 'segment');
     });
   }
+
+  /* Whether a slow connection moves what plays: Automatic's own step, or an original, which a conversion replaces. */
+  function stepsDown() { return wants() === 'auto' || playing === 'original'; }
 
   /* Whether this sign of a slow connection, with the last, made for a step down. */
   function countSlow() {
@@ -921,7 +972,13 @@
   /* One step, or further where the connection measured slower than that. One
      that has played nothing has measured nothing: half of what is left. */
   function stepDown() {
-    if (away || wants() !== 'auto' || starting || !streamId || airplayed()) return false;
+    if (away || !stepsDown() || starting || !streamId || airplayed()) return false;
+    // An original that cannot keep up is left for what Automatic would choose.
+    if (playing === 'original') {
+      if (!convertRows().length) return false;
+      leaveOriginal();
+      return true;
+    }
     var lower = lowerRows();
     if (!lower.length) return false;
     if (playedS - steppedUpAt <= UP_TRIAL_S) upAfter = Math.min(upAfter * 2, UP_AFTER_MAX_S);
@@ -1958,7 +2015,7 @@
       ifReached(function () {
         if (h !== hls) return;
         /* Also how a connection too slow to start at all shows. */
-        if (wants() === 'auto' && data.details === Hls.ErrorDetails.FRAG_LOAD_TIMEOUT && countSlow()) return;
+        if (stepsDown() && data.details === Hls.ErrorDetails.FRAG_LOAD_TIMEOUT && countSlow()) return;
         if (data.fatal) fatalError(data);
       }, function () {
         if (h === hls) loseLoads(h, data.details);
@@ -2410,7 +2467,7 @@
       unstopped.forEach(function (old) { if (old.key === item.rating_key) old.body = null; });
     }
     if (swapNotice) {
-      if (window.UIFeedback) window.UIFeedback.error(swapNotice);
+      if (window.UIFeedback) window.UIFeedback.toast(swapNotice, { variant: swapInfo ? 'info' : 'error' });
       swapNotice = null;
     }
     if (trackNotice) {
