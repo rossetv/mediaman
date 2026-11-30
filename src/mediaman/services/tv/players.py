@@ -173,6 +173,11 @@ class Play:
     unchanged: str | None = None
 
     @property
+    def over(self) -> bool:
+        """Whether it has nothing left to go on with."""
+        return self.state in _OVER
+
+    @property
     def place_s(self) -> float:
         """Where the TV was last asked to be: a seek it was sent and has not taken, else where it is."""
         return self.position_s if self.sought is None else self.sought[1]
@@ -373,10 +378,10 @@ class Players:
 
     def _at_end(self, tv: _Tv, play: Play, *, counted: bool = False) -> None:
         self._put_aside(play, end=True)
-        self._ended.append(play.id)
         now = self._clock()
         if play.next_state == "end":
             play.state = "ended"
+            self._ended.append(play.id)
         elif tv.sitting >= ASK_AFTER_EPISODES or now - tv.active_at >= ASK_AFTER_SECONDS:
             play.state, play.still_at = "still", now
         else:
@@ -432,10 +437,11 @@ class Players:
         return (found.user, found.rating_key) if found is not None else None
 
     def to_resume(self, token_hash: str) -> Play | None:
-        """What plays on the TV, where it is to go on should mediaman or the TV drop out."""
+        """What plays on the TV, where it is to go on should mediaman or the TV drop out; or, at
+        its end, where the episode after it is known, the play that episode follows."""
         with self._lock:
             play = self._tv(token_hash).play
-            if play is None or play.state in _OVER:
+            if play is None or not _goes_on(play):
                 return None
             return play
 
@@ -644,6 +650,7 @@ class Players:
                 play.next_state, play.next_item = state, item
                 if state == "end" and play.state in ("upnext", "still"):
                     play.state, play.upnext_at, play.still_at = "ended", None, None
+                    self._ended.append(play.id)
 
     def set_previous(self, token_hash: str, play_id: str, item: Mapping[str, Any] | None) -> None:
         with self._lock:
@@ -667,6 +674,7 @@ class Players:
             play = self._current(tv, play_id)
             if play.state == "upnext":
                 play.state, play.upnext_at = "ended", None
+                self._ended.append(play.id)
             tv.sitting, tv.active_at = 0, self._clock()
 
     def send(
@@ -869,6 +877,11 @@ _players = Players()
 
 def get_players() -> Players:
     return _players
+
+
+def _goes_on(play: Play) -> bool:
+    """Whether a restart is to pick up *play*, or, at its end, the episode after it."""
+    return not play.over or (play.state in ("upnext", "still") and play.next_item is not None)
 
 
 def _without(failed: frozenset[str], kind: str) -> frozenset[str]:

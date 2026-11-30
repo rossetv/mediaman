@@ -399,7 +399,7 @@ def restart_for_loud(request: Request, username: str) -> None:
     players = get_players()
     for held in repo.owned(get_db(), username):
         play = players.to_resume(held.token_hash or "")
-        if play is None or play.user != username:
+        if play is None or play.over or play.user != username:
             continue
         done = _change_play(request, held, play.id, lambda was: was.choice, asker=username)
         if isinstance(done, Response):
@@ -582,6 +582,24 @@ def _resume_state(players: Players, play: Play) -> dict[str, Any]:
     }
 
 
+def _kept_state(players: Players, play: Play) -> dict[str, Any]:
+    """What a restart is to go on with of *play*: itself, or, at its end, the episode after it,
+    from that episode's own saved place, and paused where nothing was to start it by itself."""
+    item = play.next_item
+    if not play.over or item is None:
+        return _resume_state(players, play)
+    choice = _next_choice(play.choice)
+    return {
+        **_resume_state(players, play),
+        "rating_key": item["rating_key"],
+        "place": None,
+        "subtitle": choice.subtitle,
+        "audio": choice.audio,
+        "paused": play.upnext_at is None,
+        "next": True,
+    }
+
+
 def _resumed_choice(state: dict[str, Any]) -> Choice:
     """The tracks and quality a play kept for a restart was asked in; a state from before the
     audio was kept plays the person's choice for it. A change that had not started yet goes on
@@ -679,7 +697,7 @@ def _resume_ticket(request: Request, players: Players, held: repo.Tv) -> str | N
     play = players.to_resume(held.token_hash or "")
     if play is None:
         return None
-    state = {"key": held.token_hash, **_resume_state(players, play)}
+    state = {"key": held.token_hash, **_kept_state(players, play)}
     return generate_tv_resume_ticket(
         state=state, ttl_s=_RESUME_SECONDS, secret_key=request.app.state.config.secret_key
     )
@@ -763,9 +781,11 @@ def _resume(request: Request, held: repo.Tv, body: _Ask) -> int | Response:
         return _refusal(NotPlaying())
     why = None
     players, play_id = get_players(), str(state.get("play_id"))
+    # The episode after the one that ended, which the TV knows no place of.
+    following = bool(state.get("next"))
     kept = repo.resume_state(conn, key)
     latest = _stands_for(kept, state.get("play_id"))
-    if latest and kept is not None and "was" in kept:
+    if latest and kept is not None and "was" in kept and not following:
         state["was"] = kept["was"]
     if find_user_id(conn, user) != user_id or not repo.is_paired(conn, key, user):
         why = "its person is no longer paired"
@@ -781,7 +801,7 @@ def _resume(request: Request, held: repo.Tv, body: _Ask) -> int | Response:
     logger.info("tv: a pick-up after a restart or a dropped network goes on")
     choice = _resumed_choice(state)
     away = max(0.0, now_utc().timestamp() - float(state.get("at") or 0))
-    start_s = body.position_s
+    start_s = None if following else body.position_s
     was = state.get("was")
     if start_s is not None:
         start_s = min(start_s, float(state.get("place") or 0) + _RESUME_AHEAD_S)
@@ -799,7 +819,7 @@ def _resume(request: Request, held: repo.Tv, body: _Ask) -> int | Response:
             unchanged=_lost_change(state),
             # Anything its person started elsewhere while the TV was away is newer.
             asked_s=min(away, _RESUME_SECONDS),
-            paused=body.paused,
+            paused=bool(state.get("paused")) if following else body.paused,
             pressed=False,
             via=_resumed_via(state),
         )
@@ -1306,21 +1326,24 @@ def _start_next(
         with contextlib.suppress(NotPlaying, Stale):
             get_players().cancel(held.token_hash or "", play.id)
         return respond_err("no_next", status=409)
-    # Track ids are of one title; that subtitles are off is not.
-    choice = replace(play.choice, audio=None)
-    if choice.subtitle != "off":
-        choice = replace(choice, subtitle=None)
     return _start_on(
         request,
         held,
         item["rating_key"],
-        choice,
+        _next_choice(play.choice),
         over=play.id,
         by_itself=by_itself,
         asked_by=asked_by,
         asker=asker,
         via=play.via,
     )
+
+
+def _next_choice(choice: Choice) -> Choice:
+    """The choice the episode after one played in starts in: track ids are of one title; that
+    subtitles are off is not."""
+    choice = replace(choice, audio=None)
+    return choice if choice.subtitle == "off" else replace(choice, subtitle=None)
 
 
 # ── the person ──

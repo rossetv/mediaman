@@ -1752,6 +1752,38 @@ def test_a_pick_up_plex_keeps_failing_is_given_up_ten_minutes_after_the_first_tr
     assert tv.poll()["play"] is None
 
 
+@pytest.mark.parametrize(
+    ("how", "paused"), [("countdown", False), ("still", True), ("press", True)]
+)
+def test_a_restart_at_an_episodes_end_goes_on_with_the_next_episode(
+    tv, home, amy, monkeypatch, plex, clock, how, paused
+):
+    if how == "still":
+        monkeypatch.setattr(players, "ASK_AFTER_SECONDS", 0)
+    assert _play(amy, home, "501", autoplay=how != "press").status_code == 200
+    tv.poll("playing", 2870)
+    over = tv.poll("ended", 2880)
+    assert over["play"]["state"] == ("still" if how == "still" else "upnext")
+    _restart(monkeypatch, plex, clock)
+    assert tv.poll()["play"] is None
+    assert _resume(tv, over["resume"], position_s=2880).status_code == 200
+    play = tv.poll()["play"]
+    assert (play["rating_key"], play["start_s"], play["paused"]) == ("502", 0, paused)
+
+
+def test_an_up_next_cancelled_before_a_restart_starts_nothing_after_it(
+    tv, home, amy, monkeypatch, plex, clock
+):
+    _play(amy, home, "501")
+    tv.poll("playing", 2870)
+    ticket = tv.poll("ended", 2880)["resume"]
+    assert _command(amy, home, "cancel").status_code == 200
+    assert tv.poll()["resume"] is None
+    _restart(monkeypatch, plex, clock)
+    tv.poll()
+    assert _resume(tv, ticket).status_code == 409
+
+
 def test_a_phone_that_slept_through_the_film_starts_it_on_the_tv_from_the_saved_place(
     tv, home, amy, monkeypatch, plex, clock
 ):
