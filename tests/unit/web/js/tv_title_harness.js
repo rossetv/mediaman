@@ -156,6 +156,35 @@ const SCENARIOS = {
     out.errors = t.errors;
     return out;
   },
+  // A season asked ahead whose answer is still out when it is chosen: the answer that is out serves
+  // (`how`: 'ok', or 'fail' for a first answer that fails, so that the choice asks again; 'away'
+  // for the person going back to season 1 and onto an episode before the answer comes).
+  async aheadChosen(how) {
+    const t = await titled('show-5', {
+      'app/title/show-5': SHOW({ season_count: 2 }),
+    });
+    let calls = 0;
+    t.answers['app/title/show-5/season/2'] = () => (++calls === 1 && how === 'fail'
+      ? [502, { ok: false, error: 'unreachable' }, null, 700]
+      : [200, { ok: true, episodes: [EPISODE(1), EPISODE(2)] }, null, calls === 1 ? 700 : 50]);
+    t.win.TV.focus.to(t.appDoc.querySelectorAll('.tvt-tab')[0]);
+    await t.step(350);
+    t.hit('Season 2', '.tvt-tab');
+    await t.step(50);
+    const out = { waiting: t.appDoc.querySelector('.is-eps .tvt-track').textContent, asked: t.paths('app/title/show-5/season/2').length };
+    if (how === 'away') {
+      t.hit('Season 1', '.tvt-tab');
+      await t.step(50);
+      t.win.TV.focus.to(t.appDoc.querySelectorAll('.is-eps .tvt-card')[1]);
+    }
+    await t.step(1000);
+    out.eps = t.labels('.is-eps .tvt-card .tvt-cap');
+    out.on = t.appDoc.querySelector('.tvt-tab.is-on').textContent;
+    out.focus = t.focus();
+    out.asked = t.paths('app/title/show-5/season/2').length;
+    out.errors = t.errors;
+    return out;
+  },
   // A season that fails to load offers Try again in its row; pressed, it asks again.
   async seasonFails() {
     const t = await titled('show-5', {
