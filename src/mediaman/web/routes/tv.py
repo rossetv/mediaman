@@ -211,6 +211,27 @@ class _Held(_Body):
     part it holds as it is now is left out of the answer."""
 
     resume: _Mark = ""
+    #: The TV's name, its people, their pictures and who is watching.
+    me: _Mark = ""
+    #: What of the play stays the same while it plays: everything but _PLAY_LIVE.
+    play: _Mark = ""
+
+
+# What of a play changes as it plays, sent in each answer.
+_PLAY_LIVE = frozenset(
+    (
+        "play_id",
+        "state",
+        "played_s",
+        "paused",
+        "paused_by",
+        "upnext_in_s",
+        "still_in_s",
+        "error",
+        "unchanged",
+        "loud",
+    )
+)
 
 
 class _Poll(_Body):
@@ -498,9 +519,21 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
         waits = "phone"
     kept = body.held
     answer: dict[str, Any] = {}
+    me = {
+        "name": held.name,
+        "people": repo.people(get_db(), held.id),
+        "avatars": _avatars(held, device=True),
+        "viewer": _viewer_of(held),
+    }
     marks = {
         "resume": _resume_part(request, players, held, answer, kept.resume if kept else None),
+        "me": _unless_held(answer, me, kept.me if kept else None),
     }
+    shown = play
+    if play is not None:
+        shown = {name: value for name, value in play.items() if name in _PLAY_LIVE}
+        lasting = {name: value for name, value in play.items() if name not in _PLAY_LIVE}
+        marks["play"] = _unless_held(shown, lasting, kept.play if kept else None)
     return respond_ok(
         {
             **answer,
@@ -509,16 +542,12 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
             "boot": players.boot,
             "v": _page_version(request),
             "id": held.id,
-            "name": held.name,
             # A TV page left open from an older mediaman, which cannot load itself anew, names
             # this person as who is starting what plays.
             "owner": play["by"] if play else held.owner,
-            "people": repo.people(get_db(), held.id),
-            "avatars": _avatars(held, device=True),
-            "play": play,
+            "play": shown,
             "commands": commands,
             "poll_ms": _POLL_MS[waits],
-            "viewer": _viewer_of(held),
             "search_asked": searching,
             "search_text": typed if searching else None,
             "forget_failed": players.forgets_failed(key),
@@ -759,6 +788,14 @@ def _resume_part(
             if state is not None
             else None
         )
+    return mark
+
+
+def _unless_held(into: dict[str, Any], part: dict[str, Any], kept: str | None) -> str:
+    """Put *part* in *into*, unless the TV *kept* it as it is; return its mark."""
+    mark = _mark(part)
+    if kept != mark:
+        into.update(part)
     return mark
 
 

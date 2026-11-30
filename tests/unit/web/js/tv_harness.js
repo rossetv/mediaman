@@ -3847,16 +3847,26 @@ function handover({ who = [AMY], viewer = AMY, store = {}, version = 'aaa', scri
   s.start = (more) => { s.n += 1; s.play = film({ play_id: 'p' + s.n, ...TRACKS, ...more }); return s.play; };
   // mediaman restarts: nothing plays, and the TV picks up what did with its ticket.
   s.restart = () => { s.boot += 'b'; s.play = null; };
-  // As mediaman does, the ticket the TV holds is left out while it stands.
+  // As mediaman does, what the TV holds is left out while it stands: its ticket, its people, and
+  // what of the play does not change as it plays.
   s.tickets = 0;
+  s.full = 0;
+  const LIVE = ['play_id', 'state', 'played_s', 'paused', 'paused_by', 'upnext_in_s', 'still_in_s', 'error', 'unchanged', 'loud'];
   t.answers.poll = (call) => {
-    const mark = s.play ? 'mark-' + s.play.play_id + '-' + s.boot : '';
-    const answer = ready({
-      boot: s.boot, v: s.v, people: s.who.map((p) => p.name), avatars: {}, viewer: view(), search_asked: s.asked,
-      play: s.play, held: { resume: mark },
-    });
-    const held = call.body && call.body.held;
-    if (!held || held.resume !== mark) { answer.resume = s.play ? ticket(s.play) : null; s.tickets += 1; }
+    const held = (call.body && call.body.held) || {};
+    const kept = (name, mark) => call.body && call.body.held && held[name] === mark;
+    const resume = s.play ? 'mark-' + s.play.play_id + '-' + s.boot : '';
+    const me = { name: 'Living room', people: s.who.map((p) => p.name), avatars: {}, viewer: view() };
+    const marks = { resume, me: JSON.stringify(me) };
+    const answer = ready({ boot: s.boot, v: s.v, search_asked: s.asked, play: s.play, held: marks });
+    if (!kept('resume', resume)) { answer.resume = s.play ? ticket(s.play) : null; s.tickets += 1; }
+    if (kept('me', marks.me)) { delete answer.name; delete answer.people; delete answer.avatars; delete answer.viewer; } else Object.assign(answer, me);
+    if (s.play) {
+      const live = {}, lasting = {};
+      Object.keys(s.play).forEach((k) => { (LIVE.includes(k) ? live : lasting)[k] = s.play[k]; });
+      marks.play = JSON.stringify(lasting);
+      answer.play = kept('play', marks.play) ? live : (s.full += 1, { ...s.play });
+    }
     return answer;
   };
   t.answers.me = me;
@@ -3917,7 +3927,7 @@ const HANDOVER = {
     await t.plays();
     await t.step(3000);
     const at = Math.round(t.video.time);
-    const polls = t.paths('poll').length, tickets = t.s.tickets;
+    const polls = t.paths('poll').length, tickets = t.s.tickets, full = t.s.full;
     t.s.restart();
     await t.step(1100);
     const asked = t.last('ask').body;
@@ -3934,7 +3944,7 @@ const HANDOVER = {
     t.s.play = null;
     await t.step(1100);
     return {
-      played: t.paths('play').map((c) => c.body.rating_key), tracks: t.paths('tracks').map((c) => c.body), at, asked, polls, tickets,
+      played: t.paths('play').map((c) => c.body.rating_key), tracks: t.paths('tracks').map((c) => c.body), at, asked, polls, tickets, full,
       resumed: { title: resumed.title, via: resumed.via, audio: resumed.audio, subtitle: resumed.subtitle, start: resumed.start_s, loaded: Boolean(loaded) },
       on, toasts: t.toasts(), back: { up: t.up(), top: t.top(), button, focused: t.focusedIs() }, errors: t.errors,
     };

@@ -479,8 +479,8 @@
   function poll() {
     if (!token || polling) return;
     var mine = loop;
-    // The ticket it holds is not sent again while it stands.
-    var data = { ack: lastDone, active: active, held: { resume: resumable && resumable.mark || '' } };
+    // What it holds is not sent again while it stands.
+    var data = { ack: lastDone, active: active, held: { resume: resumable && resumable.mark || '', me: keptMe ? keptMe.mark : '', play: keptPlay ? keptPlay.mark : '' } };
     // Told once, and again as it changes, or as mediaman may have restarted and forgotten it: a
     // poll that failed, or an answer from another run.
     var can = decodes(), canSaid = JSON.stringify(can);
@@ -544,7 +544,30 @@
     }, RESTARTED_MS);
   }
 
+  /* The answer whole: the parts it left out, as the TV holds them, put back. One that holds
+     a part keeps it, with the mark it came with, for the next poll to say. */
+  var keptMe = null, keptPlay = null;   // {mark, text}
+  var ME = ['name', 'people', 'avatars', 'viewer'];
+  function filled(got) {
+    var marks = got.held || {}, i, name, part;
+    if ('people' in got) {
+      part = {};
+      for (i = 0; i < ME.length; i++) part[ME[i]] = got[ME[i]];
+      keptMe = marks.me ? { mark: marks.me, text: JSON.stringify(part) } : null;
+    } else if (keptMe && keptMe.mark === marks.me) {
+      part = JSON.parse(keptMe.text);
+      for (name in part) got[name] = part[name];
+    } else keptMe = null;
+    if (!got.play) return;
+    if ('rating_key' in got.play) keptPlay = marks.play ? { mark: marks.play, text: JSON.stringify(got.play) } : null;
+    else if (keptPlay && keptPlay.mark === marks.play) {
+      part = JSON.parse(keptPlay.text);
+      for (name in part) if (!(name in got.play)) got.play[name] = part[name];
+    } else keptPlay = null;
+  }
+
   function take(got, wasAway) {
+    filled(got);
     me = { name: got.name, owner: got.owner, people: got.people || [], avatars: got.avatars || {}, viewer: got.viewer || null };
     // Original was picked for this TV: the sort it names, or every sort, is tried as it is
     // again, and the next poll says it was forgotten.

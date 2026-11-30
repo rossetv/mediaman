@@ -408,6 +408,27 @@ def test_a_second_person_who_pairs_joins_without_unpairing_or_stopping_the_first
         assert [t["id"] for t in person.get("/api/tvs").json()["tvs"]] == [home]
 
 
+def test_a_tv_that_holds_its_people_and_its_plays_details_is_sent_only_what_changed(
+    tv, home, amy, bob
+):
+    _play(amy, home)
+    full = tv.poll("playing", 70)
+    marks = full["held"]
+    again = tv.poll("playing", 71, held=marks)
+    assert not {"name", "people", "avatars", "viewer"} & again.keys()
+    # The play's own details stay with the TV; what moves each second comes every time.
+    assert "title" not in again["play"] and "url" not in again["play"]
+    assert again["play"]["play_id"] == full["play"]["play_id"]
+    assert again["play"]["state"] == "playing"
+    # A page from before it kept them says nothing, and is sent them every time.
+    assert tv.poll("playing", 72)["people"] == ["amy"]
+    code, token = tv.code()
+    assert bob.post("/api/tvs/pair", json={"code": code}).status_code == 200
+    tv.post("poll", token=token)
+    joined = tv.poll("playing", 73, held=marks)
+    assert joined["people"] == ["amy", "bob"] and "title" not in joined["play"]
+
+
 def test_a_persons_own_tv_is_paired_again_without_a_question_under_its_name(tv, amy):
     tv.pair(amy, name="Bedroom")
     tv_id = tv.pair(amy)
