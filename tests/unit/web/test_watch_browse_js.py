@@ -60,6 +60,7 @@ def test_a_title_change_updates_the_badge_on_its_cards() -> None:
     assert out == {
         "queued": "Queued",
         "downloading": "Downloading 42%",
+        "importing": "Importing",
         "inLibrary": "Ready",
     }
 

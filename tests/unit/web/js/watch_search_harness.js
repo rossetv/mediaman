@@ -884,6 +884,7 @@ const scenarios = {
       items: [
         { ...TM, ref: 'tmdb-movie-1', title: 'One', download_state: 'downloading', download_pct: 95 },
         { ...TM, ref: 'tmdb-movie-2', title: 'Two', download_state: 'downloading' },
+        { ...TM, ref: 'tmdb-movie-3', title: 'Three', download_state: 'downloading', download_pct: 100 },
       ],
     });
     const badges = p.doc.querySelectorAll('.watch-badge--state');
