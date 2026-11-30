@@ -806,7 +806,7 @@
    keep 3:1; their names stay, as any step back takes them near 4.5:1. */
 .player-rate .rate.has .rate__b:not(.is-on) > .rate__lab { opacity: 1; }
 /* The chosen thumb's wash is see-through: a floor under it keeps its coloured name. */
-.player-rate .rate__hl { box-shadow: var(--g-chip-floor); }
+.player-rate .rate__hl { background-image: var(--g-chip-floor); }
 .player-rate .rate.has .rate__b:not(.is-on) > .rate-th { opacity: .7; }
 .player-rate .rate.has .rate__b:not(.is-on):focus-visible > .rate-th { opacity: 1; }
 @media (hover: hover) {
@@ -1672,7 +1672,7 @@
 }
 /* Lit by watch/tracks.js for its time, then faded. */
 .player-av-row.lp-fresh.is-lit::before { opacity: 1; }
-.player-av-row.lp-fresh .player-av-tag { background: var(--rgba-accent-chip); box-shadow: var(--g-chip-floor); color: var(--g-accent-text); }
+.player-av-row.lp-fresh .player-av-tag { background: var(--rgba-accent-chip); background-image: var(--g-chip-floor); color: var(--g-accent-text); }
 .player-av-row.lp-fresh > .player-menu-tick { animation: player-av-tick var(--dur-slow) var(--ease-out) var(--dur) backwards; }
 .lp-ok { color: var(--success); }
 .player-av-foot > .ico.lp-ok { color: color-mix(in srgb, var(--success) 70%, var(--t1)); }
@@ -1748,7 +1748,7 @@
 /* ── Subtitle results ── */
 .lp-res { min-height: 60px; }
 .lp-file { font-size: 12px; color: var(--t2); }
-.lp-best { background: var(--rgba-accent-chip); box-shadow: var(--g-chip-floor); color: var(--g-accent-text); font-weight: 600; }
+.lp-best { background: var(--rgba-accent-chip); background-image: var(--g-chip-floor); color: var(--g-accent-text); font-weight: 600; }
 .lp-add { flex: none; display: inline-flex; align-items: center; gap: 8px; min-width: 56px; justify-content: flex-end; font-size: 13px; font-weight: 600; color: var(--g-accent-text); }
 .lp-res:disabled { opacity: .45; }
 .lp-results.is-adding .lp-res.is-adding { background: var(--hair-strong); }
@@ -1821,7 +1821,7 @@
 .lp-ver-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
 .lp-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .lp-chip { display: inline-flex; align-items: center; min-height: 24px; padding: 0 10px; border-radius: var(--r-pill); background: var(--s4); font-size: 13px; font-weight: 500; color: var(--t1); white-space: nowrap; }
-.lp-chip--want { background: var(--rgba-accent-chip); box-shadow: var(--g-chip-floor), inset 0 0 0 1px color-mix(in srgb, var(--g-accent-text) 50%, transparent); color: var(--g-accent-text); font-weight: 600; }
+.lp-chip--want { background: var(--rgba-accent-chip); background-image: var(--g-chip-floor); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--g-accent-text) 50%, transparent); color: var(--g-accent-text); font-weight: 600; }
 .lp-ver-meta { font-size: 13px; color: var(--t2); font-variant-numeric: tabular-nums; }
 .lp-ver-line { font-size: 13px; line-height: 1.4; color: var(--t1); }
 .lp-lose { color: var(--g-warning-text); }
@@ -1861,7 +1861,7 @@
 /* ── Nothing found, an error, a viewer ── */
 .lp-empty { flex: none; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 18px 18px 8px; }
 .lp-empty-dot { display: grid; place-items: center; width: 48px; height: 48px; margin-bottom: 12px; border-radius: 50%; background: var(--s3); color: var(--t1); font-size: 19px; }
-.lp-empty--error .lp-empty-dot { background: var(--rgba-danger-chip); box-shadow: var(--g-chip-floor); color: var(--g-danger-text); }
+.lp-empty--error .lp-empty-dot { background: var(--rgba-danger-chip); background-image: var(--g-chip-floor); color: var(--g-danger-text); }
 .lp-empty-title { font-size: 17px; font-weight: 600; letter-spacing: -.01em; text-wrap: balance; }
 .lp-empty-line { max-width: 44ch; margin-top: 6px; font-size: 14px; line-height: 1.5; color: var(--t2); text-wrap: pretty; }
 .lp-empty .lp-acts { justify-content: center; }
