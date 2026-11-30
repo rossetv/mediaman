@@ -1208,11 +1208,11 @@
 
   function loadHls(id, url) {
     if (!window.Hls) {
-      var script = document.createElement('script');
-      script.src = body.getAttribute('data-hls');
-      script.onload = function () { if (loaded === id && window.Hls) loadHls(id, url); };
-      script.onerror = function () { if (loaded === id) broke(false); };
-      body.appendChild(script);
+      hlsWait = function (came) {
+        if (loaded !== id) return;
+        if (came && window.Hls) loadHls(id, url); else broke(false);
+      };
+      fetchHls();
       return;
     }
     var h = hls = new window.Hls({ enableWorker: false, startPosition: place, maxBufferLength: 30 });
@@ -1225,6 +1225,29 @@
     h.on(window.Hls.Events.MANIFEST_PARSED, function () { if (h === hls) start(); });
     h.loadSource(url);
     h.attachMedia(video);
+  }
+
+  /* hls.js, fetched once: ahead of the first film where the TV plays no HLS itself, once Home has
+     settled, or as a film needs it. `hlsWait`: the film waiting for it, told whether it came. */
+  var HLS_SOON_MS = 5000;
+  var hlsScript = null, hlsWait = null, hlsSoon = null;
+  function fetchHls() {
+    if (hlsScript || window.Hls) return;
+    var script = hlsScript = document.createElement('script');
+    script.src = body.getAttribute('data-hls');
+    script.onload = function () { heardHls(true); };
+    // A film after may fetch it again.
+    script.onerror = function () { hlsScript = null; heardHls(false); };
+    body.appendChild(script);
+  }
+  function heardHls(came) {
+    var wait = hlsWait;
+    hlsWait = null;
+    if (wait) wait(came);
+  }
+  function fetchHlsSoon() {
+    if (hlsSoon || native() || !sources()) return;
+    hlsSoon = setTimeout(fetchHls, HLS_SOON_MS);
   }
 
   function atPlace() {
@@ -2276,7 +2299,7 @@
       pageUp(name !== 'idle');
       if (play) keepEntry();
       hook('mode', name);
-      if (name === 'idle') backInApp();
+      if (name === 'idle') { backInApp(); fetchHlsSoon(); }
       rouse();
       // A film that comes back from a wait plays on as it was, its controls away.
       if (name === 'play' && from === 'buf') { clearTimeout(hideTimer); hidden = true; }
