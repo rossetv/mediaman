@@ -184,3 +184,66 @@ def test_a_sort_the_tv_kept_as_failing_is_said_as_one_it_cannot_play(tv, amy, ho
 
     assert (play["copied"], play["original_failed"]) == (None, "hevc")
     assert play["original_why"] == "browser_cannot_play"
+
+
+FRENCH = '<Stream id="33" streamType="3" codec="srt" languageCode="fra" key="/library/streams/33"/>'
+
+
+@pytest.fixture
+def french(monkeypatch):
+    """The title has a French subtitle beside the video too."""
+    monkeypatch.setattr(test_tv, "MEDIA", test_tv.MEDIA.replace(PGS, PGS + FRENCH))
+
+
+def _starts(plex) -> int:
+    return sum(path.endswith("/start.m3u8") for path, _ in plex.calls)
+
+
+def _subtitles(amy, home, subtitle: str):
+    resp = test_tv._command(amy, home, "subtitles", subtitle=subtitle)
+    assert resp.status_code == 200, resp.text
+    return resp
+
+
+@pytest.mark.parametrize("subtitle", ["33", "off"])
+def test_a_drawn_subtitle_changed_to_another_text_one_or_none_keeps_the_stream(
+    tv, amy, home, plex, french, subtitle
+):
+    play = _playing(tv, amy, home, "31")
+    starts = _starts(plex)
+
+    _subtitles(amy, home, subtitle)
+
+    now = tv.poll()["play"]
+    assert (now["play_id"], now["url"], _starts(plex)) == (play["play_id"], play["url"], starts)
+    assert (now["subtitle"], now["subtitle_burned"], now["subtitle_window_s"]) == (
+        None if subtitle == "off" else subtitle,
+        False,
+        None,
+    )
+    # The phone's change is acked once its TV has the poll that carries it.
+    assert tv.kinds == ["load"]
+    assert _tv_of(amy, home)["play"]["subtitle"] == now["subtitle"]
+
+
+def test_a_subtitle_swapped_in_place_stays_as_the_play_restarts_for_its_quality(
+    tv, amy, home, plex, french
+):
+    play = _playing(tv, amy, home, "31")
+    _subtitles(amy, home, "33")
+
+    assert test_tv._command(amy, home, "quality", quality="low").status_code == 200
+
+    now = tv.poll()["play"]
+    assert now["play_id"] != play["play_id"] and now["subtitle"] == "33"
+
+
+def test_a_subtitle_that_must_be_burned_in_restarts_the_play(tv, amy, home, plex):
+    play = _playing(tv, amy, home, "31")
+    starts = _starts(plex)
+
+    _subtitles(amy, home, "32")
+
+    now = tv.poll()["play"]
+    assert now["play_id"] != play["play_id"] and _starts(plex) == starts + 1
+    assert (now["subtitle"], now["subtitle_burned"]) == ("32", True)

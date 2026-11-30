@@ -7,6 +7,7 @@ import sqlite3
 import threading
 import time
 from concurrent.futures import Future
+from dataclasses import replace
 from urllib.parse import urljoin, urlsplit
 
 import defusedxml.ElementTree as ET
@@ -21,10 +22,11 @@ from mediaman.db import get_db
 from mediaman.main import create_app
 from mediaman.services.cast import tickets
 from mediaman.services.cast.tickets import TICKET_SECONDS, TicketStore
-from mediaman.services.media_meta import plex_stream
+from mediaman.services.media_meta import plex_stream, subtitle_files
 from mediaman.services.media_meta.plex_stream import (
     IDLE_TIMEOUT_SECONDS,
     TV_IDLE_TIMEOUT_SECONDS,
+    StreamInfo,
     StreamManager,
 )
 from mediaman.services.media_meta.plex_watch import (
@@ -56,6 +58,7 @@ from mediaman.web.routes import cast
 from mediaman.web.routes.auth import router as auth_router
 from mediaman.web.routes.watch import stream_api
 from mediaman.web.routes.watch.stream_api import save_tv_place
+from tests.unit.services.media_meta.test_subtitle_files import _fake, tiny_mkv
 
 PLEX_URL = "http://plex-lan.example.test:32400"
 TOKEN = "tok-Cq52-only-in-tests"
@@ -74,6 +77,13 @@ ITEM = """<MediaContainer librarySectionID="{section}"><Video type="movie" ratin
 <Chapter tag="The boat" startTimeOffset="0" endTimeOffset="3000000"/>
 <Chapter tag="The shore" startTimeOffset="3000000" endTimeOffset="6000000"/>
 </Video></MediaContainer>"""
+
+# A subtitle file beside the video, which Plex gives whole.
+BESIDE = (
+    '<Stream id="33" streamType="3" codec="srt" key="/library/streams/33" languageCode="eng"'
+    ' displayTitle="English (SRT External)"/>'
+)
+SIDECAR = b"1\r\n00:00:02,499 --> 00:00:06,416\r\nSigns.\r\n\r\n"
 
 
 class FakeResponse:
@@ -124,6 +134,8 @@ class FakePlex:
             )
         if path.endswith("/base/index.m3u8"):
             return FakeResponse(500 if self.reads_fail else 200, self.playlist.encode())
+        if path.startswith("/library/streams/"):
+            return FakeResponse(200, SIDECAR)
         if path.endswith(".ts") and "/base/" in path:
             return FakeResponse(500 if self.reads_fail else 200, b"video bytes")
         return FakeResponse(200, b"<MediaContainer/>")
@@ -1958,3 +1970,224 @@ def test_an_automatic_cast_answers_automatic_and_says_what_plays(alice, plex, bo
 
     assert started["quality"] == "auto"
     assert started["played_quality"] == "best"
+
+
+@pytest.fixture
+def beside(monkeypatch):
+    monkeypatch.setitem(globals(), "ITEM", ITEM.replace("</Part>", f"{BESIDE}</Part>"))
+
+
+def test_a_cast_that_takes_text_tracks_has_a_subtitle_beside_the_video_left_out_of_the_picture(
+    alice, plex, beside
+):
+    started = _cast(alice, subtitle="33", text_tracks=True)
+
+    decided = plex.decision()
+    assert decided["subtitles"] == "none" and "subtitleStreamID" not in decided
+    assert (started["subtitle"], started["subtitle_burned"], started["text_subtitles"]) == (
+        "33",
+        False,
+        ["33"],
+    )
+    assert started["subtitle_vtt"] == started["url"].replace("index.m3u8", "subtitles/33.vtt")
+
+
+@pytest.mark.parametrize(("subtitle", "text_tracks"), [("31", True), ("33", False)])
+def test_a_subtitle_inside_the_video_or_one_for_a_cast_without_text_tracks_is_burned_in(
+    alice, plex, beside, subtitle, text_tracks
+):
+    started = _cast(alice, subtitle=subtitle, text_tracks=text_tracks)
+
+    decided = plex.decision()
+    assert (decided["subtitles"], decided["subtitleStreamID"]) == ("burn", subtitle)
+    assert (started["subtitle_burned"], started["subtitle_vtt"]) == (True, None)
+
+
+def test_the_chromecast_reads_the_whole_subtitle_with_its_ticket_from_any_origin(alice, tv, beside):
+    vtt = _cast(alice, subtitle="33", text_tracks=True)["subtitle_vtt"]
+
+    resp = tv.get(vtt)
+    preflight = tv.options(vtt)
+
+    assert resp.status_code == 200, resp.text
+    assert resp.headers["content-type"].startswith("text/vtt")
+    assert "00:00:02.499 --> 00:00:06.416" in resp.text and TOKEN not in resp.text
+    assert resp.headers["access-control-allow-origin"] == "*"
+    assert preflight.status_code == 204
+    assert preflight.headers["access-control-allow-origin"] == "*"
+
+
+def test_a_cast_whose_subtitle_is_a_track_goes_on_after_a_restart_with_it_unburned_and_readable(
+    alice, tv, clock, kept, monkeypatch, beside
+):
+    started = _cast(alice, subtitle="33", text_tracks=True)
+    again = _restart(monkeypatch, clock)
+
+    assert tv.get(started["url"]).status_code == 200
+    decided = next(p for path, p in again.calls if path == f"{TRANSCODE}/decision")
+    assert decided["subtitles"] == "none" and "subtitleStreamID" not in decided
+    assert tv.get(started["subtitle_vtt"]).status_code == 200
+
+
+@pytest.fixture
+def inside(monkeypatch, tmp_path):
+    """Subtitle 31 is text inside the video file, which is read here in windows."""
+    video = tmp_path / "Film (2024).mkv"
+    video.write_bytes(tiny_mkv([(2499, 6416, "Signs.")]))
+    _fake(tmp_path, monkeypatch)
+    monkeypatch.setattr(subtitle_files, "_unreadable", {})
+    item = ITEM.replace('<Part id="7">', f'<Part id="7" file="{video}">').replace(
+        '<Stream id="31" streamType="3"', '<Stream id="31" streamType="3" index="2" codec="srt"'
+    )
+    monkeypatch.setitem(globals(), "ITEM", item)
+
+
+def _master(url: str) -> str:
+    return url.replace("index.m3u8", "master.m3u8")
+
+
+def test_a_cast_that_takes_text_tracks_has_a_subtitle_inside_the_video_left_out_of_the_picture(
+    alice, plex, inside
+):
+    started = _cast(alice, subtitle="31", text_tracks=True)
+
+    decided = plex.decision()
+    assert decided["subtitles"] == "none" and "subtitleStreamID" not in decided
+    assert (started["subtitle_burned"], started["text_subtitles_windowed"]) == (False, ["31"])
+    assert started["master_url"] == _master(started["url"])
+
+
+def test_the_master_playlist_offers_the_stream_with_its_text_subtitles_as_a_group(
+    alice, tv, inside, beside
+):
+    started = _cast(alice, subtitle="31", text_tracks=True)
+
+    master = tv.get(started["master_url"])
+
+    assert master.status_code == 200
+    assert master.headers["content-type"] == "application/vnd.apple.mpegurl"
+    assert master.headers["access-control-allow-origin"] == "*"
+    lines = master.text.splitlines()
+    media = [line for line in lines if line.startswith("#EXT-X-MEDIA:TYPE=SUBTITLES")]
+    assert [m.split('URI="')[1] for m in media] == ['subtitles/31.m3u8"', 'subtitles/33.m3u8"']
+    assert len({m.split("NAME=")[1].split(",")[0] for m in media}) == 2
+    variant = lines.index(next(line for line in lines if line.startswith("#EXT-X-STREAM-INF")))
+    assert 'SUBTITLES="' in lines[variant] and lines[variant + 1] == "index.m3u8"
+    assert TOKEN not in master.text and "plex-lan" not in master.text
+
+
+def test_a_subtitle_inside_the_video_is_given_in_windows_the_tv_reads_with_its_ticket(
+    alice, tv, inside
+):
+    started = _cast(alice, subtitle="31", text_tracks=True)
+    playlist_url = urljoin(_master(started["url"]), "subtitles/31.m3u8")
+
+    playlist = tv.get(playlist_url)
+    uris = [line for line in playlist.text.splitlines() if line and not line.startswith("#")]
+    durations = [
+        float(line.split(":")[1].rstrip(","))
+        for line in playlist.text.splitlines()
+        if line.startswith("#EXTINF")
+    ]
+    window = tv.get(urljoin(playlist_url, uris[1]))
+
+    assert playlist.status_code == 200 and "#EXT-X-ENDLIST" in playlist.text
+    assert uris[:2] == ["31.vtt?from=0&ts=1", "31.vtt?from=300&ts=1"]
+    assert sum(durations) == pytest.approx(6000)
+    assert window.status_code == 200 and "In it." in window.text
+
+
+def test_a_subtitle_window_of_a_stream_in_mpeg_ts_says_where_its_time_starts_in_the_segments(
+    alice, tv, inside, beside
+):
+    started = _cast(alice, subtitle="31", text_tracks=True)
+    base = urljoin(_master(started["url"]), "subtitles/")
+
+    for window in (tv.get(base + "31.vtt?from=0&ts=1"), tv.get(base + "33.vtt?ts=1")):
+        assert window.status_code == 200
+        assert window.text.startswith(
+            "WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:126000,LOCAL:00:00:00.000\n\n"
+        )
+        assert int(window.headers["content-length"]) == len(window.content)
+
+
+def test_the_whole_subtitle_a_chromecast_side_loads_has_no_timestamp_map(alice, tv, beside):
+    vtt = _cast(alice, subtitle="33", text_tracks=True)["subtitle_vtt"]
+
+    assert "X-TIMESTAMP-MAP" not in tv.get(vtt).text
+
+
+def test_a_subtitle_of_a_stream_in_fragmented_mp4_has_no_timestamp_map(
+    alice, tv, inside, monkeypatch
+):
+    started = _cast(alice, subtitle="31", text_tracks=True)
+    manager = cast.get_stream_manager()
+    real = manager.peek
+    monkeypatch.setattr(
+        type(manager),
+        "peek",
+        lambda self, *a: (lambda s: replace(s, info={**s.info, "container": "mp4"}))(real(*a)),
+    )
+
+    window = tv.get(urljoin(_master(started["url"]), "subtitles/31.vtt?from=0&ts=1"))
+
+    assert window.status_code == 200 and "X-TIMESTAMP-MAP" not in window.text
+
+
+def _master_of(names: dict, tracks: list[str]) -> list[str]:
+    stream = StreamInfo(
+        rating_key="1",
+        quality="best",
+        info={"text_subtitles": dict.fromkeys(tracks, "x"), "subtitle_names": names},
+    )
+    return cast._master_playlist(stream).splitlines()
+
+
+def test_a_master_playlist_label_cannot_break_out_of_its_quotes_or_line():
+    lines = _master_of(
+        {"1": ['En"glish\nINJECTED\x07\x7f', "en"], "2": ["Bad", "en\nX"], "3": ["Ok", "pt-BR"]},
+        ["1", "2", "3"],
+    )
+
+    media = [line for line in lines if line.startswith("#EXT-X-MEDIA")]
+    assert len(media) == 3 and not any(line.startswith("INJECTED") for line in lines)
+    assert 'NAME="EnglishINJECTED"' in media[0]
+    assert "LANGUAGE" not in media[1] and 'LANGUAGE="pt-BR"' in media[2]
+
+
+def test_a_hundred_and_fifty_tracks_of_one_label_are_all_named_apart():
+    tracks = [str(i) for i in range(1, 151)]
+
+    lines = _master_of({t: ["English", "en"] for t in tracks}, tracks)
+
+    names = [m.split('NAME="')[1].split('"')[0] for m in lines if m.startswith("#EXT-X-MEDIA")]
+    assert len(names) == len(set(names)) == 150
+
+
+def test_a_subtitle_beside_the_video_is_one_segment_of_the_whole_title(alice, tv, beside):
+    started = _cast(alice, subtitle="33", text_tracks=True)
+
+    playlist = tv.get(urljoin(_master(started["url"]), "subtitles/33.m3u8"))
+
+    assert [line for line in playlist.text.splitlines() if not line.startswith("#")] == [
+        "33.vtt?ts=1"
+    ]
+    assert "#EXTINF:6000.000," in playlist.text
+
+
+def test_a_subtitle_the_stream_does_not_hold_has_no_playlist(alice, tv, inside):
+    started = _cast(alice, text_tracks=True)
+
+    assert tv.get(urljoin(_master(started["url"]), "subtitles/32.m3u8")).status_code == 404
+
+
+def test_a_cast_whose_subtitle_inside_the_video_is_a_track_reads_it_after_a_restart(
+    alice, tv, clock, kept, monkeypatch, inside
+):
+    started = _cast(alice, subtitle="31", text_tracks=True)
+    _restart(monkeypatch, clock)
+
+    playlist = tv.get(urljoin(_master(started["url"]), "subtitles/31.m3u8"))
+
+    assert playlist.status_code == 200
+    assert tv.get(started["url"].replace("index.m3u8", "subtitles/31.vtt")).status_code == 200

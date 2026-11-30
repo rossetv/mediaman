@@ -48,3 +48,12 @@ def test_a_subtitle_the_server_cannot_read_has_the_play_asked_for_again_once():
 @pytest.mark.parametrize("how", ["burned", "old"])
 def test_a_subtitle_burned_in_or_from_a_server_that_draws_none_is_not_drawn(how):
     assert _run("burned", how) == {"vtt": 0, "tracks": 0}
+
+
+def test_another_subtitle_of_the_same_play_is_drawn_without_loading_the_video_again():
+    out = _run("swapped")
+
+    assert out["loads"] == 0
+    assert out["other"]["asked"] == ["/api/cast/t/subtitles/32.vtt"]
+    assert out["other"]["shown"] == [["English", "disabled"], ["Français", "showing"]]
+    assert out["off"] == [["English", "disabled"], ["Français", "disabled"]]

@@ -345,3 +345,30 @@ def test_signing_out_everywhere_ends_the_persons_plays_alone(players):
     assert players.drain() == []
     players.end_plays_of("amy")
     assert players.drain() == [Left("amy", "stream", None, 0, True, AMY)]
+
+
+def test_a_subtitle_swapped_in_place_changes_the_play_and_queues_a_load_its_tv_acks(players):
+    play = _start(players)
+
+    sent = players.retrack(TV, play.id, "stream", Choice(subtitle="33"), {"subtitle": "33"})
+
+    now = players.current(TV)
+    assert (now.id, now.choice.subtitle, now.tracks) == (play.id, "33", {"subtitle": "33"})
+    assert _poll(players)[1] == [{"id": sent, "kind": "load"}]
+
+
+@pytest.mark.parametrize("race", ["new_play", "new_stream"])
+def test_a_subtitle_swap_that_races_a_new_start_leaves_what_now_plays_alone(players, race):
+    first = _start(players)
+    if race == "new_play":
+        second = _play()
+        players.begin(TV, second, over=first.id)
+        players.loaded(TV, second.id, stream_id="other", url="/other", tracks={"subtitle": "31"})
+    else:
+        players.loaded(TV, first.id, stream_id="other", url="/other", tracks={"subtitle": "31"})
+
+    with pytest.raises(Stale):
+        players.retrack(TV, first.id, "stream", Choice(subtitle="33"), {"subtitle": "33"})
+
+    now = players.current(TV)
+    assert (now.choice.subtitle, now.tracks) == (None, {"subtitle": "31"})

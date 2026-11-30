@@ -55,7 +55,7 @@ import logging
 import time  # noqa: F401 — tests patch http.client.time.sleep via monkeypatch
 
 from mediaman.services.infra.http.client._core import SafeHTTPClient
-from mediaman.services.infra.http.client._errors import SafeHTTPError
+from mediaman.services.infra.http.client._errors import SafeHTTPError, no_answer
 from mediaman.services.infra.http.client._request import (
     _DEFAULT_MAX_BYTES,
     _DEFAULT_TIMEOUT_SECONDS,
@@ -72,4 +72,5 @@ __all__ = [
     "SafeHTTPClient",
     "SafeHTTPError",
     "_build_user_agent",
+    "no_answer",
 ]

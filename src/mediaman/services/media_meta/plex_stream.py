@@ -208,6 +208,12 @@ _TV_COPY_PROFILE = "+".join(
         "&name=audio.channels&value=2&isRequired=true)",
     ]
 )
+# As above, with the Dolby sound the player decodes kept as it is, its channels all kept.
+_SURROUND_COPY_PROFILE = (
+    "add-transcode-target(type=videoProfile&context=streaming&protocol=hls"
+    "&container={container}&videoCodec=h264,hevc&audioCodec={codecs},aac&replace=true)"
+)
+_SURROUND_CODECS = frozenset({"eac3", "ac3"})
 _TV_CONTAINERS = frozenset({"mpegts", "mp4"})
 # Only AAC audio can be levelled.
 _AAC_PROFILE = (
@@ -255,6 +261,10 @@ class _Unservable(PlexUnavailable):
 
 class _Answered(PlexUnavailable):
     """Plex answered with an error, so it did not do what it was asked."""
+
+    def __init__(self, message: str, status: int = 0) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 class FileUnplayable(PlexError):
@@ -336,6 +346,9 @@ class Tracks:
     #: How the segments of an original are packaged, "mpegts" or "mp4", where the player said
     #: it decodes more than plain H.264; None leaves it to Plex. A TV's are MPEG-TS unless said.
     container: str | None = None
+    #: Of such an original: the Dolby codecs, as Plex names them, the player decodes in those
+    #: segments, whose sound then keeps its channels unless it is levelled.
+    surround: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -773,6 +786,8 @@ class StreamManager:
         chosen = tv or tracks
         if chosen is not None and chosen.container not in {*_TV_CONTAINERS, None}:
             raise ValueError(f"unknown container {chosen.container!r}")
+        if chosen is not None and not _SURROUND_CODECS.issuperset(chosen.surround):
+            raise ValueError(f"unknown sound {chosen.surround!r}")
         if not _RATING_KEY_RE.fullmatch(rating_key):
             raise ValueError("rating key must be numeric")
         if deadline is not None and self._clock() >= deadline:
@@ -1535,15 +1550,33 @@ class StreamManager:
                 for s in self._streams.values()
                 if s.tv_read and now - s.last_access > TV_QUIET_SAVE_SECONDS
             )
-            live = [s.session_id for s in self._streams.values()]
+            live = [(sid, s.session_id) for sid, s in self._streams.items()]
         self._save_places()
         for stream in stopped:
             self._call_quietly("stop", stream.session_id)
         began = self._clock()
-        for session_id in live:
+        expired: list[tuple[str, str]] = []
+        for stream_id, session_id in live:
             if self._clock() - began > REAP_PING_BUDGET_SECONDS:
                 break
-            self._call_quietly("ping", session_id)
+            if self._call_quietly("ping", session_id):
+                expired.append((stream_id, session_id))
+        if expired:
+            with self._lock:
+                # Pings ran unlocked: a stream stopped or replaced since is not this one.
+                gone = [
+                    sid
+                    for sid, session_id in expired
+                    if (s := self._streams.get(sid)) is not None and s.session_id == session_id
+                ]
+                self._end(gone, self._clock())
+            if gone:
+                logger.info(
+                    "plex_stream: %d stream(s) no longer on Plex were dropped, their session"
+                    " having expired",
+                    len(gone),
+                )
+            self._save_places()
         self.watch_adds()
         return len(stopped)
 
@@ -2096,7 +2129,8 @@ class StreamManager:
         finally:
             _reading.read = read
 
-    def _call_quietly(self, action: str, session_id: str) -> None:
+    def _call_quietly(self, action: str, session_id: str) -> bool:
+        """Call *action* on Plex, never raising; return whether Plex answered 404 for the session."""
         if action == "stop":
             with self._lock:
                 self._issued.discard(session_id)
@@ -2114,12 +2148,15 @@ class StreamManager:
                 timeout=_QUIET_TIMEOUT,
             )
         except PlexError as exc:
+            if isinstance(exc, _Answered) and exc.status == 404:
+                return True
             logger.warning("plex_stream: %s failed (%s)", action, exc)
         except Exception as exc:
             # Best effort: a failing cleanup must not replace the error that led to it.
             logger.warning("plex_stream: %s failed (%s)", action, type(exc).__name__)
         finally:
             _reading.read = read
+        return False
 
     def _send(
         self,
@@ -2198,8 +2235,12 @@ class StreamManager:
             ):
                 return response, go_on
             response.close()
-            logger.warning("plex_stream: %s answered HTTP %s", op, response.status_code)
-            raise _Answered(f"Plex answered HTTP {response.status_code}")
+            # A ping for a session Plex let expire is an end, which the reaper logs once.
+            level = (
+                logging.INFO if op == "ping" and response.status_code == 404 else logging.WARNING
+            )
+            logger.log(level, "plex_stream: %s answered HTTP %s", op, response.status_code)
+            raise _Answered(f"Plex answered HTTP {response.status_code}", response.status_code)
         # Outside the handler, so that what is raised here does not hold the requests error.
         still_wanted()
         logger.warning("plex_stream: %s could not reach Plex (%s)", op, failure)
@@ -2285,7 +2326,15 @@ def _session_params(
         resolution, bitrate = QUALITY_PRESETS[quality]
         params |= {"videoResolution": resolution, "maxVideoBitrate": str(bitrate)}
     copy_in = tracks.container if tracks is not None else None
-    if quality == ORIGINAL and (tv is not None or copy_in is not None):
+    surround = tracks.surround if tracks is not None and not level else ()
+    if quality == ORIGINAL and surround and (tv is not None or copy_in is not None):
+        params |= {
+            "directStreamAudio": "1",
+            "X-Plex-Client-Profile-Extra": _SURROUND_COPY_PROFILE.format(
+                container=copy_in or "mpegts", codecs=",".join(surround)
+            ),
+        }
+    elif quality == ORIGINAL and (tv is not None or copy_in is not None):
         params |= {
             "directStreamAudio": "0",
             "audioChannelCount": "2",

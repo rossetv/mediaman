@@ -15,8 +15,9 @@
  * the focus. A pointer moves the focus without sliding the row, so that nothing moves under it; in
  * pointer mode an arrow at each end with more that way pages the row, clicked or rested on.
  * TV.rows.update(section, row) takes in the row as the server has it now: a card still there keeps
- * its element, and so the focus, drawn anew with what it says now.
- * TV.rows.height(section) is the row's height in stage pixels, as tv-rows.css draws it.
+ * its element, and so the focus, drawn anew only where what it shows has changed.
+ * TV.rows.height(section) is the row's height in stage pixels, as tv-rows.css draws it;
+ * TV.rows.shown(section) the place of its first card that shows whole.
  * TV.rows.pager(holder, track, measure, paged) gives the title and person screens' rows the same
  * pointer arrows and paging: {x, shift(x)}, the track moved by shift() alone.
  */
@@ -50,6 +51,8 @@
     dress(button, data);
     return button;
   }
+  /* What a card draws of its data: one that still draws the same is not drawn again. */
+  function looks(data) { return [data.title, data.poster, data.state, data.progress].join('|'); }
   function dress(button, data) {
     button.mmCard = data;
     button.setAttribute('aria-label', String(data.title || ''));
@@ -186,6 +189,7 @@
   function focused(state, item, at, how) {
     state.at = at;
     state.awake = true;
+    state.pointed = how === 'pointer';
     if (how !== 'pointer') { state.look = -1; slide(state, at); }
     live(state);
     more(state);
@@ -209,6 +213,7 @@
         more(state);
       });
       add(state, row.items || []);
+      state.page = cards(state).length;
       state.pager.shift(0);
       TV.focus.row(track, { onFocus: function (item, at, how) { focused(state, item, at, how); } });
       return section;
@@ -222,6 +227,8 @@
     /* For another screen's row of cards: see pager() above. */
     pager: pager,
     height: function (section) { return HEIGHT[section.mmRow.wide ? 'wide' : 'poster']; },
+    /* The first card of a row that shows whole. */
+    shown: function (section) { return Math.ceil(section.mmRow.pager.x / step(section.mmRow)); },
     /* The focusable cards of a row, in order. */
     cards: function (section) { return cards(section.mmRow); },
     update: function (section, row) {
@@ -235,21 +242,44 @@
         var button = data.ref && kept[data.ref];
         if (button) {
           kept[data.ref] = null;
+          if (looks(button.mmCard) !== looks(data)) empty(button);
           dress(button, data);
-          empty(button);
         } else button = card(data, state);
         want.push(button);
       }
+      var page = want.length, last = -1;
+      // A row fetched past its first page keeps the cards after the last one that page still has,
+      // and its place in the pages, so that the focus far along it stays where it is.
+      if (old.length > state.page) for (i = 0; i < old.length; i++) if (want.indexOf(old[i]) >= 0) last = i;
+      for (i = last + 1; last >= 0 && i < old.length; i++) {
+        var ref = old[i].mmCard.ref;
+        if (want.indexOf(old[i]) < 0 && !(ref && kept[ref] === null)) want.push(old[i]);
+      }
+      // The first card a pointer's page showed whole, still there, to keep it in its place.
+      var size = step(state), anchor = null;
+      for (i = Math.ceil(state.pager.x / size); state.look >= 0 && i < old.length && !anchor; i++) if (want.indexOf(old[i]) >= 0) anchor = old[i];
       var was = old[state.at];
       for (i = 0; i < old.length; i++) if (want.indexOf(old[i]) < 0) state.track.removeChild(old[i]);
-      for (i = 0; i < want.length; i++) state.track.appendChild(want[i]);
+      for (i = 0; i < want.length; i++) if (cards(state)[i] !== want[i]) state.track.insertBefore(want[i], cards(state)[i] || null);
       // The row's focus follows its card where that moved, or stays in its place where it went.
       state.at = Math.max(0, Math.min(want.length - 1, want.indexOf(was) >= 0 ? want.indexOf(was) : state.at));
       if (state.track.mmLast >= 0) state.track.mmLast = state.at;
-      state.after = row.after || null;
-      state.look = -1;
+      state.page = page;
+      if (last < 0) state.after = row.after || null;
+      var shifted = anchor ? want.indexOf(anchor) - indexOf(old, anchor) : 0;
+      if (state.look >= 0) state.look = Math.max(0, state.look + shifted);
+      // A row a pointer lies on has no page: its focused card is what stays under the pointer.
+      else if (state.pointed && want.indexOf(was) >= 0) shifted = want.indexOf(was) - indexOf(old, was);
       live(state);
-      slide(state, state.at);
+      // Put in its new place at once: the cards came or went under it, nobody moved it.
+      var look = state.track.style;
+      look.webkitTransition = look.transition = 'none';
+      // A row a pointer paged, or lies on, stays on the cards it was paged to.
+      if (state.look < 0 && !state.pointed) slide(state, state.at);
+      else state.pager.shift(state.pager.x + shifted * size);
+      // Read, so that the browser takes the move in before its transition is back.
+      void state.track.offsetWidth;
+      look.webkitTransition = look.transition = '';
     },
   };
 })();

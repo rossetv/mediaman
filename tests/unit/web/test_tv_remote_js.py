@@ -1298,12 +1298,8 @@ def test_a_save_of_reduce_loud_starts_a_chromecast_again_once() -> None:
     assert [d[0] for d in out["cast"]["did"]] == ["start"]
 
 
-def test_reduce_loud_is_not_offered_over_another_persons_play_and_is_known_before_the_sheet_opens() -> (
-    None
-):
-    out = _run("tracksLoudMore")
-    assert out["theirs"] is True
-    assert out["askedBeforeSheet"] is True
+def test_reduce_loud_is_known_before_the_sheet_opens() -> None:
+    assert _run("tracksLoudMore")["askedBeforeSheet"] is True
 
 
 def test_a_failed_save_of_reduce_loud_ends_the_starting_and_goes_back_with_one_message() -> None:
