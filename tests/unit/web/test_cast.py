@@ -92,6 +92,7 @@ class FakePlex:
         self.knows_tracks = True
         self.subtitle_decision = "burn"
         self.reads_fail = False
+        self.playlist = PLAYLIST
         self.refusal = ""
         self.on_start = lambda: None
         #: What the decision says of the video: "copy", "transcode", or nothing of it.
@@ -119,8 +120,8 @@ class FakePlex:
                 200, f"#EXTM3U\nsession/{params['session']}/base/index.m3u8".encode()
             )
         if path.endswith("/base/index.m3u8"):
-            return FakeResponse(500 if self.reads_fail else 200, PLAYLIST.encode())
-        if path.endswith("/base/00000.ts"):
+            return FakeResponse(500 if self.reads_fail else 200, self.playlist.encode())
+        if path.endswith(".ts") and "/base/" in path:
             return FakeResponse(500 if self.reads_fail else 200, b"video bytes")
         return FakeResponse(200, b"<MediaContainer/>")
 
@@ -445,15 +446,56 @@ def test_a_cast_lost_in_a_restart_or_to_the_reaper_is_only_gone(alice, clock, mo
         assert "reason" not in resp.json()
 
 
-def test_a_cast_whose_phone_went_quiet_keeps_the_place_the_tv_read_to(alice, tv, conn, clock):
+def _quiet_phone(alice, tv, conn, clock, plex, wall_s: float, segment: int):
+    """The row of a cast of the 6000 second film whose phone saved 5 seconds in and went
+    quiet; *wall_s* later its TV read *segment*, of ten seconds each, and it was reaped."""
+    plex.playlist = (
+        "#EXTM3U\n#EXT-X-TARGETDURATION:10\n"
+        + "".join(f"#EXTINF:10.0,\n{n:05d}.ts\n" for n in range(600))
+        + "#EXT-X-ENDLIST\n"
+    )
     started = _cast(alice)
     _progress(alice, started["stream_id"])
-    clock.now += 120
-    assert tv.get(_segment_url(started["url"])).status_code == 200
+    clock.now += wall_s
+    url = started["url"].replace("index.m3u8", f"seg/{segment:05d}.ts")
+    assert tv.get(url).status_code == 200
     _reaped(alice, conn, clock, started)
+    return conn.execute(
+        "SELECT position_s, watched, credited_at FROM watch_progress WHERE rating_key = '101'"
+    ).fetchone()
 
-    row = conn.execute("SELECT position_s FROM watch_progress WHERE rating_key = '101'").fetchone()
-    assert row["position_s"] == 8.0
+
+@pytest.mark.parametrize(
+    ("wall_s", "place"),
+    [
+        # The read starts 1000 seconds in, and the TV may hold 30 of them ahead.
+        (2000, 970.0),
+        # Saved at 5, ten minutes before.
+        (600, 605.0),
+    ],
+)
+def test_a_cast_whose_phone_went_quiet_keeps_a_place_short_of_what_the_tv_read(
+    alice, tv, conn, clock, plex, wall_s, place
+):
+    row = _quiet_phone(alice, tv, conn, clock, plex, wall_s, 100)
+
+    assert row["position_s"] == place
+
+
+def test_a_cast_whose_tv_never_read_the_end_is_neither_watched_nor_counted_as_a_play(
+    alice, tv, conn, clock, plex
+):
+    row = _quiet_phone(alice, tv, conn, clock, plex, 6000, 590)
+
+    assert (row["watched"], row["credited_at"]) == (0, None)
+    assert row["position_s"] < 0.9 * 6000
+
+
+def test_a_cast_whose_tv_read_the_last_segment_is_watched(alice, tv, conn, clock, plex):
+    row = _quiet_phone(alice, tv, conn, clock, plex, 6000, 599)
+
+    assert row["watched"] == 1
+    assert row["credited_at"] is not None
 
 
 def test_starting_needs_a_session_and_is_not_open_to_other_origins(alice, tv):
