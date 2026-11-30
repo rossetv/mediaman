@@ -63,9 +63,7 @@ def api_search(q: str, request: Request, admin: str = Depends(get_current_user))
     """
     if not _QUERY_LIMITER.check(admin):
         logger.warning("search.query_throttled user=%s", _sanitise_log_field(admin))
-        return respond_err(
-            "too_many_requests", status=429, message=refusal(_QUERY_LIMITER.retry_after(admin))
-        )
+        return respond_err("too_many_requests", status=429, message=refusal(_QUERY_LIMITER, admin))
     if len(q) < 2:
         return JSONResponse({"results": []})
     q = q[:_MAX_QUERY_LEN]
@@ -107,9 +105,7 @@ def api_discover(request: Request, admin: str = Depends(get_current_user)) -> JS
     """
     if not _QUERY_LIMITER.check(admin):
         logger.warning("search.discover_throttled user=%s", _sanitise_log_field(admin))
-        return respond_err(
-            "too_many_requests", status=429, message=refusal(_QUERY_LIMITER.retry_after(admin))
-        )
+        return respond_err("too_many_requests", status=429, message=refusal(_QUERY_LIMITER, admin))
     conn = get_db()
     client = TmdbClient.from_db(
         conn, request.app.state.config.secret_key, timeout=_TMDB_TIMEOUT_S, retry=False
