@@ -17,7 +17,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, cast
@@ -172,8 +172,15 @@ def api_watch_next(
             said["why"] = card["reason"]
         return {**card, "reason": said}
 
-    mixer = Mixer(_started(sources, state), state, accept, _FAILURES, _READS)
-    items = scored(conn, mixer.take(PAGE_SIZE))
+    sources, early = _started(sources, state)
+    mixer = Mixer(sources, state, accept, _FAILURES, _READS)
+    try:
+        items = scored(conn, mixer.take(PAGE_SIZE))
+    finally:
+        # Left running, a read the page did not take would ask TMDB after the page has gone.
+        for read in early:
+            read.cancel()
+        wait(early)
     following = {
         "v": _CURSOR_V,
         "u": who,
@@ -195,15 +202,17 @@ def api_watch_next(
     )
 
 
-def _started(sources: Sequence[Source], state: MixState) -> list[Source]:
+def _started(
+    sources: Sequence[Source], state: MixState
+) -> tuple[list[Source], list[Future[tuple[Sequence[Any], int | None]]]]:
     """*sources* with the first read of each kind under way together, at most as many as a
     page may ask TMDB for: the mix then finds them read instead of waiting on each in turn. One
     a kind, so that a kind that fails spends one ask before it is marked down. A read that
-    fails fails where the mix asks for it."""
+    fails fails where the mix asks for it. The reads under way come back with them."""
     plan = Mixer(sources, state, lambda _item, _reason: None, (), 0)
     wanted = [read for read in plan.first_reads() if read[0] != "ai"][:_ASKS]
     if len(wanted) < 2:
-        return list(sources)
+        return list(sources), []
     started = {id(seed): (page, _READERS.submit(seed.read, page)) for _kind, seed, page in wanted}
 
     def reading(seed: Seed) -> Seed:
@@ -216,7 +225,10 @@ def _started(sources: Sequence[Source], state: MixState) -> list[Source]:
 
         return Seed(seed.reason, read, seed.first_page, seed.key)
 
-    return [Source(s.kind, s.weight, [reading(seed) for seed in s.seeds]) for s in sources]
+    return (
+        [Source(s.kind, s.weight, [reading(seed) for seed in s.seeds]) for s in sources],
+        [read for _page, read in started.values()],
+    )
 
 
 def _read_cursor(
