@@ -1894,7 +1894,7 @@
   var copy = null;
   function copyOffered() {
     // The TV failing to open a converted stream that took an original's place is no better than an unplayable file.
-    var left = play.error === 'tv' && (fellBackOf === play.play_id || convertedSaid === play.play_id);
+    var left = play.error === 'tv' && (fellBackOf === play.play_id || convertedSaid === play.play_id || Boolean(play.original_why && !KEPT_WHY[play.original_why]));
     return (/^unplayable/.test(play.error || '') || left) && Boolean(play.rating_key && me && me.viewer && window.TV && window.TV.api);
   }
   function copyStop() {

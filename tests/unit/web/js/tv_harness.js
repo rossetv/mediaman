@@ -1301,6 +1301,19 @@ const PLAYER = {
     await cannotPlay(t, 'tv');
     return { says: t.says().replace(/^mediaman /, ''), buttons: t.buttons() };
   },
+  // The server converted the film at the start and the TV never opens that stream: the swap is offered
+  // at once, as on the phone, as when the page is opened on a play that has already failed.
+  async anotherCopyServerConverted(why) {
+    const t = tv({ kept: 'tok', app: { script: SCREENS }, cues: false });
+    t.answers.poll = () => ready({ viewer: { id: 1, name: 'maren' }, play: t.now });
+    t.answers['app/home'] = { rows: [] };
+    t.answers['app/another-copy/101'] = { ok: true, step: null, reason: null, tried: false };
+    t.now = film({ ...TRACKS, rating_key: '101', state: 'failed', error: 'tv', url: null, quality: 'original', original_why: why });
+    t.run();
+    await t.step(1100);
+    t.buttons = () => [...t.html().matchAll(/id="b\d">(.*?)<\/button>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
+    return { says: t.says().replace(/^mediaman /, ''), buttons: t.buttons() };
+  },
   // The first answer of the swap is slow, and says the title cannot be swapped at all: no offer before it.
   async anotherCopyBeforeAnswer() {
     const t = await inApp({}, { id: 1, name: 'maren' });
