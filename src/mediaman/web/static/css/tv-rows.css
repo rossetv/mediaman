@@ -29,8 +29,8 @@
 .tvh-txt.is-swap { -webkit-animation: tvh-rise .25s cubic-bezier(.2, .8, .2, 1) backwards; animation: tvh-rise .25s cubic-bezier(.2, .8, .2, 1) backwards; }
 .tvh-kick { font-size: 26px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: rgba(255, 255, 255, .86);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tvh-title { margin: 14px 0 0; padding-bottom: 16px; font-size: 84px; line-height: 1.04; font-weight: 700; letter-spacing: -.03em;
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-height: 191px; word-wrap: break-word; }
+.tvh-title { margin: 14px 0 0; padding-bottom: .08em; font-size: 84px; line-height: 1.04; font-weight: 700; letter-spacing: -.03em;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-height: 2.16em; word-wrap: break-word; }
 .tvh-meta { font-size: 28px; color: rgba(255, 255, 255, .86); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tvh-meta span { margin-right: 22px; }
 .tvh-bar, .tvc-bar { display: block; height: 6px; border-radius: 3px; overflow: hidden; background: rgba(255, 255, 255, .3); }
