@@ -1010,11 +1010,8 @@
   function keptFailures() {
     if (failedKept === null) {
       failedKept = remembered(KEPT_FAILED) || '';
-      // The old proof was all that let a TV keep its sound as stereo: what it kept goes with it.
-      if (remembered(KEPT_COUNTS_OLD)) {
-        remember(KEPT_COUNTS_OLD, null);
-        keepFailures(failedKept.split(' ').filter(function (entry) { return entry && entry.split('@')[0] !== SURROUND; }));
-      }
+      // Stereo kept on the old proof stays till it runs out: the TV may truly play no Dolby.
+      if (remembered(KEPT_COUNTS_OLD)) remember(KEPT_COUNTS_OLD, null);
     }
     return failedKept.split(' ').filter(function (entry) {
       var at = Number(entry.split('@')[1]);
