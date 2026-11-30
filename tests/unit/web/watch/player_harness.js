@@ -711,7 +711,7 @@ async function refusedStart(p, status, error) {
   await settle();
   p.tick(5000);
   await settle();
-  return { starts: p.starts(), message: messageState(p) };
+  return { starts: p.starts(), message: messageState(p), pill: p.q('[data-quality-btn]').textContent.trim() };
 }
 
 /* The connection fails again as often as the page tries, for this long. */

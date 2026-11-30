@@ -3741,6 +3741,8 @@ def test_a_file_plex_cannot_play_is_said_once_with_no_try_again(markup):
         "text": "This file can't play here. Plex can't play this file.",
         "button": None,
     }
+    # The pill names no quality where nothing plays.
+    assert out["pill"] == "Quality"
 
 
 def test_a_dolby_vision_5_file_that_cannot_play_offers_another_copy_asked_about_first(markup):

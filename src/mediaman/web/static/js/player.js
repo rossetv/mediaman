@@ -735,10 +735,12 @@
     } else if (auto && now) before = 'Automatic · ';
     else if (now && now.label !== res) before = now.label + ' · ';
     else if (now) after = ' · ' + now.detail;
+    // Nothing plays, so the pill names no quality.
+    if (cannotWhy) { before = after = ''; res = 'Quality'; }
     els.qualityBtn.querySelector('[data-quality-before]').textContent = before;
     els.qualityBtn.querySelector('[data-quality-res]').textContent = res;
     els.qualityBtn.querySelector('[data-quality-after]').textContent = after;
-    els.qualityBtn.setAttribute('aria-label', 'Quality: ' + before + res + after);
+    els.qualityBtn.setAttribute('aria-label', cannotWhy ? 'Quality' : 'Quality: ' + before + res + after);
   }
 
   function setQuality(value) {
