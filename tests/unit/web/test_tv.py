@@ -1748,17 +1748,18 @@ def test_a_pick_up_plex_fails_is_tried_again_further_apart_until_plex_answers(
     assert tv.poll()["play"]["start_s"] == 905
 
 
-def test_a_pick_up_plex_keeps_failing_is_given_up_ten_minutes_after_the_first_try(
-    tv, home, amy, monkeypatch, plex, clock
+@pytest.mark.parametrize(("after", "status"), [(1799, 200), (1801, 409)])
+def test_a_pick_up_plex_keeps_failing_is_given_up_half_an_hour_after_the_first_try(
+    tv, home, amy, monkeypatch, plex, clock, after, status
 ):
     lost, ticket = _lost_with_ticket(tv, home, amy, monkeypatch, plex, clock)
     plex_is = _plex_down(monkeypatch)
     assert _still_showing(tv, lost, position_s=905)["play"] is None
     plex_is["down"] = False
-    clock.now += 601
+    clock.now += after
     tv.poll()
-    assert _resume(tv, ticket, position_s=905).status_code == 409
-    assert tv.poll()["play"] is None
+    assert _resume(tv, ticket, position_s=905).status_code == status
+    assert (tv.poll()["play"] is not None) == (status == 200)
 
 
 @pytest.mark.parametrize(
