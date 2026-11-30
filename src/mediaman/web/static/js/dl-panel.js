@@ -122,6 +122,9 @@
     return admin && !!item.abandon_visible && !!item.id && !!(window.MM && window.MM.dlAbandon) && item.state !== 'downloading' && item.state !== 'almost_ready';
   }
 
+  /* The poster at the size the list draws it; an answer from before there was one, at its own. */
+  function smallOf(item) { return item.small_poster_url || item.poster_url; }
+
   function posterOf(url) {
     var art = el('span', 'dl-pop__poster');
     if (safe(url)) {
@@ -139,7 +142,7 @@
     var link = row.appendChild(el(href ? 'a' : 'div', 'dl-pop__item'));
     if (href) link.setAttribute('href', href);
     link.setAttribute('data-dl-key', String(item.id || item.key || item.title));
-    link.appendChild(posterOf(item.poster_url));
+    link.appendChild(posterOf(smallOf(item)));
     var text = link.appendChild(el('span', 'dl-pop__text'));
     var top = text.appendChild(el('span', 'dl-pop__top'));
     var name = top.appendChild(el('span', 'dl-pop__name', item.title || 'A download'));
@@ -173,7 +176,7 @@
       stop.setAttribute('data-kind', item.media_type === 'movie' ? 'movie' : 'series');
       stop.setAttribute('data-title', item.title || '');
       stop.setAttribute('data-stuck-seasons', JSON.stringify(item.stuck_seasons || []));
-      stop.setAttribute('data-poster', safe(item.poster_url));
+      stop.setAttribute('data-poster', safe(smallOf(item)));
       stop.setAttribute('data-fact', String(item.search_hint || ''));
       stop.setAttribute('aria-label', 'Abandon ' + (item.title || 'this title'));
       stop.addEventListener('click', function () { window.MM.dlAbandon.open(stop); });
@@ -229,7 +232,7 @@
     var link = row.appendChild(el(href ? 'a' : 'div', 'dl-pop__item is-coming'));
     if (href) link.setAttribute('href', href);
     link.setAttribute('data-dl-key', 'soon:' + (item.href || item.title));
-    link.appendChild(posterOf(item.poster_url));
+    link.appendChild(posterOf(smallOf(item)));
     var text = link.appendChild(el('span', 'dl-pop__text'));
     var top = text.appendChild(el('span', 'dl-pop__top'));
     top.appendChild(el('span', 'dl-pop__name', item.title || ''));
@@ -263,7 +266,7 @@
       items: known.items.filter(function (i) { return i.state !== 'ready'; }).map(function (i) {
         return {
           key: i.key, title: i.title, state: i.state, progress: i.percent, minutes_left: i.minutes_left,
-          poster_url: i.poster_url, title_ref: i.ref, mine: i.mine, line: i.line,
+          poster_url: i.poster_url, small_poster_url: i.small_poster_url, title_ref: i.ref, mine: i.mine, line: i.line,
           fixing: i.fixing, attention: i.attention, attention_hint: i.attention_hint
         };
       })

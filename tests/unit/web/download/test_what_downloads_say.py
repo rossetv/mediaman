@@ -391,7 +391,7 @@ def test_a_show_whose_own_poster_is_another_service_s_gets_the_one_the_app_holds
     assert on_strip == posters
     assert posters == {
         "Told Of": "/api/watch/img/tmdb/w342/s77.jpg",
-        "Grey Shore": "/api/poster/500",
+        "Grey Shore": "/api/poster/500?w=360",
         "Never Seen": "",
     }
 

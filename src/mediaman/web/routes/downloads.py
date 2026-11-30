@@ -39,6 +39,7 @@ from mediaman.web.middleware.rate_limit import rate_limit
 from mediaman.web.responses import respond_failure
 from mediaman.web.routes.download import drop_arr_cache
 from mediaman.web.routes.downloads_strip import (
+    STRIP_DRAWN_WIDTH,
     coming_of,
     current,
     held_poster,
@@ -49,6 +50,8 @@ from mediaman.web.routes.downloads_strip import (
     library_of,
     library_title,
     mark_playable,
+    sized_poster,
+    small_poster,
     title_ref,
     tmdb_id_of,
     with_retrying,
@@ -112,15 +115,15 @@ def _in_library(
 
 
 def _poster(item: dict[str, object], index: catalog.LibraryIndex) -> str:
-    """Its poster at mediaman's own address: TMDB's, the one TMDB told of its title before, or
-    the library's; "" when the app knows none."""
-    own = tmdb_image_url(item.get("poster_url") or "", "w342")
-    if own:
-        return own
-    tmdb_id, kind = tmdb_id_of(item), kind_of(item)
-    known = held_poster(kind, tmdb_id) if tmdb_id else ""
-    ref = None if known else library_title(index, kind, tmdb_id, str(item["title"]))
-    return known or (title_art(ref.partition("-")[2])["poster_url"] if ref else "")
+    """Its poster at mediaman's own address, at the size the strip asks for it: TMDB's, the one
+    TMDB told of its title before, or the library's; "" when the app knows none."""
+    poster = tmdb_image_url(item.get("poster_url") or "", "w342")
+    if not poster:
+        tmdb_id, kind = tmdb_id_of(item), kind_of(item)
+        known = held_poster(kind, tmdb_id) if tmdb_id else ""
+        ref = None if known else library_title(index, kind, tmdb_id, str(item["title"]))
+        poster = known or (title_art(ref.partition("-")[2])["poster_url"] if ref else "")
+    return sized_poster(poster, STRIP_DRAWN_WIDTH)
 
 
 def _scores(
@@ -172,10 +175,12 @@ def _page_payload(
     def shown(item: dict[str, object]) -> dict[str, object]:
         title = item.get("label") or item["title"]
         tmdb_id = tmdb_id_of(item)
+        poster = _poster(item, index)
         page_item = {
             **item,
             "title": title,
-            "poster_url": _poster(item, index),
+            "poster_url": poster,
+            "small_poster_url": small_poster(poster),
             "title_ref": title_ref(index, held, kind_of(item), tmdb_id, str(item["title"])),
             "scores": scores.get((kind_of(item), tmdb_id)) if tmdb_id else None,
         }
@@ -343,6 +348,8 @@ def _mark_askers(
 
 
 _WAITING_STATES = frozenset({"queued", "finding_copy", "searching", "stuck"})
+# CSS px of a poster in the Coming up list, the only place it is drawn.
+_COMING_DRAWN_WIDTH = 30
 
 
 def _waiting_titles(conn: sqlite3.Connection, secret_key: str) -> set[tuple[str, int]]:
@@ -388,12 +395,15 @@ def downloads_coming_up(
             "date": coming.date,
             "season": coming.season,
             "episode": coming.episode,
-            "poster_url": tmdb_image_url(coming.poster, "w342")
-            or held_poster(coming.kind, coming.tmdb_id)
-            or (
-                title_art(ref.partition("-")[2])["poster_url"]
-                if ref and catalog.library_href(ref)
-                else ""
+            "poster_url": sized_poster(
+                tmdb_image_url(coming.poster, "w342")
+                or held_poster(coming.kind, coming.tmdb_id)
+                or (
+                    title_art(ref.partition("-")[2])["poster_url"]
+                    if ref and catalog.library_href(ref)
+                    else ""
+                ),
+                _COMING_DRAWN_WIDTH,
             ),
             "href": catalog.library_href(ref) or f"/#title={ref}",
             "mine": mine,
