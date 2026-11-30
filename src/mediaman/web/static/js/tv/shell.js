@@ -111,7 +111,20 @@
   function check() {
     var want = loaded && !broken && !left && Boolean(screens.home) && window.MMTV.mode() === 'idle';
     if (want && !started) start();
+    if (on && !want) unlayer();
     show(want && !broken);
+  }
+
+  /* Every menu and dialog goes at once, its buttons' work not done, as a film or another of tv.js's
+     screens takes the TV: none waits over it, nor under the next Back as the app comes again.
+     Their history entries stay, as Back counts presses and never entries. */
+  function unlayer() {
+    var first = null;
+    while (levels.length && topLevel().layer) { first = topLevel(); drop(true); }
+    if (!first) return;
+    rescope();
+    if (first.was) TV.focus.to(first.was);
+    TV.focus.settle();
   }
 
   TV.leave = function () { left = true; check(); };
@@ -295,6 +308,8 @@
   TV.layer = function (el, opts) {
     opts = opts || {};
     if (backs > 0) { waiting.push(function () { TV.layer(el, opts); }); return; }
+    // One that comes late, as an answer to a press, once the app has given the TV up, is not shown.
+    if (left || window.MMTV.mode() !== 'idle') return;
     over.appendChild(el);
     levels.push({ layer: el, key: opts.key, was: TV.focus.current() });
     entry();
