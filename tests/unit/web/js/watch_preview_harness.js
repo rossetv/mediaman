@@ -681,6 +681,13 @@ const scenarios = {
     out.posts = h.posts;
     return out;
   },
+  // The width of the backdrop follows the screen, as the banner's does.
+  async artOnABigScreen() {
+    const h = load();
+    h.ctx.innerWidth = 1920;
+    await h.rest('film');
+    return h.pv().querySelectorAll('.pv__art').map((n) => n.getAttribute('src'));
+  },
   async trailerWaits() {
     const h = load();
     await h.rest('film', 600);

@@ -318,7 +318,8 @@
 
   function ownArt(ref) {
     var key = LIBRARY_RE.exec(ref);
-    return key ? '/api/poster/' + key[1] + '?kind=art&w=1280' : ''; // the panel is at most 480 wide
+    // The width the banner's srcset picks, so the picture it already holds is the one reused.
+    return key ? '/api/poster/' + key[1] + '?kind=art&w=' + (window.innerWidth * (window.devicePixelRatio || 1) > 1280 ? 1920 : 1280) : '';
   }
 
   function width() { return window.innerWidth >= 1600 ? 480 : window.innerWidth >= 1000 ? 400 : 360; }

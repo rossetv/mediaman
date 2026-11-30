@@ -211,7 +211,8 @@ function load(opts = {}) {
         : /max-height/.test(f) ? !!opts.short : /reduced-motion/.test(f) ? !!opts.still : false)) }),
     requestAnimationFrame: (fn) => fn(),
     innerHeight: 900,
-    innerWidth: 1280,
+    innerWidth: opts.width || 1280,
+    devicePixelRatio: opts.ratio || 1,
     location: loc,
     history: {
       state: opts.state || null,
@@ -3512,6 +3513,18 @@ const scenarios = {
     p.ctx.MMWatch.detail.open('movie-120', {});
     await settle();
     return hero(p).art;
+  },
+
+  async pictureOnABigScreen() {
+    const out = {};
+    for (const [name, opts] of Object.entries({ wide: { width: 1920 }, sharp: { width: 1280, ratio: 2 }, plain: {} })) {
+      const p = load({ ...opts, pictures: 'pending', routes: { '/api/watch/title/movie-120': LIB_MOVIE } });
+      p.run();
+      p.ctx.MMWatch.detail.open('movie-120', {});
+      await settle();
+      out[name] = hero(p).art;
+    }
+    return out;
   },
 
   async pictures() {
