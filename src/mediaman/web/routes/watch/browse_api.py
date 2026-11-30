@@ -13,7 +13,7 @@ import logging
 import sqlite3
 import sys
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -29,9 +29,11 @@ from mediaman.core.time import now_utc
 from mediaman.db import get_db
 from mediaman.services.infra import disk_cache
 from mediaman.services.media_meta.plex_watch import (
+    PlexError,
     PlexItemNotFound,
     PlexNotConfigured,
     PlexUnavailable,
+    PlexWatch,
     is_in_libraries,
     sized_image_path,
 )
@@ -338,7 +340,8 @@ def thumb_response(request: Request, rating_key: str, username: str, width: int 
     and a browser that sends it back is answered 304. While Plex cannot be reached the answer
     is a 503 to ask again shortly, held only for a few seconds, so an ask soon after it is
     back is answered. A miss that waits too long for one of the few Plex reads allowed at once
-    is answered 503 the same way.
+    is answered 503 the same way. A miss with a wider copy of the picture cached is answered
+    with that copy, without Plex, and sized by Plex in the background.
     """
     if not is_valid_key(rating_key):
         return Response(status_code=404)
@@ -349,38 +352,42 @@ def thumb_response(request: Request, rating_key: str, username: str, width: int 
     except PlexNotConfigured:
         return Response(status_code=404)
 
-    def fetch() -> disk_cache.Image:
-        if not _PLEX_READS.acquire(timeout=_PLEX_READ_WAIT_S):
-            raise PlexUnavailable("Plex is busy with other thumbnails")
-        try:
-            item = plex.get_item(rating_key)
-            if not is_in_libraries(item, libraries) or not item.thumb:
-                raise PlexItemNotFound("Thumbnail not in the scanned libraries")
-            path = item.thumb if width is None else sized_image_path(item.thumb, width)
-            content, content_type = plex.fetch_image(path)
-        finally:
-            _PLEX_READS.release()
-        return content, {
-            "mime": content_type,
-            "section": str(item.library_section_id),
-            "etag": _etag(content),
-        }
+    store = disk_cache.img()
+    spare: disk_cache.Image | None = None
+
+    def allow_fetch() -> bool:
+        nonlocal spare
+        spare = _thumb_at_another_width(plex, rating_key, width, libraries)
+        return spare is None and _THUMB_LIMITER.check(username)
 
     try:
-        content, info = disk_cache.img().get_or_fetch(
-            f"img:plexthumb:{rating_key}" + ("" if width is None else f":w{width}"),
+        content, info = store.get_or_fetch(
+            _thumb_key(rating_key, width),
             _THUMB_FRESH_S,
             _THUMB_STALE_S,
-            fetch,
-            allow_fetch=lambda: _THUMB_LIMITER.check(username),
+            _thumb_fetch(plex, rating_key, width, libraries),
+            allow_fetch=allow_fetch,
             hold_s=_thumb_hold,
         )
     except disk_cache.Refused:
-        return Response(status_code=429)
+        if spare is None:
+            return Response(status_code=429)
+        content, info = spare
+        # Served now, and sized by Plex in the background from the path the copy came by.
+        ref = (info["thumb"], info["section"]) if info.get("thumb") else None
+        store.peek(
+            _thumb_key(rating_key, width),
+            _THUMB_FRESH_S,
+            _THUMB_STALE_S,
+            _thumb_fetch(plex, rating_key, width, libraries, ref),
+        )
     except (PlexItemNotFound, PlexNotConfigured):
         return Response(status_code=404)
     except PlexUnavailable:
-        return unreachable_response()
+        found = _thumb_at_another_width(plex, rating_key, width, libraries)
+        if found is None:
+            return unreachable_response()
+        content, info = found
     # A cached thumb stays hidden once its library is no longer scanned.
     if info.get("section") not in libraries:
         return Response(status_code=404)
@@ -390,6 +397,71 @@ def thumb_response(request: Request, rating_key: str, username: str, width: int 
     if is_not_modified(request, etag):
         return Response(status_code=304, headers=headers)
     return Response(content=content, media_type=info.get("mime", "image/jpeg"), headers=headers)
+
+
+def _thumb_key(rating_key: str, width: int | None) -> str:
+    return f"img:plexthumb:{rating_key}" + ("" if width is None else f":w{width}")
+
+
+def _thumb_fetch(
+    plex: PlexWatch,
+    rating_key: str,
+    width: int | None,
+    libraries: set[str],
+    ref: tuple[str, str] | None = None,
+) -> Callable[[], disk_cache.Image]:
+    """The fetch of an item's picture at *width*. With *ref*, the (thumb path, library) a
+    cached copy of it was fetched by, the item is not read again."""
+
+    def fetch() -> disk_cache.Image:
+        if not _PLEX_READS.acquire(timeout=_PLEX_READ_WAIT_S):
+            raise PlexUnavailable("Plex is busy with other thumbnails")
+        try:
+            if ref is not None and ref[1] in libraries:
+                thumb, section = ref
+            else:
+                item = plex.get_item(rating_key)
+                if not is_in_libraries(item, libraries) or not item.thumb:
+                    raise PlexItemNotFound("Thumbnail not in the scanned libraries")
+                thumb, section = item.thumb, str(item.library_section_id)
+            path = thumb if width is None else sized_image_path(thumb, width)
+            content, content_type = plex.fetch_image(path)
+        finally:
+            _PLEX_READS.release()
+        return content, {
+            "mime": content_type,
+            "section": section,
+            "thumb": thumb,
+            "etag": _etag(content),
+        }
+
+    return fetch
+
+
+def _thumb_at_another_width(
+    plex: PlexWatch, rating_key: str, width: int | None, libraries: set[str]
+) -> disk_cache.Image | None:
+    """A cached copy of the item's picture wider than *width*, in a scanned library: the
+    narrowest such, else the original; None when none is. A narrower one would draw blurred."""
+    if width is None:
+        return None
+    wider = sorted(w for w in set(POSTER_WIDTHS + ART_WIDTHS) if w > width)
+    others: list[int | None] = [*wider, None]
+    for other in others:
+        try:
+            image = disk_cache.img().get_or_fetch(
+                _thumb_key(rating_key, other),
+                _THUMB_FRESH_S,
+                _THUMB_STALE_S,
+                _thumb_fetch(plex, rating_key, other, libraries),
+                allow_fetch=lambda: False,
+                hold_s=_thumb_hold,
+            )
+        except (disk_cache.Refused, PlexError):
+            continue
+        if image[1].get("section") in libraries:
+            return image
+    return None
 
 
 def _thumb_hold(failure: Exception) -> float:
