@@ -35,7 +35,7 @@ JUMP_SECONDS = 15.0
 #: failure, up to the most; and how long after the first try it is given up.
 RESUME_WAIT_SECONDS = 3.0
 RESUME_WAIT_MOST_SECONDS = 60.0
-RESUME_WINDOW_SECONDS = 600.0
+RESUME_WINDOW_SECONDS = 1800.0
 #: How long someone whose TV was taken over or unpaired while it played is told so.
 GONE_KEEP_SECONDS = 600.0
 _FORGET_SECONDS = 3600.0
