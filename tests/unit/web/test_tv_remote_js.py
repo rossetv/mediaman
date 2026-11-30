@@ -1323,7 +1323,7 @@ def test_original_heads_a_tvs_qualities_as_the_default_and_a_cast_has_none() -> 
     out = _run("qualities")
     assert out["never"][0] == ["OriginalAs it is, where the TV plays it", True]
     assert [ticked for _, ticked in out["never"][1:]] == [False] * 4
-    assert out["converted"][0] == ["OriginalCan’t play as it is, so plays as Automatic", True]
+    assert out["converted"][0] == ["OriginalPlays as Automatic on this TV", True]
     too_big = "Too big to level — turn off Reduce loud sounds"
     assert out["tooBig"][0] == ["Original" + too_big, True]
     assert not any(text.startswith("Original") for text, _ in out["cast"])
