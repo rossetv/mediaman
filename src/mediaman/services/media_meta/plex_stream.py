@@ -584,6 +584,10 @@ def _once(call: Callable[[], None]) -> Callable[[], None]:
     return run
 
 
+#: Saves a place of *user*'s stream as a page's save does: (user, stream, place, played).
+PlaceSaver = Callable[[str, StreamInfo, float, float], None]
+
+
 class StreamManager:
     """In-memory map of live streams, guarded by one lock and keyed by an opaque stream id.
 
@@ -599,11 +603,14 @@ class StreamManager:
         allowed_hosts: AllowedHosts = None,
         db: Callable[[], sqlite3.Connection] | None = None,
         leveller: Leveller | None = None,
+        place_saver: PlaceSaver | None = None,
     ) -> None:
         """*db* keeps Plex's own selections held while a start has others selected, so that
         a later run puts back what this one could not; without it they are kept in memory.
-        Without a *leveller*, Reduce loud sounds is unavailable."""
+        Without a *leveller*, Reduce loud sounds is unavailable. *place_saver* saves where a TV
+        read to, for a stream no page saved since: the page that cast it may be asleep."""
         self._credentials = credentials
+        self._place_saver = place_saver
         self._leveller = leveller
         self._allowed_hosts = allowed_hosts
         self._db = db
@@ -1458,7 +1465,7 @@ class StreamManager:
         """Save the places held by ``_note_unsaved``; the lock must not be held."""
         with self._lock:
             unsaved, self._unsaved = self._unsaved, []
-        saver = _place_saver
+        saver = self._place_saver
         if saver is None:
             return
         for user, info, position_s, played_s in unsaved:
@@ -2429,18 +2436,7 @@ def _segment_url(name: str) -> str:
     return f"seg/{name}"
 
 
-#: Saves a place of *user*'s stream as a page's save does: (user, stream, place, played).
-PlaceSaver = Callable[[str, StreamInfo, float, float], None]
-_place_saver: PlaceSaver | None = None
-
 _manager: StreamManager | None = None
-
-
-def save_places_with(saver: PlaceSaver) -> None:
-    """Have the manager save through *saver* where a TV read to, for a stream that ends with
-    no page saving its place since: the page that cast it may be asleep."""
-    global _place_saver
-    _place_saver = saver
 
 
 def init_stream_manager(
@@ -2449,10 +2445,17 @@ def init_stream_manager(
     allowed_hosts: AllowedHosts = None,
     db: Callable[[], sqlite3.Connection] | None = None,
     leveller: Leveller | None = None,
+    place_saver: PlaceSaver | None = None,
 ) -> StreamManager:
     """Create the process-wide manager (replacing any earlier one) and return it."""
     global _manager
-    _manager = StreamManager(credentials, allowed_hosts=allowed_hosts, db=db, leveller=leveller)
+    _manager = StreamManager(
+        credentials,
+        allowed_hosts=allowed_hosts,
+        db=db,
+        leveller=leveller,
+        place_saver=place_saver,
+    )
     return _manager
 
 

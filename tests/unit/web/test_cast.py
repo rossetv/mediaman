@@ -52,6 +52,7 @@ from mediaman.web.routes import auth as auth_routes
 from mediaman.web.routes import cast
 from mediaman.web.routes.auth import router as auth_router
 from mediaman.web.routes.watch import stream_api
+from mediaman.web.routes.watch.stream_api import save_tv_place
 
 PLEX_URL = "http://plex-lan.example.test:32400"
 TOKEN = "tok-Cq52-only-in-tests"
@@ -147,7 +148,9 @@ def plex(monkeypatch, clock) -> FakePlex:
         "resolve_safe_outbound_url",
         lambda url, **kwargs: (True, "plex-lan.example.test", ("203.0.113.5",)),
     )
-    manager = StreamManager(lambda: (PLEX_URL, TOKEN), session=fake, clock=clock)
+    manager = StreamManager(
+        lambda: (PLEX_URL, TOKEN), session=fake, clock=clock, place_saver=save_tv_place
+    )
     monkeypatch.setattr(plex_stream, "_manager", manager)
     monkeypatch.setattr(tickets, "_store", TicketStore(clock=clock))
     monkeypatch.setattr(plex_stream, "SEGMENT_RETRY_SECONDS", 0)
@@ -1247,7 +1250,9 @@ def kept(monkeypatch, clock):
 def _restart(monkeypatch, clock) -> FakePlex:
     """A new run of mediaman on the same database, as after a kill: nothing held in memory."""
     fake = FakePlex()
-    manager = StreamManager(lambda: (PLEX_URL, TOKEN), session=fake, clock=clock)
+    manager = StreamManager(
+        lambda: (PLEX_URL, TOKEN), session=fake, clock=clock, place_saver=save_tv_place
+    )
     monkeypatch.setattr(plex_stream, "_manager", manager)
     monkeypatch.setattr(tickets, "_store", TicketStore(clock=clock, db=get_db))
     return fake

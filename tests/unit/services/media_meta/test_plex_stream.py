@@ -3072,14 +3072,14 @@ def test_a_levelled_originals_room_is_held_until_its_segment_is_sent(levelling, 
 
 
 @pytest.fixture
-def estimates(monkeypatch) -> list[tuple[str, str, float, float]]:
+def estimates(manager, monkeypatch) -> list[tuple[str, str, float, float]]:
     """The places the manager saves by itself, as (user, item, place, played)."""
     saved: list[tuple[str, str, float, float]] = []
 
     def save(user, stream, position_s, played_s):
         saved.append((user, stream.rating_key, position_s, played_s))
 
-    monkeypatch.setattr(plex_stream, "_place_saver", save)
+    monkeypatch.setattr(manager, "_place_saver", save)
     return saved
 
 

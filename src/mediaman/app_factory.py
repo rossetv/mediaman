@@ -277,13 +277,14 @@ def _start_watch_streams(secret_key: str) -> Callable[[], None]:
     from mediaman.services.media_meta.plex_level import find_leveller
     from mediaman.services.media_meta.plex_stream import init_stream_manager
     from mediaman.web.routes import tv
-    from mediaman.web.routes.watch.stream_api import read_plex_credentials
+    from mediaman.web.routes.watch.stream_api import read_plex_credentials, save_tv_place
 
     manager = init_stream_manager(
         lambda: read_plex_credentials(get_db(), secret_key),
         allowed_hosts=lambda: allowed_outbound_hosts(get_db()),
         db=get_db,
         leveller=find_leveller(),
+        place_saver=save_tv_place,
     )
 
     def tidy() -> int:
