@@ -864,8 +864,8 @@ function elsewhereOf(mode) {
     gets: [],                  // answers to looks for TVs; the TVs when there are none left
     get(url) {
       e.sent.push({ get: url });
-      if (/tvs$/.test(url) && e.gets.length) return e.gets.shift()();
-      if (/tvs$/.test(url)) return mode === 'absent' || mode === 'airOnly' || mode === 'mmsAlone' ? e.refuse(404, 'http_404') : mode === 'offline' ? e.refuse(0, 'network_error') : Promise.resolve({ tvs: e.tvs });
+      if (/tvs(\?near=1)?$/.test(url) && e.gets.length) return e.gets.shift()();
+      if (/tvs(\?near=1)?$/.test(url)) return mode === 'absent' || mode === 'airOnly' || mode === 'mmsAlone' ? e.refuse(404, 'http_404') : mode === 'offline' ? e.refuse(0, 'network_error') : Promise.resolve({ tvs: e.tvs });
       return e.tv ? e.tv() : Promise.resolve({ tv: Object.assign({}, LIVING, { play: { rating_key: '501', state: 'playing', position_s: 40 } }) });
     },
     post(url, body, opts) {
