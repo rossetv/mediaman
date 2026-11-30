@@ -8,23 +8,16 @@ start a line of its own, and a credential in it is masked as in uvicorn's access
 from __future__ import annotations
 
 import logging
-import re
 from time import perf_counter
 from urllib.parse import quote
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from mediaman.core.scrub_filter import AccessLogFilter
+from mediaman.core.scrub_filter import AccessLogFilter, is_routine_request
 
 logger = logging.getLogger(__name__)
 logger.addFilter(AccessLogFilter())
 
-#: Requests made over and over (a TV's poll, stream segments, static files, health
-#: checks, an open page's downloads strip): logged at DEBUG unless slow.
-_ROUTINE_PATH_RE = re.compile(
-    r"/static/.*|/healthz|/readyz|/api/tv/device/poll|/api/downloads/strip"
-    r"|/api/(?:cast|watch/stream)/[^/]+/seg/[^/]+"
-)
 _SLOW_SECONDS = 1.0
 
 
@@ -55,7 +48,7 @@ class RequestTimingMiddleware:
             seconds = perf_counter() - start
             # The decoded path, as routed, so that an encoded spelling of a credential is masked.
             path = quote(scope["path"], safe="/:@!$&'()*+,;=~")
-            routine = seconds < _SLOW_SECONDS and _ROUTINE_PATH_RE.fullmatch(path)
+            routine = seconds < _SLOW_SECONDS and is_routine_request(scope["method"], path, status)
             logger.log(
                 logging.DEBUG if routine else logging.INFO,
                 "%s %s %d %dms",
