@@ -4221,7 +4221,7 @@ const TITLE_SCREEN = "TV.screen.add('title', { draw: function (el, args) { log.p
 Object.assign(PLAYER, {
   // Played from a screen of the app: Back takes the controls away, Back again stops the film, and
   // once it has gone the app is on that screen and card again. `how` 'quick': the second press soon
-  // after, from a browser that marks no repeats; 'marked': sooner still, from one that marks them.
+  // after, from a browser that marks no repeats; 'marked': from one that marks every press as fresh.
   async backFromScreen(how) {
     const t = app().run();
     t.answers.ask = { ok: true };
@@ -4237,7 +4237,7 @@ Object.assign(PLAYER, {
     t.press(BACK, flag);
     const hid = { ov: t.ov(), asked: t.paths('ask').length };
     // A second press, not the first one's repeat.
-    await t.step({ quick: 150, marked: 60 }[how] || 300);
+    await t.step({ quick: 150, marked: 150 }[how] || 300);
     t.press(BACK, flag);
     await t.step(10);
     const asked = t.paths('ask').map((c) => c.body.what);
@@ -5264,7 +5264,8 @@ const FAST_FORWARD = 417;
 const PLAYBACK = {
   // Plex can't be reached: the TV asks again by itself, further apart each time, for about three
   // minutes, each try failing as a new play. `how` 'key': someone presses a key after the first try;
-  // 'other': then another title is started from a phone, and Plex is still out of reach.
+  // 'other': then another title is started from a phone, and Plex is still out of reach; 'phone':
+  // the other title comes while a try is waiting for its answer.
   async unreachable(how) {
     const t = await playing();
     const from = t.win.Date.now();
@@ -5273,7 +5274,8 @@ const PLAYBACK = {
     t.answers.ask = () => {
       times.push(Math.round((t.win.Date.now() - from) / 1000));
       n += 1;
-      t.now = film({ play_id: 'p' + n, state: 'failed', error: 'unreachable', url: null });
+      // 'phone': the first try is still waiting for its answer when another title is started.
+      if (!(how === 'phone' && n === 2)) t.now = film({ play_id: 'p' + n, state: 'failed', error: 'unreachable', url: null });
       return [502, { ok: false, error: 'unreachable' }];
     };
     t.now = film({ state: 'failed', error: 'unreachable', url: null });
@@ -5282,6 +5284,10 @@ const PLAYBACK = {
     if (how === 'key' || how === 'other') {
       await t.step(5000);
       t.key(LEFT);
+    }
+    if (how === 'phone') {
+      await t.step(3000);
+      t.now = film({ play_id: 'q1', rating_key: '777', title: 'Low Tide', state: 'failed', error: 'unreachable', url: null });
     }
     if (how === 'other') {
       await t.step(10000);
@@ -5445,13 +5451,13 @@ scenarios.playback = (name, arg) => PLAYBACK[name](arg);
 
 Object.assign(PLAYER, {
   // Back held down in the player: one Back, its repeats ignored, whether the browser marks them
-  // (`how` 'flag') or not.
+  // (`how` 'flag'), or marks them all as fresh presses ('false'), or not at all.
   async backHeld(how) {
     const t = await inApp();
     t.answers.ask = { ok: true };
     const before = t.ov();
     t.press(BACK);
-    for (let i = 0; i < 8; i += 1) { await t.step(50); t.press(BACK, how === 'flag' ? { repeat: true } : {}); }
+    for (let i = 0; i < 8; i += 1) { await t.step(50); t.press(BACK, how === 'flag' ? { repeat: true } : how === 'false' ? { repeat: false } : {}); }
     await t.step(100);
     return { before, after: t.ov(), asked: t.paths('ask').map((c) => c.body.what), playing: !t.video.paused };
   },
