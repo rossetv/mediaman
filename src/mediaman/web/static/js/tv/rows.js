@@ -268,6 +268,8 @@
       if (last < 0) state.after = row.after || null;
       var shifted = anchor ? want.indexOf(anchor) - indexOf(old, anchor) : 0;
       if (state.look >= 0) state.look = Math.max(0, state.look + shifted);
+      // A row a pointer lies on has no page: its focused card is what stays under the pointer.
+      else if (state.pointed && want.indexOf(was) >= 0) shifted = want.indexOf(was) - indexOf(old, was);
       live(state);
       // Put in its new place at once: the cards came or went under it, nobody moved it.
       var look = state.track.style;

@@ -168,6 +168,23 @@ const SCENARIOS = {
     await t.step(200 * 1000);
     return { was, now: films().style.transform, focus, focused: t.focused(), homes: t.homes(), errors: t.errors };
   },
+  // As hovered, with a new card at the row's front: the card under the pointer moves a place along.
+  async hoveredFront() {
+    const t = await opened();
+    await t.go(DOWN, DOWN);
+    const films = () => t.find('.tvr-trk')[2];
+    t.hover(t.appDoc.body, 900, 300);
+    t.hover(films().children[3], 600, 400);
+    await t.step(50);
+    const was = films().style.transform;
+    const focus = t.focused();
+    const next = HOME();
+    next.rows[2].items = cards('n', 1).concat(next.rows[2].items);
+    t.answers['app/home'] = next;
+    await t.step(200 * 1000);
+    const at = films().children.map((c) => c.mmCard.ref).indexOf(focus);
+    return { was, now: films().style.transform, focus, focused: t.focused(), at, homes: t.homes(), errors: t.errors };
+  },
   // A Home that came up empty is read again too, and shows the rows that have come since.
   async fromEmpty() {
     const t = await opened({ answer: { hero: null, rows: [] } });

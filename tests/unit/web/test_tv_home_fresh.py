@@ -80,6 +80,14 @@ def test_a_card_a_pointer_lies_on_stays_under_it_as_home_is_read_again() -> None
     assert out["now"] == out["was"]
 
 
+def test_a_card_a_pointer_lies_on_stays_under_it_when_a_new_card_comes_at_the_rows_front() -> None:
+    out = _run("hoveredFront")
+    assert out["homes"] == 2 and out["errors"] == []
+    assert out["focus"] == "f4" and out["focused"] == "f4" and out["at"] == 4
+    # The card moved one place along, and the row one step with it: it stays where it was drawn.
+    assert (out["was"], out["now"]) == ("", "translateX(-268px)")
+
+
 def test_a_home_that_came_up_empty_shows_the_rows_that_come_later() -> None:
     out = _run("fromEmpty")
     assert out["said"] == ["Nothing to watch yet"]
