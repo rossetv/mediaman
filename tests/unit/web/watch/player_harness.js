@@ -6177,6 +6177,7 @@ const scenarios = {
     await settle();
     out.startsThere = p.starts().length + p.elsewhere.casts;
     out.state = awayState(p);
+    out.art = p.q('[data-away-art]').getAttribute('src');
     click(p.q('[data-bring]'));
     await settle();
     out.startsHere = p.starts().length;
@@ -7401,6 +7402,7 @@ const scenarios = {
     const asked = p.elsewhere.starts()[0];
     out.asked = { key: asked.rating_key, quality: asked.quality, asked_s: asked.asked_s };
     out.stream = way.stream && { at: way.stream.position_s, url: way.stream.url, title: way.stream.title.title };
+    out.image = way.stream && way.stream.title.image;
     out.kept = way.kept && { next: way.kept.next, tracks: way.kept.given.subtitle_tracks.length, audio: way.kept.audio, given: way.kept.given.audio, audios: (way.kept.given.audio_tracks || []).length };
     out.says = said();
     out.ended = p.calls.filter((c) => /\/api\/watch\/stream\/c1\/stop$/.test(c.url)).length;

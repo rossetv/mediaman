@@ -3074,4 +3074,20 @@ scenarios.qualities = async () => ({
   cast: await qualityRows({ tvs: [], cast: { now: aCast({ quality: 'auto' }) } }),
 });
 
+/* The address each picture on the remote is asked at: the playing episode's and the next one's. */
+scenarios.pictures = async () => {
+  const src = (p, sel) => p.$(sel).src;
+  const p = await page();
+  await p.open();
+  const out = { hero: src(p, '[data-art]'), mini: src(p, '[data-mini-art]') };
+  p.api.tvs[0].play = aPlay({ state: 'upnext', upnext_in_s: 8, next: { rating_key: '9002', season: 1, episode: 5, title: 'Windfall' } });
+  await p.pass(1000);
+  out.next = src(p, '[data-card-pic]');
+  const film = await page({ tvs: [aTv({ play: aPlay({ season: null, episode: null, episode_title: null }) })] });
+  await film.open();
+  out.film = src(film, '[data-art]');
+  out.filmMini = src(film, '[data-mini-art]');
+  return out;
+};
+
 scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => console.log(JSON.stringify(out)));

@@ -73,7 +73,9 @@ def test_a_thumbnail_asked_with_no_width_is_the_original(client, asked):
     assert asked == [THUMB]
 
 
-@pytest.mark.parametrize(("w", "width"), [("80", "100"), ("300", "300"), ("9999", "600")])
+@pytest.mark.parametrize(
+    ("w", "width"), [("80", "100"), ("300", "300"), ("601", "1280"), ("9999", "1920")]
+)
 def test_a_thumbnail_comes_at_the_listed_width_that_covers_the_ask(client, asked, w, width):
     assert client.get(f"/api/watch/thumb/511?w={w}").status_code == 200
     assert [_width(p) for p in asked] == [width]
