@@ -889,6 +889,7 @@
       if (!img) {
         img = el('img');
         img.alt = '';
+        img.decoding = 'async';
         img.setAttribute('data-broken-on-error', '');
         photo.insertBefore(img, photo.firstChild);
         img.src = src;

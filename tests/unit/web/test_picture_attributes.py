@@ -1,0 +1,76 @@
+"""Pictures that sit off screen load as they near it, the hero picture comes first, and small
+pictures ask the smallest TMDB size."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from jinja2 import Environment, FileSystemLoader
+
+from tests.helpers.node_batch import run_node
+
+_JS = Path(__file__).parent / "js"
+_TEMPLATES = Path(__file__).parents[3] / "src" / "mediaman" / "web" / "templates"
+_ENV = Environment(loader=FileSystemLoader(_TEMPLATES), autoescape=True)
+
+
+def _run(harness: str, scenario: str):
+    result = run_node(_JS / harness, scenario)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_an_avatar_picture_loads_lazily_and_decodes_off_the_main_thread() -> None:
+    html = _ENV.get_template("_avatar.html").module.avatar("ana", "/api/avatar/1")
+    assert 'loading="lazy"' in html
+    assert 'decoding="async"' in html
+
+
+def test_the_hero_backdrop_is_fetched_first_and_never_lazily() -> None:
+    art = {"backdrop_url": "/a/b.jpg", "poster_url": "/a/p.jpg"}
+    html = _ENV.get_template("_watch_hero.html").module.pictures(art)
+    backdrop = next(t for t in html.split("<img") if "watch-banner__bg--art" in t)
+    assert 'fetchpriority="high"' in backdrop
+    assert 'decoding="async"' in backdrop
+    assert "loading=" not in backdrop
+
+
+def test_the_hero_poster_stand_ins_stay_lazy_and_decode_off_the_main_thread() -> None:
+    html = _ENV.get_template("_watch_hero.html").module.pictures({"poster_url": "/a/p.jpg"})
+    posters = html.split("<img")[1:]
+    assert len(posters) == 2
+    assert all('loading="lazy"' in t and 'decoding="async"' in t for t in posters)
+
+
+def test_the_profile_pane_pictures_load_lazily() -> None:
+    source = (_TEMPLATES / "panes" / "_profile.html").read_text()
+    imgs = [t.split(">", 1)[0] for t in source.split("<img")[1:]]
+    assert len(imgs) == 3
+    assert all('loading="lazy"' in t and 'decoding="async"' in t for t in imgs)
+
+
+def test_a_history_row_avatar_loads_lazily() -> None:
+    assert _run("history_harness.js", "avatarPicture") == {
+        "src": "/a/1",
+        "loading": "lazy",
+        "decoding": "async",
+    }
+
+
+def test_small_results_posters_ask_the_smallest_tmdb_size_and_leave_other_addresses_be() -> None:
+    out = _run("watch_search_harness.js", "miniPictures")
+    assert [i["src"] for i in out] == [
+        "/api/watch/img/tmdb/w185/f.jpg",
+        "/api/poster/7",
+        "/api/watch/img/tmdb/w185/g.jpg",
+    ]
+    assert all(i["loading"] == "lazy" and i["decoding"] == "async" for i in out)
+
+
+def test_the_photo_at_the_top_of_a_persons_page_decodes_off_the_main_thread_and_is_not_lazy() -> (
+    None
+):
+    out = _run("watch_search_harness.js", "faceAttrs")
+    assert "loading" not in out
+    assert out["decoding"] == "async"

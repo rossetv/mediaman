@@ -524,6 +524,8 @@
       var img = el('img');
       img.src = src;
       img.alt = '';
+      img.loading = 'lazy';
+      img.decoding = 'async';
       img.setAttribute('data-broken-on-error', '');
       node.appendChild(img);
     }
@@ -531,13 +533,16 @@
     return node;
   }
 
+  /* These are drawn 30 to 64 px wide, so the smallest TMDB size is plenty. */
   function small(url) {
     var node = el('span', 'watch-mini');
     var src = safePath(url);
     if (src) {
       var img = el('img');
-      img.src = src;
+      img.src = src.replace(/^(\/api\/watch\/img\/tmdb\/)w(?:342|500|780|1280)\//, '$1w185/');
       img.alt = '';
+      img.loading = 'lazy';
+      img.decoding = 'async';
       img.setAttribute('data-broken-on-error', '');
       node.appendChild(img);
     }
@@ -1559,6 +1564,8 @@
         var img = node.appendChild(el('img'));
         img.src = src;
         img.alt = '';
+        img.loading = 'lazy';
+        img.decoding = 'async';
         img.setAttribute('data-broken-on-error', '');
       }
       // Seen only where there is no poster, or it does not load.

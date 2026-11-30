@@ -93,6 +93,8 @@
         el.setAttribute('aria-hidden', 'true');
         var img = document.createElement('img');
         img.alt = '';
+        img.loading = 'lazy';
+        img.decoding = 'async';
         img.src = user.avatar_url;
         img.setAttribute('data-broken-on-error', '');
         el.appendChild(img);
