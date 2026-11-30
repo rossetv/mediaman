@@ -24,6 +24,7 @@
   var PUT_AGAIN_MS = 1500;
   var GIVE_UP_MS = 4000;
   var BROKEN_MS = 45000;
+  var ASK_MS = 95000;        // past mediaman's own deadline for a play, inside the 100 s of the proxy in front of it
   var COPY_WAIT_MS = 10000;  // an original that has come but shows nothing by then does not play here
   var PAUSED_DIM_MS = 300000;
   var IDLE_DIM_MS = 600000;
@@ -668,7 +669,7 @@
     mode = 'resuming';
     var wish = { play_id: kept.id, what: 'resume', ticket: kept.ticket, paused: Boolean(paused) };
     if (at) wish.position_s = Math.max(0, at);
-    send('ask', token, wish, 110000, function (status) {
+    send('ask', token, wish, ASK_MS, function (status) {
       if (mode !== 'resuming') return;
       askAgain = null;
       if (status === 200) { tell(); return; }
@@ -805,7 +806,7 @@
     var wish = { play_id: id, what: what };
     if (what === 'again') wish.paused = Boolean(byItself) && !wanted;
     if (convertedOf === id) wish.decodes = decodes();
-    send('ask', token, wish, stop ? 10000 : 110000, function (status, got) {
+    send('ask', token, wish, stop ? 10000 : ASK_MS, function (status, got) {
       var same = play && play.play_id === id;
       // Gone on from credits counted down here, it waits for the next episode, not their card.
       if (asked === id && !(status === 200 && ranOut === id)) asked = null;

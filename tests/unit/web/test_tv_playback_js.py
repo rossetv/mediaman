@@ -33,3 +33,11 @@ def test_a_key_pressed_while_plex_is_out_of_reach_stops_the_tries_by_itself() ->
     out = _run("unreachable", "key")
     assert out["asks"] == ["again"]
     assert "Try again in a moment" in out["then"] and "by itself" not in out["then"]
+
+
+def test_an_ask_with_no_answer_is_given_up_before_a_proxy_would_cut_it_off() -> None:
+    out = _run("askUnanswered")
+    assert out["asked"] == ["again"]
+    # mediaman's own deadline comes first: still waiting at 90 s.
+    assert out["waiting"] == "Starting"
+    assert "isn’t answering" in out["then"]
