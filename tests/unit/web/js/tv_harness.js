@@ -1512,6 +1512,14 @@ async function homeOpened({ answer = HOME_ROWS(), script = '', more = {} } = {})
 }
 
 const HOME = {
+  // The page tells mediaman once, a while after it loads, how long its first poll and Home took.
+  async check() {
+    const t = await homeOpened({ more: { check: { ok: true } } });
+    const early = t.paths('check').length;
+    await t.step(25000);
+    await t.step(120000);
+    return { early, sent: t.paths('check').map((c) => c.body) };
+  },
   // Rows that are well formed are drawn, the rest left out; the focus comes to the first card.
   async drawn() {
     const t = await homeOpened();

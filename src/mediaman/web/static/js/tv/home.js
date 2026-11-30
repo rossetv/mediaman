@@ -387,7 +387,7 @@
     var late = ordered(h, got);
     var kept = sections(got, function (row) { return TV.rows.make(row, opts(h, row)); }), i;
     for (i = 0; i < kept.length; i++) put(h, kept[i].section);
-    if (kept.length) opened(h, got.hero, kept[0].row.title);
+    if (kept.length) { opened(h, got.hero, kept[0].row.title); TV.mark('home'); }
     else if (!late.length) emptied(h);
     fetchLate(h, late);
   }
