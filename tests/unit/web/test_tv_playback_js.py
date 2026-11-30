@@ -68,3 +68,9 @@ def test_a_native_stream_starved_mid_play_is_loaded_anew_at_its_place_within_ten
         assert out["src"] == "/api/cast/t/index.m3u8" and abs(out["put"]) <= 1
     # Once: a stream that stays starved is not loaded anew every ten seconds.
     assert out["later"] == loads
+
+
+def test_a_slow_seek_shows_the_wait_within_a_second_and_keeps_the_controls() -> None:
+    out = _run("slowSeek")
+    assert out["during"]["pill"] == "nw on" and "hide" not in out["during"]["ov"]
+    assert out["after"] == "nw"

@@ -20,6 +20,7 @@
   var LOST_AFTER = 8000;
   var OVERLAY_MS = 4000;
   var STALL_MS = 1500;
+  var SEEK_WAIT_MS = 600;    // a seek within what the browser holds is over long before
   var NET_GRACE_MS = 1500;   // a falter as a film starts or goes on is not yet worth a word
   var PUT_AGAIN_MS = 1500;
   var GIVE_UP_MS = 4000;
@@ -1563,6 +1564,12 @@
     if (shown === 'credits' && upCard && upCard.until) put('inn', String(nextLeft(upCard.until)));
     if (play) bar();
     if ((stalled || reloadDue) && which() !== shown) show();
+    // A seek the browser takes a while over says so at once, over the controls as they are. Only
+    // a wait's own page keeps the pill otherwise.
+    if (shown !== 'buf') {
+      var seekWait = shown === 'play' && video.seeking && at - putAt >= SEEK_WAIT_MS;
+      tellPill(document.getElementById('nw'), seekWait ? waitWords() : null, seekWait ? 'nw on' : 'nw');
+    }
     skipMarks();
     rest();
   }
