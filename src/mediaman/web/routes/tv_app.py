@@ -9,13 +9,12 @@ holds no session to load the others with.
 
 from __future__ import annotations
 
-import contextlib
 import json
 import logging
 import re
 import threading
 from collections.abc import Callable, Coroutine
-from concurrent.futures import CancelledError, Future, ThreadPoolExecutor, wait
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from typing import Annotated, Any
 from urllib.parse import parse_qs
 
@@ -478,15 +477,20 @@ def app_row(request: Request, kind: str, viewer: _ReadsViewer, after: str = "") 
         # A row Home sent pending is still being made: wait on that one, never begin it again.
         try:
             raws, _end = _making((viewer.username, kind), whole).result()
-        except CancelledError:
-            # Home dropped it, still queued, after it was found here.
+        except Exception:
+            # Home dropped it, still queued, after it was found here, or it failed: made here once.
+            logger.info("tv.app.row row=%s made again", kind, exc_info=True)
             raws, _end = whole()
         return respond_ok({"items": _cards(request, viewer.tv, raws), "after": None})
     running = None if after else _in_flight((viewer.username, kind))
     if running is not None:
-        # Home may drop it, still queued, after it was found here: it is then made here.
-        with contextlib.suppress(CancelledError):
+        # Home may drop it, still queued, after it was found here, or it may fail: it is then
+        # made here.
+        try:
             raws, end = running.result()
+        except Exception:
+            logger.info("tv.app.row row=%s made again", kind, exc_info=True)
+        else:
             return respond_ok({"items": _cards(request, viewer.tv, raws), "after": end})
     refusal, raws, end = _row_page(request, viewer.username, kind, after)
     if refusal is not None:
