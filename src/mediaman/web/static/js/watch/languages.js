@@ -207,7 +207,7 @@
 
     function leftText(c) {
       if (c.status !== 'downloading' || c.minutes_left == null) return '';
-      return c.minutes_left < 1 ? ' · under a minute left' : ' · about ' + c.minutes_left + ' min left';
+      return c.minutes_left < 1 ? ' · <1m left' : ' · about ' + c.minutes_left + ' min left';
     }
 
     function service() { return episode() ? 'Sonarr' : 'Radarr'; }

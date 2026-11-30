@@ -544,4 +544,5 @@ def build_downloads_response(
             "movies": _is_set_up(conn, secret_key, build_radarr_from_db),
             "shows": _is_set_up(conn, secret_key, build_sonarr_from_db),
         },
+        "rate": download_rate,
     }

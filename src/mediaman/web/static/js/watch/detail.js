@@ -315,10 +315,8 @@
     return {
       ref: ref,
       origin: opts.origin || origin,
-      // Of the card it was opened from, which may leave the page while it is open.
-      fromGrid: !!(opts.origin && opts.origin.closest && opts.origin.closest('[data-dl-card]')),
       // Not out yet, so Radarr or Sonarr only waits for it: true, false, null while asked, undefined till then.
-      soon: opts.origin && opts.origin.closest && opts.origin.closest('.dwx--small') ? true : undefined,
+      soon: undefined,
       title: opts.title || '',
       kind: kindOf(ref, opts.kind),
       data: null,
@@ -2081,15 +2079,9 @@
     return [item.attention, item.fixing || (item.retrying ? 'mediaman will look for another copy' : item.attention_hint)].filter(Boolean).join(' · ');
   }
 
-  /* What else is said of a download, and where to follow it; opened from Downloading itself, only
-     what else is said. */
+  /* What else is said of a download, and where to follow it. */
   function followNote(under, text) {
-    if (cur.fromGrid && !text) return;
     var p = under.appendChild(el('p', 'ttl__note'));
-    if (cur.fromGrid) {
-      p.appendChild(el('span', '', text.trim()));
-      return;
-    }
     var words = p.appendChild(el('span', '', text + 'Follow it in '));
     var link = words.appendChild(el('a', '', 'Downloading'));
     link.setAttribute('href', '/?dl=1');
@@ -2097,13 +2089,13 @@
     words.appendChild(document.createTextNode('.'));
   }
 
-  /* Whether the title *c* is among those Downloading lists as coming soon. */
+  /* Whether the title *c* is coming soon, whoever asked for it: the server says so of its refs alone. */
   function askSoon(c) {
     c.soon = null;
     var ref = c.ref;
-    get('/api/downloads').then(function (data) {
-      var refs = [c.ref, c.openedAs, c.data && c.data.library_ref];
-      c.soon = ((data && data.upcoming) || []).some(function (item) { return !!item.title_ref && refs.indexOf(item.title_ref) >= 0; });
+    var refs = [c.ref, c.openedAs, c.data && c.data.library_ref].filter(function (r, i, all) { return !!r && all.indexOf(r) === i; });
+    get('/api/downloads?' + refs.map(function (r) { return 'soon=' + encodeURIComponent(r); }).join('&')).then(function (data) {
+      c.soon = !!data && data.soon === true;
     }, function () { c.soon = false; }).then(function () {
       // Drawn already as it is unless it is not out yet, or was left blank till now.
       if (c === cur && (c.soon || root.querySelector('[data-ttl-asking]'))) redrawActions(ref);

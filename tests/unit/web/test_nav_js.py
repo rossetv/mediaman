@@ -299,33 +299,90 @@ def test_the_chip_s_icon_has_its_words_in_its_label_and_tooltip() -> None:
     assert out["theirsOnly"]["label"] is None
 
 
-def test_the_chip_opens_a_list_of_the_person_s_own_alone() -> None:
+def test_the_pill_opens_the_panel_on_its_list_with_the_focus_in_it() -> None:
     out = _run("pop")
     assert out["opened"] == {
         "open": True,
         "inert": False,
         "expanded": "true",
-        "focused": "dl-pop__item",
+        "focused": "pop-panel",
     }
-    assert out["rows"] == [
-        {"text": "Dune40% · 18 min left", "href": "/#title=tmdb-movie-1"},
-        # an address off this site is never followed
-        {"text": "Past LivesSearching… no copy found yet", "href": "/?dl=1"},
-        {"text": "ArrivalReady to watchPlay", "href": "/watch/movie/9"},
-    ]
+    # a viewer's panel: only their own
+    assert out["panel"] == [["pop-list", False]]
 
 
-def test_one_all_in_says_importing_in_the_list_with_no_time_left() -> None:
-    # Drawn alike, each with its bar full.
-    assert _run("popImporting") == [["Importing", "100%"], ["Importing", "100%"]]
-
-
-def test_the_list_closes_on_escape_a_press_outside_and_once_nothing_of_theirs_is_left() -> None:
+def test_the_panel_closes_on_escape_a_press_outside_and_once_nothing_of_theirs_is_left() -> None:
     out = _run("pop")
     closed = {"open": False, "inert": True, "expanded": "false"}
-    assert out["escaped"] == {**closed, "focused": "chip"}
+    assert out["escaped"] == {**closed, "focused": "chip", "panelClosed": 1}
     assert {k: out["outside"][k] for k in closed} == closed
     assert {k: out["nothingMine"][k] for k in closed} == closed
+
+
+def test_the_pill_says_how_far_along_and_how_long_until_the_last_is_done() -> None:
+    out = _run("pillSay")
+    # as the summary says it of every download, by its size, not as the listed few average
+    assert out["overall"]["text"] == "82% · 40 min"
+    assert out["overall"]["label"].startswith("Downloading 2 of yours, 82%")
+    # the share bold, the time after it lighter
+    assert out["overall"]["parts"] == [["b", "82%"], ["span", " · 40 min"]]
+    assert out["one"] == "64% · 12 min"
+    assert out["two"] == "50% · 1 h 5 min"
+    assert out["soon"] == "98% · <1m"
+    # a time not known for one of them is no time at all
+    assert out["unknown"] == "50%"
+    # nothing downloading: the icon alone
+    assert out["importing"] == out["looking"] == ""
+
+
+def test_in_forced_colours_the_importing_bar_is_drawn_as_the_others_are() -> None:
+    forced = NAV_CSS.read_text().split("@media (forced-colors: active) {")[1].split("\n}")[0]
+    drawn = [
+        [h.strip() for h in head.split(",")]
+        for head, body in re.findall(r"([^{}]+)\{([^}]*)\}", forced)
+        if "background: Highlight" in body
+    ]
+    # as specific as the rule that draws its running light, so it wins
+    assert any(".dl-pop__bar.is-importing > i" in heads for heads in drawn)
+
+
+def test_an_admin_s_pill_is_always_there_for_everybody_s_downloads() -> None:
+    out = _run("admin")
+    assert out["nothing"] == {
+        "on": True,
+        "tab": 0,
+        "kind": None,
+        "label": "Nothing downloading. Downloads",
+        "say": "",
+    }
+    assert (out["theirs"]["kind"], out["theirs"]["say"]) == ("dl", "70% · 5 min")
+    assert out["theirs"]["label"] == "Downloading Theirs, 70%. Downloads"
+    assert out["two"]["label"].startswith("Downloading 2 titles, 70%")
+    assert out["panel"] == [["pop-list", True]]
+
+
+def test_the_red_dot_shows_one_needs_attention_and_a_viewer_s_only_of_their_own() -> None:
+    assert _run("dot") == {
+        "viewerOwn": True,
+        "viewerTheirs": False,
+        "adminTheirs": True,
+        "none": False,
+    }
+
+
+def test_every_link_to_downloads_opens_the_panel_and_escape_gives_the_link_its_focus_back() -> None:
+    out = _run("dlOpen")
+    assert (out["prevented"], out["open"], out["panel"]) == (True, True, 1)
+    assert out["back"] == "dl-link"
+    # a link opened in a new tab is the browser's own
+    assert out["newTab"] is False
+
+
+def test_the_old_address_of_downloads_opens_the_panel_and_leaves_the_address_clean() -> None:
+    out = _run("dlAddress")
+    assert out["open"] is True
+    assert out["address"] == ["/?view=list"]
+    assert out["other"] is False
 
 
 def test_one_of_theirs_that_becomes_ready_is_told_by_the_chip_and_a_toast_offering_play() -> None:
@@ -345,6 +402,16 @@ def test_one_of_theirs_that_becomes_ready_is_told_by_the_chip_and_a_toast_offeri
     assert out["toastPlayed"] == ["/#title=tmdb-movie-1"] * 2
     # after a while the chip goes, with nothing else of theirs on its way
     assert out["after"] == {"kind": None, "on": False}
+
+
+def test_an_admin_s_pill_says_ready_only_of_the_admin_s_own_downloads() -> None:
+    out = _run("adminReady")
+    assert out["theirs"] == {"kind": None, "toasts": 0}
+    assert out["own"] == {"kind": "ready", "toasts": ["Ta is ready"]}
+
+
+def test_a_dialog_over_the_panel_keeps_it_open_and_has_its_escape_to_itself() -> None:
+    assert _run("popCovered") == {"covered": True, "escapeLeftToTheDialog": True, "after": False}
 
 
 def test_the_ready_toast_shows_the_poster_when_they_asked_and_closes() -> None:
