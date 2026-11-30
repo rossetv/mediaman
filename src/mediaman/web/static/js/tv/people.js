@@ -182,8 +182,6 @@
       whoEl = el.appendChild(element('div', 'tvp-who'));
       whoCold = Boolean(args.cold);
       paintMe();
-      // Before the first poll there is nothing to say: the poll's decide() draws it.
-      if (args.cold && !seen) { waiting = true; return; }
       if (known) fillWho(whoEl, people());
       refreshWho();
     },
@@ -193,6 +191,17 @@
     },
   });
 
+  /* tv.js's own splash, held while the first screen is not yet known: nothing bare shows meanwhile. */
+  TV.screen.add('wait', {
+    alone: true,
+    draw: function (el) {
+      el.innerHTML = '<div class="page">' + window.MMTV.splash + '</div>';
+      document.documentElement.classList.add('tv-wait');
+    },
+    leave: function () { document.documentElement.classList.remove('tv-wait'); },
+    back: function () { return true; },
+  });
+
   function decide() {
     var count = (seen.people || []).length;
     if (count >= 2 && !(played && seen.viewer)) {
@@ -200,8 +209,10 @@
       return;
     }
     // Home asked for with nobody chosen would be refused: the one person is chosen first.
-    if (count === 1 && !seen.viewer) replace(home);
-    else home();
+    if (count === 1 && !seen.viewer) {
+      if (TV.screen.top() !== 'wait') TV.screen.root('wait');
+      replace(home);
+    } else home();
   }
   function home() {
     TV.screen.root('home');
@@ -347,7 +358,7 @@
     cold: function () {
       opened = true;
       if (seen) decide();
-      else { waiting = true; TV.screen.root('who', { cold: true }); }
+      else { waiting = true; TV.screen.root('wait'); }
     },
     menu: function () {
       if (known) { openMenu(); return; }

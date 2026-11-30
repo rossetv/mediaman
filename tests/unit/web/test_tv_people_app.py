@@ -8,6 +8,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 from tests.helpers.node_batch import run_node
 from tests.unit.web._css import style
 
@@ -56,6 +58,15 @@ def test_one_person_is_picked_before_home_where_the_first_poll_came_before_the_p
     out = _run("oneLate")
     assert out["asks"] == ["viewer", "app/home"]
     assert (out["top"], out["chose"], out["errors"]) == ("home", {"user_id": 1}, [])
+
+
+@pytest.mark.parametrize("late", ["", "late"])
+def test_one_person_being_picked_shows_the_splash_and_no_bare_top_bar_until_home(
+    late: str,
+) -> None:
+    out = _run("oneSlow", late)
+    assert out["during"] == {"up": True, "top": "wait", "splash": True, "bar": False}
+    assert out["after"] == {"up": True, "top": "home", "splash": False, "bar": True}
 
 
 def test_a_tv_that_went_straight_to_home_asks_for_home_alongside_its_first_poll() -> None:
