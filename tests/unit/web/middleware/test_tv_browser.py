@@ -58,6 +58,11 @@ TIZEN_PHONE = (
     "Mozilla/5.0 (Linux; Tizen 2.4; SAMSUNG SM-Z130H) AppleWebKit/537.3 "
     "(KHTML, like Gecko) SamsungBrowser/1.0 Mobile Safari/537.3"
 )
+HISENSE_PHONE = (
+    "Mozilla/5.0 (Linux; Android 10; Hisense Infinity H50) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
+)
+HISENSE_PHONE_MIXED_CASE = HISENSE_PHONE.replace("Hisense", "HISENSE").replace("Mobile", "MOBILE")
 SAMSUNG_TV_MOBILE = SAMSUNG.replace("Safari/537.36", "Mobile Safari/537.36")
 ANDROID_PHONE = (
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
@@ -111,7 +116,18 @@ def test_a_tv_at_the_front_door_goes_to_tv(client, agent, path):
 
 
 @pytest.mark.parametrize(
-    "agent", [DESKTOP, IPHONE, "", TIZEN_WATCH, TIZEN_PHONE, ANDROID_PHONE, ANDROID_PHONE_AFT]
+    "agent",
+    [
+        DESKTOP,
+        IPHONE,
+        "",
+        TIZEN_WATCH,
+        TIZEN_PHONE,
+        ANDROID_PHONE,
+        ANDROID_PHONE_AFT,
+        HISENSE_PHONE,
+        HISENSE_PHONE_MIXED_CASE,
+    ],
 )
 def test_other_browsers_stay_on_the_site(client, agent):
     assert client.get("/", headers={"User-Agent": agent}, follow_redirects=False).status_code == 200
