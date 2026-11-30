@@ -745,6 +745,8 @@
     if (next.url && loaded !== next.play_id) load(lastPlace(next));
     else if (!next.url && loaded) unload();
     else if (reloadDue) { reloadDue = false; load(position()); }
+    // Another of the stream's text subtitles, or none: the server keeps the stream, and only the drawing changes.
+    else if (was && loaded === next.play_id && lettering(was) !== lettering(next)) takeLettered();
     // The countdown over the credits ran out: mediaman's own is not shown again.
     if (ranOut === next.play_id && next.state === 'upnext' && endsAt && asked !== next.play_id && now() >= autoAt) ask('auto');
     if (next.state === 'failed' && next.error === 'gone' && triedPlay !== next.play_id && tries < 2) {
@@ -1023,6 +1025,10 @@
     lettered.asking = {};
     lettered.track.mode = 'showing';
     askCues();
+  }
+
+  function lettering(of) {
+    return [of.subtitle, of.subtitle_burned, of.subtitle_window_s].join('/');
   }
 
   function dropLettered() {
