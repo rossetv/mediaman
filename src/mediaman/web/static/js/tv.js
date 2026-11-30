@@ -1490,7 +1490,8 @@
     if (!play.original_why && fellBackOf !== play.play_id) return;
     convertedSaid = play.play_id;
     var w = video.videoWidth;
-    var of = w >= 1900 ? '1080p' : w >= 1260 ? '720p' : w >= 840 ? '480p' : '';
+    var named = /^\d+p/.exec(play.played_quality || '');
+    var of = named ? named[0] : w >= 1900 ? '1080p' : w >= 1260 ? '720p' : w >= 840 ? '480p' : '';
     note('Original didn’t play on this TV — playing ' + (of || 'converted'), undefined, undefined, glyph('quality'), READ_MS);
   }
 
