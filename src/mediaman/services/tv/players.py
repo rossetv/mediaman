@@ -173,11 +173,21 @@ class Play:
     #: What a restart lost of a change of its tracks, till the TV has played it and said so:
     #: "subtitles", "audio", "subtitles_audio" or "quality".
     unchanged: str | None = None
+    #: Whether it is a start of a lost play.
+    resumed: bool = False
+    #: The title's type in Plex: "movie" or "episode".
+    kind: str = "movie"
 
     @property
     def over(self) -> bool:
         """Whether it has nothing left to go on with."""
         return self.state in _OVER
+
+    @property
+    def hidden(self) -> bool:
+        """Whether it is a start of a lost play not given a stream yet, which the TV is not told
+        of: should Plex fail it, the TV still holds the ticket of the lost play to ask again with."""
+        return self.resumed and self.state == "starting"
 
     @property
     def place_s(self) -> float:
@@ -338,6 +348,8 @@ class Players:
                 self._report(tv, report)
             if tv.play is None:
                 return None, list(tv.commands)
+            if tv.play.hidden:
+                return None, []
             play = tv.play
             art = f"/api/tv/device/art/{play.id}"
             shown = self._shown(play) | {
@@ -440,14 +452,14 @@ class Players:
         found = next((p for p in plays if p is not None and p.id == play_id), None)
         if found is None:
             return None
-        return found.user, found.rating_key, found.about.get("episode") is not None
+        return found.user, found.rating_key, found.kind == "episode"
 
     def to_resume(self, token_hash: str) -> Play | None:
         """What plays on the TV, where it is to go on should mediaman or the TV drop out; or, at
         its end, where the episode after it is known, the play that episode follows."""
         with self._lock:
             play = self._tv(token_hash).play
-            if play is None or not _goes_on(play):
+            if play is None or play.hidden or not _goes_on(play):
                 return None
             return play
 
@@ -495,6 +507,12 @@ class Players:
             tv.noted, tv.noted_at, tv.noted_placed = play.id, now, play.placed
             tv.noted_s = play.position_s
             return play
+
+    def resume_starting(self, token_hash: str) -> bool:
+        """Whether a start of a lost play on the TV waits on Plex for its stream."""
+        with self._lock:
+            play = self._tv(token_hash).play
+            return play is not None and play.hidden
 
     def claim_resume(self, token_hash: str, play_id: str) -> Claim:
         """Whether the lost *play_id* may be started again now: by one asker at a time, while

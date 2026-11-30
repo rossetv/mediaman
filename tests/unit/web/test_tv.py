@@ -2299,12 +2299,41 @@ def test_a_films_art_is_its_wide_backdrop_and_an_episodes_its_own_picture(
     assert (resp.status_code, resp.content) == (200, shown)
 
 
-@pytest.mark.parametrize("door", ["/api/tvs", "/api/tvs/{id}"])
+def test_an_episode_plex_gives_no_number_shows_its_own_picture_not_a_backdrop(
+    tv, home, amy, monkeypatch, tmp_path
+):
+    working = PlexWatch._metadata
+
+    def unnumbered(self, key, query=""):
+        root = ET.fromstring(EPISODE.replace(' index="4"', "").format(key=key, media=MEDIA))
+        return (root, root[0]) if key == "509" else working(self, key, query)
+
+    monkeypatch.setattr(PlexWatch, "_metadata", unnumbered)
+    monkeypatch.setattr(poster, "_get_cache_dir", lambda data_dir: tmp_path)
+    monkeypatch.setattr(poster, "_fetch_plex_art", lambda *args: (b"wide", "image/jpeg"))
+    monkeypatch.setattr(
+        tv_routes,
+        "api_watch_thumb",
+        lambda request, rating_key, username: Response(content=b"thumb", media_type="image/jpeg"),
+    )
+    _play(amy, home, "509")
+    assert tv.client.get(tv.poll()["play"]["art_url"]).content == b"thumb"
+
+
+@pytest.mark.parametrize("door", ["/api/tvs?near=1", "/api/tvs/{id}"])
 def test_an_idle_tv_polls_each_second_while_a_phone_has_it_open(tv, home, amy, clock, door):
     assert tv.poll()["poll_ms"] == 3000
     assert amy.get(door.format(id=home)).status_code == 200
     assert tv.poll()["poll_ms"] == 1000
     clock.now += 11
+    assert tv.poll()["poll_ms"] == 3000
+
+
+def test_the_list_of_tvs_every_page_reads_leaves_an_idle_tv_polling_at_its_usual_pace(
+    tv, home, amy
+):
+    tv.poll()
+    assert amy.get("/api/tvs").status_code == 200
     assert tv.poll()["poll_ms"] == 3000
 
 
