@@ -4459,13 +4459,14 @@
     chosen();
     var stopped = stopHere();
     showAway();
-    return stopped.then(function (place) {
-      if (attempt !== mine) throw coded('cancelled');
-      at = place;
-      mine.abort = new AbortController();
-      late = setTimeout(function () { mine.abort.abort(); }, START_WAIT_MS);
-      return MM.api.post(CAST_URL, Object.assign(startBody(), { quality: asks }), { signal: mine.abort.signal });
-    }).then(function (data) {
+    /* Asked for while the stream here stops, which may wait seconds on a TV: only the place
+       comes from the stop. */
+    mine.abort = new AbortController();
+    late = setTimeout(function () { mine.abort.abort(); }, START_WAIT_MS);
+    var started = MM.api.post(CAST_URL, Object.assign(startBody(), { quality: asks }), { signal: mine.abort.signal });
+    return Promise.all([stopped, started]).then(function (both) {
+      var data = both[1];
+      at = both[0];
       clearTimeout(late);
       if (attempt !== mine) {
         stopOnServer(data.stream_id);
