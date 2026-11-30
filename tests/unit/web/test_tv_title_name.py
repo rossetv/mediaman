@@ -1,0 +1,35 @@
+"""The size of a title's name on the TV (static/js/tv/title.js): a name long enough to wrap at the
+big size is drawn at the smaller one, so that two lines of it, a note and the cast row still end
+above the screen's safe margin."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from tests.helpers.node_batch import run_node
+
+HARNESS = Path(__file__).parent / "js" / "tv_title_name_harness.js"
+
+
+def _name(title: str) -> dict[str, str]:
+    result = run_node(HARNESS, title, node_args=("--expose-internals",), timeout=60)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+@pytest.mark.parametrize(
+    ("title", "small"),
+    [
+        ("Dune: Part Two", False),
+        ("The Shawshank Redemption", False),
+        ("Gypsy Pygmy Jumping Quickly", True),
+        ("Everything Everywhere All at Once", True),
+    ],
+)
+def test_a_name_that_would_wrap_at_the_big_size_is_drawn_smaller(title: str, small: bool) -> None:
+    name = _name(title)
+    assert name["name"] == title
+    assert ("is-long" in name["className"].split()) is small
