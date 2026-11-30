@@ -29,7 +29,7 @@ from starlette.responses import Response, StreamingResponse
 from mediaman.core.scrub_filter import register_secret
 from mediaman.core.time import now_utc, parse_iso_strict_utc
 from mediaman.db import get_db
-from mediaman.services.cast.tickets import Ticket, get_ticket_store
+from mediaman.services.cast.tickets import Recipe, Ticket, get_ticket_store
 from mediaman.services.cast.tracks import Pick, Track, is_text, resolve, tracks_of
 from mediaman.services.infra import SafeHTTPClient, allowed_outbound_hosts
 from mediaman.services.infra.settings_reader import get_setting, get_string_setting
@@ -79,7 +79,12 @@ from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.auth.session_store import session_idle_ended
 from mediaman.web.repository import track_choices
-from mediaman.web.repository.watch_progress import get_progress, save_progress
+from mediaman.web.repository.watch_progress import (
+    CREDIT_SECONDS,
+    WATCHED_FRACTION,
+    get_progress,
+    save_progress,
+)
 from mediaman.web.responses import respond_err, respond_ok
 
 logger = logging.getLogger(__name__)
@@ -94,6 +99,8 @@ _PLAYED_SLACK_SECONDS = 30.0
 
 # A place this close to the saved one is the same place; a save is rounded and the video may snap.
 _SAME_PLACE_SECONDS = 0.5
+# How far short of the watched mark, or of a play's credit, a guessed place stops.
+_SHORT_OF_MARK_SECONDS = 1.0
 # Final credits marked no further into the title than this share of it are taken as a wrong marker.
 _CREDITS_AFTER_FRACTION = 0.7
 
@@ -558,10 +565,26 @@ def _start(
     airplay = None
     if body.airplay:
         # Bound to this one stream and this session: it ends with either, as a Cast's does. The
-        # stream is the player's, so the ticket's running out leaves it.
-        token = get_ticket_store().issue(
-            stream_id, username, session_hash, live=stream_lives, holds_stream=False
+        # stream is the player's, so the ticket's running out leaves it. Kept as a Cast is, so that
+        # a restart starts the TV's stream again, converted for a TV and its subtitle burned in.
+        recipe = Recipe(
+            body.rating_key, "best" if quality == ORIGINAL else quality, pick.audio, pick.subtitle
         )
+        store = get_ticket_store()
+        try:
+            token = store.issue(
+                stream_id,
+                username,
+                session_hash,
+                live=stream_lives,
+                holds_stream=False,
+                recipe=recipe,
+            )
+        except sqlite3.Error:
+            logger.warning("watch: an AirPlay address could not be kept past a restart")
+            token = store.issue(
+                stream_id, username, session_hash, live=stream_lives, holds_stream=False
+            )
         airplay = f"/api/cast/{token}/index.m3u8"
     return respond_ok(
         {
@@ -906,6 +929,47 @@ def _save(stream: StreamInfo, username: str, position_s: float, played_s: float)
     )
     get_stream_manager().note_saved(username, stream, position_s, played_s)
     return watched
+
+
+def save_tv_place(
+    username: str, stream: StreamInfo, position_s: float, played_s: float, finished: bool
+) -> None:
+    """Save where a TV read to; short of the title's last segment, that guess neither marks
+    it watched nor counts as a play.
+
+    With no save of the viewing in this process, the guess only moves the stored place on, to
+    no further than the place plus the time since the viewing began, and never unwatches it."""
+    duration = stream.info.get("duration_s") or 0.0
+    mark = WATCHED_FRACTION * duration
+    credits_s = stream.info.get("credits_s")
+    if credits_s is not None:
+        mark = min(mark, credits_s)
+    floor = stream.saved_position_s
+    if floor is None:
+        try:
+            row = get_progress(get_db(), username, [stream.rating_key]).get(stream.rating_key)
+        except sqlite3.Error:
+            logger.warning("watch: the place a TV read to could not be saved")
+            return
+        floor = row.position_s if row else 0.0
+        if floor + stream.elapsed_s < position_s:
+            position_s = floor + stream.elapsed_s
+            # The time a restart took is not counted, so a cap that reaches the mark is trusted.
+            finished = finished and duration > 0 and position_s >= mark
+        position_s = max(position_s, floor)
+        if row is not None and row.watched and (not finished or duration <= 0 or position_s < mark):
+            return
+    if not finished:
+        if duration > 0:
+            position_s = min(position_s, max(mark - _SHORT_OF_MARK_SECONDS, floor))
+        credit = (
+            min(CREDIT_SECONDS, WATCHED_FRACTION * duration) if duration > 0 else CREDIT_SECONDS
+        )
+        played_s = min(played_s, credit - _SHORT_OF_MARK_SECONDS)
+    try:
+        _save(stream, username, position_s, played_s)
+    except sqlite3.Error:
+        logger.warning("watch: the place a TV read to could not be saved")
 
 
 async def _progress_body(request: Request) -> _ProgressRequest:

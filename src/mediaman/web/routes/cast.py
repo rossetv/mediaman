@@ -15,7 +15,7 @@ import math
 import sqlite3
 import threading
 from collections.abc import Callable, Coroutine
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, replace
 from functools import partial
 from typing import Annotated, Any
@@ -52,9 +52,7 @@ from mediaman.services.media_meta.plex_stream import (
 )
 from mediaman.services.media_meta.plex_watch import (
     PlexError,
-    PlexItem,
     PlexItemNotFound,
-    PlexWatch,
     is_in_libraries,
 )
 from mediaman.services.rate_limit import RateLimiter, get_client_ip
@@ -158,182 +156,197 @@ def _start(
     as everything goes to a Cast, converted to what every TV plays. A TV that says it draws
     ``text_subtitles`` has a text subtitle left out of the picture, read at ``subtitle_vtt``.
     """
-    conn = get_db()
+    # Asked for while the stream starts, as the answer waits for both; given up where the
+    # start is.
+    previous: Future[dict[str, Any] | None] | None = None
     try:
-        plex = _open_plex(request, conn)
-        mark = manager.selection_mark()
-        item = plex.get_item(body.rating_key, marks=True)
-        if item.type not in ("movie", "episode") or not is_in_libraries(
-            item, _scanned_library_ids(conn)
-        ):
-            return respond_err("not_found", status=404)
-        node, audio, subtitles = title_tracks(conn, plex, body.rating_key)
-        seen = seen_in(node, mark)
-        subtitle = None if body.subtitle == "off" else body.subtitle
-        if (body.audio is not None and body.audio not in {t["id"] for t in audio}) or (
-            subtitle is not None and subtitle not in {t["id"] for t in subtitles}
-        ):
-            return respond_err("track_unavailable", status=409)
-        pick = pick_tracks(
-            conn, username, item, audio, subtitles, audio_id=body.audio, subtitle=body.subtitle
-        )
-        level = track_choices.reduces_loud(conn, username)
-        draws = decodes is not None and decodes.text_subtitles
-        info = _progress_info(item)
-        # Kept on the server for the subtitle route: where each one the TV draws is read.
-        drawable = subtitle_files.sources(node, subtitles) if draws else {}
-        info["text_subtitles"] = drawable
-        if pick.subtitle in drawable:
-            pick = replace(pick, drawn=True)
-        chosen_track = next((t for t in subtitles if t["id"] == pick.subtitle), None)
-        # A text subtitle the TV would draw, but that cannot be read here, is burned in.
-        unreadable = draws and chosen_track is not None and is_text(chosen_track) and not pick.drawn
-        # A burned subtitle is drawn into a new picture, so the video is never copied.
-        copy = (
-            tv_copy(item, decodes, level=level)
-            if decodes is not None and body.quality == ORIGINAL and not pick.burn
-            else None
-        )
-        quality = (
-            ORIGINAL if copy else "best" if body.quality in ("auto", ORIGINAL) else body.quality
-        )
-        # The sort the TV said it could not play, which picking Original has it try again:
-        # known whatever quality plays, as Original may be picked over any.
-        failed = (
-            tv_copy(item, replace(decodes, failed=frozenset()), level=level)
-            if decodes is not None
-            and decodes.failed
-            and not pick.burn
-            and tv_copy(item, decodes, level=level) is None
-            else None
-        )
-        # Said so that the person knows how to have it.
-        original_why = None
-        if decodes is not None and body.quality == ORIGINAL and copy is None:
-            if level and too_big_to_level(item) and tv_copy(item, decodes, level=False) is not None:
-                original_why = "too_big_to_level"
-            elif pick.burn and tv_copy(item, decodes, level=level) is not None:
-                original_why = "subtitle_unreadable" if unreadable else "image_subtitles"
-
-        def start(chosen: Pick) -> str:
-            return manager.start(
-                username,
-                body.rating_key,
-                quality,
-                chosen.burn,
-                info,
-                fallback="best",
-                page=body.page,
-                asked_ago=body.asked_s + manager.now() - began,
-                deadline=began + ASK_DEADLINE_SECONDS,
-                tv=TvTracks(
-                    audio=chosen.audio,
-                    subtitle=chosen.subtitle if chosen.burn else None,
-                    seen=seen,
-                    container=copy.container if copy else "mpegts",
-                ),
-                level=level,
-            )
-
-        started = pick
+        conn = get_db()
         try:
-            stream_id = start(pick)
+            plex = _open_plex(request, conn)
+            mark = manager.selection_mark()
+            item = plex.get_item(body.rating_key, marks=True)
+            if item.type not in ("movie", "episode") or not is_in_libraries(
+                item, _scanned_library_ids(conn)
+            ):
+                return respond_err("not_found", status=404)
+            previous = _lookups.submit(previous_of, plex, item)
+            node, audio, subtitles = title_tracks(conn, plex, body.rating_key)
+            seen = seen_in(node, mark)
+            subtitle = None if body.subtitle == "off" else body.subtitle
+            if (body.audio is not None and body.audio not in {t["id"] for t in audio}) or (
+                subtitle is not None and subtitle not in {t["id"] for t in subtitles}
+            ):
+                return respond_err("track_unavailable", status=409)
+            pick = pick_tracks(
+                conn, username, item, audio, subtitles, audio_id=body.audio, subtitle=body.subtitle
+            )
+            level = track_choices.reduces_loud(conn, username)
+            draws = decodes is not None and decodes.text_subtitles
+            info = _progress_info(item)
+            # Kept on the server for the subtitle route: where each one the TV draws is read.
+            drawable = subtitle_files.sources(node, subtitles) if draws else {}
+            info["text_subtitles"] = drawable
+            if pick.subtitle in drawable:
+                pick = replace(pick, drawn=True)
+            chosen_track = next((t for t in subtitles if t["id"] == pick.subtitle), None)
+            # A text subtitle the TV would draw, but that cannot be read here, is burned in.
+            unreadable = (
+                draws and chosen_track is not None and is_text(chosen_track) and not pick.drawn
+            )
+            # A burned subtitle is drawn into a new picture, so the video is never copied.
+            copy = (
+                tv_copy(item, decodes, level=level)
+                if decodes is not None and body.quality == ORIGINAL and not pick.burn
+                else None
+            )
+            quality = (
+                ORIGINAL if copy else "best" if body.quality in ("auto", ORIGINAL) else body.quality
+            )
+            # The sort the TV said it could not play, which picking Original has it try again:
+            # known whatever quality plays, as Original may be picked over any.
+            failed = (
+                tv_copy(item, replace(decodes, failed=frozenset()), level=level)
+                if decodes is not None
+                and decodes.failed
+                and not pick.burn
+                and tv_copy(item, decodes, level=level) is None
+                else None
+            )
+            # Said so that the person knows how to have it.
+            original_why = None
+            if decodes is not None and body.quality == ORIGINAL and copy is None:
+                if (
+                    level
+                    and too_big_to_level(item)
+                    and tv_copy(item, decodes, level=False) is not None
+                ):
+                    original_why = "too_big_to_level"
+                elif pick.burn and tv_copy(item, decodes, level=level) is not None:
+                    original_why = "subtitle_unreadable" if unreadable else "image_subtitles"
+
+            def start(chosen: Pick) -> str:
+                return manager.start(
+                    username,
+                    body.rating_key,
+                    quality,
+                    chosen.burn,
+                    info,
+                    fallback="best",
+                    page=body.page,
+                    asked_ago=body.asked_s + manager.now() - began,
+                    deadline=began + ASK_DEADLINE_SECONDS,
+                    tv=TvTracks(
+                        audio=chosen.audio,
+                        subtitle=chosen.subtitle if chosen.burn else None,
+                        seen=seen,
+                        container=copy.container if copy else "mpegts",
+                    ),
+                    level=level,
+                )
+
+            started = pick
+            try:
+                stream_id = start(pick)
+            except TrackUnavailable:
+                started = Pick(body.audio, subtitle, drawn=subtitle in drawable)
+                if started == pick:
+                    raise
+                # Tracks only the person's defaults or their choice for the title named: what
+                # Plex selects plays rather than nothing.
+                logger.warning("cast: Plex would not play the tracks picked")
+                stream_id = start(started)
+                pick = Pick(body.audio or selected(audio), subtitle, drawn=started.drawn)
+        except TooManyStreams:
+            return respond_err("too_many_streams", status=429)
         except TrackUnavailable:
-            started = Pick(body.audio, subtitle, drawn=subtitle in drawable)
-            if started == pick:
-                raise
-            # Tracks only the person's defaults or their choice for the title named: what
-            # Plex selects plays rather than nothing.
-            logger.warning("cast: Plex would not play the tracks picked")
-            stream_id = start(started)
-            pick = Pick(body.audio or selected(audio), subtitle, drawn=started.drawn)
-    except TooManyStreams:
-        return respond_err("too_many_streams", status=429)
-    except TrackUnavailable:
-        return respond_err("track_unavailable", status=409)
-    except StreamReplaced as exc:
-        return _gone_answer(exc)
-    except PlexError as exc:
-        return plex_failure(exc)
-    store = get_ticket_store()
-    # A person's Cast is started again after a restart, its subtitle burned in as a Cast draws
-    # none; a paired TV starts its own again.
-    recipe = Recipe(body.rating_key, quality, started.audio, started.subtitle) if check else None
-    try:
-        token = store.issue(stream_id, username, session_hash, live=stream_lives, recipe=recipe)
-    except sqlite3.Error:
-        logger.warning("cast: a Cast could not be kept", exc_info=True)
-        with contextlib.suppress(StreamGone):
-            manager.end(stream_id, username)
-        return respond_err("unavailable", status=503)
-    ticket = store.read(token)
-    try:
-        if ticket is None:
-            raise StreamGone("stream is gone")
-        manager.allow(stream_id, username, partial(_holds, token))
-        playing = manager.peek(stream_id, username)
-        loud = playing.loud
-        copied = copy.kind if copy is not None and playing.quality == ORIGINAL else None
-        # After `allow`, so that the reaper sees what ends the session from here on. Here the
-        # session must not have run out; later, only its being ended before its set end stops the
-        # stream.
-        if check and not (session_lasts(get_db(), session_hash) and _is_good(ticket)):
+            return respond_err("track_unavailable", status=409)
+        except StreamReplaced as exc:
+            return _gone_answer(exc)
+        except PlexError as exc:
+            return plex_failure(exc)
+        store = get_ticket_store()
+        # A person's Cast is started again after a restart, its subtitle burned in as a Cast draws
+        # none; a paired TV starts its own again.
+        recipe = (
+            Recipe(body.rating_key, quality, started.audio, started.subtitle) if check else None
+        )
+        try:
+            token = store.issue(stream_id, username, session_hash, live=stream_lives, recipe=recipe)
+        except sqlite3.Error:
+            logger.warning("cast: a Cast could not be kept", exc_info=True)
+            with contextlib.suppress(StreamGone):
+                manager.end(stream_id, username)
+            return respond_err("unavailable", status=503)
+        ticket = store.read(token)
+        try:
+            if ticket is None:
+                raise StreamGone("stream is gone")
+            manager.allow(stream_id, username, partial(_holds, token))
+            playing = manager.peek(stream_id, username)
+            loud = playing.loud
+            copied = copy.kind if copy is not None and playing.quality == ORIGINAL else None
+            # After `allow`, so that the reaper sees what ends the session from here on. Here the
+            # session must not have run out; later, only its being ended before its set end stops the
+            # stream.
+            if check and not (session_lasts(get_db(), session_hash) and _is_good(ticket)):
+                store.drop(token)
+                manager.end(stream_id, username)
+                return respond_err("not_authenticated", status=401)
+        except StreamGone as exc:
+            # A later start of the title took its place meanwhile.
             store.drop(token)
-            manager.end(stream_id, username)
-            return respond_err("not_authenticated", status=401)
-    except StreamGone as exc:
-        # A later start of the title took its place meanwhile.
-        store.drop(token)
-        return _gone_answer(exc)
-    return respond_ok(
-        {
-            "stream_id": stream_id,
-            "url": f"/api/cast/{token}/index.m3u8",
-            "expires_in_s": int(TICKET_SECONDS),
-            "duration_s": item.duration_s,
-            "quality": body.quality,
-            "audio": pick.audio,
-            "subtitle": pick.subtitle,
-            "subtitle_burned": pick.burn,
-            # The subtitle the TV draws over the picture itself.
-            "subtitle_vtt": f"/api/cast/{token}/subtitles/{pick.subtitle}.vtt"
-            if pick.drawn and pick.subtitle is not None
-            else None,
-            # Those of the title's subtitles that the TV can draw, which leave the picture be.
-            "text_subtitles": list(drawable),
-            "subtitle_window_s": _window_of(drawable.get(pick.subtitle or ""))
-            if pick.drawn
-            else None,
-            "subtitle_why": "subtitle_unreadable" if unreadable else None,
-            "audio_tracks": audio,
-            "subtitle_tracks": subtitles,
-            "loud": loud,
-            # Of a TV's original whose video Plex copies: what sort of video it is.
-            "copied": copied,
-            "original_why": original_why,
-            "original_failed": failed.kind if failed is not None else None,
-            "markers": [asdict(m) for m in item.markers],
-            "chapters": [asdict(c) for c in item.chapters],
-            "previous": _previous_within(plex, item, began + ASK_DEADLINE_SECONDS - manager.now()),
-        }
-    )
+            return _gone_answer(exc)
+        return respond_ok(
+            {
+                "stream_id": stream_id,
+                "url": f"/api/cast/{token}/index.m3u8",
+                "expires_in_s": int(TICKET_SECONDS),
+                "duration_s": item.duration_s,
+                "quality": body.quality,
+                "audio": pick.audio,
+                "subtitle": pick.subtitle,
+                "subtitle_burned": pick.burn,
+                # The subtitle the TV draws over the picture itself.
+                "subtitle_vtt": f"/api/cast/{token}/subtitles/{pick.subtitle}.vtt"
+                if pick.drawn and pick.subtitle is not None
+                else None,
+                # Those of the title's subtitles that the TV can draw, which leave the picture be.
+                "text_subtitles": list(drawable),
+                "subtitle_window_s": _window_of(drawable.get(pick.subtitle or ""))
+                if pick.drawn
+                else None,
+                "subtitle_why": "subtitle_unreadable" if unreadable else None,
+                "audio_tracks": audio,
+                "subtitle_tracks": subtitles,
+                "loud": loud,
+                # Of a TV's original whose video Plex copies: what sort of video it is.
+                "copied": copied,
+                "original_why": original_why,
+                "original_failed": failed.kind if failed is not None else None,
+                "markers": [asdict(m) for m in item.markers],
+                "chapters": [asdict(c) for c in item.chapters],
+                "previous": _previous_within(
+                    previous, began + ASK_DEADLINE_SECONDS - manager.now()
+                ),
+            }
+        )
+    finally:
+        if previous is not None:
+            previous.cancel()
 
 
 # A hanging Plex holds these workers; more asks queue behind them instead of each starting a thread.
 _lookups = ThreadPoolExecutor(max_workers=2, thread_name_prefix="previous-episode")
 
 
-def _previous_within(plex: PlexWatch, item: PlexItem, left: float) -> dict[str, Any] | None:
-    """The episode before *item*, if Plex names it within *left* seconds; else None.
+def _previous_within(asked: Future[dict[str, Any] | None], left: float) -> dict[str, Any] | None:
+    """The episode *asked* names, if Plex names it within *left* seconds; else None.
 
     The ask's one deadline is shared with the work before, so a slow Plex must not stretch the
     answer past it: a start plays without the previous episode.
     """
-    if left <= 0:
-        return None
-    asked = _lookups.submit(previous_of, plex, item)
     try:
-        return asked.result(timeout=left)
+        return asked.result(timeout=max(0.0, left))
     except Exception:
         asked.cancel()
         return None
