@@ -15,7 +15,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable, Mapping
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from typing import cast
 
@@ -278,8 +278,10 @@ def _build(
 ) -> None:
     """Build the view; with *held* from what that has of Radarr."""
     try:
-        radarr, radarr_answered = _radarr(radarr_client)
-        sonarr = _sonarr(sonarr_client)
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="watch-sonarr") as pool:
+            sonarr_read = pool.submit(_sonarr, sonarr_client)
+            radarr, radarr_answered = _radarr(radarr_client)
+            sonarr = sonarr_read.result()
     except BaseException as exc:
         _failed(future, generation, exc)
         return
