@@ -92,6 +92,30 @@ class TestContinueWatchingReadsPlexTogether:
 
         assert _hrefs(row) == ["/watch/play/512", "/watch/play/80012", "/watch/play/81011"]
 
+    def test_an_episode_read_the_row_has_no_room_for_ends_with_the_page(
+        self, get, conn, plex, monkeypatch
+    ):
+        """A read left running would go on asking Plex after the page that wanted it is gone."""
+        monkeypatch.setattr(pages, "_CONTINUE_LIMIT", 1)
+        _play(conn, "aoife", "512", position=1200, duration=3000, item="501", show="500")
+        _play(conn, "aoife", "100", position=1200, duration=6000, item="100", minutes_ago=1)
+        started, finished = threading.Event(), threading.Event()
+        read = plex.get_item
+
+        def get_item(key):
+            started.set()
+            threading.Event().wait(0.05)
+            finished.set()
+            return read(key)
+
+        monkeypatch.setattr(plex, "get_item", get_item)
+
+        row = _rows(get("/").json())["Continue watching"]
+        done_by_then = finished.is_set()
+
+        assert _hrefs(row) == ["/watch/play/100"]
+        assert not started.wait(0.3) or done_by_then
+
 
 class TestPlexDownIsRemembered:
     def test_the_next_load_does_not_wait_for_a_plex_that_just_failed(

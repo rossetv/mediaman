@@ -14,7 +14,7 @@ import re
 import sqlite3
 import time
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Concatenate, ParamSpec, TypeVar, cast
 from urllib.parse import parse_qsl, quote, urlencode
@@ -639,6 +639,14 @@ class _OptionalPlex:
         for key in keys[: _PLEX_LOOKUP_BUDGET - self._spent]:
             self._reads[key] = _EPISODE_READS.submit(_read_item, plex, key)
 
+    def end_reads(self) -> None:
+        """Drop the reads begun by read_items that nothing took, and wait for those under way:
+        left running they would go on asking Plex after the page has gone."""
+        for read in self._reads.values():
+            read.cancel()
+        wait(self._reads.values())
+        self._reads.clear()
+
     def item(self, key: str) -> PlexItem | None:
         """The item *key*, from the read begun by read_items when there is one."""
         read = self._reads.pop(key, None)
@@ -1053,7 +1061,10 @@ def watch_shell(
 
     films = {m.key: m for m in movies}
     by_key = {s.key: s for s in shows}
-    continue_row, banner = _continue_watching(conn, username, plex, films, by_key, marks)
+    try:
+        continue_row, banner = _continue_watching(conn, username, plex, films, by_key, marks)
+    finally:
+        plex.end_reads()
     plex.check_reachable()
     seen_films = lib.seen_films(conn, username, libraries)
     leaving_row = [
