@@ -4150,6 +4150,15 @@ def test_a_file_that_cannot_play_shows_the_swap_card_with_one_button_and_no_ques
     assert out["asked"]["shown"]["steps"] == ["now", "next", "next"]
 
 
+def test_a_converted_stream_that_replaced_the_original_and_fails_too_offers_another_copy(markup):
+    out = run(markup, "original_left_and_converted_fails", saved={"mediaman.watch.quality": "original"})
+    card = out["card"]
+    assert card is not None
+    assert card["title"] == "This file can’t play here"
+    assert card["lines"] == ["The original didn’t play here, and neither did a converted copy."]
+    assert out["retry"] is False
+
+
 def test_the_swap_card_follows_the_server_to_the_new_copy_and_play_starts_the_title_again(markup):
     out = run(markup, "another_copy", saved=_SAVED)
     assert out["downloading"]["steps"] == ["done", "now", "next"]
