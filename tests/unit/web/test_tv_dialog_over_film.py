@@ -46,3 +46,11 @@ def test_a_dialog_asked_for_while_a_film_plays_is_never_shown() -> None:
     assert out["playing"] == {"up": False, "dialogs": 0}
     assert out["after"] == {"up": True, "dialogs": 0, "focused": "h1"}
     assert out["errors"] == []
+
+
+def test_a_button_pressed_as_a_film_takes_the_tv_does_nothing_once_its_box_has_gone() -> None:
+    out = _run("pressed")
+    assert out["first"] == {"shown": "load", "asked": 1}
+    assert out["went"] == 0
+    assert out["after"] == {"up": True, "dialogs": 0, "dims": 0, "focused": "h1"}
+    assert out["errors"] == []
