@@ -25,6 +25,7 @@ from starlette.responses import Response
 
 from mediaman.db import get_db
 from mediaman.services import watch_catalog as catalog
+from mediaman.services.downloads import strip
 from mediaman.services.infra.settings_reader import plex_is_configured
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth import tv_viewer
@@ -33,6 +34,7 @@ from mediaman.web.repository import seen_titles
 from mediaman.web.repository import tv as repo
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.responses import respond_err, respond_ok
+from mediaman.web.routes import downloads_strip
 from mediaman.web.routes._ids import RowId
 from mediaman.web.routes.downloads_strip import api_downloads_strip
 from mediaman.web.routes.search import assist
@@ -202,12 +204,56 @@ def _relay(request: Request, viewer: Viewer, answer: Response, **extra: Any) -> 
     return relayed
 
 
-# The states a card on its way is told in: those the title page says in the same words, as one.
+# The states a title on its way is told in: those the title page says in the same words, as one.
 _SAID_AS = {"stuck": "needs_attention", "finding_copy": "searching"}
-_COMING = ("downloading", "importing", "queued", "needs_attention", "searching")
+_COMING = ("downloading", "importing", "queued", "needs_attention", "searching", "wanted")
+
+#: (state, percent) of each title the downloads strip holds, by its refs.
+Held = dict[str, tuple[str, int]]
 
 
-def _card(request: Request, held: repo.Tv, raw: dict[str, Any]) -> dict[str, Any] | None:
+def _strip_held(request: Request) -> Held:
+    """What Home's Downloads row says of each title it holds, for every other place to say the
+    same; nothing where the strip cannot be had."""
+    try:
+        answer = downloads_strip.current(get_db(), request.app.state.config.secret_key)
+    except strip.Unavailable:
+        return {}
+    held: Held = {}
+    for item in answer.strip.items:
+        said = (item.state, item.percent)
+        if item.tmdb_id:
+            held[f"tmdb-{'movie' if item.kind == 'movie' else 'tv'}-{item.tmdb_id}"] = said
+        if item.ref:
+            held[item.ref] = said
+    return held
+
+
+def _held_as(
+    state: object, done: object, refs: tuple[object, ...], held: Held
+) -> tuple[object, object]:
+    """(state, percent) of a title as Radarr or Sonarr's answer has them, unless the strip holds
+    it under one of *refs*: then as the strip has them. A title they only want, with no download,
+    is "wanted", never "queued"."""
+    hit = next((held[r] for r in refs if isinstance(r, str) and r in held), None)
+    if hit is not None:
+        return hit
+    return ("wanted" if state == "queued" else state), done
+
+
+def _coming(state: object, done: object) -> str | None:
+    """What a title on its way is doing, in the TV's words; None for one not on its way."""
+    if state == "almost_ready" or (
+        state == "downloading" and isinstance(done, int | float) and done >= 100
+    ):
+        state = "importing"
+    state = _SAID_AS.get(str(state), state)
+    return state if state in _COMING else None
+
+
+def _card(
+    request: Request, held: repo.Tv, raw: dict[str, Any], strip_held: Held
+) -> dict[str, Any] | None:
     """One card as the TV shows it, from a card of any of the Watch page's rows; None for one
     that names no title the TV can open."""
     ref = raw.get("library_ref") or raw.get("dismiss_ref") or raw.get("ref")
@@ -225,13 +271,12 @@ def _card(request: Request, held: repo.Tv, raw: dict[str, Any]) -> dict[str, Any
         rating_key = ref.removeprefix("movie-")
     show = raw.get("kind") in ("show", "tv") or ref.startswith(("show-", "tmdb-tv-"))
     pct = raw.get("progress_pct")
-    state = raw.get("download_state", raw.get("state"))
-    done = raw.get("download_pct", raw.get("percent"))
-    if state == "almost_ready" or (
-        state == "downloading" and isinstance(done, int | float) and done >= 100
-    ):
-        state = "importing"
-    state = _SAID_AS.get(state, state)
+    if "download_state" in raw:
+        refs = (raw.get("tmdb_ref"), ref)
+        state, done = _held_as(raw["download_state"], raw.get("download_pct"), refs, strip_held)
+    else:
+        # The Downloads row's own cards are the strip's.
+        state, done = raw.get("state"), raw.get("percent")
     year = raw.get("year")
     poster = raw.get("poster_url")
     return {
@@ -247,12 +292,13 @@ def _card(request: Request, held: repo.Tv, raw: dict[str, Any]) -> dict[str, Any
             else None
         ),
         "progress": pct / 100 if isinstance(pct, int | float) and pct else None,
-        "state": state if state in _COMING else None,
+        "state": _coming(state, done),
     }
 
 
 def _cards(request: Request, held: repo.Tv, raws: Any) -> list[dict[str, Any]]:
-    cards = (_card(request, held, raw) for raw in raws if isinstance(raw, dict))
+    strip_held = _strip_held(request)
+    cards = (_card(request, held, raw, strip_held) for raw in raws if isinstance(raw, dict))
     return [card for card in cards if card is not None]
 
 
@@ -442,16 +488,24 @@ def app_title(request: Request, ref: str, viewer: _ReadsViewer) -> Response:
     if isinstance(viewer, Response):
         return viewer
     answer = api_watch_title(ref, request, username=viewer.username)
+    if answer.status_code != 200:
+        return _relay(request, viewer, answer)
+    body = _body(answer)
+    extra: dict[str, Any] = {}
     kind, _, key = ref.partition("-")
-    if (
-        answer.status_code == 200
-        and kind in ("movie", "show")
-        and not _body(answer).get("backdrop_url")
-    ):
+    if kind in ("movie", "show") and not body.get("backdrop_url"):
         # With no TMDB backdrop, Plex's own: the Watch page's banner shows it too.
-        backdrop = tv_viewer.img_url(request, viewer.tv, "plex-art", key)
-        return _relay(request, viewer, answer, backdrop_url=backdrop)
-    return _relay(request, viewer, answer)
+        extra["backdrop_url"] = tv_viewer.img_url(request, viewer.tv, "plex-art", key)
+    download = body.get("download")
+    if isinstance(download, dict) and download.get("state"):
+        # Said as Home's cards say it.
+        kind_of = "movie" if download.get("service") == "radarr" else "tv"
+        refs = (f"tmdb-{kind_of}-{download.get('tmdb_id')}", ref)
+        state, done = _held_as(download["state"], download.get("pct"), refs, _strip_held(request))
+        if state == "ready":
+            state = "in_library"
+        extra["download"] = {**download, "state": _coming(state, done) or state, "pct": done}
+    return _relay(request, viewer, answer, **extra)
 
 
 @router.get("/api/tv/device/app/title/{ref}/season/{number}")

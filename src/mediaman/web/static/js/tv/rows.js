@@ -4,8 +4,8 @@
  * TV.rows.make(row, opts) builds one: a heading over a track of cards that moves sideways by
  * transform alone, keeping the focused card in the second slot. `row` is app/home's
  * {id, title, items: [card], after}, a card {ref, rating_key, title, year, kind, poster, progress,
- * state: downloading, importing, queued, needs_attention, searching or null}. opts: {wide: true}
- * for 16:9 cards, chip (words beside the heading), open(card) as a card is pressed,
+ * state: downloading, importing, queued, needs_attention, searching, wanted or null}. opts:
+ * {wide: true} for 16:9 cards, chip (words beside the heading), open(card) as a card is pressed,
  * onFocus(card, button, how) as one takes the focus. A row with `after` fetches more from
  * app/row/{id} as the focus nears its end. TV.rows.coming(card) is what a card on its way is doing,
  * in words.
@@ -32,7 +32,7 @@
   var CARD = { poster: 240, wide: 420 }, SPACE = 28;
   var HEIGHT = { poster: 540, wide: 420 };
   // What a card on its way says it is doing, by its state.
-  var COMING = { downloading: 'Downloading', importing: 'Importing', queued: 'Queued', needs_attention: 'Needs attention', searching: 'Looking for a copy' };
+  var COMING = { downloading: 'Downloading', importing: 'Importing', queued: 'Queued', needs_attention: 'Needs attention', searching: 'Looking for a copy', wanted: 'Wanted' };
 
   function element(tag, className, text) {
     var node = document.createElement(tag);
