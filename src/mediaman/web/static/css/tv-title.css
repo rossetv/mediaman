@@ -30,8 +30,8 @@
 .tvt-page.is-deep ~ .tvt-veil { opacity: 1; }
 .tvt-kick { font-size: 26px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: rgba(255, 255, 255, .86); }
 .tvt-name { max-width: 1250px; margin: 14px 0 8px; padding-bottom: 16px; font-size: 84px; line-height: 1.04; font-weight: 700; letter-spacing: -.02em;
-  max-height: 175px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; word-wrap: break-word; }
-.tvt-name.is-long { font-size: 64px; max-height: 134px; }
+  max-height: 191px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; word-wrap: break-word; }
+.tvt-name.is-long { font-size: 64px; max-height: 150px; }
 .tvt-meta { margin: 0; font-size: 28px; color: rgba(255, 255, 255, .86); }
 .tvt-meta span { display: inline-block; margin-right: 22px; vertical-align: middle; }
 .tvt-meta .tvt-cert { padding: 0 10px; font-size: 24px; font-weight: 700; line-height: 34px; border: 2px solid rgba(255, 255, 255, .6); border-radius: 6px; }
@@ -46,7 +46,7 @@
 
 /* ── buttons ── */
 
-.tvt-btns { display: -webkit-box; display: -webkit-flex; display: flex; -webkit-flex-wrap: wrap; flex-wrap: wrap; -webkit-box-align: center; -webkit-align-items: center; align-items: center; margin-top: 26px; }
+.tvt-btns { display: -webkit-box; display: -webkit-flex; display: flex; -webkit-flex-wrap: wrap; flex-wrap: wrap; -webkit-box-align: center; -webkit-align-items: center; align-items: center; margin-top: 22px; }
 .tva .tvt-btn { height: 84px; padding: 0 44px; margin: 0 22px 16px 0; border-radius: 980px; font-size: 30px; font-weight: 600; white-space: nowrap;
   background: rgba(255, 255, 255, .16); color: #fff; }
 .tvt-btn.is-pri { background: rgba(255, 255, 255, .92); color: #000; }
@@ -63,6 +63,8 @@
 /* As on Home, about 12 px between the words and the ring of a focused card, which grows into the room. */
 .tvt-h { margin: 0 0 30px; padding: 0 96px; font-size: 36px; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .is-cast .tvt-h { margin-bottom: 18px; }
+/* Under a film's buttons, whose last row keeps 16 px under it for a row that wraps. */
+.tvt-low > .is-cast:first-child { margin-top: 14px; }
 .tvt-strip { overflow: hidden; padding: 24px 96px 30px; margin: -24px 0 -30px; }
 .tvt-track { white-space: nowrap; -webkit-transition: -webkit-transform .25s cubic-bezier(.2, .8, .2, 1); transition: transform .25s cubic-bezier(.2, .8, .2, 1); }
 .tvt-wait { margin: 0; padding: 0 96px; height: 120px; font-size: 28px; color: rgba(255, 255, 255, .74); white-space: normal; }
@@ -83,10 +85,11 @@
 .tva .tvt-card { position: relative; display: inline-block; vertical-align: top; width: 236px; margin-right: 26px; padding: 0; text-align: left;
   background: none; white-space: normal; }
 .tvt-card.is-wide { width: 420px; }
-.tvt-card.is-face { width: 180px; text-align: center; }
+/* As wide as its circle, so that the circle sits at the row's edge; the words under it run wider. */
+.tvt-card.is-face { width: 140px; margin-right: 66px; text-align: center; }
 .tvt-pic { position: relative; display: block; width: 236px; height: 354px; overflow: hidden; border-radius: 14px; background: #1c1f26; }
 .tvt-card.is-wide .tvt-pic { width: 420px; height: 236px; }
-.tvt-card.is-face .tvt-pic { width: 160px; height: 160px; margin: 0 auto; border-radius: 50%; background: #2a3448; background: linear-gradient(145deg, #3a4a63, #1a2233); }
+.tvt-card.is-face .tvt-pic { width: 140px; height: 140px; border-radius: 50%; background: #2a3448; background: linear-gradient(145deg, #3a4a63, #1a2233); }
 .tvt-pic img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0;
   -webkit-transition: opacity .25s cubic-bezier(.2, .8, .2, 1); transition: opacity .25s cubic-bezier(.2, .8, .2, 1); }
 .tvt-pic.is-in img { opacity: 1; }
@@ -100,7 +103,8 @@
 .tvt-cap { display: block; margin-top: 14px; font-size: 25px; font-weight: 600; line-height: 1.25; color: rgba(255, 255, 255, .86);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tvt-sub { display: block; font-size: 24px; color: rgba(255, 255, 255, .74); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tvt-card.is-face .tvt-cap { white-space: normal; max-height: 62px; }
+.tvt-card.is-face .tvt-cap, .tvt-card.is-face .tvt-sub { margin-left: -20px; margin-right: -20px; }
+.tvt-card.is-face .tvt-cap { margin-top: 10px; white-space: normal; max-height: 62px; }
 /* With no picture, the words standing in its place are not said again under it. */
 .tvt-pic.is-none ~ .is-same { visibility: hidden; }
 
@@ -156,7 +160,7 @@
 .tvt-strip { position: relative; }
 .tva .tvt-strip .tvr-pg { top: 24px; height: 354px; }
 .tva .is-eps .tvr-pg { height: 236px; }
-.tva .is-cast .tvr-pg { height: 160px; }
+.tva .is-cast .tvr-pg { height: 140px; }
 .tva .is-tabs .tvr-pg { height: 64px; }
 html.tv-ptr .tvt-strip.can-l .tvr-pg-l, html.tv-ptr .tvt-strip.can-r .tvr-pg-r { opacity: 1; visibility: inherit; }
 

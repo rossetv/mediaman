@@ -30,7 +30,7 @@
 .tvh-kick { font-size: 26px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: rgba(255, 255, 255, .86);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tvh-title { margin: 14px 0 0; padding-bottom: 16px; font-size: 84px; line-height: 1.04; font-weight: 700; letter-spacing: -.03em;
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-height: 175px; word-wrap: break-word; }
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-height: 191px; word-wrap: break-word; }
 .tvh-meta { font-size: 28px; color: rgba(255, 255, 255, .86); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tvh-meta span { margin-right: 22px; }
 .tvh-bar, .tvc-bar { display: block; height: 6px; border-radius: 3px; overflow: hidden; background: rgba(255, 255, 255, .3); }
@@ -103,6 +103,10 @@
 /* The button is the margin to aim at; its disc stands past the margin, clear of a TV's overscan. */
 .tvr-pg-l i { left: 96px; }
 .tvr-pg-r i { left: -76px; }
+/* A fade from the edge darkens the cards behind the disc; the pointer still reaches them through it. */
+.tvr-pg-l:before, .tvr-pg-r:before { content: ''; position: absolute; top: 0; bottom: 0; width: 200px; pointer-events: none; }
+.tvr-pg-l:before { left: 0; background: linear-gradient(90deg, rgba(0, 0, 0, .8), rgba(0, 0, 0, .55) 120px, rgba(0, 0, 0, 0)); }
+.tvr-pg-r:before { right: 0; background: linear-gradient(270deg, rgba(0, 0, 0, .8), rgba(0, 0, 0, .55) 120px, rgba(0, 0, 0, 0)); }
 /* Inherited, so that an arrow stays hidden with its row passed or its screen under another. */
 html.tv-ptr .tvr.can-l .tvr-pg-l, html.tv-ptr .tvr.can-r .tvr-pg-r { opacity: 1; visibility: inherit; }
 .tvr-pg i { position: absolute; top: 50%; width: 76px; height: 76px; margin-top: -38px; border-radius: 50%;
