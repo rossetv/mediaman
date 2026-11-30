@@ -32,6 +32,7 @@ from mediaman.web.auth.return_path import safe_return_path
 from mediaman.web.auth.session_store import (
     create_session,
     destroy_session,
+    remembered_until,
     validate_session,
 )
 from mediaman.web.cookies import is_request_secure, set_session_cookie
@@ -92,7 +93,7 @@ def login_page(request: Request, out: str = Query(default="")) -> HTMLResponse:
 
 
 def _render_rate_limited(
-    request: Request, username: str, limiter: RateLimiter, reason: str
+    request: Request, username: str, remember: bool, limiter: RateLimiter, reason: str
 ) -> Response:
     """Re-render the login form with how long to wait, said in a Retry-After header too."""
     wait = limiter.retry_after(get_client_ip(request))
@@ -106,6 +107,7 @@ def _render_rate_limited(
             "wait": True,
             # Only the posted username comes back (the template escapes it); never the password.
             "username": username,
+            "remember": remember,
         },
     )
     response.status_code = 429
@@ -114,7 +116,12 @@ def _render_rate_limited(
 
 
 def _handle_failed_login(
-    conn: sqlite3.Connection, username: str, typed: str, client_ip: str, request: Request
+    conn: sqlite3.Connection,
+    username: str,
+    typed: str,
+    remember: bool,
+    client_ip: str,
+    request: Request,
 ) -> Response:
     """Audit a failed credential check under *username* and re-render the form with *typed*.
 
@@ -140,6 +147,7 @@ def _handle_failed_login(
             "error": "Invalid username or password.",
             # Only the posted username comes back (the template escapes it); never the password.
             "username": typed,
+            "remember": remember,
         },
     )
 
@@ -181,22 +189,25 @@ def login_submit(
     request: Request,
     username: str = Form(default=""),
     password: str = Form(default=""),
+    remember_box: str = Form(default="", alias="remember"),
     next_page: str = Query(default="", alias="next"),
 ) -> Response:
     client_ip = get_client_ip(request)
+    # A box left unticked is not posted at all.
+    remember = bool(remember_box)
     # The name is looked up and shown again as UTF-8.
     username = username.encode("utf-8", "replace").decode()
     # Counted before the check, so that guesses sent at once cannot all slip under the limit;
     # a success takes back its own count only.
     attempt = _limiter.reserve(client_ip)
     if attempt is None:
-        return _render_rate_limited(request, username, _limiter, "Too many attempts.")
+        return _render_rate_limited(request, username, remember, _limiter, "Too many attempts.")
     # Before the check too, so that a refusal here says nothing about the password.
     success = _success_limiter.reserve(client_ip)
     if success is None:
         _limiter.release(client_ip, attempt)
         return _render_rate_limited(
-            request, username, _success_limiter, "Too many sign-ins from this network."
+            request, username, remember, _success_limiter, "Too many sign-ins from this network."
         )
 
     conn = get_db()
@@ -205,7 +216,7 @@ def login_submit(
     username = account_name(conn, typed)
     if not authenticate(conn, username, password, client_ip=client_ip):
         _success_limiter.release(client_ip, success)
-        return _handle_failed_login(conn, username, typed, client_ip, request)
+        return _handle_failed_login(conn, username, typed, remember, client_ip, request)
     _limiter.release(client_ip, attempt)
 
     user_agent = request.headers.get("user-agent", "")
@@ -221,6 +232,7 @@ def login_submit(
         username,
         user_agent=user_agent,
         client_ip=client_ip,
+        remember=remember,
     )
     # The cookie is replaced, whoever it was of; what the person had under way goes on.
     if replaced and replaced_user:
@@ -236,11 +248,17 @@ def login_submit(
         ip=client_ip,
         # ``ua_hash`` is a SHA-256 hash prefix so a long attacker-controlled
         # UA cannot pollute the audit row.
-        detail={"ua_hash": _ua_hash(user_agent), "force_rotation": weak_password},
+        detail={
+            "ua_hash": _ua_hash(user_agent),
+            "force_rotation": weak_password,
+            "remembered": remember,
+        },
     )
     target = safe_return_path(next_page) or LANDING_PATH
     response = RedirectResponse(target, status_code=302)
-    set_session_cookie(response, token, secure=is_request_secure(request))
+    set_session_cookie(
+        response, token, secure=is_request_secure(request), ends_at=remembered_until(conn, token)
+    )
     return response
 
 
