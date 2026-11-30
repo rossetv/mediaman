@@ -6,6 +6,7 @@ import logging
 import sqlite3
 import threading
 import time
+from dataclasses import replace
 from concurrent.futures import Future
 from urllib.parse import urljoin, urlsplit
 
@@ -25,6 +26,7 @@ from mediaman.services.media_meta import plex_stream, subtitle_files
 from mediaman.services.media_meta.plex_stream import (
     IDLE_TIMEOUT_SECONDS,
     TV_IDLE_TIMEOUT_SECONDS,
+    StreamInfo,
     StreamManager,
 )
 from mediaman.services.media_meta.plex_watch import (
@@ -2082,7 +2084,7 @@ def test_a_subtitle_inside_the_video_is_given_in_windows_the_tv_reads_with_its_t
     window = tv.get(urljoin(playlist_url, uris[1]))
 
     assert playlist.status_code == 200 and "#EXT-X-ENDLIST" in playlist.text
-    assert uris[:2] == ["31.vtt?from=0", "31.vtt?from=300"]
+    assert uris[:2] == ["31.vtt?from=0&ts=1", "31.vtt?from=300&ts=1"]
     assert sum(durations) == pytest.approx(6000)
     assert window.status_code == 200 and "In it." in window.text
 
@@ -2093,7 +2095,7 @@ def test_a_subtitle_window_of_a_stream_in_mpeg_ts_says_where_its_time_starts_in_
     started = _cast(alice, subtitle="31", text_tracks=True)
     base = urljoin(_master(started["url"]), "subtitles/")
 
-    for window in (tv.get(base + "31.vtt?from=0"), tv.get(base + "33.vtt")):
+    for window in (tv.get(base + "31.vtt?from=0&ts=1"), tv.get(base + "33.vtt?ts=1")):
         assert window.status_code == 200
         assert window.text.startswith(
             "WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:126000,LOCAL:00:00:00.000\n\n"
@@ -2101,12 +2103,67 @@ def test_a_subtitle_window_of_a_stream_in_mpeg_ts_says_where_its_time_starts_in_
         assert int(window.headers["content-length"]) == len(window.content)
 
 
+def test_the_whole_subtitle_a_chromecast_side_loads_has_no_timestamp_map(alice, tv, beside):
+    vtt = _cast(alice, subtitle="33", text_tracks=True)["subtitle_vtt"]
+
+    assert "X-TIMESTAMP-MAP" not in tv.get(vtt).text
+
+
+def test_a_subtitle_of_a_stream_in_fragmented_mp4_has_no_timestamp_map(
+    alice, tv, inside, monkeypatch
+):
+    started = _cast(alice, subtitle="31", text_tracks=True)
+    manager = cast.get_stream_manager()
+    real = manager.peek
+    monkeypatch.setattr(
+        type(manager),
+        "peek",
+        lambda self, *a: (
+            lambda s: replace(s, info={**s.info, "container": "mp4"})
+        )(real(*a)),
+    )
+
+    window = tv.get(urljoin(_master(started["url"]), "subtitles/31.vtt?from=0&ts=1"))
+
+    assert window.status_code == 200 and "X-TIMESTAMP-MAP" not in window.text
+
+
+def _master_of(names: dict, tracks: list[str]) -> list[str]:
+    stream = StreamInfo(
+        rating_key="1",
+        quality="best",
+        info={"text_subtitles": {t: "x" for t in tracks}, "subtitle_names": names},
+    )
+    return cast._master_playlist(stream).splitlines()
+
+
+def test_a_master_playlist_label_cannot_break_out_of_its_quotes_or_line():
+    lines = _master_of(
+        {"1": ['En"glish\nINJECTED\x07\x7f', "en"], "2": ["Bad", "en\nX"], "3": ["Ok", "pt-BR"]},
+        ["1", "2", "3"],
+    )
+
+    media = [line for line in lines if line.startswith("#EXT-X-MEDIA")]
+    assert len(media) == 3 and not any(line.startswith("INJECTED") for line in lines)
+    assert 'NAME="EnglishINJECTED"' in media[0]
+    assert "LANGUAGE" not in media[1] and 'LANGUAGE="pt-BR"' in media[2]
+
+
+def test_a_hundred_and_fifty_tracks_of_one_label_are_all_named_apart():
+    tracks = [str(i) for i in range(1, 151)]
+
+    lines = _master_of({t: ["English", "en"] for t in tracks}, tracks)
+
+    names = [m.split('NAME="')[1].split('"')[0] for m in lines if m.startswith("#EXT-X-MEDIA")]
+    assert len(names) == len(set(names)) == 150
+
+
 def test_a_subtitle_beside_the_video_is_one_segment_of_the_whole_title(alice, tv, beside):
     started = _cast(alice, subtitle="33", text_tracks=True)
 
     playlist = tv.get(urljoin(_master(started["url"]), "subtitles/33.m3u8"))
 
-    assert [line for line in playlist.text.splitlines() if not line.startswith("#")] == ["33.vtt"]
+    assert [line for line in playlist.text.splitlines() if not line.startswith("#")] == ["33.vtt?ts=1"]
     assert "#EXTINF:6000.000," in playlist.text
 
 
