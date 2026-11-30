@@ -216,94 +216,41 @@
     };
   }
 
-  /* What is said where *s* was of another copy: what asking came to, or that one is coming. */
-  function copySaid(s, out, ask) {
-    var next = { id: s.id, title: out.title, line: [out.line], bad: !out.coming, seen: true };
-    if (out.coming) next.downloads = true;
-    else if (out.playAgain && s.playAgain) {
-      next.again = s.playAgain;
-      next.againLabel = 'Try playing again';
-    } else if (out.retry) {
-      next.another = ask;
-      next.anotherLabel = 'Try again';
-      next.deleted = !!out.deleted;
-    }
-    return next;
+  var swap = null;            // the swap of a title that cannot play, while it is followed
+  function endSwap() {
+    if (swap) swap.close();
+    swap = null;
   }
 
-  /* Radarr or Sonarr deletes the copy of the title *key* and is asked for one without Dolby
-     Vision in its place; what that came to is said where the refusal *s* was. */
-  function anotherCopy(s, key, title, ask) {
-    if (s.asking) return;
-    // The copy deleted already, asking again only asks for the new one: there is nothing to ask.
-    var asked = sheet && sheet.node.querySelector('[data-key="another"]');
-    if (asked) s.width = asked.offsetWidth;
-    if (s.deleted) { replace(s, key, title, ask); return; }
-    // The sheet is modal: the question is asked in it, where the refusal was.
-    var q = MM.anotherCopy.question(title);
-    var no = function () {
-      say = s;
-      draw();
-      var asked = sheet && sheet.node.querySelector('[data-key="another"]');
-      if (asked) asked.focus({ preventScroll: true });
-    };
-    say = { id: s.id, title: q.title, line: [q.body], seen: true, question: { no: no, yes: function () { replace(s, key, title, ask); } } };
-    draw();
-    // A stray second press lands on No.
-    var cancel = sheet && sheet.node.querySelector('[data-key="no"]');
-    if (cancel) cancel.focus({ preventScroll: true });
-  }
-
-  /* *answered* is whether the question was asked in the sheet; a toast's Try again has it asked
-     over the page, where the copy is not deleted yet. */
-  function replace(s, key, title, ask, answered) {
-    say = s;
-    MM.anotherCopy.ask(key, title, function () {
-      s.asking = true;
-      if (sheet && say === s) {
-        draw();
-        // The sheet holds the focus while the button cannot.
-        sheet.node.focus({ preventScroll: true });
-      }
-    }, { answered: answered !== false, deleted: !!s.deleted }).then(function (out) {
-      s.asking = false;
-      if (!out) {
-        if (sheet && say === s) draw();
-        return;
-      }
-      // The sheet closed meanwhile: what came of it is a toast.
-      if (!sheet) {
-        if (!global.UIFeedback) return;
-        var next = copySaid(s, out, ask);
-        global.UIFeedback.toast(out.title + (/[.!?]$/.test(out.title) ? ' ' : '. ') + out.line, out.coming ? {} : {
-          variant: 'error',
-          action: out.retry ? { label: 'Try again', onClick: function () { replace(next, key, title, ask, false); } } : null,
-        });
-        return;
-      }
-      if (say !== s) return;
-      say = copySaid(s, out, ask);
-      draw();
-    });
-  }
-
-  /* A refusal of *code* for the title *key* on *where* that another copy could mend offers it, or
-     says one is on its way. */
+  /* A refusal *s* of *code* for the title *key* on *where* that another copy could mend offers it,
+     and one press starts the swap: its steps and what it came to are said where the refusal was,
+     as the server has them, with Play to start the title again once the new copy is in. */
   function offerCopy(s, code, key, where) {
-    if (code !== 'unplayable_dolby_vision_5' || !key) return s;
-    var host = sheet && sheet.host;
-    var title = host && host.title ? host.title() : '';
-    s.line = [MM.anotherCopy.why('on ' + where)];
-    s.note = MM.anotherCopy.NOTE;
-    s.another = function ask() { anotherCopy(say, key, title, ask); };
-    MM.anotherCopy.state(key).then(function (was) {
-      if (say !== s || !(was.coming || was.tried)) return;
-      if (was.coming) {
-        say = copySaid(s, MM.anotherCopy.COMING, null);
-        say.seen = false;
-      } else s.anotherLabel = 'Try again';
+    if (!/^unplayable/.test(code || '') || !key) return s;
+    var why = code === 'unplayable_dolby_vision_5'
+      ? 'Its Dolby Vision picture can’t play on ' + where + ', and Plex can’t convert it.'
+      : 'Plex can’t play this file.';
+    var offer = MM.anotherCopy.say(null, why);
+    s.line = [why];
+    s.note = offer.note;
+    s.swap = key;
+    s.anotherLabel = offer.label;
+    // Nothing to follow where the sheet is gone: the refusal is a toast.
+    if (!sheet) return s;
+    endSwap();
+    var follower = swap = MM.anotherCopy.follow(key, function (v) {
+      // Something else has been said where the refusal was.
+      if (swap !== follower || !say || say.swap !== key) return;
+      if (v.kind === 'offer') {
+        say = Object.assign({}, s, { line: [why].concat(v.error ? [' ' + v.error] : []), anotherLabel: v.label, seen: say.name === v.name });
+      } else {
+        say = { id: s.id, swap: key, name: v.name, title: v.title, line: [v.line], note: v.note || '', seen: false,
+          again: v.done ? s.playAgain : null, againLabel: 'Play' };
+      }
+      say.name = v.name;
       draw();
-    });
+    }, { reason: why });
+    s.another = function () { follower.press(); };
     return s;
   }
 
@@ -469,6 +416,7 @@
           line: [told ? told.line : (FAILED[code] || 'Choose it again in a moment.') + (err && err.left || UNCHANGED)],
           bad: true,
           again: FOR_GOOD[code] ? null : function () { startWay(way); },
+          playAgain: function () { startWay(way); },
         }, code, host.what().rating_key, way.label));
       }
       draw();
@@ -629,23 +577,8 @@
     });
     if (s.note) box.appendChild(el('small', 'play-on__say-note', s.note));
     // A note stands on a line of its own already.
-    if ((s.again || s.take || s.another || s.downloads || s.question) && !s.note) box.appendChild(el('br'));
-    if (s.question) {
-      addKeyed(box, 'no', 'btn btn--ghost btn--sm', 'Cancel', s.question.no);
-      addKeyed(box, 'yes', 'btn btn--danger btn--sm', 'Replace copy', s.question.yes);
-    }
-    if (s.another) {
-      var label = s.asking ? 'Asking…' : s.anotherLabel || 'Get another copy';
-      var b = addKeyed(box, 'another', 'btn btn--primary btn--sm', label, s.another);
-      b.disabled = !!s.asking;
-      // Waiting, it keeps its width, so that nothing beside it moves.
-      if (s.asking && s.width) b.style.minWidth = s.width + 'px';
-    }
-    if (s.downloads) {
-      addKeyed(box, 'downloads', 'btn btn--secondary btn--sm', 'Open Downloads', function () {
-        global.location.href = MM.anotherCopy.DOWNLOADS;
-      });
-    }
+    if ((s.again || s.take || s.another) && !s.note) box.appendChild(el('br'));
+    if (s.another) addKeyed(box, 'another', 'btn btn--primary btn--sm', s.anotherLabel || 'Get another copy', s.another);
     if (s.again) addKeyed(box, 'again', 'btn btn--secondary btn--sm', s.againLabel || 'Try again', s.again);
     if (s.take) {
       addKeyed(box, 'unsay', 'btn btn--ghost btn--sm', 'Cancel', function () { say = null; draw(); });
@@ -1168,6 +1101,7 @@
     if (!was || was.node.open) return;
     sheet = null;
     say = null;
+    endSwap();
     clearInterval(poll);
     global.removeEventListener('resize', place);
     was.btn.setAttribute('aria-expanded', 'false');
