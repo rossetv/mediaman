@@ -128,31 +128,51 @@ def test_a_failed_tag_put_reads_again_and_never_logs_an_unmonitor(
     assert "unmonitor" not in caplog.text.lower()
 
 
-def test_radarr_restriction_is_made_for_the_tag_when_there_is_none(
+def test_radarr_release_profile_is_made_for_the_tag_when_there_is_none(
     radarr, fake_http, fake_response
 ):
-    fake_http.queue("GET", fake_response(json_data=[{"id": 1, "ignored": "x", "tags": [8]}]))
+    other = {"id": 1, "name": "x", "enabled": True, "required": [], "ignored": ["x"], "tags": [8]}
+    fake_http.queue("GET", fake_response(json_data=[other]))
     fake_http.queue("POST", fake_response(json_data={"id": 2}))
     radarr.refuse_terms_for_movie_tag(5, DV)
-    body = _calls(fake_http, "POST")[0][2]["json"]
-    assert body["tags"] == [5]
-    assert body["ignored"].split(",") == DV
+    assert _calls(fake_http, "GET")[0][1].endswith("/api/v3/releaseprofile")
+    post = _calls(fake_http, "POST")[0]
+    assert post[1].endswith("/api/v3/releaseprofile")
+    body = post[2]["json"]
+    assert body["tags"] == [5] and body["ignored"] == DV and body["required"] == []
+    assert body["enabled"] is True and body["indexerId"] == 0 and body["name"]
 
 
-def test_radarr_restriction_run_twice_changes_nothing_and_adds_only_missing_terms(
+def test_radarr_release_profile_run_twice_changes_nothing_and_adds_only_missing_terms(
     radarr, fake_http, fake_response
 ):
-    full = {"id": 2, "required": "", "ignored": ",".join(DV), "tags": [5]}
+    full = {
+        "id": 2,
+        "name": "n",
+        "enabled": True,
+        "required": [],
+        "ignored": list(DV),
+        "indexerId": 0,
+        "tags": [5],
+    }
     fake_http.queue("GET", fake_response(json_data=[dict(full)]))
     radarr.refuse_terms_for_movie_tag(5, DV)
     assert _calls(fake_http, "PUT") == [] and _calls(fake_http, "POST") == []
-    part = {**full, "ignored": "dv"}
-    fake_http.queue("GET", fake_response(json_data=[part]))
+    fake_http.queue("GET", fake_response(json_data=[{**full, "ignored": ["dv"]}]))
     fake_http.queue("PUT", fake_response(status=202, content=b""))
     radarr.refuse_terms_for_movie_tag(5, DV)
     put = _calls(fake_http, "PUT")[0]
-    assert put[1].endswith("/api/v3/restriction/2")
-    assert put[2]["json"]["ignored"].split(",") == ["dv", "DoVi", "Dolby Vision", "DolbyVision"]
+    assert put[1].endswith("/api/v3/releaseprofile/2")
+    assert put[2]["json"] == {**full, "ignored": ["dv", "DoVi", "Dolby Vision", "DolbyVision"]}
+
+
+def test_sonarr_terms_kept_as_one_string_are_added_to_as_terms(sonarr, fake_http, fake_response):
+    profile = {"id": 3, "enabled": True, "required": "", "ignored": "DV, DoVi", "tags": [5]}
+    fake_http.queue("GET", fake_response(json_data=[profile]))
+    fake_http.queue("PUT", fake_response(status=202, content=b""))
+    sonarr.refuse_terms_for_series_tag(5, DV)
+    ignored = _calls(fake_http, "PUT")[0][2]["json"]["ignored"]
+    assert ignored.split(",") == DV
 
 
 def test_sonarr_release_profile_is_made_then_left_alone(sonarr, fake_http, fake_response):

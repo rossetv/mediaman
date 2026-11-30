@@ -514,20 +514,7 @@ class _SonarrMixin:
         """Make Sonarr refuse releases named with any of *terms* for what carries the tag, in a
         release profile of its own for the tag; run again it adds only the terms missing."""
         self._require_series("refuse_terms_for_series_tag")  # type: ignore[attr-defined]
-        for profile in self._get_list("/api/v3/releaseprofile"):  # type: ignore[attr-defined]
-            if profile.get("tags") != [tag_id]:
-                continue
-            have = list(profile.get("ignored") or [])
-            seen = {t.lower() for t in have}
-            missing = [t for t in terms if t.lower() not in seen]
-            if missing:
-                profile["ignored"] = [*have, *missing]
-                self._put(f"/api/v3/releaseprofile/{profile['id']}", profile)  # type: ignore[attr-defined]
-            return
-        self._post(  # type: ignore[attr-defined]
-            "/api/v3/releaseprofile",
-            {"enabled": True, "required": [], "ignored": list(terms), "tags": [tag_id]},
-        )
+        self._refuse_terms_for_tag(tag_id, terms)  # type: ignore[attr-defined]
 
     def search_series(self, series_id: int) -> None:
         self._require_series("search_series")  # type: ignore[attr-defined]

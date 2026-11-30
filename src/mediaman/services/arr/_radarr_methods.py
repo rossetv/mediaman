@@ -176,22 +176,6 @@ class _RadarrMixin:
 
     def refuse_terms_for_movie_tag(self, tag_id: int, terms: Sequence[str]) -> None:
         """Make Radarr refuse releases named with any of *terms* for what carries the tag, in a
-        release restriction of its own for the tag; run again it adds only the terms missing."""
+        release profile of its own for the tag; run again it adds only the terms missing."""
         self._require_movie("refuse_terms_for_movie_tag")  # type: ignore[attr-defined]
-        for restriction in self._get_list("/api/v3/restriction"):  # type: ignore[attr-defined]
-            if restriction.get("tags") != [tag_id]:
-                continue
-            raw = restriction.get("ignored") or ""
-            # Radarr keeps the terms as one comma-separated string; newer builds may use a list.
-            have = [t.strip() for t in raw.split(",")] if isinstance(raw, str) else list(raw)
-            have = [t for t in have if t]
-            missing = [t for t in terms if t.lower() not in {h.lower() for h in have}]
-            if missing:
-                merged = [*have, *missing]
-                restriction["ignored"] = ",".join(merged) if isinstance(raw, str) else merged
-                self._put(f"/api/v3/restriction/{restriction['id']}", restriction)  # type: ignore[attr-defined]
-            return
-        self._post(  # type: ignore[attr-defined]
-            "/api/v3/restriction",
-            {"required": "", "ignored": ",".join(terms), "tags": [tag_id]},
-        )
+        self._refuse_terms_for_tag(tag_id, terms)  # type: ignore[attr-defined]
