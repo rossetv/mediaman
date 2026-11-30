@@ -1318,6 +1318,29 @@ const PLAYER = {
     await cannotPlay(t, 'tv');
     return { says: t.says().replace(/^mediaman /, ''), buttons: t.buttons() };
   },
+  // An original that failed here played converted; a later play of the title is the original
+  // copied again, which plays past its first moments and then fails: told as before, no swap.
+  async anotherCopyAfterFellBack() {
+    const t = await inApp({ rating_key: '101', copied: 'hevc-mp4', quality: 'original' }, { id: 1, name: 'maren' });
+    t.answers['app/another-copy/101'] = { ok: true, step: null, reason: null, tried: false };
+    t.video.error = { code: 3 };
+    t.video.fire('error');
+    await t.step(1500);
+    t.video.error = null;
+    t.now = film({ ...TRACKS, play_id: 'p2', rating_key: '101', copied: null, quality: 'original', original_why: 'browser_cannot_play', original_failed: 'hevc-mp4' });
+    await t.step(1100);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(1500);
+    t.now = film({ ...TRACKS, play_id: 'p3', rating_key: '101', copied: 'hevc-mp4', quality: 'original' });
+    await t.step(1100);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(40000);
+    t.now = film({ ...TRACKS, play_id: 'p3', rating_key: '101', copied: 'hevc-mp4', quality: 'original', state: 'failed', error: 'tv', url: null });
+    await t.step(1100);
+    return { says: t.says().replace(/^mediaman /, ''), buttons: t.buttons() };
+  },
   // The server converted the film at the start and the TV never opens that stream: the swap is offered
   // at once, as on the phone, as when the page is opened on a play that has already failed.
   async anotherCopyServerConverted(why) {
@@ -5823,6 +5846,22 @@ scenarios.copies = async (name, arg, more) => ({
     await t.step(30000);
     const gone = t.node('sk').className !== 'sk on';
     return { first, gone, later: await plays('p3') };
+  },
+  // Two titles the server failed to start, played in turn: each says so on its first play only.
+  async startFailedInTurn() {
+    const failed = { copied: null, quality: 'original', original_why: 'start_failed', played_quality: '1080p-8000' };
+    const t = await copied({ ...failed, rating_key: 'a' });
+    const plays = async (more) => {
+      if (more) t.now = film({ ...failed, ...more });
+      await t.step(3000);
+      t.video.fire('loadedmetadata');
+      t.video.fire('playing');
+      await t.step(1500);
+      const shown = t.node('sk').className === 'sk on';
+      await t.step(30000);
+      return shown;
+    };
+    return [await plays(null), await plays({ play_id: 'p2', rating_key: 'b' }), await plays({ play_id: 'p3', rating_key: 'a' })];
   },
   // The converted play that answers an original's failure errors before it starts, and the play
   // asked for in its place is the one that plays.
