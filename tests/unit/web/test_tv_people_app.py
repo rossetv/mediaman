@@ -69,6 +69,39 @@ def test_one_person_being_picked_shows_the_splash_and_no_bare_top_bar_until_home
     assert out["after"] == {"up": True, "top": "home", "splash": False, "bar": True}
 
 
+def test_one_person_who_cannot_be_picked_is_told_and_try_again_picks_them() -> None:
+    out = _run("oneFails")
+    shown = out["shown"]
+    assert shown["top"] != "home" and "amy" in shown["said"] and "profile" in shown["said"]
+    assert "Home didn’t load" not in shown["said"] and shown["asks"] == 0
+    assert (shown["focused"], shown["toast"]) == ("Try again", "")
+    assert out["top"] == "home"
+    assert out["chose"] == [{"user_id": 1}, {"user_id": 1}]
+    assert out["errors"] == []
+
+
+def test_back_on_the_profile_error_asks_to_leave() -> None:
+    out = _run("unpickedBack")
+    assert out["top"] == "unpicked" and out["dialog"].startswith("Leave mediaman?")
+
+
+def test_try_again_while_another_choice_fails_ends_on_the_profile_error_not_the_splash() -> None:
+    out = _run("unpickedOverlap")
+    assert out["during"] == "wait"
+    assert (out["top"], out["focused"], out["errors"]) == ("unpicked", "Try again", [])
+
+
+@pytest.mark.parametrize(("who", "top"), [("one", "home"), ("two", "who")])
+def test_a_reload_while_the_splash_waits_opens_cold_not_on_the_splash(who: str, top: str) -> None:
+    out = _run("waitReload", who)
+    assert (out["top"], out["errors"]) == (top, [])
+
+
+def test_a_reload_on_the_profile_error_chooses_the_one_person_again() -> None:
+    out = _run("unpickedReload")
+    assert (out["top"], out["chose"], out["errors"]) == ("home", [{"user_id": 1}], [])
+
+
 def test_a_tv_that_went_straight_to_home_asks_for_home_alongside_its_first_poll() -> None:
     out = _run("early", "hinted")
     assert out["before"] == ["poll", "app/home"]

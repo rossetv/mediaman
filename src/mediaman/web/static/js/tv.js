@@ -2491,9 +2491,17 @@
 
   var leftTimer = null;
   var shown = '', drawn = '', dressed = '', focus = 0, hideTimer = null, hidden = false;
+  // The app opens over the idle page only once the page has loaded; a poll answered before then
+  // would have the idle page seen for a frame first.
+  var parsed = Boolean(document.readyState && document.readyState !== 'loading'), idleHeld = false;
+  if (!parsed) document.addEventListener('DOMContentLoaded', function () {
+    parsed = true;
+    if (idleHeld) { idleHeld = false; show(); }
+  }, false);
 
   function show() {
     var name = which(), from = shown;
+    if (name === 'idle' && !parsed && app()) { idleHeld = true; return; }
     if (panel && !panelStays(name)) toPanel(function (p) { p.close(); });
     var html = PAGES[name]();
     if (html !== drawn) {
