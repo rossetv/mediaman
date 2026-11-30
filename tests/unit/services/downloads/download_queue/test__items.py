@@ -83,29 +83,25 @@ class TestBuildEpisodeDicts:
 class TestBuildMatchedItemMovie:
     def test_produces_movie_media_type(self):
         arr = make_arr_card("movie", "Dune", source="Radarr", year=2021, progress=50)
-        item = build_matched_item(
-            arr, _nzb(), state="downloading", eta="~10 min", download_rate=1_000_000
-        )
+        item = build_matched_item(arr, _nzb(), state="downloading", eta="~10 min")
         assert item["media_type"] == "movie"
 
     def test_title_from_arr_preferred(self):
         arr = make_arr_card("movie", "Dune", source="Radarr", year=2021)
         nzb = _nzb(title="Dune.2021.1080p.BluRay")
-        item = build_matched_item(arr, nzb, state="downloading", eta="", download_rate=0)
+        item = build_matched_item(arr, nzb, state="downloading", eta="")
         assert item["title"] == "Dune"
 
     def test_progress_taken_from_nzb(self):
         arr = make_arr_card("movie", "Dune", source="Radarr", year=2021)
-        item = build_matched_item(
-            arr, _nzb(progress=75), state="downloading", eta="", download_rate=0
-        )
+        item = build_matched_item(arr, _nzb(progress=75), state="downloading", eta="")
         assert item["progress"] == 75
 
 
 class TestBuildMatchedItemSeries:
     def test_produces_series_media_type(self):
         arr = make_arr_card("series", "Breaking Bad", source="Sonarr", episodes=[_ep_entry()])
-        item = build_matched_item(arr, _nzb(), state="downloading", eta="", download_rate=0)
+        item = build_matched_item(arr, _nzb(), state="downloading", eta="")
         assert item["media_type"] == "series"
 
     def test_episodes_populated(self):
@@ -115,7 +111,7 @@ class TestBuildMatchedItemSeries:
             source="Sonarr",
             episodes=[_ep_entry(), _ep_entry(label="S01E02")],
         )
-        item = build_matched_item(arr, _nzb(), state="downloading", eta="", download_rate=0)
+        item = build_matched_item(arr, _nzb(), state="downloading", eta="")
         assert len(item["episodes"]) == 2
 
 

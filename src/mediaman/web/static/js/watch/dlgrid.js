@@ -1,7 +1,7 @@
 /* Watch: Downloading, grown out of its row at /?dl=1. Every download gets the row's card, with
  * one line under it of what the row has no room for (its size, its last search, what is wrong),
  * its episodes, and an admin's menu of it; the whole card opens its title. Groups: Ready to watch (for
- * the minute the row says so), Needs attention, Downloading, Looking for a copy, Coming soon. While open it reads /api/downloads every 2 s and
+ * the minute the row says so), Needs attention, Importing, Downloading, Looking for a copy, Coming soon. While open it reads /api/downloads every 2 s and
  * patches each card in place.
  *
  * Every link to it is <a href="/?dl=1" data-dl-open>, which works without JavaScript too. One in
@@ -36,7 +36,7 @@
   var RACE_MS = 120; // how long a tap waits for a first answer before it grows into placeholders
   // What the address of anything else that holds the page says; opening Downloading clears it.
   var OTHERS = { all: null, view: null, q: null, genre: null, type: null, where: null, decade: null, person: null, page: null, per_page: null, sort: null, you: null };
-  var GROUPS = [['ready', 'Ready to watch'], ['attention', 'Needs attention'], ['coming', 'Downloading'], ['looking', 'Looking for a copy'], ['soon', 'Coming soon']];
+  var GROUPS = [['ready', 'Ready to watch'], ['attention', 'Needs attention'], ['importing', 'Importing'], ['coming', 'Downloading'], ['looking', 'Looking for a copy'], ['soon', 'Coming soon']];
   var TOP_STATES = ['downloading', 'almost_ready', 'needs_attention', 'finding_copy', 'queued', 'searching'];
   var REF_RE = /^(movie|show)-[0-9]{1,18}$|^tmdb-(movie|tv)-[0-9]{1,10}$/; // as watch/downloading.js checks a row's
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -115,7 +115,9 @@
   function groupOf(item) {
     if (item.state === 'needs_attention') return 'attention';
     if (item.state === 'searching' || item.state === 'finding_copy') return 'looking';
-    return 'coming'; // downloading, waiting to import, and queued: it has a copy and waits its turn
+    // A placeholder's item is the row's, which names it percent.
+    if (window.MM.downloading.importing(item.state, Number('progress' in item ? item.progress : item.percent))) return 'importing';
+    return 'coming'; // downloading, and queued: it has a copy and waits its turn
   }
 
   function nameOf(text) { return String(text || '').trim().toLowerCase(); }
@@ -179,7 +181,7 @@
     if (ep.is_pack_episode) return 'In pack';
     var state = ep.state || 'searching';
     if (state === 'ready') return 'Ready';
-    if (state === 'almost_ready') return 'Importing';
+    if (window.MM.downloading.importing(state, ep.progress)) return 'Importing';
     if (state === 'downloading') return (ep.progress || 0) + '%';
     if (state === 'queued') return 'Queued';
     if (state === 'needs_attention') return 'Stuck';
@@ -234,7 +236,11 @@
       var lead = words[2] ? p.appendChild(el('span', 'dwx__lead')) : p;
       if (words[0]) lead.appendChild(el('b', '', words[0]));
       if (words[1]) lead.appendChild(document.createTextNode(words[1]));
-      if (words[2]) p.appendChild(el('span', 'dwx__keep', words[2]));
+      if (words[2]) {
+        // What follows the sizes, after a dot of its own that a wrap may leave at the line's end.
+        p.appendChild(sep());
+        p.appendChild(el('span', 'dwx__keep', words[2].replace(/^ · /, '')));
+      }
     }
     if (whole) p.setAttribute('title', words.join(''));
     else p.removeAttribute('title');
@@ -667,9 +673,10 @@
     var soon = (data.upcoming || []).length;
     var bits = [];
     // Counted as the groups below are, so the head and the headings agree.
-    var n = { attention: 0, coming: 0, looking: 0 };
+    var n = { attention: 0, importing: 0, coming: 0, looking: 0 };
     items.forEach(function (item) { n[groupOf(item)]++; });
     if (n.attention) bits.push(n.attention + (n.attention === 1 ? '\u00a0needs\u00a0attention' : '\u00a0need\u00a0attention'));
+    if (n.importing) bits.push(n.importing + '\u00a0importing');
     if (n.coming) bits.push(n.coming + '\u00a0downloading');
     if (n.looking) bits.push(n.looking + '\u00a0looking\u00a0for\u00a0a\u00a0copy');
     // In an outage nobody can tell that nothing downloads: an admin is told what does not
@@ -679,9 +686,47 @@
     if (soon) bits.push(soon + '\u00a0coming\u00a0soon');
     if (ready) bits.push(ready + '\u00a0ready\u00a0to\u00a0watch');
     if (!admin && data.outage && items.length) bits.push('some may be missing');
-    // A wrapped head never starts a line with the dot.
-    return bits.join('\u00a0· ');
+    return bits.join(SEP);
   }
+
+  // A wrapped head never starts a line with the dot.
+  var SEP = '\u00a0· ';
+
+  /* The head's count, its words apart, each dot between them its own. */
+  function setCount(text) {
+    if (dom.count.textContent !== text) {
+      dom.count.textContent = '';
+      text.split(SEP).forEach(function (bit, i) {
+        if (i) dom.count.appendChild(sep());
+        dom.count.appendChild(el('span', '', bit));
+      });
+    }
+  }
+
+  /* Nor ends one, there or on a card's line: a dot a wrap leaves at a line's end is not seen, its
+     room kept so that the lines stay as they are. */
+  function endsOfLines() {
+    if (!dom) return;
+    endsIn(dom.count);
+    toArray(dom.grid.querySelectorAll('.dwx__say')).forEach(endsIn);
+  }
+
+  function endsIn(box) {
+    var parts = toArray(box.children);
+    parts.forEach(function (n, i) {
+      if (!n.classList.contains('dlg__sep') || !parts[i + 1]) return;
+      n.firstElementChild.style.visibility = parts[i + 1].getBoundingClientRect().top > n.getBoundingClientRect().top + 1 ? 'hidden' : '';
+    });
+  }
+
+  /* SEP, its dot alone to be hidden: the spaces round it stay, so that the words are read apart. */
+  function sep() {
+    var node = el('span', 'dlg__sep', '\u00a0');
+    node.appendChild(el('span', 'dlg__dot', '·'));
+    node.appendChild(document.createTextNode(' '));
+    return node;
+  }
+  window.addEventListener('resize', endsOfLines);
 
   function setUpIn(data) {
     var said = data && data.downloads_set_up;
@@ -753,7 +798,7 @@
     if (skels) return skels;
     var items = watch.downloading.items().slice(0, 6);
     if (!items.length) items = [{}, {}, {}];
-    var groups = { attention: [], coming: [], looking: [] };
+    var groups = { attention: [], importing: [], coming: [], looking: [] };
     items.forEach(function (item) { groups[groupOf(item)].push(item); });
     skels = { nodes: [], cards: {} };
     GROUPS.forEach(function (g) {
@@ -811,13 +856,13 @@
     var countHeld = dom.count.querySelector('.skel');
     if (waiting && !countHeld) dom.count.appendChild(el('span', 'skel dlg-skel__count')).setAttribute('aria-hidden', 'true');
     if (!waiting && countHeld) countHeld.remove();
-    if (!waiting) setText(dom.count, data ? wordsOf(data, items, ready.length) : '');
+    if (!waiting) setCount(data ? wordsOf(data, items, ready.length) : '');
     var note = noteOf(data, items) || (waiting ? rowNote() : '');
     if (note) setText(dom.noteText, note);
     dom.note.hidden = !note;
     drawEmpty(emptyOf(data, items.concat(ready)));
     known = {};
-    var groups = { ready: ready.map(readyCardOf), attention: [], coming: [], looking: [], soon: [] };
+    var groups = { ready: ready.map(readyCardOf), attention: [], importing: [], coming: [], looking: [], soon: [] };
     items.forEach(function (item) { groups[groupOf(item)].push(cardOf(item, items)); });
     upcoming.forEach(function (item) { groups.soon.push(soonCardOf(item)); });
     var want = waiting ? skeletons().nodes.slice() : [];
@@ -833,6 +878,7 @@
       return { left: r.left - from.left, top: r.top - from.top, width: r.width, height: r.height };
     });
     place(want);
+    endsOfLines();
     // The header's count of what is ready leaves out what has been on show here.
     if (isOpen && ready.length) {
       document.dispatchEvent(new CustomEvent('mm:ready-shown', { detail: { keys: ready.map(function (item) { return item.key; }) } }));

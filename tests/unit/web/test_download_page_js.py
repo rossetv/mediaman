@@ -82,6 +82,9 @@ def _run(scenario: str, *args: str, **item: object) -> dict:
     return json.loads(result.stdout)
 
 
+_LIMITED = "That’s a lot at once. Wait a minute, then try again."
+
+
 def _failures() -> dict[str, tuple[int, dict]]:
     """Every failure the server answers a press with, by its words."""
     said = re.findall(
@@ -94,6 +97,8 @@ def _failures() -> dict[str, tuple[int, dict]]:
             int(status),
             json.loads(respond_failure(message, status=int(status)).body),
         )
+    # The refusal over the limit is worded by the limiter, not written out in the route.
+    found[_LIMITED] = (429, json.loads(respond_failure(_LIMITED, status=429).body))
     return found
 
 
@@ -150,7 +155,7 @@ def test_a_title_already_there_is_said_where_the_button_was_and_is_no_failure(
         ("unanswered", "Could not reach mediaman."),
         ("The download service didn't take it", "Try again in a moment."),
         ("Downloads aren't set up", "Try again in a moment."),
-        ("Too many requests", "Try again in a moment."),
+        (_LIMITED, "Try again in a moment."),
     ],
 )
 def test_a_failure_worth_retrying_keeps_a_button_and_the_focus(
