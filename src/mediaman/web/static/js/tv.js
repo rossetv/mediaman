@@ -1598,11 +1598,12 @@
     tell();
   }
 
-  /* An original that did not play here, or that the server converted, plays converted: said once, for
-     this play only; the viewer's choice is not touched. A quality picked by hand needs no word. */
+  /* An original that did not play here, or that the server failed to start, plays converted: said once,
+     for this play only; the viewer's choice is not touched. One known beforehand to play converted on
+     this TV failed at nothing, and a quality picked by hand needs no word. */
   function sayConverted() {
     if (!play || convertedSaid === play.play_id || play.copied || (play.quality || 'original') !== 'original') return;
-    if (fellBackOf !== play.play_id && (!play.original_why || KEPT_WHY[play.original_why])) return;
+    if (fellBackOf !== play.play_id && play.original_why !== 'start_failed') return;
     convertedSaid = play.play_id;
     var w = video.videoWidth;
     var named = /^\d+p/.exec(play.played_quality || '');
