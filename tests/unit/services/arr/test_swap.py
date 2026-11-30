@@ -110,12 +110,22 @@ class FakeRadarr:
 
 
 class FakePlex:
-    def __init__(self) -> None:
+    """Plex playing, for each rating key, the file *files* gives for it at that moment."""
+
+    def __init__(self, files: dict | None = None) -> None:
+        self.files = files or {}
         self.scanned: list[tuple[int, str]] = []
         section = lambda n: SimpleNamespace(  # noqa: E731
             update=lambda path: self.scanned.append((n, path))
         )
-        self.server = SimpleNamespace(library=SimpleNamespace(sectionByID=section))
+        self.server = SimpleNamespace(
+            library=SimpleNamespace(sectionByID=section), fetchItem=self._item
+        )
+
+    def _item(self, key):
+        path = Path(self.files[str(key)]())
+        part = SimpleNamespace(file=str(path), size=path.stat().st_size if path.exists() else None)
+        return SimpleNamespace(media=[SimpleNamespace(parts=[part])])
 
 
 @pytest.fixture
@@ -124,8 +134,8 @@ def radarr(tmp_path):
 
 
 @pytest.fixture
-def plex():
-    return FakePlex()
+def plex(radarr):
+    return FakePlex({"401": lambda: radarr.old})
 
 
 @pytest.fixture(autouse=True)
@@ -295,6 +305,20 @@ def test_another_failure_takes_the_first_other_release_and_marks_nothing(conn, r
     assert not any(d[0] in ("tag", "refuse") for d in radarr.done)
 
 
+def test_a_press_on_a_copy_radarr_does_not_manage_replaces_nothing(conn, radarr, plex, tmp_path):
+    # A second copy, in a 4K library Radarr does not manage, named as Radarr's file.
+    other = tmp_path / "movies-4k" / "Film (2020)" / radarr.old.name
+    other.parent.mkdir(parents=True)
+    other.write_bytes(b"a bigger picture")
+    radarr.file["size"] = radarr.old.stat().st_size
+    plex.files["401"] = lambda: other
+
+    after = _swapped(conn)
+
+    assert after.step == "not_in_arr" and "isn't Radarr's file" in after.reason
+    assert not any(d[0] == "grab" for d in radarr.done)
+
+
 def test_a_film_radarr_no_longer_has_cannot_be_swapped(conn, radarr):
     def gone(movie_id):
         raise SafeHTTPError(404, "not found", "http://radarr.test/api/v3/movie/55")
@@ -380,10 +404,11 @@ class FakeSonarr:
 
 
 def test_a_file_of_two_episodes_is_replaced_as_a_whole_and_no_other_episode_is_touched(
-    conn, tmp_path, monkeypatch
+    conn, tmp_path, monkeypatch, plex
 ):
     sonarr = FakeSonarr(tmp_path / "tv")
     monkeypatch.setattr(swap, "build_sonarr_from_db", lambda conn, secret: sonarr)
+    plex.files["201"] = lambda: sonarr.both
     sonarr.releases[9001] = [
         _release("one", "Show.S01E07", (9001,)),
         _release("both", "Show.S01E07E08", (9001, 9002)),

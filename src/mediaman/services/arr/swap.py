@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import posixpath
 import shutil
 import sqlite3
 import threading
@@ -105,6 +106,14 @@ _REFUSED = "{service} wouldn't download the copy." + _AGAIN
 
 def _service_name(service: str) -> str:
     return "Radarr" if service == "radarr" else "Sonarr"
+
+
+def _not_its_file(service: str) -> str:
+    what = "film" if service == "radarr" else "episode"
+    return (
+        f"The copy that plays here isn't {_service_name(service)}'s file for this {what}, so"
+        " mediaman can't replace it. Nothing changed."
+    )
 
 
 def not_in_arr_reason(service: str, *, set_up: bool = True) -> str:
@@ -305,6 +314,7 @@ class _File:
     path: str | None
     scene_name: str | None
     episode_ids: tuple[int, ...] = ()  # of an episode file, every episode it holds
+    size: int | None = None
 
 
 def _file_id(found: object) -> int | None:
@@ -325,7 +335,8 @@ def _file(client: ArrClient, swap: Swap) -> _File | None:
         file_id = _file_id(file.get("id"))
         if file_id is None:
             return None
-        return _File(file_id, _text(file.get("path")), _text(file.get("sceneName")))
+        path, scene = _text(file.get("path")), _text(file.get("sceneName"))
+        return _File(file_id, path, scene, size=_file_id(file.get("size")))
     episodes: list[Mapping[str, Any]] = list(client.get_episodes(swap.arr_id))
     episode = next((e for e in episodes if e.get("id") == swap.episode_id), {})
     file_id = _file_id(episode.get("episodeFileId")) if episode.get("hasFile") else None
@@ -338,7 +349,34 @@ def _file(client: ArrClient, swap: Swap) -> _File | None:
         for e in episodes
         if e.get("hasFile") and e.get("episodeFileId") == file_id and isinstance(e.get("id"), int)
     )
-    return _File(file_id, _text(record.get("path")), _text(record.get("sceneName")), held)
+    path, scene = _text(record.get("path")), _text(record.get("sceneName"))
+    return _File(file_id, path, scene, held, _file_id(record.get("size")))
+
+
+def _plex_file(conn: sqlite3.Connection, secret_key: str, rating_key: str) -> _File | None:
+    """The file Plex plays for the item, by the path mediaman's own disk has it at, as every
+    deletion names a file; None where Plex could not say."""
+    plex = build_plex_from_db(conn, secret_key)
+    if plex is None:
+        return None
+    try:
+        item = plex.server.fetchItem(int(rating_key))  # type: ignore[no-untyped-call]  # rationale: plexapi has no stubs
+        part = item.media[0].parts[0]
+    except Exception:  # rationale: plexapi raises its own errors and the network's; looked at again
+        logger.warning("swap: Plex could not say which file %s plays", rating_key, exc_info=True)
+        return None
+    path = _text(getattr(part, "file", None))
+    return _File(0, path, None, size=_file_id(getattr(part, "size", None))) if path else None
+
+
+def _same_file(arr: _File, plex: _File) -> bool:
+    """Whether the service's file is the one Plex plays: by size where both give one, which a
+    path mapping leaves as it is and a second copy of the title has not; else by name."""
+    if arr.size is not None and plex.size is not None:
+        return arr.size == plex.size
+    if not arr.path or not plex.path:
+        return False
+    return posixpath.basename(arr.path) == posixpath.basename(plex.path)
 
 
 def _title_folder(client: ArrClient, swap: Swap) -> str | None:
@@ -411,17 +449,30 @@ def _note_grab(conn: sqlite3.Connection, swap: Swap, guid: str) -> None:
         )
 
 
-def _look(conn: sqlite3.Connection, client: ArrClient, swap: Swap) -> Swap:
-    """Search for a copy and grab it, with the old file left as it is."""
+def _look(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: str) -> Swap:
+    """Search for a copy and grab it, with the old file left as it is. The service's file must
+    be the one Plex plays: a press on a copy the service does not manage replaces nothing."""
     service = _service_name(swap.service)
     try:
         file = _file(client, swap)
         if file is not None:
+            plays = _plex_file(conn, secret_key, swap.rating_key)
+            if plays is None:
+                return _save(conn, swap, step="retry", reason=_UNREACHABLE.format(service="Plex"))
+            if not _same_file(file, plays):
+                logger.warning(
+                    "swap: %s's file %s is not the one Plex plays for %s, %s",
+                    service,
+                    file.path,
+                    swap.rating_key,
+                    plays.path,
+                )
+                return _save(conn, swap, step="not_in_arr", reason=_not_its_file(swap.service))
             swap = _save(
                 conn,
                 swap,
                 old_file_id=file.id,
-                old_path=file.path,
+                old_path=plays.path,
                 episode_ids=file.episode_ids or swap.episode_ids,
             )
         chosen = _choose(client, swap, file)
@@ -795,7 +846,7 @@ def run(conn: sqlite3.Connection, secret_key: str, rating_key: str) -> None:
         swap = _save(conn, swap, step=again, reason=_SAYS[again])
     for _ in range(len(UNDER_WAY)):
         if swap.step == "looking":
-            after = _look(conn, client, swap)
+            after = _look(conn, client, swap, secret_key)
         elif swap.step == "downloading":
             after = _download(conn, client, swap, secret_key)
         elif swap.step == "replacing":
