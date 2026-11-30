@@ -5880,7 +5880,18 @@ const scenarios = {
     };
   },
 
-  /* The film ends on a page that came by a link. */
+  /* Which Watch paths the Back arrow steps back to, by the path that led here. */
+  async backFromPaths() {
+    const html = fs.readFileSync(process.argv[2], 'utf8');
+    return ['/movie/her-2013-412', '/show/severance-9530', '/show/severance-9530/season-2',
+      '/movie/dune-2021-tmdb438631', '/profile', '/storage/deleted'].map((at) => {
+      const p = boot(html, false, null, undefined, { referrer: 'http://mm' + at, length: 3 });
+      fire(p.root.querySelector('.player-back'), 'click', { bubbles: true, button: 0, preventDefault() {} });
+      return [at, p.win.history.backs];
+    });
+  },
+
+    /* The film ends on a page that came by a link. */
   async endOfDeepLink() {
     const p = boot(fs.readFileSync(process.argv[2], 'utf8'), false, null, undefined, { length: 3 });
     await settle();
