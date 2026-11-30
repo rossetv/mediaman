@@ -2443,6 +2443,25 @@ const scenarios = {
     return { card: copyState(p), retry: !p.q('[data-retry]').hidden };
   },
 
+  /* An original that played, used its one restart and then gave way to a converted stream: that stream gets
+     a restart of its own before the card blames the file. */
+  async converted_after_restart_fails(p) {
+    const fail = async () => { p.hlsList[p.hlsList.length - 1].emit('hlsError', { fatal: true, type: 'networkError' }); await settle(); };
+    p.replies.length = 0;
+    p.held.answer = (body) => answer(body.quality === 'original' ? 'original' : body.quality);
+    await settle();
+    await streamPlays(p, 30);
+    await fail();
+    const restarted = p.hlsList.length;
+    await fail();
+    const converted = p.hlsList.length;
+    const first = { card: copyState(p), starts: converted };
+    await fail();
+    const second = { card: copyState(p), starts: p.hlsList.length };
+    await fail();
+    return { restarted, first, second, third: copyState(p) };
+  },
+
   /* An Original that was refused or left plays on as Automatic does: slow, it steps down; long fine, it steps up.
      p.win.serverPlays: a reason the server gives, or 'left' for an original that stalled. */
   async original_refused_adapts(p) {

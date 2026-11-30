@@ -4207,6 +4207,18 @@ def test_a_converted_stream_that_replaced_the_original_and_fails_too_offers_anot
     assert out["retry"] is False
 
 
+def test_a_converted_stream_that_replaced_a_restarted_original_gets_a_restart_before_the_card(
+    markup,
+):
+    out = run(
+        markup, "converted_after_restart_fails", saved={"mediaman.watch.quality": "original"}
+    )
+    assert out["first"]["card"] is None
+    assert out["second"]["starts"] > out["first"]["starts"]
+    assert out["second"]["card"] is None
+    assert out["third"] is not None
+
+
 def test_the_swap_card_follows_the_server_to_the_new_copy_and_play_starts_the_title_again(markup):
     out = run(markup, "another_copy", saved=_SAVED)
     assert out["downloading"]["steps"] == ["done", "now", "next"]
