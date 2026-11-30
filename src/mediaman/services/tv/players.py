@@ -41,6 +41,8 @@ GONE_KEEP_SECONDS = 600.0
 _FORGET_SECONDS = 3600.0
 #: How long "type on your phone" stays asked for after it was asked, or last typed into.
 SEARCH_SECONDS = 120.0
+#: How long after a phone last asked about a TV it counts as having its remote open.
+PHONE_SECONDS = 10.0
 
 #: A play in these states has nothing left to go on with.
 _OVER = frozenset({"ended", "upnext", "still", "failed"})
@@ -213,6 +215,8 @@ class _Tv:
     resume_after: float = 0.0
     #: What *last* and *last_id* were before the play last begun, which a start not taken puts back.
     last_before: tuple[dict[str, Any] | None, str | None] = (None, None)
+    #: When a phone last asked about the TV.
+    phone_at: float | None = None
     #: Since when "type on your phone" is asked for, and what was typed.
     search_at: float | None = None
     search_text: str = ""
@@ -781,6 +785,17 @@ class Players:
             if not reason or self._clock() - at > GONE_KEEP_SECONDS:
                 return None
             return reason, last
+
+    def phone_seen(self, token_hash: str) -> None:
+        """A phone asked about the TV: it may send it a command soon."""
+        with self._lock:
+            self._tv(token_hash).phone_at = self._clock()
+
+    def phone_near(self, token_hash: str) -> bool:
+        """Whether a phone asked about the TV in the last few seconds."""
+        with self._lock:
+            at = self._tv(token_hash).phone_at
+            return at is not None and self._clock() - at <= PHONE_SECONDS
 
     def is_on(self, token_hash: str) -> bool:
         with self._lock:

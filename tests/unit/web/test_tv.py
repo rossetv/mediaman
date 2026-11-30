@@ -2272,6 +2272,15 @@ def test_the_art_of_what_plays_is_there_while_it_plays(tv, home, amy, monkeypatc
     assert tv.client.get(art).status_code == 404
 
 
+@pytest.mark.parametrize("door", ["/api/tvs", "/api/tvs/{id}"])
+def test_an_idle_tv_polls_each_second_while_a_phone_has_it_open(tv, home, amy, clock, door):
+    assert tv.poll()["poll_ms"] == 3000
+    assert amy.get(door.format(id=home)).status_code == 200
+    assert tv.poll()["poll_ms"] == 1000
+    clock.now += 11
+    assert tv.poll()["poll_ms"] == 3000
+
+
 def test_subtitles_cleared_on_a_tv_go_back_to_the_persons_own_choice(
     tv, home, amy, plex, conn, monkeypatch
 ):
