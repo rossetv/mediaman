@@ -40,16 +40,14 @@ _IDLE_SQL = "(last_used_at IS NOT NULL AND last_used_at < CASE WHEN remembered T
 _ENDED_SQL = f"(expires_at < ? OR (remembered AND created_at < ?) OR {_IDLE_SQL})"
 
 
-def _idle_params(now: datetime, keep: str) -> tuple[str, str]:
-    """*keep* is `keep_signed_in`: when off, a remembered row lies idle no longer than any other."""
-    kept_idle = _IDLE_TIMEOUT if keep == "off" else _REMEMBERED_IDLE_TIMEOUT
-    return ((now - kept_idle).isoformat(), (now - _IDLE_TIMEOUT).isoformat())
+def _idle_params(now: datetime) -> tuple[str, str]:
+    return ((now - _REMEMBERED_IDLE_TIMEOUT).isoformat(), (now - _IDLE_TIMEOUT).isoformat())
 
 
 def _ended_params(now: datetime, keep: str) -> tuple[str, str, str, str]:
     # No stored time sorts before "", so a remembered row ends by its sign-in only when off.
     signed_in_by = (now - timedelta(days=_HARD_EXPIRY_DAYS)).isoformat() if keep == "off" else ""
-    return (now.isoformat(), signed_in_by, *_idle_params(now, keep))
+    return (now.isoformat(), signed_in_by, *_idle_params(now))
 
 
 def _exec_with_commit(conn: sqlite3.Connection, sql: str, params: tuple[object, ...]) -> None:

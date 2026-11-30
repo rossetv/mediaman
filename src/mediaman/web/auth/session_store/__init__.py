@@ -399,7 +399,7 @@ def session_idle_ended(conn: sqlite3.Connection, token_hash: str) -> bool:
     window: ended, though not yet swept."""
     row = conn.execute(
         f"SELECT 1 FROM admin_sessions WHERE token_hash = ? AND {_IDLE_SQL}",
-        (token_hash, *_idle_params(now_utc(), keep_signed_in(conn))),
+        (token_hash, *_idle_params(now_utc())),
     ).fetchone()
     return row is not None
 
