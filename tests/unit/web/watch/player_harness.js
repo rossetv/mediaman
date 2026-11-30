@@ -24,6 +24,9 @@ let more = [];
 let audioOf = null;
 /* What a scenario gives the browser, before the player's script runs. */
 let browserOf = null;
+/* The other pages, there already as the player starts. */
+let firstPages = {};
+let dropNext = 0; // requests for what follows, alone, that fail before one is answered
 
 function decode(s) {
   return s.replace(/&#(\d+);/g, (m, n) => String.fromCharCode(+n))
@@ -411,7 +414,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
   };
 
   /* The other pages: what each address answers, or 'hangs'. */
-  const pages = {};
+  const pages = Object.assign({}, firstPages);
   function fetchLight(opts) {
     held.lights.push(opts);
     if (held.light !== 'silent') return Promise.resolve({ status: held.light === 'gateway' ? 504 : 200 });
@@ -437,7 +440,9 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
       return Promise.resolve({});
     }
     calls.push({ url: url, page: true });
-    const answer = pages[url] || { status: 404, html: '' };
+    if (dropNext > 0 && /next=only$/.test(url)) { dropNext--; return Promise.reject(new TypeError('Failed to fetch')); }
+    /* The player asks a page with or without what follows it; one page answers both. */
+    const answer = pages[url] || pages[url.replace(/[?&]next=\w+$/, '')] || { status: 404, html: '' };
     if (answer === 'offline') return Promise.reject(new TypeError('Failed to fetch'));
     if (answer === 'hangs') {
       return new Promise((r, reject) => opts.signal.addEventListener('abort', () => reject(new Error('aborted'))));
@@ -638,6 +643,20 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
 const settle = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r)); };
 
 /* The newest stream loads and plays its first frame. */
+async function nextAfterDrops(p, waits) {
+  await streamPlays(p, 0);
+  await settle();
+  const out = { first: !!p.q('[data-next-btn]'), asks: [] };
+  for (const ms of waits) {
+    p.tick(ms);
+    await settle();
+    out.asks.push(p.calls.filter((c) => c.page).length);
+  }
+  const btn = p.q('[data-next-btn]');
+  out.next = btn && btn.getAttribute('href');
+  return out;
+}
+
 async function streamPlays(p, pos) {
   await settle();
   const h = p.hlsList[p.hlsList.length - 1];
@@ -2883,7 +2902,7 @@ const scenarios = {
   /* The next episode's page does not come for a while, or for longer than the page waits. */
   async next_dropped(p) {
     const good = p.pages['/watch/play/502'];
-    const asked = () => p.calls.filter((c) => c.url === '/watch/play/502').length;
+    const asked = () => p.calls.filter((c) => c.url.split('?')[0] === '/watch/play/502').length;
     const out = {};
     await streamPlays(p, 100);
     p.pages['/watch/play/502'] = 'offline';
@@ -2904,6 +2923,40 @@ const scenarios = {
     await streamPlays(p, 0);
     out.went = { key: p.calls.filter((c) => /\/stream$/.test(c.url)).pop().body.rating_key, message: messageState(p), notice: !gone(p.q('[data-lost]')) };
     return out;
+  },
+
+  /* The page left what follows pending: the player asks for it alone as it starts. */
+  async next_pending(p) {
+    await streamPlays(p, 0);
+    await settle();
+    const btn = p.q('[data-next-btn]');
+    return {
+      asked: p.calls.filter((c) => c.page).map((c) => c.url),
+      next: btn && btn.getAttribute('href'),
+      waits: !!p.q('[data-next-wait]'),
+      card: !!p.q('[data-upnext]'),
+    };
+  },
+
+  /* As next_pending, the first requests dropped (the stream's credits marker asks too): it is
+     asked again after 2 s, then 8 s, and then no more. */
+  async next_pending_drop2(p) { return nextAfterDrops(p, [1900, 100]); },
+  async next_pending_drop3(p) { return nextAfterDrops(p, [2000, 7900, 100]); },
+  async next_pending_drop4(p) { return nextAfterDrops(p, [2000, 8000, 20000]); },
+  /* Only the page's own request dropped: the credits marker's asks again without the wait. */
+  async next_pending_drop1(p) { return nextAfterDrops(p, []); },
+
+  /* As next_pending, the answer unreachable: the video's end asks again. */
+  async next_pending_dropped(p) {
+    await streamPlays(p, 0);
+    await settle();
+    const before = { next: !!p.q('[data-next-btn]'), card: !!p.q('[data-upnext]') };
+    p.pages['/watch/play/1?next=only'] = p.pages['/found'];
+    endsNow(p);
+    await settle();
+    p.tick(400);
+    await settle();
+    return { before: before, card: !gone(p.q('[data-upnext]')) };
   },
 
   /* What follows cannot be asked, for want of a connection, at the end of the video. */
@@ -8476,6 +8529,12 @@ function introState(p) {
   more = /^languages_/.test(name) ? ['watch/languages.js'] : [];
   audioOf = /(^|_)loud(_|$)/.test(name) ? countAudio : null;
   browserOf = BROWSERS[name.split('_')[0]] || null;
+  if (/^next_pending/.test(name)) {
+    dropNext = +(/_drop(\d)/.exec(name) || [0, 0])[1];
+    Object.entries(JSON.parse(process.env.PLAYER_PAGES || '{}')).forEach(([href, f]) => {
+      firstPages[href] = { html: fs.readFileSync(f, 'utf8') };
+    });
+  }
   const p = boot(fs.readFileSync(file, 'utf8'), reduced === 'reduced', saved, serverPlays, null, elsewhere);
   p.elsewhere = elsewhere;
   if (elsewhere) {

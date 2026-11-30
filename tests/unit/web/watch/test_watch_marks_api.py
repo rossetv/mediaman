@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import random
 import sqlite3
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -976,6 +977,18 @@ class TestRefusals:
         resp = client.post("/api/watch/watched/show/500")
         assert (resp.status_code, resp.json()["error"]) == (503, "unreachable")
         assert _rows(conn) == []
+
+    def test_marking_a_show_does_not_read_its_last_season_again(self, client, plex, monkeypatch):
+        show = plex.shows["500"]
+        monkeypatch.setitem(plex.shows, "500", replace(show, last_episodes=plex.episodes["502"]))
+        read: list[str] = []
+        real = plex.get_season_episodes
+        monkeypatch.setattr(
+            plex, "get_season_episodes", lambda key: (read.append(key), real(key))[1]
+        )
+
+        assert client.post("/api/watch/watched/show/500").json()["changed"] == 4
+        assert read == ["501"]
 
     def test_a_film_is_marked_and_a_show_unmarked_with_plex_down(self, client, conn, plex):
         client.post("/api/watch/watched/show/500")

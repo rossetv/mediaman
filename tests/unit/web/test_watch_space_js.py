@@ -171,6 +171,10 @@ class TestStorage:
         said = ["Leaving any day", "Leaving today", "1 day left", "2 days left"]
         assert _run("heavyLeaving") == said
 
+    def test_a_titles_small_poster_is_asked_for_at_a_small_width(self):
+        srcs = _run("miniPosters")
+        assert srcs and all(src.endswith("?w=100") for src in srcs)
+
     def test_a_pinned_list_stays_whatever_the_pointer_does_until_pressed_again(self):
         assert _run("pinned") == {"held": "Big", "left": "list", "again": ALL}
 
