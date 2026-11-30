@@ -72,6 +72,7 @@
     if (item.state === 'ready') return [item.started ? 'Started' : 'Ready to watch', 'i-play'];
     if (item.state === 'arriving') return ['Almost ready', 'i-clock-regular'];
     if (item.state === 'downloading' && item.download_state === 'needs_attention') return ['Needs attention', 'i-triangle-exclamation'];
+    if (item.state === 'downloading' && window.MM.downloading.importing(item.download_state, item.download_pct)) return ['Importing', 'i-arrow-down'];
     if (item.state === 'downloading') return ['Downloading', 'i-arrow-down'];
     if (item.state === 'queued') return ['Looking for it', 'i-magnifying-glass'];
     return [comingText(item), 'i-clock-regular'];
