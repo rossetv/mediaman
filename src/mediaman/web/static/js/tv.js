@@ -2101,6 +2101,7 @@
   var PANEL_KEYS = { 37: 'left', 38: 'up', 39: 'right', 40: 'down', 13: 'ok', 32: 'ok' };
   var BACK_TWICE_MS = 1000;  // a browser's popstate this soon after a Back key is that key again
   var backAt = -Infinity;
+  var BACK_HELD_MS = 250;    // a remote repeats a held key faster than this
 
   function tracksOffered() {
     try { return Boolean(window.TV && window.TV.tracks && window.TV.tracks.can(play, me && me.viewer)); } catch (e) { return false; }
@@ -2648,8 +2649,13 @@
     if (!isBack && !e.repeat) goFull();
   };
   function pressedKey(e, key, isBack) {
+    if (isBack) {
+      // Back held down is one Back: its repeats, marked so or too soon after it to be another press, do nothing.
+      var again = e.repeat || now() - backAt < BACK_HELD_MS;
+      backAt = now();
+      if (again) { e.preventDefault(); return; }
+    }
     var used = true, light = pressed();
-    if (isBack) backAt = now();
     if (light && (key === 13 || key === 32)) { e.preventDefault(); return; }
     if (panel && !MEDIA[key]) {
       var said = isBack ? 'back' : PANEL_KEYS[key];

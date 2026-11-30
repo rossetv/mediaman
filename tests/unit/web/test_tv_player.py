@@ -111,6 +111,13 @@ def test_the_remotes_rewind_key_and_a_named_next_track_key_work() -> None:
     assert _run("keys") == {"back": 10, "asked": ["next"]}
 
 
+@pytest.mark.parametrize("how", ["flag", "none"])
+def test_back_held_down_in_the_player_is_one_back(how: str) -> None:
+    # Whether or not the browser marks the repeats: the controls go, and the film plays on.
+    out = _run("backHeld", how)
+    assert out == {"before": "ov", "after": "ov hide", "asked": [], "playing": True}
+
+
 def test_a_browsers_own_back_reaches_the_player() -> None:
     out = _run("popstate")
     assert out == {"before": "ov", "after": "ov hide", "playing": True}

@@ -4234,6 +4234,8 @@ Object.assign(PLAYER, {
     const before = t.ov();
     t.press(BACK);
     const hid = { ov: t.ov(), asked: t.paths('ask').length };
+    // A second press, not the first one's repeat.
+    await t.step(300);
     t.press(BACK);
     await t.step(10);
     const asked = t.paths('ask').map((c) => c.body.what);
@@ -4252,7 +4254,9 @@ Object.assign(PLAYER, {
     await t.step(50);
     const left = t.up();
     await appFilm(t, { via: 'phone', by: 'tobias' });
-    t.press(BACK); t.press(BACK);
+    t.press(BACK);
+    await t.step(300);
+    t.press(BACK);
     await t.step(10);
     const asked = t.paths('ask').map((c) => c.body.what);
     t.now = null;
