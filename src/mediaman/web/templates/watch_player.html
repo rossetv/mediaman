@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_components.html" import icon %}
+{% import "_watch_player_next.html" as following %}
 
 {# Full-window player. The page context reaches player.js only through the
    data-attributes on #player: tojson output is safe inside single quotes. #}
@@ -146,13 +147,7 @@
       {# Audio & subtitles, filled by watch/tracks.js once a start says what the title has. #}
       <div class="player-menu-wrap player-opt player-av-wrap" data-tracks data-away-idle hidden></div>
 
-      <div class="player-slot" data-slot="next">
-      {% if next %}
-      <a class="player-btn" href="{{ next.href }}" data-next-btn data-away-idle aria-label="Next episode: {{ next.label }}" title="Next episode: {{ next.label }}">
-        {{ icon("i-forward-step") }}
-      </a>
-      {% endif %}
-      </div>
+      <div class="player-slot" data-slot="next">{{ following.next_button(next, next_state) }}</div>
 
       <div class="player-menu-wrap player-opt" data-away-idle>
         <button type="button" class="player-pill" data-menu-trigger data-quality-btn
@@ -190,23 +185,7 @@
     <span class="player-skip-fill" data-skip-fill aria-hidden="true"></span><span data-skip-text></span>{{ icon("i-forward-step") }}
   </button>
 
-  <div class="player-slot" data-slot="upnext">
-  {% if next %}
-  {% set next_key = next.href.split("?")[0].split("/")[-1] %}
-  {% set show_key = show_href.split("?")[0].split("/")[-1] %}
-  <div class="player-card player-upnext" data-upnext role="dialog" aria-label="Next episode" hidden>
-    <img class="player-still" data-still src="/api/watch/thumb/{{ next_key }}" data-fallback="/api/poster/{{ show_key }}?kind=art" alt="" hidden>
-    <p class="player-card-title">Next episode<span data-upnext-in> in <span data-countdown>10</span> s</span></p>
-    <p class="player-card-line">{{ next.label }}</p>
-    <div class="player-card-actions">
-      <button type="button" class="player-pill player-pill--primary" data-upnext-cancel>Cancel</button>
-      <button type="button" class="player-pill" data-upnext-play>
-        <span class="player-upnext-fill" data-upnext-fill aria-hidden="true"></span>Play now
-      </button>
-    </div>
-  </div>
-  {% endif %}
-  </div>
+  <div class="player-slot" data-slot="upnext">{{ following.upnext_card(next, show_href) }}</div>
 
   <p class="sr-only" role="status" data-upnext-status></p>
 
