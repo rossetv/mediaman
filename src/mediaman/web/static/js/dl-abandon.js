@@ -271,7 +271,7 @@
   });
   confirmBtn.addEventListener('click', doConfirm);
 
-  /* For a control that holds what the dialog reads but opens a menu first (watch/dlgrid.js). */
+  /* For a control that holds what the dialog reads but opens a menu first. */
   window.MM.dlAbandon = {
     open: function (trigger) {
       trigger.focus();

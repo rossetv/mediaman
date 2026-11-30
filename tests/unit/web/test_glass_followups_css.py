@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-from tests.unit.web._css import CSS_DIR, contrast, px, rgb, rules, style, token
+from tests.unit.web._css import CSS_DIR, contrast, rgb, rules, style, token
 from tests.unit.web.test_glass_css import BLACK, WHITE, _colour, _glass_over, _over
 
 KEEP = "_watch.css"
@@ -62,7 +62,6 @@ def test_a_profile_field_rings_in_the_glass_s_ring_and_a_wrong_one_in_red() -> N
     ("sheet", "head"),
     [
         ("_watch_grid.css", (".watch-all__back", ".watch-all__tools")),
-        ("_watch_dlgrid.css", (".dlg__back", ".dlg__title", ".dlg__names")),
     ],
 )
 def test_a_grid_s_stuck_head_rings_only_in_the_glass_s_ring(
@@ -124,7 +123,6 @@ RINGS = {
     "_watch_cast.css": 1,
     "_watch_collection.css": 1,
     "_watch_detail.css": 12,
-    "_watch_dlgrid.css": 7,
     "_watch_downloading.css": 1,
     "_watch_explore.css": 4,
     "_watch_grid.css": 4,
@@ -165,30 +163,6 @@ def test_every_keyboard_ring_in_the_app_is_the_glass_s_ring() -> None:
             assert colour == "var(--g-focus)", (path.name, sels)
             counted[path.name] = counted.get(path.name, 0) + 1
     assert counted == RINGS
-
-
-def test_in_forced_colours_a_download_card_rings_with_an_outline() -> None:
-    # Forced colours drop box shadows, the card's ring everywhere else.
-    card = ".dwx:has(> .dw__link:focus-visible, > .dwx__open:focus-visible)"
-    ring = style(card, "_watch_dlgrid.css", "(forced-colors: active)")
-    assert re.fullmatch(r"\d+px solid Highlight", ring["outline"]), ring
-    assert px(ring["outline-offset"]) >= 0
-
-
-def test_a_download_card_s_line_goes_on_to_a_second_inside_its_foot_and_cuts_no_word() -> None:
-    # On a phone "11.7 GB of 11.8 GB · 1 of 1 episode ready" beside its episodes is wider than
-    # the line: cut, it read "of 11…".
-    foot = style(".dwx__foot", "_watch_dlgrid.css")
-    say = style(".dwx__say", "_watch_dlgrid.css")
-    assert say.get("white-space", "normal") == "normal"
-    assert say.get("text-overflow", "clip") == "clip"
-    assert say["-webkit-line-clamp"] == say["line-clamp"] == "2"
-    # Balanced, a phrase is not split for one word on the second line.
-    assert say["text-wrap"] == "balance"
-    assert 2 * float(say["line-height"]) * px(foot["font-size"]) <= px(foot["height"])
-    for _, sels, decls in rules("_watch_dlgrid.css"):
-        if any(re.search(r"\.dwx__(lead|keep)\b", s) for s in sels):
-            assert "text-overflow" not in decls, sels
 
 
 def test_a_rows_menu_ticks_in_a_blue_that_keeps_4_5_to_1_on_its_glass() -> None:
