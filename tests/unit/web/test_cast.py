@@ -110,6 +110,8 @@ class FakePlex:
         self.on_start = lambda: None
         #: What the decision says of the video: "copy", "transcode", or nothing of it.
         self.video_decision = ""
+        #: More of the decision's audio track, as its codec and what Plex does with it.
+        self.audio_decided = ""
 
     def request(self, method, url, *, params=None, headers=None, **kwargs):
         path, params = urlsplit(url).path, dict(params or {})
@@ -123,7 +125,7 @@ class FakePlex:
             return FakeResponse(
                 200,
                 f'<MediaContainer {self.refusal}><Media selected="1">{video}'
-                f'<Stream id="{audio}" streamType="2" selected="1"/>'
+                f'<Stream id="{audio}" streamType="2" selected="1" {self.audio_decided}/>'
                 f'<Stream id="{sub}" streamType="3" decision="{self.subtitle_decision}"/></Media>'
                 "</MediaContainer>".encode(),
             )

@@ -555,6 +555,7 @@ def test_the_tv_sets_the_chosen_persons_playback_settings(tv, home, conn):
     resp = tv.post("settings", {"auto_skip": False})
     assert resp.json() == {
         "ok": True,
+        "hdr_surround": True,
         "auto_skip": False,
         "reduce_loud": False,
         "loud_available": False,
@@ -597,6 +598,7 @@ def test_an_empty_settings_post_changes_nothing_and_returns_the_current_values(t
     resp = tv.post("settings", {})
     assert resp.json() == {
         "ok": True,
+        "hdr_surround": True,
         "auto_skip": False,
         "reduce_loud": False,
         "loud_available": False,
@@ -639,6 +641,16 @@ def test_the_phone_box_starts_with_the_words_typed_on_the_tv(tv, home, bob):
     assert tv.poll()["search_text"] == "the bl"
     resp = tv.post("search-ask", {"on": True, "text": "x" * 201})
     assert resp.status_code == 422
+
+
+def test_words_typed_on_the_tv_while_it_asks_reach_its_phones_and_never_ask_anew(tv, home, bob):
+    resp = tv.post("search-ask", {"on": True, "text": "dune", "typed": True})
+    assert (resp.status_code, _tv_of(bob, home)["search_asked"]) == (409, False)
+    tv.post("search-ask", {"on": True, "text": "du"})
+
+    assert tv.post("search-ask", {"on": True, "text": "dune", "typed": True}).status_code == 200
+
+    assert _tv_of(bob, home)["search_text"] == "dune"
 
 
 def test_asking_phones_to_type_runs_out(tv, home, bob, clock):
@@ -735,3 +747,25 @@ def test_signing_out_everywhere_unpairs_the_person_from_every_tv(app, tv, home, 
     assert repo.owned(conn, "amy") == []
     assert alone.post("poll").status_code == 404
     assert tv.post("settings", {"auto_skip": False}).json()["error"] == "viewer_gone"
+
+
+def _told(tv) -> tuple[bool, bool, bool]:
+    told = players.get_players().decodes(tv_routes.hash_token(tv.token))
+    return told.hdr, told.eac3, told.ac3
+
+
+def test_a_tv_switched_off_hdr_and_surround_is_sent_neither_whatever_its_page_says(tv, home):
+    rich = {"hevc_ts": True, "main10": True, "hdr": True, "eac3": True, "ac3": True}
+    tv.poll(decodes=rich)
+    assert tv.poll()["hdr_surround"] is True
+
+    resp = tv.post("settings", {"hdr_surround": False})
+
+    assert (resp.status_code, resp.json()["hdr_surround"]) == (200, False)
+    # At once, before the TV tells again; and as an older page goes on telling it all.
+    assert _told(tv) == (False, False, False)
+    assert tv.poll(decodes=rich)["hdr_surround"] is False
+    assert _told(tv) == (False, False, False)
+    tv.post("settings", {"hdr_surround": True})
+    tv.poll(decodes=rich)
+    assert _told(tv) == (True, True, True)

@@ -3978,7 +3978,7 @@ const PEOPLE = {
   // Settings reads the person's switches, and a switch the server refused turns back.
   async settings() {
     const t = peopleApp({ who: [AMY] });
-    t.answers.settings = (call) => (call.body.reduce_loud ? [502, { ok: false, error: 'unreachable' }] : { ok: true, auto_skip: true, reduce_loud: false, ...call.body });
+    t.answers.settings = (call) => (call.body.reduce_loud ? [502, { ok: false, error: 'unreachable' }] : { ok: true, auto_skip: true, reduce_loud: false, hdr_surround: true, ...call.body });
     t.run();
     await t.step(50);
     t.win.TV.screen.push('settings');
@@ -4013,8 +4013,25 @@ const PEOPLE = {
       sent: t.sent.filter((c) => c.path === 'settings').length - sent,
     };
   },
+  /* The TV's own switch for HDR and surround, under This TV, pressed off. */
+  async settingsHdrSurround() {
+    const t = peopleApp({ who: [AMY] });
+    t.answers.settings = (call) => ({ ok: true, auto_skip: true, reduce_loud: false, loud_available: true, hdr_surround: true, ...call.body });
+    t.run();
+    await t.step(50);
+    t.win.TV.screen.push('settings');
+    await t.step(50);
+    const parts = Array.from(t.appDoc.querySelectorAll('.tvs-part'));
+    const tvPart = parts.filter((p) => p.querySelector('.tvs-h').textContent === 'This TV')[0];
+    const node = tvPart.querySelector('.tvs-switch');
+    const was = node.getAttribute('aria-checked');
+    node.click();
+    await t.step(50);
+    const sent = t.sent.filter((c) => c.path === 'settings');
+    return { label: node.querySelector('.tvs-label').textContent, was, now: node.getAttribute('aria-checked'), body: sent[sent.length - 1].body };
+  },
 };
-scenarios.people = (name, arg) => PEOPLE[name](arg);
+scenarios.people =(name, arg) => PEOPLE[name](arg);
 scenarios.home = (name, arg) => HOME[name](arg);
 
 /* ── HANDOVER: restarts, reloads and coming back to the same screen and card (test_tv_handover*.py) ── */
@@ -5329,6 +5346,32 @@ Object.assign(PEOPLE, {
     out.belowUnpair = await go(DOWN);
     return out;
   },
+  // Laid out as on a TV, Unpair's centre lies nearest the wide switch above it and the left column's
+  // last row: coming into its row lands on Leave, and Left then Right comes back.
+  async settingsSafe() {
+    const t = peopleApp();
+    t.answers.settings = { ok: true, auto_skip: true, reduce_loud: false, hdr_surround: true };
+    t.run();
+    await t.step(50);
+    t.win.TV.screen.push('settings');
+    await t.step(300);
+    const doc = t.appDoc;
+    const named = (text) => doc.querySelectorAll('[data-f]').filter((n) => n.textContent.indexOf(text) === 0)[0];
+    const box = (text, left, top, width) => { const n = named(text); n.parentNode.box = { left, top, width: 800, height: 90 }; n.box = { left, top, width, height: 76 }; };
+    box('Switch person', 100, 390, 300); box('Skip intros', 100, 588, 800); box('Reduce loud', 100, 716, 800);
+    box('Pair another', 1000, 468, 400); box('HDR and surround', 1000, 655, 800); box('Leave the app', 1000, 716, 300); box('Unpair this', 1320, 716, 330);
+    const now = () => { const f = t.win.TV.focus.current(); return f && f.textContent; };
+    const go = async (k) => { t.key(k); await t.step(20); return now(); };
+    t.win.TV.focus.to(named('HDR and surround'));
+    const down = await go(DOWN);
+    t.win.TV.focus.to(named('Reduce loud'));
+    const right = await go(RIGHT);
+    const back = await go(LEFT);
+    t.win.TV.focus.to(named('HDR and surround'));
+    const left = await go(LEFT);
+    const again = await go(RIGHT);
+    return { down, right, back, left, again };
+  },
   // Cold, with two people: Up on the picker leaves the focus on the faces, and the top bar's tabs
   // and avatar wait; OK picks the face.
   async whoAlone() {
@@ -5545,11 +5588,24 @@ scenarios.copies = async (name, arg, more) => ({
     const told = t.paths('poll')[0].body.decodes;
     return { ac3: told.ac3, eac3: told.eac3, eac3_fmp4: told.eac3_fmp4 };
   },
+  // A TV whose browser decodes Dolby sound, whose settings turn HDR and surround `on` or off.
+  async switched(on) {
+    const dolby = (type) => (/^audio\/mp4; codecs="(ec-3|ac-3)"$/.test(type) ? 'probably' : HEVC_TV(type));
+    const t = tv({ kept: 'old', can: dolby, media: (query) => query === '(dynamic-range: high)' });
+    t.answers.poll = () => ready({ hdr_surround: on === 'on' });
+    t.run();
+    await t.step(3000);
+    const told = t.paths('poll').map((c) => c.body.decodes).filter(Boolean);
+    const last = told[told.length - 1];
+    return { first: told[0].eac3, hdr: last.hdr, ac3: last.ac3, eac3: last.eac3, eac3_fmp4: last.eac3_fmp4 };
+  },
   // A Dolby copy plays its picture, and its sound decodes `bytes` (none: a browser with no count).
-  // `proven`: this TV's count was seen rising on an earlier play.
+  // `proven`: this TV's count was seen rising on an earlier play. `old`: it was kept as proven, and
+  // its sound kept as stereo, by a version that took sound converted to AAC for proof.
   async silent(bytes, proven) {
     const dolby = (type) => (/^audio\/mp4; codecs="(ec-3|ac-3)"$/.test(type) ? 'probably' : HEVC_TV(type));
-    const t = await copied({}, proven ? { 'mm-tv-counts': '1' } : {}, { can: dolby });
+    const kept = { proven: { 'mm-tv-counts2': '1' }, old: { 'mm-tv-counts': '1', 'mm-tv-failed': 'surround@' + (1e12 - DAY) + ' hevc@' + (1e12 - DAY) } };
+    const t = await copied({}, kept[proven] || {}, { can: dolby });
     if (bytes !== 'none') t.video.webkitAudioDecodedByteCount = Number(bytes);
     t.video.videoWidth = 1920;
     t.video.fire('playing');
@@ -5558,17 +5614,20 @@ scenarios.copies = async (name, arg, more) => ({
     // The stream restarted in stereo loads again, and goes on as silent.
     t.video.fire('playing');
     await t.step(12000);
-    return { first, after: asks(t).length, kept: t.store['mm-tv-failed'] || null, counts: t.store['mm-tv-counts'] || null, told: toldLast(t) };
+    return { first, after: asks(t).length, kept: t.store['mm-tv-failed'] || null, counts: t.store['mm-tv-counts2'] || null, oldCounts: t.store['mm-tv-counts'] || null, told: toldLast(t), firstTold: t.paths('poll')[0].body.decodes };
   },
   // A count seen rising on a play of `channels` channels of sound: does this TV keep it as proven?
-  async counted(channels) {
+  // `sent`: the codec the server says it sends as the file holds it; 'old' leaves it unsaid.
+  async counted(channels, sent = 'eac3') {
     const dolby = (type) => (/^audio\/mp4; codecs="(ec-3|ac-3)"$/.test(type) ? 'probably' : HEVC_TV(type));
-    const t = await copied({ audio_tracks: [{ id: '1', label: 'English', language: 'en', channels: Number(channels), selected: true }] }, {}, { can: dolby });
+    const more = { audio_tracks: [{ id: '1', label: 'English', language: 'en', channels: Number(channels), selected: true }] };
+    if (sent !== 'old') more.sound_copied = sent === 'none' ? null : sent;
+    const t = await copied(more, {}, { can: dolby });
     t.video.webkitAudioDecodedByteCount = 4096;
     t.video.videoWidth = 1920;
     t.video.fire('playing');
     await t.step(12000);
-    return { counts: t.store['mm-tv-counts'] || null };
+    return { counts: t.store['mm-tv-counts2'] || null };
   },
   // Segments come and nothing plays, as where the browser waits for a key: no fault of the sort.
   async buffered() {
