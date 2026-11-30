@@ -3315,6 +3315,20 @@ const scenarios = {
     await u.step(4000);
     return { whilePlaying, stuck, idle, kept: u.store, back: u.says() };
   },
+  // mediaman restarts between two polls, none of them failing: the polls from the first answer
+  // from its new run on, and whether each said what the TV decodes.
+  async newRun() {
+    const t = await playing();
+    const answer = t.answers.poll;
+    let boot = 'a';
+    t.answers.poll = (call) => ({ ...answer(call), boot });
+    await t.step(5000);
+    boot = 'b';
+    const from = t.sent.length;
+    while (t.sent.length === from) await t.step(100);
+    await t.step(700);
+    return t.sent.slice(from).filter((c) => c.path === 'poll').map((c) => 'decodes' in c.body);
+  },
   // mediaman is rolled back to a version whose poll refuses what this page newly sends.
   async rolledBack() {
     const t = await playing();

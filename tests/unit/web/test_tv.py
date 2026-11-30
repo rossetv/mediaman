@@ -1616,9 +1616,18 @@ def _still_showing(tv, play_id, state="playing", position_s=0.0) -> dict:
     """A poll of a page that shows the play, which mediaman may have lost, as a page of any age
     sends it."""
     report = {"play_id": play_id, "state": state, "position_s": position_s, "played_s": 60}
-    resp = tv.post("poll", {"ack": tv.ack, "report": report})
+    resp = tv.post("poll", {"ack": tv.ack, "report": report, "decodes": {}})
     assert resp.status_code == 200, resp.text
     return resp.json()
+
+
+def test_the_server_waits_to_be_told_what_the_tv_decodes_before_it_starts_it_again(
+    tv, home, amy, monkeypatch, plex, clock
+):
+    lost = _playing_then_restart(tv, home, amy, monkeypatch, plex, clock)
+    report = {"play_id": lost, "state": "playing", "position_s": 905, "played_s": 60}
+    assert tv.post("poll", {"ack": tv.ack, "report": report}).json()["play"] is None
+    assert _still_showing(tv, lost, position_s=905)["play"]["start_s"] == 905
 
 
 def _playing_then_restart(tv, home, amy, monkeypatch, plex, clock, at=900.0, **body) -> str:

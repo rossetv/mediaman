@@ -862,6 +862,9 @@ def _server_resume(request: Request, held: repo.Tv, report: Report) -> bool:
         why = "mediaman did not restart"
     elif report.state == "ended":
         why = "the title ended"
+    elif players.decodes(key) is None:
+        # A stream picked now could be one the TV cannot play: its next poll says.
+        why = "what the TV decodes is not yet told"
     elif away > _SERVER_RESUME_SECONDS:
         why = f"it last played {away:.0f}s ago"
     elif find_user_id(conn, user) != user_id or not repo.is_paired(conn, key, user):
