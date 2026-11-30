@@ -382,6 +382,25 @@ scenarios.chipLines = async () => {
   return { at, errors: t.errors };
 };
 
+// As chipLines, but the focused chip's rect is lifted 2 px each way, as the focus scale does.
+scenarios.liftedChips = async () => {
+  const t = await opened({ script: CHIPS });
+  t.win.TV.screen.push('chips');
+  await t.step(300);
+  t.appDoc.querySelectorAll('button').forEach((b) => {
+    const plain = b.getBoundingClientRect;
+    b.getBoundingClientRect = function () {
+      const r = plain.call(this);
+      if (!this.classList.contains('is-f')) return r;
+      return { left: r.left - 2, top: r.top - 2, width: r.width + 4, height: r.height + 4, right: r.right + 2, bottom: r.bottom + 2 };
+    };
+  });
+  const at = [];
+  t.win.TV.focus.to(t.appDoc.getElementById('s2'));
+  for (const key of [DOWN, DOWN, DOWN, UP, UP]) { await t.go(key); at.push(t.focused()); }
+  return { at, errors: t.errors };
+};
+
 scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => {
   process.stdout.write(JSON.stringify(out));
 }, (e) => { console.error(e); process.exit(1); });
