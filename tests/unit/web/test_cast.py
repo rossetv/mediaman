@@ -286,6 +286,18 @@ def test_a_slow_plex_naming_the_previous_episode_does_not_stretch_the_ask_past_i
     assert body["url"]
 
 
+def test_repeated_slow_previous_episode_lookups_do_not_pile_up_threads(monkeypatch):
+    held = threading.Event()
+    monkeypatch.setattr(cast, "previous_of", lambda plex, item: held.wait(30) or None)
+    before = threading.active_count()
+    try:
+        for _ in range(12):
+            assert cast._previous_within(None, "item", 0.01) is None
+        assert threading.active_count() - before <= 2
+    finally:
+        held.set()
+
+
 def test_the_previous_episode_is_not_asked_for_once_the_deadline_is_spent(monkeypatch):
     asked = []
     monkeypatch.setattr(

@@ -15,6 +15,7 @@ import math
 import sqlite3
 import threading
 from collections.abc import Callable, Coroutine
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from functools import partial
 from typing import Annotated, Any
@@ -318,6 +319,10 @@ def _start(
     )
 
 
+# A hanging Plex holds these workers; more asks queue behind them instead of each starting a thread.
+_lookups = ThreadPoolExecutor(max_workers=2, thread_name_prefix="previous-episode")
+
+
 def _previous_within(plex: PlexWatch, item: PlexItem, left: float) -> dict[str, Any] | None:
     """The episode before *item*, if Plex names it within *left* seconds; else None.
 
@@ -326,11 +331,12 @@ def _previous_within(plex: PlexWatch, item: PlexItem, left: float) -> dict[str, 
     """
     if left <= 0:
         return None
-    found: list[dict[str, Any] | None] = []
-    worker = threading.Thread(target=lambda: found.append(previous_of(plex, item)), daemon=True)
-    worker.start()
-    worker.join(left)
-    return found[0] if found else None
+    asked = _lookups.submit(previous_of, plex, item)
+    try:
+        return asked.result(timeout=left)
+    except Exception:
+        asked.cancel()
+        return None
 
 
 def _may_still_watch(conn: sqlite3.Connection, ticket: Ticket) -> bool:
