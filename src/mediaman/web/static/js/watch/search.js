@@ -515,8 +515,9 @@
     return String(name || '').split(/\s+/).map(function (w) { return w.charAt(0); }).slice(0, 2).join('');
   }
 
-  /* A person's round photo, or their initials where there is none or it does not load. */
-  function face(url, name) {
+  /* A person's round photo, or their initials where there is none or it does not load.
+     *eager* is for the one in view at once; the rest wait until they near the screen. */
+  function face(url, name, eager) {
     var node = el('span', 'watch-face');
     node.setAttribute('aria-hidden', 'true');
     var src = safePath(url);
@@ -524,6 +525,8 @@
       var img = el('img');
       img.src = src;
       img.alt = '';
+      if (!eager) img.loading = 'lazy';
+      img.decoding = 'async';
       img.setAttribute('data-broken-on-error', '');
       node.appendChild(img);
     }
@@ -531,13 +534,16 @@
     return node;
   }
 
+  /* These are drawn 30 to 64 px wide, so the smallest TMDB size is plenty. */
   function small(url) {
     var node = el('span', 'watch-mini');
     var src = safePath(url);
     if (src) {
       var img = el('img');
-      img.src = src;
+      img.src = src.replace(/^(\/api\/watch\/img\/tmdb\/)w(?:342|500|780|1280)\//, '$1w185/');
       img.alt = '';
+      img.loading = 'lazy';
+      img.decoding = 'async';
       img.setAttribute('data-broken-on-error', '');
       node.appendChild(img);
     }
@@ -785,7 +791,7 @@
       token.textContent = '';
       if (what) {
         var chip = el('span');
-        chip.appendChild(what.face !== undefined ? face(what.face, what.person) : what.icon);
+        chip.appendChild(what.face !== undefined ? face(what.face, what.person, true) : what.icon);
         chip.appendChild(el('span', 'watch-search__name', what.name));
         token.appendChild(chip);
         if (moves(chip)) chip.animate([{ opacity: 0, transform: 'scale(.7)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: spring() });
@@ -1559,6 +1565,7 @@
         var img = node.appendChild(el('img'));
         img.src = src;
         img.alt = '';
+        img.decoding = 'async';
         img.setAttribute('data-broken-on-error', '');
       }
       // Seen only where there is no poster, or it does not load.

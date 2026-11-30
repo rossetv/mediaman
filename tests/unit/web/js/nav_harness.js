@@ -146,10 +146,20 @@ const scenarios = {
     p.fire('mm:avatar', p.doc, { detail: { url: '/old' } });
     p.fire('mm:avatar', p.doc, { detail: { url: '/new' } });
     const out = { loading: shown() };
-    p.images[0].onload(); out.stale = shown();
-    p.images[1].onload(); out.shown = shown();
+    p.images.slice(0, 2).forEach((i) => i.onload()); out.stale = shown();
+    p.images.slice(2).forEach((i) => i.onload()); out.shown = shown();
     out.initials = avatars.map((a) => a.textContent).join('');
     return out;
+  },
+  // A picture of ours is asked for at the size each place draws it; any other address is left as it is.
+  avatarSizes() {
+    const p = page(false);
+    const asked = (url) => {
+      p.images.length = 0;
+      p.fire('mm:avatar', p.doc, { detail: { url } });
+      return p.images.map((i) => i.src);
+    };
+    return { ours: asked('/api/avatars/1?v=x'), bare: asked('/api/avatars/1'), stock: asked('/static/avatars/avatar-01.svg') };
   },
   // How the focus goes back to a button in the bar: each way of closing, and the layout changing.
   focusBack() {

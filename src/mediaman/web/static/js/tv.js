@@ -20,10 +20,13 @@
   var LOST_AFTER = 8000;
   var OVERLAY_MS = 4000;
   var STALL_MS = 1500;
+  var SEEK_WAIT_MS = 600;    // a seek within what the browser holds is over long before
   var NET_GRACE_MS = 1500;   // a falter as a film starts or goes on is not yet worth a word
   var PUT_AGAIN_MS = 1500;
   var GIVE_UP_MS = 4000;
   var BROKEN_MS = 45000;
+  var STARVED_MS = 9000;     // a native player that froze with nothing in hand never asks again for a segment that failed
+  var ASK_MS = 95000;        // past mediaman's own deadline for a play, inside the 100 s of the proxy in front of it
   var COPY_WAIT_MS = 10000;  // an original that has come but shows nothing by then does not play here
   var PAUSED_DIM_MS = 300000;
   var IDLE_DIM_MS = 600000;
@@ -668,7 +671,7 @@
     mode = 'resuming';
     var wish = { play_id: kept.id, what: 'resume', ticket: kept.ticket, paused: Boolean(paused) };
     if (at) wish.position_s = Math.max(0, at);
-    send('ask', token, wish, 110000, function (status) {
+    send('ask', token, wish, ASK_MS, function (status) {
       if (mode !== 'resuming') return;
       askAgain = null;
       if (status === 200) { tell(); return; }
@@ -695,6 +698,11 @@
   var endsAt = 0;            // of the countdown
   var tries = 0;             // of a play whose stream ended under it, by itself
   var triedPlay = null;
+  // Plex out of reach is asked again by itself, further apart each time, for about three minutes,
+  // until someone presses a key. Each try that fails is a new play: they are counted till one plays.
+  var RETRY_S = [5, 10, 20, 40, 40, 40];
+  var retries = 0, retryTimer = null, retryStopped = false;
+  var retryOf = null;        // the play the last try was asked for: the play after it is that try
   var lostChange = null;     // the play picked up without the change of tracks a restart lost, and its words, till said
   var UNCHANGED = {          // the words, and the picture before them
     subtitles: ['Subtitles weren’t changed. Try again.', 'subs'],
@@ -709,12 +717,14 @@
     if (!next) {
       if (was) { unload(); dropLettered(); if (mode !== 'conn' && mode !== 'code' && mode !== 'taken') mode = 'idle'; hook('end', was); }
       asked = null;
+      retriesOver();
       return;
     }
     if (mode === 'conn' || mode === 'unpair' || mode === 'taken' || mode === 'code' || mode === 'restarted' || mode === 'resuming') mode = 'idle';
     resuming = askAgain = null;
     if (!was) cameFrom(next);
     if (!was || was.play_id !== next.play_id) {
+      if (!was || was.play_id !== retryOf || was.rating_key !== next.rating_key) retriesOver();
       unload();
       rouse();
       asked = null;
@@ -723,6 +733,7 @@
       wanted = !next.paused;
       counted = next.played_s || 0;
       breaks = 0;
+      starvedAgain = false;
       waitWhy = '';
       skipped = {};
       upCard = null;
@@ -741,7 +752,29 @@
       tries += 1;
       ask('again', true);
     }
+    if (retrying() && !retryTimer && asked !== next.play_id) retryTimer = setTimeout(retryPlex, RETRY_S[retries] * 1000);
     sayLoud();
+  }
+
+  function retrying() {
+    return Boolean(play) && play.state === 'failed' && play.error === 'unreachable' && !retryStopped &&
+      retries < RETRY_S.length && (!askNote || askNote === WHY.unreachable || askNote === WHY.silent);
+  }
+  function retryPlex() {
+    retryTimer = null;
+    if (!retrying()) return;
+    retries += 1;
+    retryOf = play.play_id;
+    ask('again', true);
+  }
+  /* A play that plays, or none, ends a run of tries; `stopped`, a key ends it for the play. */
+  function retriesOver(stopped) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+    if (stopped) { retryStopped = true; return; }
+    retries = 0;
+    retryStopped = false;
+    retryOf = null;
   }
 
   /* Said once, over the film, while its sound stays unlevelled; none is known till it streams.
@@ -780,7 +813,7 @@
     var wish = { play_id: id, what: what };
     if (what === 'again') wish.paused = Boolean(byItself) && !wanted;
     if (convertedOf === id) wish.decodes = decodes();
-    send('ask', token, wish, stop ? 10000 : 110000, function (status, got) {
+    send('ask', token, wish, stop ? 10000 : ASK_MS, function (status, got) {
       var same = play && play.play_id === id;
       // Gone on from credits counted down here, it waits for the next episode, not their card.
       if (asked === id && !(status === 200 && ranOut === id)) asked = null;
@@ -844,6 +877,7 @@
   var movedAt = 0, lastTime = 0, lastTick = now();
   var loadedAt = 0, countedAtLoad = 0;   // when the stream was loaded, and what had played by then
   var breaks = 0, reloadDue = false, broken = false, overAt = null;
+  var starvedAgain = false;  // whether the stream was loaded anew as it starved, and has not played a minute since
   var falteredAt = 0;
   var canVolume = null;
   // Whether the play was told that its sound could not be levelled.
@@ -1169,6 +1203,8 @@
     else {
       video.src = play.url;
       video.load();
+      // Given before anything is fetched, it is where the browser starts, not a jump from the start.
+      if (place) putThere();
       start();
     }
     takeLettered();
@@ -1176,11 +1212,11 @@
 
   function loadHls(id, url) {
     if (!window.Hls) {
-      var script = document.createElement('script');
-      script.src = body.getAttribute('data-hls');
-      script.onload = function () { if (loaded === id && window.Hls) loadHls(id, url); };
-      script.onerror = function () { if (loaded === id) broke(false); };
-      body.appendChild(script);
+      hlsWait = function (came) {
+        if (loaded !== id) return;
+        if (came && window.Hls) loadHls(id, url); else broke(false);
+      };
+      fetchHls();
       return;
     }
     var h = hls = new window.Hls({ enableWorker: false, startPosition: place, maxBufferLength: 30 });
@@ -1193,6 +1229,30 @@
     h.on(window.Hls.Events.MANIFEST_PARSED, function () { if (h === hls) start(); });
     h.loadSource(url);
     h.attachMedia(video);
+  }
+
+  /* hls.js, fetched once: ahead of the first film where the TV plays no HLS itself, once Home has
+     settled, or as a film needs it. `hlsWait`: the film waiting for it, told whether it came. */
+  var HLS_SOON_MS = 5000;
+  var hlsScript = null, hlsWait = null, hlsSoon = null;
+  function fetchHls() {
+    if (hlsScript || window.Hls) return;
+    var script = hlsScript = document.createElement('script');
+    script.src = body.getAttribute('data-hls');
+    // A page in its place, or a script that does not parse, brings no Hls: a film after may fetch it again.
+    script.onload = function () { if (!window.Hls) hlsScript = null; heardHls(true); };
+    // A film after may fetch it again.
+    script.onerror = function () { hlsScript = null; heardHls(false); };
+    body.appendChild(script);
+  }
+  function heardHls(came) {
+    var wait = hlsWait;
+    hlsWait = null;
+    if (wait) wait(came);
+  }
+  function fetchHlsSoon() {
+    if (hlsSoon || native() || !sources()) return;
+    hlsSoon = setTimeout(fetchHls, HLS_SOON_MS);
   }
 
   function atPlace() {
@@ -1380,6 +1440,10 @@
       show();
       return;
     }
+    reloadSoon(from);
+  }
+  /* Loaded anew from `from` at the server's next answer, the wait shown meanwhile. */
+  function reloadSoon(from) {
     place = from;
     there = false;
     stalled = true;
@@ -1395,6 +1459,7 @@
   }
   function begun() {
     begunOf = play && play.play_id;
+    retriesOver();
     if (!ready) begunThere = false;
     triesAnew();
     atPlace();
@@ -1491,6 +1556,13 @@
       }
       // Some browsers stop short of the end and never say so.
       if (stalled && at - movedAt > 5000 && video.duration && time > video.duration - 3) finish();
+      // The same stream, loaded anew where it stands, asks for that segment again: once, and not
+      // counted as a break.
+      // A seek into what Plex has not made yet is let finish.
+      else if (ready && wanted && !hls && !video.seeking && !starvedAgain && asked !== play.play_id && at - movedAt > STARVED_MS && starved()) {
+        starvedAgain = true;
+        reloadSoon(position());
+      }
       else if (wanted && at - movedAt > BROKEN_MS) {
         // Frozen again once its stream was loaded anew and came, with more of it in hand: Plex
         // answers, and it is the picture that does not play here.
@@ -1504,6 +1576,7 @@
       }
       // A minute of play is worth more tries.
       if (counted - (play.played_s || 0) > 60) { breaks = 0; }
+      if (counted - countedAtLoad > 60) starvedAgain = false;
       if (ready && wanted && there && time - play.start_s > 60) tries = 0;
       lastTime = time;
       if (there && ready && at - keptAt > STORE_MS) keepPlace(time);
@@ -1520,6 +1593,12 @@
     if (shown === 'credits' && upCard && upCard.until) put('inn', String(nextLeft(upCard.until)));
     if (play) bar();
     if ((stalled || reloadDue) && which() !== shown) show();
+    // A seek the browser takes a while over says so at once, over the controls as they are. Only
+    // a wait's own page keeps the pill otherwise.
+    if (shown !== 'buf') {
+      var seekWait = shown === 'play' && video.seeking && at - putAt >= SEEK_WAIT_MS;
+      tellPill(document.getElementById('nw'), seekWait ? waitWords() : null, seekWait ? 'nw on' : 'nw');
+    }
     skipMarks();
     rest();
   }
@@ -1620,7 +1699,7 @@
   function countNote(name, left) {
     var n = Math.ceil(left);
     var spoken = n + (n === 1 ? ' second' : ' seconds');
-    if (!note('Skipping ' + name + ' in <span aria-hidden="true"></span><span class="sr">' + spoken + '. Press OK to watch it.</span><span aria-hidden="true"> · Press OK to watch it</span><i class="dr"></i>', n, 'Skipping ' + name)) return;
+    if (!note('Skipping ' + name + ' in <span aria-hidden="true"></span><span class="sr">' + spoken + '. Press OK to watch it.</span><span aria-hidden="true"> s · Press OK to watch it</span><i class="dr"></i>', n, 'Skipping ' + name)) return;
     var bar = document.getElementById('sk').getElementsByTagName('i')[0];
     if (!bar) return;
     bar.style.webkitAnimationDuration = bar.style.animationDuration = entered.count + 's';
@@ -1640,14 +1719,18 @@
     room();
   }
 
-  /* The title keeps clear of a note up beside it. */
+  /* The title keeps clear of a note up beside it, and out of the way of the wait's pill, which stands
+     where it is. */
   function topClass() {
     var node = document.getElementById('sk');
     return node && node.className === 'sk on' ? 'top noted' : 'top';
   }
   function room() {
     var top = document.getElementById('tp');
-    if (top && top.className !== topClass()) top.className = topClass();
+    if (!top) return;
+    if (top.className !== topClass()) top.className = topClass();
+    var pill = document.getElementById('nw'), seen = pill && pill.className === 'nw on' ? 'hidden' : '';
+    if (top.style.visibility !== seen) top.style.visibility = seen;
   }
 
   /* Out of the marker before its jump, its count goes with it. */
@@ -1749,6 +1832,7 @@
     unplayable_dolby_vision_5: 'Its Dolby Vision picture can’t play on this TV, and Plex can’t convert it.<br>' +
       'Choose ‘Get another copy’ on your phone or laptop to swap in one that plays.',
   };
+  var RETRYING = 'mediaman couldn’t reach Plex. Your place is kept.<br>Trying again by itself.';
   /* What no try can mend: the page offers no Try again for it. */
   var FOR_GOOD = { unplayable: 1, unplayable_dolby_vision_5: 1 };
 
@@ -1920,7 +2004,7 @@
     of = play.play_id + ' ' + of;
     if (upLine.of !== of) {
       var n = nextLeft(until);
-      upLine = { of: of, html: '<span aria-hidden="true">Next episode in <span id="inn">' + n + '</span></span>' +
+      upLine = { of: of, html: '<span aria-hidden="true">Next episode in <span id="inn">' + n + '</span> s</span>' +
         '<span class="sr">Next episode in ' + n + (n === 1 ? ' second' : ' seconds') + '.</span>', left: n };
     }
     return upLine.html;
@@ -2027,6 +2111,7 @@
   var PANEL_KEYS = { 37: 'left', 38: 'up', 39: 'right', 40: 'down', 13: 'ok', 32: 'ok' };
   var BACK_TWICE_MS = 1000;  // a browser's popstate this soon after a Back key is that key again
   var backAt = -Infinity;
+  var BACK_HELD_MS = 120;    // a remote repeats a held key faster than this, whether or not the browser marks the repeats
 
   function tracksOffered() {
     try { return Boolean(window.TV && window.TV.tracks && window.TV.tracks.can(play, me && me.viewer)); } catch (e) { return false; }
@@ -2151,7 +2236,7 @@
         acts = [['Back', 's'], ['Get another copy', 'g']];
         why = 'Its Dolby Vision picture can’t play on this TV, and Plex can’t convert it.<br>Get another copy deletes this copy and downloads one without Dolby Vision.';
       }
-      return page(middle(title, askNote || why || WHY.tv, acts));
+      return page(middle(title, retrying() ? RETRYING : askNote || why || WHY.tv, acts));
     },
   };
   var FOCUS = { play: 1, pause: 1 };
@@ -2225,7 +2310,7 @@
       pageUp(name !== 'idle');
       if (play) keepEntry();
       hook('mode', name);
-      if (name === 'idle') backInApp();
+      if (name === 'idle') { backInApp(); fetchHlsSoon(); }
       rouse();
       // A film that comes back from a wait plays on as it was, its controls away.
       if (name === 'play' && from === 'buf') { clearTimeout(hideTimer); hidden = true; }
@@ -2289,7 +2374,9 @@
     var said = words ? '<b class="ec"><i></i></b><span class="nwt"><span>' + words[0] + '</span>' + (words[1] && '<span class="nws">' + words[1] + '</span>') + '</span>' : pillSaid;
     // Drawn again only as its words change, so that a reader says them once.
     if (said !== pillSaid) pill.innerHTML = pillSaid = said;
-    if (pill.className !== look) pill.className = look;
+    if (pill.className === look) return;
+    pill.className = look;
+    room();
   }
   /* The film's last picture, kept over where it was as the film is let go to be taken up again. */
   function still() {
@@ -2458,7 +2545,7 @@
 
   /* ── keys ── */
 
-  function act(what) {
+  function act(what, flat) {
     if (what === 'n') {
       if (shown === 'idle') pairingInApp = inApp();
       codes = 0;
@@ -2487,7 +2574,7 @@
     else if (what === 'e') { if (!stopping) backToApp(true); }
     else if (what === 'x') { if (mayLetGo()) letItGo(); }
     else if (what === 'p') { if (wanted) hold(); else go(); tell(); }
-    else if (what === 'b' || what === 'f') seekAsked(position() + (what === 'b' ? -1 : 1) * stride(what), true);
+    else if (what === 'b' || what === 'f') seekAsked(position() + (what === 'b' ? -1 : 1) * stride(what, flat), true);
     else if (what === 't') openTracks();
     else if (what === 'g') { if (copyOffered()) askForCopy(); }
     else if (what === 'gy') { if (copyOffered()) sendForCopy({}); }
@@ -2496,12 +2583,15 @@
   }
 
   /* A step back or on held down, or pressed again and again, goes further: 10 s, then 30 s from the
-     fourth step, and 60 s from the eighth. `sum`: the run's steps so far, back less than none. */
+     fourth step, and 60 s from the eighth; `flat`, an arrow's, is 10 s each time. `sum`: the run's
+     steps so far, back less than none. */
   var STRIDE_MS = 700;       // a step this soon after the last, the same way, is the same run
   var strides = { what: '', n: 0, at: -Infinity, sum: 0 };
-  function stride(what) {
+  var ARROW_STEP_MS = 250;
+  var arrowedAt = -Infinity; // of the last step an arrow took
+  function stride(what, flat) {
     var at = now(), n = strides.what === what && at - strides.at < STRIDE_MS ? strides.n + 1 : 1;
-    var step = n >= 8 ? 60 : n >= 4 ? 30 : 10;
+    var step = flat ? 10 : n >= 8 ? 60 : n >= 4 ? 30 : 10;
     strides = { what: what, n: n, at: at, sum: (n === 1 ? 0 : strides.sum) + (what === 'b' ? -step : step) };
     return step;
   }
@@ -2511,6 +2601,10 @@
   function pressed() {
     active = true;
     keyAt = now();
+    if (retryTimer || retries) {
+      retriesOver(true);
+      if (shown === 'err') show();
+    }
     if (codes > 1) codes = 1;
     return lights();
   }
@@ -2570,8 +2664,13 @@
     if (!isBack && !e.repeat) goFull();
   };
   function pressedKey(e, key, isBack) {
+    if (isBack) {
+      // Back held down is one Back: its repeats, marked so or too soon after it to be another press, do nothing.
+      var again = e.repeat || now() - backAt < BACK_HELD_MS;
+      backAt = now();
+      if (again) { e.preventDefault(); return; }
+    }
     var used = true, light = pressed();
-    if (isBack) backAt = now();
     if (light && (key === 13 || key === 32)) { e.preventDefault(); return; }
     if (panel && !MEDIA[key]) {
       var said = isBack ? 'back' : PANEL_KEYS[key];
@@ -2584,6 +2683,15 @@
     else if (isBack) used = back();
     // With the controls up, OK is for the button it is on.
     else if (key === 13 && shown === 'play' && hidden && keepMark()) used = true;
+    // With the controls away the arrows step back and on, as remotes with no keys for it need, until
+    // they are let go a moment; held, they step a few times a second.
+    else if ((key === 37 || key === 39) && shown === 'play' && (hidden || now() - arrowedAt < STRIDE_MS)) {
+      if (now() - arrowedAt >= ARROW_STEP_MS) {
+        arrowedAt = now();
+        act(key === 37 ? 'b' : 'f', true);
+      }
+      wake();
+    }
     else if (shown === 'play' && hidden && (key === 9 || (key >= 13 && key <= 40))) wake();
     else if (key === 37 || key === 39) {
       if (buttons.length) focus = Math.max(0, Math.min(buttons.length - 1, focus + (key === 39 ? 1 : -1)));
