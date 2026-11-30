@@ -9,7 +9,7 @@ const SRC = path.resolve(__dirname, '../../../../src/mediaman/web/static/js/brok
 
 function image(attrs, w, h, complete) {
   return {
-    tagName: 'IMG', dataset: {}, complete: !!complete, naturalWidth: w, naturalHeight: h,
+    tagName: 'IMG', dataset: {}, removeAttribute: () => {}, complete: !!complete, naturalWidth: w, naturalHeight: h,
     hasAttribute: (a) => attrs.includes(a), getAttribute: (a) => (a === 'src' ? '/x.jpg' : null),
     matches: (sel) => attrs.includes(sel.slice(4, -1)),
   };
@@ -67,7 +67,7 @@ const retries = {
 /* A banner's picture beside its blurred copy, both first given the same address: where the copy
    stands once the picture has loaded or failed as *first* says. */
 function blurred([w, h]) {
-  const copy = { dataset: { nextSrc: '/next.jpg' }, src: '/x.jpg' };
+  const copy = { dataset: { nextSrc: '/next.jpg' }, src: '/x.jpg', removeAttribute: () => {} };
   copy.getAttribute = (a) => (a === 'src' ? copy.src : null);
   const img = image(ART, w, h);
   img.dataset.nextSrc = '/next.jpg';
@@ -76,6 +76,18 @@ function blurred([w, h]) {
   return { src: copy.src, next: copy.dataset.nextSrc || null };
 }
 const copies = { unfit: blurred(TALL), gone: blurred(GONE), wide: blurred(WIDE) };
+/* The blurred copy of a picture that has a srcset: what it draws once it goes on to the next picture. */
+function blurredWithSrcset() {
+  const copy = { dataset: { nextSrc: '/next.jpg' }, src: '/x.jpg', srcset: 'a.jpg 1x' };
+  copy.getAttribute = (a) => (a === 'src' ? copy.src : null);
+  copy.removeAttribute = (a) => { if (a === 'srcset') copy.srcset = null; };
+  const img = image(ART, 0, 0);
+  img.dataset.nextSrc = '/next.jpg';
+  img.parentNode = { querySelectorAll: (sel) => (sel === '.mm-bg-blur' ? [copy] : []) };
+  listeners.error({ target: img });
+  return copy.srcset ? 'srcset' : copy.src;
+}
+copies.srcset = blurredWithSrcset();
 /* The mark of a wide picture that fits, as one image is given picture after picture, and of
    those the script met on the page. */
 const fit = (img) => ('fit' in img.dataset ? img.dataset.fit : null);
@@ -93,7 +105,7 @@ const fits = {
 /* A picture of mediaman's own image route, given 'error', 'load', 'tick' (the waits end) and 'found' or 'missing'
    (the answer to the try behind it); each step tells whether it is marked, how many tries were made, and how
    often its address was set. Others change it under way. */
-function own(steps, { src = '/api/watch/img/tmdb/w342/a.jpg', next, early, wide, calm, tinted } = {}) {
+function own(steps, { src = '/api/watch/img/tmdb/w342/a.jpg', next, early, wide, calm, tinted, srcset } = {}) {
   timers = [];
   probes = [];
   reduced = !!calm;
@@ -103,7 +115,9 @@ function own(steps, { src = '/api/watch/img/tmdb/w342/a.jpg', next, early, wide,
   let fades = 0;
   // As Safari does, an address set where it already stands is not asked for again.
   Object.defineProperty(img, 'src', { get: () => at, set: (v) => { if (v === at) return; at = v; set += 1; } });
-  img.removeAttribute = () => { at = null; };
+  // A browser draws a picture's srcset over its src for as long as it has one.
+  let sets = srcset ? 'a.jpg 1x' : null;
+  img.removeAttribute = (a) => { if (a === 'srcset') sets = null; else if (a === 'src') at = null; };
   img.getAttribute = (a) => (a === 'src' ? at : null);
   const faded = [];
   img.animate = () => { fades += 1; const a = {}; faded.push(a); return a; };
@@ -138,7 +152,7 @@ function own(steps, { src = '/api/watch/img/tmdb/w342/a.jpg', next, early, wide,
     seen.push([img.dataset.broken === undefined ? false : img.dataset.broken || true, probes.length, set]);
     box.push('data-noart' in attrs);
   });
-  return { seen, fades, waits, box };
+  return { seen, fades, waits, box, drawn: sets ? 'srcset' : at };
 }
 const tries = {
   comesBack: own(['error', 'tick', 'found', 'load', 'faded']),
@@ -166,6 +180,8 @@ const tries = {
   sameAgain: own(['error', 'afresh', 'error', 'tick', 'missing', 'tick', 'missing', 'tick', 'missing', 'tick']),
   sameAgainAsking: own(['error', 'tick', 'afresh', 'error', 'tick', 'missing', 'tick', 'missing', 'tick', 'missing', 'tick']),
   plain: own(['load']),
+  nextOverSrcset: own(['error'], { next: '/api/poster/7', srcset: true }),
+  retryOverSrcset: own(['error', 'tick', 'found'], { srcset: true }),
 };
 /* Many that failed together and are all missing: the waits before each is asked again, and how many are
    asked at once and within a second, on a clock of its own. */

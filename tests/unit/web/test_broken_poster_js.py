@@ -157,3 +157,12 @@ def test_pictures_in_view_are_asked_for_before_those_further_on() -> None:
 def test_a_picture_that_fails_again_while_it_waits_has_no_second_set_of_tries() -> None:
     out = _run()["tries"]
     assert out["sameAgain"]["seen"][-1] == out["sameAgainAsking"]["seen"][-1] == [True, 3, 0]
+
+
+def test_a_picture_with_a_srcset_goes_on_to_the_next_picture_and_is_asked_again_by_its_address() -> (
+    None
+):
+    out = _run()
+    assert out["tries"]["nextOverSrcset"]["drawn"] == "/api/poster/7"
+    assert out["copies"]["srcset"] == "/next.jpg"
+    assert out["tries"]["retryOverSrcset"]["drawn"] == "/api/watch/img/tmdb/w342/a.jpg"

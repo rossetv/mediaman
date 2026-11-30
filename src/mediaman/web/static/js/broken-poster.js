@@ -25,6 +25,13 @@
     return img.naturalWidth < MIN_ART_WIDTH || img.naturalWidth < MIN_ART_RATIO * img.naturalHeight;
   }
 
+  // A srcset is drawn over src, so an address set by hand must clear it.
+  function setSrc(img, src) {
+    img.removeAttribute('srcset');
+    img.removeAttribute('sizes');
+    img.src = src;
+  }
+
   // ``data-next-src`` names one more picture to try before the mark. The image
   // carries ``data-retrying`` until that one has loaded or failed too.
   function fail(img) {
@@ -33,7 +40,7 @@
     if (next) {
       delete img.dataset.nextSrc;
       img.dataset.retrying = '';
-      img.src = next;
+      setSrc(img, next);
       if (img.hasAttribute('data-wide-art') && img.parentNode) follow(img.parentNode, next);
       return;
     }
@@ -54,7 +61,7 @@
       if (copy.getAttribute('src') === src) return;
       delete copy.dataset.nextSrc;
       delete copy.dataset.broken;
-      copy.src = src;
+      setSrc(copy, src);
     });
   }
 
@@ -133,7 +140,7 @@
       img.decoding = 'sync'; // or it can be drawn empty for a frame
       // Safari keeps the failure for an address set where it already stands.
       img.removeAttribute('src');
-      img.src = state.src;
+      setSrc(img, state.src);
     };
     probe.onerror = function () {
       answered();
