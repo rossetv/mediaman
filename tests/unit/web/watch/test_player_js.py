@@ -2573,6 +2573,15 @@ def test_a_title_started_on_a_cast_names_its_picture_at_the_width_a_tv_draws_it(
     assert elsewhere(markup, "away_title_ways", "plain")["image"] == "/api/watch/thumb/501?w=1280"
 
 
+def test_the_backdrop_of_a_film_on_a_tv_is_asked_at_twice_the_width_it_is_drawn(film):
+    assert elsewhere(film, "away_tv")["art"] == "/api/poster/501?kind=art&w=1280"
+
+
+def test_a_film_started_on_a_cast_names_its_backdrop_at_the_width_a_tv_draws_it(markup):
+    out = elsewhere(markup, "away_title_ways", "film")
+    assert out["image"] == "/api/poster/501?kind=art&w=1280"
+
+
 def test_brought_here_it_goes_on_at_the_tvs_place(markup):
     out = elsewhere(markup, "away_tv")
     assert (out["startsHere"], out["from"], out["after"]["away"]) == (2, 77, False)

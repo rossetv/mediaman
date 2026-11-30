@@ -4341,7 +4341,7 @@
   function pictureUrl() {
     var key = encodeURIComponent(item.rating_key);
     // Twice the 520px the away card draws it at.
-    return showHref ? '/api/watch/thumb/' + key + '?w=1280' : '/api/poster/' + key + '?kind=art';
+    return showHref ? '/api/watch/thumb/' + key + '?w=1280' : '/api/poster/' + key + '?kind=art&w=1280';
   }
 
   function titleNow() {
