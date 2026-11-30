@@ -1311,7 +1311,13 @@ class TestPlayerPage:
 
         offered = get("/watch/play/100").json()["qualities"]
 
-        assert [q["id"] for q in offered] == ["original", "auto", "720p-3000", "720p-2000", "480p-1500"]
+        assert [q["id"] for q in offered] == [
+            "original",
+            "auto",
+            "720p-3000",
+            "720p-2000",
+            "480p-1500",
+        ]
 
     def test_a_title_without_media_details_has_the_three_basic_qualities(self, get):
         offered = get("/watch/play/100").json()["qualities"]
