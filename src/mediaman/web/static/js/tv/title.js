@@ -22,6 +22,7 @@
   var KEEP_DAYS = [7, 30, 90];
   var NO_VIEWER = { viewer_gone: 1, no_viewer: 1 };
   var OFFLINE = 'mediaman is not answering. Check the TV’s connection.';
+  var HELD = /^(movie|show)-[0-9]+$/;   // a library title's ref
 
   /* ── what person.js shares ── */
 
@@ -190,16 +191,20 @@
     if (status === 0) return OFFLINE;
     if (status === 404) return words.gone;
     if (status === 429) return 'Too many lookups just now. Try again in a minute.';
-    if (status >= 500) return 'The film database is not answering. Try again soon.';
+    if (status >= 500) return words.down || 'The film database is not answering. Try again soon.';
     return words.other;
+  }
+
+  /* Why something could not be read, and its Try again button. */
+  function retryIn(parent, words, again) {
+    var box = parent.appendChild(node('div', 'tvt-fail'));
+    box.appendChild(node('p', '', words));
+    return button(TV.focus.row(box.appendChild(node('div', 'tvt-btns'))), 'Try again', '', again, 'is-pri');
   }
 
   /* What stands where a screen could not be read: why, and Try again. */
   function failed(parent, words, again) {
-    var box = parent.appendChild(node('div', 'tvt-fail'));
-    box.appendChild(node('p', '', words));
-    var row = TV.focus.row(box.appendChild(node('div', 'tvt-btns')));
-    var retry = button(row, 'Try again', '', again, 'is-pri');
+    var retry = retryIn(parent, words, again);
     if (unplaced()) TV.focus.to(retry);
   }
 
@@ -245,16 +250,33 @@
     load(s, false);
   }
 
-  function load(s, quiet) {
-    TV.api.get('app/title/' + encodeURIComponent(s.args.ref || ''), function (status, got) {
+  /* `listed` is what the title's own ref answered, where `ref` is the library's title it is in. */
+  function load(s, quiet, ref, listed) {
+    ref = ref || s.args.ref || '';
+    TV.api.get('app/title/' + encodeURIComponent(ref), function (status, got) {
       if (s.gone) return;
-      if (status === 200 && got.ok !== false) { fill(s, got); return; }
+      var ok = status === 200 && got.ok !== false;
+      var held = ok && typeof got.library_ref === 'string' ? got.library_ref : '';
+      // Found in the library since it was listed: it opens as the library's title, which plays.
+      if (held !== ref && held !== got.ref && HELD.test(held) && !HELD.test(ref)) {
+        load(s, quiet, held, got);
+        return;
+      }
+      if (ok) {
+        s.args.ref = HELD.test(held) && held === got.ref ? held : ref;
+        fill(s, got);
+        return;
+      }
+      // The library's title failing, the title opens as it was listed.
+      if (listed) { fill(s, listed); return; }
       if (quiet) return;
       s.page.node.textContent = '';
       var head = s.page.node.appendChild(node('div', 'tvt-head'));
       if (s.args.title) head.appendChild(node('h1', 'tvt-name', s.args.title));
-      failed(head, trouble(status, { gone: 'This title is not here any more.', other: 'This title could not be opened.' }),
-        function () { open(s); });
+      var why = got && got.error === 'tmdb_not_configured' ? 'This title cannot be looked up: the film database is not set up.'
+        : trouble(status, { gone: 'This title is not here any more.', other: 'This title could not be opened.',
+          down: got && got.error === 'tmdb_request_failed' ? '' : 'mediaman or Plex is not answering. Try again soon.' });
+      failed(head, why, function () { open(s); });
     });
   }
 
@@ -328,7 +350,8 @@
 
   /* ── the buttons: play, request, keep ── */
 
-  function actions(s) {
+  /* The title's buttons, drawn again; `undone`, the Keep button a keep was made from, takes the focus to its Undo if the focus is still on it. */
+  function actions(s, undone) {
     var d = s.data, row = s.btns;
     var was = indexIn(row, TV.focus.current());
     row.textContent = '';
@@ -352,11 +375,13 @@
     }
     var going = leavingNow(s);
     if (going) button(row, going.season !== undefined && going.season !== null ? 'Keep season ' + going.season : 'Keep', '', function () { keep(s); });
-    if (s.undo) button(row, 'Undo keep', '', function () { unkeep(s); });
+    var undo = s.undo ? button(row, s.undo.season !== undefined && s.undo.season !== null ? 'Undo keep season ' + s.undo.season : 'Undo keep', '', function () { unkeep(s); }) : null;
     s.note.textContent = noteOf(s) || (s.asked || flight || coming ? '' : untabbedComing(d));
     if (was >= 0) {
       var items = row.querySelectorAll('[data-f]');
-      var then = items.length ? items[Math.min(was, items.length - 1)] : s.el.querySelector('[data-f]');
+      // Where Keep stood, the Keep of another season may stand now: a second OK would keep it too.
+      var onKeep = undone && (TV.focus.current() === undone.el || (!row.contains(undone.el) && was === undone.at));
+      var then = onKeep ? undo || items[0] : items.length ? items[Math.min(was, items.length - 1)] : s.el.querySelector('[data-f]');
       if (then) TV.focus.to(then);
     }
   }
@@ -403,12 +428,13 @@
   }
 
   function noteOf(s) {
-    var d = s.data, going = s.leaving[0];
+    var d = s.data, going = leavingShown(s);
     if (!s.go && d.in_library && d.plex_error) return 'Plex is not answering, so this cannot play now.';
-    if (s.kept) return (s.kept.season !== undefined && s.kept.season !== null ? 'Season ' + s.kept.season + ' kept' : 'Kept') + ' for ' + s.kept.days + ' days';
-    if (!going || going.days === undefined || going.days === null) return '';
+    var kept = s.kept ? (s.kept.season !== undefined && s.kept.season !== null ? 'Season ' + s.kept.season + ' kept' : 'Kept') + ' for ' + s.kept.days + ' days' : '';
+    if (!going || going.days === undefined || going.days === null) return kept;
     var when = going.days <= 0 ? 'today' : going.days === 1 ? 'tomorrow' : 'in ' + going.days + ' days';
-    return going.season !== undefined && going.season !== null ? 'Season ' + going.season + ' leaves ' + when : 'Leaving ' + when;
+    var warn = going.season !== undefined && going.season !== null ? 'Season ' + going.season + ' leaves ' + when : 'Leaving ' + when;
+    return kept ? kept + ' · ' + warn : warn;
   }
 
   /* ── play ── */
@@ -506,27 +532,47 @@
     var heading = s.eps.section.querySelector('.tvt-h') || s.eps.section.insertBefore(node('h2', 'tvt-h'), s.eps.section.firstChild);
     heading.textContent = (season.name || 'Season ' + season.number) + (season.episode_count ? ' · ' + plural(season.episode_count, 'episode', 'episodes') : '');
     if (s.seasons[season.number]) episodes(s, s.seasons[season.number]);
-    else {
-      s.eps.track.textContent = '';
-      s.eps.track.appendChild(node('p', 'tvt-wait', 'Loading the episodes…'));
-      // The last season's row may have been slid along: the words stand at its start.
-      ready(s.eps.track, 0);
-      TV.api.get('app/title/' + encodeURIComponent(s.args.ref) + '/season/' + season.number, function (status, got) {
-        if (s.gone || s.season !== season.number) return;
-        if (status === 200 && got.ok !== false) {
-          s.seasons[season.number] = got.episodes || [];
-          episodes(s, s.seasons[season.number]);
-          return;
-        }
-        s.eps.track.textContent = '';
-        s.eps.track.appendChild(node('p', 'tvt-wait', status === 0 ? OFFLINE : 'This season could not be loaded.'));
-      });
-    }
+    else askSeason(s, season);
     actions(s);
+  }
+
+  function askSeason(s, season) {
+    var track = s.eps.track;
+    // Try again, pressed, goes with the words it stood in: the focus goes back to the season's tab.
+    var back = track.contains(TV.focus.current());
+    track.textContent = '';
+    track.appendChild(node('p', 'tvt-wait', 'Loading the episodes…'));
+    // The last season's row may have been slid along: the words stand at its start.
+    ready(track, 0);
+    if (back) TV.focus.to(tabOf(s, season.number) || s.el.querySelector('[data-f]'));
+    TV.api.get('app/title/' + encodeURIComponent(s.args.ref) + '/season/' + season.number, function (status, got) {
+      // An answer to a season asked for twice, the first already in, would redraw it from under the focus.
+      if (s.gone || s.season !== season.number || s.seasons[season.number]) return;
+      if (status === 200 && got.ok !== false) {
+        s.seasons[season.number] = got.episodes || [];
+        episodes(s, s.seasons[season.number]);
+        return;
+      }
+      var back = track.contains(TV.focus.current());
+      track.textContent = '';
+      // As tall as the episodes would be, so that nothing under it moves.
+      var retry = retryIn(track.appendChild(node('div', 'tvt-wait')), status === 0 ? OFFLINE : 'This season could not be loaded.',
+        function () { askSeason(s, season); });
+      TV.focus.row(retry.parentNode, { onFocus: function (item, at, how) { if (how !== 'pointer') s.page.reach(s.eps.section); } });
+      if (back) TV.focus.to(retry);
+    });
+  }
+
+  function tabOf(s, number) {
+    var tabs = s.tabs ? s.tabs.children : [];
+    for (var i = 0; i < tabs.length; i++) if (tabs[i].mmNumber === number) return tabs[i];
+    return null;
   }
 
   function episodes(s, list) {
     var track = s.eps.track, at = 0;
+    // A Try again focused, from an answer that failed before this one, goes with the redraw.
+    var back = track.contains(TV.focus.current());
     track.textContent = '';
     if (!list.length) track.appendChild(node('p', 'tvt-wait', 'No episodes here yet.'));
     for (var i = 0; i < list.length; i++) {
@@ -537,6 +583,7 @@
       }
     }
     ready(track, at);
+    if (back) TV.focus.to(track.children[at].mmPic ? track.children[at] : tabOf(s, s.season) || s.el.querySelector('[data-f]'));
   }
 
   function episode(s, track, ep) {
@@ -688,33 +735,42 @@
 
   /* ── keep ── */
 
-  /* What a Keep keeps now: the leaving season shown, or the first; the film. */
-  function leavingNow(s) {
-    if (!s.data.keep_allowed || !s.leaving.length) return null;
+  /* What is leaving, as said under the title: the leaving season shown, or the first; the film. */
+  function leavingShown(s) {
     for (var i = 0; i < s.leaving.length; i++) if (s.leaving[i].season === s.season) return s.leaving[i];
-    return s.leaving[0];
+    return s.leaving[0] || null;
+  }
+
+  /* What a Keep keeps now. */
+  function leavingNow(s) {
+    return s.data.keep_allowed ? leavingShown(s) : null;
   }
 
   function keep(s) {
     var item = leavingNow(s);
-    if (!item || !item.keep_id) return;
+    if (!item || !item.keep_id || s.keeping) return;
+    var pressed = { el: TV.focus.current() };
+    pressed.at = indexIn(s.btns, pressed.el);
     var buttons = [];
-    for (var i = 0; i < KEEP_DAYS.length; i++) buttons.push({ label: KEEP_DAYS[i] + ' days', go: keepFor(s, item, KEEP_DAYS[i]) });
+    for (var i = 0; i < KEEP_DAYS.length; i++) buttons.push({ label: KEEP_DAYS[i] + ' days', go: keepFor(s, item, KEEP_DAYS[i], pressed) });
     buttons.push({ label: 'Cancel' });
     var what = item.season !== undefined && item.season !== null ? 'season ' + item.season + ' of ' + s.data.title : s.data.title;
     TV.dialog({ title: 'Keep ' + what + '?', text: 'It is not cleaned up for as long as you choose.', buttons: buttons, focus: 1 });
   }
 
-  function keepFor(s, item, days) {
+  function keepFor(s, item, days, pressed) {
     return function () {
+      if (s.keeping) return;
+      s.keeping = true;
       TV.api.post('app/keep', { media_item_id: item.keep_id, days: days }, function (status, got) {
+        s.keeping = false;
         if (status === 409 && NO_VIEWER[got.error]) return;
         if (status === 200) {
           for (var i = s.leaving.length - 1; i >= 0; i--) if (s.leaving[i] === item) s.leaving.splice(i, 1);
           s.undo = got.undo ? item : null;
           s.kept = { season: item.season, days: days };
           // The title's note says so where it is still on screen.
-          if (s.gone) TV.toast('Kept for ' + days + ' days.'); else actions(s);
+          if (s.gone) TV.toast('Kept for ' + days + ' days.'); else actions(s, pressed);
           return;
         }
         TV.toast(status === 409 ? 'It was kept already.' : status === 404 ? 'It is not leaving any more.'
@@ -725,8 +781,10 @@
 
   function unkeep(s) {
     var item = s.undo;
-    if (!item) return;
+    if (!item || s.keeping) return;
+    s.keeping = true;
     TV.api.post('app/unkeep', { media_item_id: item.keep_id }, function (status, got) {
+      s.keeping = false;
       if (status === 409 && NO_VIEWER[got.error]) return;
       if (status === 200) {
         s.undo = null;
