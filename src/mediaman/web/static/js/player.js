@@ -4231,7 +4231,8 @@
   function ledHere() {
     if (window.history.length < 2 || !document.referrer) return false;
     var from = new URL(document.referrer);
-    return from.origin === window.location.origin && /^\/(watch\/(show|movie)\/[0-9]+)?$/.test(from.pathname);
+    return from.origin === window.location.origin &&
+      /^\/((watch\/)?(show|movie)\/[0-9]+|(show|movie)\/[a-z0-9-]+(\/season-[0-9]{1,4})?|(all|genre|person)\/[a-z0-9_-]+|search|library|downloads)?$/.test(from.pathname);
   }
 
   /* Kept with the entry, so a reload knows it too. */
