@@ -6170,7 +6170,7 @@ const scenarios = {
     key(' ');
     key('ArrowRight');
     click(p.q('[data-play]'));
-    click(p.q('[data-next-btn]'));
+    if (p.q('[data-next-btn]')) click(p.q('[data-next-btn]')); // a film has none
     p.online();
     p.comeBack();
     p.tick(60000);
@@ -7368,7 +7368,8 @@ const scenarios = {
     way.play.keep = (kept) => { steps.push('keep'); way.kept = kept; };
     if (how === 'airplay') p.win.MM.playOn.register({ id: 'airplay', label: 'AirPlay', icon: 'x', leads: true, available: () => true });
     else p.win.MM.playOn.register(way);
-    p.pages['/watch/play/501?resume=1'] = { html: '<div id="player" data-item=\'{"title":"The Long Coast","subtitle":"S2 · E4","duration_s":3000}\' data-start-s="640" data-show-href="/watch/show/77" data-next=\'{"href":"/watch/play/502","label":"S2 · E5"}\'></div>' };
+    const show = how === 'film' ? '' : ' data-show-href="/watch/show/77"';
+    p.pages['/watch/play/501?resume=1'] = { html: '<div id="player" data-item=\'{"title":"The Long Coast","subtitle":"S2 · E4","duration_s":3000}\' data-start-s="640"' + show + ' data-next=\'{"href":"/watch/play/502","label":"S2 · E5"}\'></div>' };
     const b = p.win.MM.playOn.button('/watch/play/501?resume=1', 'btn');
     doc.body.appendChild(b);
     const out = { key: b.getAttribute('data-play-on-key'), label: b.getAttribute('aria-label'), isOn: b.classList.contains('is-on') };
