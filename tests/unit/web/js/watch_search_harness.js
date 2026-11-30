@@ -3381,6 +3381,7 @@ scenarios.like = async () => {
   out.sent = p.sent('/like').map((c) => c[2]);
   out.page = [p.url(), p.$('watch-search-token').textContent, p.head(), p.shown()];
   out.face = tokenFace(p);
+  out.faceLoading = p.$('watch-search-token').querySelector('.watch-face img').loading || '';
   // Marked broken as broken-poster.js does, the poster no longer matches the rule that hides the sparkle.
   const img = p.$('watch-search-token').querySelector('.watch-face img');
   const poster = () => img.matches('img:not([data-broken])');

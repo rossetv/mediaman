@@ -102,10 +102,10 @@ def shrink(data: bytes, side: int) -> bytes:
             if picture.width > MAX_SIDE or picture.height > MAX_SIDE:
                 raise PhotoError("too_large")
             picture.load()
-            if picture.width == picture.height <= side:
+            if picture.width == picture.height <= side and not _opaque_png(picture, kind):
                 return data
             upright = ImageOps.exif_transpose(picture)
-            see_through = kind != "image/jpeg" and upright.has_transparency_data
+            see_through = kind != "image/jpeg" and _see_through(upright)
             as_jpeg = kind == "image/png" and not see_through
             pixels = upright.convert("RGBA" if see_through else "RGB")
             across = min(*pixels.size, side)
@@ -115,6 +115,18 @@ def shrink(data: bytes, side: int) -> bytes:
             return out.getvalue()
     except (OSError, ValueError, SyntaxError, EOFError, Image.DecompressionBombError) as exc:
         raise _not_a_photo() from exc
+
+
+def _see_through(picture: Image.Image) -> bool:
+    if not picture.has_transparency_data:
+        return False
+    if picture.mode in ("RGBA", "LA", "PA"):
+        return picture.getchannel("A").getextrema()[0] < 255
+    return True
+
+
+def _opaque_png(picture: Image.Image, kind: str) -> bool:
+    return kind == "image/png" and not _see_through(picture)
 
 
 _PILLOW_FORMATS = {"image/jpeg": "JPEG", "image/png": "PNG", "image/webp": "WEBP"}

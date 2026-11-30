@@ -60,7 +60,7 @@
     </button>
   </span>
   <button type="button" class="profile-btn{% if in_menu %} on{% endif %}" aria-haspopup="menu" aria-expanded="false" aria-controls="profile-menu-items" aria-label="Profile menu, {{ who }}{% if in_menu %}, {{ titles[active] }} is open{% endif %}">
-    <span class="profile-ava">{{ avatar(who, avatar_url, 96) }}</span>
+    <span class="profile-ava">{{ avatar(who, avatar_url, 96, true) }}</span>
     <span class="profile-btn-name" title="{{ who }}">{{ who }}</span>
     {{ icon("i-chevron-down") }}
   </button>

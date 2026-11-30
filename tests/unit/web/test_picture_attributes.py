@@ -53,11 +53,13 @@ def test_the_hero_poster_stand_ins_stay_lazy_and_decode_off_the_main_thread() ->
     assert all('loading="lazy"' in t and 'decoding="async"' in t for t in posters)
 
 
-def test_the_profile_pane_pictures_load_lazily() -> None:
+def test_the_profile_pane_pictures_load_lazily_but_the_head_photo_does_not() -> None:
     source = (_TEMPLATES / "panes" / "_profile.html").read_text()
     imgs = [t.split(">", 1)[0] for t in source.split("<img")[1:]]
     assert len(imgs) == 3
-    assert all('loading="lazy"' in t and 'decoding="async"' in t for t in imgs)
+    head, rest = imgs[0], imgs[1:]
+    assert "loading" not in head and 'decoding="async"' in head
+    assert all('loading="lazy"' in t and 'decoding="async"' in t for t in rest)
 
 
 def test_a_history_row_avatar_loads_lazily() -> None:
@@ -90,3 +92,24 @@ def test_the_photo_at_the_top_of_a_persons_page_decodes_off_the_main_thread_and_
 
 def test_a_face_drawn_anywhere_else_stays_lazy() -> None:
     assert _run("watch_search_harness.js", "faceElsewhere") == {"loading": "lazy"}
+
+
+def test_an_avatar_above_the_fold_is_asked_for_eagerly_and_the_rest_stay_lazy() -> None:
+    avatar = _ENV.get_template("_avatar.html").module.avatar
+
+    assert 'loading="lazy"' not in avatar("ana", "/api/avatars/3?v=ab", 96, True)
+    assert 'loading="lazy"' in avatar("ana", "/api/avatars/3?v=ab", 96)
+
+
+def test_the_nav_avatar_and_the_profile_head_are_not_lazy() -> None:
+    nav = (_TEMPLATES / "_nav.html").read_text()
+    top = [line for line in nav.splitlines() if "profile-ava" in line and "avatar(" in line]
+    assert top and all("true" in line.lower() for line in top)
+    head = (_TEMPLATES / "panes" / "_profile.html").read_text()
+    assert 'alt="" loading="lazy"' not in head.split('class="yo-pic"')[1].split("</button>")[0]
+
+
+def test_a_shared_page_hero_is_fetched_first() -> None:
+    html = _ENV.get_template("_share.html").module.pictures("/w.jpg", "/p.jpg")
+    wide = next(tag for tag in html.split("<img")[1:] if "data-wide-art" in tag)
+    assert 'fetchpriority="high"' in wide

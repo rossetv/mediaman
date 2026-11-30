@@ -78,3 +78,12 @@ def test_a_picture_too_big_to_unpack_is_refused_before_its_pixels_are_read():
 def test_a_photo_whose_pixels_cannot_be_read_is_refused(data):
     with pytest.raises(photo.PhotoError, match="not_a_photo"):
         photo.shrink(data, 400)
+
+
+def test_a_png_with_every_pixel_opaque_but_an_alpha_channel_is_made_a_jpeg():
+    for width in (600, 200):
+        opaque = Image.new("RGBA", (width, width), (255, 0, 0, 255))
+        out = io.BytesIO()
+        opaque.save(out, "PNG")
+
+        assert photo.content_type(photo.shrink(out.getvalue(), 224)) == "image/jpeg"
