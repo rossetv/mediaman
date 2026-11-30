@@ -26,13 +26,14 @@ from __future__ import annotations
 import logging
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from typing import TYPE_CHECKING, Any, Final, Literal, NotRequired, TypedDict
 
 import requests
 
 from mediaman.services.arr._transport import ArrError, SearchUnanswered
 from mediaman.services.arr._types import (
+    ArrQueueItem,
     ArrSeason,
     ArrSeasonStatistics,
     RadarrMovie,
@@ -403,6 +404,21 @@ def _queue_progress(
     return progress, held
 
 
+def _index_and_queue(
+    client: ArrClient, *, items_getter: str, cache_name: str
+) -> tuple[dict[int, RadarrMovie] | dict[int, SonarrSeries], list[ArrQueueItem]]:
+    """The library index and the queue, read together. The queue read ends before this returns,
+    even when the library read fails: left running it would read on after its caller has gone."""
+    queue_read = _QUEUE_READS.submit(client.get_queue)
+    try:
+        index = _build_arr_index(client, items_getter=items_getter, cache_name=cache_name)
+    except BaseException:
+        if not queue_read.cancel():
+            wait([queue_read])
+        raise
+    return index, queue_read.result()
+
+
 def build_radarr_cache(client: ArrClient | None) -> RadarrCaches:
     """Build the per-request Radarr cache fragment. Returns a partial
     ``ArrCaches`` containing only the Radarr keys; combine with
@@ -422,13 +438,9 @@ def build_radarr_cache(client: ArrClient | None) -> RadarrCaches:
             "radarr_queue_tmdb_ids": set(),
             "radarr_queue_progress": {},
         }
-    queue_read = _QUEUE_READS.submit(client.get_queue)
-    movies = _build_arr_index(
-        client,
-        items_getter="get_movies",
-        cache_name="build_radarr_cache",
+    movies, queue = _index_and_queue(
+        client, items_getter="get_movies", cache_name="build_radarr_cache"
     )
-    queue = queue_read.result()
     progress, held = _queue_progress(queue, "movie")
     return {
         "radarr_movies": movies,  # type: ignore[typeddict-item]
@@ -452,13 +464,9 @@ def build_sonarr_cache(client: ArrClient | None) -> SonarrCaches:
             "sonarr_queue_tmdb_ids": set(),
             "sonarr_queue_progress": {},
         }
-    queue_read = _QUEUE_READS.submit(client.get_queue)
-    series = _build_arr_index(
-        client,
-        items_getter="get_series",
-        cache_name="build_sonarr_cache",
+    series, queue = _index_and_queue(
+        client, items_getter="get_series", cache_name="build_sonarr_cache"
     )
-    queue = queue_read.result()
     progress, held = _queue_progress(queue, "series")
     return {
         "sonarr_series": series,  # type: ignore[typeddict-item]

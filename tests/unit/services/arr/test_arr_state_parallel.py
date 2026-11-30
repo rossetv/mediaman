@@ -147,3 +147,27 @@ def test_many_searches_at_once_all_get_their_download_states(monkeypatch):
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
     assert all(r[0]["download_state"] == "in_library" for r in results)
+
+
+@pytest.mark.parametrize(
+    ("build_cache", "library"),
+    [(state.build_radarr_cache, "get_movies"), (state.build_sonarr_cache, "get_series")],
+)
+def test_a_failed_library_read_leaves_no_queue_read_running(build_cache, library):
+    """The queue read must end with the call: one left running reads on after its caller is gone."""
+    started, finished = threading.Event(), threading.Event()
+
+    def queue():
+        started.set()
+        time.sleep(0.05)
+        finished.set()
+        return []
+
+    def down():
+        started.wait(5)
+        raise SafeHTTPError(status_code=500, body_snippet="", url="https://arr.invalid")
+
+    with pytest.raises(SafeHTTPError):
+        build_cache(SimpleNamespace(**{library: down}, get_queue=queue))
+
+    assert finished.is_set()
