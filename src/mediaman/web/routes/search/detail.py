@@ -231,7 +231,9 @@ def api_detail(
         with watch_catalog.gate.asking(client.token):
             raw_data = client.details(media_type, tmdb_id)
     except watch_catalog.TmdbBusy:
-        return respond_err("too_many_requests", status=429)
+        return respond_err(
+            "too_many_requests", status=429, message="TMDB is busy. Try again in a minute."
+        )
     except watch_catalog.TmdbUnavailable:
         raw_data = None
     if raw_data is None:
