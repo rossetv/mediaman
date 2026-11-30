@@ -73,9 +73,11 @@ def test_a_newsletter_pick_whose_download_will_not_import_says_it_needs_attentio
     context = _full_context()
     card = context["this_week_items"][0] | items[0]
     html = env.get_template("newsletter.html").render(**(context | {"this_week_items": [card]}))
-    (colour,) = re.findall(r'bgcolor="(#[0-9a-f]{6})"[^>]*>Needs attention<', html)
+    dot = r"background:(#[0-9a-f]{6})[^>]*></span>"
+    (colour,) = re.findall(dot + "Needs attention<", html)
     on_its_way = env.get_template("newsletter.html").render(
         **(context | {"this_week_items": [card | {"download_state": "queued"}]})
     )
-    assert colour not in re.findall(r'bgcolor="(#[0-9a-f]{6})"[^>]*>On its way<', on_its_way)
+    (queued,) = re.findall(dot + "On its way<", on_its_way)
+    assert colour != queued
     assert 'href="https://example/d/x"' not in html
