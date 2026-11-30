@@ -209,7 +209,12 @@ async function open(world, { player = false, playOn = true, sdk = 'good', chrome
     setTimeout: (fn, ms) => own(clock.setTimeout(fn, ms)), setInterval: (fn, ms) => own(clock.setInterval(fn, ms)), clearTimeout: clock.clear, clearInterval: clock.clear,
     addEventListener: (type, fn) => { page.listeners[type] = fn; },
     DOMParser: class { parseFromString(html) { const at = JSON.parse(html); return { getElementById: () => at && { getAttribute: (n) => (n in at ? at[n] : null) } }; } },
-    fetch: (url) => { page.fetched.push(url); const at = (page.pages || {})[url]; return Promise.resolve({ ok: !!at, redirected: false, text: () => Promise.resolve(JSON.stringify(at || null)) }); },
+    fetch: (url) => {
+      page.fetched.push(url);
+      const at = (page.pages || {})[url];
+      const answer = { ok: !!at, redirected: false, text: () => Promise.resolve(JSON.stringify(at || null)) };
+      return page.pageWait ? page.pageWait.then(() => answer) : Promise.resolve(answer);
+    },
     MM: { api: { post: (url, body, opts) => {
       page.posts.push([url, body]);
       if (page.hangs === url) return new Promise((_, reject) => { opts.signal.addEventListener('abort', () => reject(new Error('aborted'))); });
@@ -264,7 +269,7 @@ async function casting(w, more) {
   page.take = () => page.events.splice(0);
   return page;
 }
-const places = (page) => page.posts.map(([url, body]) => [url.replace('/api/watch/', ''), body.position_s, body.played_s]);
+const places = (page) => page.posts.map(([url, body = {}]) => [url.replace('/api/watch/', ''), body.position_s, body.played_s]);
 const refused = (promise) => promise.then(() => 'taken', (err) => ({ code: err.code, says: !!err.say }));
 
 const scenarios = {
@@ -1339,6 +1344,31 @@ const scenarios = {
       const at = [said, page.sender.now()];
       await w.clock.advance(10000);
       out[how] = { at, said, ended: w.tv.ended, over: page.sender.over() };
+    }
+    return out;
+  },
+  // The next episode's stream is asked for while its page is still on its way, and one opened
+  // for a page that never comes is stopped.
+  async slowPage() {
+    const out = {};
+    for (const comes of [true, false]) {
+      const w = world();
+      const page = await casting(w);
+      page.play.keep({ quality: 'best', next: { rating_key: '102', label: 'S1 · E5' } });
+      page.play.leave();
+      await w.clock.advance(10000);
+      page.replies['/api/cast/stream'] = () => Promise.resolve({ stream_id: 'st2', url: '/api/cast/ticket2/index.m3u8', duration_s: 2000, markers: [], chapters: [] });
+      page.pages = comes ? { '/watch/play/102': { 'data-item': JSON.stringify({ rating_key: '102', title: 'Glass Orchard', subtitle: 'S1 · E5' }), 'data-start-s': '0' } } : {};
+      let arrive;
+      page.pageWait = new Promise((resolve) => { arrive = resolve; });
+      page.posts.length = 0;
+      const going = refused(page.sender.start({ next: true }));
+      await settle();
+      const asked = page.posts.map(([url]) => url);
+      arrive();
+      await settle();
+      if (w.tv.media[1]) w.tv.media[1].say('PLAYING');
+      out[comes ? 'comes' : 'never'] = { asked, answer: await going, stopped: page.posts.filter(([url]) => url.endsWith('/st2/stop')).length };
     }
     return out;
   },

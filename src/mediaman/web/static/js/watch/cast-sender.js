@@ -1177,15 +1177,19 @@
     if (step && asked.subtitle !== 'off') asked.subtitle = null;
     if (step) asked.audio = null;
     return swap(p, function (stale) {
+      /* The stream is asked for while the episode's page is read. */
       var page = step ? readPage(step.rating_key) : Promise.resolve(null);
-      return page.then(function (about) {
-        if (stale()) throw refusal('superseded');
+      var opened = openStream(step ? String(step.rating_key) : p.title.rating_key, asked.quality, asked.subtitle, asked.audio);
+      var taken = false;
+      return Promise.all([page, opened]).then(function (both) {
+        var about = both[0];
+        taken = true;
         if (about && typeof change.position_s === 'number') about.start_s = change.position_s;
         else if (about && change.previous) about.start_s = 0;
-        return openStream(about ? about.title.rating_key : p.title.rating_key, asked.quality, asked.subtitle, asked.audio).then(function (data) {
-          return put(p, stale, data, about, asked);
-        });
+        return put(p, stale, both[1], about, asked);
       }).catch(function (err) {
+        /* A stream opened for a page that never came plays nowhere. */
+        if (!taken) opened.then(function (data) { stopOnServer(data.stream_id); }, function () {});
         /* What was refused may have ended the stream that plays. */
         var old = !stale() && !step && bringBack(p, stale);
         return Promise.resolve(old).then(function () { throw err; });
