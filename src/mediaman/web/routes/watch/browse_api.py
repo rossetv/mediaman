@@ -74,6 +74,10 @@ _THUMB_CACHE = "private, max-age=86400"
 _THUMB_FRESH_S = 7 * 86400
 _THUMB_STALE_S = 30 * 86400
 _THUMB_OUTAGE_HOLD_S = 10.0
+# A show page asks a whole season's stills at once; Plex times out reading them all together,
+# so the misses queue for a few reads at a time.
+_PLEX_READS = threading.BoundedSemaphore(4)
+_PLEX_READ_WAIT_S = 20.0
 
 # The timed keeps, under the same labels the newsletter keep uses; forever is an admin's.
 _FOREVER = "forever"
@@ -333,7 +337,8 @@ def thumb_response(request: Request, rating_key: str, username: str, width: int 
     Fetches from Plex count against *username*'s thumbnail limit. The picture carries an ETag,
     and a browser that sends it back is answered 304. While Plex cannot be reached the answer
     is a 503 to ask again shortly, held only for a few seconds, so an ask soon after it is
-    back is answered.
+    back is answered. A miss that waits too long for one of the few Plex reads allowed at once
+    is answered 503 the same way.
     """
     if not is_valid_key(rating_key):
         return Response(status_code=404)
@@ -345,11 +350,16 @@ def thumb_response(request: Request, rating_key: str, username: str, width: int 
         return Response(status_code=404)
 
     def fetch() -> disk_cache.Image:
-        item = plex.get_item(rating_key)
-        if not is_in_libraries(item, libraries) or not item.thumb:
-            raise PlexItemNotFound("Thumbnail not in the scanned libraries")
-        path = item.thumb if width is None else sized_image_path(item.thumb, width)
-        content, content_type = plex.fetch_image(path)
+        if not _PLEX_READS.acquire(timeout=_PLEX_READ_WAIT_S):
+            raise PlexUnavailable("Plex is busy with other thumbnails")
+        try:
+            item = plex.get_item(rating_key)
+            if not is_in_libraries(item, libraries) or not item.thumb:
+                raise PlexItemNotFound("Thumbnail not in the scanned libraries")
+            path = item.thumb if width is None else sized_image_path(item.thumb, width)
+            content, content_type = plex.fetch_image(path)
+        finally:
+            _PLEX_READS.release()
         return content, {
             "mime": content_type,
             "section": str(item.library_section_id),
