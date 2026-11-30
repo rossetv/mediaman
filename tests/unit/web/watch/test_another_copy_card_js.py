@@ -34,6 +34,12 @@ def test_a_press_is_the_whole_ask_and_the_steps_show_at_once() -> None:
     assert out["waiting"] == 1
 
 
+def test_the_wait_for_a_copy_names_dolby_vision_where_that_is_why_the_file_cannot_play() -> None:
+    out = _run("waitingWhy")
+    assert out["dolby"] == ["No copy without Dolby Vision is available yet. Nothing was removed."]
+    assert out["other"] == ["No copy that plays here is available yet. Nothing was removed."]
+
+
 def test_the_reason_the_player_gives_is_the_one_shown() -> None:
     assert _run("reasonOfThePlayer") == ["Its picture needs a screen this browser lacks."]
 

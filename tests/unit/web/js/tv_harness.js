@@ -1345,8 +1345,8 @@ const PLAYER = {
   async anotherCopyEnds(step) {
     const t = await inApp();
     const reason = step === 'not_in_arr' || step === 'retry' ? 'Radarr said so.' : null;
-    t.answers['app/another-copy/101'] = { ok: true, step, reason, tried: true };
-    await cannotPlay(t, 'unplayable');
+    t.answers['app/another-copy/101'] = { ok: true, step: step.replace('-dolby', ''), reason, tried: true };
+    await cannotPlay(t, step.endsWith('-dolby') ? 'unplayable_dolby_vision_5' : 'unplayable');
     const gets = () => t.paths('app/another-copy/101').length;
     const before = gets();
     await t.step(10000);

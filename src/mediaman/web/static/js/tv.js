@@ -1879,10 +1879,10 @@
   var COPY_FAILED = 'Couldn’t start it. Nothing changed. Try again in a moment.';
   var COPY_NOT_EITHER = 'The new copy didn&rsquo;t play here either.';
   var COPY_NOT_PLAYED = 'The original didn’t play here, and neither did a converted copy.';
-  /* What each end says: its title, line and note; `says` where the server's own words for it name
+  /* What each end says: its title, line, note and, for a file whose Dolby Vision is why it cannot play, its line; `says` where the server's own words for it name
      what went wrong, and are said in place of the line and the note. */
   var COPY_ENDS = {
-    waiting: ['No other copy yet', 'No copy that plays here is available yet. Nothing was removed.', 'mediaman checks again daily and swaps it in when one appears.'],
+    waiting: ['No other copy yet', 'No copy that plays here is available yet. Nothing was removed.', 'mediaman checks again daily and swaps it in when one appears.', '', 'No copy without Dolby Vision is available yet. Nothing was removed.'],
     retry: ['Couldn’t finish getting a copy', 'mediaman found a copy but couldn’t finish. The file you have is untouched.', 'mediaman tries again daily.', 'says'],
     limit: ['Swapped as often as allowed', 'This title has had its copy swapped as many times as mediaman allows. Nothing changed.'],
     not_in_arr: ['This can’t be swapped', 'Radarr or Sonarr doesn’t have this title, so mediaman has nowhere to get another copy from. Nothing changed.', '', 'says'],
@@ -2008,7 +2008,8 @@
     var end = COPY_ENDS[step];
     if (end) {
       var told = end[3] && data.reason ? esc(data.reason) : '';
-      return page(middle(end[0], told || end[1] + (end[2] ? '<div class="cn">' + end[2] + '</div>' : ''), [['Back', 's']]));
+      var line = end[4] && play.error === 'unplayable_dolby_vision_5' ? end[4] : end[1];
+      return page(middle(end[0], told || line + (end[2] ? '<div class="cn">' + end[2] + '</div>' : ''), [['Back', 's']]));
     }
     // Nothing is offered before the server has said whether the title can be swapped at all.
     if (!c.answered && !c.asked) return page(middle('One moment', 'Checking this title.', [['Back', 's']], SPIN));
