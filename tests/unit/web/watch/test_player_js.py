@@ -4167,4 +4167,3 @@ def test_a_title_radarr_and_sonarr_do_not_have_shows_that_in_place_of_the_swap(m
 
 def test_back_on_the_swap_card_leaves_the_player(markup):
     assert run(markup, "another_copy_back", saved=_SAVED)["href"] == "/watch/show/77"
-
