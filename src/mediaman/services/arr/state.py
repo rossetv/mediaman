@@ -26,7 +26,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from typing import TYPE_CHECKING, Any, Final, Literal, NotRequired, TypedDict
 
 import requests
@@ -482,9 +482,10 @@ def _start_cache[Cache](
     build_client: Callable[[sqlite3.Connection, str], ArrClient | None],
     conn: sqlite3.Connection,
     secret_key: str,
+    started: list[Future[Cache]],
 ) -> Callable[[], Cache]:
-    """Start reading one service's cache; the returned call waits for it. A failure is logged
-    and gives the cache of a service that is not set up."""
+    """Start reading one service's cache, adding the read to *started*; the returned call waits
+    for it. A failure is logged and gives the cache of a service that is not set up."""
     errors = (requests.RequestException, SafeHTTPError, ArrError, sqlite3.Error)
 
     def failed() -> Cache:
@@ -500,6 +501,7 @@ def _start_cache[Cache](
         read = _READS.submit(build_cache, build_client(conn, secret_key))
     except errors:
         return failed
+    started.append(read)
 
     def result() -> Cache:
         try:
@@ -534,9 +536,21 @@ def annotate_download_states(
     from mediaman.services.arr.build import build_radarr_from_db, build_sonarr_from_db
 
     # Each client is built here, on this thread's connection; the two services are read together.
-    radarr = _start_cache("Radarr", build_radarr_cache, build_radarr_from_db, conn, secret_key)
-    sonarr = _start_cache("Sonarr", build_sonarr_cache, build_sonarr_from_db, conn, secret_key)
-    radarr_cache, sonarr_cache = radarr(), sonarr()
+    started: list[Future[Any]] = []
+    try:
+        radarr = _start_cache(
+            "Radarr", build_radarr_cache, build_radarr_from_db, conn, secret_key, started
+        )
+        sonarr = _start_cache(
+            "Sonarr", build_sonarr_cache, build_sonarr_from_db, conn, secret_key, started
+        )
+        radarr_cache, sonarr_cache = radarr(), sonarr()
+    except BaseException:
+        # An error nothing here handles must not leave the other read running after the request.
+        for read in started:
+            read.cancel()
+        wait(started)
+        raise
 
     caches: ArrCaches = {**radarr_cache, **sonarr_cache}
     for r in results:
