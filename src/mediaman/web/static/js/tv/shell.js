@@ -68,8 +68,12 @@
   function fail() {
     broken = true;
     show(false);
-    // Keys now go to tv.js's screens alone, and still hold the reload off.
-    document.addEventListener('keydown', function () { stirredAt = Date.now(); }, true);
+    // Keys and a pointer now go to tv.js's screens alone, and still hold the reload off.
+    var stir = function () { stirredAt = Date.now(); };
+    document.addEventListener('keydown', stir, true);
+    document.addEventListener('mousemove', function (e) { if (window.MMTV.moved(e)) stir(); }, true);
+    document.addEventListener('wheel', stir, true);
+    document.addEventListener('mousewheel', stir, true);
   }
   /* The app is put away, and the page loads itself anew once nothing plays, no key has been pressed
      for a while and no phone is typing to it. A page that has done so twice lately stays as it is:
