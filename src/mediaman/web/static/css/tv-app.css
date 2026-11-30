@@ -207,17 +207,17 @@ html.tv-ptr .tva-bar.is-root .tva-back { opacity: 0; visibility: hidden; }
     linear-gradient(165deg, rgba(148, 80, 111, .3), rgba(148, 80, 111, .08) 75%);
   box-shadow: inset 0 0 0 1px rgba(148, 80, 111, .18); }
 /* The glyph stands above the title's name, which goes to the foot of the box. */
-.tvc-pic[data-tint].is-none:before, .tv-sc-pic[data-tint].is-none:before, .tvt-pic[data-tint].is-none:before, .tvh-blank:before { content: ''; position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+.tvc-pic[data-tint].is-none:before, .tv-sc-pic[data-tint].is-none:before, .tvt-pic[data-tint].is-none:before, .tvh-blank:before, .tvt-blank:before { content: ''; position: absolute; left: 0; top: 0; width: 100%; height: 100%;
   background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='rgba(255,255,255,.16)' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'><rect x='3' y='3' width='18' height='18' rx='2.5'/><path d='M7.5 3v18M16.5 3v18M3 7.5h4.5M3 12h18M3 16.5h4.5M16.5 7.5H21M16.5 16.5H21'/></svg>") 50% 32% / auto 24% no-repeat; }
-.tvc-pic[data-tv].is-none:before, .tv-sc-pic[data-tv].is-none:before, .tvt-pic[data-tv].is-none:before, .tvh-blank[data-tv]:before {
+.tvc-pic[data-tv].is-none:before, .tv-sc-pic[data-tv].is-none:before, .tvt-pic[data-tv].is-none:before, .tvh-blank[data-tv]:before, .tvt-blank[data-tv]:before {
   background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='rgba(255,255,255,.16)' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'><rect x='2.5' y='4' width='19' height='13' rx='2'/><path d='M8 20.5h8'/><path d='M10.2 7.9v5.2l4.3-2.6z' fill='rgba(255,255,255,.16)'/></svg>"); }
-.tvh-blank:before { background-position: 50% 50%; }
+.tvh-blank:before, .tvt-blank:before { background-position: 50% 50%; }
 .tvc-pic[data-tint].is-none .tvc-ph { top: auto; max-height: 100%; -webkit-box-sizing: border-box; box-sizing: border-box; }
 .tv-sc-pic[data-tint].is-none .tv-sc-alt { top: auto; bottom: 0; left: 0; right: 0; -webkit-transform: none; transform: none; max-height: 100%; padding: 28px 22px; -webkit-box-sizing: border-box; box-sizing: border-box; line-height: 1.25; word-wrap: break-word; }
 .tvt-pic[data-tint].is-none .tvt-ph { -webkit-box-align: end; -webkit-align-items: flex-end; align-items: flex-end; }
 /* A backdrop's edge is the screen's: only a card's box is edged in its tint. */
 .tvt-art[data-tint], .tvh-art[data-tint] { box-shadow: none; }
-.tvh-blank.is-none[data-tint] { box-shadow: 0 40px 90px -20px rgba(0, 0, 0, .75), inset 0 0 0 1px rgba(255, 255, 255, .08); }
+.tvh-blank.is-none[data-tint], .tvt-blank.is-none[data-tint] { box-shadow: 0 40px 90px -20px rgba(0, 0, 0, .75), inset 0 0 0 1px rgba(255, 255, 255, .08); }
 
 /* ── reduced motion: no growth and no slide, only fades of .15 s ── */
 
