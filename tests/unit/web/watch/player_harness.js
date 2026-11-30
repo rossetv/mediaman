@@ -375,11 +375,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
       if (held.keep && /\/keep$/.test(url)) return Promise.resolve(held.keep);
       if (elsewhere && /\/api\/(tvs|cast)\//.test(url)) return elsewhere.post(url, body, opts);
       if (/\/api\/watch\/another-copy\//.test(url)) {
-        const answer = () => {
-          const next = held.copies && held.copies.length ? held.copies.shift() : held.copy;
-          return next ? Promise.reject(next) : Promise.resolve({ asked: 1 });
-        };
-        return held.copyHold ? new Promise((r) => held.copyHold.push(r)).then(answer) : answer();
+        return held.copy ? Promise.reject(held.copy) : Promise.resolve(held.swapPress || { step: 'looking', reason: null, tried: true });
       }
       if (!/\/api\/watch\/stream$/.test(url)) return Promise.resolve({});
       call.open = true;
@@ -398,7 +394,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
         }).then(settled(resolve), settled(reject));
       });
     },
-    get: (url) => /\/api\/watch\/another-copy\//.test(url) ? Promise.resolve({ on_its_way: !!held.coming, tried: !!held.tried }) : (elsewhere && /\/api\/tvs/.test(url)) ? elsewhere.get(url) : (held.tracks && /\/api\/watch\/tracks\//.test(url)) ? Promise.resolve(held.tracks) : Promise.resolve({ ratings: { 'movie-501': { level: null, rateable: !held.unrateable }, 'show-77': { level: null, rateable: true } } }),
+    get: (url) => /\/api\/watch\/another-copy\//.test(url) ? Promise.resolve(held.swap || { step: null, reason: null, tried: false }) : (elsewhere && /\/api\/tvs/.test(url)) ? elsewhere.get(url) : (held.tracks && /\/api\/watch\/tracks\//.test(url)) ? Promise.resolve(held.tracks) : Promise.resolve({ ratings: { 'movie-501': { level: null, rateable: !held.unrateable }, 'show-77': { level: null, rateable: true } } }),
     put(url, body) {
       calls.push({ url: url, body: body });
       if (held.put === 'fails') return Promise.reject({ status: 502, error: 'unreachable' });
@@ -716,6 +712,26 @@ function loadError(details, code, body, headers) {
 /* The start requests, and the name this page gives itself in them. */
 function startCalls(p) { return p.calls.filter((c) => /\/api\/watch\/stream$/.test(c.url)); }
 function pageOf(p) { return startCalls(p)[0].body.page; }
+
+/* The card of another copy, as a person reads it. */
+function copyButtons(p) {
+  const card = p.q('[data-message]').querySelector('.copy-card');
+  return card ? card.querySelectorAll('button') : [];
+}
+function copyState(p) {
+  const msg = p.q('[data-message]');
+  const card = msg.querySelector('.copy-card');
+  if (gone(msg) || !card) return null;
+  const text = (sel) => card.querySelectorAll(sel).map((n) => n.textContent);
+  return {
+    title: text('.player-card-title')[0],
+    lines: text('.player-card-line'),
+    notes: text('.player-card-note'),
+    steps: card.querySelectorAll('.copy-step').map((li) => li.className.replace('copy-step is-', '')),
+    buttons: copyButtons(p).map((b) => b.textContent),
+    ownTitle: p.q('[data-message-text]').hidden,
+  };
+}
 
 function messageState(p) {
   if (gone(p.q('[data-message]'))) return null;
@@ -2098,106 +2114,54 @@ const scenarios = {
   },
 
   /* A start the server refuses, at a saved choice, with each error that says why. */
-  refused_unplayable: (p) => refusedStart(p, 422, 'unplayable'),
-  refused_unplayable_dolby_vision_5: (p) => refusedStart(p, 422, 'unplayable_dolby_vision_5'),
   refused_unreachable: (p) => refusedStart(p, 502, 'unreachable'),
 
-  /* A file whose Dolby Vision 5 picture cannot play here: another copy offered, asked about, and
-     what came of it; or one on its way already. */
+  /* A file that cannot play here: the card of another copy offers it, one press starts the swap with
+     nothing asked first, its steps follow the server, and Play starts the title again. */
   async another_copy(p) {
-    const coming = p.win.serverPlays;
-    p.held.coming = coming === 'coming';
-    p.held.tried = coming === 'tried';
-    const refused = await refusedStart(p, 422, 'unplayable_dolby_vision_5');
+    const refused = await refusedStart(p, 422, p.win.serverPlays || 'unplayable_dolby_vision_5');
     await settle();
-    const card = () => Object.assign(messageState(p), { note: (p.q('[data-message-line]').querySelector('.player-card-note') || { textContent: '' }).textContent,
-      full: p.q('[data-message-line]').classList.contains('player-card-line--full') });
-    const offered = card();
+    const offered = copyState(p);
+    const posts = () => p.calls.filter((c) => /another-copy/.test(c.url) && !c.get).length;
     const press = async (label) => {
-      click(p.q('[data-message-acts]').querySelectorAll('button').find((b) => b.textContent === label));
-      await settle();
-      return card();
-    };
-    if (coming === 'coming' || coming === 'tried') return { offered, asked: p.calls.filter((c) => /another-copy/.test(c.url)).length };
-    p.held.confirmAnswer = false;
-    await press('Get another copy');
-    const declined = p.calls.filter((c) => /another-copy/.test(c.url)).length;
-    p.held.confirmAnswer = true;
-    p.held.copy = { status: 502, error: 'removed_not_requested' };
-    const failed = await press('Get another copy');
-    p.held.copy = null;
-    const done = await press('Try again');
-    return { refused, offered, declined, failed, done, confirm: p.confirms[0], confirms: p.confirms.length, asked: p.calls.filter((c) => /another-copy/.test(c.url)).length };
-  },
-
-  /* The copy deleted but the new one not asked for, asked again: nothing to delete is said; a
-     copy found there meanwhile is asked about first. */
-  async another_copy_quiet(p) {
-    await refusedStart(p, 422, 'unplayable_dolby_vision_5');
-    await settle();
-    const press = async (label) => {
-      click(p.q('[data-message-acts]').querySelectorAll('button').find((b) => b.textContent === label));
+      click(copyButtons(p).find((b) => b.textContent === label));
       await settle();
     };
-    p.held.copy = { status: 502, error: 'removed_not_requested' };
     await press('Get another copy');
-    p.held.copy = null;
-    p.held.copies = [{ status: 409, error: 'ask_first' }];
-    await press('Try again');
-    return {
-      bodies: p.calls.filter((c) => /another-copy/.test(c.url)).map((c) => c.body || null),
-      confirms: p.confirms.length,
-      text: messageState(p).text,
-    };
+    const asked = { shown: copyState(p), posts: posts(), confirms: p.confirms.length };
+    p.held.swap = { step: 'downloading', reason: null, tried: true };
+    p.tick(3000);
+    await settle();
+    const downloading = copyState(p);
+    p.held.swap = { step: 'done', reason: null, tried: true };
+    p.tick(3000);
+    await settle();
+    const done = copyState(p);
+    const before = p.starts().length;
+    await press('Play');
+    p.tick(5000);
+    await settle();
+    return { refused, offered, asked, downloading, done, restarted: p.starts().length - before, after: copyState(p) };
   },
 
-  /* As another_copy_quiet, the copy found there not to be replaced: the button is itself again,
-     and said nothing of asking while the question was open. */
-  async another_copy_cancelled(p) {
+  /* A swap already under way is shown as it is, and nothing is asked for; one that has no copy to
+     get says so with only the way back. */
+  async another_copy_is(p) {
+    p.held.swap = p.win.serverPlays === 'not_in_arr'
+      ? { step: 'not_in_arr', reason: 'Radarr doesn’t have this film, so mediaman can’t get another copy. Nothing changed.', tried: false }
+      : { step: 'downloading', reason: null, tried: true };
     await refusedStart(p, 422, 'unplayable_dolby_vision_5');
     await settle();
-    const press = async (label) => {
-      click(p.q('[data-message-acts]').querySelectorAll('button').find((b) => b.textContent === label));
-      await settle();
-    };
-    p.held.copy = { status: 502, error: 'removed_not_requested' };
-    await press('Get another copy');
-    p.held.copy = null;
-    p.held.copies = [{ status: 409, error: 'ask_first' }];
-    p.held.confirmAnswer = false;
-    const during = [];
-    p.held.onConfirm = () => during.push(p.q('[data-message-acts]').querySelectorAll('button').map((b) => [b.textContent, b.disabled]));
-    await press('Try again');
-    return { during, after: p.q('[data-message-acts]').querySelectorAll('button').map((b) => [b.textContent, b.disabled]) };
+    return { shown: copyState(p), posts: p.calls.filter((c) => /another-copy/.test(c.url) && !c.get).length };
   },
 
-  /* What each answer that a retry cannot mend says. */
-  async another_copy_final(p) {
-    const error = p.win.serverPlays;
+  /* Back on the card leaves the page; a different message takes the card away. */
+  async another_copy_back(p) {
     await refusedStart(p, 422, 'unplayable_dolby_vision_5');
     await settle();
-    p.held.copy = { status: error === 'not_set_up' ? 503 : error === 'not_in_arr' ? 404 : 409, error: error };
-    click(p.q('[data-message-acts]').querySelectorAll('button').find((b) => b.textContent === 'Get another copy'));
+    click(copyButtons(p).find((b) => b.textContent === 'Back'));
     await settle();
-    return messageState(p);
-  },
-
-  /* Another copy pressed twice while the first is unanswered, and an answer that never came. */
-  async another_copy_held(p) {
-    await refusedStart(p, 422, 'unplayable_dolby_vision_5');
-    await settle();
-    const btn = () => p.q('[data-message-acts]').querySelectorAll('button')[0];
-    p.held.copyHold = [];
-    click(btn());
-    await settle();
-    const held = [btn().textContent, btn().disabled];
-    btn().disabled = false;
-    click(btn());
-    await settle();
-    p.held.copy = { status: 0, error: 'network_error' };
-    p.held.copyHold.splice(0).forEach((r) => r());
-    await settle();
-    return Object.assign(messageState(p), { held, asked: p.calls.filter((c) => /another-copy/.test(c.url)).length, toasts: p.toasts.length });
+    return { href: p.win.location.href };
   },
 
   /* The choice that Automatic already plays is made the person's. */
