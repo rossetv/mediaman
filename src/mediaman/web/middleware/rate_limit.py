@@ -53,6 +53,7 @@ from __future__ import annotations
 import functools
 import inspect
 import logging
+import math
 from collections.abc import Callable
 from typing import Any
 
@@ -78,6 +79,15 @@ logger = logging.getLogger(__name__)
 # wrapped function is also handler-dependent (JSONResponse, Response,
 # HTMLResponse, ...), so the outer return type stays ``Any`` for the
 # same reason.
+def _wait(seconds: int) -> str:
+    """How long *seconds* is, said as a person would: a minute at the least."""
+    minutes = math.ceil(seconds / 60)
+    if minutes < 60:
+        return "a minute" if minutes <= 1 else f"{minutes} minutes"
+    hours = math.ceil(minutes / 60)
+    return "an hour" if hours == 1 else f"{hours} hours"
+
+
 def rate_limit(
     limiter: RateLimiter,
     *,
@@ -126,14 +136,13 @@ def rate_limit(
             arguments = bound.arguments
 
             if key == "actor":
-                actor: str = arguments["admin"]
-                check_result = limiter.check(actor)
-                log_actor = _sanitise_log_field(actor)
+                limited: str = arguments["admin"]
+                log_actor = _sanitise_log_field(limited)
             else:
                 request_obj: Request = arguments["request"]
-                ip = get_client_ip(request_obj)
-                check_result = limiter.check(ip)
-                log_actor = ip
+                limited = get_client_ip(request_obj)
+                log_actor = limited
+            check_result = limiter.check(limited)
 
             if not check_result:
                 logger.warning(
@@ -144,7 +153,8 @@ def rate_limit(
                 return respond_err(
                     "too_many_requests",
                     status=429,
-                    message="Too many requests — slow down",
+                    message=f"That's a lot at once. Wait {_wait(limiter.retry_after(limited))}, "
+                    "then try again.",
                 )
 
             return fn(*args, **kwargs)
