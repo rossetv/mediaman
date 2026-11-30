@@ -58,7 +58,9 @@ def test_a_stream_that_fails_as_hls_plays_on_its_buffer_is_started_again_and_nev
     assert out["says"].startswith(said)
 
 
-def test_a_stream_that_never_comes_though_plex_started_it_each_time_ends_on_cant_play() -> None:
+def test_a_stream_that_never_comes_though_plex_started_it_each_time_says_it_stopped_coming() -> (
+    None
+):
     out = _run("hlsFails", "again")
     assert [ask["play_id"] for ask in out["asks"]] == ["p1", "p2"]
     # Plex answered every start: the TV is told the stream stopped coming, not that Plex was out of
