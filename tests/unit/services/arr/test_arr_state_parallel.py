@@ -171,3 +171,54 @@ def test_a_failed_library_read_leaves_no_queue_read_running(build_cache, library
         build_cache(SimpleNamespace(**{library: down}, get_queue=queue))
 
     assert finished.is_set()
+
+
+def test_an_unhandled_error_from_one_service_leaves_the_other_read_running_for_no_one(monkeypatch):
+    """A read left running would go on asking Sonarr after the request that wanted it is gone."""
+    monkeypatch.setattr(build, "build_radarr_from_db", lambda *_: object())
+    monkeypatch.setattr(build, "build_sonarr_from_db", lambda *_: object())
+    started, finished = threading.Event(), threading.Event()
+
+    def radarr(_client):
+        started.wait(5)
+        raise ValueError("not JSON")
+
+    def sonarr(_client):
+        started.set()
+        time.sleep(0.1)
+        finished.set()
+        return {}
+
+    monkeypatch.setattr(state, "build_radarr_cache", radarr)
+    monkeypatch.setattr(state, "build_sonarr_cache", sonarr)
+
+    with pytest.raises(ValueError):
+        state.annotate_download_states([], None, "k")
+
+    assert finished.is_set()
+
+
+def test_a_sonarr_client_that_cannot_be_built_leaves_the_radarr_read_running_for_no_one(
+    monkeypatch,
+):
+    started, finished = threading.Event(), threading.Event()
+    monkeypatch.setattr(build, "build_radarr_from_db", lambda *_: object())
+
+    def sonarr_client(*_):
+        started.wait(5)
+        raise ValueError("cannot decrypt")
+
+    monkeypatch.setattr(build, "build_sonarr_from_db", sonarr_client)
+
+    def radarr(_client):
+        started.set()
+        time.sleep(0.1)
+        finished.set()
+        return {}
+
+    monkeypatch.setattr(state, "build_radarr_cache", radarr)
+
+    with pytest.raises(ValueError):
+        state.annotate_download_states([], None, "k")
+
+    assert finished.is_set()
