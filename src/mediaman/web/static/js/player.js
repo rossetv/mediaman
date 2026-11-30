@@ -484,6 +484,7 @@
   var streamChoice;          // those of the stream now loading or playing
   var playing;               // the quality the server says that stream has
   var streamPlayed;
+  var measured;              // whether a segment of the stream now loading came, so hls.js has measured the line
   var originalPlayed;
   var swapNotice;            // toast to show once the stream that takes over plays
   var swapInfo = false;      // whether that toast only tells, where it is not an error
@@ -836,7 +837,8 @@
   function fallbackRow() {
     var converts = convertRows();
     var top = rowFor('auto');
-    var kbps = (hls && hls.bandwidthEstimate || 0) / 1000;
+    // Before a segment loads hls.js only reports its starting guess.
+    var kbps = (hls && measured && hls.bandwidthEstimate || 0) / 1000;
     if (!top || !kbps) return top;
     var fits = converts.filter(function (r) { return r.bitrate_kbps <= kbps * 0.8; })[0] || converts[converts.length - 1];
     return converts.indexOf(fits) > converts.indexOf(top) ? fits : top;
@@ -1775,6 +1777,7 @@
   function attach(playlist, pos) {
     destroyHls();
     playlistUrl = playlist;
+    measured = false;
     var h = new Hls({
       enableWorker: false,
       startPosition: pos,
@@ -1807,6 +1810,7 @@
     });
     h.on(Hls.Events.FRAG_LOADED, function () {
       if (h !== hls) return;
+      measured = true;
       failsInRow = 0;
       bytesAt = Date.now();
       taken();
