@@ -13,7 +13,7 @@
   var KEPT_PLACE = 'mm-tv-place';
   var KEPT_RESUME = 'mm-tv-resume';
   var KEPT_VERSION = 'mm-tv-version';  // of the scripts this page last loaded itself anew for
-  var KEPT_COUNTS = 'mm-tv-counts';    // set once this TV's count of decoded sound has been seen to rise
+  var KEPT_COUNTS = 'mm-tv-counts';    // set once this TV's count of decoded sound has been seen to rise on a surround play
   var KEPT_FAILED = 'mm-tv-failed';    // the sorts of original video that did not play here, as "sort@ms"
   var FAILED_KEPT_MS = 7 * 24 * 3600 * 1000;  // a TV's browser is updated, and may play it then
   var MAX_CODES = 12;        // shown by themselves, with no key pressed
@@ -977,12 +977,19 @@
   }
   /* A copy whose picture plays with none of its sound decoded: its Dolby sound is not played here,
      so this play, and the next ones for a while, are asked for with stereo. Browsers with no count of
-     it are left as they are, as are TVs whose count has not been seen to rise: sound they decode in
-     hardware or hand to a soundbar may not be counted. */
+     it are left as they are, as are TVs whose count has not been seen to rise on surround sound: a
+     TV that counts stereo but hands Dolby to a soundbar may not count it. */
   var SURROUND = 'surround';
+  function surroundPlay() {
+    var list = play.audio_tracks || [];
+    for (var i = 0; i < list.length; i++) {
+      if (play.audio !== undefined ? String(play.audio) === String(list[i].id) : list[i].selected) return list[i].channels > 2;
+    }
+    return false;
+  }
   function surroundFailed() {
     var decoded = video.webkitAudioDecodedByteCount;
-    if (decoded > 0 && !remembered(KEPT_COUNTS)) remember(KEPT_COUNTS, '1');
+    if (decoded > 0 && play && surroundPlay() && !remembered(KEPT_COUNTS)) remember(KEPT_COUNTS, '1');
     if (!remembered(KEPT_COUNTS)) return;
     if (!play || convertedOf === play.play_id || decoded !== 0 || counted - countedAtLoad < 5) return;
     var told = decodes();

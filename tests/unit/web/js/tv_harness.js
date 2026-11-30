@@ -5267,6 +5267,16 @@ scenarios.copies = async (name, arg, more) => ({
     await t.step(12000);
     return { first, after: asks(t).length, kept: t.store['mm-tv-failed'] || null, counts: t.store['mm-tv-counts'] || null, told: t.last('poll').body.decodes };
   },
+  // A count seen rising on a play of `channels` channels of sound: does this TV keep it as proven?
+  async counted(channels) {
+    const dolby = (type) => (/^audio\/mp4; codecs="(ec-3|ac-3)"$/.test(type) ? 'probably' : HEVC_TV(type));
+    const t = await copied({ audio_tracks: [{ id: '1', label: 'English', language: 'en', channels: Number(channels), selected: true }] }, {}, { can: dolby });
+    t.video.webkitAudioDecodedByteCount = 4096;
+    t.video.videoWidth = 1920;
+    t.video.fire('playing');
+    await t.step(12000);
+    return { counts: t.store['mm-tv-counts'] || null };
+  },
   // Segments come and nothing plays, as where the browser waits for a key: no fault of the sort.
   async buffered() {
     const t = await copied();
