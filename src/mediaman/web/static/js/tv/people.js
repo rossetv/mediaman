@@ -110,11 +110,12 @@
     node.setAttribute('aria-label', now ? 'Watching as ' + now.name + '. Switch person or settings' : 'Who is watching');
   }
 
-  /* Watch as `person`; `then` runs once the server has it, `after` whatever came of it. */
+  /* Watch as `person`; `then` runs once the server has it, `after` whatever came of it, told whether it went. */
   function choose(person, then, after) {
     TV.api.post('viewer', { user_id: person.id }, function (status, got) {
-      if (after) after();
-      if (status === 200 && got.people) {
+      var went = status === 200 && Boolean(got.people);
+      if (after) after(went);
+      if (went) {
         known = got;
         store(WHO, String(person.id));
         paintMe();
@@ -195,16 +196,51 @@
       if (TV.screen.top() === 'who') refreshWho(); else TV.screen.root('who', { cold: true });
       return;
     }
+    // Home asked for with nobody chosen would be refused: the one person is chosen first.
+    if (count === 1 && !seen.viewer) replace(home);
+    else home();
+  }
+  function home() {
     TV.screen.root('home');
     // The empty picker that waited for the poll left the focus in the top bar.
     TV.focus.settle(barItems());
-    if (count === 1 && !seen.viewer) TV.people.gone('no_viewer');
   }
   function barItems() {
     var bar = document.getElementById('tva-bar');
     var items = bar ? bar.querySelectorAll('[data-f]') : [], n = 0;
     for (var i = 0; i < items.length; i++) if (items[i].getAttribute('hidden') === null) n += 1;
     return n;
+  }
+
+  /* The chosen person is no longer one of this TV's: the picker again, or the one person left,
+     chosen. `orElse` draws what is to show where neither came of it. */
+  function replace(orElse) {
+    if (fixing) return;
+    fixing = true;
+    var was = watching;
+    me(function (got) {
+      if (!got) { fixing = false; if (orElse) orElse(); return; }
+      // Who left is told, and who watches now, where the TV moved on by itself.
+      var said = was ? '<b>' + TV.esc(was) + '</b> is no longer on this TV.' : '';
+      if (got.people.length === 1) {
+        var next = got.people[0];
+        choose(next, function () {
+          if (orElse) orElse(); else TV.screen.root('home');
+          if (said && next.name !== was) TV.toast(said + ' <b>' + TV.esc(next.name) + '</b> is watching now.', true);
+        }, function (went) {
+          fixing = false;
+          if (!went && orElse) orElse();
+        });
+        return;
+      }
+      fixing = false;
+      paintMe();
+      if (got.people.length > 1) {
+        if (TV.screen.top() === 'who') fillWho(whoEl, got.people);
+        else TV.screen.root('who', {});
+        if (said) TV.toast(said, true);
+      } else if (orElse) orElse();
+    });
   }
 
   /* ── the avatar menu ── */
@@ -312,31 +348,7 @@
       if (known) { openMenu(); return; }
       me(function () { openMenu(); });
     },
-    gone: function () {
-      if (fixing) return;
-      fixing = true;
-      var was = watching;
-      me(function (got) {
-        if (!got) { fixing = false; return; }
-        // Who left is told, and who watches now, where the TV moved on by itself.
-        var said = was ? '<b>' + TV.esc(was) + '</b> is no longer on this TV.' : '';
-        if (got.people.length === 1) {
-          var next = got.people[0];
-          choose(next, function () {
-            TV.screen.root('home');
-            if (said && next.name !== was) TV.toast(said + ' <b>' + TV.esc(next.name) + '</b> is watching now.', true);
-          }, function () { fixing = false; });
-          return;
-        }
-        fixing = false;
-        paintMe();
-        if (got.people.length > 1) {
-          if (TV.screen.top() === 'who') fillWho(whoEl, got.people);
-          else TV.screen.root('who', {});
-          if (said) TV.toast(said, true);
-        }
-      });
-    },
+    gone: function () { replace(null); },
     face: face,
     // `done` is given what is known at once, where anything is, then the server's answer.
     me: function (done) { if (known) done(known); me(done); },

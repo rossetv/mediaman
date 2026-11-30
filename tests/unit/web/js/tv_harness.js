@@ -3669,7 +3669,8 @@ const PEOPLE = {
   async one(chosen) {
     const t = peopleApp({ who: [AMY], viewer: chosen === 'chosen' ? AMY : null }).run();
     await t.step(50);
-    return { top: t.top(), log: t.log(), chose: (t.last('viewer') || {}).body || null, focused: t.focused() };
+    const asks = t.sent.map((c) => c.path).filter((p) => p === 'viewer' || p === 'app/home');
+    return { top: t.top(), log: t.log(), chose: (t.last('viewer') || {}).body || null, focused: t.focused(), asks };
   },
   // A reload within a minute opens where it was, with no question of who watches.
   async reload() {
