@@ -139,3 +139,10 @@ def test_a_result_with_no_poster_or_a_broken_one_shows_its_title_once_on_its_sta
     # Each card is readied to stand in in its title's tint, a show's with the show glyph.
     assert _run("noPicture") == [[True, True, False], [True, True, True], [False, True, False]]
     assert style(".tv-sc-pic.is-none ~ .tv-sc-t", "tv-search.css")["visibility"] == "hidden"
+
+
+def test_the_years_under_a_row_of_results_line_up_whatever_the_titles_length() -> None:
+    title = style(".tv-sc-t", "tv-search.css")
+    # Two lines' room for every title, one line long, two or hidden on a stand-in.
+    lines = float(title["line-height"]) * float(title["font-size"].removesuffix("px"))
+    assert title["height"] == f"{2 * lines:g}px"
