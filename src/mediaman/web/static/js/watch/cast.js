@@ -207,6 +207,7 @@
       b.title = t.title;
       b.setAttribute('aria-label', t.title);
       var src = core.safePath(t.poster_url);
+      core.standIn(b, t, src);
       if (src) {
         var img = el('img');
         img.alt = '';
