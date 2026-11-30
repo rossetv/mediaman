@@ -314,6 +314,7 @@
     var place = refresh ? TV.focus.place() : -1;
     s.data = d;
     s.seasons = {};
+    s.ahead = {};
     s.leaving = d.kind === 'show' ? (d.leaving_seasons || []).slice() : d.leaving ? [d.leaving] : [];
     s.go = playOf(d);
     s.next = d.kind === 'show' && s.go ? s.go.key : null;
@@ -508,7 +509,11 @@
         clearTimeout(s.rest);
         // A pointer paging the tabs, or resting on one, picks no season: a click or OK does.
         if (how === 'pointer') return;
-        s.rest = setTimeout(TV.safe(function () { choose(s, shown[at]); }), REST_MS);
+        s.rest = setTimeout(TV.safe(function () {
+          choose(s, shown[at]);
+          askAhead(s, shown[at - 1]);
+          askAhead(s, shown[at + 1]);
+        }), REST_MS);
       },
     });
     s.tabs = tabs;
@@ -574,6 +579,24 @@
         function () { askSeason(s, season); });
       TV.focus.row(retry.parentNode, { onFocus: function (item, at, how) { if (how !== 'pointer') s.page.reach(s.eps.section); } });
       if (back) TV.focus.to(retry);
+    });
+  }
+
+  /* A season beside the one rested on, asked for before the focus comes to it; a failure leaves
+     it to be asked again then. */
+  function askAhead(s, season) {
+    if (!season || season.in_library === false || s.seasons[season.number] || s.ahead[season.number]) return;
+    var asked = s.ahead;
+    asked[season.number] = true;
+    TV.api.get('app/title/' + encodeURIComponent(s.args.ref) + '/season/' + season.number, function (status, got) {
+      if (s.gone || s.ahead !== asked || s.seasons[season.number]) return;
+      if (status !== 200 || got.ok === false) {
+        asked[season.number] = false;
+        return;
+      }
+      s.seasons[season.number] = got.episodes || [];
+      // Rested on while it was asked for: it stands in for the ask still out.
+      if (s.season === season.number) episodes(s, s.seasons[season.number]);
     });
   }
 

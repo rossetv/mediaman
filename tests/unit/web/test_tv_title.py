@@ -356,6 +356,18 @@ def test_a_keep_answered_after_the_focus_moved_off_it_leaves_the_focus_where_it_
     assert stayed["after"] == {"text": "Undo keep season 1", "shown": True}
 
 
+def test_the_seasons_beside_the_one_rested_on_are_asked_ahead_and_drawn_at_once() -> None:
+    out = _title("seasonAhead")
+    # [season 2, season 3] asked so far.
+    assert (out["opened"], out["rested"], out["passing"]) == ([0, 0], [1, 0], [1, 0])
+    assert out["moved"] == {
+        "asked": [1, 1],
+        "eps": ["Episode 1", "Episode 2"],
+        "on": "Season 2",
+    }
+    assert out["errors"] == []
+
+
 def test_a_season_that_fails_to_load_offers_try_again_and_the_focus_stays_on_screen() -> None:
     out = _title("seasonFails")
     assert out["failed"]["said"].startswith("This season could not be loaded.")
