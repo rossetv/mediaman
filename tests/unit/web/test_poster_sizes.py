@@ -343,6 +343,31 @@ class TestArrFallbackWidths:
         _refreshed()
         assert _get(client, "&w=100").content == b"plex"
 
+    def test_a_poster_from_elsewhere_got_while_plex_was_down_is_kept_by_the_browser_minutes(
+        self, client, plex, arr_poster
+    ):
+        arr_poster[0] = "https://m.media-amazon.com/images/abc.jpg"
+        plex.fails, plex.down = False, True
+
+        answers = [_get(client, "&w=100"), _get(client, "&w=300")]
+
+        assert [r.headers["cache-control"] for r in answers] == ["public, max-age=300"] * 2
+
+    def test_plex_s_poster_once_back_replaces_the_outage_one_at_every_width(
+        self, client, plex, arr_poster, tmp_path
+    ):
+        arr_poster[0] = "https://m.media-amazon.com/images/abc.jpg"
+        plex.fails, plex.down, plex.body = False, True, b"elsewhere"
+        _get(client, "&w=100")
+        _later(_cache_file(tmp_path, "12345:original"), 10 * 60)
+        plex.down, plex.body = False, b"plex"
+        _get(client, "&w=100")
+        _refreshed()
+
+        r = _get(client, "&w=300")
+
+        assert (r.content, r.headers["cache-control"]) == (b"plex", "public, max-age=604800")
+
     def test_a_poster_from_elsewhere_got_while_plex_was_down_is_not_fetched_again_at_once(
         self, client, plex, arr_poster
     ):
@@ -373,6 +398,14 @@ class TestArrFallbackWidths:
 
 
 class TestCacheAge:
+    def test_an_old_poster_due_for_refresh_is_kept_by_the_browser_minutes(
+        self, client, plex, tmp_path
+    ):
+        _get(client)
+        _age(_cache_file(tmp_path, "12345"), 31)
+
+        assert _get(client).headers["cache-control"] == "public, max-age=300"
+
     def test_a_poster_cached_over_a_month_ago_is_fetched_again(self, client, plex, tmp_path):
         plex.body = b"old"
         _get(client)
