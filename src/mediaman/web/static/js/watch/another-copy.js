@@ -6,9 +6,11 @@
  *                                  swap's steps, which it follows by asking the server until it ends
  *                                  or the card is closed; and what the end came to. Returns {close()}.
  *                                  o: key, reason (else the server's), onBack(), onPlay() (the new copy
- *                                  is in: start it again), bare (the host is a card already)
+ *                                  is in: start it again), bare (the host is a card already), failed
+ *                                  (the card is here because a play failed: a swap that is done already
+ *                                  is the last copy, which did not play either, and is offered again)
  *   MM.anotherCopy.follow(key, on, o)  the same with no card: on(said) is called as the swap changes,
- *                                  said being say()'s; o.reason as above. Returns {press(), close()}
+ *                                  said being say()'s; o.reason and o.failed as above. Returns {press(), close()}
  *   MM.anotherCopy.say(data, why)  what is said of the server's answer: {name, kind, title, line, note},
  *                                  and `at`, `done`, `label`, as the kind has them
  *
@@ -23,6 +25,8 @@
   /* ---- the swap, followed ---- */
 
   var POLL_MS = 3000;
+  // A download takes minutes to hours, and nothing changes in it that a person waits on by the second.
+  var DOWNLOAD_POLL_MS = 30000;
   var UNDER_WAY = { looking: 0, downloading: 1, replacing: 2 };
   var STEPS = ['Looking for a copy that plays', 'Downloading it', 'Replacing the old copy'];
   var LEAVE = 'You can leave this page — the copy keeps coming.';
@@ -37,6 +41,7 @@
     limit: { title: 'Swapped as often as allowed', line: 'This title has had its copy swapped as many times as mediaman allows. Nothing changed.' },
     not_in_arr: { title: 'This can’t be swapped', line: 'Radarr or Sonarr doesn’t have this title, so mediaman has nowhere to get another copy from. Nothing changed.', says: true },
   };
+  var NOT_EITHER = 'The new copy didn’t play here either.';
   var START_FAILED = 'Couldn’t start it. Nothing changed. Try again in a moment.';
 
   /* What is said of the server's answer *data*, whatever draws it: {name, kind, title, line,
@@ -56,12 +61,13 @@
       var told = e.says && data.reason;
       return { name: s, kind: 'end', title: e.title, line: told || e.line, note: told ? '' : e.note || '' };
     }
-    return { name: 'offer', kind: 'offer', title: OFFER_TITLE, line: why || (data && data.reason) || UNPLAYABLE, note: OFFER_NOTE, label: data && data.tried ? 'Try again' : 'Get another copy' };
+    return { name: 'offer', kind: 'offer', title: OFFER_TITLE, line: data && data.again ? NOT_EITHER : why || (data && data.reason) || UNPLAYABLE, note: OFFER_NOTE, label: data && data.tried ? 'Try again' : 'Get another copy' };
   }
 
   /* Asks the server where the swap of *key* is, as often as the swap goes on, and calls *on*(what
      is said of it, as say() gives it, and `error` where a press did not start it) as it changes.
-     *o.reason* is why the file cannot play, in place of the server's. Returns {press(), close()}:
+     *o.reason* is why the file cannot play, in place of the server's; *o.failed* that a play has
+     failed, so that a swap done before the first answer is the copy that did not play. Returns {press(), close()}:
      the press starts the swap; a swap goes on without a closed follower. */
   function follow(key, on, o) {
     o = o || {};
@@ -69,6 +75,16 @@
     var showing = null;
     var timer = null, polling = false, closed = false, ended = false;
     var asked = false, lostPost = false;
+    // The server keeps a swap as done for ever: at a failed play, the first answer's done is old news.
+    var heard = false, old = false, oldAtPress = false, posting = false, presses = 0;
+
+    /* *quiet*: asked for before a press had its answer, so that a done it finds is still the old one. */
+    function hear(data, quiet) {
+      if (!data) return data;
+      if (!heard) { heard = true; old = Boolean(o.failed) && data.step === 'done'; }
+      else if (data.step && data.step !== 'done') old = false;
+      return data.step === 'done' && (old || quiet && oldAtPress) ? { step: null, reason: data.reason, again: true } : data;
+    }
 
     function emit(data, error) {
       if (closed) return;
@@ -87,7 +103,8 @@
       document.removeEventListener('visibilitychange', onVisible);
     }
 
-    function apply(data) {
+    /* *quiet*: the answer was asked for before a press, or while one is on its way, and may not know of it. */
+    function apply(data, quiet) {
       var s = data && data.step;
       if (UNDER_WAY[s] !== undefined || s === 'done' || ENDS[s]) {
         if (s === 'done' || ENDS[s]) stop();
@@ -99,6 +116,10 @@
         lostPost = false;
         showing = null;
         emit(data, START_FAILED);
+      } else if (!quiet && showing !== 'offer') {
+        // Nothing is under way after all: no step is left standing where the offer is the way on.
+        showing = null;
+        emit(data);
       }
     }
 
@@ -106,11 +127,13 @@
       timer = null;
       if (closed || ended || polling) return;
       polling = true;
+      var press0 = presses, early = posting;
       var got = function (data) {
         polling = false;
-        if (closed) return;
+        if (closed || ended) return;
         // An answer that could not be read leaves the card as it is; the next one is asked for.
-        if (data) apply(data); else if (!showing) emit(null);
+        var quiet = early || press0 !== presses || posting;
+        if (data) apply(hear(data, quiet), quiet); else if (!showing) emit(null);
         schedule();
       };
       MM.api.get(url).then(got, function () { got(null); });
@@ -119,7 +142,7 @@
     function schedule() {
       // Nothing is under way while the offer shows: the press is what starts it.
       if (closed || ended || timer || polling || document.hidden || showing === 'offer') return;
-      timer = setTimeout(poll, POLL_MS);
+      timer = setTimeout(poll, showing === 'run-downloading' ? DOWNLOAD_POLL_MS : POLL_MS);
     }
 
     function onVisible() {
@@ -134,10 +157,16 @@
       lostPost = false;
       showing = null;
       apply({ step: 'looking' });
+      posting = true;
+      presses++;
+      oldAtPress = old;
       MM.api.post(url).then(function (data) {
+        posting = false;
         // The press's own answer may be an end already: no wait for the next ask to say so.
-        if (!closed && data && data.step) apply(data);
+        heard = true;
+        if (!closed && data && data.step) apply(hear(data));
       }, function (err) {
+        posting = false;
         if (closed) return;
         // No answer, or a server's trouble: the swap may be under way, and the server says so.
         if (!err || err.name === 'AbortError' || !(err.status >= 400 && err.status < 500)) { lostPost = true; return; }
@@ -242,7 +271,7 @@
       if (card) { card.remove(); card = null; }
     }
 
-    ctl = follow(o.key, draw, { reason: o.reason });
+    ctl = follow(o.key, draw, { reason: o.reason, failed: o.failed });
     return { close: close };
   }
 

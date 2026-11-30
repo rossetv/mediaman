@@ -249,7 +249,7 @@
       }
       say.name = v.name;
       draw();
-    }, { reason: why });
+    }, { reason: why, failed: true });
     s.another = function () { follower.press(); };
     return s;
   }

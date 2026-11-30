@@ -45,6 +45,11 @@ def test_enter_in_the_name_field_names_the_tv_and_plays_on_it() -> None:
     ]
 
 
+def test_a_refusal_of_a_title_whose_swap_is_done_offers_another_copy_not_the_old_one() -> None:
+    out = _run("swapAgain")
+    assert out["said"]["buttons"] == ["Get another copy"] and out["posts"] == 0
+
+
 def test_a_way_with_no_player_asks_for_its_stream_while_the_titles_page_is_read() -> None:
     out = _run("alone")
     assert out["comes"] == {"asked": ["/api/cast/stream"], "stopped": 0}

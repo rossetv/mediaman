@@ -127,3 +127,35 @@ def test_a_host_that_is_a_card_already_is_drawn_into_without_a_card_of_its_own()
 
 def test_following_with_no_card_says_each_change_of_the_swap_once() -> None:
     assert _run("follows") == ["offer", "run-looking", "done"]
+
+
+def test_a_failed_play_finding_the_swap_done_offers_another_copy_and_a_later_done_is_new() -> None:
+    out = _run("failedAfterDone")
+    assert out["offered"]["lines"] == ["The new copy didn’t play here either."]
+    assert out["offered"]["buttons"] == ["Get another copy", "Back"]
+    assert out["waitingOffered"] == 0
+    # The press shows the steps, and the done the server still holds is not the new swap's end.
+    assert out["posts"] == 1 and out["pressed"] == "Getting another copy"
+    assert _modes(out["replacing"]) == ["done", "done", "now"]
+    assert out["ready"]["title"] == "Another copy is ready"
+    assert out["ready"]["buttons"] == ["Play", "Back"]
+
+
+def test_a_done_swap_is_the_ready_card_where_no_play_has_failed() -> None:
+    assert _run("doneNotFailed")["title"] == "Another copy is ready"
+
+
+def test_the_second_press_at_the_limit_is_said_to_be_the_limit() -> None:
+    out = _run("failedAtTheLimit")
+    assert out["title"] == "Swapped as often as allowed" and out["buttons"] == ["Back"]
+
+
+def test_a_download_is_asked_about_every_thirty_seconds_and_the_rest_every_three() -> None:
+    assert _run("cadence") == {"looking": 3000, "downloading": 30000, "replacing": 3000}
+
+
+def test_a_step_the_server_no_longer_has_is_not_left_standing() -> None:
+    out = _run("stepGoneAway")
+    assert out["before"] == "Getting another copy"
+    assert out["shown"]["title"] == "This file can’t play here"
+    assert out["shown"]["buttons"] == ["Get another copy", "Back"] and out["waiting"] == 0

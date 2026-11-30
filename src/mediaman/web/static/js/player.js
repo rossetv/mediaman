@@ -1154,6 +1154,7 @@
       key: item.rating_key,
       reason: reason,
       bare: true,
+      failed: true,
       onBack: goBack,
       onPlay: function () { copyCard = null; again(); },
     });

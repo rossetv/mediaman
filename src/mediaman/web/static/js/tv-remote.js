@@ -701,7 +701,7 @@
   function startSwap(key, code, aside, on) {
     closeSwap();
     var s = swap = { key: key, said: null, aside: aside, reason: FAILED[code] || FAILED.unplayable };
-    s.ctl = MM.anotherCopy.follow(key, function (v) { if (swap === s) on(s, v); }, { reason: s.reason });
+    s.ctl = MM.anotherCopy.follow(key, function (v) { if (swap === s) on(s, v); }, { reason: s.reason, failed: true });
     return s;
   }
   function titleOf(p) { return p ? (episode(p) ? p.title + ' ' + code(p) : p.title) : ''; }

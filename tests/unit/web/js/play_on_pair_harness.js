@@ -108,6 +108,20 @@ const scenarios = {
     out.posts = calls.filter((c) => c[0] === 'POST' && c[1].startsWith('/api/watch/another-copy/')).map((c) => c[1]);
     return out;
   },
+  // A refusal of a title whose swap is done already offers another copy; it is not the new one.
+  async swapAgain() {
+    const { $, doc, calls } = await paired((method, url) => {
+      if (url === '/api/tvs/7/play' && method === 'POST') return { refuse: { status: 422, error: 'unplayable_dolby_vision_5' } };
+      if (url.startsWith('/api/watch/another-copy/')) return { step: 'done', reason: null, tried: true };
+      return null;
+    });
+    const name = $('[data-key="name"]');
+    name.value = 'Den';
+    name.listeners.input.forEach((fn) => fn({ target: name }));
+    (name.listeners.keydown || []).forEach((fn) => fn({ key: 'Enter', target: name, preventDefault() {}, stopPropagation() {} }));
+    await settle();
+    return { said: said($), posts: calls.filter((c) => c[0] === 'POST' && c[1].startsWith('/api/watch/another-copy/')).length };
+  },
   // A way started where no player is asks for its stream while the title's page is read, and
   // the stream of a page that never comes is stopped.
   async alone() {

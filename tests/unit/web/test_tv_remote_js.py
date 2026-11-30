@@ -1355,6 +1355,12 @@ def test_a_file_the_tv_cannot_play_offers_the_swap_with_one_press_and_follows_it
     assert out["sent"] == [{"kind": "again", "play_id": "p1"}]
 
 
+def test_a_file_the_tv_cannot_play_whose_swap_is_done_offers_another_copy_not_the_old_one() -> None:
+    out = _run("anotherCopyAgain")
+    assert out["labels"] == ["Get another copy", "Watch here"]
+    assert "didn’t play here either" in out["line"]
+
+
 def test_each_end_of_the_swap_is_said_on_the_card_with_only_the_way_to_watch_here() -> None:
     out = _run("anotherCopyEnds")
     assert [step for step, v in out.items() if "Getting another copy" in v["title"]] == [
