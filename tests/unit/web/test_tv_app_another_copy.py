@@ -11,6 +11,7 @@ import pytest
 from mediaman.services.infra import SafeHTTPError
 from mediaman.services.media_meta.plex_watch import PlexWatch
 from mediaman.services.rate_limit import RateLimiter
+from mediaman.web.auth import tv_viewer
 from mediaman.web.routes.search import download
 from mediaman.web.routes.watch import another_copy_api
 from tests.unit.web.test_tv import clock, lookups, person, plex  # noqa: F401
@@ -75,3 +76,40 @@ def test_a_tv_with_nobody_chosen_or_no_pairing_asks_for_nothing(tv, home, arr, c
     assert tv.post("app/another-copy/401", {}).status_code == 409
     assert tv.post("app/another-copy/401", {}, token="x" * 43).status_code == 404
     assert arr.done == []
+
+
+def _logged(conn):
+    rows = conn.execute(
+        "SELECT detail FROM audit_log WHERE action = 'sec:tv.app.another_copy' ORDER BY id"
+    ).fetchall()
+    return [row["detail"] for row in rows]
+
+
+def test_every_ask_from_the_tv_is_logged_with_what_came_of_it(tv, home, arr, conn):
+    def down(**ids):
+        raise SafeHTTPError(503, "down", "http://radarr.test/api/v3/release")
+
+    real = arr.find_releases
+    arr.find_releases = down
+    tv.post("app/another-copy/401", {})
+    arr.find_releases = real
+    tv.post("app/another-copy/401", {})
+
+    unreachable, asked = _logged(conn)
+    assert '"outcome":"unreachable"' in unreachable and "401" in unreachable
+    assert '"outcome":"asked"' in asked
+
+
+def test_a_tv_that_asks_too_often_is_held_back_before_anything_is_asked(
+    tv, home, arr, conn, monkeypatch
+):
+    monkeypatch.setattr(
+        tv_viewer, "REQUESTS", RateLimiter(max_attempts=1, window_seconds=60, key="actor")
+    )
+    assert tv.post("app/another-copy/401", {}).status_code == 200
+    arr.has_file = True
+
+    resp = tv.post("app/another-copy/401", {})
+
+    assert resp.status_code == 429 and resp.headers["Retry-After"]
+    assert arr.searched == [{"movieId": 55}]

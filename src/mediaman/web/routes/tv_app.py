@@ -556,6 +556,7 @@ def app_another_copy(
     if isinstance(viewer, Response):
         return viewer
     answer = get_another_copy(request, rating_key, body, username=viewer.username)
-    if answer.status_code == 200:
-        tv_viewer.audit(request, viewer, "another_copy", rating_key=rating_key)
+    error = _body(answer).get("error")
+    outcome = {200: "asked", 429: "rate_limited"}.get(answer.status_code, error or "refused")
+    tv_viewer.audit(request, viewer, "another_copy", rating_key=rating_key, outcome=outcome)
     return _relay(request, viewer, answer)
