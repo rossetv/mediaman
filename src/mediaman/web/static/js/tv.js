@@ -2574,6 +2574,8 @@
      fourth step, and 60 s from the eighth. `sum`: the run's steps so far, back less than none. */
   var STRIDE_MS = 700;       // a step this soon after the last, the same way, is the same run
   var strides = { what: '', n: 0, at: -Infinity, sum: 0 };
+  var ARROW_STEP_MS = 250;
+  var arrowedAt = -Infinity; // of the last step an arrow took
   function stride(what) {
     var at = now(), n = strides.what === what && at - strides.at < STRIDE_MS ? strides.n + 1 : 1;
     var step = n >= 8 ? 60 : n >= 4 ? 30 : 10;
@@ -2668,6 +2670,15 @@
     else if (isBack) used = back();
     // With the controls up, OK is for the button it is on.
     else if (key === 13 && shown === 'play' && hidden && keepMark()) used = true;
+    // With the controls away the arrows step back and on, as remotes with no keys for it need, until
+    // they are let go a moment; held, they step a few times a second.
+    else if ((key === 37 || key === 39) && shown === 'play' && (hidden || now() - arrowedAt < STRIDE_MS)) {
+      if (now() - arrowedAt >= ARROW_STEP_MS) {
+        arrowedAt = now();
+        act(key === 37 ? 'b' : 'f');
+      }
+      wake();
+    }
     else if (shown === 'play' && hidden && (key === 9 || (key >= 13 && key <= 40))) wake();
     else if (key === 37 || key === 39) {
       if (buttons.length) focus = Math.max(0, Math.min(buttons.length - 1, focus + (key === 39 ? 1 : -1)));
