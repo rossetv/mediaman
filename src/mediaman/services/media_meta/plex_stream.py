@@ -1484,6 +1484,13 @@ class StreamManager:
                 )
             )
 
+    def save_places(self) -> None:
+        """Save where TVs read to in the live streams no page saved since, as before the process
+        ends: a cast plays on past a restart, and its page may be asleep."""
+        with self._lock:
+            self._note_unsaved(self._streams.values())
+        self._save_places()
+
     def _save_places(self) -> None:
         """Save the places held by ``_note_unsaved``; the lock must not be held."""
         with self._lock:
