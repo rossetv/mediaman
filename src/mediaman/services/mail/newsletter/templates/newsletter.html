@@ -24,7 +24,7 @@
 <div class="t1" style="margin-top:10px;font-size:15px;font-weight:600;line-height:20px;color:#1d1d1f">{{ i.title }}</div>
 <div class="t2" style="margin-top:2px;line-height:18px;color:#5f5f66">{{ "Movie" if i.media_type=="movie" else "TV" }}{% if i.rating %} · ★ {{ i.rating }}{% endif %}</div>
 {% if i.reason %}<div class="t2" style="margin-top:6px;line-height:19px;color:#5f5f66">{{ i.reason }}</div>{% endif %}
-<div style="margin-top:12px">{% if i.download_state=="in_library" %}{{ state("In the library","okb","#e6f5ea","#1a7f37") }}{% elif i.download_state=="downloading" %}{{ state("Downloading","b-dl","#e3eefc","#0060c7") }}{% elif i.download_state=="queued" %}{{ state("On its way","b-wait","#fbf3d6","#6b5200") }}{% elif i.download_url %}{{ m.btn(i.download_url,"Download",0,true) }}{% endif %}</div>
+<div style="margin-top:12px">{% if i.download_state=="in_library" %}{{ state("In the library","okb","#e6f5ea","#1a7f37") }}{% elif i.download_state=="downloading" %}{{ state("Downloading","b-dl","#e3eefc","#0060c7") }}{% elif i.download_state=="queued" %}{{ state("On its way","b-wait","#fbf3d6","#6b5200") }}{% elif i.download_state=="needs_attention" %}{{ state("Needs attention","b-wait","#fbf3d6","#6b5200") }}{% elif i.download_url %}{{ m.btn(i.download_url,"Download",0,true) }}{% endif %}</div>
 </td>{% else %}<td class="gap" width="33.33%" style="font-size:0;line-height:0">&nbsp;</td>{% endif %}{% endfor %}</tr>{% endfor %}
 </tbody></table></td></tr>
 {%- endmacro -%}

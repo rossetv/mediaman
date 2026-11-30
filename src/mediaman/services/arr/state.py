@@ -294,6 +294,26 @@ def compute_download_state(media_type: str, tmdb_id: int, caches: ArrCaches) -> 
     return _compute_series_state(series, tmdb_id, caches)
 
 
+def download_state(
+    media_type: str, tmdb_id: int, caches: ArrCaches
+) -> tuple[str | None, int | None]:
+    """(download state, percent done) of an item, as every page and the newsletter say it: the
+    percent only while queued or downloading, and one in the queue that Radarr or Sonarr will not
+    bring in without a person needs attention, not downloading."""
+    state = compute_download_state(media_type, tmdb_id, caches)
+    if state not in (ACTION_QUEUED, ACTION_DOWNLOADING):
+        return state, None
+    if media_type == "movie":
+        progress = caches.get("radarr_queue_progress", {})
+        held = caches.get("radarr_queue_attention", set())
+    else:
+        progress = caches.get("sonarr_queue_progress", {})
+        held = caches.get("sonarr_queue_attention", set())
+    if state == ACTION_DOWNLOADING and tmdb_id in held:
+        return ACTION_NEEDS_ATTENTION, None
+    return state, progress.get(tmdb_id, 0)
+
+
 def _build_arr_index(
     client: ArrClient,
     *,
@@ -489,16 +509,10 @@ def annotate_download_states(
     for r in results:
         tmdb_id = r.get("tmdb_id")
         if tmdb_id and isinstance(tmdb_id, int):
-            media_type = r["media_type"]
-            state = compute_download_state(str(media_type), tmdb_id, caches)
+            state, pct = download_state(str(r["media_type"]), tmdb_id, caches)
             r["download_state"] = state
-            if state in (ACTION_QUEUED, ACTION_DOWNLOADING):
-                progress = (
-                    caches.get("radarr_queue_progress", {})
-                    if media_type == "movie"
-                    else caches.get("sonarr_queue_progress", {})
-                )
-                r["download_pct"] = progress.get(tmdb_id, 0)
+            if pct is not None:
+                r["download_pct"] = pct
 
 
 def is_series_already_tracked(sonarr_client: ArrClient, tvdb_id: int) -> bool:
