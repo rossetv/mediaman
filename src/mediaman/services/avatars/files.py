@@ -21,8 +21,9 @@ logger = logging.getLogger(__name__)
 # A younger file may be one whose row is still being written.
 _ORPHAN_AGE_SECONDS = 3600
 _NAME_RE = re.compile(r"[0-9a-f]{32}")
-# A photo, a copy of it at one side, and either of them still being written.
-_FILE_RE = re.compile(r"([0-9a-f]{32})(-[0-9]+)?(\.part)?")
+# A photo, a copy of it at one side, and either of them still being written (under a name of
+# its own, or the one a writer that kept to a single name left).
+_FILE_RE = re.compile(r"([0-9a-f]{32})(-[0-9]+)?((?:\.[0-9a-f]{16})?\.part)?")
 
 
 def folder(conn: sqlite3.Connection) -> Path:
@@ -41,11 +42,12 @@ def copy_name(name: str, side: int) -> str:
 def write(where: Path, data: bytes, name: str | None = None) -> str:
     """Keep *data* in *where* under *name*, or a random one, and return the name.
 
-    The file appears whole or not at all. Raises ``FileExistsError`` while another is writing it.
+    The file appears whole or not at all, and writers of one name do not meet: each writes under
+    a name of its own, which a crash leaves for `sweep` and never blocks the next.
     """
     where.mkdir(mode=0o700, parents=True, exist_ok=True)
     name = name or secrets.token_hex(16)
-    part = where / f"{name}.part"
+    part = where / f"{name}.{secrets.token_hex(8)}.part"
     handle = part.open("xb")
     try:
         with handle:

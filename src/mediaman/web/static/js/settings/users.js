@@ -95,7 +95,10 @@
         img.alt = '';
         img.loading = 'lazy';
         img.decoding = 'async';
-        img.src = user.avatar_url;
+        var url = user.avatar_url;
+        /* Drawn 38px wide: asked for at the size up from 3 times that (phones are 3x). */
+        if (url && url.indexOf('/api/avatars/') === 0) url += '&s=224';
+        img.src = url;
         img.setAttribute('data-broken-on-error', '');
         el.appendChild(img);
         return el;

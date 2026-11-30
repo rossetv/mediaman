@@ -250,7 +250,9 @@ def test_the_menu_shows_the_person_s_picture_wherever_it_shows_them_and_reads_it
 
     pictures = re.findall(r'<span class="avatar[^>]*aria-hidden="true"><img ([^>]*)>', html)
     assert len(pictures) == 2
-    assert all('src="/api/avatars/3?v=a&amp;b" alt=""' in picture for picture in pictures)
+    # The button's is drawn at 32px or less, the menu's at 40px: each is asked for at 3 times that.
+    assert 'src="/api/avatars/3?v=a&amp;b&amp;s=96" alt=""' in pictures[0]
+    assert 'src="/api/avatars/3?v=a&amp;b&amp;s=224" alt=""' in pictures[1]
 
 
 @pytest.mark.parametrize(

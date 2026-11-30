@@ -17,11 +17,18 @@ def _picture(data: bytes) -> Image.Image:
     return Image.open(io.BytesIO(data))
 
 
-@pytest.mark.parametrize("kind", ["JPEG", "PNG", "WEBP"])
+@pytest.mark.parametrize("kind", ["JPEG", "WEBP"])
 def test_a_photo_is_cut_to_a_square_of_the_side_asked_for_in_its_own_type(kind):
     small = _picture(photo.shrink(photos.real(kind, 1200, 800), 224))
 
     assert (small.format, small.size) == (kind, (224, 224))
+
+
+def test_a_png_with_nothing_see_through_is_made_a_jpeg():
+    small = photo.shrink(photos.real("PNG", 1200, 800), 400)
+
+    assert (_picture(small).format, _picture(small).size) == ("JPEG", (400, 400))
+    assert photo.content_type(small) == "image/jpeg"
 
 
 @pytest.mark.parametrize("kind", ["JPEG", "PNG", "WEBP"])
@@ -58,6 +65,7 @@ def test_a_transparent_photo_stays_transparent():
 
     small = _picture(photo.shrink(out.getvalue(), 96))
 
+    assert small.format == "PNG"
     assert small.convert("RGBA").getpixel((48, 48))[3] == 0
 
 

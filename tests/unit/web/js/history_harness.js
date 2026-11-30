@@ -85,7 +85,7 @@ function open(opts) {
         ['div', { class: 'hx-sum' }, ['span', {}], ['button', { 'data-hist-clear': '' }]]]],
     ['div', { class: 'hx-list', tabindex: '-1' }], ['div', { class: 'hx-more' }], ['span', { 'data-hist-said': '' }]]));
   view.appendChild(build(doc, ['script', { id: 'history-data' }, JSON.stringify({
-    admin: opts.admin, me: 'ana', people: PEOPLE,
+    admin: opts.admin, me: 'ana', people: opts.people || PEOPLE,
     actions: [['kept', 'Kept'], ['plays', 'Plays']], filters: opts.filters, filterLabel: '',
     items: opts.items, cursor: opts.cursor, total: opts.total, page: opts.page || 1, openId: null,
   })]));
@@ -192,6 +192,14 @@ const scenarios = {
   avatarPicture: () => {
     const img = open().root.querySelector('.avatar img');
     return { src: img.getAttribute('src'), loading: img.getAttribute('loading'), decoding: img.getAttribute('decoding') };
+  },
+  // Each picture is asked for at the size it is drawn at, three times over and rounded up: the row's, the chip's and the menu's.
+  avatarSizes: () => {
+    const mine = '/api/avatars/1?v=ab';
+    const h = open({ search: '?user=ana', filters: { user: 'ana' }, items: [item(5, { avatar: mine })], people: [{ ...PEOPLE[0], avatar: mine }, ...PEOPLE.slice(1)] });
+    h.press('[data-menu="user"]');
+    const srcs = (where) => where.querySelectorAll('img').map((i) => i.getAttribute('src'));
+    return { row: srcs(h.root.querySelector('.hx-who')), chip: srcs(h.root.querySelector('.hx-chip__open')), menu: srcs(h.q('.hx-menu')) };
   },
   close: (h = open({ search: '?action=kept&event=5', filters: { action: 'kept' } })) => {
     const moves = watchMoves(h);
