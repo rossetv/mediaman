@@ -261,6 +261,7 @@
   var rows;                  // the qualities its menu offers, best first
   var next;
   var nextUnknown;           // Plex could not say whether an episode follows
+  var nextPending;           // the page left what follows to be asked for apart
   var leaving;
   var backHref;
   var cameFrom;              // the page the history's last entry holds, when it opened the player
@@ -282,8 +283,16 @@
   }
 
   function readNext(el) {
+    var state = el.getAttribute('data-next-state');
     next = readJSON(el, 'data-next');
-    nextUnknown = el.getAttribute('data-next-state') === 'unknown';
+    nextPending = state === 'pending';
+    nextUnknown = state === 'unknown' || nextPending;
+  }
+
+  /* The player's page at `href` with what follows it: 'only' that, or 'later' without it. */
+  function withNext(href, part) {
+    var at = href.split('#')[0];
+    return at + (at.indexOf('?') < 0 ? '?' : '&') + 'next=' + part;
   }
 
   readPage(root);
@@ -1880,7 +1889,7 @@
     swapping = true;         // a press starts nothing from this place meanwhile
     hideMessage();
     setLoading(true);
-    (known === true ? Promise.resolve(null) : fetchPage(window.location.href))
+    (known === true ? Promise.resolve(null) : fetchPage(withNext(window.location.href, 'later')))
       .then(function (page) {
         var el = page && page.getElementById('player');
         var place = el ? parseFloat(el.getAttribute('data-place-s')) : NaN;
@@ -3513,15 +3522,11 @@
     var gen = generation;
     hideMessage();
     setLoading(true);
-    fetchPage(window.location.href)
+    fetchPage(withNext(window.location.href, 'only'))
       .then(function (page) {
         if (gen !== generation || mine !== nextAsked) return;
         reached();
-        var el = page.getElementById('player');
-        readNext(el);
-        fillSlot(el, 'next');
-        fillSlot(el, 'upnext');
-        setupNext();
+        takeNext(page.getElementById('player'));
       })
       .catch(function (err) {
         return err.lost; // Otherwise still unknown.
@@ -3545,6 +3550,28 @@
           atEnd();
         }
       });
+  }
+
+  /* What follows, asked for apart from the page that left it pending. Unanswered, it stays
+     unknown, and the end asks again. */
+  function askNext() {
+    if (!nextPending) return;
+    var mine = ++nextAsked;
+    var key = item.rating_key;
+    fetchPage(withNext(window.location.href, 'only'))
+      .then(function (page) {
+        if (mine !== nextAsked || item.rating_key !== key) return;
+        takeNext(page.getElementById('player'));
+      })
+      .catch(function () { /* still unknown */ });
+  }
+
+  function takeNext(el) {
+    readNext(el);
+    fillSlot(el, 'next');
+    fillSlot(el, 'upnext');
+    setupNext();
+    onMediaAction('nexttrack', next ? function () { goNext(false); } : null);
   }
 
   function fillSlot(el, name) {
@@ -3587,7 +3614,7 @@
     askPage();
 
     function askPage() {
-      Promise.all([fetchPage(href), stopped])
+      Promise.all([fetchPage(withNext(href, 'later')), stopped])
         .then(function (done) {
           if (gen !== generation) return;
           reached();
@@ -3667,6 +3694,7 @@
     buildQualityMenu();
     drawMarks();
     render();
+    askNext();
   }
 
   /* What the system's own media controls call the video, and what their buttons do here. */
@@ -5838,6 +5866,7 @@
   noteOrigin();
   setupKeep();
   setupNext();
+  askNext();
   showMedia();
   buildQualityMenu();
   readVolume();

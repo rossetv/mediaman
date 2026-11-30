@@ -241,6 +241,33 @@ def test_next_episode_is_none_after_the_last_episode() -> None:
     assert watch.next_episode("201") is None
 
 
+def test_next_episode_of_an_episode_already_read_reads_only_what_follows() -> None:
+    routes = _show_routes()
+    routes["/library/metadata/101"] = _container(
+        '<Video ratingKey="101" type="episode" index="1" parentIndex="1" parentRatingKey="11" '
+        'grandparentRatingKey="10" title="x"/>'
+    )
+    watch, http = _watch(routes)
+    current = watch.get_item("101")
+    http.calls.clear()
+
+    nxt = watch.next_episode("101", current)
+
+    assert nxt is not None and nxt.rating_key == "102"
+    assert [url.removeprefix(BASE) for url, _ in http.calls] == ["/library/metadata/11/children"]
+
+
+def test_a_show_hands_over_its_last_seasons_episodes_from_the_one_read() -> None:
+    watch, http = _watch(_show_routes())
+
+    show = watch.get_show("10")
+
+    assert show.last_episodes == watch.get_season_episodes("12")
+    assert [url.removeprefix(BASE) for url, _ in http.calls].count(
+        "/library/metadata/12/children"
+    ) == 2
+
+
 def test_previous_episode_is_the_nearest_before_in_the_season() -> None:
     routes = _show_routes()
     routes["/library/metadata/103"] = _container(
