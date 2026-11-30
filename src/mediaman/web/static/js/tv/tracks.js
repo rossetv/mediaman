@@ -1,5 +1,5 @@
 /**
- * The player's Audio & subtitles panel, and the toast that says a phone took the TV over.
+ * The player's Audio & subtitles panel, which has its quality too, and the toast that says a phone took the TV over.
  *
  * tv.js keeps the player and its keys. It asks TV.tracks.can(play, viewer) whether to offer the
  * panel, and opens it with TV.tracks.open(play, viewer, closed), which answers
@@ -34,7 +34,16 @@
   var KEPT = {
     audio: 'That audio can’t be played. Kept the one you had.',
     subtitle: 'Those subtitles can’t be played. Kept the ones you had.',
+    quality: 'That quality can’t be played. Kept the one you had.',
   };
+  /* As the remote offers them, in its words. */
+  var QUALITIES = [
+    ['original', 'Original', 'As it is, where the TV plays it'],
+    ['auto', 'Automatic', 'Converted, smoother on weak Wi-Fi'],
+    ['best', '1080p', '8 Mbps'],
+    ['medium', '720p', '4 Mbps'],
+    ['low', '480p', '1.5 Mbps'],
+  ];
 
   function element(tag, className, text) {
     var node = document.createElement(tag);
@@ -82,9 +91,9 @@
   }
 
   TV.tracks = {
+    // Its quality can be changed whatever tracks it has.
     can: function (play, viewer) {
-      return Boolean(play && play.play_id && viewer && TV.api && document.getElementById('k') &&
-        (tracksOf(play, 'audio').length || tracksOf(play, 'subtitle').length));
+      return Boolean(play && play.play_id && viewer && TV.api && document.getElementById('k'));
     },
     open: open,
   };
@@ -99,7 +108,7 @@
     var columns = [], col = 0, busy = false, gone = false, playId = play.play_id;
 
     function column(head, kind, choices) {
-      var node = cols.appendChild(element('div', 'tk-col'));
+      var node = cols.appendChild(element('div', 'tk-col tk-col-' + kind));
       node.appendChild(element('h3', '', head));
       var view = node.appendChild(element('div', 'tk-view'));
       var list = view.appendChild(element('div', 'tk-list'));
@@ -135,12 +144,27 @@
       }
       column('Subtitles', 'subtitle', choices);
     }
+    choices = [];
+    for (i = 0; i < QUALITIES.length; i++) {
+      var q = QUALITIES[i], on = (play.quality || 'original') === q[0], side = q[2];
+      // Null once the stream has started without its video as it is.
+      if (on && q[0] === 'original' && play.copied === null) {
+        side = play.original_why === 'too_big_to_level' ? 'Too big to level — turn off Reduce loud sounds' : 'Plays as Automatic on this TV';
+      }
+      choices.push({ id: q[0], words: [q[1], side], on: on });
+    }
+    column('Quality', 'quality', choices);
+    // Three columns take a wider panel, so that each is as wide as two are.
+    var look = 'tk' + (columns.length > 2 ? ' tk-wide' : '');
+    box.className = look + ' is-in';
 
     var own = viewer && viewer.name === play.by;
     var series = play.season !== null && play.season !== undefined;
-    var line = box.appendChild(element('p', 'tk-k', own ?
-      whose(viewer.name) + ' choice, kept for ' + (series ? 'every episode of ' : '') + play.title + '.' :
-      'For this play only.' + (play.by ? ' ' + whose(play.by) + ' choices stay as they are.' : '')));
+    // A quality is kept for the person chosen here, on this TV alone, whoever's play it is.
+    var line = box.appendChild(element('p', 'tk-k', (own ?
+      whose(viewer.name) + ' audio and subtitles, kept for ' + (series ? 'every episode of ' : '') + play.title + '.' :
+      'Audio and subtitles for this play only' + (play.by ? '; ' + whose(play.by) + ' stay as they are.' : '.')) +
+      ' Quality, kept as ' + whose(viewer.name) + ' on this TV.'));
     line.setAttribute('role', 'status');
 
     function anySelected(list) {
@@ -253,7 +277,7 @@
     function close() {
       if (gone) return;
       gone = true;
-      box.className = 'tk is-out';
+      box.className = look + ' is-out';
       setTimeout(function () { if (box.parentNode) box.parentNode.removeChild(box); }, OUT_MS);
       closed();
     }
@@ -263,7 +287,7 @@
     paint();
     // Drawn where it starts from first, so that it slides in.
     void box.offsetWidth;
-    box.className = 'tk';
+    box.className = look;
     return handle;
   }
 

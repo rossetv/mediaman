@@ -1178,6 +1178,81 @@ const PLAYER = {
     await t.step(600);
     return { opened, moved, sent: t.paths('tracks').map((c) => c.body), gone: t.panel() === null, polled: t.paths('poll').length > polls, ov: t.ov() };
   },
+  // Right past the subtitles to the quality, down to Automatic, OK. `how`: 'converted', an
+  // original the TV could not take as it is; 'bare', a film with no tracks to choose.
+  async pickQuality(how) {
+    const more = how === 'converted' ? { quality: 'original', copied: null } : how === 'bare' ? { audio_tracks: [], subtitle_tracks: [], quality: 'low' } : { quality: 'original', copied: 'h264' };
+    const t = await inApp(more);
+    const offered = t.buttons();
+    t.press(RIGHT); t.press(RIGHT); t.press(OK);
+    t.answers.tracks = { ok: true, id: 7 };
+    const wide = t.panel().className;
+    const opened = t.options().slice(-5);
+    for (let i = 0; i < 3; i += 1) t.press(RIGHT);
+    t.press(how === 'bare' ? UP : DOWN);
+    const moved = t.options().slice(-5);
+    t.press(OK);
+    await t.step(600);
+    return { offered, wide, opened, moved, sent: t.paths('tracks').map((c) => c.body), gone: t.panel() === null };
+  },
+  // A film whose Dolby Vision picture cannot play here: another copy asked for, the question put
+  // away with Back first, then answered yes. `answer` is the server's; with 'nobody', no person
+  // is chosen on the TV.
+  async anotherCopy(answer) {
+    const viewer = answer === 'nobody' ? null : { id: 1, name: 'maren' };
+    const t = await inApp({ rating_key: '101', state: 'failed', error: 'unplayable_dolby_vision_5', url: null }, viewer);
+    await t.step(1100);
+    const page = () => ({ says: t.says().replace(/^mediaman /, ''), held: t.buttons()[Number((t.held() || 'b-1').slice(1))] || null });
+    const failed = page();
+    if (answer === 'nobody') return { failed };
+    t.answers['app/another-copy/101'] = answer === 'ok' ? { ok: true, asked: 1 } : answer === 'silent' ? [504, null] : [502, { ok: false, error: answer }];
+    t.press(RIGHT); t.press(OK);
+    const asked = page();
+    t.press(BACK);
+    await t.step(50);
+    const cancelled = page();
+    t.press(RIGHT); t.press(OK); t.press(RIGHT); t.press(OK);
+    const asking = page();
+    await t.step(50);
+    const said = page();
+    // Its Try again, where there is one.
+    t.answers['app/another-copy/101'] = { ok: true, asked: 1 };
+    t.press(RIGHT); t.press(OK);
+    await t.step(50);
+    const again = page();
+    return { failed, asked, cancelled, asking, said, again, sent: t.paths('app/another-copy/101').map((c) => c.body) };
+  },
+  // Another copy asked for, whose answer comes after a minute (`answer` 'slow') or never ('never').
+  async anotherCopyWait(answer) {
+    const t = await inApp({ rating_key: '101', state: 'failed', error: 'unplayable_dolby_vision_5', url: null });
+    await t.step(1100);
+    t.answers['app/another-copy/101'] = answer === 'slow' ? [200, { ok: true, asked: 1 }, null, 60000] : undefined;
+    t.press(RIGHT); t.press(OK); t.press(RIGHT); t.press(OK);
+    await t.step(59000);
+    const minute = t.says();
+    await t.step(42000);
+    return { minute, after: t.says() };
+  },
+  // Back pressed while another copy is asked for, whose answer comes half a minute later.
+  async anotherCopyLeave() {
+    const t = await inApp({ rating_key: '101', state: 'failed', error: 'unplayable_dolby_vision_5', url: null });
+    await t.step(1100);
+    t.answers['app/another-copy/101'] = [200, { ok: true, asked: 1 }, null, 30000];
+    t.answers.ask = { ok: true };
+    t.press(RIGHT); t.press(OK); t.press(RIGHT); t.press(OK);
+    await t.step(100);
+    const asking = t.says();
+    t.press(BACK);
+    await t.step(100);
+    const stop = t.last('ask') && t.last('ask').body.what;
+    const stopping = t.says();
+    t.now = null;
+    await t.step(2000);
+    const left = t.says();
+    await t.step(30000);
+    const toast = t.node('tvx-toast');
+    return { asking, stop, stopping, left, after: t.says(), toast: toast ? toast.textContent : null, errors: t.errors };
+  },
   // Right to the subtitles, down past Off: the subtitles are sent as such.
   async pickSubtitles() {
     const t = await panelOpen();
@@ -2856,8 +2931,10 @@ const scenarios = {
     await t.step(100);
     return { byItself, held, pressed: t.video.calls };
   },
+  // Its picture fails to decode, and no converted copy is to be had.
   async tries() {
     const t = await playing();
+    t.video.error = { code: 3 };
     t.video.fire('error');
     const shown = t.says();
     await t.step(1500);
@@ -2893,6 +2970,165 @@ const scenarios = {
     t.video.stuck = false;
     await t.step(2500);
     return { state, said, after: t.last('poll').body.report.state };
+  },
+  // An original that waits on the network until its stream fails, as Plex stops answering: the
+  // browser pauses it and says its format failed (4), and each stream loaded again fails too.
+  // `how` is what the server answers as it is asked to start it again; 'plain' a converted film;
+  // 'down', Plex out of reach for a while, the play left as it was.
+  async waitFails(how) {
+    const t = tv({ kept: 'old', can: HEVC_TV });
+    t.answers.poll = () => ready({ play: t.now });
+    const copied = how === 'plain' ? null : 'hevc-mp4';
+    t.now = film({ copied });
+    t.answers.ask = how === 'unreachable' || how === 'down' ? [502, { ok: false, error: 'unreachable' }] : { ok: true };
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(600);
+    t.video.stuck = true;
+    await t.step(4000);
+    const fail = () => { t.video.error = { code: 4 }; t.video.paused = true; t.video.fire('pause'); t.video.fire('error'); };
+    fail();
+    await t.step(1500);
+    const reported = t.last('poll').body.report.state;
+    for (let i = 0; i < 2; i += 1) {
+      t.video.error = null;
+      t.video.fire('loadedmetadata');
+      fail();
+      await t.step(1500);
+    }
+    const waiting = t.says();
+    const asked = asks(t);
+    const reports = () => t.paths('poll').map((c) => c.body.report && c.body.report.state).filter(Boolean);
+    if (how === 'down') {
+      await t.step(2500);
+      const down = t.says();
+      await t.step(45000);
+      const again = asks(t).length;
+      t.answers.ask = { ok: true };
+      await t.step(45000);
+      const back = asks(t).length;
+      t.now = film({ play_id: 'p2', copied, start_s: 100.6 });
+      await t.step(2500);
+      return { down, again, back, says: t.says(), reports: reports(), src: t.video.attrs.src || null };
+    }
+    if (how === 'unreachable') t.now = film({ copied, state: 'failed', error: 'unreachable', url: null });
+    else {
+      t.now = film({ play_id: 'p2', copied, start_s: t.last('poll').body.report.position_s });
+    }
+    await t.step(2500);
+    return {
+      reported, waiting, asked, kept: t.store['mm-tv-failed'] || null, says: t.says(),
+      reports: t.paths('poll').map((c) => c.body.report && c.body.report.state).filter(Boolean),
+      src: t.video.attrs.src || null, start: t.now.start_s,
+    };
+  },
+  // A film hls.js plays, whose stream fails as it plays on from what it holds: Plex is gone. With
+  // `how` 'again', the server starts it anew each time and each new stream fails too; with
+  // 'decode', the failure is hls.js's of decoding the original's picture; 'converted', of decoding
+  // a converted stream, which has no other to give way to.
+  async hlsFails(how) {
+    const t = tv({ kept: 'old', can: (type) => (/mpegurl/i.test(type) ? '' : 'probably') });
+    const made = [];
+    class Hls {
+      constructor() { this.on_ = {}; made.push(this); }
+      on(e, fn) { this.on_[e] = fn; }
+      loadSource() {}
+      attachMedia(v) { v.attrs.src = 'blob:hls'; later(() => this.on_.parsed && this.on_.parsed('parsed', {})); }
+      destroy() {}
+      fail(type) { this.on_.error('error', { fatal: true, type }); }
+    }
+    const later = (fn) => t.win.setTimeout(fn, 10);
+    Hls.Events = { ERROR: 'error', MANIFEST_PARSED: 'parsed' };
+    Hls.ErrorTypes = { MEDIA_ERROR: 'media', NETWORK_ERROR: 'network' };
+    t.win.Hls = Hls;
+    t.win.MediaSource = { isTypeSupported: () => true };
+    t.answers.poll = () => ready({ play: t.now });
+    t.answers.ask = how === 'down' ? [502, { ok: false, error: 'unreachable' }] : { ok: true };
+    t.now = film({ copied: how === 'converted' ? null : 'hevc-mp4' });
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(5000);
+    const moving = t.last('poll').body.report.state;
+    const type = how === 'decode' || how === 'converted' ? 'media' : 'network';
+    // Its buffer runs out after the first failure.
+    const fails = async () => {
+      for (let i = 0; i < 3; i += 1) { made[made.length - 1].fail(type); t.video.stuck = true; await t.step(1500); }
+    };
+    await fails();
+    if (how === 'again') {
+      for (const id of ['p2', 'p3']) {
+        t.now = film({ play_id: id, copied: 'hevc-mp4' });
+        await t.step(1500);
+        await fails();
+      }
+      t.now = { ...t.now, state: 'failed', error: 'tv', url: null };
+      await t.step(1500);
+    }
+    if (how === 'down') await t.step(1000);
+    if (how === 'converted') {
+      t.now = { ...t.now, state: 'failed', error: 'tv', url: null };
+      await t.step(1500);
+    }
+    return {
+      moving, asks: asks(t), says: t.says(), kept: t.store['mm-tv-failed'] || null,
+      reports: [...new Set(t.paths('poll').map((c) => c.body.report && c.body.report.state).filter(Boolean))],
+    };
+  },
+  // A picture that freezes with no error, and freezes again each time its stream is loaded anew
+  // and comes, as where a browser cannot play it on from some point; Plex answers throughout.
+  // `what`: 'original', or 'converted'.
+  async freezes(what) {
+    const t = tv({ kept: 'old', can: HEVC_TV });
+    t.answers.poll = () => ready({ play: t.now });
+    t.answers.ask = { ok: true };
+    t.now = film({ copied: what === 'original' ? 'hevc-mp4' : null });
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(3000);
+    t.video.stuck = true;
+    const from = t.paths('poll').length;
+    let erredAt = null;
+    for (let s = 0; s < 400 && !erredAt && !asks(t).length; s += 1) {
+      const src = t.video.attrs.src;
+      await t.step(1000);
+      // Each stream loaded anew comes, and stops where the last did.
+      if (t.video.attrs.src && t.video.attrs.src !== src) t.video.fire('loadedmetadata');
+      if (t.video.gone) { t.video.gone = false; t.video.fire('loadedmetadata'); }
+      if (t.paths('poll').slice(from).some((c) => c.body.report && c.body.report.state === 'error')) erredAt = s;
+    }
+    if (erredAt !== null) {
+      t.now = { ...t.now, state: 'failed', error: 'tv', url: null };
+      await t.step(1500);
+    }
+    // What the TV goes on telling the server it decodes, for the next play.
+    await t.step(2000);
+    const told = t.last('poll').body.decodes.failed;
+    return { asks: asks(t), erredAt, says: t.says(), kept: t.store['mm-tv-failed'] || null, told };
+  },
+  // An original whose picture fails to decode once it has shown frames, or as it froze.
+  async decodeLate(when) {
+    const t = tv({ kept: 'old', can: HEVC_TV });
+    t.answers.poll = () => ready({ play: t.now });
+    t.answers.ask = { ok: true };
+    t.now = film({ copied: 'hevc-mp4' });
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    t.video.getVideoPlaybackQuality = () => ({ totalVideoFrames: 120 });
+    await t.step(3000);
+    if (when === 'frozen') { t.video.stuck = true; await t.step(3000); }
+    t.video.error = { code: 3 };
+    t.video.fire('error');
+    await t.step(1500);
+    await t.step(2000);
+    return { asks: asks(t), kept: t.store['mm-tv-failed'] || null, told: t.last('poll').body.decodes.failed };
   },
   // A film that stops for `ms`, then plays on: what the wait shows at each moment of it.
   async waits(ms) {

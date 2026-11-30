@@ -1735,7 +1735,7 @@
         // Null once the stream has started without its video as it is.
         var side = q[2];
         if (on && q[0] === 'original' && what.copied === null) {
-          side = what.original_why === 'too_big_to_level' ? 'Too big to level — turn off Reduce loud sounds' : 'Converted for this TV';
+          side = what.original_why === 'too_big_to_level' ? 'Too big to level — turn off Reduce loud sounds' : 'Plays as Automatic on this TV';
         }
         return [q[1], side, on, function () { if (!on && steers) start({ kind: 'quality', quality: q[0] }); }];
       });
