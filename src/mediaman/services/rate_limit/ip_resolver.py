@@ -403,12 +403,19 @@ def peer_is_trusted(peer: str | None, trusted: list[IPv4Network | IPv6Network]) 
 # the correct trust checks in the correct order.
 def get_client_ip(
     request: _HasClientAndHeaders,
+    *,
+    quiet: bool = False,
 ) -> str:
-    """Extract the real client IP, respecting forwarded headers only from trusted proxies."""
+    """Extract the real client IP, respecting forwarded headers only from trusted proxies.
+
+    *quiet* is for a caller that only reads the address, as a log line does: it is not counted
+    towards the shared-address warning and says nothing of a bad header.
+    """
     peer = request.client.host if request.client else None
     trusted = trusted_proxies()
     peer_trusted = peer_is_trusted(peer, trusted)
-    _watch_for_shared_address(peer, peer_trusted, "x-forwarded-for" in request.headers)
+    if not quiet:
+        _watch_for_shared_address(peer, peer_trusted, "x-forwarded-for" in request.headers)
     if not peer_trusted:
         return peer or _UNKNOWN_PEER
 
@@ -439,11 +446,12 @@ def get_client_ip(
             try:
                 ipaddress.ip_address(entry)
             except ValueError:
-                logger.warning(
-                    "x-forwarded-for contains non-IP entry %r from peer %s; skipping.",
-                    entry,
-                    peer,
-                )
+                if not quiet:
+                    logger.warning(
+                        "x-forwarded-for contains non-IP entry %r from peer %s; skipping.",
+                        entry,
+                        peer,
+                    )
                 continue
             valid_entries.append(entry)
 
@@ -457,7 +465,7 @@ def get_client_ip(
         # own subnet) or a proxy is double-counting itself. Either way the
         # client identity is unknown and we'd be silently rate-limiting
         # the wrong actor — surface it loudly.
-        if valid_entries:
+        if valid_entries and not quiet:
             logger.warning(
                 "x-forwarded-for chain %r from peer %s has no untrusted "
                 "entries; falling back to peer. This usually indicates a "
