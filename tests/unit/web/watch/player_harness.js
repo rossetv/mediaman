@@ -2106,6 +2106,18 @@ const scenarios = {
     return p.storage['mediaman.watch.failed'];
   },
 
+  /* An original that plays as it is says so on its row and at the foot of the menu; one that was converted does not.
+     p.win.serverPlays: 'plain', or the reason the server gives for converting it. */
+  async original_row_direct(p) {
+    const how = p.win.serverPlays;
+    p.replies[0] = how === 'plain' ? answer('original') : answer('1080p-8000', { original_why: how });
+    await streamPlays(p, 30);
+    return {
+      sub: p.q('[data-quality="original"]').querySelectorAll('.player-menu-sub').map((n) => n.textContent),
+      notes: p.q('[data-quality-menu]').querySelectorAll('.player-menu-note').map((n) => n.textContent),
+    };
+  },
+
   /* A title too big to level the sound of as it is, with the sound levelled. */
   async quality_too_big(p) {
     p.replies[0] = answer('1080p-8000', { qualities: [AUTO].concat(ROWS), original_why: 'too_big_to_level' });
