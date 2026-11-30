@@ -1215,9 +1215,9 @@ def _client(conn: sqlite3.Connection, secret_key: str, service: str) -> ArrClien
     return (build_radarr_from_db if service == "radarr" else build_sonarr_from_db)(conn, secret_key)
 
 
-def run(conn: sqlite3.Connection, secret_key: str, rating_key: str) -> None:
+def run(conn: sqlite3.Connection, secret_key: str, rating_key: str, *, follow: bool = True) -> None:
     """Carry the title's swap on as far as it goes now: from a look again, or from where it is;
-    and mark the title where its mark is pending."""
+    and mark the title where its mark is pending. Not *follow*: it stops at its download."""
     swap = load(conn, rating_key)
     if swap is None:
         return
@@ -1242,6 +1242,8 @@ def run(conn: sqlite3.Connection, secret_key: str, rating_key: str) -> None:
         again: Step = "downloading" if swap.download_id else "looking"
         swap = _save(conn, swap, step=again, reason=_SAYS[again])
     for _ in range(len(UNDER_WAY)):
+        if swap.step != "looking" and not follow:
+            return
         if swap.step == "looking":
             after = _look(conn, client, swap, secret_key)
         elif swap.step == "downloading":
@@ -1273,9 +1275,14 @@ def _claim(rating_key: str) -> bool:
 def start(secret_key: str, rating_key: str) -> None:
     """Carry the title's swap on in the background, unless it is carried on already."""
     if _claim(rating_key):
-        threading.Thread(
-            target=_work, args=(secret_key, rating_key), name="title-swap", daemon=True
-        ).start()
+        _follow(secret_key, rating_key)
+
+
+def _follow(secret_key: str, rating_key: str) -> None:
+    """Carry on, in a thread of its own, the swap the caller claimed."""
+    threading.Thread(
+        target=_work, args=(secret_key, rating_key), name="title-swap", daemon=True
+    ).start()
 
 
 def _work(secret_key: str, rating_key: str) -> None:
@@ -1367,10 +1374,11 @@ def _settle_spare(
 
 
 def look_again(conn: sqlite3.Connection, secret_key: str) -> None:
-    """The daily look: carry on, one title at a time, each swap that found no copy or could not
-    finish, under the press already given, each one under way that nothing carries on since a
-    restart, and each done one whose title is still to be marked. The safety links no swap holds
-    are settled first, while no swap runs that may be making one."""
+    """The daily look: carry on, searching one title at a time, each swap that found no copy or
+    could not finish, under the press already given, each one under way that nothing carries on
+    since a restart, and each done one whose title is still to be marked. A swap with a copy
+    coming is handed to a follower of its own, so that no download holds the look up. The
+    safety links no swap holds are settled first, while no swap runs that may be making one."""
     with _running_lock:
         if not _running:
             _let_go_of_spare_links(conn)
@@ -1381,5 +1389,17 @@ def look_again(conn: sqlite3.Connection, secret_key: str) -> None:
         (*AGAIN, *UNDER_WAY),
     ).fetchall()
     for row in rows:
-        if _claim(row["rating_key"]):
-            _carry_on(conn, secret_key, row["rating_key"])
+        key = row["rating_key"]
+        if not _claim(key):
+            continue
+        try:
+            run(conn, secret_key, key, follow=False)
+            swap = load(conn, key)
+        except Exception:  # rationale: one title's failure leaves the others to look at
+            logger.exception("swap: the swap of %s failed", key)
+            swap = None
+        if swap is not None and swap.step in ("downloading", "replacing"):
+            _follow(secret_key, key)  # still claimed: its follower frees it
+        else:
+            with _running_lock:
+                _running.discard(key)

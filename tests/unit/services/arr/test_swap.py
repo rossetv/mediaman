@@ -454,7 +454,7 @@ def test_no_copy_found_waits_and_the_daily_look_swaps_one_in_without_a_new_press
     assert _swapped(conn).step == "waiting"
 
     radarr.releases.append(_release("hdr", "Film.2160p.HDR10"))
-    monkeypatch.setattr(swap, "start", lambda secret, key: swap.run(conn, secret, key))
+    monkeypatch.setattr(swap, "_follow", lambda secret, key: swap._carry_on(conn, secret, key))
     swap.look_again(conn, "secret")
 
     assert swap.load(conn, "401").step == "done"
@@ -792,13 +792,36 @@ def test_the_daily_look_carries_swaps_on_one_at_a_time_in_its_own_thread(conn, m
     monkeypatch.setattr(
         swap,
         "run",
-        lambda conn, secret, key: ran.append((key, threading.current_thread(), set(swap._running))),
+        lambda conn, secret, key, **_: ran.append(
+            (key, threading.current_thread(), set(swap._running))
+        ),
     )
 
     swap.look_again(conn, "secret")
 
     here = threading.current_thread()
     assert sorted(ran, key=lambda r: r[0]) == [("401", here, {"401"}), ("402", here, {"402"})]
+
+
+def test_the_daily_look_hands_a_grabbed_copy_to_its_follower_and_searches_the_next_title(
+    conn, radarr, plex, monkeypatch, waits
+):
+    radarr.releases = []
+    plex.files["402"] = radarr.playing
+    for key, film in (("401", 55), ("402", 56)):
+        _press(conn, key, arr_id=film)
+        swap.run(conn, "secret", key)
+    radarr.releases = [_release("hdr", "Film.2160p.HDR10")]
+    radarr.states = ["downloading"]  # the first copy never comes down
+    followed = []
+    monkeypatch.setattr(swap, "_follow", lambda secret, key: followed.append(key))
+
+    swap.look_again(conn, "secret")
+
+    searched = [d[1]["movieId"] for d in radarr.done if d[0] == "search"]
+    assert searched[-2:] == [55, 56]
+    assert swap._DOWNLOAD_EVERY_S not in waits
+    assert sorted(followed) == ["401", "402"]
 
 
 def test_a_release_radarr_refused_is_not_picked_again(conn, radarr):
