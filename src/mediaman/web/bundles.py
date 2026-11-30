@@ -118,8 +118,10 @@ BUNDLES: dict[str, tuple[str, ...]] = {
         "css/_watch_space.css",
         "css/_watch_activity.css",
     ),
-    "watch.js": (*_WATCH_JS, *_WATCH_LAST_JS),
-    "watch-admin.js": (*_WATCH_JS, *_WATCH_ADMIN_JS, *_WATCH_LAST_JS),
+    # An admin loads watch-admin.js between the two, so both roles share the rest.
+    "watch.js": _WATCH_JS,
+    "watch-admin.js": _WATCH_ADMIN_JS,
+    "watch-start.js": _WATCH_LAST_JS,
     "tv.css": (
         "css/tv.css",
         "css/tv-app.css",
