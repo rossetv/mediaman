@@ -3078,6 +3078,36 @@ const scenarios = {
       reports: [...new Set(t.paths('poll').map((c) => c.body.report && c.body.report.state).filter(Boolean))],
     };
   },
+  // A picture that freezes with no error, and freezes again each time its stream is loaded anew
+  // and comes, as where a browser cannot play it on from some point; Plex answers throughout.
+  // `what`: 'original', or 'converted'.
+  async freezes(what) {
+    const t = tv({ kept: 'old', can: HEVC_TV });
+    t.answers.poll = () => ready({ play: t.now });
+    t.answers.ask = { ok: true };
+    t.now = film({ copied: what === 'original' ? 'hevc-mp4' : null });
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(3000);
+    t.video.stuck = true;
+    const from = t.paths('poll').length;
+    let erredAt = null;
+    for (let s = 0; s < 400 && !erredAt && !asks(t).length; s += 1) {
+      const src = t.video.attrs.src;
+      await t.step(1000);
+      // Each stream loaded anew comes, and stops where the last did.
+      if (t.video.attrs.src && t.video.attrs.src !== src) t.video.fire('loadedmetadata');
+      if (t.video.gone) { t.video.gone = false; t.video.fire('loadedmetadata'); }
+      if (t.paths('poll').slice(from).some((c) => c.body.report && c.body.report.state === 'error')) erredAt = s;
+    }
+    if (erredAt !== null) {
+      t.now = { ...t.now, state: 'failed', error: 'tv', url: null };
+      await t.step(1500);
+    }
+    return { asks: asks(t), erredAt, says: t.says(), kept: t.store['mm-tv-failed'] || null };
+  },
   // An original whose picture fails to decode once it has shown frames, or as it froze.
   async decodeLate(when) {
     const t = tv({ kept: 'old', can: HEVC_TV });
