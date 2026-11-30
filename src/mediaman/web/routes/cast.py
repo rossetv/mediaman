@@ -764,6 +764,9 @@ def cast_subtitle_playlist(request: Request, ticket: str, track_id: str) -> Resp
 
 
 _TIMESTAMP_MAP = b"X-TIMESTAMP-MAP=MPEGTS:126000,LOCAL:00:00:00.000\n"
+# The file's first line, which the map goes after: a byte order mark may come before it, words
+# after it, and it may end as any WebVTT line does.
+_VTT_HEADER = re.compile(rb"\A(?:\xef\xbb\xbf)?WEBVTT(?:[ \t][^\r\n]*)?(?:\r\n|\r|\n)")
 
 
 def _master_playlist(stream: StreamInfo) -> str:
@@ -838,7 +841,11 @@ def _time_cues_as_segments_do(answer: Response, held: Ticket) -> None:
     # into MPEG-TS.
     if stream.quality == ORIGINAL and stream.info.get("container") == "mp4":
         return
-    body = bytes(answer.body).replace(b"WEBVTT\n", b"WEBVTT\n" + _TIMESTAMP_MAP, 1)
+    body = bytes(answer.body)
+    head = _VTT_HEADER.match(body)
+    if head is None:
+        return
+    body = body[: head.end()] + _TIMESTAMP_MAP + body[head.end() :]
     answer.body = body
     answer.headers["content-length"] = str(len(body))
 

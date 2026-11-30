@@ -2113,6 +2113,30 @@ def test_a_subtitle_window_of_a_stream_in_mpeg_ts_says_where_its_time_starts_in_
         assert int(window.headers["content-length"]) == len(window.content)
 
 
+@pytest.mark.parametrize(
+    "head", [b"\xef\xbb\xbfWEBVTT\n", b"WEBVTT\r\n", b"\xef\xbb\xbfWEBVTT\r\n", b"WEBVTT - Kind\n"]
+)
+def test_a_subtitle_window_whose_header_line_differs_still_says_where_its_time_starts(
+    alice, tv, inside, beside, monkeypatch, head
+):
+    made = cast.stream_subtitle
+
+    def headed(*args, **kwargs):
+        answer = made(*args, **kwargs)
+        answer.body = head + bytes(answer.body).split(b"\n", 1)[1]
+        answer.headers["content-length"] = str(len(answer.body))
+        return answer
+
+    monkeypatch.setattr(cast, "stream_subtitle", headed)
+    started = _cast(alice, subtitle="31", text_tracks=True)
+    window = tv.get(urljoin(_master(started["url"]), "subtitles/31.vtt?from=0&ts=1"))
+
+    assert window.status_code == 200
+    assert window.content.startswith(head + b"X-TIMESTAMP-MAP=MPEGTS:126000,LOCAL:00:00:00.000\n")
+    assert window.content.count(b"X-TIMESTAMP-MAP") == 1
+    assert int(window.headers["content-length"]) == len(window.content)
+
+
 def test_the_whole_subtitle_a_chromecast_side_loads_has_no_timestamp_map(alice, tv, beside):
     vtt = _cast(alice, subtitle="33", text_tracks=True)["subtitle_vtt"]
 

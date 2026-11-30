@@ -32,6 +32,7 @@
   var opened = false;        // the app has opened on this page
   var played = false;        // a film played on this page before the app opened
   var watching = null;       // the name of who was watching, as last known
+  var unpicked = false;      // choosing the one person here has just failed
 
   function stored(key) {
     try { return localStorage.getItem(key); } catch (e) { return null; }
@@ -111,19 +112,20 @@
     node.setAttribute('aria-label', now ? 'Watching as ' + now.name + '. Switch person or settings' : 'Who is watching');
   }
 
-  /* Watch as `person`; `then` runs once the server has it, `after` whatever came of it, told whether it went. */
+  /* Watch as `person`; `then` runs once the server has it, `after` whatever came of it, told whether
+     it went, and returns true where it has told of a failure itself. */
   function choose(person, then, after) {
     // Home asked for ahead was asked as whoever watched before.
     TV.api.forget();
     TV.api.post('viewer', { user_id: person.id }, function (status, got) {
       var went = status === 200 && Boolean(got.people);
-      if (after) after(went);
+      var told = after ? after(went) : false;
       if (went) {
         known = got;
         store(WHO, String(person.id));
         paintMe();
         if (then) then();
-      } else if (status !== 409) {
+      } else if (status !== 409 && !told) {
         // A 409 brings the picker back by itself, through gone().
         TV.toast('Couldn’t switch to ' + person.name + '. Try again.');
       }
@@ -209,11 +211,34 @@
       return;
     }
     // Home asked for with nobody chosen would be refused: the one person is chosen first.
-    if (count === 1 && !seen.viewer) {
-      if (TV.screen.top() !== 'wait') TV.screen.root('wait');
-      replace(home);
-    } else home();
+    if (count === 1 && !seen.viewer) pickOne();
+    else home();
   }
+  function pickOne() {
+    if (TV.screen.top() !== 'wait') TV.screen.root('wait');
+    replace(function () {
+      if (viewer()) { home(); return; }
+      unpicked = true;
+      TV.screen.root('unpicked');
+    });
+  }
+
+  /* The one person here could not be chosen: Home, asked for with nobody chosen, would be refused. */
+  TV.screen.add('unpicked', {
+    alone: true,
+    draw: function (el) {
+      // Put back by a reload, it was no failure of this page's: the choice is made again.
+      if (!unpicked) { setTimeout(TV.safe(pickOne), 0); return; }
+      unpicked = false;
+      var name = people().length ? people()[0].name : (seen && seen.people && seen.people[0]) || '';
+      var msg = el.appendChild(element('div', 'tvp-who')).appendChild(element('div', 'tvh-msg'));
+      msg.appendChild(element('h2', '', name ? name + '’s profile didn’t open' : 'Your profile didn’t open'));
+      msg.appendChild(element('p', '', 'mediaman couldn’t open it just now. Try again in a moment.'));
+      var row = TV.focus.row(msg.appendChild(element('div', 'tvh-btns')));
+      TV.focus.to(row.appendChild(button('tvh-btn', 'Try again', pickOne)));
+    },
+    back: function () { return true; },
+  });
   function home() {
     TV.screen.root('home');
     // The empty picker that waited for the poll left the focus in the top bar.
@@ -243,7 +268,9 @@
           if (said && next.name !== was) TV.toast(said + ' <b>' + TV.esc(next.name) + '</b> is watching now.', true);
         }, function (went) {
           fixing = false;
-          if (!went && orElse) orElse();
+          if (went || !orElse) return false;
+          orElse();
+          return true;
         });
         return;
       }
