@@ -1,21 +1,31 @@
-"""Check an uploaded photo by its bytes and rebuild it from the parts that make the picture.
+"""Check an uploaded photo by its bytes, rebuild it from the parts that make the picture, and
+make it as small as it is drawn.
 
-Nothing here decodes pixels. The size is read from the picture's own headers, and the file
-is put together again from known parts, so metadata (where and when a photo was taken), colour
+`clean` decodes no pixels. The size is read from the picture's own headers, and the file is put
+together again from known parts, so metadata (where and when a photo was taken), colour
 profiles, thumbnails and anything hidden after the picture are left out. Only which way up
-the photo is shown is written anew.
+the photo is shown is written anew. `shrink` then decodes it, once its headers are known to
+bound its size, and draws it again at the size it is shown at.
 """
 
 from __future__ import annotations
 
+import io
 import re
 import zlib
 from typing import Literal
+
+from PIL import Image, ImageOps
 
 MAX_BYTES = 10 * 1024 * 1024
 MIN_SIDE = 128
 #: A small file can unpack to a huge picture in everyone's browser, so its size is bounded.
 MAX_SIDE = 4096
+#: The side of the square a photo is kept as.
+KEPT_SIDE = 512
+#: The sides a photo is served at: twice the largest it is drawn at in lists of people, on
+#: profile pages and in the TV's picker.
+SIZES = (96, 224, 400)
 
 _MAX_PARTS = 10_000
 _MAX_SCANS = 100
@@ -73,6 +83,38 @@ def clean(data: bytes) -> bytes:
     if kind == "image/webp":
         return _clean_webp(data)
     raise _not_a_photo()
+
+
+def shrink(data: bytes, side: int) -> bytes:
+    """*data* cut to the square at its middle, no wider than *side*, upright and without
+    metadata, in its own type; one already that small and square is given back as it is.
+
+    Raises:
+        PhotoError: its pixels cannot be read, or it has too many of them to unpack.
+    """
+    kind = content_type(data)
+    if kind is None:
+        raise _not_a_photo()
+    try:
+        with Image.open(io.BytesIO(data), formats=[_PILLOW_FORMATS[kind]]) as picture:
+            if picture.width > MAX_SIDE or picture.height > MAX_SIDE:
+                raise PhotoError("too_large")
+            picture.load()
+            if picture.width == picture.height <= side:
+                return data
+            upright = ImageOps.exif_transpose(picture)
+            see_through = kind != "image/jpeg" and upright.has_transparency_data
+            pixels = upright.convert("RGBA" if see_through else "RGB")
+            across = min(*pixels.size, side)
+            square = ImageOps.fit(pixels, (across, across), Image.Resampling.LANCZOS)
+            out = io.BytesIO()
+            square.save(out, _PILLOW_FORMATS[kind], quality=85)
+            return out.getvalue()
+    except (OSError, ValueError, SyntaxError, EOFError, Image.DecompressionBombError) as exc:
+        raise _not_a_photo() from exc
+
+
+_PILLOW_FORMATS = {"image/jpeg": "JPEG", "image/png": "PNG", "image/webp": "WEBP"}
 
 
 def _not_a_photo() -> PhotoError:

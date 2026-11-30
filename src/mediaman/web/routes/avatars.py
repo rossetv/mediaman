@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import pathlib
 import sqlite3
 from typing import Annotated
 
@@ -118,7 +119,7 @@ async def api_upload_avatar(
 
 def _save_photo(username: str, data: bytes) -> JSONResponse:
     try:
-        cleaned = photo.clean(data)
+        cleaned = photo.shrink(photo.clean(data), photo.KEPT_SIDE)
     except photo.PhotoError as exc:
         return _refuse(exc.reason)
     conn = get_db()
@@ -143,6 +144,7 @@ def _save_photo(username: str, data: bytes) -> JSONResponse:
 def api_avatar(
     user_id: Annotated[int, Path(ge=1, le=2**63 - 1)],
     v: str = "",
+    s: int | None = None,
     username: str = Depends(get_current_user),
 ) -> Response:
     """Serve a photo to its owner, to admins, who see it in the lists of people, and to those
@@ -154,13 +156,18 @@ def api_avatar(
         and not shares_a_tv(conn, username, user_id)
     ):
         raise HTTPException(status_code=404, detail="Not found")
-    return photo_answer(conn, user_id, v)
+    return photo_answer(conn, user_id, v, s)
 
 
-def photo_answer(conn: sqlite3.Connection, user_id: int, v: str) -> Response:
-    """The person's photo, or a redirect to their drawing where they have none to read."""
+def photo_answer(
+    conn: sqlite3.Connection, user_id: int, v: str, side: int | None = None
+) -> Response:
+    """The person's photo, the smallest of its sizes at least *side* wide (the largest without
+    one), or a redirect to their drawing where they have none to read."""
     avatar = avatars.get_avatar(conn, user_id)
-    data = files.read(files.folder(conn), avatar.file_name) if avatar.file_name else None
+    wanted = photo.SIZES[-1] if side is None else side
+    fits = next((size for size in photo.SIZES if size >= wanted), photo.SIZES[-1])
+    data = _sized(files.folder(conn), avatar.file_name, fits) if avatar.file_name else None
     kind = photo.content_type(data) if data else None
     if data is None or kind is None:
         choice = avatar.choice or drawn.default_choice(user_id)
@@ -178,3 +185,25 @@ def photo_answer(conn: sqlite3.Connection, user_id: int, v: str) -> Response:
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+def _sized(where: pathlib.Path, name: str, side: int) -> bytes | None:
+    """The photo *name* made *side* wide, from the copy kept of it or made now and kept."""
+    copy = files.copy_name(name, side)
+    data = files.read(where, copy)
+    if data is not None:
+        return data
+    data = files.read(where, name)
+    if data is None:
+        return None
+    try:
+        small = photo.shrink(data, side)
+    except photo.PhotoError:
+        # Kept as the copy too, so it is tried once and not on every request.
+        logger.warning("could not make an avatar smaller", exc_info=True)
+        small = data
+    try:
+        files.write(where, small, copy)
+    except OSError:
+        logger.warning("could not keep a smaller avatar", exc_info=True)
+    return small

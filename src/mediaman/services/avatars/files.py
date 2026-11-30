@@ -1,4 +1,8 @@
-"""Uploaded photos on disk, in ``<data_dir>/avatars`` beside the database, under random names."""
+"""Uploaded photos on disk, in ``<data_dir>/avatars`` beside the database, under random names.
+
+Beside each photo stand the copies of it made smaller, named after it and their side
+(``<name>-96``).
+"""
 
 from __future__ import annotations
 
@@ -17,6 +21,8 @@ logger = logging.getLogger(__name__)
 # A younger file may be one whose row is still being written.
 _ORPHAN_AGE_SECONDS = 3600
 _NAME_RE = re.compile(r"[0-9a-f]{32}")
+# A photo, a copy of it at one side, and either of them still being written.
+_FILE_RE = re.compile(r"([0-9a-f]{32})(-[0-9]+)?(\.part)?")
 
 
 def folder(conn: sqlite3.Connection) -> Path:
@@ -27,13 +33,22 @@ def folder(conn: sqlite3.Connection) -> Path:
     raise RuntimeError("avatars need a database kept in a file")
 
 
-def write(where: Path, data: bytes) -> str:
-    """Keep *data* in *where* and return its random name; the file appears whole or not at all."""
+def copy_name(name: str, side: int) -> str:
+    """The name of the copy of the photo *name* made *side* pixels wide."""
+    return f"{name}-{side}"
+
+
+def write(where: Path, data: bytes, name: str | None = None) -> str:
+    """Keep *data* in *where* under *name*, or a random one, and return the name.
+
+    The file appears whole or not at all. Raises ``FileExistsError`` while another is writing it.
+    """
     where.mkdir(mode=0o700, parents=True, exist_ok=True)
-    name = secrets.token_hex(16)
+    name = name or secrets.token_hex(16)
     part = where / f"{name}.part"
+    handle = part.open("xb")
     try:
-        with part.open("xb") as handle:
+        with handle:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
@@ -46,8 +61,9 @@ def write(where: Path, data: bytes) -> str:
 
 
 def read(where: Path, name: str) -> bytes | None:
-    """The bytes of the photo *name*, or ``None`` when they cannot be read."""
-    if not _NAME_RE.fullmatch(name):
+    """The bytes of the photo or copy *name*, or ``None`` when they cannot be read."""
+    found = _FILE_RE.fullmatch(name)
+    if found is None or found[3]:
         return None
     try:
         return (where / name).read_bytes()
@@ -59,11 +75,13 @@ def read(where: Path, name: str) -> bytes | None:
 
 
 def remove(where: Path, name: str | None) -> None:
-    """Remove the photo *name*, if any; one that cannot be removed now is left to `sweep`."""
+    """Remove the photo *name* and its copies, if any; what cannot be removed now is left to
+    `sweep`."""
     if name is None or not _NAME_RE.fullmatch(name):
         return
     try:
-        (where / name).unlink(missing_ok=True)
+        for path in (where / name, *where.glob(f"{name}-*")):
+            path.unlink(missing_ok=True)
     except OSError:
         logger.warning("could not remove an avatar", exc_info=True)
 
@@ -73,7 +91,8 @@ def sweep(where: Path, kept: Collection[str]) -> None:
     before = time.time() - _ORPHAN_AGE_SECONDS
     try:
         for path in where.iterdir():
-            if not _NAME_RE.fullmatch(path.name.removesuffix(".part")) or path.name in kept:
+            found = _FILE_RE.fullmatch(path.name)
+            if found is None or (found[1] in kept and not found[3]):
                 continue
             if path.stat().st_mtime < before:
                 path.unlink(missing_ok=True)
