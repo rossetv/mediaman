@@ -15,6 +15,7 @@ import pytest
 from mediaman.services.media_meta.plex_stream import StreamManager
 from mediaman.services.media_meta.plex_watch import PlexUnavailable, PlexWatch
 from mediaman.services.tv.players import HOLD_SECONDS, Players, get_players
+from mediaman.web.repository import tv as repo
 from mediaman.web.routes import tv as tv_routes
 from tests.unit.web.test_tv import (  # noqa: F401
     Killed,
@@ -236,6 +237,47 @@ def test_a_server_pick_up_skipped_for_one_already_starting_logs_it_as_starting(
         assert _resume(tv, ticket, position_s=905).status_code == 200
     skipped = [r.getMessage() for r in caplog.records if "no server resume" in r.getMessage()]
     assert len(skipped) == 1 and "starting" in skipped[0]
+
+
+def test_a_play_on_as_a_failed_pick_up_is_put_back_is_what_a_later_restart_goes_on_with(
+    tv, home, amy, monkeypatch, plex, clock
+):
+    lost, ticket = _lost_with_ticket(tv, home, amy, monkeypatch, plex, clock)
+    tv.poll()
+    working = StreamManager.start
+    plex_is = _plex_down(monkeypatch, at="stream")
+    real, failed, played = repo.resume_state, [], []
+
+    def start(self, *args, **kwargs):
+        failed.append(1)
+        raise PlexUnavailable("down")
+
+    def play_on_once(conn, key):
+        kept = real(conn, key)
+        # The phone's Play on lands as the failed start puts the lost play's record back.
+        if failed and not played:
+            played.append(None)
+            plex_is["down"] = False
+            monkeypatch.setattr(StreamManager, "start", working)
+            played[0] = _play(amy, home, "103").status_code
+        return kept
+
+    monkeypatch.setattr(StreamManager, "start", start)
+    monkeypatch.setattr(repo, "resume_state", play_on_once)
+    _still_showing(tv, lost, position_s=905)
+    monkeypatch.setattr(repo, "resume_state", real)
+    if not played:
+        monkeypatch.setattr(StreamManager, "start", working)
+        plex_is["down"] = False
+        played.append(_play(amy, home, "103").status_code)
+    assert played == [200]
+    ticket = tv.poll("playing", 300)["resume"]
+    clock.now += 6
+    tv.poll("playing", 310)
+    _restart(monkeypatch, plex, clock)
+    tv.poll()
+    assert _resume(tv, ticket, position_s=320).status_code == 200
+    assert tv.poll()["play"]["rating_key"] == "103"
 
 
 @contextmanager
