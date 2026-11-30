@@ -33,15 +33,20 @@ logger = logging.getLogger(__name__)
 # across auth.py / users.py / force_password_change.py created a silent
 # drift risk where one file was updated and the others weren't.
 SESSION_COOKIE_MAX_AGE: int = 86400  # 24 hours
+# A remembered session's cookie lives as long as the session can: its idle end is kept by the
+# server, so the cookie needs no renewing while it is used.
+REMEMBERED_COOKIE_MAX_AGE: int = 90 * 86400
 
 
-def set_session_cookie(response: Response, token: str, *, secure: bool) -> None:
+def set_session_cookie(
+    response: Response, token: str, *, secure: bool, remember: bool = False
+) -> None:
     response.set_cookie(
         "session_token",
         token,
         httponly=True,
         samesite="strict",
-        max_age=SESSION_COOKIE_MAX_AGE,
+        max_age=REMEMBERED_COOKIE_MAX_AGE if remember else SESSION_COOKIE_MAX_AGE,
         secure=secure,
     )
 

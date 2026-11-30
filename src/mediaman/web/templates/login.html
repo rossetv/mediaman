@@ -57,6 +57,9 @@
           </div></div>
         </div>
 
+        {# Ticked unless the person unticked it before a refusal. #}
+        <label class="login-keep"><input id="remember" type="checkbox" name="remember" value="1"{% if remember is not defined or remember %} checked{% endif %}><span>Keep me signed in</span></label>
+
         {# btn-hold takes over from btn-busy when the answer is slow (login.js), and is read out by #login-said. #}
         <button class="login-btn" type="submit"><span class="btn-label">Sign in</span><span class="btn-busy" aria-hidden="true"><span class="btn-spinner"></span>Signing in…</span><span class="btn-hold" aria-hidden="true"><span class="btn-spinner"></span>Opening your library…</span></button>
         <p class="sr-only" id="login-said" role="status"></p>

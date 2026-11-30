@@ -51,6 +51,7 @@ from mediaman.crypto import generate_session_token
 from mediaman.services.cast.tickets import get_ticket_store
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth._session_fingerprint import (
+    _bound_ip,
     _client_fingerprint,
     _fingerprint_mode,
 )
@@ -89,6 +90,8 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 _HARD_EXPIRY_DAYS = 1
+#: A remembered session ends this long after sign-in, however much it is used.
+_REMEMBERED_EXPIRY_DAYS = 90
 
 # Anchors are redundant under ``fullmatch``; using a bare token regex
 # here means the cheap pre-DB sanity check on every authenticated
@@ -103,18 +106,28 @@ def create_session(
     user_agent: str = "",
     client_ip: str = "",
     ttl_seconds: int | None = None,
+    remember: bool = False,
 ) -> str:
+    """Start a session for *username* and return its raw token.
+
+    *remember* is Keep me signed in: the session lasts `_REMEMBERED_EXPIRY_DAYS` from now and
+    a longer idle window, and is bound to the browser but not the network (see `_bound_ip`).
+    """
     token = generate_session_token()
     token_hash = _hash_token(token)
     now = now_utc()
     now_iso = now.isoformat()
-    if ttl_seconds is None:
-        expires_at = (now + timedelta(days=_HARD_EXPIRY_DAYS)).isoformat()
-    else:
+    if ttl_seconds is not None:
         expires_at = (now + timedelta(seconds=ttl_seconds)).isoformat()
+    elif remember:
+        expires_at = (now + timedelta(days=_REMEMBERED_EXPIRY_DAYS)).isoformat()
+    else:
+        expires_at = (now + timedelta(days=_HARD_EXPIRY_DAYS)).isoformat()
     mode = _fingerprint_mode()
     if mode != "off" and (user_agent or client_ip):
-        fingerprint = _client_fingerprint(user_agent, client_ip, mode=mode)
+        fingerprint = _client_fingerprint(
+            user_agent, _bound_ip(client_ip, remembered=remember, mode=mode), mode=mode
+        )
     else:
         fingerprint = ""
     logger.debug(
@@ -134,8 +147,8 @@ def create_session(
         conn.execute(
             "INSERT INTO admin_sessions "
             "(token, token_hash, username, created_at, expires_at, last_used_at, "
-            " fingerprint, issued_ip, device_label, public_id) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " fingerprint, issued_ip, device_label, public_id, remembered) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 token_hash,
                 token_hash,
@@ -147,6 +160,7 @@ def create_session(
                 client_ip or "",
                 device_label(user_agent),
                 secrets.token_hex(16),
+                int(remember),
             ),
         )
     logger.info("session.created user=%s ip=%s", _sanitise_log_field(username), client_ip or "-")
@@ -339,6 +353,14 @@ def end_other_session(
     return "ended"
 
 
+def is_remembered(conn: sqlite3.Connection, token: str) -> bool:
+    """Whether the session of *token* was started with Keep me signed in."""
+    row = conn.execute(
+        "SELECT remembered FROM admin_sessions WHERE token_hash = ?", (_hash_token(token),)
+    ).fetchone()
+    return bool(row and row["remembered"])
+
+
 def destroy_all_sessions_for(conn: sqlite3.Connection, username: str) -> int:
     """Delete every session belonging to *username*. Returns rows affected.
 
@@ -401,6 +423,8 @@ class SessionMetadata(TypedDict):
         older rows.
     public_id:
         Random id the owner may end the session by; never the token or its hash.
+    remembered:
+        Whether its owner ticked Keep me signed in.
     """
 
     created_at: str | None
@@ -411,6 +435,7 @@ class SessionMetadata(TypedDict):
     current: bool
     device_label: str | None
     public_id: str | None
+    remembered: bool
 
 
 def list_sessions_for(
@@ -419,7 +444,7 @@ def list_sessions_for(
     current_hash = _hash_token(current_token) if current_token else None
     rows = conn.execute(
         "SELECT created_at, expires_at, last_used_at, issued_ip, fingerprint, token_hash, "
-        "device_label, public_id "
+        "device_label, public_id, remembered "
         "FROM admin_sessions WHERE username = ? ORDER BY created_at DESC",
         (username,),
     ).fetchall()
@@ -438,6 +463,7 @@ def list_sessions_for(
             current=current_hash is not None and r["token_hash"] == current_hash,
             device_label=r["device_label"],
             public_id=r["public_id"],
+            remembered=bool(r["remembered"]),
         )
         for r in rows
     ]
