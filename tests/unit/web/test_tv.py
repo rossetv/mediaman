@@ -1280,11 +1280,22 @@ def test_both_screens_can_tell_that_mediaman_restarted(tv, home, amy, monkeypatc
     assert _tv_of(amy, home)["boot"] == after["boot"]
 
 
-def _restart(monkeypatch, plex, clock) -> None:
-    """mediaman starts anew: what plays and the streams are gone, the database stays."""
+def _start_anew(monkeypatch, plex, clock) -> None:
+    """A new run of mediaman on the same database: nothing held in memory, and Plex tidied as a
+    start does."""
     monkeypatch.setattr(players, "_players", Players(clock=clock))
+    monkeypatch.setattr(tickets, "_store", TicketStore(clock=clock))
     fresh = StreamManager(lambda: (PLEX_URL, TOKEN), session=plex, clock=clock)
     monkeypatch.setattr(plex_stream, "_manager", fresh)
+    fresh.put_back_held()
+    fresh.tidy_orphans()
+
+
+def _restart(monkeypatch, plex, clock) -> None:
+    """mediaman stops as a deploy stops it, saving places and ending streams, and starts anew."""
+    tv_routes.save_places()
+    plex_stream.get_stream_manager().stop_all()
+    _start_anew(monkeypatch, plex, clock)
 
 
 class Killed(Exception):
@@ -1300,7 +1311,7 @@ def kill_as_plex_decides(monkeypatch, plex, clock, tv) -> dict:
     def killed(*args, **kwargs):
         told["answer"] = tv.poll()
         monkeypatch.setattr(tv_routes, "_start_cast", real)
-        _restart(monkeypatch, plex, clock)
+        _start_anew(monkeypatch, plex, clock)
         raise Killed
 
     monkeypatch.setattr(tv_routes, "_start_cast", killed)
@@ -1655,21 +1666,90 @@ def test_the_server_starts_a_lost_play_once_and_the_tvs_own_pick_up_then_starts_
     assert _still_showing(tv, lost, position_s=905)["play"]["play_id"] == started
 
 
-def test_a_server_resume_that_plex_refuses_is_tried_again_and_then_given_up(
+def _plex_down(monkeypatch, *, at: str = "item") -> dict:
+    """Plex fails, before a start has begun on the TV ("item") or after ("stream"), until "down"
+    is set False."""
+    plex_is = {"down": True}
+    working_item, working_start = PlexWatch._metadata, StreamManager.start
+
+    def item(self, key, query=""):
+        if plex_is["down"]:
+            raise PlexUnavailable("down")
+        return working_item(self, key, query)
+
+    def start(self, *args, **kwargs):
+        if plex_is["down"]:
+            raise PlexUnavailable("down")
+        return working_start(self, *args, **kwargs)
+
+    if at == "item":
+        monkeypatch.setattr(PlexWatch, "_metadata", item)
+    else:
+        monkeypatch.setattr(StreamManager, "start", start)
+    return plex_is
+
+
+def _lost_with_ticket(tv, home, amy, monkeypatch, plex, clock) -> tuple[str, str]:
+    _play(amy, home)
+    ticket = tv.poll("playing", 900)["resume"]
+    lost = tv.poll()["play"]["play_id"]
+    _restart(monkeypatch, plex, clock)
+    return lost, ticket
+
+
+def test_a_server_resume_plex_fails_after_it_began_leaves_no_error_and_goes_on_once_plex_answers(
     tv, home, amy, monkeypatch, plex, clock
 ):
-    lost = _playing_then_restart(tv, home, amy, monkeypatch, plex, clock)
-
-    working = PlexWatch._metadata
-
-    def down(self, key, query=""):
-        raise PlexUnavailable("down")
-
-    monkeypatch.setattr(PlexWatch, "_metadata", down)
-    for _ in range(players.RESUME_TRIES):
-        assert _still_showing(tv, lost, position_s=905)["play"] is None
-    monkeypatch.setattr(PlexWatch, "_metadata", working)
+    lost, ticket = _lost_with_ticket(tv, home, amy, monkeypatch, plex, clock)
+    plex_is = _plex_down(monkeypatch, at="stream")
     assert _still_showing(tv, lost, position_s=905)["play"] is None
+    assert tv.poll()["play"] is None
+    # The TV's own pick-up, asked at once, is told to ask again.
+    waiting = _resume(tv, ticket, position_s=905)
+    assert waiting.status_code == 503 and int(waiting.headers["Retry-After"]) >= 1
+    plex_is["down"] = False
+    clock.now += 61
+    tv.poll()
+    assert _resume(tv, ticket, position_s=905).status_code == 200
+    play = tv.poll()["play"]
+    assert (play["by"], play["start_s"], play["state"], bool(play["url"])) == (
+        "amy",
+        905,
+        "loading",
+        True,
+    )
+
+
+def test_a_pick_up_plex_fails_is_tried_again_further_apart_until_plex_answers(
+    tv, home, amy, monkeypatch, plex, clock
+):
+    lost, ticket = _lost_with_ticket(tv, home, amy, monkeypatch, plex, clock)
+    plex_is = _plex_down(monkeypatch)
+    assert _still_showing(tv, lost, position_s=905)["play"] is None
+    for _ in range(5):
+        clock.now += 61
+        tv.poll()
+        assert _resume(tv, ticket, position_s=905).status_code == 502
+        # Asked again at once, it is told to wait rather than refused.
+        assert _resume(tv, ticket, position_s=905).status_code == 503
+    plex_is["down"] = False
+    clock.now += 61
+    tv.poll()
+    assert _resume(tv, ticket, position_s=905).status_code == 200
+    assert tv.poll()["play"]["start_s"] == 905
+
+
+def test_a_pick_up_plex_keeps_failing_is_given_up_ten_minutes_after_the_first_try(
+    tv, home, amy, monkeypatch, plex, clock
+):
+    lost, ticket = _lost_with_ticket(tv, home, amy, monkeypatch, plex, clock)
+    plex_is = _plex_down(monkeypatch)
+    assert _still_showing(tv, lost, position_s=905)["play"] is None
+    plex_is["down"] = False
+    clock.now += 601
+    tv.poll()
+    assert _resume(tv, ticket, position_s=905).status_code == 409
+    assert tv.poll()["play"] is None
 
 
 def test_a_phone_that_slept_through_the_film_starts_it_on_the_tv_from_the_saved_place(

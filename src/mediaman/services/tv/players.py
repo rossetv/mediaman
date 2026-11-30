@@ -31,8 +31,11 @@ SAVE_SECONDS = 10.0
 NOTE_SECONDS = 5.0
 #: A report this far from the place last kept is a jump, kept at once.
 JUMP_SECONDS = 15.0
-#: Starts of a lost play, by itself, that may fail before it is given up.
-RESUME_TRIES = 3
+#: How long after a start of a lost play, by itself, failed the next may be tried: doubled at each
+#: failure, up to the most; and how long after the first try it is given up.
+RESUME_WAIT_SECONDS = 3.0
+RESUME_WAIT_MOST_SECONDS = 60.0
+RESUME_WINDOW_SECONDS = 600.0
 #: How long someone whose TV was taken over or unpaired while it played is told so.
 GONE_KEEP_SECONDS = 600.0
 _FORGET_SECONDS = 3600.0
@@ -49,6 +52,9 @@ Reported = Literal["loading", "playing", "paused", "buffering", "ended", "error"
 #: or none of it came.
 Broke = Literal["cut_off", "not_coming"]
 Kind = Literal["play", "pause", "seek", "volume", "mute", "stop", "load"]
+#: Whether a lost play may be started again now: "claimed" it may; "busy", something plays or
+#: starts already; "later", only after a wait; "spent", it was tried for too long.
+Claim = Literal["claimed", "busy", "later", "spent"]
 
 #: A newer command takes the place of these, where the TV has not taken them yet.
 _REPLACES: dict[str, frozenset[str]] = {
@@ -193,11 +199,15 @@ class _Tv:
     noted_at: float = 0.0
     noted_placed: bool = False
     noted_s: float = 0.0
-    #: The lost play that is starting again by itself, whether a start of it is under way, and
-    #: how many there were.
+    #: The lost play that is starting again by itself, whether a start of it is under way, how
+    #: many failed, when it was first tried and when it may be tried next.
     resuming: str | None = None
     resume_held: bool = False
     resume_tries: int = 0
+    resume_since: float = 0.0
+    resume_after: float = 0.0
+    #: What *last* and *last_id* were before the play last begun, which a start not taken puts back.
+    last_before: tuple[dict[str, Any] | None, str | None] = (None, None)
     #: Since when "type on your phone" is asked for, and what was typed.
     search_at: float | None = None
     search_text: str = ""
@@ -474,27 +484,39 @@ class Players:
             tv.noted_s = play.position_s
             return play
 
-    def claim_resume(self, token_hash: str, play_id: str) -> bool:
+    def claim_resume(self, token_hash: str, play_id: str) -> Claim:
         """Whether the lost *play_id* may be started again now: by one asker at a time, while
-        nothing plays, and only so many times."""
+        nothing plays, after the wait a failed start left, and for so long."""
         with self._lock:
-            tv = self._tv(token_hash)
+            tv, now = self._tv(token_hash), self._clock()
             if tv.play is not None:
-                return False
+                return "busy"
             if tv.resuming != play_id:
                 tv.resuming, tv.resume_held, tv.resume_tries = play_id, False, 0
-            if tv.resume_held or tv.resume_tries >= RESUME_TRIES:
-                return False
+                tv.resume_since = tv.resume_after = now
+            if tv.resume_held:
+                return "busy"
+            if now - tv.resume_since > RESUME_WINDOW_SECONDS:
+                return "spent"
+            if now < tv.resume_after:
+                return "later"
             tv.resume_held = True
-            tv.resume_tries += 1
-            return True
+            return "claimed"
 
     def release_resume(self, token_hash: str, play_id: str) -> None:
-        """The start of the lost play failed: another may be tried."""
+        """The start of the lost play failed: another may be tried, after a wait longer each time."""
         with self._lock:
             tv = self._tv(token_hash)
-            if tv.resuming == play_id:
-                tv.resume_held = False
+            if tv.resuming == play_id and tv.resume_held:
+                wait = min(RESUME_WAIT_SECONDS * 2**tv.resume_tries, RESUME_WAIT_MOST_SECONDS)
+                tv.resume_held, tv.resume_after = False, self._clock() + wait
+                tv.resume_tries += 1
+
+    def resume_wait(self, token_hash: str) -> float:
+        """How long until the lost play starting again by itself may be tried again."""
+        with self._lock:
+            tv = self._tv(token_hash)
+            return max(0.0, tv.resume_after - self._clock())
 
     # ── what plays ──
 
@@ -578,6 +600,7 @@ class Players:
                 tv.sitting, tv.active_at = 0, self._clock()
             play.position_s = play.start_s
             play.saved_at = self._clock()
+            tv.last_before = (tv.last, tv.last_id)
             tv.play, tv.last, tv.last_id = play, None, None
             return self._command(tv, "load")
 
@@ -601,6 +624,16 @@ class Players:
                 self._close(tv, "moved")
             else:
                 tv.play.state, tv.play.error = "failed", error
+
+    def withdraw(self, token_hash: str, play_id: str) -> None:
+        """Take back *play_id*, begun over nothing and never given a stream, as though it had
+        not begun: a start of a lost play that is to be tried again."""
+        with self._lock:
+            tv = self._tv(token_hash)
+            if tv.play is None or tv.play.id != play_id or tv.play.stream_id is not None:
+                return
+            tv.play, tv.commands = None, []
+            tv.last, tv.last_id = tv.last_before
 
     def set_next(
         self, token_hash: str, play_id: str, state: NextState, item: Mapping[str, Any] | None
