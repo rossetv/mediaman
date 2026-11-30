@@ -1,0 +1,143 @@
+"""What the downloads panel reads: who asked for each download, NZBGet's speed for an admin, and
+Coming up, a viewer told only of what they asked for."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from mediaman.services.downloads import requested
+from mediaman.services.downloads.coming_up import Coming
+from mediaman.web.auth.session_store import create_session
+from mediaman.web.routes.downloads import router as downloads_router
+from tests.helpers.factories import insert_admin_user
+
+NOW = datetime(2026, 11, 30, 12, tzinfo=UTC)
+
+
+def _item(item_id: str, tmdb_id: int, kind: str = "movie") -> dict:
+    return {
+        "id": item_id,
+        "title": "T " + item_id,
+        "media_type": kind,
+        "kind": kind,
+        "state": "downloading",
+        "state_label": "Downloading",
+        "progress": 40,
+        "tmdb_id": tmdb_id,
+        "abandon_visible": False,
+        "stuck_seasons": [],
+        "arr_id": 1,
+        "arr_link": "",
+        "arr_source": "Radarr",
+    }
+
+
+def _payload(*_args, **_kw):
+    return {
+        "hero": _item("radarr:A#1", 1),
+        "queue": [_item("radarr:B#2", 2), _item("sonarr:C", 3, "tv")],
+        "upcoming": [],
+        "recent": [],
+        "subtitle": "",
+        "unreachable": [],
+        "refused": [],
+        "outage": "",
+        "downloads_set_up": {"movies": True, "shows": True},
+        "rate": 6_500_000,
+    }
+
+
+def _client(app_factory, conn, me: str) -> TestClient:
+    for name, role in (("alex", "admin"), ("sam", "viewer"), ("maya", "viewer")):
+        insert_admin_user(conn, username=name, role=role)
+    requested.record(conn, "sam", "movie", 1, NOW)
+    requested.record(conn, "maya", "movie", 1, NOW)
+    requested.record(conn, "alex", "tv", 3, NOW)
+    client = TestClient(downloads_app(app_factory, conn), raise_server_exceptions=True)
+    client.cookies.set("session_token", create_session(conn, me))
+    return client
+
+
+def downloads_app(app_factory, conn):
+    return app_factory(downloads_router, conn=conn)
+
+
+def _downloads(app_factory, conn, me: str) -> dict:
+    client = _client(app_factory, conn, me)
+    with patch("mediaman.web.routes.downloads.build_downloads_response", side_effect=_payload):
+        return client.get("/api/downloads").json()
+
+
+def _every(body: dict) -> list[dict]:
+    return [body["hero"], *body["queue"]]
+
+
+def test_an_admin_is_told_who_asked_for_each_download_and_which_are_their_own(app_factory, conn):
+    body = _downloads(app_factory, conn, "alex")
+    assert [(i["asked_by"], i["mine"]) for i in _every(body)] == [
+        (["sam", "maya"], False),
+        ([], False),
+        ([], True),
+    ]
+
+
+def test_a_viewer_is_told_which_are_theirs_and_never_who_else_asked(app_factory, conn):
+    body = _downloads(app_factory, conn, "sam")
+    assert [i["mine"] for i in _every(body)] == [True, False, False]
+    assert all("asked_by" not in i for i in _every(body))
+    assert "maya" not in str(body)
+
+
+def test_only_an_admin_is_told_nzbget_s_speed(app_factory, conn):
+    client = _client(app_factory, conn, "alex")
+    with patch("mediaman.web.routes.downloads.build_downloads_response", side_effect=_payload):
+        assert client.get("/api/downloads").json()["rate"] == 6_500_000
+        client.cookies.set("session_token", create_session(conn, "sam"))
+        assert "rate" not in client.get("/api/downloads").json()
+
+
+SOON = [
+    Coming("tv", 3, "Saltmarsh", "2026-12-03T20:00:00Z", "https://artworks.example/3.jpg", 2, 4),
+    Coming("movie", 1, "Orchard Road", "2026-12-04", "https://image.tmdb.org/t/p/original/o.jpg"),
+    Coming("movie", 9, "Kite Season", "2026-12-18"),
+]
+
+
+def _coming(app_factory, conn, me: str) -> dict:
+    client = _client(app_factory, conn, me)
+    with patch("mediaman.web.routes.downloads.coming_up.soon", return_value=SOON):
+        return client.get("/api/downloads/coming-up").json()
+
+
+def test_an_admin_sees_everything_coming_up_with_who_asked(app_factory, conn):
+    items = _coming(app_factory, conn, "alex")["items"]
+    assert [(i["title"], i["asked_by"], i["mine"]) for i in items] == [
+        ("Saltmarsh", [], True),
+        ("Orchard Road", ["sam", "maya"], False),
+        ("Kite Season", [], False),
+    ]
+    show = items[0]
+    assert (show["season"], show["episode"], show["date"]) == (2, 4, "2026-12-03T20:00:00Z")
+    assert show["href"] == "/#title=tmdb-tv-3"
+
+
+def test_a_viewer_sees_only_what_they_asked_for_coming_up(app_factory, conn):
+    items = _coming(app_factory, conn, "sam")["items"]
+    assert [i["title"] for i in items] == ["Orchard Road"]
+    assert "asked_by" not in items[0]
+
+
+def test_a_poster_is_given_at_mediaman_s_own_address_and_never_another_site_s(app_factory, conn):
+    items = _coming(app_factory, conn, "alex")["items"]
+    film = items[1]
+    assert film["poster_url"].startswith("/")
+    assert "image.tmdb.org" not in film["poster_url"]
+    assert all("artworks" not in i["poster_url"] for i in items)
+
+
+def test_coming_up_needs_a_session(app_factory, conn):
+    client = TestClient(downloads_app(app_factory, conn), raise_server_exceptions=False)
+    assert client.get("/api/downloads/coming-up").status_code == 401
