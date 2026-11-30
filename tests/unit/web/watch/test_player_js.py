@@ -1110,7 +1110,7 @@ def test_undoing_a_keep_puts_the_focus_where_it_can_be(markup, season, where, fo
     pages = {**season, "/plain": season["/watch/play/504"]}
     out = run(markup, "keep_undone", plays=where, pages=pages)
     assert (out["focus"], out["undone"]) == (focus, ["88"])
-    assert out["toasts"][-1] == "Keep undone."
+    assert out["toasts"][-1] == "Keep undone for The Long Coast."
 
 
 @pytest.mark.parametrize(
