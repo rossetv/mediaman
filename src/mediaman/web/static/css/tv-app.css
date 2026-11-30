@@ -112,7 +112,7 @@ html.tv-ptr .tva-bar.is-root .tva-back { opacity: 0; visibility: hidden; }
 /* Who is watching is answered first: the tabs and the avatar wait for it. */
 .tva-bar.is-alone .tva-tabs, .tva-bar.is-alone .tva-me { visibility: hidden; }
 
-.tvx-tip { position: absolute; left: 50%; bottom: 12px; padding: 8px 8px 8px 32px; border-radius: 980px; white-space: nowrap;
+.tvx-tip { position: absolute; left: 50%; bottom: 54px; padding: 8px 8px 8px 32px; border-radius: 980px; white-space: nowrap;
   display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-align: center; -webkit-align-items: center; align-items: center;
   background: rgb(24, 24, 28); border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3);
   box-shadow: 0 0 0 2px #000, 0 18px 48px rgba(0, 0, 0, .8); pointer-events: auto;

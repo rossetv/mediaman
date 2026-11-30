@@ -69,8 +69,8 @@ def test_the_first_pointer_use_shows_a_tip_once_in_the_tvs_own_words(agent, word
     assert (out["dismissed"], out["again"], out["kept"]) == ([], [], "1")
 
 
-@pytest.mark.parametrize("how", ["click", "screen", "film"])
-def test_the_tip_goes_with_a_click_anywhere_a_new_screen_or_a_film(how) -> None:
+@pytest.mark.parametrize("how", ["click", "screen", "film", "toast"])
+def test_the_tip_goes_with_a_click_anywhere_a_new_screen_a_film_or_a_toast(how) -> None:
     out = _run("tipGoes", how)
     assert out["shown"] == 1 and out["left"] == 0 and out["errors"] == []
 
@@ -240,9 +240,9 @@ def test_a_pointer_resting_at_the_top_stops_once_the_focus_can_go_no_higher() ->
     assert _run("edgeStops") == {"focused": "tva-home", "tries": 2, "errors": []}
 
 
-def test_the_tip_is_one_line_in_the_foot_below_the_rows() -> None:
+def test_the_tip_is_one_line_on_the_toasts_line_clear_of_the_overscan() -> None:
     tip = style(".tvx-tip", "tv-app.css")
     assert tip["white-space"] == "nowrap"
-    # The rows end some 80px above the foot of the 1080px stage.
-    assert px(tip["bottom"]) <= 12
+    # On the toast's line, inside the 54px a TV may crop at its foot.
+    assert px(tip["bottom"]) == px(style(".tvx-toast", "tv-app.css")["bottom"]) == 54
     assert px(style(".tvx .tvx-tip-x", "tv-app.css")["height"]) <= 48
