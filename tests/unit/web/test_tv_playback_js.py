@@ -74,3 +74,13 @@ def test_a_slow_seek_shows_the_wait_within_a_second_and_keeps_the_controls() -> 
     out = _run("slowSeek")
     assert out["during"]["pill"] == "nw on" and "hide" not in out["during"]["ov"]
     assert out["after"] == "nw"
+
+
+def test_a_tv_without_hls_of_its_own_fetches_hls_js_once_home_has_settled_and_only_once() -> None:
+    out = _run("hlsAhead", "mse")
+    assert (out["early"], out["soon"], out["playing"]) == (0, 1, 1)
+    assert out["start"] == [100]
+
+
+def test_a_tv_that_plays_hls_itself_never_fetches_hls_js() -> None:
+    assert _run("hlsAhead", "native") == {"early": 0, "soon": 0}
