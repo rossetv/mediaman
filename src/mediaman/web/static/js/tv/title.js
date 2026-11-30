@@ -250,24 +250,32 @@
     load(s, false);
   }
 
-  function load(s, quiet) {
-    TV.api.get('app/title/' + encodeURIComponent(s.args.ref || ''), function (status, got) {
+  /* `listed` is what the title's own ref answered, where `ref` is the library's title it is in. */
+  function load(s, quiet, ref, listed) {
+    ref = ref || s.args.ref || '';
+    TV.api.get('app/title/' + encodeURIComponent(ref), function (status, got) {
       if (s.gone) return;
-      var held = status === 200 && got.ok !== false && typeof got.library_ref === 'string' ? got.library_ref : '';
+      var ok = status === 200 && got.ok !== false;
+      var held = ok && typeof got.library_ref === 'string' ? got.library_ref : '';
       // Found in the library since it was listed: it opens as the library's title, which plays.
-      if (held !== s.args.ref && HELD.test(held) && !HELD.test(s.args.ref || '')) {
-        s.args.ref = held;
-        load(s, quiet);
+      if (held !== ref && HELD.test(held) && !HELD.test(ref)) {
+        load(s, quiet, held, got);
         return;
       }
-      if (status === 200 && got.ok !== false) { fill(s, got); return; }
+      if (ok) {
+        s.args.ref = ref;
+        fill(s, got);
+        return;
+      }
+      // The library's title failing, the title opens as it was listed.
+      if (listed) { fill(s, listed); return; }
       if (quiet) return;
       s.page.node.textContent = '';
       var head = s.page.node.appendChild(node('div', 'tvt-head'));
       if (s.args.title) head.appendChild(node('h1', 'tvt-name', s.args.title));
       var why = got && got.error === 'tmdb_not_configured' ? 'This title cannot be looked up: the film database is not set up.'
         : trouble(status, { gone: 'This title is not here any more.', other: 'This title could not be opened.',
-          down: 'mediaman or Plex is not answering. Try again soon.' });
+          down: got && got.error === 'tmdb_request_failed' ? '' : 'mediaman or Plex is not answering. Try again soon.' });
       failed(head, why, function () { open(s); });
     });
   }
@@ -366,7 +374,7 @@
     }
     var going = leavingNow(s);
     if (going) button(row, going.season !== undefined && going.season !== null ? 'Keep season ' + going.season : 'Keep', '', function () { keep(s); });
-    if (s.undo) button(row, 'Undo keep', '', function () { unkeep(s); });
+    if (s.undo) button(row, s.undo.season !== undefined && s.undo.season !== null ? 'Undo keep season ' + s.undo.season : 'Undo keep', '', function () { unkeep(s); });
     s.note.textContent = noteOf(s) || (s.asked || flight || coming ? '' : untabbedComing(d));
     if (was >= 0) {
       var items = row.querySelectorAll('[data-f]');
@@ -419,9 +427,10 @@
   function noteOf(s) {
     var d = s.data, going = leavingShown(s);
     if (!s.go && d.in_library && d.plex_error) return 'Plex is not answering, so this cannot play now.';
-    // A season on screen that is leaving is warned of over what was kept.
-    if (s.kept && !(going && going.season === s.season)) return (s.kept.season !== undefined && s.kept.season !== null ? 'Season ' + s.kept.season + ' kept' : 'Kept') + ' for ' + s.kept.days + ' days';
-    if (!going || going.days === undefined || going.days === null) return '';
+    var kept = s.kept ? (s.kept.season !== undefined && s.kept.season !== null ? 'Season ' + s.kept.season + ' kept' : 'Kept') + ' for ' + s.kept.days + ' days' : '';
+    // Away from what was kept, what Keep would keep is warned of over it.
+    if (kept && (s.kept.season === s.season || !going)) return kept;
+    if (!going || going.days === undefined || going.days === null) return kept;
     var when = going.days <= 0 ? 'today' : going.days === 1 ? 'tomorrow' : 'in ' + going.days + ' days';
     return going.season !== undefined && going.season !== null ? 'Season ' + going.season + ' leaves ' + when : 'Leaving ' + when;
   }
@@ -535,7 +544,8 @@
     ready(track, 0);
     if (back) TV.focus.to(tabOf(s, season.number) || s.el.querySelector('[data-f]'));
     TV.api.get('app/title/' + encodeURIComponent(s.args.ref) + '/season/' + season.number, function (status, got) {
-      if (s.gone || s.season !== season.number) return;
+      // An answer to a season asked for twice, the first already in, would redraw it from under the focus.
+      if (s.gone || s.season !== season.number || s.seasons[season.number]) return;
       if (status === 200 && got.ok !== false) {
         s.seasons[season.number] = got.episodes || [];
         episodes(s, s.seasons[season.number]);
