@@ -59,12 +59,14 @@ def client(tmp_path, monkeypatch):
 
 
 class _Plex:
-    """Stands in for Plex: answers every picture asked, fails them all, or hangs until let go."""
+    """Stands in for Plex and the picture CDNs: answers every picture asked, says Plex has
+    none, cannot be reached, or hangs until let go."""
 
     def __init__(self) -> None:
         self.urls: list[str] = []
         self.body = b"picture"
         self.fails = False
+        self.down = False
         self.hangs = threading.Event()
         self.hangs.set()
         self.stub = MagicMock()
@@ -73,7 +75,10 @@ class _Plex:
     def _get(self, url, **_kwargs):
         self.urls.append(url)
         self.hangs.wait(3)
-        if self.fails:
+        plex = url.startswith("https://localhost")
+        if self.down and plex:
+            raise SafeHTTPError(0, "transport error: ConnectionError", url)
+        if self.fails and plex:
             raise SafeHTTPError(404, "not found", url)
         resp = MagicMock()
         resp.content = self.body
@@ -178,6 +183,87 @@ class TestWidths:
         _get(client, "&kind=art")
         assert plex.asked()["width"] == "1920"
         assert _cache_file(tmp_path, "12345:art").exists()
+
+
+class TestPlexOutage:
+    @pytest.mark.parametrize("query", ["", "&kind=art"])
+    def test_a_picture_asked_while_plex_is_down_is_answered_503_with_a_retry_time(
+        self, client, plex, query
+    ):
+        plex.down = True
+        r = _get(client, query)
+        assert r.status_code == 503
+        assert int(r.headers["Retry-After"]) > 0
+
+    @pytest.mark.parametrize("query", ["", "&kind=art"])
+    def test_a_picture_asked_while_plex_was_down_shows_once_it_is_back(self, client, plex, query):
+        plex.down = True
+        _get(client, query)
+        plex.down = False
+        r = _get(client, query)
+        assert (r.status_code, r.content) == (200, b"picture")
+
+    @pytest.mark.parametrize("query", ["", "&kind=art"])
+    def test_a_picture_plex_has_none_of_is_not_asked_again_at_once(self, client, plex, query):
+        plex.fails = True
+        assert _get(client, query).status_code == 404
+        plex.fails = False
+        assert _get(client, query).status_code == 404
+
+    def test_an_old_poster_is_refreshed_once_plex_is_back_from_an_outage(
+        self, client, plex, tmp_path
+    ):
+        plex.body = b"old"
+        _get(client)
+        _age(_cache_file(tmp_path, "12345"), 31)
+        plex.down = True
+        _get(client)
+        _refreshed()
+        plex.down = False
+        plex.body = b"new"
+
+        _get(client)
+        _refreshed()
+        assert _get(client).content == b"new"
+
+
+@pytest.fixture
+def arr_poster(plex, monkeypatch):
+    """Plex has no poster, and Radarr gives the one whose address is set on the returned list."""
+    from mediaman.web.routes.poster import fetch as fetch_mod
+
+    plex.fails = True
+    told = ["https://image.tmdb.org/t/p/original/abc.jpg"]
+    monkeypatch.setattr(fetch_mod, "fetch_arr_ids", lambda _conn, _key: object())
+    monkeypatch.setattr(
+        fetch_mod, "_resolve_arr_poster_url", lambda _conn, _row, _config: (told[0], "A Film")
+    )
+    monkeypatch.setattr(fetch_mod, "is_allowed_poster_host", lambda _url, **_kw: True)
+    return told
+
+
+class TestArrFallbackWidths:
+    @pytest.mark.parametrize(
+        ("asked", "size"),
+        [("&w=100", "w154"), ("&w=300", "w342"), ("&w=360", "w500"), ("", "w780")],
+    )
+    def test_a_tmdb_poster_from_radarr_is_asked_at_the_size_that_covers_the_width(
+        self, client, plex, arr_poster, asked, size
+    ):
+        assert _get(client, asked).status_code == 200
+        assert plex.urls[-1] == f"https://image.tmdb.org/t/p/{size}/abc.jpg"
+
+    def test_a_poster_from_elsewhere_is_not_kept_as_a_small_one(
+        self, client, plex, arr_poster, tmp_path
+    ):
+        arr_poster[0] = "https://m.media-amazon.com/images/abc.jpg"
+
+        r = _get(client, "&w=100")
+
+        assert (r.status_code, r.content) == (200, b"picture")
+        assert plex.urls[-1] == arr_poster[0]
+        assert not _cache_file(tmp_path, "12345:w100").exists()
+        assert _cache_file(tmp_path, "12345").exists()
 
 
 class TestCacheAge:

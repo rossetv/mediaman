@@ -75,6 +75,7 @@ from mediaman.web.routes.poster.fetch import ART_WIDTH as _ART_WIDTH
 from mediaman.web.routes.poster.fetch import ART_WIDTHS as _ART_WIDTHS
 from mediaman.web.routes.poster.fetch import POSTER_WIDTH as _POSTER_WIDTH
 from mediaman.web.routes.poster.fetch import POSTER_WIDTHS as _POSTER_WIDTHS
+from mediaman.web.routes.poster.fetch import PlexUnreachable as _PlexUnreachable
 from mediaman.web.routes.poster.fetch import fetch_arr_poster as _fetch_arr_poster  # noqa: F401
 from mediaman.web.routes.poster.fetch import fetch_plex_art as _fetch_plex_art
 from mediaman.web.routes.poster.fetch import (
@@ -87,6 +88,7 @@ from mediaman.web.routes.poster.fetch import load_plex_credentials as _load_plex
 from mediaman.web.routes.poster.fetch import resolve_poster_content as _resolve_poster_content
 from mediaman.web.routes.poster.fetch import safe_mime as _safe_mime  # noqa: F401
 from mediaman.web.routes.poster.fetch import snap_width as _snap_width
+from mediaman.web.routes.poster.fetch import unreachable_response as _unreachable_response
 from mediaman.web.routes.poster.title_art import tmdb_backdrop_url
 
 _ART_FALLBACK_MAX_AGE_SECONDS = 300
@@ -159,7 +161,8 @@ def proxy_poster(
     ago is served as it is and fetched again in the background.
 
     ?kind=art asks for the item's wide backdrop instead: Plex's, else (with a session) a
-    redirect to TMDB's, else 404. A poster never stands in for it. &source=tmdb leaves Plex's
+    redirect to TMDB's, else 404, or 503 while Plex cannot be reached. A poster never stands in
+    for it. &source=tmdb leaves Plex's
     out, for a page that found it to be no wide picture; any other value changes nothing.
 
     ?w= asks for a width in CSS pixels times the screen's pixel ratio: the poster comes at the
@@ -189,7 +192,7 @@ def proxy_poster(
     if kind == "art":
         width = _snap_width(w, _ART_WIDTHS, _ART_WIDTH)
         art = None if source == "tmdb" else _serve_art(config, rating_key, scope, width, request)
-        if art is not None:
+        if art is not None and art.status_code != 503:
             return art
         # The TMDB image proxy needs a session, so a signed-URL caller is not sent there.
         fallback = (
@@ -197,6 +200,8 @@ def proxy_poster(
             if admin is not None
             else None
         )
+        if not fallback and art is not None:
+            return art
         answer = RedirectResponse(fallback, 302) if fallback else Response(status_code=404)
         # Plex's own backdrop may only be missing for now, so this is kept for minutes.
         answer.headers["Cache-Control"] = f"private, max-age={_ART_FALLBACK_MAX_AGE_SECONDS}"
@@ -240,16 +245,17 @@ def _read_cached(path: Path) -> tuple[bytes, os.stat_result] | None:
         return None
 
 
-def _refresh_later(path: Path, refresh: Callable[[], bool]) -> None:
+def _refresh_later(path: Path, refresh: Callable[[], bool | None]) -> None:
     """Run *refresh* in the background unless one for *path* is already under way, or one
-    failed within _RETRY_AFTER_SECONDS. *refresh* says whether it got the picture."""
+    failed within _RETRY_AFTER_SECONDS. *refresh* says whether it got the picture, None when
+    Plex could not be reached, which is no failure: the next hit tries again."""
     with _refreshing_lock:
         if path in _refreshing or time.time() - _refresh_failed.get(path, 0) < _RETRY_AFTER_SECONDS:
             return
         _refreshing.add(path)
 
     def run() -> None:
-        got = False
+        got: bool | None = False
         try:
             got = refresh()
         except Exception:
@@ -259,7 +265,7 @@ def _refresh_later(path: Path, refresh: Callable[[], bool]) -> None:
                 _refreshing.discard(path)
                 if got:
                     _refresh_failed.pop(path, None)
-                else:
+                elif got is False:
                     _refresh_failed[path] = time.time()
 
     try:
@@ -322,7 +328,8 @@ def _is_stale(path: Path) -> bool:
 
 
 def _fetch_art(config: Config, rating_key: str, width: int) -> tuple[bytes, str] | None:
-    """The item's backdrop at *width* from Plex; None when it has none or Plex is not set up."""
+    """The item's backdrop at *width* from Plex; None when it has none or Plex is not set up.
+    Raises PlexUnreachable when Plex cannot be reached."""
     conn = get_db()
     plex_base, plex_token, cred_err = _load_plex_credentials(conn, config.secret_key)
     if cred_err is not None:
@@ -333,18 +340,20 @@ def _fetch_art(config: Config, rating_key: str, width: int) -> tuple[bytes, str]
     return _fetch_plex_art(conn, rating_key, base, token, width)
 
 
-def _fetch_poster(config: Config, rating_key: str, width: int) -> tuple[bytes, str] | Response:
-    """The poster at *width* from Plex, else Radarr or Sonarr; the error response when none
-    can give it."""
+def _fetch_poster(
+    config: Config, rating_key: str, width: int
+) -> tuple[bytes, str, bool] | Response:
+    """The poster at *width* from Plex, else Radarr or Sonarr, and whether it is at *width*
+    rather than at the size it was uploaded; the error response when none can give it."""
     conn = get_db()
     plex_base, plex_token, failed = _load_plex_credentials(conn, config.secret_key)
     if failed is None:
-        content, content_type, failed = _resolve_poster_content(
+        content, content_type, failed, sized = _resolve_poster_content(
             conn, rating_key, cast(str, plex_base), cast(str, plex_token), config, width
         )
     if failed is not None:
         return failed
-    return cast(bytes, content), content_type
+    return cast(bytes, content), content_type, sized
 
 
 def _serve_art(
@@ -354,7 +363,8 @@ def _serve_art(
     width: int = _ART_WIDTH,
     request: Request | None = None,
 ) -> Response | None:
-    """The item's backdrop at *width* from the disk cache or Plex; None when it has none."""
+    """The item's backdrop at *width* from the disk cache or Plex; None when it has none, a 503
+    with Retry-After when Plex cannot be reached."""
     cache_dir = _get_cache_dir(config.data_dir)
     # The full-screen backdrop keeps the cache name it had before there were two widths.
     name = f"{rating_key}:art" if width == _ART_WIDTH else f"{rating_key}:art:w{width}"
@@ -363,8 +373,11 @@ def _serve_art(
     if held is not None:
         if _is_stale(cached_path):
 
-            def refresh() -> bool:
-                art = _fetch_art(config, rating_key, width)
+            def refresh() -> bool | None:
+                try:
+                    art = _fetch_art(config, rating_key, width)
+                except _PlexUnreachable:
+                    return None
                 if art is not None:
                     _write_poster_cache(cache_dir, cached_path, rating_key, *art)
                 return art is not None
@@ -372,7 +385,10 @@ def _serve_art(
             _refresh_later(cached_path, refresh)
         return _cached_response(cached_path, held, scope, request)
 
-    art = _fetch_art(config, rating_key, width)
+    try:
+        art = _fetch_art(config, rating_key, width)
+    except _PlexUnreachable:
+        return _unreachable_response()
     if art is None:
         return None
     return _fresh_response(cache_dir, cached_path, rating_key, art, scope, request)
@@ -385,6 +401,8 @@ def _serve_poster(
     width: int = _POSTER_WIDTH,
     request: Request | None = None,
 ) -> Response:
+    """The poster at *width* from the disk cache, Plex, Radarr or Sonarr; a 404 when none has
+    it, a 503 with Retry-After when Plex cannot be reached and nothing else has it."""
     cache_dir = _get_cache_dir(config.data_dir)
     # The card-sized poster keeps the cache name it had before there were widths.
     name = rating_key if width == _POSTER_WIDTH else f"{rating_key}:w{width}"
@@ -393,11 +411,13 @@ def _serve_poster(
     if held is not None:
         if _is_stale(cached_path):
 
-            def refresh() -> bool:
+            def refresh() -> bool | None:
                 poster = _fetch_poster(config, rating_key, width)
                 if isinstance(poster, Response):
-                    return False
-                _write_poster_cache(cache_dir, cached_path, rating_key, *poster)
+                    return None if poster.status_code == 503 else False
+                content, mime, sized = poster
+                path = cached_path if sized else _cache_path(cache_dir, rating_key)
+                _write_poster_cache(cache_dir, path, rating_key, content, mime)
                 return True
 
             _refresh_later(cached_path, refresh)
@@ -406,4 +426,7 @@ def _serve_poster(
     poster = _fetch_poster(config, rating_key, width)
     if isinstance(poster, Response):
         return poster
-    return _fresh_response(cache_dir, cached_path, rating_key, poster, scope, request)
+    content, mime, sized = poster
+    # One that came at its uploaded size is never kept under a narrower width's name.
+    path = cached_path if sized else _cache_path(cache_dir, rating_key)
+    return _fresh_response(cache_dir, path, rating_key, (content, mime), scope, request)
