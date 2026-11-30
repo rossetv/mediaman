@@ -27,7 +27,10 @@
   var BROKEN_MS = 45000;
   var STARVED_MS = 9000;     // a native player that froze with nothing in hand never asks again for a segment that failed
   var ASK_MS = 95000;        // past mediaman's own deadline for a play, inside the 100 s of the proxy in front of it
-  var STALLS_TO_CONVERT = 3; // an original that stalls this often in a play plays converted
+  var STALLS_TO_CONVERT = 3; // an original that stalls this often within STALL_WINDOW_S of play plays converted
+  var STALL_WINDOW_S = 60;   // seconds played between one stall and the next for them to count together
+  // Why a play is not the original where the viewer's own settings say so: nothing fell back, so nothing is said.
+  var KEPT_WHY = { too_big_to_level: 1, image_subtitles: 1, subtitle_unreadable: 1, no_details: 1 };
   var COPY_WAIT_MS = 10000;  // an original that has come but shows nothing by then does not play here
   var PAUSED_DIM_MS = 300000;
   var IDLE_DIM_MS = 600000;
@@ -949,7 +952,8 @@
      of its sort. */
   var convertedOf = null;
   var fellBackOf = null;     // the play whose original gave way to a converted stream, which says so once it plays
-  var stallsOf = null, stallsCount = 0;   // the stalls of one play's original
+  var stallsOf = null, stallsCount = 0, stallsAt = 0;   // the stalls of one play's original, and when the last was
+  var jumped = false;        // the film's place moved on its own account (a seek) and has not played on since
   var convertedSaid = null;  // the play whose converted stream was said
   var onceFailed = null;     // {play, kind}: a sort told as failed with the one ask that converts the play, and never kept
   function copyFailed(suspected) {
@@ -1487,7 +1491,7 @@
      this play only; the viewer's choice is not touched. A quality picked by hand needs no word. */
   function sayConverted() {
     if (!play || convertedSaid === play.play_id || play.copied || (play.quality || 'original') !== 'original') return;
-    if (!play.original_why && fellBackOf !== play.play_id) return;
+    if (fellBackOf !== play.play_id && (!play.original_why || KEPT_WHY[play.original_why])) return;
     convertedSaid = play.play_id;
     var w = video.videoWidth;
     var named = /^\d+p/.exec(play.played_quality || '');
@@ -1558,7 +1562,8 @@
       var time = video.currentTime;
       // As a film plays on, which a seek's jump is not; a browser may not say that it plays.
       var moving = wanted && !video.paused && !video.seeking && time > lastTime && time - lastTime < 2;
-      if (moving) triesAnew();
+      if (moving) { triesAnew(); jumped = false; }
+      else if (time !== lastTime) jumped = true;
       if (!there && (moving || (ready && wanted))) atPlace();
       if (!wanted && at - movedAt > 5000) readyPaused();
       if (time !== lastTime || (ready && !wanted)) {
@@ -1569,8 +1574,10 @@
       } else if (ready && at - movedAt > STALL_MS && !stalled) {
         stalled = true;
         falteredAt = at;
-        if (play.copied) {
-          if (stallsOf !== play.play_id) { stallsOf = play.play_id; stallsCount = 0; }
+        // A wait that follows a seek says nothing of the original.
+        if (play.copied && !jumped) {
+          if (stallsOf !== play.play_id || counted - stallsAt > STALL_WINDOW_S) { stallsOf = play.play_id; stallsCount = 0; }
+          stallsAt = counted;
           if (++stallsCount >= STALLS_TO_CONVERT) copyFailed('stalls');
         }
         tell();

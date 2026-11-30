@@ -5260,9 +5260,24 @@ scenarios.copies = async (name, arg, more) => ({
     }
     return { asks: asks(t), kept: t.store['mm-tv-failed'] || null };
   },
+  // Waits that follow a seek, or that come a long play apart, are not stalls of the original.
+  async stallsNotCounted(how) {
+    const t = await copied();
+    t.video.videoWidth = 1920;
+    t.video.fire('playing');
+    await t.step(3000);
+    for (let i = 0; i < 3; i += 1) {
+      if (how === 'seeks') t.video.time += 30;
+      t.video.stuck = true;
+      await t.step(2500);
+      t.video.stuck = false;
+      await t.step(how === 'apart' ? 70000 : 1500);
+    }
+    return { asks: asks(t) };
+  },
   // What a play says as it plays converted: by the server (`why`), or of a hand-picked quality.
   async said(how) {
-    const t = await copied(how === 'hand' ? { copied: null, quality: '1080p', original_why: 'browser_cannot_play' } : how === 'original' ? { copied: 'hevc-mp4' } : { copied: null, quality: 'original', original_why: 'browser_cannot_play', played_quality: how === 'named' ? '720p-3000' : undefined });
+    const t = await copied(how.startsWith('why:') ? { copied: null, quality: 'original', original_why: how.slice(4) } : how === 'hand' ? { copied: null, quality: '1080p', original_why: 'browser_cannot_play' } : how === 'original' ? { copied: 'hevc-mp4' } : { copied: null, quality: 'original', original_why: 'browser_cannot_play', played_quality: how === 'named' ? '720p-3000' : undefined });
     t.video.videoWidth = 1920;
     t.video.fire('playing');
     await t.step(1000);

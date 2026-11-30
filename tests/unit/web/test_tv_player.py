@@ -453,9 +453,24 @@ def test_an_original_that_keeps_stalling_is_asked_again_converted_and_not_kept_a
     assert out["kept"] is None
 
 
+@pytest.mark.parametrize("how", ["seeks", "apart"])
+def test_waits_after_a_seek_or_a_long_play_apart_do_not_convert_an_original(how) -> None:
+    assert _copies("stallsNotCounted", how)["asks"] == []
+
+
+@pytest.mark.parametrize(
+    "why", ["image_subtitles", "too_big_to_level", "subtitle_unreadable", "no_details"]
+)
+def test_a_play_converted_by_the_viewers_own_settings_says_nothing_of_a_fallback(why) -> None:
+    assert not _copies("said", f"why:{why}")["shown"]
+    assert _copies("said", "why:start_failed")["shown"]
+
+
 def test_a_play_the_server_converted_says_so_unless_a_quality_was_picked_by_hand() -> None:
     said = _copies("said", "server")
-    assert said["shown"] and said["text"].endswith("Original didn’t play on this TV — playing 1080p")
+    assert said["shown"] and said["text"].endswith(
+        "Original didn’t play on this TV — playing 1080p"
+    )
     assert not _copies("said", "hand")["shown"]
     assert not _copies("said", "original")["shown"]
 
