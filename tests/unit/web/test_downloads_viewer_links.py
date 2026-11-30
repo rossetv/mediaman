@@ -3,11 +3,13 @@ sent the key a retry is read by."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
 
+from mediaman.services.downloads import requested
 from mediaman.web.auth.session_store import create_session
 from mediaman.web.routes.downloads import router as downloads_router
 from tests.helpers.factories import insert_admin_user, insert_settings
@@ -26,6 +28,7 @@ def _item(item_id: str, **extra):
         "arr_id": 1,
         "arr_link": "http://radarr.internal:7878/movie/x",
         "arr_source": "Radarr",
+        "tmdb_id": int(item_id.rpartition(":")[2]),
         **extra,
     }
 
@@ -46,6 +49,9 @@ def _payload(*_args):
 
 def _api(app_factory, conn, role, payload=_payload) -> dict:
     insert_admin_user(conn, username="person", role=role)
+    # A viewer is told of their own downloads alone: these are theirs.
+    for kind, tmdb_id in (("movie", 1), ("tv", 2), ("movie", 3)):
+        requested.record(conn, "person", kind, tmdb_id, datetime(2026, 11, 30, tzinfo=UTC))
     app = app_factory(downloads_router, conn=conn)
     client = TestClient(app, raise_server_exceptions=True)
     client.cookies.set("session_token", create_session(conn, "person"))

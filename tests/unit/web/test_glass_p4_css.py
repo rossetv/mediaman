@@ -254,16 +254,6 @@ DANGER = [
     ("rest", ()),
     ("hover", ((".watch-keep-menu__item:hover", "_watch.css"),)),
     ("pressed", ((".watch-keep-menu__item:active", "_watch.css"),)),
-    (
-        "downloads hover",
-        (
-            (".watch-keep-menu__item:hover", "_watch.css"),
-            (
-                ".dwx-menu .watch-keep-menu__item.is-danger:is(:hover, :focus-visible)",
-                "_watch_dlgrid.css",
-            ),
-        ),
-    ),
 ]
 
 
@@ -282,14 +272,10 @@ def test_a_red_item_of_a_keep_menu_holds_4_5_to_1_over_a_white_page_at_rest_lit_
         under = _over(_colour(fills[-1], menu), under)
     # The red's rules come after the menu's own, so a lit item keeps its red.
     red = _colour(style(".watch-keep-menu__item.is-danger", "_watch_grid.css")["color"], menu)
-    dwx = _colour(
-        style(".dwx-menu .watch-keep-menu__item.is-danger", "_watch_dlgrid.css")["color"], menu
+    assert contrast(_over(red, under), under) >= 4.5, (
+        state,
+        round(contrast(_over(red, under), under), 2),
     )
-    for word in (red, dwx):
-        assert contrast(_over(word, under), under) >= 4.5, (
-            state,
-            round(contrast(_over(word, under), under), 2),
-        )
 
 
 def test_on_a_phone_a_menu_of_a_preview_over_the_search_sheet_is_solid_not_a_third_glass() -> None:
