@@ -49,7 +49,7 @@ from mediaman.web.routes.downloads_strip import (
     library_of,
     library_title,
     mark_playable,
-    small_poster,
+    sized_poster,
     title_ref,
     tmdb_id_of,
     with_retrying,
@@ -344,6 +344,8 @@ def _mark_askers(
 
 
 _WAITING_STATES = frozenset({"queued", "finding_copy", "searching", "stuck"})
+# CSS px of a poster in the Coming up list, the only place it is drawn.
+_COMING_DRAWN_WIDTH = 30
 
 
 def _waiting_titles(conn: sqlite3.Connection, secret_key: str) -> set[tuple[str, int]]:
@@ -389,14 +391,15 @@ def downloads_coming_up(
             "date": coming.date,
             "season": coming.season,
             "episode": coming.episode,
-            "poster_url": small_poster(
-                tmdb_image_url(coming.poster, "w185")
+            "poster_url": sized_poster(
+                tmdb_image_url(coming.poster, "w342")
                 or held_poster(coming.kind, coming.tmdb_id)
                 or (
                     title_art(ref.partition("-")[2])["poster_url"]
                     if ref and catalog.library_href(ref)
                     else ""
-                )
+                ),
+                _COMING_DRAWN_WIDTH,
             ),
             "href": catalog.library_href(ref) or f"/#title={ref}",
             "mine": mine,

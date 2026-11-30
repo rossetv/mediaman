@@ -17,8 +17,11 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import threading
 import time
-from email.utils import parsedate_to_datetime
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from email.utils import formatdate, parsedate_to_datetime
 from pathlib import Path
 from typing import cast
 
@@ -45,6 +48,9 @@ from mediaman.web.routes.poster.cache import (
 )
 from mediaman.web.routes.poster.cache import (
     CACHE_REFRESH_SECONDS as _CACHE_REFRESH_SECONDS,
+)
+from mediaman.web.routes.poster.cache import (
+    fetched_at as _fetched_at,
 )
 from mediaman.web.routes.poster.cache import (
     get_cache_dir as _get_cache_dir,
@@ -84,6 +90,12 @@ from mediaman.web.routes.poster.fetch import snap_width as _snap_width
 from mediaman.web.routes.poster.title_art import tmdb_backdrop_url
 
 _ART_FALLBACK_MAX_AGE_SECONDS = 300
+
+# A picture past its refresh age is served at once and fetched again here, one per cache file
+# at a time, so nobody waits on Plex for a picture already held.
+_REFRESHES = ThreadPoolExecutor(max_workers=2, thread_name_prefix="poster-refresh")
+_refreshing: set[Path] = set()
+_refreshing_lock = threading.Lock()
 
 __all__ = [
     # Public names this barrel re-exports for callers.
@@ -139,7 +151,8 @@ def proxy_poster(
     w: str | None = None,
     admin: str | None = Depends(get_optional_admin),
 ) -> Response:
-    """Serve a poster image, fetching from Plex only on cache miss.
+    """Serve a poster image, fetching from Plex only on cache miss; one cached over a month
+    ago is served as it is and fetched again in the background.
 
     ?kind=art asks for the item's wide backdrop instead: Plex's, else (with a session) a
     redirect to TMDB's, else 404. A poster never stands in for it. &source=tmdb leaves Plex's
@@ -219,25 +232,80 @@ def _cached_stat(path: Path) -> os.stat_result | None:
         return None
 
 
-def _is_fresh(stat: os.stat_result) -> bool:
-    return time.time() - stat.st_mtime < _CACHE_REFRESH_SECONDS
+def _refresh_later(path: Path, refresh: Callable[[], None]) -> None:
+    """Run *refresh* in the background unless one for *path* is already under way."""
+    with _refreshing_lock:
+        if path in _refreshing:
+            return
+        _refreshing.add(path)
+
+    def run() -> None:
+        try:
+            refresh()
+        except Exception:
+            logger.warning("Refreshing a cached poster failed", exc_info=True)
+        finally:
+            with _refreshing_lock:
+                _refreshing.discard(path)
+
+    try:
+        _REFRESHES.submit(run)
+    except RuntimeError:  # the pool is shut down (interpreter exit)
+        with _refreshing_lock:
+            _refreshing.discard(path)
 
 
 def _cached_response(
     path: Path, stat: os.stat_result, scope: str, request: Request | None
 ) -> Response:
-    """The cached picture at *path*, streamed from disk, or a 304 to a browser that holds it."""
+    """The cached picture at *path*, streamed from disk, or a 304 to a browser that holds it.
+
+    Its validators come from the fetch time, which marking it as served leaves alone.
+    """
     _touch_cache_entry(path, stat)
-    answer = FileResponse(
-        path,
-        stat_result=stat,
-        media_type=_read_sidecar_mime(path),
-        headers={"Cache-Control": f"{scope}, max-age={_CACHE_MAX_AGE_SECONDS}"},
+    fetched = _fetched_at(path) or stat.st_mtime
+    etag = f'"{hashlib.blake2b(f"{fetched}-{stat.st_size}".encode(), digest_size=16).hexdigest()}"'
+    headers = {
+        "Cache-Control": f"{scope}, max-age={_CACHE_MAX_AGE_SECONDS}",
+        "ETag": etag,
+        "Last-Modified": formatdate(fetched, usegmt=True),
+    }
+    if is_not_modified(request, etag, fetched):
+        return Response(status_code=304, headers=headers)
+    return FileResponse(
+        path, stat_result=stat, media_type=_read_sidecar_mime(path), headers=headers
     )
-    if is_not_modified(request, answer.headers["etag"], stat.st_mtime):
-        kept = ("cache-control", "etag", "last-modified")
-        return Response(status_code=304, headers={k: answer.headers[k] for k in kept})
-    return answer
+
+
+def _is_stale(path: Path) -> bool:
+    fetched = _fetched_at(path)
+    return fetched is None or time.time() - fetched >= _CACHE_REFRESH_SECONDS
+
+
+def _fetch_art(config: Config, rating_key: str, width: int) -> tuple[bytes, str] | None:
+    """The item's backdrop at *width* from Plex; None when it has none or Plex is not set up."""
+    conn = get_db()
+    plex_base, plex_token, cred_err = _load_plex_credentials(conn, config.secret_key)
+    if cred_err is not None:
+        return None
+    base, token = cast(str, plex_base), cast(str, plex_token)
+    if width == _ART_WIDTH:
+        return _fetch_plex_art(conn, rating_key, base, token)
+    return _fetch_plex_art(conn, rating_key, base, token, width)
+
+
+def _fetch_poster(config: Config, rating_key: str, width: int) -> tuple[bytes, str] | Response:
+    """The poster at *width* from Plex, else Radarr or Sonarr; the error response when none
+    can give it."""
+    conn = get_db()
+    plex_base, plex_token, failed = _load_plex_credentials(conn, config.secret_key)
+    if failed is None:
+        content, content_type, failed = _resolve_poster_content(
+            conn, rating_key, cast(str, plex_base), cast(str, plex_token), config, width
+        )
+    if failed is not None:
+        return failed
+    return cast(bytes, content), content_type
 
 
 def _serve_art(
@@ -253,21 +321,20 @@ def _serve_art(
     name = f"{rating_key}:art" if width == _ART_WIDTH else f"{rating_key}:art:w{width}"
     cached_path = _cache_path(cache_dir, name)
     stat = _cached_stat(cached_path)
-    if stat is not None and _is_fresh(stat):
+    if stat is not None:
+        if _is_stale(cached_path):
+
+            def refresh() -> None:
+                art = _fetch_art(config, rating_key, width)
+                if art is not None:
+                    _write_poster_cache(cache_dir, cached_path, rating_key, *art)
+
+            _refresh_later(cached_path, refresh)
         return _cached_response(cached_path, stat, scope, request)
 
-    conn = get_db()
-    plex_base, plex_token, cred_err = _load_plex_credentials(conn, config.secret_key)
-    base, token = cast(str, plex_base), cast(str, plex_token)
-    if cred_err is not None:
-        art = None
-    elif width == _ART_WIDTH:
-        art = _fetch_plex_art(conn, rating_key, base, token)
-    else:
-        art = _fetch_plex_art(conn, rating_key, base, token, width)
+    art = _fetch_art(config, rating_key, width)
     if art is None:
-        # An old copy beats none while Plex cannot give a new one.
-        return None if stat is None else _cached_response(cached_path, stat, scope, request)
+        return None
     content, content_type = art
     _write_poster_cache(cache_dir, cached_path, rating_key, content, content_type)
     return Response(
@@ -289,20 +356,21 @@ def _serve_poster(
     name = rating_key if width == _POSTER_WIDTH else f"{rating_key}:w{width}"
     cached_path = _cache_path(cache_dir, name)
     stat = _cached_stat(cached_path)
-    if stat is not None and _is_fresh(stat):
+    if stat is not None:
+        if _is_stale(cached_path):
+
+            def refresh() -> None:
+                poster = _fetch_poster(config, rating_key, width)
+                if not isinstance(poster, Response):
+                    _write_poster_cache(cache_dir, cached_path, rating_key, *poster)
+
+            _refresh_later(cached_path, refresh)
         return _cached_response(cached_path, stat, scope, request)
 
-    conn = get_db()
-    plex_base, plex_token, failed = _load_plex_credentials(conn, config.secret_key)
-    if failed is None:
-        content, content_type, failed = _resolve_poster_content(
-            conn, rating_key, cast(str, plex_base), cast(str, plex_token), config, width
-        )
-    if failed is not None:
-        # An old copy beats none while no source can give a new one.
-        return failed if stat is None else _cached_response(cached_path, stat, scope, request)
-
-    poster_bytes = cast(bytes, content)
+    poster = _fetch_poster(config, rating_key, width)
+    if isinstance(poster, Response):
+        return poster
+    poster_bytes, content_type = poster
     _write_poster_cache(cache_dir, cached_path, rating_key, poster_bytes, content_type)
     return Response(
         content=poster_bytes,

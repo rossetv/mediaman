@@ -240,25 +240,31 @@ def in_library(
     return read is not None and read >= done
 
 
-_DRAWN_WIDTH = 36  # CSS px of the strip's poster, its widest drawing
+# CSS px of the strip's poster at its widest: the Downloading page draws it as a whole card.
+_DRAWN_WIDTH = 170
+_TMDB_POSTER = "/api/watch/img/tmdb/w342/"
+_TMDB_SMALL_POSTER = "/api/watch/img/tmdb/w185/"
 
 
-def small_poster(url: str) -> str:
-    """*url* asking for the size the strip draws its poster at: the narrowest of TMDB's
-    widths and of the library's that covers it at twice the pixels."""
+def sized_poster(url: str, drawn: int) -> str:
+    """*url*, a poster at mediaman's own address, asking for one that covers *drawn* CSS px
+    at twice the pixels: the library's at the narrowest of its widths that does, TMDB's at
+    w185 where that does."""
     if url.startswith("/api/poster/") and "?" not in url:
-        return f"{url}?w={snap_width(str(_DRAWN_WIDTH * 2), POSTER_WIDTHS, POSTER_WIDTHS[-1])}"
-    return url.replace("/api/watch/img/tmdb/w342/", "/api/watch/img/tmdb/w185/", 1)
+        return f"{url}?w={snap_width(str(drawn * 2), POSTER_WIDTHS, POSTER_WIDTHS[-1])}"
+    if drawn * 2 <= 185:
+        return url.replace(_TMDB_POSTER, _TMDB_SMALL_POSTER, 1)
+    return url
 
 
 def _with_title(
     item: StripItem, index: catalog.LibraryIndex, arr: catalog.ArrView, *, shown: bool
 ) -> StripItem:
-    poster = catalog.tmdb_image_url(item.poster_url, "w185") or ""
+    poster = catalog.tmdb_image_url(item.poster_url, "w342") or ""
     kind = "movie" if item.kind == "movie" else "tv"
     if item.tmdb_id is None or not is_tmdb_id(item.tmdb_id):
         poster = poster or _library_poster(index, kind, None, item.title)
-        return replace(item, poster_url=small_poster(poster))
+        return replace(item, poster_url=sized_poster(poster, _DRAWN_WIDTH))
     held = held_ref(index, arr, kind, item.tmdb_id, item.title)
     ref = held or f"tmdb-{kind}-{item.tmdb_id}"
     art = _fanart(item, arr)
@@ -279,7 +285,7 @@ def _with_title(
         item,
         ref=ref,
         href=catalog.library_href(held) or title_path(ref, item.title, year=year),
-        poster_url=small_poster(poster),
+        poster_url=sized_poster(poster, _DRAWN_WIDTH),
         art_url=art,
         year=year,
         size_bytes=_file_size(item, arr) if item.state == "ready" else None,

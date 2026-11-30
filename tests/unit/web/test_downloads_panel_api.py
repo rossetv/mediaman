@@ -180,6 +180,19 @@ def test_a_poster_is_given_at_mediaman_s_own_address_and_never_another_site_s(ap
     assert all("artworks" not in i["poster_url"] for i in items)
 
 
+def test_a_library_poster_coming_up_is_asked_at_the_size_the_list_draws_it(app_factory, conn):
+    with (
+        patch("mediaman.web.routes.downloads.title_ref", return_value="movie-900"),
+        patch(
+            "mediaman.web.routes.downloads.title_art",
+            return_value={"poster_url": "/api/poster/900"},
+        ),
+    ):
+        items = _coming(app_factory, conn, "alex")["items"]
+    kite = items[2]
+    assert kite["poster_url"] == "/api/poster/900?w=100"
+
+
 def test_coming_up_needs_a_session(app_factory, conn):
     client = TestClient(downloads_app(app_factory, conn), raise_server_exceptions=False)
     assert client.get("/api/downloads/coming-up").status_code == 401

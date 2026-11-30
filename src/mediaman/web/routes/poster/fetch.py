@@ -73,11 +73,14 @@ POSTER_WIDTH = 600
 ART_WIDTHS = (1280, 1920)
 ART_WIDTH = 1920
 
+_WIDTH_RE = re.compile(r"[0-9]{1,5}")
+_RATING_KEY_RE = re.compile(r"[0-9]{1,12}")
 
-def snap_width(asked: str | None, widths: tuple[int, ...], default: int) -> int:
+
+def snap_width[D](asked: str | None, widths: tuple[int, ...], default: D) -> int | D:
     """The narrowest of *widths* at least *asked* wide, the widest for a wider ask, and
-    *default* when *asked* is missing or no positive number."""
-    if not asked or not asked.isdigit() or len(asked) > 5 or int(asked) == 0:
+    *default* when *asked* is missing or no positive number of ASCII digits."""
+    if not asked or not _WIDTH_RE.fullmatch(asked) or int(asked) == 0:
         return default
     return next((w for w in widths if w >= int(asked)), widths[-1])
 
@@ -117,7 +120,7 @@ def is_valid_rating_key(rating_key: str) -> bool:
     path-traversal sequences and long keys before they touch a URL template or filesystem
     path.
     """
-    return bool(rating_key) and rating_key.isdigit() and len(rating_key) <= 12
+    return _RATING_KEY_RE.fullmatch(rating_key) is not None
 
 
 def safe_mime(remote_type: str | None) -> str:
@@ -256,7 +259,9 @@ def _fetch_plex_image(
     """
     client = http_client if http_client is not None else _POSTER_HTTP
     image_path = f"/library/metadata/{rating_key}/{image}"
-    query = urlencode({"width": width, "height": height, "minSize": 1, "url": image_path})
+    query = urlencode(
+        {"width": width, "height": height, "minSize": 1, "upscale": 0, "url": image_path}
+    )
     for url in (f"{plex_base}/photo/:/transcode?{query}", f"{plex_base}{image_path}"):
         try:
             response = client.get(url, headers={"X-Plex-Token": plex_token})

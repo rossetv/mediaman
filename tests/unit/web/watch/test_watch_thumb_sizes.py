@@ -48,13 +48,13 @@ def client(app_factory, conn):
     insert_settings(conn, plex_url="http://plex.invalid:32400", plex_token="tok")
     insert_settings(conn, plex_libraries='["1"]')
     insert_admin_user(conn, username="aoife", role="viewer")
-    now_playing = APIRouter()
+    full_screen = APIRouter()
 
-    @now_playing.get("/api/tv/device/art/{rating_key}")
+    @full_screen.get("/full-screen/{rating_key}")
     def art(request: Request, rating_key: str):
-        return browse_api.api_watch_thumb(request, rating_key, "aoife")
+        return browse_api.thumb_response(request, rating_key, "aoife", 1920)
 
-    app = app_factory(browse_api.router, now_playing, conn=conn)
+    app = app_factory(browse_api.router, full_screen, conn=conn)
     test_client = TestClient(app)
     test_client.cookies.set("session_token", create_session(conn, "aoife"))
     return test_client
@@ -68,9 +68,9 @@ def _width(path: str) -> str:
     return query["width"][0]
 
 
-def test_a_thumbnail_asked_with_no_width_is_the_tv_card_size(client, asked):
+def test_a_thumbnail_asked_with_no_width_is_the_original(client, asked):
     assert client.get("/api/watch/thumb/511").status_code == 200
-    assert [_width(p) for p in asked] == ["360"]
+    assert asked == [THUMB]
 
 
 @pytest.mark.parametrize(("w", "width"), [("80", "100"), ("300", "300"), ("9999", "600")])
@@ -79,9 +79,10 @@ def test_a_thumbnail_comes_at_the_listed_width_that_covers_the_ask(client, asked
     assert [_width(p) for p in asked] == [width]
 
 
-def test_a_width_that_is_no_number_is_taken_as_none(client, asked):
-    assert client.get("/api/watch/thumb/511?w=big").status_code == 200
-    assert [_width(p) for p in asked] == ["360"]
+@pytest.mark.parametrize("w", ["big", "²", "-3", "0"])
+def test_a_width_that_is_no_number_is_taken_as_none(client, asked, w):
+    assert client.get(f"/api/watch/thumb/511?w={w}").status_code == 200
+    assert asked == [THUMB]
 
 
 def test_each_width_of_a_thumbnail_is_cached_on_its_own(client, asked):
@@ -93,9 +94,23 @@ def test_each_width_of_a_thumbnail_is_cached_on_its_own(client, asked):
     assert len(asked) == 2
 
 
-def test_the_picture_of_what_plays_on_a_tv_is_full_screen(client, asked):
-    assert client.get("/api/tv/device/art/511").status_code == 200
+def test_a_thumbnail_given_a_width_by_its_caller_comes_at_that_width(client, asked):
+    assert client.get("/full-screen/511").status_code == 200
     assert [_width(p) for p in asked] == ["1920"]
+
+
+def test_a_thumbnail_cached_without_an_etag_is_served_with_one(client, asked):
+    disk_cache.img().get_or_fetch(
+        "img:plexthumb:511", 60, 60, lambda: (b"older", {"mime": "image/jpeg", "section": "1"})
+    )
+
+    r = client.get("/api/watch/thumb/511")
+
+    assert (r.status_code, r.content, asked) == (200, b"older", [])
+    assert (
+        client.get("/api/watch/thumb/511", headers={"If-None-Match": r.headers["etag"]}).status_code
+        == 304
+    )
 
 
 def test_a_thumbnail_the_browser_holds_is_answered_304(client, asked):

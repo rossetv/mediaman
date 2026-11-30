@@ -61,6 +61,7 @@ class TestRatingKeyValidation:
         assert _validate_rating_key("abc") is False
         assert _validate_rating_key("") is False
         assert _validate_rating_key("12a") is False
+        assert _validate_rating_key("1²") is False
 
     def test_rejects_oversized_rating_key(self):
         from mediaman.web.routes.poster import _validate_rating_key

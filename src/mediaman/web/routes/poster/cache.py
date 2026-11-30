@@ -10,9 +10,11 @@ X-Content-Type-Options: nosniff. The sidecar is written atomically and swept wit
 Atomic writes: image and sidecar use tempfile.NamedTemporaryFile plus os.replace, so readers
 never see a partial write. If os.replace fails, callers must unlink the orphan temp file.
 
-Age and use: a file's mtime is when it was fetched, and one older than CACHE_REFRESH_SECONDS
-is fetched again. Its atime is when it was last served (touch_cache_entry sets it on a hit),
-and the sweep drops the least recently served first.
+Age and use: the sidecar's mtime is when the picture was fetched (it is written then and
+never touched again), and one older than CACHE_REFRESH_SECONDS is fetched again. The image's
+mtime is when it was last served (touch_cache_entry sets it on a hit), and the sweep drops the
+least recently served first. Access times are not used: a backup reading the files moves them
+on a relatime or strictatime mount, and some mounts ignore them.
 
 Module state: the cache directory and LRU sweep counter are module-level so one worker pays
 the directory walk at most once per _CACHE_GC_RECHECK_EVERY writes. Tests reset _cache_dir
@@ -35,14 +37,14 @@ logger = logging.getLogger(__name__)
 CACHE_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
 # A picture replaced in Plex reaches the disk cache within this long.
 CACHE_REFRESH_SECONDS = 30 * 24 * 60 * 60
-# A hit sets atime at most this often, so a busy poster is not a disk write per request.
+# A hit sets mtime at most this often, so a busy poster is not a disk write per request.
 _TOUCH_EVERY_SECONDS = 60 * 60
 
 # Soft cap for the on-disk poster cache. Unbounded, a long-lived install
 # would let it grow until the data volume filled. 500 MiB is generous (a poster
 # averages ~80 KiB, so this caps at roughly 6,500 posters) but keeps disk
 # pressure predictable. Cleanup is opportunistic: once total size exceeds the
-# cap, the writer deletes the least recently served files (by atime) until
+# cap, the writer deletes the least recently served files (by mtime) until
 # usage is back under the cap. The check is throttled so we don't pay the directory
 # walk cost on every request.
 _CACHE_DIR_MAX_BYTES = 500 * 1024 * 1024
@@ -82,15 +84,25 @@ def get_cache_dir(data_dir: str) -> Path:
     return _cache_dir
 
 
+def _sidecar_path(path: Path) -> Path:
+    return path.with_suffix(path.suffix + ".mime")
+
+
+def fetched_at(path: Path) -> float | None:
+    """When the cached picture at *path* was fetched; None for one cached before that was
+    kept, which has no sidecar."""
+    try:
+        return _sidecar_path(path).stat().st_mtime
+    except OSError:
+        return None
+
+
 def touch_cache_entry(path: Path, stat: os.stat_result) -> None:
-    """Mark a cached picture, and its mime sidecar, as served now, leaving the fetch time in
-    mtime as it is."""
-    now_ns = time.time_ns()
-    if now_ns - stat.st_atime_ns < _TOUCH_EVERY_SECONDS * 1_000_000_000:
+    """Mark a cached picture as served now, leaving its fetch time, in the sidecar, alone."""
+    if time.time() - stat.st_mtime < _TOUCH_EVERY_SECONDS:
         return
-    for entry in (path, path.with_suffix(path.suffix + ".mime")):
-        with contextlib.suppress(OSError):
-            os.utime(entry, ns=(now_ns, entry.stat().st_mtime_ns))
+    with contextlib.suppress(OSError):
+        os.utime(path)
 
 
 def _sweep_oldest(entries: list[tuple[float, int, Path]], total: int) -> None:
@@ -105,7 +117,7 @@ def _sweep_oldest(entries: list[tuple[float, int, Path]], total: int) -> None:
             # Unlink the sidecar unconditionally — the pattern
             # ``<name>.<ext>.mime`` applies to any extension so future
             # WebP / PNG entries are covered without an extension guard.
-            sidecar = path.with_suffix(path.suffix + ".mime")
+            sidecar = _sidecar_path(path)
             try:
                 sidecar.unlink()
             except FileNotFoundError:
@@ -128,8 +140,8 @@ def _bump_gc_counter() -> bool:
 
 
 def maybe_sweep_cache(cache_dir: Path) -> None:
-    """Opportunistically delete least recently served cache entries (by atime) until the total
-    is under 90% of _CACHE_DIR_MAX_BYTES.
+    """Opportunistically delete least recently served cache entries (by the image's mtime)
+    until the total is under 90% of _CACHE_DIR_MAX_BYTES; a sidecar goes with its image.
 
     The walk holds a non-blocking lock so concurrent writers do not stampede the directory
     (another sweeper means skip), and a throttled counter runs it once per
@@ -147,27 +159,32 @@ def maybe_sweep_cache(cache_dir: Path) -> None:
         global _cache_gc_counter
         _cache_gc_counter = 0
     try:
-        entries: list[tuple[float, int, Path]] = []
+        files: dict[Path, tuple[float, int]] = {}
         total = 0
         try:
             for entry in cache_dir.iterdir():
-                # ``.tmp`` files are short-lived from in-flight writes —
-                # don't touch them here. Sidecars are tiny and walk-
-                # cheap; sweep them alongside their image so we don't
-                # leak orphans.
                 try:
                     st = entry.stat()
                 except OSError:
                     continue
                 size = int(st.st_size)
                 total += size
-                entries.append((st.st_atime, size, entry))
+                files[entry] = (st.st_mtime, size)
         except OSError:
             return
 
         if total <= _CACHE_DIR_MAX_BYTES:
             return
 
+        # A sidecar's mtime is its fetch time, so it is ranked, and swept, with its image.
+        entries: list[tuple[float, int, Path]] = []
+        for entry, (mtime, size) in files.items():
+            image = entry.with_suffix("") if entry.suffix == ".mime" else None
+            if image is not None and image in files:
+                continue
+            if image is None and _sidecar_path(entry) in files:
+                size += files[_sidecar_path(entry)][1]
+            entries.append((mtime, size, entry))
         _sweep_oldest(entries, total)
     finally:
         _cache_gc_lock.release()
@@ -221,7 +238,7 @@ def read_sidecar_mime(cache_path: Path) -> str:
     ALLOWED_IMAGE_MIMES. Sidecar content is never trusted unconditionally: a compromised
     cache write could otherwise inject a hostile Content-Type.
     """
-    sidecar = cache_path.with_suffix(cache_path.suffix + ".mime")
+    sidecar = _sidecar_path(cache_path)
     try:
         raw = sidecar.read_text(encoding="ascii", errors="ignore").strip()
     except OSError:
@@ -239,7 +256,7 @@ def write_sidecar_mime(cache_path: Path, mime: str) -> None:
     image/jpeg. A mime outside ALLOWED_IMAGE_MIMES is stored as image/jpeg, so an unchecked
     upstream header can never put a hostile value in the sidecar.
     """
-    sidecar = cache_path.with_suffix(cache_path.suffix + ".mime")
+    sidecar = _sidecar_path(cache_path)
     safe = mime if mime in ALLOWED_IMAGE_MIMES else "image/jpeg"
     temp_path: str | None = None
     try:
