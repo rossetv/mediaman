@@ -832,6 +832,12 @@ def test_a_server_that_does_not_answer_shows_only_where_nothing_plays() -> None:
     assert out["kept"] == {"mm-tv": "old"} and "is ready" in out["back"]
 
 
+def test_a_server_rolled_back_to_a_poll_that_refuses_what_is_new_is_polled_without_it() -> None:
+    out = _run("rolledBack")
+    assert out["refused"] == 1 and out["answered"] >= 3
+    assert out["playing"] and "answering" not in out["says"]
+
+
 def test_the_tv_unpairs_itself_only_after_a_yes() -> None:
     out = _run("unpairs")
     assert "Unpair this TV?" in out["asks"] and "maren won&rsquo;t" in out["asks"]

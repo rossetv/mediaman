@@ -429,6 +429,16 @@ def test_a_tv_that_holds_its_people_and_its_plays_details_is_sent_only_what_chan
     assert joined["people"] == ["amy", "bob"] and "title" not in joined["play"]
 
 
+def test_a_poll_from_a_newer_page_with_fields_this_server_does_not_know_is_still_answered(
+    tv, home, amy
+):
+    _play(amy, home)
+    playing = tv.poll()["play"]["play_id"]
+    report = {"play_id": playing, "state": "playing", "position_s": 5, "later": 1}
+    answer = tv.poll(report=report, held={"resume": "", "later": "x"}, later=True)
+    assert answer["play"]["play_id"] == playing
+
+
 def test_a_persons_own_tv_is_paired_again_without_a_question_under_its_name(tv, amy):
     tv.pair(amy, name="Bedroom")
     tv_id = tv.pair(amy)

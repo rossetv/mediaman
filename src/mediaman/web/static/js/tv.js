@@ -456,6 +456,7 @@
   var forgot = false;        // the sorts the poll was told to forget are forgotten, and not yet said
   var toldDecodes = null;    // what mediaman was last told this TV decodes, and in which of its runs
   var lastDone = 0, active = false;
+  var plain = false;         // the poll is sent nothing this mediaman does not take
 
   function heard() {
     heardAt = now();
@@ -480,7 +481,8 @@
     if (!token || polling) return;
     var mine = loop;
     // What it holds is not sent again while it stands.
-    var data = { ack: lastDone, active: active, held: { resume: resumable && resumable.mark || '', me: keptMe ? keptMe.mark : '', play: keptPlay ? keptPlay.mark : '' } };
+    var data = { ack: lastDone, active: active };
+    if (!plain) data.held = { resume: resumable && resumable.mark || '', me: keptMe ? keptMe.mark : '', play: keptPlay ? keptPlay.mark : '' };
     // Told once, and again as it changes, or as mediaman may have restarted and forgotten it: a
     // poll that failed, or an answer from another run.
     var can = decodes(), canSaid = JSON.stringify(can);
@@ -495,6 +497,8 @@
       polling = false;
       if (mine !== loop || !token) { if (token) pollSoon(1000); return; }
       if (status === 404 && got.error === 'not_found') { heard(); refused(); return; }
+      // A mediaman rolled back to before the poll took `held` refuses it: it is sent no more.
+      if (status === 422 && data.held) { plain = true; if (data.active) active = true; pollSoon(0); return; }
       if (status !== 200) {
         toldDecodes = null;
         if (data.active) active = true;

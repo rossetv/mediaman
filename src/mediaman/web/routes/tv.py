@@ -188,7 +188,14 @@ class _Body(BaseModel):
 _MAX_BODY_BYTES = 16 * 1024
 
 
-class _ReportIn(_Body):
+class _Polled(BaseModel):
+    """Part of a poll: what a newer page adds is let by, so that a page loaded before a rollback
+    still polls, and resumes."""
+
+    model_config = ConfigDict(extra="ignore")
+
+
+class _ReportIn(_Polled):
     play_id: _PlayId
     state: Reported
     position_s: _Seconds = 0
@@ -201,6 +208,7 @@ class _ReportIn(_Body):
 
 
 class _TvDecodesIn(DecodesIn):
+    model_config = ConfigDict(extra="ignore")
     #: The TV draws a text subtitle over the picture itself, from where its play says.
     text_subtitles: bool = False
 
@@ -208,7 +216,7 @@ class _TvDecodesIn(DecodesIn):
 _Mark = Annotated[str, Field(max_length=32)]
 
 
-class _Held(_Body):
+class _Held(_Polled):
     """What the TV holds of the answers to its polls before, by the mark each was sent with: a
     part it holds as it is now is left out of the answer."""
 
@@ -236,7 +244,7 @@ _PLAY_LIVE = frozenset(
 )
 
 
-class _Poll(_Body):
+class _Poll(_Polled):
     ack: int = Field(default=0, ge=0, le=2**53)
     active: bool = False
     report: _ReportIn | None = None
