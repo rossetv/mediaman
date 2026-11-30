@@ -183,9 +183,9 @@ def test_what_a_title_or_a_reason_holds_is_escaped(env: Environment, poster: str
 
     assert "<b>" not in html
     assert "&lt;b&gt;y" in html and "&lt;b&gt;z" in html
-    # Each title, its picture's name or place (a gone title's small tile holds only its first
-    # letter), and the name of the pick's Download link.
-    assert html.count("&#34;&gt;&lt;b&gt;x") == (13 if poster else 12)
+    # Each title, its picture's name or place (a gone title's small tile and a pick's, whose name
+    # is under it, hold only its first letter), and the name of the pick's Download link.
+    assert html.count("&#34;&gt;&lt;b&gt;x") == (13 if poster else 9)
 
 
 def test_empty_scheduled_and_deleted(env: Environment) -> None:
@@ -452,16 +452,17 @@ def test_every_pick_s_button_sits_in_a_row_below_the_cards_so_they_share_a_line(
 
 
 @pytest.mark.parametrize(("count", "side"), [(4, 2), (5, 1)])
-def test_a_short_last_row_of_picks_sits_in_the_middle(
+def test_a_short_last_row_of_picks_keeps_to_the_left(
     env: Environment, count: int, side: int
 ) -> None:
     html = env.get_template("newsletter.html").render(**_picks_context(count))
 
-    last = _pick_rows(html)[-1]
-    assert re.findall(r'<td class="gap" colspan="(\d)">', last) == [str(side)] * 2
+    for row in _pick_rows(html)[-2:]:
+        cells = re.findall(r'<td class="(gap|cell)[^"]*"(?: colspan="(\d)")?', row)
+        assert cells == [("cell", "")] * (3 - side) + [("gap", str(side))]
 
 
-def test_on_a_phone_each_pair_of_picks_comes_before_its_pair_of_buttons(
+def test_on_a_phone_each_pick_comes_just_before_its_button(
     env: Environment,
 ) -> None:
     html = env.get_template("newsletter.html").render(**_picks_context(5))
@@ -474,17 +475,37 @@ def test_on_a_phone_each_pair_of_picks_comes_before_its_pair_of_buttons(
         for title in [re.search(r"Pick \d", body).group(0) if "Pick" in body else ""]
     ]
     assert [what for _, what in sorted(cells)] == [
-        "Pick 0",
-        "Pick 1",
-        "button",
-        "button",
-        "Pick 2",
-        "Pick 3",
-        "button",
-        "button",
-        "Pick 4",
-        "button",
+        what for n in range(5) for what in (f"Pick {n}", "button")
     ]
+
+
+def test_a_pick_without_a_poster_shows_its_first_letter_above_its_name(env: Environment) -> None:
+    ctx = _picks_context(1)
+    ctx["this_week_items"][0] |= {"title": "Dune", "poster_url": ""}
+
+    html = env.get_template("newsletter.html").render(**ctx)
+
+    places = re.findall(r'<td class="pic" aria-hidden="true"[^>]*>([^<]*)</td>', html)
+    assert places[-1] == "D"
+
+
+@pytest.mark.parametrize("state", ["in_library", "downloading", "queued", "needs_attention"])
+def test_where_a_pick_stands_is_quiet_words_not_a_coloured_button(
+    env: Environment, state: str
+) -> None:
+    ctx = _picks_context(1)
+    ctx["this_week_items"][0]["download_state"] = state
+
+    html = env.get_template("newsletter.html").render(**ctx)
+
+    button = _cells(_pick_rows(html)[1])[0]
+    assert "<a " not in button
+    assert "bgcolor" not in button
+    assert re.findall(r"background:(#[0-9a-f]{6})", button) != []  # its dot
+    assert all(
+        "display:inline-block;width:8px" in tag
+        for tag in re.findall(r"<[^>]*background:#[^>]*>", button)
+    )
 
 
 def test_every_poster_has_the_title_as_alt_text(env: Environment) -> None:
@@ -621,6 +642,12 @@ def test_with_the_disk_unreadable_it_says_nothing_of_free_space(env: Environment
     assert [colour for colour, _ in _bar(html)] == [MOVIES, TV, ANIME]
     assert "18.0 TB in the libraries\n" in html_to_text(html)
     assert "Anime 3.0 TB\nMade free: 420.0 GB" in re.sub(r"\n+", "\n", html_to_text(html))
+
+
+def test_the_storage_says_how_much_is_used_and_how_full(env: Environment) -> None:
+    text = html_to_text(env.get_template("newsletter.html").render(**_full_context()))
+
+    assert "4.0 TB free of 22.0 TB\n\n18.0 TB used, 82% full\n" in text
 
 
 def test_a_full_disk_still_says_nothing_is_free(env: Environment) -> None:
