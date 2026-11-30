@@ -40,6 +40,7 @@ from mediaman.services.infra import ConfigDecryptError, SafeHTTPError
 from mediaman.services.rate_limit import RateLimiter, get_client_ip
 from mediaman.web.auth.middleware import get_optional_admin
 from mediaman.web.auth.password_hash import get_user_role
+from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import respond_err
 from mediaman.web.routes.download._cache_keys import _key_fingerprint
 from mediaman.web.routes.download._season import season_of_media_id
@@ -308,8 +309,11 @@ def download_status(
     """
     config = request.app.state.config
 
-    if not _DOWNLOAD_STATUS_LIMITER.check(get_client_ip(request)):
-        limited = respond_err("too_many_requests", status=429)
+    address = get_client_ip(request)
+    if not _DOWNLOAD_STATUS_LIMITER.check(address):
+        limited = respond_err(
+            "too_many_requests", status=429, message=refusal(_DOWNLOAD_STATUS_LIMITER, address)
+        )
         limited.headers["Retry-After"] = "60"
         return limited
 

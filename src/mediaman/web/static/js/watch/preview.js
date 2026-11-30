@@ -966,7 +966,8 @@
   /* The badge on the card is newer than the reply when this page queued the title. */
   function stateOf(p) {
     var dl = p.data.download;
-    if (dl.state === 'downloading' && dl.pct >= 100) return 'Importing';
+    if (dl.state === 'needs_attention') return ATTENTION;
+    if (window.MM.downloading.importing(dl.state, dl.pct)) return 'Importing';
     if (dl.state === 'downloading') return 'Downloading' + (typeof dl.pct === 'number' ? ' ' + dl.pct + '%' : '');
     // Of a show partly there, whose card says Ready to watch too, the rest may be there to download.
     if (dl.state === 'in_library' || (dl.state !== 'partial' && posterOf(p.link).querySelector('.watch-badge--in'))) return 'Ready to watch';
@@ -974,8 +975,10 @@
     return '';
   }
 
+  var ATTENTION = 'Needs attention';
+
   function pill(text) {
-    var b = button('watch-btn--grey pv__state', text, /^In /.test(text) ? 'i-check' : 'i-clock');
+    var b = button('watch-btn--grey pv__state', text, text === ATTENTION ? 'i-triangle-exclamation' : /^In /.test(text) ? 'i-check' : 'i-clock');
     b.setAttribute('aria-disabled', 'true');
     return b;
   }

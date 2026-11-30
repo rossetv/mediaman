@@ -53,6 +53,7 @@ from __future__ import annotations
 import functools
 import inspect
 import logging
+import math
 from collections.abc import Callable
 from typing import Any
 
@@ -64,6 +65,23 @@ from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.responses import respond_err
 
 logger = logging.getLogger(__name__)
+
+
+def _wait(seconds: int) -> str:
+    minutes = math.ceil(seconds / 60)
+    if minutes < 60:
+        return "a minute" if minutes <= 1 else f"{minutes} minutes"
+    hours = math.ceil(minutes / 60)
+    return "an hour" if hours == 1 else f"{hours} hours"
+
+
+def refusal(limiter: RateLimiter, key: str) -> str:
+    """What *key*, refused by *limiter*, is told: how long to wait, and whether it is the day's
+    limit or a burst that was too much."""
+    wait = _wait(limiter.retry_after(key))
+    if limiter.day_spent(key):
+        return f"That’s the most for one day. Try again in {wait}."
+    return f"That’s a lot at once. Wait {wait}, then try again."
 
 
 # rationale: every ``Any`` in this decorator is intentional structural
@@ -126,14 +144,13 @@ def rate_limit(
             arguments = bound.arguments
 
             if key == "actor":
-                actor: str = arguments["admin"]
-                check_result = limiter.check(actor)
-                log_actor = _sanitise_log_field(actor)
+                limited: str = arguments["admin"]
+                log_actor = _sanitise_log_field(limited)
             else:
                 request_obj: Request = arguments["request"]
-                ip = get_client_ip(request_obj)
-                check_result = limiter.check(ip)
-                log_actor = ip
+                limited = get_client_ip(request_obj)
+                log_actor = limited
+            check_result = limiter.check(limited)
 
             if not check_result:
                 logger.warning(
@@ -144,7 +161,7 @@ def rate_limit(
                 return respond_err(
                     "too_many_requests",
                     status=429,
-                    message="Too many requests — slow down",
+                    message=refusal(limiter, limited),
                 )
 
             return fn(*args, **kwargs)

@@ -37,7 +37,7 @@ def test_each_state_is_told_in_words(out) -> None:
         "Down": "71% · 6 min left",
         "Hours": "40% · 2 h 10 min left",
         "Unknown": "40%",
-        "Almost": "Almost ready",
+        "Almost": "Importing",
         "Queued": "Queued",
         "Looking": "Looking for a copy",
         "Stuck": "Nothing found yet · next attempt in ~4h",
@@ -46,6 +46,14 @@ def test_each_state_is_told_in_words(out) -> None:
     }
     assert out["states"]["fill"] == "71"
     assert out["states"]["heading"] == "Downloading, 9, see all in Downloads"
+
+
+def test_one_all_in_says_importing_with_no_time_left(out) -> None:
+    assert out["importing"] == {
+        "In": "Importing",
+        "Nearly": "99% · under a minute left",
+        "Waits": "Waiting to import",
+    }
 
 
 def test_each_state_is_drawn_apart(out) -> None:

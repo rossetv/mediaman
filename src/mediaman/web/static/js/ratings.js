@@ -269,7 +269,7 @@
       join(s, other);
     }
     s.want = s.saved;
-    setError(s, err.error === 'no_tmdb_id' ? MM.api.messageOf(err, NOT_SAVED) : NOT_SAVED);
+    setError(s, err.error === 'no_tmdb_id' || err.status === 429 ? MM.api.messageOf(err, NOT_SAVED) : NOT_SAVED);
     tell(s, 'failed', s.known ? s.saved : undefined, ref);
     read(again);
   }

@@ -588,7 +588,7 @@
   function askFilm(s) {
     TV.dialog({
       title: 'Request ' + s.data.title + '?',
-      text: 'mediaman looks for a copy. It shows in Downloading on Home.',
+      text: 'mediaman looks for a copy. It shows in Downloads on Home.',
       buttons: [{ label: 'Request', go: function () { request(s, null); } }, { label: 'Cancel' }],
     });
   }
@@ -657,7 +657,7 @@
     var outcome = got.outcome;
     if (status === 409 && NO_VIEWER[got.error]) return null;
     if (status === 200 && outcome === 'already_asked') return { state: 'Already asked for', words: sentence || title + ' was asked for already.' };
-    if (status === 200) return { state: 'Asked for', words: sentence || title + ' is asked for. It shows in Downloading on Home.' };
+    if (status === 200) return { state: 'Asked for', words: sentence || title + ' is asked for. It shows in Downloads on Home.' };
     if (outcome === 'season_leaving') return { words: 'That season is about to be deleted. Keep it first, then ask for it.' };
     if (outcome === 'downloads_off') return { words: 'Downloads are off for this show. Ask an admin to turn them on.' };
     if (outcome === 'already_downloading') return { state: 'Already downloading', words: title + ' is downloading already.' };
