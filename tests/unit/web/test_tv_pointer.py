@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests.helpers.node_batch import run_node
-from tests.unit.web._css import style
+from tests.unit.web._css import px, style
 
 HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
 
@@ -238,3 +238,11 @@ def test_a_dialog_closed_under_a_pointer_gives_the_focus_back_with_nothing_slidi
 
 def test_a_pointer_resting_at_the_top_stops_once_the_focus_can_go_no_higher() -> None:
     assert _run("edgeStops") == {"focused": "tva-home", "tries": 2, "errors": []}
+
+
+def test_the_tip_is_one_line_in_the_foot_below_the_rows() -> None:
+    tip = style(".tvx-tip", "tv-app.css")
+    assert tip["white-space"] == "nowrap"
+    # The rows end some 80px above the foot of the 1080px stage.
+    assert px(tip["bottom"]) <= 12
+    assert px(style(".tvx .tvx-tip-x", "tv-app.css")["height"]) <= 48
