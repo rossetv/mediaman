@@ -58,6 +58,7 @@ from mediaman.web.auth._session_fingerprint import (
 )
 from mediaman.web.auth._token_hashing import hash_token as _hash_token
 from mediaman.web.auth.session_store._device import device_label
+from mediaman.web.auth.session_store._keep import keep_signed_in
 from mediaman.web.auth.session_store._validate import (
     _fetch_session_row,
     _fingerprint_mismatch,
@@ -68,6 +69,7 @@ from mediaman.web.auth.session_store._validate import (
 )
 from mediaman.web.auth.session_store._writes import (
     _ENDED_SQL,
+    _HARD_EXPIRY_DAYS,
     _IDLE_SQL,
     _ended_params,
     _idle_params,
@@ -89,14 +91,15 @@ from mediaman.web.auth.session_store._writes import (
 # ``session_store._fingerprint_mode`` / ``session_store._client_fingerprint``
 # continue to intercept calls made inside this module.
 __all__ = [
+    "_HARD_EXPIRY_DAYS",
     "_SESSION_TOKEN_RE",
     "_client_fingerprint",
     "_fingerprint_mode",
+    "keep_signed_in",
 ]
 
 logger = logging.getLogger(__name__)
 
-_HARD_EXPIRY_DAYS = 1
 #: A remembered session ends this long after sign-in, however much it is used.
 _REMEMBERED_EXPIRY_DAYS = 90
 
@@ -119,7 +122,8 @@ def create_session(
     """Start a session for *username* and return its raw token.
 
     *remember* is Keep me signed in: the session lasts `_REMEMBERED_EXPIRY_DAYS` from now and
-    a longer idle window, and is bound to the browser but not the network (see `_bound_ip`).
+    a longer idle window, and is bound to the browser, and to the network unless
+    `keep_signed_in` is set to any network (see `_bound_ip`).
     *ends_at*, from `remembered_until`, keeps the end of the remembered session it replaces.
     """
     token = generate_session_token()
@@ -136,8 +140,9 @@ def create_session(
         expires_at = (now + timedelta(days=_HARD_EXPIRY_DAYS)).isoformat()
     mode = _fingerprint_mode()
     if mode != "off" and (user_agent or client_ip):
+        roams = remember and keep_signed_in(conn) == "anywhere"
         fingerprint = _client_fingerprint(
-            user_agent, _bound_ip(client_ip, remembered=remember, mode=mode), mode=mode
+            user_agent, _bound_ip(client_ip, roams=roams, mode=mode), mode=mode
         )
     else:
         fingerprint = ""
@@ -228,7 +233,13 @@ def validate_session(
     # drift) rather than as "never expires". This mirrors the idle path's
     # corrupt-timestamp handling — an immortal session is the single worst
     # outcome for the most important session control.
+    keep = keep_signed_in(conn) if row["remembered"] else None
     expires_dt = parse_iso_strict_utc(row["expires_at"])
+    if keep == "off" and expires_dt is not None:
+        # Kept from before Keep me signed in was turned off: it ends a day after sign-in.
+        signed_in = parse_iso_strict_utc(row["created_at"])
+        ends = signed_in + timedelta(days=_HARD_EXPIRY_DAYS) if signed_in else None
+        expires_dt = None if ends is None else min(expires_dt, ends)
     if expires_dt is None or expires_dt < now_dt:
         if expires_dt is None:
             logger.info(
@@ -241,7 +252,7 @@ def validate_session(
 
     last_dt: datetime | None = _parse_last_used(row["last_used_at"], row["username"])
 
-    if _idle_expired(conn, row, last_dt, token_hash, now_dt):
+    if _idle_expired(conn, row, last_dt, token_hash, now_dt, keep):
         return None
     # Infer the request signal when the caller did not pin it: passing any
     # client context implies a request was the source. Passing neither is
@@ -255,6 +266,7 @@ def validate_session(
         user_agent,
         client_ip,
         request_supplied=request_supplied,
+        keep=keep,
     ):
         if on_fingerprint_drop is not None:
             on_fingerprint_drop()
@@ -376,7 +388,7 @@ def remembered_until(conn: sqlite3.Connection, token: str | None) -> datetime | 
         "SELECT remembered, expires_at FROM admin_sessions WHERE token_hash = ?",
         (_hash_token(token),),
     ).fetchone()
-    if row is None or not row["remembered"]:
+    if row is None or not row["remembered"] or keep_signed_in(conn) == "off":
         return None
     ends = parse_iso_strict_utc(row["expires_at"])
     return ends if ends is not None and ends > now_utc() else None
@@ -387,7 +399,7 @@ def session_idle_ended(conn: sqlite3.Connection, token_hash: str) -> bool:
     window: ended, though not yet swept."""
     row = conn.execute(
         f"SELECT 1 FROM admin_sessions WHERE token_hash = ? AND {_IDLE_SQL}",
-        (token_hash, *_idle_params(now_utc())),
+        (token_hash, *_idle_params(now_utc(), keep_signed_in(conn))),
     ).fetchone()
     return row is not None
 
@@ -455,7 +467,7 @@ class SessionMetadata(TypedDict):
     public_id:
         Random id the owner may end the session by; never the token or its hash.
     remembered:
-        Whether its owner ticked Keep me signed in.
+        Whether its owner ticked Keep me signed in, and Keep me signed in is not off.
     """
 
     created_at: str | None
@@ -474,12 +486,13 @@ def list_sessions_for(
 ) -> list[SessionMetadata]:
     """*username*'s sessions that have not ended, newest first; one ended but not yet swept is left out."""
     current_hash = _hash_token(current_token) if current_token else None
+    keep = keep_signed_in(conn)
     rows = conn.execute(
         "SELECT created_at, expires_at, last_used_at, issued_ip, fingerprint, token_hash, "
         "device_label, public_id, remembered "
         f"FROM admin_sessions WHERE username = ? AND NOT {_ENDED_SQL} "
         "ORDER BY created_at DESC",
-        (username, *_ended_params(now_utc())),
+        (username, *_ended_params(now_utc(), keep)),
     ).fetchall()
     # Build each ``SessionMetadata`` explicitly so a future column-type
     # drift surfaces as a type-checker error rather than being silently
@@ -496,7 +509,7 @@ def list_sessions_for(
             current=current_hash is not None and r["token_hash"] == current_hash,
             device_label=r["device_label"],
             public_id=r["public_id"],
-            remembered=bool(r["remembered"]),
+            remembered=bool(r["remembered"]) and keep != "off",
         )
         for r in rows
     ]

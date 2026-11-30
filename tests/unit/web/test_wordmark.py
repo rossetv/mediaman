@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 import mediaman.web
 from mediaman.app_factory import create_app
+from mediaman.db import set_connection
 
 _WEB = Path(mediaman.web.__file__).parent
 _TEMPLATES = Jinja2Templates(directory=str(_WEB / "templates"))
@@ -20,8 +21,10 @@ _DRAWING = _TEMPLATES.get_template("_wordmark.html").render().strip()
 _FROM_SPRITE = '<use href="#i-wordmark"/>'
 
 
-@pytest.fixture(scope="module")
-def client():
+@pytest.fixture
+def client(conn):
+    # The sign-in page reads whether it offers Keep me signed in.
+    set_connection(conn)
     return TestClient(create_app(), headers={"Accept": "text/html"})
 
 

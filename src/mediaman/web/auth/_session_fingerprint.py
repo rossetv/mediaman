@@ -78,13 +78,14 @@ def _client_fingerprint(
     return _fingerprint(ua, client_ip, bucket_cfg)
 
 
-def _bound_ip(client_ip: str | None, *, remembered: bool, mode: str) -> str | None:
-    """The address a session is bound to: none for a remembered one, unless binding is strict.
+def _bound_ip(client_ip: str | None, *, roams: bool, mode: str) -> str | None:
+    """The address a session is bound to: none for one that *roams*, unless binding is strict.
 
-    A phone moving between Wi-Fi and mobile data keeps a remembered session; strict mode is
-    an operator's choice of the full binding, so it keeps the address.
+    A remembered session roams while Keep me signed in is set to any network, so a phone
+    moving between Wi-Fi and mobile data keeps it; strict mode is an operator's choice of the
+    full binding, so it keeps the address.
     """
-    return None if remembered and mode != "strict" else client_ip
+    return None if roams and mode != "strict" else client_ip
 
 
 def _legacy_loose_fingerprint(user_agent: str | None, client_ip: str | None) -> str:

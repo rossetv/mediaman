@@ -86,7 +86,7 @@ def _fetch_session_row(conn: sqlite3.Connection, token_hash: str) -> sqlite3.Row
     return cast(
         sqlite3.Row | None,
         conn.execute(
-            "SELECT username, expires_at, last_used_at, fingerprint, remembered "
+            "SELECT username, created_at, expires_at, last_used_at, fingerprint, remembered "
             "FROM admin_sessions WHERE token_hash = ? LIMIT 1",
             (token_hash,),
         ).fetchone(),
@@ -99,10 +99,12 @@ def _idle_expired(
     last_dt: datetime | None,
     token_hash: str,
     now_dt: datetime,
+    keep: str | None,
 ) -> bool:
     """Phase 2: idle-expiry check; delete the session and return True when expired.
 
-    Returns ``True`` if the caller must treat the session as invalid
+    *keep* is `keep_signed_in` for a remembered row and None for any other; a remembered
+    row has the longer idle window unless Keep me signed in is off. Returns ``True`` if the caller must treat the session as invalid
     (corrupt timestamp or beyond the idle window) and a delete has been
     issued. Returns ``False`` when the session is still within its idle
     window.
@@ -115,7 +117,7 @@ def _idle_expired(
         )
         _try_delete_session(conn, token_hash, reason="corrupt_timestamp")
         return True
-    idle_limit = _REMEMBERED_IDLE_TIMEOUT if row["remembered"] else _IDLE_TIMEOUT
+    idle_limit = _IDLE_TIMEOUT if keep in (None, "off") else _REMEMBERED_IDLE_TIMEOUT
     if last_dt is not None and now_dt - last_dt > idle_limit:
         logger.info("session.idle_expired user=%s", _sanitise_log_field(row["username"]))
         _try_delete_session(conn, token_hash, reason="idle_expired")
@@ -131,6 +133,7 @@ def _fingerprint_mismatch(
     client_ip: str | None,
     *,
     request_supplied: bool,
+    keep: str | None,
 ) -> bool:
     """Phase 3: fingerprint check; delete the session and return True on mismatch.
 
@@ -156,6 +159,11 @@ def _fingerprint_mismatch(
     A loose-mode row stored before the loose fingerprint hashed only the
     UA's stable parts still matches on its whole-UA hash, and is then
     rewritten to the current form, so a deploy signs nobody out.
+
+    A remembered row (*keep* is `keep_signed_in` for it, None for any other row) roams only
+    while Keep me signed in is set to any network. One bound as the setting was before it
+    changed, to its network or to none, is rebound once to the binding asked for now, so
+    the change signs nobody out and is checked from then on.
     """
     stored_fp = row["fingerprint"]
     mode = _fingerprint_mode()
@@ -171,7 +179,7 @@ def _fingerprint_mismatch(
         _try_delete_session(conn, token_hash, reason="fingerprint_unverifiable")
         return True
 
-    bound_ip = _bound_ip(client_ip, remembered=bool(row["remembered"]), mode=mode)
+    bound_ip = _bound_ip(client_ip, roams=keep == "anywhere", mode=mode)
     current_fp = _client_fingerprint(user_agent, bound_ip, mode=mode)
     if (
         current_fp != stored_fp
@@ -180,6 +188,11 @@ def _fingerprint_mismatch(
     ):
         _upgrade_fingerprint(conn, row, token_hash, current_fp)
         return False
+    if current_fp != stored_fp and keep is not None and mode != "strict":
+        other_ip = client_ip if bound_ip is None else None
+        if _client_fingerprint(user_agent, other_ip, mode=mode) == stored_fp:
+            _upgrade_fingerprint(conn, row, token_hash, current_fp)
+            return False
     if current_fp != stored_fp:
         logger.warning(
             "session.fingerprint_mismatch user=%s expected=%s got=%s ip=%s mode=%s",
