@@ -223,6 +223,13 @@ def test_an_original_kept_as_failing_here_stays_offered_and_picked_is_tried_agai
     assert (out["asked"], out["failed"], out["kept"]) == ("original", [], "")
 
 
+def test_an_original_kept_as_failing_here_says_why_on_its_row_and_that_it_was_converted(markup):
+    out = run(markup, "original_failed_here_said", saved={"mediaman.watch.quality": None})
+    assert out["line"] == ["This browser can’t show its picture"]
+    assert out["ticked"] == ["auto"]
+    assert [kind for kind, _ in out["toasts"]] == ["info"]
+
+
 def test_a_sort_kept_as_not_decoded_that_plays_is_kept_no_more(markup):
     assert run(markup, "original_decodes_plays") == ""
 
@@ -4127,6 +4134,17 @@ def test_what_follows_left_unanswered_is_asked_again_at_the_end(pending_next, ne
 
 
 _SAVED = {"mediaman.watch.quality": "1080p-8000"}
+
+
+def test_a_file_nothing_can_play_still_shows_the_original_row_with_why_it_cannot_show_it(markup):
+    out = run(markup, "cannot_menu", saved=_SAVED)
+    assert out["rows"] == ["OriginalDolby Vision 5 · this browser can’t show it"]
+    # Nothing here can be chosen; the note says why.
+    assert out["pickable"] == 0
+    assert "Plex can’t convert it" in out["notes"][0]
+    # Where Plex gives no reason, no row stands for it.
+    out = run(markup, "cannot_menu", saved=_SAVED, plays="unplayable")
+    assert out["rows"] == []
 
 
 @pytest.mark.parametrize(
