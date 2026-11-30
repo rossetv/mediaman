@@ -1298,11 +1298,13 @@ def _change_play(
     *,
     asker: str,
     asked_by: str | None = None,
+    undo: Callable[[], None] = lambda: None,
 ) -> int | Response:
     """Start what plays again with its tracks or quality changed; the command's id, or the refusal.
 
-    Where the change does not start, what played starts again as it was, from the same place, and
-    the refusal says so with ``kept`` and the id of the play that goes on.
+    Where the change does not start, *undo* puts back what it changed outside the play, then what
+    played starts again as it was, from the same place, and the refusal says so with ``kept`` and
+    the id of the play that goes on.
     """
     players, key = get_players(), held.token_hash or ""
     try:
@@ -1324,6 +1326,7 @@ def _change_play(
     )
     if not isinstance(done, Response):
         return done
+    undo()
     try:
         failed = players.current(key)
     except NotPlaying:
@@ -1880,10 +1883,38 @@ def _change_loud(
     # As a restart is refused: nothing is changed for a play that would not start again.
     if play.state in ("ended", "upnext", "still") or not repo.is_paired(conn, key, play.user):
         return _refusal(NotPlaying())
-    track_choices.set_reduces_loud(conn, play.user, on)
-    return _change_play(
-        request, held, play.id, lambda was: was.choice, asked_by=asked_by, asker=asker
-    )
+    had = track_choices.reduces_loud(conn, play.user)
+    if had != on:
+        track_choices.set_reduces_loud(conn, play.user, on)
+    # A play that already levels as asked is not started again: its id is None.
+    done: int | Response = respond_ok({"id": None, "tv": _shown(held)})
+    if play.reduce_loud != on:
+
+        def undo() -> None:
+            track_choices.set_reduces_loud(conn, play.user, had)
+
+        done = _change_play(
+            request,
+            held,
+            play.id,
+            lambda was: was.choice,
+            asked_by=asked_by,
+            asker=asker,
+            undo=undo,
+        )
+        if isinstance(done, Response):
+            # Refused before the restart was tried, too: the setting stays as it was.
+            undo()
+            return done
+    if had != on:
+        logger.info(
+            "tv %d: %s turned Reduce loud sounds %s for %s",
+            held.id,
+            asker,
+            "on" if on else "off",
+            play.user,
+        )
+    return done
 
 
 def _run(

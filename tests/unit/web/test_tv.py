@@ -2601,6 +2601,57 @@ def test_reduce_loud_sounds_named_for_a_play_no_longer_on_the_tv_changes_nobodys
     assert tv.poll()["play"]["play_id"] == now
 
 
+def test_reduce_loud_sounds_whose_restart_fails_is_put_back_and_the_old_play_goes_on_unlevelled(
+    tv, shared, amy, bob, conn, plex
+):
+    _play(amy, shared)
+    tv.poll("playing", 900)
+    starts = []
+
+    def start() -> None:
+        # The levelled start and its one retry fail to read; the start of the old play after reads.
+        starts.append(1)
+        plex.reads_fail = len(starts) <= 2
+
+    plex.on_start = start
+    was = tv.poll()["play"]["play_id"]
+    resp = _command(bob, shared, "loud", reduce_loud=True, play_id=was)
+    assert (resp.status_code, resp.json()["kept"]) == (502, True)
+    assert track_choices.reduces_loud(conn, "amy") is False
+    play = tv.poll()["play"]
+    assert (play["play_id"], play["loud"]) == (resp.json()["play_id"], "off")
+
+
+def test_reduce_loud_sounds_a_restart_is_refused_for_is_put_back(tv, shared, amy, bob, conn, plex):
+    _play(amy, shared)
+    was = tv.poll("playing", 900)["play"]["play_id"]
+    plex.refusal = 'generalDecisionCode="2000" transcodeDecisionCode="2003"'
+    resp = _command(bob, shared, "loud", reduce_loud=True, play_id=was)
+    assert resp.status_code >= 400
+    assert track_choices.reduces_loud(conn, "amy") is False
+
+
+def test_reduce_loud_sounds_asked_as_the_play_already_plays_starts_nothing_again(
+    tv, shared, amy, bob, conn
+):
+    track_choices.set_reduces_loud(conn, "amy", True)
+    _play(amy, shared)
+    was = tv.poll("playing", 900)["play"]["play_id"]
+    resp = _command(bob, shared, "loud", reduce_loud=True, play_id=was)
+    assert resp.status_code == 200, resp.text
+    assert track_choices.reduces_loud(conn, "amy") is True
+    assert tv.poll()["play"]["play_id"] == was
+
+
+def test_reduce_loud_sounds_changed_on_a_tv_says_who_changed_whose(tv, shared, amy, bob, caplog):
+    _play(amy, shared)
+    was = tv.poll("playing", 900)["play"]["play_id"]
+    with caplog.at_level("INFO", logger="mediaman.web.routes.tv"):
+        _command(bob, shared, "loud", reduce_loud=True, play_id=was)
+    said = [r.getMessage() for r in caplog.records if "Reduce loud sounds" in r.getMessage()]
+    assert any("bob" in s and "amy" in s for s in said), said
+
+
 @pytest.mark.parametrize(
     "body",
     [{"reduce_loud": True}, {"play_id": "p"}, {"reduce_loud": "yes", "play_id": "p"}],
