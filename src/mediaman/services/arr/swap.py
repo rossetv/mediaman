@@ -9,7 +9,8 @@ where the service ranks it below the old file as no upgrade. Either way the serv
 old file a moment before it puts the new one in; the link is let go once the title has the new
 one, and put back in the old file's place wherever the title ended with none. For a file that
 could not play for its Dolby Vision, the title is then marked in the service so that it refuses
-releases named Dolby Vision for it, and Plex is asked to scan the folder.
+releases named Dolby Vision for it, and Plex is asked to scan the folder; the swap is done once
+Plex has the new file.
 
 Each title's swap is kept in ``title_swaps`` step by step, so that leaving the page, a restart
 and the daily look carry it on. A swap that found no copy, or found one but could not finish,
@@ -81,6 +82,9 @@ _DOWNLOAD_EVERY_S = 30.0
 _DOWNLOAD_FOR = timedelta(days=1)
 _IMPORT_EVERY_S = 5.0
 _IMPORT_FOR = timedelta(hours=1)
+# How often Plex is asked whether it has the new file, and how many times: ten minutes.
+_PLEX_EVERY_S = 20.0
+_PLEX_TRIES = 30
 # A grab the queue does not list by then is taken as gone.
 _LISTED_WITHIN = requested.LISTED_WITHIN
 
@@ -1145,17 +1149,38 @@ def _marked(client: ArrClient, swap: Swap) -> bool:
     return True
 
 
+def _wait_for_plex(conn: sqlite3.Connection, secret_key: str, swap: Swap, file: _File) -> None:
+    """Wait until Plex plays the new file for the item, for ten minutes at most."""
+    plex = build_plex_from_db(conn, secret_key)
+    if plex is None:
+        return
+    for _ in range(_PLEX_TRIES):
+        try:
+            plays = _plays(plex, swap.rating_key)
+        except _NotInPlex:
+            plays = None
+        if plays is not None and _same_file(file, plays):
+            return
+        _sleep(_PLEX_EVERY_S)
+    logger.warning(
+        "swap: Plex did not have the new file of %s after ten minutes; the swap is done all the"
+        " same",
+        swap.name,
+    )
+
+
 def _finish(
     conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: str, file: _File
 ) -> Swap:
     """The new file is in: the title is marked where its Dolby Vision could not play, the mark
     left pending for the daily look where the service did not take it, and Plex scans its
-    folder; the replacement is counted."""
+    folder; the replacement is counted once Plex has the new file."""
     _let_go(swap.safety_link)
     pending = not _marked(client, swap) if swap.dolby_vision else swap.mark_pending
     folder = _plex_folder(swap, file)
     if folder:
         _scan(conn, secret_key, swap.section_id, folder)
+        _wait_for_plex(conn, secret_key, swap, file)
     from mediaman.services import watch_catalog
 
     watch_catalog.invalidate()
