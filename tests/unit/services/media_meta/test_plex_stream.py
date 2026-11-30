@@ -3163,6 +3163,19 @@ def test_a_tv_s_stream_gone_quiet_has_its_place_saved_once_and_plays_on(
     assert manager.get(stream_id, "alice").rating_key == "123"
 
 
+def test_saving_the_places_keeps_where_a_live_tv_s_stream_read_to(manager, plex, clock, estimates):
+    plex.child_playlist = _ten_second_segments(100)
+    stream_id = _start(manager, tv=plex_stream.TvTracks())
+    manager.note_saved("alice", manager.get(stream_id, "alice"), 0.0, 0.0)
+    clock.now += 1000
+    _tv_reads(manager, stream_id, "00050.ts")
+
+    manager.save_places()
+
+    assert estimates == [("alice", "123", 470.0, 470.0, False)]
+    assert manager.get(stream_id, "alice").rating_key == "123"
+
+
 def test_an_ended_stream_a_tv_read_is_saved_as_a_reaped_one(manager, clock, estimates):
     stream_id = _start(manager)
     manager.playlist(stream_id, "alice", by_tv=True)

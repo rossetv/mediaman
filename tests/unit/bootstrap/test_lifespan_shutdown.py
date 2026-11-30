@@ -85,7 +85,12 @@ def _told_to_end(monkeypatch, order: list[str]):
     from mediaman import db
     from mediaman.services.media_meta import plex_stream
 
-    manager = SimpleNamespace(reap=lambda: 0, tidy_orphans=lambda: 0, stop_all=lambda: None)
+    manager = SimpleNamespace(
+        reap=lambda: 0,
+        tidy_orphans=lambda: 0,
+        stop_all=lambda: None,
+        save_places=lambda: order.append("streams"),
+    )
     monkeypatch.setattr(plex_stream, "init_stream_manager", lambda *a, **k: manager)
     monkeypatch.setattr(app_factory, "_tidy_stream_orphans", lambda tidy: None)
     monkeypatch.setattr(app_factory, "_start_stream_reaper", lambda reap, interval: lambda: None)
@@ -115,7 +120,8 @@ def test_at_the_signal_the_claims_are_given_back_after_the_places_even_where_sav
     act = _told_to_end(monkeypatch, order)
     with pytest.raises(RuntimeError):
         act()
-    assert order == ["places", "claims", "closed"]
+    # What TVs read to is saved too, before the database closes.
+    assert order == ["places", "streams", "claims", "closed"]
 
 
 def test_a_start_after_a_release_lets_a_tick_claim_again(monkeypatch):
@@ -186,4 +192,4 @@ def test_at_the_signal_the_database_is_closed_even_where_the_claims_cannot_be_gi
     act = _told_to_end(monkeypatch, order)
     with pytest.raises(RuntimeError):
         act()
-    assert order == ["closed"]
+    assert order == ["streams", "closed"]

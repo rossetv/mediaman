@@ -311,7 +311,10 @@ def _start_watch_streams(secret_key: str) -> Callable[[], None]:
 
     def told_to_end() -> None:
         try:
-            tv.save_places()
+            try:
+                tv.save_places()
+            finally:
+                manager.save_places()
         finally:
             try:
                 release_claims_on_shutdown(get_db())
