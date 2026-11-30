@@ -16,6 +16,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from mediaman.config import Config
+from mediaman.core.time import now_utc
 from mediaman.db import get_db
 from mediaman.main import create_app
 from mediaman.services.cast import tickets
@@ -49,6 +50,7 @@ from mediaman.web.auth.session_store import (
 from mediaman.web.auth.session_store._writes import _cleanup_expired_with_commit
 from mediaman.web.middleware import viewer_guard
 from mediaman.web.repository import track_choices
+from mediaman.web.repository.watch_progress import save_progress
 from mediaman.web.routes import auth as auth_routes
 from mediaman.web.routes import cast
 from mediaman.web.routes.auth import router as auth_router
@@ -519,6 +521,54 @@ def test_a_cast_whose_tv_read_the_last_segment_is_watched(alice, tv, conn, clock
 
     assert row["watched"] == 1
     assert row["credited_at"] is not None
+
+
+def _unsaved_cast(alice, tv, conn, clock, plex, stored_s: float | None, segment: int):
+    """The row of a cast of the 6000 second film, stored at *stored_s* before, that no page
+    saved; a minute in its TV read *segment*, of ten seconds each, and it was reaped."""
+    if stored_s is not None:
+        save_progress(
+            conn,
+            username="alice",
+            rating_key="101",
+            media_item_id=None,
+            show_rating_key=None,
+            position_s=stored_s,
+            duration_s=6000,
+            played_s=0,
+            now=now_utc(),
+        )
+    plex.playlist = (
+        "#EXTM3U\n#EXT-X-TARGETDURATION:10\n"
+        + "".join(f"#EXTINF:10.0,\n{n:05d}.ts\n" for n in range(600))
+        + "#EXT-X-ENDLIST\n"
+    )
+    started = _cast(alice)
+    clock.now += 60
+    url = started["url"].replace("index.m3u8", f"seg/{segment:05d}.ts")
+    assert tv.get(url).status_code == 200
+    _reaped(alice, conn, clock, started)
+    return conn.execute(
+        "SELECT position_s, watched FROM watch_progress WHERE rating_key = '101'"
+    ).fetchone()
+
+
+@pytest.mark.parametrize("stored_s", [None, 1000.0])
+def test_a_cast_no_page_saved_keeps_no_place_past_where_it_began_and_the_time_since(
+    alice, tv, conn, clock, plex, stored_s
+):
+    row = _unsaved_cast(alice, tv, conn, clock, plex, stored_s, 599)
+
+    assert row["watched"] == 0
+    assert row["position_s"] <= (stored_s or 0.0) + 60
+
+
+def test_a_cast_no_page_saved_resumed_near_the_end_is_watched_once_its_tv_reads_the_end(
+    alice, tv, conn, clock, plex
+):
+    row = _unsaved_cast(alice, tv, conn, clock, plex, 5900.0, 599)
+
+    assert row["watched"] == 1
 
 
 def test_starting_needs_a_session_and_is_not_open_to_other_origins(alice, tv):

@@ -935,7 +935,17 @@ def save_tv_place(
     username: str, stream: StreamInfo, position_s: float, played_s: float, finished: bool
 ) -> None:
     """Save where a TV read to; short of the title's last segment, that guess neither marks
-    it watched nor counts as a play."""
+    it watched nor counts as a play.
+
+    With no save of the viewing in this process, it is never further on than the place stored
+    for the title, where the viewing resumed, plus the time since the viewing began."""
+    if stream.saved_position_s is None:
+        try:
+            row = get_progress(get_db(), username, [stream.rating_key]).get(stream.rating_key)
+        except sqlite3.Error:
+            logger.warning("watch: the place a TV read to could not be saved")
+            return
+        position_s = min(position_s, (row.position_s if row else 0.0) + stream.elapsed_s)
     if not finished:
         duration = stream.info.get("duration_s") or 0.0
         if duration > 0:
