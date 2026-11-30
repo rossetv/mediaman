@@ -197,7 +197,10 @@
     var far = Math.max(state.at, state.look);
     if (!after || state.asking || Date.now() < state.retryAt || far < cards(state).length - MORE_AHEAD) return;
     state.asking = true;
+    var from = state.from;
     TV.api.get('app/row/' + encodeURIComponent(state.id) + '?after=' + encodeURIComponent(after), function (status, got) {
+      // A page asked for before the row was read anew follows cards it no longer has.
+      if (from !== state.from) return;
       state.asking = false;
       if (status !== 200 || !got || !Array.isArray(got.items)) { state.retryAt = Date.now() + RETRY_MS; return; }
       add(state, got.items);
@@ -227,7 +230,7 @@
       if (opts.chip) head.appendChild(element('span', 'tvr-chip', opts.chip));
       var track = section.appendChild(element('div', 'tvr-vp')).appendChild(element('div', 'tvr-trk'));
       var state = { id: String(row.id || ''), opts: opts, wide: Boolean(opts.wide), track: track, at: 0, look: -1,
-        after: row.after || null, asking: false, retryAt: 0, awake: false };
+        after: row.after || null, from: 0, asking: false, retryAt: 0, awake: false };
       section.mmRow = state;
       state.pager = pager(section, track, function () { return [step(state), CARD[state.wide ? 'wide' : 'poster']]; }, function (first, whole) {
         state.look = first + Math.floor(whole / 2);
@@ -287,7 +290,11 @@
       state.at = Math.max(0, Math.min(want.length - 1, want.indexOf(was) >= 0 ? want.indexOf(was) : state.at));
       if (state.track.mmLast >= 0) state.track.mmLast = state.at;
       state.page = page;
-      if (last < 0) state.after = row.after || null;
+      if (last < 0) {
+        state.after = row.after || null;
+        state.from += 1;
+        state.asking = false;
+      }
       var shifted = anchor ? want.indexOf(anchor) - indexOf(old, anchor) : 0;
       if (state.look >= 0) state.look = Math.max(0, state.look + shifted);
       // A row a pointer lies on has no page: its focused card is what stays under the pointer.
