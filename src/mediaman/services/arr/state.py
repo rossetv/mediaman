@@ -482,7 +482,7 @@ def _start_cache[Cache](
     build_client: Callable[[sqlite3.Connection, str], ArrClient | None],
     conn: sqlite3.Connection,
     secret_key: str,
-    started: list[Future[Cache]],
+    started: list[Future[Any]],
 ) -> Callable[[], Cache]:
     """Start reading one service's cache, adding the read to *started*; the returned call waits
     for it. A failure is logged and gives the cache of a service that is not set up."""
