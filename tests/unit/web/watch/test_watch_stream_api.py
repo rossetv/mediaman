@@ -911,11 +911,11 @@ def test_start_says_what_the_title_offers(alice):
     assert body["previews"] == {"interval_s": 5, "count": 1200}
 
 
-def test_start_of_a_title_without_details_offers_the_basic_three_and_nothing_else(alice):
+def test_start_of_a_title_without_details_offers_original_and_the_basic_three(alice):
     body = _start(alice).json()
 
     assert body["quality"] == "best"
-    assert [r["id"] for r in body["qualities"]] == ["best", "medium", "low"]
+    assert [r["id"] for r in body["qualities"]] == ["original", "best", "medium", "low"]
     assert (body["markers"], body["chapters"], body["previews"]) == ([], [], None)
 
 
@@ -1596,6 +1596,7 @@ def test_an_original_the_browser_kept_as_failing_is_offered_and_not_played(
 
     assert (answer["quality"], answer["copied"]) == ("1080p-8000", None)
     assert answer["original_failed"] == "hevc-10-hdr-mp4"
+    assert answer["original_why"] == "browser_cannot_play"
     assert answer["qualities"][0]["id"] == "original"
 
 
