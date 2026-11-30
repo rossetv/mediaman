@@ -8,8 +8,8 @@
  * OK on a card opens its title screen; Play on a card in the library plays it on this TV. A row
  * that is not well formed is left out, never Home with it. After IDLE_MS with nothing pressed,
  * Home dims and drifts a little each DRIFT_MS against burn-in, as tv.js's own screens do; the
- * first press only wakes it. As a film ends or is stopped, the rows are read again and taken in
- * where they are, the focus left on its card.
+ * first press only wakes it. As a film ends or is stopped, and every few minutes while Home is
+ * left alone, the rows are read again and taken in where they are, the focus left on its card.
  */
 (function () {
   'use strict';
@@ -28,6 +28,8 @@
   var MOVES = { left: 1, right: 1, up: 1, down: 1 };
   // After a film, read twice: Plex may take a moment to know where it got to.
   var AGAIN_MS = [1500, 6000];
+  // Home open this long is read again, once nothing has been pressed for STILL_MS.
+  var FRESH_MS = 180000, STILL_MS = 30000;
 
   var home = null;               // the Home on the screen, while there is one
 
@@ -68,17 +70,31 @@
     try { paint.drawImage(img, 0, 0, canvas.width, canvas.height); } catch (e) { /* It stays dark. */ }
   }
 
-  /* A picture in `layer`; `loaded` once it is there, `broken` where it never will be. */
+  /* A picture in `layer`; `loaded` once it is there and decoded, `broken` where it never will be. */
   function picture(layer, className, src, loaded, broken) {
-    var img = layer.appendChild(element('img', className));
+    var img = layer.appendChild(element('img', className)), done = false;
+    function came() {
+      if (done) return;
+      done = true;
+      var go = TV.safe(function () { loaded(img); });
+      // Decoded off the main thread first, so that the cross-fade does not stall on it.
+      if (img.decode) img.decode().then(go, go);
+      else go();
+    }
     img.alt = '';
-    img.onload = TV.safe(function () { loaded(img); });
-    img.onerror = TV.safe(function () { if (img.parentNode) layer.removeChild(img); broken(); });
+    img.onload = TV.safe(came);
+    img.onerror = TV.safe(function () {
+      if (done) return;
+      done = true;
+      if (img.parentNode) layer.removeChild(img);
+      broken();
+    });
     img.src = String(src);
-    if (img.complete && img.naturalWidth) loaded(img);
+    if (img.complete && img.naturalWidth) came();
   }
 
-  function heroArt(h, card) {
+  /* `came()` once its picture is in, or is known not to come. */
+  function heroArt(h, card, came) {
     var layer = element('div', 'tvh-art is-new');
     var shown = false;
     function show() {
@@ -95,31 +111,55 @@
         }
       }));
     }
+    function done() { show(); came(); }
     function poster() {
-      if (!card.poster) { show(); return; }
+      if (!card.poster) { done(); return; }
       var canvas = layer.appendChild(element('canvas', 'tvh-wash'));
       canvas.width = 32;
       canvas.height = 18;
-      picture(layer, 'tvh-poster', card.poster, function (img) { wash(canvas, img); show(); }, show);
+      picture(layer, 'tvh-poster', card.poster, function (img) { wash(canvas, img); done(); }, done);
     }
     h.art.appendChild(layer);
-    if (card.backdrop) picture(layer, 'tvh-back', card.backdrop, show, poster);
+    if (card.backdrop) picture(layer, 'tvh-back', card.backdrop, done, poster);
     else poster();
     // A slow picture does not hold up the words: the old one fades all the same.
     if (!shown) setTimeout(TV.safe(show), FADE_MS * 3);
   }
 
-  function hero(h, card, kick) {
+  /* The backdrop of the next card the way the focus went along its row, or to the right where it
+     came from another, fetched while the focus rests on `button` so that the next rest shows its
+     picture at once. Each once; held, so that the browser keeps it in memory. */
+  function ahead(h, button) {
+    if (h.gone || !button) return;
+    var was = h.restedOn, track = button.parentNode;
+    h.restedOn = button;
+    var left = was && was.parentNode === track && indexIn(track.children, was) > indexIn(track.children, button);
+    var sides = [button, left ? button.previousElementSibling : button.nextElementSibling];
+    for (var i = 0; i < sides.length; i++) {
+      var card = sides[i] && sides[i].mmCard, src = card && card.backdrop ? String(card.backdrop) : '';
+      if (!src || h.fetched[src]) continue;
+      h.fetched[src] = true;
+      if (!i) continue;
+      var img = element('img');
+      img.src = src;
+      h.ahead.push(img);
+      if (h.ahead.length > 4) h.ahead.shift();
+    }
+  }
+
+  /* `button`: the card of the row the hero is of, if any. */
+  function hero(h, card, kick, button) {
     if (!card || h.heroCard === card || (h.heroCard && card.ref && h.heroCard.ref === card.ref)) return;
     h.heroCard = card;
     h.heroKick = kick;
-    heroArt(h, card);
+    // Its neighbours' pictures wait for its own, never taking from it.
+    heroArt(h, card, function () { if (h.heroCard === card) ahead(h, button); });
     heroText(h, card, kick);
   }
 
-  function follow(h, card, kick) {
+  function follow(h, card, kick, button) {
     clearTimeout(h.heroTimer);
-    h.heroTimer = setTimeout(TV.safe(function () { hero(h, card, kick); }), HERO_REST_MS);
+    h.heroTimer = setTimeout(TV.safe(function () { hero(h, card, kick, button); }), HERO_REST_MS);
   }
 
   /* ── the rows ── */
@@ -179,7 +219,7 @@
         var at = rowOf(h, button);
         if (how !== 'pointer') scrollTo(h, at);
         wakeNear(h, at);
-        follow(h, card, title);
+        follow(h, card, title, button);
       },
     };
   }
@@ -198,10 +238,12 @@
     return press;
   }
 
-  /* The focus comes down from the top bar to what has come, unless someone has moved it since. */
+  /* The focus comes down from the top bar to what has come, unless someone has moved it since; and
+     from what is no longer there whatever they did. */
   function land(h, node) {
-    if (!node || h.touched || TV.screen.top() !== 'home') return;
+    if (!node || TV.screen.top() !== 'home') return;
     var now = TV.focus.current();
+    if (now && h.touched) return;
     if (!now || !h.el.contains(now)) TV.focus.to(node);
   }
 
@@ -223,6 +265,7 @@
   }
 
   function emptied(h) {
+    h.empty = true;
     var search = document.getElementById('tva-search');
     var can = Boolean(search && search.getAttribute('hidden') === null);
     var press = message(h, 'Nothing to watch yet', can
@@ -253,11 +296,13 @@
   function opened(h, lead, title) {
     h.msg.textContent = '';
     h.msg.className = 'tvh-msg is-off';
-    wakeNear(h, 0);
+    h.empty = false;
     var first = TV.rows.cards(h.sections[0])[0];
     lead = lead && typeof lead === 'object' ? lead : first.mmCard;
     var ofFirst = lead === first.mmCard || (lead.ref && lead.ref === first.mmCard.ref);
-    hero(h, lead, ofFirst ? String(title || '') : '');
+    // The hero's picture is asked for before the cards' posters, which would queue it behind them.
+    hero(h, lead, ofFirst ? String(title || '') : '', ofFirst ? first : null);
+    wakeNear(h, 0);
     land(h, first);
     TV.screen.ready(h.el);
   }
@@ -272,7 +317,6 @@
     var now = TV.focus.current(), was = h.rowAt;
     h.rowAt = -1;
     scrollTo(h, now && h.el.contains(now) ? rowOf(h, now) : Math.max(was, 0));
-    wakeNear(h, h.rowAt);
   }
 
   /* The rows the server was too slow to make in time, asked for on their own. */
@@ -292,6 +336,7 @@
       if (made.length && !hasRow(h, row.id)) {
         put(h, made[0].section);
         if (h.sections.length === 1) opened(h, null, row.title);
+        else wakeNear(h, h.rowAt);
       }
       if (!h.sections.length && !h.waiting) emptied(h);
     };
@@ -339,11 +384,18 @@
       TV.rows.update(old, row);
       return old;
     });
-    if (!kept.length) return;
+    if (!kept.length) {
+      cleared(h);
+      if (!missing.length) emptied(h);
+      fetchLate(h, missing);
+      // The focus was on a card now gone, and there may be no button to take it.
+      if (mine && !TV.focus.current()) TV.focus.settle();
+      return;
+    }
     var next = [];
     for (i = 0; i < kept.length; i++) next.push(kept[i].section);
     for (i = 0; i < h.sections.length; i++) if (next.indexOf(h.sections[i]) < 0) h.rows.removeChild(h.sections[i]);
-    for (i = 0; i < next.length; i++) h.rows.appendChild(next[i]);
+    for (i = 0; i < next.length; i++) if (h.rows.children[i] !== next[i]) h.rows.insertBefore(next[i], h.rows.children[i] || null);
     var row = mine ? next.indexOf(h.sections[fromRow]) : -1;
     h.sections = next;
     if (mine && !h.el.contains(mine)) {
@@ -359,6 +411,17 @@
     if (same) { h.heroCard = same; heroText(h, same, h.heroKick, true); }
     fetchLate(h, missing);
   }
+  /* Every row gone, with the hero over them. */
+  function cleared(h) {
+    for (var i = 0; i < h.sections.length; i++) h.rows.removeChild(h.sections[i]);
+    h.sections = [];
+    clearTimeout(h.heroTimer);
+    h.heroCard = null;
+    h.art.textContent = '';
+    h.text.textContent = '';
+    h.rowAt = -1;
+    scrollTo(h, 0);
+  }
   function indexIn(list, item) {
     for (var i = 0; i < list.length; i++) if (list[i] === item) return i;
     return 0;
@@ -372,11 +435,15 @@
   }
 
   function reread(h) {
+    h.readAt = Date.now();
     TV.api.get('app/home', function (status, got) {
-      // A Home that never drew its rows is left as it is, with its own way to try again.
-      if (!h.gone && h.sections.length && status === 200 && got && Array.isArray(got.rows)) renewed(h, got);
+      if (h.gone || status !== 200 || !got || !Array.isArray(got.rows)) return;
+      if (h.sections.length) renewed(h, got);
+      // An empty Home takes in what has come since; one that failed keeps its own way to try again.
+      else if (h.empty && got.rows.some(holds)) drawn(h, got);
     });
   }
+  function holds(row) { return Boolean(row) && (row.pending === true || (Array.isArray(row.items) && row.items.length > 0)); }
 
   /* `again`: once more after a wait too long, the skeleton still up. */
   function load(h, again) {
@@ -423,7 +490,9 @@
 
   /* ── resting, against burn-in ── */
 
-  var restTimer = null, resting = false, drift = 0;
+  var restTimer = null, resting = false, drift = 0, stirred = 0;
+
+  function idle() { return (window.MMTV && window.MMTV.mode ? window.MMTV.mode() : 'idle') === 'idle'; }
 
   function look(name) {
     var root = document.documentElement;
@@ -432,8 +501,7 @@
     if (name && name !== 'tv-rest') root.classList.add(name);
   }
   function rest() {
-    var mode = window.MMTV && window.MMTV.mode ? window.MMTV.mode() : 'idle';
-    if (home && TV.screen.top() === 'home' && mode === 'idle') {
+    if (home && TV.screen.top() === 'home' && idle()) {
       resting = true;
       look(drift % 4 ? LOOKS[drift % 4] : 'tv-rest');
       drift += 1;
@@ -441,12 +509,35 @@
     restTimer = setTimeout(TV.safe(rest), DRIFT_MS);
   }
   function stir() {
+    stirred = Date.now();
     clearTimeout(restTimer);
     restTimer = null;
     if (resting) { resting = false; drift = 0; look(''); }
     if (home) restTimer = setTimeout(TV.safe(rest), IDLE_MS);
   }
 
+  /* Home on the screen is read again while it is left alone, its focus and its cards kept as they
+     were: Downloads move on and titles come. Long past its time, as a TV wakes from standby, at once. */
+  function freshen() {
+    var h = home;
+    if (!h) return;
+    clearTimeout(h.freshTimer);
+    var now = Date.now(), age = now - h.readAt;
+    var wait = age >= 2 * FRESH_MS ? 0 : Math.max(FRESH_MS - age, stirred + STILL_MS - now);
+    if (wait <= 0) {
+      // Out of sight, under another screen or a film, it waits to be looked at again.
+      var seen = !document.hidden && TV.screen.top() === 'home' && idle();
+      if (seen) reread(h);
+      wait = seen ? FRESH_MS : STILL_MS;
+    }
+    h.freshTimer = setTimeout(TV.safe(freshen), wait);
+  }
+
+  document.addEventListener('visibilitychange', TV.safe(function () {
+    if (document.hidden || !home) return;
+    home.readAt = 0;
+    freshen();
+  }), false);
   document.addEventListener('keydown', TV.safe(stir), true);
   // A drift of a remote held still leaves Home to rest.
   document.addEventListener('mousemove', TV.safe(function (e) { if (window.MMTV.moved(e)) stir(); }), false);
@@ -468,11 +559,13 @@
         el: el, box: box, art: top.appendChild(element('div', 'tvh-arts')), text: top.appendChild(element('div', 'tvh-txt')),
         rows: box.appendChild(element('div', 'tvh-rows')), msg: box.appendChild(element('div', 'tvh-msg is-off')),
         sections: [], order: {}, waiting: 0, rowAt: 0, heroCard: null, heroTimer: null, touched: false, gone: false,
+        empty: false, fetched: {}, ahead: [], restedOn: null, readAt: Date.now(), freshTimer: null,
       };
       el.appendChild(element('div', 'tvh-dim'));
       home = h;
       stir();
       load(h);
+      freshen();
     },
     key: function (what) {
       var h = home;
@@ -510,6 +603,7 @@
       if (!home) return;
       home.gone = true;
       clearTimeout(home.heroTimer);
+      clearTimeout(home.freshTimer);
       home = null;
       stir();
     },

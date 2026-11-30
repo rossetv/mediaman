@@ -15,7 +15,7 @@
  * the focus. A pointer moves the focus without sliding the row, so that nothing moves under it; in
  * pointer mode an arrow at each end with more that way pages the row, clicked or rested on.
  * TV.rows.update(section, row) takes in the row as the server has it now: a card still there keeps
- * its element, and so the focus, drawn anew with what it says now.
+ * its element, and so the focus, drawn anew only where what it shows has changed.
  * TV.rows.height(section) is the row's height in stage pixels, as tv-rows.css draws it.
  * TV.rows.pager(holder, track, measure, paged) gives the title and person screens' rows the same
  * pointer arrows and paging: {x, shift(x)}, the track moved by shift() alone.
@@ -50,6 +50,8 @@
     dress(button, data);
     return button;
   }
+  /* What a card draws of its data: one that still draws the same is not drawn again. */
+  function looks(data) { return [data.title, data.poster, data.state, data.progress].join('|'); }
   function dress(button, data) {
     button.mmCard = data;
     button.setAttribute('aria-label', String(data.title || ''));
@@ -235,21 +237,22 @@
         var button = data.ref && kept[data.ref];
         if (button) {
           kept[data.ref] = null;
+          if (looks(button.mmCard) !== looks(data)) empty(button);
           dress(button, data);
-          empty(button);
         } else button = card(data, state);
         want.push(button);
       }
       var was = old[state.at];
       for (i = 0; i < old.length; i++) if (want.indexOf(old[i]) < 0) state.track.removeChild(old[i]);
-      for (i = 0; i < want.length; i++) state.track.appendChild(want[i]);
+      for (i = 0; i < want.length; i++) if (cards(state)[i] !== want[i]) state.track.insertBefore(want[i], cards(state)[i] || null);
       // The row's focus follows its card where that moved, or stays in its place where it went.
       state.at = Math.max(0, Math.min(want.length - 1, want.indexOf(was) >= 0 ? want.indexOf(was) : state.at));
       if (state.track.mmLast >= 0) state.track.mmLast = state.at;
       state.after = row.after || null;
-      state.look = -1;
       live(state);
-      slide(state, state.at);
+      // A row a pointer paged stays where it was paged to.
+      if (state.look < 0) slide(state, state.at);
+      else state.pager.shift(state.pager.x);
     },
   };
 })();
