@@ -24,6 +24,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
 
 from mediaman.core.time import now_utc, parse_iso_strict_utc
+from mediaman.core.title_path import title_path
 from mediaman.services import watch_catalog as catalog
 from mediaman.services.arr import build as arr_build
 from mediaman.services.downloads import strip
@@ -113,7 +114,15 @@ _ORIGIN_RE = re.compile(
     r"|tmdb-(movie|tv)-[0-9]{1,10}|(rec|pick)-[0-9]{1,10}))?"
     r"|/watch/show/[0-9]{1,18}(\?season=[0-9]{1,4})?|/watch/movie/[0-9]{1,18}"
 )
-_SEASON_RE = re.compile(r"([?&]season=)[0-9]+$")
+# The Watch screens with an address of their own a person can play something from.
+_PATH_ORIGIN_RE = re.compile(
+    r"(?P<path>/(?:show/(?:[a-z0-9-]{0,80}-)?(?:tmdb|rec|pick)?[0-9]{1,18}(?:/season-[0-9]{1,4})?"
+    r"|movie/(?:[a-z0-9-]{0,80}-)?(?:tmdb|rec|pick)?[0-9]{1,18}"
+    r"|all/[a-z_]{1,40}|genre/[a-z0-9-]{1,40}|person/[0-9]{1,18}(?:-[a-z0-9-]{0,80})?"
+    r"|search|downloads|storage(?:/(?:scheduled|deleted|activity))?))"
+    r"(\?(?P<query>[^#]*))?"
+)
+_SEASON_RE = re.compile(r"(/season-|[?&]season=)[0-9]+$")
 # What a Watch page's own address may carry, and how each value looks.
 _ORIGIN_PARAMS = {
     "all": r"[a-z_]{1,40}",
@@ -167,13 +176,26 @@ def can_download(conn: sqlite3.Connection, secret_key: str) -> dict[str, bool]:
 def safe_origin(value: str | None) -> str | None:
     """*value* when it is one of the Watch pages a person can come from, without what such a
     page's address does not carry; else None."""
-    match = _ORIGIN_RE.fullmatch(value) if value else None
-    if value is None or match is None:
+    if value is None:
+        return None
+    at = _PATH_ORIGIN_RE.fullmatch(value)
+    if at is not None:
+        query = _origin_query(at["query"]) if at["query"] is not None else ""
+        return None if query is None else at["path"] + query
+    match = _ORIGIN_RE.fullmatch(value)
+    if match is None:
         return None
     if match["query"] is None:
         return "/" + value[len("/watch") :] if match["old"] else value
+    query = _origin_query(match["query"])
+    return None if query is None else f"/{query}{match['hash'] or ''}"
+
+
+def _origin_query(query: str) -> str | None:
+    """What of *query* a Watch page's address carries, as "?..." or ""; None when it holds a
+    control character or too many fields."""
     try:
-        pairs = parse_qsl(match["query"], max_num_fields=_ORIGIN_FIELDS_MAX)
+        pairs = parse_qsl(query, max_num_fields=_ORIGIN_FIELDS_MAX)
     except ValueError:
         return None
     kept: dict[str, str] = {}
@@ -186,8 +208,7 @@ def safe_origin(value: str | None) -> str | None:
             key == "q" or re.fullmatch(_ORIGIN_PARAMS.get(key, r"(?!)"), value)
         ):
             kept[key] = value
-    query = f"?{urlencode(kept)}" if kept else ""
-    return f"/{query}{match['hash'] or ''}"
+    return f"?{urlencode(kept)}" if kept else ""
 
 
 def _banner_art(key: str) -> dict[str, str]:
@@ -895,10 +916,25 @@ def watch_page(
     if isinstance(resolved, RedirectResponse):
         return resolved
     username, conn = resolved
-    is_admin = _is_admin(conn, username)
     if view == "list":
-        to = list_page.address_of(request.query_params, admin=is_admin)
+        to = list_page.address_of(request.query_params, admin=_is_admin(conn, username))
         return RedirectResponse(to, status_code=302)
+    return watch_shell(request, username, conn, q=q, row_id=row_id)
+
+
+def watch_shell(
+    request: Request,
+    username: str,
+    conn: sqlite3.Connection,
+    *,
+    q: str = "",
+    row_id: str = "",
+    asked: Mapping[str, str] | None = None,
+    dl_open: bool = False,
+) -> Response:
+    """The Watch page, which each of its own addresses serves; *asked* stands in for the
+    address's query, and *dl_open* opens Downloading as ``?dl=1`` does."""
+    is_admin = _is_admin(conn, username)
     q = q.strip()[:_QUERY_MAX]
     tmdb = TmdbClient.from_db(conn, request.app.state.config.secret_key)
     tmdb_configured = tmdb is not None
@@ -988,7 +1024,8 @@ def watch_page(
     if set_up or is_admin:
         grid_titles["library"] = _LIBRARY_TITLE
     grid: dict[str, Any] | None = None
-    asked = request.query_params
+    if asked is None:
+        asked = request.query_params
     if not (q or asked.get("genre") or asked.get("person")):
         if row_id in dict(later):
             grid = {"id": row_id, "title": grid_titles[row_id], "items": [], "total": None}
@@ -1022,7 +1059,7 @@ def watch_page(
             )
     # Downloading asked for by its address is listed in the page too, for a browser without
     # JavaScript, from the last answer only: a service that hangs must not hold the page.
-    dl_open = asked.get("dl") == "1"
+    dl_open = dl_open or asked.get("dl") == "1"
     answer = strip.shared.newest()
     downloading_as_of = _as_of(answer.age_s) if answer and answer.age_s > strip.STALE_S else ""
     downloading = (
@@ -1075,6 +1112,78 @@ def watch_page(
                 "taste": _search_taste(conn, username, now),
             },
         },
+    )
+
+
+# A title's last segment: any name, then the number that decides which title it is.
+_TITLE_SEGMENT_RE = re.compile(r"(?:.*-)?(?:tmdb|rec|pick)?[0-9]{1,18}")
+_SEASON_SEGMENT_RE = re.compile(r"season-[0-9]{1,4}")
+_SECTION_RE = re.compile(r"[a-z][a-z0-9-]{0,39}")
+_STORAGE_TABS = frozenset({"scheduled", "deleted", "activity"})
+_GENRE_RE = re.compile(r"[a-z0-9-]{1,40}")
+_PERSON_RE = re.compile(r"[0-9]{1,18}(?:-.*)?")
+_ROW_RE = re.compile(r"[a-z_]{1,40}")
+
+
+def _shell_at(request: Request, valid: bool, *, row_id: str = "") -> Response:
+    """The Watch page at one of its own addresses, or 404 for a path it has no screen at."""
+    resolved = resolve_page_session(request)
+    if isinstance(resolved, RedirectResponse):
+        return resolved
+    if not valid:
+        raise HTTPException(status_code=404)
+    username, conn = resolved
+    return watch_shell(request, username, conn, row_id=row_id)
+
+
+@router.api_route("/show/{name}", methods=["GET", "HEAD"], response_class=HTMLResponse)
+@router.api_route("/movie/{name}", methods=["GET", "HEAD"], response_class=HTMLResponse)
+def title_at(request: Request, name: str) -> Response:
+    return _shell_at(request, _TITLE_SEGMENT_RE.fullmatch(name) is not None)
+
+
+@router.api_route("/show/{name}/{season}", methods=["GET", "HEAD"], response_class=HTMLResponse)
+def season_at(request: Request, name: str, season: str) -> Response:
+    valid = _TITLE_SEGMENT_RE.fullmatch(name) and _SEASON_SEGMENT_RE.fullmatch(season)
+    return _shell_at(request, bool(valid))
+
+
+@router.api_route("/profile", methods=["GET", "HEAD"], response_class=HTMLResponse)
+@router.api_route("/storage", methods=["GET", "HEAD"], response_class=HTMLResponse)
+def pane_at(request: Request) -> Response:
+    return _shell_at(request, True)
+
+
+@router.api_route("/profile/{section}", methods=["GET", "HEAD"], response_class=HTMLResponse)
+def profile_section_at(request: Request, section: str) -> Response:
+    return _shell_at(request, _SECTION_RE.fullmatch(section) is not None)
+
+
+@router.api_route("/storage/{tab}", methods=["GET", "HEAD"], response_class=HTMLResponse)
+def storage_tab_at(request: Request, tab: str) -> Response:
+    return _shell_at(request, tab in _STORAGE_TABS)
+
+
+@router.api_route("/genre/{slug}", methods=["GET", "HEAD"], response_class=HTMLResponse)
+def genre_at(request: Request, slug: str) -> Response:
+    return _shell_at(request, _GENRE_RE.fullmatch(slug) is not None)
+
+
+@router.api_route("/person/{ref}", methods=["GET", "HEAD"], response_class=HTMLResponse)
+def person_at(request: Request, ref: str) -> Response:
+    return _shell_at(request, _PERSON_RE.fullmatch(ref) is not None)
+
+
+@router.api_route("/all/{row}", methods=["GET", "HEAD"], response_class=HTMLResponse)
+def row_at(request: Request, row: str) -> Response:
+    valid = _ROW_RE.fullmatch(row) is not None
+    return _shell_at(request, valid, row_id=row if valid else "")
+
+
+def settings_section_valid(section: str, sub: str | None = None) -> bool:
+    """Whether /settings/<section>[/<sub>] has the shape of a settings address."""
+    return _SECTION_RE.fullmatch(section) is not None and (
+        sub is None or _SECTION_RE.fullmatch(sub) is not None
     )
 
 
@@ -1185,12 +1294,6 @@ def _season_watched(
     return season is not None and season.watched
 
 
-def _title_address(ref: str, season: int | None = None) -> str:
-    """Where Watch opens the title *ref*, on *season* when it names one."""
-    named = season is not None and 0 <= season <= 9999
-    return f"/#title={ref}" + (f"&season={season}" if named else "")
-
-
 @router.get("/watch/show/{show_key}")
 def show_page(request: Request, show_key: str, season: int | None = None) -> Response:
     """A show's address of before: its page on Watch, on the season it names."""
@@ -1199,7 +1302,10 @@ def show_page(request: Request, show_key: str, season: int | None = None) -> Res
         return resolved
     if not is_valid_key(show_key):
         raise HTTPException(status_code=404)
-    return RedirectResponse(_title_address(f"show-{show_key}", season), status_code=301)
+    _username, conn = resolved
+    show = lib.find_show(conn, lib.scanned_library_ids(conn), show_key)
+    to = title_path(f"show-{show_key}", show.title if show else "", season=season)
+    return RedirectResponse(to, status_code=301)
 
 
 @router.get("/watch/movie/{key}")
@@ -1210,7 +1316,10 @@ def movie_page(request: Request, key: str) -> Response:
         return resolved
     if not is_valid_key(key):
         raise HTTPException(status_code=404)
-    return RedirectResponse(_title_address(f"movie-{key}"), status_code=301)
+    _username, conn = resolved
+    movie = lib.find_movie(conn, lib.scanned_library_ids(conn), key)
+    title, year = (movie.title, movie.year) if movie else ("", None)
+    return RedirectResponse(title_path(f"movie-{key}", title, year=year), status_code=301)
 
 
 def _is_on_a_tv(conn: sqlite3.Connection, username: str, rating_key: str) -> bool:
@@ -1259,7 +1368,7 @@ def play_page(
             raise HTTPException(status_code=404)
         pending = lib.pending_deletion(conn, libraries, rating_key)
         title, subtitle = item.title, (str(item.year) if item.year else None)
-        back_href = f"/watch/movie/{rating_key}"
+        back_href = title_path(f"movie-{rating_key}", item.title, year=item.year)
     else:
         show_key = item.grandparent_rating_key or ""
         listed = lib.find_show(conn, libraries, show_key)
@@ -1273,6 +1382,7 @@ def play_page(
         pending = lib.pending_deletion(conn, libraries, season_id) if season_id else None
         title = item.grandparent_title or listed.title
         subtitle = f"{episode_label(item.parent_index, item.index)} — {item.title}"
+        # The player reads the show's key from the end of this address.
         show_href = f"/watch/show/{show_key}"
         if item.parent_index is not None:
             show_href += f"?season={item.parent_index}"

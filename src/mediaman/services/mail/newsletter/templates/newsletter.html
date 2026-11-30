@@ -62,7 +62,7 @@
 </td></tr>
 {%- endif %}
 {%- if unlisted %}
-{{ more("and " ~ unlisted ~ " more in mediaman", "/watch?all=leaving") }}
+{{ more("and " ~ unlisted ~ " more in mediaman", "/all/leaving") }}
 {%- endif %}
 {%- endif %}
 {%- set tr=this_week_items|selectattr("category","equalto","trending")|list %}{%- set pe=this_week_items|selectattr("category","equalto","personal")|list %}
@@ -70,7 +70,7 @@
 {%- if tr %}{{ picks("Worth a look this week","AI picks, the same for everyone.",tr) }}{% endif %}
 {%- if unlisted_picks %}
 {%- set s = "" if unlisted_picks == 1 else "s" %}
-{{ more("and " ~ unlisted_picks ~ " more pick" ~ s ~ " in mediaman" if this_week_items else unlisted_picks ~ " pick" ~ s ~ " for the week, in mediaman", "/watch?all=recommended") }}
+{{ more("and " ~ unlisted_picks ~ " more pick" ~ s ~ " in mediaman" if this_week_items else unlisted_picks ~ " pick" ~ s ~ " for the week, in mediaman", "/all/recommended") }}
 {%- endif %}
 {%- if deleted_items or unlisted_deleted %}
 {{ sec("Gone since the last mail") }}

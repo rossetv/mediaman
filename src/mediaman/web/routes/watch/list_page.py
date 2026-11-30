@@ -31,15 +31,15 @@ def address_of(params: Mapping[str, str], *, admin: bool = True) -> str:
     filter and sort of it that there are, for an *admin* or a viewer."""
     q = (params.get("q") or "").strip()[:200]
     if q:
-        return f"/?{urlencode({'q': q})}"
-    to = {"all": "library"}
+        return f"/search?{urlencode({'q': q})}"
+    to: dict[str, str] = {}
     kind = _TYPES.get(params.get("type") or "")
     if kind and (admin or kind not in ("kept", "stale")):
         to["type"] = kind
     sort = _SORTS.get(params.get("sort") or "")
     if sort and (admin or sort == "az"):
         to["sort"] = sort
-    return f"/?{urlencode(to)}"
+    return "/all/library" + (f"?{urlencode(to)}" if to else "")
 
 
 @router.get("/watch/list")

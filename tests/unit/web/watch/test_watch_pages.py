@@ -653,6 +653,14 @@ class TestWatchRows:
             "//watch?genre=action",
             "https://evil.example/watch?genre=action",
             "/watch@evil.example/?genre=action",
+            "/show/the-long-coast",
+            "/show/the-long-coast-500/season-",
+            "/show/the-long-coast-500/x",
+            "/movie/her-412/season-2",
+            "/show//evil.example-1",
+            "/settings/users",
+            "/storage/x",
+            "/person/jane",
         ],
     )
     def test_back_origin_outside_the_allow_list_is_ignored(self, origin):
@@ -674,6 +682,16 @@ class TestWatchRows:
             "/?q=the+long+coast%26%23#title=show-500",
             "/?all=popular_movies&sort=az",
             "/?view=list&q=a&type=tv&sort=added_desc&page=2&per_page=50",
+            "/show/the-long-coast-500",
+            "/show/500/season-2",
+            "/movie/her-2013-412",
+            "/movie/dune-2021-tmdb438631",
+            "/show/dark-pick12",
+            "/all/popular_movies?sort=az",
+            "/genre/action?type=movie&decade=1990s",
+            "/person/9001-jane-doe",
+            "/search?q=the+long+coast%26%23",
+            "/storage/deleted",
         ],
     )
     def test_back_may_return_to_a_title_open_on_the_watch_page(self, get, origin):
@@ -975,7 +993,7 @@ def title(app_factory, conn, library, plex, monkeypatch):
     return _get
 
 
-_PLAY_FROM_TITLE = "from=%2F%23title%3Dshow-500"
+_PLAY_FROM_TITLE = "from=%2Fshow%2Fthe-long-coast-500"
 
 
 class TestOldTitleAddresses:
@@ -995,9 +1013,9 @@ class TestOldTitleAddresses:
     @pytest.mark.parametrize(
         ("path", "there"),
         [
-            ("/watch/movie/100", "/#title=movie-100"),
-            ("/watch/show/500", "/#title=show-500"),
-            ("/watch/show/500?season=2", "/#title=show-500&season=2"),
+            ("/watch/movie/100", "/movie/brightwater-2024-100"),
+            ("/watch/show/500", "/show/the-long-coast-500"),
+            ("/watch/show/500?season=2", "/show/the-long-coast-500/season-2"),
         ],
     )
     def test_it_opens_the_title_on_watch_and_keeps_its_season(self, old, path, there):
@@ -1011,7 +1029,7 @@ class TestOldTitleAddresses:
         assert old(path).status_code == 404
 
     def test_a_season_no_show_has_is_left_off(self, old):
-        assert old("/watch/show/500?season=99999").headers["location"] == "/#title=show-500"
+        assert old("/watch/show/500?season=99999").headers["location"] == "/show/the-long-coast-500"
 
 
 class TestShowTitle:
@@ -1157,7 +1175,7 @@ class TestShowTitle:
             f"/watch/play/511?{_PLAY_FROM_TITLE}",
         )
         assert [e["number"] for e in season["episodes"]] == [1, 2]
-        assert season["episodes"][0]["href"] == f"/watch/play/521?{_PLAY_FROM_TITLE}%26season%3D2"
+        assert season["episodes"][0]["href"] == f"/watch/play/521?{_PLAY_FROM_TITLE}%2Fseason-2"
 
     def test_scheduled_season_shows_leaving(self, title, conn):
         _schedule(conn, "502", 3)
@@ -1249,7 +1267,7 @@ class TestMovieTitle:
 
         assert (play["label"], play["href"]) == (
             "Play",
-            "/watch/play/100?from=%2F%23title%3Dmovie-100",
+            "/watch/play/100?from=%2Fmovie%2Fbrightwater-2019-100",
         )
 
     def test_movie_gone_from_plex_has_nothing_to_play(self, title, plex):
@@ -1392,6 +1410,15 @@ class TestPlayerPage:
             "/#title=show-500&season=2", safe=""
         )
 
+    def test_next_episode_in_another_season_returns_to_the_shows_address_on_that_season(self, get):
+        origin = quote("/show/the-long-coast-500/season-1", safe="")
+
+        ctx = get(f"/watch/play/512?from={origin}").json()
+
+        assert ctx["next"]["href"] == "/watch/play/521?from=" + quote(
+            "/show/the-long-coast-500/season-2", safe=""
+        )
+
     def test_next_episode_keeps_an_origin_that_has_no_season(self, get):
         ctx = get(f"/watch/play/512?from={quote('/', safe='')}").json()
 
@@ -1405,7 +1432,7 @@ class TestPlayerPage:
     def test_movie_goes_back_to_its_page(self, get):
         ctx = get("/watch/play/100").json()
 
-        assert ctx["back_href"] == "/watch/movie/100"
+        assert ctx["back_href"] == "/movie/brightwater-2019-100"
         assert ctx["next"] is None
         assert ctx["show_href"] is None
 
@@ -1499,14 +1526,14 @@ class TestWatchShell:
         (own,) = get(old, user=admin).history
         assert (own.status_code, own.headers["location"]) == (
             302,
-            "/?all=library&type=kept&sort=size",
+            "/all/library?type=kept&sort=size",
         )
         # A viewer has neither that filter nor that order.
-        assert get(old).history[0].headers["location"] == "/?all=library"
+        assert get(old).history[0].headers["location"] == "/all/library"
         assert get("/?view=list&type=tv&sort=name_asc").history[0].headers["location"] == (
-            "/?all=library&type=tv&sort=az"
+            "/all/library?type=tv&sort=az"
         )
-        assert get("/?view=list&q=dune").history[0].headers["location"] == "/?q=dune"
+        assert get("/?view=list&q=dune").history[0].headers["location"] == "/search?q=dune"
         assert get("/?view=other", user=admin).json()["grid"] is None
 
     def test_the_search_is_trimmed_and_cut_to_a_sane_length(self, get):
@@ -1811,4 +1838,4 @@ def test_the_old_list_fragment_is_for_admins_only(
     owner = _page(app_factory, conn, monkeypatch, "/watch/list", admin)
 
     assert (viewer.status_code, viewer.headers["location"]) == (303, "/")
-    assert (owner.status_code, owner.headers["location"]) == (302, "/?all=library")
+    assert (owner.status_code, owner.headers["location"]) == (302, "/all/library")

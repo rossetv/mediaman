@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 
+from mediaman.core.title_path import title_path
 from mediaman.crypto import mail_tmdb_image_url
 from mediaman.services.arr._types import ArrImage, RadarrMovie, SonarrSeries
 from mediaman.services.downloads._notification_claims import ClaimedNotificationRow
@@ -248,7 +249,7 @@ def _site(base_url: str) -> str:
     return site if site.lower().startswith(("http://", "https://")) else ""
 
 
-def _watch_url(row: ClaimedNotificationRow, base_url: str) -> str:
+def _watch_url(row: ClaimedNotificationRow, base_url: str, year: str = "") -> str:
     """The address that opens the title on Watch, or "" (no button) with no usable site
     address. A title with no TMDB id is searched for by name.
     """
@@ -256,9 +257,15 @@ def _watch_url(row: ClaimedNotificationRow, base_url: str) -> str:
     if not site:
         return ""
     if not row.tmdb_id:
-        return f"{site}/watch?q={quote(row.title, safe='')}"
+        return f"{site}/search?q={quote(row.title, safe='')}"
     kind = "movie" if row.media_type == "movie" else "tv"
-    return f"{site}/watch#title=tmdb-{kind}-{row.tmdb_id}"
+    path = title_path(
+        f"tmdb-{kind}-{row.tmdb_id}",
+        row.title,
+        year=int(year) if year.isdigit() else None,
+        season=row.season_number,
+    )
+    return site + path
 
 
 def _mail_picture(image: str, size: str, secret_key: str, base_url: str) -> str:
@@ -328,7 +335,7 @@ def build_email_payload(
         meta=meta_ctx,
         ratings=ratings_ctx,
         description=meta["description"],
-        watch_url=_watch_url(row, base_url),
+        watch_url=_watch_url(row, base_url, str(meta["year"] or "")),
         site=_site(base_url),
     )
     return subject, html

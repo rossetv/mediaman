@@ -21,6 +21,22 @@ _VIEWER_MAY_REACH = {
     ("HEAD", "/"),
     ("GET", "/watch"),
     ("HEAD", "/watch"),
+    *(
+        (method, path)
+        for method in ("GET", "HEAD")
+        for path in (
+            "/show/{name}",
+            "/show/{name}/{season}",
+            "/movie/{name}",
+            "/profile",
+            "/profile/{section}",
+            "/storage",
+            "/storage/{tab}",
+            "/genre/{slug}",
+            "/person/{ref}",
+            "/all/{row}",
+        )
+    ),
     ("GET", "/watch/show/{show_key}"),
     ("GET", "/watch/movie/{key}"),
     ("GET", "/watch/play/{rating_key}"),

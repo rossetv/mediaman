@@ -29,7 +29,7 @@ def test_an_old_title_address_moves_for_good(app_factory, conn, path):
     resp = client.get(path)
 
     assert resp.status_code == 301
-    assert resp.headers["location"].endswith("movie-5" if "movie" in path else "show-5")
+    assert resp.headers["location"] == ("/movie/5" if "movie" in path else "/show/5")
 
 
 class _OddRadarr:

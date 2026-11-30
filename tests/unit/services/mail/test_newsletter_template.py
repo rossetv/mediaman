@@ -614,11 +614,9 @@ def test_a_mail_too_long_for_every_title_lists_the_soonest_and_links_to_the_rest
     assert listed == [item["keep_url"] for item in soonest[: len(listed)]]
     assert len(listed) > 80
     rest = f"and {300 - len(listed)} more in mediaman"
-    assert f"{rest} ({ctx['dashboard_url']}/watch?all=leaving)" in text
+    assert f"{rest} ({ctx['dashboard_url']}/all/leaving)" in text
     assert "Gone since the last mail\n\n10 titles were deleted.\n" in text
-    assert (
-        f"18 picks for the week, in mediaman ({ctx['dashboard_url']}/watch?all=recommended)" in text
-    )
+    assert f"18 picks for the week, in mediaman ({ctx['dashboard_url']}/all/recommended)" in text
     assert text.startswith("300 titles are leaving.")
 
 
@@ -652,7 +650,7 @@ def test_picks_and_gone_give_way_before_a_leaving_title_does(env: Environment) -
     assert html.count(">Download again<") == 3
     text = html_to_text(html)
     assert "\nand 7 more were deleted.\n" in text  # with no link: only an admin sees them there
-    link = "https://mediaman.home.example/watch?all=recommended"
+    link = "https://mediaman.home.example/all/recommended"
     assert f"\nand 12 more picks in mediaman ({link})\n" in text
 
 

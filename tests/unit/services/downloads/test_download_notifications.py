@@ -1550,28 +1550,34 @@ class TestEmailWatchButton:
 
     @pytest.mark.parametrize("base_url", ["https://mm.example", "https://mm.example/"])
     def test_it_opens_the_title_on_watch(self, base_url):
-        assert self._links(base_url) == ["https://mm.example/watch#title=tmdb-movie-42"]
+        assert self._links(base_url) == ["https://mm.example/movie/dune-tmdb42"]
 
     def test_a_show_is_opened_as_a_show(self):
         assert self._links("https://mm.example", media_type="tv") == [
-            "https://mm.example/watch#title=tmdb-tv-42"
+            "https://mm.example/show/dune-tmdb42"
+        ]
+
+    def test_a_season_is_opened_on_its_season(self):
+        assert self._links("https://mm.example", media_type="tv", season_number=2) == [
+            "https://mm.example/show/dune-tmdb42/season-2"
         ]
 
     def test_its_address_names_a_title_watch_knows_and_sign_in_leads_back_to_it(self):
         from urllib.parse import urlsplit
 
         from mediaman.web.auth.return_path import safe_return_path
-        from mediaman.web.routes.watch.catalog_api import REF_RE
+        from mediaman.web.routes.watch.pages import safe_origin
 
         for kind in ("movie", "tv"):
             [link] = self._links("https://mm.example", media_type=kind)
-            assert REF_RE.fullmatch(urlsplit(link).fragment.removeprefix("title="))
+            path = urlsplit(link).path
+            assert safe_origin(path) == path and safe_return_path(path) == path
         [link] = self._links("https://mm.example", title="A & B #1", tmdb_id=None)
         assert safe_return_path(link.removeprefix("https://mm.example"))
 
     def test_a_title_with_no_tmdb_id_is_searched_for_by_name(self):
         assert self._links("https://mm.example", title="A & B #1", tmdb_id=None, tvdb_id=7) == [
-            "https://mm.example/watch?q=A%20%26%20B%20%231"
+            "https://mm.example/search?q=A%20%26%20B%20%231"
         ]
 
     @pytest.mark.parametrize("base_url", ["", "  ", "javascript:alert(1)//", "mm.example"])
@@ -1612,7 +1618,7 @@ class TestEmailWatchButton:
         check_download_notifications(conn, secret_key="x" * 64)
 
         html = mailgun.send.call_args.kwargs["html"]
-        assert 'href="https://mm.example/watch#title=tmdb-movie-42"' in html
+        assert 'href="https://mm.example/movie/dune-tmdb42"' in html
 
 
 class TestEmailBackdrop:

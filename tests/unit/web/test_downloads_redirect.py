@@ -1,5 +1,5 @@
-"""/downloads opens Downloading on Watch: the old address answers 303 to /?dl=1 for every role
-once signed in, and what a viewer may not see stays out of the API and of Watch."""
+"""/downloads opens Downloading on Watch for every role once signed in, and what a viewer may
+not see stays out of the API and of Watch."""
 
 from __future__ import annotations
 
@@ -90,10 +90,11 @@ def signed_in(conn, monkeypatch, secret_key):
 
 
 @pytest.mark.parametrize("role", ["admin", "viewer"])
-def test_the_downloads_address_sends_every_role_to_downloading_on_watch(signed_in, role):
+def test_the_downloads_address_opens_downloading_on_watch_for_every_role(signed_in, role):
     resp = signed_in(role).get("/downloads", follow_redirects=False)
 
-    assert (resp.status_code, resp.headers["location"]) == (303, "/?dl=1")
+    assert resp.status_code == 200
+    assert 'class="dl-noscript"' in resp.text
 
 
 def test_the_downloads_address_signed_out_goes_to_sign_in_and_back(conn):
@@ -160,7 +161,8 @@ def test_an_admins_watch_page_keeps_each_id_once(signed_in):
 
 def test_a_strip_card_opens_downloading_on_watch_unless_it_knows_its_title():
     assert (
-        StripItem(key="radarr:1", title="Film", kind="movie", state="downloading").href == "/?dl=1"
+        StripItem(key="radarr:1", title="Film", kind="movie", state="downloading").href
+        == "/downloads"
     )
 
 

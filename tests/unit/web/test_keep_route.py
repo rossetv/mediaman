@@ -982,10 +982,15 @@ class TestKeepFormFailurePage:
     @pytest.mark.parametrize(
         ("fields", "ref"),
         [
-            ({"media_type": "movie", "plex_rating_key": "501"}, "movie-501"),
+            ({"media_type": "movie", "plex_rating_key": "501"}, "/movie/test-501"),
             (
-                {"media_type": "tv_season", "plex_rating_key": "777", "show_rating_key": "88"},
-                "show-88",
+                {
+                    "media_type": "tv_season",
+                    "plex_rating_key": "777",
+                    "show_rating_key": "88",
+                    "show_title": "Harbour Lights",
+                },
+                "/show/harbour-lights-88",
             ),
             ({"media_type": "movie", "plex_rating_key": "rk1"}, None),
         ],
@@ -1004,7 +1009,7 @@ class TestKeepFormFailurePage:
         )
         html = self._client(conn).get(f"/keep/{_make_keep_token(conn, 'mi1', action_id)}").text
 
-        href = f"/#title={ref}" if ref else "/login"
+        href = ref or "/login"
         assert re.findall(r'href="([^"]*)">Sign in', html) == [href, href]
 
     def test_an_unknown_error_code_still_renders_a_page(self, conn):

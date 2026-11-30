@@ -13,6 +13,7 @@ import jinja2
 import pytest
 
 from mediaman.web.responses import respond_failure
+from mediaman.web.routes.download.confirm import _watch_href
 
 HARNESS = Path(__file__).parent / "js/download_page_harness.js"
 TEMPLATES = Path(__file__).resolve().parents[3] / "src/mediaman/web/templates"
@@ -64,6 +65,9 @@ def _page(**item: object) -> list:
         item=item,
         token="t",
         poll_token="p" if item["download_state"] == "queued" else None,
+        watch_href=_watch_href(
+            item, "movie" if item["media_type"] == "movie" else "tv", item["tmdb_id"]
+        ),
     )
     parser = _Spec()
     parser.feed(html[html.index("<main") :])
@@ -135,7 +139,7 @@ def test_a_title_already_on_its_way_promises_the_email_the_answer_says_is_to_com
 @pytest.mark.parametrize(
     ("answer", "said", "links"),
     [
-        ("inLibrary", "Already in the library", ["/#title=tmdb-movie-7", _TRAILER]),
+        ("inLibrary", "Already in the library", ["/movie/film-tmdb7", _TRAILER]),
         ("tracked", "Already on the list", [_TRAILER]),
     ],
 )
@@ -263,14 +267,14 @@ def test_a_title_that_becomes_ready_ends_with_the_way_to_watch_it(run: dict) -> 
 
     assert "Ready to watch" in seen["words"]
     assert seen["buttons"] == ["Watch on mediaman"]
-    assert seen["links"] == ["/#title=tmdb-movie-7"]
+    assert seen["links"] == ["/movie/film-tmdb7"]
     assert seen["focus"] == "Ready to watch"
 
 
 def test_a_show_is_watched_by_its_own_address() -> None:
     ready = _run("run", media_type="tv", trailer_key=None)["ready"]
 
-    assert ready["links"] == ["/#title=tmdb-tv-7"]
+    assert ready["links"] == ["/show/film-tmdb7"]
 
 
 def test_a_title_tmdb_does_not_name_is_watched_on_the_watch_page() -> None:
