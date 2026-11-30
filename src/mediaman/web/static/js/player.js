@@ -1433,7 +1433,8 @@
     if (away && subtitle !== null) body.subtitle = subtitle;
     if (away && audio !== null) body.audio = audio;
     if (!away) body.decodes = decodes();
-    if (!away && DRAWS_TEXT) body.text_subtitles = true;
+    /* An AirPlay TV is given the address alone, and shows nothing drawn here: it is burned in. */
+    if (!away && DRAWS_TEXT && !local.webkitCurrentPlaybackTargetIsWireless) body.text_subtitles = true;
     return body;
   }
 
@@ -1712,6 +1713,8 @@
     if (!hls) return;
     if (local.webkitCurrentPlaybackTargetIsWireless) {
       holdForTv(hls);
+      /* A new stream, with the subtitle drawn here burned in for the TV. */
+      if (drawn && !away) restartStream(true);
       return;
     }
     /* Back from the TV: hls.js plays it here again, where the TV got to. Safari may still name

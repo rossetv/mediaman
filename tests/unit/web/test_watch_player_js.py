@@ -27,3 +27,7 @@ def test_an_airplay_tv_refused_during_a_restart_asks_again_until_the_server_answ
 def test_a_cast_is_asked_for_while_the_stream_here_is_still_stopping() -> None:
     out = _run("castWhileStopping")
     assert out == {"castAskedBeforeStopEnded": True, "castAsked": 1}
+
+
+def test_a_drawn_subtitle_is_burned_in_once_an_airplay_tv_is_chosen() -> None:
+    assert _run("airplaySubtitle") == [{"text_subtitles": True}, {"text_subtitles": False}]
