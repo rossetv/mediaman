@@ -5035,6 +5035,19 @@ Object.assign(APP, {
     await t.step(300);
     return { before, paged, hovered, clicked: on(), errors: t.errors };
   },
+  // A show with no art: its backdrop and its episodes' stills stand in tinted by the show's title,
+  // with the show glyph; a film's poster card by its own title.
+  async titleNoArt() {
+    const t = await titled(SHOW({ title: 'Harimogu Harry', backdrop_url: null, poster_url: null, episodes: [EPISODE(1)] }), 'show-5');
+    const pic = (n) => [n.classList.contains('is-none'), n.getAttribute('data-tint'), n.getAttribute('data-tv') !== null];
+    const art = pic(t.appDoc.querySelector('.tvt-art'));
+    const episodes = t.appDoc.querySelectorAll('.is-eps .tvt-pic').map(pic);
+    t.answers['app/person/7'] = { ok: true, tmdb_configured: true, total: 1, person: { name: 'Ana Lund' },
+      items: [{ ref: 'movie-9', title: 'Har Har Gange', kind: 'movie', poster_url: null, in_library: true }] };
+    t.win.TV.screen.push('person', { id: 7, name: 'Ana Lund' });
+    await t.step(400);
+    return { art, episodes, films: t.appDoc.querySelectorAll('.tvt-card.is-poster .tvt-pic').map(pic) };
+  },
   // Episodes with no picture: the words in its place are not said again under it.
   async titleNoPicture() {
     const t = await titled(SHOW({ episodes: [EPISODE(1), EPISODE(2, { title: null }), EPISODE(3, { thumb_url: '/api/tv/device/img/1/e3?k=a' })] }), 'show-5');
@@ -5110,6 +5123,52 @@ Object.assign(HOME, {
     const [bare, broken, whole] = t.cardsIn(2);
     broken.querySelector('img').onerror();
     return [bare, broken, whole].map((c) => c.querySelector('.tvc-pic').classList.contains('is-none'));
+  },
+});
+Object.assign(HOME, {
+  // Cards with no art, or whose picture fails: their box takes the tint of their title, and a show's
+  // the show glyph; a card whose picture loads is tinted too, for the day it fails.
+  async noArt() {
+    const answer = { rows: [{ id: 'films', title: 'Films', after: null, items: [
+      cardOf('f1', { title: 'Har Har Gange', poster: null }),
+      cardOf('f2', { title: 'Harry', kind: 'show', poster: null }),
+      cardOf('f3', { title: 'Brightwater' }),
+      cardOf('f4', { title: 'Har Har Gange' }),
+    ] }] };
+    const t = await homeOpened({ answer });
+    const cards = t.cardsIn(0);
+    cards[3].querySelector('img').onerror();
+    return cards.slice(0, 4).map((c) => {
+      const pic = c.querySelector('.tvc-pic');
+      return [pic.classList.contains('is-none'), pic.getAttribute('data-tint'), pic.getAttribute('data-tv') !== null];
+    });
+  },
+  // A hero with neither backdrop nor poster, or whose pictures both fail, is a wash in its title's
+  // tint with a stand-in where the poster goes; one with a picture has none.
+  async heroNoArt() {
+    const answer = { rows: [{ id: 'films', title: 'Films', after: null, items: [
+      cardOf('f1', { title: 'Harimogu Harry', kind: 'show', poster: null, backdrop: null }),
+      cardOf('f2', { title: 'Brightwater', backdrop: '/art/f2', poster: '/img/f2' }),
+      cardOf('f3', { title: 'Har Har Gange', backdrop: '/art/f3', poster: '/img/f3' }),
+    ] }] };
+    const t = await homeOpened({ answer });
+    await t.step(400);
+    const top = () => {
+      const layer = t.find('.tvh-art').filter((n) => !/is-old/.test(n.className)).pop();
+      const blank = layer.querySelector('.tvh-blank');
+      return { tint: layer.getAttribute('data-noart') !== null ? layer.getAttribute('data-tint') : null,
+        blank: blank ? [blank.getAttribute('data-tint'), blank.getAttribute('data-tv') !== null] : null };
+    };
+    const bare = top();
+    t.key(RIGHT);
+    await t.step(400);
+    const pictured = top();
+    t.key(RIGHT);
+    await t.step(400);
+    t.find('.tvh-back').pop().onerror();
+    t.find('.tvh-poster').filter((n) => n.tagName === 'IMG').pop().onerror();
+    await t.step(400);
+    return { bare, pictured, broken: top() };
   },
 });
 Object.assign(SEARCH, {

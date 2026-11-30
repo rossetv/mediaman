@@ -112,12 +112,21 @@
       }));
     }
     function done() { show(); came(); }
+    /* With no picture to show, the hero stands in on purpose: a wash in the title's tint, and a
+       poster of it where the poster goes. */
+    function none() {
+      var isShow = card.kind === 'show';
+      layer.setAttribute('data-noart', '');
+      TV.rows.standIn(layer, card.title, isShow);
+      TV.rows.standIn(layer.appendChild(element('span', 'tvh-poster tvh-blank is-none')), card.title, isShow);
+      done();
+    }
     function poster() {
-      if (!card.poster) { done(); return; }
+      if (!card.poster) { none(); return; }
       var canvas = layer.appendChild(element('canvas', 'tvh-wash'));
       canvas.width = 32;
       canvas.height = 18;
-      picture(layer, 'tvh-poster', card.poster, function (img) { wash(canvas, img); done(); }, done);
+      picture(layer, 'tvh-poster', card.poster, function (img) { wash(canvas, img); done(); }, none);
     }
     h.art.appendChild(layer);
     if (card.backdrop) picture(layer, 'tvh-back', card.backdrop, done, poster);

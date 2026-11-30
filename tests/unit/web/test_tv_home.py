@@ -141,6 +141,34 @@ def test_the_rows_css_keeps_the_tv_floor() -> None:
             assert prop in {"transform", "-webkit-transform", "opacity", "visibility", "none"}, part
 
 
+def test_a_card_with_no_art_or_a_broken_picture_stands_in_tinted_by_its_title_as_the_site_does():
+    # The site's own cards tint Har Har Gange 1 and Brightwater 2.
+    assert _run("noArt") == [
+        [True, "1", False],
+        [True, "1", True],
+        [False, "2", False],
+        [True, "1", False],
+    ]
+
+
+def test_a_hero_with_no_art_is_a_wash_in_its_titles_tint_with_a_stand_in_poster() -> None:
+    out = _run("heroNoArt")
+    assert out["bare"] == {"tint": "3", "blank": ["3", True]}
+    assert out["pictured"] == {"tint": None, "blank": None}
+    assert out["broken"] == {"tint": "1", "blank": ["1", False]}
+
+
 def test_a_card_with_no_poster_or_a_broken_one_shows_its_title_once() -> None:
     assert _run("noPicture") == [True, True, False]
     assert style(".tvc-pic.is-none ~ .tvc-cap", "tv-rows.css")["visibility"] == "hidden"
+
+
+def test_each_tint_of_a_no_art_box_is_its_own_and_none_is_the_plain_card() -> None:
+    plain = style(".tvc-pic", "tv-rows.css")["background"]
+    shades = [
+        style(f'.is-none[data-tint="{n}"]' if n else ".is-none[data-tint]", "tv-app.css")[
+            "background-image"
+        ]
+        for n in range(6)
+    ]
+    assert len(set(shades)) == 6 and plain not in shades
