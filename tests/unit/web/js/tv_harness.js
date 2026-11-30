@@ -3847,10 +3847,18 @@ function handover({ who = [AMY], viewer = AMY, store = {}, version = 'aaa', scri
   s.start = (more) => { s.n += 1; s.play = film({ play_id: 'p' + s.n, ...TRACKS, ...more }); return s.play; };
   // mediaman restarts: nothing plays, and the TV picks up what did with its ticket.
   s.restart = () => { s.boot += 'b'; s.play = null; };
-  t.answers.poll = () => ready({
-    boot: s.boot, v: s.v, people: s.who.map((p) => p.name), avatars: {}, viewer: view(), search_asked: s.asked,
-    play: s.play, resume: s.play ? ticket(s.play) : null,
-  });
+  // As mediaman does, the ticket the TV holds is left out while it stands.
+  s.tickets = 0;
+  t.answers.poll = (call) => {
+    const mark = s.play ? 'mark-' + s.play.play_id + '-' + s.boot : '';
+    const answer = ready({
+      boot: s.boot, v: s.v, people: s.who.map((p) => p.name), avatars: {}, viewer: view(), search_asked: s.asked,
+      play: s.play, held: { resume: mark },
+    });
+    const held = call.body && call.body.held;
+    if (!held || held.resume !== mark) { answer.resume = s.play ? ticket(s.play) : null; s.tickets += 1; }
+    return answer;
+  };
   t.answers.me = me;
   t.answers.viewer = (call) => { s.viewer = s.who.filter((p) => p.id === call.body.user_id)[0]; return me(); };
   t.answers['app/home'] = () => s.home;
@@ -3909,6 +3917,7 @@ const HANDOVER = {
     await t.plays();
     await t.step(3000);
     const at = Math.round(t.video.time);
+    const polls = t.paths('poll').length, tickets = t.s.tickets;
     t.s.restart();
     await t.step(1100);
     const asked = t.last('ask').body;
@@ -3925,7 +3934,7 @@ const HANDOVER = {
     t.s.play = null;
     await t.step(1100);
     return {
-      played: t.paths('play').map((c) => c.body.rating_key), tracks: t.paths('tracks').map((c) => c.body), at, asked,
+      played: t.paths('play').map((c) => c.body.rating_key), tracks: t.paths('tracks').map((c) => c.body), at, asked, polls, tickets,
       resumed: { title: resumed.title, via: resumed.via, audio: resumed.audio, subtitle: resumed.subtitle, start: resumed.start_s, loaded: Boolean(loaded) },
       on, toasts: t.toasts(), back: { up: t.up(), top: t.top(), button, focused: t.focusedIs() }, errors: t.errors,
     };

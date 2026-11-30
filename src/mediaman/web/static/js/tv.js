@@ -479,7 +479,8 @@
   function poll() {
     if (!token || polling) return;
     var mine = loop;
-    var data = { ack: lastDone, active: active };
+    // The ticket it holds is not sent again while it stands.
+    var data = { ack: lastDone, active: active, held: { resume: resumable && resumable.mark || '' } };
     // Told once, and again as it changes, or as mediaman may have restarted and forgotten it: a
     // poll that failed, or an answer from another run.
     var can = decodes(), canSaid = JSON.stringify(can);
@@ -563,7 +564,10 @@
     playing(got.play);
     if (lost) resume(lost, at, paused, got.boot, Boolean(was));
     else if (was && !got.play && boot !== got.boot) restarted(was);
-    if (!lost && resuming !== got.boot) keepResume(got.play && got.resume ? { ticket: got.resume, id: got.play.play_id, boot: got.boot, title: got.play.title } : null);
+    // Left out where the ticket held still stands.
+    var ticket = 'resume' in got ? got.resume : resumable && got.play && resumable.id === got.play.play_id ? resumable.ticket : null;
+    var mark = 'resume' in got ? (got.held || {}).resume || '' : resumable && resumable.mark;
+    if (!lost && resuming !== got.boot) keepResume(got.play && ticket ? { ticket: ticket, mark: mark, id: got.play.play_id, boot: got.boot, title: got.play.title } : null);
     boot = got.boot;
     obey(got.commands || []);
     show();
@@ -623,7 +627,7 @@
 
   /* ── going on after mediaman, or the TV's network, dropped out ── */
 
-  var resumable = null;      // {ticket, id, boot, title, paused}: the server's word that what plays may go on
+  var resumable = null;      // {ticket, mark, id, boot, title, paused}: the server's word that what plays may go on
   var resuming = null;       // the run of mediaman asked to go on, until it answers
   var resumingFrom = false;  // whether mediaman restarted, rather than the network dropped out
   var askAgain = null;       // the pick-up mediaman did not answer, asked again as it next answers

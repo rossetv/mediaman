@@ -114,6 +114,9 @@ _LOOKUP_WAIT_S = 4.0
 _RESUME_SECONDS = 1800
 # How far past where it last said it was the TV may ask to go on from: it plays on while it is away.
 _RESUME_AHEAD_S = 60.0
+# A TV that holds its ticket is sent a new one as where it plays, or the time, moves on by this
+# much: well within _RESUME_AHEAD_S, so that a pick-up with it goes on from where the TV got to.
+_TICKET_FRESH_S = 30.0
 # How long after the TV last told mediaman of it what it played starts again on it, by mediaman's
 # own doing, after a restart.
 _SERVER_RESUME_SECONDS = 600.0
@@ -200,6 +203,16 @@ class _TvDecodesIn(DecodesIn):
     text_subtitles: bool = False
 
 
+_Mark = Annotated[str, Field(max_length=32)]
+
+
+class _Held(_Body):
+    """What the TV holds of the answers to its polls before, by the mark each was sent with: a
+    part it holds as it is now is left out of the answer."""
+
+    resume: _Mark = ""
+
+
 class _Poll(_Body):
     ack: int = Field(default=0, ge=0, le=2**53)
     active: bool = False
@@ -207,6 +220,8 @@ class _Poll(_Body):
     decodes: _TvDecodesIn | None = None
     #: The TV has forgotten the sorts it was told to forget it kept as failing.
     forgot: bool = False
+    #: None from a page that keeps nothing between polls: it is sent every part each time.
+    held: _Held | None = None
 
 
 class _Ask(_Body):
@@ -481,12 +496,18 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
     if waits == "idle" and players.phone_near(key):
         # A phone with the remote or Play on open may send a command at any moment.
         waits = "phone"
+    kept = body.held
+    answer: dict[str, Any] = {}
+    marks = {
+        "resume": _resume_part(request, players, held, answer, kept.resume if kept else None),
+    }
     return respond_ok(
         {
+            **answer,
+            "held": marks,
             "state": "ready",
             "boot": players.boot,
             "v": _page_version(request),
-            "resume": _resume_ticket(request, players, held),
             "id": held.id,
             "name": held.name,
             # A TV page left open from an older mediaman, which cannot load itself anew, names
@@ -711,15 +732,40 @@ def _resumed_via(state: dict[str, Any]) -> str:
     return "tv" if state.get("via") == "tv" else "phone"
 
 
-def _resume_ticket(request: Request, players: Players, held: repo.Tv) -> str | None:
-    """What the TV is to show to have what plays started again, should it be lost."""
+def _resume_part(
+    request: Request, players: Players, held: repo.Tv, answer: dict[str, Any], kept: str | None
+) -> str:
+    """Put in *answer* what the TV is to show to have what plays started again, should it be
+    lost, unless the ticket it *kept* still stands for it; return the mark of that ticket, ""
+    where there is none.
+
+    Each ticket is signed anew, never the same: its mark is of what it says, its place and its
+    time to within _TICKET_FRESH_S."""
     play = players.to_resume(held.token_hash or "")
-    if play is None:
-        return None
-    state = {"key": held.token_hash, **_kept_state(players, play)}
-    return generate_tv_resume_ticket(
-        state=state, ttl_s=_RESUME_SECONDS, secret_key=request.app.state.config.secret_key
-    )
+    state = {"key": held.token_hash, **_kept_state(players, play)} if play is not None else None
+    mark = ""
+    if state is not None:
+        place = state.get("place")
+        mark = _mark(
+            {k: v for k, v in state.items() if k not in ("at", "place")},
+            None if place is None else int(float(place) // _TICKET_FRESH_S),
+            int(players.now() // _TICKET_FRESH_S),
+        )
+    if kept != mark:
+        answer["resume"] = (
+            generate_tv_resume_ticket(
+                state=state, ttl_s=_RESUME_SECONDS, secret_key=request.app.state.config.secret_key
+            )
+            if state is not None
+            else None
+        )
+    return mark
+
+
+def _mark(*parts: object) -> str:
+    """A short mark of *parts*, the same for the same parts."""
+    text = json.dumps(parts, sort_keys=True, separators=(",", ":"), default=str)
+    return sha256(text.encode()).hexdigest()[:16]
 
 
 def _server_resume(request: Request, held: repo.Tv, report: Report) -> bool:
