@@ -24,6 +24,7 @@ from mediaman.services.openai.recommendations.repository import fetch_suggestion
 from mediaman.services.openai.recommendations.user_picks import fetch_pick
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.middleware import get_current_user
+from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository import ratings
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.ratings import RatedTitle
@@ -66,10 +67,12 @@ def not_found() -> JSONResponse:
     return respond_err("not_found", status=404)
 
 
-def rate_limited() -> JSONResponse:
-    return respond_err(
-        "too_many_requests", status=429, message="Too many changes at once — slow down"
+def rate_limited(limiter: RateLimiter | None = None, key: str = "") -> JSONResponse:
+    """A refusal over a limit; with the *limiter* that refused *key*, how long it has to wait."""
+    message = (
+        refusal(limiter, key) if limiter else "That’s a lot at once. Wait a minute, then try again."
     )
+    return respond_err("too_many_requests", status=429, message=message)
 
 
 def _no_tmdb_id() -> JSONResponse:
@@ -151,7 +154,7 @@ def _answer(title: RatedTitle, level: int | None, was: int | None) -> JSONRespon
 def api_ratings(user_id: UserId, username: Username, refs: str = "") -> JSONResponse:
     """This person's rating of each title of *refs*, separated by commas."""
     if not _READ_LIMITER.check(username):
-        return rate_limited()
+        return rate_limited(_READ_LIMITER, username)
     asked = refs.split(",")
     if len(asked) > _MAX_REFS:
         return respond_err("too_many_titles", status=400)
@@ -175,7 +178,7 @@ def api_rate(
     ref: str, body: _RatingRequest, request: Request, user_id: UserId, username: Username
 ) -> JSONResponse:
     if not _CHANGE_LIMITER.check(username):
-        return rate_limited()
+        return rate_limited(_CHANGE_LIMITER, username)
     conn = get_db()
     found = named_titles(conn, username, [ref])
     if ref not in found:
@@ -199,7 +202,7 @@ def api_rate(
 @router.delete("/api/watch/ratings/{ref}")
 def api_unrate(ref: str, user_id: UserId, username: Username) -> JSONResponse:
     if not _CHANGE_LIMITER.check(username):
-        return rate_limited()
+        return rate_limited(_CHANGE_LIMITER, username)
     conn = get_db()
     found = named_titles(conn, username, [ref])
     if ref not in found:
@@ -220,7 +223,7 @@ def api_rating_ask(
     Said once of a film and of a season; a question that is ignored is not put again.
     """
     if not _CHANGE_LIMITER.check(username):
-        return rate_limited()
+        return rate_limited(_CHANGE_LIMITER, username)
     if not is_valid_key(rating_key):
         return not_found()
     conn = get_db()
