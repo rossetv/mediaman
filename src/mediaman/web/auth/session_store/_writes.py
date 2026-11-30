@@ -29,20 +29,19 @@ logger = logging.getLogger(__package__)
 _IDLE_TIMEOUT = timedelta(hours=24)
 _REMEMBERED_IDLE_TIMEOUT = timedelta(days=30)
 
-#: A row past its end, by its hard expiry or by lying idle longer than its kind allows, as
-#: `validate_session` would find it. The parameters are `_ended_params`.
-_ENDED_SQL = (
-    "(expires_at < ? OR (last_used_at IS NOT NULL"
-    " AND last_used_at < CASE WHEN remembered THEN ? ELSE ? END))"
-)
+#: A row idle longer than its kind allows, as `validate_session` would find it. The
+#: parameters are `_idle_params`.
+_IDLE_SQL = "(last_used_at IS NOT NULL AND last_used_at < CASE WHEN remembered THEN ? ELSE ? END)"
+#: A row past its end, by its hard expiry or by lying idle. The parameters are `_ended_params`.
+_ENDED_SQL = f"(expires_at < ? OR {_IDLE_SQL})"
+
+
+def _idle_params(now: datetime) -> tuple[str, str]:
+    return ((now - _REMEMBERED_IDLE_TIMEOUT).isoformat(), (now - _IDLE_TIMEOUT).isoformat())
 
 
 def _ended_params(now: datetime) -> tuple[str, str, str]:
-    return (
-        now.isoformat(),
-        (now - _REMEMBERED_IDLE_TIMEOUT).isoformat(),
-        (now - _IDLE_TIMEOUT).isoformat(),
-    )
+    return (now.isoformat(), *_idle_params(now))
 
 
 def _exec_with_commit(conn: sqlite3.Connection, sql: str, params: tuple[object, ...]) -> None:

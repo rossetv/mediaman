@@ -283,3 +283,36 @@ def test_the_devices_list_leaves_out_sessions_idle_past_their_window(conn, clock
     assert [s["remembered"] for s in list_sessions_for(conn, "alice")] == [True]
     clock(days=29)
     assert list_sessions_for(conn, "alice") == []
+
+
+def _left_idle(conn, *, remember: bool, idle: timedelta) -> str:
+    """The hash of a session last used *idle* ago, not yet swept."""
+    from mediaman.web.auth._token_hashing import hash_token
+
+    token = create_session(conn, "alice", remember=remember)
+    conn.execute(
+        "UPDATE admin_sessions SET last_used_at = ?",
+        ((datetime.now(UTC) - idle).isoformat(),),
+    )
+    conn.commit()
+    return hash_token(token)
+
+
+def test_a_stream_counts_a_session_idle_past_its_window_as_ended(conn):
+    from mediaman.web.routes.watch.stream_api import session_lasts
+
+    assert session_lasts(conn, _left_idle(conn, remember=True, idle=timedelta(days=29)))
+    conn.execute("DELETE FROM admin_sessions")
+    assert not session_lasts(conn, _left_idle(conn, remember=False, idle=timedelta(hours=25)))
+
+
+def test_a_cast_counts_a_session_idle_past_its_window_as_ended(conn):
+    from mediaman.services.cast.tickets import Ticket
+    from mediaman.web.routes.cast import _session_holds
+
+    def holds(session_hash):
+        return _session_holds(conn, Ticket("s", "alice", session_hash, expires=0.0))
+
+    assert holds(_left_idle(conn, remember=True, idle=timedelta(days=29)))
+    conn.execute("DELETE FROM admin_sessions")
+    assert not holds(_left_idle(conn, remember=True, idle=timedelta(days=31)))

@@ -6,7 +6,7 @@ persisted and validated" concern; password hashing lives in
 
 The public surface — ``create_session``,
 ``validate_session``, ``destroy_session``, ``end_other_session``,
-``destroy_all_sessions_for``, ``remembered_until``,
+``destroy_all_sessions_for``, ``remembered_until``, ``session_idle_ended``,
 ``list_sessions_for`` and the `SessionMetadata` projection — plus
 the constants tests read directly (``_SESSION_TOKEN_RE``,
 ``_HARD_EXPIRY_DAYS``, ``_REMEMBERED_EXPIRY_DAYS``) stay in this barrel. The private helpers
@@ -68,7 +68,9 @@ from mediaman.web.auth.session_store._validate import (
 )
 from mediaman.web.auth.session_store._writes import (
     _ENDED_SQL,
+    _IDLE_SQL,
     _ended_params,
+    _idle_params,
     _try_delete_session,
 )
 
@@ -378,6 +380,16 @@ def remembered_until(conn: sqlite3.Connection, token: str | None) -> datetime | 
         return None
     ends = parse_iso_strict_utc(row["expires_at"])
     return ends if ends is not None and ends > now_utc() else None
+
+
+def session_idle_ended(conn: sqlite3.Connection, token_hash: str) -> bool:
+    """Whether the session of *token_hash* is still stored but has lain unused past its idle
+    window: ended, though not yet swept."""
+    row = conn.execute(
+        f"SELECT 1 FROM admin_sessions WHERE token_hash = ? AND {_IDLE_SQL}",
+        (token_hash, *_idle_params(now_utc())),
+    ).fetchone()
+    return row is not None
 
 
 def destroy_all_sessions_for(conn: sqlite3.Connection, username: str) -> int:
