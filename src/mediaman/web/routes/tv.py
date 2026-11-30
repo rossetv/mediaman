@@ -53,6 +53,7 @@ from mediaman.services.tv.players import (
     Claim,
     Left,
     NotPlaying,
+    Pickup,
     Play,
     Players,
     Report,
@@ -669,6 +670,13 @@ def _start_resumed(
     return done
 
 
+# Why a lost play is not started again, as whether it may be says.
+_UNFREE: dict[Pickup, str] = {
+    "starting": "a pick-up of it is starting already",
+    "started": "a pick-up of it has started already",
+    "taken": "something else has played since",
+}
+
 # Why a lost play is not started again, as the claim on it says.
 _UNCLAIMED: dict[Claim, str] = {
     "busy": "it is starting again already",
@@ -741,12 +749,11 @@ def _server_resume(request: Request, held: repo.Tv, report: Report) -> bool:
     elif find_user_id(conn, user) != user_id or not repo.is_paired(conn, key, user):
         why = "its person is no longer paired"
     elif (
-        players.may_resume(
+        pickup := players.may_resume(
             key, report.play_id, str(state.get("boot")), user, rating_key, latest=True
         )
-        != "free"
-    ):
-        why = "something else has played since"
+    ) != "free":
+        why = _UNFREE[pickup]
     elif (claim := players.claim_resume(key, report.play_id)) != "claimed":
         why = _UNCLAIMED[claim]
     if why is not None:
@@ -818,7 +825,7 @@ def _resume(request: Request, held: repo.Tv, body: _Ask) -> int | Response:
         # Asked before the TV was told of the start: it is to play that one.
         return respond_ok()
     elif pickup == "taken":
-        why = "something else has played since"
+        why = _UNFREE[pickup]
     elif (claim := players.claim_resume(key, play_id)) in ("later", "busy"):
         return _try_later(players.resume_wait(key))
     elif claim != "claimed":

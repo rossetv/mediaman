@@ -218,6 +218,26 @@ def test_a_tv_silent_for_long_while_its_film_is_picked_up_picks_it_up_once_back(
     assert (play["by"], play["start_s"], bool(play["url"])) == ("amy", 905, True)
 
 
+def test_a_server_pick_up_skipped_for_one_already_starting_logs_it_as_starting(
+    tv, home, amy, monkeypatch, plex, clock, caplog
+):
+    lost, ticket = _lost_with_ticket(tv, home, amy, monkeypatch, plex, clock)
+    tv.poll()
+    real = Players.begin
+
+    def shown_meanwhile(self, *args, **kwargs):
+        command = real(self, *args, **kwargs)
+        # Before the TV's record names the start: it still names the lost play.
+        _still_showing(tv, lost, position_s=905)
+        return command
+
+    monkeypatch.setattr(Players, "begin", shown_meanwhile)
+    with caplog.at_level("INFO", logger=tv_routes.logger.name):
+        assert _resume(tv, ticket, position_s=905).status_code == 200
+    skipped = [r.getMessage() for r in caplog.records if "no server resume" in r.getMessage()]
+    assert len(skipped) == 1 and "starting" in skipped[0]
+
+
 @contextmanager
 def _killed_as_plex_decides(monkeypatch, plex, clock, start):
     """mediaman dies as by SIGKILL as Plex decides on the start *start* makes: nothing of that
