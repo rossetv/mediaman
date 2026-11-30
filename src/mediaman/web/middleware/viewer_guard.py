@@ -15,6 +15,7 @@ allowlisted prefix: it matches no allowlisted route and is refused.
 from __future__ import annotations
 
 from fastapi.routing import iter_route_contexts
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.routing import Match
@@ -221,6 +222,18 @@ def _viewer_may_reach(method: str, template: str | None) -> bool:
     return template.startswith(_VIEWER_PREFIXES)
 
 
+def _session_role(request: Request, token: str) -> tuple[str, str] | None:
+    """The username and role (``admin`` or ``viewer``) of a valid session, or None."""
+    try:
+        conn = get_db()
+    except RuntimeError:
+        return None
+    username = resolve_cached_session(request, conn, token)
+    if username is None:
+        return None
+    return username, "admin" if get_user_role(conn, username) == "admin" else "viewer"
+
+
 class ViewerGuardMiddleware(AnswerFirstMiddleware):
     """Put the session's user and role on the request; refuse non-admins off the allowlist."""
 
@@ -237,15 +250,12 @@ class ViewerGuardMiddleware(AnswerFirstMiddleware):
         if template is not None and template.startswith("/static/"):
             return None
 
-        try:
-            conn = get_db()
-        except RuntimeError:
-            return None
-        username = resolve_cached_session(request, conn, token)
-        if username is None:
+        # Validation may write, and a write waits on SQLite's lock: off the event loop.
+        signed_in = await run_in_threadpool(_session_role, request, token)
+        if signed_in is None:
             return None
 
-        role = "admin" if get_user_role(conn, username) == "admin" else "viewer"
+        username, role = signed_in
         request.state.username = username
         request.state.user_role = role
 
