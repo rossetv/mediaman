@@ -903,6 +903,10 @@ def test_the_next_episode_begins_by_itself_with_no_player_open() -> None:
     assert (out["then"], out["ended"]) == (["playing", None, None, "102"], [])
 
 
+def test_the_next_episode_is_asked_for_the_moment_the_count_runs_out() -> None:
+    assert _run("upnext")["askedAfter"] == 10000
+
+
 def test_a_cancelled_count_waits_for_a_press() -> None:
     out = _run("upnext")["cancelled"]
     assert out["cancelled"] == out["still"] == ["upnext", None, None, "101"]

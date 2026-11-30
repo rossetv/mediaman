@@ -1121,7 +1121,7 @@
       return;
     }
     p.auto++;
-    goOn(p, { next: true }).catch(function () {
+    goOn(p, { next: true, auto: true }).catch(function () {
       /* It waits for a press. */
       if (p.done || !p.wait) return;
       p.wait = { kind: 'upnext', until: null };
@@ -1179,9 +1179,9 @@
     if (step) asked.audio = null;
     return swap(p, function (stale) {
       /* The stream is asked for while the episode's page is read, once presses settle: each
-         stream asked for starts one on Plex. */
+         stream asked for starts one on Plex. An episode that begins by itself had no press. */
       var page = step ? readPage(step.rating_key) : Promise.resolve(null);
-      var settled = step ? new Promise(function (resolve) { setTimeout(resolve, PRESSES_SETTLE_MS); }) : Promise.resolve();
+      var settled = step && !change.auto ? new Promise(function (resolve) { setTimeout(resolve, PRESSES_SETTLE_MS); }) : Promise.resolve();
       var opened = settled.then(function () {
         if (stale()) throw refusal('superseded');
         return openStream(step ? String(step.rating_key) : p.title.rating_key, asked.quality, asked.subtitle, asked.audio);

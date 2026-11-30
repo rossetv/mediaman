@@ -1924,6 +1924,15 @@ const scenarios = {
     t.w.tv.media[0].say('PLAYING');
     out.counted = { counted, stopped, later, record, then: look(t.page), ended: t.w.tv.ended, streams: places(t.page).length };
 
+    // The moment the count runs out, the next episode's stream is asked for: no press to settle.
+    t = await make();
+    await t.end();
+    out.askedAfter = null;
+    for (let ms = 100; ms <= 11000 && out.askedAfter === null; ms += 100) {
+      await t.w.clock.advance(100);
+      if (t.page.posts.some(([url]) => url === '/api/cast/stream')) out.askedAfter = ms;
+    }
+
     t = await make();
     await t.end();
     t.page.sender.cancel();
