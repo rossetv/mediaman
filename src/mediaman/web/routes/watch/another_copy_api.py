@@ -107,6 +107,9 @@ def _height(item: PlexItem) -> int | None:
     resolution = item.media.resolution if item.media else ""
     if resolution == "4k":
         return 2160
+    # Plex classes anything under 720 lines as "sd".
+    if resolution == "sd":
+        return 480
     return int(resolution) if resolution.isdecimal() else None
 
 
@@ -593,6 +596,9 @@ def get_another_copy(
         wanted = list(copying.episode_ids or (target.episode_id,))
     copying = replace(copying, episode_ids=tuple(wanted) if service == "sonarr" else ())
     queue = _queue(client)
+    # Unread, a download already on its way would be asked for again and its file removed.
+    if queue is None:
+        return respond_err("unreachable", status=502)
     keys = _claim([(service, i) for i in wanted if not _on_its_way(queue, service, i)])
     # A file goes only where none of its episodes is already on its way.
     if not keys or (file is not None and len(keys) < len(wanted)):
