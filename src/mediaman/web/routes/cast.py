@@ -15,7 +15,7 @@ import math
 import sqlite3
 import threading
 from collections.abc import Callable, Coroutine
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, replace
 from functools import partial
 from typing import Annotated, Any
@@ -52,9 +52,7 @@ from mediaman.services.media_meta.plex_stream import (
 )
 from mediaman.services.media_meta.plex_watch import (
     PlexError,
-    PlexItem,
     PlexItemNotFound,
-    PlexWatch,
     is_in_libraries,
 )
 from mediaman.services.rate_limit import RateLimiter, get_client_ip
@@ -167,6 +165,8 @@ def _start(
             item, _scanned_library_ids(conn)
         ):
             return respond_err("not_found", status=404)
+        # Asked for while the stream starts, as the answer waits for both.
+        previous = _lookups.submit(previous_of, plex, item)
         node, audio, subtitles = title_tracks(conn, plex, body.rating_key)
         seen = seen_in(node, mark)
         subtitle = None if body.subtitle == "off" else body.subtitle
@@ -314,7 +314,7 @@ def _start(
             "original_failed": failed.kind if failed is not None else None,
             "markers": [asdict(m) for m in item.markers],
             "chapters": [asdict(c) for c in item.chapters],
-            "previous": _previous_within(plex, item, began + ASK_DEADLINE_SECONDS - manager.now()),
+            "previous": _previous_within(previous, began + ASK_DEADLINE_SECONDS - manager.now()),
         }
     )
 
@@ -323,17 +323,14 @@ def _start(
 _lookups = ThreadPoolExecutor(max_workers=2, thread_name_prefix="previous-episode")
 
 
-def _previous_within(plex: PlexWatch, item: PlexItem, left: float) -> dict[str, Any] | None:
-    """The episode before *item*, if Plex names it within *left* seconds; else None.
+def _previous_within(asked: Future[dict[str, Any] | None], left: float) -> dict[str, Any] | None:
+    """The episode *asked* names, if Plex names it within *left* seconds; else None.
 
     The ask's one deadline is shared with the work before, so a slow Plex must not stretch the
     answer past it: a start plays without the previous episode.
     """
-    if left <= 0:
-        return None
-    asked = _lookups.submit(previous_of, plex, item)
     try:
-        return asked.result(timeout=left)
+        return asked.result(timeout=max(0.0, left))
     except Exception:
         asked.cancel()
         return None
