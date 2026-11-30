@@ -340,13 +340,14 @@
     s.telling = true;
     TV.api.post('search-ask', { on: true, text: text, typed: true }, function (status) {
       s.telling = false;
+      s.toldAt = window.MMTV && window.MMTV.pollsSent ? window.MMTV.pollsSent() : 0;
       if (status === 200) s.typed = text;
       if (status === 200 && unsplit(s.field.value.slice(0, 200)) !== text) tellPhones(s);
     });
   }
 
-  /* What a phone typed, as tv.js's poll brings it. */
-  function polled(answer) {
+  /* What a phone typed, as tv.js's poll brings it: the `sent`th poll sent. */
+  function polled(answer, sent) {
     var s = now;
     if (answer && answer.state === 'ready') viewer = answer.viewer ? answer.viewer.id : null;
     if (!s || !answer || answer.state !== 'ready') return;
@@ -361,6 +362,8 @@
     if (s.phoneOn) s.phoneSeen = true;
     var text = answer.search_text;
     if (!s.phoneOn || typeof text !== 'string' || text === s.typed) return;
+    // A poll sent before the TV's own words were answered may bring the words they replaced.
+    if (s.telling || sent <= s.toldAt) return;
     s.typed = text;
     if (text === s.field.value) return;
     s.field.value = text;
@@ -379,7 +382,7 @@
   }
 
   function draw(el, args) {
-    var s = { el: el, args: args, rows: {}, seq: 0, rest: null, tell: null, telling: false, asked: null, phoneOn: false, phoneSeen: false, typed: null, lastLeft: null, askNo: 0 };
+    var s = { el: el, args: args, rows: {}, seq: 0, rest: null, tell: null, telling: false, toldAt: 0, asked: null, phoneOn: false, phoneSeen: false, typed: null, lastLeft: null, askNo: 0 };
     now = s;
     // Its own box: the shell moves the screen in by the screen's own class.
     var page = el.appendChild(element('div', 'tv-search'));

@@ -134,9 +134,12 @@
 
   /* The page is two columns: Up and Down keep to the focus's column, Up from its top going to the
      top bar and Down from its foot to the other column's row below, if any; Left and Right, with nothing further in the row, cross to the other column's row
-     level with it. Where there is nowhere to go, the focus nudges. */
+     level with it, and straight back to where they came from. Where there is nowhere to go, the
+     focus nudges. */
+  var crossed = null;   // {from, to, what}: the last move across from one column to the other
   function moveIn(el, what) {
-    var at = TV.focus.current(), cols = el.querySelectorAll('.tvs-col');
+    var at = TV.focus.current(), cols = el.querySelectorAll('.tvs-col'), back = crossed;
+    crossed = null;
     if (!at || cols.length < 2 || !el.contains(at)) return false;
     var mine = cols[0].contains(at) ? 0 : 1, rows = rowsIn(cols[mine]), row = null, i;
     for (i = 0; i < rows.length; i++) if (rows[i].contains(at)) row = rows[i];
@@ -156,12 +159,17 @@
     for (i = 0; i < items.length; i++) if (items[i].getAttribute('hidden') === null) shown.push(items[i]);
     var place = shown.indexOf(at);
     if (shown[place + (what === 'right' ? 1 : -1)]) return false;
+    if (back && back.to === at && back.what !== what && el.contains(back.from) && back.from.getAttribute('hidden') === null) {
+      TV.focus.to(back.from);
+      return true;
+    }
     var other = (what === 'right') === (mine === 0) ? rowsIn(cols[1 - mine]) : [], best = null, off = Infinity;
     for (i = 0; i < other.length; i++) {
       var gap = Math.abs(middle(other[i]) - middle(row));
       if (gap < off) { off = gap; best = other[i]; }
     }
     TV.focus.into(best, what);
+    if (TV.focus.current() !== at) crossed = { from: at, to: TV.focus.current(), what: what };
     return true;
   }
 
@@ -221,8 +229,9 @@
 
       var thisTv = section(right, 'This TV');
       drawSwitches(playback, thisTv);
-      var tv = TV.focus.row(thisTv.appendChild(element('div', 'tvs-row')));
-      button(tv, 'tvs-btn', 'Leave the app', function () { TV.leave(); });
+      // Coming into the row, the focus lands on Leave, never on Unpair by where it came from.
+      var tv = TV.focus.row(thisTv.appendChild(element('div', 'tvs-row')), { entry: function () { return leave; } });
+      var leave = button(tv, 'tvs-btn', 'Leave the app', function () { TV.leave(); });
       button(tv, 'tvs-btn tvs-btn--warn', 'Unpair this TV', function () { window.MMTV.tell('unpair'); });
     },
   });

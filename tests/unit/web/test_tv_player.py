@@ -407,6 +407,14 @@ def test_a_count_that_never_rose_on_this_tv_is_not_taken_for_no_sound() -> None:
     assert (out["first"], out["kept"], out["counts"], out["told"]["eac3"]) == ([], None, None, True)
 
 
+def test_a_proof_kept_from_sound_not_sent_as_dolby_is_forgotten_with_the_stereo_it_brought() -> None:
+    out = _copies("silent", "0", "old")
+    assert out["oldCounts"] is None
+    assert out["firstTold"]["eac3"] is True
+    assert (out["first"], out["counts"], out["told"]["eac3"]) == ([], None, True)
+    assert "surround@" not in out["kept"] and "hevc@" in out["kept"]
+
+
 def test_a_count_seen_rising_on_surround_sound_is_remembered_for_the_plays_after() -> None:
     assert _copies("counted", "6")["counts"]
 

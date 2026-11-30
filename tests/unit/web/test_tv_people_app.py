@@ -251,5 +251,14 @@ def test_settings_moves_within_a_column_and_crosses_to_the_row_level_with_the_fo
     assert out["below"].startswith("Reduce loud") and out["belowUnpair"].startswith("Reduce loud")
 
 
+def test_settings_never_lands_on_unpair_by_where_the_focus_came_from_and_crossing_back_returns() -> (
+    None
+):
+    out = _run("settingsSafe")
+    assert (out["down"], out["right"]) == ("Leave the app", "Leave the app")
+    assert out["back"].startswith("Reduce loud")
+    assert out["left"].startswith("Reduce loud") and out["again"].startswith("HDR and surround")
+
+
 def test_the_faded_hint_comes_back_for_a_pointer_that_travels_not_one_that_drifts() -> None:
     assert _run("hintDrift") == {"faded": "tvp-in", "drifted": ["tvp-in"], "moved": "tvp-in on"}
