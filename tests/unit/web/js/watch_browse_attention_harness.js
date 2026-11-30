@@ -10,7 +10,19 @@ const mod = { exports: {} };
 new Function('require', 'module', '__dirname', source)(require, mod, __dirname);
 const { load, settle } = mod.exports;
 
+const badgeOf = (p, ref) => {
+  const link = p.doc.querySelectorAll('[data-title-ref]').find((a) => a.getAttribute('data-title-ref') === ref);
+  return link && link.querySelector('.watch-badge--state') ? link.querySelector('.watch-badge--state').textContent : null;
+};
+
 const scenarios = {
+  // All of it in, as the downloads say it: the badge says Importing, by the rule every page shares.
+  async importing() {
+    const p = load();
+    await settle();
+    (p.doc.listeners['mm:title-changed'] || []).forEach((fn) => fn({ detail: { ref: 'tmdb-movie-5', download_state: 'almost_ready', download_pct: null } }));
+    return badgeOf(p, 'tmdb-movie-5');
+  },
   // A detail reports the download needs attention: the cards of that title say so, in the queued look.
   async needsAttention() {
     const p = load();

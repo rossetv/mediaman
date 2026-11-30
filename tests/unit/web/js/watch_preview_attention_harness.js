@@ -13,6 +13,12 @@ const { load, OUTSIDE, showOf, season } = mod.exports;
 const stuck = (data) => ({ ...data, download: { ...data.download, state: 'needs_attention', pct: null } });
 
 const scenarios = {
+  // All of it in, as the downloads say it: its one line says Importing, by the rule every page shares.
+  async importing() {
+    const h = load({ api: { [OUTSIDE.ref]: { ...OUTSIDE, download: { ...OUTSIDE.download, state: 'almost_ready', pct: null } } } });
+    await h.rest('outside', 1000);
+    return h.text('.pv__first');
+  },
   // Its one line says so, and nothing offers to download it again.
   async saysItNeedsAttention() {
     const of = async (data, id) => {
