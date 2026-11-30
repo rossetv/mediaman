@@ -120,6 +120,15 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
   const document = {
     body, createElement: (tag) => (appDoc ? appDoc.createElement(tag) : element()), on: {}, opts: {},
     addEventListener(k, fn, opts) { (this.on[k] = this.on[k] || []).push(fn); if (/wheel/.test(k)) this.opts[k] = opts; },
+    // Only a key made by the page: the browser's own are sent by `press` and `key`.
+    dispatchEvent(e) {
+      made.push(e.key);
+      let stopped = false;
+      e.stopPropagation = () => { stopped = true; };
+      e.preventDefault = () => {};
+      (this.on[e.type] || []).forEach((fn) => fn(e));
+      if (!stopped && this['on' + e.type]) this['on' + e.type](e);
+    },
     querySelector(selector) {
       if (selector === '.mid') return { outerHTML: STAGE };
       if (selector === '.brand') return { outerHTML: STAGE.match(/<div class="brand">.*?<\/div>/s)[0] };
@@ -132,7 +141,7 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
       return (nodes[id] = nodes[id] || traced(Object.assign(classed(element()), { id, nodeType: 1, focus() { if (document.activeElement === this) return; document.activeElement = this; (document.on.focus || []).forEach((fn) => fn({ target: this })); } })));
     },
   };
-  const fullAsks = [];
+  const fullAsks = [], made = [];
   const prefixed = full === 'webkit' || full === 'webkitOld';
   const changed = () => (document.on[prefixed ? 'webkitfullscreenchange' : 'fullscreenchange'] || []).forEach((fn) => fn({}));
   const inFull = { webkit: 'webkitFullscreenElement', webkitOld: 'webkitCurrentFullScreenElement' }[full] || 'fullscreenElement';
@@ -176,6 +185,7 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     setInterval: (fn, ms) => later(fn, ms, ms), unescape, encodeURIComponent, innerWidth: 1920, innerHeight: 1080,
   };
   ctx.window = ctx;
+  ctx.KeyboardEvent = class { constructor(type, init) { Object.assign(this, init, { type }); } };
   // The browser the app needs: history that answers back() with popstate, frames, window events.
   const hist = { entries: [null], at: 0, backs: 0 };
   const winOn = {};
@@ -199,7 +209,7 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     return e;
   };
   return {
-    sent, answers, video, store, fullAsks, order, reloads, trace,
+    sent, answers, video, store, fullAsks, made, order, reloads, trace,
     traceOn() { tracing = true; },
     leaveFull() { document[inFull] = null; changed(); },
     // The TV goes to standby, or comes back from it.
@@ -2812,6 +2822,19 @@ const scenarios = {
     t.leaveFull();
     t.key(BACK);
     return { code, back: t.says(), asks: t.fullAsks.length };
+  },
+  // A browser that keeps Escape for leaving full screen tells the page nothing else.
+  async fullLeftAlone(backFirst) {
+    const t = tv({ kept: 'old', full: true });
+    t.answers.poll = () => ready({ poll_ms: 2000 });
+    t.run();
+    await t.step(100);
+    t.key(OK);
+    await t.step(100);
+    if (backFirst) t.key(BACK);
+    t.leaveFull();
+    await t.step(500);
+    return { made: t.made.slice() };
   },
   async fullFirstOk(blocked) {
     const t = tv({ kept: 'old', full: true });

@@ -1029,6 +1029,14 @@ def test_back_still_goes_back_and_asks_for_no_full_screen() -> None:
     assert out["asks"] == 1
 
 
+def test_leaving_full_screen_with_no_key_of_its_own_is_a_back() -> None:
+    assert _run("fullLeftAlone", False) == {"made": ["Escape"]}
+
+
+def test_leaving_full_screen_after_a_back_key_is_not_a_second_back() -> None:
+    assert _run("fullLeftAlone", True) == {"made": []}
+
+
 def test_the_press_that_asks_for_full_screen_still_does_its_own_work() -> None:
     out = _run("fullFirstOk")
     assert out["asks"] == 1 and out["calls"] == ["pause"]
