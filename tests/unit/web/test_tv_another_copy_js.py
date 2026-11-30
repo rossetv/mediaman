@@ -51,6 +51,10 @@ def test_a_film_whose_swap_is_done_and_still_cannot_play_is_offered_the_swap_aga
     assert out["ready"]["buttons"] == ["Play", "Back"]
 
 
+def test_a_copied_original_that_fails_after_its_title_once_fell_back_is_offered_no_swap() -> None:
+    assert "Get another copy" not in _run("anotherCopyAfterFellBack")["buttons"]
+
+
 def test_the_tv_offers_a_swap_when_the_converted_stream_that_replaced_the_original_fails_too() -> (
     None
 ):
