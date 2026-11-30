@@ -17,10 +17,9 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime
-from itertools import zip_longest
 from typing import Any, cast
 
 from fastapi import APIRouter, Depends, Request
@@ -46,15 +45,12 @@ from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.watch.card_marks import card_marks, marked, scored
 from mediaman.web.routes.watch.catalog_api import _PAGE_LIMITER, _arr, _tmdb_client, held_fields
 from mediaman.web.routes.watch.next_mix import (
-    _ID_CHARS,
-    _MAX_PAGE,
     MAX_SEEDS,
     Bloom,
     Mixer,
     MixState,
     Seed,
     Source,
-    _seed_id,
 )
 from mediaman.web.routes.watch.pages import _CONTINUE_LIMIT, ROW_PAGE_SIZE, recently_added
 from mediaman.web.routes.watch.recommended_api import _attach_states, _card
@@ -200,41 +196,18 @@ def api_watch_next(
 
 
 def _started(sources: Sequence[Source], state: MixState) -> list[Source]:
-    """*sources* with the first reads of their seeds under way together, in the order the mix
-    comes to them and at most as many as a page may ask TMDB for: the mix then finds them read
-    instead of waiting on each in turn. A read that fails fails where the mix asks for it."""
-    queues = []
-    for source in sources:
-        if source.kind == "ai" or not source.weight or not source.seeds:
-            continue
-        seeds = list(source.seeds[:MAX_SEEDS])
-        turn, held, held_ids = state.places.get(source.kind, (0, [], ""))
-        by_id = {
-            held_ids[i * _ID_CHARS : (i + 1) * _ID_CHARS]: place for i, place in enumerate(held)
-        }
-        turn %= len(seeds)
-        queues.append(
-            [
-                (source.kind, seed, by_id.get(_seed_id(seed), [seed.first_page])[0])
-                for seed in seeds[turn:] + seeds[:turn]
-            ]
-        )
-    # One of each kind, then the next of each, as the mix takes its turns.
-    wanted = [
-        entry
-        for rank in zip_longest(*queues)
-        for entry in rank
-        if entry is not None and entry[2] <= _MAX_PAGE
-    ][:_ASKS]
+    """*sources* with the first read of each kind under way together, at most as many as a
+    page may ask TMDB for: the mix then finds them read instead of waiting on each in turn. One
+    a kind, so that a kind that fails spends one ask before it is marked down. A read that
+    fails fails where the mix asks for it."""
+    plan = Mixer(sources, state, lambda _item, _reason: None, (), 0)
+    wanted = [read for read in plan.first_reads() if read[0] != "ai"][:_ASKS]
     if len(wanted) < 2:
         return list(sources)
-    started: dict[tuple[str, str], tuple[int, Future[tuple[Sequence[Any], int | None]]]] = {}
-    for kind, seed, page in wanted:
-        if (kind, seed.key) not in started:
-            started[(kind, seed.key)] = (page, _READERS.submit(seed.read, page))
+    started = {id(seed): (page, _READERS.submit(seed.read, page)) for _kind, seed, page in wanted}
 
-    def reading(kind: str, seed: Seed) -> Seed:
-        early = started.get((kind, seed.key))
+    def reading(seed: Seed) -> Seed:
+        early = started.get(id(seed))
         if early is None:
             return seed
 
@@ -243,7 +216,7 @@ def _started(sources: Sequence[Source], state: MixState) -> list[Source]:
 
         return Seed(seed.reason, read, seed.first_page, seed.key)
 
-    return [Source(s.kind, s.weight, [reading(s.kind, seed) for seed in s.seeds]) for s in sources]
+    return [Source(s.kind, s.weight, [reading(seed) for seed in s.seeds]) for s in sources]
 
 
 def _read_cursor(
