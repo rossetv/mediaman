@@ -130,3 +130,10 @@ def test_down_from_a_rows_first_item_lands_on_the_first_item_lined_up_under_it()
     # second episode, the nearest as before.
     assert out["at"] == ["e1", "p1", "p3"]
 
+
+def test_a_rows_one_wide_item_and_up_from_a_first_item_land_under_the_centre() -> None:
+    out = _run("wideFirst")
+    assert out["errors"] == []
+    # Down from the full-width field and Up from Space: the key under each one's centre, not the
+    # first key.
+    assert out["at"] == ["field", "k3", "space", "k2"]
