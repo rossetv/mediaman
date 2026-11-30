@@ -220,3 +220,14 @@ def test_a_dark_mail_draws_the_name_in_light_letters(mail: Callable[..., str]) -
     png = (_STATIC_DIR / dark).read_bytes()
     assert png[16:24] == (_STATIC_DIR / light).read_bytes()[16:24]
     assert _letters_lightness(png) > 0.6 > _letters_lightness((_STATIC_DIR / light).read_bytes())
+
+
+@every_mail
+def test_the_name_is_drawn_small_beside_the_date_and_in_the_app_s_proportions(
+    mail: Callable[..., str],
+) -> None:
+    tag = _name_picture(mail()) or ""
+    width, height = (int(_found(rf'{side}="(\d+)"', tag) or 0) for side in ("width", "height"))
+
+    assert 0 < width <= 110
+    assert width / height == pytest.approx(4210 / 970, rel=0.01)  # the app's wordmark box

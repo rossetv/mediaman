@@ -22,8 +22,8 @@ class _TextExtractor(HTMLParser):
         # The tag of the aria-hidden element being read, and how many of that tag are open.
         self._hidden_tag = ""
         self._hidden_depth = 0
-        # Open links as (href, index in _parts where its text starts).
-        self._links: list[tuple[str, int]] = []
+        # Open links as (href, its label for readers, index in _parts where its text starts).
+        self._links: list[tuple[str, str, int]] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if self._hidden_depth:
@@ -35,7 +35,10 @@ class _TextExtractor(HTMLParser):
         elif tag in _BLOCK_TAGS:
             self._parts.append("\n")
         elif tag == "a":
-            self._links.append((dict(attrs).get("href") or "", len(self._parts)))
+            given = dict(attrs)
+            self._links.append(
+                (given.get("href") or "", given.get("aria-label") or "", len(self._parts))
+            )
 
     def handle_endtag(self, tag: str) -> None:
         if self._hidden_depth:
@@ -47,7 +50,9 @@ class _TextExtractor(HTMLParser):
         elif tag in _CELL_TAGS:
             self._parts.append(" ")
         elif tag == "a" and self._links:
-            href, start = self._links.pop()
+            href, named, start = self._links.pop()
+            if named:
+                self._parts[start:] = [named]
             label = " ".join("".join(self._parts[start:]).split())
             if href.startswith(("http://", "https://")) and href != label:
                 self._parts.append(f" ({href})")
@@ -62,8 +67,8 @@ class _TextExtractor(HTMLParser):
 
 
 def html_to_text(html: str) -> str:
-    """Return *html* as readable plain text, with each link shown as ``label (url)`` and what
-    is aria-hidden left out.
+    """Return *html* as readable plain text, with each link shown as ``label (url)`` (its
+    aria-label, where it has one) and what is aria-hidden left out.
     """
     parser = _TextExtractor()
     parser.feed(html)

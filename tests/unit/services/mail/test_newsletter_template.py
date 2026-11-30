@@ -183,7 +183,9 @@ def test_what_a_title_or_a_reason_holds_is_escaped(env: Environment, poster: str
 
     assert "<b>" not in html
     assert "&lt;b&gt;y" in html and "&lt;b&gt;z" in html
-    assert html.count("&#34;&gt;&lt;b&gt;x") == 12  # each title, and its picture's name or place
+    # Each title, its picture's name or place (a gone title's small tile holds only its first
+    # letter), and the name of the pick's Download link.
+    assert html.count("&#34;&gt;&lt;b&gt;x") == (13 if poster else 12)
 
 
 def test_empty_scheduled_and_deleted(env: Environment) -> None:
@@ -298,7 +300,7 @@ def test_the_plain_text_part_names_a_title_without_a_poster_once(env: Environmen
     text = html_to_text(env.get_template("newsletter.html").render(**ctx))
 
     for title in ("Ad Astra", "Forgotten Film", "Dune: Part Two"):
-        assert text.count(title) == 1
+        assert text.replace(f"Download {title} (", "").count(title) == 1
 
 
 def _bar(html: str) -> list[tuple[str, float]]:
@@ -745,7 +747,7 @@ def test_a_long_mail_shows_the_soonest_with_pictures_and_the_rest_in_short_rows(
     last = max(ctx["scheduled_items"], key=lambda item: item["days_left"])
     last |= {"title": "Fargo", "type_label": "TV · Season 2"}
     # As many picks as leave room for twelve pictured titles but not for all of them.
-    ctx["this_week_items"] = ctx["this_week_items"][:16]
+    ctx["this_week_items"] = ctx["this_week_items"][:15]
 
     html = _fitted(env, ctx)
 
@@ -819,3 +821,44 @@ def test_a_mail_that_fits_is_left_as_it_is(env: Environment) -> None:
     html = env.get_template("newsletter.html").render(**ctx)
 
     assert _fitted(env, ctx) == html
+
+
+def test_the_plain_text_part_names_the_title_each_pick_s_button_downloads(env: Environment) -> None:
+    text = html_to_text(env.get_template("newsletter.html").render(**_picks_context(3)))
+
+    for n in range(3):
+        assert f"Download Pick {n} (https://example/download/d1)" in text
+
+
+def test_a_gone_title_without_a_poster_shows_its_first_letter_in_the_narrow_tile(
+    env: Environment,
+) -> None:
+    ctx = _full_context()
+    ctx["deleted_items"][0]["poster_url"] = ""
+
+    html = env.get_template("newsletter.html").render(**ctx)
+
+    place = re.search(r'<td class="pic" aria-hidden="true"[^>]*>([^<]*)</td>', html)
+    assert place and place.group(1) == "F"
+
+
+def test_with_no_site_address_there_is_no_button_that_leads_nowhere(env: Environment) -> None:
+    ctx = _full_context()
+    ctx.update(dashboard_url="", base_url="", unsubscribe_url="")
+
+    html = env.get_template("newsletter.html").render(**ctx)
+
+    assert 'href=""' not in html
+    assert "Open mediaman" not in html
+
+
+def test_with_no_site_address_the_rest_of_a_long_list_is_named_without_a_link(
+    env: Environment,
+) -> None:
+    ctx = _full_context()
+    ctx.update(dashboard_url="", base_url="", unsubscribe_url="", unlisted_leaving=4)
+
+    html = env.get_template("newsletter.html").render(**ctx)
+
+    assert "and 4 more in mediaman" in html
+    assert 'href="/' not in html
