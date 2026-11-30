@@ -130,7 +130,8 @@ def test_the_press_own_answer_says_an_end_with_no_wait_for_the_next_ask() -> Non
 def test_an_end_the_server_explains_is_said_in_its_words_and_the_general_ones_go() -> None:
     out = _run("endInTheServersWords")
     for step in ("retry", "not_in_arr"):
-        assert out[step]["lines"] == ["Radarr said so."] and out[step]["notes"] == []
+        assert out[step]["lines"] == ["Radarr said so."]
+    assert out["not_in_arr"]["notes"] == []
     # What the server says of waiting is not what the card says: the card's words stay.
     assert "Nothing was removed" in out["waiting"]["lines"][0]
 
@@ -174,3 +175,37 @@ def test_a_step_the_server_no_longer_has_is_not_left_standing() -> None:
     assert out["before"] == "Getting another copy"
     assert out["shown"]["title"] == "This file can’t play here"
     assert out["shown"]["buttons"] == ["Get another copy", "Back"] and out["waiting"] == 0
+
+
+def test_a_title_at_the_most_replacements_opens_on_the_limit_but_a_swap_just_finished_is_ready() -> (
+    None
+):
+    out = _run("spentDone")
+    assert out["opened"]["title"] == "Swapped as often as allowed"
+    assert out["opened"]["buttons"] == ["Back"] and out["opened"]["waiting"] == 0
+    assert out["finished"]["title"] == "Another copy is ready"
+
+
+def test_the_offer_promises_a_copy_without_dolby_vision_only_for_a_dolby_vision_file() -> None:
+    out = _run("offerNotes")
+    assert out["dolby"] == [
+        "Get another copy replaces it with a copy without Dolby Vision that plays here."
+        " It takes a few minutes."
+    ]
+    assert out["other"] == [
+        "Get another copy fetches a different copy of this title. It takes a few minutes."
+    ]
+
+
+def test_a_retry_says_nothing_was_removed_unless_the_servers_words_say_where_the_old_file_is() -> (
+    None
+):
+    out = _run("retryReasons")
+    assert out["plain"]["notes"] == ["Nothing was removed."]
+    assert out["old"]["notes"] == [] and out["lost"]["notes"] == []
+
+
+def test_a_swap_pressed_elsewhere_for_the_title_is_picked_up_by_the_card_offering_it() -> None:
+    out = _run("pressElsewhere")
+    assert out["before"] == "This file can’t play here"
+    assert out["after"] == "Getting another copy" and out["buttons"] == ["Back"]
