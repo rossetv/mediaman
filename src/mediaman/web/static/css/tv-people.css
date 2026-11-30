@@ -35,7 +35,7 @@
   -webkit-box-align: start; -webkit-align-items: flex-start; align-items: flex-start; }
 .tva .tvp-pick { display: block; width: 260px; margin: 0 20px; padding: 0; background: none; text-align: center; }
 .tvp-pick .tvp-av { margin: 0 auto; }
-.tvp-name { display: block; max-height: 80px; overflow: hidden; margin-top: 30px; font-size: 32px; line-height: 40px; color: rgba(255, 255, 255, .74); word-wrap: break-word;
+.tvp-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-height: 80px; overflow: hidden; margin-top: 30px; font-size: 32px; line-height: 40px; color: rgba(255, 255, 255, .74); word-wrap: break-word;
   -webkit-transition: color .2s; transition: color .2s; }
 /* The face grows and is ringed; the button itself carries no ring. */
 .tva .tvp-pick.is-f { box-shadow: none; background: none; }
@@ -79,7 +79,7 @@
   -webkit-transition: opacity .25s, visibility .25s, -webkit-transform .25s cubic-bezier(.32, .72, 0, 1);
   transition: opacity .25s, visibility .25s, transform .25s cubic-bezier(.32, .72, 0, 1); }
 .tvx .tvp-in.on { opacity: 1; visibility: visible; pointer-events: auto; -webkit-transform: translate(-50%, 0); transform: translate(-50%, 0); }
-.tvp-in-k { display: inline-block; width: 48px; height: 48px; margin-right: 18px; border-radius: 50%; background: #fff; color: #000; font-size: 22px; line-height: 48px; text-align: center; vertical-align: middle; }
+.tvp-in-k { display: inline-block; width: 48px; height: 48px; margin-right: 18px; border-radius: 50%; background: #fff; color: #000; font-size: 24px; line-height: 48px; text-align: center; vertical-align: middle; }
 @supports (--a: 0) {
   .tvx .tvp-in { background: var(--g-solid); border-color: var(--g-edge); border-top-color: var(--g-lit); }
 }

@@ -580,7 +580,7 @@ def test_an_empty_settings_post_changes_nothing_and_returns_the_current_values(t
 # ── type on your phone ──
 
 
-def test_what_a_phone_types_reaches_the_tv_while_it_asks(tv, home, bob):
+def test_what_a_phone_types_reaches_the_tv_while_it_asks(tv, home, bob, clock):
     resp = bob.post(f"/api/tvs/{home}/search", json={"text": "dune"})
     assert (resp.status_code, resp.json()["error"]) == (409, "not_asked")
     tv.post("search-ask", {"on": True})
@@ -593,6 +593,8 @@ def test_what_a_phone_types_reaches_the_tv_while_it_asks(tv, home, bob):
         1000,
     )
     tv.post("search-ask", {"on": False})
+    assert (tv.poll()["search_text"], tv.poll()["poll_ms"]) == (None, 1000)
+    clock.now += 11
     assert (tv.poll()["search_text"], tv.poll()["poll_ms"]) == (None, 3000)
 
 
@@ -645,7 +647,7 @@ def test_a_picture_is_served_to_its_tv_under_its_own_address_and_kept_a_day(
     url = _img(tv, app, "plex", "101")
     resp = tv.client.get(url)
     assert (resp.status_code, resp.content) == (200, b"jpeg")
-    assert resp.headers["Cache-Control"] == "private, max-age=86400"
+    assert resp.headers["Cache-Control"] == "public, max-age=86400, s-maxage=86400"
     assert tv.client.get(url.replace("/101?", "/102?")).status_code == 404
     assert tv.client.get(url.replace("/plex/", "/tmdb-w342/")).status_code == 404
 

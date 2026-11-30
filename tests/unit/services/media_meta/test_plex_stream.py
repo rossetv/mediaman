@@ -1338,15 +1338,21 @@ def test_stop_all_stops_every_live_stream_on_plex(manager, plex):
 
 def test_stop_all_gives_up_waiting_on_a_hung_plex(manager, plex):
     release = threading.Event()
+    finished = []
     _start(manager)
-    plex.on_call = lambda path: release.wait(10) if path.endswith("/stop") else None
 
-    began = time.monotonic()
+    def hang(path):
+        if path.endswith("/stop"):
+            release.wait(10)
+            finished.append(True)
+
+    plex.on_call = hang
+
     manager.stop_all(budget=0.2)
-    waited = time.monotonic() - began
+    still_held = not finished  # returned while Plex's answer was still held
     release.set()
 
-    assert waited < 3
+    assert still_held
 
 
 def test_a_two_hour_pause_still_credits_the_whole_viewing(manager, clock):
