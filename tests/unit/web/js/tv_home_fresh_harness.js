@@ -227,22 +227,23 @@ const SCENARIOS = {
   },
   // The focus on the downloads row as Home, read again, no longer has it: where it lands in the
   // films row under it, and each move of that row's track. `films`: the films row was left on
-  // its sixth card, never visited, or paged along by a pointer.
+  // its sixth card, never visited, paged along by a pointer, or left and then paged.
   async rowGone(films) {
     const t = await opened();
     const track = () => t.find('.tvr-trk')[2];
-    if (films === 'left') await t.go(DOWN, DOWN, RIGHT, RIGHT, RIGHT, RIGHT, RIGHT, UP);
+    if (films === 'left' || films === 'leftPaged') await t.go(DOWN, DOWN, RIGHT, RIGHT, RIGHT, RIGHT, RIGHT, UP);
     else await t.go(DOWN);
     await t.go(RIGHT);
-    if (films === 'paged') { t.find('.tvr-pg-r')[2].click(); await t.step(50); }
+    if (films === 'paged' || films === 'leftPaged') { t.find('.tvr-pg-r')[2].click(); await t.step(50); }
     const was = t.focused();
+    const row = track(), paged = row.style.transform;
     const moves = [];
     spyMoves(track(), moves);
     const next = HOME();
     next.rows.splice(1, 1);
     t.answers['app/home'] = next;
     await t.step(200 * 1000);
-    return { homes: t.homes(), was, focused: t.focused(), moves, errors: t.errors };
+    return { homes: t.homes(), was, focused: t.focused(), moves, paged, now: row.style.transform, errors: t.errors };
   },
   // Home under another screen for long, then back on it with keys being pressed: not read again
   // until they stop for a while.
