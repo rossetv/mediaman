@@ -548,7 +548,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
       toast(text, opts) {
         const t = {
           kind: (opts && opts.variant) || 'toast', text: text, action: opts && opts.action, duration: opts && opts.duration, stay: !!(opts && opts.stay),
-          isConnected: true, classList: { contains: (c) => c === 'is-leaving' && !!t.gone, remove() {} },
+          isConnected: true, classes: [], classList: { contains: (c) => c === 'is-leaving' && !!t.gone, remove() {}, add: (c) => t.classes.push(c) },
           // Its button, as ui-feedback.js draws one, which can be taken off it.
           querySelector: (sel) => (sel === '.ui-toast__action' && t.action ? { remove() { delete t.action; } } : null),
           contains: () => false,
