@@ -151,10 +151,13 @@ def _extract(file: str, index: int, start_s: int, wait_s: float) -> str:
     if not _SLOTS.acquire(timeout=wait_s):
         raise Busy("every slot is taken")
     # The seek comes before the input, so only the window is read; -copyts keeps the cues'
-    # times as they are in the title.
+    # times as they are in the title. The first window is not sought: a seek to 0 in a
+    # Matroska file without a seek index skips the cues at its start.
+    seek = ("-ss", str(start_s)) if start_s else ()
     args = [
         *("-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "1"),
-        *("-ss", str(start_s), "-t", str(WINDOW_S), "-copyts", "-i", f"file:{file}"),
+        *seek,
+        *("-t", str(WINDOW_S), "-copyts", "-i", f"file:{file}"),
         *("-map", f"0:{index}", "-c:s", "subrip", "-f", "srt", "pipe:1"),
     ]
     try:
