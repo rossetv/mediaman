@@ -230,11 +230,8 @@
     var why = code === 'unplayable_dolby_vision_5'
       ? 'Its Dolby Vision picture can’t play on ' + where + ', and Plex can’t convert it.'
       : 'Plex can’t play this file.';
-    var offer = MM.anotherCopy.say(null, why);
     s.line = [why];
-    s.note = offer.note;
     s.swap = key;
-    s.anotherLabel = offer.label;
     // Nothing to follow where the sheet is gone: the refusal is a toast.
     if (!sheet) return s;
     endSwap();
@@ -242,7 +239,9 @@
       // Something else has been said where the refusal was.
       if (swap !== follower || !say || say.swap !== key) return;
       if (v.kind === 'offer') {
-        say = Object.assign({}, s, { line: [why].concat(v.error ? [' ' + v.error] : []), anotherLabel: v.label, seen: say.name === v.name });
+        // The offer waits for the first answer: a title that cannot be swapped is never offered.
+        say = Object.assign({}, s, { line: [why].concat(v.error ? [' ' + v.error] : []), note: v.note, anotherLabel: v.label,
+          another: function () { follower.press(); }, seen: say.name === v.name });
       } else {
         say = { id: s.id, swap: key, name: v.name, title: v.title, line: [v.line], note: v.note || '', seen: false,
           again: v.done ? s.playAgain : null, againLabel: 'Play' };
@@ -250,7 +249,6 @@
       say.name = v.name;
       draw();
     }, { reason: why, failed: true });
-    s.another = function () { follower.press(); };
     return s;
   }
 

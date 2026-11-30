@@ -122,6 +122,25 @@ const scenarios = {
     await settle();
     return { said: said($), posts: calls.filter((c) => c[0] === 'POST' && c[1].startsWith('/api/watch/another-copy/')).length };
   },
+  // The swap's first answer is slow: no offer is drawn before it, and a title that cannot be swapped never shows one.
+  async swapBeforeAnswer() {
+    let answer;
+    const first = new Promise((resolve) => { answer = resolve; });
+    const { $, doc, calls } = await paired((method, url) => {
+      if (url === '/api/tvs/7/play' && method === 'POST') return { refuse: { status: 422, error: 'unplayable_dolby_vision_5' } };
+      if (url.startsWith('/api/watch/another-copy/')) return first;
+      return null;
+    });
+    const name = $('[data-key="name"]');
+    name.value = 'Den';
+    name.listeners.input.forEach((fn) => fn({ target: name }));
+    (name.listeners.keydown || []).forEach((fn) => fn({ key: 'Enter', target: name, preventDefault() {}, stopPropagation() {} }));
+    await settle();
+    const waiting = said($);
+    answer({ step: 'not_in_arr', reason: null, tried: false });
+    await settle();
+    return { waiting, answered: said($) };
+  },
   // A way started where no player is asks for its stream while the title's page is read, and
   // the stream of a page that never comes is stopped.
   async alone() {
