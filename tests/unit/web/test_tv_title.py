@@ -346,6 +346,16 @@ def test_keep_and_its_note_are_of_the_season_on_screen_and_a_second_press_sends_
     assert out["errors"] == []
 
 
+def test_a_keep_answered_after_the_focus_moved_off_it_leaves_the_focus_where_it_is() -> None:
+    moved = _title("keepMoved", "moved")
+    assert moved["before"] == {"text": "Play S1 E2", "shown": True}
+    assert moved["after"] == moved["before"] and moved["errors"] == []
+    assert moved["buttons"] == ["Play S1 E2", "Undo keep season 1"]
+    # Still on the pressed Keep, the focus follows it to Undo.
+    stayed = _title("keepMoved", "stayed")
+    assert stayed["after"] == {"text": "Undo keep season 1", "shown": True}
+
+
 def test_a_season_that_fails_to_load_offers_try_again_and_the_focus_stays_on_screen() -> None:
     out = _title("seasonFails")
     assert out["failed"]["said"].startswith("This season could not be loaded.")

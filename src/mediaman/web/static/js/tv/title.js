@@ -350,7 +350,7 @@
 
   /* ── the buttons: play, request, keep ── */
 
-  /* The title's buttons, drawn again; `undone`, a keep just made, takes the focus to its Undo. */
+  /* The title's buttons, drawn again; `undone`, the Keep button a keep was made from, takes the focus to its Undo if the focus is still on it. */
   function actions(s, undone) {
     var d = s.data, row = s.btns;
     var was = indexIn(row, TV.focus.current());
@@ -380,7 +380,8 @@
     if (was >= 0) {
       var items = row.querySelectorAll('[data-f]');
       // Where Keep stood, the Keep of another season may stand now: a second OK would keep it too.
-      var then = undone ? undo || items[0] : items.length ? items[Math.min(was, items.length - 1)] : s.el.querySelector('[data-f]');
+      var onKeep = undone && (TV.focus.current() === undone.el || (!row.contains(undone.el) && was === undone.at));
+      var then = onKeep ? undo || items[0] : items.length ? items[Math.min(was, items.length - 1)] : s.el.querySelector('[data-f]');
       if (then) TV.focus.to(then);
     }
   }
@@ -748,14 +749,16 @@
   function keep(s) {
     var item = leavingNow(s);
     if (!item || !item.keep_id || s.keeping) return;
+    var pressed = { el: TV.focus.current() };
+    pressed.at = indexIn(s.btns, pressed.el);
     var buttons = [];
-    for (var i = 0; i < KEEP_DAYS.length; i++) buttons.push({ label: KEEP_DAYS[i] + ' days', go: keepFor(s, item, KEEP_DAYS[i]) });
+    for (var i = 0; i < KEEP_DAYS.length; i++) buttons.push({ label: KEEP_DAYS[i] + ' days', go: keepFor(s, item, KEEP_DAYS[i], pressed) });
     buttons.push({ label: 'Cancel' });
     var what = item.season !== undefined && item.season !== null ? 'season ' + item.season + ' of ' + s.data.title : s.data.title;
     TV.dialog({ title: 'Keep ' + what + '?', text: 'It is not cleaned up for as long as you choose.', buttons: buttons, focus: 1 });
   }
 
-  function keepFor(s, item, days) {
+  function keepFor(s, item, days, pressed) {
     return function () {
       if (s.keeping) return;
       s.keeping = true;
@@ -767,7 +770,7 @@
           s.undo = got.undo ? item : null;
           s.kept = { season: item.season, days: days };
           // The title's note says so where it is still on screen.
-          if (s.gone) TV.toast('Kept for ' + days + ' days.'); else actions(s, true);
+          if (s.gone) TV.toast('Kept for ' + days + ' days.'); else actions(s, pressed);
           return;
         }
         TV.toast(status === 409 ? 'It was kept already.' : status === 404 ? 'It is not leaving any more.'

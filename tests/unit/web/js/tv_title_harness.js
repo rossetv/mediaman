@@ -4,7 +4,7 @@
 'use strict';
 const { tv, ready, SCREENS, OK } = require('./tv_harness');
 
-const DOWN = 40;
+const DOWN = 40, LEFT = 37;
 
 const MOVIE = (more) => ({
   ok: true, ref: 'movie-101', kind: 'movie', in_library: true, library_ref: 'movie-101', title: 'Glass Orchard', year: 2024,
@@ -110,6 +110,28 @@ const SCENARIOS = {
     out.undone = { said: t.toast(), buttons: t.labels(), focus: t.focus() };
     out.keeps = t.paths('app/keep').map((c) => c.body);
     out.unkeeps = t.paths('app/unkeep').length;
+    out.errors = t.errors;
+    return out;
+  },
+  // Keep pressed and its days chosen, the person moves to Play before the save answers: the
+  // answer leaves the focus on Play. Left on the pressed Keep, it goes to Undo.
+  async keepMoved(how) {
+    const t = await titled('show-5', {
+      'app/title/show-5': SHOW({ keep_allowed: true, leaving_seasons: [{ season: 1, days: 5, keep_id: 'k1' }] }),
+      'app/keep': [200, { ok: true, undo: true }, null, 1500],
+    });
+    t.hit('Keep season 1');
+    await t.step(400);
+    t.hit('30 days', '.tvx-btn');
+    await t.step(400);
+    if (how === 'moved') {
+      t.key(LEFT);
+      await t.step(50);
+    }
+    const out = { before: t.focus() };
+    await t.step(2000);
+    out.after = t.focus();
+    out.buttons = t.labels();
     out.errors = t.errors;
     return out;
   },
