@@ -258,12 +258,12 @@
       var ok = status === 200 && got.ok !== false;
       var held = ok && typeof got.library_ref === 'string' ? got.library_ref : '';
       // Found in the library since it was listed: it opens as the library's title, which plays.
-      if (held !== ref && HELD.test(held) && !HELD.test(ref)) {
+      if (held !== ref && held !== got.ref && HELD.test(held) && !HELD.test(ref)) {
         load(s, quiet, held, got);
         return;
       }
       if (ok) {
-        s.args.ref = ref;
+        s.args.ref = HELD.test(held) && held === got.ref ? held : ref;
         fill(s, got);
         return;
       }
@@ -350,7 +350,8 @@
 
   /* ── the buttons: play, request, keep ── */
 
-  function actions(s) {
+  /* The title's buttons, drawn again; `undone`, a keep just made, takes the focus to its Undo. */
+  function actions(s, undone) {
     var d = s.data, row = s.btns;
     var was = indexIn(row, TV.focus.current());
     row.textContent = '';
@@ -374,11 +375,12 @@
     }
     var going = leavingNow(s);
     if (going) button(row, going.season !== undefined && going.season !== null ? 'Keep season ' + going.season : 'Keep', '', function () { keep(s); });
-    if (s.undo) button(row, s.undo.season !== undefined && s.undo.season !== null ? 'Undo keep season ' + s.undo.season : 'Undo keep', '', function () { unkeep(s); });
+    var undo = s.undo ? button(row, s.undo.season !== undefined && s.undo.season !== null ? 'Undo keep season ' + s.undo.season : 'Undo keep', '', function () { unkeep(s); }) : null;
     s.note.textContent = noteOf(s) || (s.asked || flight || coming ? '' : untabbedComing(d));
     if (was >= 0) {
       var items = row.querySelectorAll('[data-f]');
-      var then = items.length ? items[Math.min(was, items.length - 1)] : s.el.querySelector('[data-f]');
+      // Where Keep stood, the Keep of another season may stand now: a second OK would keep it too.
+      var then = undone ? undo || items[0] : items.length ? items[Math.min(was, items.length - 1)] : s.el.querySelector('[data-f]');
       if (then) TV.focus.to(then);
     }
   }
@@ -428,11 +430,10 @@
     var d = s.data, going = leavingShown(s);
     if (!s.go && d.in_library && d.plex_error) return 'Plex is not answering, so this cannot play now.';
     var kept = s.kept ? (s.kept.season !== undefined && s.kept.season !== null ? 'Season ' + s.kept.season + ' kept' : 'Kept') + ' for ' + s.kept.days + ' days' : '';
-    // Away from what was kept, what Keep would keep is warned of over it.
-    if (kept && (s.kept.season === s.season || !going)) return kept;
     if (!going || going.days === undefined || going.days === null) return kept;
     var when = going.days <= 0 ? 'today' : going.days === 1 ? 'tomorrow' : 'in ' + going.days + ' days';
-    return going.season !== undefined && going.season !== null ? 'Season ' + going.season + ' leaves ' + when : 'Leaving ' + when;
+    var warn = going.season !== undefined && going.season !== null ? 'Season ' + going.season + ' leaves ' + when : 'Leaving ' + when;
+    return kept ? kept + ' · ' + warn : warn;
   }
 
   /* ── play ── */
@@ -551,11 +552,13 @@
         episodes(s, s.seasons[season.number]);
         return;
       }
+      var back = track.contains(TV.focus.current());
       track.textContent = '';
       // As tall as the episodes would be, so that nothing under it moves.
       var retry = retryIn(track.appendChild(node('div', 'tvt-wait')), status === 0 ? OFFLINE : 'This season could not be loaded.',
         function () { askSeason(s, season); });
       TV.focus.row(retry.parentNode, { onFocus: function (item, at, how) { if (how !== 'pointer') s.page.reach(s.eps.section); } });
+      if (back) TV.focus.to(retry);
     });
   }
 
@@ -567,6 +570,8 @@
 
   function episodes(s, list) {
     var track = s.eps.track, at = 0;
+    // A Try again focused, from an answer that failed before this one, goes with the redraw.
+    var back = track.contains(TV.focus.current());
     track.textContent = '';
     if (!list.length) track.appendChild(node('p', 'tvt-wait', 'No episodes here yet.'));
     for (var i = 0; i < list.length; i++) {
@@ -577,6 +582,7 @@
       }
     }
     ready(track, at);
+    if (back) TV.focus.to(track.children[at].mmPic ? track.children[at] : tabOf(s, s.season) || s.el.querySelector('[data-f]'));
   }
 
   function episode(s, track, ep) {
@@ -761,7 +767,7 @@
           s.undo = got.undo ? item : null;
           s.kept = { season: item.season, days: days };
           // The title's note says so where it is still on screen.
-          if (s.gone) TV.toast('Kept for ' + days + ' days.'); else actions(s);
+          if (s.gone) TV.toast('Kept for ' + days + ' days.'); else actions(s, true);
           return;
         }
         TV.toast(status === 409 ? 'It was kept already.' : status === 404 ? 'It is not leaving any more.'
