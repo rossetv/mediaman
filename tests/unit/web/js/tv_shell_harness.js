@@ -149,9 +149,14 @@ scenarios.heldBack = async (how, gap = '30') => {
 scenarios.backUps = async (how, gap = '200') => {
   const t = await opened();
   const up = (code = BACK) => (t.win.document.on.keyup || []).forEach((fn) => fn({ keyCode: code }));
-  // A key pressed and let go before, as one is on the way to any screen.
+  // Keys pressed and let go before, Back out of a screen among them.
   t.press(RIGHT);
   up(RIGHT);
+  t.win.TV.screen.push('detail', { ref: 'z' });
+  await t.step(300);
+  t.press(BACK);
+  up();
+  await t.step(1000);
   t.win.TV.screen.push('detail', { ref: 'a' });
   await t.step(300);
   t.win.TV.screen.push('detail', { ref: 'b' });
@@ -174,6 +179,22 @@ scenarios.backUps = async (how, gap = '200') => {
   up();
   await t.step(500);
   return { after, then: [t.win.TV.screen.top(), t.hist.at], errors: t.errors };
+};
+
+// Back as a TV that sends keyups for the arrows but none for Back: two taps `gap` ms apart.
+scenarios.arrowUps = async (gap) => {
+  const t = await opened();
+  t.press(RIGHT);
+  (t.win.document.on.keyup || []).forEach((fn) => fn({ keyCode: RIGHT }));
+  t.win.TV.screen.push('detail', { ref: 'a' });
+  await t.step(300);
+  t.win.TV.screen.push('detail', { ref: 'b' });
+  await t.step(300);
+  t.press(BACK);
+  await t.step(Number(gap));
+  t.press(BACK);
+  await t.step(500);
+  return { after: [t.win.TV.screen.top(), t.hist.at], errors: t.errors };
 };
 
 scenarios.errorBurst = async (how) => {

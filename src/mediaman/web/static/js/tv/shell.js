@@ -167,7 +167,7 @@
   var levels = [];           // {name, args, def, el, was} for a screen, {layer, key, then, was} over one
   var backs = 0, backTimer = null, waiting = [];
   var backKeyAt = -Infinity;
-  var keyUps = false, backDown = false;    // whether the TV sends keyups at all; Back down with none since
+  var keyUps = false, backDown = false;    // whether the TV sends Back's keyup; Back down with none since
   var took = { on: null, at: -Infinity };  // where and when the focus came onto a pushed screen's content
 
   function topLevel() { return levels[levels.length - 1]; }
@@ -690,8 +690,9 @@
     TV.focus.row(bar, { entry: entryTab });
     document.addEventListener('keydown', TV.safe(onKey), true);
     document.addEventListener('keyup', TV.safe(function (e) {
+      if (TV.keyOf(e) !== 'back') return;
       keyUps = true;
-      if (TV.keyOf(e) === 'back') backDown = false;
+      backDown = false;
     }), true);
     document.addEventListener('mousemove', TV.safe(onMove), false);
     document.addEventListener('mousedown', TV.safe(onDown), false);
