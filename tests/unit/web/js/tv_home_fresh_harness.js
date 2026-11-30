@@ -46,6 +46,7 @@ async function opened({ answer = HOME(), decodes = false } = {}) {
   t.heroTitle = () => t.find('.tvh-title').map((n) => n.textContent).pop();
   t.heads = () => t.find('.tvr-h').map((n) => n.textContent);
   t.homes = () => t.paths('app/home').length;
+  t.go = async (...keys) => { for (const k of keys) { t.key(k); await t.step(40); } };
   // What Home says in place of its rows: the heading of its message, while one shows.
   t.said = () => t.find('.tvh-msg').filter((n) => !/is-off/.test(n.className)).map((n) => n.children[0].textContent);
   // The hero's picture comes, as a browser tells of it.
@@ -203,6 +204,45 @@ const SCENARIOS = {
     t.answers['app/home'] = next;
     await t.step(200 * 1000);
     return { was, now: films().style.transform, moves, focusedBefore: focused, focused: t.focused(), homes: t.homes(), errors: t.errors };
+  },
+  // The focus on the films row as Home, read again, has rows above it come or go (`net`: one new
+  // at the top, or the two above it gone): each move of the rows, with the transitions the rows
+  // and every row had as it went.
+  async rowsAbove(net) {
+    const t = await opened();
+    await t.go(DOWN, DOWN, RIGHT, RIGHT);
+    const rows = t.find('.tvh-rows')[0];
+    const moves = [];
+    let now = rows.style.transform;
+    Object.defineProperty(rows.style, 'transform', { get: () => now, set(v) {
+      now = v;
+      moves.push([v, rows.style.transition || '', t.find('.tvr').map((s) => s.style.transition || '')]);
+    } });
+    const next = HOME();
+    if (net === 'added') next.rows.unshift({ id: 'fresh', title: 'Fresh', items: cards('n', 4), after: null });
+    else next.rows.splice(0, 2);
+    t.answers['app/home'] = next;
+    await t.step(200 * 1000);
+    return { homes: t.homes(), focused: t.focused(), heads: t.heads(), moves, after: [rows.style.transition || ''].concat(t.find('.tvr').map((s) => s.style.transition || '')), errors: t.errors };
+  },
+  // The focus on the downloads row as Home, read again, no longer has it: where it lands in the
+  // films row under it, and each move of that row's track. `films`: the films row was left on
+  // its sixth card, never visited, or paged along by a pointer.
+  async rowGone(films) {
+    const t = await opened();
+    const track = () => t.find('.tvr-trk')[2];
+    if (films === 'left') await t.go(DOWN, DOWN, RIGHT, RIGHT, RIGHT, RIGHT, RIGHT, UP);
+    else await t.go(DOWN);
+    await t.go(RIGHT);
+    if (films === 'paged') { t.find('.tvr-pg-r')[2].click(); await t.step(50); }
+    const was = t.focused();
+    const moves = [];
+    spyMoves(track(), moves);
+    const next = HOME();
+    next.rows.splice(1, 1);
+    t.answers['app/home'] = next;
+    await t.step(200 * 1000);
+    return { homes: t.homes(), was, focused: t.focused(), moves, errors: t.errors };
   },
   // Home under another screen for long, then back on it with keys being pressed: not read again
   // until they stop for a while.
