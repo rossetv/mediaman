@@ -520,8 +520,8 @@
     if (kind === 'ready') words = moment.title + ' is ready to watch';
     else if (kind === 'dl') {
       var what = going.length === 1 ? going[0].title : going.length + ' of yours';
-      // All in and only the import left, for every one of them that has begun.
-      var importing = active.length && active.every(function (item) { return item.state === 'almost_ready' || item.percent >= 100; });
+      // All in and only the import left, for every one the chip names.
+      var importing = going.every(function (item) { return item.state === 'almost_ready' || item.percent >= 100; });
       words = importing ? 'Importing ' + what
         : active.length ? 'Downloading ' + what + ', ' + percent + '%' : 'Waiting to download ' + what;
       if (looking.length) words += '; still searching for ' + looking.length;

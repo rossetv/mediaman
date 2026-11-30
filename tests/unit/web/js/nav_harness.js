@@ -387,6 +387,7 @@ const scenarios = {
       two: at(mine('a', 'downloading', { percent: 40 }), mine('b', 'downloading', { percent: 60 })),
       importing: at(mine('a', 'almost_ready', { percent: 100 })),
       importingTwo: at(mine('a', 'almost_ready', { percent: 100 }), mine('b', 'downloading', { percent: 100 })),
+      inAndQueued: at(mine('a', 'almost_ready', { percent: 100 }), mine('b', 'queued')),
       halfIn: at(mine('a', 'almost_ready', { percent: 100 }), mine('b', 'downloading', { percent: 40 })),
       queued: at(mine('a', 'queued')),
       looking: at(mine('c', 'searching')),
