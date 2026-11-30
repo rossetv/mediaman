@@ -381,6 +381,7 @@ body:after { content: ''; position: absolute; left: 0; top: 0; width: 100%; heig
   .b, .ov, .sk, body:after, .dim:after { -webkit-transition: none; transition: none; }
   .nw, .ec i, .wl, .wl .mid { -webkit-transition: none; transition: none; }
   .ec:before, .ec i { -webkit-animation: none; animation: none; }
+  .cb:before, .cs.now .ci:before { -webkit-animation: none; animation: none; }
   .ov .top, .ov .bot { -webkit-transition: none; transition: none; }
   .b.f { -webkit-transform: none; transform: none; }
   .sk .dr { display: none; -webkit-animation: none; animation: none; }
