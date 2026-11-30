@@ -5120,7 +5120,8 @@
         subtitle: data.subtitle || null,
         audio_tracks: data.audio_tracks || [],
         subtitle_tracks: data.subtitle_tracks || [],
-        text_subtitles: data.text_subtitles || [],
+        // Only where this page draws them: else every subtitle would read as giving up Original.
+        text_subtitles: !away && DRAWS_TEXT ? data.text_subtitles || [] : null,
         // null till the server has said whether a choice is kept for the title.
         remembered: typeof was.remembered === 'boolean' ? was.remembered : null,
         keptSubtitle: was.keptSubtitle || null,
@@ -5406,6 +5407,8 @@
   var CUE_GAP = 12;
   var HANGS = !!window.VTTCue && 'lineAlign' in window.VTTCue.prototype;
   var cueLine = 'auto';     // a percent of the video's height where cues hang, a line, or the browser's own
+  var CUE_WIDTH = 80;       // percent of the video's width a cue may take, clear of its edges
+  var ownFullscreen = false; // an iPhone's own full screen, which has its own controls and picture box
 
   function placeCues() {
     var line = cueEnd();
@@ -5421,7 +5424,7 @@
 
   function cueEnd() {
     var box = local.getBoundingClientRect();
-    if (!box.height || !local.videoWidth || !local.videoHeight) return 'auto';
+    if (ownFullscreen || !box.height || !local.videoWidth || !local.videoHeight) return 'auto';
     var high = local.videoHeight * Math.min(box.width / local.videoWidth, box.height / local.videoHeight);
     var gap = (box.height - high) / 2 + Math.max(CUE_GAP, high * 0.04);
     if (!root.classList.contains('is-idle')) gap = Math.max(gap, box.bottom - q('.player-seek-row').getBoundingClientRect().top + CUE_GAP);
@@ -5432,6 +5435,7 @@
   }
 
   function lift(cue) {
+    cue.size = CUE_WIDTH;
     cue.snapToLines = cueLine === 'auto' || !HANGS;
     cue.line = cueLine;
     if (HANGS) cue.lineAlign = cueLine === 'auto' ? 'start' : 'end';
@@ -5446,6 +5450,8 @@
   local.addEventListener('seeking', askCues);
   local.addEventListener('resize', placeCues);
   window.addEventListener('resize', placeCues);
+  local.addEventListener('webkitbeginfullscreen', function () { ownFullscreen = true; placeCues(); });
+  local.addEventListener('webkitendfullscreen', function () { ownFullscreen = false; placeCues(); });
 
   var queuedPick = null;
   function pickQueued() {
