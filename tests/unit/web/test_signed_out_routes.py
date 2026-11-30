@@ -62,6 +62,8 @@ _OPEN = {
     ("OPTIONS", "/api/cast/{ticket}/seg/{name}"),
     ("GET", "/api/cast/{ticket}/poster"),
     ("OPTIONS", "/api/cast/{ticket}/poster"),
+    ("GET", "/api/cast/{ticket}/subtitles/{track_id}.vtt"),
+    ("OPTIONS", "/api/cast/{ticket}/subtitles/{track_id}.vtt"),
 }
 
 #: These bodies are checked before the session, so each needs one that passes.

@@ -8,11 +8,13 @@
  * AirPlay TV is given, which needs no session.
  *
  * Requests:
- *   POST /api/watch/stream            {rating_key, quality, page, asked_s, airplay?} → {stream_id,
+ *   POST /api/watch/stream            {rating_key, quality, page, asked_s, airplay?, text_subtitles?} → {stream_id,
  *                                     playlist, airplay, quality, qualities, previews, markers, chapters,
  *                                     loud}
  *   GET  <playlist> and its segments  (made by hls.js; by an AirPlay TV, with the airplay address)
  *   GET  /api/watch/stream/<id>/preview/<n>  (a frame for the play bar)
+ *   GET  <subtitle_vtt>?from=<s>      (a text subtitle the start left out of the picture, as WebVTT:
+ *                                     the cues of a window of subtitle_window_s, or all of them)
  *   POST /api/watch/progress          {stream_id, position_s, played_s} → {loud}
  *   POST /api/watch/stream/<id>/stop  {position_s, played_s} or nothing to save (a beacon,
  *                                     or a fetch where the next episode waits for it)
@@ -200,8 +202,22 @@
     quiet: 'It’s back, but hasn’t said what it plays. If it does within 10 minutes, it carries on by itself.',
   };
   var NOTE_QUALITY = 'Original sends the picture as it is where the TV can play it, else converts it. Converted is smoother on weak Wi-Fi, up to 1080p. Changing quality restarts the picture where you are.';
-  var NOTE_TOO_BIG = 'Too big to level the sound — turn off Reduce loud sounds for Original.';
   var NOTE_NO_ORIGINAL = 'Original isn’t available for this file.';
+  /* Why the server offers no Original, by what it said, where it said. */
+  var NOTES_WHY = {
+    start_failed: 'Original didn’t start. Playing a converted copy.',
+    dolby_vision: 'Its Dolby Vision picture can’t play in this browser.',
+    browser_cannot_play: 'This browser can’t play its picture as it is.',
+    too_big_to_level: 'Too big to level the sound — turn off Reduce loud sounds for Original.',
+    image_subtitles: 'Original isn’t available with these subtitles. Turn them off for Original.',
+    subtitle_unreadable: 'These subtitles can’t be shown over the original picture. Turn them off for Original.',
+    plex_converts: 'Plex converts this file, so Original isn’t available.',
+  };
+  /* What the quality menu says where no start of the title can play, by what the server said. */
+  var NOTES_CANNOT = {
+    unplayable_dolby_vision_5: 'Its Dolby Vision picture can’t play in this browser, and Plex can’t convert it.',
+    unplayable: 'Plex can’t play this file.',
+  };
   var CAST_URL = '/api/cast/stream';
   /* What a TV can be given, as rows of the quality menu; a Chromecast is never given the original. */
   var TV_ROWS = [
@@ -256,6 +272,7 @@
     item = readJSON(el, 'data-item') || {};
     rows = readJSON(el, 'data-qualities') || [];
     offered = null;
+    cannotWhy = null;
     leaving = readJSON(el, 'data-leaving');
     backHref = el.getAttribute('data-back-href') || '/';
     showHref = el.getAttribute('data-show-href') || '';
@@ -411,6 +428,7 @@
   var countdownTimer = null; // runs while the next-episode card counts down
   var quality = readSetting(QUALITY_KEY) || 'original';   // the person's choice
   var offered = null;        // whether the last start offered the title's original; null before one said
+  var cannotWhy = null;      // the server's code when no start of the title can play, else null
   var originalWhy = null;    // why the last start offered no original, where the person can change it
   var copiedKind = null;     // the sort of video an original sent as this browser decodes it is
   var originalFailed = null; // the sort of the title's original, kept as one this browser did not play
@@ -620,14 +638,15 @@
     var list = addList(els.qualityMenu);
     list.setAttribute('role', 'group');
     list.setAttribute('aria-label', 'Quality');
-    rows.forEach(function (row) {
+    // Nothing can play it, so no choice here could.
+    if (!cannotWhy) rows.forEach(function (row) {
       var btn = menuRow(row.label, row.detail);
       btn.setAttribute('data-quality', row.id);
       list.appendChild(btn);
     });
-    if (away) addNote(els.qualityMenu, NOTE_QUALITY);
-    else if (originalWhy === 'too_big_to_level') addNote(els.qualityMenu, NOTE_TOO_BIG);
-    else if (rows.length && !rows.some(function (r) { return r.kind === 'original'; })) addNote(els.qualityMenu, NOTE_NO_ORIGINAL);
+    if (cannotWhy) addNote(els.qualityMenu, NOTES_CANNOT[cannotWhy] || NOTES_CANNOT.unplayable);
+    else if (away) addNote(els.qualityMenu, NOTE_QUALITY);
+    else if (rows.length && !rows.some(function (r) { return r.kind === 'original'; })) addNote(els.qualityMenu, NOTES_WHY[originalWhy] || NOTE_NO_ORIGINAL);
     if (showHref) addAutoplayRow();
     showQuality();
     fadeEnds(list);
@@ -716,10 +735,12 @@
     } else if (auto && now) before = 'Automatic · ';
     else if (now && now.label !== res) before = now.label + ' · ';
     else if (now) after = ' · ' + now.detail;
+    // Nothing plays, so the pill names no quality.
+    if (cannotWhy) { before = after = ''; res = 'Quality'; }
     els.qualityBtn.querySelector('[data-quality-before]').textContent = before;
     els.qualityBtn.querySelector('[data-quality-res]').textContent = res;
     els.qualityBtn.querySelector('[data-quality-after]').textContent = after;
-    els.qualityBtn.setAttribute('aria-label', 'Quality: ' + before + res + after);
+    els.qualityBtn.setAttribute('aria-label', cannotWhy ? 'Quality' : 'Quality: ' + before + res + after);
   }
 
   function setQuality(value) {
@@ -795,6 +816,8 @@
   function takeQualities(data) {
     playing = data.quality || asked();
     var why = originalWhy;
+    var cannot = cannotWhy;
+    cannotWhy = null;
     if (!away) {
       copiedKind = data.copied || null;
       originalFailed = data.original_failed || null;
@@ -803,9 +826,10 @@
       originalWhy = data.original_why || null;
     }
     if (asked() === 'auto' && wants() === 'auto') autoTop = playing;
-    if (data.qualities && data.qualities.length &&
-        (JSON.stringify(data.qualities) !== JSON.stringify(rows) || why !== originalWhy)) {
-      rows = data.qualities;
+    var changed = data.qualities && data.qualities.length &&
+      (JSON.stringify(data.qualities) !== JSON.stringify(rows) || why !== originalWhy);
+    if (changed) rows = data.qualities;
+    if (changed || cannot) {
       buildQualityMenu();
     } else {
       showQuality();
@@ -1409,8 +1433,12 @@
     if (away && subtitle !== null) body.subtitle = subtitle;
     if (away && audio !== null) body.audio = audio;
     if (!away) body.decodes = decodes();
+    if (!away && DRAWS_TEXT) body.text_subtitles = true;
     return body;
   }
+
+  /* Whether a text subtitle can be drawn here over the picture, which leaves it as it is. */
+  var DRAWS_TEXT = typeof local.addTextTrack === 'function' && typeof window.VTTCue === 'function';
 
   /* What this browser says it decodes of the video Plex can send as it is, less the sorts that
      did not play here. hls.js passes HEVC on in MP4 alone. */
@@ -1531,6 +1559,7 @@
           streamChoice = choice();
           takeQualities(data);
           takeTracks(data);
+          takeDrawn(data);
           heardLoud(data.loud);
           switched(data);
           pickQueued();
@@ -1590,6 +1619,10 @@
           }
           starting = false;
           queuedPick = null;
+          if (/^unplayable/.test(code || '')) {
+            cannotWhy = code;
+            buildQualityMenu();
+          }
           if (known && known.copy) offerCopy(retry);
           else showMessage(known ? known.text : MSG_FAILED, known && !known.retry ? null : retry);
         });
@@ -3212,6 +3245,7 @@
 
   function showControls() {
     root.classList.remove('is-idle');
+    placeCues();
     scheduleIdle();
     if (ignoredTimer !== null) waitForRating();
   }
@@ -3238,6 +3272,7 @@
     if (isAway() || airplayed()) return;
     clearTimeout(idleTimer);
     root.classList.add('is-idle');
+    placeCues();
     hideBubble();
   }
 
@@ -5085,6 +5120,8 @@
         subtitle: data.subtitle || null,
         audio_tracks: data.audio_tracks || [],
         subtitle_tracks: data.subtitle_tracks || [],
+        // Only where this page draws them: else every subtitle would read as giving up Original.
+        text_subtitles: !away && DRAWS_TEXT ? data.text_subtitles || [] : null,
         // null till the server has said whether a choice is kept for the title.
         remembered: typeof was.remembered === 'boolean' ? was.remembered : null,
         keptSubtitle: was.keptSubtitle || null,
@@ -5175,6 +5212,8 @@
       }
       pressedPlay();
       trackHold = !away;
+      // Other subtitles may let the original play, or keep it from playing.
+      if (!away) offered = null;
       restartStream(true);
     }, function () {
       if (trackSwitch !== mine) return;
@@ -5247,6 +5286,185 @@
     if (wantPlaying && !away && !video.ended) trackNotice = tell;
     else tell();
   }
+
+  /* ---- subtitles drawn over the picture -------------------------------- */
+
+  /* A text subtitle the server leaves out of the picture is drawn here, as a track of the video's,
+     so that the original can play with it, and the browser's own caption style applies. It comes
+     in windows of the title's time, read from the file as they are asked for, one ahead. */
+  var SUB_RETRY_MS = 10000;  // a window that failed is not asked for again before this
+  var drawn = null;          // { key, url, size, track, loaded, asking }
+  var cueTracks = {};        // a video keeps every track it is given: one for each subtitle
+  var unreadables = {};      // the subtitles the server could not read, started again burned in
+
+  /* What a start says of the subtitle to draw. */
+  function takeDrawn(data) {
+    var key = item.rating_key + '/' + data.subtitle;
+    var url = !away && data.subtitle_vtt;
+    if (!url) { dropDrawn(); return; }
+    // The same subtitle of a new stream has the same cues: only the address is new.
+    if (drawn && drawn.key === key) {
+      drawn.url = url;
+      drawn.size = data.subtitle_window_s || 0;
+    } else {
+      dropDrawn();
+      var sub = (data.subtitle_tracks || []).filter(function (t) { return t.id === data.subtitle; })[0] || {};
+      var track = cueTracks[key] || (cueTracks[key] = local.addTextTrack('subtitles', sub.label || '', sub.language || ''));
+      drawn = { key: key, url: url, size: data.subtitle_window_s || 0, track: track, loaded: {}, asking: {} };
+    }
+    drawn.track.mode = 'showing';
+    askCues();
+  }
+
+  function dropDrawn() {
+    if (!drawn) return;
+    var track = drawn.track;
+    drawn = null;
+    while (track.cues && track.cues.length) track.removeCue(track.cues[0]);
+    track.mode = 'disabled';
+  }
+
+  /* The window where the video plays, then the one after it: one at a time, since the server
+     reads few at once. */
+  function askCues() {
+    if (!drawn || away) return;
+    var size = drawn.size;
+    var at = size ? Math.floor(Math.max(0, position()) / size) * size : 0;
+    var wanted = size ? [at, at + size] : [0];
+    for (var i = 0; i < wanted.length; i++) {
+      var from = wanted[i];
+      if (drawn.loaded[from]) continue;
+      if (!drawn.asking[from] && (!size || from < duration() || !duration())) askWindow(drawn, from);
+      return;
+    }
+  }
+
+  function askWindow(mine, from) {
+    mine.asking[from] = true;
+    var url = mine.url;
+    var again = function (ms) {
+      setTimeout(function () {
+        delete mine.asking[from];
+        if (drawn === mine) askCues();
+      }, ms);
+    };
+    window.fetch(url + (mine.size ? '?from=' + from : ''), { credentials: 'same-origin' }).then(function (res) {
+      if (drawn !== mine || mine.url !== url) { delete mine.asking[from]; return null; }
+      if (res.status === 503) {
+        again((parseFloat(res.headers.get('Retry-After')) || 2) * 1000);
+        return null;
+      }
+      if (res.status === 422) {
+        unreadable(mine);
+        return null;
+      }
+      // Refused, gone or not there: asking again changes nothing, so it plays without them.
+      if (res.status === 403 || res.status === 404 || res.status === 410) return null;
+      if (!res.ok) { again(SUB_RETRY_MS); return null; }
+      return res.text().then(function (text) {
+        delete mine.asking[from];
+        if (drawn !== mine) return;
+        parseCues(text).forEach(function (cue) {
+          lift(cue);
+          mine.track.addCue(cue);
+        });
+        mine.loaded[from] = true;
+        askCues();
+      });
+    }).catch(function () { again(SUB_RETRY_MS); });
+  }
+
+  /* The server could not read it after all: the same start again, which burns it into the
+     picture. Once, should it say so again. */
+  function unreadable(mine) {
+    var again = !unreadables[mine.key];
+    unreadables[mine.key] = true;
+    dropDrawn();
+    if (!again || !streamId || trackSwitch) return;
+    // The choice of Original stands: what the server offers for it is asked again.
+    offered = null;
+    restartStream(true);
+  }
+
+  /* WebVTT as the server writes it: a time line, then the cue's lines. */
+  function parseCues(text) {
+    var out = [];
+    String(text).replace(/\r\n?/g, '\n').split(/\n{2,}/).forEach(function (block) {
+      var lines = block.split('\n');
+      var at = lines.findIndex(function (l) { return l.indexOf('-->') >= 0; });
+      if (at < 0) return;
+      var times = lines[at].split('-->').map(function (t) { return seconds(t.trim().split(/\s+/)[0]); });
+      var body = lines.slice(at + 1).join('\n').replace(/\n+$/, '');
+      if (isNaN(times[0]) || isNaN(times[1]) || !body) return;
+      out.push(new window.VTTCue(times[0], times[1], body));
+    });
+    return out;
+  }
+
+  /* Browsers lay cues over the whole video, its bars and all: they are kept over the foot of the
+     picture, and above the controls while those show. Hung from their foot where the browser
+     can; else, as in Chrome, on a line counted up from the bottom, as they grow upwards. */
+  var CUE_GAP = 12;
+  var HANGS = !!window.VTTCue && 'lineAlign' in window.VTTCue.prototype;
+  var cueLine = 'auto';     // a percent of the video's height where cues hang, a line, or the browser's own
+  var CUE_WIDTH = 80;       // percent of the video's width a cue may take, clear of its edges
+  var ownFullscreen = false; // an iPhone's own full screen, which has its own controls and picture box
+
+  function placeCues() {
+    var line = cueEnd();
+    if (line === cueLine) return;
+    cueLine = line;
+    if (!drawn) return;
+    var track = drawn.track;
+    for (var i = 0; track.cues && i < track.cues.length; i++) lift(track.cues[i]);
+    // Chrome moves a cue already on screen only once it is shown again.
+    var shown = Array.prototype.slice.call(track.activeCues || []);
+    shown.forEach(function (cue) { track.removeCue(cue); track.addCue(cue); });
+  }
+
+  function cueEnd() {
+    var box = local.getBoundingClientRect();
+    if (ownFullscreen || !box.height || !local.videoWidth || !local.videoHeight) return 'auto';
+    var high = local.videoHeight * Math.min(box.width / local.videoWidth, box.height / local.videoHeight);
+    var gap = (box.height - high) / 2 + Math.max(CUE_GAP, high * 0.04);
+    if (!root.classList.contains('is-idle')) gap = Math.max(gap, box.bottom - q('.player-seek-row').getBoundingClientRect().top + CUE_GAP);
+    if (HANGS) return Math.round(Math.max(10, 100 - gap / box.height * 100) * 10) / 10;
+    return -1 - Math.ceil(gap / (cueFont() * 1.3));
+  }
+
+  /* The size of a cue's letters as the player's ::cue rule sets it. */
+  function cueFont() {
+    return Math.max(17, Math.min(0.036 * window.innerHeight, 0.021 * window.innerWidth));
+  }
+
+  /* The lines a cue takes on screen, as near as can be told: Chrome puts its first on the line it is
+     given and the rest below, so a cue of more lines is given a higher one. A letter is about half
+     as wide as it is high. */
+  function cueRows(text) {
+    var lines = String(text).replace(/<[^>]*>/g, '').split('\n'), n = 0;
+    var most = local.getBoundingClientRect().width * CUE_WIDTH / 100 / (cueFont() * 0.5);
+    for (var i = 0; i < lines.length; i++) n += Math.max(1, Math.ceil(lines[i].length / most));
+    return n;
+  }
+
+  function lift(cue) {
+    cue.size = CUE_WIDTH;
+    cue.snapToLines = cueLine === 'auto' || !HANGS;
+    cue.line = cueLine === 'auto' || HANGS ? cueLine : cueLine - cueRows(cue.text) + 1;
+    if (HANGS) cue.lineAlign = cueLine === 'auto' ? 'start' : 'end';
+  }
+
+  function seconds(stamp) {
+    var parts = (stamp || '').split(':').map(Number);
+    return parts.reduce(function (sum, n) { return sum * 60 + n; }, 0);
+  }
+
+  local.addEventListener('timeupdate', askCues);
+  local.addEventListener('seeking', askCues);
+  local.addEventListener('resize', placeCues);
+  window.addEventListener('resize', placeCues);
+  local.addEventListener('webkitbeginfullscreen', function () { ownFullscreen = true; placeCues(); });
+  local.addEventListener('webkitendfullscreen', function () { ownFullscreen = false; placeCues(); });
 
   var queuedPick = null;
   function pickQueued() {

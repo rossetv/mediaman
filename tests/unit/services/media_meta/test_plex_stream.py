@@ -1451,8 +1451,9 @@ def test_an_original_that_failed_to_start_is_not_offered_again(manager, plex, fa
     failure(plex)
     _start(manager, quality="original", fallback="720p-4000")
 
-    assert manager.copies_video("123", "file") is False
-    assert manager.copies_video("456", "file") is True
+    assert manager.copies_video("123", "file", "alice") is False
+    assert manager.copies_video("123", "file", "bob") is True
+    assert manager.copies_video("456", "file", "alice") is True
 
 
 @pytest.mark.parametrize("failure", [_not_copied, _unservable, _unreadable_start])
@@ -1464,9 +1465,9 @@ def test_an_original_that_cannot_be_played_is_held_off_for_an_hour(manager, plex
     plex.decision = _decision()
 
     clock.now += 3599
-    assert manager.copies_video("123", "file") is False
+    assert manager.copies_video("123", "file", "alice") is False
     clock.now += 2
-    assert manager.copies_video("123", "file") is True
+    assert manager.copies_video("123", "file", "alice") is True
 
 
 @pytest.mark.parametrize("failure", [_start_fails, _unreachable])

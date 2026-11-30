@@ -28,3 +28,5 @@ scripts/
 tests/
 # The segments the image build levels to prove its ffmpeg works.
 !tests/fixtures/level/
+# The Matroska file the image build reads a text subtitle out of.
+!tests/fixtures/subtitles/

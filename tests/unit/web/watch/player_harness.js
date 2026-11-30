@@ -181,6 +181,16 @@ class Video extends Element {
     this.frameCallbacks = [];
   }
   requestVideoFrameCallback(fn) { this.frameCallbacks.push(fn); }
+  /* Like the browser: a track the page adds stays the video's, hidden until shown. */
+  addTextTrack(kind, label, language) {
+    const track = {
+      kind: kind, label: label, language: language, mode: 'hidden', cues: [],
+      addCue(cue) { this.cues.push(cue); },
+      removeCue(cue) { this.cues.splice(this.cues.indexOf(cue), 1); },
+    };
+    (this.textTracks = this.textTracks || []).push(track);
+    return track;
+  }
   play() {
     this.plays++;
     this.paused = false;
@@ -407,8 +417,21 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
     if (held.light !== 'silent') return Promise.resolve({ status: held.light === 'gateway' ? 504 : 200 });
     return new Promise((r, reject) => opts.signal.addEventListener('abort', () => reject(new Error('aborted'))));
   }
+  /* A subtitle's cues, each window's own unless `held.vtt` answers otherwise. */
+  function fetchSubtitle(url) {
+    calls.push({ url: url, vtt: true });
+    const from = +(/[?&]from=(\d+)/.exec(url) || [0, 0])[1];
+    const own = held.vtt && held.vtt(url, from);
+    const reply = own || { status: 200, body: 'WEBVTT\n\n00:' + String(Math.floor((from + 10) / 60)).padStart(2, '0') + ':' + String((from + 10) % 60).padStart(2, '0') + '.000 --> 01:59:59.500\n<i>At</i> ' + from + '\nsecond line\n' };
+    return Promise.resolve({
+      ok: reply.status === 200, status: reply.status,
+      headers: { get: (name) => (reply.headers || {})[name.toLowerCase()] || null },
+      text: () => Promise.resolve(reply.body || ''),
+    });
+  }
   function fetchPage(url, opts) {
     if (url === '/healthz') return fetchLight(opts);
+    if (/\.vtt(\?|$)/.test(url)) return fetchSubtitle(url);
     if (/\/api\/watch\/ratings\//.test(url)) {
       held.kept = { url: url, method: opts.method, body: opts.body, keepalive: opts.keepalive };
       return Promise.resolve({});
@@ -549,6 +572,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
       back() { this.backs++; },
     },
     MediaMetadata: function MediaMetadata(init) { Object.assign(this, init); },
+    VTTCue: serverPlays === 'no_cues' ? undefined : function VTTCue(start, end, text) { Object.assign(this, { startTime: start, endTime: end, text: text, line: 'auto', snapToLines: true, lineAlign: 'start' }); },
     location: { href: '/watch/play/1', origin: 'http://mm', host: 'mm' },
     navigator: { mediaSession: {}, sendBeacon(url, blob) { beacons.push({ url: url, body: blob && JSON.parse(blob.parts[0]) }); return true; } },
     matchMedia: (q) => ({ get matches() { return /prefers-reduced-motion:\s*reduce/.test(q) ? !!reduced : /pointer: fine/.test(q) ? !!held.fine : /max-height: 599/.test(q) && !!held.tight; } }),
@@ -687,7 +711,7 @@ async function refusedStart(p, status, error) {
   await settle();
   p.tick(5000);
   await settle();
-  return { starts: p.starts(), message: messageState(p) };
+  return { starts: p.starts(), message: messageState(p), pill: p.q('[data-quality-btn]').textContent.trim() };
 }
 
 /* The connection fails again as often as the page tries, for this long. */
@@ -8172,6 +8196,175 @@ const scenarios = {
     return introState(p);
   },
 };
+
+/* ---- subtitles the player draws over the picture ---------------------------- */
+
+/* A start that leaves the English subtitles out of the picture, for the player to draw. */
+function drawnAnswer(quality, extra) {
+  const id = 'a' + (streams + 1);
+  return answer(quality, Object.assign({}, TRACKS, {
+    subtitle: '71', subtitle_burned: false, text_subtitles: ['71', '72'],
+    subtitle_vtt: '/api/watch/stream/' + id + '/subtitles/71.vtt', subtitle_window_s: 300,
+  }, extra));
+}
+
+function subtitleAsks(p) {
+  return p.calls.filter((c) => c.vtt).map((c) => c.url);
+}
+
+function drawnState(p) {
+  return (p.video.textTracks || []).map((t) => ({
+    mode: t.mode, label: t.label, language: t.language,
+    cues: t.cues.map((c) => [c.startTime, c.endTime, c.text]),
+  }));
+}
+
+async function playTo(p, s, seek) {
+  p.video.currentTime = s;
+  if (seek) fire(p.video, 'seeking');
+  fire(p.video, 'timeupdate');
+  await settle();
+}
+
+Object.assign(scenarios, {
+  /* English drawn over the original from 21:08, played on, and then sought far ahead. */
+  async drawn_windows(p) {
+    p.replies[0] = drawnAnswer('original');
+    await streamPlays(p, 1268);
+    await settle();
+    const out = { asked: startCalls(p)[0].body.text_subtitles, first: subtitleAsks(p), track: drawnState(p) };
+    await playTo(p, 1450);
+    out.near = subtitleAsks(p).length;
+    await playTo(p, 1510);
+    out.into = subtitleAsks(p).slice(out.first.length);
+    await playTo(p, 2710, true);
+    out.sought = subtitleAsks(p).slice(out.first.length + out.into.length);
+    await playTo(p, 1290, true);
+    out.back = subtitleAsks(p).length;
+    out.cues = drawnState(p)[0].cues.map((c) => c[0]);
+    return out;
+  },
+
+  /* The server reads as many subtitles as it may at once, and says when to ask again. */
+  async drawn_busy(p) {
+    let busy = 1;
+    p.held.vtt = () => (busy-- > 0 ? { status: 503, headers: { 'retry-after': '3' }, body: '{"error":"busy"}' } : null);
+    p.replies[0] = drawnAnswer('original');
+    await streamPlays(p, 30);
+    await settle();
+    const out = { first: subtitleAsks(p).length };
+    p.tick(2900);
+    await settle();
+    out.early = subtitleAsks(p).length;
+    p.tick(200);
+    await settle();
+    out.later = subtitleAsks(p);
+    out.cues = drawnState(p)[0].cues.length;
+    return out;
+  },
+
+  /* The chooser's subtitle rows: the image one (72) is not drawn, so it plays converted. */
+  async drawn_menu_rows(p) {
+    p.replies[0] = drawnAnswer('original', { text_subtitles: ['71'] });
+    await streamPlays(p, 30);
+    click(p.q('[data-tracks]').querySelector('[data-av-btn]'));
+    return box(p).querySelectorAll('[data-subtitle]').map((r) => [r.getAttribute('data-subtitle'), (r.querySelector('.player-av-sub') || { textContent: '' }).textContent]);
+  },
+
+  /* No start of the title can play: what the quality menu offers and says. */
+  async cannot_play_menu(p) {
+    const before = menuState(p).ids.length;
+    await refusedStart(p, 422, p.win.serverPlays);
+    await settle();
+    return { before: before, refused: menuState(p) };
+  },
+
+  /* The server cannot read the subtitle after all: the same start again, which burns it in. */
+  async drawn_unreadable(p) {
+    p.held.vtt = () => ({ status: 422, body: '{"error":"subtitle_unreadable"}' });
+    p.replies[0] = drawnAnswer('original');
+    p.replies.push(answer('1080p-8000', Object.assign({}, TRACKS, {
+      subtitle: '71', subtitle_burned: true, subtitle_vtt: null, subtitle_why: 'subtitle_unreadable',
+      text_subtitles: ['71', '72'], qualities: [AUTO].concat(ROWS), original_why: 'subtitle_unreadable',
+    })));
+    await streamPlays(p, 1268);
+    await settle();
+    const starts = startCalls(p);
+    if (p.hlsList.length > 1) await streamPlays(p, 1268);
+    await settle();
+    return {
+      starts: starts.map((c) => [c.body.quality, c.body.text_subtitles]),
+      from: p.hlsList[p.hlsList.length - 1].config.startPosition,
+      asks: subtitleAsks(p).length,
+      track: drawnState(p).map((t) => [t.mode, t.cues.length]),
+      notes: menuState(p).notes,
+    };
+  },
+
+  /* Image subtitles burned into a converted picture, then turned off from the chooser; or drawn
+     English turned off ('drawn'). */
+  async drawn_off(p) {
+    const how = p.win.serverPlays || 'image';
+    p.held.tracks = { remembered: false, remembered_subtitle_choice: null, defaults: { audio_lang: null, subtitle_lang: null } };
+    p.replies[0] = how === 'drawn' ? drawnAnswer('original')
+      : answer('1080p-8000', Object.assign({}, TRACKS, { subtitle: '72', subtitle_burned: true, text_subtitles: [], qualities: [AUTO].concat(ROWS), original_why: 'image_subtitles' }));
+    await streamPlays(p, 600);
+    await settle();
+    const out = { notes: menuState(p).notes };
+    p.held.trackAnswer = { remembered: true, remembered_subtitle_choice: 'off', defaults: { audio_lang: null, subtitle_lang: null }, subtitle: null };
+    p.replies.push(answer('original', Object.assign({}, TRACKS, { subtitle: null, text_subtitles: ['71'] })));
+    await pickTrack(p, '[data-subtitle="off"]');
+    await streamPlays(p, 600);
+    await settle();
+    out.asked = startCalls(p).slice(1).map((c) => c.body.quality);
+    out.pill = menuState(p).pill;
+    out.track = drawnState(p).map((t) => [t.mode, t.cues.length]);
+    return out;
+  },
+
+  /* Drawn cues while the controls go and come back, on a 1000 x 800 page whose seek row
+     starts 200 px above its foot. */
+  async drawn_lift(p) {
+    p.video.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 800, width: 1000, height: 800 });
+    p.q('.player-seek-row').getBoundingClientRect = () => ({ left: 0, top: 600, right: 1000, bottom: 640, width: 1000, height: 40 });
+    p.replies[0] = drawnAnswer('original');
+    await streamPlays(p, 30);
+    await settle();
+    const lines = () => p.video.textTracks[0].cues.map((c) => [c.line, c.snapToLines]);
+    p.tick(5000);
+    await settle();
+    const idle = { idle: p.root.classList.contains('is-idle'), lines: lines() };
+    fire(p.root, 'pointermove', { pointerType: 'mouse' });
+    return { idle: idle, shown: { idle: p.root.classList.contains('is-idle'), lines: lines() } };
+  },
+
+  /* Drawn cues of one line, two, and one long enough to wrap at 1000 px, while an iPhone's own full
+     screen shows the video, and once it has left it. */
+  async drawn_own_fullscreen(p) {
+    const long = 'word '.repeat(20).trim();
+    p.held.vtt = () => ({ status: 200, body: 'WEBVTT\n\n00:00:10.000 --> 00:00:12.000\nOne.\n\n00:00:12.000 --> 00:00:14.000\nOne.\nTwo.\n\n00:00:14.000 --> 00:00:16.000\n' + long + '\n' });
+    p.video.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 800, width: 1000, height: 800 });
+    p.q('.player-seek-row').getBoundingClientRect = () => ({ left: 0, top: 600, right: 1000, bottom: 640, width: 1000, height: 40 });
+    p.replies[0] = drawnAnswer('original');
+    await streamPlays(p, 30);
+    await settle();
+    const cues = () => p.video.textTracks[0].cues.map((c) => [c.line, c.size]);
+    p.tick(5000);
+    await settle();
+    const inline = cues();
+    fire(p.video, 'webkitbeginfullscreen');
+    const full = cues();
+    fire(p.video, 'webkitendfullscreen');
+    return { inline: inline, full: full, after: cues() };
+  },
+
+  /* Why the title's original is not offered, as the server says. */
+  async drawn_why(p) {
+    p.replies[0] = answer('1080p-8000', { qualities: [AUTO].concat(ROWS), original_why: p.win.serverPlays });
+    await streamPlays(p, 30);
+    return menuState(p).notes;
+  },
+});
 
 /* Web Audio, counting each context the page makes: the server levels the sound, never the page. */
 function countAudio(win) {
