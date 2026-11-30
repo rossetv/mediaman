@@ -49,3 +49,12 @@ def test_a_way_with_no_player_asks_for_its_stream_while_the_titles_page_is_read(
     out = _run("alone")
     assert out["comes"] == {"asked": ["/api/cast/stream"], "stopped": 0}
     assert out["never"] == {"asked": ["/api/cast/stream"], "stopped": 1}
+
+
+def test_a_tv_refused_a_file_that_cannot_play_offers_the_swap_and_one_press_starts_it() -> None:
+    out = _run("swap")
+    assert out["offered"]["buttons"] == ["Get another copy"]
+    assert "Dolby Vision picture can’t play on" in out["offered"]["text"]
+    # One request, no question first; the steps are said where the refusal was.
+    assert out["posts"] == ["/api/watch/another-copy/9001"]
+    assert "Getting another copy" in out["pressed"]["text"] and out["pressed"]["buttons"] == []
