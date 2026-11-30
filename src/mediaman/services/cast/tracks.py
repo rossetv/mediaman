@@ -1,7 +1,8 @@
 """The audio and subtitle tracks of the version of an item that Watch plays, and which of them
 to play for a person.
 
-Every subtitle is burned into the picture, so choosing one is choosing to burn it.
+A subtitle is burned into the picture unless it is text that the player draws itself, which
+leaves the picture as it is.
 """
 
 from __future__ import annotations
@@ -229,14 +230,26 @@ class Remembered:
     subtitle_hearing_impaired: bool = False
 
 
+# Subtitles as text, by Plex's codec names: these a player can be given as WebVTT. Pictures
+# (PGS, VobSub) and captions carried in the video are burned.
+_TEXT_CODECS = frozenset({"srt", "subrip", "ass", "ssa", "vtt", "webvtt", "mov_text", "tx3g"})
+
+
+def is_text(track: Track) -> bool:
+    """Whether *track* is a subtitle a player can draw itself, given as WebVTT."""
+    return (track["codec"] or "").lower() in _TEXT_CODECS
+
+
 @dataclass(frozen=True)
 class Pick:
     audio: str | None
     subtitle: str | None
+    #: The subtitle is text the player draws, so nothing is burned.
+    drawn: bool = False
 
     @property
     def burn(self) -> bool:
-        return self.subtitle is not None
+        return self.subtitle is not None and not self.drawn
 
 
 def _first(tracks: list[Track]) -> str | None:
