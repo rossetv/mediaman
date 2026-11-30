@@ -30,6 +30,7 @@ from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.auth.password_hash import get_user_email as _get_user_email
 from mediaman.web.auth.password_hash import get_user_role
+from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import respond_failure
 from mediaman.web.routes.download.confirm import drop_arr_cache
 from mediaman.web.routes.search._seasons import (
@@ -145,11 +146,11 @@ router = APIRouter()
 def _check_rate_limits(admin: str, request: Request) -> JSONResponse | None:
     if not _DOWNLOAD_ADMIN_LIMITER.check(admin):
         logger.warning("search.download_throttled user=%s", _sanitise_log_field(admin))
-        return respond_failure("Too many download requests — slow down", status=429)
+        return respond_failure(refusal(_DOWNLOAD_ADMIN_LIMITER, admin), status=429)
     client_ip = get_client_ip(request)
     if not _DOWNLOAD_IP_LIMITER.check(client_ip):
         logger.warning("search.download_ip_throttled ip=%s", client_ip)
-        return respond_failure("Too many download requests from this IP — slow down", status=429)
+        return respond_failure(refusal(_DOWNLOAD_IP_LIMITER, client_ip), status=429)
     return None
 
 

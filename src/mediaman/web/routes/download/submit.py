@@ -47,6 +47,7 @@ from mediaman.services.downloads.notifications import (
 from mediaman.services.infra import SafeHTTPError
 from mediaman.services.rate_limit import RateLimiter, get_client_ip
 from mediaman.web.auth.middleware import get_optional_admin_from_token
+from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import respond_failure
 from mediaman.web.routes.library_api._redownload_match import _redownload_audit_id
 
@@ -484,8 +485,9 @@ def _validate_token_request(
     """Pre-flight checks (rate limit, token length, HMAC, exp). Returns (payload, None) on
     success or (None, error_response).
     """
-    if not _DOWNLOAD_LIMITER_POST.check(get_client_ip(request)):
-        limited = respond_failure("Too many requests", status=429)
+    address = get_client_ip(request)
+    if not _DOWNLOAD_LIMITER_POST.check(address):
+        limited = respond_failure(refusal(_DOWNLOAD_LIMITER_POST, address), status=429)
         limited.headers["Retry-After"] = "60"
         return None, limited
     if len(token) > 4096:
