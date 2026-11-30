@@ -48,7 +48,7 @@ def test_a_start_the_browser_refuses_waits_at_its_place_and_asks_for_play(
     assert out["pressed"]["big"] is False
 
 
-def test_a_refused_start_that_then_fails_leaves_only_the_card_that_says_so(markup) -> None:
+def test_a_refused_start_that_then_fails_leaves_only_the_card_that_says_so(markup):  # noqa: F811
     out = run(markup, "refused_then_fails")
     assert out["before"] == ["Press Play to start."]
     assert out["message"] is not None
