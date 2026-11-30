@@ -36,7 +36,7 @@ def test_rows_come_or_gone_above_the_focus_move_the_rows_at_once(net) -> None:
 
 @pytest.mark.parametrize(
     ("films", "focused"),
-    [("left", "f6"), ("fresh", "f1"), ("paged", "f7")],
+    [("left", "f6"), ("fresh", "f1"), ("paged", "f7"), ("leftPaged", "f7")],
 )
 def test_a_focus_whose_row_went_lands_on_what_the_row_under_it_shows(films, focused) -> None:
     out = _run("rowGone", films)
@@ -46,3 +46,4 @@ def test_a_focus_whose_row_went_lands_on_what_the_row_under_it_shows(films, focu
     assert out["focused"] == focused
     # Its cards stay where they were: nothing slides along the row.
     assert all(transition == "none" for _, transition in out["moves"])
+    assert out["now"] == out["paged"]

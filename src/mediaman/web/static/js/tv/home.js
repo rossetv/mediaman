@@ -417,10 +417,10 @@
     still(h, function () {
       if (mine && !h.el.contains(mine)) {
         // Its card went: the one now in its place in its row; its row went: where the row now in
-        // its place was left, or the first card that row shows.
+        // its place was left, or the first card that row shows where it was not left or was paged since.
         var into = next[row >= 0 ? row : Math.min(fromRow, next.length - 1)];
         var cards = TV.rows.cards(into), track = into.mmRow.track;
-        var left = row >= 0 || track.mmLast >= 0, at = row >= 0 ? fromAt : left ? track.mmLast : TV.rows.shown(into);
+        var left = row >= 0 || (track.mmLast >= 0 && into.mmRow.look < 0), at = row >= 0 ? fromAt : left ? track.mmLast : TV.rows.shown(into);
         // A card that shows already is not slid to its place.
         TV.focus.to(cards[Math.min(at, cards.length - 1)], left ? 'key' : 'pointer');
       }
