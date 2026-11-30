@@ -688,7 +688,8 @@
   function start() {
     started = true;
     var route = restore && restore.route;
-    restore = restore && screens[route[0].name] ? restore : null;
+    // A picker an older page kept opens cold, as keepRoute would have it: the poll decides it.
+    restore = restore && route[0].name !== 'who' && screens[route[0].name] ? restore : null;
     if (restore) {
       for (var i = 0; i < route.length && screens[route[i].name]; i++) push(route[i].name, route[i].args, i ? 'still' : 'root');
       // Where the screen's content comes late, the focus lands again as it comes.
