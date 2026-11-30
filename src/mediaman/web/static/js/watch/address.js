@@ -259,7 +259,8 @@
 
   /* The address as the layers read it, in place of window.location. */
   function here() {
-    return parts(currentUrl());
+    var l = window.location;
+    return parts(currentUrl()) || { pathname: l.pathname, search: l.search, hash: l.hash };
   }
 
   function url(params, hash) {
