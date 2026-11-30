@@ -1391,7 +1391,8 @@
 
   function ownPicture(ref) {
     var key = /^(?:movie|show)-([0-9]+)$/.exec(ref || '');
-    return key && '/api/poster/' + key[1] + '?kind=art' + (wide() ? '' : '&w=1280'); // under 700 wide a backdrop is covered by 1280
+    // The width the banner's srcset picks, so the picture it already holds is the one reused.
+    return key && '/api/poster/' + key[1] + '?kind=art&w=' + (window.innerWidth * (window.devicePixelRatio || 1) > 1280 ? 1920 : 1280);
   }
 
   /* Wide pictures to try in turn. For a title in the library the first is the

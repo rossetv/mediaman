@@ -824,3 +824,7 @@ def test_a_download_all_in_is_importing_in_its_preview() -> None:
 
 def test_the_preview_of_a_card_with_no_poster_stands_in_with_the_card_s_tint_and_kind() -> None:
     assert _run("standIn") == ["3", True, True]
+
+
+def test_the_backdrop_is_asked_at_the_width_the_banner_picks_for_the_screen() -> None:
+    assert _run("artOnABigScreen") == ["/api/poster/1?kind=art&w=1920"]

@@ -1361,7 +1361,7 @@ def test_safe_path_keeps_only_same_site_paths_and_refuses_ones_with_tabs_or_newl
     assert set(out.values()) == {""}
 
 
-PLEX_ART = "/api/poster/120?kind=art"
+PLEX_ART = "/api/poster/120?kind=art&w=1280"
 BACKDROP = "/api/watch/img/tmdb/w1280/a.jpg"
 POSTER = "/api/poster/120"
 
@@ -1378,6 +1378,14 @@ def test_a_library_title_shows_the_banners_picture_then_the_backdrop_then_the_po
 
 def test_a_phone_asks_for_the_backdrop_at_the_narrower_width() -> None:
     assert _run("pictureOnAPhone") == "/api/poster/120?kind=art&w=1280"
+
+
+def test_the_backdrop_is_asked_at_the_width_the_banner_picks_for_the_screen() -> None:
+    assert _run("pictureOnABigScreen") == {
+        "wide": "/api/poster/120?kind=art&w=1920",
+        "sharp": "/api/poster/120?kind=art&w=1920",
+        "plain": "/api/poster/120?kind=art&w=1280",
+    }
 
 
 def test_art_that_is_no_wide_picture_gives_way_to_the_backdrop_before_the_poster() -> None:
