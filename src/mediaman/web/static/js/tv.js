@@ -723,6 +723,7 @@
       wanted = !next.paused;
       counted = next.played_s || 0;
       breaks = 0;
+      waitWhy = '';
       skipped = {};
       upCard = null;
       goingBack = null;
@@ -788,6 +789,14 @@
       if (same && status !== 200 && got.error !== 'stale') {
         askNote = status ? WHY[got.error] || WHY.refused : WHY.silent;
         if (stopping && !status) stopping = 'mediaman isn’t answering. Press Stop again.';
+      }
+      if (waitAsk === id) {
+        waitAsk = null;
+        // Out of reach, it waits on and tries again; any other no is said.
+        if (status === 200) waitWhy = '';
+        else if (got.error === 'unreachable') waitWhy = 'mediaman couldn’t reach Plex';
+        else if (!status || status >= 500) waitWhy = 'mediaman isn’t answering';
+        else if (same) broken = true;
       }
       tell();
       show();
@@ -882,6 +891,7 @@
       decodableNatively = own;
     }
     var out = { failed: failedCopies() };
+    if (onceFailed && asked === onceFailed.play && out.failed.indexOf(onceFailed.kind) < 0) out.failed.push(onceFailed.kind);
     for (var name in decodable) out[name] = decodable[name];
     return out;
   }
@@ -902,11 +912,14 @@
      is; the TV keeps that this sort of video did not play. One that played a while was no fault
      of its sort. */
   var convertedOf = null;
-  function copyFailed() {
+  var onceFailed = null;     // {play, kind}: a sort told as failed with the one ask that converts the play, and never kept
+  function copyFailed(suspected) {
     if (!play || !play.copied || convertedOf === play.play_id || counted - countedAtLoad > 30) return false;
     convertedOf = play.play_id;
     var kind = play.copied;
-    keepFailures(keptFailures().filter(function (entry) { return entry.split('@')[0] !== kind; }).concat(kind + '@' + now()));
+    // Only suspected, or of a picture that showed here, it converts this play alone.
+    if (suspected || playedOf === play.play_id) onceFailed = { play: play.play_id, kind: kind };
+    else keepFailures(keptFailures().filter(function (entry) { return entry.split('@')[0] !== kind; }).concat(kind + '@' + now()));
     ask('again', true);
     return true;
   }
@@ -928,9 +941,14 @@
      once the stream's own was read. Before, a native player says the same of a playlist that
      did not come. */
   var described = null;      // the play whose stream's metadata the video has read
+  var describedAt = 0;       // when it last read it
   function undecodable() {
     var code = video.error && video.error.code;
-    return code === 3 || (code === 4 && (ready || described === loaded));
+    if (code === 3) return true;
+    // A native player says the same of segments that stopped coming: a format that played here, as
+    // it waited, or before a break, or with its picture shown, was refused for its network.
+    var played = stalled || breaks || (video.getVideoPlaybackQuality && video.getVideoPlaybackQuality().totalVideoFrames > 0);
+    return code === 4 && (ready || described === loaded) && !played;
   }
 
   function unload() {
@@ -967,15 +985,16 @@
       var script = document.createElement('script');
       script.src = body.getAttribute('data-hls');
       script.onload = function () { if (loaded === id && window.Hls) loadHls(id, url); };
-      script.onerror = function () { if (loaded === id) broke(); };
+      script.onerror = function () { if (loaded === id) broke(false); };
       body.appendChild(script);
       return;
     }
     var h = hls = new window.Hls({ enableWorker: false, startPosition: place, maxBufferLength: 30 });
     h.on(window.Hls.Events.ERROR, function (event, data) {
       if (h !== hls || !data.fatal) return;
-      if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && copyFailed()) return;
-      broke();
+      var media = data.type === window.Hls.ErrorTypes.MEDIA_ERROR;
+      if (media && copyFailed()) return;
+      broke(media);
     });
     h.on(window.Hls.Events.MANIFEST_PARSED, function () { if (h === hls) start(); });
     h.loadSource(url);
@@ -1136,13 +1155,34 @@
     return out;
   }
 
-  /* The stream stopped. Try once more when the server next answers, and say so if that fails. */
-  function broke() {
-    if (!loaded || broken || reloadDue || overAt !== null) return;
+  /* The stream stopped. Try once more when the server next answers, and say so if that fails. A
+     film whose stream stopped coming, with no error of decoding, is started again from its place by
+     the server, which says so where it cannot reach Plex. `decoded`: the browser could not decode
+     what came. */
+  var netBroke = false;      // whether every break counted was of the stream's coming
+  var begunOf = null;        // the play whose picture has played
+  var waitAsk = null;        // the play asked to start again as it waited, till the server answers
+  var waitWhy = '';          // what kept it from starting again, while it tries again by itself
+  function broke(decoded) {
+    if (!loaded || broken || reloadDue || overAt !== null || asked === play.play_id) return;
     var from = position();
     if (!ready && byHls === false && sources()) byHls = true;
+    netBroke = !decoded && (!breaks || netBroke);
     breaks += 1;
-    if (breaks > 2) { broken = true; tell(); show(); return; }
+    if (breaks > 2 && netBroke && (tries < 2 || waitWhy)) {
+      tries += 1;
+      place = from;
+      movedAt = now();
+      waitAsk = play.play_id;
+      ask('again', true);
+      return;
+    }
+    if (breaks > 2) {
+      broken = true;
+      tell();
+      show();
+      return;
+    }
     place = from;
     there = false;
     stalled = true;
@@ -1157,6 +1197,7 @@
     begunThere = true;
   }
   function begun() {
+    begunOf = play && play.play_id;
     if (!ready) begunThere = false;
     triesAnew();
     atPlace();
@@ -1190,6 +1231,7 @@
 
   video.addEventListener('loadedmetadata', function () {
     described = loaded;
+    describedAt = now();
     // What was put before the length was known may be lost.
     puts = 0;
     atPlace();
@@ -1202,7 +1244,8 @@
     if (loaded && !video.seeking) begun();
   });
   video.addEventListener('pause', function () {
-    if (!loaded || !ready || video.ended || reloadDue || broken || overAt !== null) return;
+    // A browser pauses a stream that failed: nobody paused the film.
+    if (!loaded || !ready || video.ended || video.error || reloadDue || broken || overAt !== null) return;
     wanted = false;
     if (there) keepPlace(video.currentTime);
     show();
@@ -1219,7 +1262,7 @@
     if (loaded && ready) finish();
   });
   video.addEventListener('error', function () {
-    if (!hls && video.getAttribute('src') && !(undecodable() && copyFailed())) broke();
+    if (!hls && video.getAttribute('src') && !(undecodable() && copyFailed())) broke(undecodable());
   });
 
   /* Where the film is, kept on the TV itself: mediaman may be away when it is wanted. */
@@ -1251,7 +1294,12 @@
       }
       // Some browsers stop short of the end and never say so.
       if (stalled && at - movedAt > 5000 && video.duration && time > video.duration - 3) finish();
-      else if (wanted && at - movedAt > BROKEN_MS) broke();
+      else if (wanted && at - movedAt > BROKEN_MS) {
+        // Frozen again once its stream was loaded anew and came: Plex answers, and it is the
+        // picture that does not play here.
+        var suspect = breaks > 0 && describedAt >= loadedAt && !waitWhy;
+        if (!(suspect && copyFailed(true))) broke(suspect);
+      }
       else if (play.copied && ready && wanted && counted - countedAtLoad >= 2) {
         // Its sound may play on with no picture.
         if (frames()) copyPlays();
@@ -1504,6 +1552,82 @@
   };
   /* What no try can mend: the page offers no Try again for it. */
   var FOR_GOOD = { unplayable: 1, unplayable_dolby_vision_5: 1 };
+
+  /* ── another copy of a Dolby Vision Profile 5 file, asked for here as on a phone ── */
+
+  var COPY_FAILED = 'Couldn’t get another copy';
+  var COPY_COMING = 'Another copy is on its way';
+  /* What each answer says, as the phone says it; `retry` where asking again may help, `deleted`
+     where the copy is gone already, so that asking again asks nothing first, and `again` where
+     the copy plays. */
+  var COPIED = {
+    ok: [COPY_COMING, 'This copy was deleted. One without Dolby Vision downloads in its place<br>and shows under Downloads.'],
+    already_asked: [COPY_COMING, 'It shows under Downloads once it’s in.'],
+    no_other_copy: ['No other copy found right now', 'Nothing changed. Radarr or Sonarr may find one later.', 'retry'],
+    unreachable: [COPY_FAILED, 'mediaman couldn’t reach Radarr or Sonarr. Nothing changed.', 'retry'],
+    not_removed: [COPY_FAILED, 'Radarr or Sonarr couldn’t delete this copy, so nothing changed.', 'retry'],
+    removed_not_requested: ['The old copy is deleted. The new one wasn’t requested.', 'Try again to ask Radarr or Sonarr for it.', 'deleted'],
+    rate_limited: [COPY_FAILED, 'Too many tries. Wait a minute, then try again.', 'retry'],
+    not_dolby_vision: ['Nothing to swap', 'Plex sees no Dolby Vision in this copy, so there’s nothing to swap.', 'again'],
+    ask_first: ['A copy is there again', 'Radarr or Sonarr has a file for it now.<br>Try again to be asked before it is replaced.', 'retry'],
+    dv_unknown: [COPY_FAILED, 'Radarr or Sonarr can’t tell yet whether this copy is Dolby Vision.<br>Try again after it has scanned the file. Nothing changed.', 'retry'],
+    not_in_arr: [COPY_FAILED, 'Radarr or Sonarr doesn’t manage this title, so mediaman can’t swap it.<br>Nothing changed.'],
+    not_set_up: [COPY_FAILED, 'Radarr or Sonarr isn’t set up. Ask an admin.'],
+    // No answer, or none of the server's: the copy may have been deleted and another asked for.
+    lost: ['No answer came back', 'The copy may still be on its way: look under Downloads in a moment.'],
+    other: [COPY_FAILED, 'Nothing changed. Try again in a moment.', 'retry'],
+  };
+  var copy = null;           // {play, step, said}: what asking for another copy of the play came to
+  var SWAP_WAIT_MS = 100000; // Radarr or Sonarr may search every indexer for up to 90 s
+  function copyOffered() {
+    return play.error === 'unplayable_dolby_vision_5' && Boolean(play.rating_key && me && me.viewer && window.TV && window.TV.api);
+  }
+  function copyNow() { return play && copy && copy.play === play.play_id ? copy : null; }
+  /* `step`: 'ask', the question; 'asking'; or 'said', what came of it. */
+  function copyStep(step) {
+    var was = copyNow();
+    copy = { play: play.play_id, step: step, said: was && was.said };
+    focus = 0;
+  }
+  function askForCopy() {
+    var was = copyNow();
+    if (was && was.said && was.said[2] === 'deleted') sendForCopy({ nothing_to_delete: true });
+    else copyStep('ask');
+  }
+  function sendForCopy(body) {
+    copyStep('asking');
+    var mine = copy;
+    window.TV.api.post('app/another-copy/' + encodeURIComponent(play.rating_key), body, function (status, got) {
+      if (copy !== mine) return;
+      var error = status === 200 ? 'ok' : status === 429 ? 'rate_limited' : got && got.error;
+      if (!COPIED[error]) error = !status || status >= 500 ? 'lost' : 'other';
+      // Left meanwhile, the asking went on at the server: what came of it is a word, not the page back.
+      if (!copyNow() || mine.left) {
+        copy = null;
+        if (window.TV.toast) window.TV.toast(COPIED[error][0]);
+        return;
+      }
+      mine.said = COPIED[error];
+      // A copy come there since: asked about first, as it would be deleted.
+      copyStep(error === 'ask_first' && body.nothing_to_delete ? 'ask' : 'said');
+      show();
+    }, SWAP_WAIT_MS);
+  }
+  function copyName() {
+    return esc(play.title) + (play.season !== null && play.season !== undefined ? ' S' + play.season + ' E' + play.episode : '');
+  }
+  /* The failed play's page while another copy is asked about; null where none is. */
+  function copyPage() {
+    var c = copyOffered() ? copyNow() : null;
+    if (!c || c.left || (c.step === 'said' && !c.said)) return null;
+    if (c.step === 'ask') {
+      return page(middle('Replace this copy?', 'This copy of ' + copyName() + ' is deleted now.<br>One without Dolby Vision downloads in its place and shows under Downloads.',
+        [['Cancel', 'gc'], ['Replace copy', 'gy']]));
+    }
+    if (c.step === 'asking') return page(middle('Asking for another copy', 'Radarr or Sonarr is looking for one.', [], SPIN));
+    var more = c.said[2] === 'again' ? [['Try playing again', 'r']] : c.said[2] ? [['Try again', 'g']] : [];
+    return page(middle(c.said[0], c.said[1], [['Back', 's']].concat(more)));
+  }
   var ICONS = {
     play: 'M7 4l13 8-13 8z', pause: 'M6 4h4v16H6zM14 4h4v16h-4z', back: 'M11 5v14l-9-7zM22 5v14l-9-7z',
     fwd: 'M2 5v14l9-7zM13 5v14l9-7z', step: 'M4 4v16l12-8zM17 4h3v16h-3z', stop: 'M5 5h14v14H5z',
@@ -1817,10 +1941,18 @@
       return art(true) + '<div class="mid end">' + titles() + '<div class="sm">' + (askNote || 'That&rsquo;s the end.') + '</div>' + offer([['Play again', 'r'], ['Close', 's']]) + '</div>';
     },
     err: function () {
+      var asking = copyPage();
+      if (asking) return asking;
       // Asked again, Plex would refuse the same tracks: the server plays the usual ones.
       var again = play.error === 'track_unavailable' ? 'Play with my usual tracks' : 'Try again';
       var acts = FOR_GOOD[play.error] ? [['Back', 's']] : [[again, 'r'], ['Back', 's']];
-      return page(middle('This can&rsquo;t play here', askNote || WHY[play.error] || WHY.tv, acts));
+      var why = WHY[play.error];
+      // Back comes first: the button that deletes is never the one pressed by the way.
+      if (copyOffered()) {
+        acts = [['Back', 's'], ['Get another copy', 'g']];
+        why = 'Its Dolby Vision picture can’t play on this TV, and Plex can’t convert it.<br>Get another copy deletes this copy and downloads one without Dolby Vision.';
+      }
+      return page(middle('This can&rsquo;t play here', askNote || why || WHY.tv, acts));
     },
   };
   var FOCUS = { play: 1, pause: 1 };
@@ -1832,13 +1964,16 @@
       var state = play.state;
       // A film on screen as mediaman went away waits over its own picture, as does a wait under way.
       if (away && shown !== 'buf' && !pickingUp && !(loaded && ready && !broken && overAt === null)) return 'lost';
-      if (asked === play.play_id) return 'soon';
+      // A film started again as it waited goes on waiting.
+      if (asked === play.play_id) return shown === 'buf' ? 'buf' : 'soon';
       if (state === 'failed') return 'err';
       if (state === 'upnext') return 'next';
       if (state === 'still' || state === 'ended') return state;
       if (broken || overAt !== null) return 'soon';
       // A film taken up again, after a wait or a restart, goes on waiting rather than starting over.
-      if (!loaded || !ready) return (reloadDue && faltering()) || pickingUp || shown === 'buf' ? 'buf' : 'load';
+      // As does one that played and whose stream stopped coming, loaded again.
+      var lost = breaks && netBroke && begunOf === play.play_id;
+      if (!loaded || !ready) return (reloadDue && faltering()) || pickingUp || shown === 'buf' || lost ? 'buf' : 'load';
       if (!wanted) return 'pause';
       // A stream given up on and loaded again goes on with the wait already shown.
       if (stalled && (faltering() || shown === 'buf')) return 'buf';
@@ -1911,6 +2046,7 @@
   var waitFrom = 0, waitLong = false, waitTimer = null, pillSaid = '';
   function waitWords() {
     if (pickingUp && !away) return resumingFrom ? ['mediaman restarted', 'Picking up ' + esc(endedWith.title) + ' where you were.'] : ['Picking up ' + esc(endedWith.title) + ' where you were.', ''];
+    if (waitWhy && !away) return [waitWhy, 'Your place is kept. Trying again by itself.'];
     if (!away) return ['Waiting for the network', ''];
     return ['Waiting for the network', offline() ? 'Trying again by itself.' : 'mediaman isn&rsquo;t answering yet. Trying again by itself.'];
   }
@@ -2127,6 +2263,9 @@
     else if (what === 'p') { if (wanted) hold(); else go(); tell(); }
     else if (what === 'b' || what === 'f') seekAsked(position() + (what === 'b' ? -1 : 1) * stride(what), true);
     else if (what === 't') openTracks();
+    else if (what === 'g') { if (copyOffered()) askForCopy(); }
+    else if (what === 'gy') { if (copyOffered()) sendForCopy({}); }
+    else if (what === 'gc') copyStep('said');
     show();
   }
 
@@ -2165,6 +2304,8 @@
     if (shown === 'unpair' || (token && (shown === 'code' || shown === 'press' || shown === 'slow'))) { act('i'); return true; }
     if (shown === 'next') { act('c'); return true; }
     if (shown === 'credits') { act('w'); return true; }
+    if (shown === 'err' && copyNow() && copyNow().step === 'ask') { act('gc'); return true; }
+    if (shown === 'err' && copyNow() && copyNow().step === 'asking') copyNow().left = true;
     if (shown === 'err' || shown === 'ended') { act('s'); return true; }
     if (shown === 'buf' && mayLetGo()) { act('x'); return true; }
     return shown === 'pause' || shown === 'buf' || shown === 'load' || shown === 'soon' || shown === 'still';

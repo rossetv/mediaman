@@ -69,10 +69,17 @@ def test_a_refused_change_answered_after_the_panel_went_is_said_all_the_same() -
 
 def test_the_panel_says_a_change_to_someone_elses_play_is_for_this_play_only() -> None:
     out = _run("whose")
-    assert out["other"] == "For this play only. tobias’ choices stay as they are."
-    assert out["own"] == "maren’s choice, kept for Glass Orchard."
+    assert out["other"] == (
+        "Audio and subtitles for this play only; tobias’ stay as they are."
+        " Quality, kept as maren’s on this TV."
+    )
+    assert out["own"] == (
+        "maren’s audio and subtitles, kept for Glass Orchard. Quality, kept as maren’s on this TV."
+    )
     # An episode's choice is kept for the whole show; the name is written as everywhere on the TV.
-    assert out["episode"] == "maren’s choice, kept for every episode of Glass Orchard."
+    assert out["episode"].startswith(
+        "maren’s audio and subtitles, kept for every episode of Glass Orchard."
+    )
 
 
 def test_the_controls_go_while_the_panel_is_over_them() -> None:
@@ -248,7 +255,7 @@ def test_a_long_track_list_fades_where_there_is_more() -> None:
 
 
 def test_the_panel_does_not_jump_where_focus_scrolls_despite_prevent_scroll() -> None:
-    assert _run("focusScroll") == [0, 0]
+    assert _run("focusScroll") == [0, 0, 0]
 
 
 @pytest.mark.parametrize("how", ["still", "drift", "click"])
