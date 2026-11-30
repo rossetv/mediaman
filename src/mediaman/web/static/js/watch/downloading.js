@@ -111,10 +111,12 @@
     return img;
   }
 
-  /* The poster stands in where there is no wide picture. */
+  /* The poster stands in where there is no wide picture; the one beside the name is the small one,
+     where an answer from before there was one gives its own. */
   function setPicture(img, item) {
-    var poster = core.safePath(item.poster_url);
-    var art = img.classList.contains('dw__pic') ? '' : core.safePath(item.art_url);
+    var pic = img.classList.contains('dw__pic');
+    var poster = core.safePath(pic && item.small_poster_url || item.poster_url);
+    var art = pic ? '' : core.safePath(item.art_url);
     var want = art || poster;
     if (want === img.getAttribute('data-of')) return;
     img.setAttribute('data-of', want);

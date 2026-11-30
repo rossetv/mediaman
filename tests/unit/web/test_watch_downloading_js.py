@@ -81,6 +81,18 @@ def test_a_picture_from_another_site_is_not_shown_even_over_https(out) -> None:
     assert out["links"]["far"] == [[None, None], [None, None], [None, None]]
 
 
+def test_the_poster_beside_the_name_is_the_small_one_and_the_card_behind_keeps_its_own(out) -> None:
+    assert out["pictures"]["sized"] == [
+        ["dw__art", "/api/poster/1?w=360"],
+        ["dw__fill", "/api/poster/1?w=360"],
+        ["dw__pic", "/api/poster/1?w=100"],
+    ]
+
+
+def test_a_download_with_no_small_poster_has_its_poster_beside_the_name(out) -> None:
+    assert out["pictures"]["older"][2] == ["dw__pic", "/api/poster/2?w=360"]
+
+
 def test_a_card_stays_in_place_while_its_progress_moves(out) -> None:
     assert out["live"] == {"same": True, "line": "55% · 9 min left", "fill": "55"}
 
