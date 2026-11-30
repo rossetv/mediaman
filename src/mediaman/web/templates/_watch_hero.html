@@ -1,6 +1,9 @@
 {# The wide picture behind a title, and the poster that stands in for it. *art*: backdrop_url,
-   next_backdrop_url (tried when that is no wide picture) and poster_url, any of them missing. #}
+   next_backdrop_url (tried when that is no wide picture) and poster_url, any of them missing,
+   and the title and ref the stand-in for no picture at all is drawn from. #}
 {% macro pictures(art) -%}
+{# Shown while no picture stands: a gradient tinted by the title's length, with a glyph of its kind where the poster would be. #}
+<span class="watch-banner__blank" data-tint="{{ (art.title or '')|length % 6 }}"{% if (art.ref or '').startswith(("show-", "tmdb-tv-")) %} data-tv{% endif %} aria-hidden="true"></span>
 {% if art.backdrop_url %}<img class="watch-banner__bg watch-banner__bg--art" src="{{ art.backdrop_url }}" alt="" fetchpriority="high" decoding="async"{% if art.next_backdrop_url %} data-next-src="{{ art.next_backdrop_url }}"{% endif %} data-wide-art data-broken-on-error>
 {# The same picture blurred and darkened, seen only as the page signs in or out: only its opacity moves, so the blur is drawn once. #}
 <img class="mm-bg-blur" src="{{ art.backdrop_url }}" alt="" decoding="async"{% if art.next_backdrop_url %} data-next-src="{{ art.next_backdrop_url }}"{% endif %} data-broken-on-error>{% endif %}

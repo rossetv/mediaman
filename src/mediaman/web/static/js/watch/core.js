@@ -353,6 +353,16 @@
     return box;
   }
 
+  /* A card's empty poster, the markup of _watch_card.html's: with no picture, or one that fails,
+     it is a gradient tinted by the title's length, with a glyph of its kind. */
+  function posterBox(item) {
+    var box = el('span', 'watch-card__poster');
+    box.setAttribute('data-tint', String(String(item.title || '').length % 6));
+    if (item.kind === 'show' || /^(show|tmdb-tv)-/.test(item.ref || '')) box.setAttribute('data-tv', '');
+    if (!safePath(item.poster_url)) box.setAttribute('data-noart', '');
+    return box;
+  }
+
   /* Give a card its mark, its thumb and its eye, the markup of _watch_card.html's tools(). */
   function addMarks(card, poster, item) {
     var mark = markOf(item);
@@ -576,6 +586,7 @@
     caption: caption,
     watchedBadge: watchedBadge,
     scores: scores,
+    posterBox: posterBox,
     addMarks: addMarks,
     addMore: addMore,
     controlIn: controlIn,
