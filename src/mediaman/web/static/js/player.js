@@ -1007,6 +1007,7 @@
     /* A message is no hand-over: the name goes at once, not by a fade over the text. */
     root.classList.remove('is-intro', 'is-intro-out');
     setLoading(false);
+    unwait();
     els.messageText.textContent = text;
     els.retry.hidden = !again || !!card;
     els.messageLine.hidden = !card;
@@ -2090,12 +2091,15 @@
     pressNote = window.UIFeedback.toast(text, { variant: 'info', duration: UNTIL_PRESSED, stay: true });
   }
   onVideo('seeked', sayPress);
-  onVideo('play', function () {
+  /* Played at last, or a card that says it cannot play: either way the press is no longer awaited. */
+  function unwait() {
+    if (!waitsForPress) return;
     waitsForPress = false;
     startBtn.hidden = true;
     if (pressNote) window.UIFeedback.dismiss(pressNote);
     pressNote = null;
-  });
+  }
+  onVideo('play', unwait);
 
   /* Try again after an error. */
   function retry() {
