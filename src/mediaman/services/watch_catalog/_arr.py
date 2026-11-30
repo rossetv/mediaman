@@ -278,10 +278,14 @@ def _build(
 ) -> None:
     """Build the view; with *held* from what that has of Radarr."""
     try:
-        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="watch-sonarr") as pool:
-            sonarr_read = pool.submit(_sonarr, sonarr_client)
+        if radarr_client is None or sonarr_client is None:
             radarr, radarr_answered = _radarr(radarr_client)
-            sonarr = sonarr_read.result()
+            sonarr = _sonarr(sonarr_client)
+        else:
+            with ThreadPoolExecutor(max_workers=1, thread_name_prefix="watch-sonarr") as pool:
+                sonarr_read = pool.submit(_sonarr, sonarr_client)
+                radarr, radarr_answered = _radarr(radarr_client)
+                sonarr = sonarr_read.result()
     except BaseException as exc:
         _failed(future, generation, exc)
         return
