@@ -19,6 +19,7 @@
   var MAX_CODES = 12;        // shown by themselves, with no key pressed
   var RESTARTED_MS = 8000;
   var LOST_AFTER = 8000;
+  var TOLD_GAP_MS = 10000;   // longer than any wait between polls: the page slept, and mediaman may have restarted
   var OVERLAY_MS = 4000;
   var STALL_MS = 1500;
   var SEEK_WAIT_MS = 600;    // a seek within what the browser holds is over long before
@@ -453,7 +454,10 @@
 
   var loop = 0, pollTimer = null, polling = false, again = false, polledAt = 0;
   var forgot = false;        // the sorts the poll was told to forget are forgotten, and not yet said
+  var toldDecodes = null;    // what mediaman was last told this TV decodes, and in which of its runs
   var lastDone = 0, active = false;
+  var plain = false;         // the poll is sent nothing this mediaman does not take
+  var heldRefused = false;   // the last poll, sent with `held`, was refused
 
   function heard() {
     heardAt = now();
@@ -477,7 +481,13 @@
   function poll() {
     if (!token || polling) return;
     var mine = loop;
-    var data = { ack: lastDone, active: active, decodes: decodes() };
+    // What it holds is not sent again while it stands.
+    var data = { ack: lastDone, active: active };
+    if (!plain) data.held = { resume: resumable && resumable.mark || '', me: keptMe ? keptMe.mark : '', play: keptPlay ? keptPlay.mark : '' };
+    // Told once, and again as it changes, or as mediaman may have restarted and forgotten it: a
+    // poll that failed, or an answer from another run.
+    var can = decodes(), canSaid = JSON.stringify(can);
+    if (forgot || canSaid + ' ' + boot !== toldDecodes || now() - polledAt > TOLD_GAP_MS) data.decodes = can;
     if (forgot) data.forgot = true;
     if (play && play.url && loaded === play.play_id) try { data.report = report(); } catch (e) { /* Nothing to report. */ }
     else if (letGo && letGo.held && letGo.report) data.report = letGo.report;
@@ -488,7 +498,18 @@
       polling = false;
       if (mine !== loop || !token) { if (token) pollSoon(1000); return; }
       if (status === 404 && got.error === 'not_found') { heard(); refused(); return; }
+      // A mediaman rolled back to before the poll took `held` refuses it: refused twice in a row,
+      // as one refusal may be for something else, it is sent no more.
+      if (status === 422 && data.held) {
+        if (heldRefused) plain = true;
+        heldRefused = true;
+        if (data.active) active = true;
+        pollSoon(0);
+        return;
+      }
+      heldRefused = false;
       if (status !== 200) {
+        toldDecodes = null;
         if (data.active) active = true;
         pollSoon(retry ? retry * 1000 : 2000);
         if (status === 429) heard(); else missed(false);
@@ -496,6 +517,9 @@
       }
       var wasAway = now() - heardAt > LOST_AFTER;
       if (data.forgot) forgot = false;
+      if (data.decodes) toldDecodes = canSaid + ' ' + got.boot;
+      // A new run of mediaman, which may pick a stream for this TV at once, is told it soon.
+      else if (toldDecodes !== canSaid + ' ' + got.boot) again = true;
       heard();
       // First, so that nothing a TV's browser throws below ends the polling.
       pollSoon(again ? 500 : got.poll_ms || 3000);
@@ -535,7 +559,30 @@
     }, RESTARTED_MS);
   }
 
+  /* The answer whole: the parts it left out, as the TV holds them, put back. One that holds
+     a part keeps it, with the mark it came with, for the next poll to say. */
+  var keptMe = null, keptPlay = null;   // {mark, text}
+  var ME = ['name', 'people', 'avatars', 'viewer'];
+  function filled(got) {
+    var marks = got.held || {}, i, name, part;
+    if ('people' in got) {
+      part = {};
+      for (i = 0; i < ME.length; i++) part[ME[i]] = got[ME[i]];
+      keptMe = marks.me ? { mark: marks.me, text: JSON.stringify(part) } : null;
+    } else if (keptMe && keptMe.mark === marks.me) {
+      part = JSON.parse(keptMe.text);
+      for (name in part) got[name] = part[name];
+    } else keptMe = null;
+    if (!got.play) return;
+    if ('rating_key' in got.play) keptPlay = marks.play ? { mark: marks.play, text: JSON.stringify(got.play) } : null;
+    else if (keptPlay && keptPlay.mark === marks.play) {
+      part = JSON.parse(keptPlay.text);
+      for (name in part) if (!(name in got.play)) got.play[name] = part[name];
+    } else keptPlay = null;
+  }
+
   function take(got, wasAway) {
+    filled(got);
     me = { name: got.name, owner: got.owner, people: got.people || [], avatars: got.avatars || {}, viewer: got.viewer || null };
     // Original was picked for this TV: the sort it names, or every sort, is tried as it is
     // again, and the next poll says it was forgotten.
@@ -555,7 +602,10 @@
     playing(got.play);
     if (lost) resume(lost, at, paused, got.boot, Boolean(was));
     else if (was && !got.play && boot !== got.boot) restarted(was);
-    if (!lost && resuming !== got.boot) keepResume(got.play && got.resume ? { ticket: got.resume, id: got.play.play_id, boot: got.boot, title: got.play.title } : null);
+    // Left out where the ticket held still stands.
+    var ticket = 'resume' in got ? got.resume : resumable && got.play && resumable.id === got.play.play_id ? resumable.ticket : null;
+    var mark = 'resume' in got ? (got.held || {}).resume || '' : resumable && resumable.mark;
+    if (!lost && resuming !== got.boot) keepResume(got.play && ticket ? { ticket: ticket, mark: mark, id: got.play.play_id, boot: got.boot, title: got.play.title } : null);
     boot = got.boot;
     obey(got.commands || []);
     show();
@@ -615,7 +665,7 @@
 
   /* ── going on after mediaman, or the TV's network, dropped out ── */
 
-  var resumable = null;      // {ticket, id, boot, title, paused}: the server's word that what plays may go on
+  var resumable = null;      // {ticket, mark, id, boot, title, paused}: the server's word that what plays may go on
   var resuming = null;       // the run of mediaman asked to go on, until it answers
   var resumingFrom = false;  // whether mediaman restarted, rather than the network dropped out
   var askAgain = null;       // the pick-up mediaman did not answer, asked again as it next answers
@@ -670,7 +720,8 @@
     // Asked again, it goes on over the same last picture.
     pickingUp = seen || (pickingUp && askAgain === kept);
     mode = 'resuming';
-    var wish = { play_id: kept.id, what: 'resume', ticket: kept.ticket, paused: Boolean(paused) };
+    // A new run of mediaman may not yet know what this TV decodes, and picks a stream now.
+    var wish = { play_id: kept.id, what: 'resume', ticket: kept.ticket, paused: Boolean(paused), decodes: decodes() };
     if (at) wish.position_s = Math.max(0, at);
     send('ask', token, wish, ASK_MS, function (status) {
       if (mode !== 'resuming') return;
@@ -950,14 +1001,17 @@
   function failedCopies() {
     return keptFailures().map(function (entry) { return entry.split('@')[0]; });
   }
+  var failedKept = null;     // as stored, read once
   function keptFailures() {
-    return (remembered(KEPT_FAILED) || '').split(' ').filter(function (entry) {
+    if (failedKept === null) failedKept = remembered(KEPT_FAILED) || '';
+    return failedKept.split(' ').filter(function (entry) {
       var at = Number(entry.split('@')[1]);
       return entry && !isNaN(at) && now() - at < FAILED_KEPT_MS;
     });
   }
   function keepFailures(kept) {
-    remember(KEPT_FAILED, kept.slice(-32).join(' '));
+    failedKept = kept.slice(-32).join(' ');
+    remember(KEPT_FAILED, failedKept);
   }
 
   /* An original whose picture this browser cannot decode plays converted, once, from where it
@@ -2958,6 +3012,7 @@
     moved: travelled,                // (mousemove event) whether the pointer itself went somewhere
     esc: esc,                        // text made safe for markup
     initials: initials,              // (name, most): what stands for a face with no picture
+    splash: BOOT,                    // the markup of the page's own splash
     // Poll now; or 'pair' and 'unpair', as the idle screen's own buttons do.
     tell: function (what) {
       if (what === 'pair') act('n');

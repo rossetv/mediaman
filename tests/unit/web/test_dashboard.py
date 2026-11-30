@@ -235,6 +235,32 @@ class TestApiDashboardDeleted:
 
         assert items[0]["poster_url"] == "/api/poster/99?w=100"
 
+    def test_a_deleted_item_says_whether_it_was_a_film_or_part_of_a_show(
+        self, app_factory, authed_client, conn
+    ):
+        client = authed_client(app_factory(dashboard_router, conn=conn), conn)
+        for media_id, media_type in (("m1", "movie"), ("s1", "tv_season"), ("a1", "anime_season")):
+            insert_media_item(conn, id=media_id, title=media_id, media_type=media_type)
+            _insert_audit_deleted(conn, media_id)
+
+        items = client.get("/api/dashboard/deleted").json()["items"]
+
+        assert {item["title"]: item["kind"] for item in items} == {
+            "m1": "movie",
+            "s1": "show",
+            "a1": "show",
+        }
+
+    def test_a_deleted_season_stays_a_show_after_its_library_row_is_gone(
+        self, app_factory, authed_client, conn
+    ):
+        client = authed_client(app_factory(dashboard_router, conn=conn), conn)
+        _insert_deleted_with_identity(conn, "gone", title="Ember Coast", media_type="tv_season")
+
+        item = client.get("/api/dashboard/deleted").json()["items"][0]
+
+        assert (item["kind"], item["media_type"]) == ("show", "tv_season")
+
 
 class TestApiDashboardReclaimedChart:
     def test_chart_requires_auth(self, app_factory, conn):

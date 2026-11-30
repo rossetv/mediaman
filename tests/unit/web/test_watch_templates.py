@@ -302,7 +302,7 @@ def test_banner_poster_waits_for_the_backdrop_and_every_picture_may_fail() -> No
 
     assert [re.search(r'src="([^"]*)"', i).group(1) for i in images] == [
         "/api/poster/1?kind=art",
-        "/api/poster/1",
+        "/api/poster/1?w=200",
         "/api/poster/1",
     ]
     assert ['loading="lazy"' in i for i in images] == [False, True, True]
@@ -1020,3 +1020,49 @@ def test_a_long_library_row_draws_its_first_page_and_where_to_go_on() -> None:
 
     whole = _Tree(_watch(rows=[{**row, "next": None}]))
     assert len(whole.having("data-mark")) == 5 and not whole.having("data-row-next")
+
+
+def test_a_card_with_no_poster_asks_for_no_picture_and_is_tinted_by_its_title_and_kind() -> None:
+    items = [
+        _card(title="Har Har Gange", poster_url=None),
+        _card(kind="show", title="Harry", poster_url=None, href="/watch/show/15722"),
+        _card(title="Brightwater"),
+    ]
+    html = _watch(rows=[{"title": "Trending", "items": items}])
+    posters = re.findall(r'<span class="watch-card__poster"([^>]*)>\s*(<img)?', html)
+
+    assert posters == [
+        (' data-tint="1" data-noart', ""),
+        (' data-tint="1" data-tv data-noart', ""),
+        (' data-tint="2"', "<img"),
+    ]
+
+
+def test_a_banner_with_no_picture_draws_its_stand_in_tinted_by_its_title_and_kind() -> None:
+    banner = {
+        "title": "Harimogu Harry",
+        "ref": "show-26963",
+        "line": "TV",
+        "progress_pct": None,
+        "primary": {"label": "Play", "href": "/watch/play/1"},
+        "episodes_href": None,
+    }
+    html = _watch(banner=banner)
+
+    assert '<span class="watch-banner__blank" data-tint="3" data-tv aria-hidden="true">' in html
+    assert '<img class="watch-banner__' not in html
+
+
+def test_a_season_or_episode_card_stands_in_with_the_tv_glyph_and_a_film_with_the_film_one() -> (
+    None
+):
+    items = [
+        _card(kind="season", poster_url=None),
+        _card(kind="episode", poster_url=None, href=None),
+        _card(kind=None, media_type="tv_season", poster_url=None, href=None),
+        _card(poster_url=None),
+    ]
+    html = _watch(rows=[{"title": "Trending", "items": items}])
+    posters = re.findall(r'<span class="watch-card__poster"([^>]*)>', html)
+
+    assert ["data-tv" in p for p in posters] == [True, True, True, False]

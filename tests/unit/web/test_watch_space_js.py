@@ -738,6 +738,9 @@ class TestScan:
 
 
 class TestDeleted:
+    def test_a_deleted_show_with_no_poster_stands_in_with_its_tint_and_kind(self):
+        assert _run("deleted")["standIns"] == [[True, False, False], [True, True, True]]
+
     def test_a_row_is_downloaded_again_with_the_ids_stored_for_it(self):
         out = _run("deleted")
         payload = {"title": 'He said "Hi" & <b>', "tvdb_id": 371980, "season_number": 2}

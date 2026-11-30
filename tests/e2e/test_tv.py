@@ -97,7 +97,6 @@ def test_first_home_is_drawn_with_few_requests_and_bytes(tv):
     assert tv.failed == [] and pictures
 
 
-@pytest.mark.xfail(strict=True, reason="the TV is sent Plex's original posters")
 def test_no_picture_is_wider_than_the_size_drawn(tv):
     _home(tv)
     pictures = tv.page.evaluate(
@@ -107,7 +106,9 @@ def test_no_picture_is_wider_than_the_size_drawn(tv):
     too_big = [
         p
         for p in pictures
-        if p["natural"] > next((w for w in WIDTHS if w >= p["drawn"]), WIDTHS[-1])
+        # A drawing (SVG) is sharp at any size, whatever width it says it has.
+        if not urlsplit(p["src"]).path.endswith(".svg")
+        and p["natural"] > next((w for w in WIDTHS if w >= p["drawn"]), WIDTHS[-1])
     ]
     assert pictures and too_big == []
 

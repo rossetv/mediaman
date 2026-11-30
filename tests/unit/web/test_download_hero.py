@@ -8,6 +8,7 @@ from pathlib import Path
 import jinja2
 
 from mediaman.crypto import sign_tmdb_image_url
+from tests.unit.web._css import px, style
 
 WEB = Path(__file__).resolve().parents[3] / "src/mediaman/web"
 _ENV = jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
@@ -82,8 +83,26 @@ def test_a_hero_with_no_picture_keeps_no_room_for_one_on_a_phone() -> None:
     phone = re.search(r"@media \(max-width: 699\.98px\) \{(.*?)\n\}", _css("_share.css"), re.S)
 
     assert phone and re.search(
-        r"\.share-hero:not\(:has\(> img:not\(\[data-broken\]\)\)\) \{ --top: 104px", phone[1]
+        r"\.share-hero:not\(:has\(> img:not\(\[data-broken\]\)\)\) \{ --top: 176px", phone[1]
     )
+
+
+def test_a_hero_with_no_picture_shows_its_glyph_above_the_title_on_a_phone() -> None:
+    glyph = style(
+        ".share-page .share-hero > .watch-banner__blank::before",
+        "_share.css",
+        "(max-width: 699.98px)",
+    )
+    # The banner's own rule drops the glyph under 600 wide; this one, more specific, keeps it.
+    assert glyph["content"] == '""'
+    assert glyph["left"] == "50%"
+    # In the room --top keeps above the title, below the bar.
+    assert px(glyph["top"]) >= 64
+    assert px(glyph["top"]) + px(glyph["width"]) <= 176
+    tint = style(
+        ".share-page .share-hero > .watch-banner__blank", "_share.css", "(max-width: 699.98px)"
+    )
+    assert "var(--tint)" in tint["background"]
 
 
 def test_the_backdrop_waits_to_be_known_for_a_wide_picture_before_it_shows() -> None:
@@ -160,3 +179,21 @@ def test_a_phone_held_sideways_gives_the_buttons_the_width_of_the_text_and_the_p
     assert sideways
     # A near-square window is a phone held upright, as on the sign-in page and Watch.
     assert all("min-aspect-ratio: 4 / 3" in query for query in sideways), sideways
+
+
+def _share_pictures(*args: object) -> str:
+    return _ENV.get_template("_share.html").module.pictures(*args)  # type: ignore[attr-defined]
+
+
+def test_a_share_hero_with_no_art_draws_the_tinted_stand_in_of_its_kind() -> None:
+    assert (
+        '<span class="watch-banner__blank" data-tint="5" data-tv aria-hidden="true"></span>'
+        in _share_pictures(None, None, "Ember Coast", "show")
+    )
+    film = _share_pictures(None, None, "Ember Coast", "movie")
+    assert 'data-tint="5" aria-hidden' in film
+
+
+def test_a_late_picture_in_the_ask_pane_is_not_hidden_while_it_fades_in() -> None:
+    css = _css("_watch_ask.css")
+    assert '.ask__because-pic > img[data-broken=""] { display: none; }' in css

@@ -584,9 +584,9 @@
   /* "Because you like" the title a question names, with its poster. */
   function because(like) {
     var node = el('span', 'ask__because');
-    var pic = node.appendChild(el('span', 'ask__because-pic'));
-    pic.setAttribute('aria-hidden', 'true');
     var src = safePath(like.poster_url);
+    var pic = node.appendChild(core.standIn(el('span', 'ask__because-pic'), like, src));
+    pic.setAttribute('aria-hidden', 'true');
     if (src) {
       var img = pic.appendChild(el('img'));
       img.src = src;

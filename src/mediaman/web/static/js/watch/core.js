@@ -353,6 +353,38 @@
     return box;
   }
 
+  /* Which of six tints a title's stand-in takes, the same as _watch_card.html's tint(): a hash of
+     its letters, so it keeps one tint wherever it is drawn. */
+  var TINT_LETTERS = ' 0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  function tint(title) {
+    var h = 0;
+    Array.from(String(title || '')).forEach(function (c) { h = (h * 31 + TINT_LETTERS.indexOf(c) + 2) % 9973; });
+    return String(h % 6);
+  }
+
+  /* Whether a title is a show, by its kind, its ref or its library media type: the same
+     rule as _watch_card.html's tv_mark(). */
+  function isTv(item) {
+    return /^(show|season|episode)$/.test(item.kind || '') || /^(show|tmdb-tv)-/.test(item.ref || '') ||
+      /^(tv|show|series|season|tv_season|anime_season)$/.test(item.media_type || '');
+  }
+
+  /* Readies *box* to stand in for *item*'s picture: with none (*src* empty), or once it fails
+     (broken-poster.js), it is a gradient in the title's tint with a glyph of its kind. */
+  function standIn(box, item, src) {
+    box.setAttribute('data-tint', tint(item.title));
+    if (isTv(item)) box.setAttribute('data-tv', '');
+    else box.removeAttribute('data-tv');
+    if (src) box.removeAttribute('data-noart');
+    else box.setAttribute('data-noart', '');
+    return box;
+  }
+
+  /* A card's empty poster, the markup of _watch_card.html's. */
+  function posterBox(item) {
+    return standIn(el('span', 'watch-card__poster'), item, safePath(item.poster_url));
+  }
+
   /* Give a card its mark, its thumb and its eye, the markup of _watch_card.html's tools(). */
   function addMarks(card, poster, item) {
     var mark = markOf(item);
@@ -576,6 +608,10 @@
     caption: caption,
     watchedBadge: watchedBadge,
     scores: scores,
+    posterBox: posterBox,
+    standIn: standIn,
+    isTv: isTv,
+    tint: tint,
     addMarks: addMarks,
     addMore: addMore,
     controlIn: controlIn,

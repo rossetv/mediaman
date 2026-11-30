@@ -1391,7 +1391,8 @@
 
   function ownPicture(ref) {
     var key = /^(?:movie|show)-([0-9]+)$/.exec(ref || '');
-    return key && '/api/poster/' + key[1] + '?kind=art';
+    // The width the banner's srcset picks, so the picture it already holds is the one reused.
+    return key && '/api/poster/' + key[1] + '?kind=art&w=' + (window.innerWidth * (window.devicePixelRatio || 1) > 1280 ? 1920 : 1280);
   }
 
   /* Wide pictures to try in turn. For a title in the library the first is the
@@ -1430,7 +1431,11 @@
     var wide = widePictures(d);
     var last = safePath(d.poster_url);
     var wanted = wide.concat(last || '').join(' ');
-    if (wanted === pictures) return;
+    if (wanted === pictures) {
+      // None at all: nothing will come to take the skeleton's place.
+      if (!wanted) hide(heroSkel, true);
+      return;
+    }
     // The one on show is still the first of them.
     if (!trying && !art.hidden && art.getAttribute('src') === wide[0]) {
       pictures = wanted;
@@ -1480,6 +1485,10 @@
     var name = d.title || cur.title;
     titleEl.textContent = name;
     titleEl.classList.toggle('ttl__title--long', name.length > 40);
+    // With no picture, the hero stands in as the title's cards do.
+    hero.setAttribute('data-tint', core.tint(name));
+    if (core.isTv(d)) hero.setAttribute('data-tv', '');
+    else hero.removeAttribute('data-tv');
     taglineEl.textContent = d.tagline || '';
     metaEl.textContent = '';
     metaParts(d).forEach(function (p) { metaEl.appendChild(el('span', '', p)); });
