@@ -5795,28 +5795,58 @@ scenarios.copies = async (name, arg, more) => ({
     const sk = t.node('sk');
     return { asked, shown: sk.className === 'sk on', text: sk.innerHTML.replace(/<[^>]+>/g, '') };
   },
-  // After the converted play that replaced a failed original, a later play of the same title
-  // (an audio change, a resume) comes converted too, as one the TV cannot play.
-  async fellBackLater() {
-    const t = await copied({ copied: 'hevc-mp4', quality: 'original' });
-    t.video.fire('loadedmetadata');
-    t.video.error = { code: 3 };
-    t.video.fire('error');
-    await t.step(1500);
-    t.video.error = null;
-    const converted = { state: 'loading', copied: null, quality: 'original', original_why: 'browser_cannot_play', original_failed: 'hevc-mp4', played_quality: '1080p-8000' };
+  // After the converted play that took the place of an original that failed here (`copy`), or
+  // that the server failed to start (`start`), a later play of the same title (an audio change, a
+  // resume) comes converted too, with the server's answer as before.
+  async fellBackLater(how) {
+    const start = how === 'start';
+    const t = await copied(start ? { copied: null, quality: 'original', original_why: 'start_failed', played_quality: '1080p-8000' } : { copied: 'hevc-mp4', quality: 'original' });
+    if (!start) {
+      t.video.fire('loadedmetadata');
+      t.video.error = { code: 3 };
+      t.video.fire('error');
+      await t.step(1500);
+      t.video.error = null;
+    }
+    const converted = start
+      ? { state: 'loading', copied: null, quality: 'original', original_why: 'start_failed', played_quality: '1080p-8000' }
+      : { state: 'loading', copied: null, quality: 'original', original_why: 'browser_cannot_play', original_failed: 'hevc-mp4', played_quality: '1080p-8000' };
     const plays = async (id) => {
-      t.now = film(Object.assign({ play_id: id }, converted));
+      if (id) t.now = film(Object.assign({ play_id: id }, converted));
       await t.step(3000);
       t.video.fire('loadedmetadata');
       t.video.fire('playing');
       await t.step(1500);
       return t.node('sk').className === 'sk on';
     };
-    const first = await plays('p2');
+    const first = await plays(start ? null : 'p2');
     await t.step(30000);
     const gone = t.node('sk').className !== 'sk on';
     return { first, gone, later: await plays('p3') };
+  },
+  // The converted play that answers an original's failure errors before it starts, and the play
+  // asked for in its place is the one that plays.
+  async fellBackRetried() {
+    const t = await copied({ copied: 'hevc-mp4', quality: 'original' });
+    t.video.fire('loadedmetadata');
+    t.video.error = { code: 3 };
+    t.video.fire('error');
+    await t.step(1500);
+    const converted = { state: 'loading', copied: null, quality: 'original', original_why: 'browser_cannot_play', original_failed: 'hevc-mp4', played_quality: '1080p-8000' };
+    t.video.stuck = true;
+    t.now = film(Object.assign({ play_id: 'p2' }, converted));
+    await t.step(3000);
+    t.video.fire('error');
+    await t.step(1500);
+    t.video.error = null;
+    t.now = film(Object.assign({ play_id: 'p3' }, converted));
+    await t.step(3000);
+    t.video.stuck = false;
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(1500);
+    const sk = t.node('sk');
+    return { shown: sk.className === 'sk on', text: sk.innerHTML.replace(/<[^>]+>/g, '') };
   },
   // A converted play that errors is loaded again, as before.
   async convertedError() {

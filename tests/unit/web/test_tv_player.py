@@ -547,8 +547,14 @@ def test_an_original_that_fails_here_says_so_on_the_converted_play_that_replaces
     assert out["shown"] and out["text"].endswith("Original didn’t play on this TV — playing 1080p")
 
 
-def test_a_later_play_of_a_title_whose_original_failed_does_not_say_so_again() -> None:
-    assert _copies("fellBackLater") == {"first": True, "gone": True, "later": False}
+@pytest.mark.parametrize("how", ["copy", "start"])
+def test_a_later_play_of_a_title_whose_original_failed_does_not_say_so_again(how) -> None:
+    assert _copies("fellBackLater", how) == {"first": True, "gone": True, "later": False}
+
+
+def test_an_original_that_failed_here_is_said_on_the_play_that_runs_after_a_retry() -> None:
+    out = _copies("fellBackRetried")
+    assert out["shown"] and out["text"].endswith("Original didn’t play on this TV — playing 1080p")
 
 
 def test_the_notice_names_the_quality_the_server_converted_to_over_the_picture_width() -> None:
