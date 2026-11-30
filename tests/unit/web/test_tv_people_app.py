@@ -50,6 +50,14 @@ def test_with_one_person_and_nobody_chosen_the_tv_picks_them_before_it_asks_for_
     assert out["asks"] == ["viewer", "app/home"]
 
 
+def test_one_person_is_picked_before_home_where_the_first_poll_came_before_the_page_loaded() -> (
+    None
+):
+    out = _run("oneLate")
+    assert out["asks"] == ["viewer", "app/home"]
+    assert (out["top"], out["chose"], out["errors"]) == ("home", {"user_id": 1}, [])
+
+
 def test_a_tv_that_went_straight_to_home_asks_for_home_alongside_its_first_poll() -> None:
     out = _run("early", "hinted")
     assert out["before"] == ["poll", "app/home"]

@@ -231,16 +231,18 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     // The TV goes to standby, or comes back from it.
     hide(hidden) { document.hidden = hidden; (document.on.visibilitychange || []).forEach((fn) => fn({})); },
     ov: () => (document.getElementById('ov') || {}).className,
-    run() {
+    // `late`: the page's DOMContentLoaded waits for parsed(), as on a TV whose first poll is in before it.
+    run({ late = false } = {}) {
       const context = vm.createContext(ctx);
       vm.runInContext(SOURCE, context);
       if (app) {
         APP_FILES.filter((f) => f !== app.omit).forEach((f) => vm.runInContext(fs.readFileSync(path.join(WEB, f), 'utf8'), context, { filename: f }));
         if (app.script) vm.runInContext(app.script, context);
-        (document.on.DOMContentLoaded || []).forEach((fn) => fn({}));
+        if (!late) this.parsed();
       }
       return this;
     },
+    parsed() { (document.on.DOMContentLoaded || []).forEach((fn) => fn({})); },
     appDoc, hist, errors, win: ctx, press, fireWin,
     // A pointer's move over a node, at x, y.
     hover(node, x, y = 0) {
@@ -3681,6 +3683,15 @@ const PEOPLE = {
     await t.step(50);
     const asks = t.sent.map((c) => c.path).filter((p) => p === 'viewer' || p === 'app/home');
     return { top: t.top(), log: t.log(), chose: (t.last('viewer') || {}).body || null, focused: t.focused(), asks };
+  },
+  // One person, nobody chosen, and the first poll in before the page has loaded: picked before Home.
+  async oneLate() {
+    const t = peopleApp({ who: [AMY], viewer: null }).run({ late: true });
+    await t.step(50);
+    t.parsed();
+    await t.step(50);
+    const asks = t.sent.map((c) => c.path).filter((p) => p === 'viewer' || p === 'app/home');
+    return { top: t.top(), chose: (t.last('viewer') || {}).body || null, asks, errors: t.errors };
   },
   // A TV that went straight to Home last time asks for Home as it first polls, and once.
   async early(hinted) {
