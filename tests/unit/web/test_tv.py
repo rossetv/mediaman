@@ -2556,6 +2556,64 @@ def test_reduce_loud_sounds_of_one_person_leaves_anothers_play_on_a_shared_tv(tv
     assert (play["play_id"], play["loud"]) == (was["play_id"], "off")
 
 
+def test_one_of_a_tvs_people_turns_reduce_loud_sounds_on_for_the_others_play_where_it_was(
+    tv, shared, amy, bob, conn
+):
+    _play(amy, shared)
+    was = tv.poll("paused", 900)["play"]["play_id"]
+    resp = _command(bob, shared, "loud", reduce_loud=True, play_id=was)
+    assert resp.status_code == 200, resp.text
+    assert (track_choices.reduces_loud(conn, "amy"), track_choices.reduces_loud(conn, "bob")) == (
+        True,
+        False,
+    )
+    play = tv.poll()["play"]
+    assert (play["play_id"] != was, play["start_s"], play["paused"]) == (True, 900, True)
+    assert (play["by"], play["loud"]) == ("amy", "unavailable")
+    assert _tv_of(bob, shared)["play"]["started_by"] == "amy"
+
+
+def test_somebody_not_paired_with_the_tv_changes_no_reduce_loud_sounds_there(
+    tv, home, amy, person, conn
+):
+    _play(amy, home)
+    was = tv.poll("playing", 900)["play"]["play_id"]
+    stranger = person("carol", "admin")
+    resp = _command(stranger, home, "loud", reduce_loud=True, play_id=was)
+    assert resp.status_code == 404
+    assert track_choices.reduces_loud(conn, "amy") is False
+    assert tv.poll()["play"]["play_id"] == was
+
+
+def test_reduce_loud_sounds_named_for_a_play_no_longer_on_the_tv_changes_nobodys(
+    tv, shared, amy, bob, conn
+):
+    _play(amy, shared)
+    first = tv.poll("playing", 900)["play"]["play_id"]
+    _play(bob, shared, "102", confirm=True)
+    now = tv.poll("playing", 10)["play"]["play_id"]
+    resp = _command(bob, shared, "loud", reduce_loud=True, play_id=first)
+    assert (resp.status_code, resp.json()["error"]) == (409, "stale")
+    assert (track_choices.reduces_loud(conn, "amy"), track_choices.reduces_loud(conn, "bob")) == (
+        False,
+        False,
+    )
+    assert tv.poll()["play"]["play_id"] == now
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"reduce_loud": True}, {"play_id": "p"}, {"reduce_loud": "yes", "play_id": "p"}],
+)
+def test_reduce_loud_sounds_from_a_remote_needs_the_play_and_a_true_or_false(
+    tv, shared, amy, bob, conn, body
+):
+    _play(amy, shared)
+    tv.poll("playing", 900)
+    assert _command(bob, shared, "loud", **body).status_code == 422
+    assert track_choices.reduces_loud(conn, "amy") is False
+
+
 def test_a_tv_started_again_after_a_restart_reduces_loud_sounds_as_its_person_asks(
     tv, home, amy, conn, monkeypatch, plex, clock
 ):
