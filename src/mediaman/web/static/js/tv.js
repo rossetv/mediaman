@@ -13,7 +13,8 @@
   var KEPT_PLACE = 'mm-tv-place';
   var KEPT_RESUME = 'mm-tv-resume';
   var KEPT_VERSION = 'mm-tv-version';  // of the scripts this page last loaded itself anew for
-  var KEPT_COUNTS = 'mm-tv-counts';    // set once this TV's count of decoded sound has been seen to rise on a surround play
+  var KEPT_COUNTS = 'mm-tv-counts2';   // set once this TV's count of decoded sound has been seen to rise on a play sent as Dolby
+  var KEPT_COUNTS_OLD = 'mm-tv-counts'; // set as well by surround sound sent as AAC, which proves nothing of Dolby
   var KEPT_FAILED = 'mm-tv-failed';    // the sorts of original video that did not play here, as "sort@ms"
   var FAILED_KEPT_MS = 7 * 24 * 3600 * 1000;  // a TV's browser is updated, and may play it then
   var MAX_CODES = 12;        // shown by themselves, with no key pressed
@@ -453,6 +454,7 @@
   /* ── the poll ── */
 
   var loop = 0, pollTimer = null, polling = false, again = false, polledAt = 0;
+  var pollsSent = 0;         // one poll at a time: the answer taken in is to the poll sent last
   var forgot = false;        // the sorts the poll was told to forget are forgotten, and not yet said
   var toldDecodes = null;    // what mediaman was last told this TV decodes, and in which of its runs
   var lastDone = 0, active = false;
@@ -494,6 +496,7 @@
     active = false;
     polling = true;
     polledAt = now();
+    pollsSent += 1;
     send('poll', token, data, 10000, function (status, got, retry) {
       polling = false;
       if (mine !== loop || !token) { if (token) pollSoon(1000); return; }
@@ -1005,7 +1008,14 @@
   }
   var failedKept = null;     // as stored, read once
   function keptFailures() {
-    if (failedKept === null) failedKept = remembered(KEPT_FAILED) || '';
+    if (failedKept === null) {
+      failedKept = remembered(KEPT_FAILED) || '';
+      // The old proof was all that let a TV keep its sound as stereo: what it kept goes with it.
+      if (remembered(KEPT_COUNTS_OLD)) {
+        remember(KEPT_COUNTS_OLD, null);
+        keepFailures(failedKept.split(' ').filter(function (entry) { return entry && entry.split('@')[0] !== SURROUND; }));
+      }
+    }
     return failedKept.split(' ').filter(function (entry) {
       var at = Number(entry.split('@')[1]);
       return entry && !isNaN(at) && now() - at < FAILED_KEPT_MS;
@@ -2980,12 +2990,12 @@
   /* ── what the TV app's own files (static/js/tv/) are told, and may ask ── */
 
   var heed = { poll: [], start: [], end: [], mode: [], hold: [], reload: [] };
-  var lastPoll = null, polls = 0;
+  var lastPoll = null, lastPollNo = 0, polls = 0;
   function hook(kind, what) {
-    if (kind === 'poll') { lastPoll = what; polls += 1; }
+    if (kind === 'poll') { lastPoll = what; lastPollNo = pollsSent; polls += 1; }
     for (var i = 0; i < heed[kind].length; i++) {
       // What another file throws never stops this page: it goes on as the remote-only screens.
-      try { heed[kind][i](what); } catch (e) { /* That file alone is broken. */ }
+      try { if (kind === 'poll') heed[kind][i](what, pollsSent); else heed[kind][i](what); } catch (e) { /* That file alone is broken. */ }
     }
   }
   function listen(kind) { return function (fn) { heed[kind].push(fn); }; }
@@ -2995,7 +3005,7 @@
     heed.poll.push(fn);
     var seen = polls;
     if (lastPoll) setTimeout(function () {
-      if (polls === seen) try { fn(lastPoll); } catch (e) { /* That file alone is broken. */ }
+      if (polls === seen) try { fn(lastPoll, lastPollNo); } catch (e) { /* That file alone is broken. */ }
     }, 0);
   }
   /* Whether a file of the app holds the page from loading itself anew. */
@@ -3008,7 +3018,8 @@
 
   window.MMTv = { qr: qr };
   window.MMTV = {
-    onPoll: onPoll,                  // fn(answer), after the page has taken in each poll
+    onPoll: onPoll,                  // fn(answer, n), after the page has taken in each poll, the nth sent
+    pollsSent: function () { return pollsSent; },
     onPlayStart: listen('start'),    // fn(play), as a new play comes
     onPlayEnd: listen('end'),        // fn(play), as the play goes and nothing plays
     onMode: listen('mode'),          // fn(name), as the page shows another of its screens
