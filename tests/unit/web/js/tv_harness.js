@@ -2940,13 +2940,14 @@ const scenarios = {
   },
   // An original that waits on the network until its stream fails, as Plex stops answering: the
   // browser pauses it and says its format failed (4), and each stream loaded again fails too.
-  // `how` is what the server answers as it is asked to start it again; 'plain' a converted film.
+  // `how` is what the server answers as it is asked to start it again; 'plain' a converted film;
+  // 'down', Plex out of reach for a while, the play left as it was.
   async waitFails(how) {
     const t = tv({ kept: 'old', can: HEVC_TV });
     t.answers.poll = () => ready({ play: t.now });
     const copied = how === 'plain' ? null : 'hevc-mp4';
     t.now = film({ copied });
-    t.answers.ask = how === 'unreachable' ? [502, { ok: false, error: 'unreachable' }] : { ok: true };
+    t.answers.ask = how === 'unreachable' || how === 'down' ? [502, { ok: false, error: 'unreachable' }] : { ok: true };
     t.run();
     await t.step(50);
     t.video.fire('loadedmetadata');
@@ -2966,6 +2967,19 @@ const scenarios = {
     }
     const waiting = t.says();
     const asked = asks(t);
+    const reports = () => t.paths('poll').map((c) => c.body.report && c.body.report.state).filter(Boolean);
+    if (how === 'down') {
+      await t.step(2500);
+      const down = t.says();
+      await t.step(45000);
+      const again = asks(t).length;
+      t.answers.ask = { ok: true };
+      await t.step(45000);
+      const back = asks(t).length;
+      t.now = film({ play_id: 'p2', copied, start_s: 100.6 });
+      await t.step(2500);
+      return { down, again, back, says: t.says(), reports: reports(), src: t.video.attrs.src || null };
+    }
     if (how === 'unreachable') t.now = film({ copied, state: 'failed', error: 'unreachable', url: null });
     else {
       t.now = film({ play_id: 'p2', copied, start_s: t.last('poll').body.report.position_s });
