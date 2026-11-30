@@ -14,8 +14,8 @@ from tests.helpers.node_batch import run_node
 HARNESS = Path(__file__).parent / "js" / "tv_title_name_harness.js"
 
 
-def _name(title: str) -> dict[str, str]:
-    result = run_node(HARNESS, title, node_args=("--expose-internals",), timeout=60)
+def _name(title: str, *more: str) -> dict:
+    result = run_node(HARNESS, title, *more, node_args=("--expose-internals",), timeout=60)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
 
@@ -33,3 +33,8 @@ def test_a_name_that_would_wrap_at_the_big_size_is_drawn_smaller(title: str, sma
     name = _name(title)
     assert name["name"] == title
     assert ("is-long" in name["className"].split()) is small
+
+
+def test_a_short_name_of_wide_letters_that_wraps_at_the_big_size_is_drawn_smaller() -> None:
+    name = _name("劇場版 呪術廻戦 0 東京都立呪術高等専門学校", "wraps")
+    assert "is-long" in name["className"].split()

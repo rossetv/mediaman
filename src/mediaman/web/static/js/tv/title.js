@@ -18,6 +18,7 @@
   var VIEW_TOP = 150;         // under the top bar
   var VIEW_BOTTOM = 1026;     // above the overscan margin
   var EDGE = 1728;            // a row's width inside the 96 px margins
+  var BIG_LINE = 120;         // taller than one line of an 84 px name (94 px), short of two (181)
   var BUSY_MS = 8000;         // a play asked for holds its buttons this long, while the player comes
   var KEEP_DAYS = [7, 30, 90];
   var NO_VIEWER = { viewer_gone: 1, no_viewer: 1 };
@@ -315,7 +316,9 @@
     head.appendChild(node('div', 'tvt-kick', d.in_library ? kick : kick + ' · Not in your library'));
     var name = String(d.title || s.args.title || '');
     // Past about 24 letters a name wraps at 84 px, and two lines of it with a note push the cast row low.
-    head.appendChild(node('h1', name.length > 24 ? 'tvt-name is-long' : 'tvt-name', name));
+    var big = name.length <= 24, named = head.appendChild(node('h1', big ? 'tvt-name' : 'tvt-name is-long', name));
+    // Wide letters wrap sooner; read before the first paint, so the name never shows at the big size.
+    if (big && (named.offsetHeight || 0) > BIG_LINE) named.className = 'tvt-name is-long';
     head.appendChild(facts(d));
     if (d.overview) head.appendChild(node('p', 'tvt-ov', d.overview));
     s.note = head.appendChild(node('p', 'tvt-note'));
