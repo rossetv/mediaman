@@ -4001,3 +4001,24 @@ def test_a_copy_found_again_and_not_replaced_leaves_another_copy_to_press_again(
     for acts in [*out["during"], out["after"]]:
         assert ["Try again", False] in acts
         assert not any(label == "Asking…" or disabled for label, disabled in acts)
+
+
+def test_a_refused_start_played_on_a_tv_asks_for_no_press_there_and_the_place_once_back(markup):
+    out = elsewhere(markup, "away_tv_after_refused")
+    assert out["before"] == {"said": ["Press Play to start."], "big": True}
+    assert out["onTv"] == {"said": [], "big": False}
+    assert out["moved"] == {"said": [], "big": False}
+    assert out["back"] == {"said": ["Press Play to carry on from 1:28."], "big": True}
+
+
+def test_a_start_whose_segments_the_server_keeps_failing_says_it_cannot_play_within_seconds(markup):
+    out = run(markup, "segments_fail")
+    assert out["message"] == {"text": "Can't play this right now.", "button": "Try again"}
+    assert out["cardAt"] <= 15000
+
+
+def test_the_words_under_the_spinner_stay_while_a_failing_start_is_tried_again(markup):
+    out = run(markup, "start_restarts")
+    assert out["before"] == "Still starting…"
+    assert out["restarted"] == {"streams": 2, "notice": "Still starting…"}
+    assert out["waits"] == "Still starting…"

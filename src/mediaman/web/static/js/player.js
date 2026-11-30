@@ -141,6 +141,9 @@
   var SLOW_NOTICE_MS = 8000;
   /* A start that has brought nothing of the video for this long is said to take too long. */
   var START_SLOW_MS = 30000;
+  /* Segments the server fails in a row before a start gives up on its stream, where hls.js would
+     try each for half a minute. */
+  var FAILS_IN_ROW = 3;
   /* A title that starts sooner than this shows neither its name nor a spinner. */
   var INTRO_AFTER_MS = 300;
   /* The longest a busy server may ask for before it is asked again. */
@@ -401,6 +404,7 @@
   var startedAt = null;      // when the stream that has not played yet was asked for
   var waitingSince = null;   // when the picture began to wait
   var bytesAt = -Infinity;   // when a segment last brought any
+  var failsInRow = 0;        // segments of the stream the server failed since one last came
   var switching = false;     // the next episode's page is on its way
   var swapping = false;      // the old stream is torn down; its pause event is not the person's
   var dragging = false;
@@ -1323,9 +1327,10 @@
   var slowTimer = null;
   function watchStart() {
     var gen = generation;
+    var from = Date.now();
     clearTimeout(slowTimer);
     slowTimer = setTimeout(function check() {
-      if (gen !== generation || away || startedAt === null || bytesAt >= startedAt || shown(els.message)) return;
+      if (gen !== generation || away || startedAt === null || bytesAt >= from || shown(els.message)) return;
       if (lost || noneSince !== null) { slowTimer = setTimeout(check, SLOW_NOTICE_MS); return; }
       showMessage(MSG_START_SLOW, startAgain);
     }, START_SLOW_MS);
@@ -1460,7 +1465,8 @@
     if (lost) endHungStart();
     endLost();
     noneSince = null;
-    startedAt = Date.now();
+    // One started again before the last played goes on under the same words.
+    if (startedAt === null) startedAt = Date.now();
     watchStart();
     dropAim();
     starting = true;
@@ -1703,6 +1709,7 @@
       },
     });
     hls = h;
+    failsInRow = 0;
     var waits = true;        // for the playlist
     watchSlow(function () { return waits && h === hls; }, function () { loseLoads(h, 'manifest'); });
     h.on(Hls.Events.MEDIA_ATTACHING, function () { offerTv(h); });
@@ -1719,6 +1726,7 @@
     });
     h.on(Hls.Events.FRAG_LOADED, function () {
       if (h !== hls) return;
+      failsInRow = 0;
       bytesAt = Date.now();
       taken();
       reached();
@@ -1907,6 +1915,12 @@
       });
       return;
     }
+    if (status >= 500 && data.details === Hls.ErrorDetails.FRAG_LOAD_ERROR && !streamPlayed && !data.fatal &&
+        ++failsInRow >= FAILS_IN_ROW) {
+      h.stopLoad();
+      fatalError(data);
+      return;
+    }
     if (data.fatal) fatalError(data);
   }
 
@@ -2079,9 +2093,10 @@
     waitsForPress = true;
     showWait();
   }
-  /* A card stands alone while it shows; one that goes by itself gives the ask for a press back. */
+  /* A card stands alone while it shows; one that goes by itself gives the ask for a press back.
+     While it plays elsewhere there is nothing here to press Play for. */
   function showWait() {
-    if (!waitsForPress || shown(els.message)) return;
+    if (!waitsForPress || shown(els.message) || isAway()) return;
     startBtn.hidden = false;
     sayPress();
   }
@@ -2093,7 +2108,7 @@
   }
   /* Where it would carry on from, said again as that moves; a note gone meanwhile comes back. */
   function sayPress() {
-    if (!waitsForPress || shown(els.message) || !window.UIFeedback) return;
+    if (!waitsForPress || shown(els.message) || isAway() || !window.UIFeedback) return;
     var at = position();
     var text = at >= 1 ? 'Press Play to carry on from ' + fmt(at) + '.' : 'Press Play to start.';
     if (pressNote && pressNote.isConnected && !pressNote.classList.contains('is-leaving')) {
@@ -4548,6 +4563,7 @@
     setLoading(false);
     render();
     showPlayState();
+    showWait();
   }
 
   function bringHere() {
@@ -4603,7 +4619,8 @@
     pendingStart = at;
     restHere();
     els.play.focus();
-    toast(at || anew === null ? 'Stopped. Your place is saved at ' + fmt(at) + '.' : 'Stopped.');
+    // The ask for a press says where it carries on from.
+    if (!waitsForPress) toast(at || anew === null ? 'Stopped. Your place is saved at ' + fmt(at) + '.' : 'Stopped.');
   }
 
   /* A paused TV asks for nothing, and what nothing asks for is ended: the place once more, and
@@ -4785,6 +4802,7 @@
 
   function showAway() {
     var on = isAway();
+    if (on) hideWait();
     var plays = !!away && !!away.play;
     var silent = plays && video.canVolume === false;
     root.classList.toggle('is-on-tv', onTv() || !!goneFrom && !opening());
