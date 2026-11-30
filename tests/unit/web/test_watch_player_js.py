@@ -22,3 +22,8 @@ def test_an_airplay_tv_refused_during_a_restart_asks_again_until_the_server_answ
     out = _run("airplayRefused")
     # A failed fetch, a proxy's page and a 503 are asked past; the 410 starts a new stream.
     assert out == {"asked": 4, "starts": 2}
+
+
+def test_a_cast_is_asked_for_while_the_stream_here_is_still_stopping() -> None:
+    out = _run("castWhileStopping")
+    assert out == {"castAskedBeforeStopEnded": True, "castAsked": 1}
