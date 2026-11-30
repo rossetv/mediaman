@@ -33,6 +33,8 @@ def data_dir(tmp_path, monkeypatch):
 def uvicorn_run(monkeypatch):
     calls: list[dict] = []
     monkeypatch.setattr("uvicorn.run", lambda app, **kw: calls.append(kw))
+    # The interval is the whole process's: left set, it would slow the tests run after these.
+    monkeypatch.setattr(main.sys, "setswitchinterval", lambda _interval: None)
     return calls
 
 
