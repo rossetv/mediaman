@@ -240,8 +240,8 @@ def in_library(
     return read is not None and read >= done
 
 
-# CSS px of the strip's poster at its widest: the Downloading page draws it as a whole card.
-_DRAWN_WIDTH = 170
+# CSS px of the strip's poster at its widest: the Downloading page's card in a touch screen's row.
+STRIP_DRAWN_WIDTH = 170
 _TMDB_POSTER = "/api/watch/img/tmdb/w342/"
 _TMDB_SMALL_POSTER = "/api/watch/img/tmdb/w185/"
 
@@ -264,7 +264,7 @@ def _with_title(
     kind = "movie" if item.kind == "movie" else "tv"
     if item.tmdb_id is None or not is_tmdb_id(item.tmdb_id):
         poster = poster or _library_poster(index, kind, None, item.title)
-        return replace(item, poster_url=sized_poster(poster, _DRAWN_WIDTH))
+        return replace(item, poster_url=sized_poster(poster, STRIP_DRAWN_WIDTH))
     held = held_ref(index, arr, kind, item.tmdb_id, item.title)
     ref = held or f"tmdb-{kind}-{item.tmdb_id}"
     art = _fanart(item, arr)
@@ -285,7 +285,7 @@ def _with_title(
         item,
         ref=ref,
         href=catalog.library_href(held) or title_path(ref, item.title, year=year),
-        poster_url=sized_poster(poster, _DRAWN_WIDTH),
+        poster_url=sized_poster(poster, STRIP_DRAWN_WIDTH),
         art_url=art,
         year=year,
         size_bytes=_file_size(item, arr) if item.state == "ready" else None,

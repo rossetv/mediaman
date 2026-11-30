@@ -48,7 +48,9 @@ _LIMITER = RateLimiter(max_attempts=60, window_seconds=60, key="actor")
 
 _LIMIT = 200
 
-_CARD_WIDTH = 360  # a card poster at twice its drawn width, one of the poster widths
+# A card poster at twice its widest drawing, 170 CSS px in a touch screen's row, snapped up
+# to a poster width.
+_CARD_WIDTH = 360
 # A file Plex does not list by then is not one the library will hold.
 _LISTED_WITHIN = timedelta(days=2)
 # Where nothing says when its file came.

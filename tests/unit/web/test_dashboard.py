@@ -224,6 +224,17 @@ class TestApiDashboardDeleted:
         assert "reclaimed" in items[0]
         assert "deleted_ago" in items[0]
 
+    def test_a_deleted_item_s_poster_is_asked_at_its_thumbnail_size(
+        self, app_factory, authed_client, conn
+    ):
+        client = authed_client(app_factory(dashboard_router, conn=conn), conn)
+        insert_media_item(conn, id="m1", title="Interstellar", plex_rating_key="99")
+        _insert_audit_deleted(conn, "m1")
+
+        items = client.get("/api/dashboard/deleted").json()["items"]
+
+        assert items[0]["poster_url"] == "/api/poster/99?w=100"
+
 
 class TestApiDashboardReclaimedChart:
     def test_chart_requires_auth(self, app_factory, conn):
