@@ -75,6 +75,25 @@ const scenarios = {
     await t.step(1100);
     return { first, stale, asked, ranOut: { label: t.phone().textContent, toast: t.toast() } };
   },
+  // Stop is pressed and the server clears the ask while the stop is still on its way back: a poll
+  // that lands in between sees no ask, and that is the stop finishing, not the ask running out.
+  async phoneStop() {
+    const t = await onSearch({ 'search-ask': { ok: true, search_asked: true } });
+    t.phone().click();
+    t.asked = true;
+    await t.step(1100);
+    t.answers['search-ask'] = (call) => {
+      if (call.body.on !== false) return { ok: true };
+      t.asked = false;
+      return [200, { ok: true }, null, 1500];
+    };
+    t.phone().click();
+    // A poll lands while the stop is still on its way back.
+    await t.step(1100);
+    const during = { label: t.phone().textContent, toast: t.toast() };
+    await t.step(1500);
+    return { during, stopped: { label: t.phone().textContent, toast: t.toast() } };
+  },
   // Each way asking fails says so in its own words.
   async askFails(status, error) {
     const t = await onSearch({ ai: true, 'app/search?q=space%20films&only=library': NONE, 'app/search?q=space%20films': NONE,

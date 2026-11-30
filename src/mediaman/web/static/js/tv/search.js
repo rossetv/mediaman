@@ -313,7 +313,10 @@
   function askPhone(s) {
     var on = !s.phoneOn;
     var text = unsplit(s.field.value.slice(0, 200));
+    // Till the stop is answered, a poll that finds no ask is the stop finishing, not the ask running out.
+    if (!on) s.stopping = true;
     TV.api.post('search-ask', on ? { on: true, text: text } : { on: false }, function (status) {
+      if (!on) s.stopping = false;
       if (now !== s) return;
       // The phones start from the TV's own words, which stay till a phone types.
       if (status === 200 && on) s.typed = text;
@@ -328,6 +331,7 @@
     if (answer && answer.state === 'ready') viewer = answer.viewer ? answer.viewer.id : null;
     if (!s || !answer || answer.state !== 'ready') return;
     if (s.phoneOn && !answer.search_asked) {
+      if (s.stopping) return;
       // A poll that was in flight as the ask was made knows nothing of it yet.
       if (!s.phoneSeen) return;
       phone(s, false);

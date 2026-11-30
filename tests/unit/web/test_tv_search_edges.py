@@ -47,6 +47,12 @@ def test_a_poll_in_flight_does_not_undo_the_phone_ask_and_running_out_says_so() 
     }
 
 
+def test_a_poll_landing_as_stop_finishes_is_not_taken_for_the_ask_running_out() -> None:
+    out = _run("phoneStop")
+    assert out["during"] == {"label": "Stop typing on your phone", "toast": ""}
+    assert out["stopped"] == {"label": "Type on your phone", "toast": ""}
+
+
 @pytest.mark.parametrize(
     ("status", "error", "said"),
     [
