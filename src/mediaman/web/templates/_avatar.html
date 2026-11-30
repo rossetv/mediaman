@@ -1,8 +1,10 @@
 {# A person's avatar: their picture at `url`, or with none initials on a colour that follows the name.
-   Decorative, so the name must stand beside it or name the control it sits in. #}
-{% macro avatar(name, url=none) -%}
+   Decorative, so the name must stand beside it or name the control it sits in. `size` is the side of the photo to ask
+   for, one of the sizes the server keeps (96, 224, 400): three times what it is drawn at, rounded up.
+   `eager` is for one in view at once (not lazy). #}
+{% macro avatar(name, url=none, size=none, eager=false) -%}
 {%- if url -%}
-<span class="avatar avatar--pic" aria-hidden="true"><img src="{{ url }}" alt="" data-broken-on-error></span>
+<span class="avatar avatar--pic" aria-hidden="true"><img src="{{ url ~ '&s=' ~ size if size and url.startswith('/api/avatars/') else url }}" alt="" {% if not eager %}loading="lazy" {% endif %}decoding="async" data-broken-on-error></span>
 {%- else -%}
 {%- set name = name or '' -%}
 {%- set words = (name.split('@') | first).replace('.', ' ').replace('_', ' ').replace('-', ' ').split() -%}

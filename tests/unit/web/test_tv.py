@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import logging
 import re
@@ -16,6 +17,7 @@ import defusedxml.ElementTree as ET
 import pytest
 from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from mediaman.app_factory import _TEMPLATE_DIR
 from mediaman.crypto import generate_tv_resume_ticket, validate_tv_resume_ticket
@@ -2197,7 +2199,17 @@ def test_the_tv_shows_each_persons_picture_a_photo_under_a_name_only_it_was_told
     assert set(shown) == {"amy", "bob"} and shown["bob"] == bobs
     # The TV has no session: the photo comes to it by the name it was told alone.
     assert shown["amy"].startswith(f"/api/tv/device/avatar/{home}/")
-    assert tv.client.get(shown["amy"]).content == data
+    # The TV is sent a sized copy of the picture, not the stored bytes.
+    sent = tv.client.get(shown["amy"])
+    assert sent.status_code == 200 and sent.headers["content-type"] in ("image/jpeg", "image/png")
+    with (
+        Image.open(io.BytesIO(sent.content)) as shown_picture,
+        Image.open(io.BytesIO(data)) as kept,
+    ):
+        assert shown_picture.size[0] == shown_picture.size[1] <= min(kept.size)
+        assert shown_picture.convert("RGB").getpixel((0, 0)) == pytest.approx(
+            kept.convert("RGB").getpixel((0, 0)), abs=12
+        )
     path, query = shown["amy"].split("?")
     for wrong in (path[:-1] + "x", path[:-1], f"{path}0", path.rsplit("/", 1)[0] + "/1"):
         assert tv.client.get(f"{wrong}?{query}").status_code == 404

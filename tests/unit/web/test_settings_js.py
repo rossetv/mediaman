@@ -127,7 +127,7 @@ def test_new_rows_land_where_the_server_lists_them() -> None:
 def test_the_team_list_shows_each_person_s_own_picture_as_decoration() -> None:
     assert _run("avatars") == [
         {"src": "/static/avatars/avatar-03.svg", "alt": "", "hidden": "true"},
-        {"src": "/api/avatars/2?v=ab", "alt": "", "hidden": "true"},
+        {"src": "/api/avatars/2?v=ab&s=224", "alt": "", "hidden": "true"},
     ]
 
 
