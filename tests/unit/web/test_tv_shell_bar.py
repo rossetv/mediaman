@@ -168,7 +168,9 @@ def test_up_and_down_in_a_wrapped_row_go_to_the_nearest_chip_of_the_next_line() 
     assert out["at"] == ["s6", "s8", "ask", "s8", "s6", "s2", "tva-home", "s8"]
 
 
-def test_down_and_up_in_a_wrapped_row_still_leave_the_line_when_the_focused_chip_is_scaled_up() -> None:
+def test_down_and_up_in_a_wrapped_row_still_leave_the_line_when_the_focused_chip_is_scaled_up() -> (
+    None
+):
     out = _run("liftedChips")
     assert out["errors"] == []
     # The focus scale lifts the focused chip's rect by a couple of pixels: still line by line, then Ask.
