@@ -154,6 +154,14 @@ def test_a_changed_avatar_takes_the_old_one_s_place_once_loaded_and_the_last_cha
     }
 
 
+def test_a_changed_avatar_is_asked_for_at_the_size_each_place_draws_it() -> None:
+    assert _run("avatarSizes") == {
+        "ours": ["/api/avatars/1?v=x&s=96", "/api/avatars/1?v=x&s=224"],
+        "bare": ["/api/avatars/1?s=96", "/api/avatars/1?s=224"],
+        "stock": ["/static/avatars/avatar-01.svg"] * 2,
+    }
+
+
 def test_with_reduced_motion_nothing_in_the_menu_is_still_hidden_when_it_takes_the_focus() -> None:
     reduce = NAV_CSS.read_text().split("(prefers-reduced-motion: reduce) {")[1].split("\n}")[0]
     still = [
