@@ -145,8 +145,12 @@
     if (subtitles.length) {
       var none = play.subtitle === null || play.subtitle === 'off' || (play.subtitle === undefined && !anySelected(subtitles));
       choices = [{ id: 'off', words: ['Off', ''], on: none }];
+      // Those the TV cannot draw over the picture itself are burned into a converted one.
+      var drawn = typeof window.VTTCue === 'function' && play.text_subtitles;
       for (i = 0; i < subtitles.length; i++) {
-        choices.push({ id: String(subtitles[i].id), words: about(subtitles[i], false), on: play.subtitle !== undefined ? String(play.subtitle) === String(subtitles[i].id) : Boolean(subtitles[i].selected) });
+        var words = about(subtitles[i], false);
+        if (drawn && drawn.indexOf(String(subtitles[i].id)) < 0) words[1] = (words[1] ? words[1] + ' · ' : '') + 'Plays converted';
+        choices.push({ id: String(subtitles[i].id), words: words, on: play.subtitle !== undefined ? String(play.subtitle) === String(subtitles[i].id) : Boolean(subtitles[i].selected) });
       }
       column('Subtitles', 'subtitle', choices);
     }
