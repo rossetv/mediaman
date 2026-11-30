@@ -99,14 +99,14 @@ _SAYS: dict[str, str] = {
     "limit": "This title has been replaced twice already, the most mediaman does.",
 }
 # Why a swap is tried again; ``_retry`` says whether the old copy is still there.
-_UNREACHABLE = "mediaman couldn't reach {service}."
+_UNREACHABLE = "mediaman couldn’t reach {service}."
 _DOWNLOAD_FAILED = "The download failed."
-_NOT_DOWN = "The download didn't finish."
-_NO_ROOM = "There isn't room on the disk for the new copy."
-_NOT_TAKEN = "{service} couldn't put the new copy in place."
-_REFUSED = "{service} wouldn't download the copy."
+_NOT_DOWN = "The download didn’t finish."
+_NO_ROOM = "There isn’t room on the disk for the new copy."
+_NOT_TAKEN = "{service} couldn’t put the new copy in place."
+_REFUSED = "{service} wouldn’t download the copy."
 _LOST = (
-    "{service} couldn't put the new copy in place, and the old copy couldn't be put back, so"
+    "{service} couldn’t put the new copy in place, and the old copy couldn’t be put back, so"
     " this title has no file now. mediaman tries again every day."
 )
 
@@ -118,8 +118,8 @@ def _service_name(service: str) -> str:
 def _not_its_file(service: str) -> str:
     what = "film" if service == "radarr" else "episode"
     return (
-        f"The copy that plays here isn't {_service_name(service)}'s file for this {what}, so"
-        " mediaman can't replace it. Nothing changed."
+        f"The copy that plays here isn’t {_service_name(service)}’s file for this {what}, so"
+        " mediaman can’t replace it. Nothing changed."
     )
 
 
@@ -127,9 +127,9 @@ def not_in_arr_reason(service: str, *, set_up: bool = True) -> str:
     """Why a title that neither service has cannot be swapped, in a person's words."""
     name = _service_name(service)
     if not set_up:
-        return f"{name} isn't set up, so mediaman can't get another copy. Nothing changed."
+        return f"{name} isn’t set up, so mediaman can’t get another copy. Nothing changed."
     what = "this film" if service == "radarr" else "this show"
-    return f"{name} doesn't have {what}, so mediaman can't get another copy. Nothing changed."
+    return f"{name} doesn’t have {what}, so mediaman can’t get another copy. Nothing changed."
 
 
 @dataclass(frozen=True)
