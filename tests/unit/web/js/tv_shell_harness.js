@@ -144,6 +144,38 @@ scenarios.heldBack = async (how, gap = '30') => {
   return { prevented: first.prevented, held, after, then: t.hist.at, top: t.win.TV.screen.top(), errors: t.errors };
 };
 
+// Back as a TV that sends keyups but never says a keydown is a repeat: `held`, down for its first
+// repeat 450 ms on, then a repeat every 70 ms, and up; `twice`, two taps `gap` ms apart, each let go.
+scenarios.backUps = async (how, gap = '200') => {
+  const t = await opened();
+  const up = (code = BACK) => (t.win.document.on.keyup || []).forEach((fn) => fn({ keyCode: code }));
+  // A key pressed and let go before, as one is on the way to any screen.
+  t.press(RIGHT);
+  up(RIGHT);
+  t.win.TV.screen.push('detail', { ref: 'a' });
+  await t.step(300);
+  t.win.TV.screen.push('detail', { ref: 'b' });
+  await t.step(300);
+  t.press(BACK);
+  if (how === 'held') {
+    await t.step(450);
+    for (let i = 0; i < 5; i += 1) { t.press(BACK); await t.step(70); }
+  } else {
+    await t.step(60);
+    up();
+    await t.step(Number(gap) - 60);
+    t.press(BACK);
+  }
+  await t.step(60);
+  up();
+  await t.step(500);
+  const after = [t.win.TV.screen.top(), t.hist.at];
+  t.press(BACK);
+  up();
+  await t.step(500);
+  return { after, then: [t.win.TV.screen.top(), t.hist.at], errors: t.errors };
+};
+
 scenarios.errorBurst = async (how) => {
   const session = sessionOf();
   const t = await opened({ session });

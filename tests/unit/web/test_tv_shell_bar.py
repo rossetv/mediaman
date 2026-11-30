@@ -74,6 +74,21 @@ def test_back_pressed_twice_quickly_goes_up_two_levels(gap) -> None:
     assert out["after"] == ["home", 1]
 
 
+def test_a_held_back_with_keyups_but_no_repeat_flag_goes_up_one_level() -> None:
+    out = _run("backUps", "held")
+    assert out["errors"] == []
+    # Its first repeat 450 ms on, then every 70 ms, none with a keyup: one level off, then the next
+    # press another.
+    assert (out["after"], out["then"]) == (["detail", 2], ["home", 1])
+
+
+@pytest.mark.parametrize("gap", ["180", "250"])
+def test_back_tapped_twice_with_keyups_goes_up_two_levels(gap) -> None:
+    out = _run("backUps", "twice", gap)
+    assert out["errors"] == []
+    assert out["after"] == ["home", 1]
+
+
 @pytest.mark.parametrize("how", ["keys", "phone"])
 def test_the_app_put_away_reloads_only_once_keys_stop_and_no_phone_is_typing(how) -> None:
     assert _run("errorBusy", how) == {"during": 0, "reloads": 1}

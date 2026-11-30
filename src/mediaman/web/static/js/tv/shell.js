@@ -58,6 +58,7 @@
   var TOAST_MS = 4000;
   var BACK_WAIT_MS = 1000;         // a browser that never answers history.back() with popstate
   var BACK_REPEAT_MS = 120;        // a Back this soon after another is a held key's repeat, where the TV does not say so
+  var BACK_HELD_MS = 600;          // a Back this soon after another with no keyup between is held, past a TV's first repeat
   var BACK_TWICE_MS = 1000;        // a popstate of no Back of the app's this soon after a Back key is that key again
   var QUIET_MS = 30000;            // with no key for this long, and nothing open, a new version may load
   var OK_HOLD_MS = 300;            // an OK this soon on what a pushed screen gave the focus to is the press that opened it, twice
@@ -162,6 +163,7 @@
   var levels = [];           // {name, args, def, el, was} for a screen, {layer, key, then, was} over one
   var backs = 0, backTimer = null, waiting = [];
   var backKeyAt = -Infinity;
+  var keyUps = false, backDown = false;    // whether the TV sends keyups at all; Back down with none since
   var took = { on: null, at: -Infinity };  // where and when the focus came onto a pushed screen's content
 
   function topLevel() { return levels[levels.length - 1]; }
@@ -433,8 +435,10 @@
       root.classList.add('tv-still');
     }
     if (what === 'back') {
-      var again = e.repeat || Date.now() - backKeyAt < BACK_REPEAT_MS;
+      var gap = Date.now() - backKeyAt;
+      var again = e.repeat || gap < BACK_REPEAT_MS || (keyUps && backDown && gap < BACK_HELD_MS);
       backKeyAt = Date.now();
+      backDown = true;
       // A held Back is one press, not a climb out of the app.
       if (again) return;
     }
@@ -681,6 +685,10 @@
     go('tva-me', function () { if (TV.people && TV.people.menu) TV.people.menu(); });
     TV.focus.row(bar, { entry: entryTab });
     document.addEventListener('keydown', TV.safe(onKey), true);
+    document.addEventListener('keyup', TV.safe(function (e) {
+      keyUps = true;
+      if (TV.keyOf(e) === 'back') backDown = false;
+    }), true);
     document.addEventListener('mousemove', TV.safe(onMove), false);
     document.addEventListener('mousedown', TV.safe(onDown), false);
     // A pointer that leaves the page rests on nothing.
