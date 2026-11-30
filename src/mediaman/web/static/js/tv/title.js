@@ -240,12 +240,20 @@
     for (var i = titles.length - 1; i >= 0; i--) if (titles[i] === s) titles.splice(i, 1);
   }
 
+  function nameOf(head, name) {
+    // Past about 24 letters a name wraps at 84 px, and two lines of it with a note push the cast row low.
+    var big = name.length <= 24, named = head.appendChild(node('h1', big ? 'tvt-name' : 'tvt-name is-long', name));
+    // Wide letters wrap sooner; read before the first paint, so the name never shows at the big size.
+    if (big && (named.offsetHeight || 0) > BIG_LINE) named.className = 'tvt-name is-long';
+    return named;
+  }
+
   function open(s) {
     s.el.textContent = '';
     s.el.appendChild(node('div', 'tvt-art'));
     s.page = new Page(s.el);
     var head = s.page.node.appendChild(node('div', 'tvt-head is-wait'));
-    head.appendChild(node('h1', 'tvt-name', s.args.title || ''));
+    nameOf(head, s.args.title || '');
     head.appendChild(node('div', 'tvt-bone'));
     head.appendChild(node('div', 'tvt-bone is-short'));
     load(s, false);
@@ -315,10 +323,7 @@
     var kick = d.kind === 'show' ? 'Show' : 'Film';
     head.appendChild(node('div', 'tvt-kick', d.in_library ? kick : kick + ' · Not in your library'));
     var name = String(d.title || s.args.title || '');
-    // Past about 24 letters a name wraps at 84 px, and two lines of it with a note push the cast row low.
-    var big = name.length <= 24, named = head.appendChild(node('h1', big ? 'tvt-name' : 'tvt-name is-long', name));
-    // Wide letters wrap sooner; read before the first paint, so the name never shows at the big size.
-    if (big && (named.offsetHeight || 0) > BIG_LINE) named.className = 'tvt-name is-long';
+    nameOf(head, name);
     head.appendChild(facts(d));
     if (d.overview) head.appendChild(node('p', 'tvt-ov', d.overview));
     s.note = head.appendChild(node('p', 'tvt-note'));
