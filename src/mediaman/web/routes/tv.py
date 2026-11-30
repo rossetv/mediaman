@@ -34,6 +34,7 @@ from mediaman.core.time import now_utc
 from mediaman.crypto import generate_tv_resume_ticket, validate_tv_resume_ticket
 from mediaman.db import close_db, get_db
 from mediaman.services.cast.tickets import TICKET_SECONDS
+from mediaman.services.infra import disk_cache
 from mediaman.services.media_meta import plex_stream
 from mediaman.services.media_meta.plex_quality import ORIGINAL, TvQuality
 from mediaman.services.media_meta.plex_stream import (
@@ -2113,7 +2114,11 @@ def _img_tv(tv_id: int, kind: str, ref: str, k: str, secret_key: str) -> repo.Tv
     return held if repo.viewer(get_db(), held.id) is not None else None
 
 
-_IMG_CACHE = "private, max-age=86400"
+# A TV's pictures are the same for everyone, and a shared cache may keep them, but for a day at most:
+# the address holds the TV's key, which an unpairing ends. A TMDB file's name changes with it.
+_IMG_CACHE = "public, max-age=86400, s-maxage=86400"
+_TMDB_IMG_CACHE = "public, max-age=2592000, s-maxage=86400, immutable"
+_MISSING_IMG_CACHE = "public, max-age=300"
 
 
 def _plex_art(request: Request, rating_key: str) -> Response:
@@ -2144,5 +2149,11 @@ async def device_img(request: Request, tv_id: _TvId, kind: str, ref: str, k: str
     else:
         answer = await tmdb_image_response(kind.removeprefix("tmdb-"), ref, lambda: True)
     if answer.status_code == 200:
-        answer.headers["Cache-Control"] = _IMG_CACHE
+        answer.headers["Cache-Control"] = _IMG_CACHE if kind.startswith("plex") else _TMDB_IMG_CACHE
+    elif answer.status_code == 404:
+        answer.headers.setdefault("Cache-Control", _MISSING_IMG_CACHE)
+    else:
+        answer.headers["Cache-Control"] = "no-store"
+        if answer.status_code == 503:
+            answer.headers.setdefault("Retry-After", str(math.ceil(disk_cache.BACKOFF_S)))
     return answer
