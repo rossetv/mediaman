@@ -21,14 +21,24 @@
   var MIN_ART_RATIO = 1.4;
   var MIN_ART_WIDTH = 700;
 
-  function unfit(img) {
-    return img.naturalWidth < MIN_ART_WIDTH || img.naturalWidth < MIN_ART_RATIO * img.naturalHeight;
+  // With a width-based srcset (sizes 100vw) the browser reports the picture in CSS pixels, so
+  // its real width is that scaled by the chosen candidate's width over the screen's.
+  function pixelWidth(img) {
+    var chosen = /[?&]w=([0-9]+)/.exec(img.currentSrc || '');
+    return img.hasAttribute('sizes') && chosen && innerWidth ? img.naturalWidth * chosen[1] / innerWidth : img.naturalWidth;
   }
 
-  // A srcset is drawn over src, so an address set by hand must clear it.
+  function unfit(img) {
+    return pixelWidth(img) < MIN_ART_WIDTH || img.naturalWidth < MIN_ART_RATIO * img.naturalHeight;
+  }
+
+  // A srcset is drawn over src, so an address set by hand replaces it, not clears it: with none
+  // left for a moment, the old src would be fetched.
   function setSrc(img, src) {
-    img.removeAttribute('srcset');
-    img.removeAttribute('sizes');
+    if (img.hasAttribute('srcset')) {
+      img.srcset = src;
+      img.removeAttribute('sizes');
+    }
     img.src = src;
   }
 

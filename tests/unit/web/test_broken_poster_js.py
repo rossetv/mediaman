@@ -25,6 +25,8 @@ def test_art_too_square_or_too_small_for_a_wide_hero_counts_as_failed() -> None:
         "square": True,
         "tiny": True,
         "poster": False,
+        "srcset": False,
+        "srcsetTiny": True,
         "failed": True,
         "earlyPortrait": True,
         "earlyWide": False,
@@ -166,3 +168,9 @@ def test_a_picture_with_a_srcset_goes_on_to_the_next_picture_and_is_asked_again_
     assert out["tries"]["nextOverSrcset"]["drawn"] == "/api/poster/7"
     assert out["copies"]["srcset"] == "/next.jpg"
     assert out["tries"]["retryOverSrcset"]["drawn"] == "/api/watch/img/tmdb/w342/a.jpg"
+
+
+def test_the_srcset_is_given_the_new_address_so_the_old_one_is_never_drawn_from_src_alone() -> None:
+    tries = _run()["tries"]
+    assert tries["nextOverSrcset"]["bare"] == []
+    assert tries["retryOverSrcset"]["bare"] == []
