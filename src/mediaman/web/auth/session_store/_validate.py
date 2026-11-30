@@ -35,6 +35,8 @@ from mediaman.web.auth._session_fingerprint import (
     _legacy_loose_fingerprint,
 )
 from mediaman.web.auth.session_store._writes import (
+    _IDLE_TIMEOUT,
+    _REMEMBERED_IDLE_TIMEOUT,
     _cleanup_expired_with_commit,
     _exec_with_commit,
     _refresh_last_used_with_commit,
@@ -54,9 +56,6 @@ _last_cleanup_at = 0.0
 _cleanup_lock = threading.Lock()
 
 _SESSION_REFRESH_MIN_INTERVAL = timedelta(seconds=60)
-
-_IDLE_TIMEOUT_HOURS = 24
-_REMEMBERED_IDLE_TIMEOUT_DAYS = 30
 
 
 def _parse_last_used(raw: str | None, username: str) -> datetime | None:
@@ -116,11 +115,7 @@ def _idle_expired(
         )
         _try_delete_session(conn, token_hash, reason="corrupt_timestamp")
         return True
-    idle_limit = (
-        timedelta(days=_REMEMBERED_IDLE_TIMEOUT_DAYS)
-        if row["remembered"]
-        else timedelta(hours=_IDLE_TIMEOUT_HOURS)
-    )
+    idle_limit = _REMEMBERED_IDLE_TIMEOUT if row["remembered"] else _IDLE_TIMEOUT
     if last_dt is not None and now_dt - last_dt > idle_limit:
         logger.info("session.idle_expired user=%s", _sanitise_log_field(row["username"]))
         _try_delete_session(conn, token_hash, reason="idle_expired")

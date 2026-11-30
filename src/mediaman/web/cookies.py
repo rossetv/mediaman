@@ -10,7 +10,8 @@ users.passwords and users.sessions routes on one answer; all four import
 `is_request_secure` from this module.
 
 Allowed dependencies: `mediaman.services.rate_limit` for the
-trusted-proxy CIDR helpers, plus FastAPI / Starlette primitives.  Must NOT
+trusted-proxy CIDR helpers, `mediaman.core.time` for the clock, plus FastAPI / Starlette
+primitives.  Must NOT
 import from `mediaman.web.routes` or `mediaman.web.auth` — those
 layers import from here.
 """
@@ -19,11 +20,13 @@ from __future__ import annotations
 
 import logging
 import os
+from datetime import datetime
 from functools import lru_cache
 
 from fastapi import Request
 from starlette.responses import Response
 
+from mediaman.core.time import now_utc
 from mediaman.services.rate_limit import peer_is_trusted, trusted_proxies
 
 logger = logging.getLogger(__name__)
@@ -33,20 +36,25 @@ logger = logging.getLogger(__name__)
 # across auth.py / users.py / force_password_change.py created a silent
 # drift risk where one file was updated and the others weren't.
 SESSION_COOKIE_MAX_AGE: int = 86400  # 24 hours
-# A remembered session's cookie lives as long as the session can: its idle end is kept by the
-# server, so the cookie needs no renewing while it is used.
-REMEMBERED_COOKIE_MAX_AGE: int = 90 * 86400
 
 
 def set_session_cookie(
-    response: Response, token: str, *, secure: bool, remember: bool = False
+    response: Response, token: str, *, secure: bool, ends_at: datetime | None = None
 ) -> None:
+    """Set the session cookie: for 24 hours, or for a remembered session until its *ends_at*.
+
+    A remembered cookie lives as long as its session can; the server keeps the session's idle
+    end, so the cookie needs no renewing while it is used.
+    """
+    max_age = SESSION_COOKIE_MAX_AGE
+    if ends_at is not None:
+        max_age = max(int((ends_at - now_utc()).total_seconds()), 0)
     response.set_cookie(
         "session_token",
         token,
         httponly=True,
         samesite="strict",
-        max_age=REMEMBERED_COOKIE_MAX_AGE if remember else SESSION_COOKIE_MAX_AGE,
+        max_age=max_age,
         secure=secure,
     )
 

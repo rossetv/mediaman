@@ -32,6 +32,7 @@ from mediaman.web.auth.return_path import safe_return_path
 from mediaman.web.auth.session_store import (
     create_session,
     destroy_session,
+    remembered_until,
     validate_session,
 )
 from mediaman.web.cookies import is_request_secure, set_session_cookie
@@ -255,7 +256,9 @@ def login_submit(
     )
     target = safe_return_path(next_page) or LANDING_PATH
     response = RedirectResponse(target, status_code=302)
-    set_session_cookie(response, token, secure=is_request_secure(request), remember=remember)
+    set_session_cookie(
+        response, token, secure=is_request_secure(request), ends_at=remembered_until(conn, token)
+    )
     return response
 
 

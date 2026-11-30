@@ -166,7 +166,7 @@ def _max_age(resp) -> int:
 def test_signing_in_ticked_keeps_the_cookie_until_the_session_cap(client, conn):
     resp = _sign_in(client, remember="1")
     assert resp.status_code == 302
-    assert _max_age(resp) == 90 * 86400
+    assert 90 * 86400 - 60 < _max_age(resp) <= 90 * 86400
     assert [s["remembered"] for s in list_sessions_for(conn, "alice")] == [True]
 
 
@@ -187,45 +187,54 @@ def test_the_box_comes_ticked_and_keeps_an_untick_through_a_refusal(client):
     assert box + " checked" in ticked
 
 
-def test_signing_out_everywhere_keeps_this_device_remembered(app_factory, authed_client, conn):
-    from mediaman.web.routes.users import router as users_router
-
-    client = authed_client(
-        app_factory(users_router, conn=conn), conn, username="bob", with_reauth=True
-    )
-    conn.execute("UPDATE admin_sessions SET remembered = 1 WHERE username = 'bob'")
-    conn.commit()
-    with patch("mediaman.web.routes.users.sessions.is_request_secure", return_value=False):
-        resp = client.post("/api/users/sessions/revoke-others")
-    assert resp.status_code == 200
-    assert _max_age(resp) == 90 * 86400
-    assert [s["remembered"] for s in list_sessions_for(conn, "bob")] == [True]
-
-
 def _remembered_client(app_factory, authed_client, conn, router, **extras):
+    """A client of a remembered session ten days short of its cap, and the end of that cap."""
     client = authed_client(
         app_factory(router, conn=conn, **extras), conn, username="bob", with_reauth=True
     )
-    conn.execute("UPDATE admin_sessions SET remembered = 1 WHERE username = 'bob'")
+    ends = (datetime.now(UTC) + timedelta(days=10)).isoformat()
+    conn.execute(
+        "UPDATE admin_sessions SET remembered = 1, expires_at = ? WHERE username = 'bob'", (ends,)
+    )
     conn.commit()
-    return client
+    return client, ends
 
 
-def test_changing_the_password_keeps_this_device_remembered(app_factory, authed_client, conn):
+def _kept_to_its_cap(resp, conn, ends):
+    """The new session is remembered to the old one's end, and so is its cookie."""
+    rows = conn.execute("SELECT remembered, expires_at FROM admin_sessions").fetchall()
+    assert [(r["remembered"], r["expires_at"]) for r in rows] == [(1, ends)]
+    assert 10 * 86400 - 60 < _max_age(resp) <= 10 * 86400
+
+
+def test_signing_out_everywhere_keeps_this_device_remembered_to_its_cap(
+    app_factory, authed_client, conn
+):
     from mediaman.web.routes.users import router as users_router
 
-    client = _remembered_client(app_factory, authed_client, conn, users_router)
+    client, ends = _remembered_client(app_factory, authed_client, conn, users_router)
+    with patch("mediaman.web.routes.users.sessions.is_request_secure", return_value=False):
+        resp = client.post("/api/users/sessions/revoke-others")
+    assert resp.status_code == 200
+    _kept_to_its_cap(resp, conn, ends)
+
+
+def test_changing_the_password_keeps_this_device_remembered_to_its_cap(
+    app_factory, authed_client, conn
+):
+    from mediaman.web.routes.users import router as users_router
+
+    client, ends = _remembered_client(app_factory, authed_client, conn, users_router)
     with patch("mediaman.web.routes.users.passwords.is_request_secure", return_value=False):
         resp = client.post(
             "/api/users/change-password",
             json={"old_password": "password1234", "new_password": "Harbour-glass-27-quay"},
         )
     assert resp.status_code == 200
-    assert _max_age(resp) == 90 * 86400
-    assert [s["remembered"] for s in list_sessions_for(conn, "bob")] == [True]
+    _kept_to_its_cap(resp, conn, ends)
 
 
-def test_a_forced_password_change_keeps_this_device_remembered(
+def test_a_forced_password_change_keeps_this_device_remembered_to_its_cap(
     app_factory, authed_client, conn, templates_stub
 ):
     from mediaman.web.routes.force_password_change import (
@@ -236,7 +245,7 @@ def test_a_forced_password_change_keeps_this_device_remembered(
 
     _FORCE_CHANGE_LIMITER.reset()
     _FORCE_CHANGE_IP_LIMITER.reset()
-    client = _remembered_client(
+    client, ends = _remembered_client(
         app_factory, authed_client, conn, force_router, state_extras={"templates": templates_stub}
     )
     new = "Harbour-glass-27-quay"
@@ -247,5 +256,30 @@ def test_a_forced_password_change_keeps_this_device_remembered(
             follow_redirects=False,
         )
     assert resp.status_code == 302
-    assert _max_age(resp) == 90 * 86400
-    assert [s["remembered"] for s in list_sessions_for(conn, "bob")] == [True]
+    _kept_to_its_cap(resp, conn, ends)
+
+
+def test_the_sweep_takes_sessions_idle_past_their_window(conn, clock):
+    from mediaman.web.auth.session_store._writes import _cleanup_expired_with_commit
+
+    def sweep():
+        _cleanup_expired_with_commit(conn, session_store.now_utc().isoformat())
+        return [r["remembered"] for r in conn.execute("SELECT remembered FROM admin_sessions")]
+
+    _remembered(conn)
+    create_session(conn, "alice", user_agent=_SAFARI, client_ip=_HOME)
+    clock(hours=24)
+    assert sweep() == [1, 0]
+    clock(seconds=1)
+    assert sweep() == [1]
+    clock(days=29)
+    assert sweep() == []
+
+
+def test_the_devices_list_leaves_out_sessions_idle_past_their_window(conn, clock):
+    _remembered(conn)
+    create_session(conn, "alice", user_agent=_SAFARI, client_ip=_HOME)
+    clock(hours=24, seconds=1)
+    assert [s["remembered"] for s in list_sessions_for(conn, "alice")] == [True]
+    clock(days=29)
+    assert list_sessions_for(conn, "alice") == []
