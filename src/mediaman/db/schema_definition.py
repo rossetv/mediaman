@@ -151,11 +151,13 @@ CREATE TABLE IF NOT EXISTS title_swap_marks (
 );
 
 -- Each safety link a swap made, with the path on mediaman's disk of the library file it links
--- to, written before the link is: a link no swap holds is put back there or let go by it.
+-- to and the rating key of the swap that made it, written before the link is: a link no swap
+-- holds is put back there, where that swap still wants the old file, or let go by it.
 CREATE TABLE IF NOT EXISTS title_swap_links (
     link TEXT PRIMARY KEY,
     original TEXT NOT NULL,
-    made_at TEXT NOT NULL
+    made_at TEXT NOT NULL,
+    rating_key TEXT NOT NULL
 );
 
 -- Plex's own selection of an item's part, held while a start has other tracks selected on Plex,

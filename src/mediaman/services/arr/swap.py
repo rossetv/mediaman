@@ -947,10 +947,11 @@ def _keep_safe(
             return None
         with conn:
             conn.execute(
-                "INSERT INTO title_swap_links (link, original, made_at) VALUES (?, ?, ?)"
-                " ON CONFLICT(link) DO UPDATE SET original = excluded.original,"
-                " made_at = excluded.made_at",
-                (link, mine, now_utc().isoformat()),
+                "INSERT INTO title_swap_links (link, original, made_at, rating_key)"
+                " VALUES (?, ?, ?, ?) ON CONFLICT(link) DO UPDATE SET"
+                " original = excluded.original, made_at = excluded.made_at,"
+                " rating_key = excluded.rating_key",
+                (link, mine, now_utc().isoformat(), swap.rating_key),
             )
         os.link(mine, link)
     except OSError as exc:
@@ -1384,9 +1385,10 @@ def _safety_folders(roots: list[str]) -> list[str]:
 
 def _let_go_of_spare_links(conn: sqlite3.Connection, running: set[str]) -> None:
     """Settle the safety links no swap holds, as a restart between making one and noting it
-    leaves: one whose library file is gone is put back in its place, one that is that file still
-    is removed, and any other, or one whose library file is not known, is left, and logged, for
-    a person to look at. A hard link may be the last library copy of a file a seeding folder
+    leaves, or a removal that failed: one whose library file is gone is put back in its place
+    where the swap that made it still wants the old file, one that is that file still is
+    removed, and any other, or one whose library file is not known, is left, and logged, for a
+    person to look at. A hard link may be the last library copy of a file a seeding folder
     shares, so its other names say nothing. The links to the file of a swap in *running* are
     left, as it may be making one it has not noted as held yet."""
     roots = _delete_roots(conn)
@@ -1397,7 +1399,7 @@ def _let_go_of_spare_links(conn: sqlite3.Connection, running: set[str]) -> None:
         ).fetchall()
     }
     # Read before the swaps' files: a swap notes its file before it notes a link to it.
-    made = conn.execute("SELECT link, original FROM title_swap_links").fetchall()
+    made = conn.execute("SELECT link, original, rating_key FROM title_swap_links").fetchall()
     making = {
         row["old_path"]
         for row in conn.execute(
@@ -1407,7 +1409,7 @@ def _let_go_of_spare_links(conn: sqlite3.Connection, running: set[str]) -> None:
     }
     held |= {os.path.realpath(row["link"]) for row in made if row["original"] in making}
     made = [row for row in made if row["original"] not in making]
-    known = {os.path.realpath(row["link"]): row["original"] for row in made}
+    known = {os.path.realpath(row["link"]): row for row in made}
     for folder in _safety_folders(roots):
         try:
             with os.scandir(folder) as entries:
@@ -1426,17 +1428,18 @@ def _let_go_of_spare_links(conn: sqlite3.Connection, running: set[str]) -> None:
 
 
 def _settle_spare(
-    conn: sqlite3.Connection, link: str, original: str | None, roots: list[str]
+    conn: sqlite3.Connection, link: str, made: sqlite3.Row | None, roots: list[str]
 ) -> None:
-    if original is None:
+    if made is None:
         logger.warning(
             "swap: %s is held by no swap and the library file it keeps is not known; it is left"
             " for a person to look at",
             link,
         )
-    elif not os.path.lexists(original):
-        if _put_back(conn, link, original):
-            logger.warning("swap: %s was put back from %s, which no swap held", original, link)
+        return
+    original = made["original"]
+    if not os.path.lexists(original):
+        _settle_spare_of_gone(conn, link, original, load(conn, made["rating_key"]), roots)
     elif os.path.samefile(link, original):
         if path_within_delete_roots(link, roots):
             _let_go(link)
@@ -1444,6 +1447,36 @@ def _settle_spare(
         logger.warning(
             "swap: %s is held by no swap and is not the file at %s now; it is left for a person"
             " to look at",
+            link,
+            original,
+        )
+
+
+def _settle_spare_of_gone(
+    conn: sqlite3.Connection, link: str, original: str, owner: Swap | None, roots: list[str]
+) -> None:
+    """A spare link whose library file is gone: put back where its swap is not over and mediaman
+    did not delete the title since the press; removed where the swap replaced the file or
+    mediaman deleted the title, as the old file is not to come back; else left, and logged."""
+    if owner is None:
+        logger.warning(
+            "swap: %s is held by no swap and no swap is known to have made it; %s is not put"
+            " back from it, and it is left for a person to look at",
+            link,
+            original,
+        )
+        return
+    deleted = _deleted(conn, owner)
+    if owner.step in _NOT_OVER and not deleted:
+        if _put_back(conn, link, original):
+            logger.warning("swap: %s was put back from %s, which no swap held", original, link)
+    elif owner.step == "done" or deleted:
+        if path_within_delete_roots(link, roots):
+            _let_go(link)
+    else:
+        logger.warning(
+            "swap: %s is held by no swap and the swap that made it is over; %s is not put back"
+            " from it, and it is left for a person to look at",
             link,
             original,
         )

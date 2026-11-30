@@ -368,11 +368,13 @@ def test_a_press_keeps_the_safety_link_a_swap_holds(conn):
     assert pressed.safety_link == "/m/.mediaman-swap/x"
 
 
-def _made(conn, link, original):
-    """The link noted as made for *original*, as a swap notes it before making it."""
+def _made(conn, link, original, key="401"):
+    """The link noted as made for *original* by the swap of *key*, as a swap notes it before
+    making it."""
     conn.execute(
-        "INSERT INTO title_swap_links (link, original, made_at) VALUES (?, ?, '2026-12-01')",
-        (str(link), str(original)),
+        "INSERT INTO title_swap_links (link, original, made_at, rating_key)"
+        " VALUES (?, ?, '2026-12-01', ?)",
+        (str(link), str(original), key),
     )
 
 
@@ -428,23 +430,67 @@ def test_the_daily_look_settles_spare_links_while_another_titles_swap_runs(
     assert sorted(os.listdir(safe)) == ["held", "unknown"]
 
 
+def _spare_of_gone_file(conn, radarr, monkeypatch, key="401"):
+    """A spare link to the old file, noted as made by the swap of *key*, whose library name
+    went; the daily look settles links and carries no swap on."""
+    monkeypatch.setattr(swap, "run", lambda *args, **kwargs: None)
+    safe = radarr.folder.parent / swap.SAFETY_FOLDER
+    safe.mkdir()
+    os.link(radarr.old, safe / "spare")
+    _made(conn, safe / "spare", radarr.old, key)
+    radarr.old.unlink()
+    return safe
+
+
 def test_a_spare_link_is_put_back_where_its_library_file_is_gone_though_a_seed_shares_it(
-    conn, radarr, tmp_path
+    conn, radarr, tmp_path, monkeypatch
 ):
     # The old file is a hard link of a download still seeding; the library's name went.
     seeding = tmp_path / "downloads" / "Film.2160p.DV.mkv"
     seeding.parent.mkdir()
     os.link(radarr.old, seeding)
-    safe = radarr.folder.parent / swap.SAFETY_FOLDER
-    safe.mkdir()
-    os.link(radarr.old, safe / "spare")
-    _made(conn, safe / "spare", radarr.old)
-    radarr.old.unlink()
+    _press(conn)
+    safe = _spare_of_gone_file(conn, radarr, monkeypatch)
 
     swap.look_again(conn, "secret")
 
     assert radarr.old.read_bytes() == b"old picture"
     assert os.listdir(safe) == []
+
+
+def _replaced(conn, radarr):
+    conn.execute("UPDATE title_swaps SET step = 'done'")
+
+
+def _deleted(conn, radarr):
+    with conn:
+        log_audit(conn, "401", "deleted", "Deleted: Film [rk:401]")
+
+
+@pytest.mark.parametrize("ended", [_replaced, _deleted], ids=["replaced", "deleted"])
+def test_a_spare_link_is_removed_not_put_back_where_the_old_file_is_not_to_come_back(
+    conn, radarr, monkeypatch, ended
+):
+    _press(conn)
+    safe = _spare_of_gone_file(conn, radarr, monkeypatch)
+    ended(conn, radarr)
+
+    swap.look_again(conn, "secret")
+
+    assert not radarr.old.exists()
+    assert os.listdir(safe) == []
+
+
+def test_a_spare_link_no_swap_is_known_to_have_made_is_not_put_back(
+    conn, radarr, monkeypatch, caplog
+):
+    safe = _spare_of_gone_file(conn, radarr, monkeypatch, key="999")
+
+    swap.look_again(conn, "secret")
+
+    assert not radarr.old.exists()
+    assert os.listdir(safe) == ["spare"]
+    assert "no swap is known to have made it" in caplog.text
 
 
 def test_a_spare_link_to_a_file_no_longer_at_its_library_path_is_left(conn, radarr, caplog):
