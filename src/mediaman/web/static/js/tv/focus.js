@@ -55,6 +55,47 @@
     return box.left + box.width / 2;
   }
 
+  /* Whether a row's items wrap onto more than one line (the seasons' chips). */
+  function wrapped(items) {
+    return items.length > 1 && items[items.length - 1].getBoundingClientRect().top > items[0].getBoundingClientRect().bottom;
+  }
+
+  /* The items on the first line of a wrapped row, or on its last. */
+  function lineOf(items, last) {
+    var edge = items[0].getBoundingClientRect().top, i, tops = [];
+    for (i = 0; i < items.length; i++) tops.push(items[i].getBoundingClientRect().top);
+    for (i = 0; i < tops.length; i++) if (last ? tops[i] > edge : tops[i] < edge) edge = tops[i];
+    var out = [];
+    for (i = 0; i < items.length; i++) if (Math.abs(tops[i] - edge) < items[i].getBoundingClientRect().height / 2) out.push(items[i]);
+    return out;
+  }
+
+  /* The item of a wrapped row nearest `from` by centre on the line next to its own, `ahead` -1 for
+     up and 1 for down; null at the first and last line. */
+  function nextLine(items, from, ahead) {
+    // A line is told by half an item's height, as lineOf does: the focus scale lifts the focused
+    // chip's rect by a pixel or two, which must not make its own line look like the next.
+    var box = from.getBoundingClientRect(), top = box.top, slack = box.height / 2, line = null, i, t;
+    for (i = 0; i < items.length; i++) {
+      t = items[i].getBoundingClientRect().top;
+      if ((t - top) * ahead > slack && (line === null || (t - line) * ahead < 0)) line = t;
+    }
+    if (line === null) return null;
+    var same = [];
+    for (i = 0; i < items.length; i++) if (Math.abs(items[i].getBoundingClientRect().top - line) < slack) same.push(items[i]);
+    return nearest(same, middle(from));
+  }
+
+  /* The item whose centre is nearest `x`. */
+  function nearest(items, x) {
+    var best = items[0], least = Infinity;
+    for (var i = 0; i < items.length; i++) {
+      var off = Math.abs(middle(items[i]) - x);
+      if (off < least) { least = off; best = items[i]; }
+    }
+    return best;
+  }
+
   function to(item, how) {
     if (!item || item === current) return;
     if (current && current.classList) current.classList.remove('is-f');
@@ -77,14 +118,22 @@
     var items = itemsOf(row), opts = row.mmRow, named = entryOf(row, items);
     if (named) return named;
     if (opts.vertical) return items[row.mmLast >= 0 && row.mmLast < items.length ? row.mmLast : dir === 'up' ? items.length - 1 : 0];
+    // Into a row wrapped onto several lines: its nearest line, by the centre.
+    if (from && (dir === 'up' || dir === 'down') && wrapped(items)) return nearest(lineOf(items, dir === 'up'), middle(from));
     if (!opts.column && row.mmLast >= 0 && row.mmLast < items.length) return items[row.mmLast];
     if (!from || items.length < 2) return items[0];
-    var x = middle(from), best = items[0], least = Infinity;
-    for (var i = 0; i < items.length; i++) {
-      var off = Math.abs(middle(items[i]) - x);
-      if (off < least) { least = off; best = items[i]; }
+    // Down from the first of a row of several, the first under it that starts where it starts,
+    // though a narrower one's centre lies nearer: the rows share a left edge. A row's one wide item,
+    // and Up, as on a keyboard, take the nearest centre.
+    var source = dir === 'down' && rowOf(from) ? itemsOf(rowOf(from)) : [];
+    var edge = source.length > 1 && source[0] === from ? from.getBoundingClientRect() : null;
+    for (var j = 0; edge && j < items.length; j++) {
+      var box = items[j].getBoundingClientRect();
+      if (box.right <= edge.left) continue;
+      if (box.left < edge.right && Math.abs(box.left - edge.left) < edge.width / 2) return items[j];
+      break;
     }
-    return best;
+    return nearest(items, middle(from));
   }
 
   function move(dir) {
@@ -96,6 +145,9 @@
     var ahead = dir === 'right' || dir === 'down' ? 1 : -1;
     var along = (dir === 'up' || dir === 'down') === vertical;
     if (along && items[at + ahead]) { to(items[at + ahead]); return; }
+    // Up and down in a row wrapped onto several lines go to the line beside, before another row.
+    var beside = !along && (dir === 'up' || dir === 'down') && wrapped(items) ? nextLine(items, current, ahead) : null;
+    if (beside) { to(beside); return; }
     var all = rows(), next = dir === 'left' || dir === 'right' ? null : all[indexOf(all, row) + ahead];
     if (next) to(landing(next, current, dir));
     else bump(current, dir);

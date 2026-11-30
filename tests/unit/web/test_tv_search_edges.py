@@ -115,3 +115,8 @@ def test_with_the_library_found_a_film_database_down_adds_a_note_and_keeps_the_r
 
 def test_a_search_that_found_nothing_says_so_where_the_film_database_answered() -> None:
     assert _run("filmsDown", "fine")["note"] == "Nothing found for “zzz”."
+
+
+def test_up_from_any_card_of_the_first_results_row_goes_to_the_search_tab() -> None:
+    out = _run("upFromRow")
+    assert out["cards"] == 3 and out["where"] == [True, True, True]

@@ -3,6 +3,7 @@
 // Usage: node --expose-internals tv_search_edges_harness.js <scenario> [argument]
 'use strict';
 const { tv, ready, SCREENS, OK, BACK } = require('./tv_harness');
+const UP = 38;
 
 const aCard = (title) => ({ ref: 'r-' + title, rating_key: null, title, year: 2024, kind: 'movie', poster: '/img/' + title, progress: null, state: null });
 const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/;
@@ -33,6 +34,22 @@ async function onSearch(answers = {}) {
 }
 
 const scenarios = {
+  // Up from each card of the first results row goes where Up from the first card goes.
+  async upFromRow() {
+    const cards = ['A', 'B', 'C'].map(aCard);
+    const t = await onSearch({ 'app/search?q=zzz&only=library': { library: cards, elsewhere: [] }, 'app/search?q=zzz': { library: cards, elsewhere: [] } });
+    await t.input('zzz');
+    await t.step(800);
+    const where = [];
+    const row = t.appDoc.querySelectorAll('.tv-sr')[0].querySelectorAll('[data-f]');
+    for (let i = 0; i < row.length; i += 1) {
+      t.win.TV.focus.to(row[i]);
+      t.key(UP);
+      await t.step(20);
+      where.push(t.win.TV.focus.current() === t.appDoc.getElementById('tva-search'));
+    }
+    return { cards: row.length, where };
+  },
   // Delete takes a whole emoji, so that the library is asked of what is left.
   async deleteEmoji() {
     const t = await onSearch({ 'app/search?q=a&only=library': { library: [aCard('Alpha')], elsewhere: [] } });
