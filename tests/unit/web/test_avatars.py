@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import io
+import logging
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from unittest import mock
 
 import pytest
 from PIL import Image
@@ -14,7 +18,7 @@ from mediaman.services.avatars import drawn, files, photo
 from mediaman.web.auth.password_hash import delete_user
 from mediaman.web.middleware.body_size import BodySizeLimitMiddleware
 from mediaman.web.repository import avatars
-from mediaman.web.routes.avatars import api_upload_avatar, router
+from mediaman.web.routes.avatars import _sized, api_upload_avatar, router
 from tests.helpers.factories import insert_admin_user
 from tests.unit.services.avatars import photos
 
@@ -131,12 +135,26 @@ def test_a_photo_is_kept_as_a_square_no_wider_than_it_is_ever_served(viewer, con
     ("asked", "side"), [("", 400), ("&s=96", 96), ("&s=50", 96), ("&s=300", 400), ("&s=9999", 400)]
 )
 def test_a_photo_is_served_at_the_size_asked_for_or_the_next_one_up(viewer, asked, side):
-    url = viewer.put(_PHOTO, content=photos.real("PNG", 1200, 800)).json()["url"]
+    url = viewer.put(_PHOTO, content=photos.real("JPEG", 1200, 800)).json()["url"]
 
     got = viewer.get(url + asked)
 
-    assert (_picture(got.content).size, got.headers["content-type"]) == ((side, side), "image/png")
+    assert (_picture(got.content).size, got.headers["content-type"]) == ((side, side), "image/jpeg")
     assert got.headers["cache-control"] == "private, max-age=31536000, immutable"
+
+
+def test_a_photo_without_transparency_is_served_as_a_jpeg_and_one_with_it_as_a_png(viewer):
+    clear = Image.new("RGBA", (800, 800), (255, 0, 0, 0))
+    out = io.BytesIO()
+    clear.save(out, "PNG")
+
+    plain = viewer.put(_PHOTO, content=photos.real("PNG", 800, 800)).json()["url"]
+    got = viewer.get(plain + "&s=96")
+    assert (got.headers["content-type"], _picture(got.content).format) == ("image/jpeg", "JPEG")
+
+    see_through = viewer.put(_PHOTO, content=out.getvalue()).json()["url"]
+    got = viewer.get(see_through + "&s=96")
+    assert (got.headers["content-type"], _picture(got.content).format) == ("image/png", "PNG")
 
 
 def _kept_before(conn, data: bytes) -> str:
@@ -156,6 +174,52 @@ def test_a_large_photo_kept_before_is_served_small_from_a_copy_kept_beside_it(vi
     assert _picture(first).size == (224, 224)
     assert stored() == {name, f"{name}-224"}
     assert viewer.get(url).content == first
+
+
+def test_a_photo_kept_larger_than_it_is_now_served_is_still_served(viewer, conn):
+    _kept_before(conn, photos.real("JPEG", 512, 512))
+    url = avatars.avatar_url(conn, "viewer")
+
+    assert _picture(viewer.get(url).content).size == (400, 400)
+    assert _picture(viewer.get(url + "&s=96").content).size == (96, 96)
+
+
+def test_a_part_a_crash_left_does_not_keep_a_copy_from_being_made(viewer, conn, stored, caplog):
+    url = viewer.put(_PHOTO, content=photos.real("JPEG", 1200, 800)).json()["url"]
+    (name,) = stored()
+    where = files.folder(conn)
+    (where / f"{name}-96.part").write_bytes(b"half")
+    (where / f"{name}-96.{'0' * 16}.part").write_bytes(b"half")
+
+    with caplog.at_level("WARNING"):
+        got = viewer.get(url + "&s=96")
+
+    assert _picture(got.content).size == (96, 96)
+    assert files.read(where, f"{name}-96") == got.content
+    assert caplog.records == []
+
+
+def test_two_first_requests_at_once_each_get_the_photo_and_log_nothing(conn, stored, caplog):
+    where = files.folder(conn)
+    name = files.write(where, photos.real("JPEG", 800, 800))
+    both = threading.Barrier(2, timeout=10)
+    shrink = photo.shrink
+
+    def together(data, side):
+        small = shrink(data, side)
+        both.wait()
+        return small
+
+    with (
+        caplog.at_level("DEBUG"),
+        mock.patch.object(photo, "shrink", together),
+        ThreadPoolExecutor(2) as pool,
+    ):
+        answers = list(pool.map(lambda _: _sized(where, name, 96), range(2)))
+
+    assert answers[0] == answers[1] == files.read(where, f"{name}-96")
+    assert stored() == {name, f"{name}-96"}
+    assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
 
 
 def test_a_photo_kept_before_whose_pixels_cannot_be_read_is_served_as_it_is(viewer, conn):
@@ -413,7 +477,15 @@ def test_a_change_sweeps_the_files_a_crash_left_and_nothing_else(
     authed_client(app, conn).put(_PHOTO, content=photos.png())
     (kept,) = stored()
     where = files.folder(conn)
-    old = ("a" * 32, "b" * 32 + ".part", "a" * 32 + "-96", f"{kept}-96.part", "note.txt")
+    old = (
+        "a" * 32,
+        "b" * 32 + ".part",
+        "a" * 32 + "-96",
+        f"{kept}-96.part",
+        f"{kept}-96.{'0' * 16}.part",
+        f"{kept}.{'0' * 16}.part",
+        "note.txt",
+    )
     for name in (*old, kept, f"{kept}-96"):
         (where / name).touch()
         os.utime(where / name, (1_700_000_000, 1_700_000_000))

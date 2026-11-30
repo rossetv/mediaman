@@ -27,6 +27,16 @@ def test_an_avatar_picture_loads_lazily_and_decodes_off_the_main_thread() -> Non
     assert 'decoding="async"' in html
 
 
+def test_an_avatar_photo_is_asked_for_at_the_size_it_is_drawn_at_and_a_drawing_at_none() -> None:
+    avatar = _ENV.get_template("_avatar.html").module.avatar
+
+    assert 'src="/api/avatars/3?v=ab&amp;s=96"' in avatar("ana", "/api/avatars/3?v=ab", 96)
+    assert 'src="/api/avatars/3?v=ab"' in avatar("ana", "/api/avatars/3?v=ab")
+    assert 'src="/static/avatars/avatar-01.svg"' in avatar(
+        "ana", "/static/avatars/avatar-01.svg", 96
+    )
+
+
 def test_the_hero_backdrop_is_fetched_first_and_never_lazily() -> None:
     art = {"backdrop_url": "/a/b.jpg", "poster_url": "/a/p.jpg"}
     html = _ENV.get_template("_watch_hero.html").module.pictures(art)

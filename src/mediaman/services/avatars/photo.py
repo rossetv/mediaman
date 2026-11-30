@@ -21,11 +21,12 @@ MAX_BYTES = 10 * 1024 * 1024
 MIN_SIDE = 128
 #: A small file can unpack to a huge picture in everyone's browser, so its size is bounded.
 MAX_SIDE = 4096
-#: The side of the square a photo is kept as.
-KEPT_SIDE = 512
-#: The sides a photo is served at: twice the largest it is drawn at in lists of people, on
-#: profile pages and in the TV's picker.
+#: The sides a photo is served at, each three times what it is drawn at (phones are 3x) rounded
+#: up: in the navigation bar and the history filters, in lists of people, and on profile pages
+#: and the TV's picker.
 SIZES = (96, 224, 400)
+#: The side of the square a photo is kept as: the largest it is ever served at.
+KEPT_SIDE = SIZES[-1]
 
 _MAX_PARTS = 10_000
 _MAX_SCANS = 100
@@ -87,7 +88,8 @@ def clean(data: bytes) -> bytes:
 
 def shrink(data: bytes, side: int) -> bytes:
     """*data* cut to the square at its middle, no wider than *side*, upright and without
-    metadata, in its own type; one already that small and square is given back as it is.
+    metadata, in its own type, except that a PNG with nothing see-through is made a JPEG, a
+    fraction of the size; one already that small and square is given back as it is.
 
     Raises:
         PhotoError: its pixels cannot be read, or it has too many of them to unpack.
@@ -104,11 +106,12 @@ def shrink(data: bytes, side: int) -> bytes:
                 return data
             upright = ImageOps.exif_transpose(picture)
             see_through = kind != "image/jpeg" and upright.has_transparency_data
+            as_jpeg = kind == "image/png" and not see_through
             pixels = upright.convert("RGBA" if see_through else "RGB")
             across = min(*pixels.size, side)
             square = ImageOps.fit(pixels, (across, across), Image.Resampling.LANCZOS)
             out = io.BytesIO()
-            square.save(out, _PILLOW_FORMATS[kind], quality=85)
+            square.save(out, "JPEG" if as_jpeg else _PILLOW_FORMATS[kind], quality=85)
             return out.getvalue()
     except (OSError, ValueError, SyntaxError, EOFError, Image.DecompressionBombError) as exc:
         raise _not_a_photo() from exc
