@@ -12,6 +12,8 @@
     { key: 'auto_skip', label: 'Skip intros and credits', note: 'By itself, where the film marks them' },
     { key: 'reduce_loud', label: 'Reduce loud sounds', note: 'Quieter explosions, clearer speech · Stereo while on',
       none: 'Not available on this server', can: 'loud_available' },
+    // Of the TV itself, whoever watches: for a TV that shows HDR badly, or sound that goes astray.
+    { key: 'hdr_surround', label: 'HDR and surround sound', note: 'Where this TV plays them · Off plays SDR and stereo', tv: true },
   ];
 
   var READ_TRIES = 3;      // the first read of the switches is tried this often, a few seconds apart
@@ -45,10 +47,11 @@
     node.mmOn = on;
   }
 
-  function drawSwitches(part) {
+  /* The person's switches go in `part`, the TV's own in `tvPart`. */
+  function drawSwitches(part, tvPart) {
     var nodes = {};
     for (var i = 0; i < SWITCHES.length; i++) {
-      var row = TV.focus.row(part.appendChild(element('div', 'tvs-row')));
+      var row = TV.focus.row((SWITCHES[i].tv ? tvPart : part).appendChild(element('div', 'tvs-row')));
       var node = button(row, 'tvs-switch', '', flip(SWITCHES[i]));
       node.setAttribute('role', 'switch');
       var words = node.appendChild(element('span', 'tvs-words'));
@@ -182,7 +185,6 @@
       var name = who.appendChild(element('span', 'tvs-who-n'));
       var swap = button(who, 'tvs-btn', 'Switch person', function () { TV.screen.push('who', {}); });
       var playback = section(left, 'Playback');
-      drawSwitches(playback);
       var shownAs = null;
       // Who is watching may be known only once `me` answers, as after a reload.
       function signedIn(count) {
@@ -217,7 +219,9 @@
       var pair = TV.focus.row(here.appendChild(element('div', 'tvs-row')));
       button(pair, 'tvs-btn', 'Pair another person', function () { window.MMTV.tell('pair'); });
 
-      var tv = TV.focus.row(section(right, 'This TV').appendChild(element('div', 'tvs-row')));
+      var thisTv = section(right, 'This TV');
+      drawSwitches(playback, thisTv);
+      var tv = TV.focus.row(thisTv.appendChild(element('div', 'tvs-row')));
       button(tv, 'tvs-btn', 'Leave the app', function () { TV.leave(); });
       button(tv, 'tvs-btn tvs-btn--warn', 'Unpair this TV', function () { window.MMTV.tell('unpair'); });
     },

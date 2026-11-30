@@ -36,6 +36,11 @@ def test_the_words_sent_with_the_phone_ask_are_cut_without_splitting_an_emoji() 
     assert out == {"length": 199, "lone": False, "whole": True}
 
 
+def test_words_typed_on_the_tv_go_to_its_phones_once_typing_rests_and_theirs_are_not_sent_back():
+    out = _run("phoneTyped")
+    assert out == {"mine": ["du"], "field": "dune", "after": ["du"]}
+
+
 def test_a_poll_in_flight_does_not_undo_the_phone_ask_and_running_out_says_so() -> None:
     out = _run("phoneStale")
     assert out["first"] == "Stop typing on your phone"

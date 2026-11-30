@@ -2819,6 +2819,14 @@ def test_a_tv_that_decodes_dolby_sound_is_sent_the_original_with_it_and_its_chan
     assert "audioCodec=eac3,ac3,aac" in profile and "audio.channels" not in profile
 
 
+def test_a_tv_is_told_the_dolby_sound_plex_sends_it_as_the_file_holds_it(tv, home, amy, hevc):
+    tv.poll(decodes={"hevc_ts": True, "eac3": True, "ac3": True})
+    hevc.audio_decided = 'codec="eac3" decision="copy"'
+    assert _play(amy, home).status_code == 200
+
+    assert tv.poll()["play"]["sound_copied"] == "eac3"
+
+
 def test_a_tv_that_has_not_said_what_it_decodes_is_sent_what_every_tv_plays(tv, home, amy, hevc):
     tv.poll()
     assert _play(amy, home).status_code == 200

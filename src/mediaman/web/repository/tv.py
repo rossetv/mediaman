@@ -127,6 +127,17 @@ def viewer_gone(conn: sqlite3.Connection, tv_id: int) -> bool:
     return bool(row and row[0])
 
 
+def hdr_surround(conn: sqlite3.Connection, tv_id: int) -> bool:
+    """Whether the TV plays HDR pictures and surround sound where it decodes them."""
+    row = conn.execute("SELECT hdr_surround FROM tvs WHERE id = ?", (tv_id,)).fetchone()
+    return bool(row[0]) if row is not None else True
+
+
+def set_hdr_surround(conn: sqlite3.Connection, tv_id: int, on: bool) -> None:
+    with conn:
+        conn.execute("UPDATE tvs SET hdr_surround = ? WHERE id = ?", (int(on), tv_id))
+
+
 def set_viewer(conn: sqlite3.Connection, tv: Tv, user_id: int) -> bool:
     """Choose *user_id* on *tv*; False where they are not one of its people, or it is no longer the
     TV it was."""

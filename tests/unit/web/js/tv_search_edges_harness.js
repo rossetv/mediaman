@@ -111,6 +111,22 @@ const scenarios = {
     await t.step(1500);
     return { during, stopped: { label: t.phone().textContent, toast: t.toast() } };
   },
+  // While phones are asked, words typed here go to them once typing rests; a phone's words, brought
+  // by the poll, are not sent back.
+  async phoneTyped() {
+    const t = await onSearch({ 'search-ask': { ok: true, search_asked: true } });
+    t.phone().click();
+    t.asked = true;
+    await t.step(1100);
+    const typed = () => t.sent.filter((c) => c.path === 'search-ask' && c.body.typed).map((c) => c.body.text);
+    await t.input('d');
+    await t.input('du');
+    await t.step(400);
+    const mine = typed();
+    t.typed = 'dune';
+    await t.step(1500);
+    return { mine, field: t.field().value, after: typed() };
+  },
   // Each way asking fails says so in its own words.
   async askFails(status, error) {
     const t = await onSearch({ ai: true, 'app/search?q=space%20films&only=library': NONE, 'app/search?q=space%20films': NONE,

@@ -163,6 +163,8 @@ CREATE TABLE IF NOT EXISTS tvs (
     viewer_id INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
     -- 1 once the person chosen was unpaired from it, until someone is chosen again.
     viewer_gone INTEGER NOT NULL DEFAULT 0,
+    -- 0 where the TV is to play SDR pictures and stereo sound, whatever it decodes.
+    hdr_surround INTEGER NOT NULL DEFAULT 1,
     CHECK ((kind = 'page' AND owner_id IS NOT NULL AND token_hash IS NOT NULL)
         OR (kind = 'older' AND owner_id IS NULL AND token_hash IS NULL AND address IS NOT NULL))
 );
