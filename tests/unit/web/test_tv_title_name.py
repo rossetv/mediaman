@@ -54,3 +54,26 @@ def test_the_waiting_page_draws_the_name_at_the_size_the_loaded_page_will(
     name = _name(title, "waiting", *more)
     assert name["name"] == title
     assert ("is-long" in name["className"].split()) is small
+
+
+@pytest.mark.parametrize(
+    ("title", "more", "small"),
+    [
+        ("Dune: Part Two", (), False),
+        ("The Gypsy Pygmy Jumping Quickly", (), True),
+        ("劇場版 呪術廻戦 0 東京都立呪術高等専門学校", ("wraps",), True),
+    ],
+)
+def test_the_failure_page_draws_the_name_at_the_size_the_waiting_page_did(
+    title: str, more: tuple[str, ...], small: bool
+) -> None:
+    name = _name(title, "failing", *more)
+    assert name["name"] == title
+    assert ("is-long" in name["className"].split()) is small
+
+
+@pytest.mark.parametrize(("kind", "kick"), [("movie", "Film"), ("show", "Show"), ("", "\u00a0")])
+def test_the_waiting_page_holds_the_kicker_line_above_the_name(kind: str, kick: str) -> None:
+    name = _name("Dune: Part Two", "waiting", f"kind={kind}")
+    assert name["kickBeforeName"] is True
+    assert name["kick"] == kick

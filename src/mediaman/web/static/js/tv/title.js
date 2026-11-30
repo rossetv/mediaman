@@ -176,7 +176,7 @@
   function titleCard(track, item, sub) {
     var ref = item.library_ref || item.ref;
     return card(track, 'poster', item.poster || item.poster_url, item.title, item.title, sub, function () {
-      if (ref) TV.screen.push('title', { ref: ref, title: item.title });
+      if (ref) TV.screen.push('title', { ref: ref, title: item.title, kind: item.kind });
     });
   }
 
@@ -248,11 +248,15 @@
     return named;
   }
 
+  function kickOf(kind) { return kind === 'show' ? 'Show' : 'Film'; }
+
   function open(s) {
     s.el.textContent = '';
     s.el.appendChild(node('div', 'tvt-art'));
     s.page = new Page(s.el);
     var head = s.page.node.appendChild(node('div', 'tvt-head is-wait'));
+    // The kicker's line is held so the name does not move down when it arrives; a non-breaking space where the kind is not known yet.
+    head.appendChild(node('div', 'tvt-kick', s.args.kind ? kickOf(s.args.kind) : '\u00a0'));
     nameOf(head, s.args.title || '');
     head.appendChild(node('div', 'tvt-bone'));
     head.appendChild(node('div', 'tvt-bone is-short'));
@@ -281,7 +285,7 @@
       if (quiet) return;
       s.page.node.textContent = '';
       var head = s.page.node.appendChild(node('div', 'tvt-head'));
-      if (s.args.title) head.appendChild(node('h1', 'tvt-name', s.args.title));
+      if (s.args.title) nameOf(head, s.args.title);
       var why = got && got.error === 'tmdb_not_configured' ? 'This title cannot be looked up: the film database is not set up.'
         : trouble(status, { gone: 'This title is not here any more.', other: 'This title could not be opened.',
           down: got && got.error === 'tmdb_request_failed' ? '' : 'mediaman or Plex is not answering. Try again soon.' });
@@ -320,7 +324,7 @@
     s.page = new Page(s.el);
 
     var head = s.page.node.appendChild(node('div', 'tvt-head'));
-    var kick = d.kind === 'show' ? 'Show' : 'Film';
+    var kick = kickOf(d.kind);
     head.appendChild(node('div', 'tvt-kick', d.in_library ? kick : kick + ' · Not in your library'));
     var name = String(d.title || s.args.title || '');
     nameOf(head, name);
