@@ -301,6 +301,10 @@ def test_a_download_badge_names_its_percentage_and_a_library_one_its_class() -> 
     assert out["owned"].endswith("watch-badge--in")
 
 
+def test_a_badge_says_importing_by_the_rule_every_page_shares() -> None:
+    assert _run("stateBadges")["shared"] == "Importing"
+
+
 def test_a_download_radarr_will_not_import_says_it_needs_attention_and_never_importing() -> None:
     text, cls = _run("stateBadges")["stuck"]
     assert text == "Needs attention"
@@ -1024,7 +1028,7 @@ def test_only_words_that_fit_stand_in_the_empty_field() -> None:
 
 def test_a_category_or_person_refused_for_now_says_so_and_is_asked_for_again() -> None:
     out = _run("tooMany")
-    soon = "Too many requests, trying again shortly."
+    soon = "That’s a lot at once. Trying again in a moment."
     for page in (out["genre=action"], out["person=9001"]):
         assert page["first"] == [soon, [5000], 1]
         assert page["second"] == [soon, [10000], 2, 1]
@@ -1032,13 +1036,13 @@ def test_a_category_or_person_refused_for_now_says_so_and_is_asked_for_again() -
         assert page["done"] == [None, [], 1, 0]
         assert page["focus"] == "watch-card__link"  # the button that had it is gone
         assert page["left"] == []
-    assert out["ended"] == ["Too many requests. Try again in a while.", []]
+    assert out["ended"] == ["That’s a lot at once. Wait a minute, then try again.", []]
     assert out["times"] == 6
 
 
 def test_a_filter_whose_titles_could_not_be_had_is_asked_for_once() -> None:
     out = _run("tooMany")
-    assert out["filter"] == ["Too many requests, trying again shortly.", 2, [5000]]
+    assert out["filter"] == ["That’s a lot at once. Trying again in a moment.", 2, [5000]]
     assert out["changed"] == []
     assert out["broken"] == ["Couldn’t load the titles.", 3, []]
 
