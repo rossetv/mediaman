@@ -752,6 +752,26 @@ def test_a_failure_is_held_no_longer_than_its_caller_says(monkeypatch):
     assert store.get_or_fetch("k", DAY, DAY, fetch, hold_s=5.0) == "back"
 
 
+def test_a_failure_is_held_as_long_as_its_caller_says_for_its_kind(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(disk_cache.time, "monotonic", lambda: now[0])
+    fetch = Fetcher(LookupError("down"), KeyError("gone"), KeyError("gone"), "back")
+    store = disk_cache.meta()
+
+    def hold(exc: Exception) -> float:
+        return 5.0 if isinstance(exc, LookupError) and not isinstance(exc, KeyError) else 0.0
+
+    for _ in range(2):
+        with pytest.raises(LookupError):
+            store.get_or_fetch("k", DAY, DAY, fetch, hold_s=hold)
+    assert fetch.calls == 1
+    now[0] += 5.0
+    for _ in range(2):
+        with pytest.raises(KeyError):
+            store.get_or_fetch("k", DAY, DAY, fetch, hold_s=hold)
+    assert store.get_or_fetch("k", DAY, DAY, fetch, hold_s=hold) == "back"
+
+
 def test_a_brief_peek_that_failed_holds_nobody_back():
     store = disk_cache.meta()
     assert store.peek("k", DAY, DAY, Fetcher(OSError("slow")), brief=True) is None

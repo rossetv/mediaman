@@ -73,6 +73,7 @@ SEARCH_LIMIT = 60
 _THUMB_CACHE = "private, max-age=86400"
 _THUMB_FRESH_S = 7 * 86400
 _THUMB_STALE_S = 30 * 86400
+_THUMB_OUTAGE_HOLD_S = 10.0
 
 # The timed keeps, under the same labels the newsletter keep uses; forever is an admin's.
 _FOREVER = "forever"
@@ -331,8 +332,8 @@ def thumb_response(request: Request, rating_key: str, username: str, width: int 
 
     Fetches from Plex count against *username*'s thumbnail limit. The picture carries an ETag,
     and a browser that sends it back is answered 304. While Plex cannot be reached the answer
-    is a 503 to ask again shortly; no failure is held, so the next ask after it is back is
-    answered.
+    is a 503 to ask again shortly, held only for a few seconds, so an ask soon after it is
+    back is answered.
     """
     if not is_valid_key(rating_key):
         return Response(status_code=404)
@@ -362,7 +363,7 @@ def thumb_response(request: Request, rating_key: str, username: str, width: int 
             _THUMB_STALE_S,
             fetch,
             allow_fetch=lambda: _THUMB_LIMITER.check(username),
-            hold_s=0,
+            hold_s=_thumb_hold,
         )
     except disk_cache.Refused:
         return Response(status_code=429)
@@ -379,6 +380,12 @@ def thumb_response(request: Request, rating_key: str, username: str, width: int 
     if is_not_modified(request, etag):
         return Response(status_code=304, headers=headers)
     return Response(content=content, media_type=info.get("mime", "image/jpeg"), headers=headers)
+
+
+def _thumb_hold(failure: Exception) -> float:
+    """A moment for an outage, so a page of thumbnails does not wait on Plex once for each;
+    none for a missing thumbnail."""
+    return _THUMB_OUTAGE_HOLD_S if isinstance(failure, PlexUnavailable) else 0.0
 
 
 def _etag(content: bytes) -> str:
