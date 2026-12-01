@@ -199,7 +199,12 @@
 
   form.addEventListener('submit', function (e) {
     e.preventDefault();
-    if (code.value.length === 6) pair();
+    if (code.value.length === 6) { pair(); return; }
+    if (busy) return;
+    // The button stays after a failed send, so it can be pressed with a code since shortened.
+    boxes.classList.add('is-bad');
+    say(why, 'The code needs six numbers.', true, true);
+    code.focus({ preventScroll: true });
   });
   code.addEventListener('input', function () {
     if (busy) return;
