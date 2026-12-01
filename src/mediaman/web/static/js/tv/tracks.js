@@ -47,9 +47,9 @@
   ];
   /* Why Original plays converted, where the person can change it. */
   var NOT_ORIGINAL = {
-    too_big_to_level: 'Too big to level — turn off Reduce loud sounds',
-    image_subtitles: 'Not with these subtitles — turn them off',
-    subtitle_unreadable: 'Not with these subtitles — turn them off',
+    too_big_to_level: 'Too big to level: turn off Reduce loud sounds',
+    image_subtitles: 'Not with these subtitles: turn them off',
+    subtitle_unreadable: 'Not with these subtitles: turn them off',
   };
 
   function element(tag, className, text) {
@@ -80,6 +80,23 @@
     if (track.hearing_impaired) more.push('Hard of hearing');
     if (track.commentary) more.push('Commentary');
     return [name, more.join(' · ')];
+  }
+
+  /* Rows that would read the same get their format, or their place where that is the same too. */
+  function apart(words, tracks) {
+    var key = function (j, more) { return words[j].join('|') + (more ? '|' + formatOf(tracks[j]) : ''); };
+    var twin = function (at, more) {
+      for (var j = 0; j < words.length; j++) if (j !== at && key(j, more) === key(at, more)) return true;
+      return false;
+    };
+    var extra = [], i;
+    for (i = 0; i < words.length; i++) extra.push(!twin(i) ? '' : twin(i, true) ? 'Track ' + (i + 1) : formatOf(tracks[i]));
+    for (i = 0; i < words.length; i++) if (extra[i]) words[i][1] = words[i][1] ? words[i][1] + ' · ' + extra[i] : extra[i];
+  }
+
+  function formatOf(track) {
+    var named = /\(([^()]*)\)$/.exec(track.label || '');
+    return named ? named[1] : String(track.codec || '').toUpperCase();
   }
 
   /* A language in its own words, as Plex names languages: "Deutsch", not "German". A browser
@@ -149,10 +166,15 @@
       choices = [{ id: 'off', words: ['Off', ''], on: none }];
       // Those the TV cannot draw over the picture itself are burned into a converted one.
       var drawn = typeof window.VTTCue === 'function' && play.text_subtitles;
+      var named = [];
       for (i = 0; i < subtitles.length; i++) {
         var words = about(subtitles[i], false);
         if (drawn && drawn.indexOf(String(subtitles[i].id)) < 0) words[1] = (words[1] ? words[1] + ' · ' : '') + 'Plays converted';
-        choices.push({ id: String(subtitles[i].id), words: words, on: play.subtitle !== undefined ? String(play.subtitle) === String(subtitles[i].id) : Boolean(subtitles[i].selected) });
+        named.push(words);
+      }
+      apart(named, subtitles);
+      for (i = 0; i < subtitles.length; i++) {
+        choices.push({ id: String(subtitles[i].id), words: named[i], on: play.subtitle !== undefined ? String(play.subtitle) === String(subtitles[i].id) : Boolean(subtitles[i].selected) });
       }
       column('Subtitles', 'subtitle', choices);
     }

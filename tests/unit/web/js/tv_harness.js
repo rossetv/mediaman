@@ -4863,6 +4863,13 @@ Object.assign(PLAYER, {
       { id: '43', label: 'Unknown (ASS)', language: null, language_name: null }] });
     return t.options();
   },
+  // Subtitles of one language: two in one format, one in another.
+  async subtitleTwins() {
+    const en = (id, label, codec) => ({ id, label, codec, language: 'en', language_name: 'English' });
+    const t = await panelOpen({ subtitle_tracks: [en('51', 'English (SRT)', 'srt'), en('52', 'English (PGS)', 'pgs'),
+      en('53', 'English (SRT)', 'srt'), { id: '54', label: 'French (SRT)', language: 'fr', language_name: 'French' }] });
+    return t.panel().querySelectorAll('.tk-col-subtitle .tk-n').map((n) => n.textContent);
+  },
   // A file of the app that listens after the first poll has been taken in.
   async lateListener() {
     const t = await playing();
