@@ -11,6 +11,7 @@ import requests
 
 from mediaman.db import finish_scan_run, init_db, is_scan_running, start_scan_run
 from mediaman.scanner.engine import ScanEngine
+from mediaman.scanner.phases.delete import remove_orphans
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
 
 
@@ -49,19 +50,12 @@ class TestOrphanGuard:
     def test_empty_scan_against_populated_lib_refuses_orphan_removal(
         self,
         conn,
-        mock_plex,
         caplog,
     ):
         self._populate_items(conn, 7, 20)
-        engine = ScanEngine(
-            conn=conn,
-            plex_client=mock_plex,
-            library_ids=["7"],
-            library_types={"7": "movie"},
-            secret_key="k",
-        )
         with caplog.at_level("WARNING", logger="mediaman"):
-            removed = engine._remove_orphaned_items(
+            removed = remove_orphans(
+                conn,
                 seen_keys=set(),
                 scanned_libs={7},
             )
@@ -74,22 +68,15 @@ class TestOrphanGuard:
     def test_huge_drop_triggers_ratio_guard(
         self,
         conn,
-        mock_plex,
         caplog,
     ):
         self._populate_items(conn, 8, 200)
         # Only 5 items "found" — that's above the 5-item floor but below
         # the 10 % ratio floor (200 * 0.10 = 20).
         seen = {f"item-8-{i}" for i in range(5)}
-        engine = ScanEngine(
-            conn=conn,
-            plex_client=mock_plex,
-            library_ids=["8"],
-            library_types={"8": "movie"},
-            secret_key="k",
-        )
         with caplog.at_level("WARNING", logger="mediaman"):
-            removed = engine._remove_orphaned_items(
+            removed = remove_orphans(
+                conn,
                 seen_keys=seen,
                 scanned_libs={8},
             )
@@ -98,37 +85,25 @@ class TestOrphanGuard:
         msgs = " ".join(r.getMessage() for r in caplog.records)
         assert "below_ratio" in msgs
 
-    def test_normal_small_drop_still_removes_orphans(self, conn, mock_plex):
+    def test_normal_small_drop_still_removes_orphans(self, conn):
         """A modest drop (e.g. one item removed from a 30-item library)
         must still trigger orphan cleanup — guard only catches collapse."""
         self._populate_items(conn, 9, 30)
         seen = {f"item-9-{i}" for i in range(30) if i != 5}
-        engine = ScanEngine(
-            conn=conn,
-            plex_client=mock_plex,
-            library_ids=["9"],
-            library_types={"9": "movie"},
-            secret_key="k",
-        )
-        removed = engine._remove_orphaned_items(
+        removed = remove_orphans(
+            conn,
             seen_keys=seen,
             scanned_libs={9},
         )
         assert removed == 1
         assert conn.execute("SELECT COUNT(*) FROM media_items").fetchone()[0] == 29
 
-    def test_fresh_db_with_tiny_scan_is_allowed(self, conn, mock_plex):
+    def test_fresh_db_with_tiny_scan_is_allowed(self, conn):
         """If the previous count was zero / tiny (genuine first run), the
         min-items floor must not block first-time orphan cleanup."""
         # No prior items at all → previous_count == 0 → guard inactive.
-        engine = ScanEngine(
-            conn=conn,
-            plex_client=mock_plex,
-            library_ids=["10"],
-            library_types={"10": "movie"},
-            secret_key="k",
-        )
-        removed = engine._remove_orphaned_items(
+        removed = remove_orphans(
+            conn,
             seen_keys={"x"},
             scanned_libs={10},
         )

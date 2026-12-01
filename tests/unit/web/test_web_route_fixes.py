@@ -423,6 +423,7 @@ class TestSonarrTmdbIdFiltering:
             {"tmdbId": 11111, "tvdbId": 10001},  # wrong — should be skipped
             {"tmdbId": 99999, "tvdbId": 77777},  # correct match
         ]
+        mock_client.get_series_by_tvdb.return_value = None
 
         with patch(
             "mediaman.web.routes.recommended.api.build_sonarr_from_db",
@@ -471,6 +472,7 @@ class TestSonarrTmdbIdFiltering:
 
         mock_client = MagicMock()
         mock_client.lookup_by_tmdb_id.return_value = [{"tmdbId": 99999, "tvdbId": "77777"}]
+        mock_client.get_series_by_tvdb.return_value = None
 
         with patch(
             "mediaman.web.routes.recommended.api.build_sonarr_from_db",
