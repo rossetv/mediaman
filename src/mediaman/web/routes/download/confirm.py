@@ -273,8 +273,16 @@ def _build_item_from_payload(
         item = _base_download_item(payload)
         enrich_redownload_item(item, conn, secret_key)
         return item
-    sid = payload.get("sid")
-    if isinstance(sid, int) and sid:
+    raw_sid = payload.get("sid")
+    # Older emailed links carry the id as text.
+    sid = (
+        raw_sid
+        if isinstance(raw_sid, int)
+        else int(raw_sid)
+        if isinstance(raw_sid, str) and raw_sid.isascii() and raw_sid.isdigit()
+        else 0
+    )
+    if sid:
         enrichment = fetch_suggestion_enrichment(conn, sid)
         if enrichment is not None:
             return _build_item_from_suggestion(payload, enrichment)
