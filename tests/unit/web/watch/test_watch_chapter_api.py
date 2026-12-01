@@ -157,14 +157,18 @@ def test_a_viewer_gets_their_own_streams_picture_and_never_anothers(
     assert theirs.status_code == 410
 
 
-def test_a_plex_failure_is_said_as_a_code(alice, monkeypatch):
-    def down(self, rating_key, *, marks=False):
+@pytest.mark.parametrize("call", ["get_item", "fetch_image"])
+def test_a_picture_plex_cannot_give_now_is_asked_again_shortly_as_the_library_s_are(
+    alice, monkeypatch, call
+):
+    def down(self, *args, **kwargs):
         raise PlexUnavailable("bad answer")
 
-    monkeypatch.setattr(PlexWatch, "get_item", down)
+    monkeypatch.setattr(PlexWatch, call, down)
     monkeypatch.setattr(disk_cache, "BACKOFF_S", 0.0)
     resp = _get(alice, 0)
-    assert (resp.status_code, resp.json()["error"]) == (502, "unreachable")
+    assert resp.status_code == 503
+    assert resp.headers["retry-after"] and resp.headers["cache-control"] == "no-store"
 
 
 def test_new_pictures_are_limited_per_person_and_cached_ones_are_not(alice, monkeypatch):

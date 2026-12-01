@@ -2166,6 +2166,37 @@ def test_a_title_with_no_picture_anywhere_drops_the_skeleton_for_a_short_head() 
     assert _run("openWithNoPicture") == {"skeleton": False, "short": True}
 
 
+def test_a_show_s_languages_line_keeps_its_place_while_a_mark_draws_the_title_again() -> None:
+    out = _run("languagesLineThroughAMark")
+    assert out["before"]["hidden"] is False
+    assert out["play"].startswith("Play S2")
+    assert "E5" in out["play"]
+    assert out["after"] == out["before"]
+
+
+def test_the_season_pills_are_one_tab_stop_that_the_arrow_keys_move_along() -> None:
+    out = _run("seasonPillKeys")
+    assert (out["role"], out["label"]) == ("toolbar", "Seasons")
+    assert out["opened"] == ["2"]
+    walked = [(k, step["focus"], step["stops"], step["prevented"]) for k, step in out["keys"]]
+    assert walked == [
+        ("ArrowRight", "3", ["3"], True),
+        ("ArrowRight", "4", ["4"], True),
+        ("ArrowRight", "4", ["4"], True),
+        ("ArrowRight", "4", ["4"], True),
+        ("Home", "1", ["1"], True),
+        ("ArrowLeft", "1", ["1"], True),
+        ("End", "4", ["4"], True),
+    ]
+    assert out["withAlt"] == {"focus": "4", "stops": ["4"], "prevented": False}
+    # Moving the focus picks nothing: Enter or Space does.
+    assert out["on"] == ["2"]
+
+
+def test_a_ring_pressed_on_a_row_lifted_by_the_hover_is_not_scrolled_for_the_lift() -> None:
+    assert _run("liftedRingPressed") == {"scroll": 300, "drawnAnew": True}
+
+
 def test_the_languages_line_names_a_few_subtitle_languages_and_counts_many() -> None:
     assert _run("languagesLine") == {
         "movie-120": "English audio · subtitles in 12\u00a0languages",

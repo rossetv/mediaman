@@ -896,6 +896,12 @@
         el('p', '', 'Deletions are paused: ' + stats.arr_unreachable.join(' and ') +
           ' can’t be reached. The next scan will try again.')));
     }
+    if (stats.arr_unplaced) {
+      var unplaced = el('div', 'space-notice');
+      unplaced.setAttribute('role', 'alert');
+      out.push(add(unplaced, MM.dom.icon('i-triangle-exclamation'),
+        el('p', '', 'TV deletions are paused: Sonarr didn’t list one series’ files. The next scan will try again.')));
+    }
     if (stats.deletions_off) {
       var info = el('div', 'space-notice space-notice--info');
       info.setAttribute('role', 'status');

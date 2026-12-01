@@ -1,5 +1,5 @@
-/* What the download pill opens (nav.js): the downloads, grouped as Downloading, Importing, Needs
- * attention and Waiting to download, then Coming up from Radarr's and Sonarr's calendars. An admin
+/* What the download pill opens (nav.js): the downloads, grouped as Ready, Downloading, Importing,
+ * Needs attention and Waiting to download, then Coming up from Radarr's and Sonarr's calendars. An admin
  * sees everybody's, with who asked; a viewer only their own. While open it reads /api/downloads
  * every few seconds, first drawing what the pill already knows; Coming up is read once an opening.
  *
@@ -92,6 +92,7 @@
   /* The download as a row: [group, the line under its name, a second line, its share or "", whether it is looked for]. */
   function sayOf(item) {
     var state = item.state;
+    if (state === 'ready') return ['ready', item.line || 'Ready to watch', ''];
     if (state === 'needs_attention' && searchingSoon(item)) return ['attention', 'Searching again soon', admin ? item.attention || '' : '', '', true];
     if (state === 'needs_attention') {
       if (admin) return ['attention', item.attention || 'Needs attention', item.fixing || item.attention_hint || item.stopped || ''];
@@ -154,7 +155,7 @@
     var eps = episodesOf(item);
     if (eps) name.appendChild(el('span', 'dl-pop__ep', eps));
     if (say[3]) top.appendChild(el('span', 'dl-pop__pct', say[3]));
-    text.appendChild(el('span', 'dl-pop__line' + (say[4] ? ' is-looking' : say[0] === 'attention' ? ' is-alert' : ''), say[1]));
+    text.appendChild(el('span', 'dl-pop__line' + (say[4] ? ' is-looking' : say[0] === 'attention' ? ' is-alert' : say[0] === 'ready' ? ' is-ready' : ''), say[1]));
     if (say[2]) text.appendChild(el('span', 'dl-pop__hint', say[2]));
     var who = admin ? askedOf(item) : null;
     if (who) text.appendChild(who);
@@ -175,6 +176,16 @@
       return b;
     }
     var title = item.title || 'this download';
+    // Play goes where the pill's Play goes; a link, so the panel closes as it is followed (nav.js).
+    var play = item.state === 'ready' && item.playable !== false ? safe(item.href) : '';
+    if (play) {
+      acts = row.appendChild(el('div', 'dl-pop__acts'));
+      var go = acts.appendChild(el('a', 'dl-pop__act is-play'));
+      go.setAttribute('href', play);
+      go.setAttribute('aria-label', 'Play ' + title);
+      go.setAttribute('title', 'Play');
+      go.appendChild(icon('i-play'));
+    }
     if (canTryAgain(item)) {
       var redo = act('again', 'i-rotate-right', 'Try ' + title + ' again', 'Try again');
       redo.setAttribute('data-title', title);
@@ -303,17 +314,18 @@
     return group;
   }
 
-  /* What the pill already knows, in the shape /api/downloads gives, until its answer is in. */
-  function fromStrip() {
+  /* What the pill knows, in the shape /api/downloads gives: *ready* those it says are done,
+     which that answer leaves out, else the rest, until that answer is in. */
+  function fromStrip(ready) {
     var known = window.MM.downloading && window.MM.downloading.last();
     if (!known || !Array.isArray(known.items)) return null;
     return {
       outage: known.outage || '',
-      items: known.items.filter(function (i) { return i.state !== 'ready'; }).map(function (i) {
+      items: known.items.filter(function (i) { return (i.state === 'ready') === ready; }).map(function (i) {
         return {
           key: i.key, title: i.title, state: i.state, progress: i.percent, minutes_left: i.minutes_left,
           poster_url: i.poster_url, small_poster_url: i.small_poster_url, title_ref: i.ref, mine: i.mine, line: i.line,
-          fixing: i.fixing, attention: i.attention, attention_hint: i.attention_hint
+          fixing: i.fixing, attention: i.attention, attention_hint: i.attention_hint, href: i.href, playable: i.playable
         };
       })
     };
@@ -326,8 +338,9 @@
 
   function draw() {
     if (!list) return;
-    var answer = page || fromStrip();
-    var model = JSON.stringify([answer, coming, failed, again, new Date(Date.now()).toDateString()]);
+    var answer = page || fromStrip(false);
+    var done = fromStrip(true);
+    var model = JSON.stringify([answer, done, coming, failed, again, new Date(Date.now()).toDateString()]);
     if (model === drawn) return;
     drawn = model;
     // What had the focus comes back after the redraw: the same control of the same download.
@@ -337,15 +350,17 @@
     var focusAct = focused && focused.getAttribute('data-act');
     list.textContent = '';
     if (answer && answer.outage) list.appendChild(el('p', 'dl-pop__note', answer.outage));
-    else if (failed && !page) list.appendChild(el('p', 'dl-pop__note', 'Can’t check downloads right now.'));
-    var groups = { downloading: [], importing: [], attention: [], waiting: [] };
-    itemsOf(answer || {}).forEach(function (item) {
+    else if (failed) list.appendChild(el('p', 'dl-pop__note', 'Can’t check downloads right now.'));
+    var groups = { ready: [], downloading: [], importing: [], attention: [], waiting: [] };
+    // Ready lists only the reader's own, an admin's too: those the pill announces.
+    var mine = done ? done.items.filter(function (i) { return i.mine === true; }) : [];
+    itemsOf(answer || {}).concat(mine).forEach(function (item) {
       var say = sayOf(item);
       if (say) groups[say[0]].push([item, say]);
     });
     var rate = admin && page && page.rate > 0 ? (page.rate / 1048576).toFixed(1) + ' MB/s' : '';
     var any = false;
-    [['downloading', 'Downloading', rate], ['importing', 'Importing'], ['attention', 'Needs attention'], ['waiting', 'Waiting to download']].forEach(function (g) {
+    [['ready', 'Ready'], ['downloading', 'Downloading', rate], ['importing', 'Importing'], ['attention', 'Needs attention'], ['waiting', 'Waiting to download']].forEach(function (g) {
       var rows = groups[g[0]];
       if (!rows.length) return;
       any = true;
@@ -353,9 +368,11 @@
       var ul = group.appendChild(el('ul', 'dl-pop__rows'));
       rows.forEach(function (r) { ul.appendChild(rowOf(r[0], r[1])); });
     });
+    // Where the downloads are not all known, the note above says so and nothing claims there are none.
+    var unknown = (answer && answer.outage) || failed;
     if (!any && !answer && !failed) {
       list.appendChild(el('p', 'dl-pop__note is-quiet', 'Checking downloads…'));
-    } else if (!any) {
+    } else if (!any && !unknown) {
       var empty = list.appendChild(el('div', 'dl-pop__empty'));
       empty.appendChild(el('span', 'dl-pop__tick')).appendChild(icon('i-check'));
       var words = empty.appendChild(el('span', 'dl-pop__empty-words'));
@@ -436,6 +453,9 @@
   document.addEventListener('focusin', function (e) {
     if (armed && !(e.target && e.target.closest && e.target.closest('.dl-pop__act.is-armed'))) disarm();
   });
+
+  // What the pill hears is drawn as it hears it: a title it says is ready is listed at once.
+  if (window.MM.downloading && window.MM.downloading.subscribe) window.MM.downloading.subscribe(function () { if (list) draw(); });
 
   // An abandon or a retry elsewhere changes what is listed.
   document.addEventListener('mediaman:downloads:refresh', function () { if (list) { window.clearTimeout(timer); ask(); } });
