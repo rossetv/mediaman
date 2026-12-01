@@ -67,6 +67,8 @@ _CURSOR_V = 2
 # A page reads at most this many pages of its sources, cached or not, and asks TMDB at most
 # this many times; what is left waits for the next page.
 _READS = 40
+# A search that matches a word in an obscure title should not put it on the page.
+_SEARCH_MIN_VOTES = 25
 _ASKS = 6
 
 # One page every few seconds is a fast scroll; the TMDB pages behind them count apart, in the
@@ -159,7 +161,7 @@ def api_watch_next(
 
     def accept(item: Any, reason: Mapping[str, str]) -> dict[str, Any] | None:
         card = cast(Callable[[], dict[str, Any] | None], item)()
-        if card is None or not _shown(card, type):
+        if card is None or not card.get("poster_url") or not _shown(card, type):
             return None
         keys = _keys(card)
         if any(k in above or k in bloom for k in keys):
@@ -548,7 +550,9 @@ def _search_read(
     client: TmdbClient, phrase: str, build: _Cards, ask: Callable[[], bool]
 ) -> Callable[[int], tuple[Sequence[Any], int | None]]:
     def read(_page: int) -> tuple[Sequence[Any], int | None]:
-        return build.lazy_tmdb(catalog.search(client, phrase, allow_fetch=ask)), None
+        found = catalog.search(client, phrase, allow_fetch=ask)
+        known = [t for t in found if t.get("vote_count", _SEARCH_MIN_VOTES) >= _SEARCH_MIN_VOTES]
+        return build.lazy_tmdb(known), None
 
     return read
 
