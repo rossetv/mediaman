@@ -8,7 +8,7 @@
    settings page, and the `.link-danger` ghost button used by user
    and subscriber rows. The chrome/primitives (section list,
    save bar, card, row, input, field, toggle, conn, btn-test,
-   disk-badge, reauth-sheet) live in _settings_pg.css. */
+   reauth-sheet) live in _settings_pg.css. */
 
 .setg-pg .ov-hero {
   display: grid; gap: 16px;
