@@ -147,7 +147,14 @@ def _later(path, seconds: float) -> None:
 class TestWidths:
     @pytest.mark.parametrize(
         ("asked", "width"),
-        [("&w=150", "200"), ("&w=200", "200"), ("&w=90", "100"), ("&w=5000", "600")],
+        [
+            ("&w=150", "200"),
+            ("&w=200", "200"),
+            ("&w=90", "100"),
+            ("&w=480", "480"),
+            ("&w=400", "480"),
+            ("&w=5000", "600"),
+        ],
     )
     def test_a_poster_is_asked_of_plex_at_the_listed_width_that_covers_the_ask(
         self, client, plex, asked, width
@@ -252,7 +259,7 @@ def arr_poster(plex, monkeypatch):
 class TestArrFallbackWidths:
     @pytest.mark.parametrize(
         ("asked", "size"),
-        [("&w=100", "w154"), ("&w=300", "w342"), ("&w=360", "w500"), ("", "w780")],
+        [("&w=100", "w154"), ("&w=300", "w342"), ("&w=480", "w500"), ("", "w780")],
     )
     def test_a_tmdb_poster_from_radarr_is_asked_at_the_size_that_covers_the_width(
         self, client, plex, arr_poster, asked, size
