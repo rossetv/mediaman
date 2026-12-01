@@ -264,7 +264,7 @@ const scenarios = {
   async copiedTools() {
     const p = load();
     const card = p.rows[0].querySelector('.watch-card');
-    card.appendChild(build(p.doc, ['div', { class: 'card-tools' }, ...['thumb', 'eye', 'x'].map((n) => ['button', { class: 'card-tool', 'data-n': n, tabindex: n === 'thumb' ? '0' : '-1' }])]));
+    card.appendChild(build(p.doc, ['div', { class: 'card-tools' }, ...['x', 'eye', 'thumb'].map((n) => ['button', { class: 'card-tool', 'data-n': n, tabindex: n === 'thumb' ? '0' : '-1' }])]));
     const closed = [];
     p.ctx.MMWatch.cardTools = { close: (c) => closed.push(c === card) };
     p.grid.open(p.opts());

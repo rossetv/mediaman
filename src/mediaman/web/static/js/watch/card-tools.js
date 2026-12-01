@@ -75,23 +75,24 @@
     var active = document.activeElement;
     var had = gone && !thumb.hidden && (active === thumb || (open && open.card === card && open.over.contains(active)));
     thumb.hidden = gone;
+    thumb.parentNode.classList.toggle('has-thumb', !gone);
     moveStop(card);
     if (had) {
       if (open && open.card === card) shut();
-      var next = toArray(card.querySelectorAll('.card-tool')).filter(function (b) { return !b.hidden && b.getClientRects().length > 0; })[0];
+      var next = toArray(card.querySelectorAll('.card-tool')).filter(function (b) { return !b.hidden && b.getClientRects().length > 0; }).pop();
       (next || card.querySelector('.watch-card__link')).focus({ preventScroll: true });
     }
     thumb.setAttribute('aria-label', 'Rate ' + titleOf(card) + (level ? ': ' + nameOf(level) : ''));
   }
 
-  /* The buttons' one Tab stop, where the card has one, is the first of them there is. */
+  /* The buttons' one Tab stop, where the card has one, is the last of them there is. */
   function moveStop(card) {
     var tools = toArray(card.querySelectorAll('.card-tool'));
-    var first = tools.filter(function (b) { return !b.hidden; })[0];
+    var last = tools.filter(function (b) { return !b.hidden; }).pop();
     var stop = tools.filter(function (b) { return b.getAttribute('tabindex') !== '-1'; })[0];
-    if (!first || !stop || first === stop) return;
+    if (!last || !stop || last === stop) return;
     stop.setAttribute('tabindex', '-1');
-    first.removeAttribute('tabindex');
+    last.removeAttribute('tabindex');
   }
 
   /* A card that has come onto the page: what it was drawn with is taken as known, and it then
@@ -332,7 +333,7 @@
     var name = el('span', 'card-over__name', titleOf(card));
     name.setAttribute('aria-hidden', 'true');
     column.appendChild(name);
-    toArray(card.querySelectorAll('.card-tool:not([data-card-rate])')).reverse().forEach(function (b) { column.appendChild(copyTool(b)); });
+    toArray(card.querySelectorAll('.card-tool:not([data-card-rate])')).forEach(function (b) { column.appendChild(copyTool(b)); });
     var named = [null, null];
     // The levels stand over the poster's scores while it is lifted, and the name of one beside them
     // over its words; the title gives way to that name alone, so the card still says what it is.
@@ -685,9 +686,8 @@
     var card = tool.closest('.watch-card');
     var tools = toArray(card.querySelectorAll('.card-tool')).filter(function (b) { return b.getClientRects().length > 0; });
     var i = tools.indexOf(tool);
-    // They stand from the right to the left.
-    var to = e.key === 'ArrowLeft' ? tools[(i + 1) % tools.length]
-      : e.key === 'ArrowRight' ? tools[(i - 1 + tools.length) % tools.length]
+    var to = e.key === 'ArrowLeft' ? tools[(i - 1 + tools.length) % tools.length]
+      : e.key === 'ArrowRight' ? tools[(i + 1) % tools.length]
       : e.key === 'ArrowUp' ? card.querySelector('.watch-card__link')
       : e.key === 'ArrowDown' ? card.querySelector('.watch-keep') : undefined;
     if (to === undefined || to === tool) return;

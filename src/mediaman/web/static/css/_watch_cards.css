@@ -23,7 +23,6 @@
   top: 0;
   right: -5px;
   display: flex;
-  flex-direction: row-reverse;
   align-items: center;
   height: 28px;
   margin-top: calc(150% + 1px);
@@ -50,10 +49,9 @@
   -webkit-tap-highlight-color: transparent;
   transition: color var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out), transform var(--dur) var(--ease-out);
 }
-/* On a touch screen the thumb alone, which comes first; the rest are in the panel it opens, if there is a thumb. */
+/* On a touch screen the thumb alone; the rest are in the panel it opens, if there is a thumb. */
 .card-tool--thumb,
-.card-tools > .card-tool:first-child:not(.card-tool--thumb),
-.card-tools > .card-tool:first-child:is([hidden], :not(.card-tool--thumb)) ~ .card-tool { display: grid; }
+.card-tools:not(.has-thumb) > .card-tool:not([hidden]) { display: grid; }
 .card-tool[hidden] { display: none; }
 .card-tool--thumb { touch-action: pan-x; }
 .card-tool::before {
@@ -72,8 +70,7 @@
 }
 /* 44px to press. */
 .card-tool::after { content: ""; position: absolute; inset: -8px -6px -8px -10px; }
-.card-tools > .card-tool:first-child:not(.card-tool--thumb)::after,
-.card-tools > .card-tool:first-child:is([hidden], :not(.card-tool--thumb)) ~ .card-tool::after { inset-inline: -7px; }
+.card-tools:not(.has-thumb) > .card-tool::after { inset-inline: -7px; }
 .card-tool > .rate-th { width: 18px; height: 17px; }
 .card-tool > .rate-th--2 { width: 21px; height: 16px; }
 .card-tool > .ico { width: 16.25px; height: 13px; }
@@ -99,8 +96,7 @@ html.is-grid-moving .card-tool { pointer-events: none; }
 @media (hover: hover) and (pointer: fine) {
   .card-tool { display: grid; color: var(--t2); opacity: 0; transform: translateY(5px); }
   .card-tool::after,
-  .card-tools > .card-tool:first-child:not(.card-tool--thumb)::after,
-  .card-tools > .card-tool:first-child:is([hidden], :not(.card-tool--thumb)) ~ .card-tool::after { inset: -8px 0; }
+  .card-tools:not(.has-thumb) > .card-tool::after { inset: -8px 0; }
   .card-tool--thumb { touch-action: manipulation; }
   /* At rest, a rating that was given. */
   .card-tool--thumb:is(.is-up, .is-down) { opacity: 1; transform: none; }

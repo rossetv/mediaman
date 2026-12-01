@@ -586,20 +586,20 @@ def test_a_discover_card_is_rated_and_marked_by_the_library_s_title_or_tmdb_s_an
     assert _run("discoverMarks") == [
         ["movie/11", True, ["Mark as watched"], None, False],
         [None, False, [], None, False],
-        ["tmdb-movie-4", True, ["Rate Title tmdb-movie-4", "Mark as watched"], "-2", False],
+        ["tmdb-movie-4", True, ["Mark as watched", "Rate Title tmdb-movie-4"], "-2", False],
         [None, False, [], None, False],
     ]
 
 
 def test_the_buttons_of_a_card_are_one_tab_stop() -> None:
-    assert _run("cardStop") == [None, "-1"]
+    assert _run("cardStop") == ["-1", None]
 
 
 def test_a_pick_has_its_thumb_and_eye_whether_the_library_holds_it_or_not() -> None:
     caption = ["watch-card__lead", "watch-card__tail"]
     assert _run("pickMore") == [
-        ["tmdb-tv-5", ["Rate Title rec-1", "Mark show as watched"], caption],
-        ["movie/11", ["Rate Title pick-2", "Mark as watched"], caption],
+        ["tmdb-tv-5", ["Mark show as watched", "Rate Title rec-1"], caption],
+        ["movie/11", ["Mark as watched", "Rate Title pick-2"], caption],
         [None, [], []],
     ]
 

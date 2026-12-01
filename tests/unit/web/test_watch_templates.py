@@ -960,6 +960,30 @@ def test_a_card_is_drawn_with_the_person_s_rating_and_mark_and_one_tab_stop() ->
     assert [b.get("tabindex") for b in (*thumbs, *eyes)] == [None, None, "-1", "-1"]
 
 
+@pytest.mark.parametrize(
+    ("over", "drawn"),
+    [
+        (
+            {"tmdb_ref": "tmdb-movie-7", "dismiss_ref": "show-2", "admin": {"key": 1}},
+            ["x", "more", "eye", "thumb"],
+        ),
+        ({"mark_kind": "movie", "mark_key": 1, "admin": {"key": 1}}, ["more", "eye"]),
+        ({"dismiss_ref": "show-2", "admin": {"key": 1}}, ["x", "more"]),
+    ],
+)
+def test_a_card_s_buttons_come_in_the_page_in_the_order_they_stand_on_screen(
+    over: dict, drawn: list[str]
+) -> None:
+    html = _watch(rows=[{"title": "Rows", "items": [_card(**over)]}])
+    tools = re.findall(r'<button type="button" class="card-tool card-tool--(\w+)[^>]*>', html)
+    row = re.search(r"\n\.card-tools \{([^}]*)\}", (CSS / "_watch_cards.css").read_text())
+    assert row and "row-reverse" not in row[1]
+    assert tools == drawn
+    # One Tab stop: the one at the end, where the rating stands.
+    buttons = re.findall(r'<button type="button" class="card-tool card-tool--[^>]*>', html)
+    assert ["tabindex" in b for b in buttons] == [True] * (len(drawn) - 1) + [False]
+
+
 def test_a_card_s_thumb_is_the_one_the_script_draws() -> None:
     script = (TEMPLATES.parent / "static" / "js" / "ratings.js").read_text(encoding="utf-8")
     hand = "".join(re.findall(r"'(M3 11[^']*|M8\.4[^']*|l-1\.1[^']*)'", script))

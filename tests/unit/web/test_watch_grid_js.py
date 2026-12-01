@@ -119,7 +119,7 @@ def test_scrolling_a_long_grid_measures_only_the_cards_near_the_screen() -> None
 
 
 def test_a_card_is_copied_with_its_levels_folded_and_one_tab_stop_for_its_buttons() -> None:
-    assert _run("copiedTools") == {"closed": True, "stops": [None, "-1", "-1"]}
+    assert _run("copiedTools") == {"closed": True, "stops": ["-1", "-1", None]}
 
 
 def test_a_copied_card_s_thumb_has_a_mask_of_its_own() -> None:
