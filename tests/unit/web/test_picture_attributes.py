@@ -127,7 +127,7 @@ def test_the_hero_poster_offers_every_width_the_poster_route_serves_and_says_how
     assert 'src="/api/poster/12"' in tag
     assert (
         'srcset="/api/poster/12?w=200 200w, /api/poster/12?w=300 300w, '
-        '/api/poster/12?w=360 360w, /api/poster/12?w=600 600w"'
+        '/api/poster/12?w=360 360w, /api/poster/12?w=480 480w, /api/poster/12?w=600 600w"'
     ) in tag
     sizes = tag.split('sizes="')[1].split('"')[0]
     assert "88px" in sizes

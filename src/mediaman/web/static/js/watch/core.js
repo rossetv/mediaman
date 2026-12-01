@@ -39,6 +39,19 @@
       value.charAt(1) !== '/' && value.charAt(1) !== '\\' && !/[\t\n\r]/.test(value) ? value : '';
   }
 
+  /* A library poster at *width*, not the full 600; TMDB's, and one already sized, are left alone. */
+  function posterAt(url, width) {
+    return url.indexOf('/api/poster/') === 0 && url.indexOf('?') < 0 ? url + '?w=' + width : url;
+  }
+
+  /* Give *img* the poster *url* at the width a card draws it, up to about 180 CSS pixels: 360 on a
+     1x screen, 480 on a 2x or 3x one. TMDB's, and one already sized, come as they are. */
+  function cardPoster(img, url) {
+    var at = posterAt(url, 360);
+    img.setAttribute('src', at);
+    if (at !== url) img.setAttribute('srcset', at + ' 1x, ' + posterAt(url, 480) + ' 2x');
+  }
+
   function toast(message, opts) {
     if (window.UIFeedback) window.UIFeedback.toast(message, opts);
   }
@@ -397,7 +410,12 @@
     eyeFor(addTool(card, item.title, 'eye', markLabel(mark), 'i-eye'), mark, !!item.watched);
   }
 
-  /* One of a card's buttons under its poster. They are one Tab stop, which the arrow keys move. */
+  /* A card's buttons under its poster are one Tab stop, the first drawn (watch/card-tools.js), which
+     the arrow keys move from. */
+  var TOOL_STOP = '.card-tool:not([tabindex="-1"])';
+
+  /* One of them, put before those it has, and so their Tab stop: the first given, the thumb where
+     there is one, stands at the end. */
   function addTool(card, title, kind, label, iconName) {
     var tools = card.querySelector('.card-tools');
     if (!tools) {
@@ -409,9 +427,10 @@
     var b = el('button', 'card-tool card-tool--' + kind);
     b.type = 'button';
     b.setAttribute('aria-label', label);
-    if (tools.children.length) b.setAttribute('tabindex', '-1');
+    toArray(tools.children).forEach(function (n) { n.setAttribute('tabindex', '-1'); });
     if (iconName) b.appendChild(window.MM.dom.icon(iconName));
-    tools.appendChild(b);
+    if (kind === 'thumb') tools.classList.add('has-thumb');
+    tools.insertBefore(b, tools.firstChild);
     card.classList.add('has-tools');
     card.classList.toggle('has-three-tools', tools.children.length > 2);
     return b;
@@ -431,9 +450,10 @@
     button.setAttribute('title', markAction(watched));
   }
 
-  /* What of a card takes the focus: *selector*'s button of it, where that shows, or its first. */
+  /* What of a card takes the focus: *selector*'s button of it, where that shows, or its buttons' Tab
+     stop, or its link. */
   function controlIn(card, selector) {
-    return toArray(card.querySelectorAll(selector)).concat(toArray(card.querySelectorAll('.card-tool')), toArray(card.querySelectorAll('.watch-card__link')))
+    return toArray(card.querySelectorAll(selector)).concat(toArray(card.querySelectorAll(TOOL_STOP)), toArray(card.querySelectorAll('.watch-card__link')))
       .filter(function (n) { return n.getClientRects().length > 0 && !n.closest('.card-over'); })[0] || null;
   }
 
@@ -677,6 +697,7 @@
     addMarks: addMarks,
     addMore: addMore,
     controlIn: controlIn,
+    TOOL_STOP: TOOL_STOP,
     markLabel: markLabel,
     markAction: markAction,
     markToggle: markToggle,
@@ -693,6 +714,8 @@
     plural: plural,
     copy: copy,
     safePath: safePath,
+    posterAt: posterAt,
+    cardPoster: cardPoster,
     toast: toast,
     reduceMotion: reduceMotion,
     coarsePointer: coarsePointer,

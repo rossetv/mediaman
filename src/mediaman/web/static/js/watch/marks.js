@@ -367,7 +367,7 @@
       var lost = focusLost(card);
       var row = card.closest('.watch-row');
       var grid = row ? null : card.parentNode; // the row opened as a grid holds one too
-      var taken = keep.fromRow(card, row, card.getClientRects().length > 0, '.card-tool');
+      var taken = keep.fromRow(card, row, card.getClientRects().length > 0, core.TOOL_STOP);
       done.rows = true;
       done.undos.push(function () {
         if (grid) {
@@ -1019,7 +1019,7 @@
       closeMenu(card);
       if (preview && card.querySelector('.is-previewed')) preview.close();
       var lost = card.contains(document.activeElement);
-      var taken = keep.fromRow(card, row, card.getClientRects().length > 0, '.card-tool');
+      var taken = keep.fromRow(card, row, card.getClientRects().length > 0, core.TOOL_STOP);
       if (lost) focus = taken.focus;
       next = taken.focus;
       left.undos.push(function () {
