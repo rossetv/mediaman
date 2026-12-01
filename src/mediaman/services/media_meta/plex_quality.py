@@ -276,7 +276,8 @@ class TvCopy:
 def tv_copy(item: PlexItem, decodes: Decodes, *, level: bool) -> TvCopy | None:
     """How *item*'s video goes to a TV as it is, or None where the TV is not known to play it.
 
-    With *level* the segments must be MPEG-TS, the only ones whose sound can be levelled.
+    HEVC goes in MP4 segments where they play, and in MPEG-TS ones only where *level* needs
+    them, as they are the only ones whose sound can be levelled.
     """
     media = item.media
     if media is None or not media.bitrate_kbps or (level and too_big_to_level(item)):
@@ -291,8 +292,9 @@ def tv_copy(item: PlexItem, decodes: Decodes, *, level: bool) -> TvCopy | None:
         copy = TvCopy("mpegts", "h264" + big)
     elif media.video_codec == "hevc":
         bits = media.bit_depth or 8
+        # MP4 where it can be: Apple's own player, as an AirPlay TV is, plays HEVC in no other.
         container = (
-            "mpegts" if decodes.hevc_ts else "mp4" if decodes.hevc_mp4 and not level else None
+            "mp4" if decodes.hevc_mp4 and not level else "mpegts" if decodes.hevc_ts else None
         )
         if (
             container is None

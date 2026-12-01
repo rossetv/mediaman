@@ -203,7 +203,7 @@ def _video(
 
 
 H264 = Decodes()
-HEVC_TS = Decodes(hevc_ts=True, hevc_mp4=True)
+HEVC_TS = Decodes(hevc_ts=True)
 HEVC_MP4 = Decodes(hevc_mp4=True)
 EVERYTHING = Decodes(
     h264_level=52, hevc_ts=True, hevc_mp4=True, main10=True, uhd=True, hdr=True, dv5=True
@@ -229,7 +229,7 @@ UHD = {"width": 3840, "height": 2160}
         (_video(), HEVC_TS, True, ("mpegts", "hevc")),
         (_video(bits=10), HEVC_TS, False, None),
         (_video(bits=10, hdr=True), Decodes(hevc_ts=True, main10=True), False, None),
-        (_video(**UHD, bits=10, hdr=True), EVERYTHING, False, ("mpegts", "hevc-10-hdr-4k")),
+        (_video(**UHD, bits=10, hdr=True), EVERYTHING, False, ("mp4", "hevc-10-hdr-4k-mp4")),
         # Dolby Vision 5 has no HDR10 picture to fall back on.
         (
             _video(bits=10, hdr=True, dv=5),
@@ -237,7 +237,7 @@ UHD = {"width": 3840, "height": 2160}
             False,
             None,
         ),
-        (_video(bits=10, hdr=True, dv=5), EVERYTHING, False, ("mpegts", "hevc-10-hdr-dv5")),
+        (_video(bits=10, hdr=True, dv=5), EVERYTHING, False, ("mp4", "hevc-10-hdr-dv5-mp4")),
         (
             _video(bits=10, hdr=True, dv=8),
             Decodes(hevc_ts=True, main10=True, hdr=True),
@@ -245,16 +245,24 @@ UHD = {"width": 3840, "height": 2160}
             ("mpegts", "hevc-10-hdr"),
         ),
         # A levelled segment is held whole: past what fits, the sound of a copy cannot be levelled.
-        (_video(**UHD, kbps=80000), EVERYTHING, False, ("mpegts", "hevc-4k")),
+        (_video(**UHD, kbps=80000), EVERYTHING, False, ("mp4", "hevc-4k-mp4")),
         (_video(**UHD, kbps=80000), EVERYTHING, True, ("mpegts", "hevc-4k")),
         (_video(**UHD, kbps=81000), EVERYTHING, True, None),
-        (_video(**UHD, kbps=200000), EVERYTHING, False, ("mpegts", "hevc-4k")),
+        (_video(**UHD, kbps=200000), EVERYTHING, False, ("mp4", "hevc-4k-mp4")),
         (_video("av1"), EVERYTHING, False, None),
         (_item(None), EVERYTHING, False, None),
     ],
 )
 def test_a_tv_is_sent_the_original_only_where_it_says_it_plays_it(item, decodes, level, copy):
     found = tv_copy(item, decodes, level=level)
+    assert (found and (found.container, found.kind)) == copy
+
+
+@pytest.mark.parametrize(
+    ("level", "copy"), [(False, ("mp4", "hevc-mp4")), (True, ("mpegts", "hevc"))]
+)
+def test_hevc_goes_in_mp4_where_both_play_unless_its_sound_is_levelled(level, copy):
+    found = tv_copy(_video(), Decodes(hevc_ts=True, hevc_mp4=True), level=level)
     assert (found and (found.container, found.kind)) == copy
 
 
