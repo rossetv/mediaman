@@ -223,18 +223,16 @@ def test_the_season_picker_ticks_only_seasons_with_missing_aired_episodes() -> N
     assert out["label"] == "Abandon 2 seasons"
 
 
-def test_the_stop_dialog_names_the_service_and_claims_nothing_about_release_or_library() -> None:
+def test_the_abandon_dialog_names_the_service_and_claims_nothing_about_release_or_library() -> None:
     words = _run("abandonWords")
-    assert "Radarr" in words["movie upcoming"] and "Sonarr" not in words["movie upcoming"]
-    assert "Sonarr" in words["series upcoming"] and "Radarr" not in words["series upcoming"]
-    assert "Sonarr" in words["series"] and "Radarr" in words["movie"]
+    assert "Radarr" in words["movie"] and "Sonarr" not in words["movie"]
+    assert "Sonarr" in words["series"] and "Radarr" not in words["series"]
     for text in words.values():
         assert "released" not in text and "library" not in text
 
 
-def test_a_failed_stop_tracking_says_stop_tracking_and_keeps_the_servers_words() -> None:
+def test_a_failed_abandon_says_so_and_keeps_the_servers_words() -> None:
     assert _run("abandonFailureWords") == [
-        "Couldn’t stop tracking. Try again.",
         "Couldn’t abandon. Try again.",
         "Radarr is down.",
     ]

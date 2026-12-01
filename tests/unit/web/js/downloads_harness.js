@@ -144,11 +144,9 @@ function abandonRig(named) {
   h.ctx.CustomEvent = class { constructor(t) { this.type = t; } };
   h.doc.dispatchEvent = (e) => { if (e.type === 'mediaman:downloads:refresh') rig.refreshes += 1; };
   h.load('dl-abandon.js');
-  rig.openItem = (dlId, kind, stuck, title, arrId, upcoming, poster) => {
+  rig.openItem = (dlId, kind, stuck, title, arrId, poster) => {
     const t = mk(); t.dataset = { dlId, kind, title: title || 'T' + dlId, arrId, stuckSeasons: JSON.stringify(stuck || []), poster };
-    if (upcoming) t.dataset.abandonUpcoming = '1';
-    t.closest = () => t;
-    h.fire('click', { target: t });
+    h.ctx.MM.dlAbandon.open(t);
   };
   rig.dismiss = () => dismissFn();
   rig.confirmClick = () => confirm.listeners.click[0]();
@@ -176,7 +174,7 @@ scenarios.abandon = async function () {
 scenarios.abandonPoster = async function () {
   const r = abandonRig(true);
   const shown = (poster) => {
-    r.openItem('m1', 'movie', [], 'Film', 1, false, poster);
+    r.openItem('m1', 'movie', [], 'Film', 1, poster);
     const img = r.who.querySelector('img');
     return img ? img.getAttribute('src') : null;
   };
@@ -277,32 +275,31 @@ scenarios.abandonNoLongerStuck = async function () {
   return { closes: r.closes, refreshes: r.refreshes, errors: r.errors, toasts: r.toasts };
 };
 
-// what the dialog tells, for a film and a show, tracked or not yet in the library
+// what the dialog tells, for a film and a show
 scenarios.abandonWords = async function () {
   const r = abandonRig();
   const words = {};
-  [['movie', false], ['movie', true], ['series', false], ['series', true]].forEach(([kind, upcoming]) => {
-    r.openItem('x', kind, [], 'Tx', 1, upcoming);
-    words[kind + (upcoming ? ' upcoming' : '')] = r.copy.textContent;
+  ['movie', 'series'].forEach((kind) => {
+    r.openItem('x', kind, [], 'Tx', 1);
+    words[kind] = r.copy.textContent;
   });
   return words;
 };
 
-// a failed Stop tracking says so, and keeps the server's words when it sent some
+// a failed abandon says so, and keeps the server's words when it sent some
 scenarios.abandonFailureWords = async function () {
   const r = abandonRig();
   const said = [];
   r.h.ctx.UIFeedback.error = (m) => said.push(m);
   r.h.ctx.MM.api.messageOf = (err, fallback) => (err.message === 'server' ? 'Radarr is down.' : fallback);
-  const fail = async (upcoming, message) => {
-    r.openItem('a' + said.length, 'movie', [], 'Tx', 1, upcoming);
+  const fail = async (message) => {
+    r.openItem('a' + said.length, 'movie', [], 'Tx', 1);
     r.confirmClick();
     r.posts[r.posts.length - 1].reject(new Error(message));
     await r.settle();
   };
-  await fail(true, 'none');
-  await fail(false, 'none');
-  await fail(true, 'server');
+  await fail('none');
+  await fail('server');
   return said;
 };
 
