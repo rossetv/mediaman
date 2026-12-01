@@ -635,7 +635,7 @@
 /* The marks of a title's page (watch/core.js): an eye or an empty ring that asks, and a check that
    writes itself in once watched. Its dashes are set on the icon and reach the line <use> draws. */
 .mk { position: relative; }
-.mk[aria-busy="true"] { opacity: .55; cursor: progress; }
+.mk[aria-busy="true"] { cursor: progress; } /* it already shows what it will be */
 .mk-check {
   stroke-dasharray: 16;
   stroke-dashoffset: 16;

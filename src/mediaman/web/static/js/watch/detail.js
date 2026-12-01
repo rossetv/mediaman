@@ -1988,13 +1988,21 @@
   var TURN_STEPS = 12;
 
   function turnMarks(turns) {
-    var due = turns.filter(function (t) { return (t[0].getAttribute('aria-pressed') === 'true') !== t[1]; });
+    var due = turns.filter(function (t) { return (t[0].getAttribute('aria-pressed') === 'true') !== t[1] && !onItsWay(t[0]); });
     if (!due.length) return;
     void root.offsetWidth; // each as it stood, for it to change from
     due.forEach(function (t, i) {
       t[0].style.setProperty('--delay', Math.min(i, TURN_STEPS) * TURN_STEP_MS + 'ms');
       t[0].setAttribute('aria-pressed', t[1] ? 'true' : 'false');
       if (t[1]) t[0].classList.add('is-popped');
+    });
+  }
+
+  /* A mark whose change, or a change of what covers it, is still on its way already shows what it
+     will be; an answer to an earlier one does not know of it yet. */
+  function onItsWay(b) {
+    return toArray(root.querySelectorAll('.mk[aria-busy="true"]')).some(function (m) {
+      return m === b || m.classList.contains('mk-title') || (m.classList.contains('mk-season') && m.closest('.ttl__season').contains(b));
     });
   }
 
@@ -2018,7 +2026,15 @@
         if (asks !== c.asks) { reloadMarks(c); return; } // seasons were asked for meanwhile
         keepStates(allSeasons(c.data), got[0]);
         c.data = got[0];
-        if (got[1] && c.season === season) takeEpisodes(c, got[1]);
+        if (got[1] && c.season === season) {
+          takeEpisodes(c, got[1]);
+          // The title's answer knows a season it did not read only as the last scan counted it.
+          var shown = numbered(c.data, season);
+          if (shown) {
+            shown.key = got[1].key;
+            shown.watched = got[1].watched;
+          }
+        }
         var key = focusKey();
         c.keptMarks = {};
         c.turns = [];

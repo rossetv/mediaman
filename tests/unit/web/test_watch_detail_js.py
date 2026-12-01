@@ -1288,7 +1288,7 @@ def test_a_library_title_says_what_its_own_page_said_of_it() -> None:
     assert show["tabsInHero"] == 0
     assert show["toggles"] == [
         "Mark show as watched",
-        "Mark season watched",
+        "Mark Season 2 as watched",
         "Mark Spring Tide as watched",
     ]
     assert out["left"] == "31 min left"
@@ -1513,6 +1513,23 @@ def test_the_marks_on_show_are_kept_as_the_page_is_drawn_again_after_a_mark() ->
     # Made anew, the one just pressed would jump to its end and show its tip again.
     kept = _run("markedSeasonStays")["kept"]
     assert kept == {"mark": True, "said": True, "ep": True, "epPressed": "true"}
+
+
+def test_a_later_season_marked_watched_stays_watched_with_its_pill_checked() -> None:
+    out = _run("laterSeasonMarked")
+    assert (out["pressed"], out["pill"]) == ("true", "Season 2, watched")
+
+
+def test_a_mark_whose_change_is_on_its_way_keeps_its_pressed_state_through_another_answer() -> None:
+    assert _run("markOnItsWay") == "true"
+
+
+def test_a_season_mark_is_named_with_its_season() -> None:
+    assert _run("laterSeasonMarked")["label"] == "Mark Season 2 as watched"
+
+
+def test_a_marks_tip_stays_away_after_a_press_until_the_pointer_leaves() -> None:
+    assert _run("saidUntilLeft") == {"blurred": True, "left": False, "keys": False}
 
 
 def test_the_page_is_drawn_again_after_a_mark_only_once_the_mark_has_drawn_itself() -> None:
