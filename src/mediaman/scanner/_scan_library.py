@@ -277,7 +277,6 @@ def _evaluate_scan_item(
         if engine._arr_cache.date_unknown(
             item.get("file_path") or "", movie=f.media_type == "movie"
         ):
-            engine._unknown_dates.add(media_id)
             return media_id, ScanDecision.SKIP_GUARD
         added_at = engine._resolve_added_at(cast(dict[str, object], item))
         if not is_old_enough(added_at, engine._min_age_days):
