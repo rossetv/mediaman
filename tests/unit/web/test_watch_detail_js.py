@@ -1524,6 +1524,10 @@ def test_a_mark_whose_change_is_on_its_way_keeps_its_pressed_state_through_anoth
     assert _run("markOnItsWay") == "true"
 
 
+def test_what_a_season_mark_on_its_way_changed_beside_it_stays_through_another_answer() -> None:
+    assert _run("besideOnItsWay") == {"rows": [True, True], "pills": ["Season 1, watched", None]}
+
+
 def test_a_season_mark_is_named_with_its_season() -> None:
     assert _run("laterSeasonMarked")["label"] == "Mark Season 2 as watched"
 
