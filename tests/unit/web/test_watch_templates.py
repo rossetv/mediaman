@@ -14,6 +14,7 @@ import jinja2
 import pytest
 
 from mediaman.web.bundles import BUNDLES
+from mediaman.web.routes.watch.all_titles import TYPES
 from tests.helpers.assets import loaded_files
 
 TEMPLATES = Path(__file__).resolve().parents[3] / "src/mediaman/web/templates"
@@ -956,7 +957,32 @@ def test_a_card_is_drawn_with_the_person_s_rating_and_mark_and_one_tab_stop() ->
         ("tmdb-tv-7", "false", "Mark show as watched"),
     ]
     assert [c.get("data-level") for c in tree.having("data-tmdb-ref")] == ["-2", None]
-    assert [b.get("tabindex") for b in (*thumbs, *eyes)] == [None, None, "-1", "-1"]
+    assert [b.get("tabindex") for b in (*thumbs, *eyes)] == ["-1", "-1", None, None]
+
+
+@pytest.mark.parametrize(
+    ("over", "drawn"),
+    [
+        (
+            {"tmdb_ref": "tmdb-movie-7", "dismiss_ref": "show-2", "admin": {"key": 1}},
+            ["x", "more", "eye", "thumb"],
+        ),
+        ({"mark_kind": "movie", "mark_key": 1, "admin": {"key": 1}}, ["more", "eye"]),
+        ({"dismiss_ref": "show-2", "admin": {"key": 1}}, ["x", "more"]),
+    ],
+)
+def test_a_card_s_buttons_come_in_the_page_in_the_order_they_stand_on_screen(
+    over: dict, drawn: list[str]
+) -> None:
+    html = _watch(rows=[{"title": "Rows", "items": [_card(**over)]}])
+    tools = re.findall(r'<button type="button" class="card-tool card-tool--(\w+)[^>]*>', html)
+    row = re.search(r"\n\.card-tools \{([^}]*)\}", (CSS / "_watch_cards.css").read_text())
+    assert row and "row-reverse" not in row[1]
+    assert tools == drawn
+    # One Tab stop: the first drawn, at the left (a touch screen's script moves it to the thumb,
+    # which it draws alone).
+    buttons = re.findall(r'<button type="button" class="card-tool card-tool--[^>]*>', html)
+    assert ["tabindex" in b for b in buttons] == [False] + [True] * (len(drawn) - 1)
 
 
 def test_a_card_s_thumb_is_the_one_the_script_draws() -> None:
@@ -1022,6 +1048,24 @@ def test_a_long_library_row_draws_its_first_page_and_where_to_go_on() -> None:
     assert len(whole.having("data-mark")) == 5 and not whole.having("data-row-next")
 
 
+def test_a_row_says_how_many_titles_it_has_beyond_those_it_draws() -> None:
+    row = {"title": "Movies", "items": [_marked(title=f"Film {n}") for n in range(5)], "total": 40}
+    [section] = _Tree(_watch(rows=[row])).having("data-row-total")
+    assert section["data-row-total"] == "40"
+
+
+def test_a_filter_of_no_titles_is_drawn_hidden_unless_it_is_the_one_shown() -> None:
+    def offered(type_: str) -> list[str]:
+        counts = {"": 5, "movies": 5, "tv": 0, "anime": 0, "unseen": 2, "kept": 0, "stale": 1}
+        grid = {"id": "library", "title": "All titles", "items": [], "total": 5}
+        html = _watch(grid={**grid, "type": type_, "counts": counts}, library_types=TYPES)
+        filters = _Tree(html).having("data-grid-filter")
+        return [f["data-grid-filter"] for f in filters if "hidden" not in f]
+
+    assert offered("") == ["", "movies", "unseen", "stale"]
+    assert offered("anime") == ["", "movies", "anime", "unseen", "stale"]
+
+
 def test_a_card_with_no_poster_asks_for_no_picture_and_is_tinted_by_its_title_and_kind() -> None:
     items = [
         _card(title="Har Har Gange", poster_url=None),
@@ -1071,14 +1115,17 @@ def test_a_season_or_episode_card_stands_in_with_the_tv_glyph_and_a_film_with_th
 @pytest.mark.parametrize(
     ("poster", "src"),
     [
-        ("/api/poster/1", "/api/poster/1?w=360"),
-        ("/api/poster/1?w=200", "/api/poster/1?w=200"),
-        ("/api/watch/img/tmdb/w342/a.jpg", "/api/watch/img/tmdb/w342/a.jpg"),
+        (
+            "/api/poster/1",
+            '/api/poster/1?w=360" srcset="/api/poster/1?w=360 1x, /api/poster/1?w=480 2x"',
+        ),
+        ("/api/poster/1?w=200", '/api/poster/1?w=200" alt'),
+        ("/api/watch/img/tmdb/w342/a.jpg", '/api/watch/img/tmdb/w342/a.jpg" alt'),
     ],
 )
-def test_a_library_poster_is_asked_for_at_card_size_and_a_sized_one_is_left_alone(
+def test_a_library_poster_is_asked_for_at_card_size_for_the_screen_and_a_sized_one_is_left_alone(
     poster: str, src: str
 ) -> None:
     html = _watch(rows=[{"title": "Movies", "items": [_card(poster_url=poster)]}])
 
-    assert f'<img src="{src}"' in html and 'decoding="async"' in html
+    assert f'<img src="{src}' in html and 'decoding="async"' in html

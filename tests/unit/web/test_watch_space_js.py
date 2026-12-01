@@ -767,7 +767,10 @@ class TestDeleted:
         assert out["rows"][1] == "OldDeleted yesterdayFreed 8.7 GB"
 
     def test_a_poster_says_nothing_beside_the_title(self):
-        assert _run("deleted")["posters"] == [["/api/poster/5", ""]]
+        assert [alt for _, alt in _run("deleted")["posters"]] == [""]
+
+    def test_a_poster_is_asked_for_at_the_size_it_is_drawn(self):
+        assert [src for src, _ in _run("deleted")["posters"]] == ["/api/poster/5?w=100"]
 
     def test_the_total_and_the_history_stand_at_the_top(self):
         out = _run("deleted")
