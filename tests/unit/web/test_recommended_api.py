@@ -304,6 +304,7 @@ class TestDownloadRecommendationAlreadyThere:
         client = _make_rec_app(conn)
         mock_sonarr = MagicMock()
         mock_sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
+        mock_sonarr.get_series_by_tvdb.return_value = None
         mock_sonarr.add_series.side_effect = SafeHTTPError(409, "exists", "sonarr/api/v3/series")
 
         with patch(
