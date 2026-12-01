@@ -9,7 +9,7 @@ from fastapi.templating import Jinja2Templates
 
 from mediaman.app_factory import _TEMPLATE_DIR
 from mediaman.services.infra import disk_cache
-from mediaman.services.media_meta.plex_watch import PlexMedia, PlexWatch
+from mediaman.services.media_meta.plex_watch import PlexMedia, PlexWatch, sized_image_path
 from mediaman.web.routes import tv as tv_routes
 from mediaman.web.routes.watch import stream_api
 from tests.unit.web.test_tv import (  # noqa: F401
@@ -100,8 +100,10 @@ def test_the_phone_gets_the_picture_of_a_chapter_of_what_plays_on_its_tv(tv, hom
         "image/jpeg",
     )
     assert "private" in resp.headers["cache-control"]
-    # The image path, and the token, stay on the server.
-    assert TOKEN not in resp.text and THUMBS[0] not in resp.headers.get("location", "")
+    # Plex is asked for the chapter's own picture; its path and the token stay on the server.
+    assert asked == [sized_image_path(THUMBS[0], 320)]
+    headers = " ".join(resp.headers.values())
+    assert TOKEN not in headers and "chapterImages" not in headers
 
 
 def test_a_chapter_with_no_picture_is_not_found(tv, home, amy, asked):  # noqa: F811
