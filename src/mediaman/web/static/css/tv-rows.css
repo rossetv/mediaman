@@ -40,6 +40,8 @@
 /* Rows brought up over the hero: its words go, its picture stays dim behind. */
 .tvh.is-deep .tvh-hero { opacity: .4; }
 .tvh.is-deep .tvh-txt, .tvh.is-deep .tvh-poster { opacity: 0; }
+/* Gone before the rows come up over it. */
+.tvh.is-deep .tvh-txt { -webkit-transition-duration: .1s; transition-duration: .1s; }
 /* The words' rise would lift them back into sight over the rows. */
 .tvh.is-deep .tvh-txt.is-swap { -webkit-animation: none; animation: none; }
 
@@ -91,6 +93,8 @@
 /* The focus: the ring on the picture alone, the card grown to 1.08. */
 .tva .tvc.is-f { box-shadow: none; -webkit-transform: scale(1.08); transform: scale(1.08); z-index: 2; }
 .tvc.is-f .tvc-pic { box-shadow: 0 0 0 3px #000, 0 0 0 7px #a6d2ff; }
+/* Grown less than a poster, so that its ring stays clear of the next card. */
+.tva .tvc-w.is-f { -webkit-transform: scale(1.04); transform: scale(1.04); }
 .tvc.is-f:before, .tvc.is-f .tvc-cap { opacity: 1; }
 
 /* ── a pointer: an arrow at each end of a row with more that way, its whole margin to aim at ── */
@@ -166,10 +170,11 @@ html.tv-d3 .tva-bar { -webkit-transform: translate(-14px, -4px); transform: tran
 /* ── reduced motion: no growth and no slide, only fades of .15 s ── */
 
 @media (prefers-reduced-motion: reduce) {
-  .tva .tvc.is-f { -webkit-transform: none; transform: none; }
+  .tva .tvc.is-f, .tva .tvc-w.is-f { -webkit-transform: none; transform: none; }
   .tvh-rows, .tvr-trk { -webkit-transition: none; transition: none; }
   .tvr-pg:hover i { -webkit-transform: none; transform: none; }
   .tvh-art, .tvh-hero, .tvh-txt, .tvh-poster { -webkit-transition-duration: .15s; transition-duration: .15s; }
+  .tvh.is-deep .tvh-txt { -webkit-transition-duration: 0s; transition-duration: 0s; }
   .tvh-txt.is-swap, .tvh-msg { -webkit-animation: tvx-fade .15s backwards; animation: tvx-fade .15s backwards; }
   .tvh-sk-card { -webkit-animation: none; animation: none; }
   .tvh, .tva-bar, html.tv-rest .tvh, html.tv-rest .tva-bar { -webkit-transition: none; transition: none; }
