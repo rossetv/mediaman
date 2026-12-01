@@ -1022,6 +1022,12 @@ def test_a_long_library_row_draws_its_first_page_and_where_to_go_on() -> None:
     assert len(whole.having("data-mark")) == 5 and not whole.having("data-row-next")
 
 
+def test_a_row_says_how_many_titles_it_has_beyond_those_it_draws() -> None:
+    row = {"title": "Movies", "items": [_marked(title=f"Film {n}") for n in range(5)], "total": 40}
+    [section] = _Tree(_watch(rows=[row])).having("data-row-total")
+    assert section["data-row-total"] == "40"
+
+
 def test_a_card_with_no_poster_asks_for_no_picture_and_is_tinted_by_its_title_and_kind() -> None:
     items = [
         _card(title="Har Har Gange", poster_url=None),
