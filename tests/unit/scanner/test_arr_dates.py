@@ -168,14 +168,12 @@ class TestUnreachable:
         sonarr = _sonarr_with([{"id": 1, "path": "/tv/A"}], {1: _SERVER_ERROR})
         assert ArrDateCache(sonarr_client=sonarr).unreachable() == []
 
-    def test_a_series_with_no_folder_sonarr_failed_for_holds_every_season_without_naming_sonarr(
-        self,
-    ):
+    def test_a_series_with_no_folder_sonarr_failed_for_holds_every_season_and_names_sonarr(self):
+        # Its seasons cannot be told from the rest, so none is released: the pause is said.
         sonarr = _sonarr_with([{"id": 1, "path": ""}], {1: _SERVER_ERROR})
         cache = ArrDateCache(sonarr_client=sonarr)
-        assert cache.unreachable() == []
         assert cache.date_unknown("/tv/Other/Season 1", movie=False) is True
-        assert cache.held("/tv/Other/Season 1", movie=False) is True
+        assert cache.unreachable() == ["Sonarr"]
 
     def test_a_service_not_set_up_is_not_named(self):
         assert ArrDateCache().unreachable() == []
