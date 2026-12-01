@@ -23,6 +23,8 @@
  *     A new element with its class, and its words where content is a
  *     string or number, or the nodes (and strings) it holds where content
  *     is a node or an array; attrs is an object of attributes to set.
+ *     Content, a child or an attribute that is false, null or undefined
+ *     is left out, as is empty content; 0 is written.
  *
  *   MM.dom.icon(name, className?)
  *     A new icon, the markup of the icon macro in _components.html.
@@ -75,14 +77,17 @@
 
   global.MM.dom = {
 
+    // A count of 0 is written; false, null, undefined and '' (as `cond && x` gives) are left out.
     el: function (tag, className, content, attrs) {
       var node = document.createElement(tag);
       if (className) node.className = className;
-      if (content != null && typeof content !== 'object') node.textContent = content;
-      else if (content != null) [].concat(content).forEach(function (kid) {
-        node.appendChild(typeof kid === 'string' ? document.createTextNode(kid) : kid);
+      [].concat(content).forEach(function (kid) {
+        if (kid == null || kid === false || kid === '') return;
+        node.appendChild(typeof kid === 'object' ? kid : document.createTextNode(String(kid)));
       });
-      Object.keys(attrs || {}).forEach(function (name) { node.setAttribute(name, attrs[name]); });
+      Object.keys(attrs || {}).forEach(function (name) {
+        if (attrs[name] != null && attrs[name] !== false) node.setAttribute(name, attrs[name]);
+      });
       return node;
     },
 
