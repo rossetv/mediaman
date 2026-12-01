@@ -389,6 +389,7 @@ def test_the_first_results_wait_for_tmdb_to_know_where_the_suggestions_stand() -
     assert out["wide"] == [True, True, "Nothing in your library matches"]
     assert out["slow"] == [["In your library", "Available to download"], True]
     assert out["titled"] == [True, 1]
+    assert out["typed"] == [True, ["In your library", "Available to download"]]
 
 
 def test_a_phrase_that_names_a_category_lists_its_titles_each_once() -> None:

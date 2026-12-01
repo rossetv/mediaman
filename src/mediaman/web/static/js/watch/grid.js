@@ -676,6 +676,7 @@
   var lastY = 0;
   var saidAt = 0; // when the grid last said what it is
   var faded = null; // the filters whose ends fade
+  var refreshEnds = null; // asks them to fade again
 
   function build() {
     var all = document.getElementById('watch-all') || el('section', 'watch-all');
@@ -845,6 +846,7 @@
       if (none && chip === document.activeElement) box.querySelector('[data-grid-filter=""]').focus({ preventScroll: true });
       chip.hidden = none;
     });
+    if (refreshEnds) refreshEnds();
     var fact = dom.bar.querySelector('.watch-all__fact');
     if (!filter.fact) { if (fact) fact.remove(); return; }
     if (!fact) fact = dom.bar.appendChild(el('p', 'watch-all__fact'));
@@ -867,8 +869,9 @@
   function fadeEnds(box) {
     if (box === faded) return;
     faded = box;
-    if (watch.rows) watch.rows.followEdges(box);
-    else document.addEventListener('DOMContentLoaded', function () { if (watch.rows) watch.rows.followEdges(box); });
+    function follow() { if (watch.rows) refreshEnds = watch.rows.followEdges(box); }
+    if (watch.rows) follow();
+    else document.addEventListener('DOMContentLoaded', follow);
   }
 
   /* Bring *chip*, or else the chosen filter, into sight where they scroll, clear of their fading ends. */

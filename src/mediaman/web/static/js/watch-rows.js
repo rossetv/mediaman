@@ -403,7 +403,8 @@
   // Rows put on the page later (the Discover rows) are started by whoever adds them.
   window.MMWatch = window.MMWatch || {};
   /* A row of cards that is not a page row (Tonight's) wears the same has-prev / has-next: *scroller* is its
-     own viewport, and the classes say which ends have more beyond them. */
+     own viewport, and the classes say which ends have more beyond them. It returns what to call when
+     what the viewport holds changes without its scrolling or resizing. */
   function followEdges(scroller) {
     var queued = false;
     function schedule() {
@@ -415,6 +416,7 @@
     if ('ResizeObserver' in window) new ResizeObserver(schedule).observe(scroller);
     else window.addEventListener('resize', schedule);
     refresh(scroller, scroller);
+    return schedule;
   }
 
   window.MMWatch.rows = { init: initRow, followEdges: followEdges };

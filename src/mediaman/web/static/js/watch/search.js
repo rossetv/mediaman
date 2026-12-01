@@ -2181,8 +2181,9 @@
         }
       }
       // Whether suggestions take a place of their own is known once every answer is in: the
-      // first results wait for that, a moment at most, so as not to move once they are there.
-      if (!settled && !c.waited && !(live && live.kind === 'results') && !suggestionsShow(suggestionsFor(c.q, c))) {
+      // first results of a page opened on a search wait for that, a moment at most, so as not
+      // to move once they are there. A typed search shows its skeleton at once.
+      if (c.opened && !settled && !c.waited && !(live && live.kind === 'results') && !suggestionsShow(suggestionsFor(c.q, c))) {
         if (!c.waiting) c.waiting = setTimeout(function () { c.waited = true; paint(c); }, SIDE_WAIT_MS);
         return;
       }
@@ -2440,7 +2441,7 @@
       if (asking && asking.item && asking.item.like) ai.lookSimilar(asking.item);
       var known = last && last.q === q ? last : null;
       var c = {
-        q: q, ctrl: new AbortController(), refocus: null,
+        q: q, ctrl: new AbortController(), refocus: null, opened: !!inPlace,
         // Of "similar to …", the title it names is searched for too, with or without the AI.
         find: (ai && ai.similarOf(q)) || q,
         lib: known && { items: known.lib.items, total: known.lib.total }, tmdb: known && { items: known.tmdb.items, held: known.tmdb.held }, cat: null,
