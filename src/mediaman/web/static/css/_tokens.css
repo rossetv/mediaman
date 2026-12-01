@@ -127,11 +127,11 @@
      accent/interactive semantic; .15 is the canonical mid-point. */
   --rgba-accent-bg: rgba(41,151,255,.15);
 
-  /* Success (green) chip background — kept state, disk-badge.ok.
+  /* Success (green) chip background — kept state.
      Same 0.10–0.22 rule; .14 chosen to match the primary button/badge usage. */
   --rgba-success-bg: rgba(48,209,88,.14);
 
-  /* Danger (red) chip background — .btn--danger, status-scheduled, disk-badge.crit.
+  /* Danger (red) chip background — .btn--danger, status-scheduled.
      .12 is the canonical destructive chip background per existing usage. */
   --rgba-danger-bg: rgba(255,69,58,.12);
 

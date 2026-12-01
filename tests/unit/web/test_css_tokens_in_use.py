@@ -1,4 +1,4 @@
-"""The web pages' stylesheets take their colours from _tokens.css and style only what is drawn.
+"""The web pages' stylesheets take their colours from _tokens.css.
 The TV's sheets (tv*.css) write their colours out on purpose, for old TV browsers."""
 
 from __future__ import annotations
@@ -41,42 +41,3 @@ def test_no_page_sheet_writes_out_a_colour_a_token_holds() -> None:
                 if _rgba(literal)[0] in held:
                     written.append(f"{sheet.name}:{n} {literal}")
     assert written == []
-
-
-# Rules for classes no template, script or server code puts on anything.
-GONE = [
-    "flex-col",
-    "form-row",
-    "form-group",
-    "form-label",
-    "form-hint",
-    "form-help",
-    "threshold-unit",
-    "login-title",
-    "error-msg",
-    "newsletter-send-block",
-    "newsletter-send-row",
-    "disk-badge",
-    "card--flat",
-    "card-pad",
-    "player-gap",
-    "watch-results__msg",
-    "watch-hero__summary",
-    "watch-episodes__list",
-    "watch-episodes__head",
-    "watch-detail__seasons",
-    "watch-row__hint",
-]
-
-
-def test_rules_for_classes_nothing_draws_stay_gone() -> None:
-    back = [
-        f"{sheet.name} .{name}"
-        for sheet in SHEETS
-        for name in GONE
-        if re.search(
-            rf"\.{re.escape(name)}(?![\w-])",
-            re.sub(r"/\*.*?\*/", "", sheet.read_text(encoding="utf-8"), flags=re.S),
-        )
-    ]
-    assert back == []

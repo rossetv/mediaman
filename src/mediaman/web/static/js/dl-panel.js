@@ -28,10 +28,7 @@
   var again = {}; // id -> true: tried again here, until the server's next answer says so itself
 
   var el = window.MM.dom.el;
-
-  function icon(name) {
-    return window.MM && window.MM.dom ? window.MM.dom.icon(name) : el('span');
-  }
+  var icon = window.MM.dom.icon;
 
   // Only an address of this site: what an answer says is opened as a link.
   function safe(href) {
