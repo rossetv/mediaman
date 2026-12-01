@@ -14,9 +14,11 @@
 
 /* Buttons: the mock's white play pill and grey secondary pill. */
 .watch-btn--play { background: var(--t1); color: var(--bg); font-weight: 600; min-height: 44px; padding-inline: 26px; font-size: 16px; }
-.watch-btn--play:hover { background: color-mix(in srgb, var(--t1) 85%, transparent); }
 .watch-btn--grey { background: color-mix(in srgb, var(--t1) 14%, transparent); color: var(--t1); min-height: 44px; padding-inline: 22px; font-size: 16px; }
-.watch-btn--grey:hover { background: color-mix(in srgb, var(--t1) 22%, transparent); }
+@media (hover: hover) {
+  .watch-btn--play:hover { background: color-mix(in srgb, var(--t1) 85%, transparent); }
+  .watch-btn--grey:hover { background: color-mix(in srgb, var(--t1) 22%, transparent); }
+}
 .watch-btn--play:focus-visible,
 .watch-btn--grey:focus-visible,
 .watch-pill:focus-visible,
@@ -705,7 +707,7 @@
   transition: background-color var(--dur-fast) var(--ease-out);
 }
 .watch-keep::after { content: ""; position: absolute; inset: -6px -4px; }
-.watch-keep:hover::before { background: color-mix(in srgb, var(--t1) 22%, transparent); }
+@media (hover: hover) { .watch-keep:hover::before { background: color-mix(in srgb, var(--t1) 22%, transparent); } }
 .watch-keep:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 .watch-keep__chev { font-size: 9px; transition: transform var(--dur-fast) var(--ease-out); }
 .watch-keep[aria-expanded="true"] .watch-keep__chev { transform: rotate(180deg); }
@@ -770,8 +772,8 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 /* A light step over the glass, no more: a red word on it still holds over a white page. */
-.watch-keep-menu__item:hover,
 .watch-keep-menu__item:focus-visible { background: var(--s2); color: var(--t1); outline: none; }
+@media (hover: hover) { .watch-keep-menu__item:hover { background: var(--s2); color: var(--t1); outline: none; } }
 
 /* Search results replace the rows. */
 .watch-results { padding: 24px var(--pad) 0; }
@@ -808,7 +810,7 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
 }
 .watch-detail__top { padding: 20px var(--pad) 0; }
 .watch-back { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); font-size: 14px; transition: color var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
-.watch-back:hover { color: var(--accent-hi); }
+@media (hover: hover) { .watch-back:hover { color: var(--accent-hi); } }
 .watch-hero__info { display: flex; flex-direction: column; gap: 12px; max-width: 720px; min-width: 0; }
 .watch-seasons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .watch-seasons.watch-row__scroll { flex-wrap: nowrap; margin: 0; padding-block: 6px; }
@@ -826,15 +828,15 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
   font-size: 14px;
   transition: background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
-.watch-pill:hover { background: color-mix(in srgb, var(--t1) 20%, transparent); }
+@media (hover: hover) { .watch-pill:hover { background: color-mix(in srgb, var(--t1) 20%, transparent); } }
 .watch-pill.on { background: var(--t1); color: var(--bg); font-weight: 600; }
 
 .watch-episodes { padding: 8px var(--pad) 0; max-width: 1100px; }
 @media (min-width: 900px) { .watch-episodes { margin-left: 260px; } }
 /* The toggle stands beside the link, in a column that has room for it either way. */
 .watch-eprow { display: grid; grid-template-columns: minmax(0, 1fr) 116px; align-items: center; border-radius: var(--r-md); transition: background-color var(--dur-fast) var(--ease-out); }
-.watch-eprow:has(> .watch-ep:hover),
 .watch-eprow:has(> .watch-ep--in-progress) { background: var(--s1); }
+@media (hover: hover) { .watch-eprow:has(> .watch-ep:hover) { background: var(--s1); } }
 .watch-ep {
   display: grid;
   grid-template-columns: 24px 176px minmax(0, 1fr) auto;
