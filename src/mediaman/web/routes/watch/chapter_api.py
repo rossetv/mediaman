@@ -1,6 +1,6 @@
-"""Chapter pictures for the Watch player's chapter menu.
+"""Chapter pictures for the Watch player's chapter menu, and the phone remote's (routes/tv.py).
 
-Only for the person who started the stream; looking at them does not count as using the stream.
+Here only for the person who started the stream; looking at them does not count as using the stream.
 The image path stays here: the browser is given a chapter number and nothing else.
 """
 
@@ -50,6 +50,12 @@ def stream_chapter(
         stream = get_stream_manager().peek(stream_id, username)
     except StreamGone:
         return stream_gone()
+    return chapter_picture(request, stream.rating_key, n, username)
+
+
+def chapter_picture(request: Request, rating_key: str, n: str, username: str) -> Response:
+    """The picture of chapter ``n`` (counting from 0) of the title *rating_key*, its Plex reads
+    counted against *username*; the caller has checked that they may see it."""
     if not (n.isascii() and n.isdigit() and len(n) <= 3):
         return respond_err("not_found", status=404)
     number = int(n)
@@ -71,13 +77,13 @@ def stream_chapter(
         plex = PlexWatch(*creds, allowed_hosts=allowed_outbound_hosts(conn))
 
         def read_item() -> dict[str, object]:
-            item = plex.get_item(stream.rating_key, marks=True)
+            item = plex.get_item(rating_key, marks=True)
             media = item.media
             part = f"{media.part_id}:{media.part_size}" if media is not None else ":"
             return {"part": part, "thumbs": list(item.chapter_thumbs)}
 
         chapters = disk_cache.meta().get_or_fetch(
-            f"plex:chapters:{stream.rating_key}",
+            f"plex:chapters:{rating_key}",
             _ITEM_FRESH_S,
             _ITEM_FRESH_S,
             read_item,
@@ -92,7 +98,7 @@ def stream_chapter(
             return content, {"mime": mime}
 
         content, info = disk_cache.img().get_or_fetch(
-            f"img:chapter:{stream.rating_key}:{chapters['part']}:{number}",
+            f"img:chapter:{rating_key}:{chapters['part']}:{number}",
             _FRESH_S,
             _FRESH_S,
             fetch,

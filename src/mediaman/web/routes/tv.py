@@ -79,6 +79,7 @@ from mediaman.web.routes.cast import _CastRequest
 from mediaman.web.routes.cast import _start as _start_cast
 from mediaman.web.routes.poster import _serve_art
 from mediaman.web.routes.watch.browse_api import api_watch_thumb
+from mediaman.web.routes.watch.chapter_api import chapter_picture
 from mediaman.web.routes.watch.image_api import is_tmdb_image, tmdb_image_response
 from mediaman.web.routes.watch.pages import resumable
 from mediaman.web.routes.watch.stream_api import (
@@ -1838,6 +1839,19 @@ def own_tv(tv_id: _TvId, username: _Username) -> Response:
     shown = _shown(held)
     _carry_out(get_players())
     return respond_ok({"tv": shown})
+
+
+@images.get("/api/tvs/{tv_id}/chapter/{rating_key}/{n}.jpg")
+def tv_chapter(
+    request: Request, tv_id: _TvId, rating_key: str, n: str, username: _Username
+) -> Response:
+    """The picture of chapter ``n`` of the title that plays on the person's TV, for its remote."""
+    held = _own(username, tv_id)
+    if isinstance(held, Response):
+        return held
+    if not get_players().plays(held.token_hash or "", rating_key):
+        return _not_found()
+    return chapter_picture(request, rating_key, n, username)
 
 
 def _own_or_admins(username: str, tv_id: _TvId) -> repo.Tv | None:
