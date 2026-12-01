@@ -99,10 +99,12 @@ function open(url, opts = {}) {
   const widths = [];
   const media = (q) => ({
     get matches() { return /reduce/.test(q) ? !!opts.calm : /min-width/.test(q) ? !!opts.wide : !!opts.phone; },
-    addEventListener: (t, fn) => { if (/min-width/.test(q)) widths.push(fn); },
+    addEventListener: (t, fn) => { if (/min-width/.test(q)) widths.push(fn); else if (/max-width/.test(q)) phones.push(fn); },
   });
+  const phones = [];
   // The window made wide or narrow, and what listens to its width told.
   const resize = (wide) => { opts.wide = wide; widths.forEach((fn) => fn({ matches: wide })); };
+  const toPhone = (phone) => { opts.phone = phone; phones.forEach((fn) => fn({ matches: phone })); };
   const go = (by) => {
     const to = tab.index + by;
     if (to < 0 || to >= tab.entries.length || by === 0) return;
@@ -189,7 +191,7 @@ function open(url, opts = {}) {
   };
   const late = () => { for (let n = 0; n < 5; n++) timers.filter((t) => t.on).forEach((t) => { t.on = false; t.fn(); }); };
   const api = {
-    doc, tab, $, ctx, fetched, assets, loaded, toasts, told, assigned, timers, clock, winListeners, resize, release, animations,
+    doc, tab, $, ctx, fetched, assets, loaded, toasts, told, assigned, timers, clock, winListeners, resize, toPhone, release, animations,
     idle: async () => { idles.splice(0).forEach((fn) => fn({ didTimeout: false, timeRemaining: () => 50 })); await api.settle(); },
     you: ctx.MM.you,
     at: () => tab.entries[tab.index].url,
@@ -716,6 +718,33 @@ scenarios.formFootWait = async () => {
   p.release();
   await p.settle();
   return { form, waiting, failed: marked(), title: p.title() };
+};
+
+// Open on a phone, the pane is a sheet over the whole screen and the page is marked for the bar
+// under it; on a wider screen, or once it closes any way, it is not.
+scenarios.navSheet = async () => {
+  const marked = (p) => p.doc.documentElement.classList.contains('has-nav-sheet');
+  const p = open('/', { phone: true });
+  const out = { before: marked(p) };
+  p.you.go('profile');
+  await p.settle();
+  out.open = marked(p);
+  p.toPhone(false);
+  out.widened = marked(p);
+  p.toPhone(true);
+  out.narrowed = marked(p);
+  p.you.close();
+  await p.settle();
+  out.closed = marked(p);
+  p.you.go('history');
+  await p.settle();
+  await p.step(-1);
+  out.back = marked(p);
+  const q = open('/', {});
+  q.you.go('profile');
+  await q.settle();
+  out.wide = marked(q);
+  return out;
 };
 
 const name = process.argv[2];
