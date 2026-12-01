@@ -90,8 +90,10 @@
   font-size: 18px;
   transition: background var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out), opacity var(--dur-slow) var(--ease-out);
 }
-.player-back:hover,
-.player-start:hover { background: var(--player-glass-hover); }
+@media (hover: hover) {
+  .player-back:hover,
+  .player-start:hover { background: var(--player-glass-hover); }
+}
 /* Play over the picture, while the browser waits for a press to start it. */
 .player-start { position: absolute; left: 50%; top: 50%; width: 88px; height: 88px; margin: -44px 0 0 -44px; padding-left: 5px; font-size: 34px; }
 .player-start[hidden] { display: none; }
@@ -175,8 +177,12 @@
 .player-seek-buffered,
 .player-seek-played,
 .player-band { transition: transform var(--dur-fast) var(--ease-out); }
-.player-seek:is(:hover, .is-dragging, :focus-visible) .player-seek-track::before,
-.player-seek:is(:hover, .is-dragging, :focus-visible) :is(.player-seek-buffered, .player-seek-played, .player-band) { transform: scaleY(1.6); }
+.player-seek:is(.is-dragging, :focus-visible) .player-seek-track::before,
+.player-seek:is(.is-dragging, :focus-visible) :is(.player-seek-buffered, .player-seek-played, .player-band) { transform: scaleY(1.6); }
+@media (hover: hover) {
+  .player-seek:hover .player-seek-track::before,
+  .player-seek:hover :is(.player-seek-buffered, .player-seek-played, .player-band) { transform: scaleY(1.6); }
+}
 .player-seek-buffered,
 .player-seek-played {
   position: absolute;
@@ -199,7 +205,10 @@
   background: var(--t1);
   transition: transform var(--dur-fast) var(--ease-out);
 }
-.player-seek:is(:hover, .is-dragging) .player-seek-thumb { transform: scale(1.2); }
+.player-seek.is-dragging .player-seek-thumb { transform: scale(1.2); }
+@media (hover: hover) {
+  .player-seek:hover .player-seek-thumb { transform: scale(1.2); }
+}
 /* Intro and credits as bands along the bar, under what has played. */
 .player-band {
   min-width: 6px;
@@ -245,7 +254,10 @@
   background: color-mix(in srgb, var(--t1) 40%, transparent);
   transition: transform var(--dur-fast) var(--ease-out);
 }
-.player-seek-row .player-seek:is(:hover, .is-dragging, :focus-visible) .player-seek-hover { transform: scaleY(1.6); }
+.player-seek-row .player-seek:is(.is-dragging, :focus-visible) .player-seek-hover { transform: scaleY(1.6); }
+@media (hover: hover) {
+  .player-seek-row .player-seek:hover .player-seek-hover { transform: scaleY(1.6); }
+}
 
 /* The frame and time of that place, over the bar. player.js moves it along. */
 .player-bubble {
@@ -358,11 +370,15 @@
   box-shadow: var(--g-inset);
   transition: background var(--dur-fast) var(--ease-out), opacity var(--dur-slow) var(--ease-out);
 }
-.player-pill:hover::before { background: var(--player-glass-hover); }
+@media (hover: hover) {
+  .player-pill:hover::before { background: var(--player-glass-hover); }
+}
 .player-pill--primary { color: var(--bg); font-weight: 600; }
 /* White all through: nothing of the picture shows, so nothing is blurred. */
-.player-pill--primary::before,
-.player-pill--primary:hover::before { background: var(--t1); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
+.player-pill--primary::before { background: var(--t1); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
+@media (hover: hover) {
+  .player-pill--primary:hover::before { background: var(--t1); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
+}
 
 /* Focus rings have the shape of what is drawn: the pill, the round button, the bar's thumb. They
    are the glass's blue, which holds over a white frame where the page's blue does not. */
@@ -533,8 +549,10 @@
   white-space: nowrap;
   transition: background-color var(--dur-fast) var(--ease-out);
 }
-.player-menu-item:hover,
 .player-menu-item:focus-visible { background: var(--hair-strong); }
+@media (hover: hover) {
+  .player-menu-item:hover { background: var(--hair-strong); }
+}
 .player-menu-item:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; border-radius: var(--r-sm); }
 /* The list scrolls between what stays of its menu, fading at an end that has more. */
 .player-menu-list {
@@ -844,7 +862,10 @@
 /* A pill in the card's own colour would look like bare text. It lies on the card's glass, so it is
    a veil of it and blurs nothing of its own. */
 .player-card .player-pill:not(.player-pill--primary)::before { background: var(--s4); -webkit-backdrop-filter: none; backdrop-filter: none; }
-.player-card .player-pill:not(.player-pill--primary):is(:hover, :active)::before { background: var(--s5); }
+.player-card .player-pill:not(.player-pill--primary):active::before { background: var(--s5); }
+@media (hover: hover) {
+  .player-card .player-pill:not(.player-pill--primary):hover::before { background: var(--s5); }
+}
 .player-card-title { font-size: 17px; font-weight: 600; }
 .player-card-line {
   display: -webkit-box;
@@ -937,7 +958,9 @@
   font-size: 15px;
   transition: color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out);
 }
-.player-rate-close:hover { color: var(--t1); background: var(--hair); }
+@media (hover: hover) {
+  .player-rate-close:hover { color: var(--t1); background: var(--hair); }
+}
 /* Said only where the thumbs have no names. */
 .player-rate-level { display: none; }
 /* Names of large text go on to a second line. */
@@ -1335,7 +1358,9 @@ html.has-player:not(.player-menu-open, .player-av-open) .ui-toast-host:has(.play
 .player.is-ended .player-seek-row,
 .player.is-ended .player-controls > :not(.player-away-end) { visibility: hidden; }
 .player.is-away [data-next-btn] { order: 1; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 36px; padding: 0 14px; border-radius: var(--r-pill); background: var(--player-glass); -webkit-backdrop-filter: var(--g-filter); backdrop-filter: var(--g-filter); box-shadow: var(--g-inset); font-size: 13px; }
-.player.is-away [data-next-btn]:hover { background: var(--player-glass-hover); }
+@media (hover: hover) {
+  .player.is-away [data-next-btn]:hover { background: var(--player-glass-hover); }
+}
 .player.is-away [data-next-btn] .ico { font-size: 14px; }
 .player.is-away [data-next-btn]::after { content: 'Next'; }
 .player.is-away .player-controls { flex-wrap: wrap; }
@@ -1506,11 +1531,13 @@ html.has-player:not(.player-menu-open, .player-av-open) .ui-toast-host:has(.play
   /* Words are drawn in a system colour here, never clear: a resting pill fades whole, as its glass
      blurs nothing in this mode. */
   .player.is-idle .player-chrome .player-pill { opacity: 0; }
-  .player-menu-item:hover,
   .player-menu-item:focus-visible,
-  .chapter-row:hover,
   .chapter-row:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
   .chapter-row[aria-checked="true"] { outline: 2px solid CanvasText; outline-offset: -2px; }
+}
+@media (hover: hover) and (forced-colors: active) {
+  .player-menu-item:hover,
+  .chapter-row:not([aria-checked="true"]):hover { outline: 2px solid Highlight; outline-offset: -2px; }
 }
 
 /* ── Audio & subtitles (watch/tracks.js) ── */
@@ -2053,7 +2080,10 @@ html.has-player:not(.player-menu-open, .player-av-open) .ui-toast-host:has(.play
 .lp-acts--end { flex: none; justify-content: flex-end; padding: 2px 6px 4px; margin-top: 16px; }
 /* A pill on the glass is a veil of it, as the cards' are: no blur of its own. */
 .player-av .player-pill:not(.player-pill--primary)::before { background: var(--s4); -webkit-backdrop-filter: none; backdrop-filter: none; }
-.player-av .player-pill:not(.player-pill--primary):is(:hover, :active)::before { background: var(--s5); }
+.player-av .player-pill:not(.player-pill--primary):active::before { background: var(--s5); }
+@media (hover: hover) {
+  .player-av .player-pill:not(.player-pill--primary):hover::before { background: var(--s5); }
+}
 .player-av .player-pill { font-size: 14px; padding: 0 18px; }
 .lp-dw { flex: none; margin: 4px 6px 0; }
 .lp-dw .dw__link { min-height: 92px; padding-left: 16px; }
