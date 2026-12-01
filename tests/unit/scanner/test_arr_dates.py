@@ -110,6 +110,12 @@ class TestPairsMatchedByStrippingAGenericRoot:
         cache = ArrDateCache(sonarr_client=sonarr)
         assert cache.date_unknown("/media/Show/Season 1", movie=False) is True
 
+    def test_a_series_at_a_one_part_path_sonarr_failed_for_holds_its_seasons(self):
+        sonarr = _sonarr_with([{"id": 1, "path": "/Show"}], {1: _SERVER_ERROR})
+        cache = ArrDateCache(sonarr_client=sonarr)
+        assert cache.date_unknown("/Show", movie=False) is True
+        assert cache.date_unknown("/Show/Season 1", movie=False) is True
+
     def test_a_film_radarr_has_no_file_for_is_held(self):
         cache = ArrDateCache(radarr_client=_radarr_with([{"path": "/data/F (2020)"}]))
         assert cache.date_unknown("/media/F (2020)/F.mkv", movie=True) is True
