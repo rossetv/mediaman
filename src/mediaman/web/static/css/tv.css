@@ -384,8 +384,8 @@ body:after { content: ''; position: absolute; left: 0; top: 0; width: 100%; heig
 .av--s img { left: 4px; top: 4px; width: 56px; height: 56px; }
 .who { line-height: 68px; color: #dedee0; }
 @media (prefers-reduced-motion: reduce) {
-  #fr.dk { -webkit-animation-duration: .15s; animation-duration: .15s; }
-  #fr.up { -webkit-transition-duration: .15s; transition-duration: .15s; }
+  #fr.dk { -webkit-animation: none; animation: none; }
+  #fr.up { -webkit-transition: none; transition: none; }
   .b, .ov, .sk, body:after, .dim:after { -webkit-transition: none; transition: none; }
   .nw, .ec i, .wl, .wl .mid { -webkit-transition: none; transition: none; }
   .ec:before, .ec i { -webkit-animation: none; animation: none; }

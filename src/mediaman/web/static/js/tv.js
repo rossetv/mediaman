@@ -1645,9 +1645,9 @@
       // As a film plays on, which a seek's jump is not; a browser may not say that it plays.
       var moving = wanted && !video.paused && !video.seeking && time > lastTime && time - lastTime < 2;
       if (moving) { triesAnew(); jumped = false; }
+      else if (time !== lastTime) jumped = true;
       // Paused as it lands, it shows where it is.
       if (landing && (moving || !wanted)) landed();
-      else if (time !== lastTime) jumped = true;
       if (!there && (moving || (ready && wanted))) atPlace();
       if (!wanted && at - movedAt > 5000) readyPaused();
       if (time !== lastTime || (ready && !wanted)) {
