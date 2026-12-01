@@ -210,6 +210,7 @@
     dolby_vision: 'Its Dolby Vision picture can’t play in this browser.',
     browser_cannot_play: 'This browser can’t play its picture as it is.',
     too_big_to_level: 'Too big to level the sound — turn off Reduce loud sounds for Original.',
+    cannot_level: 'Its sound can’t be levelled as it is — turn off Reduce loud sounds for Original.',
     image_subtitles: 'Original isn’t available with these subtitles. Turn them off for Original.',
     subtitle_unreadable: 'These subtitles can’t be shown over the original picture. Turn them off for Original.',
     plex_converts: 'Plex converts this file, so Original isn’t available.',
@@ -222,7 +223,7 @@
   /* The row's reason for a file nothing can play. */
   var CANNOT_ROW = { unplayable_dolby_vision_5: 'dolby_vision' };
   /* Why a start was not the original, where the person has it in their own hands: nothing fell back. */
-  var KEPT_WHY = { too_big_to_level: 1, image_subtitles: 1, subtitle_unreadable: 1, no_details: 1 };
+  var KEPT_WHY = { too_big_to_level: 1, cannot_level: 1, image_subtitles: 1, subtitle_unreadable: 1, no_details: 1 };
   var NOTE_NEITHER = 'The original didn’t play here, and neither did a converted copy.';
   /* What the quality menu says where no start of the title can play, by what the server said. */
   var NOTES_CANNOT = {
@@ -885,7 +886,8 @@
   /* The server answered a start of the original with a converted stream. */
   function keepServerFallback(data) {
     var row = (data.qualities || []).filter(function (r) { return r.id === playing; })[0];
-    saySwapped(row ? row.label : playing);
+    // Plex converting the file is no failure of this browser's: the menu says why.
+    if (data.original_why !== 'plex_converts') saySwapped(row ? row.label : playing);
     // Listed, the original is asked for again at each restart: this play stays on what plays.
     if ((data.qualities || []).some(function (r) { return r.kind === 'original'; })) {
       override = playing;
@@ -1502,7 +1504,7 @@
   var DRAWS_TEXT = typeof local.addTextTrack === 'function' && typeof window.VTTCue === 'function';
 
   /* What this browser says it decodes of the video Plex can send as it is, less the sorts that
-     did not play here. hls.js passes HEVC on in MP4 alone. */
+     did not play here. hls.js makes MP4 of HEVC in MPEG-TS, so either plays where MP4 does. */
   var decodable = null;
   function decodes() {
     if (!decodable) {
@@ -1520,9 +1522,11 @@
         level = step[0];
         return false;
       });
+      var main = can(hevc('1.6.L120.90'));
       decodable = {
         h264_level: level,
-        hevc_mp4: can(hevc('1.6.L120.90')),
+        hevc_ts: main,
+        hevc_mp4: main,
         main10: can(hevc('2.4.L120.90')),
         uhd: can(hevc('2.4.L153.90')),
         hdr: high('(dynamic-range: high)') || high('(video-dynamic-range: high)'),

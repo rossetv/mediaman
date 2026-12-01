@@ -1507,6 +1507,30 @@ def test_a_browser_that_decodes_the_video_is_sent_it_as_it_is(
     assert ("container=mp4&videoCodec=h264,hevc" in profile) is bool(copied)
 
 
+@pytest.mark.parametrize(
+    ("hevc_ts", "quality", "copied", "why"),
+    [
+        (True, "original", "hevc-10-hdr", None),
+        # Only MPEG-TS sound can be levelled: the person is told how to have Original.
+        (False, "1080p-8000", None, "cannot_level"),
+    ],
+)
+def test_an_hevc_original_whose_sound_is_levelled_goes_as_it_is_where_the_browser_plays_mpeg_ts(
+    alice, conn, plex, monkeypatch, hevc_ts, quality, copied, why
+):
+    _hevc(monkeypatch)
+    track_choices.set_reduces_loud(conn, "alice", True)
+    decodes = {"hevc_ts": hevc_ts, "hevc_mp4": True, "main10": True, "hdr": True}
+    body = {"rating_key": "400", "quality": "original", "decodes": decodes}
+
+    answer = alice.post("/api/watch/stream", json=body).json()
+
+    assert (answer["quality"], answer["copied"], answer["original_why"]) == (quality, copied, why)
+    decision = [c for c in plex.calls if c["path"].endswith("/decision")][-1]
+    profile = decision["params"].get("X-Plex-Client-Profile-Extra", "")
+    assert ("container=mpegts&videoCodec=h264,hevc" in profile) is bool(copied)
+
+
 def test_a_segment_cut_short_reaches_a_client_of_the_real_server_cut_short(
     app_factory, conn, alice, plex, monkeypatch, caplog
 ):
