@@ -105,6 +105,8 @@ def test_languages_that_fail_to_come_say_so_quietly_and_come_on_a_try_again() ->
     assert out["gone"] == [{"shown": False, "words": "", "add": True, "again": False}]
     # Nor once a Try again finds it gone.
     assert not out["goneOnRetry"][-1]["shown"]
+    # And the focus that was on its Try again lands on the title, not the page.
+    assert out["goneOnRetry"][-1]["focus"] == "ttl__title"
 
 
 def test_try_again_pressed_twice_asks_for_the_languages_once() -> None:
