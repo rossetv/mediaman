@@ -71,39 +71,55 @@
 .setg-pg .ov-scan .ov-foot { padding-top: 14px; }
 .setg-pg .ov-scan .when b { color: var(--t1); font-weight: 500; }
 
-.setg-pg .ov-status {
+/* The services: a quiet line saying how they stand, then a tile each, logo, name and dot on one line.
+   A tile is the way to its service's row; one with a problem says it in words. */
+.setg-pg .ov-services {
   margin-top: 16px;
   background: var(--s1);
   border: 1px solid var(--hair);
   border-radius: var(--r-lg);
-  padding: 18px 22px;
-  display: grid; gap: 8px 24px;
-  grid-template-columns: repeat(4, 1fr);
+  padding: 24px 20px 14px;
 }
-@media (max-width: 900px) { .setg-pg .ov-status { grid-template-columns: repeat(2, 1fr); } }
-@media (max-width: 520px) { .setg-pg .ov-status { grid-template-columns: 1fr; } }
-.setg-pg .ov-status-item {
-  display: flex; align-items: flex-start; gap: 10px;
-  padding: 6px 0; min-width: 0;
+.setg-pg .ov-services-hd {
+  display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 2px 12px;
+  padding: 0 8px 12px;
 }
-.setg-pg .ov-status-item .glyph {
-  width: 26px; height: 26px; border-radius: var(--r-xs);
-  display: grid; place-items: center;
-  font-size: 11px; font-weight: 700;
-  font-family: var(--font-display);
-  flex-shrink: 0;
+/* Named as the cards above are. */
+.setg-pg .ov-services-hd h3 { font-size: 11px; font-weight: 600; color: var(--t3); text-transform: uppercase; letter-spacing: .12em; }
+.setg-pg .ov-services-sum { font-size: 13px; color: var(--t3); }
+.setg-pg .ov-services-grid {
+  list-style: none; margin: 0; padding: 0;
+  display: grid; gap: 2px 8px;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
 }
-.setg-pg .ov-status-item .nm { font-size: 13px; font-weight: 500; color: var(--t1); display: inline-flex; align-items: center; gap: 5px; }
-.setg-pg .ov-status-item .st { font-size: 11px; color: var(--t3); margin-top: 1px; }
-.setg-pg .ov-status-item .conn-dot { flex-shrink: 0; }
+.setg-pg .ov-svc {
+  display: flex; align-items: center; gap: 10px;
+  min-height: 44px; padding: 6px 8px;
+  border-radius: var(--r-sm);
+  color: var(--t1); text-decoration: none;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+.setg-pg .ov-svc:hover { background: var(--rgba-overlay-xs); }
+.setg-pg .ov-svc:active { background: var(--rgba-overlay-sm); }
+.setg-pg .ov-svc:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
+.setg-pg .ov-svc .glyph {
+  width: 28px; height: 28px; border-radius: 8px;
+  display: grid; place-items: center; flex-shrink: 0;
+}
+.setg-pg .ov-svc .nm { flex: 1; min-width: 0; font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.setg-pg .ov-svc-word { font-size: 12.5px; font-weight: 600; color: var(--warning); white-space: nowrap; }
+.setg-pg :is([data-tone="err"], [data-tone="refused"]) > .ov-svc .ov-svc-word { color: var(--danger-text); }
+.setg-pg .ov-svc .conn-dot { flex-shrink: 0; }
 
-/* On glass a brand's letters are lifted toward white and its tint gets a floor, so each holds 4.5:1
+/* On glass a brand's mark is lifted toward white and its tint gets a floor, so each holds 4.5:1
    over a white page on the lit row of an open card. */
 .setg-pg .glyph { background-image: var(--g-chip-floor); }
+.setg-pg .glyph .logo { width: 58%; height: 58%; fill: currentColor; }
 .setg-pg .gy-plex    { background-color: var(--brand-plex-bg);    color: color-mix(in srgb, var(--brand-plex) 65%, var(--t1)); }
 .setg-pg .gy-sonarr  { background-color: var(--brand-sonarr-bg);  color: color-mix(in srgb, var(--brand-sonarr) 65%, var(--t1)); }
 .setg-pg .gy-radarr  { background-color: var(--brand-radarr-bg);  color: color-mix(in srgb, var(--brand-radarr) 65%, var(--t1)); }
 .setg-pg .gy-nzbget  { background-color: var(--rgba-overlay-sm); color: var(--t2); }
+.setg-pg .gy-docker  { background-color: var(--brand-docker-bg);  color: color-mix(in srgb, var(--brand-docker) 65%, var(--t1)); }
 .setg-pg .gy-mailgun { background-color: var(--brand-mailgun-bg); color: color-mix(in srgb, var(--brand-mailgun) 65%, var(--t1)); }
 .setg-pg .gy-openai  { background-color: var(--brand-openai-bg);  color: color-mix(in srgb, var(--brand-openai) 65%, var(--t1)); }
 .setg-pg .gy-tmdb    { background-color: var(--brand-tmdb-bg);    color: color-mix(in srgb, var(--brand-tmdb) 65%, var(--t1)); }
@@ -142,9 +158,7 @@
 .setg-pg .intg-card-hd:active { background: var(--rgba-overlay-xs); }
 .setg-pg .intg-card-hd .glyph {
   width: 34px; height: 34px; border-radius: 9px;
-  display: grid; place-items: center;
-  font-weight: 700; font-size: 13px; letter-spacing: -.02em;
-  font-family: var(--font-display); flex-shrink: 0;
+  display: grid; place-items: center; flex-shrink: 0;
 }
 /* The name and what it is for keep the room; the answer and the chevron stay on the row's right. */
 .setg-pg .intg-card-hd .hd-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
@@ -153,14 +167,17 @@
 .setg-pg .intg-card-hd .h-info .sub { font-size: 12.5px; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .setg-pg .intg-card-hd .hd-actions { flex: none; display: flex; gap: 10px; align-items: center; max-width: 48%; }
 .setg-pg .intg-card-hd .hd-btns { display: flex; gap: 10px; align-items: center; margin-left: auto; }
-/* The answer as a pill; an open card shows all of a long one. */
+/* The answer: a dot alone while all is well, and a pill with the dot and its word for a problem. */
 .setg-pg .intg-card-hd .conn {
-  min-width: 0; padding: 3px 10px; border-radius: 11px;
-  font-size: 12px; font-weight: 600; line-height: 1.35; color: var(--t2); background: var(--s4);
+  min-width: 0; padding: 3px 10px 3px 8px; border-radius: 11px;
+  font-size: 12px; font-weight: 600; line-height: 1.35; white-space: nowrap; color: var(--t2); background: var(--s4);
   background-image: var(--g-chip-floor);
 }
-.setg-pg .intg-card-hd .conn .conn-dot { display: none; }
-.setg-pg .intg-card-hd .conn.ok { color: var(--success); background-color: var(--rgba-success-bg); }
+.setg-pg .intg-card-hd .conn.off .conn-dot { background: var(--warning); box-shadow: var(--glow-warning); }
+/* Room round the lone dot for its tooltip, with nothing drawn behind it. */
+.setg-pg .intg-card-hd .conn.ok, .setg-pg .intg-card-hd .conn.untested {
+  padding: 8px; background-color: transparent; background-image: none;
+}
 .setg-pg .intg-card-hd .conn.warn { color: var(--warning); background-color: var(--rgba-warning-bg); }
 .setg-pg .intg-card-hd .conn.err { color: var(--danger-text); background-color: var(--rgba-danger-bg); }
 .setg-pg .intg-card-hd .intg-chev {

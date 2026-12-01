@@ -112,7 +112,7 @@ RINGS = {
     "_play_on.css": 2,
     "_player.css": 17,
     "_profile.css": 1,
-    "_settings_pg_panels.css": 1,
+    "_settings_pg_panels.css": 2,
     "_tv_remote.css": 3,
     "_ui_feedback.css": 2,
     "_watch.css": 5,
