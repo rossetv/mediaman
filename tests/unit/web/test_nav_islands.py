@@ -115,9 +115,9 @@ def test_on_a_phone_the_whole_bar_takes_glass_once_scrolled_and_is_clear_at_the_
     assert "opacity: 0" in layer and "pointer-events: none" in layer
     assert "transition: opacity var(--dur) var(--ease-out)" in layer
     assert "opacity: 1" in _of(".nav-glass.is-scrolled::before", phone)
-    # Where no blur is drawn, the tint alone must keep what scrolls under it from being read.
+    # The glass tokens, whose own fallbacks turn it solid where no blur is drawn, in every engine.
     assert "-webkit-backdrop-filter: var(--g-filter)" in layer
-    assert "background: var(--g-solid)" in layer
+    assert "background: var(--g-regular)" in layer
     # Drawn by a layer of its own: on the bar, a blur would hold what is fixed in it.
     assert "backdrop-filter" not in _of(".nav-glass", phone)
 
