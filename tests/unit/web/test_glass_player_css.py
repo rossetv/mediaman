@@ -311,7 +311,7 @@ def test_on_the_remote_s_card_a_control_is_a_veil_that_blurs_nothing() -> None:
 
 @pytest.mark.parametrize(("veil", "sheet"), [(".player-av-veil", PLAYER), (".tv-po-veil", REMOTE)])
 def test_a_phone_sheet_dims_the_picture_with_a_plain_veil(veil: str, sheet: str) -> None:
-    drawn = style(veil, sheet, PHONE)
+    drawn = {**style(veil, sheet), **style(veil, sheet, PHONE)}
     assert drawn["background"] == "var(--g-dim)"
     assert "backdrop-filter" not in drawn and "-webkit-backdrop-filter" not in drawn
 

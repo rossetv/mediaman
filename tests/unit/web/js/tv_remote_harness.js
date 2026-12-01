@@ -356,8 +356,9 @@ async function page(opts = {}) {
       $(sel).listeners[type].forEach((fn) => fn({ button: 0, pointerId: 1, pointerType: 'touch', preventDefault() {}, stopPropagation() {}, target: $(sel), ...e }));
       await settle();
     },
-    key(sel, key) {
-      const e = { key, target: $(sel), preventDefault() {}, stopPropagation() {} };
+    key(sel, key) { p.keyWith(sel, { key }); },
+    keyWith(sel, more) {
+      const e = { target: $(sel), preventDefault() {}, stopPropagation() {}, ...more };
       $('#tv-remote').listeners.keydown.forEach((fn) => fn(e));
     },
     sent: () => api.calls.filter((c) => c.method === 'POST').map((c) => c.body),
@@ -2941,6 +2942,37 @@ scenarios.originalOff = async () => {
   await p.press('[data-po-list] [aria-checked]');
   await p.pass(400);
   return { off, sent: p.sent() };
+};
+
+/* More's keys, on a keyboard and under a finger. */
+scenarios.keysShown = async () => {
+  const out = {};
+  for (const [name, opts] of [['mouse', { mouse: true }], ['touch', { coarse: true }]]) {
+    const p = await page(opts);
+    await p.open();
+    await p.press('[data-menu="more"]');
+    out[name] = !p.$('[data-po-keys]').hidden;
+  }
+  return out;
+};
+
+/* Tab and Shift+Tab go round More's own buttons, and Escape gives the focus back to More's button. */
+scenarios.menuFocus = async () => {
+  const p = await page({ mouse: true });
+  await p.open();
+  await p.press('[data-menu="more"]');
+  const all = p.doc.querySelectorAll('[data-po] button');
+  const name = (el) => (el.hasAttribute('data-po-close') ? 'close' : el.textContent.trim().slice(0, 9));
+  all[all.length - 1].focus();
+  p.key('[data-po]', 'Tab');
+  const out = { forward: name(p.doc.activeElement) };
+  p.doc.activeElement = all[0];
+  p.keyWith('[data-po]', { key: 'Tab', shiftKey: true });
+  out.back = name(p.doc.activeElement);
+  p.key('[data-po]', 'Escape');
+  await p.pass(400);
+  out.escape = [p.seen('[data-po]'), p.doc.activeElement.getAttribute('data-menu')];
+  return out;
 };
 
 /* Play on from the remote's pill: Escape closes it and gives the focus back to the pill. */

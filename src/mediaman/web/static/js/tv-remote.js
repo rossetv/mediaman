@@ -1773,7 +1773,6 @@
     from.setAttribute('aria-expanded', 'true');
     menuOpen = { kind: kind, from: from };
     follow();
-    placeMenu();
     reach();
     (els.poList.querySelector('[aria-checked="true"]') || els.poList.firstElementChild || els.po.querySelector('[data-po-close]')).focus({ preventScroll: true });
   }
@@ -2073,21 +2072,6 @@
     return body;
   }
 
-  /* Over its button; a sheet on a phone, where the stylesheet places it. */
-  function placeMenu() {
-    if (!menuOpen) return;
-    var style = els.po.style;
-    style.left = style.bottom = style.maxHeight = '';
-    if (global.matchMedia('(max-width: 699.98px)').matches) return;
-    // Over the card's foot and within it, what is longer scrolling inside: never over the page.
-    var c = els.sheet.getBoundingClientRect();
-    var foot = Math.min(global.innerHeight, c.bottom) - 12;
-    style.maxHeight = Math.max(160, foot - Math.max(0, c.top) - 12) + 'px';
-    style.left = Math.max(12, Math.min(global.innerWidth - els.po.offsetWidth - 12, c.left + (c.width - els.po.offsetWidth) / 2)) + 'px';
-    style.bottom = global.innerHeight - foot + 'px';
-  }
-  global.addEventListener('resize', placeMenu);
-
   function closeMenu() {
     if (!menuOpen) return;
     var from = menuOpen.from;
@@ -2215,6 +2199,14 @@
         e.preventDefault();
         e.stopPropagation();
         closeMenu();
+        return;
+      }
+      if (e.key === 'Tab') {
+        var all = MM.dom.qa('button', els.po);
+        var at = all.indexOf(document.activeElement);
+        var step = e.shiftKey ? -1 : 1;
+        e.preventDefault();
+        all[at < 0 ? (step > 0 ? 0 : all.length - 1) : (at + step + all.length) % all.length].focus();
         return;
       }
       var rows = MM.dom.qa('[role="menuitemradio"]', els.poList);
