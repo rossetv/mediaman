@@ -300,6 +300,21 @@ const scenarios = {
     p.hear({ items: [{ key: 'r1', title: 'Glass Harbour', state: 'ready', mine: true, ref: 'tmdb-movie-7', href: '/watch/movie/7' }] });
     return p.groups().map((g) => g.head);
   },
+  // A poll that fails after good answers: the panel says it cannot check, and keeps what it last knew.
+  async laterFailure() {
+    const out = {};
+    for (const [name, first] of [['empty', { hero: null, queue: [], upcoming: [], outage: '' }], ['listed', PAGE]]) {
+      let down = false;
+      const p = page({ answers: { '/api/downloads': () => (down ? new Error('down') : first), '/api/downloads/coming-up': { items: [] } } });
+      p.open(true);
+      await settle();
+      down = true;
+      p.tick();
+      await settle();
+      out[name] = { words: p.words(), heads: p.groups().map((g) => g.head) };
+    }
+    return out;
+  },
   async outage() {
     const p = page({ answers: { '/api/downloads': { hero: null, queue: [], upcoming: [], outage: 'Downloads aren’t available right now' } } });
     p.open(true);

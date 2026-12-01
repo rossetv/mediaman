@@ -350,7 +350,7 @@
     var focusAct = focused && focused.getAttribute('data-act');
     list.textContent = '';
     if (answer && answer.outage) list.appendChild(el('p', 'dl-pop__note', answer.outage));
-    else if (failed && !page) list.appendChild(el('p', 'dl-pop__note', 'Can’t check downloads right now.'));
+    else if (failed) list.appendChild(el('p', 'dl-pop__note', 'Can’t check downloads right now.'));
     var groups = { ready: [], downloading: [], importing: [], attention: [], waiting: [] };
     itemsOf(answer || {}).concat(done ? itemsOf(done) : []).forEach(function (item) {
       var say = sayOf(item);
@@ -367,7 +367,7 @@
       rows.forEach(function (r) { ul.appendChild(rowOf(r[0], r[1])); });
     });
     // Where the downloads are not all known, the note above says so and nothing claims there are none.
-    var unknown = (answer && answer.outage) || (failed && !page);
+    var unknown = (answer && answer.outage) || failed;
     if (!any && !answer && !failed) {
       list.appendChild(el('p', 'dl-pop__note is-quiet', 'Checking downloads…'));
     } else if (!any && !unknown) {
