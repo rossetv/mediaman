@@ -40,7 +40,8 @@
   /* As the remote offers them, in its words. */
   var QUALITIES = [
     ['original', 'Original', 'As it is, where the TV plays it'],
-    ['auto', 'Automatic', 'Converted, smoother on weak Wi-Fi'],
+    // A word joiner keeps Wi-Fi from breaking at its hyphen.
+    ['auto', 'Automatic', 'Converted, smoother on weak Wi-\u2060Fi'],
     ['best', '1080p', '8 Mbps'],
     ['medium', '720p', '4 Mbps'],
     ['low', '480p', '1.5 Mbps'],
