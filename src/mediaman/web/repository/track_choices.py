@@ -178,18 +178,19 @@ def recent_subtitle_languages(conn: sqlite3.Connection, username: str, limit: in
     return [row[0] for row in rows if row[0] in LANGUAGES]
 
 
+# UNION, not UNION ALL: a person counts once for a language, however many titles they chose it on.
 _HOUSEHOLD = {
-    "audio": "SELECT lang FROM (SELECT audio_lang AS lang FROM admin_users"
-    " UNION ALL SELECT audio_lang AS lang FROM user_track_choices)"
+    "audio": "SELECT lang FROM (SELECT id AS person, audio_lang AS lang FROM admin_users"
+    " UNION SELECT user_id, audio_lang FROM user_track_choices)"
     " WHERE lang IS NOT NULL GROUP BY lang ORDER BY COUNT(*) DESC, lang LIMIT ?",
-    "subtitle": "SELECT lang FROM (SELECT subtitle_lang AS lang FROM admin_users"
-    " UNION ALL SELECT subtitle_lang AS lang FROM user_track_choices WHERE subtitle = 'on')"
+    "subtitle": "SELECT lang FROM (SELECT id AS person, subtitle_lang AS lang FROM admin_users"
+    " UNION SELECT user_id, subtitle_lang FROM user_track_choices WHERE subtitle = 'on')"
     " WHERE lang IS NOT NULL AND lang != 'off' GROUP BY lang ORDER BY COUNT(*) DESC, lang LIMIT ?",
 }
 
 
 def household_languages(conn: sqlite3.Connection, kind: str, limit: int = 4) -> list[str]:
-    """The *kind* ("audio" or "subtitle") languages most often set or chosen by everyone here,
+    """The *kind* ("audio" or "subtitle") languages set or chosen by the most people here,
     the commonest first."""
     rows = conn.execute(_HOUSEHOLD[kind], (limit,)).fetchall()
     return [row[0] for row in rows if row[0] in LANGUAGES]

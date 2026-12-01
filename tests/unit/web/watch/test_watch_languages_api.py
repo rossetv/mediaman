@@ -603,3 +603,25 @@ def test_a_copy_in_another_language_is_the_asker_s_download(alice, sonarr, conn)
         " JOIN admin_users u ON u.id = r.user_id"
     ).fetchall()
     assert [tuple(r) for r in rows] == [("alice", "tv", 555)]
+
+
+def test_the_household_s_languages_count_each_person_once_however_many_titles_they_chose(
+    alice, bob, conn
+):
+    from mediaman.services.cast.tracks import Remembered
+    from mediaman.web.repository import track_choices
+
+    # Alice keeps Japanese on three anime; Bob and Carol set German audio, French subtitles.
+    for key in ("1", "2", "3"):
+        track_choices.save_choice(
+            conn, "alice", key, Remembered(key, audio_lang="ja", subtitle="on", subtitle_lang="ja")
+        )
+    for name in ("bob", "carol"):
+        conn.execute("INSERT OR IGNORE INTO admin_users (username, password_hash, created_at)"
+                     " VALUES (?, 'x', datetime('now'))", (name,))  # fmt: skip
+        track_choices.set_defaults(conn, name, track_choices.Defaults("de", "fr"))
+
+    answer = alice.get("/api/watch/languages/201").json()
+
+    assert answer["household_audio"] == ["de", "ja"]
+    assert answer["household_subtitles"] == ["fr", "ja"]
