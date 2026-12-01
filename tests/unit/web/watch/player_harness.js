@@ -4668,14 +4668,15 @@ const scenarios = {
     return out;
   },
 
-  /* The menu opens on the chapter that plays, in the middle of its list where it can. */
+  /* The menu opens on the chapter that plays, near the middle of its list where it can. Rows are
+     66 px with a gap of 2 between them, in a list 180 px tall. */
   async chapter_current(p) {
     p.replies[0] = answer('1080p-8000', { chapters: CHAPTERS, markers: [] });
     await streamPlays(p, 1600);
     const menu = p.q('[data-chapter-menu]');
     const list = menu.querySelector('.chapter-list');
-    menu.querySelectorAll('[data-chapter]').forEach((r, i) => Object.assign(r, { offsetTop: i * 66, offsetHeight: 66 }));
-    Object.assign(list, { clientHeight: 200, scrollHeight: 330, scrollTop: 0 });
+    menu.querySelectorAll('[data-chapter]').forEach((r, i) => Object.assign(r, { offsetTop: i * 68, offsetHeight: 66 }));
+    Object.assign(list, { clientHeight: 180, scrollHeight: 338, scrollTop: 0 });
     press(p.q('[data-chapter-btn]'));
     return {
       scroll: list.scrollTop,

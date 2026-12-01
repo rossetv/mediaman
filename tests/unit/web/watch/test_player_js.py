@@ -1003,9 +1003,10 @@ def test_a_chapter_without_a_picture_shows_the_frame_of_its_start_and_else_a_til
 def test_the_chapters_menu_opens_on_the_chapter_that_plays_and_its_rows_rise_from_there(markup):
     out = run(markup, "chapter_current")
     assert (out["current"], out["focus"]) == (["3"], "3")
-    # Row 3 (66 px each) in the middle of a list 200 px tall.
-    assert out["scroll"] == 3 * 66 - (200 - 66) / 2
-    assert out["rise"] == ["0", "0", "1", "2", "3"]
+    # Row 3 lies whole in the list, which starts on a row's top edge (row 2's), never part way
+    # down one that the fade at its top would half hide.
+    assert out["scroll"] == 2 * 68
+    assert out["rise"] == ["0", "0", "0", "1", "2"]
 
 
 def test_a_menu_that_would_open_past_the_left_of_the_window_is_moved_in(markup):
