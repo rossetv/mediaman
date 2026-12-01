@@ -34,31 +34,32 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 UNREACHABLE_KEY = "arr_unreachable"
+UNPLACED_KEY = "arr_unplaced"
 HELD_KEY = "arr_held"
 _SERVICES = ("Radarr", "Sonarr")
-# Kept in the unreachable row, beside the services, for a series Sonarr has no folder for.
-_UNPLACED = "Sonarr series"
 
 
 def write_unreachable(
     conn: sqlite3.Connection, services: list[str], *, unplaced: bool = False
 ) -> None:
     """Record the services the last scan could not read, and whether it held every TV season
-    for a series Sonarr has no folder for; none of either removes the row.
+    for a series Sonarr has no folder for; none of either removes its row.
 
-    One ``settings`` row, so the storage panel can say why deletions wait
+    Two ``settings`` rows, so the storage panel can say why deletions wait
     without asking Radarr/Sonarr itself. Nothing here commits.
     """
-    if unplaced:
-        services = [*services, _UNPLACED]
-    if not services:
-        conn.execute("DELETE FROM settings WHERE key = ?", (UNREACHABLE_KEY,))
+    _write_or_clear(conn, UNREACHABLE_KEY, json.dumps(services) if services else None)
+    _write_or_clear(conn, UNPLACED_KEY, "true" if unplaced else None)
+
+
+def _write_or_clear(conn: sqlite3.Connection, key: str, value: str | None) -> None:
+    if value is None:
+        conn.execute("DELETE FROM settings WHERE key = ?", (key,))
         return
-    now = now_iso()
     conn.execute(
         "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) "
         "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-        (UNREACHABLE_KEY, json.dumps(services), now),
+        (key, value, now_iso()),
     )
 
 
@@ -74,12 +75,8 @@ def read_unreachable(conn: sqlite3.Connection) -> list[str]:
 
 def read_unplaced(conn: sqlite3.Connection) -> bool:
     """Return True when the last scan held every TV season for a series with no folder."""
-    row = conn.execute("SELECT value FROM settings WHERE key = ?", (UNREACHABLE_KEY,)).fetchone()
-    try:
-        services = json.loads(row[0]) if row else []
-    except (TypeError, ValueError):
-        return False
-    return isinstance(services, list) and _UNPLACED in services
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (UNPLACED_KEY,)).fetchone()
+    return bool(row) and row[0] == "true"
 
 
 def write_held(conn: sqlite3.Connection, held: dict[str, list[str]]) -> None:

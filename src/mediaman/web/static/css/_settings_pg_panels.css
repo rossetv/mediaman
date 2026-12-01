@@ -99,12 +99,9 @@
   color: var(--t1); text-decoration: none;
   transition: background var(--dur-fast) var(--ease-out), transform var(--dur) var(--ease-out);
 }
-@media (hover: hover) {
-  .setg-pg .ov-svc:hover { background: var(--rgba-overlay-xs); }
-}
 /* The same gentle lift as the other tiles that open something. */
 @media (hover: hover) {
-  .setg-pg .ov-svc:hover { transform: translateY(-1px); }
+  .setg-pg .ov-svc:hover { background: var(--rgba-overlay-xs); transform: translateY(-1px); }
 }
 @media (hover: hover) and (prefers-reduced-motion: reduce) {
   .setg-pg .ov-svc:hover { transform: none; }

@@ -25,3 +25,16 @@ def test_nothing_in_the_web_app_stays_lit_after_a_finger_lifts() -> None:
         if ":hover" in sel
     ]
     assert not unguarded, "would stay lit after a tap:\n" + "\n".join(unguarded)
+
+
+def test_a_hover_selector_is_written_once_per_condition_in_a_sheet() -> None:
+    sheets = sorted(p.name for p in CSS_DIR.glob("*.css") if p.name not in TV)
+    seen: dict[tuple[str, tuple[str, ...], str], int] = {}
+    for sheet in sheets:
+        for where, sels, _ in rules(sheet):
+            for sel in sels:
+                if ":hover" in sel and any("(hover: hover)" in w for w in where):
+                    key = (sheet, where, sel)
+                    seen[key] = seen.get(key, 0) + 1
+    repeated = [f"{sheet}: {sel}" for (sheet, _, sel), n in seen.items() if n > 1]
+    assert not repeated, "one rule per hover selector, merge these:\n" + "\n".join(repeated)

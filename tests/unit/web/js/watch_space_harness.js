@@ -557,6 +557,7 @@ const scenarios = {
       missing: await of((s) => { s.extra = { unavailable_roots: [{ path: '/media/tv', waiting: 4 }] }; }),
       off: await of((s) => { s.extra = { deletions_off: true }; }),
       paused: await of((s) => { s.extra = { arr_unreachable: ['Radarr'] }; }),
+      unplaced: await of((s) => { s.extra = { arr_unplaced: true }; }),
       failed: await of((s) => { s.fail = { stats: 'down' }; }),
     };
   },
@@ -755,6 +756,16 @@ const scenarios = {
     const p = await page(undefined, (s) => { s.extra = { arr_unplaced: true }; });
     await p.open();
     return ['storage', 'scheduled'].map((k) => p.all('#space-' + k + ' [role="alert"]').map((n) => n.textContent));
+  },
+  // Nothing scheduled, so the empty list is cached: only the flag changes.
+  async unplacedClears() {
+    const p = await page([], (s) => { s.extra = { arr_unplaced: true }; });
+    await p.open();
+    const look = () => ['storage', 'scheduled'].map((k) => p.all('#space-' + k + ' [role="alert"]').map((n) => n.textContent));
+    const was = look();
+    p.server.extra = {};
+    await p.refresh();
+    return { was, back: look() };
   },
   async wouldFree() {
     const of = async (extra) => {

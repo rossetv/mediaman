@@ -53,6 +53,7 @@ class TestMeter:
             "missing": ("", f"{free}, a folder is missing"),
             "off": ("", f"{free}, deletions are off"),
             "paused": ("", f"{free}, deletions are paused"),
+            "unplaced": ("", f"{free}, deletions are paused"),
             "failed": ("space-meter--off", "Storage, could not be loaded"),
         }
 
@@ -264,6 +265,11 @@ class TestStorage:
             [True],
             [True],
         ]
+
+    def test_the_unplaced_notice_comes_and_goes_with_its_own_state_on_an_empty_list(self):
+        out = _run("unplacedClears")
+        assert [bool(n) for n in out["was"]] == [True, True]
+        assert out["back"] == [[], []]
 
     def test_the_deletions_off_notice_names_settings_only_if_settings_can_set_the_folders(self):
         from mediaman.web.routes.settings.secrets import ALL_KEYS
