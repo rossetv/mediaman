@@ -281,15 +281,19 @@ def original_why_for(
     level: bool,
     unburned: bool,
     burned_why: str,
+    mp4_first: bool = False,
 ) -> str:
     """Why *item*'s original does not play for *username*, as a code the player words;
-    *unburned* is whether it would, were no subtitle burned in, and *burned_why* why one is."""
+    *unburned* is whether it would, were no subtitle burned in, and *burned_why* why one is.
+    *mp4_first* is as ``tv_copy`` takes it."""
     media = item.media
     if media is None or not media.bitrate_kbps:
         return "no_details"
     if manager.failed_original(item.rating_key, username):
         return "start_failed"
-    if not may_copy(item) and (decodes is None or tv_copy(item, decodes, level=False) is None):
+    if not may_copy(item) and (
+        decodes is None or tv_copy(item, decodes, level=False, mp4_first=mp4_first) is None
+    ):
         if media.dovi_profile == 5 and (decodes is None or not decodes.dv5):
             return "dolby_vision"
         return "browser_cannot_play"
@@ -297,7 +301,11 @@ def original_why_for(
         return "too_big_to_level"
     if unburned:
         return burned_why
-    if level and decodes is not None and tv_copy(item, decodes, level=False) is not None:
+    if (
+        level
+        and decodes is not None
+        and tv_copy(item, decodes, level=False, mp4_first=mp4_first) is not None
+    ):
         # The browser plays it in MP4 segments alone, whose sound cannot be levelled.
         return "cannot_level"
     return "plex_converts"
@@ -495,11 +503,14 @@ def _start(
         decodes = body.decodes.decodes() if body.decodes is not None else None
         # What the video could go as, were no subtitle burned in.
         could = _may_play_original(manager, item, username, level=level)
-        could_copy = tv_copy(item, decodes, level=level) if decodes is not None else None
+        # The browser takes HEVC in MP4 where it can, which an AirPlay TV plays it in alone.
+        could_copy = (
+            tv_copy(item, decodes, level=level, mp4_first=True) if decodes is not None else None
+        )
         # A sort this browser kept as one it could not play stays offered, not played: picked,
         # the player forgets it and asks again.
         could_fail = (
-            tv_copy(item, replace(decodes, failed=frozenset()), level=level)
+            tv_copy(item, replace(decodes, failed=frozenset()), level=level, mp4_first=True)
             if decodes is not None and could_copy is None
             else None
         )
@@ -524,6 +535,7 @@ def _start(
                 level=level,
                 unburned=could or could_copy is not None or could_fail is not None,
                 burned_why="subtitle_unreadable" if unreadable else "image_subtitles",
+                mp4_first=True,
             )
         )
         quality = resolve_quality(playable, body.quality)
