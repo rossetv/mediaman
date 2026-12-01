@@ -2824,6 +2824,16 @@ def test_a_tv_that_says_it_decodes_the_video_is_sent_it_as_it_is(tv, home, amy, 
     assert _tv_of(amy, home)["play"]["quality"] == "original"
 
 
+def test_the_wish_to_level_keeps_nothing_from_the_original_where_the_server_cannot_level(
+    tv, home, amy, hevc, conn
+):
+    track_choices.set_reduces_loud(conn, "amy", True)
+    tv.poll(decodes={"hevc_mp4": True})
+    assert _play(amy, home).status_code == 200
+
+    assert tv.poll()["play"]["copied"] == "hevc-mp4"
+
+
 def test_a_tv_that_decodes_hevc_in_both_segment_kinds_is_sent_it_in_mpeg_ts(tv, home, amy, hevc):
     tv.poll(decodes={"hevc_ts": True, "hevc_mp4": True, "ac3": True})
     assert _play(amy, home).status_code == 200
