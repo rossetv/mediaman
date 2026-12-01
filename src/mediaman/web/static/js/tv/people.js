@@ -347,7 +347,7 @@
     clearTimeout(hintTimer);
     var want = away && window.MMTV.mode() === 'idle';
     hint.className = want ? 'tvp-in on' : 'tvp-in';
-    if (want) hintTimer = setTimeout(function () { hint.className = 'tvp-in'; }, HINT_MS);
+    if (want) hintTimer = setTimeout(TV.safe(function () { hint.className = 'tvp-in'; }), HINT_MS);
   }
 
   var leave = TV.leave, enter = TV.enter;
