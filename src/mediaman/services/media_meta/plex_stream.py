@@ -1204,6 +1204,7 @@ class StreamManager:
             stream.levelling.add(number)
         try:
             levelled = self._leveller.level(body, warm_up, read.hold_process)
+        # Whatever the leveller raises, the segment plays unlevelled rather than breaking the stream.
         except Exception as exc:
             if read.unwanted:
                 raise StreamGone("the segment is no longer wanted") from None
@@ -2124,6 +2125,7 @@ class StreamManager:
             for attempt in (1, 2):
                 try:
                     self._select(base, token, held.part, held.ids, timeout=_QUIET_TIMEOUT)
+                # Any failure is logged and retried once; it must not break the caller.
                 except Exception as exc:
                     failure = str(exc) if isinstance(exc, PlexError) else type(exc).__name__
                     logger.warning(
