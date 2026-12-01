@@ -274,7 +274,7 @@ html.has-space .watch-keep-menu { z-index: calc(var(--z-modal) + 1); }
 .space-c--movies { --c: var(--orange); }
 .space-c--tv { --c: var(--accent); }
 .space-c--anime { --c: var(--purple); }
-.space-c--other { --c: #8e8e93; }
+.space-c--other { --c: var(--grey); }
 .space-c--free { --c: #48484d; }
 
 .space-body { display: flex; flex-direction: column; flex: 1; }

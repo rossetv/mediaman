@@ -44,6 +44,7 @@
   --danger-solid-hover:  #bf0013;
   --danger-solid-active: #a8001a;
   --orange:  #ff9f0a;
+  --grey:    #8e8e93;   /* a neutral tone for an icon's tile or a chart's "other" */
   --purple:  #bf5af2;
   --purple-text: #d18bf7;   /* purple text on the purple tint: keeps 4.5:1 up to --s4 */
   --pink:    #ff6fae;   /* the AI's second colour, beside --purple: rings, glows and icons, never text */
@@ -162,7 +163,7 @@
   /* A control's track or a pressed neutral control. */
   --rgba-overlay-lg: rgba(255,255,255,.12);
 
-  /* Row gap shared by .setg-row and .form-row. */
+  /* Row gap of .setg-row. */
   --gap-row: 20px;
 
   /* Ink colour for text/glyphs sitting on a saturated fill (accent .on

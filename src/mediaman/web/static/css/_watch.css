@@ -655,7 +655,7 @@
   padding: 4px 10px;
   border-radius: var(--r-sm);
   background: var(--g-tip);
-  box-shadow: 0 0 0 1px rgb(255 255 255 / .12), var(--shadow-card);
+  box-shadow: 0 0 0 1px var(--hair-strong), var(--shadow-card);
   color: var(--t1);
   font-size: 12px;
   font-weight: 500;
@@ -775,27 +775,8 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
 
 /* Search results replace the rows. */
 .watch-results { padding: 24px var(--pad) 0; }
-.watch-results__msg { color: var(--t2); margin-bottom: 16px; }
-.watch-results__msg:empty { display: none; }
 .watch-results__line { font-size: 16px; font-weight: 600; color: var(--t1); overflow-wrap: anywhere; }
 .watch-results__hint { font-size: 14px; color: var(--t3); }
-.watch-results__msg--error {
-  display: flex;
-  width: fit-content;
-  max-width: min(640px, 100%);
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 10px 14px;
-  border-radius: var(--r-md);
-  background: var(--rgba-danger-bg);
-  color: var(--t1);
-  font-size: 14px;
-}
-/* The season load error sits outside .watch-results, so it brings the page gutter itself
-   and lines up with the episode list below it. */
-.watch-results__msg--season { margin-inline: var(--pad); max-width: min(640px, calc(100% - 2 * var(--pad))); }
-@media (min-width: 900px) { .watch-results__msg--season { margin-left: calc(260px + var(--pad)); } }
 .watch-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(var(--watch-card-w), 1fr));
@@ -829,7 +810,6 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
 .watch-back { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); font-size: 14px; transition: color var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
 .watch-back:hover { color: var(--accent-hi); }
 .watch-hero__info { display: flex; flex-direction: column; gap: 12px; max-width: 720px; min-width: 0; }
-.watch-hero__summary { font-size: 15px; line-height: 1.5; color: var(--t2); }
 .watch-seasons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .watch-seasons.watch-row__scroll { flex-wrap: nowrap; margin: 0; padding-block: 6px; }
 .watch-seasons > .watch-pill { flex: none; scroll-snap-align: start; white-space: nowrap; }
@@ -851,10 +831,6 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
 
 .watch-episodes { padding: 8px var(--pad) 0; max-width: 1100px; }
 @media (min-width: 900px) { .watch-episodes { margin-left: 260px; } }
-.watch-episodes__list { list-style: none; display: flex; flex-direction: column; gap: 4px; }
-.watch-episodes__head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 8px; padding-inline: 16px; }
-.watch-episodes__title { font-size: 19px; font-weight: 600; margin-right: auto; }
-.watch-episodes__head .btn { min-height: 44px; padding-inline: 18px; font-size: 14px; }
 /* The toggle stands beside the link, in a column that has room for it either way. */
 .watch-eprow { display: grid; grid-template-columns: minmax(0, 1fr) 116px; align-items: center; border-radius: var(--r-md); transition: background-color var(--dur-fast) var(--ease-out); }
 .watch-eprow:has(> .watch-ep:hover),
@@ -930,7 +906,6 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
   }
   .watch-ep__num { font-size: 14px; padding-top: 2px; }
   .watch-ep__state { justify-self: start; align-self: end; }
-  .watch-episodes__head { padding-inline: 8px; }
   .watch-eprow { grid-template-columns: minmax(0, 1fr) 44px; gap: 0; }
 }
 
