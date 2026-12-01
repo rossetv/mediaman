@@ -295,7 +295,12 @@ def original_why_for(
         return "browser_cannot_play"
     if level and too_big_to_level(item):
         return "too_big_to_level"
-    return burned_why if unburned else "plex_converts"
+    if unburned:
+        return burned_why
+    if level and decodes is not None and tv_copy(item, decodes, level=False) is not None:
+        # The browser plays it in MP4 segments alone, whose sound cannot be levelled.
+        return "cannot_level"
+    return "plex_converts"
 
 
 @router.post("/api/watch/stream")
