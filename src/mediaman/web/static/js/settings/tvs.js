@@ -63,6 +63,21 @@
     return tv.last_seen_at ? 'Off, last seen ' + when(tv.last_seen_at) : 'Off, not seen yet';
   }
 
+  // How long ago, short enough to sit after the dot.
+  function ago(iso) {
+    var at = new Date(iso);
+    if (isNaN(at)) return '';
+    var mins = Math.floor((new Date() - at) / 6e4);
+    var hours = Math.floor(mins / 60);
+    var days = Math.floor(hours / 24);
+    if (mins < 1) return 'seen just now';
+    if (mins < 60) return 'seen ' + mins + ' min ago';
+    if (hours < 24) return 'seen ' + hours + (hours === 1 ? ' hour' : ' hours') + ' ago';
+    if (days < 2) return 'seen a day ago';
+    if (days < 30) return 'seen ' + days + ' days ago';
+    return 'seen ' + at.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
+  }
+
   function onDot(tv) {
     var dot = el('span', 'conn-dot ' + (tv.on ? 'ok' : 'off'));
     dot.setAttribute('role', 'img');
@@ -151,6 +166,12 @@
     var label = el('span', 'tv-lbl', tv.name);
     txt.appendChild(label);
     txt.appendChild(onDot(tv));
+    if (!tv.on && tv.last_seen_at && ago(tv.last_seen_at)) {
+      // The dot already names it for a screen reader.
+      var lastSeen = el('span', 'tv-seen', ago(tv.last_seen_at));
+      lastSeen.setAttribute('aria-hidden', 'true');
+      txt.appendChild(lastSeen);
+    }
     if (!tv.people || !tv.people.length) tv.people = [tv.owner];
     li.appendChild(people());
 

@@ -97,9 +97,16 @@
   min-height: 44px; padding: 6px 8px;
   border-radius: var(--r-sm);
   color: var(--t1); text-decoration: none;
-  transition: background var(--dur-fast) var(--ease-out);
+  transition: background var(--dur-fast) var(--ease-out), transform var(--dur) var(--ease-out);
 }
 .setg-pg .ov-svc:hover { background: var(--rgba-overlay-xs); }
+/* The same gentle lift as the other tiles that open something. */
+@media (hover: hover) {
+  .setg-pg .ov-svc:hover { transform: translateY(-1px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .setg-pg .ov-svc:hover { transform: none; }
+}
 .setg-pg .ov-svc:active { background: var(--rgba-overlay-sm); }
 .setg-pg .ov-svc:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
 .setg-pg .ov-svc .glyph {
@@ -118,7 +125,7 @@
 .setg-pg .gy-plex    { background-color: var(--brand-plex-bg);    color: color-mix(in srgb, var(--brand-plex) 65%, var(--t1)); }
 .setg-pg .gy-sonarr  { background-color: var(--brand-sonarr-bg);  color: color-mix(in srgb, var(--brand-sonarr) 65%, var(--t1)); }
 .setg-pg .gy-radarr  { background-color: var(--brand-radarr-bg);  color: color-mix(in srgb, var(--brand-radarr) 65%, var(--t1)); }
-.setg-pg .gy-nzbget  { background-color: var(--rgba-overlay-sm); color: var(--t2); }
+.setg-pg .gy-nzbget  { background-color: var(--brand-nzbget-bg);  color: color-mix(in srgb, var(--brand-nzbget) 65%, var(--t1)); }
 .setg-pg .gy-docker  { background-color: var(--brand-docker-bg);  color: color-mix(in srgb, var(--brand-docker) 65%, var(--t1)); }
 .setg-pg .gy-mailgun { background-color: var(--brand-mailgun-bg); color: color-mix(in srgb, var(--brand-mailgun) 65%, var(--t1)); }
 .setg-pg .gy-openai  { background-color: var(--brand-openai-bg);  color: color-mix(in srgb, var(--brand-openai) 65%, var(--t1)); }
@@ -686,13 +693,13 @@
   border-radius: var(--r-md); background: var(--s3); color: var(--t2);
 }
 .setg-pg .tv-ico .ico { width: 20px; height: 20px; }
-/* The pair row's tile: a way to add one, not a TV. */
-.setg-pg .tv-ico--add { background: transparent; border: 1px dashed var(--hair-strong); color: var(--t3); }
-.setg-pg .tv-ico--add .ico { width: 16px; height: 16px; }
 .setg-pg .tv-txt { flex: 1; min-width: 0; }
 .setg-pg .tv-lbl { font-size: 15px; font-weight: 500; letter-spacing: -.005em; overflow-wrap: anywhere; }
 /* A TV's on/off dot follows the last word of its name, however it wraps. */
-.setg-pg .tv-lbl + .conn-dot { margin-left: 9px; vertical-align: .1em; }
+.setg-pg .tv-lbl + .conn-dot { margin: 0 7px 0 9px; vertical-align: .1em; }
+/* When an off TV was last on, in words a touch screen can read without the dot's tooltip;
+   its gap is the dot's, so where it wraps it starts flush under the name. */
+.setg-pg .tv-seen { font-size: 13px; color: var(--t3); white-space: nowrap; }
 .setg-pg .tv-acts { flex: none; display: flex; gap: 8px; }
 .setg-pg .tv-acts .ico { width: 16px; height: 16px; }
 @media (pointer: coarse) {
@@ -735,10 +742,11 @@
 /* Who it is paired with, under the name, past the tile. */
 .setg-pg .tv-ppl { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0 52px; list-style: none; padding: 0; }
 .setg-pg .tv-ppl li {
-  display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 3px 3px;
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 3px;
   max-width: 100%; border-radius: 999px; background: var(--s3); color: var(--t1); font-size: 13px;
   overflow-wrap: anywhere;
 }
+.setg-pg .tv-ppl li:has(.tv-ppl__x) { padding-right: 3px; }
 .setg-pg .tv-ppl .avatar { width: 24px; height: 24px; font-size: 11px; }
 .setg-pg .tv-ppl__x {
   display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 50%;

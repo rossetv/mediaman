@@ -183,6 +183,7 @@
   --brand-tmdb:      #01b4e4;  --brand-tmdb-bg:    rgba(1,180,228,.14);
   --brand-omdb:      #f5c518;  --brand-omdb-bg:    rgba(245,197,24,.14);
   --brand-docker:    #2496ed;  --brand-docker-bg:  rgba(36,150,237,.14);
+  --brand-nzbget:    #8b7cf6;  --brand-nzbget-bg:  rgba(139,124,246,.14);
 
   /* Glass: one material, in three weights. The filter halves what is behind before the tint goes
      over it, so white words keep 4.5:1 over a white poster: never drop brightness(.5), never take

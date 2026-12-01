@@ -388,3 +388,23 @@ def test_the_badge_the_fields_and_the_dividers_share_one_gutter() -> None:
     for where, sels, decls in rules(PANELS):
         if where and ".setg-pg .intg-card-hd" in sels:
             assert not sides & set(decls), where
+
+
+def test_the_logo_sprite_takes_no_room_on_the_page() -> None:
+    assert style(".logo-sprite", "_base.css")["display"] == "none"
+
+
+def test_every_service_tile_is_tinted_in_its_own_colour() -> None:
+    for service in SERVICES:
+        tint = style(f".setg-pg .gy-{service}", PANELS)["background-color"]
+        assert tint == f"var(--brand-{service}-bg)", service
+
+
+def test_a_service_tile_on_the_overview_lifts_under_the_pointer_but_not_with_reduced_motion() -> (
+    None
+):
+    lift = style(".setg-pg .ov-svc:hover", PANELS, "(hover: hover)")["transform"]
+    assert lift.startswith("translateY(-")
+    assert "transform" in style(".setg-pg .ov-svc", PANELS)["transition"]
+    still = style(".setg-pg .ov-svc:hover", PANELS, "(prefers-reduced-motion: reduce)")
+    assert still["transform"] == "none"

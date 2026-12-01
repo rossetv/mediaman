@@ -9,7 +9,10 @@ import json
 import subprocess
 from pathlib import Path
 
+from tests.unit.web._css import px, style
+
 HARNESS = Path(__file__).parent / "js" / "settings_tvs_harness.js"
+PANELS = "_settings_pg_panels.css"
 
 
 def _run(scenario: str):
@@ -117,3 +120,16 @@ def test_the_one_person_left_keeps_their_chip_but_not_its_unpair() -> None:
 
 def test_each_person_of_a_tv_is_shown_by_their_picture_over_their_letter() -> None:
     assert _run("faces") == [["M", "/api/avatars/3?v=ab", True], ["T", None, None]]
+
+
+def test_an_off_tv_says_when_it_was_last_seen_in_words_and_an_on_one_shows_only_its_dot() -> None:
+    assert _run("seen") == [None, ["seen 3 days ago", "true"], None]
+
+
+def test_a_persons_chip_is_as_roomy_after_its_name_as_after_its_unpair() -> None:
+    plain = style(".setg-pg .tv-ppl li", PANELS)
+    with_x = style(".setg-pg .tv-ppl li:has(.tv-ppl__x)", PANELS)
+    # The unpair is a circle like the picture, so it sits as far in from the edge as the picture.
+    assert px(with_x["padding-right"]) == px(plain["padding"].split()[3])
+    # A name alone stands clear of the round end.
+    assert px(plain["padding"].split()[1]) >= 8
