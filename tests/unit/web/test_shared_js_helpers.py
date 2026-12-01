@@ -24,4 +24,3 @@ def test_no_page_script_but_core_dom_defines_its_own_element_builder() -> None:
         or re.search(r"function el\(", p.read_text(encoding="utf-8"))
     ]
     assert copies == []
-
