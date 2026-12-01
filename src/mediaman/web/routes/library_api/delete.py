@@ -10,7 +10,7 @@ import logging
 import os
 import time
 from collections.abc import Callable
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 import requests
@@ -26,6 +26,7 @@ from mediaman.services.arr._types import RadarrMovie, SonarrSeries
 from mediaman.services.arr.base import ArrClient, ArrError
 from mediaman.services.arr.match import verify_movie, verify_season
 from mediaman.services.infra import SafeHTTPError
+from mediaman.services.infra.storage.deletion import unavailable_folder
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.middleware import get_current_admin
@@ -34,8 +35,8 @@ from mediaman.web.repository.delete_intents import (
     _confirm_delete_intent,
     _fail_delete_intent,
     _is_not_found,
+    _last_delete_failed,
     _record_delete_intent,
-    _tracked_file_on_disk,
 )
 from mediaman.web.repository.library_api import (
     DeletionRunning,
@@ -314,15 +315,31 @@ def _delete_movie(
     )
 
 
-def _sonarr_delete_failed_before(conn: sqlite3.Connection, media_id: str, series_id: int) -> bool:
-    return (
-        conn.execute(
-            "SELECT 1 FROM delete_intents WHERE media_item_id = ? AND target_kind = 'sonarr' "
-            "AND target_id = ? AND last_error IS NOT NULL LIMIT 1",
-            (media_id, str(series_id)),
-        ).fetchone()
-        is not None
-    )
+def _season_files_may_remain(paths: list[str], series_path: object, roots: list[str]) -> bool:
+    """True when a file of the season is on disk, or may be under a dropped mount.
+
+    Sonarr leaves the emptied season folder behind, so an empty folder inside
+    the show's folder is no sign of a dropped mount: the show's folder holding
+    it has content. Any other empty, missing or unreadable folder is.
+    """
+    if _on_disk(paths):
+        return True
+    if not roots:
+        return False
+    series_folders = {Path(folder).resolve() for folder in _local_folders(paths, series_path, 2)}
+    for path in paths:
+        folder = unavailable_folder(path, roots)
+        if folder is None:
+            continue
+        if not any(series in Path(folder).parents for series in series_folders):
+            return True
+        try:
+            with os.scandir(folder) as entries:
+                if next(entries, None) is not None:
+                    return True
+        except OSError:
+            return True
+    return False
 
 
 def _delete_season(
@@ -361,11 +378,11 @@ def _delete_season(
     if not series or not isinstance(sid, int):
         raise _Refused("Sonarr has no entry for this show; nothing was deleted")
     episode_files = _lookup("Sonarr", "show", lambda: client.get_episode_files(sid))
-    # Only an earlier delete of this season that failed explains a season Sonarr
+    # Only a failed last delete of this season explains a season Sonarr
     # lists no files for; any other such season is refused.
     finishing = not any(
         ef.get("seasonNumber") == season_num for ef in episode_files
-    ) and _sonarr_delete_failed_before(conn, media_id, sid)
+    ) and _last_delete_failed(conn, media_id, "sonarr", str(sid))
     match = verify_season(
         series,
         episode_files,
@@ -397,7 +414,9 @@ def _delete_season(
     tracked_paths = _tracked_paths(snapshot)
     if other_item_uses_paths(conn, media_id, files=tracked_paths):
         raise _Refused("Another library item uses files of this season; nothing was deleted")
-    if finishing and _tracked_file_on_disk(conn, media_id, read_delete_allowed_roots_setting(conn)):
+    if finishing and _season_files_may_remain(
+        tracked_paths, series.get("path"), read_delete_allowed_roots_setting(conn)
+    ):
         raise _Refused(_SONARR_NO_FILES_BUT_ON_DISK_MESSAGE)
     _recheck(conn, media_id)
     on_disk_before = _on_disk(tracked_paths)
