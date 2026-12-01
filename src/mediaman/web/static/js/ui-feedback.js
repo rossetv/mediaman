@@ -30,6 +30,9 @@
  *
  *   window.UIFeedback.dismiss(node)   takes away a toast, as toast() returned it
  *
+ *   window.UIFeedback.hold(true)      hides the toasts, whose time stops; hold(false)
+ *                                     shows them again, each with its full time
+ *
  *   window.UIFeedback.error(message)  — shorthand for toast(msg, { variant: 'error' })
  *
  * Requires: core/dom.js (MM.dom.holdPage), for confirm().
@@ -232,19 +235,40 @@
     // Animate in on next frame
     requestAnimationFrame(function () { node.classList.add('is-visible'); });
     var duration = opts.duration || (action ? 8000 : 4000);
+    var runs = 0; // only the newest wait expires it
+    function run(ms) {
+      var mine = ++runs;
+      if (!held) setTimeout(function () { if (mine === runs) expire(); }, ms);
+    }
+    restarts.set(node, function () { run(duration); });
     function expire() {
       // Never take the button away from someone about to press it, nor an
       // error from under the pointer of someone reading it. A touch screen's
       // sticky :hover after a tap does not count as a pointer.
       var pointerHover = window.matchMedia('(hover: hover)').matches && node.matches(':hover');
       if ((action && node.contains(document.activeElement)) || ((action || variant === 'error') && pointerHover)) {
-        setTimeout(expire, 2000);
+        run(2000);
         return;
       }
       dismissToast(node);
     }
-    setTimeout(expire, duration);
+    run(duration);
     return node;
+  }
+
+  var held = false;
+  var restarts = new WeakMap(); // each toast's timer, started again with its full time
+
+  function hold(on) {
+    if (!!on === held) return;
+    held = !!on;
+    var host = document.getElementById('ui-toast-host');
+    if (!host) return;
+    host.style.visibility = held ? 'hidden' : '';
+    Array.prototype.forEach.call(host.children, function (c) {
+      var restart = restarts.get(c);
+      if (restart && !c.classList.contains('is-leaving')) restart();
+    });
   }
 
   var asked = 0;
@@ -342,6 +366,7 @@
     },
     toast: toast,
     dismiss: dismissToast,
+    hold: hold,
     error: function (msg) { return toast(msg, { variant: 'error' }); },
     success: function (msg) { return toast(msg, { variant: 'success' }); }
   };

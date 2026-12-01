@@ -1648,6 +1648,7 @@
           reached();
           streamId = data.stream_id;
           streamChoice = choice();
+          if (body.decodes) toldTs = body.decodes.hevc_ts;
           takeQualities(data);
           takeTracks(data);
           takeDrawn(data);
@@ -1787,6 +1788,15 @@
     showControls();
   }
 
+  /* What the last start told of HEVC in MPEG-TS, which an AirPlay TV does not play. An original
+     with levelled sound goes in MPEG-TS alone, so there the Original row says what the server
+     answered to that, and is asked again where AirPlay changed it. */
+  var toldTs = null;
+  function rowsStale() {
+    return toldTs !== null && toldTs !== decodes().hevc_ts && playing !== 'original' && levelled() &&
+      (!originalWhy || originalWhy === 'browser_cannot_play');
+  }
+
   function letTvGo() {
     clearTimeout(tvHeldTimer);
     tvHeld = null;
@@ -1817,7 +1827,7 @@
     if (local.webkitCurrentPlaybackTargetIsWireless) {
       holdForTv(hls);
       /* A new stream the TV plays: the subtitle drawn here burned in, and HEVC not in MPEG-TS. */
-      if ((drawn || tvCannotPlay()) && !away) restartStream(true);
+      if ((drawn || tvCannotPlay() || rowsStale()) && !away) restartStream(true);
       return;
     }
     /* Back from the TV: hls.js plays it here again, where the TV got to. Safari may still name
@@ -1825,6 +1835,11 @@
     if (fromTicket()) {
       letTvGo();
       if (!away && airplayUrl && local.currentSrc.slice(-airplayUrl.length) === airplayUrl) restartStream(true);
+      return;
+    }
+    if (rowsStale() && !away) {
+      letTvGo();
+      restartStream(true);
       return;
     }
     loadHere(hls);
@@ -3391,11 +3406,16 @@
      to close. A box gives back what it gave only once closed, so that it does not jump as toasts go. */
   var TOAST_GAP_PX = 8;
   var BOX_LEAST_PX = 120;
-  var TOAST_WATCH = '#ui-toast-host, .ui-toast, .player-menu, .player-av, [data-keys]';
+  var BOX_WATCH = '.player-menu, .player-av, [data-keys]';
+  var TOAST_WATCH = '#ui-toast-host, .ui-toast, ' + BOX_WATCH;
   var clearPending = false;
+  /* A box or a toast sliding in is measured where it is on its way, so again where it comes to
+     rest: when its slide ends, and after the longest slide, where none ran or its end was unheard. */
+  var SETTLED_MS = 400;
+  var toastsAndBoxes = [];
 
   function openBoxes() {
-    return Array.prototype.filter.call(root.querySelectorAll('.player-menu, .player-av, [data-keys]'), function (b) {
+    return Array.prototype.filter.call(root.querySelectorAll(BOX_WATCH), function (b) {
       return !b.hidden && !b.classList.contains('is-leaving') && b.getClientRects().length > 0;
     });
   }
@@ -3410,11 +3430,20 @@
     });
     var host = document.getElementById('ui-toast-host');
     if (!host) return;
-    host.style.visibility = '';
-    var shown = Array.prototype.filter.call(host.children, function (t) {
+    /* A held toast keeps its place, so it is measured as if shown. */
+    var toasts = Array.prototype.filter.call(host.children, function (t) {
       return !t.classList.contains('is-leaving') && t.getClientRects().length > 0;
-    }).map(function (t) { return t.getBoundingClientRect(); });
-    if (!shown.length) return;
+    });
+    var seen = boxes.concat(toasts);
+    if (seen.some(function (n) { return toastsAndBoxes.indexOf(n) < 0; })) setTimeout(clearSoon, SETTLED_MS);
+    toastsAndBoxes = seen;
+    var shown = toasts.map(function (t) { return t.getBoundingClientRect(); });
+    /* Hidden, a toast's time stops: it is seen whole once the box closes. */
+    window.UIFeedback.hold(shown.length > 0 && roomForToasts(boxes, shown));
+  }
+
+  /* Each box shrinks clear of the toasts where it can; whether one is still under them. */
+  function roomForToasts(boxes, shown) {
     var top = Math.min.apply(null, shown.map(function (r) { return r.top; }));
     var bottom = Math.max.apply(null, shown.map(function (r) { return r.bottom; })) + TOAST_GAP_PX;
     var left = Math.min.apply(null, shown.map(function (r) { return r.left; }));
@@ -3422,18 +3451,18 @@
     var over = function (r) {
       return r.left < right && r.right > left && r.top < bottom && r.bottom > top ? bottom - r.top : 0;
     };
-    boxes.forEach(function (b) {
+    return boxes.filter(function (b) {
       /* A box held in the middle shrinks from both ends: a few steps take it clear. */
       for (var step = 0; step < 6; step++) {
         var r = b.getBoundingClientRect();
         var by = over(r);
-        if (!by) return;
+        if (!by) return false;
         if (r.height - by < BOX_LEAST_PX) break;
         b.style.maxHeight = (r.height - by) + 'px';
         b.setAttribute('data-toast-room', '');
       }
-      if (over(b.getBoundingClientRect())) host.style.visibility = 'hidden';
-    });
+      return over(b.getBoundingClientRect()) > 0;
+    }).length > 0;
   }
 
   function clearSoon() {
@@ -3441,6 +3470,12 @@
     clearPending = true;
     window.requestAnimationFrame(function () { clearOfToasts(false); });
   }
+
+  function settled(e) {
+    if (e.target.matches && e.target.matches(BOX_WATCH)) clearSoon();
+  }
+  root.addEventListener('animationend', settled);
+  root.addEventListener('transitionend', settled);
 
   if (window.MutationObserver) {
     new window.MutationObserver(function (seen) {

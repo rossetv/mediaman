@@ -148,3 +148,13 @@ def test_a_confirm_whose_yes_leaves_the_page_fades_slower_behind_it_and_only_on_
     rule = re.search(r"\.ui-confirm-overlay\[data-leave\]\.is-leaving\s*\{([^}]*)\}", css).group(1)
     assert "transition-duration: calc(var(--dur) * 1.1)" in rule
     assert "transition-delay: calc(var(--dur) * .4)" in rule
+
+
+def test_a_toast_held_hidden_waits_and_gets_its_full_time_once_shown() -> None:
+    assert _run("waits") == {
+        "held": [True, True],
+        "hidden": "hidden",
+        "shown": "",
+        "waits": [4000, 4000],
+        "after": [False, False],
+    }

@@ -113,6 +113,34 @@ const held = () => ({
   plain: underPointer((ui) => ui.toast('Saved'), true),
 });
 
+/* A toast held hidden while its time runs out, and one made while they are held: whether each is still there,
+   and how long each waits once shown again. */
+function waits() {
+  const doc = makeDocument();
+  const timers = [];
+  const ctx = {
+    document: doc, navigator: { platform: 'Linux' }, setTimeout(fn, ms) { if (ms >= 2000) timers.push([fn, ms]); }, requestAnimationFrame() {}, Array, Math, Date, performance, WeakMap, parseFloat, Promise,
+    matchMedia: () => ({ matches: false }),
+    getComputedStyle: () => ({ transitionDuration: '0s', transitionDelay: '0s' }),
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  load(ctx);
+  const ui = ctx.UIFeedback;
+  const there = (t) => !t.classList.contains('is-leaving');
+  const first = ui.toast('Saved');
+  ui.hold(true);
+  const late = ui.toast('Moved');
+  timers.splice(0).forEach(([fn]) => fn());
+  const out = { held: [there(first), there(late)], hidden: doc.getElementById('ui-toast-host').style.visibility };
+  ui.hold(false);
+  out.shown = doc.getElementById('ui-toast-host').style.visibility;
+  out.waits = timers.map(([, ms]) => ms);
+  timers.splice(0).forEach(([fn]) => fn());
+  out.after = [there(first), there(late)];
+  return out;
+}
+
 /* What a confirm answers to clicks, each [on, ms, detail]: on its main button, its Cancel, its title or its backdrop,
    *ms* after it opened, whatever the time of day is put to since, as click number *detail* of a run of clicks. null where they did nothing. */
 const clicked = (on, ms, detail) => clicks([[on, ms, detail]]);
@@ -306,5 +334,5 @@ function leaving() {
   };
   return { yes: answer(1), no: answer(0) };
 }
-const scenarios = { confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
+const scenarios = { waits, confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
 Promise.resolve(scenarios[process.argv[2]]()).then((out) => console.log(JSON.stringify(out)));
