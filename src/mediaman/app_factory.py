@@ -50,6 +50,7 @@ from mediaman.core.scrub_filter import install_root_filter
 from mediaman.core.time import now_utc
 from mediaman.db.connection import SchemaTooOldError
 from mediaman.web.bundles import build_bundles, preload_link
+from mediaman.web.encoding import takes_gzip
 
 logger = logging.getLogger(__name__)
 
@@ -126,10 +127,7 @@ class _RevalidatedStaticFiles(StaticFiles):
             return await super().get_response(path, scope)
         if scope["method"] not in ("GET", "HEAD"):
             raise HTTPException(status_code=405)
-        accepts = any(
-            token.split(";")[0].strip().lower() == "gzip" and "q=0" not in token.replace(" ", "")
-            for token in Headers(scope=scope).get("accept-encoding", "").split(",")
-        )
+        accepts = takes_gzip(Headers(scope=scope).get("accept-encoding", ""))
         body, etag = bundle[1] if accepts else bundle[0]
         # Joined at startup, as the version was read, so the version names it for good.
         current = (
