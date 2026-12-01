@@ -138,4 +138,5 @@ def test_the_open_list_names_routes_that_exist_and_leaves_the_api_guarded(signed
         ("GET", "/api/watch/thumb/{rating_key}"),
         ("GET", "/api/watch/img/tmdb/{size}/{name}"),
         ("GET", "/api/watch/stream/{stream_id}/preview/{n}"),
+        ("GET", "/api/watch/stream/{stream_id}/chapter/{n}.jpg"),
     } <= guarded

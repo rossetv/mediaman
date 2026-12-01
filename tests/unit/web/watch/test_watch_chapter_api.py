@@ -20,6 +20,7 @@ from mediaman.services.media_meta.plex_watch import (
     sized_image_path,
 )
 from mediaman.services.rate_limit import RateLimiter
+from mediaman.web.middleware.viewer_guard import ViewerGuardMiddleware
 from mediaman.web.routes.watch import chapter_api
 
 TOKEN = "tok-Zq81-only-in-tests"
@@ -89,12 +90,16 @@ def manager(monkeypatch) -> StreamManager:
 
 
 @pytest.fixture
-def alice(app_factory, conn, authed_client, plex, manager):
+def plex_settings(conn):
     conn.executemany(
         "INSERT INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 0, 'now')",
         [("plex_url", PLEX_URL), ("plex_token", TOKEN)],
     )
     conn.commit()
+
+
+@pytest.fixture
+def alice(app_factory, conn, authed_client, plex, manager, plex_settings):
     app = app_factory(chapter_api.router, conn=conn)
     client = authed_client(app, conn, username="alice")
     client.app_ref = (app, conn)
@@ -137,6 +142,19 @@ def test_someone_elses_stream_is_gone_exactly_like_an_unknown_one(
     assert theirs.status_code == unknown.status_code == 410
     assert theirs.content == unknown.content
     assert plex.items == 0
+
+
+def test_a_viewer_gets_their_own_streams_picture_and_never_anothers(
+    app_factory, conn, viewer_client, plex, manager, plex_settings
+):
+    app = app_factory(chapter_api.router, conn=conn)
+    app.add_middleware(ViewerGuardMiddleware)
+    owner, other = viewer_client(app, conn, username="alice"), viewer_client(app, conn)
+
+    mine, theirs = _get(owner, 0), _get(other, 0)
+
+    assert (mine.status_code, mine.content) == (200, JPEG)
+    assert theirs.status_code == 410
 
 
 def test_a_plex_failure_is_said_as_a_code(alice, monkeypatch):
