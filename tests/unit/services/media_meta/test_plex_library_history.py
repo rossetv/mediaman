@@ -194,3 +194,68 @@ def test_the_scanner_gets_each_movie_its_own_history(history_server):
 
     viewings = {f.item["plex_rating_key"]: len(f.watch_history) for f in fetched.items}
     assert viewings == {"501": 2, "502": 0, "503": 1}
+
+
+def test_relisting_a_library_drops_what_the_earlier_listing_promised(history_server):
+    client, section = _client()
+    section.type = "movie"
+    client.get_movie_items("1")
+    assert set(client._movie_histories) == {"501", "502", "503"}
+    movies = [MagicMock(ratingKey=777, media=[])]
+    section.all.side_effect = lambda: movies
+    client.get_movie_items("1")
+    assert set(client._movie_histories) == {"777"}
+
+
+def test_relisting_a_tv_library_keeps_one_listing_of_seasons(history_server):
+    client, section = _client()
+    section.type = "show"
+    client.get_show_seasons("2")
+    client.get_show_seasons("2")
+    assert set(client._season_histories) == {"1", "2"}
+    assert len({id(h) for h, _ in client._season_histories.values()}) == 1
+
+
+def test_a_failed_library_raises_a_traceback_that_does_not_grow_per_item(fake_http, fake_response):
+    import traceback
+
+    fake_http.default(fake_response(status=500, content=b"boom"))
+    client, section = _client()
+    section.type = "movie"
+    client.get_movie_items("1")
+
+    lengths = []
+    for _ in range(30):
+        with pytest.raises(Exception, match="500") as info:
+            client.get_watch_history("501")
+        lengths.append(len(traceback.format_exception(info.value)))
+
+    assert lengths[-1] == lengths[1]
+
+
+def test_paging_that_ignores_the_start_parameter_fails_instead_of_looping(
+    fake_http, fake_response, monkeypatch
+):
+    monkeypatch.setattr(plex_module, "_HISTORY_PAGE_SIZE", 3)
+    body = _xml(_ROWS[:3])
+    fake_http.default(fake_response(content=body, headers={"Content-Length": str(len(body))}))
+    client, section = _client()
+    section.type = "movie"
+    client.get_movie_items("1")
+
+    with pytest.raises(plex_module.PlexHistoryUnavailable):
+        client.get_watch_history("501")
+    assert len(fake_http.calls) == 2
+
+
+def test_a_non_numeric_total_size_is_a_history_error_the_scanner_handles(fake_http, fake_response):
+    body = _xml(_ROWS[:3], total="lots")
+    fake_http.default(fake_response(content=body, headers={"Content-Length": str(len(body))}))
+    client, section = _client()
+    section.type = "movie"
+    fetcher = PlexFetcher(plex_client=client, library_types={"1": "movie"})
+
+    fetched = fetcher.fetch_library_items("1")
+
+    assert fetched.items == []
+    assert fetched.skipped_keys == {"501", "502", "503"}
