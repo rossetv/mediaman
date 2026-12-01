@@ -635,17 +635,47 @@ def test_a_lifted_card_s_poster_words_give_way_only_where_a_level_s_name_lies_ov
     assert gone == [covered]
 
 
-def test_lifting_a_card_never_rewraps_its_title_or_moves_its_scores() -> None:
-    # Words the levels reach fade where they are (watch/card-tools.js); none is laid out anew.
-    words = (".watch-card__title", ".watch-card__scores", ".is-covered")
-    changed = {
+def test_a_level_s_name_moving_over_a_lifted_card_never_lays_its_words_out_anew() -> None:
+    # Words a level's name reaches fade where they are (watch/card-tools.js), so pointing from
+    # level to level never jumps them; only the lift itself rewraps the title, clear of the levels.
+    covered = {
         prop
         for _, sels, decls in rules("_watch_cards.css")
         for sel in sels
-        if ".is-lifted" in sel and any(w in sel.rsplit(">", 1)[-1] for w in words)
+        if ".is-lifted" in sel and ".is-covered" in sel.rsplit(">", 1)[-1]
         for prop in decls
     }
-    assert changed and changed <= {"opacity", "transition-delay"}
+    assert covered == {"opacity", "transition-delay"}
+    words = (".watch-card__title", ".watch-card__scores")
+    laid = {
+        (where, prop)
+        for where, sels, decls in rules("_watch_cards.css")
+        for sel in sels
+        if ".is-lifted" in sel and any(w in sel.rsplit(">", 1)[-1] for w in words)
+        for prop in decls
+        if prop not in ("opacity", "transition-delay")
+    }
+    lifted = ".is-lifted > .watch-card__link .watch-card__poster > .watch-card__title"
+    assert laid == {((MOUSE,), prop) for prop in style(lifted, "_watch_cards.css", MOUSE)}
+
+
+def test_under_a_mouse_a_lifted_card_s_title_wraps_clear_of_its_levels() -> None:
+    lifted = ".is-lifted > .watch-card__link .watch-card__poster > .watch-card__title"
+    pad = re.fullmatch(
+        r"calc\((\d+)px - var\(--card-pad\)\)",
+        style(lifted, "_watch_cards.css", MOUSE)["padding-right"],
+    )
+    # The levels' right edge is their thumb's, 5px past the poster's.
+    assert pad and int(pad[1]) >= px(style(".rate--lift", "_watch_cards.css")["width"]) - 5 + 4
+
+
+def test_on_a_touch_screen_a_card_s_name_over_its_buttons_ends_clear_of_its_levels() -> None:
+    width = re.fullmatch(
+        r"calc\(100cqi - (\d+)px\)", style(".card-over__name", "_watch_cards.css")["width"]
+    )
+    column_left = px(style(".card-over__col", "_watch_cards.css")["left"])
+    rail = px(style(".rate--lift", "_watch_cards.css")["width"])
+    assert width and int(width[1]) - column_left >= rail - 5 + 4
 
 
 def test_covered_words_go_at_once_and_come_back_only_once_the_name_over_them_has_gone() -> None:
