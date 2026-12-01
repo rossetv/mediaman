@@ -53,7 +53,7 @@ LEAD = "Tip: to move from poster to poster with the arrows, "
         ("", GENERIC),
         (
             "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.0) SamsungBrowser/4.0 TV Safari/537.36",
-            LEAD + "press the Yellow button or turn on link mode in the browser’s settings.",
+            LEAD + "press the middle button of the remote to leave pointer mode.",
         ),
         ("Mozilla/5.0 (Web0S; Linux/SmartTV) Chrome/79.0", LEAD + "press any arrow on the remote."),
         (

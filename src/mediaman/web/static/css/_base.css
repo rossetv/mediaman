@@ -1,13 +1,7 @@
-/* ROW PRIMITIVE INVENTORY
-   Two classes handle the canonical horizontal label/control row layout.
-   All share --gap-row (20 px) except .form-row which uses 14 px because it
-   sits inside a card body where tighter spacing is intentional.
-
-   Canonical: .setg-row   — label + control, 1fr auto columns, 16 px × 20 px padding.
-   Related:   .form-row   — two-column grid (2fr auto on ≥ 640 px), gap 14 px. Used for
-              label + input + submit groups. Wider gap would misalign the inline button.
-
-   Do NOT create a third variant — extend one of these or add a modifier instead. */
+/* ROW PRIMITIVE
+   One class handles the canonical horizontal label/control row layout:
+   .setg-row — label + control, 1fr auto columns, 16 px × 20 px padding, --gap-row apart.
+   Do NOT create a second variant — extend it or add a modifier instead. */
 
 /* FLEX UTILITIES
    Minimal display-flex helpers. Add these to elements in templates rather
@@ -15,7 +9,6 @@
    These are intentionally narrow — do not expand this set without a second
    concrete use case. */
 .flex     { display: flex; }
-.flex-col { flex-direction: column; }
 
 *,
 *::before,

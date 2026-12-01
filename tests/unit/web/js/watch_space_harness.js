@@ -230,8 +230,9 @@ async function page(rows = ['1', '2', '3'].map((id) => row(id)), setup = () => {
   if (opts.realApi) run('core/api.js');
   ctx.navigator = { platform: 'Linux' };
   run('modal-a11y.js');
+  run('core/dom.js');
   if (opts.realConfirm) run('ui-feedback.js');
-  ['core/dom.js', 'watch/core.js'].forEach(run);
+  run('watch/core.js');
   ctx.MMWatch.address = address;
   const opened = [];
   const shown = [];

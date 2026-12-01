@@ -79,13 +79,14 @@ from mediaman.web.routes.cast import _CastRequest
 from mediaman.web.routes.cast import _start as _start_cast
 from mediaman.web.routes.poster import _serve_art
 from mediaman.web.routes.watch.browse_api import api_watch_thumb
+from mediaman.web.routes.watch.chapter_api import chapter_picture
 from mediaman.web.routes.watch.image_api import is_tmdb_image, tmdb_image_response
-from mediaman.web.routes.watch.pages import resumable
+from mediaman.web.routes.watch.pages import open_plex, resumable
 from mediaman.web.routes.watch.stream_api import (
+    ITEM_TIMEOUT,
     DecodesIn,
     _gone_answer,
     _guarded_start,
-    _open_plex,
     _save,
     _scanned_library_ids,
     _StreamRoute,
@@ -103,7 +104,17 @@ router = APIRouter(route_class=_StreamRoute)
 images = APIRouter()
 
 _CODE_RE = re.compile(r"[0-9]{6}")
-_POLL_MS = {"pairing": 2000, "idle": 3000, "playing": 1000, "searching": 1000, "phone": 1000}
+_POLL_MS = {
+    "pairing": 2000,
+    "idle": 3000,
+    "playing": 1000,
+    "watching": 3000,
+    "searching": 1000,
+    "phone": 1000,
+}
+# A play in one of these goes on by itself: what changes it comes from a phone with the remote or
+# Play on open, which is near, and the TV then polls each second.
+_STEADY = frozenset(("playing", "paused"))
 
 # What follows may take Plex long to say: apart from the server's worker threads, and from a
 # start's answer.
@@ -553,9 +564,11 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
         play["loud_available"] = plex_stream.loud_available()
     searching, typed = players.search(key)
     waits = "playing" if play is not None else "searching" if searching else "idle"
-    if waits == "idle" and players.phone_near(key):
+    if waits in ("idle", "playing") and players.phone_near(key):
         # A phone with the remote or Play on open may send a command at any moment.
         waits = "phone"
+    elif waits == "playing" and play is not None and play["state"] in _STEADY and not commands:
+        waits = "watching"
     kept = body.held
     answer: dict[str, Any] = {}
     me = {
@@ -1200,7 +1213,7 @@ def _start_on(
     def go(manager: StreamManager, began: float) -> Response:
         conn = get_db()
         try:
-            plex[:] = [_open_plex(request, conn)]
+            plex[:] = [open_plex(request, conn, timeout=ITEM_TIMEOUT)]
             item = plex[0].get_item(rating_key, marks=True)
         except PlexError as exc:
             return plex_failure(exc)
@@ -1572,7 +1585,7 @@ def _start_next(
 ) -> int | Response:
     if play.next_state == "unknown":
         try:
-            plex = _open_plex(request, get_db())
+            plex = open_plex(request, get_db(), timeout=ITEM_TIMEOUT)
         except PlexError as exc:
             return plex_failure(exc)
         with contextlib.suppress(TimeoutError):
@@ -1828,6 +1841,19 @@ def own_tv(tv_id: _TvId, username: _Username) -> Response:
     return respond_ok({"tv": shown})
 
 
+@images.get("/api/tvs/{tv_id}/chapter/{rating_key}/{n}.jpg")
+def tv_chapter(
+    request: Request, tv_id: _TvId, rating_key: str, n: str, username: _Username
+) -> Response:
+    """The picture of chapter ``n`` of the title that plays on the person's TV, for its remote."""
+    held = _own(username, tv_id)
+    if isinstance(held, Response):
+        return held
+    if not get_players().plays(held.token_hash or "", rating_key):
+        return _not_found()
+    return chapter_picture(request, rating_key, n, username)
+
+
 def _own_or_admins(username: str, tv_id: _TvId) -> repo.Tv | None:
     held = repo.find(get_db(), tv_id)
     if held is None:
@@ -1924,6 +1950,7 @@ def play_on_tv(request: Request, tv_id: _TvId, body: _PlayBody, username: _Usern
     held = _own(username, tv_id)
     if isinstance(held, Response):
         return held
+    get_players().phone_seen(held.token_hash or "")
     theirs = _others_play(held, username)
     if theirs is not None and not body.confirm:
         return respond_err("in_use", status=409, playing=True, **theirs)
@@ -1997,6 +2024,7 @@ def command_tv(request: Request, tv_id: _TvId, body: _CommandBody, username: _Us
     held = _own(username, tv_id)
     if isinstance(held, Response):
         return held
+    get_players().phone_seen(held.token_hash or "")
     done = _run(request, held, body, session_hash, username)
     if isinstance(done, Response):
         return done
@@ -2480,7 +2508,11 @@ async def device_img(
     else:
         answer = await tmdb_image_response(kind.removeprefix("tmdb-"), ref, lambda: True)
     if answer.status_code == 200:
-        answer.headers["Cache-Control"] = _IMG_CACHE if kind.startswith("plex") else _TMDB_IMG_CACHE
+        # A wider copy stands in, uncached, until Plex has sized the picture.
+        if "no-cache" not in answer.headers.get("Cache-Control", ""):
+            answer.headers["Cache-Control"] = (
+                _IMG_CACHE if kind.startswith("plex") else _TMDB_IMG_CACHE
+            )
     elif answer.status_code == 404:
         answer.headers["Cache-Control"] = (
             _MISSING_PLEX_IMG_CACHE if kind.startswith("plex") else _MISSING_IMG_CACHE

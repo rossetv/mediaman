@@ -214,12 +214,7 @@
 
   /* ---- the card ---- */
 
-  function el(tag, cls, text) {
-    var n = document.createElement(tag);
-    if (cls) n.className = cls;
-    if (text) n.textContent = text;
-    return n;
-  }
+  var el = global.MM.dom.el;
 
   /* One row of the steps: *mode* is done, now or next. */
   function row(mode, text) {

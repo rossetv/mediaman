@@ -84,6 +84,7 @@
     dolby_vision: 'Dolby Vision 5 · this TV can’t show it',
     browser_cannot_play: 'This TV can’t show its picture',
     too_big_to_level: 'Too big to level: turn off Reduce loud sounds',
+    cannot_level: 'Can’t level its sound: turn off Reduce loud sounds',
     image_subtitles: 'Not with these subtitles: turn them off',
     subtitle_unreadable: 'Not with these subtitles: turn them off',
     plex_converts: 'Plex converts this file',
@@ -1731,8 +1732,8 @@
   var MENU = {
     chapters: function (p) {
       var at = chapterAt(position());
-      return { title: 'Chapters', rows: (p.chapters || []).map(function (c) {
-        return [c.title, fmt(c.start_s), c === at, function () { seekTo(c.start_s); }];
+      return { title: 'Chapters', chapters: true, rows: (p.chapters || []).map(function (c, n) {
+        return [c.title, fmt(c.start_s), c === at, function () { seekTo(c.start_s); }, false, chapterPic(p, c, n)];
       }) };
     },
     /* The quality, what the TV does of its volume, and on a keyboard its keys. */
@@ -1766,20 +1767,15 @@
     els.poGroup.textContent = menu.group || '';
     els.poGroup.hidden = !menu.group;
     els.poKeys.hidden = !menu.keys;
-    menu.rows.forEach(function (r) {
+    els.poList.classList.toggle('chapter-list', !!menu.chapters);
+    menu.rows.forEach(function (r, i) {
       var btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'player-menu-item ' + (menu.stack ? 'player-menu-item--stack' : 'player-menu-item--split');
       if (menu.dead || r[4]) btn.setAttribute('aria-disabled', 'true');
       btn.setAttribute('role', 'menuitemradio');
       btn.setAttribute('aria-checked', r[2] ? 'true' : 'false');
-      var main = document.createElement('span');
-      main.className = 'player-menu-main';
-      main.textContent = r[0];
-      var side = document.createElement('span');
-      side.className = 'player-menu-side';
-      side.textContent = r[1];
-      btn.append(main, side, MM.dom.icon('i-check', 'player-menu-tick'));
+      if (menu.chapters) chapterRow(btn, r, i);
+      else menuRow(btn, r, menu.stack);
       btn.addEventListener('click', function () {
         if (r[4]) return;
         closeMenu();
@@ -1797,16 +1793,68 @@
     // It opens on the row that is on, in the middle of what shows of the list where the list is long.
     var on = els.poList.querySelector('[aria-checked="true"]');
     els.poBody.scrollTop = on ? on.offsetTop - els.poBody.offsetTop - (els.poBody.clientHeight - on.offsetHeight) / 2 || 0 : 0;
+    if (menu.chapters) riseFromTop();
     fadeEnds();
     (on || els.poList.firstElementChild || els.po.querySelector('[data-po-close]')).focus({ preventScroll: true });
   }
 
-  // What scrolls under the menu's title fades at an end that has more.
-  function fadeEnds() {
-    var b = els.poBody;
-    b.classList.toggle('has-more-above', b.scrollTop > 1);
-    b.classList.toggle('has-more-below', b.scrollTop + b.clientHeight < b.scrollHeight - 1);
+  function menuRow(btn, r, stack) {
+    btn.className = 'player-menu-item ' + (stack ? 'player-menu-item--stack' : 'player-menu-item--split');
+    var main = document.createElement('span');
+    main.className = 'player-menu-main';
+    main.textContent = r[0];
+    var side = document.createElement('span');
+    side.className = 'player-menu-side';
+    side.textContent = r[1];
+    btn.append(main, side, MM.dom.icon('i-check', 'player-menu-tick'));
   }
+
+  /* As the Watch player's chapter menu (_player.css): the chapter's picture, or a tile with its
+     number while it has none, then its title and where it starts. */
+  function chapterRow(btn, r, i) {
+    btn.className = 'chapter-row';
+    var pic = document.createElement('span');
+    pic.className = 'chapter-thumb';
+    pic.setAttribute('data-n', String(i + 1));
+    if (r[5]) {
+      var img = document.createElement('img');
+      img.alt = '';
+      img.decoding = 'async';
+      img.loading = 'lazy';
+      img.addEventListener('load', function () { img.classList.add('is-loaded'); });
+      img.addEventListener('error', function () { img.remove(); });
+      img.src = r[5];
+      pic.appendChild(img);
+    }
+    var text = document.createElement('span');
+    text.className = 'chapter-text';
+    var title = document.createElement('span');
+    title.className = 'chapter-title';
+    title.textContent = r[0];
+    var time = document.createElement('span');
+    time.className = 'chapter-time';
+    time.textContent = r[1];
+    text.append(title, time);
+    btn.append(pic, text);
+  }
+
+  /* The picture of a chapter of what plays on a TV, as the TV's own people are given it. */
+  function chapterPic(p, c, n) {
+    if (!c.has_thumb || !tv || tv.id === CAST || p.rating_key == null) return null;
+    return LIST + '/' + encodeURIComponent(tv.id) + '/chapter/' + encodeURIComponent(p.rating_key) + '/' + n + '.jpg';
+  }
+
+  /* The rows rise one after another from the first in view, where the list opened. */
+  function riseFromTop() {
+    var top = els.poBody.getBoundingClientRect().top, first = -1;
+    Array.prototype.forEach.call(els.poList.children, function (row, i) {
+      if (first < 0 && row.getBoundingClientRect().bottom > top) first = i;
+      row.style.setProperty('--i', String(first < 0 ? 0 : Math.min(8, i - first)));
+    });
+  }
+
+  // What scrolls under the menu's title fades at an end that has more.
+  function fadeEnds() { MM.tracks.fadeEnds(els.poBody); }
   els.poBody.addEventListener('scroll', fadeEnds);
 
   /* ── audio and subtitles ── */

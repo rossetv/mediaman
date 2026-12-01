@@ -537,12 +537,7 @@
 
   /* ---- building the sheet ----------------------------------------------- */
 
-  function el(tag, className, text) {
-    var node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text) node.textContent = text;
-    return node;
-  }
+  var el = global.MM.dom.el;
 
   function button(className, text, fn) {
     var b = el('button', className, text);

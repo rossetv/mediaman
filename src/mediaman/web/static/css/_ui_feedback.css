@@ -107,7 +107,7 @@
 /* Variant accents — coloured left-border + a tinted wash at its start, over the glass. */
 .ui-toast--success {
   border-left-color: var(--success);
-  background-image: linear-gradient(90deg, rgba(48,209,88,.08), transparent 40%);
+  background-image: linear-gradient(90deg, color-mix(in srgb, var(--success) 8%, transparent), transparent 40%);
 }
 .ui-toast--error {
   border-left-color: var(--danger);
@@ -116,7 +116,7 @@
 }
 .ui-toast--info {
   border-left-color: var(--accent);
-  background-image: linear-gradient(90deg, rgba(41,151,255,.08), transparent 40%);
+  background-image: linear-gradient(90deg, color-mix(in srgb, var(--accent) 8%, transparent), transparent 40%);
 }
 
 /* Confirm dialog — overlay + card. Sits above existing modals

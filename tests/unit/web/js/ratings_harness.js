@@ -36,7 +36,7 @@ function load() {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
-  ['core/api.js', 'ratings.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
+  ['core/api.js', 'core/dom.js', 'ratings.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   const go = async () => { const due = timers; timers = []; due.forEach((fn) => fn()); await settle(); };
   const answer = async (body, status = 200) => {
     out.shift().resolve({ ok: status < 400, status, json: () => Promise.resolve(body) });

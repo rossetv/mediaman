@@ -10,12 +10,7 @@
   window.MM = window.MM || {};
   MM.downloads = MM.downloads || {};
 
-  function el(tag, cls, text) {
-    var node = document.createElement(tag);
-    if (cls) node.className = cls;
-    if (text !== undefined && text !== null) node.textContent = text;
-    return node;
-  }
+  var el = window.MM.dom.el;
 
   function buildBar(cls, label) {
     var bar = el('div', cls);
