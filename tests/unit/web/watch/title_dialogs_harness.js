@@ -40,9 +40,10 @@ async function asked() {
 
 /* Add a language from a film's page and from a show's: what it says each has, and what its
    audio first looks for. */
-async function addLanguage(ref, key, onward) {
+async function addLanguage(ref, key, onward, subs) {
   const tracks = { audio: '1', subtitle: null, remembered: false, defaults: {},
-    audio_tracks: [{ id: '1', language: 'en', commentary: false }], subtitle_tracks: [{ id: '2', language: 'es', forced: false }] };
+    audio_tracks: [{ id: '1', language: 'en', commentary: false }],
+    subtitle_tracks: (subs || ['es']).map((language, i) => ({ id: String(i + 2), language: language, forced: false })) };
   const langs = [{ code: 'en', name: 'English', native: 'English' }, { code: 'pt', name: 'Portuguese', native: 'Português' }];
   const p = load({ routes: {
     '/api/watch/title/show-300': LIB_SHOW, '/api/watch/title/movie-120': LIB_MOVIE,
@@ -65,6 +66,13 @@ async function addLanguage(ref, key, onward) {
   await settle();
   const box = p.ttl().querySelector('.player-av');
   const out = { foot: box.querySelector('.player-av-foot-text').textContent };
+  const all = box.querySelector('.player-av-foot [aria-expanded]');
+  if (all) {
+    out.all = [all.textContent, all.getAttribute('aria-expanded')];
+    click(p.doc, all);
+    await settle();
+    out.shown = [box.querySelector('.player-av-foot-text').textContent, all.hidden];
+  }
   click(p.doc, box.querySelectorAll('.lp-more')[1]);
   await settle();
   out.lede = box.querySelector('.lp-lede').textContent;
@@ -93,6 +101,9 @@ async function onwayFromPage(p, box, out) {
 const scenarios = {
   async languages() {
     return { film: await addLanguage('movie-120', '120'), show: await addLanguage('show-300', '41') };
+  },
+  async languagesMany() {
+    return addLanguage('movie-120', '120', null, ['en', 'fr', 'de', 'es', 'it', 'pt', 'en']);
   },
   async languagesAsked() {
     const leave = (how) => (p, box, out) => { out.leave = how; return onwayFromPage(p, box, out); };

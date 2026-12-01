@@ -37,11 +37,12 @@
   var PICKED_MS = 170;       // the tick is seen to land before the chooser goes
   var CLOSED_MS = 120;       // and the chooser is on its way before the picture is held
   var LEAVE_MS = 260;
-  var FADE_MS = 150;
-  var LIT_MS = 3000;         // subtitles just added stay lit         // the control's words, from what played to what plays
+  var FADE_MS = 150;         // the control's words, from what played to what plays
+  var LIT_MS = 3000;         // subtitles just added stay lit
   var DEFAULTS_HREF = '/?you=profile/audio';
   var LOUD = { main: 'Reduce loud sounds', sub: 'Quieter explosions, clearer speech · Stereo while on', none: 'Not available on this server' };
   var TV_ICON = 'play-on-tv'; // of _play_on.html
+  var KEYED = ['data-audio', 'data-subtitle', 'data-copy', 'data-lp-get', 'data-av-close', 'data-av-reset', 'data-av-loud'];
 
   var reduce = global.matchMedia ? global.matchMedia('(prefers-reduced-motion: reduce)') : null;
   function ms(n) { return reduce && reduce.matches ? Math.min(n, 150) : n; }
@@ -101,13 +102,18 @@
 
   function langWords(code) { return (code && (nameIn(code, 'en') || code)) || ''; }
 
-  function defaultsLine(d) {
-    d = d || {};
-    var audio = d.audio_lang ? langWords(d.audio_lang) : 'each title as it comes';
-    var subs = d.subtitle_lang === 'off' ? 'subtitles off'
-      : d.subtitle_lang ? langWords(d.subtitle_lang) + ' subtitles'
-        : 'subtitles when needed';
-    return 'From your defaults: ' + audio + ', ' + subs + '.';
+  /* What the defaults gave this title, and where they found nothing to give, why. */
+  function defaultsLine(state) {
+    var d = state.defaults || {};
+    var now = describe(state);
+    var heard = (find(state.audio_tracks, state.audio) || (state.audio_tracks || [])[0] || {}).language;
+    var audio = heard ? langWords(heard) + ' audio' : '';
+    if (audio && d.audio_lang && d.audio_lang !== heard) audio += ' (no ' + langWords(d.audio_lang) + ' here)';
+    var subs = now.subtitle !== OFF ? now.subtitle.said
+      : d.subtitle_lang === 'off' ? 'subtitles off'
+        : d.subtitle_lang && d.subtitle_lang !== heard ? 'no ' + langWords(d.subtitle_lang) + ' subtitles here'
+          : 'no subtitles needed';
+    return 'From your defaults: ' + [audio, subs].filter(Boolean).join(', ') + '.';
   }
 
   /* What a change says: `what` is 'audio', 'subtitle' or 'reset'; with `failed`, what stays. */
@@ -123,6 +129,12 @@
     var text = what === 'audio' ? (now.audio ? now.audio.said : 'The audio') : now.subtitle.said;
     text = text.charAt(0).toUpperCase() + text.slice(1);
     return state.on ? text + ' on ' + state.on + '.' : text + '. Kept for ' + state.title + '.';
+  }
+
+  /* A list that scrolls is marked at each end that has more, for its fade. */
+  function fadeEnds(list) {
+    list.classList.toggle('has-more-above', list.scrollTop > 1);
+    list.classList.toggle('has-more-below', list.scrollTop + list.clientHeight < list.scrollHeight - 1);
   }
 
   function span(className, text) {
@@ -208,11 +220,6 @@
       return b;
     }
 
-    function fadeEnds(list) {
-      list.classList.toggle('has-more-above', list.scrollTop > 1);
-      list.classList.toggle('has-more-below', list.scrollTop + list.clientHeight < list.scrollHeight - 1);
-    }
-
     /* The row brought into sight within the list or columns that scroll, and nothing around them. */
     function reveal(row) {
       if (!row.getBoundingClientRect) return;
@@ -275,7 +282,7 @@
         words.appendChild(document.createTextNode('.'));
       } else {
         f.appendChild(MM.dom.icon('i-circle-info'));
-        words.textContent = defaultsLine(state.defaults);
+        words.textContent = defaultsLine(state);
         /* In a tab of its own, so that what plays here goes on playing. */
         link = document.createElement('a');
         link.href = DEFAULTS_HREF;
@@ -430,7 +437,7 @@
       var tagged = mine && audio.filter(function (t) { return t.language === mine && !t.commentary; })[0];
       cols.appendChild(column('audio', 'Audio', audio.map(function (t) {
         return row('audio', t.id, audioText(t), t === playing, t === tagged ? 'Your default' : '');
-      }), audio.length === 1 ? 'This title has one audio track.' : '', (more ? more.audioRows() : []).concat(loudRow())));
+      }), audio.length === 1 ? 'This title has one audio track.' : '', loudRow().concat(more ? more.audioRows() : [])));
 
       var subs = state.subtitle_tracks || [];
       var shown = state.subtitle && find(subs, state.subtitle) ? state.subtitle : 'off';
@@ -474,9 +481,8 @@
 
     /* What a control is, so that the same one is found again in a menu drawn anew. */
     function keyOf(n) {
-      var names = ['data-audio', 'data-subtitle', 'data-copy', 'data-lp-get', 'data-av-close', 'data-av-reset', 'data-av-loud'];
-      for (var i = 0; i < names.length; i++) {
-        if (n.hasAttribute && n.hasAttribute(names[i])) return '[' + names[i] + '="' + n.getAttribute(names[i]) + '"]';
+      for (var i = 0; i < KEYED.length; i++) {
+        if (n.hasAttribute && n.hasAttribute(KEYED[i])) return '[' + KEYED[i] + '="' + n.getAttribute(KEYED[i]) + '"]';
       }
       return null;
     }
@@ -794,5 +800,5 @@
     };
   }
 
-  MM.tracks = { create: create, said: said, describe: describe, nameIn: nameIn, langWords: langWords };
+  MM.tracks = { create: create, said: said, describe: describe, nameIn: nameIn, langWords: langWords, fadeEnds: fadeEnds };
 })(window);

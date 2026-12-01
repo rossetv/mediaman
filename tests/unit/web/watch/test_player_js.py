@@ -3872,6 +3872,28 @@ def test_a_title_with_one_track_says_so(markup):
     assert out["note"] == ["This title has one audio track.", "This title has no subtitles."]
 
 
+@pytest.mark.parametrize(
+    ("defaults", "foot"),
+    [
+        ("needed", "From your defaults: English audio, no subtitles needed."),
+        ("off", "From your defaults: English audio, subtitles off."),
+        ("missing", "From your defaults: English audio, no French subtitles here."),
+        ("forced", "From your defaults: English audio, signs & songs only."),
+        ("noAudio", "From your defaults: English audio (no Japanese here), no subtitles needed."),
+    ],
+)
+def test_the_foot_says_what_the_defaults_gave_this_title(markup, defaults, foot):
+    assert run(markup, "tracks_foot", plays=defaults) == foot + "Change"
+
+
+def test_no_language_to_get_is_ticked_before_one_is_picked(markup):
+    out = run(markup, "languages_untouched")
+    for mode in ("audio", "subtitles"):
+        assert out[mode]["ticked"] == 0, mode
+        # The list is still one stop for the keyboard, at its first row.
+        assert out[mode]["stop"] == [out[mode]["first"]], mode
+
+
 def test_the_defaults_open_beside_the_player_so_that_it_goes_on_playing(markup):
     assert run(markup, "tracks_one")["link"] == ["Change", "_blank"]
 
