@@ -630,57 +630,53 @@
 .eye-open { display: var(--eye-open, inline); }
 .eye-seen { display: var(--eye-seen, none); }
 .watch-badge--watched,
-.watch-badge--unwatched,
-.watch-pill__mark,
-.watch-mark[aria-pressed="true"],
-.watch-mark-btn__on { --eye-open: none; --eye-seen: inline; }
+.watch-badge--unwatched { --eye-open: none; --eye-seen: inline; }
 
-/* A toggle of the person's own mark: an empty ring, filled once watched, with the word beside it
-   where there is room. */
-.watch-mark {
-  position: relative;
-  isolation: isolate;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  min-width: 44px;
-  height: 44px;
-  color: var(--t3);
-  font-size: 15px;
-  transition: color var(--dur-fast) var(--ease-out);
+/* The marks of a title's page (watch/core.js): an eye or an empty ring that asks, and a check that
+   writes itself in once watched. Its dashes are set on the icon and reach the line <use> draws. */
+.mk { position: relative; }
+.mk[aria-busy="true"] { opacity: .55; cursor: progress; }
+.mk-check {
+  stroke-dasharray: 16;
+  stroke-dashoffset: 16;
+  transition: stroke-dashoffset 220ms var(--ease-out) calc(var(--delay, 0ms) + 40ms);
 }
-.watch-mark::before {
-  content: "";
+.mk[aria-pressed="true"] .mk-check { stroke-dashoffset: 0; }
+.mk.is-popped { animation: mk-pop 320ms var(--ease-out); }
+@keyframes mk-pop { 40% { transform: scale(1.1); } }
+
+/* What a press will do, in the rating thumbs' look; without a pointer that hovers, none. */
+.mk-tip {
   position: absolute;
-  z-index: -1;
-  inset: 6px;
-  border-radius: var(--r-pill);
-  border: 1px solid var(--hair-strong);
-  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+  z-index: 3;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  translate: -50% 0;
+  padding: 4px 10px;
+  border-radius: var(--r-sm);
+  background: var(--g-tip);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / .12), var(--shadow-card);
+  color: var(--t1);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  letter-spacing: 0;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(4px);
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
-.watch-mark__word { font-size: 12px; font-weight: 600; }
-.watch-mark:not([aria-pressed="true"]) .watch-mark__word { display: none; }
-.watch-mark:hover { color: var(--t1); }
-.watch-mark:hover::before { border-color: var(--hair-hover); }
-/* Watched, it is pressed as the page's other toggles are: a light veil, a lighter edge and white words. */
-.watch-mark[aria-pressed="true"] { padding-inline: 18px; color: var(--t1); }
-.watch-mark[aria-pressed="true"]::before { background: color-mix(in srgb, var(--t1) 34%, transparent); border-color: color-mix(in srgb, var(--t1) 60%, transparent); }
-.watch-mark[aria-pressed="true"]:hover::before { background: color-mix(in srgb, var(--t1) 42%, transparent); }
-.watch-mark:active::before { transform: scale(.94); }
-.watch-mark:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -4px; border-radius: var(--r-pill); }
-.watch-mark[aria-busy="true"],
-.watch-mark-btn[aria-busy="true"] { opacity: .55; cursor: progress; }
-
-/* A button toggle: both its faces, each an eye and a label, share one cell, so its width never changes. */
-.watch-mark-btn { display: inline-flex; align-items: center; justify-content: center; }
-.watch-mark-btn__faces { display: grid; }
-.watch-mark-btn__faces > * { grid-area: 1 / 1; display: flex; align-items: center; justify-content: center; gap: 9px; transition: opacity var(--dur-fast) var(--ease-out); }
-.watch-mark-btn__faces .ico { flex: none; font-size: 16px; }
-.watch-mark-btn[aria-pressed="true"] .watch-mark-btn__off,
-.watch-mark-btn:not([aria-pressed="true"]) .watch-mark-btn__on { opacity: 0; visibility: hidden; }
-.watch-mark-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--t1) 34%, transparent); border-color: color-mix(in srgb, var(--t1) 60%, transparent); }
+.mk-tip--end { left: auto; right: 0; translate: none; }
+.mk[aria-pressed="true"] .mk-tip__off,
+.mk:not([aria-pressed="true"]) .mk-tip__on { display: none; }
+@media (hover: hover) {
+  .mk:hover .mk-tip { opacity: 1; transform: none; transition-delay: 350ms; }
+}
+.mk:focus-visible .mk-tip { opacity: 1; transform: none; }
+/* Just pressed, the toast says what was done. */
+.mk.is-said .mk-tip { opacity: 0; transition-delay: 0s; }
+@media (max-width: 599.98px) { .mk-tip { display: none; } }
 
 /* Keep trigger, grey as the title page's Keep. The pill is drawn by ::before so the button itself
    can be a 44px touch target on a phone without the pill looking bulky. */
@@ -837,7 +833,8 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
 .watch-seasons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .watch-seasons.watch-row__scroll { flex-wrap: nowrap; margin: 0; padding-block: 6px; }
 .watch-seasons > .watch-pill { flex: none; scroll-snap-align: start; white-space: nowrap; }
-.watch-pill__mark { margin-left: 8px; font-size: 13px; opacity: .75; }
+.watch-pill__mark { width: 13px; height: 13px; margin-left: 7px; opacity: .8; }
+.watch-pill.on > .watch-pill__mark { opacity: 1; }
 .watch-pill {
   display: inline-flex;
   align-items: center;
@@ -860,7 +857,6 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
 .watch-episodes__head .btn { min-height: 44px; padding-inline: 18px; font-size: 14px; }
 /* The toggle stands beside the link, in a column that has room for it either way. */
 .watch-eprow { display: grid; grid-template-columns: minmax(0, 1fr) 116px; align-items: center; border-radius: var(--r-md); transition: background-color var(--dur-fast) var(--ease-out); }
-.watch-eprow > .watch-mark { justify-self: end; }
 .watch-eprow:has(> .watch-ep:hover),
 .watch-eprow:has(> .watch-ep--in-progress) { background: var(--s1); }
 .watch-ep {
@@ -934,12 +930,8 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
   }
   .watch-ep__num { font-size: 14px; padding-top: 2px; }
   .watch-ep__state { justify-self: start; align-self: end; }
-  /* The eye alone beside an episode: its filled ring says it. */
   .watch-episodes__head { padding-inline: 8px; }
   .watch-eprow { grid-template-columns: minmax(0, 1fr) 44px; gap: 0; }
-  .watch-eprow .watch-mark__word { display: none; }
-  .watch-eprow .watch-mark[aria-pressed="true"] { padding: 0; }
-  .watch-eprow .watch-mark::before { inset: 4px; }
 }
 
 /* A phone held sideways: a shorter banner that leaves its buttons on screen. */
@@ -984,10 +976,9 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
   .watch-badge__tiny::after,
   .watch-badge__least::after { background: Canvas; outline: 1px solid CanvasText; outline-offset: -1px; }
   .watch-badge--watched { background: Canvas; border-color: CanvasText; }
-  .watch-mark[aria-pressed="true"],
-  .watch-mark-btn[aria-pressed="true"] { forced-color-adjust: none; color: HighlightText; }
-  .watch-mark-btn[aria-pressed="true"],
-  .watch-mark[aria-pressed="true"]::before { background: Highlight; }
+  .mk-title[aria-pressed="true"],
+  .mk-ep[aria-pressed="true"] .mk-ep__ring { forced-color-adjust: none; color: HighlightText; background: Highlight; }
+  .mk-season[aria-pressed="true"] .mk-check { color: Highlight; }
   progress.watch-bar,
   .watch-card__poster > .watch-bar,
   .watch-ep__thumb > .watch-bar { forced-color-adjust: none; height: 6px; border: 1px solid CanvasText; background: Canvas; }
@@ -1029,7 +1020,6 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
   .watch-pill:active,
   .watch-ep:active,
   .watch-keep:active,
-  .watch-mark:active::before,
   .watch-btn--play:active,
   .watch-btn--grey:active { transform: none; }
 }

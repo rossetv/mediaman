@@ -165,12 +165,15 @@
       }
       button.classList.add('is-blink');
     }
+    // A title page's mark gives a little as it fills.
+    if (watched && button.getAttribute('aria-pressed') !== now && button.classList.contains('mk')) button.classList.add('is-popped');
     button.setAttribute('aria-pressed', now);
     if (button.hasAttribute('title')) button.setAttribute('title', core.markAction(watched));
   }
 
   document.addEventListener('animationend', function (e) {
     if (/^eye-(shuts|opens)$/.test(e.animationName)) e.target.classList.remove('is-blink');
+    if (e.animationName === 'mk-pop') e.target.closest('.mk').classList.remove('is-popped');
   });
 
   /* A card's caption; null while it says what an admin's change is doing. */
