@@ -20,7 +20,7 @@
 {% endblock %}
 
 {% macro row_section(row) -%}
-<section class="watch-row" data-row-id="{{ row.id }}" data-row-total="{{ row['items']|length }}"{% if row.title == "Leaving soon" %} data-watch-leaving-row{% endif %}>
+<section class="watch-row" data-row-id="{{ row.id }}" data-row-total="{{ row.total }}"{% if row.title == "Leaving soon" %} data-watch-leaving-row{% endif %}>
   {{ g.row_head(row) }}
   <div class="watch-row__viewport"{% if row.next %} data-row-kind="{{ row.kind }}" data-row-next="{{ row.next }}"{% endif %}>
     <div class="watch-row__scroll" tabindex="0" role="region" aria-label="{{ row.title }}">

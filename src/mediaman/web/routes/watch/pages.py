@@ -946,6 +946,7 @@ def _row(row_id: str, title: str, items: list[dict[str, Any]]) -> dict[str, Any]
         "id": row_id,
         "title": title,
         "items": items,
+        "total": len(items),
         "library": False,
         "kind": None,
         "page_size": None,
@@ -977,6 +978,7 @@ def _paged_row(
     more = len(entries) > ROW_PAGE_SIZE
     return {
         **_row(kind, title, items),
+        "total": len(entries),
         "library": library,
         "kind": kind,
         "page_size": ROW_PAGE_SIZE,

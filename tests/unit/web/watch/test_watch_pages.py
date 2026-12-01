@@ -839,6 +839,14 @@ class TestLibraryRowOrder:
         assert (rows["TV"]["kind"], rows["TV"]["next"]) == ("tv", None)
         assert (rows["Recently added"]["kind"], rows["Recently added"]["next"]) == ("recent", None)
 
+    def test_a_long_row_carries_its_full_count_not_its_first_page(self, get, conn, monkeypatch):
+        monkeypatch.setattr(pages, "ROW_PAGE_SIZE", 1)
+
+        rows = {r["title"]: r for r in get("/").json()["rows"]}
+
+        assert (len(rows["Movies"]["items"]), rows["Movies"]["total"]) == (1, 2)
+        assert rows["Recently added"]["total"] == len(rows["Recently added"]["items"])
+
     def test_the_page_reads_progress_of_only_the_cards_a_row_shows(self, get, conn, monkeypatch):
         monkeypatch.setattr(pages, "ROW_PAGE_SIZE", 2)
         for n in range(6):
