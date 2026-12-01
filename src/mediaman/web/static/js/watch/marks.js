@@ -745,7 +745,7 @@
     });
   }
 
-  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+  var plural = core.plural;
 
   function toastFailed(mark, err, name) {
     var why = err && err.status === 404 ? name + (/^tmdb-/.test(mark) ? ' can’t be found any more.' : ' is not in the library any more.')

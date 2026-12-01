@@ -1854,11 +1854,7 @@
   }
 
   // What scrolls under the menu's title fades at an end that has more.
-  function fadeEnds() {
-    var b = els.poBody;
-    b.classList.toggle('has-more-above', b.scrollTop > 1);
-    b.classList.toggle('has-more-below', b.scrollTop + b.clientHeight < b.scrollHeight - 1);
-  }
+  function fadeEnds() { MM.tracks.fadeEnds(els.poBody); }
   els.poBody.addEventListener('scroll', fadeEnds);
 
   /* ── audio and subtitles ── */
