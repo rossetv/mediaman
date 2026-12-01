@@ -2596,6 +2596,15 @@ def test_the_tvs_poll_says_which_version_of_its_page_is_current(app, tv, home):
     assert tv.poll()["v"] == "abc123def456"
 
 
+def test_the_tv_loads_the_hls_js_its_playback_was_tested_on(app):
+    app.state.templates = Jinja2Templates(directory=str(_TEMPLATE_DIR))
+    app.include_router(tv_page_routes.router)
+    page = TestClient(app).get("/tv").text
+    assert 'data-hls="/static/vendor/hls/hls-1.5.min.js?v=' in page
+    hls = (_TEMPLATE_DIR.parent / "static/vendor/hls/hls-1.5.min.js").read_text()
+    assert '"1.5.20"' in hls
+
+
 # A TV page left open from an older mediaman names the poll's owner as who is starting a film.
 
 
@@ -2813,6 +2822,24 @@ def test_a_tv_that_says_it_decodes_the_video_is_sent_it_as_it_is(tv, home, amy, 
     assert direct == "1"
     assert "container=mpegts&videoCodec=h264,hevc" in profile
     assert _tv_of(amy, home)["play"]["quality"] == "original"
+
+
+def test_the_wish_to_level_keeps_nothing_from_the_original_where_the_server_cannot_level(
+    tv, home, amy, hevc, conn
+):
+    track_choices.set_reduces_loud(conn, "amy", True)
+    tv.poll(decodes={"hevc_mp4": True})
+    assert _play(amy, home).status_code == 200
+
+    assert tv.poll()["play"]["copied"] == "hevc-mp4"
+
+
+def test_a_tv_that_decodes_hevc_in_both_segment_kinds_is_sent_it_in_mpeg_ts(tv, home, amy, hevc):
+    tv.poll(decodes={"hevc_ts": True, "hevc_mp4": True, "ac3": True})
+    assert _play(amy, home).status_code == 200
+
+    assert tv.poll()["play"]["copied"] == "hevc"
+    assert "container=mpegts&videoCodec=h264,hevc" in _profile(hevc)[1]
 
 
 def test_a_tv_that_decodes_dolby_sound_is_sent_the_original_with_it_and_its_channels(

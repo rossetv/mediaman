@@ -80,6 +80,25 @@ def test_add_a_language_speaks_of_a_film_as_a_film_and_looks_for_a_show_s_whole_
     assert show["search"] == ["/api/watch/languages/41/audio?language=pt&scope=season"]
 
 
+def test_add_a_language_counts_many_subtitles_and_names_them_all_only_when_asked() -> None:
+    out = _run("languagesMany")
+    assert out["foot"] == "This film has English audio and subtitles in 6 languages."
+    assert out["all"] == ["Show all", "false"]
+    assert out["shown"] == [
+        "This film has English audio and subtitles in 6 languages:",
+        ["English", "French", "German", "Spanish", "Italian", "Portuguese"],
+        True,
+    ]
+
+
+def test_show_all_pressed_from_the_keyboard_leaves_the_focus_on_what_it_shows() -> None:
+    out = _run("languagesShowAllKeys")
+    assert out["at"] == "player-av-foot-text"
+    assert out["list"] == ["English", "French", "German", "Spanish", "Italian", "Portuguese"]
+    # Still in the dialog, Escape closes it.
+    assert out["open"] is False
+
+
 def test_a_copy_asked_for_from_a_title_page_speaks_of_nothing_playing_and_goes_back_there() -> None:
     out = _run("languagesAsked")
     onway = out["back"]["onway"]

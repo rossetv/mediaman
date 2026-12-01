@@ -23,11 +23,9 @@ def _run(scenario: str, *args: str):
 
 
 def test_what_the_tv_runs_is_es5() -> None:
-    assert _run("es5") == {
-        "js/tv.js": "ES5",
-        "vendor/hls/hls.min.js": "ES5",
-        "let": "refused",
-    }
+    page = (STATIC.parent / "templates/tv.html").read_text()
+    hls = re.search(r'data-hls="/static/([^"?]+)', page).group(1)
+    assert _run("es5", hls) == {"js/tv.js": "ES5", hls: "ES5", "let": "refused"}
 
 
 def test_the_tv_says_once_that_reduce_loud_sounds_is_not_working() -> None:

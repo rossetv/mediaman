@@ -23,6 +23,7 @@ from mediaman.app_factory import _start_stream_reaper, create_app
 from mediaman.config import Config
 from mediaman.db import set_connection
 from mediaman.services.media_meta import plex_stream
+from mediaman.services.media_meta.plex_quality import Decodes
 from mediaman.services.media_meta.plex_stream import StreamManager
 from mediaman.services.media_meta.plex_watch import (
     PlexChapter,
@@ -907,7 +908,9 @@ def test_start_says_what_the_title_offers(alice):
     assert body["quality"] == "1080p-8000"
     assert [r["id"] for r in body["qualities"]][:3] == ["original", "auto", "1080p-10000"]
     assert body["markers"] == [{"kind": "intro", "start_s": 5.0, "end_s": 65.5, "final": False}]
-    assert body["chapters"] == [{"title": "One", "start_s": 0.0, "end_s": 600.0}]
+    assert body["chapters"] == [
+        {"title": "One", "start_s": 0.0, "end_s": 600.0, "has_thumb": False}
+    ]
     assert body["previews"] == {"interval_s": 5, "count": 1200}
 
 
@@ -1466,6 +1469,7 @@ def test_an_original_too_big_to_level_is_said_so_while_sound_is_levelled(
     detailed = _item("400")
     big = replace(detailed, media=replace(detailed.media, bitrate_kbps=90000))
     monkeypatch.setattr(PlexWatch, "get_item", lambda self, key, marks: big)
+    monkeypatch.setattr(stream_api, "loud_available", lambda: True)
     track_choices.set_reduces_loud(conn, "alice", level)
 
     body = _start(alice, "400", "original").json()
@@ -1503,6 +1507,76 @@ def test_a_browser_that_decodes_the_video_is_sent_it_as_it_is(
     decision = [c for c in plex.calls if c["path"].endswith("/decision")][-1]
     profile = decision["params"].get("X-Plex-Client-Profile-Extra", "")
     assert ("container=mp4&videoCodec=h264,hevc" in profile) is bool(copied)
+
+
+@pytest.mark.parametrize(
+    ("hevc_ts", "quality", "copied", "why"),
+    [
+        (True, "original", "hevc-10-hdr", None),
+        # Only MPEG-TS sound can be levelled: the person is told how to have Original.
+        (False, "1080p-8000", None, "cannot_level"),
+    ],
+)
+def test_an_hevc_original_whose_sound_is_levelled_goes_as_it_is_where_the_browser_plays_mpeg_ts(
+    alice, conn, plex, monkeypatch, hevc_ts, quality, copied, why
+):
+    _hevc(monkeypatch)
+    monkeypatch.setattr(stream_api, "loud_available", lambda: True)
+    track_choices.set_reduces_loud(conn, "alice", True)
+    decodes = {"hevc_ts": hevc_ts, "hevc_mp4": True, "main10": True, "hdr": True}
+    body = {"rating_key": "400", "quality": "original", "decodes": decodes}
+
+    answer = alice.post("/api/watch/stream", json=body).json()
+
+    assert (answer["quality"], answer["copied"], answer["original_why"]) == (quality, copied, why)
+    decision = [c for c in plex.calls if c["path"].endswith("/decision")][-1]
+    profile = decision["params"].get("X-Plex-Client-Profile-Extra", "")
+    assert ("container=mpegts&videoCodec=h264,hevc" in profile) is bool(copied)
+
+
+def test_the_wish_to_level_keeps_nothing_from_the_original_where_the_server_cannot_level(
+    alice, conn, plex, monkeypatch
+):
+    """With no leveller the switch says levelling is not available here, so the original plays."""
+    _hevc(monkeypatch)
+    track_choices.set_reduces_loud(conn, "alice", True)
+    decodes = {"hevc_ts": False, "hevc_mp4": True, "main10": True, "hdr": True}
+    body = {"rating_key": "400", "quality": "original", "decodes": decodes}
+
+    answer = alice.post("/api/watch/stream", json=body).json()
+
+    assert (answer["quality"], answer["copied"], answer["original_why"]) == (
+        "original",
+        "hevc-10-hdr-mp4",
+        None,
+    )
+
+
+@pytest.mark.parametrize(("mp4_first", "why"), [(True, "cannot_level"), (False, "plex_converts")])
+def test_only_the_web_player_is_told_levelled_sound_keeps_it_from_the_original(
+    clock, mp4_first, why
+):
+    """A cast or TV start, which plays no MP4 segments first, has never heard of that code."""
+    detailed = _item("400")
+    item = replace(
+        detailed,
+        media=replace(detailed.media, plain_h264=False, video_codec="hevc", bit_depth=10, hdr=True),
+    )
+    decodes = Decodes(hevc_mp4=True, main10=True, hdr=True)
+    manager = StreamManager(lambda: (PLEX_URL, "tok"), clock=clock)
+
+    said = stream_api.original_why_for(
+        manager,
+        item,
+        "alice",
+        decodes,
+        level=True,
+        unburned=False,
+        burned_why="image_subtitles",
+        mp4_first=mp4_first,
+    )
+
+    assert said == why
 
 
 def test_a_segment_cut_short_reaches_a_client_of_the_real_server_cut_short(

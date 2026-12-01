@@ -245,3 +245,26 @@ def test_what_follows_asked_for_alone_carries_what_the_player_fills_in():
     assert slots == ["next", "upnext"]
     assert any("Next episode: S2 · E5" in c for c in page.controls())
     assert any("data-upnext" in a for _, a in page.elements)
+
+
+def test_the_list_of_shortcuts_names_every_key_the_player_answers():
+    html, _ = _render(EPISODE)
+    card = html.split("data-keys ", 1)[1].split("</dl>", 1)[0]
+    keys = {part.split(">", 1)[1].split("</kbd>")[0] for part in card.split("<kbd")[1:]}
+    assert {"Space", "K", "C", "M", "F", "S", "?", "Home", "End", "PgUp", "PgDn"} <= keys
+
+
+def test_the_shortcuts_say_what_the_arrows_and_pages_do_on_the_bar():
+    html, _ = _render(EPISODE)
+    card = html.split("data-keys ", 1)[1].split("</dl>", 1)[0]
+    rows = [
+        (
+            " ".join(k.split("</kbd>")[0].split(">")[-1] for k in row.split("<kbd")[1:]),
+            row.split("<dd>")[1].split("</dd>")[0],
+        )
+        for row in card.split("<div>")[1:]
+    ]
+    # Up and Page Up go on, as on the bar they do.
+    assert ("↑ ↓", "Volume") in rows
+    assert ("↑ ↓", "On the bar: skip 10 seconds") in rows
+    assert ("PgUp PgDn", "On the bar: a minute on or back") in rows

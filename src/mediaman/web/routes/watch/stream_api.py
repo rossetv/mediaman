@@ -62,6 +62,7 @@ from mediaman.services.media_meta.plex_stream import (
     Tracks,
     TrackUnavailable,
     get_stream_manager,
+    loud_available,
     seen_in,
 )
 from mediaman.services.media_meta.plex_watch import (
@@ -282,21 +283,36 @@ def original_why_for(
     level: bool,
     unburned: bool,
     burned_why: str,
+    mp4_first: bool = False,
 ) -> str:
     """Why *item*'s original does not play for *username*, as a code the player words;
-    *unburned* is whether it would, were no subtitle burned in, and *burned_why* why one is."""
+    *unburned* is whether it would, were no subtitle burned in, and *burned_why* why one is.
+    *mp4_first* is as ``tv_copy`` takes it."""
     media = item.media
     if media is None or not media.bitrate_kbps:
         return "no_details"
     if manager.failed_original(item.rating_key, username):
         return "start_failed"
-    if not may_copy(item) and (decodes is None or tv_copy(item, decodes, level=False) is None):
+    if not may_copy(item) and (
+        decodes is None or tv_copy(item, decodes, level=False, mp4_first=mp4_first) is None
+    ):
         if media.dovi_profile == 5 and (decodes is None or not decodes.dv5):
             return "dolby_vision"
         return "browser_cannot_play"
     if level and too_big_to_level(item):
         return "too_big_to_level"
-    return burned_why if unburned else "plex_converts"
+    if unburned:
+        return burned_why
+    if (
+        level
+        and mp4_first
+        and decodes is not None
+        and tv_copy(item, decodes, level=False, mp4_first=True) is not None
+    ):
+        # The browser plays it in MP4 segments alone, whose sound cannot be levelled; a cast
+        # or a TV is never told this code.
+        return "cannot_level"
+    return "plex_converts"
 
 
 @router.post("/api/watch/stream")
@@ -477,6 +493,9 @@ def _start(
                 "count": item.preview_count,
             }
         level = track_choices.reduces_loud(conn, username)
+        # Where this server cannot level, nothing is levelled, so the wish keeps nothing from the
+        # original.
+        levels = level and loud_available()
         # Kept on the server for the subtitle route: where each one the player draws is read.
         drawable = subtitle_files.sources(node, subtitles) if body.text_subtitles else {}
         info["text_subtitles"] = drawable
@@ -490,12 +509,15 @@ def _start(
         # Of more than plain H.264, what the browser says it decodes goes to it as it is.
         decodes = body.decodes.decodes() if body.decodes is not None else None
         # What the video could go as, were no subtitle burned in.
-        could = _may_play_original(manager, item, username, level=level)
-        could_copy = tv_copy(item, decodes, level=level) if decodes is not None else None
+        could = _may_play_original(manager, item, username, level=levels)
+        # The browser takes HEVC in MP4 where it can, which an AirPlay TV plays it in alone.
+        could_copy = (
+            tv_copy(item, decodes, level=levels, mp4_first=True) if decodes is not None else None
+        )
         # A sort this browser kept as one it could not play stays offered, not played: picked,
         # the player forgets it and asks again.
         could_fail = (
-            tv_copy(item, replace(decodes, failed=frozenset()), level=level)
+            tv_copy(item, replace(decodes, failed=frozenset()), level=levels, mp4_first=True)
             if decodes is not None and could_copy is None
             else None
         )
@@ -517,9 +539,10 @@ def _start(
                 item,
                 username,
                 decodes,
-                level=level,
+                level=levels,
                 unburned=could or could_copy is not None or could_fail is not None,
                 burned_why="subtitle_unreadable" if unreadable else "image_subtitles",
+                mp4_first=True,
             )
         )
         quality = resolve_quality(playable, body.quality)

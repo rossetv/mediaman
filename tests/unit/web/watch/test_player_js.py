@@ -187,7 +187,7 @@ def test_an_original_never_chosen_that_the_title_lacks_plays_as_automatic(markup
 
 def test_an_original_too_big_to_level_says_how_to_have_it(markup):
     notes = run(markup, "quality_too_big", saved={"mediaman.watch.quality": None})
-    assert notes == ["Too big to level the sound — turn off Reduce loud sounds for Original."]
+    assert notes == ["Too big to level the sound: turn off Reduce loud sounds for Original."]
     assert (
         run(markup, "quality_no_original", saved={"mediaman.watch.quality": None})["ids"][0]
         == "auto"
@@ -199,11 +199,42 @@ def test_the_player_says_what_this_browser_decodes(markup):
     assert out["decodes"] == {
         "failed": [],
         "h264_level": 41,
+        # hls.js makes MP4 of HEVC in MPEG-TS, so the browser plays one where it plays the other.
+        "hevc_ts": True,
         "hevc_mp4": True,
         "main10": True,
         "uhd": False,
         "hdr": False,
         "dv5": False,
+    }
+
+
+@pytest.mark.parametrize(
+    ("scenario", "hevc_ts"), [("airplay_decodes", True), ("airtv_decodes", False)]
+)
+def test_safari_takes_hevc_in_mpeg_ts_unless_an_airplay_tv_plays_it(markup, scenario, hevc_ts):
+    """hls.js plays HEVC in MPEG-TS in Safari; an Apple TV over AirPlay plays HEVC in MP4 alone."""
+    decodes = run(markup, scenario)
+    assert (decodes["hevc_ts"], decodes["hevc_mp4"]) == (hevc_ts, True)
+
+
+@pytest.mark.parametrize(
+    ("scenario", "starts"),
+    [("away_airplay_copied_ts", [True, False]), ("away_airplay_copied_mp4", [True])],
+)
+def test_an_airplay_tv_chosen_over_hevc_in_mpeg_ts_is_given_a_stream_it_plays(
+    markup, scenario, starts
+):
+    assert run(markup, scenario, saved=ELSEWHERE, plays="mms") == starts
+
+
+def test_the_original_row_is_asked_again_when_an_airplay_tv_is_chosen_and_let_go(markup):
+    out = run(markup, "away_airplay_original_row", saved=ELSEWHERE, plays="mms")
+    assert out == {
+        "before": [],
+        "onTv": ["This browser can’t show its picture"],
+        "back": [],
+        "told": [True, False, True],
     }
 
 
@@ -223,11 +254,14 @@ def test_an_original_kept_as_failing_here_stays_offered_and_picked_is_tried_agai
     assert (out["asked"], out["failed"], out["kept"]) == ("original", [], "")
 
 
-def test_an_original_kept_as_failing_here_says_why_on_its_row_and_that_it_was_converted(markup):
+def test_an_original_kept_as_failing_here_says_why_on_its_row_and_is_not_said_to_have_failed_again(
+    markup,
+):
     out = run(markup, "original_failed_here_said", saved={"mediaman.watch.quality": None})
     assert out["line"] == ["This browser can’t show its picture"]
     assert out["ticked"] == ["auto"]
-    assert [kind for kind, _ in out["toasts"]] == ["info"]
+    # This play never tried it.
+    assert out["toasts"] == []
 
 
 def test_a_sort_kept_as_not_decoded_that_plays_is_kept_no_more(markup):
@@ -238,7 +272,7 @@ def test_automatic_says_what_it_plays(markup):
     out = run(markup, "quality_menu", plays="720p-4000")
     assert out["auto"] == "720p · 4 Mbps"
     out = run(markup, "quality_menu", saved={"mediaman.watch.quality": "best"}, plays="best")
-    assert out["auto"] == ""
+    assert out["auto"] == "Adjusts to your connection"
 
 
 def test_a_saved_choice_the_server_does_not_know_plays_automatic_and_stays_saved(markup):
@@ -258,7 +292,7 @@ def test_an_original_the_browser_cannot_play_becomes_what_automatic_would_pick(m
     assert out["starts"] == ["auto", "original", "1080p-8000"]
     assert (out["ticked"], out["saved"]) == (["1080p-10000"], "original")
     assert [(t["kind"], t["text"]) for t in out["toasts"]] == [
-        ("info", "Original didn’t play on this browser — playing 1080p")
+        ("info", "Original didn’t play on this browser. Playing 1080p")
     ]
 
 
@@ -298,7 +332,7 @@ def test_an_original_that_keeps_stalling_gives_way_to_what_automatic_would_pick(
     assert out["afterOne"] == ["original"]
     assert out["starts"] == ["original", "1080p-8000"]
     assert [(t["kind"], t["text"]) for t in out["toasts"]] == [
-        ("info", "Original didn’t play on this browser — playing 1080p")
+        ("info", "Original didn’t play on this browser. Playing 1080p")
     ]
     # For this play only: what the person chose is not changed.
     assert out["saved"] is None
@@ -308,15 +342,24 @@ def test_a_start_the_server_converted_says_so_once_and_stays_converted(markup):
     out = run(markup, "original_converted_by_server", saved={"mediaman.watch.quality": None})
     assert out["starts"] == ["original", "1080p-8000"]
     assert [t["kind"] for t in out["toasts"]] == ["info"]
-    assert "playing 1080p" in out["toasts"][0]["text"]
+    assert "Playing 1080p" in out["toasts"][0]["text"]
     assert (out["ticked"], out["saved"]) == (["1080p-8000"], None)
 
 
-def test_the_original_row_says_why_this_browser_cannot_show_it_and_play_is_converted(markup):
-    out = run(markup, "original_row_cannot_show", saved={"mediaman.watch.quality": None})
-    assert out["line"] == ["Dolby Vision 5 · this browser can’t show it"]
+@pytest.mark.parametrize(
+    ("why", "line"),
+    [
+        ("dolby_vision", "Dolby Vision 5 · this browser can’t show it"),
+        ("browser_cannot_play", "This browser can’t show its picture"),
+    ],
+)
+def test_an_original_this_browser_cannot_show_is_said_on_its_row_alone_as_it_was_never_tried(
+    markup, why, line
+):
+    out = run(markup, "original_row_cannot_show", saved={"mediaman.watch.quality": None}, plays=why)
+    assert out["line"] == [line]
     assert out["ticked"] == ["1080p-8000"]
-    assert [t["kind"] for t in out["toasts"]] == ["info"]
+    assert (out["toasts"], out["notes"]) == ([], [])
 
 
 def test_the_notice_that_the_original_was_converted_is_marked_for_the_foot_of_the_player(markup):
@@ -328,6 +371,14 @@ def test_an_original_that_plays_as_it_is_says_so_on_its_row_and_at_the_foot_of_t
     out = run(markup, "original_row_direct", plays="plain", saved={"mediaman.watch.quality": None})
     assert out["sub"] == ["Direct Play · 1080p · no conversion"]
     assert out["notes"] == ["Original plays the file as stored, so the server does no conversion."]
+
+
+def test_an_original_whose_sound_is_levelled_never_says_it_has_no_conversion(markup):
+    out = run(
+        markup, "original_row_direct", plays="levelled", saved={"mediaman.watch.quality": None}
+    )
+    assert out["sub"] == ["Direct Stream · 1080p · sound levelled"]
+    assert out["notes"] == ["Original plays the picture as stored, and levels only the sound."]
 
 
 def test_an_original_row_names_its_picture_format_after_its_size(markup):
@@ -353,8 +404,10 @@ def test_a_conversion_the_server_made_is_said_once_though_no_original_is_listed(
     assert [t["kind"] for t in out["toasts"]] == ["info"]
 
 
-def test_an_original_left_off_by_a_setting_is_no_fallback(markup):
-    out = run(markup, "original_off_by_setting", saved={"mediaman.watch.quality": None})
+@pytest.mark.parametrize("why", ["image_subtitles", "cannot_level", "plex_converts"])
+def test_an_original_never_tried_here_is_not_said_to_have_failed_on_this_browser(markup, why):
+    saved = {"mediaman.watch.quality": None}
+    out = run(markup, "original_off_by_setting", saved=saved, plays=why)
     assert out["toasts"] == []
 
 
@@ -909,7 +962,7 @@ def test_a_title_without_previews_asks_for_none_and_shows_the_time(markup):
 def test_the_bar_marks_chapters_intro_and_credits(markup):
     out = run(markup, "chapters")
     # Chapters 4 px after another, or at either end of the bar, get no gap.
-    assert out["gaps"] == ["10%", "50%"]
+    assert out["gaps"] == [100, 500]
     assert out["bands"] == [["2%", "3%"], ["80%", "1.6666666666666667%"], ["90%", "10%"]]
     # The last reaches the end of the bar, which needs no cut there.
     assert out["uncut"] == [[], ["90%"]]
@@ -942,8 +995,126 @@ def test_a_new_quality_that_comes_without_chapters_keeps_those_known(markup):
     assert run(markup, "chapters")["kept"] == [5, 3]
 
 
+def test_the_bar_is_cut_once_where_a_chapter_meets_an_intro_or_the_credits(markup):
+    # 2385 s and 2690 s fall 5 px and 3 px short of the credits' bands at 800 and 900 px; 1010 s
+    # is 3 px after 1000 s; the chapter at 0 and the one at 2990 s sit on the bar's ends.
+    assert run(markup, "chapter_cuts")["cuts"] == [200, 333, 800, 900]
+
+
+def test_a_chapter_cut_snaps_to_the_nearest_edge_of_an_intro_on_a_narrow_bar(markup):
+    # The intro's end, 1 px away, not its start, 7 px away; and 1500 s is at 215 px.
+    assert run(markup, "chapter_cuts_narrow") == [17, 215]
+
+
+def test_a_chapter_plex_named_by_its_number_says_where_it_stands(markup):
+    out = run(markup, "chapter_cuts")
+    assert (out["pill"], out["name"]) == ("Chapter 1 of 7", "Chapters: Chapter 1 of 7")
+    assert out["bubble"] == "Chapter 2 of 7"
+
+
 def test_a_single_chapter_is_not_shown(markup):
     assert run(markup, "chapters_one") == {"hidden": True, "gaps": 0, "title": True}
+
+
+def test_chapter_pictures_are_asked_for_as_rows_come_into_view_two_at_a_time(markup):
+    out = run(markup, "chapter_pictures")
+    # Nothing before the menu opens; then every row is watched within the list.
+    assert (out["before"], out["watched"]) == (0, [5, True])
+    assert out["first"] == ["chapter/0.jpg", "preview/60"]
+    assert out["second"] == ["chapter/0.jpg", "preview/60", "chapter/2.jpg"]
+    # A picture the server is too busy for is asked for again after a rest.
+    assert (out["busy"], out["again"]) == (3, ["chapter/2.jpg"])
+    # Opened again, the rows it has seen are not asked for again.
+    assert out["reopened"] == 5
+
+
+def test_a_chapter_without_a_picture_shows_the_frame_of_its_start_and_else_a_tile(markup):
+    out = run(markup, "chapter_pictures")
+    assert out["fallback"] == ["preview/62"]
+    assert out["shown"] == [
+        "blob:/api/watch/stream/a1/chapter/0.jpg",
+        "blob:/api/watch/stream/a1/preview/60",
+        None,
+        None,
+        None,
+    ]
+
+
+def test_the_chapters_menu_opens_on_the_chapter_that_plays_and_its_rows_rise_from_there(markup):
+    out = run(markup, "chapter_current")
+    assert (out["current"], out["focus"]) == (["3"], "3")
+    # Row 3 lies whole in the list, which starts on a row's top edge (row 2's), never part way
+    # down one that the fade at its top would half hide.
+    assert out["scroll"] == 2 * 68
+    assert out["rise"] == ["0", "0", "0", "1", "2"]
+
+
+def test_the_chapters_menu_opens_with_only_the_foot_of_a_row_under_its_top_fade(markup):
+    # Row 1's top is 28 px above the list's, so the fade there dims its foot and row 2 is whole
+    # below it; row 3, the one that plays, is clear of both fades.
+    assert run(markup, "chapter_current_tall") == 68 - 28
+
+
+def test_an_open_menu_gives_a_toast_the_room_it_measures_and_else_the_toast_waits(markup):
+    out = run(markup, "toast_over_menu")
+    # The toast's foot at 73 px and a gap of 8 take 51 px off the menu's top at 30 px.
+    assert (out["room"], out["shown"]) == ("709px", "")
+    # Too little would be left of the menu: the toast is hidden until it closes.
+    assert out["tall"] == ["", "hidden"]
+
+
+def test_a_box_that_slides_in_under_a_toast_is_measured_again_where_it_comes_to_rest(markup):
+    # Off the screen while it slides, it is clear; at rest its top at 30 px is under the toast.
+    out = run(markup, "toast_then_sliding_box")
+    assert out == {"heard": ["", "709px"], "unheard": ["", "709px"]}
+
+
+def test_a_menu_that_would_open_past_the_left_of_the_window_is_moved_in(markup):
+    out = run(markup, "menu_inside")
+    assert {k: out[k] for k in ("clipped", "fits", "chooser")} == {
+        "clipped": "-22px",
+        "fits": "",
+        "chooser": "-143px",
+    }
+
+
+def test_an_open_menu_is_kept_inside_a_window_that_narrows_or_turns(markup):
+    out = run(markup, "menu_inside")
+    assert out["turned"] == {"resize": "-52px", "orientationchange": "", "chooser": "-22px"}
+
+
+def test_k_typed_into_the_language_search_neither_plays_nor_pauses(markup):
+    out = run(markup, "languages_search_k")
+    assert out["taken"] == [False, False]
+    assert out["paused"] is False
+    assert out["view"] == out["before"]
+
+
+def test_k_plays_and_pauses_and_c_opens_audio_and_subtitles_on_the_track_that_plays(markup):
+    out = run(markup, "keys_k_c")
+    assert (out["k"], out["kAgain"]) == (True, False)
+    assert out["c"] == [True, "true"]
+    assert (out["closed"], out["cAgain"]) == (False, True)
+
+
+def test_the_note_to_press_play_makes_way_for_audio_and_subtitles_and_comes_back(markup):
+    out = run(markup, "press_note_and_chooser")
+    assert out["before"] == ["Press Play to start."]
+    assert out["open"] == []
+    assert out["closed"] == ["Press Play to carry on from 0:30."]
+
+
+def test_conversions_of_one_height_say_which_of_them_each_is(markup):
+    out = run(markup, "quality_same_height")
+    assert out["names"] == [
+        "Original (1080p)",
+        "Automatic",
+        "1080p",
+        "720p High",
+        "720p Medium",
+        "720p Low",
+        "480p",
+    ]
 
 
 def test_the_intro_and_the_credits_can_be_skipped_by_button_and_by_key(markup):
@@ -3868,6 +4039,28 @@ def test_a_title_with_one_track_says_so(markup):
     assert out["note"] == ["This title has one audio track.", "This title has no subtitles."]
 
 
+@pytest.mark.parametrize(
+    ("defaults", "foot"),
+    [
+        ("needed", "From your defaults: English audio, no subtitles needed."),
+        ("off", "From your defaults: English audio, subtitles off."),
+        ("missing", "From your defaults: English audio, no French subtitles here."),
+        ("forced", "From your defaults: English audio, signs & songs only."),
+        ("noAudio", "From your defaults: English audio (no Japanese here), no subtitles needed."),
+    ],
+)
+def test_the_foot_says_what_the_defaults_gave_this_title(markup, defaults, foot):
+    assert run(markup, "tracks_foot", plays=defaults) == foot + "Change"
+
+
+def test_no_language_to_get_is_ticked_before_one_is_picked(markup):
+    out = run(markup, "languages_untouched")
+    for mode in ("audio", "subtitles"):
+        assert out[mode]["ticked"] == 0, mode
+        # The list is still one stop for the keyboard, at its first row.
+        assert out[mode]["stop"] == [out[mode]["first"]], mode
+
+
 def test_the_defaults_open_beside_the_player_so_that_it_goes_on_playing(markup):
     assert run(markup, "tracks_one")["link"] == ["Change", "_blank"]
 
@@ -3931,6 +4124,13 @@ def test_a_copy_on_its_way_moves_on_in_the_open_menu_without_taking_the_focus_or
         "bar": True,
     }
     assert out["failedOpens"] == "Portuguese audio"
+
+
+def test_a_copy_on_its_way_stays_in_one_place_among_the_audio_extras_as_answers_come(markup):
+    out = run(markup, "languages_order")
+    assert out["before"] == ["lp-pending", "player-av-loud", "lp-more"]
+    assert out["after"] == out["before"]
+    assert out["focus"] is True
 
 
 def test_a_copy_that_starts_once_its_card_is_up_shows_its_percentage(markup):

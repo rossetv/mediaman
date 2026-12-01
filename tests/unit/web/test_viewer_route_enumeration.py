@@ -128,6 +128,7 @@ _VIEWER_MAY_REACH = {
     ("GET", "/api/cast/{ticket}/subtitles/{track_id}.vtt"),
     ("OPTIONS", "/api/cast/{ticket}/subtitles/{track_id}.vtt"),
     ("GET", "/api/watch/stream/{stream_id}/preview/{n}"),
+    ("GET", "/api/watch/stream/{stream_id}/chapter/{n}.jpg"),
     ("POST", "/api/watch/dismissed/{ref}"),
     ("DELETE", "/api/watch/dismissed/{ref}"),
     ("POST", "/api/watch/watched/{kind}/{key}"),
