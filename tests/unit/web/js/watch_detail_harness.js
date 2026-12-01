@@ -4507,6 +4507,58 @@ scenarios.languagesLine = async () => {
   return said;
 };
 
+// A mark draws the title again and the show's next episode changes: its languages line keeps its
+// place, saying what it said, until the next episode's are read, so nothing under it moves.
+scenarios.languagesLineThroughAMark = async () => {
+  let seen = false;
+  const show = () => Object.assign({}, LIB_SHOW, { mark_kind: 'show', mark_key: '300', watched: false,
+    play: { label: seen ? 'Play S2 · E5' : 'Play S2 · E4', href: seen ? '/watch/play/42' : '/watch/play/41' } });
+  const p = load({ languages: true, routes: {
+    '/api/watch/title/show-300': () => Promise.resolve(show()),
+    '/api/watch/title/show-300/season/2': () => Promise.resolve({ ok: true, key: '302', watched: false, episodes: LIB_SHOW.episodes }),
+    '/api/watch/tracks/41': { audio_tracks: [{ language: 'en' }], subtitle_tracks: [] },
+    '/api/watch/tracks/42': () => new Promise(() => {}),
+  } });
+  p.ctx.MM.tracks = { create: () => ({ set() {}, openLanguages() {} }), langWords: (code) => ({ en: 'English' })[code] || code };
+  p.run();
+  p.ctx.MMWatch.marks = { paint: () => {} };
+  await openCard(p, 'show-300');
+  const look = () => { const line = p.q('.lp-langs'); return { hidden: line.hidden, words: p.text('.lp-langs-words') }; };
+  const before = look();
+  seen = true;
+  p.doc.dispatchEvent({ type: 'mm:watch-marked', detail: { ref: 'show-300', refs: ['show-300'] } });
+  await settle();
+  return { before, after: look(), play: primary(p).text };
+};
+
+// An episode's ring pressed with the pointer on its row, which the hover lifts 2px: the row drawn
+// anew is not lifted until the browser finds the pointer over it, so the lift is no move to make up
+// for. How far it is scrolled, from 300.
+scenarios.liftedRingPressed = async () => {
+  const eps = { ok: true, key: '302', watched: false,
+    episodes: [{ number: 1, key: '21', title: 'Two One', minutes: 50, state: 'none', watched: false, href: '/watch/play/21' }] };
+  const p = load({ routes: {
+    '/api/watch/title/show-300': () => Promise.resolve(Object.assign({}, LIB_SHOW, { mark_kind: 'show', mark_key: '300', watched: false, episodes: eps.episodes })),
+    '/api/watch/title/show-300/season/2': () => Promise.resolve(eps),
+  } });
+  p.run();
+  p.ctx.MMWatch.marks = { paint: () => {} };
+  await openCard(p, 'show-300');
+  const root = p.ttl();
+  let scroll = 300;
+  Object.defineProperty(root, 'scrollTop', { get: () => scroll, set: (v) => { scroll = Math.max(0, v); } });
+  const lifted = p.q('[data-ttl-act="mark-21"]').closest('.watch-eprow');
+  p.ctx.getComputedStyle = (n) => ({ getPropertyValue: () => '', display: 'block', transform: n === lifted ? 'matrix(1, 0, 0, 1, 0, -2)' : 'none' });
+  Node.prototype.getBoundingClientRect = function () {
+    const row = this.closest && this.closest('.watch-eprow');
+    return { top: 500 - scroll + (row && row === lifted ? -2 : 0), bottom: 20, left: 0, right: 20, width: 20, height: 20 };
+  };
+  p.q('[data-ttl-act="mark-21"]').focus();
+  p.doc.dispatchEvent({ type: 'mm:watch-marked', detail: { ref: 'show-300', refs: ['show-300'] } });
+  await settle();
+  return { scroll, drawnAnew: p.q('[data-ttl-act="mark-21"]').closest('.watch-eprow') !== lifted };
+};
+
 scenarios[process.argv[2]]().then((out) => {
   process.stdout.write(JSON.stringify(out));
 }).catch((err) => {

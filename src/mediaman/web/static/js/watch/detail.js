@@ -1324,6 +1324,7 @@
     line.appendChild(add);
     line.appendChild(again);
     var chooser = window.MM.tracks.create({ wraps: [], host: root, pick: pick });
+    var c = cur;
     function show(data) {
       var state = Object.assign({ key: key, title: title, series: ofShow, wholeSeason: ofShow }, data);
       chooser.set(state);
@@ -1338,6 +1339,7 @@
       if (err && err.status === 404) {
         var hadFocus = document.activeElement === again;
         line.hidden = true;
+        c.langsSaid = null;
         if (hadFocus) titleEl.focus({ preventScroll: true });
         return;
       }
@@ -1350,6 +1352,7 @@
       add.hidden = isFailed;
       again.hidden = !isFailed;
       line.hidden = false;
+      c.langsSaid = { words: words.textContent, failed: isFailed };
       if (hadFocus && !isFailed) add.focus({ preventScroll: true });
     }
     var reading = false;
@@ -1378,6 +1381,11 @@
       e.stopPropagation();
       chooser.openLanguages(add, e.detail === 0);
     });
+    // Drawn again, it says what it said until it is read anew, so nothing under it moves.
+    if (c.langsSaid) {
+      words.textContent = c.langsSaid.words;
+      shown(c.langsSaid.failed);
+    }
     read();
     return line;
   }
@@ -3982,17 +3990,28 @@
      scrolls as far as that moved, and where it cannot, room is left at the page's end, or
      above the seasons. */
   function holdStill(find, change) {
-    var from = find().getBoundingClientRect().top;
+    var from = flowTop(find());
     change();
     body.style.marginBottom = '';
     leaveRoom(0);
     var node = find();
-    var moved = node ? node.getBoundingClientRect().top - from : 0;
+    var moved = node ? flowTop(node) - from : 0;
     if (!moved) return;
     if (moved > 0) body.style.marginBottom = moved + 'px';
     var was = root.scrollTop;
     root.scrollTop += moved;
     leaveRoom(root.scrollTop - was - moved);
+  }
+
+  /* Where *node* stands but for what lifts it on a hover: a row drawn anew under the pointer is
+     lifted again only once the browser finds the pointer over it. */
+  function flowTop(node) {
+    var top = node.getBoundingClientRect().top;
+    for (var n = node; n && n.nodeType === 1 && n !== root; n = n.parentNode) {
+      var m = /^matrix(3d)?\((.*)\)$/.exec(getComputedStyle(n).transform || '');
+      if (m) top -= parseFloat(m[2].split(',')[m[1] ? 13 : 5]);
+    }
+    return top;
   }
 
   function leaveRoom(px) {
