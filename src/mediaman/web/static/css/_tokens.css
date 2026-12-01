@@ -169,6 +169,8 @@
      filter pills, badges on the accent colour). Was the #001424 literal
      scattered across buttons/tables/settings. */
   --color-on-accent: #001424;
+  --color-on-success: #00210b;
+  --color-on-warning: #2a2400;
 
   /* Third-party service brand identity — used only by the settings
      integration glyphs (.gy-*). Exempt from the single-accent rule
