@@ -3934,13 +3934,15 @@
     if (d.seasons.length > 1) {
       var nav = el('div', 'watch-seasons');
       nav.classList.add('watch-row__scroll');
-      nav.setAttribute('role', 'group');
+      nav.setAttribute('role', 'toolbar');
       nav.setAttribute('aria-label', 'Seasons');
+      nav.addEventListener('keydown', pillKeys);
       d.seasons.forEach(function (s) {
         var pill = button('watch-pill', seasonName(s));
         var on = s.number === pressed;
         pill.classList.toggle('on', on);
         pill.setAttribute('aria-pressed', on ? 'true' : 'false');
+        pill.tabIndex = on ? 0 : -1;
         pill.setAttribute('data-season', String(s.number));
         var mark = core.markOf({ mark_kind: 'season', mark_key: s.key });
         if (mark) pill.setAttribute('data-season-mark', mark);
@@ -3970,8 +3972,26 @@
     if (window.MMWatch.rows) window.MMWatch.rows.init(line.parentNode);
   }
 
-  function showPill(line, behavior) {
-    var pill = line.querySelector('[aria-pressed="true"]');
+  /* The pills are one Tab stop, the pressed one's at first; the arrows, Home and End move the focus
+     along them and the stop with it, and Enter or Space picks. */
+  function pillKeys(e) {
+    var line = e.target.closest('.watch-seasons');
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !line) return;
+    var pills = toArray(line.querySelectorAll('.watch-pill'));
+    var i = pills.indexOf(e.target);
+    var to = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1
+      : e.key === 'Home' ? 0 : e.key === 'End' ? pills.length - 1 : null;
+    if (i < 0 || to === null) return;
+    e.preventDefault();
+    var pill = pills[Math.max(0, Math.min(to, pills.length - 1))];
+    pills.forEach(function (p) { p.tabIndex = p === pill ? 0 : -1; });
+    pill.focus({ preventScroll: true });
+    showPill(line, core.reduceMotion() ? 'auto' : 'smooth', pill);
+  }
+
+  /* *pill*: the one to show, the pressed one if not given. */
+  function showPill(line, behavior, pill) {
+    pill = pill || line.querySelector('[aria-pressed="true"]');
     if (!pill) return;
     var left = pill.offsetLeft - (line.scrollLeft || 0);
     if (left >= 0 && left + pill.offsetWidth <= line.clientWidth) return;
@@ -3983,6 +4003,7 @@
       var on = Number(p.getAttribute('data-season')) === number;
       p.classList.toggle('on', on);
       p.setAttribute('aria-pressed', on ? 'true' : 'false');
+      p.tabIndex = on ? 0 : -1;
     });
   }
 

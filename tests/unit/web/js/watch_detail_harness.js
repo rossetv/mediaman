@@ -4531,6 +4531,29 @@ scenarios.languagesLineThroughAMark = async () => {
   return { before, after: look(), play: primary(p).text };
 };
 
+// The season pills of a show with four seasons, the second on show: which take a Tab stop, and where
+// the arrow keys, Home and End take the focus, with which pill shown as on.
+scenarios.seasonPillKeys = async () => {
+  const seasons = [1, 2, 3, 4].map((n) => ({ number: n, name: 'Season ' + n, episode_count: 1, in_library: true, selected: n === 2 }));
+  const p = load({ routes: { '/api/watch/title/show-300': Object.assign({}, LIB_SHOW, { seasons }) } });
+  p.run();
+  await openCard(p, 'show-300');
+  const line = p.q('.watch-seasons');
+  const pills = () => line.querySelectorAll('.watch-pill');
+  const stops = () => pills().filter((b) => b.tabIndex === 0).map((b) => b.getAttribute('data-season'));
+  const press = (k, mods) => {
+    const e = Object.assign({ key: k, target: p.doc.activeElement, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } }, mods);
+    for (let a = e.target; a; a = a.parentNode) (a.listeners && a.listeners.keydown || []).forEach((fn) => fn(e));
+    return { focus: p.doc.activeElement.getAttribute('data-season'), stops: stops(), prevented: e.defaultPrevented };
+  };
+  const out = { role: line.getAttribute('role'), label: line.getAttribute('aria-label'), opened: stops() };
+  p.q('.watch-pill[data-season="2"]').focus();
+  out.keys = ['ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'Home', 'ArrowLeft', 'End'].map((k) => [k, press(k)]);
+  out.withAlt = press('ArrowLeft', { altKey: true });
+  out.on = pills().filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.getAttribute('data-season'));
+  return out;
+};
+
 // An episode's ring pressed with the pointer on its row, which the hover lifts 2px: the row drawn
 // anew is not lifted until the browser finds the pointer over it, so the lift is no move to make up
 // for. How far it is scrolled, from 300.
