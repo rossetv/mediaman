@@ -58,8 +58,8 @@
 .setg-pg .ov-storage .chip-dot--loading { background: var(--t4); }
 
 .setg-pg .ov-scan {
-  background: linear-gradient(180deg, rgba(41,151,255,.05), rgba(41,151,255,0) 80%), var(--s1);
-  border-color: rgba(41,151,255,.14);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 5%, transparent), color-mix(in srgb, var(--accent) 0%, transparent) 80%), var(--s1);
+  border-color: color-mix(in srgb, var(--accent) 14%, transparent);
   min-height: 0;
   padding: 22px 28px 20px;
 }
@@ -239,8 +239,8 @@
 .setg-pg .lib-pill:active { background: var(--s4); color: var(--t1); transform: scale(.97); }
 @media (prefers-reduced-motion: reduce) { .setg-pg .lib-pill:active { transform: none; } }
 .setg-pg .lib-pill.on {
-  background: rgba(41,151,255,.12); color: var(--accent-text);
-  border-color: rgba(41,151,255,.4);
+  background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent-text);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
   background-image: var(--g-chip-floor); background-repeat: no-repeat;
 }
 @media (forced-colors: active) {
@@ -380,8 +380,8 @@
 }
 .setg-pg .recipient-item:hover { background: var(--s3); }
 .setg-pg .recipient-item:active { background: var(--s4); }
-.setg-pg .recipient-item:has(input:checked) { background: rgba(0,113,227,.08); }
-.setg-pg .recipient-item:has(input:checked):hover { background: rgba(0,113,227,.14); }
+.setg-pg .recipient-item:has(input:checked) { background: color-mix(in srgb, var(--accent-cta) 8%, transparent); }
+.setg-pg .recipient-item:has(input:checked):hover { background: color-mix(in srgb, var(--accent-cta) 14%, transparent); }
 .setg-pg .recipient-item label {
   cursor: pointer; flex: 1; color: var(--t1);
   font-family: var(--font-text);
