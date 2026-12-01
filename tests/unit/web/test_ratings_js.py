@@ -143,7 +143,7 @@ def test_the_words_under_the_thumbs_are_at_least_three_quarters_white() -> None:
 
 def test_a_thumb_answers_a_hover_only_where_a_pointer_hovers() -> None:
     hovered = [media for media, head, _ in _rules() if ":hover" in head]
-    assert {m for m in hovered if "hover: hover" not in m} == {"(forced-colors: active) "}
+    assert {m for m in hovered if "hover: hover" not in m} == set()
 
 
 def test_reduced_motion_leaves_the_thumbs_only_colour_and_fill() -> None:
