@@ -39,14 +39,19 @@ def test_a_new_screen_opened_while_the_tip_is_new_leaves_it_up_and_one_after_put
     assert out["errors"] == []
 
 
-def test_the_tip_comes_at_each_cold_open_where_the_pointer_is_used_even_after_the_arrows() -> None:
-    # Put away by a toast before it is read, read through, then after an arrow key: the TV may
-    # have said nothing that worked, and the pointer is still used.
-    assert _run("tipColdOpens") == {"seen": [1, 0, 1, 1, 1]}
+def test_the_tip_comes_back_at_a_cold_open_only_until_it_has_been_read() -> None:
+    # Put away by a toast before it is read, it comes at the next open; once read through, no
+    # session after it shows it, nor does an arrow key bring it.
+    assert _run("tipColdOpens") == {"seen": [1, 0, 1, 0, 0]}
 
 
-def test_a_wheel_turn_brings_the_tip_once_a_session_and_an_arrow_key_never_does() -> None:
-    assert _run("tipWheel") == {"seen": [0, 1, 0], "errors": []}
+def test_a_wheel_turn_brings_the_tip_once_on_a_tv_and_an_arrow_key_never_does() -> None:
+    # An arrow, a wheel turn, the tip put away; then a second session's wheel turn.
+    assert _run("tipWheel") == {"seen": [0, 1, 0, 0], "errors": []}
+
+
+def test_a_tv_that_put_the_old_tip_away_shows_the_corrected_one_once_more() -> None:
+    assert _run("tipWheel", "old") == {"seen": [0, 1, 0, 0], "errors": []}
 
 
 def test_a_pointer_resting_at_a_screens_foot_keeps_scrolling_it_until_it_hides() -> None:

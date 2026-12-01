@@ -85,7 +85,7 @@ scenarios.tipColdOpens = async () => {
   t.win.TV.toast('Added to your list');
   await t.step(300);
   seen.push(tips(t));
-  // Read through to its end, it still comes at each cold open while the TV is in pointer mode.
+  // Read through to its end, it comes no more: not at the next open, nor after an arrow key.
   t = await opened({ kept: t.store });
   t.hover(t.appDoc.body, 10, 500);
   t.hover(t.appDoc.body, 40, 500);
@@ -95,7 +95,6 @@ scenarios.tipColdOpens = async () => {
   t.hover(t.appDoc.body, 10, 500);
   t.hover(t.appDoc.body, 40, 500);
   seen.push(tips(t));
-  // Nor does the arrow key put an end to it.
   t.key(RIGHT);
   await t.step(300);
   t = await opened({ kept: t.store });
@@ -106,9 +105,10 @@ scenarios.tipColdOpens = async () => {
 };
 
 // A turn of the wheel, as a TV in link mode sends its arrows, brings the tip as a pointer's move
-// does: once a session. An arrow key never brings it.
-scenarios.tipWheel = async () => {
-  const t = await opened();
+// does, once on a TV: put away, a later session's wheel turn leaves it away. An arrow key never
+// brings it. `old`: the TV had the earlier tip, and the arrows after it, kept as done.
+scenarios.tipWheel = async (old) => {
+  let t = await opened({ kept: old ? { 'mm-tv-arrows': '1' } : null });
   const seen = [];
   t.key(RIGHT);
   await t.step(300);
@@ -116,8 +116,13 @@ scenarios.tipWheel = async () => {
   t.wheelApp(0, { deltaX: 120 });
   await t.step(50);
   seen.push(tips(t));
-  t.appDoc.querySelector('.tvx-tip-x').click();
+  const ok = t.appDoc.querySelector('.tvx-tip-x');
+  if (ok) ok.click();
   await t.step(300);
+  t.wheelApp(120);
+  await t.step(50);
+  seen.push(tips(t));
+  t = await opened({ kept: t.store });
   t.wheelApp(120);
   await t.step(50);
   seen.push(tips(t));
