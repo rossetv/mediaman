@@ -348,7 +348,9 @@ class ScanEngine:
                 )
                 self._conn.commit()
                 continue
-            summary["removed"] += self._remove_orphaned_items(seen_lib_keys, lib_set)
+            summary["removed"] += remove_orphans(
+                self._conn, seen_lib_keys, lib_set, listed_since=self._started_at
+            )
             self._conn.commit()
         summary["removed"] += self._remove_items_of_gone_libraries()
         repository.restore_progress(self._conn)
@@ -533,7 +535,9 @@ class ScanEngine:
                     lib_id,
                 )
                 continue
-            summary["removed"] += self._remove_orphaned_items(seen, lib_set)
+            summary["removed"] += remove_orphans(
+                self._conn, seen, lib_set, listed_since=self._started_at
+            )
         summary["removed"] += self._remove_items_of_gone_libraries()
         repository.restore_progress(self._conn)
         self._conn.commit()
@@ -694,7 +698,9 @@ class ScanEngine:
             listed = self._listed_keys.intersection(
                 repository.fetch_ids_in_libraries(self._conn, [lib_id])
             )
-            removed += self._remove_orphaned_items(listed, {lib_id}, confirmed=True)
+            removed += remove_orphans(
+                self._conn, listed, {lib_id}, listed_since=self._started_at, confirmed=True
+            )
         return removed
 
     def _read_gone_since(self) -> dict[int, str]:
@@ -723,24 +729,3 @@ class ScanEngine:
         """
         began, earlier = _parse_iso_utc(self._started_at), _parse_iso_utc(moment)
         return began is not None and earlier is not None and began - earlier >= delay
-
-    def _remove_orphaned_items(
-        self,
-        seen_keys: set[str],
-        scanned_libs: set[int],
-        *,
-        confirmed: bool = False,
-    ) -> int:
-        """Remove ``media_items`` whose ``plex_rating_key`` is gone from Plex.
-
-        Delegates to phases.delete.remove_orphans which owns the
-        fail-closed safeguard logic. Only considers items belonging
-        to libraries that were successfully scanned.
-        """
-        return remove_orphans(
-            self._conn,
-            seen_keys,
-            scanned_libs,
-            listed_since=self._started_at,
-            confirmed=confirmed,
-        )
