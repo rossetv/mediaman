@@ -2,6 +2,8 @@
 :root { --nav-h: calc(72px + env(safe-area-inset-top, 0px)); }
 @media (max-width: 699.98px) { :root { --nav-h: calc(64px + env(safe-area-inset-top, 0px)); } }
 
+/* The islands' fill: a colour, so that it can move from glass to solid as one (under a sheet). */
+@property --isle { syntax: "<color>"; inherits: true; initial-value: transparent; }
 /* The bar draws no row of its own: islands of glass float over the top of the page, a picture
    runs up under them, and what scrolls passes between them. */
 .nav-glass {
@@ -91,6 +93,8 @@
   transition: box-shadow var(--dur-slow) var(--ease-out);
 }
 .nav-glass:not(.is-scrolled) .brand::before { box-shadow: var(--g-inset); }
+/* Where the browser put the page back, until the person moves it (nav.js): no fade in or out. */
+.nav-glass.is-still .brand::before { transition: none; }
 /* The name's blue is lifted on its glass: the brand's own blue is under 3:1 there over a white page. */
 .nav-glass .brand .wm-man { stroke: var(--g-accent-text); }
 /* Inside the island, on its glass, as the profile button's is: outside it the ring lies on the page. */
@@ -614,18 +618,24 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
 }
 .profile-item > .ico { font-size: 15px; flex-shrink: 0; }
 #profile-ready > .ico { color: var(--success); }
-.profile-item:hover,
 .profile-item:active,
 .profile-item:focus-visible { color: var(--t1); background: var(--s3); }
+@media (hover: hover) {
+  .profile-item:hover { color: var(--t1); background: var(--s3); }
+}
 .profile-item:focus-visible { outline-offset: -2px; border-radius: var(--r-sm); }
 .profile-item[aria-current] { color: var(--t1); background: var(--s4); }
 .profile-item--danger,
-.profile-item--danger:hover,
 .profile-item--danger:active,
 .profile-item--danger:focus-visible { color: var(--danger-text); }
-.profile-item--danger:hover,
+@media (hover: hover) {
+  .profile-item--danger:hover { color: var(--danger-text); }
+}
 .profile-item--danger:active,
 .profile-item--danger:focus-visible { background: var(--rgba-danger-bg); }
+@media (hover: hover) {
+  .profile-item--danger:hover { background: var(--rgba-danger-bg); }
+}
 
 /* Phones: a bottom sheet over a dimmed page. */
 @media (max-width: 699.98px) {
@@ -767,17 +777,19 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   .dl-pop__act:active { transform: none; }
   .dl-pop__act.is-armed { animation: none; }
   .nav-glass .brand { transition: none; }
-  .nav-back:hover > .ico { transform: none; }
   /* The pill still lights, but nothing grows. */
   .profile-btn::before,
   .space-meter::before,
-  .profile-btn:hover .profile-ava,
-  .profile-btn:focus-visible .profile-ava,
-  .profile-btn:hover:not([aria-expanded="true"]) > .ico { transform: none; }
+  .profile-btn:focus-visible .profile-ava { transform: none; }
   .profile-menu,
   .profile-panel,
   .dl-pop__panel { transform: none; }
   .avatar--pic img.is-new { animation: none; }
+}
+@media (hover: hover) and (prefers-reduced-motion: reduce) {
+  .nav-back:hover > .ico,
+  .profile-btn:hover .profile-ava,
+  .profile-btn:hover:not([aria-expanded="true"]) > .ico { transform: none; }
 }
 
 /* Forced colours drop the backgrounds that mark the current page. */
@@ -833,10 +845,14 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   background: var(--t1);
   transition: background var(--dur-fast) var(--ease-out);
 }
-.ui-toast--ready .ui-toast__action:hover,
 .ui-toast--ready .ui-toast__action:active { background: none; color: #000; }
-.ui-toast--ready .ui-toast__action:hover::before,
+@media (hover: hover) {
+  .ui-toast--ready .ui-toast__action:hover { background: none; color: #000; }
+}
 .ui-toast--ready .ui-toast__action:active::before { background: color-mix(in srgb, var(--t1) 82%, transparent); }
+@media (hover: hover) {
+  .ui-toast--ready .ui-toast__action:hover::before { background: color-mix(in srgb, var(--t1) 82%, transparent); }
+}
 .ui-toast--ready .ui-toast__action > .ico { font-size: 10px; }
 .ui-toast__close {
   flex: none;
@@ -850,8 +866,10 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   color: var(--t2);
   transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
-.ui-toast__close:hover,
 .ui-toast__close:active { background: var(--s4); color: var(--t1); }
+@media (hover: hover) {
+  .ui-toast__close:hover { background: var(--s4); color: var(--t1); }
+}
 @media (pointer: coarse), (max-width: 600px) {
   .ui-toast__close { width: 44px; height: 44px; margin-block: -12px; }
   .ui-toast--ready .ui-toast__action { min-height: 44px; margin-block: -12px; }
@@ -863,21 +881,22 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   /* Once the page moves, what scrolls passes close under the islands' words: the whole bar takes
      the glass, so nothing reads through between or behind them; at the top it is clear again. It
      is drawn by a layer of its own, as the bar itself holds what is fixed in it. It takes the
-     islands' glass tokens, so it turns solid where they do. */
+     islands' glass tokens, so it turns solid where they do, and their blur, calmed with theirs. */
   .nav-glass::before {
     content: "";
     position: absolute;
     z-index: -1;
     inset: 0;
-    background: var(--g-regular);
-    -webkit-backdrop-filter: var(--g-filter);
-    backdrop-filter: var(--g-filter);
+    background: var(--isle);
+    -webkit-backdrop-filter: var(--isle-blur);
+    backdrop-filter: var(--isle-blur);
     border-bottom: 1px solid var(--g-edge);
     opacity: 0;
     pointer-events: none;
     transition: opacity var(--dur) var(--ease-out);
   }
   .nav-glass.is-scrolled::before { opacity: 1; }
+  .nav-glass.is-still::before { transition: none; }
   /* Its field does not grow here, so its fill alone moves. */
   .nav-glass.wbar .watch-search::before { transition: background-color var(--dur-slow) var(--ease-out); }
   .nav-glass .brand { font-size: 20px; }
@@ -905,6 +924,12 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
 }
 @media (prefers-reduced-motion: reduce) and (max-width: 699.98px), (prefers-reduced-motion: reduce) and (max-height: 500px) and (pointer: coarse) {
   html.has-ttl :is(.nav-glass[inert], [inert] .nav-glass) { animation: isle-calm var(--dur) step-end forwards !important; }
+}
+/* The downloads sheet and the profile menu, over a plain dim (nav.js): the page would read through
+   the bar's glass with no blur, so it turns solid as the dim fades in, and only then drops its blur. */
+@media (max-width: 699.98px) {
+  .nav-glass { transition: --isle var(--dur) var(--ease-out); }
+  html.has-nav-sheet .nav-glass { --isle: var(--g-solid); animation: isle-calm var(--dur) step-end forwards; }
 }
 /* A phone zoomed in: the profile button, the only way to the other pages, keeps its place. The
    logo goes first, then the word beside the way back (still read out), then the meter. */

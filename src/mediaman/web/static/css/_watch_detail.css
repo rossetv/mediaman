@@ -564,6 +564,12 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
    wrapped, starts in line with the words. */
 .lp-langs.is-failed > .lp-langs-words { color: var(--t3); }
 .lp-langs-again { margin: -12px -4px; }
+/* Their 44px boxes reach 12px into the lines around them, so the ring is drawn round the words
+   alone and, wrapped, keeps clear of the line above. */
+.ttl__credit.lp-langs { row-gap: 10px; }
+.lp-langs-add, .lp-langs-again { position: relative; }
+.lp-langs-add:focus-visible, .lp-langs-again:focus-visible { outline: none; }
+.lp-langs-add:focus-visible::after, .lp-langs-again:focus-visible::after { content: ""; position: absolute; inset: 6px -2px; border: 2px solid var(--g-focus); border-radius: var(--r-xs); pointer-events: none; }
 .ttl__sec-title { font-size: 19px; font-weight: 600; margin-bottom: 14px; }
 .ttl__sec-title:focus { outline: none; }
 .ttl__sec-skel { width: 80px; height: 18px; margin-bottom: 16px; }
@@ -1145,9 +1151,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .season-pick__out > .fade-in,
   .ttl__under > .fade-in { animation-delay: 0s; }
   .ttl .watch-eprow,
-  .ttl .watch-eprow:hover,
   .ttl .watch-eprow:has(> .watch-ep:active),
-  .ttl .watch-eprow:hover .watch-ep__thumb > img,
   .ttl .watch-ep__play { transform: none; }
   .ttl__season.is-arriving > *,
   .ttl__season.is-arriving .watch-eprow { animation: none !important; }
@@ -1156,4 +1160,8 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   /* A mark changes state, and nothing draws, pops or slides. */
   .mk,
   .mk * { transition: none !important; animation: none !important; }
+}
+@media (hover: hover) and (prefers-reduced-motion: reduce) {
+  .ttl .watch-eprow:hover,
+  .ttl .watch-eprow:hover .watch-ep__thumb > img { transform: none; }
 }

@@ -135,8 +135,8 @@ def test_then_it_goes_to_the_front_of_recently_added(out) -> None:
 
 def test_its_card_in_recently_added_asks_for_the_poster_at_card_size_for_the_screen(out) -> None:
     assert out["readyLands"]["picture"] == [
-        "/api/poster/1?w=360",
-        "/api/poster/1?w=360 1x, /api/poster/1?w=480 2x",
+        "/api/poster/1?w=200",
+        "/api/poster/1?w=200 1x, /api/poster/1?w=480 2x",
     ]
 
 

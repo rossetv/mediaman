@@ -28,6 +28,7 @@
   var STEP_MS = 10000; // a step back this late was never made: a Back after it is the person's
   var SKELETONS = 6;
   var SIDE_WAIT_MS = 300; // the longest the first results wait to know whether suggestions stand by them
+  var LIB_WAIT_MS = 1000; // the longest they wait for the library, which heads them
   var NARROW = '(max-width: 899.98px)'; // the suggestions are a strip over the results, without titles: _watch_search.css
   // The categories the sheet opens on; the rest stand below what else it offers.
   var FIRST = ['action', 'comedy', 'thriller', 'science-fiction', 'drama', 'horror', 'family', 'crime', 'romance', 'fantasy', 'animation', 'documentary'];
@@ -330,9 +331,8 @@
      each key that stays; one redrawn with *keepFocus* keeps the focus it had. What stays glides from where it is on the screen this
      instant, even mid-flight; what is new rises; what is gone fades. A change of
      *sig* redraws a node where it stands. *first* changes the page around them,
-     once it is known where they are. *step* is how far apart, in ms, the new ones rise. With
-     *still*, what stays is drawn where it now stands and what is gone goes at once. */
-  function glide(root, list, first, step, still) {
+     once it is known where they are. *step* is how far apart, in ms, the new ones rise. */
+  function glide(root, list, first, step) {
     var g = glides.get(root);
     if (!g) {
       g = { nodes: new Map(), ghosts: el('div', 'results-ghosts') };
@@ -351,7 +351,7 @@
 
     if (go) {
       g.nodes.forEach(function (held) {
-        held.rect = still ? null : held.node.getBoundingClientRect();
+        held.rect = held.node.getBoundingClientRect();
         held.opacity = held.rising && held.rising.playState === 'running'
           ? parseFloat(getComputedStyle(held.node).opacity) : 1;
       });
@@ -1825,8 +1825,7 @@
 
     /* The suggestions for *q*, and *rows* in the grid, which moves with them.
        Their column goes only once it is known to stay empty. */
-    /* *still*: what is there does not glide to its new place. */
-    function draw(q, c, rows, settled, still) {
+    function draw(q, c, rows, settled) {
       live.rows = rows;
       offerAsk(q);
       rows = withDownloads(q, rows);
@@ -1842,7 +1841,7 @@
         // While the person types they are not read out.
         if (c && !settled && !status.textContent) status.textContent = suggestionCount();
         pick(at ? stops().filter(function (n) { return n.id === at; })[0] || null : null);
-      }, undefined, still);
+      });
       foldHeads();
     }
 
@@ -2177,11 +2176,18 @@
           return;
         }
       }
-      // Whether suggestions take a place of their own is known once every answer is in: the
-      // first results of a page opened on a search wait for that, a moment at most, so as not
-      // to move once they are there. A typed search shows its skeleton at once.
-      if (c.opened && !settled && !c.waited && !(live && live.kind === 'results') && !suggestionsShow(suggestionsFor(c.q, c))) {
-        if (!c.waiting) c.waiting = setTimeout(function () { c.waited = true; paint(c); }, SIDE_WAIT_MS);
+      // The first results of a page opened on a search wait for the library, which heads them, so
+      // TMDB's heading is never drawn below a skeleton that then goes; and, a moment at most, to know
+      // whether suggestions take a place of their own, so as not to move once they are there. A
+      // typed search shows its skeleton at once.
+      var libLate = lib.state === 'loading' && !lib.items;
+      if (c.opened && !c.waited && !(live && live.kind === 'results') && (libLate || (!settled && !suggestionsShow(suggestionsFor(c.q, c))))) {
+        var ms = libLate ? LIB_WAIT_MS : SIDE_WAIT_MS;
+        if (c.waitMs !== ms) {
+          clearTimeout(c.waiting);
+          c.waitMs = ms;
+          c.waiting = setTimeout(function () { c.waited = true; paint(c); }, ms);
+        }
         return;
       }
       clearTimeout(c.waiting);
@@ -2231,11 +2237,8 @@
         rows.push(plain('hint', function () { return hint(data); }));
       }
       live.grid.removeAttribute('aria-busy');
-      // On a page the address opened, the library's first answer is the first the person sees of
-      // the results: it lands in place, not with what was under its skeleton sliding up.
-      var first = c.opened && !live.drawn;
       live.drawn = lib.state !== 'loading';
-      draw(c.q, c, rows, settled, first && live.drawn);
+      draw(c.q, c, rows, settled);
       afterLib(c);
       refocus(c, 'lib', lib);
       refocus(c, 'tmdb', tmdb);

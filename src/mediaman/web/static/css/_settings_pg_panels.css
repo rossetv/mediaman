@@ -99,12 +99,14 @@
   color: var(--t1); text-decoration: none;
   transition: background var(--dur-fast) var(--ease-out), transform var(--dur) var(--ease-out);
 }
-.setg-pg .ov-svc:hover { background: var(--rgba-overlay-xs); }
+@media (hover: hover) {
+  .setg-pg .ov-svc:hover { background: var(--rgba-overlay-xs); }
+}
 /* The same gentle lift as the other tiles that open something. */
 @media (hover: hover) {
   .setg-pg .ov-svc:hover { transform: translateY(-1px); }
 }
-@media (prefers-reduced-motion: reduce) {
+@media (hover: hover) and (prefers-reduced-motion: reduce) {
   .setg-pg .ov-svc:hover { transform: none; }
 }
 .setg-pg .ov-svc:active { background: var(--rgba-overlay-sm); }
@@ -150,7 +152,10 @@
   padding: 10px var(--intg-gutter);
   cursor: pointer;
 }
-.setg-pg .intg-card-hd:hover, .setg-pg .intg-card:not(.is-collapsed) > .intg-card-hd { background: var(--s2); }
+.setg-pg .intg-card:not(.is-collapsed) > .intg-card-hd { background: var(--s2); }
+@media (hover: hover) {
+  .setg-pg .intg-card-hd:hover { background: var(--s2); }
+}
 /* The title is the fold's button; its ring goes round the whole header, which a click also folds. */
 .setg-pg .intg-fold { text-align: inherit; letter-spacing: inherit; }
 .setg-pg .intg-fold:focus-visible { outline: 0; }
@@ -235,7 +240,9 @@
   transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out),
               border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
-.setg-pg .lib-pill:hover { background: var(--s3); color: var(--t1); }
+@media (hover: hover) {
+  .setg-pg .lib-pill:hover { background: var(--s3); color: var(--t1); }
+}
 .setg-pg .lib-pill:active { background: var(--s4); color: var(--t1); transform: scale(.97); }
 @media (prefers-reduced-motion: reduce) { .setg-pg .lib-pill:active { transform: none; } }
 .setg-pg .lib-pill.on {
@@ -332,7 +339,9 @@
   border-radius: var(--r-sm);
   transition: background var(--dur-fast) var(--ease-out);
 }
-.setg-pg .sub-row:hover { background: var(--s3); }
+@media (hover: hover) {
+  .setg-pg .sub-row:hover { background: var(--s3); }
+}
 .setg-pg .sub-row .av {
   width: 30px; height: 30px; border-radius: 50%;
   display: grid; place-items: center;
@@ -354,7 +363,9 @@
   border-radius: var(--r-pill); background: transparent;
   flex-shrink: 0;
 }
-.setg-pg .sub-row .link-danger:hover { background: var(--rgba-danger-bg-soft); }
+@media (hover: hover) {
+  .setg-pg .sub-row .link-danger:hover { background: var(--rgba-danger-bg-soft); }
+}
 .setg-pg .sub-add { display: flex; gap: 10px; margin-top: 14px; }
 .setg-pg .sub-add .inp { flex: 1; }
 
@@ -378,10 +389,14 @@
   background: transparent;
   transition: background var(--dur-fast) var(--ease-out);
 }
-.setg-pg .recipient-item:hover { background: var(--s3); }
+@media (hover: hover) {
+  .setg-pg .recipient-item:hover { background: var(--s3); }
+}
 .setg-pg .recipient-item:active { background: var(--s4); }
 .setg-pg .recipient-item:has(input:checked) { background: color-mix(in srgb, var(--accent-cta) 8%, transparent); }
-.setg-pg .recipient-item:has(input:checked):hover { background: color-mix(in srgb, var(--accent-cta) 14%, transparent); }
+@media (hover: hover) {
+  .setg-pg .recipient-item:has(input:checked):hover { background: color-mix(in srgb, var(--accent-cta) 14%, transparent); }
+}
 .setg-pg .recipient-item label {
   cursor: pointer; flex: 1; color: var(--t1);
   font-family: var(--font-text);
@@ -449,10 +464,14 @@
 .setg-pg button.usr-role.is-admin { background: var(--rgba-accent-chip); color: var(--accent-text); }
 .setg-pg button.usr-role { padding-right: 9px; cursor: pointer; }
 .setg-pg button.usr-role .ico { font-size: 9px; opacity: .7; }
-.setg-pg button.usr-role:hover,
 .setg-pg button.usr-role[aria-expanded="true"] { background: var(--rgba-overlay-lg); }
-.setg-pg button.usr-role.is-admin:hover,
+@media (hover: hover) {
+  .setg-pg button.usr-role:hover { background: var(--rgba-overlay-lg); }
+}
 .setg-pg button.usr-role.is-admin[aria-expanded="true"] { background: var(--rgba-accent-bg-hover); }
+@media (hover: hover) {
+  .setg-pg button.usr-role.is-admin:hover { background: var(--rgba-accent-bg-hover); }
+}
 .setg-pg button.usr-role::after { content: ""; position: absolute; inset: -4px -2px; }
 @media (forced-colors: active) {
   .setg-pg button.usr-role { border: 1px solid CanvasText; }
@@ -468,8 +487,10 @@
 }
 .setg-pg .usr-more-btn::after { content: ""; position: absolute; inset: -6px; }
 .setg-pg .usr-more-btn .ico { font-size: 15px; }
-.setg-pg .usr-more-btn:hover,
 .setg-pg .usr-more-btn[aria-expanded="true"] { background: var(--s3); color: var(--t1); }
+@media (hover: hover) {
+  .setg-pg .usr-more-btn:hover { background: var(--s3); color: var(--t1); }
+}
 @media (forced-colors: active) {
   .setg-pg .usr-more-btn { border: 1px solid ButtonText; }
 }
@@ -496,12 +517,16 @@
   transition: background-color var(--dur-fast) var(--ease-out);
 }
 .setg-pg .usr-menu-item .ico { flex: none; width: 15px; font-size: 13px; color: var(--t3); }
-.setg-pg .usr-menu-item:hover,
 .setg-pg .usr-menu-item:focus-visible { background: var(--s3); outline: none; }
+@media (hover: hover) {
+  .setg-pg .usr-menu-item:hover { background: var(--s3); outline: none; }
+}
 .setg-pg .usr-menu-item.is-danger,
 .setg-pg .usr-menu-item.is-danger .ico { color: var(--danger-text); }
-.setg-pg .usr-menu-item.is-danger:hover,
 .setg-pg .usr-menu-item.is-danger:focus-visible { background: var(--rgba-danger-bg-soft); }
+@media (hover: hover) {
+  .setg-pg .usr-menu-item.is-danger:hover { background: var(--rgba-danger-bg-soft); }
+}
 .setg-pg .usr-menu-sep { height: 1px; margin: 4px 8px; background: var(--hair); }
 .setg-pg .usr-menu-item[aria-checked] .ico { color: var(--accent-text); }
 .setg-pg .usr-menu-item[aria-checked="false"] .ico { visibility: hidden; }
@@ -538,7 +563,9 @@
   font: inherit; font-weight: 600; color: var(--accent-text);
   background: none; border-radius: var(--r-xxs);
 }
-.setg-pg .setg-retry:hover { text-decoration: underline; }
+@media (hover: hover) {
+  .setg-pg .setg-retry:hover { text-decoration: underline; }
+}
 .setg-pg .setg-retry[aria-disabled="true"] { color: var(--t3); cursor: progress; text-decoration: none; }
 .setg-pg .setg-retry::after { content: ""; position: absolute; inset: -6px -8px; }
 @media (max-width: 699.98px), (pointer: coarse) {
@@ -587,7 +614,9 @@
   background: transparent; padding: 0 12px; border-radius: var(--r-pill);
   transition: background var(--dur-fast) var(--ease-out);
 }
-.setg-pg .link-danger:hover { background: var(--rgba-danger-bg-soft); }
+@media (hover: hover) {
+  .setg-pg .link-danger:hover { background: var(--rgba-danger-bg-soft); }
+}
 /* In forced colours a button with no border reads as plain text. */
 @media (forced-colors: active) {
   .setg-pg .link-danger { border: 1px solid ButtonText; }
@@ -752,7 +781,9 @@
   display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 50%;
   background: transparent; color: var(--t3); cursor: pointer;
 }
-.setg-pg .tv-ppl__x:hover { background: var(--s4); color: var(--t1); }
+@media (hover: hover) {
+  .setg-pg .tv-ppl__x:hover { background: var(--s4); color: var(--t1); }
+}
 .setg-pg .tv-ppl__x .ico { width: 12px; height: 12px; }
 @media (pointer: coarse) {
   .setg-pg .tv-ppl__x { width: 44px; height: 44px; margin: -10px -10px -10px -8px; }

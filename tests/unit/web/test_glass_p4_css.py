@@ -356,6 +356,11 @@ def test_on_a_phone_the_bar_s_islands_take_no_blur_under_a_title_s_sheet_in_plac
     assert calm == {
         (PHONES,): (_HELD, "isle-calm calc(var(--dur-slow) * .3) step-end forwards"),
         reduced: (_HELD, "isle-calm var(--dur) step-end forwards !important"),
+        # The bar's own sheets, over a plain dim, once it has faded in.
+        ("(max-width: 699.98px)",): (
+            "html.has-nav-sheet .nav-glass",
+            "isle-calm var(--dur) step-end forwards",
+        ),
     }
     assert re.search(
         r"@keyframes isle-calm\s*\{\s*to\s*\{\s*--isle-blur:\s*none;", text("_nav.css")

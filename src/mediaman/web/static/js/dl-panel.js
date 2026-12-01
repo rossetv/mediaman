@@ -92,6 +92,7 @@
   /* The download as a row: [group, the line under its name, a second line, its share or "", whether it is looked for]. */
   function sayOf(item) {
     var state = item.state;
+    if (state === 'ready' && item.playable === false) return ['importing', item.line || 'In your library soon', ''];
     if (state === 'ready') return ['ready', item.line || 'Ready to watch', ''];
     if (state === 'needs_attention' && searchingSoon(item)) return ['attention', 'Searching again soon', admin ? item.attention || '' : '', '', true];
     if (state === 'needs_attention') {
@@ -129,7 +130,7 @@
     var art = el('span', 'dl-pop__poster');
     var url = safe(smallOf(item));
     art.setAttribute('data-tint', String(hue(item.title || '')));
-    if (item.media_type === 'series' || item.media_type === 'tv' || item.kind === 'tv' || typeof item.season === 'number') art.setAttribute('data-tv', '');
+    if (item.media_type === 'series' || item.media_type === 'tv' || item.kind === 'tv' || item.kind === 'show' || typeof item.season === 'number') art.setAttribute('data-tv', '');
     if (!url) {
       art.setAttribute('data-noart', '');
       return art;
@@ -325,7 +326,7 @@
         return {
           key: i.key, title: i.title, state: i.state, progress: i.percent, minutes_left: i.minutes_left,
           poster_url: i.poster_url, small_poster_url: i.small_poster_url, title_ref: i.ref, mine: i.mine, line: i.line,
-          fixing: i.fixing, attention: i.attention, attention_hint: i.attention_hint, href: i.href, playable: i.playable
+          kind: i.kind, fixing: i.fixing, attention: i.attention, attention_hint: i.attention_hint, href: i.href, playable: i.playable
         };
       })
     };

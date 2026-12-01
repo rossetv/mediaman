@@ -406,5 +406,7 @@ def test_a_service_tile_on_the_overview_lifts_under_the_pointer_but_not_with_red
     lift = style(".setg-pg .ov-svc:hover", PANELS, "(hover: hover)")["transform"]
     assert lift.startswith("translateY(-")
     assert "transform" in style(".setg-pg .ov-svc", PANELS)["transition"]
-    still = style(".setg-pg .ov-svc:hover", PANELS, "(prefers-reduced-motion: reduce)")
+    still = style(
+        ".setg-pg .ov-svc:hover", PANELS, "(hover: hover) and (prefers-reduced-motion: reduce)"
+    )
     assert still["transform"] == "none"

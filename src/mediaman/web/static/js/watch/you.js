@@ -396,6 +396,9 @@
   }
   // Up and the title of a Settings section depend on the width.
   if (wideMq.addEventListener) wideMq.addEventListener('change', function () { if (openNow && path) drawBar(path); });
+  // Open on a phone, the pane is a sheet over the whole screen: the bar under it takes no blur (_nav.css).
+  function navSheet() { document.documentElement.classList.toggle('has-nav-sheet', openNow && phone.matches); }
+  if (phone.addEventListener) phone.addEventListener('change', navSheet);
 
   /* A step leaves the focus on what was pressed if it is still there; else, on the way back, on
      what led here; else on the title. */
@@ -540,6 +543,7 @@
     void panel.offsetWidth;
     root.classList.add('is-open');
     letPageGo = window.MM.dom.holdPage();
+    navSheet();
     window.MM.inertPage.hold(root, function () {
       return ['watch-browse', 'watch-results', 'watch-all'].map(function (id) { return document.getElementById(id); }).filter(Boolean);
     });
@@ -588,6 +592,7 @@
     path = null;
     root.classList.remove('is-open', 'is-loading');
     document.documentElement.classList.remove('has-you-form');
+    navSheet();
     window.MM.inertPage.release(root);
     if (letPageGo) letPageGo();
     letPageGo = null;
