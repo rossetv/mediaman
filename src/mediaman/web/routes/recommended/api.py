@@ -68,21 +68,13 @@ _SHARE_TOKEN_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, max_per_d
 _SHARE_TOKEN_TTL_DAYS = 14
 
 
-def reset_download_action_limiter() -> None:
-    _DOWNLOAD_ACTION_LIMITER.reset()
-
-
-def reset_share_token_limiter() -> None:
-    _SHARE_TOKEN_LIMITER.reset()
-
-
 _RECOMMENDED_LIMIT_DEFAULT = 50
 _RECOMMENDED_LIMIT_MAX = 200
 
 
 @router.get("/api/recommended")
 def api_recommended(
-    admin: str = Depends(get_current_user),
+    username: str = Depends(get_current_user),
     limit: int = Query(default=_RECOMMENDED_LIMIT_DEFAULT, ge=1, le=_RECOMMENDED_LIMIT_MAX),
     offset: int = Query(default=0, ge=0, le=10_000),
 ) -> JSONResponse:
@@ -346,16 +338,16 @@ def api_download_recommendation(
     recommendation_id: _RowId,
     request: Request,
     body: SeasonPicks | None = None,
-    admin: str = Depends(get_current_user),
+    username: str = Depends(get_current_user),
 ) -> JSONResponse:
-    if not _DOWNLOAD_ACTION_LIMITER.check(admin):
-        return respond_failure(refusal(_DOWNLOAD_ACTION_LIMITER, admin), status=429)
+    if not _DOWNLOAD_ACTION_LIMITER.check(username):
+        return respond_failure(refusal(_DOWNLOAD_ACTION_LIMITER, username), status=429)
     conn = get_db()
     row = fetch_suggestion_by_id(conn, recommendation_id)
     return _download(
         conn,
         request,
-        admin,
+        username,
         row,
         lambda: mark_downloaded(conn, recommendation_id, now_iso()),
         body or SeasonPicks(),

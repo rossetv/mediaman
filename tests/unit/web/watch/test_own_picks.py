@@ -49,8 +49,6 @@ def arr(monkeypatch):
 @pytest.fixture(autouse=True)
 def _world(monkeypatch, arr):
     catalog.invalidate()
-    recommended_api_module.reset_download_action_limiter()
-    recommended_api_module.reset_share_token_limiter()
     monkeypatch.setattr(_library, "_tvdb", {})
     monkeypatch.setattr(_library, "_held", {})
     monkeypatch.setattr(_library, "sync", True)

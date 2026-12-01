@@ -455,8 +455,8 @@ def delete_user(
     # rationale: best-effort reauth revocation — the user row is already deleted;
     # a leftover ticket is a minor hygiene gap, not a security hole, and must
     # not roll back or block the successful delete response.
-    # Narrowed to ``sqlite3.Error``: ``revoke_all_reauth_for`` is _ensure_table +
-    # DELETE + commit, so a DB error is the only failure worth swallowing here. A
+    # Narrowed to ``sqlite3.Error``: ``revoke_all_reauth_for`` is a DELETE +
+    # commit, so a DB error is the only failure worth swallowing here. A
     # non-DB exception (a bad import, a ``TypeError``) means a bug and must surface.
     try:
         from mediaman.web.auth.reauth import revoke_all_reauth_for

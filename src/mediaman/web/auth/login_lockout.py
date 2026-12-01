@@ -201,40 +201,6 @@ def _iso(dt: datetime) -> str:
     return dt.isoformat()
 
 
-#: Per-connection guard so the ``CREATE TABLE IF NOT EXISTS`` backstop
-#: runs at most ONCE per distinct connection object instead of on every
-#: auth operation. Production schema is created by ``init_db``;
-#: this DDL is only a backstop for tests / legacy DBs that
-#: spin up a bare connection without running migrations. ``id(conn)`` is
-#: stable for the lifetime of the connection and the set is bounded by
-#: the small number of live connections, so this never leaks meaningfully.
-_ENSURED_TABLE_CONN_IDS: set[int] = set()
-
-
-def _ensure_table(conn: sqlite3.Connection) -> None:
-    """Create the login_failures table if it isn't there yet (once per conn).
-
-    The migration in `mediaman.db` creates this in production, but
-    tests and legacy DBs may skip the migration — so keep a cheap local
-    backstop. To avoid re-issuing a write-locking ``CREATE TABLE`` DDL on
-    every authenticated request, the DDL runs at most once per
-    distinct connection.
-    """
-    if id(conn) in _ENSURED_TABLE_CONN_IDS:
-        return
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS login_failures (
-            username TEXT PRIMARY KEY,
-            failure_count INTEGER NOT NULL DEFAULT 0,
-            first_failure_at TEXT,
-            locked_until TEXT
-        )
-        """
-    )
-    _ENSURED_TABLE_CONN_IDS.add(id(conn))
-
-
 def is_locked_out(conn: sqlite3.Connection, username: str) -> bool:
     """Return True if *username* is currently locked out.
 
@@ -253,7 +219,6 @@ def is_locked_out(conn: sqlite3.Connection, username: str) -> bool:
     """
     if not username:
         return False
-    _ensure_table(conn)
     row = conn.execute(
         "SELECT locked_until FROM login_failures WHERE username = ?",
         (username,),
@@ -507,7 +472,6 @@ def record_failure(conn: sqlite3.Connection, username: str) -> int | None:
     """
     if not username:
         return None
-    _ensure_table(conn)
     now = _now()
     now_iso = _iso(now)
 
@@ -558,7 +522,6 @@ def record_success(conn: sqlite3.Connection, username: str) -> None:
     """
     if not username:
         return
-    _ensure_table(conn)
     with conn:
         conn.execute(
             "DELETE FROM login_failures WHERE username = ?",
@@ -573,7 +536,6 @@ def clear_unlocked_login_failures(conn: sqlite3.Connection, username: str) -> No
     change): it ends a streak of typos, but must not lift a lock that
     someone else's guesses set.
     """
-    _ensure_table(conn)
     # The write lock is taken before the check, so a lock set by a
     # concurrent failure cannot land between the check and the delete.
     # ``is_locked_out`` is the one definition of "locked", corrupt
@@ -595,7 +557,6 @@ def prune_stale_failures(conn: sqlite3.Connection) -> int:
     closed, as in `is_locked_out`), is never deleted. Returns the
     number of rows deleted. Commits.
     """
-    _ensure_table(conn)
     now = _now()
     cutoff = _iso(now - timedelta(hours=_DECAY_HOURS))
     with conn:
@@ -632,7 +593,6 @@ def admin_unlock(conn: sqlite3.Connection, username: str) -> bool:
     """
     if not username:
         return False
-    _ensure_table(conn)
     keys = [*_user_login_keys(conn, username), reauth_key(username)]
     cur = conn.executemany(
         "DELETE FROM login_failures WHERE username = ?",
@@ -669,7 +629,6 @@ def admin_unlock_with_audit(
     """
     with conn:
         conn.execute("BEGIN IMMEDIATE")
-        _ensure_table(conn)
         was_locked = any(
             is_locked_out(conn, key)
             for key in [*_user_login_keys(conn, target_username), reauth_key(target_username)]

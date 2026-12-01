@@ -365,8 +365,7 @@ def test_a_season_add_that_timed_out_but_landed_is_a_success(
     app_factory, authed_client, conn, status
 ):
     sonarr = MagicMock()
-    sonarr.get_series_by_tvdb.return_value = None
-    sonarr.get_series.return_value = [{"tvdbId": 999, "monitored": True}]
+    sonarr.get_series_by_tvdb.side_effect = [None, {"tvdbId": 999, "monitored": True}]
     sonarr.add_series_with_seasons.side_effect = _err(status)
     with patch(SONARR, return_value=sonarr):
         resp = _post(
@@ -380,8 +379,7 @@ def test_a_held_series_with_no_id_is_a_failure_and_is_not_added_again(
     app_factory, authed_client, conn
 ):
     sonarr = MagicMock()
-    sonarr.get_series_by_tvdb.return_value = {"seasons": []}
-    sonarr.get_series.return_value = [{"tvdbId": 999, "monitored": True}]
+    sonarr.get_series_by_tvdb.side_effect = [{"seasons": []}, {"tvdbId": 999, "monitored": True}]
     sonarr.add_series_with_seasons.side_effect = _err(0, "timeout")
     with patch(SONARR, return_value=sonarr):
         resp = _post(

@@ -232,10 +232,10 @@ class _SonarrMixin:
         """
         self._require_series("get_series_by_tvdb")  # type: ignore[attr-defined]
         data = self._get_list(f"/api/v3/series?tvdbId={tvdb_id}")  # type: ignore[attr-defined]
-        if not data:
+        match = next((s for s in data if s.get("tvdbId") == tvdb_id), None)
+        if match is None:
             logger.debug("get_series_by_tvdb: no match for tvdb_id=%s", tvdb_id)
-            return None
-        return cast(SonarrSeries, data[0])
+        return cast(SonarrSeries | None, match)
 
     def get_episodes(self, series_id: int) -> list[ArrEpisode]:
         self._require_series("get_episodes")  # type: ignore[attr-defined]
@@ -255,32 +255,50 @@ class _SonarrMixin:
         max_retries: int = 3,
         lone_episodes: bool = True,
     ) -> None:
-        """Set ``monitored=False`` for *season_number* of *series_id*.
+        """Set ``monitored=False`` for *season_number* of *series_id*; see ``unmonitor_seasons``."""
+        self.unmonitor_seasons(
+            series_id, [season_number], max_retries=max_retries, lone_episodes=lone_episodes
+        )
+
+    def unmonitor_seasons(
+        self,
+        series_id: int,
+        season_numbers: Sequence[int],
+        *,
+        max_retries: int = 3,
+        lone_episodes: bool = True,
+    ) -> None:
+        """Set ``monitored=False`` for each of *season_numbers* of *series_id* in one write.
 
         Sonarr unmonitors a season's episodes with it, so in a season found unmonitored
         already, episodes monitored one by one are unmonitored here unless *lone_episodes*
         is False.
 
         Sonarr v3 has no PATCH endpoint, so this is a read-modify-write
-        on the full series payload.  The retry loop tolerates concurrent
-        writers — see ``_unmonitor_with_retry`` for the details.
+        on the full series payload.  The retry loop tolerates a failed write —
+        see ``_unmonitor_with_retry`` for the details.
         """
-        self._require_series("unmonitor_season")  # type: ignore[attr-defined]
-        was_monitored = False
+        self._require_series("unmonitor_seasons")  # type: ignore[attr-defined]
+        already_off: list[int] | None = None  # as first read; a retry re-reads after our own PUT
 
         def is_already_unmonitored(entity: SonarrSeries) -> bool:
-            return not _season_in(entity, season_number).get("monitored", False)
+            return not any(_season_in(entity, n).get("monitored", False) for n in season_numbers)
 
         def apply_unmonitor(entity: SonarrSeries) -> None:
-            nonlocal was_monitored
-            was_monitored = True
-            _season_in(entity, season_number)["monitored"] = False
+            for n in season_numbers:
+                _season_in(entity, n)["monitored"] = False
 
         with self._series_step(series_id):
 
             def fetch_entity() -> SonarrSeries:
+                nonlocal already_off
                 series = self.get_series_by_id(series_id)
-                _season_in(series, season_number)
+                if already_off is None:
+                    already_off = [
+                        n
+                        for n in season_numbers
+                        if not _season_in(series, n).get("monitored", False)
+                    ]
                 return series
 
             self._unmonitor_with_retry(  # type: ignore[attr-defined]
@@ -288,16 +306,16 @@ class _SonarrMixin:
                 put_url=f"/api/v3/series/{series_id}",
                 is_already_unmonitored=is_already_unmonitored,
                 apply_unmonitor=apply_unmonitor,
-                log_prefix="sonarr.unmonitor_season",
-                log_id=f"series_id={series_id} season={season_number}",
+                log_prefix="sonarr.unmonitor_seasons",
+                log_id=f"series_id={series_id} seasons={list(season_numbers)}",
                 max_retries=max_retries,
             )
-        if was_monitored or not lone_episodes:
+        if not already_off or not lone_episodes:
             return
         ids = [
             episode["id"]
             for episode in self.get_episodes(series_id)
-            if episode.get("seasonNumber") == season_number and episode.get("monitored")
+            if episode.get("seasonNumber") in already_off and episode.get("monitored")
         ]
         if ids:
             self._put(  # type: ignore[attr-defined]
@@ -529,12 +547,6 @@ class _SonarrMixin:
         self._post(  # type: ignore[attr-defined]
             "/api/v3/command", {"name": "RescanSeries", "seriesId": series_id}
         )
-
-    def get_missing_series(self) -> dict[int, str]:
-        """Return ``{series_id: series_title}`` for every series with at least
-        one monitored missing episode, matching Sonarr's Wanted/Missing view.
-        """
-        return {sid: title for sid, (title, _ids) in self.get_missing_episodes().items()}
 
     def get_missing_episodes(self) -> dict[int, tuple[str, list[int]]]:
         """Return ``{series_id: (series_title, episode_ids)}`` for every series with at least

@@ -9,7 +9,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from mediaman.services.arr import ArrError
-from mediaman.web.routes.recommended.api import reset_download_action_limiter
 from tests.helpers.factories import insert_suggestion
 from tests.unit.web.test_recommended_api import _make_rec_app
 from tests.unit.web.test_search_download_rate_limit import (  # noqa: F401
@@ -58,7 +57,6 @@ def test_a_refused_ask_is_nobody_s_request(authed_client, app):
 
 
 def test_a_recommendation_asked_for_is_the_asker_s_and_one_refused_is_not(conn):
-    reset_download_action_limiter()
     conn.execute(
         "INSERT INTO admin_users (username, password_hash, created_at) VALUES ('admin', 'h', '2026')"
     )

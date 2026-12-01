@@ -18,7 +18,10 @@ from mediaman.web import (
     SecurityHeadersMiddleware,
     register_security_middleware,
 )
+from mediaman.web.middleware.security_headers import _build_csp
 from tests.helpers.factories import insert_settings
+
+_CSP = _build_csp("nonce")
 
 
 def _build_app() -> FastAPI:
@@ -1035,21 +1038,15 @@ class TestCspDirectives:
         the Downloads/Library/Recommended pages whenever Radarr or
         Sonarr return a poster from a CDN we didn't enumerate.
         """
-        from mediaman.web.middleware.security_headers import _CSP
-
         # img-src accepts self, inline data, blobs, and any https: origin.
         assert "img-src 'self' data: blob: https:" in _CSP
         # script-src remains scoped (no wildcards beyond unsafe-inline).
         assert " https:" not in _CSP.split("script-src")[1].split(";")[0]
 
     def test_object_src_none(self):
-        from mediaman.web.middleware.security_headers import _CSP
-
         assert "object-src 'none'" in _CSP
 
     def test_frame_ancestors_none(self):
-        from mediaman.web.middleware.security_headers import _CSP
-
         assert "frame-ancestors 'none'" in _CSP
 
 
@@ -1061,8 +1058,6 @@ class TestCspImgSrc:
         # permissive bare-https: wildcard.  The new CSP has individual HTTPS
         # host entries; "https:" without a host suffix would match anything.
         import re
-
-        from mediaman.web.middleware.security_headers import _CSP
 
         m = re.search(r"img-src ([^;]+)", _CSP)
         assert m, "img-src directive not found in CSP"
@@ -1084,13 +1079,9 @@ class TestCspImgSrc:
         ],
     )
     def test_csp_lets_in_no_picture_the_app_proxies_itself(self, host):
-        from mediaman.web.middleware.security_headers import _CSP
-
         assert host not in _CSP
 
     def test_csp_allows_ytimg(self):
-        from mediaman.web.middleware.security_headers import _CSP
-
         assert "i.ytimg.com" in _CSP
 
 

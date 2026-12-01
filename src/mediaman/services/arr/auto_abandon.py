@@ -24,7 +24,6 @@ import requests
 from mediaman.core.audit import security_event
 from mediaman.services.arr.base import ArrError
 from mediaman.services.arr.build import build_sonarr_from_db
-from mediaman.services.arr.fetcher._searching_since import forget_searching_since
 from mediaman.services.arr.state import missing_episodes
 from mediaman.services.infra import SafeHTTPError, get_bool_setting
 
@@ -168,9 +167,7 @@ def _abandon_movie_with_audit(
             "searching_for_seconds": decision.searching_for_seconds,
         },
     )
-    result = abandon_movie(conn, secret_key, arr_id=decision.arr_id, dl_id=decision.dl_id)
-    if not result.failed:
-        forget_searching_since(conn, "radarr", decision.arr_id)
+    abandon_movie(conn, secret_key, arr_id=decision.arr_id, dl_id=decision.dl_id)
 
 
 def _stuck_seasons(
@@ -261,15 +258,13 @@ def _abandon_series_with_audit(
             "searching_for_seconds": decision.searching_for_seconds,
         },
     )
-    result = abandon_seasons(
+    abandon_seasons(
         conn,
         secret_key,
         series_id=decision.arr_id,
         season_numbers=seasons,
         dl_id=decision.dl_id,
     )
-    if not result.failed:
-        forget_searching_since(conn, "sonarr", decision.arr_id)
 
 
 def maybe_auto_abandon(

@@ -399,7 +399,7 @@ def downloads_page(request: Request) -> Response:
 @router.get("/api/downloads")
 def downloads_api(
     request: Request,
-    admin: str = Depends(get_current_user),
+    username: str = Depends(get_current_user),
     soon: Annotated[list[str] | None, Query()] = None,
 ) -> JSONResponse:
     """Everybody's downloads for an admin, a viewer's own for them. With *soon*, the refs a
@@ -409,10 +409,10 @@ def downloads_api(
     config = request.app.state.config
     if soon:
         return JSONResponse({"soon": _is_coming_soon(conn, config.secret_key, soon)})
-    is_admin = get_user_role(conn, admin) == "admin"
+    is_admin = get_user_role(conn, username) == "admin"
     built = _built(request, conn, config.secret_key)
-    data, ring = _page_payload(conn, config.secret_key, admin, built, admin=is_admin)
-    _mark_askers(data, requested.askers(conn), admin, admin=is_admin)
+    data, ring = _page_payload(conn, config.secret_key, username, built, admin=is_admin)
+    _mark_askers(data, requested.askers(conn), username, admin=is_admin)
     if not is_admin:
         data.pop("rate", None)
         _own_only(data)

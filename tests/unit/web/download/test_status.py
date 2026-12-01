@@ -222,13 +222,13 @@ _STATUS_SECRET = "a" * 64
 
 
 def _make_status_app_without_admin(conn) -> TestClient:
-    """Stand up a status-router app with get_optional_admin always returning None."""
+    """Stand up a status-router app with get_optional_user always returning None."""
 
     from fastapi import FastAPI
 
     from mediaman.config import Config
     from mediaman.db import set_connection
-    from mediaman.web.auth.middleware import get_optional_admin
+    from mediaman.web.auth.middleware import get_optional_user
     from mediaman.web.routes.download import status as status_mod
 
     app = FastAPI()
@@ -236,7 +236,7 @@ def _make_status_app_without_admin(conn) -> TestClient:
     app.state.config = Config(secret_key=_STATUS_SECRET)
     app.state.db = conn
     set_connection(conn)
-    app.dependency_overrides[get_optional_admin] = lambda: None
+    app.dependency_overrides[get_optional_user] = lambda: None
     return TestClient(app, raise_server_exceptions=True)
 
 
@@ -444,6 +444,42 @@ class TestStatusTellsWhatTheArrHolds:
         data = self._status(app_factory, authed_client, conn, service, arr)
 
         assert data["state"] == "searching"
+
+    def test_a_show_with_a_known_tvdb_id_is_asked_for_by_it_and_not_by_reading_the_library(self):
+        from mediaman.web.routes.download.status._sonarr import _sonarr_series_fallback
+
+        sonarr = MagicMock()
+        sonarr.get_series_by_tvdb.return_value = {"tvdbId": 7, "title": "Dune", "statistics": {}}
+
+        item = _sonarr_series_fallback(sonarr, 42, tvdb_id=7)
+
+        assert item["title"] == "Dune"
+        sonarr.get_series_by_tvdb.assert_called_once_with(7)
+        sonarr.get_series.assert_not_called()
+
+    def test_a_tvdb_match_for_another_tmdb_show_falls_back_to_the_library_search(self):
+        from mediaman.web.routes.download.status._sonarr import _sonarr_series_fallback
+
+        sonarr = MagicMock()
+        sonarr.get_series_by_tvdb.return_value = {"tvdbId": 7, "tmdbId": 99, "title": "Other"}
+        sonarr.get_series.return_value = [
+            {"tvdbId": 8, "tmdbId": 42, "title": "Dune", "statistics": {}}
+        ]
+
+        item = _sonarr_series_fallback(sonarr, 42, tvdb_id=7)
+
+        assert item["title"] == "Dune"
+
+    def test_a_tvdb_lookup_that_finds_nothing_falls_back_to_the_library_search(self):
+        from mediaman.web.routes.download.status._sonarr import _sonarr_series_fallback
+
+        sonarr = MagicMock()
+        sonarr.get_series_by_tvdb.return_value = None
+        sonarr.get_series.return_value = [{"tmdbId": 42, "title": "Dune", "statistics": {}}]
+
+        item = _sonarr_series_fallback(sonarr, 42, tvdb_id=7)
+
+        assert item["title"] == "Dune"
 
     @pytest.mark.parametrize(("files", "state"), [(9, "searching"), (10, "ready")])
     def test_a_show_is_ready_only_once_every_aired_season_is_all_there(

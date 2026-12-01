@@ -1053,7 +1053,7 @@ class TestDownloadEndpoint:
     def _refused_show(self, client, mock_build_sonarr, error):
         sonarr = MagicMock()
         sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 999, "title": "BB"}
-        sonarr.get_series.return_value = []
+        sonarr.get_series_by_tvdb.return_value = None
         sonarr.add_series.side_effect = error
         mock_build_sonarr.return_value = sonarr
         return client.post(
@@ -1098,7 +1098,7 @@ class TestDownloadEndpoint:
     def test_tv_all_seasons_flow(self, mock_build_sonarr, authed_client):
         sonarr = MagicMock()
         sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 999, "title": "BB"}
-        sonarr.get_series.return_value = []
+        sonarr.get_series_by_tvdb.return_value = None
         sonarr.add_series.return_value = {"id": 42}
         mock_build_sonarr.return_value = sonarr
         resp = authed_client.post(
@@ -1118,7 +1118,7 @@ class TestDownloadEndpoint:
     def test_tv_selective_seasons_flow(self, mock_build_sonarr, authed_client):
         sonarr = MagicMock()
         sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 999, "title": "BB"}
-        sonarr.get_series.return_value = []
+        sonarr.get_series_by_tvdb.return_value = None
         sonarr.add_series_with_seasons.return_value = {"id": 42}
         mock_build_sonarr.return_value = sonarr
         resp = authed_client.post(
@@ -1142,7 +1142,7 @@ class TestDownloadEndpoint:
     ):
         sonarr = MagicMock()
         sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 999, "title": "BB"}
-        sonarr.get_series.return_value = []
+        sonarr.get_series_by_tvdb.return_value = None
         sonarr.add_series_with_seasons.side_effect = SeasonsNotListed([2])
         mock_build_sonarr.return_value = sonarr
         resp = authed_client.post(
@@ -1159,7 +1159,7 @@ class TestDownloadEndpoint:
     ):
         sonarr = MagicMock()
         sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 999, "title": "BB"}
-        sonarr.get_series.return_value = []
+        sonarr.get_series_by_tvdb.return_value = None
         mock_build_sonarr.return_value = sonarr
         resp = authed_client.post(
             "/api/search/download",
@@ -1175,7 +1175,7 @@ class TestDownloadEndpoint:
     ):
         sonarr = MagicMock()
         sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 999}
-        sonarr.get_series.return_value = []
+        sonarr.get_series_by_tvdb.return_value = None
         mock_build_sonarr.return_value = sonarr
         resp = authed_client.post(
             "/api/search/download",
@@ -1203,7 +1203,7 @@ class TestDownloadEndpoint:
     ):
         sonarr = MagicMock()
         sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 999, "title": "BB"}
-        sonarr.get_series.return_value = []
+        sonarr.get_series_by_tvdb.return_value = None
         sonarr.add_series_with_seasons.side_effect = SeasonsNotListed(missing)
         mock_build_sonarr.return_value = sonarr
         resp = authed_client.post(
@@ -1219,7 +1219,7 @@ class TestDownloadEndpoint:
     ):
         sonarr = MagicMock()
         sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 999, "title": "BB"}
-        sonarr.get_series.return_value = []
+        sonarr.get_series_by_tvdb.return_value = None
         mock_build_sonarr.return_value = sonarr
         resp = authed_client.post(
             "/api/search/download",
@@ -1232,7 +1232,7 @@ class TestDownloadEndpoint:
     def test_tv_empty_search_seasons_rejected(self, mock_build_sonarr, authed_client):
         sonarr = MagicMock()
         sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 999}
-        sonarr.get_series.return_value = []
+        sonarr.get_series_by_tvdb.return_value = None
         mock_build_sonarr.return_value = sonarr
         resp = authed_client.post(
             "/api/search/download",
@@ -1252,7 +1252,7 @@ class TestDownloadEndpoint:
     def test_tv_already_tracked_blocked(self, mock_build_sonarr, authed_client):
         sonarr = MagicMock()
         sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 999, "title": "BB"}
-        sonarr.get_series.return_value = [{"tvdbId": 999, "title": "BB"}]
+        sonarr.get_series_by_tvdb.return_value = {"tvdbId": 999, "title": "BB"}
         mock_build_sonarr.return_value = sonarr
         resp = authed_client.post(
             "/api/search/download",

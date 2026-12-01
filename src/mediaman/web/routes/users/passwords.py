@@ -77,7 +77,7 @@ def _others_signed_in(conn: sqlite3.Connection, username: str, token: str | None
 def api_change_password(
     request: Request,
     body: ChangePasswordBody,
-    admin: str = Depends(get_current_user),
+    username: str = Depends(get_current_user),
     session_token: str | None = Cookie(default=None),
 ) -> JSONResponse:
     """Change the current user's password. Per-actor (_PASSWORD_CHANGE_LIMITER) and per-IP
@@ -86,21 +86,23 @@ def api_change_password(
     the bcrypt-grade defence behind them.
     """
     request_ip = get_client_ip(request)
-    reserved = _PASSWORD_CHANGE_LIMITER.reserve(admin)
+    reserved = _PASSWORD_CHANGE_LIMITER.reserve(username)
     if reserved is None:
-        logger.warning("password.change_throttled actor=%s scope=actor", _sanitise_log_field(admin))
-        return too_many(_PASSWORD_CHANGE_LIMITER, admin)
+        logger.warning(
+            "password.change_throttled actor=%s scope=actor", _sanitise_log_field(username)
+        )
+        return too_many(_PASSWORD_CHANGE_LIMITER, username)
     reserved_ip = _PASSWORD_CHANGE_IP_LIMITER.reserve(request_ip)
     if reserved_ip is None:
         logger.warning(
             "password.change_throttled actor=%s scope=ip ip=%s",
-            _sanitise_log_field(admin),
+            _sanitise_log_field(username),
             request_ip,
         )
         return too_many(_PASSWORD_CHANGE_IP_LIMITER, request_ip)
 
     def refuse_input(error: str, message: str, **extra: object) -> JSONResponse:
-        _PASSWORD_CHANGE_LIMITER.release(admin, reserved)
+        _PASSWORD_CHANGE_LIMITER.release(username, reserved)
         _PASSWORD_CHANGE_IP_LIMITER.release(request_ip, reserved_ip)
         return respond_err(error, status=400, message=message, **extra)
 
@@ -117,7 +119,7 @@ def api_change_password(
 
     from mediaman.web.auth.password_policy import password_issues
 
-    issues = password_issues(new_password, username=admin)
+    issues = password_issues(new_password, username=username)
     if issues:
         return refuse_input(
             "weak_password",
@@ -130,24 +132,24 @@ def api_change_password(
     conn = get_db()
     client_ip = request_ip
     # Read first: the change ends them.
-    signed_out = _others_signed_in(conn, admin, session_token)
+    signed_out = _others_signed_in(conn, username, session_token)
     ends = remembered_until(conn, session_token)
-    paired = tvs.owned(conn, admin)
+    paired = tvs.owned(conn, username)
     unpaired = [tv.name for tv in paired]
     if change_password(
         conn,
-        admin,
+        username,
         old_password,
         new_password,
-        audit_actor=admin,
+        audit_actor=username,
         audit_ip=client_ip,
         audit_event="password.changed",
     ):
-        end_plays_of(admin, unpaired=paired)
+        end_plays_of(username, unpaired=paired)
         # Create a new session since the old ones were invalidated.
         new_token = create_session(
             conn,
-            admin,
+            username,
             user_agent=request.headers.get("user-agent", ""),
             client_ip=client_ip,
             remember=ends is not None,
@@ -164,18 +166,18 @@ def api_change_password(
         set_session_cookie(response, new_token, secure=is_request_secure(request), ends_at=ends)
         return response
     logger.warning(
-        "password.change_rejected user=%s reason=wrong_old_password", _sanitise_log_field(admin)
+        "password.change_rejected user=%s reason=wrong_old_password", _sanitise_log_field(username)
     )
     security_event(
         conn,
         event="password.change_failed",
-        actor=admin,
+        actor=username,
         ip=client_ip,
         detail={"reason": "wrong_old_password"},
     )
     # Read after the try, so that the one that sets the lock says so, and the same whether the
     # password was right or wrong.
-    lock = change_lock(conn, admin)
+    lock = change_lock(conn, username)
     if lock is not None:
         return respond_err(
             "wrong_password",

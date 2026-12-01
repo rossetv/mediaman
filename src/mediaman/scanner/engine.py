@@ -348,7 +348,9 @@ class ScanEngine:
                 )
                 self._conn.commit()
                 continue
-            summary["removed"] += self._remove_orphaned_items(seen_lib_keys, lib_set)
+            summary["removed"] += remove_orphans(
+                self._conn, seen_lib_keys, lib_set, listed_since=self._started_at
+            )
             self._conn.commit()
         summary["removed"] += self._remove_items_of_gone_libraries()
         repository.restore_progress(self._conn)
@@ -533,7 +535,9 @@ class ScanEngine:
                     lib_id,
                 )
                 continue
-            summary["removed"] += self._remove_orphaned_items(seen, lib_set)
+            summary["removed"] += remove_orphans(
+                self._conn, seen, lib_set, listed_since=self._started_at
+            )
         summary["removed"] += self._remove_items_of_gone_libraries()
         repository.restore_progress(self._conn)
         self._conn.commit()
@@ -601,7 +605,8 @@ class ScanEngine:
         Delegates to DeletionExecutor. The items of a library this run could not
         read wait: one of them may no longer be what Plex lists. So does one that
         may be one of a library Plex does not list or whose disk limit cannot be read, or that has a file a keep or a
-        late watch of a title removed from the library holds.
+        late watch of a title removed from the library holds. And one whose Radarr/Sonarr
+        date this scan could not read.
         """
         gone = (
             fetch_gone_library_ids(self._conn, self._library_types) if self._library_types else ()
@@ -610,6 +615,7 @@ class ScanEngine:
             unread_libraries=self._left_out,
             gone_libraries=gone,
             unreadable_limits=self._unreadable_limits,
+            arr_dates=self._arr_cache,
         )
 
     def _resolve_added_at(self, item: dict[str, object]) -> datetime:
@@ -694,7 +700,9 @@ class ScanEngine:
             listed = self._listed_keys.intersection(
                 repository.fetch_ids_in_libraries(self._conn, [lib_id])
             )
-            removed += self._remove_orphaned_items(listed, {lib_id}, confirmed=True)
+            removed += remove_orphans(
+                self._conn, listed, {lib_id}, listed_since=self._started_at, confirmed=True
+            )
         return removed
 
     def _read_gone_since(self) -> dict[int, str]:
@@ -723,24 +731,3 @@ class ScanEngine:
         """
         began, earlier = _parse_iso_utc(self._started_at), _parse_iso_utc(moment)
         return began is not None and earlier is not None and began - earlier >= delay
-
-    def _remove_orphaned_items(
-        self,
-        seen_keys: set[str],
-        scanned_libs: set[int],
-        *,
-        confirmed: bool = False,
-    ) -> int:
-        """Remove ``media_items`` whose ``plex_rating_key`` is gone from Plex.
-
-        Delegates to phases.delete.remove_orphans which owns the
-        fail-closed safeguard logic. Only considers items belonging
-        to libraries that were successfully scanned.
-        """
-        return remove_orphans(
-            self._conn,
-            seen_keys,
-            scanned_libs,
-            listed_since=self._started_at,
-            confirmed=confirmed,
-        )

@@ -73,8 +73,6 @@
       return '&#' + c.charCodeAt(0) + ';';
     });
   }
-  /* The first letters of a name's first `most` words (one where not given), as a picture stands
-     in for a face it lacks; '?' for no name. */
   function initials(name, most) {
     var words = String(name === null || name === undefined ? '' : name).split(/\s+/), out = '';
     for (var i = 0; i < words.length && out.length < (most || 1); i++) if (words[i]) out += words[i].charAt(0).toUpperCase();
@@ -164,7 +162,6 @@
     return out;
   }
 
-  /* Rows of 0 and 1, or null where the text is too long. */
   function qr(text) {
     var utf8 = unescape(encodeURIComponent(text)), bytes = [], i, j, k;
     for (i = 0; i < utf8.length; i++) bytes.push(utf8.charCodeAt(i));
@@ -370,7 +367,6 @@
         if (old) pollOld(old, 0);
       } else {
         codes -= 1;
-        // A code that still works stays up.
         if (pending && pending.until > now()) return;
         pending = null;
         waitUntil = now() + (retry || 5) * 1000;
@@ -383,7 +379,6 @@
     });
   }
 
-  /* A code that was shown before may still be entered. */
   function pollOld(old, wait) {
     var of = pairings;
     setTimeout(function () {
@@ -444,7 +439,6 @@
     take(got);
   }
 
-  /* Someone joined the people this TV is paired with: it goes on as it was, and says who they are. */
   function joined() {
     pending = null;
     pairings += 1;
@@ -487,7 +481,6 @@
   function poll() {
     if (!token || polling) return;
     var mine = loop;
-    // What it holds is not sent again while it stands.
     var data = { ack: lastDone, active: active };
     if (!plain) data.held = { resume: resumable && resumable.mark || '', me: keptMe ? keptMe.mark : '', play: keptPlay ? keptPlay.mark : '' };
     // Told once, and again as it changes, or as mediaman may have restarted and forgotten it: a
@@ -541,7 +534,6 @@
     cutOff = starter();
     play = null;
     unload();
-    // Someone may have entered the code: what it answers decides.
     if (pending && pending.until > now()) { if (mode !== 'code') mode = 'boot'; } else signedOut();
     show();
   }
@@ -566,8 +558,7 @@
     }, RESTARTED_MS);
   }
 
-  /* The answer whole: the parts it left out, as the TV holds them, put back. One that holds
-     a part keeps it, with the mark it came with, for the next poll to say. */
+  /* The answer whole: the parts it left out put back from what the TV holds, with the mark they came with. */
   var keptMe = null, keptPlay = null;   // {mark, text}
   var ME = ['name', 'people', 'avatars', 'viewer', 'hdr_surround'];
   function filled(got) {
@@ -602,14 +593,12 @@
     if (letGo) got = stillLetGo(got);
     var was = play;
     var lost = lostPlay(was, got, wasAway);
-    // Where it was, before the page lets the film go.
     var at = lost && was && loaded === was.play_id ? position() : lastPlace({ play_id: lost && lost.id, start_s: null });
     var paused = was ? !wanted : lost && lost.paused;
     if (lost && was && loaded === was.play_id) still();
     playing(got.play);
     if (lost) resume(lost, at, paused, got.boot, Boolean(was));
     else if (was && !got.play && boot !== got.boot) restarted(was);
-    // Left out where the ticket held still stands.
     var ticket = 'resume' in got ? got.resume : resumable && got.play && resumable.id === got.play.play_id ? resumable.ticket : null;
     var mark = 'resume' in got ? (got.held || {}).resume || '' : resumable && resumable.mark;
     if (!lost && resuming !== got.boot) keepResume(got.play && ticket ? { ticket: ticket, mark: mark, id: got.play.play_id, boot: got.boot, title: got.play.title } : null);
@@ -620,22 +609,18 @@
     renew(got);
   }
 
-  /* The page stays open through mediaman's updates: once nothing plays, nothing is picked up, no
-     key has been pressed for a while and the app has nothing open, it loads what is new. A page
-     that comes back as it was, from a cache, is not loaded again for the same version. */
+  /* Once nothing plays, no key has been pressed for a while and the app has nothing open, the page loads what is new.
+   A page that comes back from a cache is not loaded again for the same version. */
   function renew(got) {
     if (!version || !got.v || got.v === version || got.play || mode !== 'idle' || shown !== 'idle') return;
-    // A film let go of through a long wait is still to be told to mediaman.
     if (letGo || now() - keyAt < QUIET_MS || held()) return;
     if (remembered(KEPT_VERSION) === got.v) return;
     remember(KEPT_VERSION, got.v);
-    // The app keeps the screen it shows, to open on it again.
     hook('reload');
     location.reload();
   }
 
-  /* A film stopped on the TV through a long wait, while mediaman could not be told: the TV is ready
-     at once, and mediaman, once it answers, is told where the film got to and that it stopped. */
+  /* A film stopped through a long wait while mediaman could not be told: mediaman is told where it got to, and that it stopped, once it answers. */
   var letGo = null;          // {id, report, held, asking}
 
   function letItGo() {
@@ -647,9 +632,7 @@
     pickingUp = false;
     mode = 'idle';
   }
-  /* What the answer is, the film let go of left out of it. */
   function stillLetGo(got) {
-    // It is not picked up again.
     var kept = keptResume();
     if (kept && kept.id === letGo.id) forgetResume();
     if (!got.play || got.play.play_id !== letGo.id) {
@@ -709,7 +692,7 @@
   }
 
   /* What played and was lost, where it is to go on: mediaman restarted, or the network dropped out
-     for longer than mediaman holds a play. A page opened again knows only of a restart. */
+   for longer than mediaman holds a play. */
   function lostPlay(was, got, wasAway) {
     var kept = keptResume();
     if (got.play || !kept || !kept.ticket || resuming === got.boot) return null;
@@ -724,7 +707,6 @@
     endedWith = { title: kept.title, state: 'playing' };
     resuming = run;
     resumingFrom = kept.boot !== run;
-    // Asked again, it goes on over the same last picture.
     pickingUp = seen || (pickingUp && askAgain === kept);
     mode = 'resuming';
     // A new run of mediaman may not yet know what this TV decodes, and picks a stream now.
@@ -740,7 +722,6 @@
         resumable = askAgain = kept;
         return;
       }
-      // From the store too, where a page opened afresh found it: it is refused once.
       forgetResume();
       resuming = null;
       pickingUp = false;
@@ -804,9 +785,7 @@
     if (next.url && loaded !== next.play_id) load(lastPlace(next));
     else if (!next.url && loaded) unload();
     else if (reloadDue) { reloadDue = false; load(position()); }
-    // Another of the stream's text subtitles, or none: the server keeps the stream, and only the drawing changes.
     else if (was && loaded === next.play_id && lettering(was) !== lettering(next)) takeLettered();
-    // The countdown over the credits ran out: mediaman's own is not shown again.
     if (ranOut === next.play_id && next.state === 'upnext' && endsAt && asked !== next.play_id && now() >= autoAt) ask('auto');
     if (next.state === 'failed' && next.error === 'gone' && triedPlay !== next.play_id && tries < 2) {
       triedPlay = next.play_id;
@@ -828,7 +807,6 @@
     retryOf = play.play_id;
     ask('again', true);
   }
-  /* A play that plays, or none, ends a run of tries; `stopped`, a key ends it for the play. */
   function retriesOver(stopped) {
     clearTimeout(retryTimer);
     retryTimer = null;
@@ -853,7 +831,6 @@
     loudSaid = note(LOUD_BROKEN, undefined, undefined, glyph('audio'), READ_MS);
   }
 
-  /* Where to start: a page that was closed and opened again goes on from where it was. */
   function lastPlace(of) {
     var kept = (remembered(KEPT_PLACE) || '').split(' ');
     return kept[0] === of.play_id && Number(kept[1]) || of.start_s;
@@ -863,9 +840,7 @@
     if (!play) return;
     var id = play.play_id;
     var stop = what === 'stop';
-    // What starts something has the page wait for it.
     asked = stop || what === 'cancel' ? null : id;
-    // A countdown's tries again keep the word on why the last could not start.
     if (what !== 'auto') askNote = '';
     if (stop) {
       stopping = 'Stopping';
@@ -878,7 +853,6 @@
       var same = play && play.play_id === id;
       // Gone on from credits counted down here, it waits for the next episode, not their card.
       if (asked === id && !(status === 200 && ranOut === id)) asked = null;
-      // Until a poll says what came of it.
       if (what === 'auto') autoAt = now() + 5000;
       if (same && status !== 200 && got.error !== 'stale') {
         askNote = status ? WHY[got.error] || WHY.refused : WHY.silent;
@@ -886,7 +860,6 @@
       }
       if (waitAsk === id) {
         waitAsk = null;
-        // Out of reach, it waits on and tries again; any other no is said.
         if (status === 200) waitWhy = '';
         else if (got.error === 'unreachable') waitWhy = 'mediaman couldn’t reach Plex';
         else if (!status || status >= 500) waitWhy = 'mediaman isn’t answering';
@@ -941,7 +914,6 @@
   var starvedAgain = false;  // whether the stream was loaded anew as it starved, and has not played a minute since
   var falteredAt = 0;
   var canVolume = null;
-  // Whether the play was told that its sound could not be levelled.
   var loudSaid = false;
   var LOUD_BROKEN = 'Reduce loud sounds isn’t working on this video. The sound plays as normal.';
 
@@ -1001,7 +973,6 @@
     var out = { failed: failedCopies().filter(function (kind) { return kind !== SURROUND; }) };
     if (onceFailed && asked === onceFailed.play && out.failed.indexOf(onceFailed.kind) < 0) out.failed.push(onceFailed.kind);
     for (var name in decodable) out[name] = decodable[name];
-    // This TV's settings turn HDR and surround off: it asks for SDR and stereo.
     if (me && !me.hdr_surround) out.hdr = out.dv5 = out.ac3 = out.eac3 = out.eac3_fmp4 = false;
     if (keptFailures().some(function (entry) { return entry.split('@')[0] === SURROUND; })) out.ac3 = out.eac3 = out.eac3_fmp4 = false;
     if (DRAWS_TEXT) out.text_subtitles = true;
@@ -1027,9 +998,8 @@
     remember(KEPT_FAILED, failedKept);
   }
 
-  /* An original whose picture this browser cannot decode plays converted, once, from where it
-     is; the TV keeps that this sort of video did not play. One that played a while was no fault
-     of its sort. */
+  /* An original whose picture this browser cannot decode plays converted, once; the TV keeps that this
+   sort of video did not play. One that played a while was no fault of its sort. */
   var convertedOf = null;
   var fellBackOf = {};       // the titles whose original failed here: whichever converted play of one runs says so
   var fellBackSaid = {};     // the titles whose failed original was said, once for all their plays
@@ -1054,9 +1024,8 @@
      it are left as they are, as are TVs whose count has not been seen to rise on surround sound: a
      TV that counts stereo but hands Dolby to a soundbar may not count it. */
   var SURROUND = 'surround';
-  /* Whether the sound sent is Dolby surround as the file holds it: a surround track Plex converts,
-     to stereo or to many-channel AAC, proves nothing of a count of Dolby. A play from a mediaman
-     that does not say what it sends proves nothing either. */
+  /* Whether the sound sent is Dolby surround as the file holds it: converted surround, or a play from a
+   mediaman that does not say what it sends, proves nothing of a count of Dolby. */
   function surroundPlay() {
     if (play.sound_copied !== 'ac3' && play.sound_copied !== 'eac3') return false;
     var list = play.audio_tracks || [];
@@ -1076,7 +1045,6 @@
     keepFailures(keptFailures().filter(function (entry) { return entry.split('@')[0] !== SURROUND; }).concat(SURROUND + '@' + now()));
     ask('again', true);
   }
-  /* A sort that plays is no longer kept as one that does not. */
   var playedOf = null;
   function copyPlays() {
     if (!play || !play.copied || playedOf === play.play_id) return;
@@ -1086,7 +1054,6 @@
     var left = kept.filter(function (entry) { return entry.split('@')[0] !== kind; });
     if (left.length !== kept.length) keepFailures(left);
   }
-  /* Frames shown, where the browser counts them; else whether it knows the picture's size. */
   function frames() {
     return video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality().totalVideoFrames : video.videoWidth;
   }
@@ -1106,9 +1073,7 @@
 
   /* ── subtitles drawn over the picture ── */
 
-  /* A text subtitle the server leaves out of the picture is drawn here, as a track of the video's,
-     so that the original can play with it. It comes in windows of the title's time, read from the
-     file as they are asked for, one ahead. */
+  /* A text subtitle the server leaves out of the picture is drawn here as a track of the video's, in windows of the title's time read as they are asked for. */
   var DRAWS_TEXT = typeof video.addTextTrack === 'function' && typeof window.VTTCue === 'function';
   var CUES_AGAIN_MS = 10000;  // a window that failed is not asked for again before this
   var CUES_WAIT_MS = 90000;   // the server may read a window for a minute
@@ -1116,8 +1081,6 @@
   var cueTracks = {};         // a video keeps every track it is given: one for each subtitle
   var unreadables = {};       // the subtitles the server could not read, started again burned in
 
-  /* What the play says of the subtitle to draw. Its address is the stream's own, with the
-     ticket in it. */
   function takeLettered() {
     var id = play.subtitle;
     if (!DRAWS_TEXT || id === null || id === undefined || play.subtitle_burned !== false) { dropLettered(); return; }
@@ -1185,7 +1148,6 @@
       if (xhr.readyState !== 4 || over) return;
       over = true;
       clearTimeout(late);
-      // A newer stream's address asks for itself.
       if (lettered !== mine || mine.url !== url) return;
       var status = xhr.status;
       if (status === 503 || status === 429) { again((parseFloat(xhr.getResponseHeader('Retry-After')) || 2) * 1000); return; }
@@ -1214,7 +1176,6 @@
     if (first && play) ask('again', true);
   }
 
-  /* WebVTT as the server writes it: a time line, then the cue's lines. */
   function parseCues(text) {
     var out = [], blocks = String(text || '').replace(/\r\n?/g, '\n').split(/\n{2,}/);
     for (var b = 0; b < blocks.length; b++) {
@@ -1259,7 +1220,6 @@
     if (!high || !wide || !video.videoWidth || !video.videoHeight) return 'auto';
     var picture = video.videoHeight * Math.min(wide / video.videoWidth, high / video.videoHeight);
     var gap = (high - picture) / 2 + Math.max(CUE_GAP * high, picture * 0.04);
-    // The controls' own place on the stage, whatever they are sliding from.
     var controls = document.getElementById('bt');
     if (controls && !(hidden && shown === 'play') && !panel) {
       var scale = Math.min(wide / 1920, high / 1080);
@@ -1363,7 +1323,6 @@
     script.src = body.getAttribute('data-hls');
     // A page in its place, or a script that does not parse, brings no Hls: a film after may fetch it again.
     script.onload = function () { if (!window.Hls) hlsScript = null; heardHls(true); };
-    // A film after may fetch it again.
     script.onerror = function () { hlsScript = null; heardHls(false); };
     body.appendChild(script);
   }
@@ -1404,7 +1363,6 @@
     var promise = video.play();
     if (promise && promise.then) {
       promise.then(function () {
-        // A film that starts while the sound is still held back says so again.
         if (mine === loaded) soundNote();
       }, function (e) {
         if (mine !== loaded || !e || e.name !== 'NotAllowedError') return;
@@ -1429,10 +1387,8 @@
   function soundNote() {
     if (!hushed) return;
     note(SOUND_NOTE, undefined, undefined, glyph('audio'));
-    // It stays until the key it asks for.
     clearTimeout(noteTimer);
   }
-  /* The key or click that a browser counts as someone being there: the sound the page took away comes back. */
   function unhush() {
     if (!hushed) return;
     hushed = false;
@@ -1462,9 +1418,8 @@
     atPlace();
     tick();
   }
-  /* A place a person asked for: an intro or credits there are theirs to watch. Into the credits
-     that end an episode, the next one is offered, with no countdown. `stepped`: a step of a run of
-     them, whose steps the bubble over the bar adds up; else the bubble says how far this one went. */
+  /* A place a person asked for: an intro or credits there are theirs to watch. Into the credits that end an episode,
+   the next one is offered, with no countdown. `stepped`: a step of a run, which the bubble adds up. */
   var TIP_MS = 900;          // the bubble stays this long after the last step
   var TIP_HALF = 100;        // half the bubble's width, where the browser cannot say
   var tipping = false, tipTimer = null, run = 0, tipHalf = TIP_HALF;
@@ -1482,7 +1437,6 @@
       if (entered) leaveMark();
       upCard = { play: play.play_id, until: 0, sought: last };
     }
-    // A step cut short at either end of the film counts as far as it went.
     if (stepped) strides.sum -= to - place;
     run = Math.round(stepped ? strides.sum : place - from);
     tipping = true;
@@ -1564,7 +1518,6 @@
     }
     reloadSoon(from);
   }
-  /* Loaded anew from `from` at the server's next answer, the wait shown meanwhile. */
   function reloadSoon(from) {
     place = from;
     there = false;
@@ -1600,10 +1553,8 @@
     tell();
   }
 
-  /* An original that did not play here, or that the server failed to start, plays converted: said once
-     for the title, on the first of its plays that runs; the viewer's choice is not touched. One known
-     beforehand to play converted on this TV failed at nothing, so is not said, though it is kept as
-     converted should that fail too. A quality picked by hand needs no word. */
+  /* An original that did not play here, or that the server failed to start, plays converted: said once for the title.
+   One known beforehand to play converted failed at nothing, so is not said. A quality picked by hand needs no word. */
   function sayConverted() {
     if (!play || convertedSaid === play.play_id || play.copied || (play.quality || 'original') !== 'original') return;
     var failed = (fellBackOf[play.rating_key] || play.original_why === 'start_failed') && !fellBackSaid[play.rating_key];
@@ -1614,7 +1565,7 @@
     var w = video.videoWidth;
     var named = /^\d+p/.exec(play.played_quality || '');
     var of = named ? named[0] : w >= 1900 ? '1080p' : w >= 1260 ? '720p' : w >= 840 ? '480p' : '';
-    note('Original didn’t play on this TV — playing ' + (of || 'converted'), undefined, undefined, glyph('quality'), READ_MS);
+    note('Original didn’t play on this TV. Playing ' + (of || 'a converted copy'), undefined, undefined, glyph('quality'), READ_MS);
   }
 
   function finish() {
@@ -1623,7 +1574,6 @@
     tell();
   }
 
-  /* A film loaded paused is ready, however little its browser loads before it plays. */
   function readyPaused() {
     if (!loaded || ready || wanted) return;
     ready = true;
@@ -1667,7 +1617,6 @@
     if (!hls && video.getAttribute('src') && !(undecodable() && copyFailed())) broke(undecodable());
   });
 
-  /* Where the film is, kept on the TV itself: mediaman may be away when it is wanted. */
   function keepPlace(time) {
     keptAt = now();
     remember(KEPT_PLACE, play.play_id + ' ' + Math.floor(time));
@@ -1692,7 +1641,6 @@
       } else if (ready && at - movedAt > STALL_MS && !stalled) {
         stalled = true;
         falteredAt = at;
-        // A wait that follows a seek says nothing of the original.
         if (play.copied && !jumped) {
           if (stallsOf !== play.play_id || counted - stallsAt > STALL_WINDOW_S) { stallsOf = play.play_id; stallsCount = 0; }
           stallsAt = counted;
@@ -1717,11 +1665,9 @@
         if (!(suspect && copyFailed(true))) broke(suspect);
       }
       else if (play.copied && ready && wanted && counted - countedAtLoad >= 2) {
-        // Its sound may play on with no picture.
         if (frames()) { copyPlays(); surroundFailed(); }
         else if (at - loadedAt > COPY_WAIT_MS) copyFailed();
       }
-      // A minute of play is worth more tries.
       if (counted - (play.played_s || 0) > 60) { breaks = 0; }
       if (counted - countedAtLoad > 60) starvedAgain = false;
       if (ready && wanted && there && time - play.start_s > 60) tries = 0;
@@ -1763,15 +1709,11 @@
   var upCard = null;         // {play, until}: the next episode, offered over the last credits; until is 0 where it waits for a press
   var ranOut = null;         // the play whose countdown over its credits ran out
 
-  /* Where its person wants it, the TV plays on past an intro or credits: a TV's remote may have no
-     key to skip with. It lands a few seconds in, so nothing is cut off at its first frame, and an
-     intro or credits a scene follows count down on screen first, which Back or OK stops. Credits
-     that end the title, where a next episode follows, play on under the next episode's card. */
+  /* Where its person wants it, the TV plays on past an intro or credits: a remote may have no key to skip with.
+   It lands a few seconds in, so nothing is cut off at its first frame. Credits that end the title play on under the next episode's card. */
   function skipMarks() {
-    // A seek, a stop or another play ends a count; a pause, the card, which comes again as it plays.
     if (entered && (!play || entered.play !== play.play_id || !there || video.seeking)) leaveMark();
     if (upCard && !wanted) dropCard();
-    // Out of the credits it was offered in, the card goes.
     var sought = upCard && upCard.sought, at = video.currentTime;
     if (sought && there && !video.seeking && (at < sought.start_s || at >= sought.end_s)) dropCard();
     if (!play || !play.auto_skip || !loaded || !ready || !there || !wanted || video.seeking || overAt !== null || broken || reloadDue) return;
@@ -1834,15 +1776,13 @@
     upCard = null;
     show();
   }
-  /* Watch credits: the card goes, and the credits play on to the end. */
   function watchCredits() {
     if (entered) skipped[entered.m.start_s] = true;
     entered = null;
     dropCard();
   }
 
-  /* Its number ticks where a reader is not read; the seconds are said once, as the note comes.
-     OK with the controls hidden keeps it, as Back does. */
+  /* Its number ticks where a reader is not read. OK with the controls hidden keeps it, as Back does. */
   function countNote(name, left) {
     var n = Math.ceil(left);
     var spoken = n + (n === 1 ? ' second' : ' seconds');
@@ -1866,8 +1806,6 @@
     room();
   }
 
-  /* The title keeps clear of a note up beside it, and out of the way of the wait's pill, which stands
-     where it is. */
   function topClass() {
     var node = document.getElementById('sk');
     return node && node.className === 'sk on' ? 'top noted' : 'top';
@@ -1880,14 +1818,12 @@
     if (top.style.visibility !== seen) top.style.visibility = seen;
   }
 
-  /* Out of the marker before its jump, its count goes with it. */
   function leaveMark() {
     entered = null;
     if (noteText.indexOf('Skipping') === 0) hideNote();
     if (upCard) dropCard();
   }
 
-  /* Back or OK during a countdown keeps the intro or credits playing. */
   function keepMark() {
     if (!counting()) return false;
     skipped[entered.m.start_s] = true;
@@ -1896,10 +1832,8 @@
     return true;
   }
 
-  /* A note is written once, as it comes: a reader of the status hears it once. Its `key` says
-     which note it is where its text changes as it is shown; a count, `n`, ticks in its first span.
-     `mark` is the picture before it, a step but where another is given; `ms`, how long it stays.
-     Whether it was written. */
+  /* A note is written once, as it comes, so that a reader of the status hears it once. `key` says which note it is;
+   `n` ticks in its first span; `mark` is the picture before it; `ms`, how long it stays. */
   function note(text, n, key, mark, ms) {
     var node = document.getElementById('sk');
     if (!node) return false;
@@ -1946,7 +1880,6 @@
   function move(node, how) {
     if (node) node.style.webkitTransform = node.style.transform = how;
   }
-  /* How far the browser holds the film from where it is: the bar's lighter stretch. */
   function loadedTo() {
     var held = video.buffered, at = video.currentTime;
     try {
@@ -1981,7 +1914,6 @@
       'Choose ‘Get another copy’ on your phone or laptop to swap in one that plays.',
   };
   var RETRYING = 'mediaman couldn’t reach Plex. Your place is kept.<br>Trying again by itself.';
-  /* What no try can mend: the page offers no Try again for it. */
   var FOR_GOOD = { unplayable: 1, unplayable_dolby_vision_5: 1 };
 
   /* ── another copy of a file that cannot play, asked for here as on a phone ──
@@ -1995,13 +1927,11 @@
   var COPY_LEAVE = 'You can leave this page &mdash; the copy keeps coming.';
   var COPY_OFFER = 'Get another copy fetches a different copy of this title. It takes a few minutes.';
   var COPY_OFFER_DOLBY = 'Get another copy replaces it with a copy without Dolby Vision that plays here. It takes a few minutes.';
-  // The server's own words for a retry that already say what became of the old file.
   var COPY_SAYS_OLD_FILE = /old copy is still there|no file now/;
   var COPY_FAILED = 'Couldn’t start it. Nothing changed. Try again in a moment.';
   var COPY_NOT_EITHER = 'The new copy didn&rsquo;t play here either.';
   var COPY_NOT_PLAYED = 'The original didn’t play here, and neither did a converted copy.';
-  /* What each end says: its title, line, note and, for a file whose Dolby Vision is why it cannot play, its line; `says` where the server's own words for it name
-     what went wrong, and are said in place of the line and the note. */
+  /* What each end says: its title, line, note and, for Dolby Vision, its line; `says`, the server's own words, replace the line and the note. */
   var COPY_ENDS = {
     waiting: ['No other copy yet', 'No copy that plays here is available yet. Nothing was removed.', 'mediaman checks again daily and swaps it in when one appears.', '', 'No copy without Dolby Vision is available yet. Nothing was removed.'],
     retry: ['Couldn’t finish getting a copy', 'mediaman found a copy but couldn’t finish. The file you have is untouched.', 'mediaman tries again daily.', 'says'],
@@ -2022,7 +1952,6 @@
     if (copy && copy.timer) clearTimeout(copy.timer);
     copy = null;
   }
-  /* The swap of this play's title, followed from here on. */
   function copyNow() {
     if (copy && copy.play !== play.play_id) copyStop();
     if (!copy) {
@@ -2063,7 +1992,6 @@
     window.TV.api.get(COPY_PATH + encodeURIComponent(c.key), function (status, got) {
       c.polling = false;
       if (copy !== c || copyEnded(c.data)) return;
-      // An answer that could not be read leaves the page as it is, the offer where none came yet.
       var changed = status === 200 && got && copyTake(c, got, sent || early !== c.presses || c.posting);
       var first = !c.answered;
       c.answered = true;
@@ -2135,7 +2063,6 @@
       var kept = told && step === 'retry' && !COPY_SAYS_OLD_FILE.test(data.reason) ? '<div class="cn">Nothing was removed.</div>' : '';
       return page(middle(end[0], told ? told + kept : line + (end[2] ? '<div class="cn">' + end[2] + '</div>' : ''), [['Back', 's']]));
     }
-    // Nothing is offered before the server has said whether the title can be swapped at all.
     if (!c.answered && !c.asked) return page(middle('One moment', 'Checking this title.', [['Back', 's']], SPIN));
     var why = c.old ? COPY_NOT_EITHER : play.error === 'tv' ? COPY_NOT_PLAYED : play.error === 'unplayable_dolby_vision_5' ? 'Its Dolby Vision picture can’t play on this TV, and Plex can’t convert it.' : 'Plex can’t play this file.';
     return page(middle('This file can&rsquo;t play here', why + '<div class="cn">' + (play.error === 'unplayable_dolby_vision_5' ? COPY_OFFER_DOLBY : COPY_OFFER) + (c.error ? '<br>' + c.error : '') + '</div>',
@@ -2152,20 +2079,17 @@
   // A frame with lines in it: its hole is cut by the rule, not drawn.
   var SUBS = 'M2 5h20v14H2zM4 7v10h16V7zM6 13h5v2H6zM12.5 13H18v2h-5.5zM6 10h8v2H6zM15.5 10H18v2h-2.5z';
   function subsGlyph() { return '<svg class="i" viewBox="0 0 24 24"><path fill-rule="evenodd" d="' + SUBS + '"/></svg>'; }
-  /* Ten seconds back, or on: a ring that ends in an arrow, round the number. */
   function tenGlyph(on) {
     return '<svg class="i i10" viewBox="0 0 24 24"><g' + (on ? '' : ' transform="matrix(-1 0 0 1 24 0)"') + '>' +
       '<path d="M17 6.6A7.5 7.5 0 1 1 12 4.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 1.5v6l4-3z"/></g>' +
       '<text x="12" y="15.4" text-anchor="middle">10</text></svg>';
   }
 
-  // The page holds the name and its first wait as drawn, until the first of these pages takes its place.
   var BRAND = document.querySelector('.brand').outerHTML;
   var BOOT = document.querySelector('.mid').outerHTML;
   var SPIN = '<div class="spin"><i></i></div>';
   var buttons = [];          // what the page offers: [label, action]
 
-  /* `apart`: the button the row parts at, those from it on held to the right. */
   function offer(list, apart) {
     buttons = list;
     var out = '<div class="bs">';
@@ -2178,7 +2102,6 @@
   function middle(head, lines, list, extra) {
     return '<div class="mid">' + BRAND + (extra || '') + '<div class="h">' + head + '</div><div class="l">' + lines + '</div>' + offer(list) + '</div>';
   }
-  /* Whose film plays: who started it, not whose TV it is. */
   function starter() { return play ? play.by : null; }
   function everyone() { return (me.people && me.people.length ? me.people : [me.owner]); }
   /* A person's picture over their letter, which shows where there is none or it fails to load.
@@ -2197,13 +2120,11 @@
       return '<div class="pp">' + face(w) + '<div class="pn">' + esc(w).replace(/([._-])/g, '$1<wbr>') + '</div></div>';
     }).join('') + (listed.length < all.length ? '<div class="pp"><span class="av" data-l="+' + (all.length - listed.length) + '"></span></div>' : '') + '</div>';
   }
-  /* A picture that fails to load leaves its letter. */
   function gone() { this.className = 'gone'; }
   function watchFaces() {
     var pictures = stage.getElementsByTagName('img');
     for (var i = 0; i < pictures.length; i++) pictures[i].onerror = gone;
   }
-  // A TV that is paired need not pair anew.
   function leave() { return token ? [['Back', 'i']] : []; }
   function page(inner) { return '<div class="page">' + inner + '</div>'; }
   /* The picture, and over it the shade the words need: one layer, so that it fades in whole and
@@ -2239,7 +2160,6 @@
     }
     return upLine.html;
   }
-  /* Play now fills as the countdown runs out, where there is one. */
   function playNow(until) {
     return [(until && !askNote ? '<span class="cd" aria-hidden="true"><i id="ndr"></i></span>' : '') + 'Play now', 'k'];
   }
@@ -2283,8 +2203,7 @@
       '<div class="tms"><span id="el"></span><span id="re"></span></div></div>' +
       controls(paused) + '</div></div>';
   }
-  /* Play and the steps of 10 s at the left, by their pictures; what else there is at the right.
-     Play holds both its pictures, which turn into each other as the film pauses or plays. */
+  /* Play and the steps of 10 s at the left; what else there is at the right. */
   function controls(paused) {
     var list = [[tenGlyph(false) + '<span class="sr">Back 10 seconds</span>', 'b'],
       [glyph('pause', 'i-pause') + glyph('play', 'i-play') +
@@ -2310,13 +2229,9 @@
     fromApp = inApp();
     fromTitle = fromApp && next.via === 'tv' && Boolean(app()) && app().screen.top() === 'title';
   }
-  /* An episode's show opens where the app knows it: the title screen it was played from, or the
-     show's own, where the play names it. */
   function episodesOffered() {
     return play.season !== null && play.season !== undefined && Boolean(app()) && (fromTitle || Boolean(play.show_ref));
   }
-  /* The film stops, its place kept; once it has gone the app shows where it was, or its Home where
-     it was not on screen, and with `episodes` the show's title screen over that. */
   function backToApp(episodes) {
     goingBack = { title: episodes && !fromTitle ? { ref: play.show_ref, title: play.title } : null };
     ask('stop');
@@ -2361,12 +2276,10 @@
     if (play.play_id === panel.id) { panel.kept = false; return Boolean(RESTARTING[name]); }
     return Boolean(panel.kept || panel.busy()) && (Boolean(RESTARTING[name]) || name === 'err');
   }
-  /* What the panel's file throws closes the panel, and the film goes on. */
   function toPanel(fn) {
     try { fn(panel); } catch (e) { panel = null; wake(); }
   }
 
-  // A code on a TV already paired adds a person to those it is paired with.
   function codeHead() { return token && me ? 'Pair another person' : 'Watch on this TV'; }
 
   var PAGES = {
@@ -2385,7 +2298,6 @@
     slow: function () { return page(middle('Too many codes', 'A new one comes by itself in ' + waitLeft() + '.', leave(), SPIN)); },
     conn: function () {
       var all = everyone().map(esc);
-      // Past two, the names under the faces say who.
       var head = all.length > 2 ? 'You can all play here' : all.length > 1 ? all[0] + ' and ' + all[1] + ' can play here' : 'Connected to ' + all[0];
       // Someone paired from the app has pressed the TV's keys already, which lets films start with sound.
       var sound = pairingInApp ? '' : '<br>Press OK on the TV&rsquo;s remote once, so films can start with sound.';
@@ -2430,7 +2342,6 @@
        darkens the picture and takes its middle only once the wait has gone on. */
     buf: function () {
       var words = waitWords();
-      // Once dark, the pill is away and this says the wait itself.
       return '<div class="wl' + (waitLong ? ' on' : '') + '" id="wl"' + (waitLong ? '' : ' aria-hidden="true"') + '><div class="mid">' + SPIN + '<div class="l">' + words[0] + '</div>' +
         (words[1] && '<div class="t2">' + words[1] + '</div>') + offer(mayLetGo() ? [['Stop', 'x']] : []) + '</div></div>';
     },
@@ -2440,7 +2351,6 @@
       return art() + '<div class="up"><div class="t2" id="in">' + nextLine(endsAt, play.state) + '</div><div class="t1">' + (episode(after, after.title) || esc(play.title)) + '</div>' +
         (askNote && '<div class="t2">' + askNote + '</div>') + offer([['Cancel', 'c'], playNow(endsAt)]) + '</div>';
     },
-    /* Over the last credits, which play on under it: no picture of its own. */
     credits: function () {
       var after = play.next || {};
       return '<div class="up"><div class="t2" id="in">' + nextLine(upCard.until, 'credits') + '</div><div class="t1">' + episode(after, after.title) + '</div>' +
@@ -2465,7 +2375,6 @@
     },
   };
   var FOCUS = { play: 1, pause: 1 };
-  // A stream given up on as it stopped coming, or never came: the TV could open what came.
   var STOPPED = { cut_off: 'This stopped coming', not_coming: 'This didn&rsquo;t start' };
 
   function faltering() { return now() - falteredAt >= NET_GRACE_MS; }
@@ -2473,20 +2382,15 @@
   function which() {
     if (play && token && mode !== 'taken') {
       var state = play.state;
-      // A film on screen as mediaman went away waits over its own picture, as does a wait under way.
       if (away && shown !== 'buf' && !pickingUp && !(loaded && ready && !broken && overAt === null)) return 'lost';
-      // A film started again as it waited goes on waiting.
       if (asked === play.play_id) return shown === 'buf' ? 'buf' : 'soon';
       if (state === 'failed') return 'err';
       if (state === 'upnext') return 'next';
       if (state === 'still' || state === 'ended') return state;
       if (broken || overAt !== null) return 'soon';
-      // A film taken up again, after a wait or a restart, goes on waiting rather than starting over.
-      // As does one that played and whose stream stopped coming, loaded again.
       var lost = breaks && netBroke && begunOf === play.play_id;
       if (!loaded || !ready) return (reloadDue && faltering()) || pickingUp || shown === 'buf' || lost ? 'buf' : 'load';
       if (!wanted) return 'pause';
-      // A stream given up on and loaded again goes on with the wait already shown.
       if (stalled && (faltering() || shown === 'buf')) return 'buf';
       return upCard && upCard.play === play.play_id ? 'credits' : 'play';
     }
@@ -2512,9 +2416,7 @@
     if (panel && !panelStays(name)) toPanel(function (p) { p.close(); });
     var html = PAGES[name]();
     if (html !== drawn) {
-      // With no countdown, nothing comes by itself: Play now is the press to make.
       var kept = name === shown ? focus : (name === 'next' && !endsAt) || (name === 'credits' && !upCard.until) ? 1 : FOCUS[name] || 0;
-      // The overlay of a film that pauses or plays on is the same place.
       if (FOCUS[name] && FOCUS[shown]) kept = focus;
       var before = document.getElementById('ov');
       var was = before ? before.className : '';
@@ -2545,7 +2447,6 @@
       hook('mode', name);
       if (name === 'idle') { backInApp(); fetchHlsSoon(); }
       rouse();
-      // A film that comes back from a wait plays on as it was, its controls away.
       if (name === 'play' && from === 'buf') { clearTimeout(hideTimer); hidden = true; }
       else if (name === 'play' || name === 'pause') wake();
     }
@@ -2571,7 +2472,6 @@
   }
   /* Only where mediaman's address answered, though not as mediaman, is mediaman to blame. */
   function offline() { return !reached || Boolean(window.navigator && window.navigator.onLine === false); }
-  /* Through a long wait a film may be stopped, its place kept. */
   function mayLetGo() { return waitLong && Boolean(play); }
   function waiting(name) {
     var pill = document.getElementById('nw');
@@ -2585,7 +2485,6 @@
       var left = waitFrom + WAIT_LONG_MS - now();
       if (left > 0) waitTimer = setTimeout(show, left);
       else if (!waitLong) {
-        // Drawn again with its way out, the layer drawn clear until now darkens as a fade.
         waitLong = true;
         stage.innerHTML = drawn = PAGES.buf();
         var layer = document.getElementById('wl');
@@ -2611,7 +2510,6 @@
     pill.className = look;
     room();
   }
-  /* The film's last picture, kept over where it was as the film is let go to be taken up again. */
   function still() {
     var frame = document.getElementById('fr');
     var w = video.videoWidth, h = video.videoHeight;
@@ -2636,7 +2534,6 @@
     setTimeout(function () { if (line.parentNode) line.parentNode.removeChild(line); }, LEAVE_MS);
   }
 
-  /* Play now fills over what is left of the countdown as it is drawn. */
   function drain() {
     var node = document.getElementById('ndr');
     if (node) node.style.webkitAnimationDuration = node.style.animationDuration = upLine.left + 's';
@@ -2651,16 +2548,13 @@
     if (root.className !== want) root.className = want;
   }
 
-  /* The page before fades out under the new one, which fades in. */
   function swap(moves) {
-    // A page drawn again as it fades in goes on fading in.
     if (!moves || !shown) { if (!leftTimer) stage.className = ''; return; }
     clearTimeout(leftTimer);
     leaving.innerHTML = '';
     stage.className = 'in';
     // The idle page the app covered is not seen: it would show through the fade as the app goes.
     if (shown === 'idle' && inApp()) return;
-    // The nodes themselves, with what was set on them; their ids are the new page's.
     while (stage.firstChild) leaving.appendChild(stage.firstChild);
     var nodes = leaving.getElementsByTagName('*');
     for (var i = 0; i < nodes.length; i++) nodes[i].removeAttribute('id');
@@ -2677,12 +2571,10 @@
     }
   }
 
-  /* The overlay shows, and goes after a while unless the film is paused. */
   function wake() {
     hidden = false;
     clearTimeout(hideTimer);
     hideTimer = setTimeout(function () {
-      // They stay while the panel over them is open.
       if (panel) { wake(); return; }
       hidden = true;
       hush();
@@ -2696,7 +2588,6 @@
     placeCues();
   }
 
-  // What plays, waits for a film or counts down; the rest are still pictures.
   var BRIGHT = { play: 1, buf: 1, load: 1, soon: 1, next: 1, credits: 1, still: 1, resuming: 1 };
   // Where a press meant for the light would start a film, ask for a code, unpair or leave the page.
   var LIGHT_FIRST = { idle: 1, code: 1, unpair: 1, ended: 1, err: 1, out: 1, press: 1, old: 1, conn: 1 };
@@ -2710,7 +2601,6 @@
     var look = over < 0 || BRIGHT[shown] ? '' : 'dim d' + Math.floor(over / MOVE_MS) % 4;
     if (body.className !== look) body.className = look;
   }
-  /* Whether the page was dimmed. */
   function rouse() {
     var dimmed = body.className !== '';
     stirredAt = now();
@@ -2813,9 +2703,8 @@
     show();
   }
 
-  /* A step back or on held down, or pressed again and again, goes further: 10 s, then 30 s from the
-     fourth step, and 60 s from the eighth; `flat`, an arrow's, is 10 s each time. `sum`: the run's
-     steps so far, back less than none. */
+  /* A step back or on, held or pressed again and again, goes further: 10 s, 30 s from the fourth step, 60 s from the eighth;
+   `flat`, an arrow's, is 10 s. `sum`: the run's steps so far. */
   var STRIDE_MS = 700;       // a step this soon after the last, the same way, is the same run
   var strides = { what: '', n: 0, at: -Infinity, sum: 0 };
   var ARROW_STEP_MS = 250;
@@ -2827,7 +2716,6 @@
     return step;
   }
 
-  /* Whether the press was for the light alone. */
   var keyAt = -Infinity;     // of the last key or click this page was given
   function pressed() {
     active = true;
@@ -2840,7 +2728,6 @@
     return lights();
   }
   function lights() { return rouse() && Boolean(LIGHT_FIRST[shown]); }
-  /* A pointer tells of its move before its press. */
   function pointed() {
     if (lights()) litUntil = now() + LIT_MS;
   }
@@ -2848,7 +2735,6 @@
   function back() {
     if (shown === 'play' && keepMark()) return true;
     if (shown === 'play' && !hidden) { hidden = true; hush(); return true; }
-    // With the controls away, or a film paused, Back is for the app; a TV without it shows them.
     if ((shown === 'play' || shown === 'pause') && app()) { if (!stopping) backToApp(false); return true; }
     if (shown === 'play') { wake(); return true; }
     if (shown === 'still') { act('k'); return true; }
@@ -2874,7 +2760,6 @@
   }
 
   function media(key) {
-    // Play on a card that asks what next is its first answer: the next episode, or watching on.
     if ((shown === 'next' || shown === 'still') && (key === 'play' || key === 'both')) { act('k'); return; }
     if (!play || !loaded || !ready || (shown !== 'play' && shown !== 'pause' && shown !== 'buf' && shown !== 'credits')) return;
     if (key === 'stop') act('s');
@@ -2910,7 +2795,6 @@
     if (shown === 'restarted') act('i');
     else if (MEDIA[key]) media(MEDIA[key]);
     else if (isBack) used = back();
-    // With the controls up, OK is for the button it is on.
     else if (key === 13 && shown === 'play' && hidden && keepMark()) used = true;
     // With the controls away the arrows step back and on, as remotes with no keys for it need, until
     // they are let go a moment; held, they step a few times a second.
@@ -2928,7 +2812,6 @@
       if (shown === 'play') wake();
     } else if (key === 13 || key === 32) {
       if (shown === 'play') wake();
-      // A step back or on, held, steps on; any other button is pressed once.
       if (buttons[focus] && (!e.repeat || /^[bf]$/.test(buttons[focus][1]))) act(buttons[focus][1]);
     } else used = key === 38 || key === 40;
     if (used) e.preventDefault();
@@ -2953,7 +2836,6 @@
     paint();
   }
 
-  // A remote that points, or a mouse.
   document.onmousedown = function () {
     litByDown = lights() || now() < litUntil;
   };
@@ -2968,7 +2850,6 @@
     litByDown = false;
     litUntil = 0;
     if (panel) {
-      // The panel's own options answer a click on them; one beside it closes it.
       if (!panel.has(e.target)) toPanel(function (p) { p.close(); });
       return;
     }
@@ -2982,7 +2863,6 @@
     moveTo(n);
     act(buttons[n][1]);
   }
-  /* Whether a click landed on something that answers it by itself. */
   function onControl(node) {
     while (node && node.nodeType !== 9) {
       if (/^(A|BUTTON|INPUT|SELECT|TEXTAREA)$/.test(node.tagName || '') || node.id === 'sk') return true;
@@ -2990,7 +2870,6 @@
     }
     return false;
   }
-  /* A click on the bar goes to that place in the film. Whether it did. */
   function seekTo(e) {
     var line = document.getElementById('sb');
     if (!line || !line.getBoundingClientRect || !play || !loaded || !ready || (shown !== 'play' && shown !== 'pause')) return false;
@@ -3004,7 +2883,6 @@
     show();
     return true;
   }
-  /* A click on the bare picture of a film that plays or is paused does what the play button does. */
   function tapped() {
     if (!play || !loaded || !ready || (shown !== 'play' && shown !== 'pause')) return false;
     act('p');
@@ -3039,7 +2917,6 @@
     moveTo(buttonAt(e.target));
   };
   document.onwheel = document.onmousewheel = pointed;
-  // Tab.
   document.addEventListener('focus', function (e) {
     var n = buttonAt(e.target);
     if (n < 0 || n === focus) return;
@@ -3123,7 +3000,6 @@
       if (polls === seen) try { fn(lastPoll, lastPollNo); } catch (e) { /* That file alone is broken. */ }
     }, 0);
   }
-  /* Whether a file of the app holds the page from loading itself anew. */
   function held() {
     for (var i = 0; i < heed.hold.length; i++) {
       try { if (heed.hold[i]()) return true; } catch (e) { /* A broken file holds nothing up. */ }
@@ -3145,7 +3021,6 @@
     esc: esc,                        // text made safe for markup
     initials: initials,              // (name, most): what stands for a face with no picture
     splash: BOOT,                    // the markup of the page's own splash
-    // Poll now; or 'pair' and 'unpair', as the idle screen's own buttons do.
     tell: function (what) {
       if (what === 'pair') act('n');
       else if (what === 'unpair') act('u');

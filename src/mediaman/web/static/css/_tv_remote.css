@@ -87,7 +87,7 @@ html.has-tv-remote { overflow: hidden; }
 /* A state as a dot: steady while it plays, breathing while it waits, red where it is lost. */
 .tv-dot { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--success); box-shadow: 0 0 0 3px rgb(48 209 88 / .18); }
 .tv-dot.is-paused { background: var(--g-t3); box-shadow: none; }
-.tv-dot.is-warn { background: #ffb340; box-shadow: 0 0 0 3px rgb(255 179 64 / .2); animation: tv-breathe 1.4s ease-in-out infinite; }
+.tv-dot.is-warn { background: var(--g-warning-text); box-shadow: 0 0 8px color-mix(in srgb, var(--g-warning-text) 60%, transparent); animation: tv-breathe 1.4s ease-in-out infinite; }
 .tv-dot.is-bad { background: var(--danger); box-shadow: 0 0 0 3px rgb(255 69 58 / .2); }
 @keyframes tv-breathe { 50% { opacity: .35; } }
 
@@ -171,7 +171,8 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem__say-ico { display: none; flex: none; }
 .tv-rem__say-ico.is-spin { display: block; width: 14px; height: 14px; border: 2px solid rgb(255 255 255 / .25); border-top-color: currentColor; border-radius: 50%; animation: player-spin .9s linear infinite; }
 .tv-rem__say-ico.is-dot { display: block; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 0 3px rgb(255 69 58 / .2); }
-.tv-rem__act { flex: none; min-height: 32px; margin-left: 4px; padding: 0 12px; border-radius: var(--r-pill); background: var(--g-s4); color: var(--t1); font-size: 13px; font-weight: 600; transition: transform var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
+.tv-rem__act { position: relative; flex: none; min-height: 32px; margin-left: 4px; padding: 0 12px; border-radius: var(--r-pill); background: var(--g-s4); color: var(--t1); font-size: 13px; font-weight: 600; transition: transform var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
+.tv-rem__act::after { content: ""; position: absolute; inset: -6px -4px; }
 .tv-rem__act:hover { background: var(--g-s5); }
 .tv-rem__act:active { transform: scale(.96); }
 /* The line stays one line's height where a refusal is long: it takes a second only then. */
