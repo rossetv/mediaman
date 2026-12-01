@@ -637,6 +637,7 @@ def test_a_scroll_no_input_began_once_the_page_is_put_back_still_fades_the_glass
     assert out["keysLeft"] == 1
     assert out["pressed"] == [0, 0, 0, 0]
 
+
 def test_a_phone_s_downloads_and_profile_sheets_mark_the_page_while_open() -> None:
     out = _run("sheetMarks")
     assert out == {"before": False, "pop": True, "popShut": False, "menu": True, "menuShut": False}
