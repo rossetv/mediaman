@@ -597,7 +597,7 @@ def test_a_phone_s_tv_bar_is_off_the_foot_and_below_toasts_and_what_is_scrolled_
     )
     assert over <= height - nav_h  # under the bar at the top
     toast = _of(f"{BAR_SHOWN}.has-watch-search .ui-toast-host", PHONE, REMOTE)
-    assert _px(_last("bottom", toast), True, height) >= over
+    assert _px(_last("--toast-foot", toast), True, height) >= over
     scrolled = _of("html.has-tv-mini", PHONE, REMOTE)
     assert _px(_last("scroll-padding-bottom", scrolled), True, height) >= over
 

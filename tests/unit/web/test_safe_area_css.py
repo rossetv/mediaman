@@ -73,7 +73,7 @@ def test_toasts_at_the_foot_of_the_screen_stand_above_the_home_indicator() -> No
     wide = _px(_last("bottom", _of(".ui-toast-host", WIDE, feedback)), SIDEWAYS, toast_bottom=20)
     assert wide >= SIDEWAYS["bottom"]
     watch = _of("html.has-watch-search .ui-toast-host", PHONE, feedback)
-    assert _px(_last("bottom", watch), UPRIGHT) >= UPRIGHT["bottom"]
+    assert _px(_last("--toast-foot", watch), UPRIGHT) >= UPRIGHT["bottom"]
 
 
 @pytest.mark.parametrize("insets", [NO_INSETS, UPRIGHT])
@@ -84,7 +84,7 @@ def test_a_phone_s_tv_bar_is_off_the_home_indicator_and_what_stands_over_it_rise
     bar = _px(_last("bottom", _of(".tv-mini", PHONE, remote)), insets)
     assert bar >= max(8, insets["bottom"])
     toast = _of("html.has-tv-mini.has-watch-search .ui-toast-host", PHONE, remote)
-    assert _px(_last("bottom", toast), insets) - bar >= 68
+    assert _px(_last("--toast-foot", toast), insets) - bar >= 68
     # The AI's answer stands in the page's flow, nothing of it fixed at the foot: the room the
     # page keeps under its last line lifts the answer's last row over the bar.
     ask = (CSS / "_watch_ask.css").read_text(encoding="utf-8")
