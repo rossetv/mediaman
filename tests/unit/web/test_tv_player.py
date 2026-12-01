@@ -356,12 +356,22 @@ def test_a_track_plex_gives_no_name_is_named_in_its_own_language_as_plex_names_o
     assert any("Deutsch" in o for o in names) and not any("German" in o for o in names)
 
 
-def test_subtitles_go_by_their_language_in_its_own_words_and_never_by_their_format() -> None:
+def test_subtitles_go_by_their_language_in_its_own_words_not_their_format_when_unshared() -> None:
     names = _run("subtitleNames")
     assert any(o.endswith("Français") for o in names)
     assert any("English" in o and "Hard of hearing" in o for o in names)
     assert any(o.endswith("Unknown") for o in names)
     assert not any(re.search(r"SRT|PGS|ASS|\(", o) for o in names), names
+
+
+def test_subtitles_that_would_read_the_same_are_told_apart_by_format_then_by_place() -> None:
+    assert _run("subtitleTwins") == [
+        "Off",
+        "EnglishTrack 1",
+        "EnglishPGS",
+        "EnglishTrack 3",
+        "Français",
+    ]
 
 
 def test_a_file_that_listens_after_the_first_poll_is_given_it_at_once() -> None:
