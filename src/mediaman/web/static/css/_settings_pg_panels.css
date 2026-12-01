@@ -597,7 +597,6 @@
 @keyframes setg-row-in { from { opacity: 0; transform: translateY(-4px); } }
 .setg-pg .sub-row.is-leaving,
 .setg-pg .tv-li.is-leaving,
-.setg-pg .tv-ppl.is-leaving,
 .setg-pg .tv-ppl li.is-leaving,
 .setg-pg .usr-row.is-leaving {
   overflow: hidden; opacity: 0;
@@ -609,7 +608,6 @@
 }
 /* The list's 6px gap folds away with the row. */
 .setg-pg .sub-row.is-leaving { margin-top: -6px; }
-.setg-pg .tv-ppl.is-leaving { margin-top: 0; }
 
 /* Each column as wide as its widest row, so the roles line up whatever each one says. */
 @media (min-width: 700px) {
@@ -688,10 +686,18 @@
   border-radius: var(--r-md); background: var(--s3); color: var(--t2);
 }
 .setg-pg .tv-ico .ico { width: 20px; height: 20px; }
+/* The pair row's tile: a way to add one, not a TV. */
+.setg-pg .tv-ico--add { background: transparent; border: 1px dashed var(--hair-strong); color: var(--t3); }
+.setg-pg .tv-ico--add .ico { width: 16px; height: 16px; }
 .setg-pg .tv-txt { flex: 1; min-width: 0; }
-.setg-pg .tv-lbl { font-size: 14px; font-weight: 500; letter-spacing: -.005em; overflow-wrap: anywhere; }
-.setg-pg .tv-sub { font-size: 13px; line-height: 1.45; color: var(--t3); margin-top: 2px; overflow-wrap: anywhere; }
+.setg-pg .tv-lbl { font-size: 15px; font-weight: 500; letter-spacing: -.005em; overflow-wrap: anywhere; }
+/* A TV's on/off dot follows the last word of its name, however it wraps. */
+.setg-pg .tv-lbl + .conn-dot { margin-left: 9px; vertical-align: .1em; }
 .setg-pg .tv-acts { flex: none; display: flex; gap: 8px; }
+.setg-pg .tv-acts .ico { width: 16px; height: 16px; }
+@media (pointer: coarse) {
+  .setg-pg .tv-acts .btn--icon { width: 44px; height: 44px; }
+}
 .setg-pg .tv-edit { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex: 1; min-width: 0; }
 .setg-pg .tv-edit .inp { width: 100%; max-width: 320px; }
 .setg-pg .tv-err { flex: 1 0 100%; margin-top: 8px; font-size: 13px; line-height: 1.45; color: var(--danger-text); }
@@ -704,9 +710,6 @@
 .setg-pg .tv-sure > div { display: flex; gap: 8px; margin-top: 10px; }
 .setg-pg .tv-empty { padding: 26px 20px; text-align: center; font-size: 14px; line-height: 1.5; color: var(--t2); }
 .setg-pg .tv-empty b { display: block; color: var(--t1); font-weight: 600; font-size: 15px; }
-/* The pair row's words start where the TV names do, past their 38px icon and its gap;
-   with no TV listed there is nothing to line up with. */
-.setg-pg .tv-pair:has(+ #tv-list-wrap > .tv-list) > :first-child { padding-left: 52px; }
 .setg-pg .tv-pair + #tv-list-wrap { border-top: 1px solid var(--hair); }
 /* A list that did not load: its line clear of the rule above, with room for Try again's reach. */
 .setg-pg #tv-list-wrap > .fld-sub { padding: 14px 0 6px; }
@@ -717,31 +720,20 @@
 .setg-pg .tv-pair-at { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
 /* Where focus lands once the last TV is unpaired; the words, not a control, so no ring. */
 .setg-pg #tv-list-wrap:focus { outline: none; }
-/* What Chromecast lets in, folded under its switch: the full width, so it always wraps under it. */
-.setg-pg .tv-fold .fold-more-list { max-width: 62ch; padding-bottom: 4px; line-height: 1.45; color: var(--t2); }
-.setg-pg .tv-fold .fold-more-list li + li { margin-top: 4px; }
-.setg-pg .tv-fold .fold-more-list li::marker { color: var(--t3); }
 .setg-pg .tv-needs { list-style: none; margin: 0; padding: 0; }
 .setg-pg .tv-needs > .setg-row:first-child { border-top: 0; }
 .setg-pg .tv-sure.is-leaving { pointer-events: none; animation: tv-go var(--dur) var(--ease-out) forwards; }
 @keyframes tv-come { from { opacity: 0; transform: translateY(6px); } }
 @keyframes tv-go { to { opacity: 0; transform: translateY(6px); } }
-@keyframes tv-fade { from { opacity: 0; } }
 @media (max-width: 699.98px) {
-  .setg-pg .tv-in { flex-wrap: wrap; }
-  .setg-pg .tv-in > .tv-txt { flex-basis: calc(100% - 60px); }
-  .setg-pg .tv-acts { width: 100%; padding-left: 52px; }
-  .setg-pg .tv-acts .btn { flex: 1; padding-inline: 8px; }
   .setg-pg .tv-sure { margin-left: 0; }
   .setg-pg .tv-sure .btn { flex: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
   .setg-pg .tv-sure, .setg-pg .tv-sure.is-leaving { animation: none; }
-  /* The fold opens at once here; what it holds still fades in, without moving. Important, as the
-     page-wide reduced-motion rule would otherwise cut the fade to nothing. */
-  .setg-pg .tv-fold[open] > ul { animation: tv-fade var(--dur) var(--ease-out) !important; }
 }
-.setg-pg .tv-ppl { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; list-style: none; padding: 0; }
+/* Who it is paired with, under the name, past the tile. */
+.setg-pg .tv-ppl { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0 52px; list-style: none; padding: 0; }
 .setg-pg .tv-ppl li {
   display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 3px 3px;
   max-width: 100%; border-radius: 999px; background: var(--s3); color: var(--t1); font-size: 13px;
