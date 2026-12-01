@@ -457,6 +457,30 @@ class TestStatusTellsWhatTheArrHolds:
         sonarr.get_series_by_tvdb.assert_called_once_with(7)
         sonarr.get_series.assert_not_called()
 
+    def test_a_tvdb_match_for_another_tmdb_show_falls_back_to_the_library_search(self):
+        from mediaman.web.routes.download.status._sonarr import _sonarr_series_fallback
+
+        sonarr = MagicMock()
+        sonarr.get_series_by_tvdb.return_value = {"tvdbId": 7, "tmdbId": 99, "title": "Other"}
+        sonarr.get_series.return_value = [
+            {"tvdbId": 8, "tmdbId": 42, "title": "Dune", "statistics": {}}
+        ]
+
+        item = _sonarr_series_fallback(sonarr, 42, tvdb_id=7)
+
+        assert item["title"] == "Dune"
+
+    def test_a_tvdb_lookup_that_finds_nothing_falls_back_to_the_library_search(self):
+        from mediaman.web.routes.download.status._sonarr import _sonarr_series_fallback
+
+        sonarr = MagicMock()
+        sonarr.get_series_by_tvdb.return_value = None
+        sonarr.get_series.return_value = [{"tmdbId": 42, "title": "Dune", "statistics": {}}]
+
+        item = _sonarr_series_fallback(sonarr, 42, tvdb_id=7)
+
+        assert item["title"] == "Dune"
+
     @pytest.mark.parametrize(("files", "state"), [(9, "searching"), (10, "ready")])
     def test_a_show_is_ready_only_once_every_aired_season_is_all_there(
         self, app_factory, authed_client, conn, files, state

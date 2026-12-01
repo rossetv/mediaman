@@ -232,10 +232,10 @@ class _SonarrMixin:
         """
         self._require_series("get_series_by_tvdb")  # type: ignore[attr-defined]
         data = self._get_list(f"/api/v3/series?tvdbId={tvdb_id}")  # type: ignore[attr-defined]
-        if not data:
+        match = next((s for s in data if s.get("tvdbId") == tvdb_id), None)
+        if match is None:
             logger.debug("get_series_by_tvdb: no match for tvdb_id=%s", tvdb_id)
-            return None
-        return cast(SonarrSeries, data[0])
+        return cast(SonarrSeries | None, match)
 
     def get_episodes(self, series_id: int) -> list[ArrEpisode]:
         self._require_series("get_episodes")  # type: ignore[attr-defined]

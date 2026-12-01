@@ -264,6 +264,50 @@ class TestArrClientSonarr:
             3: False,
         }
 
+    def test_unmonitor_seasons_clears_lone_episodes_only_of_seasons_already_off(
+        self, client, fake_http, fake_response
+    ):
+        fake_http.queue(
+            "GET",
+            fake_response(
+                json_data={
+                    "id": 1,
+                    "seasons": [
+                        {"seasonNumber": 1, "monitored": True},
+                        {"seasonNumber": 2, "monitored": False},
+                        {"seasonNumber": 3, "monitored": False},
+                    ],
+                }
+            ),
+        )
+        fake_http.queue("PUT", fake_response(status=202, content=b""))
+        fake_http.queue(
+            "GET",
+            fake_response(
+                json_data=[
+                    {"id": 10, "seasonNumber": 1, "monitored": True},
+                    {"id": 20, "seasonNumber": 2, "monitored": True},
+                    {"id": 21, "seasonNumber": 2, "monitored": False},
+                    {"id": 30, "seasonNumber": 3, "monitored": True},
+                    {"id": 40, "seasonNumber": 4, "monitored": True},
+                ]
+            ),
+        )
+        fake_http.queue("PUT", fake_response(status=202, content=b""))
+
+        client.unmonitor_seasons(1, [1, 2, 3])
+
+        gets = _calls(fake_http, "GET")
+        assert len(gets) == 2
+        assert "/api/v3/episode?seriesId=1" in gets[1][1]
+        series_put, episodes_put = _calls(fake_http, "PUT")
+        assert "/api/v3/episode/monitor" in episodes_put[1]
+        assert episodes_put[2]["json"] == {"episodeIds": [20, 30], "monitored": False}
+
+    def test_unmonitor_with_no_attempts_allowed_is_refused(self, client):
+        with pytest.raises(ValueError):
+            client.unmonitor_season(series_id=1, season_number=2, max_retries=0)
+
     def test_remonitor_season(self, client, fake_http, fake_response):
         fake_http.queue(
             "GET",
@@ -627,6 +671,10 @@ class TestGetSeriesByTvdb:
 
     def test_returns_none_when_not_in_library(self, client, fake_http, fake_response):
         fake_http.queue("GET", fake_response(json_data=[]))
+        assert client.get_series_by_tvdb(81189) is None
+
+    def test_ignores_a_row_for_another_tvdb_id(self, client, fake_http, fake_response):
+        fake_http.queue("GET", fake_response(json_data=[{"id": 7, "tvdbId": 5}]))
         assert client.get_series_by_tvdb(81189) is None
 
 
