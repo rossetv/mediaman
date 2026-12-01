@@ -682,8 +682,8 @@
 .watch-mark-btn:not([aria-pressed="true"]) .watch-mark-btn__on { opacity: 0; visibility: hidden; }
 .watch-mark-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--t1) 34%, transparent); border-color: color-mix(in srgb, var(--t1) 60%, transparent); }
 
-/* Keep trigger. The pill is drawn by ::before so the button itself can be a
-   44px touch target on a phone without the pill looking bulky. */
+/* Keep trigger, grey as the title page's Keep. The pill is drawn by ::before so the button itself
+   can be a 44px touch target on a phone without the pill looking bulky. */
 .watch-keep {
   position: relative;
   isolation: isolate;
@@ -694,7 +694,7 @@
   min-height: 32px;
   padding: 0 12px;
   border-radius: var(--r-pill);
-  color: var(--success);
+  color: var(--t1);
   font-size: 12px;
   font-weight: 600;
   transition: transform var(--dur-fast) var(--ease-out);
@@ -705,11 +705,11 @@
   inset: 0;
   z-index: -1;
   border-radius: inherit;
-  background: var(--rgba-success-bg);
+  background: color-mix(in srgb, var(--t1) 14%, transparent);
   transition: background-color var(--dur-fast) var(--ease-out);
 }
 .watch-keep::after { content: ""; position: absolute; inset: -6px -4px; }
-.watch-keep:hover::before { background: color-mix(in srgb, var(--success) 22%, transparent); }
+.watch-keep:hover::before { background: color-mix(in srgb, var(--t1) 22%, transparent); }
 .watch-keep:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 .watch-keep__chev { font-size: 9px; transition: transform var(--dur-fast) var(--ease-out); }
 .watch-keep[aria-expanded="true"] .watch-keep__chev { transform: rotate(180deg); }
@@ -1017,7 +1017,7 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
 .watch-pill.on:active { background: color-mix(in srgb, var(--t1) 82%, transparent); }
 .watch-ep:active { background: var(--s2); transform: scale(.985); }
 .watch-keep:active { transform: scale(.97); }
-.watch-keep:active::before { background: color-mix(in srgb, var(--success) 30%, transparent); }
+.watch-keep:active::before { background: color-mix(in srgb, var(--t1) 30%, transparent); }
 .watch-keep-menu__item:active { background: var(--s2); color: var(--t1); }
 .watch-back:active { opacity: .6; }
 .watch-btn--play:active { background: color-mix(in srgb, var(--t1) 70%, transparent); }
