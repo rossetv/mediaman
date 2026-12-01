@@ -140,6 +140,8 @@ def test_without_it_the_server_and_plex_are_shares_and_nothing_is_turned_into_gb
     assert out["tiles"][1:] == ["of the server", "of the server"]
     assert out["fig"] == "50%"
     assert out["keys"] == [["Plex", "6%"], ["Everything else", "44%"], ["Free", "50%"]]
+    # The size comes from Docker: there is nothing to set.
+    assert "memory" in out["quiet"] and "Settings" not in out["quiet"]
 
 
 def test_a_cpu_figure_plex_left_out_reads_as_a_dash_and_plex_is_not_said_to_be_down():

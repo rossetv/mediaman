@@ -153,23 +153,14 @@ def test_the_docker_test_calls_a_reply_that_is_not_json_unrecognised(stack, fake
     assert body["error"] == "bad_reply"
 
 
-def test_the_servers_size_is_a_number_in_range_or_empty_to_unset_it():
-    assert SettingsUpdate(server_memory_gb=" 16 ", server_cores="10").model_dump(
-        include={"server_memory_gb", "server_cores"}
-    ) == {"server_memory_gb": "16", "server_cores": "10"}
-    assert SettingsUpdate(server_memory_gb="13.7").server_memory_gb == "13.7"
-    assert SettingsUpdate(server_cores="").server_cores == ""
-    for bad in ({"server_cores": "2.5"}, {"server_cores": "0"}, {"server_memory_gb": "lots"}):
-        with pytest.raises(ValueError):
-            SettingsUpdate(**bad)
+def test_the_servers_size_is_no_setting_but_an_old_page_sending_it_still_saves():
+    update = SettingsUpdate(server_memory_gb="16", server_cores="lots", base_url="")
+    assert not {"server_memory_gb", "server_cores"} & set(update.model_dump(exclude_unset=True))
 
 
-def test_the_servers_size_and_cores_are_shown_with_the_reading(
+def test_the_servers_size_is_shown_with_the_reading_as_docker_tells_it(
     app_factory, authed_client, conn, secret_key, stack
 ):
-    from mediaman.web.repository.settings import write_settings
-
-    size = {"server_memory_gb": "16", "server_cores": "10"}
-    write_settings(conn, body_dict=size, allowed_keys=list(size), secret_key=secret_key, now="x")
+    configure(conn, secret_key, plex=False, nzbget=False)
     body = authed_client(app_factory(router, conn=conn), conn).get("/api/activity").json()
-    assert (body["cores"], body["mem_total"]) == (10, 16 * 2**30)
+    assert (body["cores"], body["mem_total"]) == (10, 64 * 2**30)

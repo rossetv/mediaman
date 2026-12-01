@@ -75,6 +75,13 @@ class Stack:
         # Each container's CPU and the host's, in nanoseconds, as Docker counts them ever.
         self.cpu = {SONARR_ID: 1_000, RADARR_ID: 5_000, PLEX_ID: 0, OTHER_ID: 0}
         self.system = 100_000
+        # What GET /info answers; None, refused as a proxy that allows only the containers.
+        self.info: dict[str, object] | None = {"NCPU": 10, "MemTotal": 64 * 2**30}
+        # The CPUs Docker's stats count, and each container's memory limit: the host's
+        # memory unless the container is capped.
+        self.online_cpus = 10
+        self.limits = {SONARR_ID: 2 * 2**30}
+        self.host_mem: float = 32 * 2**30
 
     def __call__(self, method, url, **kwargs):
         import requests
@@ -99,6 +106,8 @@ class Stack:
             return r(content=SESSIONS.encode())
         if service == "nzbget":
             return r(json_data=nzb_reply(kwargs["json"]["method"]))
+        if url.endswith("/info"):
+            return r(json_data=self.info) if self.info is not None else r(status=403)
         if url.endswith("/containers/json"):
             return r(
                 json_data=[
@@ -115,8 +124,13 @@ class Stack:
                 "cpu_stats": {
                     "cpu_usage": {"total_usage": self.cpu[cid]},
                     "system_cpu_usage": self.system,
+                    "online_cpus": self.online_cpus,
                 },
-                "memory_stats": {"usage": 700 * 2**20, "stats": {"inactive_file": 100 * 2**20}},
+                "memory_stats": {
+                    "usage": 700 * 2**20,
+                    "limit": self.limits.get(cid, self.host_mem),
+                    "stats": {"inactive_file": 100 * 2**20},
+                },
             }
         )
 
