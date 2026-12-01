@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.core.delete_root_state import write_delete_root_state
 from mediaman.core.time import now_utc
-from mediaman.scanner.arr_dates import write_unreachable
+from mediaman.scanner.arr_dates import write_held, write_unreachable
 from mediaman.services.infra.storage import disk_reads
 from mediaman.web.repository.watch_library import pending_deletions, scanned_library_ids
 from mediaman.web.routes.dashboard import _data
@@ -607,6 +607,25 @@ class TestScheduled:
 
         assert items["20"] == "Due, but Radarr can’t be reached"
         assert "Radarr" not in items["21"]
+
+    def test_a_title_held_for_its_own_arr_date_says_so_and_no_other_does(
+        self, get, conn, monkeypatch
+    ):
+        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", "/media")
+        insert_settings(conn, plex_libraries='["1"]')
+        _schedule(conn, "20", days=-2, media_type="movie")
+        _schedule(conn, "21", days=-2, media_type="tv_season", season_number=1)
+        _schedule(conn, "22", days=-2, media_type="movie")
+        write_held(conn, {"Radarr": ["20"], "Sonarr": ["21", "22"]})
+        conn.commit()
+
+        items = {
+            i["media_item_id"]: i["countdown"] for i in get("/api/dashboard/scheduled")["items"]
+        }
+
+        assert items["20"] == "Held: Radarr has no file date"
+        assert items["21"] == "Held: Sonarr didn’t list its files"
+        assert "Held" not in items["22"]
 
     @pytest.mark.parametrize(
         "state",
