@@ -186,3 +186,12 @@ def test_the_chromecast_switch_is_its_words_alone_with_nothing_folded_under_it(
     section = _tvs_section(authed_client(app, conn).get("/settings?pane=1").text)
     assert "<details" not in section
     assert "lets in" not in section
+
+
+def test_the_pair_rows_tile_is_a_plain_tile_and_not_a_button_to_add(
+    app, authed_client, conn
+) -> None:
+    section = _tvs_section(authed_client(app, conn).get("/settings?pane=1").text)
+    tile = section.split('class="setg-row tv-pair"', 1)[1].split('class="tv-txt"', 1)[0]
+    assert 'class="tv-ico"' in tile
+    assert "i-plus" not in tile

@@ -22,7 +22,7 @@ Node.prototype.select = function () {};
 const PAIRED = { id: 1, kind: 'page', name: 'Living room', owner: 'maren', on: true };
 const DEN = { id: 2, kind: 'page', name: 'Den', owner: 'tobias', on: false };
 
-async function page(answers, all = [PAIRED, DEN], reduced = true) {
+async function page(answers, all = [PAIRED, DEN], reduced = true, clock = Date) {
   const doc = makeDocument();
   doc.body.appendChild(build(doc, ['div', { class: 'setg-pg' }, ['div', { id: 'tv-list-wrap' }]]));
   doc.addEventListener = () => {};
@@ -37,7 +37,7 @@ async function page(answers, all = [PAIRED, DEN], reduced = true) {
   const dropped = [];
   const went = [];
   const ctx = {
-    document: doc, console, Promise, Date, setTimeout: (f, ms) => { if (!ms) f(); },
+    document: doc, console, Promise, Date: clock, setTimeout: (f, ms) => { if (!ms) f(); },
     matchMedia: () => ({ matches: reduced }),
     MM: {
       api: { get: call('GET'), post: call('POST'), patch: call('PATCH'), delete: call('DELETE'),
@@ -92,6 +92,20 @@ const scenarios = {
       })),
       asked: p.calls.map((c) => c.slice(0, 2).join(' ')),
     };
+  },
+  async seen() {
+    // Noon on a set day; Den was last on three days and two hours before.
+    const NOW = Date.UTC(2026, 2, 10, 12);
+    class Clock extends Date { constructor(...a) { super(...(a.length ? a : [NOW])); } static now() { return NOW; } }
+    const p = await page({}, [
+      { ...PAIRED, last_seen_at: new Date(NOW - 6e4).toISOString() },
+      { ...DEN, last_seen_at: new Date(NOW - (3 * 24 + 2) * 36e5).toISOString() },
+      { ...DEN, id: 3, name: 'Hall' },
+    ], true, Clock);
+    return p.doc.querySelectorAll('.tv-li').map((li) => {
+      const s = li.querySelector('.tv-seen');
+      return s ? [s.textContent, s.getAttribute('aria-hidden')] : null;
+    });
   },
   async empty() { return (await page({}, [])).list.textContent; },
   async unloaded() {
