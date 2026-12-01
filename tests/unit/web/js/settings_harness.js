@@ -1412,6 +1412,76 @@ const scenarios = {
     };
   },
 
+  // Enter on the pill and Enter again, just after a role change, sends nothing more.
+  async roleTwice() {
+    const h = build();
+    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/users.js');
+    const userList = h.add('div', { id: 'user-list' });
+    const sent = [];
+    h.ctx.MM.api = {
+      get: () => Promise.resolve({ current: 'ann', users: [{ id: 2, username: 'bob', role: 'viewer' }] }),
+      patch: (u, b) => { sent.push(b.role); return Promise.resolve({}); },
+      messageOf: () => 'x',
+    };
+    h.ctx.MM.reauth = { run: (f) => f() };
+    h.ctx.UIFeedback.success = () => {};
+    h.ctx.MM.settings.users.init();
+    await h.flush();
+    const row = userList.querySelector('.usr-row');
+    const btn = row.querySelector('[data-user-action="role"]');
+    btn.focus();
+    pick(row, 'admin');
+    await h.flush();
+    // a button's Enter is a click, on what has the focus
+    h.doc.activeElement.fire('click');
+    const focusedOn = h.doc.activeElement.dataset.userAction;
+    h.doc.activeElement.fire('click');
+    await h.flush(); h.drain();
+    return { sent, focusedOn, text: btn.textContent, focused: h.doc.activeElement === btn };
+  },
+
+  // The role and ⋯ menus answer the arrow keys, Home, End, Escape and Tab.
+  async menuKeys() {
+    const h = build();
+    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/users.js');
+    const userList = h.add('div', { id: 'user-list' });
+    h.ctx.MM.api = { get: () => Promise.resolve({ current: 'ann', users: [{ id: 2, username: 'bob', role: 'viewer' }] }) };
+    h.ctx.MM.settings.users.init();
+    await h.flush();
+    const row = userList.querySelector('.usr-row');
+    const at = () => h.doc.activeElement.dataset.userAction;
+    const press = (key) => {
+      let taken = false;
+      h.doc.activeElement.fire('keydown', { key, preventDefault: () => { taken = true; } });
+      return taken;
+    };
+    const out = {};
+    for (const action of ['role', 'more']) {
+      const btn = row.querySelector('[data-user-action="' + action + '"]');
+      const open = () => btn.getAttribute('aria-expanded');
+      btn.focus();
+      btn.fire('click');
+      const steps = [['open', at()]];
+      for (const key of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp', 'ArrowUp', 'Home', 'End']) {
+        press(key);
+        steps.push([key, at()]);
+      }
+      const escTaken = press('Escape');
+      h.drain();
+      const escape = { taken: escTaken, open: open(), onButton: h.doc.activeElement === btn };
+      btn.fire('click');
+      const tabTaken = press('Tab');
+      h.drain();
+      const tab = { taken: tabTaken, open: open(), onButton: h.doc.activeElement === btn };
+      // from the button, the arrows open the menu on its first or its last choice
+      press('ArrowUp');
+      const fromUp = at();
+      press('Escape'); h.drain();
+      out[action] = { steps, escape, tab, fromUp };
+    }
+    return out;
+  },
+
   // An admin changes someone's email in a form that folds open in their row.
   async userEmail() {
     const h = build();
