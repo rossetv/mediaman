@@ -287,6 +287,8 @@ class _TransportMixin:
         successful PUT without re-reading to confirm. The last failure is
         re-raised as it came, once ``max_retries`` PUTs have failed.
         """
+        if max_retries < 1:
+            raise ValueError("max_retries must be at least 1")
         retried = False
         for attempt in range(1, max_retries + 1):
             entity = fetch_entity()

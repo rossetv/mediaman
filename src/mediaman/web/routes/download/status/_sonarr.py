@@ -145,10 +145,9 @@ def _sonarr_series_fallback(
     *,
     finding_copy: Callable[[int], bool] | None = None,
 ) -> DownloadItem:
-    if tvdb_id is not None:
-        matched = client.get_series_by_tvdb(tvdb_id)
-    else:
-        matched = next((s for s in client.get_series() if _is_series(s, tmdb_id, None)), None)
+    matched = client.get_series_by_tvdb(tvdb_id) if tvdb_id is not None else None
+    if matched is None or not _is_series(matched, tmdb_id, tvdb_id):
+        matched = next((s for s in client.get_series() if _is_series(s, tmdb_id, tvdb_id)), None)
     if matched:
         s_title = matched.get("title", "")
         if series_ready(matched, season_number):
