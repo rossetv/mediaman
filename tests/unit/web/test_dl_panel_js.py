@@ -217,7 +217,11 @@ def test_titles_the_pill_says_are_ready_are_listed_first_with_play_where_playabl
     # Not playable yet: in its normal group, said so in a neutral colour, with nothing to play.
     waiting = groups[1]["rows"][0]
     assert (groups[1]["head"], waiting["top"]) == ("Importing1", "Low Tide")
-    assert (waiting["line"], waiting["acts"], waiting["tone"]) == ("In your library soon", [], "dl-pop__line")
+    assert (waiting["line"], waiting["acts"], waiting["tone"]) == (
+        "In your library soon",
+        [],
+        "dl-pop__line",
+    )
     assert rows["Glass Harbour"]["tone"] == "dl-pop__line is-ready"
     # An address off this site is never offered.
     assert rows["Elsewhere"]["play"] is None
