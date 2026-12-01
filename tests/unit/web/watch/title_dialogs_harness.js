@@ -41,6 +41,28 @@ async function asked() {
 /* Add a language from a film's page and from a show's: what it says each has, and what its
    audio first looks for. */
 async function addLanguage(ref, key, onward, subs) {
+  const { p, box } = await openAdd(ref, key, subs);
+  const out = { foot: box.querySelector('.player-av-foot-text').textContent };
+  const all = box.querySelector('.player-av-foot [aria-expanded]');
+  if (all) {
+    out.all = [all.textContent, all.getAttribute('aria-expanded')];
+    click(p.doc, all);
+    await settle();
+    out.shown = [box.querySelector('.player-av-foot-text').textContent, box.querySelectorAll('.player-av-langs li').map((li) => li.textContent), all.hidden];
+  }
+  click(p.doc, box.querySelectorAll('.lp-more')[1]);
+  await settle();
+  out.lede = box.querySelector('.lp-lede').textContent;
+  click(p.doc, box.querySelector('.lp-opt[data-code="pt"]'));
+  p.tick();
+  await settle();
+  out.search = p.gets.filter((u) => /\/audio\?/.test(u));
+  if (onward) await onward(p, box, out);
+  return out;
+}
+
+/* The page with Add a language open on it. */
+async function openAdd(ref, key, subs) {
   const tracks = { audio: '1', subtitle: null, remembered: false, defaults: {},
     audio_tracks: [{ id: '1', language: 'en', commentary: false }],
     subtitle_tracks: (subs || ['es']).map((language, i) => ({ id: String(i + 2), language: language, forced: false })) };
@@ -64,24 +86,7 @@ async function addLanguage(ref, key, onward, subs) {
   const add = p.q('.lp-langs-add');
   click(p.doc, add);
   await settle();
-  const box = p.ttl().querySelector('.player-av');
-  const out = { foot: box.querySelector('.player-av-foot-text').textContent };
-  const all = box.querySelector('.player-av-foot [aria-expanded]');
-  if (all) {
-    out.all = [all.textContent, all.getAttribute('aria-expanded')];
-    click(p.doc, all);
-    await settle();
-    out.shown = [box.querySelector('.player-av-foot-text').textContent, all.hidden];
-  }
-  click(p.doc, box.querySelectorAll('.lp-more')[1]);
-  await settle();
-  out.lede = box.querySelector('.lp-lede').textContent;
-  click(p.doc, box.querySelector('.lp-opt[data-code="pt"]'));
-  p.tick();
-  await settle();
-  out.search = p.gets.filter((u) => /\/audio\?/.test(u));
-  if (onward) await onward(p, box, out);
-  return out;
+  return { p, box: p.ttl().querySelector('.player-av') };
 }
 
 /* Asked for from the film's page: what its card says, and where its back and Done go. */
@@ -104,6 +109,24 @@ const scenarios = {
   },
   async languagesMany() {
     return addLanguage('movie-120', '120', null, ['en', 'fr', 'de', 'es', 'it', 'pt', 'en']);
+  },
+  /* Show all pressed from the keyboard, in a browser that takes the focus from a button as it is
+     hidden; then Escape. */
+  async languagesShowAllKeys() {
+    const { p, box } = await openAdd('movie-120', '120', ['en', 'fr', 'de', 'es', 'it', 'pt']);
+    const all = box.querySelector('.player-av-foot [aria-expanded]');
+    let hidden = false;
+    Object.defineProperty(all, 'hidden', { get: () => hidden, set(v) { hidden = v; if (v && p.doc.activeElement === all) all.blur(); } });
+    all.focus();
+    click(p.doc, all, { detail: 0 });
+    await settle();
+    const at = p.doc.activeElement;
+    const out = { at: at.className, list: box.querySelectorAll('.player-av-langs li').map((li) => li.textContent) };
+    const e = { key: 'Escape', target: at, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; } };
+    for (let a = at; a && !e.stopped; a = a.parentNode) (a.listeners.keydown || []).forEach((fn) => fn(e));
+    await settle();
+    out.open = box.isConnected && !box.classList.contains('is-leaving');
+    return out;
   },
   async languagesAsked() {
     const leave = (how) => (p, box, out) => { out.leave = how; return onwayFromPage(p, box, out); };

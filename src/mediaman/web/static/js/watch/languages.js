@@ -40,7 +40,7 @@
     return {
       audio: audio.length ? andList(audio) + ' audio' : 'audio in no known language',
       subtitles: subs.length > FEW ? 'subtitles in ' + subs.length + ' languages' : named,
-      all: subs.length > FEW ? named : null,
+      all: subs.length > FEW ? subs : null,
     };
   }
 
@@ -178,6 +178,7 @@
         if (r.nextSibling !== anchor) col.insertBefore(r, anchor);
         anchor = r;
       });
+      ctx.fit();
     }
 
     function keepFollowing() {
@@ -1057,7 +1058,8 @@
       first.setAttribute('data-first', '');
       list.appendChild(first);
       list.appendChild(more('Audio', 'A new copy · can take hours', 'i-volume-high', function () { ctx.push(langsView('audio')); }));
-      v.appendChild(list);
+      var body = scroller(v);
+      body.appendChild(list);
       var has = summary(st());
       var opening = (st().wholeSeason ? 'Its next episode has ' : 'This ' + thing() + ' has ') + has.audio;
       var f = el('div', 'player-av-foot');
@@ -1069,22 +1071,28 @@
         all.setAttribute('aria-expanded', 'false');
         all.addEventListener('click', function (e) {
           e.stopPropagation();
+          /* Asked before the button hides: a browser may take the focus from it as it goes. */
+          var had = document.activeElement === all;
           ctx.settle(function () {
-            words.textContent = opening + ', and ' + has.all + '.';
+            words.textContent = opening + ' and ' + has.subtitles + ':';
+            var names = el('ul', 'player-av-langs');
+            has.all.forEach(function (n) { names.appendChild(el('li', '', n)); });
+            f.appendChild(names);
             all.setAttribute('aria-expanded', 'true');
             all.hidden = true;
             f.classList.add('is-all');
           });
+          MM.tracks.fadeEnds(body);
           /* Its button gone, the keyboard is left on what it opened. */
-          if (document.activeElement === all) {
+          if (had) {
             words.setAttribute('tabindex', '-1');
             words.focus({ preventScroll: true });
           }
         });
         f.appendChild(all);
       }
-      v.appendChild(f);
-      return { el: v, label: 'Add a language', sub: true, remake: kindView };
+      body.appendChild(f);
+      return { el: v, label: 'Add a language', sub: true, remake: kindView, after: function () { MM.tracks.fadeEnds(body); } };
     }
 
     return {
