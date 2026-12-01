@@ -25,7 +25,7 @@ function parse(doc, html, into) {
       if (!['svg', 'use'].includes(hit[2])) {
         Object.defineProperty(el, 'hidden', { get: () => el.hasAttribute('hidden'), set: (on) => el.toggleAttribute('hidden', on) });
       }
-      el.style.setProperty = (k, v) => { if (k === '--kbd') el.style[k] = v; };
+      el.style.setProperty = (k, v) => { if (['--kbd', '--cuts', '--seek-w'].includes(k)) el.style[k] = v; };
       top.appendChild(el);
       if (!hit[4] && !VOID.includes(hit[2])) stack.push(el);
     } else if (hit[5] && hit[5].trim()) top.appendChild(doc.createTextNode(hit[5]));
@@ -356,8 +356,9 @@ async function page(opts = {}) {
       $(sel).listeners[type].forEach((fn) => fn({ button: 0, pointerId: 1, pointerType: 'touch', preventDefault() {}, stopPropagation() {}, target: $(sel), ...e }));
       await settle();
     },
-    key(sel, key) {
-      const e = { key, target: $(sel), preventDefault() {}, stopPropagation() {} };
+    key(sel, key) { p.keyWith(sel, { key }); },
+    keyWith(sel, more) {
+      const e = { target: $(sel), preventDefault() {}, stopPropagation() {}, ...more };
       $('#tv-remote').listeners.keydown.forEach((fn) => fn(e));
     },
     sent: () => api.calls.filter((c) => c.method === 'POST').map((c) => c.body),
@@ -900,7 +901,7 @@ const scenarios = {
     await p.pass(300);
     return { open: p.isOpen(), bar: p.bar().shown, toasts: p.toasts };
   },
-  // The real sheet opened from a button low on a phone held sideways (874 by 402), as tall as it is.
+  // The real sheet dropped from the remote's pill on a phone held sideways (874 by 402), as tall as it is.
   async sheetHeight() {
     const out = {};
     for (const tall of [360, 200]) {
@@ -914,11 +915,11 @@ const scenarios = {
       };
       await p.open();
       const btn = p.$('#tv-remote [data-play-on]');
-      btn.getBoundingClientRect = () => ({ left: 740, right: 788, top: 340, bottom: 384 });
+      btn.getBoundingClientRect = () => ({ left: 80, right: 360, top: 8, bottom: 52, width: 280 });
       btn.getClientRects = () => [1];
       await p.press('#tv-remote [data-play-on]');
       const s = p.$('.play-on').style;
-      out[tall] = { full: p.$('.play-on').classList.contains('is-full'), bottom: s.bottom || '', maxHeight: s.maxHeight || '' };
+      out[tall] = { full: p.$('.play-on').classList.contains('is-full'), top: s.top || '', maxHeight: s.maxHeight || '' };
     }
     return out;
   },
@@ -1757,7 +1758,8 @@ const scenarios = {
       return {
         rows: [...sheet.querySelectorAll('.play-on__row')].map((b) => [b.getAttribute('data-key'), b.querySelector('b').textContent, (b.querySelector('small') || { textContent: '' }).textContent]),
         foot: foot && foot.textContent,
-        at: { left: sheet.style.left, top: sheet.style.top, bottom: sheet.style.bottom, maxHeight: sheet.style.maxHeight },
+        at: { left: sheet.style.left, top: sheet.style.top, bottom: sheet.style.bottom, maxHeight: sheet.style.maxHeight, width: sheet.style.width || '' },
+        drops: sheet.classList.contains('play-on--drop'),
       };
     };
     await p.press('#tv-remote [data-play-on]');
@@ -2893,6 +2895,59 @@ Object.assign(scenarios, {
     out.push(by());
     return out;
   },
+  /* Chapters Plex named by their number on a bar 400, 300 and 1000 px wide for 48 minutes, with an
+     intro and the credits: one at the start, two a few pixels apart, two just short of an intro's or
+     the credits' edge, and one near the end. */
+  async chapterCuts() {
+    const chapters = [0, 110, 300, 315, 1440, 2590, 2870].map((s, i) => ({ title: 'Chapter ' + (i + 1), start_s: s, end_s: s + 5 }));
+    const markers = [{ kind: 'intro', start_s: 60, end_s: 120 }, { kind: 'credits', start_s: 2600, end_s: 2880, final: true }];
+    const p = await page({ tvs: [aTv({ play: aPlay({ chapters, markers }) })] });
+    await p.open();
+    const cutsAt = (width) => {
+      p.$('[data-seek]').getBoundingClientRect = () => ({ left: 0, right: width, width, top: 0, bottom: 44 });
+      p.win.listeners.resize();
+      return ((p.$('[data-marks]').parentNode.style['--cuts'] || '').match(/transparent [\d.]+px/g) || [])
+        .map((s) => Math.round(parseFloat(s.slice(12)) + 1));
+    };
+    const out = {
+      phone: cutsAt(400), narrow: cutsAt(300), cuts: cutsAt(1000), line: p.line(),
+      oneLine: p.$('[data-say]').classList.contains('is-one-line'), spoken: p.$('[data-seek]').getAttribute('aria-valuetext'),
+      button: p.$('[data-menu="chapters"]').getAttribute('aria-label'),
+    };
+    await p.on('[data-seek]', 'pointermove', { clientX: 600, pointerType: 'mouse' });
+    out.bubble = p.$('[data-bubble-title]').textContent;
+    out.lit = p.$('[data-seek-hover]').style.width;
+    return out;
+  },
+  /* A long list of chapters: what scrolls under the menu's title fades at an end that has more, at
+     the bottom as it opens and at the top once scrolled to the end. */
+  async menuFades() {
+    const chapters = Array.from({ length: 20 }, (_, i) => ({ title: 'Chapter ' + (i + 1), start_s: i * 140, end_s: i * 140 + 140 }));
+    const p = await page({ tvs: [aTv({ play: aPlay({ chapters, position_s: 0 }) })] });
+    await p.open();
+    const body = p.$('[data-po-body]');
+    Object.assign(body, { scrollTop: 0, clientHeight: 400, scrollHeight: 1100 });
+    const fades = () => ['has-more-above', 'has-more-below'].filter((c) => body.classList.contains(c));
+    await p.press('[data-menu="chapters"]');
+    const out = { open: fades() };
+    body.scrollTop = 700;
+    body.listeners.scroll.forEach((fn) => fn({}));
+    out.end = fades();
+    return out;
+  },
+  // A finger scrubbing the bar: the bubble shows while it holds, and goes as it lifts.
+  async touchScrub() {
+    const p = await page();
+    await p.open();
+    const shown = () => !p.$('[data-bubble]').hidden;
+    await p.on('[data-seek]', 'pointerdown', { clientX: 500 });
+    await p.on('[data-seek]', 'pointermove', { clientX: 600 });
+    const out = [shown()];
+    await p.on('[data-seek]', 'pointerup', {});
+    await p.on('[data-seek]', 'pointerleave', {});
+    out.push(shown());
+    return out;
+  },
   // A finger drawn up the bar opens the remote; one on its buttons does not.
   async lift() {
     const out = {};
@@ -2921,12 +2976,94 @@ async function qualityRows(opts) {
 
 scenarios.qualities = async () => ({
   never: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: undefined }) })] }),
-  converted: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: 'original', copied: null }) })] }),
+  // Plain H.264 sent as it is: the server names no copy and gives no reason.
+  stored: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: 'original', copied: null }) })] }),
   tooBig: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: 'original', copied: null, original_why: 'too_big_to_level' }) })] }),
+  fellBack: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: undefined, copied: null, original_why: 'start_failed' }) })] }),
   cast: await qualityRows({ tvs: [], cast: { now: aCast({ quality: 'auto' }) } }),
   // The server converted it and says why this TV cannot show the picture as it is.
   cannotShow: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: 'best', copied: null, original_why: 'dolby_vision' }) })] }),
 });
+
+/* An Original the TV did not get cannot be asked for again from More: it would only convert again. */
+scenarios.originalOff = async () => {
+  const p = await page({ tvs: [aTv({ play: aPlay({ quality: 'original', copied: null, original_why: 'browser_cannot_play' }) })] });
+  await p.open();
+  await p.press('[data-menu="more"]');
+  const row = p.doc.querySelectorAll('[data-po-list] [aria-checked]')[0];
+  const off = row.getAttribute('aria-disabled');
+  await p.press('[data-po-list] [aria-checked]');
+  await p.pass(400);
+  return { off, sent: p.sent() };
+};
+
+/* An Original that once failed to start on the TV can be asked for again: the next try may play. */
+scenarios.originalAgain = async () => {
+  const p = await page({ tvs: [aTv({ play: aPlay({ quality: 'original', copied: null, original_why: 'start_failed' }) })] });
+  await p.open();
+  await p.press('[data-menu="more"]');
+  const row = p.doc.querySelectorAll('[data-po-list] [aria-checked]')[0];
+  const off = row.getAttribute('aria-disabled');
+  await p.press('[data-po-list] [aria-checked]');
+  await p.pass(400);
+  return { off, sent: p.sent().map((b) => [b.kind, b.quality]), open: !p.$('[data-po]').hidden };
+};
+
+/* More's keys, on a keyboard and under a finger. */
+scenarios.keysShown = async () => {
+  const out = {};
+  for (const [name, opts] of [['mouse', { mouse: true }], ['touch', { coarse: true }]]) {
+    const p = await page(opts);
+    await p.open();
+    await p.press('[data-menu="more"]');
+    out[name] = !p.$('[data-po-keys]').hidden;
+  }
+  return out;
+};
+
+/* Tab and Shift+Tab go round More's own buttons, and Escape gives the focus back to More's button. */
+scenarios.menuFocus = async () => {
+  const p = await page({ mouse: true });
+  await p.open();
+  await p.press('[data-menu="more"]');
+  const all = p.doc.querySelectorAll('[data-po] button');
+  const name = (el) => (el.hasAttribute('data-po-close') ? 'close' : el.textContent.trim().slice(0, 9));
+  all[all.length - 1].focus();
+  p.key('[data-po]', 'Tab');
+  const out = { forward: name(p.doc.activeElement) };
+  p.doc.activeElement = all[0];
+  p.keyWith('[data-po]', { key: 'Tab', shiftKey: true });
+  out.back = name(p.doc.activeElement);
+  p.key('[data-po]', 'Escape');
+  await p.pass(400);
+  out.escape = [p.seen('[data-po]'), p.doc.activeElement.getAttribute('data-menu')];
+  return out;
+};
+
+/* A menu with no rows (More on a cast with no quality to choose): the arrows move nothing and break nothing. */
+scenarios.menuNoRows = async () => {
+  const p = await page({ mouse: true, tvs: [], cast: { now: aCast({ quality: undefined }) } });
+  await p.open();
+  await p.press('[data-menu="more"]');
+  const rows = p.doc.querySelectorAll('[data-po-list] [aria-checked]').length;
+  for (const key of ['ArrowDown', 'ArrowUp', 'Home', 'End']) p.key('[data-po]', key);
+  return { rows, open: p.seen('[data-po]'), focus: p.doc.activeElement.hasAttribute('data-po-close') };
+};
+
+/* Play on from the remote's pill: Escape closes it and gives the focus back to the pill. */
+scenarios.playOnEscape = async () => {
+  const p = await page({ sheet: true });
+  Object.assign(p.win, { innerWidth: 1440, innerHeight: 900 });
+  await p.open();
+  const pill = p.$('#tv-remote [data-play-on]');
+  pill.getBoundingClientRect = () => ({ left: 560, right: 880, top: 60, bottom: 104, width: 320 });
+  pill.getClientRects = () => [1];
+  await p.press('#tv-remote [data-play-on]');
+  const sheet = p.$('.play-on');
+  sheet.listeners.keydown.forEach((fn) => fn({ key: 'Escape', target: sheet, preventDefault() {}, stopPropagation() {} }));
+  await p.pass(400);
+  return { open: sheet.open, focus: p.doc.activeElement === pill, expanded: pill.getAttribute('aria-expanded') };
+};
 
 /* The address each picture on the remote is asked at: the playing episode's and the next one's. */
 scenarios.pictures = async () => {
