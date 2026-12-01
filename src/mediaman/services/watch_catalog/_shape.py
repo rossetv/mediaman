@@ -11,6 +11,7 @@ from mediaman.services.arr.state import ACTION_DOWNLOADING, ACTION_QUEUED
 from mediaman.services.media_meta.tmdb import vote_of
 
 _TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/"
+_PROXY_IMAGE_BASE = "/api/watch/img/tmdb/"
 # A ref has at most ten digits.
 _ID_END = 10**10
 _IMAGE_NAME_RE = re.compile(r"[A-Za-z0-9_-]{1,64}\.(?:jpg|jpeg|png|webp)")
@@ -18,12 +19,14 @@ _IMAGE_NAME_RE = re.compile(r"[A-Za-z0-9_-]{1,64}\.(?:jpg|jpeg|png|webp)")
 
 def tmdb_image_url(path: object, size: str) -> str | None:
     """The Watch image-proxy address for a TMDB image, given its path ("/abc.jpg") or its
-    full image.tmdb.org URL; None for anything else."""
+    full image.tmdb.org URL or an address this proxy already made; None for anything else."""
     if not isinstance(path, str):
         return None
-    if path.startswith(_TMDB_IMAGE_BASE):
-        _size, sep, name = path[len(_TMDB_IMAGE_BASE) :].partition("/")
-        path = sep + name
+    for base in (_TMDB_IMAGE_BASE, _PROXY_IMAGE_BASE):
+        if path.startswith(base):
+            _size, sep, name = path[len(base) :].partition("/")
+            path = sep + name
+            break
     name = path[1:] if path.startswith("/") else ""
     return f"/api/watch/img/tmdb/{size}/{name}" if _IMAGE_NAME_RE.fullmatch(name) else None
 

@@ -81,6 +81,75 @@ class PlexResponseTooLarge(ValueError):
     """
 
 
+class PlexHistoryUnavailable(PlexApiException):
+    """A library's watch history could not be read; each of its items fails with this."""
+
+
+_HISTORY_PAGE_SIZE = 500
+# Far more than any library holds; a read still going past it is not converging.
+_HISTORY_MAX_PAGES = 1000
+
+_HISTORY_READ_ERRORS = (
+    PlexResponseTooLarge,
+    http_requests.RequestException,
+    PlexApiException,
+    ET.ParseError,
+)
+
+
+def _history_entry(video: Any) -> PlexWatchEntry | None:
+    """Return one history row as an entry, or None if it has no usable viewing."""
+    viewed_at_ts = video.get("viewedAt")
+    if not viewed_at_ts:
+        return None
+    # A single malformed ``viewedAt`` / ``accountID`` (non-numeric,
+    # negative, garbage) would abort the entire history fetch
+    # because both ``int(...)`` and ``datetime.fromtimestamp``
+    # raise ``ValueError``/``OSError`` on bad input.  Skip the
+    # offending row instead so a single corrupt record doesn't
+    # silently zero out everyone's watch history.
+    try:
+        viewed_at = datetime.fromtimestamp(int(viewed_at_ts), tz=UTC)
+        account_id = int(video.get("accountID", 0))
+    except (ValueError, TypeError, OSError, OverflowError):
+        logger.debug(
+            "plex.history.skip_malformed viewedAt=%r accountID=%r",
+            viewed_at_ts,
+            video.get("accountID"),
+        )
+        return None
+    return {"viewed_at": viewed_at, "account_id": account_id}
+
+
+class _LibraryHistory:
+    """One library's watch history, read from Plex once on first use.
+
+    A failed read is kept and every lookup raises a fresh error chained to it, so each
+    item of the library fails closed without the read being retried per item and without
+    the stored error's traceback growing with every raise.
+    """
+
+    def __init__(self, client: PlexClient, library_id: str) -> None:
+        self._client = client
+        self.library_id = library_id
+        self._loaded: tuple[dict[str, list[PlexWatchEntry]], dict[str, str]] | None = None
+        self._error: Exception | None = None
+
+    def load(self) -> tuple[dict[str, list[PlexWatchEntry]], dict[str, str]]:
+        """Return the entries and the titles, each by item rating key."""
+        if self._error is not None:
+            raise PlexHistoryUnavailable(
+                f"library {self.library_id} watch history unavailable: {self._error}"
+            ) from self._error
+        if self._loaded is None:
+            try:
+                self._loaded = self._client._read_library_history(self.library_id)
+            except _HISTORY_READ_ERRORS as exc:
+                self._error = exc
+                raise
+        return self._loaded
+
+
 class PlexClient:
     def __init__(
         self,
@@ -140,6 +209,11 @@ class PlexClient:
             default_max_bytes=_HISTORY_MAX_BYTES,
             allowed_hosts=allowed_hosts,
         )
+        # What the last listing of each library promised its watch history lookups: a
+        # movie's key, a season's key with its episodes' keys, each with the library's
+        # history, which is read in one go instead of once per item.
+        self._movie_histories: dict[str, _LibraryHistory] = {}
+        self._season_histories: dict[str, tuple[_LibraryHistory, list[str]]] = {}
 
     def _sections(self) -> list[Any]:
         """Return every library Plex has now."""
@@ -152,36 +226,66 @@ class PlexClient:
 
     def get_movie_items(self, library_id: str) -> list[PlexMovieItem]:
         section = self.server.library.sectionByID(int(library_id))
-        return [_movie_to_item(movie) for movie in section.all()]
+        movies = [_movie_to_item(movie) for movie in section.all()]
+        history = _LibraryHistory(self, library_id)
+        self._movie_histories = {
+            key: h for key, h in self._movie_histories.items() if h.library_id != library_id
+        }
+        for movie in movies:
+            self._movie_histories[movie["plex_rating_key"]] = history
+        return movies
 
     def get_show_seasons(self, library_id: str) -> list[PlexSeasonItem]:
         """Return all non-special seasons across every show in a TV library.
 
-        The season directory is the parent of the first episode's file; if the season
-        has no addedAt, the earliest episode's is used.
+        The season directory is the parent of the first episode's file; its added date
+        is the newest of the season's own addedAt and its episodes' addedAt.
         """
         section = self.server.library.sectionByID(int(library_id))
+        history = _LibraryHistory(self, library_id)
+        self._season_histories = {
+            key: listed
+            for key, listed in self._season_histories.items()
+            if listed[0].library_id != library_id
+        }
         results = []
         for show in section.all():
             for season in show.seasons():
                 if season.index == 0:
                     continue
-                results.append(_season_to_item(show, season))
+                item = _season_to_item(show, season)
+                results.append(item)
+                self._season_histories[item["plex_rating_key"]] = (
+                    history,
+                    [ep["key"] for ep in item["episodes"]],
+                )
         return results
 
     def get_watch_history(self, rating_key: str) -> list[PlexWatchEntry]:
         """Return watch history for one item via /status/sessions/history/all, which is
         more reliable than plexapi's .history().
+
+        A movie from get_movie_items is answered from its library's history, read once
+        for all of them; any other key costs one request.
         """
+        history = self._movie_histories.get(rating_key)
+        if history is not None:
+            return history.load()[0].get(rating_key, [])
+        root = self._history_root({"metadataItemID": rating_key, "sort": "viewedAt:desc"})
+        entries = (_history_entry(v) for v in root.findall(".//Video"))
+        return [e for e in entries if e is not None]
+
+    def _history_root(self, params: dict[str, str | int]) -> Any:
+        """Fetch /status/sessions/history/all with *params* and return the parsed XML."""
         base_url = self.server._baseurl
         token = self.server._token
-        # Use params= so metadataItemID is properly URL-encoded and cannot
+        # Use params= so values are properly URL-encoded and cannot
         # be manipulated via a crafted rating_key containing query separators.
         url = f"{base_url}/status/sessions/history/all"
         try:
             resp = self._http.get(
                 url,
-                params={"metadataItemID": rating_key, "sort": "viewedAt:desc"},
+                params=params,
                 headers={"X-Plex-Token": token},
                 max_bytes=_HISTORY_MAX_BYTES,
             )
@@ -203,30 +307,53 @@ class PlexClient:
             ) from exc
         body = resp.content
         resp.close()
-        root = ET.fromstring(body)
-        entries: list[PlexWatchEntry] = []
-        for v in root.findall(".//Video"):
-            viewed_at_ts = v.get("viewedAt")
-            if not viewed_at_ts:
-                continue
-            # A single malformed ``viewedAt`` / ``accountID`` (non-numeric,
-            # negative, garbage) would abort the entire history fetch
-            # because both ``int(...)`` and ``datetime.fromtimestamp``
-            # raise ``ValueError``/``OSError`` on bad input.  Skip the
-            # offending row instead so a single corrupt record doesn't
-            # silently zero out everyone's watch history.
-            try:
-                viewed_at = datetime.fromtimestamp(int(viewed_at_ts), tz=UTC)
-                account_id = int(v.get("accountID", 0))
-            except (ValueError, TypeError, OSError, OverflowError):
-                logger.debug(
-                    "plex.history.skip_malformed viewedAt=%r accountID=%r",
-                    viewed_at_ts,
-                    v.get("accountID"),
+        return ET.fromstring(body)
+
+    def _read_library_history(
+        self, library_id: str
+    ) -> tuple[dict[str, list[PlexWatchEntry]], dict[str, str]]:
+        """Read every viewing in one library, newest first, page by page.
+
+        Returns the entries and the titles, each by the rating key of the movie or
+        episode watched.
+        """
+        entries: dict[str, list[PlexWatchEntry]] = {}
+        titles: dict[str, str] = {}
+        seen: set[tuple[str | None, str | None, str | None]] = set()
+        start = 0
+        for _ in range(_HISTORY_MAX_PAGES):
+            root = self._history_root(
+                {
+                    "librarySectionID": library_id,
+                    "sort": "viewedAt:desc",
+                    "X-Plex-Container-Start": start,
+                    "X-Plex-Container-Size": _HISTORY_PAGE_SIZE,
+                }
+            )
+            videos = root.findall(".//Video")
+            rows = {(v.get("ratingKey"), v.get("viewedAt"), v.get("accountID")) for v in videos}
+            if videos and rows <= seen:
+                raise PlexHistoryUnavailable(
+                    f"library {library_id} history paging made no progress at {start}"
                 )
-                continue
-            entries.append({"viewed_at": viewed_at, "account_id": account_id})
-        return entries
+            seen |= rows
+            for v in videos:
+                key = v.get("ratingKey")
+                entry = _history_entry(v)
+                if key and entry is not None:
+                    entries.setdefault(key, []).append(entry)
+                    titles[key] = v.get("title", "")
+            start += len(videos)
+            total = root.get("totalSize")
+            try:
+                done = start >= int(total) if total else len(videos) < _HISTORY_PAGE_SIZE
+            except ValueError as exc:
+                raise PlexHistoryUnavailable(f"bad totalSize {total!r}") from exc
+            if not videos or done:
+                return entries, titles
+        raise PlexHistoryUnavailable(
+            f"library {library_id} history exceeds {_HISTORY_MAX_PAGES} pages"
+        )
 
     def get_season_watch_history(self, season_rating_key: str) -> list[PlexWatchEntry]:
         """Aggregate watch history across all episodes in a season.
@@ -235,7 +362,19 @@ class PlexClient:
         re-raising, so the scanner records it as skipped and protects it from orphan
         removal instead of building a partial history that could read as fully watched
         or never watched.
+
+        A season from get_show_seasons is answered from its library's history, read
+        once for all of them; any other key costs a request per episode.
         """
+        listed = self._season_histories.get(season_rating_key)
+        if listed is not None:
+            history, episode_keys = listed
+            by_key, titles = history.load()
+            return [
+                {**entry, "episode_title": titles[key]}
+                for key in episode_keys
+                for entry in by_key.get(key, [])
+            ]
         season = self.server.fetchItem(int(season_rating_key))  # type: ignore[no-untyped-call]  # rationale: plexapi has no stubs
         entries: list[PlexWatchEntry] = []
         for ep in season.episodes():

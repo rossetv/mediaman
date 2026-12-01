@@ -1066,3 +1066,19 @@ def test_a_season_or_episode_card_stands_in_with_the_tv_glyph_and_a_film_with_th
     posters = re.findall(r'<span class="watch-card__poster"([^>]*)>', html)
 
     assert ["data-tv" in p for p in posters] == [True, True, True, False]
+
+
+@pytest.mark.parametrize(
+    ("poster", "src"),
+    [
+        ("/api/poster/1", "/api/poster/1?w=360"),
+        ("/api/poster/1?w=200", "/api/poster/1?w=200"),
+        ("/api/watch/img/tmdb/w342/a.jpg", "/api/watch/img/tmdb/w342/a.jpg"),
+    ],
+)
+def test_a_library_poster_is_asked_for_at_card_size_and_a_sized_one_is_left_alone(
+    poster: str, src: str
+) -> None:
+    html = _watch(rows=[{"title": "Movies", "items": [_card(poster_url=poster)]}])
+
+    assert f'<img src="{src}"' in html and 'decoding="async"' in html

@@ -171,17 +171,17 @@ def _season_to_item(show: Any, season: Any) -> PlexSeasonItem:
     episodes = season.episodes()
     file_size = 0
     file_path = ""
-    earliest_added = None
     for ep in episodes:
         if ep.media:
             for part in ep.media[0].parts:
                 file_size += part.size or 0
                 if not file_path and part.file:
                     file_path = str(part.file).rsplit("/", 1)[0]
-        ep_added = ep.addedAt
-        if ep_added is not None and (earliest_added is None or ep_added < earliest_added):
-            earliest_added = ep_added
-    added_at = season.addedAt or earliest_added
+    # The newest episode's: a season that is still airing must not age from its first one.
+    added_at = max(
+        (d for d in (season.addedAt, *(ep.addedAt for ep in episodes)) if d is not None),
+        default=None,
+    )
     return {
         "plex_rating_key": str(season.ratingKey),
         "title": show.title,

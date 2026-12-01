@@ -263,6 +263,7 @@ def verify_season(
     tvdb_id: int | None,
     season_number: int,
     tracked_files: Sequence[Mapping[str, object]] | None,
+    files_already_deleted: bool = False,
 ) -> MatchResult:
     """Strict check that Sonarr's season is the season Plex tracks.
 
@@ -271,6 +272,9 @@ def verify_season(
     tracked files are the same set by name and size, all tracked files in
     one series folder named as Sonarr's.  Sonarr deletes only its own
     files, so a tracked file it does not manage would be left on disk.
+
+    With *files_already_deleted*, a season Sonarr lists no files for also
+    passes once its tracked files all sit in Sonarr's series folder.
     """
     expected = _positive_int(tvdb_id)
     if expected is None:
@@ -301,6 +305,8 @@ def verify_season(
         if isinstance(ef, Mapping) and ef.get("seasonNumber") == season_number
     ]
     if not season_files:
+        if files_already_deleted and len(roots) == 1:
+            return _OK
         return MatchResult(False, "Sonarr has no files for this season; nothing was deleted")
     arr_files = set()
     for ef in season_files:

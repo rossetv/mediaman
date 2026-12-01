@@ -12,32 +12,43 @@ from unittest.mock import MagicMock, patch
 
 from mediaman.services.arr.base import ArrClient
 from mediaman.services.arr.spec import RADARR_SPEC, SONARR_SPEC
-from mediaman.services.arr.state import annotate_download_states, is_series_already_tracked
+from mediaman.services.arr.state import (
+    annotate_download_states,
+    is_series_already_tracked,
+    sonarr_fetches_series,
+)
 
 
 class TestIsSeriesAlreadyTracked:
     def test_returns_true_when_tvdb_id_found(self):
         client = MagicMock()
-        client.get_series.return_value = [{"tvdbId": 111}, {"tvdbId": 222}]
+        client.get_series_by_tvdb.return_value = {"tvdbId": 111}
         assert is_series_already_tracked(client, 111) is True
+        client.get_series_by_tvdb.assert_called_once_with(111)
 
     def test_returns_false_when_tvdb_id_not_found(self):
         client = MagicMock()
-        client.get_series.return_value = [{"tvdbId": 333}]
+        client.get_series_by_tvdb.return_value = None
         assert is_series_already_tracked(client, 999) is False
-
-    def test_returns_false_for_empty_library(self):
-        client = MagicMock()
-        client.get_series.return_value = []
-        assert is_series_already_tracked(client, 1) is False
 
     def test_propagates_safe_http_error(self):
         from mediaman.services.infra import SafeHTTPError
 
         client = MagicMock()
-        client.get_series.side_effect = SafeHTTPError(503, "Service Unavailable", b"")
+        client.get_series_by_tvdb.side_effect = SafeHTTPError(503, "Service Unavailable", b"")
         with __import__("pytest").raises(SafeHTTPError):
             is_series_already_tracked(client, 123)
+
+    def test_asks_sonarr_for_the_one_series_and_not_its_library(self, fake_http, fake_response):
+        fake_http.default(fake_response(json_data=[{"tvdbId": 111, "monitored": True}]))
+        client = ArrClient(SONARR_SPEC, "http://sonarr", "k")
+
+        assert is_series_already_tracked(client, 111) is True
+        assert sonarr_fetches_series(client, 111) is True
+
+        urls = [c[1] for c in fake_http.calls]
+        assert len(urls) == 2
+        assert all(u.endswith("/api/v3/series?tvdbId=111") for u in urls)
 
 
 class TestAnnotateDownloadStates:

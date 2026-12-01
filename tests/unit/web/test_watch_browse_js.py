@@ -516,6 +516,14 @@ def test_posters_far_off_the_screen_are_unloaded_and_come_back() -> None:
     assert (out["back"], out["cards"]) == (poster, 100)
 
 
+def test_a_library_poster_in_a_row_is_asked_for_at_card_size() -> None:
+    assert _run("cardPosters") == [
+        "/api/poster/1?w=360",
+        "/api/poster/2?w=200",
+        "/api/watch/img/tmdb/w342/a.jpg",
+    ]
+
+
 def test_the_picks_go_on_to_older_batches_from_the_one_the_row_starts_at() -> None:
     out = _run("olderPicks")
     # rec-10 is rec-7 again and rec-13 rec-9; the batch between them is gone.
