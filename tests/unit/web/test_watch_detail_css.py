@@ -272,3 +272,15 @@ def test_nothing_on_the_title_page_stays_lit_after_a_finger_lifts() -> None:
         for sel in sels:
             if ":hover" in sel:
                 assert any("(hover: hover)" in a for a in at), f"{sel} would stay lit after a tap"
+
+
+def test_on_a_phone_toasts_stand_clear_of_the_add_a_language_sheet_at_its_foot() -> None:
+    sheet = style(".player-av.lp-dialog", "_player.css", PHONE)
+    assert sheet["top"] == "auto" and sheet["bottom"] == "0"
+    over = "html:has(.lp-dialog:not(.is-leaving))"
+    host = style(f"{over} .ui-toast-host", "_ui_feedback.css", PHONE)
+    assert host["bottom"] == "auto" and "safe-area-inset-top" in host["top"]
+    # Only the newest, so that a stack never reaches down to the sheet.
+    assert (
+        "none" in style(f"{over} .ui-toast:has(~ .ui-toast)", "_ui_feedback.css", PHONE)["display"]
+    )
