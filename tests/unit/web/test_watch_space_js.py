@@ -52,6 +52,7 @@ class TestMeter:
             "unread": ("space-meter--off", "Storage: the disks can’t be read"),
             "missing": ("", f"{free}, a folder is missing"),
             "off": ("", f"{free}, deletions are off"),
+            "paused": ("", f"{free}, deletions are paused"),
             "failed": ("space-meter--off", "Storage, could not be loaded"),
         }
 
@@ -244,6 +245,12 @@ class TestStorage:
             "to the folders mediaman may delete from.",
         }
         assert _run("notices") == [pane, pane]
+
+    def test_deletions_paused_on_radarr_and_sonarr_is_said_until_they_answer(self):
+        paused = "Deletions are paused: Radarr and Sonarr can’t be reached."
+        out = _run("pausedNotice")
+        assert [[paused in n for n in pane] for pane in out["was"]] == [[True], [True]]
+        assert out["back"] == [[], []]
 
     def test_the_deletions_off_notice_names_settings_only_if_settings_can_set_the_folders(self):
         from mediaman.web.routes.settings.secrets import ALL_KEYS
