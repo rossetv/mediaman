@@ -281,7 +281,8 @@ const scenarios = {
     const strip = { items: [
       { key: 'r1', title: 'Glass Harbour', state: 'ready', playable: true, line: '', mine: true, ref: 'tmdb-movie-7', href: '/watch/movie/7', poster_url: '/api/poster/7' },
       { key: 'r2', title: 'Low Tide', state: 'ready', playable: false, line: 'In your library soon', mine: true, ref: 'tmdb-movie-8', href: '/watch/movie/8' },
-      { key: 'r3', title: 'Theirs', state: 'ready', playable: true, line: '', mine: false, ref: 'tmdb-movie-9', href: '//evil.test/x' },
+      { key: 'r3', title: 'Theirs', state: 'ready', playable: true, line: '', mine: false, ref: 'tmdb-movie-9', href: '/watch/movie/9' },
+      { key: 'r4', title: 'Elsewhere', state: 'ready', playable: true, line: '', mine: true, ref: 'tmdb-movie-6', href: '//evil.test/x' },
     ] };
     const out = {};
     for (const admin of [true, false]) {
