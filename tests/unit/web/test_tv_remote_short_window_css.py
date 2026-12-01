@@ -18,3 +18,16 @@ def test_a_graph_s_hover_card_is_not_cut_off_by_the_box_of_a_short_graph() -> No
     rule = _of(".act-chart--stack", None, SHEET.parent / "_watch_activity.css")
     assert "overflow: visible" in rule
     assert "clip-path: inset(-" in rule  # only the sides stay clipped, for the sliding line
+
+
+def test_the_remote_s_small_action_button_has_a_hit_area_of_a_finger() -> None:
+    button = _of(".tv-rem__act", None, REMOTE)
+    area = _of(".tv-rem__act::after", None, REMOTE)
+    height = int(re.search(r"min-height:\s*(\d+)px", button).group(1))
+    reach = int(re.search(r"inset:\s*-(\d+)px", area).group(1))
+    assert height + 2 * reach >= 44
+
+
+def test_the_slow_connection_dot_is_the_colour_of_the_words_beside_it() -> None:
+    assert "var(--g-warning-text)" in _of(".tv-dot.is-warn", None, REMOTE)
+    assert "var(--g-warning-text)" in _of(".tv-rem__say.is-warn", None, REMOTE)
