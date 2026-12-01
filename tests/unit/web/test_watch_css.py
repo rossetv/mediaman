@@ -71,11 +71,13 @@ def test_the_eye_of_what_is_watched_is_another_one(seen: str) -> None:
     assert eye and 'class="eye-open"' in eye[0] and 'class="eye-seen" display="none"' in eye[0]
 
 
-def test_a_watched_toggle_is_filled_and_outshines_no_title() -> None:
-    fill = re.search(r"var\(--t1\) (\d+)%", _background('.watch-mark[aria-pressed="true"]::before'))
-    # Dark text needs 50% of the fill for its contrast; much over 60% the column of pills glares.
-    assert fill and 55 <= int(fill[1]) <= 65
-    assert "color: var(--bg)" in _of('.watch-mark[aria-pressed="true"]')
+def test_a_watched_toggle_is_pressed_in_the_tone_of_the_page_s_other_toggles() -> None:
+    ring, button = _of('.watch-mark[aria-pressed="true"]::before'), _of('.watch-mark-btn[aria-pressed="true"]')
+    for paint in ("background", "border-color"):
+        drawn = [re.search(rf"(?<![-\w]){paint}: ([^;]+);", rule) for rule in (ring, button)]
+        assert all(drawn) and drawn[0][1] == drawn[1][1], paint
+    # White words, as on the button: a light grey chip with dark words glared down the column.
+    assert "color: var(--t1)" in _of('.watch-mark[aria-pressed="true"]')
     assert "background" not in _of(".watch-mark::before").replace("background-color", "")
 
 
