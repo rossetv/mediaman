@@ -83,7 +83,9 @@ async function languagesAnswering(answers) {
     audio_tracks: [{ id: '1', language: 'en', commentary: false }], subtitle_tracks: [{ id: '2', language: 'es', forced: false }] };
   const p = load({ routes: { '/api/watch/title/movie-120': LIB_MOVIE } });
   const { APIError } = p.ctx.MM.api;
+  p.asked = 0;
   p.routes['/api/watch/tracks/120'] = () => {
+    p.asked++;
     const next = answers.shift();
     return typeof next === 'number' ? Promise.reject(new APIError(next, 'failed')) : Promise.resolve(JSON.parse(JSON.stringify(tracks)));
   };
@@ -128,7 +130,18 @@ async function onwayFromPage(p, box, out) {
 
 const scenarios = {
   async languagesFailed() {
-    return { failedTwice: (await languagesAnswering([503, 503, 'ok'])).out, gone: (await languagesAnswering([404])).out };
+    return { failedTwice: (await languagesAnswering([503, 503, 'ok'])).out, gone: (await languagesAnswering([404])).out,
+      goneOnRetry: (await languagesAnswering([503, 404])).out };
+  },
+  // Try again pressed twice before the first answer comes.
+  async languagesAgainTwice() {
+    const { p } = await languagesAnswering([503]);
+    p.routes['/api/watch/tracks/120'] = () => { p.asked++; return new Promise(() => {}); };
+    const again = p.q('.lp-langs-again');
+    click(p.doc, again);
+    click(p.doc, again);
+    await settle();
+    return { asked: p.asked };
   },
   async languagesResetRefused() {
     const { p } = await languagesAnswering(['ok']);

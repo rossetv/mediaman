@@ -1339,7 +1339,10 @@
     }
     /* A title Plex has nothing to play of has no line; one that could not be read says so, quietly. */
     function failed(err) {
-      if (err && err.status === 404) return;
+      if (err && err.status === 404) {
+        line.hidden = true;
+        return;
+      }
       words.textContent = 'Couldn’t load the languages.';
       shown(true);
     }
@@ -1351,7 +1354,12 @@
       line.hidden = false;
       if (hadFocus && !isFailed) add.focus({ preventScroll: true });
     }
-    function read() { window.MM.api.get(url).then(show, failed); }
+    var reading = false;
+    function read() {
+      if (reading) return;
+      reading = true;
+      window.MM.api.get(url).then(function (data) { reading = false; show(data); }, function (err) { reading = false; failed(err); });
+    }
     function refused() {
       if (window.UIFeedback) window.UIFeedback.error('Couldn’t keep that choice. Try again.');
     }

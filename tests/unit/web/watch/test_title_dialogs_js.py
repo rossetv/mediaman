@@ -103,6 +103,13 @@ def test_languages_that_fail_to_come_say_so_quietly_and_come_on_a_try_again() ->
     assert "lp-langs-add" in came["focus"]
     # A title Plex has nothing to play of has no line at all.
     assert out["gone"] == [{"shown": False, "words": "", "add": True, "again": False}]
+    # Nor once a Try again finds it gone.
+    assert not out["goneOnRetry"][-1]["shown"]
+
+
+def test_try_again_pressed_twice_asks_for_the_languages_once() -> None:
+    # The first load, then one more however many presses come before its answer.
+    assert _run("languagesAgainTwice")["asked"] == 2
 
 
 def test_a_language_choice_put_back_that_is_refused_says_so() -> None:
