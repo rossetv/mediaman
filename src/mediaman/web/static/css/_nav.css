@@ -628,13 +628,10 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
 .profile-item--danger,
 .profile-item--danger:active,
 .profile-item--danger:focus-visible { color: var(--danger-text); }
-@media (hover: hover) {
-  .profile-item--danger:hover { color: var(--danger-text); }
-}
 .profile-item--danger:active,
 .profile-item--danger:focus-visible { background: var(--rgba-danger-bg); }
 @media (hover: hover) {
-  .profile-item--danger:hover { background: var(--rgba-danger-bg); }
+  .profile-item--danger:hover { color: var(--danger-text); background: var(--rgba-danger-bg); }
 }
 
 /* Phones: a bottom sheet over a dimmed page. */
