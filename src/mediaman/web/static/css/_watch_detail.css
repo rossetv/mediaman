@@ -562,6 +562,10 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .ttl__actions > .ttl__play-on { grid-area: 1 / 1; justify-self: end; }
   .ttl__actions:not(.has-play-on) > :last-child:nth-child(odd),
   .ttl__actions.has-play-on > :last-child:nth-child(even):not(:nth-child(2)) { grid-column: 1 / -1; }
+  /* A download's state has a row of its own, so that it stays on one line; the rest pair under it. */
+  .ttl__actions > .dl-state:first-child { grid-column: 1 / -1; }
+  .ttl__actions:has(> .dl-state:first-child) > :last-child:nth-child(odd):not(:first-child) { grid-column: auto; }
+  .ttl__actions:has(> .dl-state:first-child) > :last-child:nth-child(even) { grid-column: 1 / -1; }
 }
 
 /* The rest of the line is held for those still to come, so it keeps its height when they do or do not. */
@@ -870,8 +874,6 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   -webkit-mask-image: var(--ttl-line-cut);
   mask-image: var(--ttl-line-cut);
 }
-/* The focus ring is drawn whole, as on every row. */
-.ttl-seasons > .watch-row__scroll:focus-visible { -webkit-mask-image: none; mask-image: none; }
 /* The words change as their ground is half way, so that they never stand on their own colour. */
 .ttl .watch-pill { flex: none; scroll-snap-align: start; white-space: nowrap; transition: background-color var(--dur-fast) linear, color 0s calc(var(--dur-fast) / 2), transform var(--dur-fast) var(--ease-out); }
 /* In the sheet's own edge, so that they never stand on a season. */
