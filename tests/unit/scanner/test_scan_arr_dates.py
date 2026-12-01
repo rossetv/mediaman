@@ -8,9 +8,13 @@ from unittest.mock import MagicMock
 import pytest
 import requests
 
+from mediaman.crypto import generate_keep_token
 from mediaman.db import init_db
 from mediaman.scanner.engine import ScanEngine
+from mediaman.scanner.phases import upsert
+from mediaman.scanner.repository.scheduled_actions import record_removed_files
 from mediaman.services.infra import SafeHTTPError
+from mediaman.services.scheduled_actions import is_pending, lookup_verified_action
 
 _NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 _SEASON_DIR = "/data/tv/Show/Season 03"
@@ -148,28 +152,145 @@ def test_scheduled_season_given_a_new_episode_is_taken_off_the_schedule(conn, pl
     assert any(action == "delete_refused" for action, _ in _audit_details(conn, "500"))
 
 
-@pytest.mark.parametrize(
-    ("radarr_down", "sonarr_failure", "unscheduled"),
+_OUTAGES = pytest.mark.parametrize(
+    ("radarr_down", "sonarr_failure", "outage_hits"),
     [
         (False, requests.ConnectionError("sonarr down"), "500"),
         (True, None, "100"),
     ],
     ids=["sonarr-down", "radarr-down"],
 )
-def test_scheduled_item_whose_date_is_now_unknown_is_taken_off_the_schedule(
-    conn, plex, freezer, radarr_down, sonarr_failure, unscheduled
-):
-    freezer.move_to(_NOW)
-    first = _scan(conn, plex, radarr=_radarr(), sonarr=_sonarr(newest_days_ago=40))
-    assert first == {"100", "500"}
-    freezer.move_to(_NOW + timedelta(days=1))
-    second = _scan(
+
+
+def _schedule_rows(conn):
+    rows = conn.execute(
+        "SELECT media_item_id, id, execute_at, token_hash, notified, token_used "
+        "FROM scheduled_actions ORDER BY id"
+    ).fetchall()
+    return [tuple(row) for row in rows]
+
+
+@pytest.fixture
+def keep_tokens(monkeypatch):
+    """The Keep token of each deletion scheduled, as the email carries it, by media id."""
+    tokens: dict[str, str] = {}
+
+    def capture(**kwargs):
+        token = generate_keep_token(**kwargs)
+        tokens[kwargs["media_item_id"]] = token
+        return token
+
+    monkeypatch.setattr(upsert, "generate_keep_token", capture)
+    return tokens
+
+
+def _announce(conn):
+    conn.execute("UPDATE scheduled_actions SET notified = 1")
+    conn.commit()
+
+
+def _outage_scan(conn, plex, radarr_down, sonarr_failure):
+    return _scan(
         conn,
         plex,
         radarr=_radarr(down=radarr_down),
         sonarr=_sonarr(newest_days_ago=40, failure=sonarr_failure),
     )
-    assert second == first - {unscheduled}
+
+
+@_OUTAGES
+def test_scheduled_item_whose_date_is_now_unknown_keeps_its_schedule_and_keep_link(
+    conn, plex, freezer, keep_tokens, radarr_down, sonarr_failure, outage_hits
+):
+    freezer.move_to(_NOW)
+    _scan(conn, plex, radarr=_radarr(), sonarr=_sonarr(newest_days_ago=40))
+    _announce(conn)
+    before = _schedule_rows(conn)
+    freezer.move_to(_NOW + timedelta(days=1))
+    _outage_scan(conn, plex, radarr_down, sonarr_failure)
+    assert _schedule_rows(conn) == before
+    assert not any(a == "delete_refused" for a, _ in _audit_details(conn, outage_hits))
+    verified = lookup_verified_action(conn, keep_tokens[outage_hits], "test-key")
+    assert verified is not None and is_pending(verified)
+
+
+@_OUTAGES
+def test_healthy_scan_after_an_outage_neither_announces_again_nor_restarts_the_grace(
+    conn, plex, freezer, radarr_down, sonarr_failure, outage_hits
+):
+    freezer.move_to(_NOW)
+    _scan(conn, plex, radarr=_radarr(), sonarr=_sonarr(newest_days_ago=40))
+    _announce(conn)
+    before = _schedule_rows(conn)
+    freezer.move_to(_NOW + timedelta(days=1))
+    _outage_scan(conn, plex, radarr_down, sonarr_failure)
+    freezer.move_to(_NOW + timedelta(days=2))
+    _scan(conn, plex, radarr=_radarr(), sonarr=_sonarr(newest_days_ago=40))
+    assert _schedule_rows(conn) == before
+
+
+@pytest.fixture
+def film_on_disk(tmp_path, monkeypatch, plex, conn):
+    """Put film 100 on disk, in a delete root, as both Plex and Radarr list it."""
+    conn.execute(
+        "INSERT INTO settings (key, value, updated_at) VALUES ('plex_libraries', '[\"1\", \"2\"]', '2026')"
+    )
+    conn.commit()
+    root = tmp_path / "movies"
+    folder = root / "Film (2020)"
+    folder.mkdir(parents=True)
+    (root / "other.mkv").write_bytes(b"x")
+    files = [folder / "Film.mkv", folder / "Film.en.srt"]
+    for file in files:
+        file.write_bytes(b"data")
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(root))
+    film = plex.get_movie_items.return_value[0]
+    film["file_path"] = str(files[0])
+    film["tracked_files"] = [{"path": str(file), "size": 4} for file in files]
+    return files
+
+
+def _radarr_on_disk(film, *, down=False):
+    client = _radarr(down=down)
+    if not down:
+        client.get_movies.return_value[0]["movieFile"]["path"] = str(film)
+    return client
+
+
+def test_due_film_is_not_deleted_while_radarr_is_down_and_is_once_it_answers(
+    conn, plex, freezer, film_on_disk
+):
+    film = film_on_disk[0]
+    freezer.move_to(_NOW)
+    assert "100" in _scan(conn, plex, radarr=_radarr_on_disk(film), sonarr=_sonarr())
+    freezer.move_to(_NOW + timedelta(days=30))
+    assert "100" in _scan(conn, plex, radarr=_radarr_on_disk(film, down=True), sonarr=_sonarr())
+    assert film.exists()
+    assert any("date could not be read" in d for _, d in _audit_details(conn, "100"))
+    freezer.move_to(_NOW + timedelta(days=31))
+    _scan(conn, plex, radarr=_radarr_on_disk(film), sonarr=_sonarr())
+    assert not film.exists()
+
+
+def test_half_failed_deletion_survives_an_outage_and_is_finished_after(
+    conn, plex, freezer, film_on_disk
+):
+    film, subtitle = film_on_disk
+    freezer.move_to(_NOW)
+    _scan(conn, plex, radarr=_radarr_on_disk(film), sonarr=_sonarr())
+    action_id = conn.execute(
+        "SELECT id FROM scheduled_actions WHERE media_item_id = '100'"
+    ).fetchone()["id"]
+    subtitle.unlink()
+    record_removed_files(conn, action_id, [str(subtitle)], 4, {str(subtitle): 4}, [str(film)])
+    conn.commit()
+    freezer.move_to(_NOW + timedelta(days=30))
+    _scan(conn, plex, radarr=_radarr_on_disk(film, down=True), sonarr=_sonarr())
+    assert film.exists()
+    assert conn.execute("SELECT 1 FROM scheduled_actions WHERE id = ?", (action_id,)).fetchone()
+    freezer.move_to(_NOW + timedelta(days=31))
+    _scan(conn, plex, radarr=_radarr_on_disk(film), sonarr=_sonarr())
+    assert not film.exists()
 
 
 def test_scheduled_old_season_that_did_not_change_stays_scheduled(conn, plex, freezer):
