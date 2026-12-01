@@ -280,8 +280,8 @@
    dark text holds 4.5:1 over any poster. */
 .watch-badge--state { right: 8px; display: inline-flex; align-items: center; gap: 4px; font-weight: 700; }
 .watch-badge--state > .ico { font-size: 9px; }
-.watch-badge--in { background: color-mix(in srgb, var(--success) 90%, transparent); color: #00210b; }
-.watch-badge--queued { background: color-mix(in srgb, var(--warning) 90%, transparent); color: #2a2400; }
+.watch-badge--in { background: color-mix(in srgb, var(--success) 90%, transparent); color: var(--color-on-success); }
+.watch-badge--queued { background: color-mix(in srgb, var(--warning) 90%, transparent); color: var(--color-on-warning); }
 .watch-badge--downloading { background: color-mix(in srgb, var(--accent) 92%, transparent); color: var(--color-on-accent); }
 @media (max-width: 599.98px) { .watch-badge--state { right: 6px; } }
 /* A title that is leaving is in the library, so one badge says both; the others go under it, in line with it. */

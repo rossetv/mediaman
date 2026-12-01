@@ -131,7 +131,7 @@ def test_no_card_header_is_a_button_holding_another_button() -> None:
 def test_each_cards_title_is_the_button_that_folds_it() -> None:
     tree = _tree()
     folds = tree.find(lambda el: _has_class(el, "intg-fold"))
-    assert len(folds) == 10
+    assert len(folds) == 9
     for fold, around in folds:
         assert fold["tag"] == "button" and fold.get("aria-expanded") == "false"
         assert fold["aria-controls"].startswith("intg-body-")
@@ -149,15 +149,119 @@ def test_each_test_button_is_named_for_its_service() -> None:
     assert len(names) == 9
 
 
-def test_the_servers_size_has_a_card_of_its_own_with_no_test_and_plain_names() -> None:
+def test_the_server_has_no_card_since_its_size_comes_from_docker() -> None:
     tree = _tree()
-    named = {
-        el["id"]: el.get("aria-label")
-        for el, _ in tree.find(lambda el: el.get("id") in ("server_memory_gb", "server_cores"))
+    assert not tree.find(
+        lambda el: el.get("id") in ("intg-server", "server_memory_gb", "server_cores")
+    )
+    assert ">Server</button>" not in _integrations()
+
+
+SERVICES = ["plex", "sonarr", "radarr", "nzbget", "docker", "mailgun", "openai", "tmdb", "omdb"]
+
+
+def _logos() -> set[str]:
+    sprite = (WEB / "templates/settings/_logos.html").read_text(encoding="utf-8")
+    return set(re.findall(r'<symbol id="([^"]+)"', sprite))
+
+
+def test_each_card_shows_its_service_s_logo_not_a_letter() -> None:
+    tree = _tree()
+    for service in SERVICES:
+        card = next(el for el, _ in tree.find(lambda el, s=service: el.get("id") == f"intg-{s}"))
+        uses = [
+            el["href"]
+            for el, around in tree.find(lambda el: el["tag"] == "use")
+            if card in around and any(_has_class(a, "glyph") for a in around)
+        ]
+        assert uses == [f"#logo-{service}"], service
+    # A tile holds its mark and no letters.
+    assert not re.search(r'class="glyph[^"]*"[^>]*>\s*\w', _integrations())
+    assert {f"logo-{s}" for s in SERVICES} == _logos()
+
+
+def test_the_overview_shows_each_service_s_logo_and_links_to_its_row() -> None:
+    env = jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
+    html = env.get_template("settings/_sec_overview.html").render(settings={})
+    for service in SERVICES:
+        assert f'href="#intg-{service}"' in html, service
+        assert f'href="#logo-{service}"' in html, service
+    # Docker is optional: with no proxy address it has no tile.
+    assert re.search(r'<li[^>]*data-ov-service="docker"[^>]*\bhidden', html)
+    shown = env.get_template("settings/_sec_overview.html").render(
+        settings={"docker_proxy_url": "http://docker-proxy:2375"}
+    )
+    assert not re.search(r'<li[^>]*data-ov-service="docker"[^>]*\bhidden', shown)
+
+
+def test_a_connected_service_is_a_dot_named_connected_with_no_words() -> None:
+    out = _cards("dots")
+    assert out["ok"] == {
+        "shown": True,
+        "role": "img",
+        "name": "Connected",
+        "tip": "Connected",
+        "word": None,
     }
-    assert named == {"server_memory_gb": "Server memory in GB", "server_cores": "Server cores"}
-    assert not tree.find(lambda el: el.get("data-test-service") == "server")
-    assert not tree.find(lambda el: el.get("data-conn") == "server")  # nothing to say Untested
+    # Still being checked, it says nothing beside its dot either.
+    assert out["testing"]["word"] is None and out["testing"]["name"] == "Testing…"
+
+
+def test_a_service_with_a_problem_says_it_in_words_beside_its_dot() -> None:
+    out = _cards("dots")
+    for tone, word in (
+        ("err", "Not answering"),
+        ("refused", "Key refused"),
+        ("warn", "Rate limited"),
+        ("off", "Not set up"),
+    ):
+        assert out[tone]["word"] == word, tone
+        assert out[tone]["shown"] and out[tone]["tip"] == word
+
+
+def test_an_optional_service_left_unset_shows_nothing() -> None:
+    out = _cards("dots")
+    assert out["optionalOff"]["shown"] is False
+    assert out["optionalOk"]["shown"] is True and out["optionalOk"]["name"] == "Connected"
+
+
+def _overview(tones: dict[str, str]):
+    return _cards("overview", json.dumps(tones))
+
+
+def test_the_overview_says_once_that_every_service_is_connected() -> None:
+    out = _overview(dict.fromkeys(SERVICES, "ok"))
+    assert out["summary"] == "All 9 services connected"
+    assert all(
+        t["word"] is None and t["name"] == "Connected" and not t["bad"]
+        for t in out["tiles"].values()
+    )
+
+
+def test_the_overview_leaves_out_an_unset_optional_service() -> None:
+    out = _overview({**dict.fromkeys(SERVICES, "ok"), "docker": "off"})
+    assert out["tiles"]["docker"] is None
+    assert out["summary"] == "All 8 services connected"
+
+
+def test_a_service_down_or_unset_stands_out_in_words_and_links_to_its_row() -> None:
+    out = _overview(
+        {**dict.fromkeys(SERVICES, "ok"), "radarr": "err", "sonarr": "off", "openai": "refused"}
+    )
+    assert out["tiles"]["radarr"] == {
+        "href": "#intg-radarr",
+        "word": "Not answering",
+        "name": "Not answering",
+        "bad": True,
+    }
+    assert out["tiles"]["sonarr"]["word"] == "Not set up" and out["tiles"]["sonarr"]["bad"]
+    assert out["tiles"]["openai"]["word"] == "Key refused"
+    assert out["summary"] == "6 of 9 connected"
+
+
+def test_the_overview_says_it_is_checking_until_every_service_has_answered() -> None:
+    out = _overview({"plex": "ok", "sonarr": "untested"})
+    assert out["summary"] == "Checking services…"
 
 
 def test_a_test_buttons_name_follows_its_words() -> None:
@@ -284,3 +388,23 @@ def test_the_badge_the_fields_and_the_dividers_share_one_gutter() -> None:
     for where, sels, decls in rules(PANELS):
         if where and ".setg-pg .intg-card-hd" in sels:
             assert not sides & set(decls), where
+
+
+def test_the_logo_sprite_takes_no_room_on_the_page() -> None:
+    assert style(".logo-sprite", "_base.css")["display"] == "none"
+
+
+def test_every_service_tile_is_tinted_in_its_own_colour() -> None:
+    for service in SERVICES:
+        tint = style(f".setg-pg .gy-{service}", PANELS)["background-color"]
+        assert tint == f"var(--brand-{service}-bg)", service
+
+
+def test_a_service_tile_on_the_overview_lifts_under_the_pointer_but_not_with_reduced_motion() -> (
+    None
+):
+    lift = style(".setg-pg .ov-svc:hover", PANELS, "(hover: hover)")["transform"]
+    assert lift.startswith("translateY(-")
+    assert "transform" in style(".setg-pg .ov-svc", PANELS)["transition"]
+    still = style(".setg-pg .ov-svc:hover", PANELS, "(prefers-reduced-motion: reduce)")
+    assert still["transform"] == "none"

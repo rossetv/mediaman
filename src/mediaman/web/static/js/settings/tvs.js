@@ -1,10 +1,10 @@
 /**
- * settings/tvs.js — the TVs & Casting section: every paired TV, and the fold of what Chromecast lets in.
+ * settings/tvs.js — the TVs & Casting section: every paired TV.
  *
  * What a TV says of itself is untrusted: it is only ever set as text.
  *
  * Cross-module dependencies:
- *   MM.api, MM.dom.icon, MM.dom.fold, MM.settings.rows, window.UIFeedback
+ *   MM.api, MM.dom.icon, MM.dom.avatar, MM.settings.rows, window.UIFeedback
  *
  * Exposes:
  *   MM.settings.tvs.init()
@@ -31,6 +31,15 @@
     return b;
   }
 
+  // An icon, its words in its tooltip.
+  function iconButton(icon, tip, kind, press) {
+    var b = button('', kind, press);
+    b.classList.add('btn--icon');
+    b.setAttribute('title', tip);
+    b.appendChild(MM.dom.icon(icon));
+    return b;
+  }
+
   function setBusy(b, text) {
     b.setAttribute('aria-disabled', text ? 'true' : 'false');
     if (text) { b.dataset.label = b.textContent; b.textContent = text; }
@@ -50,14 +59,31 @@
   }
 
   function seen(tv) {
-    if (tv.on) return 'On now.';
-    return tv.last_seen_at ? 'Last seen ' + when(tv.last_seen_at) + '.' : 'Not seen yet.';
+    if (tv.on) return 'On now';
+    return tv.last_seen_at ? 'Off, last seen ' + when(tv.last_seen_at) : 'Off, not seen yet';
   }
 
-  function says(tv) {
-    var who = tv.people && tv.people.length ? tv.people : [tv.owner];
-    var paired = who.length > 1 ? who.slice(0, -1).join(', ') + ' and ' + who[who.length - 1] : who[0];
-    return (who.length > 1 ? 'Paired with ' : 'Paired by ') + paired + '. ' + seen(tv);
+  // How long ago, short enough to sit after the dot.
+  function ago(iso) {
+    var at = new Date(iso);
+    if (isNaN(at)) return '';
+    var mins = Math.floor((new Date() - at) / 6e4);
+    var hours = Math.floor(mins / 60);
+    var days = Math.floor(hours / 24);
+    if (mins < 1) return 'seen just now';
+    if (mins < 60) return 'seen ' + mins + ' min ago';
+    if (hours < 24) return 'seen ' + hours + (hours === 1 ? ' hour' : ' hours') + ' ago';
+    if (days < 2) return 'seen a day ago';
+    if (days < 30) return 'seen ' + days + ' days ago';
+    return 'seen ' + at.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
+  }
+
+  function onDot(tv) {
+    var dot = el('span', 'conn-dot ' + (tv.on ? 'ok' : 'off'));
+    dot.setAttribute('role', 'img');
+    dot.setAttribute('aria-label', seen(tv));
+    dot.setAttribute('title', seen(tv));
+    return dot;
   }
 
   function urlOf(tv) { return '/api/tvs/' + tv.id; }
@@ -112,10 +138,7 @@
     return MM.api.get('/api/tvs/all').then(function (got) {
       show(got.tvs);
     }, function () {
-      var box = el('div', 'tv-empty');
-      box.appendChild(el('b', '', 'Couldn’t load the TVs'));
-      box.appendChild(button('Try again', 'ghost', load));
-      wrap.replaceChildren(box);
+      wrap.replaceChildren(MM.settings.rows.note('Couldn’t load the TVs.', 'err', load));
     });
   }
 
@@ -140,19 +163,26 @@
     li.appendChild(line);
 
     var txt = el('div', 'tv-txt');
-    var label = el('div', 'tv-lbl', tv.name);
-    var sub = el('div', 'tv-sub', says(tv));
+    var label = el('span', 'tv-lbl', tv.name);
     txt.appendChild(label);
-    txt.appendChild(sub);
-    if (tv.people && tv.people.length > 1) txt.appendChild(people());
+    txt.appendChild(onDot(tv));
+    if (!tv.on && tv.last_seen_at && ago(tv.last_seen_at)) {
+      // The dot already names it for a screen reader.
+      var lastSeen = el('span', 'tv-seen', ago(tv.last_seen_at));
+      lastSeen.setAttribute('aria-hidden', 'true');
+      txt.appendChild(lastSeen);
+    }
+    if (!tv.people || !tv.people.length) tv.people = [tv.owner];
+    li.appendChild(people());
 
-    // Each person it is paired with, any of whom can be unpaired alone.
+    // Each person it is paired with; while there are two or more, any of them can be unpaired alone.
     function people() {
       var ul = el('ul', 'tv-ppl');
       tv.people.forEach(function (who) {
         var chip = el('li');
         chip.appendChild(MM.dom.avatar(who, tv.avatars && tv.avatars[who]));
         chip.appendChild(el('span', '', who));
+        if (tv.people.length < 2) { ul.appendChild(chip); return; }
         var x = el('button', 'tv-ppl__x');
         x.type = 'button';
         x.appendChild(MM.dom.icon('i-xmark'));
@@ -166,10 +196,9 @@
           }).then(function () {
             var held = MM.dom.focusStillIn(ul);
             tv.people = tv.people.filter(function (p) { return p !== who; });
-            sub.textContent = says(tv);
-            // One person left needs no list of people: it folds away, as a row does.
-            if (tv.people.length < 2) MM.settings.rows.leave(ul);
-            else MM.settings.rows.leave(chip);
+            MM.settings.rows.leave(chip);
+            // The one person left is unpaired with the TV itself.
+            if (tv.people.length < 2) ul.querySelectorAll('.tv-ppl__x').forEach(function (b) { if (b !== x) b.remove(); });
             if (held) li.querySelector('.tv-acts .btn--danger').focus({ preventScroll: true });
             window.UIFeedback.success(who + ' is unpaired from ' + tv.name + '.');
           }, function (err) {
@@ -184,15 +213,15 @@
     }
 
     var acts = el('div', 'tv-acts');
-    var rename = button('Rename', 'ghost', editName);
-    var unpair = button('Unpair', 'danger', ask);
+    var rename = iconButton('i-pencil', 'Rename', 'ghost', editName);
+    var unpair = iconButton('i-link-slash', 'Unpair', 'danger', ask);
     acts.appendChild(rename);
     acts.appendChild(unpair);
     nameButtons();
 
     function nameButtons() {
       [rename, unpair].forEach(function (b) {
-        b.setAttribute('aria-label', (b.dataset.label || b.textContent) + ' ' + tv.name);
+        b.setAttribute('aria-label', b.getAttribute('title') + ' ' + tv.name);
       });
     }
 
@@ -303,8 +332,6 @@
   function init() {
     wrap = document.getElementById('tv-list-wrap');
     if (!wrap) return;
-    var more = document.getElementById('cast-more');
-    if (more) MM.dom.fold(more, document.getElementById('cast-more-toggle'));
     load();
   }
 

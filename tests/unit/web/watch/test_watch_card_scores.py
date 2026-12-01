@@ -81,6 +81,7 @@ def test_a_pick_carries_its_own_scores_where_the_cache_holds_none(pick_viewer, c
             rt_rating="40%",
             imdb_rating="6.4",
             batch_id="2099-01-02",
+            poster_url="/p.jpg",
         )
     conn.commit()
 

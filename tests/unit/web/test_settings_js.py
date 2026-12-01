@@ -122,7 +122,9 @@ def test_new_rows_land_where_the_server_lists_them() -> None:
     assert out["subs"] == ["1", "2", "3", "4"]
     assert out["userRows"] == ["1", "2", "3", "4", "5"]
     # the accessible name starts with the visible text
-    assert out["roleName"] == {"text": "Make admin", "aria": "Make admin: bob"}
+    assert out["roleName"] == {"text": "Viewer", "aria": "Viewer: role of bob"}
+    # a row that comes in leaves the notes of the forms in the rows already there
+    assert out["hints"] == [2, 2, 2, 2]
 
 
 def test_the_team_list_shows_each_person_s_own_picture_as_decoration() -> None:
@@ -134,8 +136,8 @@ def test_the_team_list_shows_each_person_s_own_picture_as_decoration() -> None:
 
 def test_the_team_list_says_whose_plex_is_linked_and_offers_unlink_for_others_only() -> None:
     assert _run("plexLinks")["states"] == [
-        {"text": "Plex linked", "unlink": None},
-        {"text": "Plex linked 12 Nov 2026", "unlink": "Unlink the Plex account of bob"},
+        {"text": "Plex linked 1 Oct 2026", "unlink": None},
+        {"text": "Plex linked 12 Nov 2026", "unlink": "Unlink Plex"},
         None,
     ]
 
@@ -145,7 +147,9 @@ def test_unlinking_someone_s_plex_folds_their_state_away_and_hands_the_focus_on(
     assert out["declined"] == {"sent": [], "there": True}
     assert out["sent"] == ["/api/users/2/plex-link"]
     assert out["gone"] is True
-    assert out["focused"] == "email"
+    # once unlinked, the menu offers it no more, and the focus is back on the menu's button
+    assert out["offered"] is False
+    assert out["focused"] == "more"
     assert out["toasts"] == ["Unlinked bob’s Plex account."]
 
 
@@ -336,7 +340,7 @@ def test_an_admin_resets_someone_elses_password_and_sees_it_once() -> None:
     assert out["refused"] == {
         "open": False,
         "errors": ["Too many changes. Try again in 1 minute."],
-        "label": "Reset password",
+        "label": "Actions for bob",
         "busy": None,
     }
 
@@ -345,11 +349,45 @@ def test_role_change_updates_the_row_in_place_and_keeps_focus() -> None:
     out = _run("roleInPlace")
     assert out == {
         "sameRow": True,
-        "pill": "Admin",
-        "button": "Make viewer",
+        "text": "Admin",
+        "admin": True,
+        "checked": ["admin"],
         "focused": True,
-        "disabled": False,
+        "busy": None,
     }
+
+
+def test_enter_twice_on_the_pill_just_after_a_role_change_sends_nothing_more() -> None:
+    out = _run("roleTwice")
+    # the menu opens on the role just chosen, so the second Enter picks it again: nothing to send
+    assert out == {"sent": ["admin"], "focusedOn": "admin", "text": "Admin", "focused": True}
+
+
+def test_the_role_and_actions_menus_answer_the_keys_people_use() -> None:
+    out = _run("menuKeys")
+    keys = ["open", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp", "ArrowUp", "Home", "End"]
+    # the role menu opens on the role the user has; past either end the arrows wrap round
+    role = ["viewer", "admin", "viewer", "admin", "viewer", "admin", "viewer", "admin"]
+    more = ["email", "reset", "delete", "email", "delete", "reset", "email", "delete"]
+    for menu, at in (("role", role), ("more", more)):
+        got = out[menu]
+        assert got["steps"] == [list(s) for s in zip(keys, at, strict=True)], menu
+        # Escape is the menu's, so the sheet round Settings stays; the focus goes back to the button
+        assert got["escape"] == {"taken": True, "open": "false", "onButton": True}, menu
+        # Tab shuts the menu and goes on from the button, as the browser moves it
+        assert got["tab"] == {"taken": False, "open": "false", "onButton": True}, menu
+        assert got["fromUp"] == at[-1], menu
+
+
+def test_a_role_change_refused_or_cancelled_goes_back_to_the_role_the_user_has() -> None:
+    out = _run("roleRefused")
+    chosen = {"text": "Admin", "admin": True}
+    back = {"text": "Viewer", "admin": False}
+    assert out["refused"]["during"] == {**chosen, "errors": []}
+    assert out["refused"]["after"] == {**back, "errors": ["Too many changes."]}
+    # a cancelled password says nothing more
+    assert out["cancelled"]["during"] == {**chosen, "errors": ["Too many changes."]}
+    assert out["cancelled"]["after"] == {**back, "errors": ["Too many changes."]}
 
 
 def test_an_admin_changes_someones_email_in_their_row() -> None:
@@ -390,22 +428,26 @@ def test_focus_comes_back_after_a_change_whose_button_took_none() -> None:
     }
 
 
-def test_a_role_change_or_delete_is_sent_once_from_a_button_that_keeps_the_focus() -> None:
-    once = {"dropped": False, "busy": "true", "runs": 1, "again": None, "label": True}
-    assert _run("rowActions") == {"role": once, "delete": once}
-
-
-def test_a_press_just_after_a_role_change_does_not_reverse_it() -> None:
-    out = _run("roleQuiet")
-    assert out["quiet"] == {
-        "sent": ["admin"],
-        "label": "Make viewer",
+def test_a_role_change_or_delete_is_sent_once_from_a_control_that_keeps_the_focus() -> None:
+    out = _run("rowActions")
+    assert out["role"] == {
+        "dropped": False,
+        "busy": "true",
+        "runs": 1,
+        "meanwhile": {"text": "Admin", "open": "false"},
+        "again": None,
+        "text": "Viewer",
         "focused": True,
-        "wait": [1000],
     }
-    assert out["later"] == ["admin", "viewer"]
-    # a held Enter presses the button once
-    assert (out["held"], out["first"], out["tab"]) == (True, False, False)
+    assert out["delete"] == {
+        "dropped": False,
+        "busy": "true",
+        "label": "Deleting bob",
+        "runs": 1,
+        "again": None,
+        "idle": True,
+        "focused": True,
+    }
 
 
 def test_the_password_dialog_for_a_delete_names_the_delete() -> None:
@@ -987,12 +1029,6 @@ def test_rate_limited_test_button_says_try_later_not_failed() -> None:
     assert out["pill"].split()[-1] == "warn"
 
 
-def test_new_pill_waits_for_the_reauth_dialog_to_fade_out() -> None:
-    out = _run("roleAfterReauth")
-    assert out["during"] == {"label": "Viewer", "changed": False}
-    assert out["after"] == {"label": "Admin", "changed": True}
-
-
 def test_integration_card_body_folds_open_and_shut() -> None:
     out = _run("integrationFold")
     assert out["fold"] and out["wrapped"]
@@ -1064,3 +1100,32 @@ def test_the_storage_key_gives_no_shares_when_the_types_add_up_to_more_than_is_u
     out = _run("storageLegend")
     assert out["counted"][0] == "Movies 2 TB (25%)"
     assert not any("%" in chip for chip in out["overCounted"]), out["overCounted"]
+
+
+def test_a_list_that_could_not_load_says_so_as_an_error_and_loads_again_from_try_again() -> None:
+    out = _run("listRetry")
+    for name, endpoint, row in (
+        ("users", "/api/users", "usr-row"),
+        ("subs", "/api/subscribers", "sub-row"),
+    ):
+        # the error is a class, which forced colours mark too, not an inline colour
+        assert out[name]["cls"] == "fld-sub is-err" and out[name]["color"] == ""
+        assert out[name]["retry"] == "Try again"
+        assert out[name]["asked"] == [endpoint]
+        assert out[name]["rows"] == [row]
+        # the focus the button had stays in the list it filled
+        assert out[name]["focused"] is True
+
+
+def test_plex_libraries_show_once_a_save_sets_plex_up_and_a_failed_load_can_be_tried_again() -> (
+    None
+):
+    out = _run("plexLibrariesLater")
+    assert out["first"]["asked"] == 1 and out["first"]["retry"] is False
+    assert "reload" not in out["first"]["note"]
+    # a save that leaves Plex as it was asks nothing more
+    assert out["otherSaved"] == {"asked": 1, "pills": 0}
+    assert out["plexSaved"] == {"asked": 2, "pills": ["1", "2"], "rows": True}
+    assert out["failed"]["asked"] == 3 and out["failed"]["retry"] is True
+    assert "reload" not in out["failed"]["note"]
+    assert out["retried"] == {"asked": 4, "pills": ["3"]}

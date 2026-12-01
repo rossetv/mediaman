@@ -327,10 +327,19 @@
     var over = el('div', 'card-over');
     over.appendChild(el('span', 'card-over__scrim'));
     var column = el('div', 'card-over__col');
+    // Over a touch screen's scrim the poster's own title is too dim to read: its name stands over
+    // the buttons, clear of the levels.
+    var name = el('span', 'card-over__name', titleOf(card));
+    name.setAttribute('aria-hidden', 'true');
+    column.appendChild(name);
     toArray(card.querySelectorAll('.card-tool:not([data-card-rate])')).reverse().forEach(function (b) { column.appendChild(copyTool(b)); });
     var named = [null, null];
-    // The levels stand over the poster's words while it is lifted, and the name of one beside them.
-    function measure() { cover(named[0], named[1], posterWords(card), card.classList.contains('is-lifted') && set.node); }
+    // The levels stand over the poster's scores while it is lifted, and the name of one beside them
+    // over its words; the title gives way to that name alone, so the card still says what it is.
+    function measure() {
+      cover(named[0], named[1], posterWords(card, 'title'));
+      cover(named[0], named[1], posterWords(card, 'scores'), card.classList.contains('is-lifted') && set.node);
+    }
     var set = ratings.mount(refOf(card), {
       variant: 'lift',
       label: 'Your rating of ' + titleOf(card),
@@ -403,8 +412,8 @@
 
   /* With a mouse, a level's name stands over these; a touch screen's stands at the top, and only
      the badges give way to it. */
-  function posterWords(card) {
-    return toArray(card.querySelectorAll('.watch-card__poster > .watch-card__title, .watch-card__poster > .watch-card__scores'));
+  function posterWords(card, part) {
+    return toArray(card.querySelectorAll('.watch-card__poster > .watch-card__' + part));
   }
 
   /* Those of *lines* the name of level *b* lies over, or the *column* of levels when one is given,

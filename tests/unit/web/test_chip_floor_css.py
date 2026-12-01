@@ -42,7 +42,7 @@ def test_every_chip_lays_the_floor_as_its_background_image(sheet: str) -> None:
 @pytest.mark.parametrize(
     ("tint", "sheet"),
     [
-        (".watch-btn--keep:hover", "_watch_detail.css"),
+        (".watch-btn--keep.is-kept:hover", "_watch_detail.css"),
         (".ttl-rating--imdb", "_watch_detail.css"),
         (".ttl-rating--rt", "_watch_detail.css"),
         (".ttl-rating--tmdb", "_watch_detail.css"),
@@ -54,7 +54,17 @@ def test_every_chip_lays_the_floor_as_its_background_image(sheet: str) -> None:
         (".yo-role__pill.is-admin", "_profile.css"),
         *(
             (f".setg-pg .gy-{brand}", "_settings_pg_panels.css")
-            for brand in ("plex", "sonarr", "radarr", "nzbget", "mailgun", "openai", "tmdb", "omdb")
+            for brand in (
+                "plex",
+                "sonarr",
+                "radarr",
+                "nzbget",
+                "docker",
+                "mailgun",
+                "openai",
+                "tmdb",
+                "omdb",
+            )
         ),
     ],
 )
@@ -116,7 +126,7 @@ SHEET_ORDER = [
 # rules are for every button, in places the Keep pill is not.
 FLOORS = {
     (".ttl__cert", "_watch_detail.css"): [],
-    (".watch-btn--keep", "_watch_detail.css"): ["ttl-facts__btn"],
+    (".watch-btn--keep.is-kept", "_watch_detail.css"): ["ttl-facts__btn"],
     (".ttl-rating", "_watch_detail.css"): [
         "ttl-rating--imdb",
         "ttl-rating--rt",
@@ -143,7 +153,17 @@ FLOORS = {
     ): ["hx-group", "hx-chip", "is-set"],
     (".setg-pg .glyph", "_settings_pg_panels.css"): [
         f"gy-{brand}"
-        for brand in ("plex", "sonarr", "radarr", "nzbget", "mailgun", "openai", "tmdb", "omdb")
+        for brand in (
+            "plex",
+            "sonarr",
+            "radarr",
+            "nzbget",
+            "docker",
+            "mailgun",
+            "openai",
+            "tmdb",
+            "omdb",
+        )
     ],
     (".setg-pg .intg-card-hd .conn", "_settings_pg_panels.css"): ["ok", "warn", "err", "untested"],
     (".setg-pg .intg-card .intg-why", "_settings_pg_panels.css"): ["is-warn"],

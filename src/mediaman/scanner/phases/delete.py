@@ -190,36 +190,32 @@ def remove_orphans(
 ) -> int:
     """Remove ``media_items`` whose ``plex_rating_key`` is gone from Plex.
 
-    Only considers items belonging to *scanned_libs* (libraries that were
-    successfully fetched during this scan run) so items from unreachable
-    libraries are never accidentally deleted.
+    Only items in *scanned_libs* (libraries fetched successfully this run) are
+    considered, so an unreachable library is never pruned.
 
-    A suspicious item-count drop (see _suspicious_reason) — which a
-    transient Plex hiccup and a genuine mass-deletion look identical on a
-    single scan — is not refused outright. The first suspicious scan
-    for a library records it as *pending* and skips; a second consecutive
-    suspicious scan confirms the drop is real (a transient empty would have
-    recovered by then) and proceeds with removal. This lets a legitimately
-    shrunk library (e.g. the last show deleted) reconcile on the next scan
-    instead of sticking forever, while still absorbing a one-off glitch.
-    Pruning only removes mediaman's tracking rows — never media files — and a
-    later healthy scan re-populates anything Plex still has, with the keeps,
-    last watches and Watch progress set aside here, so a wrong prune leaves nothing unprotected.
-    The files of an item that is kept are held from the deletion pass while its keep stands.
+    A suspicious item-count drop (see _suspicious_reason) looks the same as a
+    Plex hiccup on one scan, so the first one for a library is recorded as
+    *pending* and skipped; a second consecutive one confirms it and removal
+    proceeds. That lets a genuinely shrunk library reconcile instead of sticking
+    forever. Pruning removes only mediaman's tracking rows, never media files,
+    and a later healthy scan re-populates whatever Plex still has, so a wrong
+    prune leaves nothing unprotected: keeps, last watches and watch progress are
+    set aside first and restored when Plex still has the item. A kept item's
+    files are held from the deletion pass while its keep stands.
 
-    An item whose deletion removed files that are not booked yet stays until
-    that is done: its rows are the only record of them.
+    Stays, not removed:
 
-    Which items are listed is noted whether or not any is removed; that one is
-    listed no more, only from a list trusted enough to remove it. So is which
-    listed item, with a copy in another library, has none of its files on the
-    disk: the caller's transaction is committed first.
+    * an item whose deletion removed files that are not booked yet (its rows
+      are the only record of them);
+    * an item another run saw, or anyone scheduled or kept, after the run
+      began (the run's list may predate it);
+    * where *confirmed*, an item kept or watched lately whose file another
+      title has too and takes no keep or watch for, while it is there.
 
-    An item another run saw, or anyone scheduled or kept, after the run began
-    stays too: the run's list may be from before the item came to Plex. So does,
-    where *confirmed*, an item kept or watched lately with a file that another
-    title has too and takes no keep or watch for: while it is there, the file
-    is not removed.
+    Which items are listed, and which listed item with a copy in another library
+    has none of its files on the disk, is noted for every scanned library whether
+    or not any item is removed; only a list trusted enough to remove from also
+    marks the unlisted items. The caller's transaction is committed first.
 
     Args:
         conn: Open SQLite connection.

@@ -144,6 +144,7 @@ def _client(
 ) -> ArrClient | None:
     try:
         return build(conn, secret_key)
+    # rationale: a bad stored setting must not stop the page; the title shows no arr state.
     except Exception:
         logger.warning("watch: an arr client cannot be set up", exc_info=True)
         return None
@@ -153,6 +154,7 @@ def _radarr(client: ArrClient | None) -> tuple[RadarrCaches, bool]:
     """Radarr's caches, and whether it is set up and answered."""
     try:
         return build_radarr_cache(client), client is not None
+    # rationale: whatever Radarr or its cache fails with, titles still render without its state.
     except Exception:
         logger.warning("watch: Radarr unavailable; titles show no Radarr state", exc_info=True)
         return build_radarr_cache(None), False
@@ -202,6 +204,7 @@ def _sonarr(client: ArrClient | None) -> _Sonarr:
         read = _SonarrRead(client)
         caches = build_sonarr_cache(cast(ArrClient, read))
         return _Sonarr(caches, queued_seasons(read.queue), frozenset(read.odd_shows), True)
+    # rationale: whatever Sonarr or its cache fails with, titles still render without its state.
     except Exception:
         logger.warning("watch: Sonarr unavailable; titles show no Sonarr state", exc_info=True)
         return none

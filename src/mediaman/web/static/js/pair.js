@@ -32,6 +32,7 @@
   var tv = null;
   var others = [];
   var touched = false;
+  var fromQr = false;
 
   // Refused for a password the person must change first: the answer names that page.
   function sentAway(err) {
@@ -65,9 +66,10 @@
 
   // `asked` is a code from a QR code, which waits for the person's yes.
   function show(asked) {
+    fromQr = Boolean(asked);
     code.value = asked || '';
-    code.readOnly = Boolean(asked);
-    ask.hidden = agree.hidden = !asked;
+    code.readOnly = fromQr;
+    ask.hidden = agree.hidden = !fromQr;
     steps.hidden = Boolean(asked);
     boxes.classList.remove('is-bad');
     say(why, hint);
@@ -84,7 +86,7 @@
   function setBusy(on) {
     busy = on;
     agree.setAttribute('aria-disabled', String(on));
-    code.readOnly = on || !agree.hidden;
+    code.readOnly = on || fromQr;
     if (on) say(why, 'Pairing…');
     paint();
   }
@@ -103,9 +105,12 @@
       if (kind === 'wrong_code' || kind === 'too_many_tries' || kind === 'too_many_tvs') {
         refuse(WHY[kind]);
       } else {
-        // The code may still be good: one press sends it again.
-        var kept = typed;
-        show(kept);
+        // The code may still be good: one press sends it again. A phone's number pad has no Go key,
+        // so the button stays for a typed code too.
+        show(fromQr ? typed : '');
+        agree.hidden = false;
+        code.value = typed;
+        paint();
         say(why, MM.api.messageOf(err, LATER), true, true);
       }
     });
@@ -194,7 +199,12 @@
 
   form.addEventListener('submit', function (e) {
     e.preventDefault();
-    if (code.value.length === 6) pair();
+    if (code.value.length === 6) { pair(); return; }
+    if (busy) return;
+    // The button stays after a failed send, so it can be pressed with a code since shortened.
+    boxes.classList.add('is-bad');
+    say(why, 'The code needs six numbers.', true, true);
+    code.focus({ preventScroll: true });
   });
   code.addEventListener('input', function () {
     if (busy) return;

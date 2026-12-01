@@ -17,8 +17,6 @@
  *   Pointer mode (html.tv-ptr) comes with a real move of a pointer and goes at the next arrow key:
  *       what the pointer is over takes the focus, a click is OK, Back shows above the first level,
  *       and a pointer resting on an element with an mmPage() (rows.js's arrows) calls it in turn.
- *       Its use shows a tip on how to switch the remote to arrows, as the page opens, until arrows are used.
- *       The Home tab, pressed on Home, calls Home's back() as well.
  *   TV.screen.push(name, args), TV.screen.pop(), TV.screen.root(name, args), TV.screen.top()
  *       one history entry per level; pop() and the Back key go through history.back(), and only
  *       popstate moves, so a Back is never taken twice.
@@ -27,10 +25,7 @@
  *       nothing to focus yet holds the focus off the top bar until then, so that OK pressed again
  *       as it loads is not Back; nor is an OK on what it then focuses, for OK_HOLD_MS.
  *   TV.layer(el, {key}) and TV.close(then): a menu or panel over the screen, as a level of its own.
- *   TV.focus.row(el, opts), see focus.js;  TV.api.get/post, see api.js.
- *   TV.toast(words, isHtml), TV.dialog({title, text, buttons: [{label, go}], focus}), TV.esc(text).
  *   TV.safe(fn): fn, its errors counted towards putting the app away.
- *   TV.people.cold() (people.js), on a cold open: shows who is watching, or calls root('home').
  *   TV.leave() hands the TV back to tv.js's screens; TV.enter() brings the app back.
  */
 (function () {

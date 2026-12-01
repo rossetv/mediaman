@@ -134,20 +134,22 @@
       <span id="tv-po-title" data-po-title></span>
       <button type="button" data-po-close aria-label="Close">{{ icon("i-xmark") }}</button>
     </div>
-    <p class="tv-po__group" data-po-group hidden></p>
-    <div role="menu" aria-labelledby="tv-po-title" data-po-list></div>
-    <p class="tv-po__note" data-po-note hidden>{{ icon("i-volume-high") }}<span>Volume: this TV sets it with its own remote.</span></p>
-    <div class="tv-po__keys" data-po-keys hidden>
-      <p class="tv-po__group">Keys</p>
-      <dl>
-        <dt><kbd>Space</kbd></dt><dd>Play or pause</dd>
-        <dt><kbd>←</kbd></dt><dd>Back 10 s</dd>
-        <dt><kbd>→</kbd></dt><dd>Forward 30 s</dd>
-        <dt><kbd>N</kbd></dt><dd>Next episode</dd>
-        <dt><kbd>P</kbd></dt><dd>Previous episode</dd>
-        <dt><kbd>M</kbd></dt><dd>Mute the TV</dd>
-        <dt><kbd>Esc</kbd></dt><dd>Minimise</dd>
-      </dl>
+    <div class="tv-po__body player-menu-list" data-po-body>
+      <p class="tv-po__group" data-po-group hidden></p>
+      <div role="menu" aria-labelledby="tv-po-title" data-po-list></div>
+      <p class="tv-po__note" data-po-note hidden>{{ icon("i-volume-high") }}<span>Volume: this TV sets it with its own remote.</span></p>
+      <div class="tv-po__keys" data-po-keys hidden>
+        <p class="tv-po__group">Keys</p>
+        <dl>
+          <dt><kbd>Space</kbd></dt><dd>Play or pause</dd>
+          <dt><kbd>←</kbd></dt><dd>Back 10 s</dd>
+          <dt><kbd>→</kbd></dt><dd>Forward 30 s</dd>
+          <dt><kbd>N</kbd></dt><dd>Next episode</dd>
+          <dt><kbd>P</kbd></dt><dd>Previous episode</dd>
+          <dt><kbd>M</kbd></dt><dd>Mute the TV</dd>
+          <dt><kbd>Esc</kbd></dt><dd>Minimise</dd>
+        </dl>
+      </div>
     </div>
   </div>
 </div>

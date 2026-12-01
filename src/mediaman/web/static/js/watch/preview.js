@@ -1479,9 +1479,12 @@
     var p = live;
     if (!p || !p.n.contains(e.target)) return 'page';
     if (Math.abs(dx) > Math.abs(dy)) return 'row';
-    if (detailOpen()) return e.ctrlKey || e.metaKey ? 'page' : 'detail'; // a pinch is the browser's zoom
-    if (dy <= 0 || e.shiftKey || e.ctrlKey || e.metaKey || pinned(p) || (p.rating && lifted(p))) return 'page';
-    return p.settledAt && now() - p.settledAt >= READY_MS ? 'card' : 'page';
+    var zoom = e.ctrlKey || e.metaKey; // a pinch is the browser's zoom
+    var ready = dy > 0 && !e.shiftKey && !zoom && !pinned(p) && !(p.rating && lifted(p)) &&
+      p.settledAt && now() - p.settledAt >= READY_MS;
+    if (ready) return 'card';
+    // Over a preview in the detail, the scroll the card does not take is the detail's, which the layer hides from the browser.
+    return detailOpen() && !zoom ? 'detail' : 'page';
   }
 
   /* Every wheel event of the page, before anything answers it. */
@@ -1531,8 +1534,8 @@
         s.owner = 'row';
         return;
       }
-      if (plain()) {
-        // Nothing moves to show it is under way: a notch, its own scroll, is enough.
+      if (plain() || detailOpen()) {
+        // Nothing moves to show it is under way: a notch, its own scroll, is enough. A card of the open detail leads on within it.
         if (s.sum < watch.carry.OPENS && !s.notches) return;
         openPlainly(s);
         return;

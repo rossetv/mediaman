@@ -348,12 +348,36 @@ def test_an_answer_that_a_newer_one_overtook_is_not_drawn(late: dict) -> None:
     assert "Updates have stopped" not in late["overtaken"]["words"]
 
 
+def test_a_poll_token_that_ran_out_reloads_the_page_once(late: dict) -> None:
+    assert late["reloaded"]["reloads"] == 1
+    assert "Updates have stopped" not in late["reloaded"]["words"]
+    assert late["expiredAgain"] == 2
+
+
+def test_a_second_refusal_shows_the_reload_notice_and_does_not_loop(late: dict) -> None:
+    assert late["stopped"]["reloads"] == 1
+
+
 def test_when_updates_stop_the_last_progress_stays_and_a_reload_is_offered(late: dict) -> None:
     seen = late["stopped"]
 
     assert "Updates have stopped. Reload the page" in seen["words"]
     assert "You can close this page" not in seen["words"]
     assert seen["figures"].startswith("34%") and not seen["polling"]
+
+
+@pytest.fixture(scope="module")
+def reconnecting() -> dict:
+    return _run("reconnecting", download_state="queued", media_type="tv")
+
+
+def test_failed_polls_in_a_row_say_reconnecting_and_a_good_one_clears_it(
+    reconnecting: dict,
+) -> None:
+    assert "Reconnecting" not in reconnecting["twice"]["words"]
+    assert "Reconnecting…" in reconnecting["thrice"]["words"] and reconnecting["thrice"]["polling"]
+    assert "Reconnecting" not in reconnecting["back"]["words"]
+    assert "You can close this page" in reconnecting["back"]["words"]
 
 
 @pytest.fixture(scope="module")
@@ -460,3 +484,10 @@ def test_closing_the_trailer_twice_at_once_never_leaves_the_page(way: str, twice
 
 def test_enter_held_on_close_does_not_go_on_to_the_trailer_button(twice: dict) -> None:
     assert twice["enter"] == {"held": True, "typed": False}
+
+
+def test_an_answer_of_unknown_does_not_clear_reconnecting() -> None:
+    seen = _run("reconnectingThenUnknown", download_state="queued", media_type="tv")
+
+    assert "Reconnecting…" in seen["words"]
+    assert "You can close this page" not in seen["words"]

@@ -219,11 +219,12 @@ def test_a_film_started_over_yours_names_who_started_it_and_keeps_your_place() -
     assert out["loaded"] == []
 
 
-def test_play_on_too_tall_for_the_room_by_its_button_takes_the_screens_height_instead() -> None:
+def test_play_on_too_tall_for_the_room_under_the_pill_takes_the_screens_height_instead() -> None:
     out = _run("sheetHeight")
     # The sheet's own rule then sizes it to the screen, inside its safe areas.
-    assert out["360"] == {"full": True, "bottom": "", "maxHeight": ""}
-    assert out["200"] == {"full": False, "bottom": "68px", "maxHeight": "318px"}
+    assert out["360"] == {"full": True, "top": "", "maxHeight": ""}
+    # Under the pill (down to 52 of 402), to 12 short of the screen's foot.
+    assert out["200"] == {"full": False, "top": "60px", "maxHeight": "330px"}
 
 
 def test_play_on_from_the_remote_lists_this_device_last_with_its_place_and_says_what_moving_does() -> (
@@ -236,13 +237,15 @@ def test_play_on_from_the_remote_lists_this_device_last_with_its_place_and_says_
         ["here", "This laptop", "Goes on from 20:00 here"],
     ]
     assert out["remote"]["foot"] == "Your place moves with it. The TV you leave stops."
-    # Over the foot of the card (470 to 970 wide, down to 760 of 900), not by its button over the picture.
+    # Dropped from under the pill (660 to 780, down to 100), as wide as the list needs, centred on it.
     assert out["remote"]["at"] == {
-        "left": "540px",
-        "top": "auto",
-        "bottom": "152px",
+        "left": "560px",
+        "top": "108px",
+        "bottom": "auto",
         "maxHeight": "620px",
+        "width": "320px",
     }
+    assert out["remote"]["drops"] is True
 
 
 def test_play_on_opened_by_another_page_keeps_this_device_first_pairing_and_its_place_by_the_button() -> (
@@ -256,7 +259,14 @@ def test_play_on_opened_by_another_page_keeps_this_device_first_pairing_and_its_
         ["pair", "Pair a TV", "With the code it shows"],
     ]
     assert out["foot"] is None
-    assert out["at"] == {"left": "420px", "top": "106px", "bottom": "", "maxHeight": "620px"}
+    assert out["at"] == {
+        "left": "420px",
+        "top": "106px",
+        "bottom": "",
+        "maxHeight": "620px",
+        "width": "",
+    }
+    assert out["drops"] is False
 
 
 def test_stop_takes_the_bar_away_says_so_once_and_undo_plays_it_again_where_it_was() -> None:
@@ -1256,13 +1266,50 @@ def test_a_dragged_bar_says_how_far_it_moves_from_where_it_was() -> None:
     assert _run("dragBy") == ["+4:00", "−5:36"]
 
 
+def test_chapters_are_cut_apart_on_the_bar_and_numbered_ones_say_where_they_stand() -> None:
+    out = _run("chapterCuts")
+    # None at the start or within 8px of the end, one of two 5px apart, and the two near the intro's
+    # end and the credits' start on those edges.
+    assert out["cuts"] == [42, 104, 500, 903]
+    # On a phone's bar the one 10s before the intro's end is nearer it than the intro's start 50s
+    # back, and takes that end, however near the two edges come.
+    assert out["phone"] == [17, 42, 200, 361]
+    assert out["narrow"] == [13, 31, 150, 271]
+    assert out["line"] == "Chapter 4 of 7"
+    # However long its name, the chapter keeps to one line over the bar.
+    assert out["oneLine"] is True
+    assert out["spoken"].endswith(", Chapter 4 of 7")
+    assert out["button"] == "Chapters: Chapter 4 of 7"
+    assert out["bubble"] == "Chapter 5 of 7"
+    # The bar lights up from its start to the pointer.
+    assert out["lit"] == "60%"
+
+
+def test_a_long_menu_scrolls_under_its_title_and_fades_at_the_end_that_has_more() -> None:
+    assert _run("menuFades") == {"open": ["has-more-below"], "end": ["has-more-above"]}
+
+
+def test_a_finger_scrubbing_the_bar_takes_the_bubble_with_it_as_it_lifts() -> None:
+    assert _run("touchScrub") == [True, False]
+
+
 def test_original_heads_a_tvs_qualities_as_the_default_and_a_cast_has_none() -> None:
     out = _run("qualities")
     assert out["never"][0] == ["OriginalAs it is, where the TV plays it", True]
     assert [ticked for _, ticked in out["never"][1:]] == [False] * 4
-    assert out["converted"][0] == ["OriginalPlays as Automatic on this TV", True]
-    too_big = "Too big to level — turn off Reduce loud sounds"
-    assert out["tooBig"][0] == ["Original" + too_big, True]
+    # Sent as it is: Original is what plays, and is ticked as such.
+    assert out["stored"][0] == ["OriginalAs it is, where the TV plays it", True]
+    assert [ticked for _, ticked in out["stored"][1:]] == [False] * 4
+    # Converted in its place: Automatic is what plays, and Original says why it does not.
+    too_big = "Too big to level: turn off Reduce loud sounds"
+    assert out["tooBig"][0] == ["Original" + too_big, False]
+    assert [text for text, ticked in out["tooBig"] if ticked] == [
+        "AutomaticConverted, smoother on weak Wi-Fi"
+    ]
+    assert out["fellBack"][0] == ["OriginalDidn’t play on this TV · try again", False]
+    assert [text for text, ticked in out["fellBack"] if ticked] == [
+        "AutomaticConverted, smoother on weak Wi-Fi"
+    ]
     # Said why, not just that it plays converted; the row that plays is the one ticked.
     assert out["cannotShow"][0] == ["OriginalDolby Vision 5 · this TV can’t show it", False]
     assert [text for text, ticked in out["cannotShow"] if ticked] == ["1080p8 Mbps"]
@@ -1400,3 +1447,27 @@ def test_a_press_refused_for_a_file_that_cannot_play_offers_the_swap_in_a_toast(
     assert out["label"] == "Get another copy" and out["posts"] == 1
     assert out["after"][0].startswith("Getting another copy of Glass Orchard S1 E4")
     assert out["after"][1].startswith("Swapped as often as allowed")
+
+
+def test_an_original_the_tv_did_not_get_cannot_be_asked_for_again_from_more() -> None:
+    assert _run("originalOff") == {"off": "true", "sent": []}
+
+
+def test_an_original_that_once_failed_to_start_can_be_tried_again_from_more() -> None:
+    assert _run("originalAgain") == {"off": None, "sent": [["quality", "original"]], "open": False}
+
+
+def test_more_lists_the_keys_only_where_there_is_a_keyboard() -> None:
+    assert _run("keysShown") == {"mouse": True, "touch": False}
+
+
+def test_the_arrows_in_a_menu_with_no_rows_leave_the_focus_on_its_close_button() -> None:
+    assert _run("menuNoRows") == {"rows": 0, "open": True, "focus": True}
+
+
+def test_tab_goes_round_mores_buttons_and_escape_gives_the_focus_back_to_more() -> None:
+    assert _run("menuFocus") == {"forward": "close", "back": "480p1.5 M", "escape": [False, "more"]}
+
+
+def test_escape_closes_play_on_from_the_remote_and_gives_the_focus_back_to_its_pill() -> None:
+    assert _run("playOnEscape") == {"open": False, "focus": True, "expanded": "false"}

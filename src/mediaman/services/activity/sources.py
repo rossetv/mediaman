@@ -46,6 +46,8 @@ _IMAGES = {
 }
 _CONTAINER_ID_RE = re.compile(r"[0-9a-f]{12,64}")
 _MAX_CONTAINERS = 40
+# Memory above this is no machine's: a container with no limit can say 2**63 bytes.
+_MEM_MAX = 2**50
 
 
 class DockerUnavailable(Exception):
@@ -278,6 +280,26 @@ class ContainerStats:
     cpu_total: float  # nanoseconds of CPU, ever
     system_total: float  # nanoseconds of the host's CPUs, ever
     mem: float  # bytes in use, page cache left out
+    cpus: int | None = None  # the host's CPUs, as Docker counts them
+    limit: float | None = None  # bytes the container may use: the host's, unless capped
+
+
+@dataclass(frozen=True, slots=True)
+class HostSize:
+    """The machine Docker runs on; either figure may be unknown."""
+
+    cores: int | None
+    mem: float | None  # bytes
+
+
+def _cores(value: object) -> int | None:
+    n = _num(value)
+    return int(n) if n is not None and 1 <= n <= 4096 and n == int(n) else None
+
+
+def _mem(value: object) -> float | None:
+    n = _num(value)
+    return n if n is not None and 0 < n < _MEM_MAX else None
 
 
 def app_of(image: str, names: list[str]) -> str:
@@ -300,8 +322,8 @@ def _base(url: str) -> str:
 
 
 class DockerProxy:
-    """Reads the running containers and their figures through a socket proxy that allows only
-    GET /containers/json and GET /containers/{id}/stats."""
+    """Reads the running containers and their figures through a socket proxy that allows
+    GET /containers/json and GET /containers/{id}/stats, and GET /info where it allows that."""
 
     def __init__(
         self,
@@ -365,7 +387,18 @@ class DockerProxy:
             cpu_total=_num(usage.get("total_usage")) or 0,
             system_total=_num(cpu.get("system_cpu_usage")) or 0,
             mem=used,
+            cpus=_cores(cpu.get("online_cpus")),
+            limit=_mem(mem.get("limit")),
         )
+
+    def info(self) -> HostSize:
+        """The host's cores and memory from GET /info; raises DockerUnavailable when the proxy
+        refuses it or gives neither."""
+        data = _obj(self._json("/info"))
+        size = HostSize(cores=_cores(data.get("NCPU")), mem=_mem(data.get("MemTotal")))
+        if size.cores is None and size.mem is None:
+            raise DockerUnavailable("The Docker proxy gave no size of its host")
+        return size
 
     def check_reachable(self) -> None:
         """Raise DockerUnavailable unless the proxy lists the containers."""
