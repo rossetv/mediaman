@@ -36,7 +36,8 @@ def _of(selector: str, media: str | None = None) -> str:
 
 def test_a_phone_shows_which_episodes_are_watched_or_in_progress() -> None:
     assert "display: none" not in _of(".ttl .watch-ep__state", PHONE)
-    assert "display: none" not in _of(".watch-ep__tick", PHONE)
+    assert "display: none" not in _of(".ttl .watch-eprow > .mk-ep", PHONE)
+    assert "brightness" in _of(".ttl .watch-ep--watched .watch-ep__thumb > img")
 
 
 def test_a_cut_off_description_opens_by_more_with_every_pointer_and_by_nothing_else() -> None:
@@ -92,9 +93,36 @@ def test_close_never_stands_on_a_button_that_scrolls_under_it() -> None:
     assert "scroll-padding-top: var(--ttl-bar)" in _of(".ttl", sticky)
 
 
-def test_the_watched_button_s_icon_is_the_size_of_the_others() -> None:
-    icons = ".ttl__actions .btn > .ico"
-    assert _of(".ttl__actions .watch-mark-btn__faces .ico") == _of(icons) != ""
+def test_the_title_s_mark_is_round_as_play_on_a_tv_is() -> None:
+    round_ = style(
+        ".ttl__actions > :is(.btn, .skel--pill):is(.ttl__play-on, .mk-title)", "_watch_detail.css"
+    )
+    assert (round_["width"], round_["height"], round_["border-radius"]) == ("44px", "44px", "50%")
+
+
+def test_watched_is_the_same_soft_blue_on_the_title_s_mark_and_an_episode_s() -> None:
+    title = style('.ttl__actions > .btn.mk-title[aria-pressed="true"]', "_watch_detail.css")
+    ring = style('.mk-ep[aria-pressed="true"] .mk-ep__ring', "_watch_detail.css")
+    for paint in ("background", "border-color", "color"):
+        assert title[paint] == ring[paint] and "accent" in title[paint], paint
+    # Unwatched, a ring is empty.
+    assert "background" not in style(".mk-ep__ring", "_watch_detail.css")
+
+
+def test_an_episode_s_mark_is_44px_to_press_around_a_30px_ring() -> None:
+    hit = style(".mk-ep", "_watch_detail.css")
+    ring = style(".mk-ep__ring", "_watch_detail.css")
+    assert (hit["width"], hit["height"], ring["width"], ring["height"]) == (
+        "44px",
+        "44px",
+        "30px",
+        "30px",
+    )
+
+
+def test_reduced_motion_changes_a_mark_without_drawing_or_popping_it() -> None:
+    still = style(".mk *", "_watch_detail.css", "(prefers-reduced-motion: reduce)")
+    assert (still["transition"], still["animation"]) == ("none !important", "none !important")
 
 
 def test_the_thumbs_stand_out_of_the_flow_so_their_words_move_nothing() -> None:
@@ -213,7 +241,7 @@ def test_on_a_wide_screen_the_place_held_for_a_download_s_state_takes_the_row_as
     held = ":is(.dl-state, .ttl__asking):first-child"
     assert style(f".ttl__actions > {held}", "_watch_detail.css", wide)["grid-column"] == "1 / -1"
     # The buttons pair under it alike, an odd one out across the row.
-    pairs = f".ttl__actions:has(> {held}) > :last-child:nth-child(even)"
+    pairs = f".ttl__actions:has(> {held}) > :nth-last-child(1 of :not(.mk-title)):nth-child(even of :not(.mk-title))"
     assert style(pairs, "_watch_detail.css", wide)["grid-column"] == "1 / -1"
 
 

@@ -1414,13 +1414,7 @@ def _primary_episode(
             pass  # the last-played episode is gone; start from the beginning
     if found is None:
         # With every episode seen it starts over at the first.
-        unread = [
-            s
-            for s in show.seasons
-            if counted is None
-            or s.index not in counted.seasons
-            or not counted.seasons[s.index].watched
-        ]
+        unread = [s for s in show.seasons if not _counted_watched(counted, s)]
         found = _first_unseen(unread, episodes_of, progress) or _first_unseen(
             show.seasons, episodes_of, {}
         )
@@ -1458,14 +1452,24 @@ def _season_watched(
     episodes: list[PlexEpisode] | None,
     progress: Mapping[str, WatchProgress],
     counted: lib.ShowSeen | None,
-    number: int,
+    season: PlexSeason,
 ) -> bool:
     """Whether every episode of a season is seen, by its own list when the page read it, else
-    by the last scan's count."""
+    by what is counted seen of it against both the last scan's and Plex's count of its episodes."""
     if episodes is not None:
         return bool(episodes) and all(is_seen(progress, e.rating_key) for e in episodes)
-    season = counted.seasons.get(number) if counted else None
-    return season is not None and season.watched
+    return _counted_watched(counted, season)
+
+
+def _counted_watched(counted: lib.ShowSeen | None, season: PlexSeason) -> bool:
+    """Whether what is counted seen of *season* reaches both the last scan's and Plex's count of
+    its episodes: an episode new since the scan is in Plex's alone, as is a season no scan has
+    counted yet."""
+    seen = counted.seasons.get(season.index) if counted else None
+    if seen is None:
+        return False
+    total = max(seen.total or 0, season.episode_count or 0)
+    return seen.marked or (total > 0 and seen.seen >= total)
 
 
 @router.get("/watch/show/{show_key}")
