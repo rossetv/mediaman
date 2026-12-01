@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from tests.unit.web._css import rgb, rules, style, token
+from tests.unit.web._css import px, rgb, rules, style, token
 
 STYLES = Path(__file__).resolve().parents[3] / "src/mediaman/web/static/css"
 SHEETS = ("_watch_detail.css", "_watch_cast.css")
@@ -264,25 +264,49 @@ def test_the_languages_line_s_buttons_start_in_line_with_its_words_when_they_wra
     assert pulled in add[1] and pulled in _of(".lp-langs-again")
 
 
-def test_nothing_on_the_title_page_stays_lit_after_a_finger_lifts() -> None:
-    # A finger leaves what it tapped under :hover until it taps elsewhere.
-    for sheet in (*SHEETS, "_watch.css"):
-        for at, sels, _ in rules(sheet):
-            if any("prefers-reduced-motion: reduce" in a for a in at):
-                continue  # what reduced motion takes back lights nothing
-            for sel in sels:
-                if ":hover" in sel:
-                    assert any("(hover: hover)" in a for a in at), (
-                        f"{sel} would stay lit after a tap"
-                    )
+def test_the_languages_line_s_focus_rings_keep_clear_of_the_words_above_when_they_wrap() -> None:
+    # The buttons' 44px boxes reach 12px up into the line above, so a ring round the box would
+    # cross its words; the ring is drawn nearer the button's own words, inside that reach.
+    gap = px(style(".ttl__credit.lp-langs", "_watch_detail.css")["row-gap"])
+    margins = {
+        ".lp-langs-add": style(".lp-langs-add", "_player.css")["margin"],
+        ".lp-langs-again": style(".lp-langs-again", "_watch_detail.css")["margin"],
+    }
+    for button, margin in margins.items():
+        assert style(f"{button}:focus-visible", "_watch_detail.css")["outline"] == "none"
+        ring = style(f"{button}:focus-visible::after", "_watch_detail.css")
+        assert ring["border"].startswith("2px solid")
+        reach = -px(margin.split()[0]) - px(ring["inset"].split()[0])
+        assert gap - reach >= 4, (button, reach, gap)
 
 
 def test_on_a_phone_toasts_stand_clear_of_the_add_a_language_sheet_at_its_foot() -> None:
     sheet = style(".player-av.lp-dialog", "_player.css", PHONE)
     assert sheet["top"] == "auto" and sheet["bottom"] == "0"
-    over = "html.has-lang-sheet:not(.has-player)"
-    host = style(f"{over} .ui-toast-host", "_ui_feedback.css", PHONE)
-    assert host["bottom"] == "auto" and "safe-area-inset-top" in host["top"]
+    # On Watch the stack stands at the foot; over the sheet it is carried up by its own height and
+    # the screen's, so it ends where it began, and moves there rather than jumps.
+    foot = style("html.has-watch-search .ui-toast-host", "_ui_feedback.css", PHONE)
+    assert foot["top"] == "auto" and foot["bottom"] == "var(--toast-foot)"
+    assert "safe-area-inset-bottom" in foot["--toast-foot"]
+    # Whatever raises the foot (the TV bar, Settings' save bar) raises it by the same property, so
+    # the lift, which takes it off again, still lands the stack just under the top of the screen.
+    tv = style("html.has-tv-mini.has-watch-search .ui-toast-host", "_tv_remote.css", PHONE)
+    assert "bottom" not in tv and "68px" in tv["--toast-foot"]
+    saved = style("html[data-save-bar] .ui-toast-host", "_ui_feedback.css", PHONE)
+    assert saved["bottom"] == "var(--toast-foot)" and "--save-bar" in saved["--toast-foot"]
+    over = "html.has-watch-search.has-lang-sheet:not(.has-player):not(.has-tv-rem) .ui-toast-host"
+    host = style(over, "_ui_feedback.css", PHONE)
+    assert "top" not in host and "bottom" not in host
+    lift = host["translate"]
+    assert lift.startswith("0 calc(") and "100% - 100dvh" in lift
+    assert "safe-area-inset-top" in lift and "var(--toast-foot)" in lift
+    assert "safe-area-inset-bottom" not in lift
+    glide = style(
+        "html.has-watch-search:not(.has-player) .ui-toast-host",
+        "_ui_feedback.css",
+        f"(prefers-reduced-motion: no-preference) and {PHONE}",
+    )
+    assert glide["transition"] == "translate var(--dur-slow) var(--ease-out)"
 
 
 def test_the_add_a_language_sheet_hides_no_toast_and_leaves_the_player_its_own_place() -> None:

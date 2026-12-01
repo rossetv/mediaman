@@ -136,11 +136,8 @@ STATES = [
     (".player-away-stop", ".player-pill:active::before", None),
     # A quiet pill on a card's glass, at rest and lit.
     (None, ".player-card .player-pill:not(.player-pill--primary)::before", "--g-a"),
-    (
-        None,
-        ".player-card .player-pill:not(.player-pill--primary):is(:hover, :active)::before",
-        "--g-a",
-    ),
+    (None, ".player-card .player-pill:not(.player-pill--primary):hover::before", "--g-a"),
+    (None, ".player-card .player-pill:not(.player-pill--primary):active::before", "--g-a"),
     # The chooser's second line and a menu's detail, on a row lit by a key or a press.
     (".player-av-sub", ".player-av-row:focus-visible", "--g-a"),
     (".player-av-sub", ".player-av-row:active", "--g-a"),
@@ -159,7 +156,8 @@ def test_a_control_s_words_keep_4_5_to_1_over_a_white_frame_in_each_state(
         "--g-player-hover": token("--g-player-hover"),
     }
     under = _glass_over(WHITE, 0.0, filtered=True) if alpha is None else _glass(alpha)
-    lit = _over(_colour(style(fill, PLAYER)["background"], scope), under)
+    media = "(hover: hover)" if ":hover" in fill else None
+    lit = _over(_colour(style(fill, PLAYER, media)["background"], scope), under)
     colour = "#fff" if words is None else style(words, PLAYER)["color"]
     seen = _over(_colour(colour, scope), lit)
     assert contrast(seen, lit) >= 4.5, (words, fill, round(contrast(seen, lit), 2))

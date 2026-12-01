@@ -72,6 +72,8 @@ function page({ answers = {}, strip = null, abandon = false } = {}) {
       acts: r.querySelectorAll('.dl-pop__act').map((b) => b.getAttribute('aria-label')),
       play: r.querySelector('.dl-pop__act.is-play') ? r.querySelector('.dl-pop__act.is-play').getAttribute('href') : null,
       noart: r.querySelector('.dl-pop__poster').hasAttribute('data-noart'),
+      tv: r.querySelector('.dl-pop__poster').hasAttribute('data-tv'),
+      tone: r.querySelector('.dl-pop__line') ? r.querySelector('.dl-pop__line').getAttribute('class') : null,
     })),
     when: g.querySelectorAll('.dl-pop__when').map((w) => w.textContent),
   }));
@@ -276,6 +278,25 @@ const scenarios = {
     }
     return out;
   },
+  // The same failure on the first asking and on a later poll, for an admin and a viewer.
+  async failureByRole() {
+    const out = {};
+    for (const admin of [true, false]) {
+      let down = true;
+      const p = page({ answers: { '/api/downloads': () => (down ? new Error('down') : { hero: null, queue: [], upcoming: [], outage: '' }), '/api/downloads/coming-up': { items: [] } } });
+      p.open(admin);
+      await settle();
+      const first = p.words();
+      down = false;
+      p.tick();
+      await settle();
+      down = true;
+      p.tick();
+      await settle();
+      out[admin ? 'admin' : 'viewer'] = { first, later: p.words() };
+    }
+    return out;
+  },
   // Done downloads the pill says are ready, beside the panel's own answer, which lists none.
   async ready() {
     const strip = { items: [
@@ -283,6 +304,7 @@ const scenarios = {
       { key: 'r2', title: 'Low Tide', state: 'ready', playable: false, line: 'In your library soon', mine: true, ref: 'tmdb-movie-8', href: '/watch/movie/8' },
       { key: 'r3', title: 'Theirs', state: 'ready', playable: true, line: '', mine: false, ref: 'tmdb-movie-9', href: '/watch/movie/9' },
       { key: 'r4', title: 'Elsewhere', state: 'ready', playable: true, line: '', mine: true, ref: 'tmdb-movie-6', href: '//evil.test/x' },
+      { key: 'r5', title: 'Quiet Show', state: 'ready', playable: true, kind: 'show', line: '', mine: true, ref: 'tmdb-tv-5', href: '/watch/show/5' },
     ] };
     const out = {};
     for (const admin of [true, false]) {

@@ -39,19 +39,29 @@
 .btn--lg { min-height: 44px; padding: 0 22px; font-size: 15px; }
 
 .btn--primary { background: var(--accent-cta); color: var(--t1); }
-.btn--primary:hover { background: var(--accent-cta-hover); }
+@media (hover: hover) {
+  .btn--primary:hover { background: var(--accent-cta-hover); }
+}
 
 .btn--secondary { background: var(--s3); color: var(--t1); }
-.btn--secondary:hover { background: var(--s4); }
+@media (hover: hover) {
+  .btn--secondary:hover { background: var(--s4); }
+}
 
 .btn--ghost { background: transparent; color: var(--t1); border-color: var(--hair-strong); }
-.btn--ghost:hover { border-color: var(--hair-hover); background: var(--rgba-overlay-xs); }
+@media (hover: hover) {
+  .btn--ghost:hover { border-color: var(--hair-hover); background: var(--rgba-overlay-xs); }
+}
 
 .btn--danger { background: var(--rgba-danger-bg); color: var(--danger-text); }
-.btn--danger:hover { background: var(--rgba-danger-bg-hover); }
+@media (hover: hover) {
+  .btn--danger:hover { background: var(--rgba-danger-bg-hover); }
+}
 
 .btn--accent-soft { background: var(--rgba-accent-bg); color: var(--accent-text); }
-.btn--accent-soft:hover { background: var(--rgba-accent-bg-hover); }
+@media (hover: hover) {
+  .btn--accent-soft:hover { background: var(--rgba-accent-bg-hover); }
+}
 
 .btn--icon { width: 40px; height: 40px; min-height: 0; padding: 0; border-radius: 50%; flex-shrink: 0; }
 .btn--sm.btn--icon { width: 32px; height: 32px; }
@@ -106,7 +116,9 @@
   white-space: nowrap;
   text-decoration: none;
 }
-.fpill:hover { color: var(--t1); background: var(--rgba-overlay-xs); }
+@media (hover: hover) {
+  .fpill:hover { color: var(--t1); background: var(--rgba-overlay-xs); }
+}
 
 .fpill.on { background: var(--t1); color: #000; }
 .fpill--movie.on { background: var(--orange); color: #1a0d00; }

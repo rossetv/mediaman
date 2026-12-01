@@ -102,7 +102,9 @@ html.has-tv-remote { overflow: hidden; }
   transition: background var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
 .tv-rem__round { width: 44px; height: 44px; border-radius: 50%; font-size: 18px; color: var(--t2); }
-.tv-rem__round:hover, .tv-rem__chip:hover { background: var(--g-s4); }
+@media (hover: hover) {
+  .tv-rem__round:hover, .tv-rem__chip:hover { background: var(--g-s4); }
+}
 .tv-rem__chip {
   flex: 1;
   min-width: 0;
@@ -173,7 +175,9 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem__say-ico.is-dot { display: block; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 0 3px var(--rgba-danger-bg-hover); }
 .tv-rem__act { position: relative; flex: none; min-height: 32px; margin-left: 4px; padding: 0 12px; border-radius: var(--r-pill); background: var(--g-s4); color: var(--t1); font-size: 13px; font-weight: 600; transition: transform var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
 .tv-rem__act::after { content: ""; position: absolute; inset: -6px -4px; }
-.tv-rem__act:hover { background: var(--g-s5); }
+@media (hover: hover) {
+  .tv-rem__act:hover { background: var(--g-s5); }
+}
 .tv-rem__act:active { transform: scale(.96); }
 /* The line stays one line's height where a refusal is long: it takes a second only then. */
 .tv-rem__say > span:not([class]) { min-width: 0; }
@@ -185,8 +189,12 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem .player-seek { height: 40px; }
 .tv-rem .player-seek-track { height: 7px; transition: height var(--dur-fast) var(--ease-out); }
 .tv-rem .player-seek-track::before, .tv-rem .player-seek-played { border-radius: 4px; }
-.tv-rem .player-seek:is(:hover, .is-dragging, :focus-visible) .player-seek-track { height: 11px; }
-.tv-rem .player-seek:is(:hover, .is-dragging, :focus-visible) :is(.player-seek-track::before, .player-seek-played, .player-band) { transform: none; }
+.tv-rem .player-seek:is(.is-dragging, :focus-visible) .player-seek-track { height: 11px; }
+.tv-rem .player-seek:is(.is-dragging, :focus-visible) :is(.player-seek-track::before, .player-seek-played, .player-band) { transform: none; }
+@media (hover: hover) {
+  .tv-rem .player-seek:hover .player-seek-track { height: 11px; }
+  .tv-rem .player-seek:hover :is(.player-seek-track::before, .player-seek-played, .player-band) { transform: none; }
+}
 .tv-rem .player-seek-thumb { width: 18px; height: 18px; margin: -9px 0 0 -9px; box-shadow: 0 0 6px rgb(0 0 0 / .45); }
 .tv-rem .player-seek.is-dragging .player-seek-thumb { transform: scale(1.35); }
 .tv-rem .player-band { border-width: 0; background-color: rgb(255 255 255 / .2); }
@@ -231,7 +239,9 @@ html.has-tv-remote { overflow: hidden; }
 /* The transport: one row, Play in the middle, the episodes at its ends. */
 .tv-rem__tp { display: flex; align-items: center; justify-content: space-between; padding: 0 2px; }
 .tv-rem__btn { position: relative; display: grid; place-items: center; flex: none; width: 58px; height: 58px; border-radius: 50%; font-size: 30px; transition: transform var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out), opacity var(--dur) var(--ease-out); }
-.tv-rem__btn:hover { background: var(--hair); }
+@media (hover: hover) {
+  .tv-rem__btn:hover { background: var(--hair); }
+}
 .tv-rem__btn--ep { width: 52px; height: 52px; font-size: 22px; color: var(--t2); }
 .tv-rem__flip { transform: scaleX(-1); }
 .tv-rem__btn.is-away { visibility: hidden; }
@@ -241,7 +251,9 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem__btn.is-pressed::after, .tv-rem__round.is-pressed::after { animation: tv-press var(--dur-slow) var(--ease-out); }
 @keyframes tv-press { 0% { opacity: 1; transform: scale(.6); } 100% { opacity: 0; transform: scale(1.35); } }
 .tv-rem [data-play] { width: 80px; height: 80px; background: var(--t1); color: var(--bg); box-shadow: var(--shadow-card); }
-.tv-rem [data-play]:hover { background: var(--t1); }
+@media (hover: hover) {
+  .tv-rem [data-play]:hover { background: var(--t1); }
+}
 .tv-rem [data-play]::after { background: rgb(0 0 0 / .12); }
 /* Around the white disc, on the glass: inside it the ring would be light on white. */
 .tv-rem [data-play]:focus-visible { outline-offset: 3px; }
@@ -267,7 +279,10 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem .player-pill:active { transform: scale(.97); }
 /* On the card's glass a pill is a veil of it, as on a card of the player's: it blurs nothing. */
 .tv-rem .player-pill:not(.player-pill--primary)::before { background: var(--s3); -webkit-backdrop-filter: none; backdrop-filter: none; }
-.tv-rem .player-pill:not(.player-pill--primary):is(:hover, :active)::before { background: var(--s5); }
+.tv-rem .player-pill:not(.player-pill--primary):active::before { background: var(--s5); }
+@media (hover: hover) {
+  .tv-rem .player-pill:not(.player-pill--primary):hover::before { background: var(--s5); }
+}
 /* The volume, a slim row, only where the TV can set it. */
 .tv-rem__vol { display: flex; align-items: center; gap: 8px; height: 44px; margin-top: 10px; padding: 0 2px; }
 .tv-rem__vol .tv-rem__btn { width: 44px; height: 44px; font-size: 17px; color: var(--t2); }
@@ -276,7 +291,9 @@ html.has-tv-remote { overflow: hidden; }
 /* Where it plays from here on: quiet, below a line. */
 .tv-rem__sess { display: flex; gap: 8px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--hair-strong); }
 .tv-rem__quiet { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 8px; border-radius: 12px; font-size: 14px; color: var(--t2); transition: background var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
-.tv-rem__quiet:hover { background: var(--g-s2); }
+@media (hover: hover) {
+  .tv-rem__quiet:hover { background: var(--g-s2); }
+}
 .tv-rem__quiet:active { transform: scale(.97); background: var(--g-s3); }
 .tv-rem__quiet .ico { flex: none; width: 16px; height: 16px; }
 .tv-rem__quiet > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -310,16 +327,23 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem__acts { display: flex; gap: 10px; width: 100%; max-width: 360px; }
 .tv-rem__acts:empty { display: none; }
 .tv-rem__pp { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 50px; padding: 6px 12px; border-radius: var(--r-pill); background: var(--g-s4); font-size: 15px; font-weight: 600; line-height: 1.25; text-wrap: balance; transition: transform var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
-.tv-rem__pp:hover { background: var(--g-s5); }
+@media (hover: hover) {
+  .tv-rem__pp:hover { background: var(--g-s5); }
+}
 .tv-rem__pp:active { transform: scale(.97); }
-.tv-rem__pp.is-main, .tv-rem__pp.is-main:hover { background: var(--t1); color: var(--bg); }
+.tv-rem__pp.is-main { background: var(--t1); color: var(--bg); }
+@media (hover: hover) {
+  .tv-rem__pp.is-main:hover { background: var(--t1); color: var(--bg); }
+}
 .tv-rem__pp.is-main:focus-visible { outline-offset: 3px; }
 /* The count to the next episode, as a ring that runs down round its number. */
 .tv-rem__count { --left: 1; position: relative; flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: conic-gradient(currentColor calc(var(--left) * 360deg), rgb(0 0 0 / .15) 0); }
 .tv-rem__count::before { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--t1); }
 .tv-rem__count::after { content: attr(data-n); position: relative; font-size: 11px; font-weight: 700; }
 .tv-rem__link { min-height: 44px; padding: 0 14px; border-radius: var(--r-pill); font-size: 14px; color: var(--t2); }
-.tv-rem__link:hover { background: var(--g-s2); }
+@media (hover: hover) {
+  .tv-rem__link:hover { background: var(--g-s2); }
+}
 .tv-rem .is-dead { pointer-events: none; }
 /* A pill fades its glass and its words, never a parent of them: glass in a fading parent blurs nothing. */
 .tv-rem .is-dead:not(.player-av-wrap, .player-pill:not(.player-pill--primary)) { opacity: .32; }
@@ -333,6 +357,8 @@ html.has-tv-remote { overflow: hidden; }
   .tv-rem .player-av-head { display: flex; align-items: center; min-height: 44px; padding: 0 0 0 10px; font-size: 16px; font-weight: 600; }
   .tv-rem .player-av-head > span { flex: 1; min-width: 0; }
   .tv-rem .player-av-close { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; color: var(--t2); background: var(--g-s3); font-size: 15px; }
+}
+@media (hover: hover) and (min-width: 700px) and (min-height: 520.02px) {
   .tv-rem .player-av-close:hover { color: var(--t1); background: var(--g-s4); }
 }
 html.has-tv-rem .play-on { background: var(--tv-fill); }
@@ -450,7 +476,9 @@ html.has-tv-rem .play-on__foot .ico { flex: none; width: 16px; height: 16px; mar
 .tv-po__head { display: flex; align-items: center; gap: 4px; min-height: 48px; padding: 0 0 0 12px; font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
 .tv-po__head > span { flex: 1; min-width: 0; }
 .tv-po__head button { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; color: var(--t2); background: var(--g-s3); font-size: 15px; transition: color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
-.tv-po__head button:hover { color: var(--t1); background: var(--g-s4); }
+@media (hover: hover) {
+  .tv-po__head button:hover { color: var(--t1); background: var(--g-s4); }
+}
 .tv-po__head button:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
 .tv-po__group { padding: 12px 12px 6px; font-size: 13px; font-weight: 600; color: var(--t2); overflow-wrap: anywhere; }
 .tv-po .player-menu-item { width: 100%; }
@@ -489,7 +517,9 @@ html.has-tv-rem .play-on__foot .ico { flex: none; width: 16px; height: 16px; mar
 .tv-po .chapter-list { position: static; display: flex; flex-direction: column; }
 .tv-po .player-menu-tick { width: 14px; height: 14px; }
 .tv-po .player-menu-item[aria-checked="true"] { background: var(--rgba-accent-bg); }
-.tv-po .player-menu-item[aria-checked="true"]:hover { background: var(--rgba-accent-bg-hover); }
+@media (hover: hover) {
+  .tv-po .player-menu-item[aria-checked="true"]:hover { background: var(--rgba-accent-bg-hover); }
+}
 .tv-po .player-menu-item[aria-checked="true"] .player-menu-main { color: var(--accent-text); }
 .tv-po .player-menu-item + .player-menu-item { margin-top: 2px; }
 /* A choice that cannot be made: its name greys, what it says stays to be read. */
@@ -581,7 +611,10 @@ html.has-tv-rem .play-on__foot .ico { flex: none; width: 16px; height: 16px; mar
   transition: opacity var(--dur-slow) var(--ease-out);
   pointer-events: none;
 }
-.tv-mini:has(.tv-mini__open:is(:hover, :focus-visible))::after { opacity: 1; }
+.tv-mini:has(.tv-mini__open:focus-visible)::after { opacity: 1; }
+@media (hover: hover) {
+  .tv-mini:has(.tv-mini__open:hover)::after { opacity: 1; }
+}
 @media (prefers-reduced-motion: no-preference) {
   .tv-mini:has(.tv-mini__open:focus-visible) { transform: translateY(-2px) scale(1.005); }
   .tv-mini:has(.tv-mini__open:active) { transform: scale(.98); transition-duration: var(--dur-fast); }
@@ -604,7 +637,9 @@ html.has-tv-rem .play-on__foot .ico { flex: none; width: 16px; height: 16px; mar
 .tv-mini.is-bad .tv-mini__t > span { color: var(--danger-text); }
 .tv-mini__t .ico { flex: none; width: 15px; height: 15px; }
 .tv-mini .player-btn { position: relative; font-size: 20px; border-radius: 50%; transition: transform var(--dur-fast) var(--ease-out), opacity var(--dur) var(--ease-out); }
-.tv-mini .player-btn:hover { background: var(--hair); }
+@media (hover: hover) {
+  .tv-mini .player-btn:hover { background: var(--hair); }
+}
 .tv-mini .player-btn:active { transform: scale(.9); }
 .tv-mini .player-btn--skip { font-size: 24px; }
 .tv-mini .tv-mini__up { font-size: 15px; color: var(--t2); }
@@ -633,7 +668,7 @@ html.has-ttl.has-tv-mini .ttl { padding-bottom: calc(82px + max(16px, env(safe-a
   .tv-mini__pic { width: 60px; height: 36px; }
   html.has-tv-mini:not(.is-tv-mini-leaving) body { padding-bottom: calc(74px + max(8px, env(safe-area-inset-bottom, 0px))); }
   html.has-tv-mini { scroll-padding-bottom: calc(76px + max(8px, env(safe-area-inset-bottom, 0px))); }
-  html.has-tv-mini.has-watch-search .ui-toast-host { bottom: calc(68px + max(8px, env(safe-area-inset-bottom, 0px))); max-height: calc(100dvh - 100px); }
+  html.has-tv-mini.has-watch-search .ui-toast-host { --toast-foot: calc(68px + max(8px, env(safe-area-inset-bottom, 0px))); max-height: calc(100dvh - 100px); }
   html.has-tv-mini .watch-sheet { max-height: min(var(--seen, 100dvh) - 84px - env(safe-area-inset-top, 0px), 100dvh - 152px - max(8px, env(safe-area-inset-bottom, 0px)) - env(safe-area-inset-top, 0px)); }
   html.has-ttl .tv-mini { bottom: max(8px, env(safe-area-inset-bottom)); }
 }
@@ -739,7 +774,9 @@ html.has-tv-mini .tv-ask.is-kbd { bottom: calc(16px + var(--kbd)); }
 .tv-ask__t span { font-size: 13px; color: var(--g-t3); }
 .tv-ask__t span:empty { display: none; }
 .tv-ask__close { flex: none; font-size: 18px; border-radius: 50%; }
-.tv-ask__close:hover { background: var(--hair); }
+@media (hover: hover) {
+  .tv-ask__close:hover { background: var(--hair); }
+}
 .tv-ask__in {
   display: block;
   width: 100%;

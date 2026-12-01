@@ -541,12 +541,12 @@ LIT = [
     (".hist[open] > .hist-sum", HISTORY, None, True),
     (".hist-sum:active", HISTORY, None, True),
     (".hist-body", HISTORY, None, True),
-    (".stx-link:hover", SETTINGS, None, True),
+    (".stx-link:hover", SETTINGS, "(hover: hover)", True),
     (".stx-link[aria-current]", SETTINGS, "(min-width: 1000px)", True),
     (":is(a, button).yo-row:hover", PROFILE, "(hover: hover)", True),
     (":is(a, button).yo-row:active", PROFILE, None, True),
     (".yo-pick-row:active", PROFILE, None, True),
-    (".setg-pg .intg-card-hd:hover", PANELS, None, True),
+    (".setg-pg .intg-card-hd:hover", PANELS, "(hover: hover)", True),
     (".dev .btn--danger", PROFILE, None, True),
     (".yo-tile:hover", PROFILE, "(hover: hover)", False),
     (".yo-tile:active", PROFILE, None, False),
@@ -595,7 +595,7 @@ def test_a_service_s_letters_hold_on_the_lit_head_of_its_open_card(brand: str) -
         share * c + (1 - share) * w
         for c, w in zip(rgb(token(letters[1])), rgb(token("--t1")), strict=True)
     )
-    head = _fill(style(".setg-pg .intg-card-hd:hover", PANELS)["background"])
+    head = _fill(style(".setg-pg .intg-card-hd:hover", PANELS, "(hover: hover)")["background"])
     row = _on(head, _on(token("--g-s2"), _side_glass()))
     floor = _on(re.search(r"rgb\([^)]*\)", token("--g-chip-floor"))[0], row)
     chip = _on(token(f"--brand-{brand}-bg"), floor)
@@ -805,8 +805,8 @@ def _open_body() -> tuple[float, ...]:
 
 
 def test_an_open_row_s_buttons_keep_their_words_over_a_white_page_under_the_pointer() -> None:
-    for state in (".hx-acts .btn", ".hx-acts .btn:hover"):
-        lit = _on(_fill(style(state, HISTORY)["background"]), _open_body())
+    for state, media in ((".hx-acts .btn", None), (".hx-acts .btn:hover", "(hover: hover)")):
+        lit = _on(_fill(style(state, HISTORY, media)["background"]), _open_body())
         assert contrast(_on(token("--t1"), lit), lit) >= 4.5, state
 
 
@@ -1073,14 +1073,14 @@ def test_while_the_pane_changes_width_its_glass_keeps_the_pane_s_rounded_corners
 
 def test_an_open_row_s_button_lights_under_the_pointer() -> None:
     rest = _colour(_fill(style(".hx-acts .btn", HISTORY)["background"]), {})
-    lit = _colour(_fill(style(".hx-acts .btn:hover", HISTORY)["background"]), {})
+    lit = _colour(_fill(style(".hx-acts .btn:hover", HISTORY, "(hover: hover)")["background"]), {})
     assert lit[3] > rest[3]
 
 
 def test_a_filter_menu_option_under_the_pointer_keeps_its_quiet_count_over_a_white_page() -> None:
     assert style(".hx-menu", HISTORY)["backdrop-filter"] == "var(--g-filter)"
     glass = _glass_over(WHITE, float(token("--g-a")), filtered=True)
-    lit = _on(_fill(style(".hx-opt:hover", HISTORY)["background"]), glass)
+    lit = _on(_fill(style(".hx-opt:hover", HISTORY, "(hover: hover)")["background"]), glass)
     assert contrast(_on(token("--g-t3"), lit), lit) >= 4.5
 
 
@@ -1255,7 +1255,8 @@ def test_a_lit_control_on_a_grid_s_head_shows_lighter_than_at_rest_with_words_th
     rest = style(control, sheet)
     at_rest = _over(_colour(rest.get("background", "transparent"), scope), glass)
     for state in lit:
-        drawn = {**rest, **style(control + state, sheet)}
+        media = "(hover: hover)" if state == ":hover" else None
+        drawn = {**rest, **style(control + state, sheet, media)}
         under = _over(_colour(drawn["background"], scope), glass)
         # A solid grey over glass on a bright page shows darker than the glass, not lighter.
         assert sum(under) > sum(at_rest) and contrast(under, at_rest) >= 1.1, control + state

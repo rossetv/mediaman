@@ -140,10 +140,14 @@
   }
   function isOpen() { return menu.hasAttribute('open'); }
 
+  // A phone's sheet over the whole screen: the bar under it takes no blur (_nav.css).
+  function sheet(on) { document.documentElement.classList.toggle('has-nav-sheet', on); }
+
   function holdPage() {
     held = true;
     window.MM.inertPage.hold(menu);
     document.body.style.overflow = 'hidden';
+    sheet(true);
   }
 
   function releasePage() {
@@ -151,6 +155,7 @@
     held = false;
     window.MM.inertPage.release(menu);
     document.body.style.overflow = '';
+    sheet(false);
   }
 
   function open(button, last) {
@@ -289,10 +294,29 @@
   phone.addEventListener('change', function () { close(true); });
 
   // Once the page has moved under the bar, the brand takes an island of its own.
+  // Until the person moves the page it stands where the browser put it back, on a reload or a
+  // return: the bar is as it was there at once, with no fade. A press, a touch or a key moves it;
+  // so does any scroll once the page has loaded and the frame after (the scrollbar, a jump).
   var bar = document.querySelector('.nav-glass');
+  var MOVES = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+  var settled = false;
   function scrolled() { bar.classList.toggle('is-scrolled', window.scrollY > 4); }
+  function moved() {
+    bar.classList.remove('is-still');
+    MOVES.forEach(function (type) { window.removeEventListener(type, moved, true); });
+    window.removeEventListener('scroll', scrolledBy);
+    window.removeEventListener('load', settle);
+  }
+  function scrolledBy() { if (settled) moved(); }
+  function settle() { window.requestAnimationFrame(function () { settled = true; }); }
   if (bar) {
+    bar.classList.add('is-still');
+    MOVES.forEach(function (type) {
+      window.addEventListener(type, moved, { capture: true, passive: true });
+    });
     window.addEventListener('scroll', scrolled, { passive: true });
+    window.addEventListener('scroll', scrolledBy, { passive: true });
+    if (document.readyState === 'complete') settle(); else window.addEventListener('load', settle);
     scrolled();
   }
 
@@ -427,6 +451,7 @@
       popHeld = true;
       window.MM.inertPage.hold(pop);
       document.body.style.overflow = 'hidden';
+      sheet(true);
     }
     if (window.MM.dlPanel && popList) window.MM.dlPanel.open(popList, admin);
     (popPanel || pop).focus({ preventScroll: true });
@@ -442,6 +467,7 @@
       popHeld = false;
       window.MM.inertPage.release(pop);
       document.body.style.overflow = '';
+      sheet(false);
     }
     var back = popOpener && popOpener !== chip && popOpener.isConnected ? popOpener : chipSlot.classList.contains('is-on') ? chip : null;
     if (returnFocus && back) back.focus({ preventScroll: true });

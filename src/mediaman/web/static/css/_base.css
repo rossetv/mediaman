@@ -133,7 +133,9 @@ main:focus { outline: none; }
 }
 .fold-more > summary::-webkit-details-marker { display: none; }
 .fold-more > summary > .ico { color: var(--t3); transition: transform var(--dur) var(--ease-out); }
-.fold-more > summary:hover > .ico { color: var(--t1); }
+@media (hover: hover) {
+  .fold-more > summary:hover > .ico { color: var(--t1); }
+}
 .fold-more[open]:not(.is-shutting) > summary > .ico { transform: rotate(180deg); }
 .fold-more[open] > :not(summary) { animation: fade-in var(--dur) var(--ease-out); }
 .fold-more-head { margin-top: 8px; color: var(--t2); }

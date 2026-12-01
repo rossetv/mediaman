@@ -11,7 +11,10 @@
 .txt { position: relative; flex: none; border-radius: var(--r-xxs); color: var(--accent-text); font-size: 13px; font-weight: 500; }
 /* 44px to press without making the line taller. */
 .txt::after { content: ""; position: absolute; inset: -14px -8px; }
-.txt:is(:hover, .is-picked) { color: var(--accent-hi); }
+.txt.is-picked { color: var(--accent-hi); }
+@media (hover: hover) {
+  .txt:hover { color: var(--accent-hi); }
+}
 .txt[aria-busy="true"] { opacity: .6; }
 .watch-try { max-width: 100%; line-height: 1.25; text-align: left; }
 .watch-try > .ico { flex: none; }
@@ -37,13 +40,18 @@
 .tn__head > b { font-size: 15px; font-weight: 600; }
 /* Hide: 44px to press, standing out into the box's padding so the title's line keeps its height. */
 .tn__x { grid-area: 1 / 2; display: grid; place-items: center; width: 44px; height: 44px; margin: -12px -8px -12px 0; border-radius: 50%; color: var(--t3); font-size: 15px; transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
-.tn__x:hover { background: var(--s3); color: var(--t1); }
+@media (hover: hover) {
+  .tn__x:hover { background: var(--s3); color: var(--t1); }
+}
 .tn__x.is-picked { color: var(--t1); }
 .tn__seg { grid-column: 1 / -1; justify-self: start; position: relative; display: grid; grid-template-columns: repeat(5, 1fr); padding: 3px; border-radius: 22px; background: var(--rgba-overlay-sm); }
 .tn__seg > i { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / 5); border-radius: 19px; background: var(--s5); opacity: 0; transition: transform var(--dur) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
 .tn__seg > button { position: relative; min-width: 72px; min-height: 38px; padding: 0 10px; border-radius: 19px; color: var(--t2); font-size: 13px; font-weight: 500; white-space: nowrap; transition: color var(--dur-fast) var(--ease-out); }
 .tn__seg > button::after { content: ""; position: absolute; inset: -3.5px 0; }
-.tn__seg > button:is([aria-checked="true"], :hover, .is-picked) { color: var(--t1); }
+.tn__seg > button:is([aria-checked="true"], .is-picked) { color: var(--t1); }
+@media (hover: hover) {
+  .tn__seg > button:hover { color: var(--t1); }
+}
 .tn__out { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--dur-slow) var(--ease-out); }
 .tn.is-on > .tn__out { grid-template-rows: 1fr; }
 .tn__out > div { min-height: 0; margin: 0 -4px; padding: 0 4px; overflow: hidden; }
@@ -76,7 +84,10 @@
 
 /* The title all that is typed names, before what the AI makes of it. */
 .ask-top { display: flex; align-items: center; gap: 16px; max-width: 640px; padding: 10px 16px 10px 10px; border-radius: var(--r-lg); background: var(--s1); color: inherit; text-decoration: none; transition: background-color var(--dur-fast) var(--ease-out); animation: watch-ask-rise var(--dur-slow) var(--ease-out) backwards; }
-.ask-top:is(:hover, .is-picked) { background: var(--s3); }
+.ask-top.is-picked { background: var(--s3); }
+@media (hover: hover) {
+  .ask-top:hover { background: var(--s3); }
+}
 .ask-top.is-picked { outline: 1.5px solid var(--g-focus); outline-offset: -1.5px; }
 .ask-top > .watch-mini { flex: none; width: 64px; height: 96px; border-radius: var(--r-sm); }
 .ask-top__words { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
@@ -143,7 +154,9 @@
 .chip { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 1px solid transparent; border-radius: 22px; background: var(--s3); color: var(--t2); font-size: 14px; text-align: left; transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
 .refine .chip { min-height: 40px; padding: 0 15px; white-space: nowrap; }
 a.chip { text-decoration: none; }
-.chip:hover { background: var(--s4); color: var(--t1); }
+@media (hover: hover) {
+  .chip:hover { background: var(--s4); color: var(--t1); }
+}
 .chip:active { transform: scale(.97); }
 .chip.is-picked { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 .chip[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: var(--rgba-accent-bg); color: var(--t1); }
@@ -164,7 +177,9 @@ a.chip { text-decoration: none; }
 .ask__off-words > b { display: block; font-size: 15px; font-weight: 600; }
 .ask__off-words > span { display: block; margin-top: 1px; font-size: 13px; line-height: 1.35; color: var(--t3); }
 .ask__link { position: relative; flex: none; padding: 4px 2px; border-radius: var(--r-xxs); color: var(--accent-text); font-size: 13px; font-weight: 500; text-decoration: none; }
-.ask__link:hover { color: var(--accent-hi); }
+@media (hover: hover) {
+  .ask__link:hover { color: var(--accent-hi); }
+}
 .ask__off > .chip { flex: none; }
 
 /* What parts the answer from the titles that only have the words. */

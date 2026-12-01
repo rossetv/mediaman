@@ -113,7 +113,9 @@
    first veil. */
 .keep-duration-bar { display: flex; gap: 6px; padding: 4px; background: var(--s2); border-radius: var(--r-pill); margin-bottom: 14px; flex-wrap: wrap; }
 .keep-dur-btn { padding: 6px 12px; border-radius: var(--r-pill); font-size: 12px; color: var(--t2); transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
-.keep-dur-btn:hover { color: var(--t1); }
+@media (hover: hover) {
+  .keep-dur-btn:hover { color: var(--t1); }
+}
 .keep-dur-btn.active { background: var(--s3); color: var(--t1); font-weight: 500; }
 
 .keep-season-list { max-height: 320px; min-height: 0; flex: 0 1 auto; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 4px; padding: 4px 0; }
