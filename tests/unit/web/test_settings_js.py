@@ -1117,7 +1117,9 @@ def test_a_list_that_could_not_load_says_so_as_an_error_and_loads_again_from_try
         assert out[name]["focused"] is True
 
 
-def test_plex_libraries_show_once_a_save_sets_plex_up_and_a_failed_load_can_be_tried_again() -> None:
+def test_plex_libraries_show_once_a_save_sets_plex_up_and_a_failed_load_can_be_tried_again() -> (
+    None
+):
     out = _run("plexLibrariesLater")
     assert out["first"]["asked"] == 1 and out["first"]["retry"] is False
     assert "reload" not in out["first"]["note"]
