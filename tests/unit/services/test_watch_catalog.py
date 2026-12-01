@@ -573,6 +573,22 @@ class TestPostersOfAList:
         assert len(rows) == 3
         assert waited < 0.6
 
+    def test_titles_tmdb_dropped_or_marked_adult_take_no_lookup_slot(self, cache):
+        # Four held as gone or adult, which no lookup will change: the fifth still gets its turn.
+        for n in range(1, 5):
+            entry = {"gone": True, "at": time.time()} if n % 2 else {"adult": True}
+            cache.store[f"tmdb:details:v5:movie:{n}"] = entry
+        items = [{"id": n, "media_type": "movie", "title": "T"} for n in range(1, 6)]
+        client = self._client(
+            items,
+            lambda media_type, tmdb_id: {"id": tmdb_id, "title": "T", "poster_path": "/five.jpg"},
+        )
+
+        found = catalog.search(client, "t")
+
+        last = catalog.tmdb_card(found[4], catalog.LibraryIndex(), _view())
+        assert last["poster_url"] == "/api/watch/img/tmdb/w342/five.jpg"
+
     def test_a_search_hit_without_a_poster_shows_the_one_its_details_have(self, cache):
         hit = {"id": 8, "media_type": "tv", "name": "S"}
         client = self._client(
