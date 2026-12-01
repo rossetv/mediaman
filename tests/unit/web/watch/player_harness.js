@@ -1179,6 +1179,10 @@ const BROWSERS = {
     video.webkitPresentationMode = 'inline';
     video.webkitSetPresentationMode = (m) => { video.webkitPresentationMode = m; };
   },
+  /* Safari, which offers AirPlay. */
+  airplay(win) {
+    win.WebKitPlaybackTargetAvailabilityEvent = function () {};
+  },
   session(win) {
     win.navigator.mediaSession = {
       handlers: {}, states: [],
@@ -2154,6 +2158,12 @@ const scenarios = {
       decodes: starts[0].body.decodes, kept: p.storage['mediaman.watch.failed'] || null,
       next: starts[1] && starts[1].body.quality, failed: starts[1] && starts[1].body.decodes.failed,
     };
+  },
+
+  /* What a browser that offers AirPlay says it decodes. */
+  async airplay_decodes(p) {
+    await streamPlays(p, 30);
+    return startCalls(p)[0].body.decodes;
   },
 
   /* The title's original is of a sort kept as one this browser did not play: offered, then picked. */

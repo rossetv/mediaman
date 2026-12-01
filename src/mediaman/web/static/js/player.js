@@ -1521,7 +1521,8 @@
   var DRAWS_TEXT = typeof local.addTextTrack === 'function' && typeof window.VTTCue === 'function';
 
   /* What this browser says it decodes of the video Plex can send as it is, less the sorts that
-     did not play here. hls.js makes MP4 of HEVC in MPEG-TS, so either plays where MP4 does. */
+     did not play here. hls.js makes MP4 of HEVC in MPEG-TS, so either plays where MP4 does; but
+     an Apple TV given the stream over AirPlay plays HEVC in MP4 alone. */
   var decodable = null;
   function decodes() {
     if (!decodable) {
@@ -1542,7 +1543,7 @@
       var main = can(hevc('1.6.L120.90'));
       decodable = {
         h264_level: level,
-        hevc_ts: main,
+        hevc_ts: main && !MAY_AIRPLAY,
         hevc_mp4: main,
         main10: can(hevc('2.4.L120.90')),
         uhd: can(hevc('2.4.L153.90')),
