@@ -360,11 +360,13 @@ const scenarios = {
   },
 
   // Posters far off lose their picture and get it back near; the cards stay.
+  // With argv[3] 'own', each a library poster, which has widths to choose from.
   async farPosters() {
-    const p = loadPages(movies(...range(0, 100)), { 2: { items: [], next_page: null } });
+    const own = process.argv[3] === 'own';
+    const p = loadPages(movies(...range(0, 100)).map((m) => (own ? { ...m, poster_url: '/api/poster/1' } : m)), { 2: { items: [], next_page: null } });
     await settle();
     const scroller = scrollerOf(p, 'popular_movies');
-    const src = (i) => scroller.querySelectorAll('.watch-card')[i].querySelector('img').getAttribute('src');
+    const src = (i) => scroller.querySelectorAll('.watch-card')[i].querySelector('img').getAttribute(own ? 'srcset' : 'src');
     await scroll(scroller, 0);
     const atStart = [src(0), src(99)];
     await scroll(scroller, 99 * CARD_PX - VIEW_PX);
@@ -379,7 +381,7 @@ const scenarios = {
     const p = loadPages([own('1', '/api/poster/1'), own('2', '/api/poster/2?w=200'), card('tmdb-movie-3')], { 2: { items: [], next_page: null } });
     await settle();
     const scroller = scrollerOf(p, 'popular_movies');
-    return [...scroller.querySelectorAll('.watch-card')].map((c) => c.querySelector('img').getAttribute('src'));
+    return [...scroller.querySelectorAll('.watch-card')].map((c) => [c.querySelector('img').getAttribute('src'), c.querySelector('img').getAttribute('srcset')]);
   },
 
   // The picks go on to older batches from the one the row starts at, past one that is gone.

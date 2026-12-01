@@ -27,6 +27,8 @@
   var HINT_IN_DELAY_MS = 60;
   var STEP_MS = 10000; // a step back this late was never made: a Back after it is the person's
   var SKELETONS = 6;
+  var SIDE_WAIT_MS = 300; // the longest the first results wait to know whether suggestions stand by them
+  var NARROW = '(max-width: 899.98px)'; // the suggestions are a strip over the results, without titles: _watch_search.css
   // The categories the sheet opens on; the rest stand below what else it offers.
   var FIRST = ['action', 'comedy', 'thriller', 'science-fiction', 'drama', 'horror', 'family', 'crime', 'romance', 'fantasy', 'animation', 'documentary'];
   var PEOPLE = 6;
@@ -102,11 +104,6 @@
     return badge;
   }
 
-  /* A library poster at the width a card shows it, not the full 600; TMDB's already come small. */
-  function cardPicture(url) {
-    return url.indexOf('/api/poster/') === 0 && url.indexOf('?') < 0 ? url + '?w=360' : url;
-  }
-
   /* Which of a show's seasons leave, and the one its badge is of. */
   function setLeaving(card, item) {
     card.setAttribute('data-leaving-id', item.leaving_id);
@@ -129,7 +126,7 @@
     var posterUrl = safePath(item.poster_url);
     if (posterUrl) {
       var img = el('img');
-      img.src = cardPicture(posterUrl);
+      core.cardPoster(img, posterUrl);
       img.alt = '';
       img.loading = 'lazy';
       img.decoding = 'async';
@@ -215,7 +212,7 @@
     var posterUrl = safePath(item.poster_url);
     if (posterUrl) {
       var img = el('img');
-      img.src = cardPicture(posterUrl);
+      core.cardPoster(img, posterUrl);
       img.alt = '';
       img.loading = 'lazy';
       img.decoding = 'async';
@@ -333,8 +330,9 @@
      each key that stays; one redrawn with *keepFocus* keeps the focus it had. What stays glides from where it is on the screen this
      instant, even mid-flight; what is new rises; what is gone fades. A change of
      *sig* redraws a node where it stands. *first* changes the page around them,
-     once it is known where they are. *step* is how far apart, in ms, the new ones rise. */
-  function glide(root, list, first, step) {
+     once it is known where they are. *step* is how far apart, in ms, the new ones rise. With
+     *still*, what stays is drawn where it now stands and what is gone goes at once. */
+  function glide(root, list, first, step, still) {
     var g = glides.get(root);
     if (!g) {
       g = { nodes: new Map(), ghosts: el('div', 'results-ghosts') };
@@ -353,7 +351,7 @@
 
     if (go) {
       g.nodes.forEach(function (held) {
-        held.rect = held.node.getBoundingClientRect();
+        held.rect = still ? null : held.node.getBoundingClientRect();
         held.opacity = held.rising && held.rising.playState === 'running'
           ? parseFloat(getComputedStyle(held.node).opacity) : 1;
       });
@@ -364,7 +362,7 @@
       if (keep.has(key)) return;
       g.nodes.delete(key);
       held.node.remove();
-      if (go && near(held.rect)) {
+      if (held.rect && go && near(held.rect)) {
         g.ghosts.appendChild(ghost(held.node, held.rect, around));
         fadeAway(held.node, held.opacity * 0.9, 130, true);
       }
@@ -1746,6 +1744,12 @@
       return list;
     }
 
+    /* Whether any of *list* shows: a narrow screen shows no titles among the suggestions. */
+    function suggestionsShow(list) {
+      var narrow = window.matchMedia(NARROW).matches;
+      return list.some(function (x) { return !narrow || x.key.charAt(0) !== 't'; });
+    }
+
     /* What is typed is no wish, yet the AI may be asked for it: the last suggestion says so. */
     function askable(q) {
       return !!ai && !tokened && ai.canAsk(q) && !ai.fits(q, isTitle(q)) && ai.question('ask', q).state === 'new';
@@ -1821,7 +1825,8 @@
 
     /* The suggestions for *q*, and *rows* in the grid, which moves with them.
        Their column goes only once it is known to stay empty. */
-    function draw(q, c, rows, settled) {
+    /* *still*: what is there does not glide to its new place. */
+    function draw(q, c, rows, settled, still) {
       live.rows = rows;
       offerAsk(q);
       rows = withDownloads(q, rows);
@@ -1837,7 +1842,7 @@
         // While the person types they are not read out.
         if (c && !settled && !status.textContent) status.textContent = suggestionCount();
         pick(at ? stops().filter(function (n) { return n.id === at; })[0] || null : null);
-      });
+      }, undefined, still);
       foldHeads();
     }
 
@@ -2172,6 +2177,15 @@
           return;
         }
       }
+      // Whether suggestions take a place of their own is known once every answer is in: the
+      // first results of a page opened on a search wait for that, a moment at most, so as not
+      // to move once they are there. A typed search shows its skeleton at once.
+      if (c.opened && !settled && !c.waited && !(live && live.kind === 'results') && !suggestionsShow(suggestionsFor(c.q, c))) {
+        if (!c.waiting) c.waiting = setTimeout(function () { c.waited = true; paint(c); }, SIDE_WAIT_MS);
+        return;
+      }
+      clearTimeout(c.waiting);
+      c.waited = true;
       holdResults();
       // Old results stay, dimmed, until the library answers.
       if (lib.state === 'loading' && live.drawn && !lib.items) {
@@ -2217,8 +2231,11 @@
         rows.push(plain('hint', function () { return hint(data); }));
       }
       live.grid.removeAttribute('aria-busy');
+      // On a page the address opened, the library's first answer is the first the person sees of
+      // the results: it lands in place, not with what was under its skeleton sliding up.
+      var first = c.opened && !live.drawn;
       live.drawn = lib.state !== 'loading';
-      draw(c.q, c, rows, settled);
+      draw(c.q, c, rows, settled, first && live.drawn);
       afterLib(c);
       refocus(c, 'lib', lib);
       refocus(c, 'tmdb', tmdb);
@@ -2424,7 +2441,7 @@
       if (asking && asking.item && asking.item.like) ai.lookSimilar(asking.item);
       var known = last && last.q === q ? last : null;
       var c = {
-        q: q, ctrl: new AbortController(), refocus: null,
+        q: q, ctrl: new AbortController(), refocus: null, opened: !!inPlace,
         // Of "similar to …", the title it names is searched for too, with or without the AI.
         find: (ai && ai.similarOf(q)) || q,
         lib: known && { items: known.lib.items, total: known.lib.total }, tmdb: known && { items: known.tmdb.items, held: known.tmdb.held }, cat: null,
@@ -2805,8 +2822,8 @@
     // A value the browser put back (going back to the page) gets its results.
     if (input.value.trim()) run(true);
     // Nothing the address names after all: the rows.
-    setTimeout(function () { if (view === 'results' && !live) show('browse'); });
+    setTimeout(function () { if (view === 'results' && !live && !current) show('browse'); });
   }
 
-  window.MMWatch.search = { init: initSearch, card: libraryCard, tmdbCard: buildTmdbCard, heldCard: buildHeldCard, glide: glide, leavingBadge: leavingBadge, setLeaving: setLeaving, isHeld: isHeld, composing: composing, cardPicture: cardPicture };
+  window.MMWatch.search = { init: initSearch, card: libraryCard, tmdbCard: buildTmdbCard, heldCard: buildHeldCard, glide: glide, leavingBadge: leavingBadge, setLeaving: setLeaving, isHeld: isHeld, composing: composing };
 })();

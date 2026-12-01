@@ -68,7 +68,7 @@ function load(reply) {
   ['core/dom.js', 'modal-a11y.js', 'core/modal.js', 'watch/core.js', 'watch/keep.js'].forEach(run);
   ctx.MMWatch.browse = { card: (f) => build(doc, ['article', { class: 'watch-card' },
     ['a', { class: 'watch-card__link', href: f.href || '#' }, ['span', { class: 'watch-card__poster' }, ['span', { class: 'watch-card__title' }, f.title], ...(f.download_state ? [['span', { class: 'watch-badge--state' }, f.download_state]] : [])]],
-    ['div', { class: 'card-tools' }, ['button', { class: 'card-tool card-tool--thumb' }], ['button', { class: 'card-tool', tabindex: '-1' }]]]) };
+    ['div', { class: 'card-tools' }, ['button', { class: 'card-tool card-tool--eye', tabindex: '-1' }], ['button', { class: 'card-tool card-tool--thumb' }]]]) };
   ctx.MMWatch.detail = { open: (ref, o) => opened.push([ref, o && o.title]) };
   run('watch/collection.js');
   const body = doc.getElementById('body');
@@ -183,7 +183,7 @@ const scenarios = {
     return ['ArrowRight', 'End', 'ArrowRight', 'Home', 'ArrowLeft'].map((k) => { key(k); return at(); });
   },
 
-  // A card's first button is its Tab stop, as on the page; ArrowDown goes to it from the card.
+  // A card's buttons are one Tab stop, here the second, which ArrowDown goes to from the card.
   async tools() {
     const p = load(SAGA());
     await p.into('tmdb-movie-2');
@@ -192,7 +192,7 @@ const scenarios = {
     link.focus();
     let own = true;
     p.q('.coll__row').listeners.keydown.forEach((fn) => fn({ key: 'ArrowDown', target: link, preventDefault() { own = false; } }));
-    return { stops, at: p.doc.activeElement === p.cards()[1].querySelector('.card-tool'), own };
+    return { stops, at: p.doc.activeElement === p.cards()[1].querySelector('.card-tool--thumb'), own };
   },
 
   // Drawn again for a change of its own: nothing of the row is new.
@@ -222,6 +222,11 @@ const scenarios = {
   async notSetUp() {
     const p = await asked({ name: 'X', films: [film(2), film(1, { why_not: 'not_set_up' })] });
     return p.doc.querySelectorAll('.coll-out p').map((n) => n.textContent);
+  },
+
+  async sheetPictures() {
+    const p = await asked({ name: 'X', films: [film(2), film(3, { poster_url: '/api/poster/3' }), film(4, { poster_url: '/api/watch/img/tmdb/w342/d.jpg' })] });
+    return p.doc.querySelectorAll('.coll-item__poster img').map((n) => n.getAttribute('src'));
   },
 
   async confirm() {

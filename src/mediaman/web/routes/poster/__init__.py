@@ -173,7 +173,7 @@ def proxy_poster(
     out, for a page that found it to be no wide picture; any other value changes nothing.
 
     ?w= asks for a width in CSS pixels times the screen's pixel ratio: the poster comes at the
-    narrowest of 100, 200, 300, 360 and 600 that covers it (600 without one), a backdrop at
+    narrowest of 100, 200, 300, 360, 480 and 600 that covers it (600 without one), a backdrop at
     1280 or 1920 (1920 without one). A width that is no number is taken as none.
 
     Needs a signed-in session or a valid HMAC signature in ?sig=. The 401 comes before any

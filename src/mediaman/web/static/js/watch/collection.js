@@ -320,7 +320,7 @@
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     var i = v.cards.findIndex(function (c) { return c.contains(e.target); });
     if (i >= 0 && e.key === 'ArrowDown' && e.target === linkOf(v.cards[i])) {
-      var tool = core.controlIn(v.cards[i], '.card-tool');
+      var tool = core.controlIn(v.cards[i], core.TOOL_STOP);
       if (tool && tool !== e.target) {
         e.preventDefault();
         tool.focus({ preventScroll: true });
@@ -563,7 +563,7 @@
       img.alt = '';
       img.loading = 'lazy';
       img.setAttribute('data-broken-on-error', '');
-      img.setAttribute('src', src);
+      img.setAttribute('src', core.posterAt(src, 100));
       poster.appendChild(img);
     }
     row.appendChild(poster);
