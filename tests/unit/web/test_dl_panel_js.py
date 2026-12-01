@@ -47,9 +47,56 @@ def test_an_admin_sees_everybody_s_downloads_grouped_with_who_asked_and_the_spee
 def test_an_admin_is_offered_try_again_and_abandon_only_where_the_server_allows_them() -> None:
     groups = _run("admin")["groups"]
     acts = {r["top"]: r["acts"] for g in groups for r in g["rows"] if r["acts"]}
-    assert acts == {"T4": ["Try again"], "T5": ["Abandon"]}
+    assert acts == {"T4": ["Try T4 again"], "T5": ["Abandon T5"]}
+
+
+def test_abandon_opens_its_dialog_and_try_again_asks_before_it_is_sent() -> None:
     out = _run("tryAgain")
-    assert out["posted"] == [["/api/downloads/4/try-again", {"arr_id": 9}], ["abandon", "5"]]
+    assert out["asked"]["posted"] == [["abandon", "5"]]
+    assert out["asked"]["label"] == "Confirm: try T4 again"
+    assert out["asked"]["focused"] is True
+    assert out["posted"] == [["abandon", "5"], ["/api/downloads/4/try-again", {"arr_id": 9}]]
+
+
+def test_once_tried_again_the_row_says_it_is_searching_again_and_offers_it_no_more() -> None:
+    row = _run("tryAgain")["row"]
+    assert row["line"] == "Searching again soon"
+    assert row["acts"] == []
+
+
+def test_a_try_again_asked_about_is_let_go_by_escape_or_a_press_elsewhere() -> None:
+    out = _run("tryAgainLetGo")
+    assert out["afterEscape"] == {"label": "Try T4 again", "taken": True, "focused": True}
+    assert out["idleEscape"] is False
+    assert out["afterPress"] == "Try T4 again"
+    assert out["posted"] == []
+
+
+def test_an_item_that_needs_attention_is_never_offered_abandon() -> None:
+    assert _run("attentionAbandon") == []
+
+
+def test_the_panel_stops_asking_while_the_tab_is_hidden_and_asks_at_once_when_shown() -> None:
+    out = _run("hidden")
+    assert out["open"] == {"asks": 1, "pending": 1}
+    assert out["hiding"] == 0
+    assert out["whileHidden"] == 1
+    assert out["shown"] == 2
+    assert out["pending"] == 1
+
+
+def test_an_answer_that_comes_while_the_tab_is_hidden_asks_for_no_other() -> None:
+    assert _run("hiddenAnswer") == 0
+
+
+def test_a_row_with_no_poster_draws_the_stand_in_a_card_draws() -> None:
+    rows = [r for g in _run("admin")["groups"] for r in g["rows"]]
+    assert [r["top"] for r in rows if r["noart"]] == [
+        "T5",
+        "BrightwaterS1 E7 · Tomorrow",
+        "Orchard RoadFri",
+        "Kite SeasonFri 18 Dec",
+    ]
 
 
 def test_a_viewer_sees_only_their_own_and_never_what_radarr_says_or_who_asked() -> None:
@@ -94,6 +141,7 @@ def test_before_its_answer_the_panel_draws_what_the_pill_knows_of_the_reader_s_o
                     "href": "/#title=tmdb-movie-1",
                     "poster": None,
                     "acts": [],
+                    "noart": True,
                 }
             ],
             "when": [],
