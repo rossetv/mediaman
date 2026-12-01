@@ -65,6 +65,22 @@ _CARD_FIELDS = (
     "vote_average",
 )
 
+# What ``people`` reads of a search's person, whose ``known_for`` is cut to titles and ``adult``.
+_PERSON_FIELDS = ("profile_path", "known_for_department")
+
+
+def _trimmed(item: Mapping[str, Any], *extra: str) -> dict[str, Any]:
+    """The fields of a list item a card reads, and ``adult`` to leave titles out by."""
+    return {f: item[f] for f in (*_CARD_FIELDS, "adult", *extra) if f in item}
+
+
+def _search_item(item: Mapping[str, Any]) -> dict[str, Any]:
+    kept = _trimmed(item, *_PERSON_FIELDS)
+    known_for = item.get("known_for")
+    if isinstance(known_for, list):
+        kept["known_for"] = [_trimmed(t) for t in known_for if isinstance(t, dict)]
+    return kept
+
 
 class TitleNotFound(TmdbUnavailable):
     """TMDB has no such title, or marks it adult."""
@@ -279,10 +295,11 @@ def search(
         results = payload.get("results") if isinstance(payload, dict) else None
         if not isinstance(results, list):
             raise TmdbUnavailable("search")
-        return [r for r in results if isinstance(r, dict)]
+        found = [_search_item(r) for r in results if isinstance(r, dict)]
+        return found
 
     result: list[dict[str, object]] = _cached(
-        client, f"tmdb:search:{q.casefold()}:1", 15 * _MINUTE, _HOUR, fetch, allow_fetch
+        client, f"tmdb:search:v2:{q.casefold()}:1", 15 * _MINUTE, _HOUR, fetch, allow_fetch
     )
     return [r for r in result if not r.get("adult")]
 
@@ -311,13 +328,13 @@ def similar(
             if not isinstance(results, list):
                 raise TmdbUnavailable(which)
             # Each is of the title's own kind, which TMDB leaves out of these lists.
-            found = [{"media_type": kind, **r} for r in results if isinstance(r, dict)]
+            found = [{"media_type": kind, **_trimmed(r)} for r in results if isinstance(r, dict)]
             if found:
                 break
         return found
 
     result: list[dict[str, object]] = _cached(
-        client, f"tmdb:similar:{kind}:{tmdb_id}", _DAY, 7 * _DAY, fetch, allow_fetch
+        client, f"tmdb:similar:v2:{kind}:{tmdb_id}", _DAY, 7 * _DAY, fetch, allow_fetch
     )
     return [r for r in result if not r.get("adult")]
 
@@ -407,12 +424,16 @@ def tmdb_card(
     title = str(item.get("title") or item.get("name") or "")
     year = year_of(item.get("release_date") or item.get("first_air_date"))
     state, pct = arr.state(kind, tmdb_id)
+    poster = item.get("poster_path")
+    if not poster:
+        # A list can lack a poster that the title's page, once read, has.
+        poster = (held_details(kind, tmdb_id) or {}).get("poster_path")
     return discover_card(
         ref=f"tmdb-{kind}-{tmdb_id}",
         kind="movie" if kind == "movie" else "show",
         title=title,
         year=year,
-        poster_url=tmdb_image_url(item.get("poster_path"), "w342"),
+        poster_url=tmdb_image_url(poster, "w342"),
         rating=tmdb_rating(item.get("vote_average")),
         library_ref=index.library_ref(kind, tmdb_id, title, arr, year=year),
         download_state=state,
