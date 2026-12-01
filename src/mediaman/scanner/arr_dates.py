@@ -202,6 +202,8 @@ class ArrDateCache:
         self.radarr_loaded = False
         self.sonarr_loaded = False
         self._sonarr_files_missed = False
+        # A series with no folder of its own failed: any season may be its, so all are held.
+        self._sonarr_unplaced_missed = False
         # The keyed folders of the series whose files Sonarr did not list.
         self._missed_series: set[str] = set()
         # The keyed folders of the films Radarr lists without a dated file.
@@ -240,7 +242,7 @@ class ArrDateCache:
             return not self.radarr_loaded or self.held(file_path, movie=True)
         if self._sonarr is None:
             return False
-        if not self.sonarr_loaded or self._sonarr_files_missed:
+        if not self.sonarr_loaded or self._sonarr_files_missed or self._sonarr_unplaced_missed:
             return True
         return self.held(file_path, movie=False)
 
@@ -251,6 +253,8 @@ class ArrDateCache:
         a series whose files Sonarr did not list.
         """
         self.ensure_loaded()
+        if not movie and self._sonarr_unplaced_missed:
+            return True
         return _within(file_path, self._missed_films if movie else self._missed_series)
 
     def unreachable(self) -> list[str]:
@@ -344,7 +348,7 @@ class ArrDateCache:
                 if keys := _folder_keys(folder):
                     self._missed_series |= keys
                 else:
-                    self._sonarr_files_missed = True
+                    self._sonarr_unplaced_missed = True
                 continue
             for ef in files:
                 path = ef.get("path", "")

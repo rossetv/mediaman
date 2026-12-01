@@ -529,6 +529,24 @@ class TestPostersOfAList:
             assert card["poster_url"] == "/api/watch/img/tmdb/w342/found.jpg"
         assert asked == [8]
 
+    def test_a_discover_row_item_without_a_poster_shows_the_one_its_details_have(self, cache):
+        client = SimpleNamespace(
+            token="t",
+            trending=lambda page: [{"id": 8, "media_type": "movie", "title": "T"}],
+            popular_movies=lambda page: [],
+            popular_tv=lambda page: [],
+            details_or_raise=lambda media_type, tmdb_id: {
+                "id": tmdb_id,
+                "title": "T",
+                "poster_path": "/row.jpg",
+            },
+        )
+
+        [(_, _, [item])] = catalog.discover_shelves(client)
+
+        card = catalog.tmdb_card(item, catalog.LibraryIndex(), _view())
+        assert card["poster_url"] == "/api/watch/img/tmdb/w342/row.jpg"
+
     def test_a_search_hit_without_a_poster_shows_the_one_its_details_have(self, cache):
         hit = {"id": 8, "media_type": "tv", "name": "S"}
         client = self._client(

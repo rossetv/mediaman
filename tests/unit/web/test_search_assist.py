@@ -167,6 +167,9 @@ def _world(monkeypatch):
     monkeypatch.setattr(_arr.arr_build, "build_radarr_from_db", lambda *_a: None)
     monkeypatch.setattr(_arr.arr_build, "build_sonarr_from_db", lambda *_a: None)
     monkeypatch.setattr(assist.threading, "Thread", InlineThread)
+    # Poster lookups run on a pool whose workers would be InlineThreads: they never start.
+    monkeypatch.setattr(catalog, "hold_posters", lambda *_a: None)
+    monkeypatch.setattr(_discover, "hold_posters", lambda *_a: None)
     # Checks run in the run's own thread: a pool's threads would be InlineThreads too.
     monkeypatch.setattr(answers, "CHECKERS", 1)
     monkeypatch.setattr(openai_client, "_refused_key", None)

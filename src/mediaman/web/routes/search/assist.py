@@ -804,6 +804,13 @@ def _shown(
     marks = card_marks(own, client)
 
     def cards(answer: dict[str, Any]) -> list[dict[str, object]]:
+        catalog.hold_posters(
+            client,
+            [
+                {"id": t["tmdb_id"], "media_type": t["media_type"], "poster_path": t["poster_path"]}
+                for t in answer["titles"]
+            ],
+        )
         kept = [
             (level < 0, t)
             for t in answer["titles"]
@@ -945,9 +952,9 @@ def api_tonight_elsewhere(
     cards: dict[tuple[str, int], dict[str, object]] = {}
     picks: list[dict[str, object]] = []
     listed: list[dict[str, object]] = []
-    for item, into in [(i, picks) for i in _picks(conn, username, own)] + [
-        (i, listed) for i in shelves
-    ]:
+    pending = [(i, picks) for i in _picks(conn, username, own)] + [(i, listed) for i in shelves]
+    catalog.hold_posters(client, [i for i, _ in pending])
+    for item, into in pending:
         card = catalog.tmdb_card(item, index, arr)
         # Downloaded and on its way to the library is the library's already.
         if card is None or card["in_library"] or card.get("download_state") in _HELD:
