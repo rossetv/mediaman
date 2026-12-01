@@ -373,6 +373,15 @@ const scenarios = {
     return { atStart, atEnd, back: src(0), cards: scroller.querySelectorAll('.watch-card').length };
   },
 
+  // A library poster is asked for at card size; TMDB's own are left as they come.
+  async cardPosters() {
+    const own = (ref, url) => card('tmdb-movie-' + ref, { poster_url: url });
+    const p = loadPages([own('1', '/api/poster/1'), own('2', '/api/poster/2?w=200'), card('tmdb-movie-3')], { 2: { items: [], next_page: null } });
+    await settle();
+    const scroller = scrollerOf(p, 'popular_movies');
+    return [...scroller.querySelectorAll('.watch-card')].map((c) => c.querySelector('img').getAttribute('src'));
+  },
+
   // The picks go on to older batches from the one the row starts at, past one that is gone.
   async olderPicks() {
     layout();

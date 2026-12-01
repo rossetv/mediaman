@@ -102,6 +102,11 @@
     return badge;
   }
 
+  /* A library poster at the width a card shows it, not the full 600; TMDB's already come small. */
+  function cardPicture(url) {
+    return url.indexOf('/api/poster/') === 0 && url.indexOf('?') < 0 ? url + '?w=360' : url;
+  }
+
   /* Which of a show's seasons leave, and the one its badge is of. */
   function setLeaving(card, item) {
     card.setAttribute('data-leaving-id', item.leaving_id);
@@ -124,9 +129,10 @@
     var posterUrl = safePath(item.poster_url);
     if (posterUrl) {
       var img = el('img');
-      img.src = posterUrl;
+      img.src = cardPicture(posterUrl);
       img.alt = '';
       img.loading = 'lazy';
+      img.decoding = 'async';
       img.setAttribute('data-broken-on-error', '');
       poster.appendChild(img);
     }
@@ -209,9 +215,10 @@
     var posterUrl = safePath(item.poster_url);
     if (posterUrl) {
       var img = el('img');
-      img.src = posterUrl;
+      img.src = cardPicture(posterUrl);
       img.alt = '';
       img.loading = 'lazy';
+      img.decoding = 'async';
       img.setAttribute('data-broken-on-error', '');
       poster.appendChild(img);
     }
@@ -2801,5 +2808,5 @@
     setTimeout(function () { if (view === 'results' && !live) show('browse'); });
   }
 
-  window.MMWatch.search = { init: initSearch, card: libraryCard, tmdbCard: buildTmdbCard, heldCard: buildHeldCard, glide: glide, leavingBadge: leavingBadge, setLeaving: setLeaving, isHeld: isHeld, composing: composing };
+  window.MMWatch.search = { init: initSearch, card: libraryCard, tmdbCard: buildTmdbCard, heldCard: buildHeldCard, glide: glide, leavingBadge: leavingBadge, setLeaving: setLeaving, isHeld: isHeld, composing: composing, cardPicture: cardPicture };
 })();
