@@ -62,9 +62,9 @@ async function addLanguage(ref, key, onward, subs) {
 }
 
 /* The page with Add a language open on it. */
-async function openAdd(ref, key, subs) {
+async function openAdd(ref, key, subs, audio) {
   const tracks = { audio: '1', subtitle: null, remembered: false, defaults: {},
-    audio_tracks: [{ id: '1', language: 'en', commentary: false }],
+    audio_tracks: audio || [{ id: '1', language: 'en', commentary: false }],
     subtitle_tracks: (subs || ['es']).map((language, i) => ({ id: String(i + 2), language: language, forced: false })) };
   const langs = [{ code: 'en', name: 'English', native: 'English' }, { code: 'pt', name: 'Portuguese', native: 'Português' }];
   const p = load({ routes: {
@@ -165,6 +165,16 @@ const scenarios = {
   },
   async languages() {
     return { film: await addLanguage('movie-120', '120'), show: await addLanguage('show-300', '41') };
+  },
+  /* Audio tracks with no language code: named by Plex's language name or the track's label, or
+     by nothing at all; with no subtitles and with two. */
+  async languagesUnmarked() {
+    const said = async (audio, subs) => {
+      const { p, box } = await openAdd('movie-120', '120', subs, [Object.assign({ id: '1', language: null, commentary: false }, audio)]);
+      return [p.q('.lp-langs-words').textContent, box.querySelector('.player-av-foot-text').textContent];
+    };
+    return { label: await said({ label: 'English' }, []), named: await said({ language_name: 'Français', label: 'Track 1' }, ['en']),
+      none: await said({ label: 'Track 1' }, ['en', 'es']), bare: await said({}, []) };
   },
   async languagesMany() {
     return addLanguage('movie-120', '120', null, ['en', 'fr', 'de', 'es', 'it', 'pt', 'en']);

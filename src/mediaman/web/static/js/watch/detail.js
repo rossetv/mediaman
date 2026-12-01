@@ -1328,7 +1328,7 @@
       var state = Object.assign({ key: key, title: title, series: ofShow, wholeSeason: ofShow }, data);
       chooser.set(state);
       var has = window.MM.languages.summary(data);
-      var said = has.audio + ' · ' + has.subtitles;
+      var said = (has.audio || 'audio language not marked') + ' · ' + has.subtitles;
       words.textContent = said.charAt(0).toUpperCase() + said.slice(1);
       shown(false);
     }
