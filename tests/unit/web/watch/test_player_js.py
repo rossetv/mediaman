@@ -1023,6 +1023,13 @@ def test_an_open_menu_is_kept_inside_a_window_that_narrows_or_turns(markup):
     assert out["turned"] == {"resize": "-52px", "orientationchange": "", "chooser": "-22px"}
 
 
+def test_k_typed_into_the_language_search_neither_plays_nor_pauses(markup):
+    out = run(markup, "languages_search_k")
+    assert out["taken"] == [False, False]
+    assert out["paused"] is False
+    assert out["view"] == out["before"]
+
+
 def test_k_plays_and_pauses_and_c_opens_audio_and_subtitles_on_the_track_that_plays(markup):
     out = run(markup, "keys_k_c")
     assert (out["k"], out["kAgain"]) == (True, False)
