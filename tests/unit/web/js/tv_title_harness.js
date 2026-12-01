@@ -312,18 +312,38 @@ const SCENARIOS = {
     t.hit('Try again');
     await t.step(50);
     out.asking = t.note();
-    await t.step(400);
+    // Pressed again while Plex is asked: nothing more is asked.
+    t.key(OK);
+    // Plex has answered by now, and the asking still shows.
+    await t.step(450);
+    out.held = { buttons: t.labels(), note: t.note(), focus: t.focus() };
+    await t.step(800);
     out.after = { buttons: t.labels(), note: t.note(), focus: t.focus() };
+    out.page = t.appDoc.querySelector('.tvt-page').className;
     out.asked = t.paths('app/title/show-5').length;
     out.errors = t.errors;
     return out;
   },
-  // A play the server took, after which the TV plays nothing (`how` 'none'), or starts it ('started').
+  // A film with nothing under its buttons (`how` 'bare'), or with its cast ('cast').
+  async bare(how) {
+    const t = await titled('movie-101', { 'app/title/movie-101': MOVIE(how === 'bare' ? { cast: [] } : {}) });
+    return { page: t.appDoc.querySelector('.tvt-page').className, focus: t.focus(), errors: t.errors };
+  },
+  // A play the server took, after which the TV plays nothing (`how` 'none'), or starts it
+  // ('started'), or starts it before the server's answer is in and stops it soon after ('raced').
   async playUnstarted(how) {
-    const t = await titled('movie-101', { 'app/title/movie-101': MOVIE(), play: { ok: true, id: 1 } });
+    const raced = how === 'raced';
+    const t = await titled('movie-101', {
+      'app/title/movie-101': MOVIE(), play: raced ? [200, { ok: true, id: 1 }, null, 2500] : { ok: true, id: 1 },
+    });
+    if (raced) t.answers.poll = () => ready({ play: film() });
     t.hit('Resume');
     await t.step(50);
     if (how === 'started') t.answers.poll = () => ready({ play: film() });
+    if (raced) {
+      await t.step(4000);
+      t.answers.poll = () => ready({ play: null });
+    }
     await t.step(8500);
     const out = { said: t.toast() };
     t.hit('Resume');
