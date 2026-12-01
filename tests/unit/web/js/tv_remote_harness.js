@@ -2998,6 +2998,7 @@ scenarios.qualities = async () => ({
   // Plain H.264 sent as it is: the server names no copy and gives no reason.
   stored: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: 'original', copied: null }) })] }),
   tooBig: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: 'original', copied: null, original_why: 'too_big_to_level' }) })] }),
+  unlevelled: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: 'original', copied: null, original_why: 'cannot_level' }) })] }),
   fellBack: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: undefined, copied: null, original_why: 'start_failed' }) })] }),
   cast: await qualityRows({ tvs: [], cast: { now: aCast({ quality: 'auto' }) } }),
   // The server converted it and says why this TV cannot show the picture as it is.
