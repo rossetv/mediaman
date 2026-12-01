@@ -193,6 +193,7 @@
   transition: background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
 .watch-all__filters > .fpill::after { content: ""; position: absolute; inset: -4px 0; }
+.watch-all__filters > .fpill.on { background: var(--t1); color: #000; }
 .watch-all__filters > .fpill:not(.on):hover { background: var(--rgba-overlay-lg); }
 .watch-all__filters > .fpill:active { transform: scale(.96); }
 .watch-all__filters > .fpill:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
