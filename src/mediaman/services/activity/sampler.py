@@ -30,6 +30,7 @@ from mediaman.services.activity.sources import (
     ContainerStats,
     DockerProxy,
     DockerUnavailable,
+    HostSize,
     NzbgetError,
     NzbReading,
     PlexActivity,
@@ -64,7 +65,8 @@ PLEX_MAX_BYTES = 2 * 1024 * 1024
 DOCKER_AT_ONCE = 4
 # Seconds before the reading's end that Docker stops waiting for its containers.
 DOCKER_EARLY = 0.1
-_GIB = 1024**3
+# Seconds the server's size, as Docker tells it, is kept before Docker is asked again.
+SIZE_EVERY = 300.0
 
 
 class _TooSlow(Exception):
@@ -106,8 +108,8 @@ class Reading:
     sources: dict[str, str]  # plex, nzbget, docker: "ok", "down" or "off"
     sessions: list[PlexSession] = field(default_factory=list)
     nzb: NzbReading | None = None
-    cores: int | None = None  # the server's, as set in Settings
-    mem_total: float | None = None  # bytes, as set in Settings
+    cores: int | None = None  # the server's, as Docker tells it
+    mem_total: float | None = None  # bytes, as Docker tells it
 
 
 def _whole(n: float | None) -> float | None:
@@ -128,14 +130,6 @@ def _add(
         have[1] = (have[1] or 0) + mem
 
 
-def _setting_number(conn: sqlite3.Connection, key: str) -> float | None:
-    try:
-        n = float(get_string_setting(conn, key))
-    except ValueError:
-        return None
-    return n if n > 0 else None
-
-
 def _read_plex(
     url: str, token: str, hosts: frozenset[str], session: requests.Session
 ) -> tuple[PlexResources, list[PlexSession]]:
@@ -152,22 +146,44 @@ def _read_plex(
     return plex.resources(), plex.sessions()
 
 
-def _read_docker(proxy: DockerProxy, cut: Cutoff, deadline: float) -> list[ContainerStats]:
-    """The figures of every container but mediaman's, read a few at once; raises _TooSlow when
-    they are not all in by *deadline*."""
-    wanted = [(cid, app) for cid, app in proxy.containers() if app != "mediaman"]
-    pool = ThreadPoolExecutor(max_workers=DOCKER_AT_ONCE, thread_name_prefix="activity-docker")
+def _read_docker(
+    proxy: DockerProxy, cut: Cutoff, deadline: float, *, ask_info: bool
+) -> tuple[list[ContainerStats], HostSize | None]:
+    """The figures of every container but mediaman's, read a few at once, and when *ask_info*
+    the host's size from /info alongside (None when the proxy refuses it or is late). Raises
+    _TooSlow when the containers are not all in by *deadline*."""
+    pool = ThreadPoolExecutor(max_workers=DOCKER_AT_ONCE + 1, thread_name_prefix="activity-docker")
     try:
+        info = pool.submit(_run_cut, cut, deadline, proxy.info) if ask_info else None
+        wanted = [(cid, app) for cid, app in proxy.containers() if app != "mediaman"]
         futures = [
             pool.submit(_run_cut, cut, deadline, lambda c=c, a=a: proxy.stats(c, a))
             for c, a in wanted
         ]
         done, late = wait(futures, timeout=max(0.0, deadline - time.monotonic()))
+        if late:
+            raise _TooSlow(f"{len(late)} of {len(futures)} containers did not answer in time")
+        size = None
+        if info is not None:
+            wait([info], timeout=max(0.0, deadline - time.monotonic()))
+            if info.done() and info.exception() is None:
+                size = info.result()
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
-    if late:
-        raise _TooSlow(f"{len(late)} of {len(futures)} containers did not answer in time")
-    return [f.result() for f in futures]
+    return [f.result() for f in futures], size
+
+
+def _size_from(info: HostSize | None, stats: list[ContainerStats]) -> HostSize | None:
+    """The host's size from /info, each figure it lacks from the containers' own: every one
+    sees the host's CPUs, and the one with the most memory allowed the host's memory, unless
+    every container is capped."""
+    cores = info.cores if info else None
+    mem = info.mem if info else None
+    if cores is None:
+        cores = max((s.cpus for s in stats if s.cpus is not None), default=None)
+    if mem is None:
+        mem = max((s.limit for s in stats if s.limit is not None), default=None)
+    return HostSize(cores, mem) if cores is not None or mem is not None else None
 
 
 class Sampler:
@@ -186,6 +202,9 @@ class Sampler:
         self._last: Reading | None = None
         self._own: tuple[float, SelfReading] | None = None
         self._containers: dict[str, ContainerStats] = {}
+        self._info: HostSize | None = None  # the last /info answer; None when refused
+        self._info_at = float("-inf")  # when /info was last answered or refused
+        self._size: tuple[float, HostSize] | None = None  # when it was last known, and it
         self._resting: dict[str, float] = {}  # source -> when it may be asked again
         self.live: deque[Point] = deque(maxlen=LIVE_SECONDS // LIVE_EVERY + 2)
 
@@ -239,8 +258,6 @@ class Sampler:
     def _take(self, conn: sqlite3.Connection, secret_key: str, at: float) -> Reading:
         deadline = time.monotonic() + self._budget
         hosts = allowed_outbound_hosts(conn)
-        server_cores = _setting_number(conn, "server_cores")
-        server_mem = _setting_number(conn, "server_memory_gb")
         sources: dict[str, str] = {}
         jobs: dict[str, Callable[[], object]] = {}
         cut = Cutoff()
@@ -274,9 +291,11 @@ class Sampler:
             jobs["nzbget"] = lambda: read_nzbget(client)
 
         docker_url = get_string_setting(conn, "docker_proxy_url")
+        ask_info = not 0 <= at - self._info_at < SIZE_EVERY
         if not docker_url:
             sources["docker"] = "off"
             self._containers = {}
+            self._size = None
         elif self._resting_now("docker", at):
             sources["docker"] = "down"
         else:
@@ -286,6 +305,7 @@ class Sampler:
                 DockerProxy(docker_url, allowed_hosts=hosts, session=cutoff.session()),
                 cut,
                 deadline - DOCKER_EARLY,
+                ask_info=ask_info,
             )
 
         got = self._gather(jobs, cut, deadline, sources, at)
@@ -296,9 +316,21 @@ class Sampler:
             resources, sessions = got["plex"]  # type: ignore[misc]
         nzb: NzbReading | None = got.get("nzbget")  # type: ignore[assignment]
 
+        stats: list[ContainerStats] | None = None
+        if "docker" in got:
+            docker: tuple[list[ContainerStats], HostSize | None] = got["docker"]  # type: ignore[assignment]
+            stats = docker[0]
+            if ask_info:
+                self._info, self._info_at = docker[1], at
+            size = _size_from(self._info, stats)
+            if size is not None:
+                self._size = (at, size)
+        server = self._size[1] if self._size and 0 <= at - self._size[0] < SIZE_EVERY else None
+
         cores = self._cores()
-        # Shares of mediaman's own machine are shares of the server when it is set.
-        scale = cores / server_cores if server_cores else 1.0
+        # A share of mediaman's own machine is one of the server when Docker tells its size.
+        # Docker's own shares are already of the server.
+        scale = cores / server.cores if server and server.cores else 1.0
         apps: dict[str, list[float | None]] = {}
         own = self._read_own()
         own_cpu = None
@@ -325,20 +357,19 @@ class Sampler:
             # Plex gives its memory only as a share of the server: it is kept as one.
             _add(apps, "plex", resources.plex_cpu, None)
 
-        if "docker" in got:
+        if stats is not None:
             seen: dict[str, ContainerStats] = {}
-            for stats in got["docker"]:  # type: ignore[attr-defined]
-                seen[stats.cid] = stats
-                was_stats = self._containers.get(stats.cid)
+            for one in stats:
+                seen[one.cid] = one
+                was_stats = self._containers.get(one.cid)
                 cpu = None
                 if was_stats is not None:
-                    system = stats.system_total - was_stats.system_total
+                    system = one.system_total - was_stats.system_total
                     if system > 0:
-                        cpu = max(0.0, (stats.cpu_total - was_stats.cpu_total) / system * 100)
-                        cpu *= scale
+                        cpu = max(0.0, (one.cpu_total - was_stats.cpu_total) / system * 100)
                 # Plex is read from Plex itself while it gives its own CPU.
-                if stats.app and not (stats.app == "plex" and plex_gave_cpu):
-                    _add(apps, stats.app, cpu, stats.mem)
+                if one.app and not (one.app == "plex" and plex_gave_cpu):
+                    _add(apps, one.app, cpu, one.mem)
             self._containers = seen
         elif docker_url:
             self._containers = {}
@@ -365,8 +396,8 @@ class Sampler:
             sources=sources,
             sessions=sessions,
             nzb=nzb,
-            cores=int(server_cores) if server_cores else None,
-            mem_total=server_mem * _GIB if server_mem else None,
+            cores=server.cores if server else None,
+            mem_total=server.mem if server else None,
         )
 
     def _gather(
