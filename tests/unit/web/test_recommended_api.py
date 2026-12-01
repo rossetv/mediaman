@@ -21,10 +21,6 @@ from mediaman.web.auth.middleware import get_current_admin, get_current_user
 from mediaman.web.auth.password_hash import create_user, set_user_email
 from mediaman.web.routes.download import confirm
 from mediaman.web.routes.recommended.api import (
-    reset_download_action_limiter,
-    reset_share_token_limiter,
-)
-from mediaman.web.routes.recommended.api import (
     router as rec_router,
 )
 from tests.helpers.factories import insert_suggestion
@@ -127,10 +123,6 @@ class TestDownloadRecommendationAdminEmail:
     recording a download notification, and skip the notification entirely
     when the admin has no email set — an admin email is never mandatory.
     """
-
-    @pytest.fixture(autouse=True)
-    def _reset_limiter(self):
-        reset_download_action_limiter()
 
     def test_movie_records_notification_with_resolved_admin_email(self, conn):
         create_user(conn, "admin", "password1234", enforce_policy=False)
@@ -244,10 +236,6 @@ class TestShareTokenCarriesNoEmail:
     the minted token must never carry the admin's email address.
     """
 
-    @pytest.fixture(autouse=True)
-    def _reset_limiter(self):
-        reset_share_token_limiter()
-
     @staticmethod
     def _set_base_url(conn) -> None:
         conn.execute(
@@ -274,10 +262,6 @@ class TestShareTokenCarriesNoEmail:
 
 class TestDownloadRecommendationAlreadyThere:
     """An Arr answering 409 says the title is already in the Arr, not on a page."""
-
-    @pytest.fixture(autouse=True)
-    def _reset_limiter(self):
-        reset_download_action_limiter()
 
     def test_movie_409_names_radarr(self, conn):
         create_user(conn, "admin", "password1234", enforce_policy=False)
@@ -316,10 +300,6 @@ class TestDownloadRecommendationAlreadyThere:
 
 class TestDownloadRecommendationAsksTheArrFirst:
     """Radarr and Sonarr answer 400, not 409, for a title they hold."""
-
-    @pytest.fixture(autouse=True)
-    def _reset_limiter(self):
-        reset_download_action_limiter()
 
     @staticmethod
     def _post(conn, kind, tmdb_id, arr):
@@ -489,10 +469,6 @@ class TestDownloadRecommendationAsksTheArrFirst:
 
 class TestDownloadSeasonsOfARecommendation:
     """The seasons a recommendation is downloaded with, checked as search checks them."""
-
-    @pytest.fixture(autouse=True)
-    def _reset_limiter(self):
-        reset_download_action_limiter()
 
     @staticmethod
     def _post(conn, sonarr, kind="tv", builder="build_sonarr_from_db", **request):

@@ -20,6 +20,7 @@ from mediaman.crypto import generate_download_token
 from mediaman.web.routes import download as download_routes
 from mediaman.web.routes.download.confirm import (
     _DOWNLOAD_LIMITER_GET,
+    _build_item_from_payload,
     _reset_arr_cache_for_tests,
     validate_youtube_id,
 )
@@ -160,6 +161,28 @@ class TestDownloadPageConfirm:
         ctx = resp.json()
         assert ctx["state"] == "confirm"
         assert "Sci-Fi" in ctx["item"]["genres_list"]
+
+
+@pytest.mark.parametrize(
+    ("written", "reads_row"),
+    [("id", True), ("text", True), ("junk", False), ("zero", False), ("none", False)],
+)
+def test_suggestion_id_in_a_token_is_read_whether_int_or_digit_text(conn, written, reads_row):
+    rec_id = insert_suggestion(
+        conn, title="Dune", media_type="movie", description="Spice", created_at="2024-01-01"
+    )
+    sid = {
+        "id": rec_id,
+        "text": str(rec_id),
+        "junk": "4x2",
+        "zero": 0,
+        "none": None,
+    }[written]
+    payload = {"title": "Dune", "mt": "movie", "sid": sid}
+
+    item = _build_item_from_payload(payload, conn, "k")
+
+    assert (item["description"] == "Spice") is reads_row
 
 
 @pytest.mark.parametrize(

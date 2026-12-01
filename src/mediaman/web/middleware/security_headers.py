@@ -104,7 +104,7 @@ def _cast_account(request: Request) -> str:
     Read as the page is drawn, once the person is known; empty where nobody is signed in.
     """
     username = getattr(request.state, "username", None)
-    secret = getattr(getattr(request.app.state, "config", None), "secret_key", "")
+    secret = request.app.state.config.secret_key
     if not username or not secret:
         return ""
     text = f"google-cast account\n{username}"
@@ -146,12 +146,6 @@ def _build_csp(nonce: str, *, google_cast: bool = False) -> str:
         f"{_CSP_STATIC_DIRECTIVES}"
     )
 
-
-# Representative CSP value for tests and tooling
-# that need a static string snapshot of the policy.  The placeholder
-# obviously is not a real per-request value — call `_build_csp`
-# for the runtime header.
-_CSP = _build_csp("placeholder")
 
 # Always-on headers applied to every response.  CSP is added per-request
 # in `SecurityHeadersMiddleware` because the nonce changes on
