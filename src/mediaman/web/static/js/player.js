@@ -2760,11 +2760,11 @@
     var list = els.chapterMenu.querySelector('.chapter-list');
     var rowsOf = els.chapterMenu.querySelectorAll('[data-chapter]');
     var at = rowsOf[chapters.indexOf(showChapter(position()))];
-    if (at && list.clientHeight) list.scrollTop = Math.max(0, at.offsetTop - (list.clientHeight - at.offsetHeight) / 2);
+    if (at && list.clientHeight) list.scrollTop = chapterScroll(list, rowsOf, at);
     var first = -1;
     rowsOf.forEach(function (row, i) {
       if (first < 0 && row.offsetTop + row.offsetHeight > list.scrollTop) first = i;
-      row.style.setProperty('--i', String(Math.min(8, Math.max(0, i - Math.max(first, 0)))));
+      row.style.setProperty('--i', String(first < 0 ? 0 : Math.min(8, i - first)));
     });
     if (thumbsSeen) return;
     if (!window.IntersectionObserver) {
@@ -2779,6 +2779,21 @@
       });
     }, { root: list, rootMargin: '120px 0px' });
     rowsOf.forEach(function (row) { thumbsSeen.observe(row); });
+  }
+
+  /* Near the middle of the list for the chapter that plays, on the top edge of the row nearest
+     there, so that the fade at the list's top never half hides a row; at the end of the list,
+     as far as it goes. */
+  function chapterScroll(list, rowsOf, at) {
+    var middle = at.offsetTop - (list.clientHeight - at.offsetHeight) / 2;
+    var end = list.scrollHeight - list.clientHeight;
+    var top = null;
+    rowsOf.forEach(function (row, i) {
+      var y = i ? row.offsetTop : 0;
+      var holds = y <= at.offsetTop && y + list.clientHeight >= at.offsetTop + at.offsetHeight;
+      if (holds && y <= end && (top === null || Math.abs(y - middle) < Math.abs(top - middle))) top = y;
+    });
+    return top === null ? Math.max(0, middle) : top;
   }
 
   function wantThumb(n) {
