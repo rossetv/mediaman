@@ -185,7 +185,7 @@ html[data-page="watch"].is-bar-focus { scroll-padding-top: 0; }
   .has-sheet .watch-search .watch-search__clear { opacity: 1; visibility: visible; transform: none; pointer-events: auto; }
 }
 
-/* What the open field would cover makes room. */
+/* The meter and the island at the end ease with the field. */
 .wbar :is(.space-meter, .nav-end) { transition: opacity var(--dur) var(--ease-out) .12s, transform var(--dur-slow) var(--ease-out) .12s, background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
 /* Only the logo's fade back waits. The name fades its logo and its island's glass, never itself:
    glass under a fading parent has nothing to blur, and flashes light. */

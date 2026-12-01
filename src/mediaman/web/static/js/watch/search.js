@@ -677,7 +677,7 @@
       box.classList.toggle('has-value', !!input.value);
       box.classList.toggle('has-token', tokened);
       syncPill();
-      box.classList.toggle('is-open', on || ((!!input.value || tokened)));
+      box.classList.toggle('is-open', on || !!input.value || tokened);
       // Another script may have hidden it; whether it shows is the bar's to say.
       clear.hidden = false;
     }
