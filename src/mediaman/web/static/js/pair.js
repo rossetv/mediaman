@@ -32,6 +32,7 @@
   var tv = null;
   var others = [];
   var touched = false;
+  var fromQr = false;
 
   // Refused for a password the person must change first: the answer names that page.
   function sentAway(err) {
@@ -65,9 +66,10 @@
 
   // `asked` is a code from a QR code, which waits for the person's yes.
   function show(asked) {
+    fromQr = Boolean(asked);
     code.value = asked || '';
-    code.readOnly = Boolean(asked);
-    ask.hidden = agree.hidden = !asked;
+    code.readOnly = fromQr;
+    ask.hidden = agree.hidden = !fromQr;
     steps.hidden = Boolean(asked);
     boxes.classList.remove('is-bad');
     say(why, hint);
@@ -84,7 +86,7 @@
   function setBusy(on) {
     busy = on;
     agree.setAttribute('aria-disabled', String(on));
-    code.readOnly = on || !agree.hidden;
+    code.readOnly = on || fromQr;
     if (on) say(why, 'Pairing…');
     paint();
   }
@@ -92,7 +94,6 @@
   function pair() {
     if (busy) return;
     var typed = code.value;
-    var fromQr = !agree.hidden;
     setBusy(true);
     MM.api.post('/api/tvs/pair', { code: typed }).then(function (data) {
       setBusy(false);
@@ -104,8 +105,10 @@
       if (kind === 'wrong_code' || kind === 'too_many_tries' || kind === 'too_many_tvs') {
         refuse(WHY[kind]);
       } else {
-        // The code may still be good: one press sends it again.
+        // The code may still be good: one press sends it again. A phone's number pad has no Go key,
+        // so the button stays for a typed code too.
         show(fromQr ? typed : '');
+        agree.hidden = false;
         code.value = typed;
         paint();
         say(why, MM.api.messageOf(err, LATER), true, true);

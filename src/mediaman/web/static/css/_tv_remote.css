@@ -87,7 +87,7 @@ html.has-tv-remote { overflow: hidden; }
 /* A state as a dot: steady while it plays, breathing while it waits, red where it is lost. */
 .tv-dot { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--success); box-shadow: 0 0 0 3px rgb(48 209 88 / .18); }
 .tv-dot.is-paused { background: var(--g-t3); box-shadow: none; }
-.tv-dot.is-warn { background: var(--warning); box-shadow: var(--glow-warning); animation: tv-breathe 1.4s ease-in-out infinite; }
+.tv-dot.is-warn { background: var(--g-warning-text); box-shadow: 0 0 8px color-mix(in srgb, var(--g-warning-text) 60%, transparent); animation: tv-breathe 1.4s ease-in-out infinite; }
 .tv-dot.is-bad { background: var(--danger); box-shadow: 0 0 0 3px rgb(255 69 58 / .2); }
 @keyframes tv-breathe { 50% { opacity: .35; } }
 
