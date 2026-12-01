@@ -126,7 +126,7 @@
     var posterUrl = safePath(item.poster_url);
     if (posterUrl) {
       var img = el('img');
-      img.src = core.cardPicture(posterUrl);
+      core.cardPoster(img, posterUrl);
       img.alt = '';
       img.loading = 'lazy';
       img.decoding = 'async';
@@ -212,7 +212,7 @@
     var posterUrl = safePath(item.poster_url);
     if (posterUrl) {
       var img = el('img');
-      img.src = core.cardPicture(posterUrl);
+      core.cardPoster(img, posterUrl);
       img.alt = '';
       img.loading = 'lazy';
       img.decoding = 'async';
@@ -330,8 +330,9 @@
      each key that stays; one redrawn with *keepFocus* keeps the focus it had. What stays glides from where it is on the screen this
      instant, even mid-flight; what is new rises; what is gone fades. A change of
      *sig* redraws a node where it stands. *first* changes the page around them,
-     once it is known where they are. *step* is how far apart, in ms, the new ones rise. */
-  function glide(root, list, first, step) {
+     once it is known where they are. *step* is how far apart, in ms, the new ones rise. With
+     *still*, what stays is drawn where it now stands and what is gone goes at once. */
+  function glide(root, list, first, step, still) {
     var g = glides.get(root);
     if (!g) {
       g = { nodes: new Map(), ghosts: el('div', 'results-ghosts') };
@@ -350,7 +351,7 @@
 
     if (go) {
       g.nodes.forEach(function (held) {
-        held.rect = held.node.getBoundingClientRect();
+        held.rect = still ? null : held.node.getBoundingClientRect();
         held.opacity = held.rising && held.rising.playState === 'running'
           ? parseFloat(getComputedStyle(held.node).opacity) : 1;
       });
@@ -361,7 +362,7 @@
       if (keep.has(key)) return;
       g.nodes.delete(key);
       held.node.remove();
-      if (go && near(held.rect)) {
+      if (held.rect && go && near(held.rect)) {
         g.ghosts.appendChild(ghost(held.node, held.rect, around));
         fadeAway(held.node, held.opacity * 0.9, 130, true);
       }
@@ -1824,7 +1825,8 @@
 
     /* The suggestions for *q*, and *rows* in the grid, which moves with them.
        Their column goes only once it is known to stay empty. */
-    function draw(q, c, rows, settled) {
+    /* *still*: what is there does not glide to its new place. */
+    function draw(q, c, rows, settled, still) {
       live.rows = rows;
       offerAsk(q);
       rows = withDownloads(q, rows);
@@ -1840,7 +1842,7 @@
         // While the person types they are not read out.
         if (c && !settled && !status.textContent) status.textContent = suggestionCount();
         pick(at ? stops().filter(function (n) { return n.id === at; })[0] || null : null);
-      });
+      }, undefined, still);
       foldHeads();
     }
 
@@ -2229,8 +2231,11 @@
         rows.push(plain('hint', function () { return hint(data); }));
       }
       live.grid.removeAttribute('aria-busy');
+      // On a page the address opened, the library's first answer is the first the person sees of
+      // the results: it lands in place, not with what was under its skeleton sliding up.
+      var first = c.opened && !live.drawn;
       live.drawn = lib.state !== 'loading';
-      draw(c.q, c, rows, settled);
+      draw(c.q, c, rows, settled, first && live.drawn);
       afterLib(c);
       refocus(c, 'lib', lib);
       refocus(c, 'tmdb', tmdb);
