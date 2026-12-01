@@ -490,7 +490,7 @@ class TestNotices:
             i["media_item_id"]: i["countdown"] for i in get("/api/dashboard/scheduled")["items"]
         }
 
-        assert items["21"] == "Due, but Sonarr didn’t list one series’ files"
+        assert items["21"] == "Due, but TV deletions are paused"
         assert "Sonarr" not in items["20"]
 
     @pytest.mark.parametrize("state", ["not json", '{"Radarr": 1}', '["Plex", 3]'])

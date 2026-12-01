@@ -99,7 +99,7 @@ def _due_label(
     if held_by == "Sonarr":
         return "Held: Sonarr didn’t list its files"
     if unplaced:
-        return "Due, but Sonarr didn’t list one series’ files"
+        return "Due, but TV deletions are paused"
     if waiting_folder:
         return "Due, but a folder was missing"
     return ("Leaving any day" if leaving else "Due") + ", the next scan will try"
