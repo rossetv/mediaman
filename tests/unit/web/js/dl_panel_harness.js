@@ -48,6 +48,9 @@ function page({ answers = {}, strip = null, abandon = false } = {}) {
     static now() { return NOW; }
   }
   const ctx = vm.createContext({ window: win, document: doc, Date: Clocked, JSON, Promise });
+  const icon = win.MM.dom.icon;
+  vm.runInContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), ctx);
+  win.MM.dom.icon = icon;
   vm.runInContext(fs.readFileSync(path.join(JS, 'dl-panel.js'), 'utf8'), ctx);
   const list = doc.getElementById('list');
   const text = (n, sel) => { const x = n.querySelector(sel); return x ? x.textContent : null; };

@@ -24,7 +24,7 @@ from mediaman.web.repository import seen_titles
 from mediaman.web.repository.ratings import RatedTitle, find_user_id
 from mediaman.web.repository.search import upsert_ratings_cache
 from mediaman.web.repository.watch_progress import NEVER_PLAYED, save_progress
-from mediaman.web.routes.watch import catalog_api, title_preview_api
+from mediaman.web.routes.watch import catalog_api, pages, title_preview_api
 from tests.helpers.factories import (
     insert_admin_user,
     insert_media_item,
@@ -121,7 +121,7 @@ def plex(monkeypatch):
     fake = CountingPlex()
     fake.add_movie("100", "The Glasshouse")
     fake.add_show("500", "Glass Coast", {1: ("501", ["511", "512"])})
-    monkeypatch.setattr(title_preview_api, "PlexWatch", lambda *_a, **_k: fake)
+    monkeypatch.setattr(pages, "PlexWatch", lambda *_a, **_k: fake)
     return fake
 
 
@@ -647,7 +647,7 @@ def test_the_wait_for_tmdb_and_plex_is_short_and_not_repeated(
     insert_settings(library, tmdb_read_token="token")
     monkeypatch.setattr("time.sleep", lambda s: pytest.fail("waited to try again"))
     opened = []
-    monkeypatch.setattr(title_preview_api, "SafeHTTPClient", lambda **kwargs: opened.append(kwargs))
+    monkeypatch.setattr(pages, "SafeHTTPClient", lambda **kwargs: opened.append(kwargs))
     fake_http.default(fake_response(status=503))
 
     _preview(viewer, "movie-100")

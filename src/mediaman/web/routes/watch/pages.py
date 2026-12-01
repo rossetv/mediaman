@@ -24,12 +24,14 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
 
+from mediaman.core.scrub_filter import register_secret
 from mediaman.core.time import now_utc, parse_iso_strict_utc
 from mediaman.core.title_path import title_path
 from mediaman.services import watch_catalog as catalog
 from mediaman.services.arr import build as arr_build
 from mediaman.services.downloads import strip
 from mediaman.services.infra import (
+    SafeHTTPClient,
     SafeHTTPError,
     allowed_outbound_hosts,
     get_bool_setting,
@@ -158,14 +160,29 @@ _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 _QUERY_MAX = 200
 
 
-def open_plex(request: Request, conn: sqlite3.Connection) -> PlexWatch:
-    """A PlexWatch for the configured server; raises PlexNotConfigured when it is not set up."""
-    secret_key = request.app.state.config.secret_key
-    return PlexWatch(
-        get_string_setting(conn, "plex_url"),
-        get_string_setting(conn, "plex_token", secret_key=secret_key),
-        allowed_hosts=allowed_outbound_hosts(conn),
-    )
+def read_plex_credentials(conn: sqlite3.Connection, secret_key: str) -> tuple[str, str] | None:
+    """Return the stored ``(plex_url, plex_token)``, or None when either is missing. The token
+    is kept out of the logs from here on."""
+    url = get_string_setting(conn, "plex_url")
+    token = get_string_setting(conn, "plex_token", secret_key=secret_key)
+    if not url or not token:
+        return None
+    register_secret(token)
+    return url, token
+
+
+def open_plex(
+    request: Request, conn: sqlite3.Connection, *, timeout: tuple[float, float] | None = None
+) -> PlexWatch:
+    """A PlexWatch for the configured server, waiting *timeout* where given rather than its own;
+    raises PlexNotConfigured when it is not set up."""
+    creds = read_plex_credentials(conn, request.app.state.config.secret_key)
+    if creds is None:
+        raise PlexNotConfigured("Plex is not set up")
+    hosts = allowed_outbound_hosts(conn)
+    if timeout is None:
+        return PlexWatch(*creds, allowed_hosts=hosts)
+    return PlexWatch(*creds, http=SafeHTTPClient(default_timeout=timeout, allowed_hosts=hosts))
 
 
 def plex_error_code(exc: PlexError) -> str:

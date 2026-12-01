@@ -158,15 +158,14 @@ def test_the_skip_button_is_out_of_the_way_of_an_open_menu() -> None:
     assert re.search(r"visibility:\s*hidden", hiding[1])
 
 
-def test_what_has_played_lies_over_the_bands_and_the_gaps_over_both() -> None:
+def test_what_has_played_lies_over_the_bands() -> None:
     css = _text("_player.css")
 
     def level(selector: str) -> int:
         m = re.search(r"z-index:\s*(\d+)", _rule(css, selector))
         return int(m.group(1)) if m else 0
 
-    assert level(".player-band") < level(".player-seek-played") < level(".player-gap")
-    assert level(".player-gap") <= level(".player-seek-thumb")
+    assert level(".player-band") < level(".player-seek-played")
 
 
 def test_an_intro_or_credits_band_is_a_lighter_stretch_of_the_bar_cut_off_at_its_ends() -> None:

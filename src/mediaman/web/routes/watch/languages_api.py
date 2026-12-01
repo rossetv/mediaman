@@ -43,7 +43,8 @@ from mediaman.web.repository import language_copies, track_choices
 from mediaman.web.repository.language_copies import Asked
 from mediaman.web.responses import rate_limited, respond_err, respond_ok
 from mediaman.web.routes.search.download import _check_rate_limits
-from mediaman.web.routes.watch.stream_api import _open_plex, plex_failure
+from mediaman.web.routes.watch.pages import open_plex
+from mediaman.web.routes.watch.stream_api import ITEM_TIMEOUT, plex_failure
 from mediaman.web.routes.watch.tracks_api import _title, _valid_key
 
 logger = logging.getLogger(__name__)
@@ -127,7 +128,7 @@ def _parts(
 ) -> dict[str, str]:
     """The file in Plex of the item, or of each episode of its season, now."""
     if scope == "season" and item.parent_rating_key:
-        return _open_plex(request, conn).episode_parts(item.parent_rating_key)
+        return open_plex(request, conn, timeout=ITEM_TIMEOUT).episode_parts(item.parent_rating_key)
     part = item.media.part_id if item.media else None
     return {item.rating_key: part} if part else {}
 
@@ -443,7 +444,9 @@ def search_subtitles(
     if isinstance(title, Response):
         return title
     try:
-        found = _open_plex(request, conn).search_subtitles(rating_key, language)
+        found = open_plex(request, conn, timeout=ITEM_TIMEOUT).search_subtitles(
+            rating_key, language
+        )
     except PlexError as exc:
         return plex_failure(exc)
     _keep_found((username, rating_key, "subtitle", language, ""), found)

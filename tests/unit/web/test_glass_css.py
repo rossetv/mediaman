@@ -1080,7 +1080,9 @@ def test_no_view_s_fade_is_forced_over_the_step_s_own() -> None:
 
 
 def _on_tint_over_white_glass(tint: str) -> tuple[float, ...]:
-    return _on(_resolve(tint), _glass_over(WHITE, float(token("--g-a")), filtered=True))
+    *channels, alpha = _colour(tint, {})
+    under = _glass_over(WHITE, float(token("--g-a")), filtered=True)
+    return tuple(alpha * c + (1 - alpha) * u for c, u in zip(channels, under, strict=True))
 
 
 @pytest.mark.parametrize(

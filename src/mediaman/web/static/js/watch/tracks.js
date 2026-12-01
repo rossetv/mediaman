@@ -139,12 +139,7 @@
     list.classList.toggle('has-more-below', list.scrollTop + list.clientHeight < list.scrollHeight - 1);
   }
 
-  function span(className, text) {
-    var s = document.createElement('span');
-    if (className) s.className = className;
-    if (text) s.textContent = text;
-    return s;
-  }
+  function span(className, text) { return MM.dom.el('span', className, text); }
 
   function create(opts) {
     var state = null;
