@@ -239,7 +239,7 @@ const scenarios = {
     const still = p.cards();
     await p.step(1500);
     const link = p.doc.querySelector('[data-row-id="recent"]').querySelector('a');
-    return { at, still, cards: p.cards(), recent: p.recent(), ref: link.getAttribute('data-title-ref'), heading: p.heading() };
+    return { at, still, cards: p.cards(), recent: p.recent(), ref: link.getAttribute('data-title-ref'), heading: p.heading(), picture: link.querySelector('img').getAttribute('src') };
   },
   // The server tells of a finished one for a day; the row keeps its card for a minute.
   async dayLong() {

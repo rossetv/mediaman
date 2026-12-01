@@ -39,6 +39,14 @@
       value.charAt(1) !== '/' && value.charAt(1) !== '\\' && !/[\t\n\r]/.test(value) ? value : '';
   }
 
+  /* A library poster at *width*, not the full 600; TMDB's, and one already sized, are left alone. */
+  function posterAt(url, width) {
+    return url.indexOf('/api/poster/') === 0 && url.indexOf('?') < 0 ? url + '?w=' + width : url;
+  }
+
+  /* A poster at the width a card draws it: 160 CSS pixels on a 3x phone. */
+  function cardPicture(url) { return posterAt(url, 480); }
+
   function toast(message, opts) {
     if (window.UIFeedback) window.UIFeedback.toast(message, opts);
   }
@@ -693,6 +701,8 @@
     plural: plural,
     copy: copy,
     safePath: safePath,
+    posterAt: posterAt,
+    cardPicture: cardPicture,
     toast: toast,
     reduceMotion: reduceMotion,
     coarsePointer: coarsePointer,

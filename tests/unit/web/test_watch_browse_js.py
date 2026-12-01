@@ -518,7 +518,7 @@ def test_posters_far_off_the_screen_are_unloaded_and_come_back() -> None:
 
 def test_a_library_poster_in_a_row_is_asked_for_at_card_size() -> None:
     assert _run("cardPosters") == [
-        "/api/poster/1?w=360",
+        "/api/poster/1?w=480",
         "/api/poster/2?w=200",
         "/api/watch/img/tmdb/w342/a.jpg",
     ]

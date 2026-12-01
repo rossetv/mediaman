@@ -1090,7 +1090,7 @@ def test_a_season_or_episode_card_stands_in_with_the_tv_glyph_and_a_film_with_th
 @pytest.mark.parametrize(
     ("poster", "src"),
     [
-        ("/api/poster/1", "/api/poster/1?w=360"),
+        ("/api/poster/1", "/api/poster/1?w=480"),
         ("/api/poster/1?w=200", "/api/poster/1?w=200"),
         ("/api/watch/img/tmdb/w342/a.jpg", "/api/watch/img/tmdb/w342/a.jpg"),
     ],
