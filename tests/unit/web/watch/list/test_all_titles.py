@@ -321,3 +321,28 @@ def test_a_card_is_given_the_keep_it_shows_though_another_is_made_as_it_is_read(
 
     assert card["admin"]["kept"] is True
     assert card["admin"]["keep"]["action"] == "snoozed"
+
+
+def test_the_all_titles_page_reads_what_a_person_has_seen_once(
+    titled, viewer, monkeypatch, app_factory, conn, templates_stub
+):
+    monkeypatch.setattr(pages, "plex_is_configured", lambda _conn: True)
+    app = app_factory(pages.router, conn=conn, state_extras={"templates": templates_stub})
+    client = TestClient(app)
+    client.cookies.set("session_token", create_session(conn, "ivo"))
+    reads = {"shows": 0, "films": 0}
+    real_shows, real_films = pages.lib.show_seen, pages.seen_titles.seen_films
+
+    def shows(*args):
+        reads["shows"] += 1
+        return real_shows(*args)
+
+    def films(*args):
+        reads["films"] += 1
+        return real_films(*args)
+
+    monkeypatch.setattr(pages.lib, "show_seen", shows)
+    monkeypatch.setattr(pages.seen_titles, "seen_films", films)
+
+    assert client.get("/?all=library").status_code == 200
+    assert reads == {"shows": 1, "films": 1}
