@@ -458,7 +458,8 @@ def hold_posters(
         kind, tmdb_id = tmdb_kind(item), tmdb_id_of(item)
         if item.get("poster_path") or kind is None or tmdb_id is None:
             continue
-        if held_details(kind, tmdb_id) is None:
+        # A title TMDB dropped or marks adult is held too: no lookup would change its card.
+        if _held_answer(kind, tmdb_id) is None:
             wanted.append((kind, tmdb_id))
         if len(wanted) == limit:
             break
