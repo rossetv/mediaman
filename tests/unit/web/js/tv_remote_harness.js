@@ -900,7 +900,7 @@ const scenarios = {
     await p.pass(300);
     return { open: p.isOpen(), bar: p.bar().shown, toasts: p.toasts };
   },
-  // The real sheet opened from a button low on a phone held sideways (874 by 402), as tall as it is.
+  // The real sheet dropped from the remote's pill on a phone held sideways (874 by 402), as tall as it is.
   async sheetHeight() {
     const out = {};
     for (const tall of [360, 200]) {
@@ -914,11 +914,11 @@ const scenarios = {
       };
       await p.open();
       const btn = p.$('#tv-remote [data-play-on]');
-      btn.getBoundingClientRect = () => ({ left: 740, right: 788, top: 340, bottom: 384 });
+      btn.getBoundingClientRect = () => ({ left: 80, right: 360, top: 8, bottom: 52, width: 280 });
       btn.getClientRects = () => [1];
       await p.press('#tv-remote [data-play-on]');
       const s = p.$('.play-on').style;
-      out[tall] = { full: p.$('.play-on').classList.contains('is-full'), bottom: s.bottom || '', maxHeight: s.maxHeight || '' };
+      out[tall] = { full: p.$('.play-on').classList.contains('is-full'), top: s.top || '', maxHeight: s.maxHeight || '' };
     }
     return out;
   },
@@ -1757,7 +1757,8 @@ const scenarios = {
       return {
         rows: [...sheet.querySelectorAll('.play-on__row')].map((b) => [b.getAttribute('data-key'), b.querySelector('b').textContent, (b.querySelector('small') || { textContent: '' }).textContent]),
         foot: foot && foot.textContent,
-        at: { left: sheet.style.left, top: sheet.style.top, bottom: sheet.style.bottom, maxHeight: sheet.style.maxHeight },
+        at: { left: sheet.style.left, top: sheet.style.top, bottom: sheet.style.bottom, maxHeight: sheet.style.maxHeight, width: sheet.style.width || '' },
+        drops: sheet.classList.contains('play-on--drop'),
       };
     };
     await p.press('#tv-remote [data-play-on]');
@@ -2927,6 +2928,21 @@ scenarios.qualities = async () => ({
   // The server converted it and says why this TV cannot show the picture as it is.
   cannotShow: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: 'best', copied: null, original_why: 'dolby_vision' }) })] }),
 });
+
+/* Play on from the remote's pill: Escape closes it and gives the focus back to the pill. */
+scenarios.playOnEscape = async () => {
+  const p = await page({ sheet: true });
+  Object.assign(p.win, { innerWidth: 1440, innerHeight: 900 });
+  await p.open();
+  const pill = p.$('#tv-remote [data-play-on]');
+  pill.getBoundingClientRect = () => ({ left: 560, right: 880, top: 60, bottom: 104, width: 320 });
+  pill.getClientRects = () => [1];
+  await p.press('#tv-remote [data-play-on]');
+  const sheet = p.$('.play-on');
+  sheet.listeners.keydown.forEach((fn) => fn({ key: 'Escape', target: sheet, preventDefault() {}, stopPropagation() {} }));
+  await p.pass(400);
+  return { open: sheet.open, focus: p.doc.activeElement === pill, expanded: pill.getAttribute('aria-expanded') };
+};
 
 /* The address each picture on the remote is asked at: the playing episode's and the next one's. */
 scenarios.pictures = async () => {
