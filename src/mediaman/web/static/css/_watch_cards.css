@@ -250,9 +250,9 @@ html.is-grid-moving .card-tool { pointer-events: none; }
   padding-inline: inherit;
   border-radius: var(--r-sm);
   /* Solid, as the thumbs' tips: a surface token turns into a white veil over glass. */
-  background: #2c2c30;
+  background: var(--g-tip);
   box-shadow: 0 0 0 1px rgb(255 255 255 / .12), var(--shadow-card);
-  color: #fff;
+  color: var(--t1);
   font-weight: 500;
   line-height: 1.35;
   text-align: center;

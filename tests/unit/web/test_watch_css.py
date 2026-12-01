@@ -72,7 +72,10 @@ def test_the_eye_of_what_is_watched_is_another_one(seen: str) -> None:
 
 
 def test_a_watched_toggle_is_pressed_in_the_tone_of_the_page_s_other_toggles() -> None:
-    ring, button = _of('.watch-mark[aria-pressed="true"]::before'), _of('.watch-mark-btn[aria-pressed="true"]')
+    ring, button = (
+        _of('.watch-mark[aria-pressed="true"]::before'),
+        _of('.watch-mark-btn[aria-pressed="true"]'),
+    )
     for paint in ("background", "border-color"):
         drawn = [re.search(rf"(?<![-\w]){paint}: ([^;]+);", rule) for rule in (ring, button)]
         assert all(drawn) and drawn[0][1] == drawn[1][1], paint
@@ -327,10 +330,11 @@ def test_a_level_s_name_is_painted_as_the_thumbs_tips_and_reads_on_its_fill() ->
     name, tip = _of(".rate__name > span", sheet=CARDS), _of(".rate__tip", sheet=RATINGS)
     paint = r"(?<![-\w])(background|box-shadow|color): ([^;]+);"
     assert dict(re.findall(paint, name)) == dict(re.findall(paint, tip))
-    fill = re.search(r"background: #([0-9a-f]{6});", tip)
-    words = re.search(r"(?<![-\w])color: #([0-9a-f]{3}|[0-9a-f]{6});", tip)
+    fill = re.search(r"background: var\((--[\w-]+)\);", tip)
+    words = re.search(r"(?<![-\w])color: var\((--[\w-]+)\);", tip)
     assert fill and words, tip
-    hexes = ["#" + (h if len(h) == 6 else "".join(c * 2 for c in h)) for h in (fill[1], words[1])]
+    hexes = [token(fill[1]), token(words[1])]
+    hexes = ["#" + "".join(c * 2 for c in h[1:]) if len(h) == 4 else h for h in hexes]
     light, dark = sorted(map(_luminance, hexes), reverse=True)
     assert (light + 0.05) / (dark + 0.05) >= 4.5
 
