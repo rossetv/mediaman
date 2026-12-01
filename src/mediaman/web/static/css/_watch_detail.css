@@ -34,8 +34,9 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   backdrop-filter: var(--g-dim-blur);
   transition: opacity var(--dur) var(--ease-out);
 }
-/* Glass, which fades and moves itself: glass under a fading parent has nothing to blur. What sits
-   on it takes veils for its fills, quiet words and coloured ones lifted, and rings in the lifted blue. */
+/* The glass's tint, solid: Safari draws no blur inside the scrolling overlay, and the page's words
+   would show through. What sits on it takes veils for its fills, quiet words and coloured ones
+   lifted, and rings in the lifted blue. It fades and moves itself. */
 .ttl__sheet {
   --s1: var(--g-s1);
   --s2: var(--g-s2);
@@ -52,9 +53,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   position: relative;
   width: 100%;
   max-width: 980px;
-  background: var(--g-regular);
-  -webkit-backdrop-filter: var(--g-filter);
-  backdrop-filter: var(--g-filter);
+  background: var(--g-opaque);
   border: 1px solid var(--g-edge);
   border-top-color: var(--g-lit);
   border-radius: var(--r-lg);
@@ -383,7 +382,8 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl.is-carried .ttl__head::before { visibility: hidden; } /* at once, which their opacity is not */
 .ttl.is-carried .ttl__body { position: relative; z-index: 2; }
 /* The sheet's glass while the sheet is a window: the preview's below it, and the sheet's above. */
-.cry-plate { position: fixed; z-index: var(--z-modal-backdrop); top: 0; left: 0; border-radius: var(--r-lg); background: var(--g-regular); -webkit-backdrop-filter: var(--g-filter); backdrop-filter: var(--g-filter); contain: layout style; pointer-events: none; }
+/* Its tint goes from the preview's glass to the sheet's solid as it lands. */
+.cry-plate { position: fixed; z-index: var(--z-modal-backdrop); top: 0; left: 0; border-radius: var(--r-lg); background: rgb(var(--g-tint) / calc(var(--g-a) + (1 - var(--g-a)) * var(--cry-at, 0))); -webkit-backdrop-filter: var(--g-filter); backdrop-filter: var(--g-filter); contain: layout style; pointer-events: none; }
 .cry-plate::before,
 .cry-plate::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
 .cry-plate::before { box-shadow: 0 0 0 1px var(--g-edge), var(--shadow-card), 0 0 70px 10px color-mix(in srgb, var(--scrim) 65%, transparent); opacity: calc(1 - var(--cry-at)); }
@@ -418,9 +418,9 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl.is-carried .ttl__meta > span:first-child::before { visibility: hidden; }
 .cry-word { display: inline-block; transform-origin: 0 0; white-space: pre; }
 /* Open: the preview's picture shows through the hero until the page's own comes over it. */
-/* Its glass under the hero alone, so the picture there is not blurred into it. */
+/* Its fill under the hero alone, so the picture there shows. */
 .ttl.is-film .ttl__sheet { isolation: isolate; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
-.ttl.is-film .ttl__sheet::after { content: ""; position: absolute; z-index: -1; inset: calc(var(--ttl-hero) - var(--ttl-foot)) 0 0; -webkit-mask-image: linear-gradient(transparent, #000 var(--ttl-foot)); mask-image: linear-gradient(transparent, #000 var(--ttl-foot)); border-radius: 0 0 calc(var(--r-lg) - 1px) calc(var(--r-lg) - 1px); background: var(--g-regular); -webkit-backdrop-filter: var(--g-filter); backdrop-filter: var(--g-filter); pointer-events: none; }
+.ttl.is-film .ttl__sheet::after { content: ""; position: absolute; z-index: -1; inset: calc(var(--ttl-hero) - var(--ttl-foot)) 0 0; -webkit-mask-image: linear-gradient(transparent, #000 var(--ttl-foot)); mask-image: linear-gradient(transparent, #000 var(--ttl-foot)); border-radius: 0 0 calc(var(--r-lg) - 1px) calc(var(--r-lg) - 1px); background: var(--g-opaque); pointer-events: none; }
 .ttl.is-film .ttl__sheet::before { visibility: hidden; }
 .ttl.is-film .ttl__hero::before { background: none; }
 .ttl.is-film .ttl__hero > .ttl__hero-skel { visibility: hidden; }
@@ -1016,12 +1016,9 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .ttl.is-trailer .ttl__hero { min-height: min(calc(56.25vw + var(--ttl-bar) + var(--ttl-gap)), calc(100vh - 48px)); }
 }
 
-/* Phones, either way up: the sheet fills the screen, solid, since Safari draws no blur inside the
-   scrolling overlay and the page's words would show through the glass. Close and the trailer's
-   frame on it take no blur of their own. The share page's Close has no sheet under it. */
+/* Phones, either way up: Close and the trailer's frame on the sheet take no blur of their own.
+   The share page's Close has no sheet under it. */
 @media (max-width: 699.98px), (max-height: 500px) and (pointer: coarse) {
-  .ttl__sheet,
-  .ttl.is-film .ttl__sheet::after { background: var(--g-opaque); -webkit-backdrop-filter: none; backdrop-filter: none; }
   .ttl .ttl__close,
   .ttl__player { -webkit-backdrop-filter: none; backdrop-filter: none; }
   .ttl__player { background: var(--pl); }
