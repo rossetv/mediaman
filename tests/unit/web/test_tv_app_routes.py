@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.templating import Jinja2Templates
+from starlette.responses import Response
 
 from mediaman.app_factory import _TEMPLATE_DIR
 from mediaman.core.time import now_utc
@@ -687,3 +688,19 @@ def test_requests_from_one_tv_are_limited(tv, home, monkeypatch):
     )
     tv.post("app/request", _DUNE)
     assert _err(tv.post("app/request", {**_DUNE, "tmdb_id": 2})) == (429, "rate_limited")
+
+
+def test_a_poster_standing_in_for_its_width_is_not_kept_by_the_tv_for_a_day(
+    tv, home, library, monkeypatch
+):
+    def stand_in(request, rating_key, username, w):
+        return Response(
+            b"wide", media_type="image/jpeg", headers={"Cache-Control": "private, no-cache"}
+        )
+
+    monkeypatch.setattr(tv_routes, "api_watch_thumb", stand_in)
+    address = tv_viewer.img_url(_Request(tv.client.app), _held(tv), "plex", "101") + "&w=300"
+
+    resp = tv.client.get(address)
+
+    assert (resp.status_code, resp.headers["Cache-Control"]) == (200, "private, no-cache")
