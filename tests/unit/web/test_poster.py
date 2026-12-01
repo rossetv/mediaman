@@ -1133,6 +1133,21 @@ class TestOversizedPlexPoster:
         assert r.status_code == 404
         assert "too large" in caplog.text
 
+    def test_a_plex_404_is_logged_once_at_info_without_the_body(self, tmp_path, caplog):
+        from unittest.mock import MagicMock
+
+        stub = MagicMock()
+        stub.get.side_effect = lambda url, **kw: (_ for _ in ()).throw(
+            SafeHTTPError(404, "<html><title>Not Found</title></html>", url)
+        )
+        with caplog.at_level("INFO", logger="mediaman.web.routes.poster.fetch"):
+            self._fetch(self._app(tmp_path), stub)
+
+        lines = [r for r in caplog.records if "Plex thumb" in r.getMessage()]
+        assert len(lines) == 1
+        assert lines[0].levelname == "INFO"
+        assert "<html>" not in caplog.text
+
     def test_a_failing_poster_is_not_refetched_until_the_pause_ends(self, tmp_path):
         from unittest.mock import patch
 

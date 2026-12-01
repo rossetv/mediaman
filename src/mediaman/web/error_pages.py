@@ -8,6 +8,7 @@ crash. The page names no path, exception or setting.
 from __future__ import annotations
 
 import json
+import logging
 from typing import cast
 
 from fastapi import FastAPI, Request
@@ -21,6 +22,8 @@ from starlette.types import ASGIApp
 
 from mediaman.web.middleware.security_headers import SecurityHeadersMiddleware
 from mediaman.web.responses import respond_failure
+
+logger = logging.getLogger(__name__)
 
 _MESSAGES = {
     403: ("Request blocked", "That request did not come from this site, so it was refused."),
@@ -62,6 +65,11 @@ async def _validation_error(request: Request, exc: Exception) -> Response:
     """The framework's 422, without the value that was sent: it may be a password."""
     assert isinstance(exc, RequestValidationError)
     errors = [{k: v for k, v in error.items() if k != "input"} for error in exc.errors()]
+    logger.info(
+        "422 on %s: %s",
+        request.url.path,
+        ", ".join(".".join(str(part) for part in error["loc"]) for error in errors),
+    )
     # Escaped to ASCII, since the names of the fields are the caller's own text.
     body = json.dumps({"detail": jsonable_encoder(errors)})
     return Response(body, status_code=422, media_type="application/json")

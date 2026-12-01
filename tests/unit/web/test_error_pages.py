@@ -82,6 +82,15 @@ def test_a_refused_body_names_the_field_and_not_what_was_sent(client):
     assert "hunter2" not in resp.text
 
 
+def test_a_refused_body_logs_the_route_and_field_but_not_the_value(client, caplog):
+    with caplog.at_level("INFO"):
+        client.post("/api/secret", json={"word": ["hunter2"]})
+
+    assert "/api/secret" in caplog.text
+    assert "word" in caplog.text
+    assert "hunter2" not in caplog.text
+
+
 def test_text_sent_with_no_utf8_form_is_a_bad_request(client):
     resp = client.post(
         "/api/stored",
