@@ -289,9 +289,16 @@
   phone.addEventListener('change', function () { close(true); });
 
   // Once the page has moved under the bar, the brand takes an island of its own.
+  // Until the person moves the page it stands where the browser put it back, on a reload or a
+  // return: the bar is as it was there at once, with no fade.
   var bar = document.querySelector('.nav-glass');
   function scrolled() { bar.classList.toggle('is-scrolled', window.scrollY > 4); }
+  function moved() { bar.classList.remove('is-still'); }
   if (bar) {
+    bar.classList.add('is-still');
+    ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(function (type) {
+      window.addEventListener(type, moved, { capture: true, passive: true });
+    });
     window.addEventListener('scroll', scrolled, { passive: true });
     scrolled();
   }

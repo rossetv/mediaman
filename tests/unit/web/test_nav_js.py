@@ -612,3 +612,15 @@ def test_the_chip_s_ring_is_the_share_of_what_still_downloads_and_empty_without_
     assert out["downAndStuck"]["fill"] == "40"
     for nothing_downloads in ("importing", "importingTwo", "inAndQueued", "inAndStuck", "stuck"):
         assert out[nothing_downloads]["fill"] == "0", nothing_downloads
+
+
+def test_a_page_put_back_scrolled_has_its_glass_at_once_and_fades_it_only_once_moved() -> None:
+    out = _run("restoredScroll")
+    # Where the browser put the page back, the glass is there with no fade, either way.
+    assert out["loaded"] == ["is-scrolled", "is-still"]
+    assert out["putBack"] == ["is-still"]
+    # From the person's own first move on, it fades in and out.
+    assert out["moved"] == ["is-scrolled"]
+    assert out["toTop"] == []
+    assert out["down"] == ["is-scrolled"]
+

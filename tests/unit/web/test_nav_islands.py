@@ -269,3 +269,10 @@ def test_on_a_phone_the_downloads_sheet_is_solid_over_a_plain_dim() -> None:
     assert panel["background"] == "var(--g-opaque)"
     assert panel["backdrop-filter"] == panel["-webkit-backdrop-filter"] == "none"
     assert style(".dl-pop[open]", "_nav.css", PHONE)["background-color"] == "var(--g-dim)"
+
+
+def test_a_page_put_back_scrolled_takes_the_bar_s_glass_with_no_fade() -> None:
+    css = _css(NAV)
+    # Until the person moves the page (nav.js), neither the bar's glass nor the brand's shadow fades.
+    assert "transition: none" in _of(".nav-glass.is-still::before", _inside(css, PHONE))
+    assert "transition: none" in _of(".nav-glass.is-still .brand::before", _outside(css))

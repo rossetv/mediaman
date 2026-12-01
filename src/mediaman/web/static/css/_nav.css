@@ -91,6 +91,8 @@
   transition: box-shadow var(--dur-slow) var(--ease-out);
 }
 .nav-glass:not(.is-scrolled) .brand::before { box-shadow: var(--g-inset); }
+/* Where the browser put the page back, until the person moves it (nav.js): no fade in or out. */
+.nav-glass.is-still .brand::before { transition: none; }
 /* The name's blue is lifted on its glass: the brand's own blue is under 3:1 there over a white page. */
 .nav-glass .brand .wm-man { stroke: var(--g-accent-text); }
 /* Inside the island, on its glass, as the profile button's is: outside it the ring lies on the page. */
@@ -878,6 +880,7 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
     transition: opacity var(--dur) var(--ease-out);
   }
   .nav-glass.is-scrolled::before { opacity: 1; }
+  .nav-glass.is-still::before { transition: none; }
   /* Its field does not grow here, so its fill alone moves. */
   .nav-glass.wbar .watch-search::before { transition: background-color var(--dur-slow) var(--ease-out); }
   .nav-glass .brand { font-size: 20px; }
