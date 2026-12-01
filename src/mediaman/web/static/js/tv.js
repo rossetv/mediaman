@@ -24,6 +24,9 @@
   var OVERLAY_MS = 4000;
   var STALL_MS = 1500;
   var SEEK_WAIT_MS = 600;    // a seek within what the browser holds is over long before
+  var LAND_QUIET_MS = 6000;  // a skip's jump dips to black this long before a wait is put in words
+  var DIP_MS = 400;          // as long as tv.css's fade back from black
+  var WARM_WAIT_MS = 20000;  // a read ahead of a skip is given up after this long
   var NET_GRACE_MS = 1500;   // a falter as a film starts or goes on is not yet worth a word
   var PUT_AGAIN_MS = 1500;
   var GIVE_UP_MS = 4000;
@@ -776,6 +779,7 @@
       starvedAgain = false;
       waitWhy = '';
       skipped = {};
+      warmed = {};
       upCard = null;
       goingBack = null;
       loudSaid = false;
@@ -1268,6 +1272,7 @@
   }
 
   function unload() {
+    if (landing) landed();
     loaded = null;
     ready = there = blocked = stalled = broken = reloadDue = false;
     overAt = null;
@@ -1432,14 +1437,17 @@
   var tipping = false, tipTimer = null, run = 0, tipHalf = TIP_HALF;
   function seekAsked(to, stepped) {
     var from = position() || 0;
-    var list = (play && play.markers) || [], last = null;
+    var list = (play && play.markers) || [], last = null, past = false;
     for (var i = 0; i < list.length; i++) {
       if (to >= list[i].start_s && to < list[i].end_s) {
         skipped[list[i].start_s] = true;
         if (endsIt(list[i])) last = list[i];
       }
+      // The phone's Skip: from inside a marker to its end.
+      if (from >= list[i].start_s && from < list[i].end_s && Math.abs(to - list[i].end_s) < 1) past = true;
     }
     seek(to);
+    if (past) dip();
     if (last && hasNext() && wanted && !upCard) {
       if (entered) leaveMark();
       upCard = { play: play.play_id, until: 0, sought: last };
@@ -1637,6 +1645,8 @@
       // As a film plays on, which a seek's jump is not; a browser may not say that it plays.
       var moving = wanted && !video.paused && !video.seeking && time > lastTime && time - lastTime < 2;
       if (moving) { triesAnew(); jumped = false; }
+      // Paused as it lands, it shows where it is.
+      if (landing && (moving || !wanted)) landed();
       else if (time !== lastTime) jumped = true;
       if (!there && (moving || (ready && wanted))) atPlace();
       if (!wanted && at - movedAt > 5000) readyPaused();
@@ -1696,7 +1706,7 @@
     // A seek the browser takes a while over says so at once, over the controls as they are. Only
     // a wait's own page keeps the pill otherwise.
     if (shown !== 'buf') {
-      var seekWait = shown === 'play' && video.seeking && at - putAt >= SEEK_WAIT_MS;
+      var seekWait = shown === 'play' && video.seeking && at - putAt >= SEEK_WAIT_MS && !(landing && at - landing < LAND_QUIET_MS);
       tellPill(document.getElementById('nw'), seekWait ? waitWords() : null, seekWait ? 'nw on' : 'nw');
     }
     skipMarks();
@@ -1723,6 +1733,7 @@
     if (upCard && !wanted) dropCard();
     var sought = upCard && upCard.sought, at = video.currentTime;
     if (sought && there && !video.seeking && (at < sought.start_s || at >= sought.end_s)) dropCard();
+    if (play && loaded && ready && there && !video.seeking) warmMarks();
     if (!play || !play.auto_skip || !loaded || !ready || !there || !wanted || video.seeking || overAt !== null || broken || reloadDue) return;
     var t = video.currentTime, list = play.markers || [];
     var goesOn = !!play.next && play.next.season != null;
@@ -1760,8 +1771,83 @@
     entered = null;
     skipped[m.start_s] = true;
     seek(m.end_s);
+    dip();
     tell();
     note(name === 'intro' ? 'Skipped intro' : 'Skipped credits');
+  }
+
+  /* A skip's jump dips the picture to black, over which its note stands, and fades back as the film
+     plays on there: a stream that must fill again shows no frozen frame, nor a word of the network
+     for LAND_QUIET_MS. A wait for the film's own sake (tv.css's #fr.on) takes the place over. */
+  var landing = 0, dipTimer = null;
+  function dip() {
+    var frame = document.getElementById('fr');
+    if (!frame || frame.className === 'on') return;
+    clearTimeout(dipTimer);
+    // An old still would show through the black.
+    if (frame.getContext) frame.width = frame.width;
+    frame.className = 'dk';
+    landing = now();
+  }
+  function landed() {
+    landing = 0;
+    var frame = document.getElementById('fr');
+    if (!frame || frame.className !== 'dk') return;
+    frame.className = 'up';
+    dipTimer = setTimeout(function () { if (frame.className === 'up') frame.className = ''; }, DIP_MS);
+  }
+
+  /* As the film plays into a marker it may jump past, the stream's segment where that ends is read
+     once, to its answer's start alone: the server then has the stream from there ready for the jump,
+     whether the TV makes it or the phone's Skip does. The picture is the player's own to fetch. */
+  var warmed = {};           // of the play, by where each marker starts
+  function warmMarks() {
+    var t = video.currentTime, list = play.markers || [];
+    for (var i = 0; i < list.length; i++) {
+      var m = list[i];
+      if (t >= m.start_s && t < m.end_s - 1 && !warmed[m.start_s] && !endsIt(m)) warmPast(m);
+    }
+  }
+  function warmPast(m) {
+    warmed[m.start_s] = true;
+    var id = play.play_id, url = play.url;
+    if (!url) return;
+    read(url, function (text) {
+      var name = play && play.play_id === id && segmentAt(text, m.end_s);
+      if (name) read(/^(\/|[a-z]+:)/i.test(name) ? name : url.split('?')[0].replace(/[^\/]*$/, '') + name, null);
+    });
+  }
+  /* The segment of a media playlist that holds second `s`. */
+  function segmentAt(text, s) {
+    var lines = text.split('\n'), at = 0, length = 0;
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].replace(/^\s+|\s+$/g, ''), inf = /^#EXTINF:([\d.]+)/.exec(line);
+      if (inf) length = parseFloat(inf[1]);
+      else if (line && line.charAt(0) !== '#') {
+        if (s < at + length) return line;
+        at += length;
+        length = 0;
+      }
+    }
+    return null;
+  }
+  /* A GET of `url`: `done` is given its text; with no `done`, it ends as the answer starts. */
+  function read(url, done) {
+    var xhr = new XMLHttpRequest(), over = false;
+    var late = setTimeout(function () {
+      if (over) return;
+      over = true;
+      xhr.abort();
+    }, WARM_WAIT_MS);
+    xhr.onreadystatechange = function () {
+      if (over || xhr.readyState < (done ? 4 : 2)) return;
+      over = true;
+      clearTimeout(late);
+      if (!done) xhr.abort();
+      else if (xhr.status === 200) done(xhr.responseText);
+    };
+    xhr.open('GET', url, true);
+    xhr.send();
   }
 
   /* The card counts down as mediaman's does at the end. Where it runs out, the episode ends where
