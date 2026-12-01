@@ -1446,6 +1446,8 @@
       if (from >= list[i].start_s && from < list[i].end_s && Math.abs(to - list[i].end_s) < 1) past = true;
     }
     if (past) dip(to);
+    // Asked in a skip's fade to black, it is the jump the black was waiting for.
+    else if (jumpTimer) jump(to);
     else seek(to);
     if (last && hasNext() && wanted && !upCard) {
       if (entered) leaveMark();
@@ -1776,27 +1778,32 @@
      shows before the black. It holds black, with no frozen frame and no word of a wait, for
      LAND_QUIET_MS, says a longer wait over the black, and fades back as the film plays on there.
      Under reduced motion it cuts. A wait's own still (tv.css's #fr.on) is left as it is. */
-  var landing = 0, jumpTimer = null, dipTimer = null;
+  var landing = 0, jumpTimer = null, dipTimer = null, dipping = null;
   function dip(to) {
-    var frame = document.getElementById('fr'), id = play.play_id;
+    var frame = document.getElementById('fr');
     clearTimeout(jumpTimer);
+    jumpTimer = null;
     if (!frame || frame.className === 'on') { seek(to); return; }
     clearTimeout(dipTimer);
     // An old still would show through the black.
     if (frame.getContext) frame.width = frame.width;
     frame.className = 'fr-dark';
-    var jump = function () {
-      if (!play || play.play_id !== id || loaded !== id) { landed(); return; }
-      seek(to);
-      landing = now();
-      tell();
-    };
-    if (calm()) jump();
-    else jumpTimer = setTimeout(jump, DARK_MS);
+    dipping = play.play_id;
+    if (calm()) jump(to);
+    else jumpTimer = setTimeout(function () { jump(to); }, DARK_MS);
+  }
+  function jump(to) {
+    clearTimeout(jumpTimer);
+    jumpTimer = null;
+    if (!play || play.play_id !== dipping || loaded !== dipping) { landed(); return; }
+    seek(to);
+    landing = now();
+    tell();
   }
   function landed() {
     landing = 0;
     clearTimeout(jumpTimer);
+    jumpTimer = null;
     var frame = document.getElementById('fr');
     if (!frame || frame.className !== 'fr-dark') return;
     frame.className = 'fr-back';

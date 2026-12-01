@@ -428,6 +428,17 @@ const SKIPS = {
     await t.step(1500);
     return { dipped, waited, quiet, late, back, played: pill() };
   },
+  // A seek asked as the picture fades to black ahead of the skip's jump: `how`, 'tv' by the
+  // remote's Left, 'phone' by a seek command to 30 s.
+  async seekInDip(how) {
+    const t = await skipping({}, 0);
+    for (let i = 0; i < 2000 && t.node('fr').className !== 'fr-dark'; i += 1) await t.step(10);
+    const dark = t.node('fr').className;
+    if (how === 'tv') t.key(LEFT);
+    else told(t, [{ id: 1, kind: 'seek', position_s: 30 }]);
+    await t.step(how === 'phone' ? 1500 : 600);
+    return { dark, sets: t.video.sets.slice(-2), errors: t.errors };
+  },
   async intro() {
     const t = await skipping({}, 19000);
     const out = { at: at(t), note: note(t) };

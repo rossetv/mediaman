@@ -297,6 +297,14 @@ def test_a_skip_fades_to_black_before_it_jumps_so_nothing_of_where_it_lands_show
     assert out["waited"] >= 200
 
 
+@pytest.mark.parametrize("how", ["tv", "phone"])
+def test_a_seek_asked_as_the_picture_fades_before_a_skip_lands_where_it_was_asked(how) -> None:
+    out = _tv("seekInDip", how)
+    assert out["dark"] == "fr-dark" and out["errors"] == []
+    # The skip's own jump to the intro's end never follows the person's seek.
+    assert out["sets"][-1] < 60
+
+
 def test_under_reduced_motion_a_skip_cuts_to_black_and_jumps_at_once() -> None:
     out = _tv("landing", "calm")
     assert out["dipped"]["frame"] and out["dipped"]["jumped"] == 1
