@@ -20,6 +20,7 @@
   var EDGE = 1728;            // a row's width inside the 96 px margins
   var BIG_LINE = 120;         // taller than one line of an 84 px name (94 px), short of two (181)
   var BUSY_MS = 8000;         // a play asked for holds its buttons this long, while the player comes
+  var RETRY_MS = 800;         // a Try again shows it is asking at least this long
   var KEEP_DAYS = [7, 30, 90];
   var NO_VIEWER = { viewer_gone: 1, no_viewer: 1 };
   var OFFLINE = 'mediaman is not answering. Check the TV’s connection.';
@@ -257,6 +258,7 @@
   function kickOf(kind) { return kind === 'show' ? 'Show' : 'Film'; }
 
   function open(s) {
+    s.bare = false;
     s.el.textContent = '';
     s.el.appendChild(node('div', 'tvt-art'));
     s.page = new Page(s.el);
@@ -269,35 +271,52 @@
     load(s, false);
   }
 
+  /* Plex asked again; its button is busy until the answer is shown. */
+  function retry(s, btn) {
+    if (s.hold) return;
+    s.hold = Date.now() + RETRY_MS;
+    btn.textContent = 'Trying…';
+    btn.className += ' is-busy';
+    s.note.textContent = 'Asking Plex again…';
+    load(s, false);
+  }
+
   /* `listed` is what the title's own ref answered, where `ref` is the library's title it is in. */
   function load(s, quiet, ref, listed) {
     ref = ref || s.args.ref || '';
     TV.api.get('app/title/' + encodeURIComponent(ref), function (status, got) {
-      if (s.gone) return;
-      var ok = status === 200 && got.ok !== false;
-      var held = ok && typeof got.library_ref === 'string' ? got.library_ref : '';
-      // Found in the library since it was listed: it opens as the library's title, which plays.
-      if (held !== ref && held !== got.ref && HELD.test(held) && !HELD.test(ref)) {
-        load(s, quiet, held, got);
-        return;
-      }
-      if (ok) {
-        s.args.ref = HELD.test(held) && held === got.ref ? held : ref;
-        fill(s, got);
-        return;
-      }
-      // The library's title failing, the title opens as it was listed.
-      if (listed) { fill(s, listed); return; }
-      if (quiet) return;
-      s.page.node.textContent = '';
-      var head = s.page.node.appendChild(node('div', 'tvt-head is-set'));
-      head.appendChild(node('div', 'tvt-kick', s.args.kind ? kickOf(s.args.kind) : '\u00a0'));
-      if (s.args.title) nameOf(head, s.args.title);
-      var why = got && got.error === 'tmdb_not_configured' ? 'This title cannot be looked up: the film database is not set up.'
-        : trouble(status, { gone: 'This title is not here any more.', other: 'This title could not be opened.',
-          down: got && got.error === 'tmdb_request_failed' ? '' : 'mediaman or Plex is not answering. Try again soon.' });
-      failed(head, why, function () { open(s); });
+      var wait = (s.hold || 0) - Date.now();
+      if (wait > 0) setTimeout(TV.safe(function () { loaded(s, quiet, ref, listed, status, got); }), wait);
+      else loaded(s, quiet, ref, listed, status, got);
     });
+  }
+
+  function loaded(s, quiet, ref, listed, status, got) {
+    if (s.gone) return;
+    var ok = status === 200 && got.ok !== false;
+    var held = ok && typeof got.library_ref === 'string' ? got.library_ref : '';
+    // Found in the library since it was listed: it opens as the library's title, which plays.
+    if (held !== ref && held !== got.ref && HELD.test(held) && !HELD.test(ref)) {
+      load(s, quiet, held, got);
+      return;
+    }
+    s.hold = 0;
+    if (ok) {
+      s.args.ref = HELD.test(held) && held === got.ref ? held : ref;
+      fill(s, got);
+      return;
+    }
+    // The library's title failing, the title opens as it was listed.
+    if (listed) { fill(s, listed); return; }
+    if (quiet) return;
+    s.page.node.textContent = '';
+    var head = s.page.node.appendChild(node('div', 'tvt-head is-set'));
+    head.appendChild(node('div', 'tvt-kick', s.args.kind ? kickOf(s.args.kind) : '\u00a0'));
+    if (s.args.title) nameOf(head, s.args.title);
+    var why = got && got.error === 'tmdb_not_configured' ? 'This title cannot be looked up: the film database is not set up.'
+      : trouble(status, { gone: 'This title is not here any more.', other: 'This title could not be opened.',
+        down: got && got.error === 'tmdb_request_failed' ? '' : 'mediaman or Plex is not answering. Try again soon.' });
+    failed(head, why, function () { open(s); });
   }
 
   /* The episode a show's main button plays, or the film; null when nothing can play. */
@@ -352,6 +371,10 @@
     for (var i = 0; i < (d.seasons || []).length; i++) if (d.seasons[i].key) shown.push(d.seasons[i]);
     if (d.kind === 'show' && shown.length) seasons(s, low, shown, d);
     cast(s, low, d.cast || []);
+    // The head rises only where it moves, between the top and the foot; drawn again in place it stays still.
+    var bare = !low.firstChild;
+    s.page.node.className += (bare ? ' is-bare' : '') + (bare !== s.bare ? ' is-rise' : '');
+    s.bare = bare;
     actions(s);
 
     if (refresh && place >= 0) TV.focus.settle(place);
@@ -386,7 +409,7 @@
       button(row, go.label, go.left, function () { play(s, go.key, null); }, 'is-pri');
       if (go.resume) button(row, 'Start over', '', function () { play(s, go.key, 0); });
     } else if (d.in_library && d.plex_error) {
-      button(row, 'Try again', '', function () { s.note.textContent = 'Asking Plex again…'; load(s, false); }, 'is-pri');
+      button(row, 'Try again', '', function () { retry(s, this); }, 'is-pri');
     }
     var picks = pickable(s);
     var flight = !d.in_library && d.download && d.download.state;
@@ -482,9 +505,10 @@
   function play(s, key, from, sure) {
     if (s.playing) return;
     s.playing = true;
+    // Read before asking: a poll can bring the play in before the answer does.
+    var was = starts;
     TV.api.post('play', { rating_key: key, position_s: from, confirm: Boolean(sure) }, function (status, got) {
       if (status === 200) {
-        var was = starts;
         setTimeout(TV.safe(function () {
           s.playing = false;
           if (starts === was && !s.gone && window.MMTV.mode() === 'idle') TV.toast(PLAY_TROUBLE.tv_off);

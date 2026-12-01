@@ -202,10 +202,8 @@ def test_the_pairing_screens_buttons_are_bold_as_the_apps_are() -> None:
     assert style(".b", "tv.css")["font-weight"] == style(".tvx-btn", "tv-app.css")["font-weight"]
 
 
-def test_the_heros_words_are_gone_before_the_rows_come_up_over_them() -> None:
-    words = style(".tvh.is-deep .tvh-txt", "tv-rows.css")["transition-duration"]
-    rows = style(".tvh-rows", "tv-rows.css")["transition"]
-    assert float(words.rstrip("s")) < float(re.search(r"([\d.]+)s", rows)[1]) / 2
-    # With reduced motion the rows come at once, and the words go at once with them.
-    still = style(".tvh.is-deep .tvh-txt", "tv-rows.css", "(prefers-reduced-motion: reduce)")
-    assert still["transition-duration"] == "0s"
+@pytest.mark.parametrize("media", [None, "(prefers-reduced-motion: reduce)"])
+def test_the_heros_words_are_gone_in_the_frame_the_rows_start_up_over_them(media) -> None:
+    # The rows' first frame already covers the words: a fade of any length leaves a ghost.
+    words = style(".tvh.is-deep .tvh-txt", "tv-rows.css", media)
+    assert words["transition-duration"] == "0s"

@@ -40,8 +40,8 @@
 /* Rows brought up over the hero: its words go, its picture stays dim behind. */
 .tvh.is-deep .tvh-hero { opacity: .4; }
 .tvh.is-deep .tvh-txt, .tvh.is-deep .tvh-poster { opacity: 0; }
-/* Gone before the rows come up over it. */
-.tvh.is-deep .tvh-txt { -webkit-transition-duration: .1s; transition-duration: .1s; }
+/* Gone at once: the rows cover them from their first frame, and a fade would leave a ghost. */
+.tvh.is-deep .tvh-txt { -webkit-transition-duration: 0s; transition-duration: 0s; }
 /* The words' rise would lift them back into sight over the rows. */
 .tvh.is-deep .tvh-txt.is-swap { -webkit-animation: none; animation: none; }
 

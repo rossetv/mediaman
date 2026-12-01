@@ -30,11 +30,17 @@
   -webkit-animation: tvt-rise .25s cubic-bezier(.2, .8, .2, 1) backwards; animation: tvt-rise .25s cubic-bezier(.2, .8, .2, 1) backwards; }
 /* A head that replaces the waiting one appears in place, with no rise. */
 .tvt-head.is-set { -webkit-animation: none; animation: none; }
+/* Nothing under its buttons: the words sit at the screen's foot, 96 px clear of it as of the left. */
+.tvt-page.is-bare { top: auto; bottom: 0; padding-bottom: 80px; }
+.tvt-page.is-bare .tvt-head { min-height: 0; padding-top: 0; }
+/* A head that moves between the top and the foot rises into its place. */
+.tvt-page.is-rise .tvt-head.is-set { -webkit-animation: tvt-rise .25s cubic-bezier(.2, .8, .2, 1) backwards; animation: tvt-rise .25s cubic-bezier(.2, .8, .2, 1) backwards; }
+.tvt-page.is-bare .tvt-blank { top: auto; bottom: 16px; }
 /* Moved up, the head dims, and the veil hides all of it under the top bar: nothing reads behind Back
    or the logo. Its rise holds only its start (backwards): one that held its end would hold it at full. */
 .tvt-page.is-deep .tvt-head, .tvt-page.is-deep .tvt-who { opacity: .3; }
-/* Moved up, the kicker would show cut at the veil's edge. */
-.tvt-page.is-deep .tvt-kick { opacity: 0; }
+/* Moved up, the kicker would show cut at the veil's edge; the page is under the bar before a fade could end. */
+.tvt-page.is-deep .tvt-kick { opacity: 0; -webkit-transition-duration: 0s; transition-duration: 0s; }
 .tvt-veil { position: absolute; left: 0; top: 0; width: 1920px; height: 148px; pointer-events: none; opacity: 0;
   background: linear-gradient(#000 0, #000 134px, rgba(0, 0, 0, 0));
   -webkit-transition: opacity .25s cubic-bezier(.2, .8, .2, 1); transition: opacity .25s cubic-bezier(.2, .8, .2, 1); }
@@ -64,6 +70,7 @@
 .tvt-btn.is-pri { background: rgba(255, 255, 255, .92); color: #000; }
 .tvt-btn small { margin-left: 12px; font-size: 24px; font-weight: 500; opacity: .75; }
 .tva .tvt-btn.is-f { background: #fff; color: #000; }
+.tva .tvt-btn.is-busy { opacity: .7; }
 .tvt-state { display: inline-block; height: 84px; line-height: 84px; padding: 0 36px; margin: 0 22px 16px 0; border-radius: 980px; font-size: 28px; font-weight: 600;
   color: #a6d2ff; background: rgba(41, 151, 255, .18); }
 .tvt-fail p { margin: 0; font-size: 32px; color: rgba(255, 255, 255, .86); max-width: 1000px; }
@@ -197,7 +204,7 @@ html.tv-ptr .tvt-strip.can-l .tvr-pg-l, html.tv-ptr .tvt-strip.can-r .tvr-pg-r {
 
 @media (prefers-reduced-motion: reduce) {
   .tvt-page, .tvt-track { -webkit-transition: none; transition: none; }
-  .tvt-head, .tvt-who { -webkit-animation: tvx-fade .15s backwards; animation: tvx-fade .15s backwards; }
+  .tvt-head, .tvt-who, .tvt-page.is-rise .tvt-head.is-set { -webkit-animation: tvx-fade .15s backwards; animation: tvx-fade .15s backwards; }
   .tva .tvt-card.is-f, .tva .tvt-card.is-wide.is-f, .tva .tvt-card.is-face.is-f .tvt-pic { -webkit-transform: none; transform: none; }
   .tvt-bone { -webkit-animation: none; animation: none; }
 }
