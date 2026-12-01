@@ -371,13 +371,16 @@
   .setg-pg .tog::before { content: ""; position: absolute; inset: -9px -4px; }
   .setg-pg .lib-pill { display: inline-flex; align-items: center; min-height: 44px; }
   .reauth-sheet .reauth-actions .btn { min-height: 44px; }
-  .setg-pg .inp { min-height: 44px; }
+  .setg-pg .inp,
+  .setg-pg .setg-row select.inp,
+  .setg-pg .setg-row input[type="time"].inp,
+  .setg-pg .thresh-field .inp--num { min-height: 44px; }
   .setg-pg .inp-reveal::before { content: ""; position: absolute; inset: -9px -4px; }
   /* Helper-text links: the extra height goes below the line, not onto the input above. */
   .setg-pg .fld-sub a,
   .setg-pg .setg-row-sub a { position: relative; }
   .setg-pg .fld-sub a::before,
-  .setg-pg .setg-row-sub a::before { content: ""; position: absolute; inset: -6px -4px -21px; }
+  .setg-pg .setg-row-sub a::before { content: ""; position: absolute; inset: -7px -5px -22px; }
 }
 
 /* A section fades out under the bar once it scrolls, rather than being cut at the bar's edge. */
