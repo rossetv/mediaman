@@ -26,19 +26,26 @@
   function phone() { return !!(global.matchMedia && global.matchMedia('(max-width: 699.98px)').matches); }
 
   /* What a title has, as its tracks say, short enough to read at a glance: its audio by name, its
-     subtitles by name while they are few and by their count past that. `all` names every one. */
+     subtitles by name while they are few and by their count past that. `all` names every one. A
+     track with no language code goes by the name the player gives it, where that is a language:
+     not mediaman's own "Track 2", nor Plex's "Unknown", and without Plex's "(AAC Stereo)". */
   var FEW = 3;
+  function trackLang(t) {
+    if (t.language) return MM.tracks.langWords(t.language);
+    var label = String(t.label || '').replace(/\s*\(.*\)$/, '');
+    return t.language_name || (/^(track \d+|unknown)$/i.test(label) ? '' : label);
+  }
   function summary(state) {
     function names(list, skip) {
       var out = [];
-      (list || []).forEach(function (t) { var n = !t[skip] && MM.tracks.langWords(t.language); if (n && out.indexOf(n) < 0) out.push(n); });
+      (list || []).forEach(function (t) { var n = !t[skip] && trackLang(t); if (n && out.indexOf(n) < 0) out.push(n); });
       return out;
     }
     var audio = names(state.audio_tracks, 'commentary');
     var subs = names(state.subtitle_tracks, 'forced');
     var named = subs.length ? andList(subs) + ' subtitles' : 'no subtitles';
     return {
-      audio: audio.length ? andList(audio) + ' audio' : 'audio in no known language',
+      audio: audio.length ? andList(audio) + ' audio' : null,
       subtitles: subs.length > FEW ? 'subtitles in ' + subs.length + ' languages' : named,
       all: subs.length > FEW ? subs : null,
     };
@@ -1056,10 +1063,12 @@
       var body = scroller(v);
       body.appendChild(list);
       var has = summary(st());
-      var opening = (st().wholeSeason ? 'Its next episode has ' : 'This ' + thing() + ' has ') + has.audio;
+      var whose = st().wholeSeason ? 'Its next episode' : 'This ' + thing();
+      var opening = has.audio ? whose + ' has ' + has.audio + (has.all ? ' and ' : ', and ')
+        : whose + '’s audio has no language marked, and it has ';
       var f = el('div', 'player-av-foot');
       f.appendChild(icon('i-circle-info'));
-      var words = span('player-av-foot-text', opening + (has.all ? ' and ' + has.subtitles : ', and ' + has.subtitles) + '.');
+      var words = span('player-av-foot-text', opening + has.subtitles + '.');
       f.appendChild(words);
       if (has.all) {
         var all = button('player-av-link', 'Show all');
@@ -1069,7 +1078,7 @@
           /* Asked before the button hides: a browser may take the focus from it as it goes. */
           var had = document.activeElement === all;
           ctx.settle(function () {
-            words.textContent = opening + ' and ' + has.subtitles + ':';
+            words.textContent = opening + has.subtitles + ':';
             var names = el('ul', 'player-av-langs');
             has.all.forEach(function (n) { names.appendChild(el('li', '', n)); });
             f.appendChild(names);
