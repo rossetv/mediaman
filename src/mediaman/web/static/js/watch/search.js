@@ -28,7 +28,7 @@
   var STEP_MS = 10000; // a step back this late was never made: a Back after it is the person's
   var SKELETONS = 6;
   var SIDE_WAIT_MS = 300; // the longest the first results wait to know whether suggestions stand by them
-  var LIB_WAIT_MS = 1500; // the longest they wait for the library, which heads them
+  var LIB_WAIT_MS = 1000; // the longest they wait for the library, which heads them
   var NARROW = '(max-width: 899.98px)'; // the suggestions are a strip over the results, without titles: _watch_search.css
   // The categories the sheet opens on; the rest stand below what else it offers.
   var FIRST = ['action', 'comedy', 'thriller', 'science-fiction', 'drama', 'horror', 'family', 'crime', 'romance', 'fantasy', 'animation', 'documentary'];
