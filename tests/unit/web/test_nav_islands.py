@@ -1,4 +1,5 @@
-"""The top bar: islands of glass over the top of the page, with no row or strip of its own."""
+"""The top bar: islands of glass over the top of the page, with no row or strip of its own until a
+phone's page scrolls under it."""
 
 from __future__ import annotations
 
@@ -97,11 +98,23 @@ def test_another_page_does_not_mark_watch_as_current() -> None:
 def test_the_bar_draws_no_row_of_its_own_and_lets_a_press_between_its_islands_through() -> None:
     css = _css(NAV)
 
-    assert ".nav-glass::before" not in css
+    assert not _of(".nav-glass::before", _outside(css))
     own = _of(".nav-glass", _outside(css))
     assert "background" not in own
     assert "pointer-events: none" in own
     assert "pointer-events: auto" in _of(".nav-glass > *", _outside(css))
+
+
+def test_on_a_phone_the_whole_bar_takes_glass_once_scrolled_and_is_clear_at_the_top() -> None:
+    phone = _inside(_css(NAV), PHONE)
+    layer = _of(".nav-glass::before", phone)
+    assert "background: var(--g-regular)" in layer and "backdrop-filter: var(--g-filter)" in layer
+    # Clear at the top, never in the way of a press, and fading in rather than snapping.
+    assert "opacity: 0" in layer and "pointer-events: none" in layer
+    assert "transition: opacity var(--dur) var(--ease-out)" in layer
+    assert "opacity: 1" in _of(".nav-glass.is-scrolled::before", phone)
+    # Drawn by a layer of its own: on the bar, a blur would hold what is fixed in it.
+    assert "backdrop-filter" not in _of(".nav-glass", phone)
 
 
 def test_the_islands_turn_solid_where_glass_cannot_be_drawn_or_is_not_wanted() -> None:
