@@ -280,10 +280,20 @@ def test_nothing_on_the_title_page_stays_lit_after_a_finger_lifts() -> None:
 def test_on_a_phone_toasts_stand_clear_of_the_add_a_language_sheet_at_its_foot() -> None:
     sheet = style(".player-av.lp-dialog", "_player.css", PHONE)
     assert sheet["top"] == "auto" and sheet["bottom"] == "0"
-    over = "html:has(.lp-dialog:not(.is-leaving))"
+    over = "html:not(.has-player):has(.lp-dialog:not(.is-leaving))"
     host = style(f"{over} .ui-toast-host", "_ui_feedback.css", PHONE)
     assert host["bottom"] == "auto" and "safe-area-inset-top" in host["top"]
-    # Only the newest, so that a stack never reaches down to the sheet.
-    assert (
-        "none" in style(f"{over} .ui-toast:has(~ .ui-toast)", "_ui_feedback.css", PHONE)["display"]
-    )
+
+
+def test_the_add_a_language_sheet_hides_no_toast_and_leaves_the_player_its_own_place() -> None:
+    # A hidden toast could not be pressed for its Undo before it went; the player places its own.
+    over_sheet = [
+        (sel, decls)
+        for _, sels, decls in rules("_ui_feedback.css")
+        for sel in sels
+        if ".lp-dialog" in sel
+    ]
+    assert over_sheet
+    for sel, decls in over_sheet:
+        assert "display" not in decls and "visibility" not in decls, sel
+        assert sel.startswith("html:not(.has-player)"), sel
