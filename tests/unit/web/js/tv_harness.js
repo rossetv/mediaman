@@ -179,12 +179,14 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
       sent.push(call);
       // A subtitle's windows are answered by `answers.vtt`, as text.
       const vtt = /\.vtt(\?|$)/.test(call.path);
+      // A playlist and a segment are answered as they are given, as text too.
+      const raw = vtt || /\.(m3u8|ts)(\?|$)/.test(call.path);
       const give = vtt ? answers.vtt : answers[call.path];
       const answer = typeof give === 'function' ? give(call) : give;
       if (answer === undefined) return;
       later(() => {
         const [status, data, retry] = Array.isArray(answer) ? answer : [200, answer];
-        Object.assign(this, { readyState: 4, status, retry, responseText: data === null ? '' : vtt ? data : JSON.stringify(data) });
+        Object.assign(this, { readyState: 4, status, retry, responseText: data === null ? '' : raw ? data : JSON.stringify(data) });
         this.onreadystatechange();
       }, (Array.isArray(answer) && answer[3]) || 1);
     }
@@ -387,6 +389,38 @@ const SKIPS = {
     const hidden = !note(t).shown;
     await t.step(10000);
     return { counting, hidden, at: at(t), sets: t.video.sets.filter((s) => s > 100) };
+  },
+  // The stream's segment where the intro ends is read once as the intro begins, ahead of the
+  // jump, so that the server has it ready; `off`: the TV leaves the intro to the person.
+  async warmed(off) {
+    const t = await skipping({ auto_skip: !off }, 0);
+    const lines = ['#EXTM3U', '#EXT-X-TARGETDURATION:10'];
+    for (let i = 0; i < 288; i += 1) lines.push('#EXTINF:10.000,', 'seg/' + i + '.ts');
+    t.answers['/api/cast/t/index.m3u8'] = [200, lines.join('\n') + '\n#EXT-X-ENDLIST\n'];
+    t.answers['/api/cast/t/seg/15.ts'] = [200, ''];
+    const reads = () => t.sent.filter((c) => c.path.startsWith('/api/cast/')).map((c) => c.path);
+    await t.step(5000);
+    const before = reads();
+    await t.step(7000);
+    const counting = { reads: reads(), jumped: jumped(t).length };
+    await t.step(12000);
+    return { before, counting, after: reads(), jumped: jumped(t).length };
+  },
+  // The jump lands where the stream has nothing yet: the picture dips to black, with no word of
+  // the network, and comes back as the film plays on. `how`: 'phone', the phone's Skip, with the
+  // TV leaving intros to the person; 'seek', the phone's seek elsewhere.
+  async landing(how) {
+    const t = await skipping({ auto_skip: !how }, 15000);
+    if (how) told(t, [{ id: 1, kind: 'seek', position_s: how === 'phone' ? 150 : 300 }]);
+    for (let i = 0; i < 40 && !jumped(t).length; i += 1) await t.step(250);
+    t.video.seeking = true;
+    t.video.stuck = true;
+    await t.step(3000);
+    const waiting = { dark: t.node('fr').className, pill: t.node('nw').className };
+    t.video.seeking = false;
+    t.video.stuck = false;
+    await t.step(1500);
+    return { waiting, played: { dark: t.node('fr').className, pill: t.node('nw').className } };
   },
   async intro() {
     const t = await skipping({}, 19000);

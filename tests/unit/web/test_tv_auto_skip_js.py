@@ -280,3 +280,26 @@ def test_the_switch_shows_what_is_saved_now_not_what_the_page_was_drawn_with() -
 
 def test_a_second_press_before_the_answer_sends_nothing_more() -> None:
     assert _profile("twice") == 1
+
+
+@pytest.mark.parametrize("off", [False, True])
+def test_the_tv_reads_the_stream_where_an_intro_ends_once_as_it_begins_ahead_of_a_skip(
+    off,
+) -> None:
+    out = _tv("warmed", *(("off",) if off else ()))
+    read = ["/api/cast/t/index.m3u8", "/api/cast/t/seg/15.ts"]
+    assert out["before"] == []
+    assert out["counting"] == {"reads": read, "jumped": 0}
+    assert out["after"] == read
+    assert out["jumped"] == (0 if off else 1)
+
+
+@pytest.mark.parametrize("how", ["tv", "phone"])
+def test_a_skip_that_waits_for_the_stream_dips_to_black_without_a_word_of_the_network(how) -> None:
+    out = _tv("landing", *(("phone",) if how == "phone" else ()))
+    assert out["waiting"] == {"dark": "dk", "pill": "nw"}
+    assert out["played"] == {"dark": "", "pill": "nw"}
+
+
+def test_a_seek_elsewhere_that_waits_says_so_as_before() -> None:
+    assert _tv("landing", "seek")["waiting"] == {"dark": "", "pill": "nw on"}
