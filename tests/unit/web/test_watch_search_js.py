@@ -397,11 +397,12 @@ def test_a_search_the_address_opened_waits_a_moment_for_the_library_when_tmdb_an
 ):
     out = _run("firstWaitsForLibrary")
     assert out["early"] == [True, 0, ["In your library", "Available to download"], 0]
+    assert out["late"] == [True, 0, ["In your library", "Available to download"], 0]
     assert out["slow"] == [["In your library", "Available to download"], True]
 
 
-def test_a_search_the_address_opened_lands_its_first_results_with_nothing_sliding() -> None:
-    assert _run("firstLandsStill") == {"opened": False, "typed": True}
+def test_the_library_landing_under_a_shown_skeleton_glides_what_follows_into_place() -> None:
+    assert _run("firstLandsStill") == {"opened": True, "typed": True}
 
 
 def test_a_phrase_that_names_a_category_lists_its_titles_each_once() -> None:
