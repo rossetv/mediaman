@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.core.delete_root_state import write_delete_root_state
 from mediaman.core.time import now_utc
+from mediaman.scanner.arr_dates import write_unreachable
 from mediaman.services.infra.storage import disk_reads
 from mediaman.web.repository.watch_library import pending_deletions, scanned_library_ids
 from mediaman.web.routes.dashboard import _data
@@ -436,6 +437,23 @@ class TestNotices:
 
         assert get("/api/dashboard/stats")["deletions_off"] is (not roots)
 
+    def test_a_service_the_last_scan_could_not_reach_is_told_until_a_scan_reaches_it(
+        self, get, conn, disks
+    ):
+        write_unreachable(conn, ["Radarr", "Sonarr"])
+        conn.commit()
+        assert get("/api/dashboard/stats")["arr_unreachable"] == ["Radarr", "Sonarr"]
+
+        write_unreachable(conn, [])
+        conn.commit()
+        assert get("/api/dashboard/stats")["arr_unreachable"] == []
+
+    @pytest.mark.parametrize("state", ["not json", '{"Radarr": 1}', '["Plex", 3]'])
+    def test_a_malformed_record_of_unreachable_services_names_none(self, get, conn, disks, state):
+        insert_settings(conn, arr_unreachable=state)
+
+        assert get("/api/dashboard/stats")["arr_unreachable"] == []
+
     @pytest.mark.parametrize(("value", "on"), [("true", True), ("false", False), (None, False)])
     def test_a_dry_run_is_told_as_the_scanner_reads_it(self, get, conn, disks, value, on):
         if value:
@@ -572,6 +590,23 @@ class TestScheduled:
 
         assert items.pop("22") == "Deletes in 5 days"
         assert set(items.values()) == countdowns
+
+    def test_a_title_past_its_date_says_the_service_it_waits_for_and_only_its_kind_does(
+        self, get, conn, monkeypatch
+    ):
+        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", "/media")
+        insert_settings(conn, plex_libraries='["1"]')
+        _schedule(conn, "20", days=-2, media_type="movie")
+        _schedule(conn, "21", days=-2, media_type="tv_season", season_number=1)
+        write_unreachable(conn, ["Radarr"])
+        conn.commit()
+
+        items = {
+            i["media_item_id"]: i["countdown"] for i in get("/api/dashboard/scheduled")["items"]
+        }
+
+        assert items["20"] == "Due, but Radarr can’t be reached"
+        assert "Radarr" not in items["21"]
 
     @pytest.mark.parametrize(
         "state",

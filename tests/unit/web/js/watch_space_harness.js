@@ -83,7 +83,7 @@ class Server {
     return { storage: this.storage, reclaimed_total_bytes: 5 * GB, reclaimed_total: '5.0 GB',
       scheduled: { total: this.rows.length, total_bytes: sum(this.rows), total_size: label(sum(this.rows)), leaving: l.length, leaving_bytes: sum(l), leaving_size: label(sum(l)), unsized_count: l.filter((r) => !r.file_size_bytes).length,
         overdue: this.rows.filter((r) => r.state === 'overdue').length, deleting: this.rows.filter((r) => r.state === 'deleting').length },
-      unavailable_roots: [], deletions_off: false, plex_configured: true, show_storage: true, ...this.extra };
+      unavailable_roots: [], arr_unreachable: [], deletions_off: false, plex_configured: true, show_storage: true, ...this.extra };
   }
   answer(url) {
     if (url === '/api/dashboard/stats') return this.stats();
@@ -555,6 +555,7 @@ const scenarios = {
       unread: await of((s) => { s.storage = storage({ readable: false }); }),
       missing: await of((s) => { s.extra = { unavailable_roots: [{ path: '/media/tv', waiting: 4 }] }; }),
       off: await of((s) => { s.extra = { deletions_off: true }; }),
+      paused: await of((s) => { s.extra = { arr_unreachable: ['Radarr'] }; }),
       failed: await of((s) => { s.fail = { stats: 'down' }; }),
     };
   },
@@ -737,6 +738,16 @@ const scenarios = {
     const p = await page([], (s) => { s.extra = { unavailable_roots: [{ path: '/m/<b>x</b>', waiting: 1 }, { path: '/media/tv', waiting: 3 }], deletions_off: true }; });
     await p.click(p.$('meter'));
     return ['storage', 'scheduled'].map((k) => ({ roots: p.all('#space-' + k + ' [role="alert"] li').map((li) => li.textContent), off: p.one('#space-' + k + ' [role="status"]').textContent }));
+  },
+  // Radarr and Sonarr down at one scan, back at the next.
+  async pausedNotice() {
+    const p = await page(undefined, (s) => { s.extra = { arr_unreachable: ['Radarr', 'Sonarr'] }; });
+    await p.open();
+    const look = () => ['storage', 'scheduled'].map((k) => p.all('#space-' + k + ' [role="alert"]').map((n) => n.textContent));
+    const was = look();
+    p.server.extra = {};
+    await p.refresh();
+    return { was, back: look() };
   },
   async wouldFree() {
     const of = async (extra) => {
