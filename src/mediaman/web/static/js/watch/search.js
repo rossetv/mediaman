@@ -2179,8 +2179,10 @@
       }
       // Whether suggestions take a place of their own is known once every answer is in: the
       // first results of a page opened on a search wait for that, a moment at most, so as not
-      // to move once they are there. A typed search shows its skeleton at once.
-      if (c.opened && !settled && !c.waited && !(live && live.kind === 'results') && !suggestionsShow(suggestionsFor(c.q, c))) {
+      // to move once they are there, and for the library's, so TMDB's heading is never drawn for a
+      // frame below the library's skeleton. A typed search shows its skeleton at once.
+      var waitFor = (lib.state === 'loading' && !lib.items) || (!settled && !suggestionsShow(suggestionsFor(c.q, c)));
+      if (c.opened && !c.waited && !(live && live.kind === 'results') && waitFor) {
         if (!c.waiting) c.waiting = setTimeout(function () { c.waited = true; paint(c); }, SIDE_WAIT_MS);
         return;
       }

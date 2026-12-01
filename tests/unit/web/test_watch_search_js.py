@@ -392,6 +392,14 @@ def test_the_first_results_wait_for_tmdb_to_know_where_the_suggestions_stand() -
     assert out["typed"] == [True, ["In your library", "Available to download"]]
 
 
+def test_a_search_the_address_opened_waits_a_moment_for_the_library_when_tmdb_answers_first() -> (
+    None
+):
+    out = _run("firstWaitsForLibrary")
+    assert out["early"] == [True, 0, ["In your library", "Available to download"], 0]
+    assert out["slow"] == [["In your library", "Available to download"], True]
+
+
 def test_a_search_the_address_opened_lands_its_first_results_with_nothing_sliding() -> None:
     assert _run("firstLandsStill") == {"opened": False, "typed": True}
 
