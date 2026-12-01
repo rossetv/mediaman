@@ -327,8 +327,8 @@ const OK = 13, LEFT = 37, RIGHT = 39, BACK = 10009;
 const FIXED = ['v', 's', 'o', 'k', 'sk', 'nw', 'fr'];
 
 // Started, then playing for `ms`.
-async function playing(more, ms = 600) {
-  const t = tv({ kept: 'old' });
+async function playing(more, ms = 600, media = null) {
+  const t = tv({ kept: 'old', media });
   t.answers.poll = () => ready({ play: t.now });
   t.now = film(more);
   t.run();
@@ -342,8 +342,8 @@ async function playing(more, ms = 600) {
 // A title with an intro and credits, which the TV is to skip, started at `start_s` and playing for `ms`.
 const INTRO = { kind: 'intro', start_s: 60, end_s: 150, final: false };
 const NEXT = { rating_key: '502', season: 1, episode: 5, title: 'Windfall' };
-async function skipping(more, ms) {
-  const t = await playing({ start_s: 50, played_s: 0, auto_skip: true, markers: [INTRO, { kind: 'credits', start_s: 2700, end_s: 2880, final: true }], ...more }, 0);
+async function skipping(more, ms, media = null) {
+  const t = await playing({ start_s: 50, played_s: 0, auto_skip: true, markers: [INTRO, { kind: 'credits', start_s: 2700, end_s: 2880, final: true }], ...more }, 0, media);
   // The note's count goes in a span of its own, as the browser parses it.
   const span = { textContent: '' };
   const sk = t.node('sk');
@@ -390,37 +390,43 @@ const SKIPS = {
     await t.step(10000);
     return { counting, hidden, at: at(t), sets: t.video.sets.filter((s) => s > 100) };
   },
-  // The stream's segment where the intro ends is read once as the intro begins, ahead of the
-  // jump, so that the server has it ready; `off`: the TV leaves the intro to the person.
+  // As the TV plays through an intro to its skip, it reads nothing of the stream itself: the
+  // player alone fetches it. `off`: the TV leaves the intro to the person.
   async warmed(off) {
     const t = await skipping({ auto_skip: !off }, 0);
-    const lines = ['#EXTM3U', '#EXT-X-TARGETDURATION:10'];
-    for (let i = 0; i < 288; i += 1) lines.push('#EXTINF:10.000,', 'seg/' + i + '.ts');
-    t.answers['/api/cast/t/index.m3u8'] = [200, lines.join('\n') + '\n#EXT-X-ENDLIST\n'];
-    t.answers['/api/cast/t/seg/15.ts'] = [200, ''];
     const reads = () => t.sent.filter((c) => c.path.startsWith('/api/cast/')).map((c) => c.path);
-    await t.step(5000);
-    const before = reads();
-    await t.step(7000);
-    const counting = { reads: reads(), jumped: jumped(t).length };
-    await t.step(12000);
-    return { before, counting, after: reads(), jumped: jumped(t).length };
+    await t.step(24000);
+    return { reads: reads(), jumped: jumped(t).length };
   },
-  // The jump lands where the stream has nothing yet: the picture dips to black, with no word of
-  // the network, and comes back as the film plays on. `how`: 'phone', the phone's Skip, with the
-  // TV leaving intros to the person; 'seek', the phone's seek elsewhere.
+  // The jump lands where the stream has nothing yet. `how`: 'tv', the TV's own skip; 'phone', the
+  // phone's Skip, with the TV leaving intros to the person; 'calm', the TV's skip under reduced
+  // motion; 'seek', the phone's seek elsewhere.
   async landing(how) {
-    const t = await skipping({ auto_skip: !how }, 15000);
-    if (how) told(t, [{ id: 1, kind: 'seek', position_s: how === 'phone' ? 150 : 300 }]);
-    for (let i = 0; i < 40 && !jumped(t).length; i += 1) await t.step(250);
+    const calm = how === 'calm' ? (q) => /prefers-reduced-motion: reduce/.test(q) : null;
+    const t = await skipping({ auto_skip: how === 'tv' || how === 'calm' }, 15000, calm);
+    if (how === 'phone' || how === 'seek') told(t, [{ id: 1, kind: 'seek', position_s: how === 'phone' ? 150 : 300 }]);
+    const frame = () => t.node('fr').className;
+    const pill = () => ({ frame: frame(), pill: t.node('nw').className, words: /Waiting for the network/.test(t.text('nw')) });
+    // From the moment the picture starts to dip, to the jump.
+    let dipped = null, waited = 0;
+    for (let i = 0; i < 1600 && !jumped(t).length; i += 1) {
+      if (!dipped && frame()) dipped = { frame: frame(), jumped: 0 };
+      else if (dipped) waited += 10;
+      await t.step(10);
+    }
+    if (!dipped) dipped = { frame: frame(), jumped: jumped(t).length };
     t.video.seeking = true;
     t.video.stuck = true;
     await t.step(3000);
-    const waiting = { dark: t.node('fr').className, pill: t.node('nw').className };
+    const quiet = pill();
+    await t.step(4000);
+    const late = pill();
     t.video.seeking = false;
     t.video.stuck = false;
+    await t.step(600);
+    const back = frame();
     await t.step(1500);
-    return { waiting, played: { dark: t.node('fr').className, pill: t.node('nw').className } };
+    return { dipped, waited, quiet, late, back, played: pill() };
   },
   async intro() {
     const t = await skipping({}, 19000);
@@ -486,7 +492,7 @@ const SKIPS = {
     return { paused: card, again: t.says(), ended: t.paths('poll').some((c) => c.body.report && c.body.report.state === 'ended') };
   },
   async midCredits() {
-    const t = await skipping({ start_s: 1190, markers: [{ kind: 'credits', start_s: 1200, end_s: 1260, final: false }] }, 20000);
+    const t = await skipping({ start_s: 1190, markers: [{ kind: 'credits', start_s: 1200, end_s: 1260, final: false }] }, 20500);
     return { at: at(t), note: note(t) };
   },
   // Resumed inside the intro, the TV still skips it.
