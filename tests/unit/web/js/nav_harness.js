@@ -56,7 +56,7 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
   const store = { ...stored };
   const localStorage = storage || { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
   const replaced = [];
-  const win = { listeners: {}, scrollY: 0, location: { hash: '', pathname: '/', search: extra.search || '' }, history: { state: null, replaceState: (st, t, url) => replaced.push(url) }, localStorage, setTimeout: (fn) => fn(), clearTimeout: () => {}, matchMedia: (q) => (/reduced-motion/.test(q) ? { matches: !!reduced } : media), addEventListener(t, fn) { const was = win.listeners[t]; win.listeners[t] = was ? (e) => { was(e); fn(e); } : fn; } };
+  const win = { listeners: {}, scrollY: extra.scrollY || 0, location: { hash: '', pathname: '/', search: extra.search || '' }, history: { state: null, replaceState: (st, t, url) => replaced.push(url) }, localStorage, setTimeout: (fn) => fn(), clearTimeout: () => {}, matchMedia: (q) => (/reduced-motion/.test(q) ? { matches: !!reduced } : media), addEventListener(t, fn) { const was = win.listeners[t]; win.listeners[t] = was ? (e) => { was(e); fn(e); } : fn; } };
   win.MM = { dom: { icon: () => doc.createElement('svg') } };
   if (downloading) {
     const subscribe = downloading.subscribe;
@@ -760,6 +760,20 @@ const scenarios = {
     out.atLatest = [went.slice(), submitted];
     return out;
   },
+  // Loaded where the browser put the page back, scrolled: the bar takes its glass at once, and
+  // fades it only once the person moves the page themselves.
+  restoredScroll() {
+    const p = page(true, null, false, false, {}, 'robin', undefined, false, { scrollY: 600 });
+    const bar = p.$('top');
+    const marks = () => ['is-scrolled', 'is-still'].filter((c) => bar.classList.contains(c));
+    const scroll = (y) => { p.win.scrollY = y; p.win.listeners.scroll({}); return marks(); };
+    const out = { loaded: marks(), putBack: scroll(0) };
+    scroll(600);
+    p.win.listeners.wheel({});
+    out.moved = marks();
+    out.toTop = scroll(0);
+    out.down = scroll(600);
+    return out;
   // Back to the page from the history after log-out: what it took away comes back; a fresh load is untouched.
   pageshow({ menuless = false } = {}) {
     const p = page(false, null, false, false, {}, 'robin', undefined, menuless);
