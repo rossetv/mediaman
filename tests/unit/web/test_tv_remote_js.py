@@ -1422,9 +1422,17 @@ def test_a_press_refused_for_a_file_that_cannot_play_offers_the_swap_in_a_toast(
     assert out["after"][1].startswith("Swapped as often as allowed")
 
 
-def test_escape_closes_play_on_from_the_remote_and_gives_the_focus_back_to_its_pill() -> None:
-    assert _run("playOnEscape") == {"open": False, "focus": True, "expanded": "false"}
-
-
 def test_an_original_the_tv_did_not_get_cannot_be_asked_for_again_from_more() -> None:
     assert _run("originalOff") == {"off": "true", "sent": []}
+
+
+def test_more_lists_the_keys_only_where_there_is_a_keyboard() -> None:
+    assert _run("keysShown") == {"mouse": True, "touch": False}
+
+
+def test_tab_goes_round_mores_buttons_and_escape_gives_the_focus_back_to_more() -> None:
+    assert _run("menuFocus") == {"forward": "close", "back": "480p1.5 M", "escape": [False, "more"]}
+
+
+def test_escape_closes_play_on_from_the_remote_and_gives_the_focus_back_to_its_pill() -> None:
+    assert _run("playOnEscape") == {"open": False, "focus": True, "expanded": "false"}
