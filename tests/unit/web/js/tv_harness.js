@@ -1799,6 +1799,19 @@ const HOME = {
     await t.step(20);
     return { first, moved: [moved[0], moved[moved.length - 1]], before, asked: t.paths('app/row/films?after=c1').length, cards: t.cardsIn(0).length };
   },
+  // A row down: the rows that come into sight hold their pictures in the press's frame, and the
+  // row two away is woken only once the slide is over.
+  async wakeAfterSlide() {
+    const rows = ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id, title: id, items: cardsOf(id, 4) }));
+    const t = await homeOpened({ answer: { rows } });
+    const pictured = () => rows.map((r, i) => t.cardsIn(i).some((c) => c.querySelector('img')));
+    const opened = pictured();
+    t.key(DOWN);
+    await t.step(20);
+    const pressed = pictured();
+    await t.step(300);
+    return { opened, pressed, slid: pictured() };
+  },
   // A Home that did not load says so and tries again; an empty library says what to do.
   async states() {
     let tries = 0;
