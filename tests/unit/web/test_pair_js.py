@@ -55,8 +55,8 @@ def test_six_numbers_are_sent_as_they_are_typed_and_a_refusal_says_why() -> None
     assert "Unpair one" in tvs[1][1]
     # what was not answered is sent again at a press
     assert (away[1], away[2]) == (["pair__why bad", "Away"], "333333")
-    # a failed send keeps the typed view: the box stays editable and the steps stay
-    assert out["view"] == {"readOnly": False, "ask": False, "agree": False, "steps": True}
+    # a failed send keeps the typed view, and the button stays so a number pad with no Go key can resend
+    assert out["view"] == {"readOnly": False, "ask": False, "agree": True, "steps": True}
     assert out["last"][1]["code"] == "333333" and out["shown"] == ["pair-name-form"]
 
 

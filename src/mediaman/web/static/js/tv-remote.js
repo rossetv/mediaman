@@ -1724,7 +1724,7 @@
         var side = q[2];
         if (q[0] === 'original' && ROW_WHY[what.original_why]) side = ROW_WHY[what.original_why];
         else if (on && q[0] === 'original' && what.copied === null) {
-          side = what.original_why === 'too_big_to_level' ? 'Too big to level — turn off Reduce loud sounds' : 'Plays as Automatic on this TV';
+          side = what.original_why === 'too_big_to_level' ? 'Too big to level: turn off Reduce loud sounds' : 'Plays as Automatic on this TV';
         }
         return [q[1], side, on, function () { if (!on && steers) start({ kind: 'quality', quality: q[0] }); }];
       });
