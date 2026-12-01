@@ -1377,6 +1377,29 @@ const scenarios = {
     return { during, calls: p.calls.length, after: [b.getAttribute('aria-busy'), b.getAttribute('aria-pressed')] };
   },
 
+  // A title page's marks change as they are pressed, with what each covers there, and go back if the change fails.
+  async pressFills() {
+    const mk = (cls, mark) => ['button', { class: 'mk ' + cls, 'data-mark-toggle': mark, 'data-mark-name': mark, 'data-mark-ref': 'show-3', 'aria-pressed': 'false' }];
+    const answers = {};
+    const answer = (key) => new Promise((resolve, reject) => { answers[key] = { resolve, reject }; });
+    const p = load(['div', { id: 'watch-page' }, ['div', { id: 'ttl', class: 'ttl' }, mk('mk-title', 'show/3'),
+      ['div', { class: 'ttl__season' }, mk('mk-season', 'season/31'), mk('mk-ep', 'episode/311'), mk('mk-ep', 'episode/312')],
+      ['div', { class: 'ttl__season' }, mk('mk-ep', 'episode/321')]]],
+    { api: { 'POST /api/watch/watched/season/31': answer('season'), 'POST /api/watch/watched/show/3': answer('show') } });
+    const looks = () => pressed(p);
+    const at = (mark) => p.doc.querySelector('[data-mark-toggle="' + mark + '"]');
+    click(p.doc, at('season/31'));
+    const seasonPressed = looks();
+    answers.season.reject(Object.assign(new Error('http'), { status: 500 }));
+    await settle();
+    const seasonFailed = { look: looks(), toast: p.toasts.map((t) => t.message) };
+    click(p.doc, at('show/3'));
+    const showPressed = looks();
+    answers.show.resolve({ ok: true, changed: 1, watched: true });
+    await settle();
+    return { seasonPressed, seasonFailed, showPressed, showIn: looks() };
+  },
+
   // A show's change is its season cards' too; another show's stay.
   async markShow() {
     const p = load(watchPage([row('lib', [card('show/2', 'Brightwater', 'TV · 2 seasons · 3 left')]),

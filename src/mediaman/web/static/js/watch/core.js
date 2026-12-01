@@ -467,14 +467,19 @@
     t.setAttribute('aria-hidden', 'true');
     t.appendChild(el('span', 'mk-tip__off', tip[0]));
     t.appendChild(el('span', 'mk-tip__on', tip[1]));
-    // Just pressed, the toast says what was done; the tip waits until the pointer or focus leaves.
-    function unsaid() { b.classList.remove('is-said'); }
+    // Just pressed, the toast says what was done; the tip waits until the pointer leaves, or with no
+    // pointer on it the focus. The page drawn again under the pointer takes the focus from it in Chromium.
+    var over = false;
     b.addEventListener('click', function () {
       b.classList.add('is-said');
       b.style.removeProperty('--delay'); // a press changes it at once, whatever came down the page before
     });
-    b.addEventListener('mouseleave', unsaid);
-    b.addEventListener('blur', unsaid);
+    b.addEventListener('mouseenter', function () { over = true; });
+    b.addEventListener('mouseleave', function () {
+      over = false;
+      b.classList.remove('is-said');
+    });
+    b.addEventListener('blur', function () { if (!over) b.classList.remove('is-said'); });
     b.appendChild(t);
     return b;
   }
@@ -492,7 +497,7 @@
 
   /* A season's: quiet words on its line of facts, which say what it is once watched. */
   function markWords(mark, watched, name, episodes) {
-    var b = markOn('mk-season', mark, watched, 'Mark season watched', name,
+    var b = markOn('mk-season', mark, watched, 'Mark ' + name + ' as watched', name,
       [episodes > 1 ? 'Mark all ' + episodes + ' episodes as watched' : 'Mark season as watched', 'Mark season as not watched', true]);
     var face = b.appendChild(el('span', 'mk-season__ico'));
     face.appendChild(window.MM.dom.icon('i-eye', 'mk-eye'));

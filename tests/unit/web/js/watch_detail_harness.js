@@ -1315,6 +1315,71 @@ const scenarios = {
       onLine: !!mark().closest('.ttl__season-line') };
   },
 
+  // A later season marked watched while the first is not: the title's own answer says nothing new of a
+  // season it did not read, so what the season's answer says stands.
+  async laterSeasonMarked() {
+    let seen = false;
+    const show = () => Object.assign({}, LIB_SHOW, { mark_kind: 'show', mark_key: '300', watched: false,
+      seasons: LIB_SHOW.seasons.map((x) => Object.assign({}, x, { key: '30' + x.number, watched: false, selected: x.number === 1 })),
+      episodes: [{ number: 1, key: '11', title: 'Ep 11', minutes: 45, state: 'none', watched: false, href: '/watch/play/11' }] });
+    const p = load({ routes: {
+      '/api/watch/title/show-300': () => Promise.resolve(JSON.parse(JSON.stringify(show()))),
+      '/api/watch/title/show-300/season/2': () => Promise.resolve({ ok: true, key: '302', watched: seen,
+        episodes: [{ number: 1, key: '21', title: 'Ep 21', minutes: 45, state: seen ? 'watched' : 'none', watched: seen, href: '/watch/play/21' }] }),
+    } });
+    p.run();
+    p.ctx.MMWatch.marks = { paint: () => {} };
+    await openCard(p, 'show-300');
+    click(p.doc, p.q('.watch-pill[data-season="2"]'));
+    await settle();
+    const mark = () => p.q('[data-ttl-act="mark-season"]');
+    const label = mark().getAttribute('aria-label');
+    click(p.doc, mark());
+    mark().setAttribute('aria-pressed', 'true'); // as watch/marks.js fills it on the press
+    seen = true;
+    p.doc.dispatchEvent({ type: 'mm:watch-marked', detail: { ref: 'show-300', refs: ['show-300'] } });
+    await settle();
+    return { label, pressed: mark().getAttribute('aria-pressed'), pill: p.q('.watch-pill[data-season="2"]').getAttribute('aria-label') };
+  },
+
+  // One episode's answer comes while another's is on its way: the other stays as it was pressed.
+  async markOnItsWay() {
+    const ep = (n) => ({ number: n, key: '1' + n, title: 'Ep 1' + n, minutes: 45, state: 'none', watched: false, href: '/watch/play/1' + n });
+    const p = load({ routes: { '/api/watch/title/show-300': () => Promise.resolve(Object.assign({}, LIB_SHOW, { mark_kind: 'show', mark_key: '300',
+      seasons: LIB_SHOW.seasons.map((x) => Object.assign({}, x, { key: '30' + x.number, selected: x.number === 1 })), episodes: [ep(1), ep(2)] })),
+    '/api/watch/title/show-300/season/1': () => Promise.resolve({ ok: true, key: '301', watched: false, episodes: [ep(1), ep(2)] }) } });
+    p.run();
+    p.ctx.MMWatch.marks = { paint: () => {} };
+    await openCard(p, 'show-300');
+    const b = p.q('[data-mark-toggle="episode/12"]');
+    b.setAttribute('aria-pressed', 'true');
+    b.setAttribute('aria-busy', 'true');
+    p.doc.dispatchEvent({ type: 'mm:watch-marked', detail: { ref: 'show-300', refs: ['show-300'] } });
+    await settle();
+    return p.q('[data-mark-toggle="episode/12"]').getAttribute('aria-pressed');
+  },
+
+  // A mark's tip stays away after a press while the pointer is on it, though the page is drawn again
+  // under it and it loses the focus; it comes back once the pointer leaves. Pressed from the keys, the focus leaving is enough.
+  async saidUntilLeft() {
+    const p = load({ routes: { '/api/watch/title/show-300': Object.assign({}, LIB_SHOW, { mark_kind: 'show', mark_key: '300', watched: false }) } });
+    p.run();
+    p.ctx.MMWatch.marks = { paint: () => {} };
+    await openCard(p, 'show-300');
+    const b = p.q('[data-ttl-act="mark"]');
+    const send = (type) => (b.listeners[type] || []).forEach((fn) => fn({ type, target: b }));
+    const said = () => b.classList.contains('is-said');
+    send('mouseenter');
+    click(p.doc, b);
+    send('blur');
+    const blurred = said();
+    send('mouseleave');
+    const left = said();
+    click(p.doc, b);
+    send('blur');
+    return { blurred, left, keys: said() };
+  },
+
   // A mark still drawing itself when the title's new state comes: the page is drawn anew only once it is drawn.
   async marksWaitForTheirDrawing() {
     let seen = false;

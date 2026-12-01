@@ -759,9 +759,35 @@
     return own ? own[1] + '-' + own[2] : given || '';
   }
 
-  /* *inPanel*: from a touch screen's panel, which stays open until the answer, as its eye alone can show the wait. */
-  function change(mark, watched, name, ref, card, inPanel) {
+  /* A title page's mark changes as it is pressed, and with it what it covers there: a season its
+     episodes, a show all of it, each a moment after the one before. Returns what puts them back. */
+  var FILL_STEP_MS = 28;
+  var FILL_STEPS = 12;
+
+  function fillNow(button, watched) {
+    if (!button || !button.classList.contains('mk')) return null;
+    var mark = button.getAttribute('data-mark-toggle');
+    var covers = /^season\//.test(mark) ? button.closest('.ttl__season') : /^show\//.test(mark) ? button.closest('.ttl') : null;
+    var all = [button].concat(covers ? toArray(covers.querySelectorAll('.mk')).filter(function (b) { return b !== button; }) : []);
+    var was = all.map(function (b) { return b.getAttribute('aria-pressed') === 'true'; });
+    all.forEach(function (b, i) {
+      if (i) b.style.setProperty('--delay', Math.min(i, FILL_STEPS) * FILL_STEP_MS + 'ms');
+      setToggle(b, watched);
+    });
+    return function () {
+      all.forEach(function (b, i) {
+        b.style.removeProperty('--delay');
+        b.classList.remove('is-popped');
+        setToggle(b, was[i]);
+      });
+    };
+  }
+
+  /* *inPanel*: from a touch screen's panel, which stays open until the answer, as its eye alone can
+     show the wait. *pressed*: the toggle pressed, where that is not a card's. */
+  function change(mark, watched, name, ref, card, inPanel, pressed) {
     if (busy[mark]) return;
+    var back = fillNow(pressed, watched);
     // undos puts the page back; rows: Continue watching or the banner changed with it; redraw: it may come back there.
     var done = { undos: [], part: /^(season|episode)\//.test(mark), rows: false, redraw: !watched, card: card };
     var tmdb = /^tmdb-/.test(mark); // not in the library: nothing of it is in Continue watching
@@ -801,10 +827,12 @@
       var held = err && err.error === 'in_library' && err.data ? err.data.mark_kind + '/' + err.data.mark_key : '';
       if (tmdb && /^(movie|show)\/[0-9]+$/.test(held)) {
         nowHeld(mark, held);
-        change(held, watched, name, null, card, inPanel);
+        if (back) back();
+        change(held, watched, name, null, card, inPanel, pressed);
         return;
       }
       if (err && err.error === 'no_tmdb_id') noEye(mark);
+      if (back) back();
       toastFailed(mark, err, name);
     });
   }
@@ -1164,7 +1192,7 @@
     }
     if (toggle) {
       change(toggle.getAttribute('data-mark-toggle'), toggle.getAttribute('aria-pressed') !== 'true',
-        toggle.getAttribute('data-mark-name'), toggle.getAttribute('data-mark-ref'));
+        toggle.getAttribute('data-mark-name'), toggle.getAttribute('data-mark-ref'), null, false, toggle);
       return;
     }
     var button = e.target.closest('[data-watch-dismiss]');
