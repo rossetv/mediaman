@@ -19,7 +19,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, cast
 
 from fastapi import APIRouter, Depends, Request
@@ -67,8 +67,10 @@ _CURSOR_V = 2
 # A page reads at most this many pages of its sources, cached or not, and asks TMDB at most
 # this many times; what is left waits for the next page.
 _READS = 40
-# A search that matches a word in an obscure title should not put it on the page.
+# A search that matches a word in an obscure title should not put it on the page; a title
+# out within the year may not have its votes yet, so it is kept however few it has.
 _SEARCH_MIN_VOTES = 25
+_SEARCH_NEW_DAYS = 365
 _ASKS = 6
 
 # One page every few seconds is a fast scroll; the TMDB pages behind them count apart, in the
@@ -540,21 +542,35 @@ def _search_source(
             quoted,
             f"You searched {quoted} {_when(at, now)}.",
         )
-        seeds.append(Seed(reason, _search_read(client, phrase, build, ask), key=name))
+        seeds.append(Seed(reason, _search_read(client, phrase, build, ask, now), key=name))
         if len(seeds) == MAX_SEEDS:
             break
     return Source("search", 0, seeds)
 
 
 def _search_read(
-    client: TmdbClient, phrase: str, build: _Cards, ask: Callable[[], bool]
+    client: TmdbClient, phrase: str, build: _Cards, ask: Callable[[], bool], now: datetime
 ) -> Callable[[int], tuple[Sequence[Any], int | None]]:
+    since = now.date() - timedelta(days=_SEARCH_NEW_DAYS)
+
     def read(_page: int) -> tuple[Sequence[Any], int | None]:
         found = catalog.search(client, phrase, allow_fetch=ask)
-        known = [t for t in found if t.get("vote_count", _SEARCH_MIN_VOTES) >= _SEARCH_MIN_VOTES]
-        return build.lazy_tmdb(known), None
+        return build.lazy_tmdb([t for t in found if _worth_suggesting(t, since)]), None
 
     return read
+
+
+def _worth_suggesting(hit: Mapping[str, Any], since: date) -> bool:
+    """Whether a search *hit* has the votes, or (out on or after *since*, or still to come)
+    is too new to have them. A hit without a count is kept; one without a date is not new."""
+    votes = hit.get("vote_count")
+    if not isinstance(votes, int) or votes >= _SEARCH_MIN_VOTES:
+        return True
+    raw = hit.get("release_date") or hit.get("first_air_date")
+    try:
+        return isinstance(raw, str) and date.fromisoformat(raw) >= since
+    except ValueError:
+        return False
 
 
 def _when(at: str, now: datetime) -> str:

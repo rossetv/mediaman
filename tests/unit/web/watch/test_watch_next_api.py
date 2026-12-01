@@ -347,6 +347,27 @@ class TestPoster:
         found = [i["tmdb_ref"] for i in body["items"] if i["reason"]["kind"] == "search"]
         assert found == ["tmdb-movie-81000"]
 
+    def test_a_search_hit_out_in_the_last_year_is_kept_however_few_rated_it(
+        self, viewer, conn, tmdb
+    ):
+        _played(conn, 77)
+        _searched(conn, "har")
+        today = now_utc().date()
+        recent, old = str(today - timedelta(days=60)), str(today - timedelta(days=1100))
+        tmdb["/search/multi"] = [
+            {**_titles(80_000, count=1)[0], "vote_count": 2, "release_date": recent},
+            {**_titles(81_000, "tv", 1)[0], "vote_count": 0, "first_air_date": recent},
+            {**_titles(82_000, count=1)[0], "vote_count": 3, "release_date": old},
+            {**_titles(83_000, count=1)[0], "vote_count": 3, "release_date": ""},
+        ]
+        tmdb["/movie/77/recommendations"] = []
+        tmdb["/movie/77/similar"] = []
+
+        body = viewer.get(NEXT).json()
+
+        found = {i["tmdb_ref"] for i in body["items"] if i["reason"]["kind"] == "search"}
+        assert found == {"tmdb-movie-80000", "tmdb-tv-81000"}
+
     def test_the_real_search_keeps_vote_counts_so_a_niche_hit_is_dropped(self, viewer, conn, tmdb):
         _played(conn, 77)
         _searched(conn, "har")
