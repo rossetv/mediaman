@@ -625,6 +625,18 @@ def test_a_page_put_back_scrolled_has_its_glass_at_once_and_fades_it_only_once_m
     assert out["down"] == ["is-scrolled"]
 
 
+def test_a_scroll_no_input_began_once_the_page_is_put_back_still_fades_the_glass() -> None:
+    out = _run("settledScroll")
+    # Before the page has loaded, a scroll is the browser putting it back: no fade.
+    assert out["early"] == ["is-scrolled", "is-still"]
+    # After, the scrollbar dragged or a jump the page makes: the glass fades as a wheel's would.
+    assert out["dragged"] == []
+    assert out["down"] == ["is-scrolled"]
+    # Once moved, nothing is listened for any longer.
+    assert out["heard"] == [0, 0, 0, 0]
+    assert out["keysLeft"] == 1
+    assert out["pressed"] == [0, 0, 0, 0]
+
 def test_a_phone_s_downloads_and_profile_sheets_mark_the_page_while_open() -> None:
     out = _run("sheetMarks")
     assert out == {"before": False, "pop": True, "popShut": False, "menu": True, "menuShut": False}

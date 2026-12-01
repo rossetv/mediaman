@@ -295,16 +295,28 @@
 
   // Once the page has moved under the bar, the brand takes an island of its own.
   // Until the person moves the page it stands where the browser put it back, on a reload or a
-  // return: the bar is as it was there at once, with no fade.
+  // return: the bar is as it was there at once, with no fade. A press, a touch or a key moves it;
+  // so does any scroll once the page has loaded and the frame after (the scrollbar, a jump).
   var bar = document.querySelector('.nav-glass');
+  var MOVES = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+  var settled = false;
   function scrolled() { bar.classList.toggle('is-scrolled', window.scrollY > 4); }
-  function moved() { bar.classList.remove('is-still'); }
+  function moved() {
+    bar.classList.remove('is-still');
+    MOVES.forEach(function (type) { window.removeEventListener(type, moved, true); });
+    window.removeEventListener('scroll', scrolledBy);
+    window.removeEventListener('load', settle);
+  }
+  function scrolledBy() { if (settled) moved(); }
+  function settle() { window.requestAnimationFrame(function () { settled = true; }); }
   if (bar) {
     bar.classList.add('is-still');
-    ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(function (type) {
+    MOVES.forEach(function (type) {
       window.addEventListener(type, moved, { capture: true, passive: true });
     });
     window.addEventListener('scroll', scrolled, { passive: true });
+    window.addEventListener('scroll', scrolledBy, { passive: true });
+    if (document.readyState === 'complete') settle(); else window.addEventListener('load', settle);
     scrolled();
   }
 
