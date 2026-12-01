@@ -81,12 +81,12 @@ from mediaman.web.routes.poster import _serve_art
 from mediaman.web.routes.watch.browse_api import api_watch_thumb
 from mediaman.web.routes.watch.chapter_api import chapter_picture
 from mediaman.web.routes.watch.image_api import is_tmdb_image, tmdb_image_response
-from mediaman.web.routes.watch.pages import resumable
+from mediaman.web.routes.watch.pages import open_plex, resumable
 from mediaman.web.routes.watch.stream_api import (
+    ITEM_TIMEOUT,
     DecodesIn,
     _gone_answer,
     _guarded_start,
-    _open_plex,
     _save,
     _scanned_library_ids,
     _StreamRoute,
@@ -1213,7 +1213,7 @@ def _start_on(
     def go(manager: StreamManager, began: float) -> Response:
         conn = get_db()
         try:
-            plex[:] = [_open_plex(request, conn)]
+            plex[:] = [open_plex(request, conn, timeout=ITEM_TIMEOUT)]
             item = plex[0].get_item(rating_key, marks=True)
         except PlexError as exc:
             return plex_failure(exc)
@@ -1585,7 +1585,7 @@ def _start_next(
 ) -> int | Response:
     if play.next_state == "unknown":
         try:
-            plex = _open_plex(request, get_db())
+            plex = open_plex(request, get_db(), timeout=ITEM_TIMEOUT)
         except PlexError as exc:
             return plex_failure(exc)
         with contextlib.suppress(TimeoutError):

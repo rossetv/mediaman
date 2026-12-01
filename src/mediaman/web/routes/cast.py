@@ -54,6 +54,7 @@ from mediaman.services.media_meta.plex_stream import (
 )
 from mediaman.services.media_meta.plex_watch import (
     PlexError,
+    PlexItem,
     PlexItemNotFound,
     is_in_libraries,
 )
@@ -65,10 +66,11 @@ from mediaman.web.repository import track_choices
 from mediaman.web.repository.tv import is_paired
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.poster import _serve_poster
+from mediaman.web.routes.watch.pages import open_plex
 from mediaman.web.routes.watch.stream_api import (
+    ITEM_TIMEOUT,
     _gone_answer,
     _guarded_start,
-    _open_plex,
     _progress_info,
     _read_segment,
     _scanned_library_ids,
@@ -171,8 +173,13 @@ def _start(
     try:
         conn = get_db()
         try:
-            plex = _open_plex(request, conn)
+            plex = open_plex(request, conn, timeout=ITEM_TIMEOUT)
             draws = decodes is not None and decodes.text_subtitles
+
+            def look_up_previous(item: PlexItem) -> None:
+                nonlocal previous
+                previous = _lookups.submit(previous_of, plex, item)
+
             plan = plan_start(
                 conn,
                 plex,
@@ -184,17 +191,13 @@ def _start(
                 draws_text=draws,
                 audio_id=body.audio,
                 subtitle=body.subtitle,
+                found=look_up_previous,
             )
             if plan is None:
                 return respond_err("not_found", status=404)
             item, pick, drawable, levels = plan.item, plan.pick, plan.drawable, plan.levels
-            previous = _lookups.submit(previous_of, plex, item)
             subtitle = None if body.subtitle == "off" else body.subtitle
-            if (body.audio is not None and body.audio not in {t["id"] for t in plan.audio}) or (
-                subtitle is not None and subtitle not in {t["id"] for t in plan.subtitles}
-            ):
-                return respond_err("track_unavailable", status=409)
-            _keep_text_subtitles(plan.info, drawable, plan.subtitles)
+            plan.info["subtitle_names"] = _subtitle_names(drawable, plan.subtitles)
             # A burned subtitle is drawn into a new picture, so the video is never copied.
             copy = (
                 tv_copy(item, decodes, level=levels)
@@ -352,9 +355,9 @@ def _start(
                 "original_failed": failed.kind if failed is not None else None,
                 "markers": [asdict(m) for m in item.markers],
                 "chapters": [asdict(c) for c in item.chapters],
-                "previous": _previous_within(
-                    previous, began + ASK_DEADLINE_SECONDS - manager.now()
-                ),
+                "previous": _previous_within(previous, began + ASK_DEADLINE_SECONDS - manager.now())
+                if previous is not None
+                else None,
             }
         )
     finally:
@@ -362,15 +365,12 @@ def _start(
             previous.cancel()
 
 
-def _keep_text_subtitles(
-    info: dict[str, Any], drawable: dict[str, dict[str, object]], subtitles: list[Track]
-) -> None:
-    """Keep with a stream where each text subtitle left out of its picture is read, and the
-    name and language its master playlist gives each."""
-    info["text_subtitles"] = drawable
-    info["subtitle_names"] = {
-        t["id"]: [t["label"], t["language"]] for t in subtitles if t["id"] in drawable
-    }
+def _subtitle_names(
+    drawable: dict[str, dict[str, object]], subtitles: list[Track]
+) -> dict[str, list[str | None]]:
+    """The name and language a master playlist gives each text subtitle left out of the
+    picture."""
+    return {t["id"]: [t["label"], t["language"]] for t in subtitles if t["id"] in drawable}
 
 
 # A hanging Plex holds these workers; more asks queue behind them instead of each starting a thread.
@@ -572,7 +572,7 @@ def _start_again(request: Request, user: str, recipe: Recipe) -> str | None:
     # Started by a TV's read, which a proxy in front of mediaman waits on as it does on an ask.
     deadline = manager.now() + ASK_DEADLINE_SECONDS
     conn = get_db()
-    plex = _open_plex(request, conn)
+    plex = open_plex(request, conn, timeout=ITEM_TIMEOUT)
     item = plex.get_item(recipe.rating_key, marks=True)
     if item.type not in ("movie", "episode") or not is_in_libraries(
         item, _scanned_library_ids(conn)
@@ -583,7 +583,9 @@ def _start_again(request: Request, user: str, recipe: Recipe) -> str | None:
     info = _progress_info(item)
     # The TV may still ask for a subtitle it was given as a track before the restart.
     node, _, subtitles = title_tracks(conn, plex, recipe.rating_key)
-    _keep_text_subtitles(info, subtitle_files.sources(node, subtitles), subtitles)
+    drawable = subtitle_files.sources(node, subtitles)
+    info["text_subtitles"] = drawable
+    info["subtitle_names"] = _subtitle_names(drawable, subtitles)
     # Asked for before any page, so that a page that plays the title meanwhile keeps it.
     try:
         return manager.start(

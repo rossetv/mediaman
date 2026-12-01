@@ -87,10 +87,7 @@ from mediaman.web.repository.watch_progress import (
     save_progress,
 )
 from mediaman.web.responses import respond_err, respond_ok
-
-# Also read from here by the routes that open Plex themselves.
 from mediaman.web.routes.watch.pages import open_plex
-from mediaman.web.routes.watch.pages import read_plex_credentials as read_plex_credentials
 
 logger = logging.getLogger(__name__)
 
@@ -121,7 +118,7 @@ _RETRY_AFTER_SECONDS = 2
 _waiting: Counter[str] = Counter()
 
 # The question about the title, which giving up a start does not interrupt.
-_ITEM_TIMEOUT = (3.0, 7.0)
+ITEM_TIMEOUT = (3.0, 7.0)
 
 _START_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, key="actor")
 # A player asks for a window every few minutes, and again after each seek.
@@ -375,10 +372,6 @@ def _guarded_start(
         return refused
 
 
-def _open_plex(request: Request, conn: sqlite3.Connection) -> PlexWatch:
-    return open_plex(request, conn, timeout=_ITEM_TIMEOUT)
-
-
 def _progress_info(item: PlexItem) -> dict[str, Any]:
     """What a stream of *item* keeps so that its progress can be saved."""
     movie = item.type == "movie"
@@ -484,13 +477,16 @@ def plan_start(
     draws_text: bool,
     audio_id: str | None = None,
     subtitle: str | None = None,
+    found: Callable[[PlexItem], object] | None = None,
 ) -> StartPlan | None:
     """Plan a start of *rating_key* for *username*; None where it is not a movie or episode of
     the scanned libraries.
 
     *reads_text* keeps where the title's text subtitles are read, for a player that may draw them;
     *draws_text* is whether the player draws them. *audio_id* and *subtitle* (``"off"`` for none)
-    are the tracks asked for, as ``pick_tracks`` takes them.
+    are the tracks asked for, as ``pick_tracks`` takes them; TrackUnavailable is raised where the
+    title has no such track. *found* is given the title once it is known to play, before its
+    tracks are read.
     """
     mark = manager.selection_mark()
     item = plex.get_item(rating_key, marks=True)
@@ -498,7 +494,13 @@ def plan_start(
         item, _scanned_library_ids(conn)
     ):
         return None
+    if found is not None:
+        found(item)
     node, audio, subtitles = title_tracks(conn, plex, rating_key)
+    if (audio_id is not None and audio_id not in {t["id"] for t in audio}) or (
+        subtitle not in (None, "off") and subtitle not in {t["id"] for t in subtitles}
+    ):
+        raise TrackUnavailable("the title has no such track")
     seen = seen_in(node, mark)
     pick = pick_tracks(conn, username, item, audio, subtitles, audio_id=audio_id, subtitle=subtitle)
     level = track_choices.reduces_loud(conn, username)
@@ -536,7 +538,7 @@ def _start(
     try:
         plan = plan_start(
             conn,
-            _open_plex(request, conn),
+            open_plex(request, conn, timeout=ITEM_TIMEOUT),
             manager,
             username,
             body.rating_key,

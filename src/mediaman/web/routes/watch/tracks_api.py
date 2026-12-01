@@ -31,8 +31,9 @@ from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository import track_choices
 from mediaman.web.repository.track_choices import Defaults
 from mediaman.web.responses import rate_limited, respond_err, respond_ok
+from mediaman.web.routes.watch.pages import open_plex
 from mediaman.web.routes.watch.stream_api import (
-    _open_plex,
+    ITEM_TIMEOUT,
     _scanned_library_ids,
     pick_tracks,
     plex_failure,
@@ -108,7 +109,7 @@ def _title(
     request: Request, conn: sqlite3.Connection, rating_key: str
 ) -> tuple[PlexItem, list[Track], list[Track]] | Response:
     try:
-        plex = _open_plex(request, conn)
+        plex = open_plex(request, conn, timeout=ITEM_TIMEOUT)
         item = plex.get_item(rating_key)
         if item.type not in ("movie", "episode") or not is_in_libraries(
             item, _scanned_library_ids(conn)
