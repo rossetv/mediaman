@@ -750,6 +750,12 @@ const scenarios = {
     await p.refresh();
     return { was, back: look() };
   },
+  // One series Sonarr has no folder for failed at a scan: every season waits, Sonarr answered.
+  async unplacedNotice() {
+    const p = await page(undefined, (s) => { s.extra = { arr_unplaced: true }; });
+    await p.open();
+    return ['storage', 'scheduled'].map((k) => p.all('#space-' + k + ' [role="alert"]').map((n) => n.textContent));
+  },
   async wouldFree() {
     const of = async (extra) => {
       const p = await page(undefined, (s) => { s.extra = extra; });
