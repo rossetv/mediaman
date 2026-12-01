@@ -1529,7 +1529,7 @@
 
   /* What this browser says it decodes of the video Plex can send as it is, less the sorts that
      did not play here. hls.js makes MP4 of HEVC in MPEG-TS, so either plays where MP4 does; but
-     an Apple TV given the stream over AirPlay plays HEVC in MP4 alone. */
+     an Apple TV, given the stream itself over AirPlay, plays HEVC in MP4 alone. */
   var decodable = null;
   function decodes() {
     if (!decodable) {
@@ -1550,7 +1550,7 @@
       var main = can(hevc('1.6.L120.90'));
       decodable = {
         h264_level: level,
-        hevc_ts: main && !MAY_AIRPLAY,
+        hevc_ts: main,
         hevc_mp4: main,
         main10: can(hevc('2.4.L120.90')),
         uhd: can(hevc('2.4.L153.90')),
@@ -1560,6 +1560,7 @@
     }
     var out = { failed: keptFailures().map(function (entry) { return entry.split('@')[0]; }) };
     for (var name in decodable) out[name] = decodable[name];
+    if (local.webkitCurrentPlaybackTargetIsWireless) out.hevc_ts = false;
     return out;
   }
   function keptFailures() {
@@ -1662,8 +1663,8 @@
           takeMarks(data);
           if (aimS !== null) land();
           airplayUrl = data.airplay || null;
-          /* An AirPlay TV chosen while it started shows nothing drawn here. */
-          if (drawn && body.text_subtitles && local.webkitCurrentPlaybackTargetIsWireless) {
+          /* An AirPlay TV chosen while it started shows nothing drawn here, nor HEVC in MPEG-TS. */
+          if (((drawn && body.text_subtitles) || tvCannotPlay()) && local.webkitCurrentPlaybackTargetIsWireless) {
             restartStream(true, pendingStart);
             return;
           }
@@ -1770,6 +1771,12 @@
     return fromTicket() || (tvHeld === hls && !!local.webkitCurrentPlaybackTargetIsWireless);
   }
 
+  /* Whether what plays is an original of HEVC in MPEG-TS, which hls.js plays here and an Apple TV
+     does not. */
+  function tvCannotPlay() {
+    return !!copiedKind && /^hevc/.test(copiedKind) && !/-mp4$/.test(copiedKind);
+  }
+
   /* The TV reads the stream itself. */
   function holdForTv(h) {
     h.stopLoad();
@@ -1809,8 +1816,8 @@
     if (!hls) return;
     if (local.webkitCurrentPlaybackTargetIsWireless) {
       holdForTv(hls);
-      /* A new stream, with the subtitle drawn here burned in for the TV. */
-      if (drawn && !away) restartStream(true);
+      /* A new stream the TV plays: the subtitle drawn here burned in, and HEVC not in MPEG-TS. */
+      if ((drawn || tvCannotPlay()) && !away) restartStream(true);
       return;
     }
     /* Back from the TV: hls.js plays it here again, where the TV got to. Safari may still name
@@ -2699,8 +2706,14 @@
     var last = 0;
     var mask = '#000 0';
     chapters.forEach(function (c) {
-      var x = px(c.start_s);
-      edges.forEach(function (e) { if (Math.abs(e - x) < GAP_APART_PX) x = e; });
+      var at = px(c.start_s);
+      var x = at;
+      var near = GAP_APART_PX;
+      edges.forEach(function (e) {
+        if (Math.abs(e - at) >= near) return;
+        near = Math.abs(e - at);
+        x = e;
+      });
       if (x - last < GAP_APART_PX || width - x < GAP_APART_PX) return;
       last = x;
       mask += ', #000 ' + (x - 1).toFixed(1) + 'px, transparent ' + (x - 1).toFixed(1) + 'px ' + (x + 1).toFixed(1) + 'px, #000 ' + (x + 1).toFixed(1) + 'px';
@@ -2795,18 +2808,30 @@
     rowsOf.forEach(function (row) { thumbsSeen.observe(row); });
   }
 
-  /* Near the middle of the list for the chapter that plays, on the top edge of the row nearest
-     there, so that the fade at the list's top never half hides a row; at the end of the list,
-     as far as it goes. */
+  /* Near the middle of the list for the chapter that plays, clear of the fades at the list's ends,
+     with only the foot of the row above under the top one, never the first line of a row; else
+     on the top edge of a row. */
+  var CHAPTER_FADE_PX = 28;  /* .player-menu-list's fade at an end with more */
   function chapterScroll(list, rowsOf, at) {
     var middle = at.offsetTop - (list.clientHeight - at.offsetHeight) / 2;
     var end = list.scrollHeight - list.clientHeight;
-    var top = null;
-    rowsOf.forEach(function (row, i) {
-      var y = i ? row.offsetTop : 0;
-      var holds = y <= at.offsetTop && y + list.clientHeight >= at.offsetTop + at.offsetHeight;
-      if (holds && y <= end && (top === null || Math.abs(y - middle) < Math.abs(top - middle))) top = y;
-    });
+    var near = function (ys) {
+      return ys.reduce(function (top, y) { return top === null || Math.abs(y - middle) < Math.abs(top - middle) ? y : top; }, null);
+    };
+    var tops = Array.prototype.map.call(rowsOf, function (row, i) { return i ? row.offsetTop : 0; });
+    var fadesATop = function (y) {
+      return y > 1 && tops.some(function (t) { return t > y - CHAPTER_FADE_PX && t < y + CHAPTER_FADE_PX; });
+    };
+    var clear = function (y) {
+      var from = y > 1 ? y + CHAPTER_FADE_PX : y;
+      var to = y + list.clientHeight - (y < end - 1 ? CHAPTER_FADE_PX : 0);
+      return at.offsetTop >= from && at.offsetTop + at.offsetHeight <= to && !fadesATop(y);
+    };
+    var tails = tops.map(function (t) { return Math.max(0, t - CHAPTER_FADE_PX); }).concat([Math.max(0, end)]);
+    var top = near(tails.filter(function (y) { return y <= end && clear(y); }));
+    if (top === null) {
+      top = near(tops.filter(function (y) { return y <= end && y <= at.offsetTop && y + list.clientHeight >= at.offsetTop + at.offsetHeight; }));
+    }
     return top === null ? Math.max(0, middle) : top;
   }
 
@@ -3357,6 +3382,76 @@
   }
   window.addEventListener('resize', keepOpenInside);
   window.addEventListener('orientationchange', keepOpenInside);
+
+  /* ---- toasts clear of what is open ------------------------------------ */
+
+  /* Each layout leaves room for a toast beside an open menu, the chooser and the shortcuts; a toast
+     whose words run to more lines than that room holds takes from the open box as much height as
+     it needs, measured, and the box scrolls. With too little left even so, the toasts wait for it
+     to close. A box gives back what it gave only once closed, so that it does not jump as toasts go. */
+  var TOAST_GAP_PX = 8;
+  var BOX_LEAST_PX = 120;
+  var TOAST_WATCH = '#ui-toast-host, .ui-toast, .player-menu, .player-av, [data-keys]';
+  var clearPending = false;
+
+  function openBoxes() {
+    return Array.prototype.filter.call(root.querySelectorAll('.player-menu, .player-av, [data-keys]'), function (b) {
+      return !b.hidden && !b.classList.contains('is-leaving') && b.getClientRects().length > 0;
+    });
+  }
+
+  function clearOfToasts(anew) {
+    clearPending = false;
+    var boxes = openBoxes();
+    root.querySelectorAll('[data-toast-room]').forEach(function (b) {
+      if (!anew && boxes.indexOf(b) >= 0) return;
+      b.style.maxHeight = '';
+      b.removeAttribute('data-toast-room');
+    });
+    var host = document.getElementById('ui-toast-host');
+    if (!host) return;
+    host.style.visibility = '';
+    var shown = Array.prototype.filter.call(host.children, function (t) {
+      return !t.classList.contains('is-leaving') && t.getClientRects().length > 0;
+    }).map(function (t) { return t.getBoundingClientRect(); });
+    if (!shown.length) return;
+    var top = Math.min.apply(null, shown.map(function (r) { return r.top; }));
+    var bottom = Math.max.apply(null, shown.map(function (r) { return r.bottom; })) + TOAST_GAP_PX;
+    var left = Math.min.apply(null, shown.map(function (r) { return r.left; }));
+    var right = Math.max.apply(null, shown.map(function (r) { return r.right; }));
+    var over = function (r) {
+      return r.left < right && r.right > left && r.top < bottom && r.bottom > top ? bottom - r.top : 0;
+    };
+    boxes.forEach(function (b) {
+      /* A box held in the middle shrinks from both ends: a few steps take it clear. */
+      for (var step = 0; step < 6; step++) {
+        var r = b.getBoundingClientRect();
+        var by = over(r);
+        if (!by) return;
+        if (r.height - by < BOX_LEAST_PX) break;
+        b.style.maxHeight = (r.height - by) + 'px';
+        b.setAttribute('data-toast-room', '');
+      }
+      if (over(b.getBoundingClientRect())) host.style.visibility = 'hidden';
+    });
+  }
+
+  function clearSoon() {
+    if (clearPending) return;
+    clearPending = true;
+    window.requestAnimationFrame(function () { clearOfToasts(false); });
+  }
+
+  if (window.MutationObserver) {
+    new window.MutationObserver(function (seen) {
+      if (seen.some(function (m) {
+        return m.target.closest(TOAST_WATCH) || Array.prototype.some.call(m.addedNodes, function (n) {
+          return n.nodeType === 1 && n.matches(TOAST_WATCH);
+        });
+      })) clearSoon();
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'class'] });
+  }
+  window.addEventListener('resize', function () { clearOfToasts(true); });
 
   /* ---- keep ----------------------------------------------------------- */
 
@@ -5439,7 +5534,7 @@
     var was = levelled();
     loudHeard = state;
     sayLoud();
-    // The Original row says whether its sound is converted.
+    /* The Original row says whether its sound is converted. */
     if (levelled() !== was && rows.length) buildQualityMenu();
   }
 
