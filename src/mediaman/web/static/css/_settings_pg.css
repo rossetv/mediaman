@@ -382,8 +382,8 @@
   .setg-pg .fld-sub a::before,
   .setg-pg .setg-row-sub a::before { content: ""; position: absolute; inset: -7px -5px -22px; }
   /* The line it shuts into clips the reach, so the line is made 44px tall round its link. */
-  .setg-pg .ai-need p { padding-block: 13px; }
-  .setg-pg .ai-need a::before { inset: -13px -5px; }
+  .setg-pg .ai-need p { padding-block: 14px; }
+  .setg-pg .ai-need a::before { inset: -14px -5px; }
 }
 
 /* A section fades out under the bar once it scrolls, rather than being cut at the bar's edge. */
