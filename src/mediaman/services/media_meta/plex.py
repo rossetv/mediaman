@@ -238,8 +238,8 @@ class PlexClient:
     def get_show_seasons(self, library_id: str) -> list[PlexSeasonItem]:
         """Return all non-special seasons across every show in a TV library.
 
-        The season directory is the parent of the first episode's file; if the season
-        has no addedAt of its own, the newest of the season's and its episodes' addedAt is used.
+        The season directory is the parent of the first episode's file; its added date
+        is the newest of the season's own addedAt and its episodes' addedAt.
         """
         section = self.server.library.sectionByID(int(library_id))
         history = _LibraryHistory(self, library_id)
