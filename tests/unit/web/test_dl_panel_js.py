@@ -65,6 +65,24 @@ def test_once_tried_again_the_row_says_it_is_searching_again_and_offers_it_no_mo
     assert row["acts"] == []
 
 
+def test_a_confirmed_try_again_hands_the_focus_to_the_panel_not_the_row() -> None:
+    assert _run("tryAgain")["focused"] == "dl-pop__panel"
+
+
+def test_after_a_reload_the_server_s_word_says_a_search_is_coming_to_everyone() -> None:
+    out = _run("retryPending")
+    assert (out["admin"]["line"], out["admin"]["acts"]) == ("Searching again soon", [])
+    assert out["viewer"]["line"] == "Searching again soon"
+
+
+def test_a_try_again_the_server_did_not_take_is_offered_again_on_the_next_answer() -> None:
+    out = _run("tryAgainNotTaken")
+    assert out["marked"]["line"] == "Searching again soon"
+    assert out["olderAnswer"]["line"] == "Searching again soon"
+    assert out["nextAnswer"]["line"] == "Stalled: no progress for 6 hours"
+    assert out["nextAnswer"]["acts"] == ["Try T4 again"]
+
+
 def test_a_try_again_asked_about_is_let_go_by_escape_or_a_press_elsewhere() -> None:
     out = _run("tryAgainLetGo")
     assert out["afterEscape"] == {"label": "Try T4 again", "taken": True, "focused": True}

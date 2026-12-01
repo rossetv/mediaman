@@ -83,6 +83,12 @@ def test_confirm_says_it_is_working_and_recovers_on_failure() -> None:
     assert out["reenabled"] == "false"
 
 
+def test_the_confirm_draws_a_title_with_no_poster_as_the_tinted_stand_in_of_its_kind() -> None:
+    out = _run("abandonStandIn")
+    assert out["show"] == {"noart": True, "tv": True, "tint": "3"}
+    assert out["film"] == {"noart": False, "tv": False, "tint": "0"}
+
+
 def test_the_confirm_shows_only_a_poster_of_mediamans_own() -> None:
     assert _run("abandonPoster") == {
         "/p/1.jpg": "/p/1.jpg",
