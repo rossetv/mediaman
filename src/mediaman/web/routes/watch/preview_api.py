@@ -12,18 +12,17 @@ from fastapi import APIRouter, Depends, Request
 from starlette.responses import Response
 
 from mediaman.db import get_db
-from mediaman.services.infra import allowed_outbound_hosts, disk_cache
+from mediaman.services.infra import disk_cache
 from mediaman.services.media_meta.plex_stream import StreamGone, get_stream_manager
 from mediaman.services.media_meta.plex_watch import (
     PREVIEW_INTERVAL_S,
     PlexError,
-    PlexNotConfigured,
-    PlexWatch,
 )
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.responses import respond_err
-from mediaman.web.routes.watch.stream_api import plex_failure, read_plex_credentials, stream_gone
+from mediaman.web.routes.watch.pages import open_plex
+from mediaman.web.routes.watch.stream_api import plex_failure, stream_gone
 
 router = APIRouter()
 
@@ -61,10 +60,7 @@ def stream_preview(
     part_id, part_size = preview["part_id"], preview["part_size"]
     try:
         conn = get_db()
-        creds = read_plex_credentials(conn, request.app.state.config.secret_key)
-        if creds is None:
-            raise PlexNotConfigured("Plex is not set up")
-        plex = PlexWatch(*creds, allowed_hosts=allowed_outbound_hosts(conn))
+        plex = open_plex(request, conn)
 
         def fetch() -> disk_cache.Image:
             return plex.fetch_preview(part_id, number * PREVIEW_INTERVAL_S * 1000), {}

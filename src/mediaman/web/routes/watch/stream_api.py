@@ -16,7 +16,7 @@ import logging
 import sqlite3
 from collections import Counter
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
 from typing import Annotated, Any
 from xml.etree.ElementTree import Element
 
@@ -26,13 +26,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 from starlette.responses import Response, StreamingResponse
 
-from mediaman.core.scrub_filter import register_secret
 from mediaman.core.time import now_utc, parse_iso_strict_utc
 from mediaman.db import get_db
 from mediaman.services.cast.tickets import Recipe, Ticket, get_ticket_store
 from mediaman.services.cast.tracks import Pick, Track, is_text, resolve, tracks_of
-from mediaman.services.infra import SafeHTTPClient, allowed_outbound_hosts
-from mediaman.services.infra.settings_reader import get_setting, get_string_setting
+from mediaman.services.infra.settings_reader import get_setting
 from mediaman.services.media_meta import subtitle_files
 from mediaman.services.media_meta.plex_quality import (
     ORIGINAL,
@@ -49,6 +47,7 @@ from mediaman.services.media_meta.plex_stream import (
     ASK_DEADLINE_SECONDS,
     SEGMENT_DEADLINE_SECONDS,
     FileUnplayable,
+    Seen,
     Segment,
     SegmentRead,
     StreamGone,
@@ -88,6 +87,10 @@ from mediaman.web.repository.watch_progress import (
     save_progress,
 )
 from mediaman.web.responses import respond_err, respond_ok
+
+# Also read from here by the routes that open Plex themselves.
+from mediaman.web.routes.watch.pages import open_plex
+from mediaman.web.routes.watch.pages import read_plex_credentials as read_plex_credentials
 
 logger = logging.getLogger(__name__)
 
@@ -209,16 +212,6 @@ class _StopRequest(BaseModel):
 
     position_s: float = Field(ge=0)
     played_s: float = Field(ge=0)
-
-
-def read_plex_credentials(conn: sqlite3.Connection, secret_key: str) -> tuple[str, str] | None:
-    """Return the stored ``(plex_url, plex_token)``, or None when either is missing."""
-    url = get_string_setting(conn, "plex_url")
-    token = get_string_setting(conn, "plex_token", secret_key=secret_key)
-    if not url or not token:
-        return None
-    register_secret(token)
-    return url, token
 
 
 def _scanned_library_ids(conn: sqlite3.Connection) -> list[str]:
@@ -383,11 +376,7 @@ def _guarded_start(
 
 
 def _open_plex(request: Request, conn: sqlite3.Connection) -> PlexWatch:
-    creds = read_plex_credentials(conn, request.app.state.config.secret_key)
-    if creds is None:
-        raise PlexNotConfigured("Plex is not set up")
-    http = SafeHTTPClient(default_timeout=_ITEM_TIMEOUT, allowed_hosts=allowed_outbound_hosts(conn))
-    return PlexWatch(*creds, http=http)
+    return open_plex(request, conn, timeout=_ITEM_TIMEOUT)
 
 
 def _progress_info(item: PlexItem) -> dict[str, Any]:
@@ -464,6 +453,77 @@ def selected(tracks: list[Track]) -> str | None:
     return next((t["id"] for t in tracks if t["selected"]), None)
 
 
+@dataclass(frozen=True)
+class StartPlan:
+    """What a start of a title plays, found before Plex is asked to start it."""
+
+    item: PlexItem
+    audio: list[Track]
+    subtitles: list[Track]
+    seen: Seen | None
+    pick: Pick
+    # What the stream keeps on the server; none of it is in an answer.
+    info: dict[str, Any]
+    # Where each text subtitle a player may draw itself is read, by track id.
+    drawable: dict[str, dict[str, object]]
+    # A text subtitle the player would draw, but that cannot be read here, is burned in.
+    unreadable: bool
+    # The person's wish to level loud sound, and whether this server can.
+    level: bool
+    levels: bool
+
+
+def plan_start(
+    conn: sqlite3.Connection,
+    plex: PlexWatch,
+    manager: StreamManager,
+    username: str,
+    rating_key: str,
+    *,
+    reads_text: bool,
+    draws_text: bool,
+    audio_id: str | None = None,
+    subtitle: str | None = None,
+) -> StartPlan | None:
+    """Plan a start of *rating_key* for *username*; None where it is not a movie or episode of
+    the scanned libraries.
+
+    *reads_text* keeps where the title's text subtitles are read, for a player that may draw them;
+    *draws_text* is whether the player draws them. *audio_id* and *subtitle* (``"off"`` for none)
+    are the tracks asked for, as ``pick_tracks`` takes them.
+    """
+    mark = manager.selection_mark()
+    item = plex.get_item(rating_key, marks=True)
+    if item.type not in ("movie", "episode") or not is_in_libraries(
+        item, _scanned_library_ids(conn)
+    ):
+        return None
+    node, audio, subtitles = title_tracks(conn, plex, rating_key)
+    seen = seen_in(node, mark)
+    pick = pick_tracks(conn, username, item, audio, subtitles, audio_id=audio_id, subtitle=subtitle)
+    level = track_choices.reduces_loud(conn, username)
+    info = _progress_info(item)
+    drawable = subtitle_files.sources(node, subtitles) if reads_text else {}
+    info["text_subtitles"] = drawable
+    if pick.subtitle in drawable:
+        pick = replace(pick, drawn=True)
+    chosen = next((t for t in subtitles if t["id"] == pick.subtitle), None)
+    return StartPlan(
+        item=item,
+        audio=audio,
+        subtitles=subtitles,
+        seen=seen,
+        pick=pick,
+        info=info,
+        drawable=drawable,
+        unreadable=draws_text and chosen is not None and is_text(chosen) and not pick.drawn,
+        level=level,
+        # Where this server cannot level, nothing is levelled, so the wish keeps nothing from the
+        # original.
+        levels=level and loud_available(),
+    )
+
+
 def _start(
     request: Request,
     body: _WatchStartRequest,
@@ -474,50 +534,39 @@ def _start(
 ) -> Response:
     conn = get_db()
     try:
-        plex = _open_plex(request, conn)
-        mark = manager.selection_mark()
-        item = plex.get_item(body.rating_key, marks=True)
-        if item.type not in ("movie", "episode") or not is_in_libraries(
-            item, _scanned_library_ids(conn)
-        ):
+        plan = plan_start(
+            conn,
+            _open_plex(request, conn),
+            manager,
+            username,
+            body.rating_key,
+            reads_text=body.text_subtitles,
+            draws_text=body.text_subtitles,
+        )
+        if plan is None:
             return respond_err("not_found", status=404)
-        node, audio, subtitles = title_tracks(conn, plex, body.rating_key)
-        seen = seen_in(node, mark)
-        pick = pick_tracks(conn, username, item, audio, subtitles)
-        info = _progress_info(item)
+        item, pick = plan.item, plan.pick
         if item.media is not None and item.preview_count:
             # Kept on the server for the preview route; none of it is in the answer.
-            info["preview"] = {
+            plan.info["preview"] = {
                 "part_id": item.media.part_id,
                 "part_size": item.media.part_size,
                 "count": item.preview_count,
             }
-        level = track_choices.reduces_loud(conn, username)
-        # Where this server cannot level, nothing is levelled, so the wish keeps nothing from the
-        # original.
-        levels = level and loud_available()
-        # Kept on the server for the subtitle route: where each one the player draws is read.
-        drawable = subtitle_files.sources(node, subtitles) if body.text_subtitles else {}
-        info["text_subtitles"] = drawable
-        if pick.subtitle in drawable:
-            pick = replace(pick, drawn=True)
-        chosen = next((t for t in subtitles if t["id"] == pick.subtitle), None)
-        # A text subtitle the player would draw, but that cannot be read here, is burned in.
-        unreadable = (
-            body.text_subtitles and chosen is not None and is_text(chosen) and not pick.drawn
-        )
         # Of more than plain H.264, what the browser says it decodes goes to it as it is.
         decodes = body.decodes.decodes() if body.decodes is not None else None
         # What the video could go as, were no subtitle burned in.
-        could = _may_play_original(manager, item, username, level=levels)
+        could = _may_play_original(manager, item, username, level=plan.levels)
         # The browser takes HEVC in MP4 where it can, which an AirPlay TV plays it in alone.
         could_copy = (
-            tv_copy(item, decodes, level=levels, mp4_first=True) if decodes is not None else None
+            tv_copy(item, decodes, level=plan.levels, mp4_first=True)
+            if decodes is not None
+            else None
         )
         # A sort this browser kept as one it could not play stays offered, not played: picked,
         # the player forgets it and asks again.
         could_fail = (
-            tv_copy(item, replace(decodes, failed=frozenset()), level=levels, mp4_first=True)
+            tv_copy(item, replace(decodes, failed=frozenset()), level=plan.levels, mp4_first=True)
             if decodes is not None and could_copy is None
             else None
         )
@@ -539,9 +588,9 @@ def _start(
                 item,
                 username,
                 decodes,
-                level=levels,
+                level=plan.levels,
                 unburned=could or could_copy is not None or could_fail is not None,
-                burned_why="subtitle_unreadable" if unreadable else "image_subtitles",
+                burned_why="subtitle_unreadable" if plan.unreadable else "image_subtitles",
                 mp4_first=True,
             )
         )
@@ -553,7 +602,7 @@ def _start(
                 body.rating_key,
                 quality,
                 chosen.burn,
-                info,
+                plan.info,
                 fallback=resolve_quality(without_original(rows), ORIGINAL),
                 page=body.page,
                 # Plex was asked about the title first, and that may have taken long.
@@ -562,13 +611,13 @@ def _start(
                 tracks=Tracks(
                     chosen.audio,
                     chosen.subtitle if chosen.burn else None,
-                    seen,
+                    plan.seen,
                     container=copy.container if copy else None,
                     surround=body.decodes.surround(copy.container)
                     if copy and body.decodes is not None
                     else (),
                 ),
-                level=level,
+                level=plan.level,
             )
 
         try:
@@ -577,7 +626,7 @@ def _start(
             # Plex would not select the tracks, or not play them: what it selects plays rather
             # than nothing, and the answer says so.
             logger.warning("watch.stream: Plex would not play the tracks picked")
-            pick = Pick(selected(audio), None)
+            pick = Pick(selected(plan.audio), None)
             stream_id = start(Pick(None, None))
     except TooManyStreams:
         return respond_err("too_many_streams", status=429)
@@ -643,13 +692,13 @@ def _start(
             if pick.drawn and pick.subtitle is not None
             else None,
             # Those of the title's subtitles that a player can draw, which leave the picture be.
-            "text_subtitles": list(drawable),
-            "subtitle_window_s": _window_of(drawable.get(pick.subtitle or ""))
+            "text_subtitles": list(plan.drawable),
+            "subtitle_window_s": _window_of(plan.drawable.get(pick.subtitle or ""))
             if pick.drawn
             else None,
-            "subtitle_why": "subtitle_unreadable" if unreadable else None,
-            "audio_tracks": audio,
-            "subtitle_tracks": subtitles,
+            "subtitle_why": "subtitle_unreadable" if plan.unreadable else None,
+            "audio_tracks": plan.audio,
+            "subtitle_tracks": plan.subtitles,
             "loud": loud,
             "markers": [asdict(m) for m in item.markers],
             "chapters": [asdict(c) for c in item.chapters],

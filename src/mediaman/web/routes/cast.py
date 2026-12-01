@@ -31,7 +31,7 @@ from starlette.responses import Response
 from mediaman.core.time import now_utc, parse_iso_strict_utc
 from mediaman.db import get_db
 from mediaman.services.cast.tickets import TICKET_SECONDS, Recipe, Ticket, get_ticket_store
-from mediaman.services.cast.tracks import Pick, Track, is_text
+from mediaman.services.cast.tracks import Pick, Track
 from mediaman.services.media_meta import subtitle_files
 from mediaman.services.media_meta.plex_quality import (
     ORIGINAL,
@@ -50,8 +50,6 @@ from mediaman.services.media_meta.plex_stream import (
     TrackUnavailable,
     TvTracks,
     get_stream_manager,
-    loud_available,
-    seen_in,
     segment_type,
 )
 from mediaman.services.media_meta.plex_watch import (
@@ -78,7 +76,7 @@ from mediaman.web.routes.watch.stream_api import (
     _StreamRoute,
     _window_of,
     original_why_for,
-    pick_tracks,
+    plan_start,
     playlist_answer,
     plex_failure,
     previous_of,
@@ -174,43 +172,29 @@ def _start(
         conn = get_db()
         try:
             plex = _open_plex(request, conn)
-            mark = manager.selection_mark()
-            item = plex.get_item(body.rating_key, marks=True)
-            if item.type not in ("movie", "episode") or not is_in_libraries(
-                item, _scanned_library_ids(conn)
-            ):
+            draws = decodes is not None and decodes.text_subtitles
+            plan = plan_start(
+                conn,
+                plex,
+                manager,
+                username,
+                body.rating_key,
+                # Kept on the server for the subtitle route: where each one the TV draws is read.
+                reads_text=draws or (decodes is None and body.text_tracks),
+                draws_text=draws,
+                audio_id=body.audio,
+                subtitle=body.subtitle,
+            )
+            if plan is None:
                 return respond_err("not_found", status=404)
+            item, pick, drawable, levels = plan.item, plan.pick, plan.drawable, plan.levels
             previous = _lookups.submit(previous_of, plex, item)
-            node, audio, subtitles = title_tracks(conn, plex, body.rating_key)
-            seen = seen_in(node, mark)
             subtitle = None if body.subtitle == "off" else body.subtitle
-            if (body.audio is not None and body.audio not in {t["id"] for t in audio}) or (
-                subtitle is not None and subtitle not in {t["id"] for t in subtitles}
+            if (body.audio is not None and body.audio not in {t["id"] for t in plan.audio}) or (
+                subtitle is not None and subtitle not in {t["id"] for t in plan.subtitles}
             ):
                 return respond_err("track_unavailable", status=409)
-            pick = pick_tracks(
-                conn, username, item, audio, subtitles, audio_id=body.audio, subtitle=body.subtitle
-            )
-            level = track_choices.reduces_loud(conn, username)
-            # Where this server cannot level, nothing is levelled, so the wish keeps nothing from
-            # the original.
-            levels = level and loud_available()
-            draws = decodes is not None and decodes.text_subtitles
-            info = _progress_info(item)
-            # Kept on the server for the subtitle route: where each one the TV draws is read.
-            drawable = (
-                subtitle_files.sources(node, subtitles)
-                if draws or (decodes is None and body.text_tracks)
-                else {}
-            )
-            _keep_text_subtitles(info, drawable, subtitles)
-            if pick.subtitle in drawable:
-                pick = replace(pick, drawn=True)
-            chosen_track = next((t for t in subtitles if t["id"] == pick.subtitle), None)
-            # A text subtitle the TV would draw, but that cannot be read here, is burned in.
-            unreadable = (
-                draws and chosen_track is not None and is_text(chosen_track) and not pick.drawn
-            )
+            _keep_text_subtitles(plan.info, drawable, plan.subtitles)
             # A burned subtitle is drawn into a new picture, so the video is never copied.
             copy = (
                 tv_copy(item, decodes, level=levels)
@@ -230,7 +214,7 @@ def _start(
                 and tv_copy(item, decodes, level=levels) is None
                 else None
             )
-            info["container"] = copy.container if copy else "mpegts"
+            plan.info["container"] = copy.container if copy else "mpegts"
 
             def start(chosen: Pick) -> str:
                 return manager.start(
@@ -238,7 +222,7 @@ def _start(
                     body.rating_key,
                     quality,
                     chosen.burn,
-                    info,
+                    plan.info,
                     fallback="best",
                     page=body.page,
                     asked_ago=body.asked_s + manager.now() - began,
@@ -246,11 +230,11 @@ def _start(
                     tv=TvTracks(
                         audio=chosen.audio,
                         subtitle=chosen.subtitle if chosen.burn else None,
-                        seen=seen,
+                        seen=plan.seen,
                         container=copy.container if copy else "mpegts",
                         surround=decodes.surround(copy.container) if copy and decodes else (),
                     ),
-                    level=level,
+                    level=plan.level,
                 )
 
             started = pick
@@ -264,7 +248,7 @@ def _start(
                 # Plex selects plays rather than nothing.
                 logger.warning("cast: Plex would not play the tracks picked")
                 stream_id = start(started)
-                pick = Pick(body.audio or selected(audio), subtitle, drawn=started.drawn)
+                pick = Pick(body.audio or selected(plan.audio), subtitle, drawn=started.drawn)
         except TooManyStreams:
             return respond_err("too_many_streams", status=429)
         except TrackUnavailable:
@@ -317,7 +301,7 @@ def _start(
                         level=levels,
                         unburned=tv_copy(item, replace(decodes, failed=frozenset()), level=levels)
                         is not None,
-                        burned_why="subtitle_unreadable" if unreadable else "image_subtitles",
+                        burned_why="subtitle_unreadable" if plan.unreadable else "image_subtitles",
                     )
                 )
             # After `allow`, so that the reaper sees what ends the session from here on. Here the
@@ -358,9 +342,9 @@ def _start(
                 "subtitle_window_s": _window_of(drawable.get(pick.subtitle or ""))
                 if pick.drawn
                 else None,
-                "subtitle_why": "subtitle_unreadable" if unreadable else None,
-                "audio_tracks": audio,
-                "subtitle_tracks": subtitles,
+                "subtitle_why": "subtitle_unreadable" if plan.unreadable else None,
+                "audio_tracks": plan.audio,
+                "subtitle_tracks": plan.subtitles,
                 "loud": loud,
                 # Of a TV's original whose video Plex copies: what sort of video it is.
                 "copied": copied,
