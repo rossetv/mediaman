@@ -209,10 +209,23 @@ def test_the_player_says_what_this_browser_decodes(markup):
     }
 
 
-def test_a_browser_that_offers_airplay_takes_hevc_in_mp4_alone(markup):
-    """An Apple TV over AirPlay cannot play HEVC in MPEG-TS, so levelled HEVC is converted."""
-    decodes = run(markup, "airplay_decodes")
-    assert (decodes["hevc_ts"], decodes["hevc_mp4"]) == (False, True)
+@pytest.mark.parametrize(
+    ("scenario", "hevc_ts"), [("airplay_decodes", True), ("airtv_decodes", False)]
+)
+def test_safari_takes_hevc_in_mpeg_ts_unless_an_airplay_tv_plays_it(markup, scenario, hevc_ts):
+    """hls.js plays HEVC in MPEG-TS in Safari; an Apple TV over AirPlay plays HEVC in MP4 alone."""
+    decodes = run(markup, scenario)
+    assert (decodes["hevc_ts"], decodes["hevc_mp4"]) == (hevc_ts, True)
+
+
+@pytest.mark.parametrize(
+    ("scenario", "starts"),
+    [("away_airplay_copied_ts", [True, False]), ("away_airplay_copied_mp4", [True])],
+)
+def test_an_airplay_tv_chosen_over_hevc_in_mpeg_ts_is_given_a_stream_it_plays(
+    markup, scenario, starts
+):
+    assert run(markup, scenario, saved=ELSEWHERE, plays="mms") == starts
 
 
 @pytest.mark.parametrize(("how", "kept"), [("mediaError", True), ("networkError", False)])
@@ -978,6 +991,11 @@ def test_the_bar_is_cut_once_where_a_chapter_meets_an_intro_or_the_credits(marku
     assert run(markup, "chapter_cuts")["cuts"] == [200, 333, 800, 900]
 
 
+def test_a_chapter_cut_snaps_to_the_nearest_edge_of_an_intro_on_a_narrow_bar(markup):
+    # The intro's end, 1 px away, not its start, 7 px away; and 1500 s is at 215 px.
+    assert run(markup, "chapter_cuts_narrow") == [17, 215]
+
+
 def test_a_chapter_plex_named_by_its_number_says_where_it_stands(markup):
     out = run(markup, "chapter_cuts")
     assert (out["pill"], out["name"]) == ("Chapter 1 of 7", "Chapters: Chapter 1 of 7")
@@ -1019,6 +1037,20 @@ def test_the_chapters_menu_opens_on_the_chapter_that_plays_and_its_rows_rise_fro
     # down one that the fade at its top would half hide.
     assert out["scroll"] == 2 * 68
     assert out["rise"] == ["0", "0", "0", "1", "2"]
+
+
+def test_the_chapters_menu_opens_with_only_the_foot_of_a_row_under_its_top_fade(markup):
+    # Row 1's top is 28 px above the list's, so the fade there dims its foot and row 2 is whole
+    # below it; row 3, the one that plays, is clear of both fades.
+    assert run(markup, "chapter_current_tall") == 68 - 28
+
+
+def test_an_open_menu_gives_a_toast_the_room_it_measures_and_else_the_toast_waits(markup):
+    out = run(markup, "toast_over_menu")
+    # The toast's foot at 73 px and a gap of 8 take 51 px off the menu's top at 30 px.
+    assert (out["room"], out["shown"]) == ("709px", "")
+    # Too little would be left of the menu: the toast is hidden until it closes.
+    assert out["tall"] == ["", "hidden"]
 
 
 def test_a_menu_that_would_open_past_the_left_of_the_window_is_moved_in(markup):

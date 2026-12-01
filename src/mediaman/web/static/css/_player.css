@@ -1269,7 +1269,8 @@ html.has-player:not(:has(.player-menu--up:not([hidden]), .player-av:not(.is-leav
     top: max(12px, env(safe-area-inset-top));
     left: auto;
     right: max(32px, env(safe-area-inset-right));
-    max-width: min(420px, calc(100vw - 280px));
+    /* As wide as the row has room beside the title: one line for a notice of the stream. */
+    max-width: min(600px, calc(100vw - 280px));
   }
   html.has-player:has(.player-menu--up:not([hidden]), [data-keys]:not([hidden])) .ui-toast:has(~ .ui-toast) { display: none !important; }
 }

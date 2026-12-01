@@ -942,7 +942,10 @@ function elsewhereOf(mode) {
       Video.prototype.webkitShowPlaybackTargetPicker = function () { e.picked++; if (!this.classList.contains('player-air')) e.pickedOwn++; };
       /* With ManagedMediaSource, as on an iPhone, iOS hands the TV to the video that plays. */
       const mms = mode === 'mms' || mode === 'mmsAlone';
-      if (mms) win.ManagedMediaSource = function ManagedMediaSource() {};
+      if (mms) {
+        win.ManagedMediaSource = function ManagedMediaSource() {};
+        win.ManagedMediaSource.isTypeSupported = win.MediaSource.isTypeSupported;
+      }
       const takes = (v) => (mms ? !v.classList.contains('player-air') : v.classList.contains('player-air'));
       Object.defineProperty(Video.prototype, 'webkitCurrentPlaybackTargetIsWireless', { configurable: true, get() { return e.wireless && takes(this); } });
     },
@@ -1158,6 +1161,34 @@ async function languagesOpen(p) {
   return asked;
 }
 
+/* What each start of the player told the server of HEVC in MPEG-TS, an original of sort `copied`
+   playing here when an AirPlay TV is chosen. */
+async function airplayCopied(p, copied) {
+  p.replies[0] = answer('original', { copied: copied, airplay: '/api/cast/A1/index.m3u8' });
+  p.replies.push(answer('1080p-8000', { airplay: '/api/cast/A2/index.m3u8' }));
+  await streamPlays(p, 30);
+  p.elsewhere.ownOnTv(true, p.video, 'http://mm/api/cast/A1/index.m3u8');
+  await settle();
+  return startCalls(p).map((c) => c.body.decodes.hevc_ts);
+}
+
+/* The chapter menu opened on its fourth row, in a list `tall` px high: rows are 66 px with a gap of 2. */
+async function chapterOpens(p, tall) {
+  p.replies[0] = answer('1080p-8000', { chapters: CHAPTERS, markers: [] });
+  await streamPlays(p, 1600);
+  const menu = p.q('[data-chapter-menu]');
+  const list = menu.querySelector('.chapter-list');
+  menu.querySelectorAll('[data-chapter]').forEach((r, i) => Object.assign(r, { offsetTop: i * 68, offsetHeight: 66 }));
+  Object.assign(list, { clientHeight: tall, scrollHeight: 338, scrollTop: 0 });
+  press(p.q('[data-chapter-btn]'));
+  return {
+    scroll: list.scrollTop,
+    current: menu.querySelectorAll('[aria-checked="true"]').map((r) => r.getAttribute('data-chapter')),
+    focus: doc.activeElement.getAttribute('data-chapter'),
+    rise: menu.querySelectorAll('[data-chapter]').map((r) => r.style['--i']),
+  };
+}
+
 const box = (p) => p.q('[data-tracks]').querySelector('.player-av');
 const codes = (p) => box(p).querySelectorAll('.lp-opt').map((o) => o.getAttribute('data-code'));
 async function onward(p) { p.tick(400); await settle(); }
@@ -1182,9 +1213,13 @@ const BROWSERS = {
     video.webkitPresentationMode = 'inline';
     video.webkitSetPresentationMode = (m) => { video.webkitPresentationMode = m; };
   },
-  /* Safari, which offers AirPlay. */
+  /* Safari, which offers AirPlay; and the same, playing on an AirPlay TV. */
   airplay(win) {
     win.WebKitPlaybackTargetAvailabilityEvent = function () {};
+  },
+  airtv(win, video) {
+    win.WebKitPlaybackTargetAvailabilityEvent = function () {};
+    video.webkitCurrentPlaybackTargetIsWireless = true;
   },
   session(win) {
     win.navigator.mediaSession = {
@@ -2179,8 +2214,12 @@ const scenarios = {
     };
   },
 
-  /* What a browser that offers AirPlay says it decodes. */
+  /* What a browser that offers AirPlay says it decodes, with no TV and while one plays. */
   async airplay_decodes(p) {
+    await streamPlays(p, 30);
+    return startCalls(p)[0].body.decodes;
+  },
+  async airtv_decodes(p) {
     await streamPlays(p, 30);
     return startCalls(p)[0].body.decodes;
   },
@@ -4647,6 +4686,16 @@ const scenarios = {
     return out;
   },
 
+  /* On a phone's bar, 430 px for 50 minutes, a chapter at 110 s is 7 px past the intro's start
+     at 60 s and 1 px short of its end at 120 s. */
+  async chapter_cuts_narrow(p) {
+    p.q('[data-seek]').getBoundingClientRect = () => ({ left: 0, top: 0, width: 430, height: 44 });
+    const list = [0, 110, 1500].map((s, i) => ({ title: 'Chapter ' + (i + 1), start_s: s, end_s: s + 5 }));
+    p.replies[0] = answer('1080p-8000', { chapters: list, markers: [{ kind: 'intro', start_s: 60, end_s: 120, final: false }] });
+    await streamPlays(p, 30);
+    return cuts(p);
+  },
+
   /* The chapter menu's pictures: asked for as rows come into view, two at a time, a frame of the
      bar where a chapter has none, and a plain tile where neither comes. */
   async chapter_pictures(p) {
@@ -4700,22 +4749,37 @@ const scenarios = {
     return out;
   },
 
-  /* The menu opens on the chapter that plays, near the middle of its list where it can. Rows are
-     66 px with a gap of 2 between them, in a list 180 px tall. */
-  async chapter_current(p) {
-    p.replies[0] = answer('1080p-8000', { chapters: CHAPTERS, markers: [] });
-    await streamPlays(p, 1600);
-    const menu = p.q('[data-chapter-menu]');
-    const list = menu.querySelector('.chapter-list');
-    menu.querySelectorAll('[data-chapter]').forEach((r, i) => Object.assign(r, { offsetTop: i * 68, offsetHeight: 66 }));
-    Object.assign(list, { clientHeight: 180, scrollHeight: 338, scrollTop: 0 });
-    press(p.q('[data-chapter-btn]'));
-    return {
-      scroll: list.scrollTop,
-      current: menu.querySelectorAll('[aria-checked="true"]').map((r) => r.getAttribute('data-chapter')),
-      focus: doc.activeElement.getAttribute('data-chapter'),
-      rise: menu.querySelectorAll('[data-chapter]').map((r) => r.style['--i']),
+  /* The menu opens on the chapter that plays, near the middle of its list where it can, in a list
+     180 px tall. */
+  async chapter_current(p) { return chapterOpens(p, 180); },
+  /* The same in a list 260 px tall, with room for the fades. */
+  async chapter_current_tall(p) { return (await chapterOpens(p, 260)).scroll; },
+
+  /* A toast at the top of a phone, two lines tall, over the quality menu that reaches up to it; then
+     one as tall as most of the screen. */
+  async toast_over_menu(p) {
+    p.replies[0] = answer('1080p-8000');
+    await streamPlays(p, 30);
+    const menu = p.q('[data-quality-menu]');
+    press(p.q('[data-quality-btn]'));
+    menu.getBoundingClientRect = function () {
+      const h = Math.min(760, parseFloat(this.style.maxHeight) || 760);
+      return { left: 40, right: 380, top: 790 - h, bottom: 790, width: 340, height: h };
     };
+    const host = doc.createElement('div');
+    host.id = 'ui-toast-host';
+    const toast = doc.createElement('div');
+    toast.className = 'ui-toast';
+    host.appendChild(toast);
+    doc.body.appendChild(host);
+    const resize = () => (p.win.listeners.resize || []).forEach((fn) => fn());
+    toast.getBoundingClientRect = () => ({ left: 12, right: 378, top: 6, bottom: 73, width: 366, height: 67 });
+    resize();
+    const out = { room: menu.style.maxHeight, shown: host.style.visibility };
+    toast.getBoundingClientRect = () => ({ left: 12, right: 378, top: 6, bottom: 700, width: 366, height: 694 });
+    resize();
+    out.tall = [menu.style.maxHeight, host.style.visibility];
+    return out;
   },
 
   /* A menu that would open past the left of the window is moved in, and back where it fits. */
@@ -7206,6 +7270,11 @@ const scenarios = {
   /* As an iPhone does after a pause on the TV: Safari says the TV let go, a new stream starts,
      Safari says so again while it still names the old stream's address, and then hands the new
      one to the TV, which loads it from the start. */
+  /* An original of HEVC sent as it is, in MPEG-TS or in MP4, plays here when an AirPlay TV is chosen. */
+  async away_airplay_copied_ts(p) { return airplayCopied(p, 'hevc-10'); },
+  async away_airplay_copied_mp4(p) { return airplayCopied(p, 'hevc-10-mp4'); },
+
+
   async away_airplay_new_stream(p) {
     p.replies[0].ok.airplay = '/api/cast/A1/index.m3u8';
     const v = p.video;
