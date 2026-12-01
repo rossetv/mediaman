@@ -1054,6 +1054,13 @@ const scenarios = {
     p = await ready(ADMIN, 'mara');
     await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
     out.titled = [page() !== null, p.suggested().length];
+    // A search typed shows its skeleton at once, with no wait.
+    p = load(ADMIN, '', null, undefined, { width: 390 });
+    p.type('mara');
+    p.wait(p.timers[0].ms);
+    await settle();
+    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+    out.typed = [p.doc.querySelectorAll('.watch-card--skel').length > 0, p.heads()];
     return out;
   },
 

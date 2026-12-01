@@ -402,6 +402,7 @@ def test_a_filter_of_no_titles_is_offered_only_while_it_is_the_one_shown() -> No
     assert _run("zeroFilters") == {
         "all": every,
         "followed": ["watch-all__filters"],
+        "refreshed": True,
         "shown": [*every, "stale"],
         "left": [every, ""],
     }

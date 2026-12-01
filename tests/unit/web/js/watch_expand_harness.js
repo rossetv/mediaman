@@ -325,11 +325,16 @@ const scenarios = {
   async zeroFilters() {
     const offered = (p) => p.doc.querySelectorAll('.watch-all__filters [data-grid-filter]').filter((a) => !a.hidden).map((a) => a.getAttribute('data-grid-filter'));
     const followed = [];
-    const p = await load({ admin: true, url: '/?all=library', rows: { init() {}, followEdges: (n) => followed.push(n.className) } });
+    let refreshed = 0;
+    const p = await load({ admin: true, url: '/?all=library', rows: { init() {}, followEdges: (n) => { followed.push(n.className); return () => refreshed++; } } });
     const out = { all: offered(p), followed };
     const stale = () => ({ ...titles('stale', [], null, 0), empty: { title: 'None', link: 'Show all titles', href: '/?all=library', filter: '' } });
     const q = await load({ admin: true, url: '/?all=library&type=stale', routes: { '/api/watch/library/library/row?limit=60&type=stale': stale } });
     out.shown = offered(q);
+    // Showing or hiding a filter is told to the fade at the ends, which a scroll or resize would not tell.
+    const before = refreshed;
+    await p.filter('kept');
+    out.refreshed = refreshed > before;
     // Pressed again, it goes, and hands the focus to All.
     await q.filter('stale');
     out.left = [offered(q), q.doc.activeElement.getAttribute('data-grid-filter')];
