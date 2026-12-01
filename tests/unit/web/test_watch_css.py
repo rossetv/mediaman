@@ -366,9 +366,11 @@ def test_forced_colours_keep_the_level_given_readable_under_the_pointer() -> Non
     assert "padding-inline: 5px" in _of(".card-over .rate__name", FORCED, CARDS)
 
 
-def test_the_levels_are_readable_where_the_picture_under_them_is_not_blurred() -> None:
-    ground = re.findall(r"var\(--s2\) (\d+)%", _of(".rate--lift .rate__set", sheet=CARDS))
-    assert int(ground[0]) >= 90
+def test_the_levels_are_solid_over_a_poster_on_the_page_and_on_a_title_s_sheet() -> None:
+    # Not the surface greys: on a title's sheet those are see-through veils over the poster.
+    assert "background: var(--g-solid);" in _of(".rate--lift .rate__set", sheet=CARDS)
+    alpha = re.fullmatch(r"rgb\(var\(--g-tint\) / ([\d.]+)\)", token("--g-solid"))
+    assert alpha and float(alpha[1]) >= 0.92
 
 
 TOUCH = "(max-width: 599.98px), (pointer: coarse)"

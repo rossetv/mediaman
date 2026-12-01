@@ -19,7 +19,7 @@ def test_escape_shuts_the_levels_unless_a_layer_over_them_took_it() -> None:
     assert out["takenBefore"] == {"opened": True, "open": True, "taken": True}
 
 
-def test_a_poster_s_words_give_way_only_to_the_levels_and_a_level_s_name_that_lie_over_them() -> (
+def test_a_poster_s_scores_give_way_to_the_levels_and_its_words_to_a_level_s_name_over_them() -> (
     None
 ):
     result = subprocess.run(["node", str(COVER)], capture_output=True, text=True, check=False)
@@ -38,6 +38,8 @@ def test_a_poster_s_words_give_way_only_to_the_levels_and_a_level_s_name_that_li
     # The words that say a level was taken back are wider than its name, and measured as they are.
     assert out["given"] == scores
     assert out["removedSays"] == "Rating removed" and out["removed"] == both
+    # The title stays under the column: only a level's name over it hides it.
+    assert out["titleUnderColumn"] == scores
     assert out["shut"] == []
     # Beside the name, a line is covered only where its words reach under it.
     assert out["lines"] == ["line-1"]

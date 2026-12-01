@@ -104,12 +104,20 @@ wrapped(band(215, 240, 90)());
 out.resized = covered();
 wrapped(band(200, 240, 90)());
 
+// A title whose second line reaches under the column, at the best level, whose name lies over nothing.
+point(0);
+wrapped(band(200, 240, 130)());
+(onWindow.resize || []).forEach((fn) => fn());
+out.titleUnderColumn = covered();
+wrapped(band(200, 240, 90)());
+
 // Given, then taken back: its name is the wider words that say so, which reach the title's first line.
 click(doc, levels[0]);
 out.given = covered();
 click(doc, levels[0]);
 out.removed = covered();
 out.removedSays = words.textContent;
+
 
 doc.listeners.keydown.forEach((fn) => fn({
   key: 'Escape', target: doc.activeElement, defaultPrevented: false,
