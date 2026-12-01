@@ -528,6 +528,15 @@ class TestSearch:
         assert "popularity" not in found
         assert catalog.people([found])[0]["known_for"] == ["T"]
 
+    def test_a_title_keeps_its_vote_count_for_the_caller_to_judge_it_by(self, cache):
+        hit = {"id": 1, "media_type": "movie", "vote_count": 3, "overview": "x"}
+
+        [found] = catalog.search(
+            SimpleNamespace(token="t", _get=lambda p, q: {"results": [hit]}), "a"
+        )
+
+        assert found == {"id": 1, "media_type": "movie", "vote_count": 3}
+
     def test_the_same_query_in_another_case_is_served_from_the_cache(self, cache):
         calls = []
 
