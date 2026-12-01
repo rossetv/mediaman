@@ -3319,6 +3319,16 @@
     if (!e.target.closest || !e.target.closest('.player-menu-wrap')) closeMenus();
   });
 
+  /* A window that narrows, or a phone that turns, moves the open menu's edge: it is kept inside. */
+  function keepOpenInside() {
+    var opened = openTrigger();
+    if (opened) keepInside(opened.parentNode.querySelector('.player-menu'));
+    var boxes = chooser && chooser.isOpen() ? root.querySelectorAll('.player-av') : [];
+    if (boxes.length) keepInside(boxes[boxes.length - 1]);
+  }
+  window.addEventListener('resize', keepOpenInside);
+  window.addEventListener('orientationchange', keepOpenInside);
+
   /* ---- keep ----------------------------------------------------------- */
 
   function setupKeep() {
