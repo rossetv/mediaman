@@ -1680,6 +1680,43 @@ const scenarios = {
     return out;
   },
 
+  /* The foot of the chooser, by the defaults `serverPlays` names, over what they gave the title. */
+  async tracks_foot(p) {
+    const cases = {
+      needed: [{ audio_lang: 'en', subtitle_lang: null }, null],
+      off: [{ audio_lang: 'en', subtitle_lang: 'off' }, null],
+      missing: [{ audio_lang: 'en', subtitle_lang: 'fr' }, null],
+      forced: [{ audio_lang: 'en', subtitle_lang: null }, '72'],
+      noAudio: [{ audio_lang: 'ja', subtitle_lang: null }, null],
+    };
+    const [defaults, subtitle] = cases[p.win.serverPlays];
+    p.replies[0] = answer('best', Object.assign({}, TRACKS, { subtitle: subtitle }));
+    p.held.tracks = { remembered: false, defaults: defaults };
+    await streamPlays(p, 30);
+    await settle();
+    click(p.q('[data-tracks]').querySelector('[data-av-btn]'));
+    return chooserState(p).foot;
+  },
+
+  /* The languages to get, opened for audio and for subtitles before anything is picked in them. */
+  async languages_untouched(p) {
+    await languagesOpen(p);
+    const out = {};
+    for (const [mode, at] of [['audio', 0], ['subtitles', 1]]) {
+      click(box(p).querySelectorAll('.lp-more')[at]);
+      await settle();
+      const opts = box(p).querySelectorAll('.lp-opt');
+      out[mode] = {
+        ticked: opts.filter((o) => o.getAttribute('aria-selected') === 'true').length,
+        stop: opts.filter((o) => o.getAttribute('tabindex') === '0').map((o) => o.getAttribute('data-code')),
+        first: opts[0].getAttribute('data-code'),
+      };
+      keyIn(p, box(p).querySelector('.lp-input'), 'Escape');
+      await onward(p);
+    }
+    return out;
+  },
+
   /* A title with one audio track and no subtitles. */
   async tracks_one(p) {
     p.replies[0] = answer('best', { audio: '61', subtitle: null, audio_tracks: [TRACKS.audio_tracks[0]], subtitle_tracks: [] });
