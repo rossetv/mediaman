@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import gzip
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -134,3 +136,46 @@ def test_pages_get_the_version_from_the_app(guarded_app):
     env = app.state.templates.env
     html = env.from_string('<link href="/static/css/x.css?v={{ static_v }}">').render()
     assert re.search(r"x\.css\?v=[0-9a-f]{12}\"", html)
+
+
+def _bundle_answer(accept: str | None, if_none_match: str | None = None):
+    files = _RevalidatedStaticFiles(
+        directory=str(_STATIC_DIR), bundles={"bundle/x.css": b"a{}" * 50}
+    )
+    raw = []
+    if accept is not None:
+        raw.append((b"accept-encoding", accept.encode()))
+    if if_none_match is not None:
+        raw.append((b"if-none-match", if_none_match.encode()))
+    scope = {"method": "GET", "headers": raw, "query_string": b""}
+    return asyncio.run(files.get_response("bundle/x.css", scope))
+
+
+def test_a_bundle_without_accept_encoding_is_plain():
+    r = _bundle_answer(None)
+    assert "content-encoding" not in r.headers
+    assert r.body == b"a{}" * 50
+    assert not r.headers["etag"].endswith('-gzip"')
+
+
+@pytest.mark.parametrize("accept", ["gzip", "gzip;q=1", "gzip;q=0.5", "br, gzip; q=0.8"])
+def test_a_bundle_is_gzipped_for_a_client_that_takes_gzip(accept):
+    r = _bundle_answer(accept)
+    assert r.headers["content-encoding"] == "gzip"
+    assert r.headers["etag"].endswith('-gzip"')
+    assert r.headers["vary"] == "Accept-Encoding"
+    assert gzip.decompress(r.body) == b"a{}" * 50
+
+
+def test_a_bundle_stays_plain_for_gzip_refused_with_q_zero():
+    r = _bundle_answer("gzip;q=0, br")
+    assert "content-encoding" not in r.headers
+    assert not r.headers["etag"].endswith('-gzip"')
+
+
+def test_the_other_encodings_etag_does_not_give_a_304():
+    plain = _bundle_answer(None).headers["etag"]
+    zipped = _bundle_answer("gzip").headers["etag"]
+    assert _bundle_answer("gzip", plain).status_code == 200
+    assert _bundle_answer(None, zipped).status_code == 200
+    assert _bundle_answer("gzip", zipped).status_code == 304

@@ -152,13 +152,9 @@ def create_session(
         mode,
         bool(fingerprint),
     )
-    # The raw token is NEVER persisted. The ``token`` PK column
-    # stores the SHA-256 ``token_hash`` — the column is named ``token`` for
-    # legacy-schema reasons (see the schema TODO) and ``token_hash`` is a
-    # redundant duplicate kept only until the legacy PK can be renamed. Both
-    # columns therefore receive the SAME hash value here; any future code
-    # reading ``admin_sessions.token`` gets the hash, not the raw token.
-    # Schema change is destructive and deferred — this is documentation only.
+    # The raw token is NEVER persisted. The ``token`` primary-key column and
+    # ``token_hash`` both receive the SAME SHA-256 hash; lookups read ``token_hash``,
+    # and code reading ``admin_sessions.token`` gets the hash, not the raw token.
     with conn:
         conn.execute(
             "INSERT INTO admin_sessions "

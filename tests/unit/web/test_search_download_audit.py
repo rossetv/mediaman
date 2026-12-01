@@ -106,7 +106,7 @@ class TestSubmitTvAudit:
 
         mock_sonarr = MagicMock()
         mock_sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 5678}
-        mock_sonarr.get_series.return_value = []
+        mock_sonarr.get_series_by_tvdb.return_value = None
 
         with (
             patch(f"{_MODULE}.build_sonarr_from_db", return_value=mock_sonarr),

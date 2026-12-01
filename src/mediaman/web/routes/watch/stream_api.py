@@ -78,6 +78,7 @@ from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.auth.session_store import session_idle_ended
+from mediaman.web.encoding import takes_gzip
 from mediaman.web.repository import track_choices
 from mediaman.web.repository.watch_progress import (
     CREDIT_SECONDS,
@@ -724,26 +725,10 @@ def playlist_answer(request: Request, text: str) -> Response:
     title's runs to hundreds of kilobytes."""
     body = text.encode()
     headers = {"Vary": "Accept-Encoding"}
-    if _takes_gzip(request.headers.get("accept-encoding", "")):
+    if takes_gzip(request.headers.get("accept-encoding", "")):
         body = gzip.compress(body, compresslevel=6, mtime=0)
         headers["Content-Encoding"] = "gzip"
     return Response(body, media_type=_PLAYLIST_TYPE, headers=headers)
-
-
-def _takes_gzip(accept_encoding: str) -> bool:
-    for part in accept_encoding.split(","):
-        coding, *params = (p.strip() for p in part.split(";"))
-        if coding.lower() != "gzip":
-            continue
-        for param in params:
-            name, _, value = param.partition("=")
-            if name.strip().lower() == "q":
-                try:
-                    return float(value) > 0
-                except ValueError:
-                    return False
-        return True
-    return False
 
 
 async def _cancel_on_disconnect(request: Request, read: SegmentRead) -> None:

@@ -11,8 +11,10 @@ import logging
 import defusedxml.ElementTree as ET
 import pytest
 from fastapi.routing import APIRoute
+from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
+from mediaman.app_factory import _TEMPLATE_DIR
 from mediaman.services.infra import disk_cache
 from mediaman.services.media_meta.plex_watch import PlexWatch
 from mediaman.services.rate_limit import RateLimiter
@@ -71,7 +73,12 @@ def app(app_factory, conn, plex, lookups, monkeypatch):
         )
     conn.commit()
     return app_factory(
-        tv_routes.router, tv_routes.images, stream_api.router, sessions_router, conn=conn
+        tv_routes.router,
+        tv_routes.images,
+        stream_api.router,
+        sessions_router,
+        conn=conn,
+        state_extras={"templates": Jinja2Templates(directory=str(_TEMPLATE_DIR))},
     )
 
 

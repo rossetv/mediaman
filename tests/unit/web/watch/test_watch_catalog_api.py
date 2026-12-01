@@ -169,6 +169,10 @@ class FakeArr:
         self._check()
         return list(self.series)
 
+    def get_series_by_tvdb(self, tvdb_id):
+        self._check()
+        return next((s for s in self.series if s.get("tvdbId") == tvdb_id), None)
+
     def get_queue(self):
         self._check()
         return list(self.queue)

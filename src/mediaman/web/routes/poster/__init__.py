@@ -41,7 +41,7 @@ from mediaman.services.rate_limit.instances import (
 from mediaman.services.rate_limit.instances import (
     POSTER_SIGNED_LIMITER as _POSTER_SIGNED_LIMITER,
 )
-from mediaman.web.auth.middleware import get_optional_admin
+from mediaman.web.auth.middleware import get_optional_user
 from mediaman.web.repository.watch_library import is_poster_key_allowed, scanned_library_ids
 from mediaman.web.routes.poster.cache import (
     CACHE_MAX_AGE_SECONDS as _CACHE_MAX_AGE_SECONDS,
@@ -73,7 +73,6 @@ from mediaman.web.routes.poster.cache import (
 # ``mediaman.web.routes.poster.<name>``.  They are not re-exported in
 # ``__all__`` (private names must not be in a public surface) but must
 # be importable from this module for the test suite to patch them.
-from mediaman.web.routes.poster.fetch import _POSTER_HTTP  # noqa: F401
 from mediaman.web.routes.poster.fetch import ART_WIDTH as _ART_WIDTH
 from mediaman.web.routes.poster.fetch import ART_WIDTHS as _ART_WIDTHS
 from mediaman.web.routes.poster.fetch import POSTER_WIDTH as _POSTER_WIDTH
@@ -113,7 +112,7 @@ _refreshing_lock = threading.Lock()
 
 __all__ = [
     # Public names this barrel re-exports for callers.
-    # Private names (_POSTER_HTTP, _fetch_arr_poster, etc.) are patched by
+    # Private names (_fetch_arr_poster, etc.) are patched by
     # tests via their absolute module paths, so they stay out of __all__.
     "is_not_modified",
     "proxy_poster",
@@ -130,7 +129,7 @@ def _authenticate_poster_request(
     request: Request,
     rating_key: str,
     sig: str | None,
-    admin: str | None,
+    username: str | None,
     secret_key: str,
 ) -> Response | None:
     """Authenticate a poster request; return an error Response, or None on success.
@@ -139,7 +138,7 @@ def _authenticate_poster_request(
     well-formed or exists, which closes the enumeration oracle. Admin sessions skip the IP
     cap since the auth layer already bounds them.
     """
-    if admin is None:
+    if username is None:
         signed = False
         if sig and len(sig) <= 4096 and _validate_rating_key(rating_key):
             poster_payload = validate_poster_token(sig, secret_key)
@@ -163,7 +162,7 @@ def proxy_poster(
     kind: str = "poster",
     source: str = "",
     w: str | None = None,
-    admin: str | None = Depends(get_optional_admin),
+    username: str | None = Depends(get_optional_user),
 ) -> Response:
     """Serve a poster image, fetching from Plex only on cache miss; one cached over a month
     ago is served as it is and fetched again in the background.
@@ -177,26 +176,26 @@ def proxy_poster(
     narrowest of 100, 200, 300, 360 and 600 that covers it (600 without one), a backdrop at
     1280 or 1920 (1920 without one). A width that is no number is taken as none.
 
-    Needs an admin session or a valid HMAC signature in ?sig=. The 401 comes before any
+    Needs a signed-in session or a valid HMAC signature in ?sig=. The 401 comes before any
     rating_key validity or existence check, so the endpoint is no oracle for enumerating
     rating keys. Unauthenticated callers are also rate-limited per /24 (IPv4) or /64 (IPv6):
     60 req/min without a valid signature, 600 with one, so a mail opened again and again
     keeps its posters and a leaked URL still cannot amplify bandwidth.
     """
     config = request.app.state.config
-    auth_err = _authenticate_poster_request(request, rating_key, sig, admin, config.secret_key)
+    auth_err = _authenticate_poster_request(request, rating_key, sig, username, config.secret_key)
     if auth_err is not None:
         return auth_err
 
     # A signed URL was issued by mediaman for that key; a session, admin or viewer, may only
     # reach posters of items in the scanned libraries (or recorded as deleted).
-    if admin is not None:
+    if username is not None:
         db = get_db()
         if not is_poster_key_allowed(db, scanned_library_ids(db), rating_key):
             return Response(status_code=404)
 
     # What a session may see is for that browser alone, never for a cache between it and mediaman.
-    scope = "public" if admin is None else "private"
+    scope = "public" if username is None else "private"
     if kind == "art":
         width = _snap_width(w, _ART_WIDTHS, _ART_WIDTH)
         art = None if source == "tmdb" else _serve_art(config, rating_key, scope, width, request)
@@ -205,7 +204,7 @@ def proxy_poster(
         # The TMDB image proxy needs a session, so a signed-URL caller is not sent there.
         fallback = (
             tmdb_backdrop_url(get_db(), config.secret_key, rating_key)
-            if admin is not None
+            if username is not None
             else None
         )
         if not fallback and art is not None:

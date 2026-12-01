@@ -234,7 +234,7 @@ def _persist_settings(
     _invalidate_test_cache_for_keys(set(written))
     if SCHEDULE_SETTING_KEYS.intersection(written):
         try:
-            reschedule_scan_jobs(conn, getattr(request.app.state, "db_path", None), secret_key)
+            reschedule_scan_jobs(conn, request.app.state.db_path, secret_key)
         # rationale: the save is already committed and the scheduler reads it at the next restart.
         except Exception:
             logger.warning("settings.reschedule_failed", exc_info=True)

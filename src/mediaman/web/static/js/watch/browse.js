@@ -111,9 +111,10 @@
     var src = safePath(item.poster_url);
     if (src) {
       var img = el('img');
-      img.setAttribute('src', src);
+      img.setAttribute('src', watch.search.cardPicture(src));
       img.setAttribute('alt', '');
       img.setAttribute('loading', 'lazy');
+      img.setAttribute('decoding', 'async');
       img.setAttribute('data-broken-on-error', '');
       poster.appendChild(img);
     }

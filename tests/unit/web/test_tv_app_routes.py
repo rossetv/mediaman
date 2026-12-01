@@ -16,7 +16,9 @@ from datetime import timedelta
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from fastapi.templating import Jinja2Templates
 
+from mediaman.app_factory import _TEMPLATE_DIR
 from mediaman.core.time import now_utc
 from mediaman.services.downloads import strip
 from mediaman.services.media_meta.plex_watch import PlexWatch
@@ -60,6 +62,7 @@ def app(device_app, app_factory, conn):
         stream_api.router,
         sessions_router,
         conn=conn,
+        state_extras={"templates": Jinja2Templates(directory=str(_TEMPLATE_DIR))},
     )
 
 

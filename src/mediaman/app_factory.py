@@ -17,6 +17,7 @@ The bootstrap helpers themselves live under mediaman.bootstrap:
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import logging
 import os
@@ -49,6 +50,7 @@ from mediaman.core.scrub_filter import install_root_filter
 from mediaman.core.time import now_utc
 from mediaman.db.connection import SchemaTooOldError
 from mediaman.web.bundles import build_bundles, preload_link
+from mediaman.web.encoding import takes_gzip
 
 logger = logging.getLogger(__name__)
 
@@ -109,10 +111,15 @@ class _RevalidatedStaticFiles(StaticFiles):
     ) -> None:
         super().__init__(**kwargs)
         self._version = version
-        self._bundles = {
-            path: (body, f'"{hashlib.sha256(body).hexdigest()[:32]}"')
-            for path, body in (bundles or {}).items()
-        }
+        # Each bundle is compressed once; the gzip bytes carry their own ETag so a cache
+        # never mixes the two encodings.
+        self._bundles = {}
+        for path, body in (bundles or {}).items():
+            tag = hashlib.sha256(body).hexdigest()[:32]
+            self._bundles[path] = (
+                (body, f'"{tag}"'),
+                (gzip.compress(body, 9, mtime=0), f'"{tag}-gzip"'),
+            )
 
     async def get_response(self, path: str, scope: Scope) -> Response:
         bundle = self._bundles.get(path)
@@ -120,15 +127,22 @@ class _RevalidatedStaticFiles(StaticFiles):
             return await super().get_response(path, scope)
         if scope["method"] not in ("GET", "HEAD"):
             raise HTTPException(status_code=405)
-        body, etag = bundle
+        accepts = takes_gzip(Headers(scope=scope).get("accept-encoding", ""))
+        body, etag = bundle[1] if accepts else bundle[0]
         # Joined at startup, as the version was read, so the version names it for good.
         current = (
             self._version is not None
             and scope.get("query_string", b"") == f"v={self._version.digest}".encode()
         )
-        headers = {"ETag": etag, "Cache-Control": _KEPT if current else "no-cache"}
+        headers = {
+            "ETag": etag,
+            "Cache-Control": _KEPT if current else "no-cache",
+            "Vary": "Accept-Encoding",
+        }
         if etag in Headers(scope=scope).get("if-none-match", ""):
             return Response(status_code=304, headers=headers)
+        if accepts:
+            headers["Content-Encoding"] = "gzip"
         media_type = "text/css" if path.endswith(".css") else "text/javascript"
         return Response(body, media_type=f"{media_type}; charset=utf-8", headers=headers)
 

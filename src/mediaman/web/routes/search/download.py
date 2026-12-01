@@ -377,34 +377,34 @@ def _submit_tv(
 
 @router.post("/api/search/download")
 def api_download(
-    body: _DownloadRequest, request: Request, admin: str = Depends(get_current_user)
+    body: _DownloadRequest, request: Request, username: str = Depends(get_current_user)
 ) -> JSONResponse:
-    rate_err = _check_rate_limits(admin, request)
+    rate_err = _check_rate_limits(username, request)
     if rate_err is not None:
         return rate_err
 
-    # Duplicate-request suppression: same (admin, tmdb_id, media_type, seasons)
+    # Duplicate-request suppression: same (username, tmdb_id, media_type, seasons)
     # within the dedup window indicates a double-click or replay.
-    dedup_err = _check_dedup(admin, body)
+    dedup_err = _check_dedup(username, body)
     if dedup_err is not None:
         return dedup_err
 
     try:
         conn = get_db()
         secret_key = request.app.state.config.secret_key
-        notify_email = _resolve_admin_email(conn, admin)
+        notify_email = _resolve_admin_email(conn, username)
         if body.media_type == "movie":
-            resp = _submit_movie(conn, secret_key, body, notify_email, admin)
+            resp = _submit_movie(conn, secret_key, body, notify_email, username)
         else:
-            resp = _submit_tv(conn, secret_key, body, notify_email, admin)
+            resp = _submit_tv(conn, secret_key, body, notify_email, username)
     except BaseException:
-        _release_download(admin, body.tmdb_id, body.media_type, _dedup_token(body))
+        _release_download(username, body.tmdb_id, body.media_type, _dedup_token(body))
         raise
     if resp.status_code >= 400:
-        _release_download(admin, body.tmdb_id, body.media_type, _dedup_token(body))
+        _release_download(username, body.tmdb_id, body.media_type, _dedup_token(body))
     # A 409 says the title is on its way already: it is theirs to follow too.
     if resp.status_code < 400 or resp.status_code == 409:
-        requested.record(conn, admin, body.media_type, body.tmdb_id, now_utc())
+        requested.record(conn, username, body.media_type, body.tmdb_id, now_utc())
     # A 409 says the Arr holds the title, which the held view may not yet show.
     if resp.status_code < 400 or resp.status_code == 409:
         watch_catalog.invalidate()

@@ -96,7 +96,7 @@ def plex(monkeypatch):
     fake = _Plex()
     monkeypatch.setattr(poster_mod, "_REFRESHES", ThreadPoolExecutor(max_workers=2))
     with (
-        patch("mediaman.web.routes.poster.fetch._POSTER_HTTP", fake.stub),
+        patch("mediaman.web.routes.poster.fetch._make_poster_client", return_value=fake.stub),
         patch(
             "mediaman.web.routes.poster.fetch.sanitise_plex_url",
             return_value="https://localhost",
