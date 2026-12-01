@@ -13,7 +13,8 @@ from mediaman.services.rate_limit.instances import (
     SETTINGS_WRITE_LIMITER as _SETTINGS_WRITE_LIMITER,
 )
 from mediaman.web.auth.reauth import grant_recent_reauth
-from mediaman.web.routes.settings import SECRET_FIELDS, SENSITIVE_KEYS, router
+from mediaman.web.routes.settings import router
+from mediaman.web.routes.settings.secrets import SECRET_FIELDS, SENSITIVE_KEYS
 
 
 @pytest.fixture(autouse=True)

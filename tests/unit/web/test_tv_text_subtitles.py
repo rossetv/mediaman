@@ -6,7 +6,9 @@
 from __future__ import annotations
 
 import pytest
+from fastapi.templating import Jinja2Templates
 
+from mediaman.app_factory import _TEMPLATE_DIR
 from mediaman.services.media_meta import subtitle_files
 from mediaman.web.routes import cast
 from mediaman.web.routes import tv as tv_routes
@@ -61,7 +63,12 @@ def app(app_factory, conn, plex, lookups, tmp_path, monkeypatch):
         )
     conn.commit()
     return app_factory(
-        tv_routes.router, stream_api.router, tracks_api.router, cast.router, conn=conn
+        tv_routes.router,
+        stream_api.router,
+        tracks_api.router,
+        cast.router,
+        conn=conn,
+        state_extras={"templates": Jinja2Templates(directory=str(_TEMPLATE_DIR))},
     )
 
 
