@@ -408,3 +408,18 @@ def test_the_page_is_not_marked_while_another_group_loads_or_after_it_fails() ->
         "failed": False,
         "title": "Profile",
     }
+
+
+def test_on_a_phone_the_open_pane_marks_the_page_for_the_bar_under_it() -> None:
+    out = _run("navSheet")
+    assert out == {
+        "before": False,
+        "open": True,
+        # past the phone's width the pane is a side panel, and back again a sheet
+        "widened": False,
+        "narrowed": True,
+        # closed by its button, or by going back
+        "closed": False,
+        "back": False,
+        "wide": False,
+    }
