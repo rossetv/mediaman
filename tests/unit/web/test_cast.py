@@ -23,6 +23,7 @@ from mediaman.db import get_db
 from mediaman.main import create_app
 from mediaman.services.cast import tickets
 from mediaman.services.cast.tickets import TICKET_SECONDS, TicketStore
+from mediaman.services.cast.tracks import Pick
 from mediaman.services.media_meta import plex_stream, subtitle_files
 from mediaman.services.media_meta.plex_stream import (
     IDLE_TIMEOUT_SECONDS,
@@ -1144,6 +1145,21 @@ def test_a_track_the_title_does_not_have_is_refused_before_anything_starts(alice
     resp = _start(alice, **choice)
     assert (resp.status_code, resp.json()["error"]) == (409, "track_unavailable")
     assert plex.calls == []
+
+
+@pytest.mark.parametrize("choice", [{"audio": "31"}, {"subtitle": "999"}])
+def test_a_track_the_title_does_not_have_is_refused_before_tracks_are_picked_or_read(
+    alice, plex, monkeypatch, choice
+):
+    worked: list[str] = []
+    monkeypatch.setattr(
+        stream_api, "pick_tracks", lambda *a, **k: worked.append("pick") or Pick(None, None)
+    )
+    monkeypatch.setattr(subtitle_files, "sources", lambda *a: worked.append("read") or {})
+
+    resp = _start(alice, text_tracks=True, **choice)
+
+    assert (resp.status_code, worked) == (409, [])
 
 
 @pytest.mark.parametrize("choice", [{"audio": "22"}, {"subtitle": "32"}])
