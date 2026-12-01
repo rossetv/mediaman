@@ -256,7 +256,6 @@
   function cardOf(v, film) {
     var card = watch.browse.card(film);
     card.setAttribute('role', 'listitem');
-    core.toArray(card.querySelectorAll('.card-tool')).forEach(function (b) { b.tabIndex = -1; });
     var link = linkOf(card);
     link.setAttribute('data-ttl-act', 'film-' + film.ref);
     link.tabIndex = -1;

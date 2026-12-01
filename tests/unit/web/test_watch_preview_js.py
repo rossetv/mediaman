@@ -120,6 +120,14 @@ def test_a_card_in_the_open_detail_opens_its_preview_over_the_detail() -> None:
     }
 
 
+def test_a_scroll_over_a_detail_cards_preview_opens_it_as_on_the_page() -> None:
+    assert _run("inDetailWheel") == {
+        "notch": {"kept": True, "opened": 1, "top": 300},
+        "early": {"kept": True, "opened": 0, "top": 420},
+        "up": {"kept": True, "opened": 0, "top": 180},
+    }
+
+
 def test_a_hidden_tab_drops_the_preview_and_its_trailer_at_once() -> None:
     assert _run("hidden") == {"before": True, "layers": 0, "frame": False}
 
