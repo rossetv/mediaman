@@ -507,6 +507,39 @@
     return b;
   }
 
+  /* Beside the marks of a title page: an episode's row steps back once it is watched, and a
+     season's pill takes a check, each saying so to a screen reader. */
+  function rowWatched(row, watched) {
+    var a = row.querySelector('.watch-ep');
+    var title = a && a.querySelector('.watch-ep__title');
+    if (!title) return;
+    a.classList.toggle('watch-ep--watched', watched);
+    var said = title.querySelector('.sr-only');
+    if (watched && !said) title.appendChild(el('span', 'sr-only', ', watched'));
+    else if (!watched && said) said.remove();
+  }
+
+  function pillWatched(pill, watched) {
+    var check = pill.querySelector('.watch-pill__mark');
+    if (watched && !check) {
+      pill.setAttribute('aria-label', pill.textContent + ', watched');
+      pill.appendChild(window.MM.dom.icon('i-check-draw', 'watch-pill__mark'));
+    } else if (!watched && check) {
+      check.remove();
+      pill.removeAttribute('aria-label');
+    }
+  }
+
+  /* The season pills mark *b* covers: a show's, all of them; a season's, its own. */
+  function pillsOf(b) {
+    var mark = b.getAttribute('data-mark-toggle') || '';
+    var ttl = b.closest('.ttl');
+    if (!ttl || !/^(show|season)\//.test(mark)) return [];
+    return toArray(ttl.querySelectorAll('.watch-pill')).filter(function (p) {
+      return /^show\//.test(mark) || p.getAttribute('data-season-mark') === mark;
+    });
+  }
+
   /* An episode's: an empty ring, filled with the check once watched. */
   function markToggle(mark, watched, name) {
     var b = markOn('mk-ep', mark, watched, 'Mark ' + name + ' as watched', name, ['Mark as watched', UNMARK_TIP, true]);
@@ -656,6 +689,9 @@
     markToggle: markToggle,
     markButton: markButton,
     markWords: markWords,
+    rowWatched: rowWatched,
+    pillWatched: pillWatched,
+    pillsOf: pillsOf,
     byId: byId,
     el: el,
     aiLabel: aiLabel,

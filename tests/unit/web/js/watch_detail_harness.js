@@ -1359,6 +1359,25 @@ const scenarios = {
     return p.q('[data-mark-toggle="episode/12"]').getAttribute('aria-pressed');
   },
 
+  // Another mark's answer draws the page again while a season's change is on its way: what the
+  // season's press changed beside it, its episodes' rows and its pill, stays as the press left it.
+  async besideOnItsWay() {
+    const ep = (n) => ({ number: n, key: '1' + n, title: 'Ep 1' + n, minutes: 45, state: 'none', watched: false, href: '/watch/play/1' + n });
+    const p = load({ routes: { '/api/watch/title/show-300': () => Promise.resolve(Object.assign({}, LIB_SHOW, { mark_kind: 'show', mark_key: '300',
+      seasons: LIB_SHOW.seasons.map((x) => Object.assign({}, x, { key: '30' + x.number, selected: x.number === 1 })), episodes: [ep(1), ep(2)] })),
+    '/api/watch/title/show-300/season/1': () => Promise.resolve({ ok: true, key: '301', watched: false, episodes: [ep(1), ep(2)] }) } });
+    p.run();
+    p.ctx.MMWatch.marks = { paint: () => {} };
+    await openCard(p, 'show-300');
+    const season = p.q('[data-mark-toggle="season/301"]');
+    [season, ...p.doc.querySelectorAll('.mk-ep')].forEach((b) => b.setAttribute('aria-pressed', 'true')); // as watch/marks.js fills them on the press
+    season.setAttribute('aria-busy', 'true');
+    p.doc.dispatchEvent({ type: 'mm:watch-marked', detail: { ref: 'show-300', refs: ['show-300'] } });
+    await settle();
+    return { rows: p.doc.querySelectorAll('.watch-ep').map((a) => a.classList.contains('watch-ep--watched')),
+      pills: p.doc.querySelectorAll('.watch-pill').map((b) => b.getAttribute('aria-label')) };
+  },
+
   // A mark's tip stays away after a press while the pointer is on it, though the page is drawn again
   // under it and it loses the focus; it comes back once the pointer leaves. Pressed from the keys, the focus leaving is enough.
   async saidUntilLeft() {

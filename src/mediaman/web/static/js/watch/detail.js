@@ -2006,6 +2006,18 @@
     });
   }
 
+  /* What a mark still on its way changed beside it, drawn anew from an answer that does not know
+     of it yet: the rows follow their episodes' marks, and the pills a busy show or season mark. */
+  function besideOnItsWay() {
+    toArray(root.querySelectorAll('.mk-ep')).forEach(function (b) {
+      var row = b.closest('.watch-eprow');
+      if (row) core.rowWatched(row, b.getAttribute('aria-pressed') === 'true');
+    });
+    toArray(root.querySelectorAll('.mk[aria-busy="true"]')).forEach(function (b) {
+      core.pillsOf(b).forEach(function (p) { core.pillWatched(p, b.getAttribute('aria-pressed') === 'true'); });
+    });
+  }
+
   /* Once what the marks are drawing is drawn: drawn anew sooner, the one just pressed would jump
      to its end. */
   function marksDrawn() {
@@ -2046,6 +2058,7 @@
           c.keptMarks = null;
         }
         turnMarks(c.turns);
+        besideOnItsWay();
         if (core.markOf(c.data)) window.MMWatch.marks.paint(core.markOf(c.data), c.data.watched);
       }).catch(function () {});
   }
@@ -3610,8 +3623,7 @@
     var begun = e.state === 'in_progress';
     var name = e.title || 'Episode ' + e.number;
     var li = el('li', 'watch-eprow');
-    var a = el('a', 'watch-ep' + (begun ? ' watch-ep--in-progress' : '') + (next ? ' watch-ep--next' : '') +
-      (e.watched ? ' watch-ep--watched' : ''));
+    var a = el('a', 'watch-ep' + (begun ? ' watch-ep--in-progress' : '') + (next ? ' watch-ep--next' : ''));
     a.setAttribute('href', safePath(e.href) || '#');
     a.appendChild(el('span', 'watch-ep__num', String(e.number)));
     var thumb = el('span', 'watch-ep__thumb');
@@ -3642,12 +3654,11 @@
         next ? (begun ? 'Continue' : 'Next up') : 'In progress'));
       text.appendChild(el('span', 'sr-only', ', '));
     }
-    var title = el('span', 'watch-ep__title', name);
-    if (e.watched) title.appendChild(el('span', 'sr-only', ', watched'));
-    text.appendChild(title);
+    text.appendChild(el('span', 'watch-ep__title', name));
     text.appendChild(episodeFacts(el('span', 'watch-ep__meta'), e));
     a.appendChild(text);
     li.appendChild(a);
+    core.rowWatched(li, !!e.watched);
     describe(li, e);
     var mark = episodeMark(e);
     if (mark) li.appendChild(mark);
@@ -3927,10 +3938,9 @@
         pill.classList.toggle('on', on);
         pill.setAttribute('aria-pressed', on ? 'true' : 'false');
         pill.setAttribute('data-season', String(s.number));
-        if (s.watched) {
-          pill.setAttribute('aria-label', seasonName(s) + ', watched');
-          pill.appendChild(icon('i-check-draw', 'watch-pill__mark'));
-        }
+        var mark = core.markOf({ mark_kind: 'season', mark_key: s.key });
+        if (mark) pill.setAttribute('data-season-mark', mark);
+        core.pillWatched(pill, !!s.watched);
         pill.setAttribute('data-ttl-act', 'pill-' + s.number);
         pill.addEventListener('click', function () { pickSeason(s); });
         nav.appendChild(pill);
