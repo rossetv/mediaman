@@ -94,7 +94,10 @@ def _movies(*ids, pages=1):
 class TestExplore:
     def test_a_card_is_the_one_discover_gives_the_same_title(self, viewer, conn, tmdb):
         mark_watched(conn, "viewer", [MarkTarget("100", "100", None, 0)], now_utc())
-        tmdb["/discover/movie"] = tmdb["/trending/all/week"] = _movies(11, 12, 13)
+        movies = _movies(11, 12, 13)
+        for movie in movies["results"]:
+            movie["poster_path"] = "/p.jpg"
+        tmdb["/discover/movie"] = tmdb["/trending/all/week"] = movies
         tmdb["/movie/popular"] = tmdb["/tv/popular"] = 500
 
         body = viewer.get(EXPLORE, params={"genre": "horror"}).json()
