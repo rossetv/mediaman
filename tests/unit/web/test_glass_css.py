@@ -670,7 +670,9 @@ def test_on_a_phone_what_is_below_the_sheet_is_drawn_as_the_sheet_is() -> None:
     assert "backdrop-filter" not in below
 
 
-@pytest.mark.parametrize(("sheet", "selector"), [(YOU, ".you__panel::before"), (SPACE, ".space__panel")])
+@pytest.mark.parametrize(
+    ("sheet", "selector"), [(YOU, ".you__panel::before"), (SPACE, ".space__panel")]
+)
 def test_on_a_phone_a_sheet_over_the_page_is_solid_so_nothing_reads_through_it(
     sheet: str, selector: str
 ) -> None:
