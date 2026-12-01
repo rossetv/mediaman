@@ -105,8 +105,8 @@ class ScanDecision(enum.Enum):
       before the evaluator ran, or the same files are kept under another key.
     * SKIP_EVAL — the evaluator declined (too new, watched
       recently, or an evaluator early-skip such as a kept show).
-    * UNSCHEDULE — the item is already scheduled, but its date is now too
-      new or unknown; cancel its deletion.
+    * UNSCHEDULE — the item is already scheduled, but its date is now known
+      to be too new; cancel its deletion.
     """
 
     SCHEDULE = "schedule"
@@ -265,8 +265,8 @@ def _evaluate_scan_item(
     and so does one whose Radarr/Sonarr date this scan could not read.
 
     One already scheduled is checked again for its date alone: a season given a
-    new episode since, or whose date this scan could not read, is
-    ScanDecision.UNSCHEDULE.
+    new episode since is ScanDecision.UNSCHEDULE. One whose date this scan could
+    not read stays scheduled, and its deletion waits for a scan that reads it.
     """
     conn = engine._conn
     item = f.item
@@ -274,10 +274,13 @@ def _evaluate_scan_item(
     if media_id in guards.protected:
         return media_id, ScanDecision.SKIP_GUARD
     if media_id in guards.already_scheduled:
-        added_at = engine._resolve_added_at(cast(dict[str, object], item))
-        if not is_old_enough(added_at, engine._min_age_days) or engine._arr_cache.date_unknown(
+        if engine._arr_cache.date_unknown(
             item.get("file_path") or "", movie=f.media_type == "movie"
         ):
+            engine._unknown_dates.add(media_id)
+            return media_id, ScanDecision.SKIP_GUARD
+        added_at = engine._resolve_added_at(cast(dict[str, object], item))
+        if not is_old_enough(added_at, engine._min_age_days):
             return media_id, ScanDecision.UNSCHEDULE
         return media_id, ScanDecision.SKIP_GUARD
 
@@ -343,24 +346,24 @@ def _unschedule(engine: ScanEngine, media_id: str, title: str) -> None:
     """
     if engine._dry_run:
         return
-    if _delete_unclaimed(
+    if not _delete_unclaimed(
         engine._conn,
         "media_item_id = ? AND action = 'scheduled_deletion' AND token_used = 0",
         (media_id,),
     ):
-        logger.info(
-            "Cancelled the scheduled deletion of %s (media_id=%s): its date is now too new "
-            "or could not be read",
-            title,
-            media_id,
-        )
-        log_audit(
-            engine._conn,
-            media_id,
-            "delete_refused",
-            f"Not deleted: {title} — it is newer than its scheduled deletion allows, or its "
-            "date could not be read, so the deletion is cancelled and the next scan decides",
-        )
+        return
+    logger.info(
+        "Cancelled the scheduled deletion of %s (media_id=%s): its date is now too new",
+        title,
+        media_id,
+    )
+    log_audit(
+        engine._conn,
+        media_id,
+        "delete_refused",
+        f"Not deleted: {title} — it is newer than its scheduled deletion allows, so the "
+        "deletion is cancelled and the next scan decides",
+    )
 
 
 def _note_skipped(engine: ScanEngine, fetched: FetchedLibrary) -> None:

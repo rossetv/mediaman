@@ -1270,6 +1270,8 @@ class DeletionExecutor:
         # The titles of the libraries Plex does not list now.
         self._gone_titles: list[_Title] = []
         self._unreadable_limits: Collection[str] = ()
+        # The media ids whose Radarr/Sonarr date the scan could not read.
+        self._unknown_dates: Collection[str] = ()
         # The titles of those libraries.
         self._limit_titles: list[_Title] = []
         # The files held for titles removed from the library: True by a keep, False by a watch.
@@ -1282,6 +1284,7 @@ class DeletionExecutor:
         unread_libraries: Collection[str] = (),
         gone_libraries: Collection[int] = (),
         unreadable_limits: Collection[str] = (),
+        unknown_dates: Collection[str] = (),
     ) -> DeletionResult:
         """Run the deletion pass; the items of *unread_libraries* (Plex ids) wait.
 
@@ -1290,7 +1293,9 @@ class DeletionExecutor:
         that Plex does not list: while their items are stored, what keeps them
         has not come to it. And one with a file that a keep or a late watch of a
         title removed from the library still holds: a title listed with that file
-        may be one the keep or the watch is never given to.
+        may be one the keep or the watch is never given to. And one of
+        *unknown_dates* (media ids), whose Radarr/Sonarr date the scan could not
+        read: it may have a new episode since it was scheduled.
 
         Returns a dict with ``deleted`` count and ``reclaimed_bytes``
         total. Cleans up expired snoozes before returning unless
@@ -1312,6 +1317,7 @@ class DeletionExecutor:
         self._gone_libraries = {str(library) for library in gone_libraries}
         self._gone_titles = self._titles_of(gone_libraries)
         self._unreadable_limits = unreadable_limits
+        self._unknown_dates = unknown_dates
         self._limit_titles = self._titles_of(
             int(library) for library in unreadable_limits if library.isdecimal()
         )
@@ -1455,6 +1461,7 @@ class DeletionExecutor:
         """
         return (
             row.library_id in self._unread_libraries
+            or row.media_item_id in self._unknown_dates
             or self._waits_for_limit(row)
             or bool(self._gone_twins(row))
             or self._is_file_held(row)
@@ -1510,6 +1517,11 @@ class DeletionExecutor:
 
     def _why_it_waits(self, row: DeletionRow) -> str:
         """Say which title or library Plex does not list holds *row* back, and for how long."""
+        if row.media_item_id in self._unknown_dates:
+            return (
+                "its Radarr/Sonarr date could not be read in this scan; the deletion waits for "
+                "a scan that reads it"
+            )
         if self._waits_for_limit(row):
             return (
                 f"it is, or may be, of a {_UNREADABLE_LIMIT}; the deletion waits until that is "
@@ -1967,6 +1979,7 @@ class DeletionExecutor:
         )
         if (
             row.library_id not in self._unread_libraries
+            or row.media_item_id in self._unknown_dates
             or self._waits_for_limit(row)
             or self._waits_for_library(row)
         ):

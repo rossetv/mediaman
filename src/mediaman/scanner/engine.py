@@ -192,6 +192,8 @@ class ScanEngine:
         self._listed_keys: set[str] = set()
         # The path and season of each key whose history the current scan could not fetch.
         self._skipped_places: set[tuple[object, object]] = set()
+        # The scheduled items whose Radarr/Sonarr date the current scan could not read.
+        self._unknown_dates: set[str] = set()
         # Why each library the current scan could not read from Plex was left out of it.
         self._left_out: dict[str, str] = {}
 
@@ -402,6 +404,7 @@ class ScanEngine:
         self._started_at = now_iso()
         self._listed_keys = set()
         self._skipped_places = set()
+        self._unknown_dates = set()
         self._left_out = {}
         for lib_id in self._unreadable_limits:
             self._skip_places(lib_id)
@@ -605,7 +608,8 @@ class ScanEngine:
         Delegates to DeletionExecutor. The items of a library this run could not
         read wait: one of them may no longer be what Plex lists. So does one that
         may be one of a library Plex does not list or whose disk limit cannot be read, or that has a file a keep or a
-        late watch of a title removed from the library holds.
+        late watch of a title removed from the library holds. And one whose Radarr/Sonarr
+        date this scan could not read.
         """
         gone = (
             fetch_gone_library_ids(self._conn, self._library_types) if self._library_types else ()
@@ -614,6 +618,7 @@ class ScanEngine:
             unread_libraries=self._left_out,
             gone_libraries=gone,
             unreadable_limits=self._unreadable_limits,
+            unknown_dates=self._unknown_dates,
         )
 
     def _resolve_added_at(self, item: dict[str, object]) -> datetime:
