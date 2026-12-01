@@ -101,6 +101,17 @@ def test_an_upstream_failure_is_503_and_not_cached(client, upstream, monkeypatch
     assert client.get("/api/watch/img/tmdb/w342/a.jpg").status_code == 200
 
 
+def test_a_refused_body_on_a_200_logs_why(client, upstream, caplog):
+    upstream.answers.append(
+        SafeHTTPError(200, "unexpected Content-Type 'text/html'", "https://image.tmdb.org/t/p")
+    )
+    with caplog.at_level("WARNING", logger=image_api.logger.name):
+        assert client.get("/api/watch/img/tmdb/w342/a.jpg").status_code == 503
+
+    assert "(200)" in caplog.text
+    assert "unexpected Content-Type 'text/html'" in caplog.text
+
+
 def test_an_image_tmdb_does_not_have_is_404(client, upstream):
     upstream.answers.append(SafeHTTPError(404, "", "https://image.tmdb.org/t/p"))
 
