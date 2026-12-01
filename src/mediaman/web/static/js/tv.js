@@ -33,7 +33,7 @@
   var STALLS_TO_CONVERT = 3; // an original that stalls this often within STALL_WINDOW_S of play plays converted
   var STALL_WINDOW_S = 60;   // seconds played between one stall and the next for them to count together
   // Why a play is not the original where the viewer's own settings say so: nothing fell back, so nothing is said.
-  var KEPT_WHY = { too_big_to_level: 1, image_subtitles: 1, subtitle_unreadable: 1, no_details: 1 };
+  var KEPT_WHY = { too_big_to_level: 1, cannot_level: 1, image_subtitles: 1, subtitle_unreadable: 1, no_details: 1 };
   var COPY_WAIT_MS = 10000;  // an original that has come but shows nothing by then does not play here
   var PAUSED_DIM_MS = 300000;
   var IDLE_DIM_MS = 600000;
@@ -926,11 +926,17 @@
   }
 
   /* What the browser says it decodes of the video Plex can send as it is, less the sorts that did
-     not play here. hls.js makes MP4 of MPEG-TS itself, of H.264 alone. */
-  var decodable = null, decodableNatively = null;
+     not play here. hls.js makes MP4 of MPEG-TS itself: of HEVC too from 1.6, and of H.264 alone before. */
+  var decodable = null, decodableNatively = null, decodableHls = null;
+  function hlsDemuxesHevc() {
+    var v = /^(\d+)\.(\d+)/.exec((window.Hls && window.Hls.version) || '');
+    return Boolean(v) && (Number(v[1]) > 1 || Number(v[2]) >= 6);
+  }
   function decodes() {
     var own = byHls === null ? native() : !byHls;
-    if (decodableNatively !== own) {
+    // hls.js comes after the first poll: what it demuxes is told once it has.
+    var hlsHevc = !own && hlsDemuxesHevc();
+    if (decodableNatively !== own || decodableHls !== hlsHevc) {
       var M = window.MediaSource || window.WebKitMediaSource;
       var can = function (container, codecs) {
         return codecs.some(function (codec) {
@@ -957,7 +963,7 @@
       if (!hdr && !high('(dynamic-range: standard)')) hdr = main10;
       decodable = {
         h264_level: level,
-        hevc_ts: own && can('mp2t', hevc('1.6.L120.90')),
+        hevc_ts: own ? can('mp2t', hevc('1.6.L120.90')) : hlsHevc && can('mp4', hevc('1.6.L120.90')),
         hevc_mp4: can('mp4', hevc('1.6.L120.90')),
         main10: main10,
         uhd: can('mp4', hevc('2.4.L153.90')),
@@ -969,6 +975,7 @@
         eac3_fmp4: sound('ec-3'),
       };
       decodableNatively = own;
+      decodableHls = hlsHevc;
     }
     var out = { failed: failedCopies().filter(function (kind) { return kind !== SURROUND; }) };
     if (onceFailed && asked === onceFailed.play && out.failed.indexOf(onceFailed.kind) < 0) out.failed.push(onceFailed.kind);
