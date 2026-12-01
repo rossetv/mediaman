@@ -23,8 +23,8 @@ def _on(tint: str, surface: str) -> tuple[float, ...]:
 
 def test_white_text_keeps_aa_on_a_primary_button_under_the_pointer() -> None:
     for sheet, button in (("_buttons.css", ".btn--primary"), ("_login.css", ".login-btn")):
-        for state in ("", ":hover"):
-            fill = rgb(token(_var(style(button + state, sheet), "background")))
+        for state, media in (("", None), (":hover", "(hover: hover)")):
+            fill = rgb(token(_var(style(button + state, sheet, media), "background")))
             assert contrast(WHITE, fill) >= 4.5, button + state
 
 

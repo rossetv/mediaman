@@ -364,7 +364,9 @@
   color: var(--t2);
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
-.act-big__close:hover { background: var(--s3); color: var(--t1); }
+@media (hover: hover) {
+  .act-big__close:hover { background: var(--s3); color: var(--t1); }
+}
 .act-big__close:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
 .act-big .act-periods { margin-top: 12px; }
 .act-big__plot { position: relative; flex: 1 1 auto; min-height: 220px; max-height: 460px; margin: 18px 0 0 56px; }
@@ -407,6 +409,8 @@
   .act-pulse::after { animation: none; }
   .act-line__fill { transition: none; }
   .act-tile, .act-res, .act-row, .act-grow, .act-x__t, .space__panel > :is(.space__head, .space__panes, .space__foot) { transition: none; }
+}
+@media (hover: hover) and (prefers-reduced-motion: reduce) {
   .act-tile:hover, .act-res:hover, .act-grow:hover { transform: none; }
 }
 

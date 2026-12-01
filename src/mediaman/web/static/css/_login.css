@@ -189,7 +189,9 @@
   color: var(--t1);
   transition: background var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
-.login-btn:hover { background: var(--accent-cta-hover); }
+@media (hover: hover) {
+  .login-btn:hover { background: var(--accent-cta-hover); }
+}
 .login-btn:active { transform: scale(.97); }
 
 /* Pending state set by submit-guard.js */

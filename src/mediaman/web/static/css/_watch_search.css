@@ -167,7 +167,9 @@ html[data-page="watch"].is-bar-focus { scroll-padding-top: 0; }
   transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur) var(--ease-spring), visibility 0s var(--dur-fast), color var(--dur-fast) var(--ease-out);
 }
 .watch-search:is(.has-value, .has-token) .watch-search__clear { opacity: 1; visibility: visible; transform: none; pointer-events: auto; transition-delay: 0s; }
-.watch-search .watch-search__clear:hover { color: var(--t1); }
+@media (hover: hover) {
+  .watch-search .watch-search__clear:hover { color: var(--t1); }
+}
 .watch-search:is(.has-value, .has-token) .watch-search__clear:active { transform: scale(.86); }
 @media (hover: hover) {
   .watch-search:hover .watch-search__pill i::before { opacity: 1; }
@@ -352,8 +354,12 @@ html[data-page="watch"].is-bar-focus { scroll-padding-top: 0; }
 .watch-tile > b { position: relative; min-width: 0; font-weight: 600; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .watch-tile > .watch-line { position: relative; flex: none; width: 22px; height: 22px; color: var(--t3); transition: color var(--dur-fast) var(--ease-out), transform var(--dur-slow) var(--ease-spring); }
 .watch-tile::before { content: ""; position: absolute; inset: 0; background: var(--s5); opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
-.watch-tile:is(:hover, .is-picked)::before { opacity: 1; }
-.watch-tile:is(:hover, .is-picked) > .watch-line { color: var(--accent-hi); transform: scale(1.08); }
+.watch-tile.is-picked::before { opacity: 1; }
+.watch-tile.is-picked > .watch-line { color: var(--accent-hi); transform: scale(1.08); }
+@media (hover: hover) {
+  .watch-tile:hover::before { opacity: 1; }
+  .watch-tile:hover > .watch-line { color: var(--accent-hi); transform: scale(1.08); }
+}
 @media (max-width: 419.98px) {
   .watch-tile { gap: 8px; padding: 0 8px; }
   .watch-tile > b { font-size: 13.5px; }
@@ -373,15 +379,22 @@ html[data-page="watch"].is-bar-focus { scroll-padding-top: 0; }
 .watch-tries { display: flex; flex-wrap: wrap; gap: 8px; }
 .watch-try { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px 0 13px; border-radius: 22px; background: var(--s3); color: var(--t2); font-size: 14px; transition: transform var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
 .watch-try > .ico { font-size: 13px; color: var(--t3); }
-.watch-try:is(:hover, .is-picked) { background: var(--s4); color: var(--t1); }
+.watch-try.is-picked { background: var(--s4); color: var(--t1); }
+@media (hover: hover) {
+  .watch-try:hover { background: var(--s4); color: var(--t1); }
+}
 .watch-people { display: flex; gap: 4px; margin: 0 -6px; padding: 2px 0; overflow-x: auto; scrollbar-width: none; }
 .watch-people::-webkit-scrollbar { display: none; }
 .watch-person { display: flex; flex: 1 0 92px; flex-direction: column; align-items: center; min-width: 0; padding: 8px 4px; border-radius: var(--r-lg); color: var(--t2); font-size: 12px; line-height: 1.25; text-align: center; transition: color var(--dur-fast) var(--ease-out); }
 .watch-person .watch-face { width: 56px; height: 56px; margin-bottom: 7px; font-size: 20px; transition: transform var(--dur-slow) var(--ease-spring); }
 .watch-person__name { max-width: 100%; overflow-wrap: anywhere; }
 .watch-person__count { margin-top: 2px; font-size: 11px; color: var(--t3); }
-.watch-person:is(:hover, .is-picked) { color: var(--t1); }
-.watch-person:is(:hover, .is-picked) .watch-face { transform: scale(1.07); }
+.watch-person.is-picked { color: var(--t1); }
+.watch-person.is-picked .watch-face { transform: scale(1.07); }
+@media (hover: hover) {
+  .watch-person:hover { color: var(--t1); }
+  .watch-person:hover .watch-face { transform: scale(1.07); }
+}
 .watch-person:active .watch-face { transform: scale(.97); }
 .watch-person.is-picked { outline: 2px solid var(--g-focus); outline-offset: -2px; }
 .watch-tile--skel { height: 56px; border-radius: var(--r-lg); }
@@ -530,7 +543,9 @@ html.has-sheet { overflow: hidden; scrollbar-gutter: stable; }
 .results-hint a { position: relative; color: var(--accent); font-weight: 500; white-space: nowrap; }
 /* 44px to tap without making the line taller. */
 .results-hint a::after { content: ""; position: absolute; inset: -12px -6px; }
-.results-hint a:hover { color: var(--accent-hi); }
+@media (hover: hover) {
+  .results-hint a:hover { color: var(--accent-hi); }
+}
 
 @media (max-width: 599.98px) {
   .results-group__title { font-size: 17px; }
@@ -554,13 +569,15 @@ html.has-sheet { overflow: hidden; scrollbar-gutter: stable; }
   .watch-sheet.is-on .is-staged,
   .watch-search.is-pending .watch-search__arc { animation: none; }
   .watch-search .watch-search__lens,
-  .watch-search:hover .watch-search__key--slash,
   .watch-suggestion .watch-face,
   .watch-person .watch-face,
   .results-fail .ico,
   .watch-tile:active,
   .watch-tile > .watch-line,
   .watch-try:active { transform: none !important; }
+}
+@media (hover: hover) and (prefers-reduced-motion: reduce) {
+  .watch-search:hover .watch-search__key--slash { transform: none !important; }
 }
 
 /* The system's colours: a real border round the bar, and a highlight that shows. */
@@ -583,12 +600,14 @@ html.has-sheet { overflow: hidden; scrollbar-gutter: stable; }
   .watch-suggestions__bar { display: none; }
   .watch-line { color: CanvasText; }
   .watch-tile > .watch-line,
-  .watch-tile:hover > .watch-line,
   .watch-tile.is-picked > .watch-line { forced-color-adjust: auto; color: CanvasText; }
   /* Unseen, but there to press: it closes the sheet, where a press would reach the page under it. */
   .watch-page.is-sheet-on .watch-veil { background: transparent; }
   .results-fail { border: 1px solid CanvasText; }
   .results-dl:focus-visible { outline-color: Highlight; }
+}
+@media (hover: hover) and (forced-colors: active) {
+  .watch-tile:hover > .watch-line { forced-color-adjust: auto; color: CanvasText; }
 }
 
 /* ── For one person: their suggestions and their favourite categories ── */
@@ -682,7 +701,9 @@ html.has-sheet { overflow: hidden; scrollbar-gutter: stable; }
   .watch-search__ai > kbd { display: none; }
 }
 .watch-search.is-ai .watch-search__ai { max-width: 120px; margin: 0; padding: 0 11px 0 10px; opacity: 1; visibility: visible; transform: none; pointer-events: auto; transition-delay: 0s; }
-.watch-search.is-ai .watch-search__ai:hover { filter: brightness(1.15); }
+@media (hover: hover) {
+  .watch-search.is-ai .watch-search__ai:hover { filter: brightness(1.15); }
+}
 .watch-search.is-ai .watch-search__ai:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 .watch-search.is-ai .watch-search__ai.is-twinkle > .ico { --ai-twinkle-lg: ai-twinkle-big .9s ease-in-out 1; --ai-twinkle-sm: ai-twinkle-small .9s ease-in-out 1; }
 /* Thinking: its stars twinkle in turn, and no key is to be pressed. */
@@ -694,7 +715,9 @@ html.has-sheet { overflow: hidden; scrollbar-gutter: stable; }
 /* A title may be asked of the AI too: the pill shows, quiet, with no key to press. */
 .watch-search.is-ai-plain .watch-search__ai { max-width: 120px; margin: 0; padding: 0 11px 0 10px; background: var(--s3); color: var(--t2); opacity: 1; visibility: visible; transform: none; pointer-events: auto; transition-delay: 0s; }
 .watch-search.is-ai-plain .watch-search__ai > kbd { display: none; }
-.watch-search.is-ai-plain .watch-search__ai:hover { background: var(--s4); color: var(--t1); }
+@media (hover: hover) {
+  .watch-search.is-ai-plain .watch-search__ai:hover { background: var(--s4); color: var(--t1); }
+}
 .watch-search.is-ai-plain .watch-search__ai:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 /* On a phone, upright or on its side, the pill is its sparkle alone: the words typed keep the room.
    Its name is read out from its aria-label. */

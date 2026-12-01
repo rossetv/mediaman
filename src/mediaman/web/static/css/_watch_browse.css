@@ -97,6 +97,8 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .row-open .row-open__cue::before { transform: none; }
+}
+@media (hover: hover) and (prefers-reduced-motion: reduce) {
   .row-open[href]:hover .row-open__cue .ico { transform: none; }
 }
 /* Scrolled far along its row, the heading swells once and settles; See all follows it.
@@ -125,9 +127,12 @@
 /* The backplates of the words would cover one another. */
 @media (forced-colors: active) {
   .row-open[href] .row-open__cue,
-  .row-open[href]:hover .row-open__cue,
   .row-open[href]:active .row-open__cue { forced-color-adjust: none; color: LinkText; }
-  .row-open:is(:hover, :focus-visible, .is-offered) .row-open__cue::before { border: 1px solid LinkText; }
+  .row-open:is(:focus-visible, .is-offered) .row-open__cue::before { border: 1px solid LinkText; }
+}
+@media (hover: hover) and (forced-colors: active) {
+  .row-open[href]:hover .row-open__cue { forced-color-adjust: none; color: LinkText; }
+  .row-open:hover .row-open__cue::before { border: 1px solid LinkText; }
 }
 
 .row-tool {
@@ -146,7 +151,9 @@
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 .row-tool::after { content: ""; position: absolute; inset: -5px -2px; } /* 44px to tap */
-.row-tool:hover { background: var(--s3); color: var(--t1); }
+@media (hover: hover) {
+  .row-tool:hover { background: var(--s3); color: var(--t1); }
+}
 .row-tool:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 .row-tool .ico { font-size: 12px; }
 .row-tool__chev { font-size: 9px !important; transition: transform var(--dur-fast) var(--ease-out); }
@@ -262,8 +269,10 @@
   font-weight: 600;
   transition: color var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
 }
-.watch-row__retry:hover,
-.watch-row__link:hover { color: var(--accent-hi); }
+@media (hover: hover) {
+  .watch-row__retry:hover,
+  .watch-row__link:hover { color: var(--accent-hi); }
+}
 .watch-row__retry:active,
 .watch-row__link:active { opacity: .6; }
 .watch-row__retry[aria-busy="true"] { opacity: .55; cursor: progress; }

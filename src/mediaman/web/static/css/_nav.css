@@ -618,18 +618,24 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
 }
 .profile-item > .ico { font-size: 15px; flex-shrink: 0; }
 #profile-ready > .ico { color: var(--success); }
-.profile-item:hover,
 .profile-item:active,
 .profile-item:focus-visible { color: var(--t1); background: var(--s3); }
+@media (hover: hover) {
+  .profile-item:hover { color: var(--t1); background: var(--s3); }
+}
 .profile-item:focus-visible { outline-offset: -2px; border-radius: var(--r-sm); }
 .profile-item[aria-current] { color: var(--t1); background: var(--s4); }
 .profile-item--danger,
-.profile-item--danger:hover,
 .profile-item--danger:active,
 .profile-item--danger:focus-visible { color: var(--danger-text); }
-.profile-item--danger:hover,
+@media (hover: hover) {
+  .profile-item--danger:hover { color: var(--danger-text); }
+}
 .profile-item--danger:active,
 .profile-item--danger:focus-visible { background: var(--rgba-danger-bg); }
+@media (hover: hover) {
+  .profile-item--danger:hover { background: var(--rgba-danger-bg); }
+}
 
 /* Phones: a bottom sheet over a dimmed page. */
 @media (max-width: 699.98px) {
@@ -771,17 +777,19 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   .dl-pop__act:active { transform: none; }
   .dl-pop__act.is-armed { animation: none; }
   .nav-glass .brand { transition: none; }
-  .nav-back:hover > .ico { transform: none; }
   /* The pill still lights, but nothing grows. */
   .profile-btn::before,
   .space-meter::before,
-  .profile-btn:hover .profile-ava,
-  .profile-btn:focus-visible .profile-ava,
-  .profile-btn:hover:not([aria-expanded="true"]) > .ico { transform: none; }
+  .profile-btn:focus-visible .profile-ava { transform: none; }
   .profile-menu,
   .profile-panel,
   .dl-pop__panel { transform: none; }
   .avatar--pic img.is-new { animation: none; }
+}
+@media (hover: hover) and (prefers-reduced-motion: reduce) {
+  .nav-back:hover > .ico,
+  .profile-btn:hover .profile-ava,
+  .profile-btn:hover:not([aria-expanded="true"]) > .ico { transform: none; }
 }
 
 /* Forced colours drop the backgrounds that mark the current page. */
@@ -837,10 +845,14 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   background: var(--t1);
   transition: background var(--dur-fast) var(--ease-out);
 }
-.ui-toast--ready .ui-toast__action:hover,
 .ui-toast--ready .ui-toast__action:active { background: none; color: #000; }
-.ui-toast--ready .ui-toast__action:hover::before,
+@media (hover: hover) {
+  .ui-toast--ready .ui-toast__action:hover { background: none; color: #000; }
+}
 .ui-toast--ready .ui-toast__action:active::before { background: color-mix(in srgb, var(--t1) 82%, transparent); }
+@media (hover: hover) {
+  .ui-toast--ready .ui-toast__action:hover::before { background: color-mix(in srgb, var(--t1) 82%, transparent); }
+}
 .ui-toast--ready .ui-toast__action > .ico { font-size: 10px; }
 .ui-toast__close {
   flex: none;
@@ -854,8 +866,10 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   color: var(--t2);
   transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
-.ui-toast__close:hover,
 .ui-toast__close:active { background: var(--s4); color: var(--t1); }
+@media (hover: hover) {
+  .ui-toast__close:hover { background: var(--s4); color: var(--t1); }
+}
 @media (pointer: coarse), (max-width: 600px) {
   .ui-toast__close { width: 44px; height: 44px; margin-block: -12px; }
   .ui-toast--ready .ui-toast__action { min-height: 44px; margin-block: -12px; }
