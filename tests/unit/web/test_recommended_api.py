@@ -203,6 +203,7 @@ class TestDownloadRecommendationAdminEmail:
         mock_sonarr = MagicMock()
         mock_sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
         mock_sonarr.add_series.return_value = None
+        mock_sonarr.get_series_by_tvdb.return_value = None
 
         with patch(
             "mediaman.web.routes.recommended.api.build_sonarr_from_db",
@@ -226,6 +227,7 @@ class TestDownloadRecommendationAdminEmail:
         mock_sonarr = MagicMock()
         mock_sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
         mock_sonarr.add_series.return_value = None
+        mock_sonarr.get_series_by_tvdb.return_value = None
 
         with patch(
             "mediaman.web.routes.recommended.api.build_sonarr_from_db",
@@ -344,7 +346,7 @@ class TestDownloadRecommendationAsksTheArrFirst:
     def test_a_series_sonarr_tracks_is_already_there_without_an_add(self, conn):
         sonarr = MagicMock()
         sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
-        sonarr.get_series.return_value = [{"tvdbId": 999}]
+        sonarr.get_series_by_tvdb.return_value = {"tvdbId": 999}
 
         resp = self._post(conn, "tv", 136315, sonarr)
 
@@ -365,7 +367,7 @@ class TestDownloadRecommendationAsksTheArrFirst:
     def test_a_series_add_that_races_with_a_400_ends_as_already_there(self, conn):
         sonarr = MagicMock()
         sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
-        sonarr.get_series.side_effect = [[], [{"tvdbId": 999}]]
+        sonarr.get_series_by_tvdb.side_effect = [None, {"tvdbId": 999}]
         sonarr.add_series.side_effect = SafeHTTPError(400, "has already been added", "sonarr/s")
 
         resp = self._post(conn, "tv", 136315, sonarr)
@@ -436,7 +438,7 @@ class TestDownloadRecommendationAsksTheArrFirst:
     def test_a_refused_read_of_sonarr_is_not_read_as_already_there(self, conn):
         sonarr = MagicMock()
         sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
-        sonarr.get_series.side_effect = SafeHTTPError(409, "refused", "sonarr/s")
+        sonarr.get_series_by_tvdb.side_effect = SafeHTTPError(409, "refused", "sonarr/s")
 
         resp = self._post(conn, "tv", 136315, sonarr)
 
@@ -447,7 +449,7 @@ class TestDownloadRecommendationAsksTheArrFirst:
         arr = MagicMock()
         arr.get_movie_by_tmdb.side_effect = [None, {"id": 4, "monitored": True}]
         arr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
-        arr.get_series.side_effect = [[], [{"tvdbId": 999, "monitored": True}]]
+        arr.get_series_by_tvdb.side_effect = [None, {"tvdbId": 999, "monitored": True}]
         arr.add_movie.side_effect = arr.add_series.side_effect = SafeHTTPError(0, "timeout", "a/b")
         create_user(conn, "admin", "password1234", enforce_policy=False)
         set_user_email(conn, "admin", "admin@example.com")
@@ -505,7 +507,7 @@ class TestDownloadSeasonsOfARecommendation:
     def _sonarr():
         sonarr = MagicMock()
         sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
-        sonarr.get_series.return_value = []
+        sonarr.get_series_by_tvdb.return_value = None
         return sonarr
 
     @pytest.mark.parametrize(

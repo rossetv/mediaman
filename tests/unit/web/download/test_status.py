@@ -445,6 +445,18 @@ class TestStatusTellsWhatTheArrHolds:
 
         assert data["state"] == "searching"
 
+    def test_a_show_with_a_known_tvdb_id_is_asked_for_by_it_and_not_by_reading_the_library(self):
+        from mediaman.web.routes.download.status._sonarr import _sonarr_series_fallback
+
+        sonarr = MagicMock()
+        sonarr.get_series_by_tvdb.return_value = {"tvdbId": 7, "title": "Dune", "statistics": {}}
+
+        item = _sonarr_series_fallback(sonarr, 42, tvdb_id=7)
+
+        assert item["title"] == "Dune"
+        sonarr.get_series_by_tvdb.assert_called_once_with(7)
+        sonarr.get_series.assert_not_called()
+
     @pytest.mark.parametrize(("files", "state"), [(9, "searching"), (10, "ready")])
     def test_a_show_is_ready_only_once_every_aired_season_is_all_there(
         self, app_factory, authed_client, conn, files, state

@@ -323,6 +323,7 @@ class TestDownloadSubmitTV:
 
         mock_sonarr = MagicMock()
         mock_sonarr.lookup_by_tmdb_id.return_value = [{"tvdbId": 999}]
+        mock_sonarr.get_series_by_tvdb.return_value = None
         mock_sonarr.add_series.return_value = None
 
         with patch(
