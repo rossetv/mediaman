@@ -9,7 +9,10 @@ import json
 import subprocess
 from pathlib import Path
 
+from tests.unit.web._css import px, style
+
 HARNESS = Path(__file__).parent / "js" / "settings_tvs_harness.js"
+PANELS = "_settings_pg_panels.css"
 
 
 def _run(scenario: str):
@@ -20,17 +23,35 @@ def _run(scenario: str):
     return json.loads(result.stdout)
 
 
-def test_the_list_holds_the_paired_tvs_each_with_rename_and_unpair_and_nothing_else() -> None:
+def test_each_tv_reads_as_its_name_alone_with_no_sentence_of_who_or_when() -> None:
     got = _run("list")
-    assert got["rows"] == [
-        ["Paired by maren. On now.", ["Rename", "Unpair"]],
-        ["Paired by tobias. Not seen yet.", ["Rename", "Unpair"]],
-    ]
+    assert [row["text"] for row in got["rows"]] == ["Living room", "Den"]
     assert got["asked"] == ["GET /api/tvs/all"]
 
 
-def test_what_chromecast_lets_in_opens_and_shuts_as_a_fold() -> None:
-    assert _run("list")["folded"] == [["cast-more", "cast-more-toggle"]]
+def test_whether_a_tv_is_on_is_a_dot_named_for_those_who_cannot_see_it() -> None:
+    dots = [row["dot"] for row in _run("list")["rows"]]
+    assert dots == [
+        ["conn-dot ok", "img", "On now", "On now"],
+        ["conn-dot off", "img", "Off, not seen yet", "Off, not seen yet"],
+    ]
+
+
+def test_rename_and_unpair_are_icons_named_by_tooltip_and_for_each_tv() -> None:
+    rows = _run("list")["rows"]
+    assert rows[0]["buttons"] == [
+        ["", "Rename", "Rename Living room", "i-pencil"],
+        ["", "Unpair", "Unpair Living room", "i-link-slash"],
+    ]
+    assert rows[1]["buttons"][1][2] == "Unpair Den"
+
+
+def test_who_a_tv_is_paired_with_shows_as_chips_and_a_lone_one_has_no_unpair_of_its_own() -> None:
+    rows = _run("list")["rows"]
+    assert [row["chips"] for row in rows] == [
+        [["maren", True], ["tobias", True]],
+        [["tobias", False]],
+    ]
 
 
 def test_no_tvs_says_so_and_nothing_more() -> None:
@@ -89,14 +110,26 @@ def test_cancel_fades_the_question_out_before_it_goes() -> None:
 
 def test_an_admin_unpairs_one_of_the_people_a_tv_is_paired_with() -> None:
     out = _run("people")
-    assert out["before"].startswith("Paired with maren and tobias.")
-    assert out["after"].startswith("Paired by maren.")
-    assert (out["chips"], out["deleted"]) == (0, ["/api/tvs/1/people/tobias"])
+    assert out["deleted"] == ["/api/tvs/1/people/tobias"]
+    assert [chip[0] for chip in out["left"]] == ["maren"]
 
 
-def test_the_people_of_a_tv_fold_away_when_only_one_is_left() -> None:
-    assert _run("people")["went"] == ["tv-ppl"]
+def test_the_one_person_left_keeps_their_chip_but_not_its_unpair() -> None:
+    assert _run("people")["left"] == [["maren", False]]
 
 
 def test_each_person_of_a_tv_is_shown_by_their_picture_over_their_letter() -> None:
     assert _run("faces") == [["M", "/api/avatars/3?v=ab", True], ["T", None, None]]
+
+
+def test_an_off_tv_says_when_it_was_last_seen_in_words_and_an_on_one_shows_only_its_dot() -> None:
+    assert _run("seen") == [None, ["seen 3 days ago", "true"], None]
+
+
+def test_a_persons_chip_is_as_roomy_after_its_name_as_after_its_unpair() -> None:
+    plain = style(".setg-pg .tv-ppl li", PANELS)
+    with_x = style(".setg-pg .tv-ppl li:has(.tv-ppl__x)", PANELS)
+    # The unpair is a circle like the picture, so it sits as far in from the edge as the picture.
+    assert px(with_x["padding-right"]) == px(plain["padding"].split()[3])
+    # A name alone stands clear of the round end.
+    assert px(plain["padding"].split()[1]) >= 8

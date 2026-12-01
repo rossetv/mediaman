@@ -22,13 +22,10 @@ Node.prototype.select = function () {};
 const PAIRED = { id: 1, kind: 'page', name: 'Living room', owner: 'maren', on: true };
 const DEN = { id: 2, kind: 'page', name: 'Den', owner: 'tobias', on: false };
 
-async function page(answers, all = [PAIRED, DEN], reduced = true) {
+async function page(answers, all = [PAIRED, DEN], reduced = true, clock = Date) {
   const doc = makeDocument();
-  doc.body.appendChild(build(doc, ['div', { class: 'setg-pg' },
-    ['div', { id: 'tv-list-wrap' }],
-    ['details', { id: 'cast-more' }, ['summary', { id: 'cast-more-toggle' }, 'What this lets in']]]));
+  doc.body.appendChild(build(doc, ['div', { class: 'setg-pg' }, ['div', { id: 'tv-list-wrap' }]]));
   doc.addEventListener = () => {};
-  const folded = [];
   const calls = [];
   const call = (method) => (url, body) => {
     calls.push([method, url].concat(body ? [body] : []));
@@ -40,14 +37,13 @@ async function page(answers, all = [PAIRED, DEN], reduced = true) {
   const dropped = [];
   const went = [];
   const ctx = {
-    document: doc, console, Promise, Date, setTimeout: (f, ms) => { if (!ms) f(); },
+    document: doc, console, Promise, Date: clock, setTimeout: (f, ms) => { if (!ms) f(); },
     matchMedia: () => ({ matches: reduced }),
     MM: {
       api: { get: call('GET'), post: call('POST'), patch: call('PATCH'), delete: call('DELETE'),
         messageOf: (e, words) => e.message || words },
       tvRemote: { drop: (id) => dropped.push(id) },
-      dom: { focusStillIn: () => true, icon: (name) => build(doc, ['svg', { class: name }]),
-        fold: (details, toggle) => folded.push([details.id, toggle.id]) },
+      dom: { focusStillIn: () => true, icon: (name) => build(doc, ['svg', { class: name }]) },
       settings: { rows: { enter() {}, bringIntoView() {}, leave: (row, o) => { went.push(row.className); row.remove(); if (o && o.done) o.done(); } } },
     },
     UIFeedback: { success: (m) => said.push(m) },
@@ -64,12 +60,12 @@ async function page(answers, all = [PAIRED, DEN], reduced = true) {
   vm.runInContext(fs.readFileSync(path.join(JS, 'settings', 'tvs.js'), 'utf8'), ctx);
   ctx.MM.settings.tvs.init();
   await settle();
-  const within = (root, words) => root.querySelectorAll('button').find((b) => b.textContent === words);
+  // A button by its words, or by its tooltip where it shows an icon instead.
+  const within = (root, words) => root.querySelectorAll('button').find((b) => b.textContent === words || b.getAttribute('title') === words);
   const row = (n) => doc.querySelectorAll('.tv-li')[n];
   return {
     dropped,
     went,
-    folded,
     doc, calls, said, row,
     press: async (root, words) => { click(doc, within(root, words)); await settle(); },
     button: within,
@@ -82,10 +78,34 @@ const refused = (error, message) => () => Promise.reject({ error, message, data:
 
 const scenarios = {
   async list() {
-    const p = await page({});
-    const names = (li) => li.querySelectorAll('button').map((b) => b.textContent);
-    return { rows: p.doc.querySelectorAll('.tv-li').map((li) => [li.querySelector('.tv-sub').textContent, names(li)]),
-      asked: p.calls.map((c) => c.slice(0, 2).join(' ')), folded: p.folded };
+    const p = await page({}, [{ ...PAIRED, people: ['maren', 'tobias'] }, { ...DEN, people: ['tobias'] }]);
+    const dot = (li) => li.querySelector('.conn-dot');
+    const buttons = (li) => li.querySelectorAll('.tv-acts button').map((b) =>
+      [b.textContent, b.getAttribute('title'), b.getAttribute('aria-label'), b.querySelector('svg').getAttribute('class')]);
+    const chips = (li) => li.querySelectorAll('.tv-ppl li').map((c) => [c.textContent.slice(c.querySelector('.avatar').textContent.length), !!c.querySelector('button')]);
+    return {
+      rows: p.doc.querySelectorAll('.tv-li').map((li) => ({
+        text: li.querySelector('.tv-in').textContent,
+        dot: [dot(li).getAttribute('class'), dot(li).getAttribute('role'), dot(li).getAttribute('aria-label'), dot(li).getAttribute('title')],
+        buttons: buttons(li),
+        chips: chips(li),
+      })),
+      asked: p.calls.map((c) => c.slice(0, 2).join(' ')),
+    };
+  },
+  async seen() {
+    // Noon on a set day; Den was last on three days and two hours before.
+    const NOW = Date.UTC(2026, 2, 10, 12);
+    class Clock extends Date { constructor(...a) { super(...(a.length ? a : [NOW])); } static now() { return NOW; } }
+    const p = await page({}, [
+      { ...PAIRED, last_seen_at: new Date(NOW - 6e4).toISOString() },
+      { ...DEN, last_seen_at: new Date(NOW - (3 * 24 + 2) * 36e5).toISOString() },
+      { ...DEN, id: 3, name: 'Hall' },
+    ], true, Clock);
+    return p.doc.querySelectorAll('.tv-li').map((li) => {
+      const s = li.querySelector('.tv-seen');
+      return s ? [s.textContent, s.getAttribute('aria-hidden')] : null;
+    });
   },
   async empty() { return (await page({}, [])).list.textContent; },
   async unloaded() {
@@ -136,17 +156,16 @@ const scenarios = {
   async people() {
     const p = await page({ 'DELETE /api/tvs/1/people/tobias': {}, 'DELETE /api/tvs/1?everyone=1': {} },
       [{ ...PAIRED, people: ['maren', 'tobias'] }]);
-    const before = p.row(0).querySelector('.tv-sub').textContent;
     const x = p.row(0).querySelectorAll('button').find((b) => b.getAttribute('aria-label') === 'Unpair tobias from Living room');
     click(p.doc, x);
     await settle();
-    const after = p.row(0).querySelector('.tv-sub').textContent;
-    return { before, after, chips: p.row(0).querySelectorAll('.tv-ppl li').length, deleted: p.calls.filter((c) => c[0] === 'DELETE').map((c) => c[1]), went: p.went };
+    const left = p.row(0).querySelectorAll('.tv-ppl li').map((c) => [c.textContent.slice(c.querySelector('.avatar').textContent.length), !!c.querySelector('button')]);
+    return { left, deleted: p.calls.filter((c) => c[0] === 'DELETE').map((c) => c[1]), went: p.went };
   },
   // The buttons of each panel in the order they are drawn, and every word a person reads there.
   async order() {
     const p = await page({ 'DELETE /api/tvs/1': refused('x') });
-    const names = (root) => root.querySelectorAll('button').map((b) => b.textContent);
+    const names = (root) => root.querySelectorAll('button').map((b) => b.textContent || b.getAttribute('title'));
     const read = (root) => [root.textContent].concat(root.querySelectorAll('[aria-label]').map((n) => n.getAttribute('aria-label')));
     const out = { row: names(p.row(0)), words: read(p.row(0)) };
     await p.press(p.row(0), 'Unpair');

@@ -581,7 +581,9 @@ def test_a_tinted_chip_on_a_panel_has_a_floor_under_its_tint(chip: str, sheet: s
     assert style(chip, sheet)["background-image"] == "var(--g-chip-floor)"
 
 
-@pytest.mark.parametrize("brand", ["plex", "sonarr", "radarr", "mailgun", "openai", "tmdb", "omdb"])
+@pytest.mark.parametrize(
+    "brand", ["plex", "sonarr", "radarr", "docker", "mailgun", "openai", "tmdb", "omdb"]
+)
 def test_a_service_s_letters_hold_on_the_lit_head_of_its_open_card(brand: str) -> None:
     letters = re.fullmatch(
         r"color-mix\(in srgb, var\((--[\w-]+)\) (\d+)%, var\(--t1\)\)",
