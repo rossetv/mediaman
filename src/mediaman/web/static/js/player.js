@@ -3477,8 +3477,16 @@
   root.addEventListener('animationend', settled);
   root.addEventListener('transitionend', settled);
 
+  /* The page says what stands over the controls, as a class on html, for the toasts' places. */
+  function markOpenBoxes() {
+    var html = document.documentElement;
+    html.classList.toggle('player-menu-open', !!root.querySelector('.player-menu--up:not([hidden]), [data-keys]:not([hidden])'));
+    html.classList.toggle('player-av-open', !!root.querySelector('.player-av:not(.is-leaving)'));
+  }
+
   if (window.MutationObserver) {
     new window.MutationObserver(function (seen) {
+      markOpenBoxes();
       if (seen.some(function (m) {
         return m.target.closest(TOAST_WATCH) || Array.prototype.some.call(m.addedNodes, function (n) {
           return n.nodeType === 1 && n.matches(TOAST_WATCH);

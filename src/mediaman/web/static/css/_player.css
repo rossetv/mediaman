@@ -659,7 +659,7 @@
 .chapter-row[aria-checked="true"] .chapter-time { color: var(--accent-text); }
 /* As the list opens its rows rise one after another, from the first in view (--i, set as it opens). */
 @keyframes chapter-rise { from { opacity: 0; translate: 0 8px; } }
-.chapter-row { animation: chapter-rise var(--dur-slow) var(--ease-out) calc(var(--i, 0) * 25ms) backwards; }
+.chapter-row { animation: chapter-rise var(--dur-slow) var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 25ms); }
 @media (prefers-reduced-motion: reduce) {
   .chapter-row { animation: none; }
   .chapter-thumb img { transition: none; }
@@ -1246,7 +1246,7 @@
 /* What only tells of the stream, as that the original was converted, stands over the controls
    in the middle, where the picture is not covered; every other toast keeps the app's place. With a
    menu, the chooser or the shortcuts open over the controls, it keeps the app's place too. */
-html.has-player:not(:has(.player-menu--up:not([hidden]), .player-av:not(.is-leaving), [data-keys]:not([hidden]))) .ui-toast-host:has(.player-notice) {
+html.has-player:not(.player-menu-open, .player-av-open) .ui-toast-host:has(.player-notice) {
   top: auto;
   bottom: calc(max(14px, env(safe-area-inset-bottom)) + 118px);
   left: 50%;
@@ -1258,27 +1258,27 @@ html.has-player:not(:has(.player-menu--up:not([hidden]), .player-av:not(.is-leav
   justify-content: flex-end;
 }
 @media (max-width: 600px) {
-  html.has-player:not(:has(.player-menu--up:not([hidden]), .player-av:not(.is-leaving), [data-keys]:not([hidden]))) .ui-toast-host:has(.player-notice) { bottom: calc(max(6px, env(safe-area-inset-bottom)) + 112px); }
+  html.has-player:not(.player-menu-open, .player-av-open) .ui-toast-host:has(.player-notice) { bottom: calc(max(6px, env(safe-area-inset-bottom)) + 112px); }
 }
 /* On a short screen the menus and the shortcuts reach the top bar: the newest toast stands in its row,
    at the right, on one line; the others wait for the menu to close (over the !important of a shown
    toast's .is-visible). The chooser is a sheet at the right
    there, and leaves the app's place clear. */
 @media (max-height: 520px) {
-  html.has-player:has(.player-menu--up:not([hidden]), [data-keys]:not([hidden])) .ui-toast-host {
+  html.has-player.player-menu-open .ui-toast-host {
     top: max(12px, env(safe-area-inset-top));
     left: auto;
     right: max(32px, env(safe-area-inset-right));
     /* As wide as the row has room beside the title: one line for a notice of the stream. */
     max-width: min(600px, calc(100vw - 280px));
   }
-  html.has-player:has(.player-menu--up:not([hidden]), [data-keys]:not([hidden])) .ui-toast:has(~ .ui-toast) { display: none !important; }
+  html.has-player.player-menu-open .ui-toast:has(~ .ui-toast) { display: none !important; }
 }
 /* A phone held upright: the chooser is a sheet as tall as the screen allows, and the newest toast
    stands above it. */
 @media (max-width: 699.98px) and (orientation: portrait) {
-  html.has-player:has(.player-av:not(.is-leaving)) .ui-toast-host { top: max(6px, env(safe-area-inset-top)); }
-  html.has-player:has(.player-av:not(.is-leaving)) .ui-toast:has(~ .ui-toast) { display: none !important; }
+  html.has-player.player-av-open .ui-toast-host { top: max(6px, env(safe-area-inset-top)); }
+  html.has-player.player-av-open .ui-toast:has(~ .ui-toast) { display: none !important; }
 }
 
 /* Playing elsewhere: the page says where, its controls are the remote. */
