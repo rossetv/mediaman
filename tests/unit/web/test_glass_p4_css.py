@@ -34,7 +34,8 @@ def _white_glass() -> tuple[float, ...]:
     return _glass_over(WHITE, float(token("--g-a")), filtered=True)
 
 
-@pytest.mark.parametrize(("surface", "sheet"), [*SURFACES, (".cry-plate", DETAIL)], ids=lambda v: v)
+# The title's sheet is the glass's tint drawn solid (test_watch_detail_css).
+@pytest.mark.parametrize(("surface", "sheet"), SURFACES[1:], ids=lambda v: v)
 def test_each_surface_is_glass_with_the_same_filter_in_every_engine(
     surface: str, sheet: str
 ) -> None:
@@ -125,6 +126,22 @@ def test_close_on_a_title_keeps_its_x_at_rest_lit_and_pressed_over_a_white_pictu
     for state in (".ttl__close", ".ttl__close:is(:hover, :active)"):
         under = _over(_colour(style(state, DETAIL)["background"], _sheet_scope()), WHITE)
         assert contrast(_over(x, under), under) >= 4.5, state
+
+
+def test_the_plate_carrying_a_preview_to_its_title_lands_as_solid_as_the_sheet() -> None:
+    # Glass at the preview, the sheet's solid fill at the page: no step in tone as it lands.
+    plate = style(".cry-plate", DETAIL)
+    assert plate["backdrop-filter"] == plate["-webkit-backdrop-filter"] == "var(--g-filter)"
+    found = re.fullmatch(r"rgb\(var\(--g-tint\) / calc\((.+)\)\)", plate["background"])
+    assert found, plate["background"]
+
+    def alpha(at: float) -> float:
+        sum_ = found[1].replace("var(--g-a)", token("--g-a")).replace("var(--cry-at, 0)", str(at))
+        return float(eval(sum_, {"__builtins__": {}}))
+
+    assert alpha(0) == float(token("--g-a"))
+    assert alpha(1) == 1
+    assert style(".ttl__sheet", DETAIL)["background"] == "var(--g-opaque)"
 
 
 def test_the_stand_ins_of_a_preview_turning_into_its_title_look_as_what_they_stand_for() -> None:
@@ -227,12 +244,11 @@ def test_a_surface_that_hands_its_place_to_another_takes_its_blur_away_with_its_
     assert drawn["backdrop-filter"] == drawn["-webkit-backdrop-filter"] == "none"
 
 
-def test_a_title_opened_from_its_preview_is_glass_from_under_its_hero_down() -> None:
-    glass = style(".ttl.is-film .ttl__sheet::after", DETAIL)
+def test_a_title_opened_from_its_preview_is_filled_from_under_its_hero_down() -> None:
+    fill = style(".ttl.is-film .ttl__sheet::after", DETAIL)
     # From where the hero's foot starts to fade into it.
-    assert glass["inset"].startswith("calc(var(--ttl-hero) - var(--ttl-foot))")
-    assert glass["background"] == "var(--g-regular)"
-    assert glass["backdrop-filter"] == glass["-webkit-backdrop-filter"] == "var(--g-filter)"
+    assert fill["inset"].startswith("calc(var(--ttl-hero) - var(--ttl-foot))")
+    assert fill["background"] == style(".ttl__sheet", DETAIL)["background"]
 
 
 PARTS = ":is(.pv__shadow, .pv__shell, .pv__lift)"

@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from tests.unit.web._css import rgb, style, token
+from tests.unit.web._css import rgb, rules, style, token
 
 STYLES = Path(__file__).resolve().parents[3] / "src/mediaman/web/static/css"
 SHEETS = ("_watch_detail.css", "_watch_cast.css")
@@ -193,16 +193,17 @@ def test_on_a_phone_the_sheet_rises_and_falls_the_screen_s_height_not_its_own() 
         assert frame and frame[1].strip() == "transform: translateY(100dvh);", name
 
 
-def test_on_a_phone_either_way_up_the_page_never_shows_through_the_sheet() -> None:
-    # Safari draws no blur in the scrolling overlay, so glass there shows the page's words crisp.
-    for media in (PHONE, "(max-height: 500px) and (pointer: coarse)"):
-        for part in (".ttl__sheet", ".ttl.is-film .ttl__sheet::after"):
-            drawn = style(part, "_watch_detail.css", media)
-            assert drawn["background"] == "var(--g-opaque)", (media, part)
-            assert drawn["backdrop-filter"] == drawn["-webkit-backdrop-filter"] == "none"
+def test_at_every_width_the_page_never_shows_through_the_sheet() -> None:
+    # Safari draws no blur in the scrolling overlay, so glass there shows the page's words crisp,
+    # on a tablet as on a phone.
+    for part in (".ttl__sheet", ".ttl.is-film .ttl__sheet::after"):
+        drawn = style(part, "_watch_detail.css")
+        assert drawn["background"] == "var(--g-opaque)", part
+        assert "backdrop-filter" not in drawn and "-webkit-backdrop-filter" not in drawn
+        for _, sels, decls in rules("_watch_detail.css"):
+            if part in sels:
+                assert decls.get("background", "var(--g-opaque)") == "var(--g-opaque)", part
     assert token("--g-opaque") == "rgb(var(--g-tint))"
-    # A wide screen keeps the glass.
-    assert style(".ttl__sheet", "_watch_detail.css")["background"] == "var(--g-regular)"
 
 
 def test_on_a_wide_screen_the_place_held_for_a_download_s_state_takes_the_row_as_the_state_does() -> (
