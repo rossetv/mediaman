@@ -3558,11 +3558,11 @@ const scenarios = {
     const rows = t.qr(text);
     return rows && rows.map((r) => r.join(''));
   },
-  // node's own copy of acorn reads each file as ES5
-  async es5() {
+  // node's own copy of acorn reads tv.js, and the hls.js the TV page loads, as ES5
+  async es5(hls) {
     const acorn = require('internal/deps/acorn/acorn/dist/acorn');
     const out = {};
-    for (const f of ['js/tv.js', 'vendor/hls/hls.min.js']) {
+    for (const f of ['js/tv.js', hls]) {
       try { acorn.parse(fs.readFileSync(path.join(WEB, f), 'utf8'), { ecmaVersion: 5 }); out[f] = 'ES5'; } catch (e) { out[f] = e.message; }
     }
     try { acorn.parse('let x = 1', { ecmaVersion: 5 }); out.let = 'ES5'; } catch (e) { out.let = 'refused'; }
