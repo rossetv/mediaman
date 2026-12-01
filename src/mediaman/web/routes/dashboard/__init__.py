@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 from mediaman.core.delete_root_state import read_delete_root_waiting
 from mediaman.core.format import format_bytes
 from mediaman.db import get_db
-from mediaman.scanner.arr_dates import read_unreachable
+from mediaman.scanner.arr_dates import read_unplaced, read_unreachable
 from mediaman.scanner.repository import read_delete_allowed_roots_setting, read_setting
 from mediaman.services.infra.settings_reader import plex_is_configured
 from mediaman.web.auth.middleware import get_current_admin
@@ -63,6 +63,7 @@ def api_dashboard_stats(username: str = Depends(get_current_admin)) -> JSONRespo
             "deletions_off": not read_delete_allowed_roots_setting(conn, quiet=True),
             # Recorded by the last scan, which deleted nothing that waits on them.
             "arr_unreachable": read_unreachable(conn),
+            "arr_unplaced": read_unplaced(conn),
             # As the scanner reads it: scans then delete nothing.
             "dry_run": read_setting(conn, "dry_run") == "true",
             "plex_configured": plex_configured,

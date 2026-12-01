@@ -252,6 +252,19 @@ class TestStorage:
         assert [[paused in n for n in pane] for pane in out["was"]] == [[True], [True]]
         assert out["back"] == [[], []]
 
+    def test_a_series_sonarr_has_no_folder_for_pauses_tv_deletions_without_saying_sonarr_is_down(
+        self,
+    ):
+        said = (
+            "TV deletions are paused: Sonarr didn’t list one series’ files. "
+            "The next scan will try again."
+        )
+        out = _run("unplacedNotice")
+        assert [[said in n and "can’t be reached" not in n for n in pane] for pane in out] == [
+            [True],
+            [True],
+        ]
+
     def test_the_deletions_off_notice_names_settings_only_if_settings_can_set_the_folders(self):
         from mediaman.web.routes.settings.secrets import ALL_KEYS
 
