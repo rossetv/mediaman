@@ -42,7 +42,7 @@
   var RESTORE_MS = 60000;
   var DUR_MS = 250;                // as long as tv-app.css's slowest move
   var FADE_MS = 100;               // as long as tv-app.css's fade of a screen going
-  var WHEEL_MS = 260;              // one step per notch, so that a trackpad does not fly
+  var WHEEL_MS = 150;              // one step per notch, so that a trackpad does not fly; under a remote's own pace in link mode
   var STILL_MS = 3000;             // the pointer hides after this long still
   var REST_MS = 400;               // the pointer rests this long on a row's arrow, or a screen's top or foot, before it scrolls
   var REPEAT_MS = 350;             // and scrolls on this often while it stays there
@@ -568,7 +568,7 @@
   function tipWords() {
     var agent = (window.navigator && window.navigator.userAgent) || '';
     var lead = 'Tip: to move from poster to poster with the arrows, ';
-    if (/Tizen/i.test(agent)) return lead + 'press the Yellow button or turn on link mode in the browser’s settings.';
+    if (/Tizen/i.test(agent)) return lead + 'press the middle button of the remote to leave pointer mode.';
     if (/Web0S|webOS/i.test(agent)) return lead + 'press any arrow on the remote.';
     if (/TV ?Bro/i.test(agent)) return lead + 'turn on direct navigation in TV Bro’s menu.';
     return 'Tip: switch your remote to arrow mode to move from poster to poster.';
@@ -604,12 +604,16 @@
   function onWheel(e) {
     if (!on) return;
     stirred();
-    var step = e.deltaY || -(e.wheelDelta || 0);
+    // A TV browser's link mode sends Left and Right as sideways turns, deltaX alone; wheelDelta is
+    // a sideways turn's too, so it counts only where the event has neither axis of its own.
+    var dx = e.deltaX || -(e.wheelDeltaX || 0), dy = e.deltaY || -(e.wheelDeltaY || 0);
+    if (!dx && !dy) dy = -(e.wheelDelta || 0);
     if (e.preventDefault) e.preventDefault();
     var at = Date.now();
-    if (!step || at - wheelAt < WHEEL_MS) return;
+    if ((!dx && !dy) || at - wheelAt < WHEEL_MS) return;
     wheelAt = at;
-    TV.focus.press(step > 0 ? 'down' : 'up');
+    if (Math.abs(dx) > Math.abs(dy)) TV.focus.press(dx > 0 ? 'right' : 'left');
+    else TV.focus.press(dy > 0 ? 'down' : 'up');
   }
 
   function fit() {
