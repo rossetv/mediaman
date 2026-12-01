@@ -44,7 +44,7 @@ function page() {
   const ctx = {
     document: doc, console, JSON, Array, Object, String, Number, Math, Promise, encodeURIComponent,
     getComputedStyle: () => ({}), matchMedia: () => ({ matches: true }),
-    setInterval: (fn) => { p.tick = fn; return 1; }, clearInterval() { p.tick = null; },
+    setInterval: (fn) => { p.tick = p.poller = fn; return 1; }, clearInterval() { p.tick = null; },
     setTimeout: (fn) => { p.timers.push(fn); }, MM: {},
   };
   ctx.window = ctx;
@@ -278,7 +278,7 @@ const SCENARIOS = {
       await settle();
       const asked = [];
       p.get = () => new Promise((resolve, reject) => asked.push({ resolve, reject }));
-      p.ask = () => { p.tick(); return asked[asked.length - 1]; };
+      p.ask = () => { p.poller(); return asked[asked.length - 1]; };
       return p;
     };
     let p = await start();
@@ -339,6 +339,18 @@ const SCENARIOS = {
     await settle();
     out.back = seen(p);
     return out;
+  },
+  async reconnectingThenUnknown() {
+    const p = page();
+    p.payload = RUNNING;
+    p.start();
+    await settle();
+    p.get = () => Promise.reject(p.error(500));
+    for (let i = 0; i < 3; i++) { p.tick(); await settle(); }
+    p.get = () => Promise.resolve({ state: 'unknown' });
+    p.tick();
+    await settle();
+    return seen(p);
   },
   async trailer() {
     const p = page();

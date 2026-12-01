@@ -164,11 +164,11 @@
       .then(function(data) {
         if (late()) return;
         try { sessionStorage.removeItem(RELOADED_KEY); } catch (e) { /* storage blocked */ }
-        reconnected();
         /* The server hands out a replacement before the current poll token expires. */
         if (data.poll_token) _pollToken = data.poll_token;
         /* The service did not answer: what is drawn is the last it said. */
         if (data.state === 'unknown') return;
+        reconnected();
         _pollDrawn = poll;
         draw(data);
 
