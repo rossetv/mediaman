@@ -205,20 +205,25 @@ def test_a_panel_that_cannot_vouch_for_the_downloads_never_says_nothing_is_downl
 
 def test_titles_the_pill_says_are_ready_are_listed_first_with_play_where_playable() -> None:
     groups = _run("ready")["admin"]["groups"]
-    assert _heads(groups) == ["Ready3"]
     rows = {r["top"]: r for r in groups[0]["rows"]}
+    # Only the reader's own, as the pill announces them: an admin too.
+    assert list(rows) == ["Glass Harbour", "Low Tide", "Elsewhere"]
     harbour = rows["Glass Harbour"]
     assert (harbour["line"], harbour["href"]) == ("Ready to watch", "/#title=tmdb-movie-7")
     assert (harbour["play"], harbour["acts"]) == ("/watch/movie/7", ["Play Glass Harbour"])
     # Not in the library yet: said so, with nothing to play.
     assert (rows["Low Tide"]["line"], rows["Low Tide"]["acts"]) == ("In your library soon", [])
     # An address off this site is never offered.
-    assert rows["Theirs"]["play"] is None
+    assert rows["Elsewhere"]["play"] is None
 
 
 def test_a_viewer_is_shown_only_their_own_ready_titles_and_no_empty_card_beside_them() -> None:
     out = _run("ready")["viewer"]
-    assert [r["top"] for r in out["groups"][0]["rows"]] == ["Glass Harbour", "Low Tide"]
+    assert [r["top"] for r in out["groups"][0]["rows"]] == [
+        "Glass Harbour",
+        "Low Tide",
+        "Elsewhere",
+    ]
     assert "Nothing downloading" not in out["words"]
 
 

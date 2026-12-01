@@ -352,7 +352,9 @@
     if (answer && answer.outage) list.appendChild(el('p', 'dl-pop__note', answer.outage));
     else if (failed) list.appendChild(el('p', 'dl-pop__note', 'Can’t check downloads right now.'));
     var groups = { ready: [], downloading: [], importing: [], attention: [], waiting: [] };
-    itemsOf(answer || {}).concat(done ? itemsOf(done) : []).forEach(function (item) {
+    // Ready lists only the reader's own, an admin's too: those the pill announces.
+    var mine = done ? done.items.filter(function (i) { return i.mine === true; }) : [];
+    itemsOf(answer || {}).concat(mine).forEach(function (item) {
       var say = sayOf(item);
       if (say) groups[say[0]].push([item, say]);
     });
