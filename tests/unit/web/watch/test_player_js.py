@@ -939,7 +939,7 @@ def test_a_title_without_previews_asks_for_none_and_shows_the_time(markup):
 def test_the_bar_marks_chapters_intro_and_credits(markup):
     out = run(markup, "chapters")
     # Chapters 4 px after another, or at either end of the bar, get no gap.
-    assert out["gaps"] == ["10%", "50%"]
+    assert out["gaps"] == [100, 500]
     assert out["bands"] == [["2%", "3%"], ["80%", "1.6666666666666667%"], ["90%", "10%"]]
     # The last reaches the end of the bar, which needs no cut there.
     assert out["uncut"] == [[], ["90%"]]
@@ -970,6 +970,18 @@ def test_the_chapters_menu_names_the_current_chapter_and_goes_to_the_one_chosen(
 
 def test_a_new_quality_that_comes_without_chapters_keeps_those_known(markup):
     assert run(markup, "chapters")["kept"] == [5, 3]
+
+
+def test_the_bar_is_cut_once_where_a_chapter_meets_an_intro_or_the_credits(markup):
+    # 2385 s and 2690 s fall 5 px and 3 px short of the credits' bands at 800 and 900 px; 1010 s
+    # is 3 px after 1000 s; the chapter at 0 and the one at 2990 s sit on the bar's ends.
+    assert run(markup, "chapter_cuts")["cuts"] == [200, 333, 800, 900]
+
+
+def test_a_chapter_plex_named_by_its_number_says_where_it_stands(markup):
+    out = run(markup, "chapter_cuts")
+    assert (out["pill"], out["name"]) == ("Chapter 1 of 7", "Chapters: Chapter 1 of 7")
+    assert out["bubble"] == "Chapter 2 of 7"
 
 
 def test_a_single_chapter_is_not_shown(markup):

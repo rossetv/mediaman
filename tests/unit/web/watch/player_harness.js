@@ -843,6 +843,9 @@ const MARKERS = [
   { kind: 'credits', start_s: 2700, end_s: 3000, final: true },
 ];
 const pick = (p, cls, prop) => p.q('[data-marks]').querySelectorAll('.' + cls).map((m) => m.style[prop]);
+// The middle of each cut in the bar, in pixels from its start.
+const cuts = (p) => ((p.q('[data-marks]').parentNode.style['--cuts'] || '').match(/transparent [\d.]+px/g) || [])
+  .map((s) => Math.round(parseFloat(s.slice(12)) + 1));
 
 /* The pointer over the seek bar, 1000 px wide: one pixel is three seconds of the episode. */
 function point(p, type, x, pointerType) {
@@ -1427,7 +1430,6 @@ const scenarios = {
     return out;
   },
 
-  /* A copy asked for that starts once its card is up: its percentage comes in beside how it is. */
   /* With the loud switch shown, a copy on its way sits where it will stay: the polled answers
      never move it, and the focus stays on it. */
   async languages_order(p) {
@@ -1459,6 +1461,7 @@ const scenarios = {
     return out;
   },
 
+  /* A copy asked for that starts once its card is up: its percentage comes in beside how it is. */
   async languages_onway_starts(p) {
     p.copies = [copyAt('waiting')];
     await languagesOpen(p);
@@ -4602,7 +4605,7 @@ const scenarios = {
       spoken: p.q('[data-seek]').getAttribute('aria-valuetext'),
     });
     const out = { hidden: p.q('[data-chapters]').hidden, rows: items().map((b) => b.textContent.trim()) };
-    out.gaps = pick(p, 'player-gap', 'left');
+    out.gaps = cuts(p);
     out.bands = pick(p, 'player-band', 'left').map((l, i) => [l, pick(p, 'player-band', 'width')[i]]);
     out.uncut = ['is-first', 'is-last'].map((c) => pick(p, 'player-band', 'left').filter((l, i) => p.q('[data-marks]').querySelectorAll('.player-band')[i].classList.contains(c)));
     fire(p.video, 'timeupdate');
@@ -4628,7 +4631,20 @@ const scenarios = {
     p.replies[0] = answer('1080p-8000', { chapters: CHAPTERS.slice(0, 1), markers: [] });
     await streamPlays(p, 30);
     point(p, 'pointermove', 30);
-    return { hidden: p.q('[data-chapters]').hidden, gaps: pick(p, 'player-gap', 'left').length, title: p.q('[data-bubble-title]').hidden };
+    return { hidden: p.q('[data-chapters]').hidden, gaps: cuts(p).length, title: p.q('[data-bubble-title]').hidden };
+  },
+
+  /* Chapters Plex named by their number, two a few pixels apart and two just short of an intro's or
+     the credits' edge, on a bar 1000 px wide for 50 minutes. */
+  async chapter_cuts(p) {
+    const list = [0, 600, 1000, 1010, 2385, 2690, 2990].map((s, i) => ({ title: 'Chapter ' + (i + 1), start_s: s, end_s: s + 5 }));
+    p.replies[0] = answer('1080p-8000', { chapters: list, markers: MARKERS });
+    await streamPlays(p, 30);
+    fire(p.video, 'timeupdate');
+    const out = { cuts: cuts(p), pill: p.q('[data-chapter-name]').textContent, name: p.q('[data-chapter-btn]').getAttribute('aria-label') };
+    point(p, 'pointermove', 250);
+    out.bubble = p.q('[data-bubble-title]').textContent;
+    return out;
   },
 
   /* The chapter menu's pictures: asked for as rows come into view, two at a time, a frame of the

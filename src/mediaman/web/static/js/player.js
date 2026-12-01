@@ -174,7 +174,8 @@
   var BUBBLE_EDGE = 12;
   /* How long it shows where a key on the bar led. */
   var PEEK_MS = 1000;
-  /* Chapter gaps on the bar stay at least this many pixels apart. */
+  /* Cuts in the bar for chapters stay at least this many pixels apart, and from its ends; a chapter
+     this near the edge of an intro or the credits is cut on that edge. */
   var GAP_APART_PX = 8;
   /* Chapter pictures: this many asked for at once, and one the server is too busy for asked again
      after a rest, a few times at most. */
@@ -2642,7 +2643,7 @@
     showSkip();
     offerNextAtCredits();
     var chapter = showChapter(pos);
-    els.seek.setAttribute('aria-valuetext', fmt(pos) + ' of ' + fmt(d) + (chapter ? ', ' + chapter.title : ''));
+    els.seek.setAttribute('aria-valuetext', fmt(pos) + ' of ' + fmt(d) + (chapter ? ', ' + chapterLabel(chapter) : ''));
 
     var end = 0;
     var b = video.buffered;
@@ -2693,13 +2694,21 @@
       addMark('player-band' + (px(m.start_s) < BAND_CUT_PX ? ' is-first' : '') + (px(d - m.end_s) < BAND_CUT_PX ? ' is-last' : ''),
         m.start_s, m.end_s);
     });
+    var edges = [];
+    markers.forEach(function (m) { edges.push(px(m.start_s), px(m.end_s)); });
     var last = 0;
+    var mask = '#000 0';
     chapters.forEach(function (c) {
       var x = px(c.start_s);
+      edges.forEach(function (e) { if (Math.abs(e - x) < GAP_APART_PX) x = e; });
       if (x - last < GAP_APART_PX || width - x < GAP_APART_PX) return;
       last = x;
-      addMark('player-gap', c.start_s);
+      mask += ', #000 ' + (x - 1).toFixed(1) + 'px, transparent ' + (x - 1).toFixed(1) + 'px ' + (x + 1).toFixed(1) + 'px, #000 ' + (x + 1).toFixed(1) + 'px';
     });
+    /* Cut out of each layer of the bar, so that what is behind shows through on both sides of the thumb. */
+    var track = els.marks.parentNode;
+    track.style.setProperty('--cuts', last ? 'linear-gradient(90deg, ' + mask + ')' : 'none');
+    track.style.setProperty('--seek-w', width + 'px');
   }
   window.addEventListener('resize', drawMarks);
   onVideo('durationchange', drawMarks);
@@ -2707,6 +2716,11 @@
   /* The last of a sorted list that has started by `t`. */
   function startedBy(list, t) {
     return list.filter(function (x) { return x.start_s <= t; }).pop();
+  }
+
+  /* A chapter Plex named only by its number says where it stands among them. */
+  function chapterLabel(c) {
+    return /^Chapter \d+$/.test(c.title) ? c.title + ' of ' + chapters.length : c.title;
   }
 
   function markerAt(t) {
@@ -2853,8 +2867,8 @@
     var c = startedBy(chapters, t) || chapters[0];
     if (!c || c === chapterShown) return c;
     chapterShown = c;
-    els.chapterName.textContent = c.title;
-    setName(els.chapterBtn, 'Chapters: ' + c.title);
+    els.chapterName.textContent = chapterLabel(c);
+    setName(els.chapterBtn, 'Chapters: ' + chapterLabel(c));
     var at = String(chapters.indexOf(c));
     els.chapterMenu.querySelectorAll('[data-chapter]').forEach(function (btn) {
       btn.setAttribute('aria-checked', btn.getAttribute('data-chapter') === at ? 'true' : 'false');
@@ -3039,7 +3053,7 @@
     els.seekHover.hidden = !marked;
     var chapter = startedBy(chapters, t);
     var marker = markerAt(t);
-    els.bubbleTitle.textContent = chapter ? chapter.title : '';
+    els.bubbleTitle.textContent = chapter ? chapterLabel(chapter) : '';
     els.bubbleTitle.hidden = !chapter;
     els.bubbleTime.textContent = fmt(t) + (marker ? ' · ' + MARKER_NAMES[marker.kind] : '');
     wantFrame(t);
@@ -3056,7 +3070,7 @@
     var room = half - els.bubbleText.offsetWidth / 2;
     var ahead = Math.max(-room, Math.min(room, frac * rect.width - x));
     els.bubbleText.style.transform = 'translateX(' + Math.round(ahead) + 'px)';
-    els.seekHover.style.left = frac * 100 + '%';
+    els.seekHover.style.width = frac * 100 + '%';
   }
 
   function hideBubble() {
