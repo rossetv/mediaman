@@ -1950,6 +1950,7 @@ def play_on_tv(request: Request, tv_id: _TvId, body: _PlayBody, username: _Usern
     held = _own(username, tv_id)
     if isinstance(held, Response):
         return held
+    get_players().phone_seen(held.token_hash or "")
     theirs = _others_play(held, username)
     if theirs is not None and not body.confirm:
         return respond_err("in_use", status=409, playing=True, **theirs)
@@ -2023,6 +2024,7 @@ def command_tv(request: Request, tv_id: _TvId, body: _CommandBody, username: _Us
     held = _own(username, tv_id)
     if isinstance(held, Response):
         return held
+    get_players().phone_seen(held.token_hash or "")
     done = _run(request, held, body, session_hash, username)
     if isinstance(done, Response):
         return done
