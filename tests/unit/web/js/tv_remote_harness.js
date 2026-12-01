@@ -2966,6 +2966,25 @@ Object.assign(scenarios, {
   },
 });
 
+/* Chapters with a picture of their own and one without, the second playing: each row as its picture,
+   number, title and time, and whether it is ticked. */
+scenarios.chapterMenu = async () => {
+  const chapters = [
+    { title: 'Arrival', start_s: 0, end_s: 600, has_thumb: true },
+    { title: 'Chapter 2', start_s: 600, end_s: 1800, has_thumb: false },
+    { title: 'The Knife', start_s: 1800, end_s: 2880, has_thumb: true },
+  ];
+  const p = await page({ tvs: [aTv({ play: aPlay({ chapters, position_s: 900 }) })] });
+  await p.open();
+  await p.press('[data-menu="chapters"]');
+  return p.doc.querySelectorAll('[data-po-list] .chapter-row').map((row) => {
+    const img = row.querySelector('.chapter-thumb img');
+    return [img ? img.src : null, row.querySelector('.chapter-thumb').getAttribute('data-n'),
+      row.querySelector('.chapter-title').textContent, row.querySelector('.chapter-time').textContent,
+      row.getAttribute('aria-checked') === 'true'];
+  });
+};
+
 /* The rows of More's quality list: what each says, and whether it is ticked. */
 async function qualityRows(opts) {
   const p = await page(opts);

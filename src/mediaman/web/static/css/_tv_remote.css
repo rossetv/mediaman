@@ -484,6 +484,9 @@ html.has-tv-rem .play-on__foot .ico { flex: none; width: 16px; height: 16px; mar
 .tv-po .player-menu-item--split .player-menu-main { grid-column: 1; }
 .tv-po .player-menu-item--split .player-menu-tick { grid-column: 2; }
 .tv-po .player-menu-item--split .player-menu-side { grid-column: 4; }
+/* Chapters are the Watch player's chapter rows (_player.css); the list is not their offset parent,
+   so the menu opens on the chapter that plays as it opens on any row. */
+.tv-po .chapter-list { position: static; display: flex; flex-direction: column; }
 .tv-po .player-menu-tick { width: 14px; height: 14px; }
 .tv-po .player-menu-item[aria-checked="true"] { background: var(--rgba-accent-bg); }
 .tv-po .player-menu-item[aria-checked="true"]:hover { background: var(--rgba-accent-bg-hover); }
