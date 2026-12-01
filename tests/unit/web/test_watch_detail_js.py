@@ -2164,3 +2164,10 @@ def test_the_title_s_hero_takes_its_cards_tint_and_glyph_for_when_it_has_no_pict
 
 def test_a_title_with_no_picture_anywhere_drops_the_skeleton_for_a_short_head() -> None:
     assert _run("openWithNoPicture") == {"skeleton": False, "short": True}
+
+
+def test_the_languages_line_names_a_few_subtitle_languages_and_counts_many() -> None:
+    assert _run("languagesLine") == {
+        "movie-120": "English audio · subtitles in 12 languages",
+        "movie-121": "English audio · English and French subtitles",
+    }

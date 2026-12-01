@@ -1327,14 +1327,9 @@
     function show(data) {
       var state = Object.assign({ key: key, title: title, series: ofShow, wholeSeason: ofShow }, data);
       chooser.set(state);
-      var names = function (list, skip) {
-        var out = [];
-        (list || []).forEach(function (t) { var n = !t[skip] && window.MM.tracks.langWords(t.language); if (n && out.indexOf(n) < 0) out.push(n); });
-        return window.MM.languages.andList(out);
-      };
-      var audio = names(data.audio_tracks, 'commentary');
-      var subs = names(data.subtitle_tracks, 'forced');
-      words.textContent = (audio ? audio + ' audio' : 'Audio') + ' · ' + (subs ? subs + ' subtitles' : 'no subtitles');
+      var has = window.MM.languages.summary(data);
+      var said = has.audio + ' · ' + has.subtitles;
+      words.textContent = said.charAt(0).toUpperCase() + said.slice(1);
       shown(false);
     }
     /* A title Plex has nothing to play of has no line; one that could not be read says so, quietly. */
