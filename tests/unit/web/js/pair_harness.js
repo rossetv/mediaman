@@ -95,6 +95,16 @@ const scenarios = {
     await settle();
     return { early, out, view, last: p.sent[p.sent.length - 1], shown: p.shown() };
   },
+  // After a failed send the button stays; a code edited to fewer than six numbers is pressed.
+  async shortPress() {
+    const p = page('', [{ error: 'http_502', words: 'Away' }]);
+    await p.type('482916');
+    await p.type('4829');
+    p.$('pair-agree').focus();
+    p.fire('pair-form', 'submit');
+    await settle();
+    return { sent: p.sent.length, says: p.say(), focused: p.focused(), agree: !p.$('pair-agree').hidden };
+  },
   // Refused, at the code and at the name, for a password the person must change first.
   async sentAway() {
     const refused = { error: 'http_403', status: 403, data: { detail: 'password_change_required', redirect: '/force-password-change' } };
