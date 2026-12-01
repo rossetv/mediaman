@@ -29,12 +29,16 @@ from mediaman.web.routes.watch.stream_api import plex_failure, read_plex_credent
 router = APIRouter()
 
 _FRESH_S = 30 * 86400
+# How long the title's chapter pictures are taken as read: long enough for one menu to open.
+_ITEM_FRESH_S = 60.0
 _WIDTH = 320
 _HEADERS = {"Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff"}
 
 _LIMITER = RateLimiter(max_attempts=120, window_seconds=60, key="actor")
 # Each miss holds a worker thread while Plex answers, and opening the menu asks for many.
 _FETCH_SLOTS = threading.BoundedSemaphore(4)
+# A menu asks for more pictures at once than there are slots, so a request waits for one.
+_SLOT_WAIT_S = 5.0
 
 
 @router.get("/api/watch/stream/{stream_id}/chapter/{n}.jpg")
@@ -54,7 +58,9 @@ def stream_chapter(
 
     def allow_fetch() -> bool:
         nonlocal has_slot
-        has_slot = _FETCH_SLOTS.acquire(blocking=False)
+        if has_slot:
+            return True
+        has_slot = _FETCH_SLOTS.acquire(timeout=_SLOT_WAIT_S)
         return has_slot and _LIMITER.check(username)
 
     try:
@@ -64,15 +70,29 @@ def stream_chapter(
             raise PlexNotConfigured("Plex is not set up")
         plex = PlexWatch(*creds, allowed_hosts=allowed_outbound_hosts(conn))
 
+        def read_item() -> dict[str, object]:
+            item = plex.get_item(stream.rating_key, marks=True)
+            media = item.media
+            part = f"{media.part_id}:{media.part_size}" if media is not None else ":"
+            return {"part": part, "thumbs": list(item.chapter_thumbs)}
+
+        chapters = disk_cache.meta().get_or_fetch(
+            f"plex:chapters:{stream.rating_key}",
+            _ITEM_FRESH_S,
+            _ITEM_FRESH_S,
+            read_item,
+            allow_fetch=allow_fetch,
+        )
+        thumbs = chapters["thumbs"]
+        if number >= len(thumbs) or not thumbs[number]:
+            raise PlexItemNotFound("no picture for this chapter")
+
         def fetch() -> disk_cache.Image:
-            thumbs = plex.get_item(stream.rating_key, marks=True).chapter_thumbs
-            if number >= len(thumbs) or not thumbs[number]:
-                raise PlexItemNotFound("no picture for this chapter")
             content, mime = plex.fetch_image(sized_image_path(thumbs[number], _WIDTH))
             return content, {"mime": mime}
 
         content, info = disk_cache.img().get_or_fetch(
-            f"img:chapter:{stream.rating_key}:{number}",
+            f"img:chapter:{stream.rating_key}:{chapters['part']}:{number}",
             _FRESH_S,
             _FRESH_S,
             fetch,
