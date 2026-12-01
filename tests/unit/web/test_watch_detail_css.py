@@ -266,7 +266,7 @@ def test_the_languages_line_s_buttons_start_in_line_with_its_words_when_they_wra
 
 def test_nothing_on_the_title_page_stays_lit_after_a_finger_lifts() -> None:
     # A finger leaves what it tapped under :hover until it taps elsewhere.
-    for sheet in SHEETS:
+    for sheet in (*SHEETS, "_watch.css"):
         for at, sels, _ in rules(sheet):
             if any("prefers-reduced-motion: reduce" in a for a in at):
                 continue  # what reduced motion takes back lights nothing
