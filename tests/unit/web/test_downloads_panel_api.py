@@ -118,21 +118,44 @@ def test_a_viewer_is_told_only_of_their_own_and_never_who_else_asked(app_factory
     assert body["subtitle"] == "1 item in progress"
 
 
+def _upcoming_answer(*coming):
+    return Answer(Strip((), soon=len(coming), coming=tuple(coming)), 0.0)
+
+
 def test_a_title_s_page_is_told_whether_it_is_coming_soon_whoever_asked_for_it(app_factory, conn):
     client = _client(app_factory, conn, "sam")
-    upcoming = {**_item("radarr:Kite#9", 9), "state": "upcoming"}
-
-    def payload(*_args, **_kw):
-        return {**_payload(), "upcoming": [upcoming]}
-
-    with patch("mediaman.web.routes.downloads.build_downloads_response", side_effect=payload):
+    answer = _upcoming_answer(("movie", 9))
+    with (
+        patch("mediaman.web.routes.downloads.current", return_value=answer),
+        patch("mediaman.web.routes.downloads.build_downloads_response") as build,
+    ):
         told = client.get("/api/downloads?soon=tmdb-movie-9&soon=movie-4").json()
         other = client.get("/api/downloads?soon=tmdb-movie-8").json()
-        plain = client.get("/api/downloads").json()
-    assert (told["soon"], other["soon"]) == (True, False)
-    # of the title alone: the download itself is still nobody else's to see
-    assert told["upcoming"] == [] and "Kite" not in str(told)
-    assert "soon" not in plain
+        other_kind = client.get("/api/downloads?soon=tmdb-tv-9").json()
+    # of the title alone, and asked of nobody
+    assert (told, other, other_kind) == ({"soon": True}, {"soon": False}, {"soon": False})
+    build.assert_not_called()
+
+
+def test_the_queue_is_built_once_for_calls_within_a_few_seconds_and_again_after_an_action(
+    app_factory, conn, monkeypatch
+):
+    monkeypatch.setattr("mediaman.web.routes.downloads._BUILT_HOLD_S", 4.0)
+    client = _client(app_factory, conn, "alex")
+    with patch(
+        "mediaman.web.routes.downloads.build_downloads_response", side_effect=_payload
+    ) as build:
+        first = client.get("/api/downloads").json()
+        second = client.get("/api/downloads").json()
+        assert build.call_count == 1 and first["queue"] == second["queue"]
+        paused = {"state": "paused", "paused_ids": [5]}
+        with (
+            patch("mediaman.web.routes.downloads._lookup_dl_item", return_value=paused),
+            patch("mediaman.web.routes.downloads.build_nzbget_from_db"),
+        ):
+            assert client.post("/api/downloads/radarr:B%232/resume", json={}).status_code == 200
+        client.get("/api/downloads")
+    assert build.call_count == 2
 
 
 def test_only_an_admin_is_told_nzbget_s_speed(app_factory, conn):
