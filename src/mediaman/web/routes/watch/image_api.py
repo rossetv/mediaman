@@ -20,6 +20,7 @@ from fastapi import APIRouter, Depends
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response
 
+from mediaman.core.format import log_snippet
 from mediaman.services.infra import SafeHTTPClient, SafeHTTPError, disk_cache
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.middleware import get_current_user
@@ -111,7 +112,9 @@ async def tmdb_image_response(size: str, name: str, may_fetch: Callable[[], bool
     except SafeHTTPError as exc:
         if exc.status_code == 404:
             return Response(status_code=404, headers={"Cache-Control": _MISSING_CACHE_CONTROL})
-        logger.warning("TMDB image fetch failed (%s)", exc.status_code)
+        logger.warning(
+            "TMDB image fetch failed (%s): %s", exc.status_code, log_snippet(exc.body_snippet, 200)
+        )
         return _unavailable()
     except requests.RequestException:
         logger.warning("TMDB image fetch failed", exc_info=True)
