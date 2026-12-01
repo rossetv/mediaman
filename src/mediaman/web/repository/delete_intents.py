@@ -107,6 +107,23 @@ def _fail_delete_intent(
             log_audit(conn, media_item_id, "delete_failed", detail, actor=actor)
 
 
+def _last_delete_failed(
+    conn: sqlite3.Connection, media_item_id: str, target_kind: str, target_id: str
+) -> bool:
+    """True when the item's latest delete intent is a failed one against *target_id*."""
+    row = conn.execute(
+        "SELECT target_kind, target_id, last_error FROM delete_intents "
+        "WHERE media_item_id = ? ORDER BY id DESC LIMIT 1",
+        (media_item_id,),
+    ).fetchone()
+    return (
+        row is not None
+        and row["target_kind"] == target_kind
+        and row["target_id"] == str(target_id)
+        and row["last_error"] is not None
+    )
+
+
 _INTERRUPTED_DETAIL = "Delete interrupted; not confirmed by Radarr/Sonarr — press Delete again"
 
 _FILE_LEFT_DETAIL = (
