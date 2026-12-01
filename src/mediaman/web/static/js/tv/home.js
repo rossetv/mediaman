@@ -601,7 +601,8 @@
     key: function (what) {
       var h = home;
       if (!h) return false;
-      // The first press only wakes a resting Home; stir() has already been told of it.
+      // The first press only wakes a resting Home: Home's own keydown listener, which runs after
+      // this one, stirs it.
       if (resting) return true;
       // Only a move keeps the focus where the person put it as the rows come.
       if (MOVES[what]) h.touched = true;

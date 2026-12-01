@@ -1261,7 +1261,7 @@ def test_original_heads_a_tvs_qualities_as_the_default_and_a_cast_has_none() -> 
     assert out["never"][0] == ["OriginalAs it is, where the TV plays it", True]
     assert [ticked for _, ticked in out["never"][1:]] == [False] * 4
     assert out["converted"][0] == ["OriginalPlays as Automatic on this TV", True]
-    too_big = "Too big to level — turn off Reduce loud sounds"
+    too_big = "Too big to level: turn off Reduce loud sounds"
     assert out["tooBig"][0] == ["Original" + too_big, True]
     # Said why, not just that it plays converted; the row that plays is the one ticked.
     assert out["cannotShow"][0] == ["OriginalDolby Vision 5 · this TV can’t show it", False]

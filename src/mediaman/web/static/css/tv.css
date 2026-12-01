@@ -94,7 +94,7 @@ html.tv-page .tva { display: none; }
 @keyframes cbar { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
 .bs { display: -webkit-flex; display: flex; }
 .mid .bs { margin-top: 60px; -webkit-justify-content: center; justify-content: center; }
-.b { font-family: inherit; font-size: 34px; line-height: 40px; color: #fff; background: #2e2e33; border: 6px solid #2e2e33; border-radius: 48px; padding: 18px 44px; margin-right: 24px; outline: none; -webkit-transition: background .15s, color .15s, -webkit-transform .25s cubic-bezier(.2, .8, .2, 1); transition: background .15s, color .15s, transform .25s cubic-bezier(.2, .8, .2, 1); }
+.b { font-family: inherit; font-size: 34px; font-weight: 700; line-height: 40px; color: #fff; background: #2e2e33; border: 6px solid #2e2e33; border-radius: 48px; padding: 18px 44px; margin-right: 24px; outline: none; -webkit-transition: background .15s, color .15s, -webkit-transform .25s cubic-bezier(.2, .8, .2, 1); transition: background .15s, color .15s, transform .25s cubic-bezier(.2, .8, .2, 1); }
 .bs .b:last-child { margin-right: 0; }
 /* The ring stands clear of the white fill, on the dark around it, where it reads. */
 .b.f { background: #fff; color: #000; border-color: #000; box-shadow: 0 0 0 6px #a6d2ff; -webkit-transform: scale(1.03); transform: scale(1.03); }
