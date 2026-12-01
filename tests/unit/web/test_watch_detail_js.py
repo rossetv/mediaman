@@ -2168,6 +2168,6 @@ def test_a_title_with_no_picture_anywhere_drops_the_skeleton_for_a_short_head() 
 
 def test_the_languages_line_names_a_few_subtitle_languages_and_counts_many() -> None:
     assert _run("languagesLine") == {
-        "movie-120": "English audio · subtitles in 12 languages",
-        "movie-121": "English audio · English and French subtitles",
+        "movie-120": "English audio · subtitles in 12\u00a0languages",
+        "movie-121": "English audio · English and French\u00a0subtitles",
     }
