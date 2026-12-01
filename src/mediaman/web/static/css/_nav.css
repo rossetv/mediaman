@@ -188,7 +188,7 @@
   opacity: 0;
   transform: scale(.84, .8);
   pointer-events: none;
-  transition: opacity var(--dur) var(--ease-out), transform var(--dur-open, var(--dur-slow)) var(--ease-spring, var(--ease-out));
+  transition: opacity var(--dur) var(--ease-out), transform var(--dur-slow) var(--ease-out);
 }
 .profile-btn[aria-expanded="true"]::before,
 .profile-btn:active::before,
@@ -459,8 +459,8 @@
   transition: background var(--dur-fast) var(--ease-out);
 }
 .dl-pop__item.is-coming { align-items: center; }
-a.dl-pop__item:hover,
 a.dl-pop__item:focus-visible { background: var(--s3); }
+@media (hover: hover) { a.dl-pop__item:hover { background: var(--s3); } }
 .dl-pop__item:focus-visible { outline-offset: -2px; }
 .dl-pop__poster { flex: none; width: 36px; height: 54px; overflow: hidden; border-radius: 5px; background: var(--s3); }
 .dl-pop__item.is-coming .dl-pop__poster { width: 30px; height: 45px; margin: 0 3px; }
@@ -511,19 +511,24 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
 .dl-pop__act > .ico { font-size: 13px; }
-.dl-pop__act:hover,
 .dl-pop__act:focus-visible { background: color-mix(in srgb, var(--t1) 16%, transparent); color: var(--t1); }
-.dl-pop__act.is-abandon:hover,
 .dl-pop__act.is-abandon:focus-visible { background: var(--rgba-danger-bg-hover); color: var(--danger-text); }
+@media (hover: hover) {
+  .dl-pop__act:hover { background: color-mix(in srgb, var(--t1) 16%, transparent); color: var(--t1); }
+  .dl-pop__act.is-abandon:hover { background: var(--rgba-danger-bg-hover); color: var(--danger-text); }
+}
 .dl-pop__act:focus-visible { outline-offset: 2px; }
 .dl-pop__act:active { transform: scale(.92); }
 /* Try again, pressed once: the question, a white pill as the chip's Play, to be pressed again. */
 .dl-pop__act.is-armed,
-.dl-pop__act.is-armed:hover,
 .dl-pop__act.is-armed:focus-visible { padding: 0 14px 0 12px; background: var(--t1); color: #000; animation: dl-pop-ask var(--dur) var(--ease-out); }
 .dl-pop__act.is-armed > .ico { font-size: 11px; }
 @keyframes dl-pop-ask { from { opacity: .4; transform: scale(.9); } }
-.dl-pop__row:has(.dl-pop__act.is-armed) > .dl-pop__item { padding-right: 136px; }
+/* It lies over the row's end, so nothing in the row moves: the words it covers fade out under it. */
+.dl-pop__row:has(.dl-pop__act.is-armed) .dl-pop__text {
+  -webkit-mask-image: linear-gradient(to left, transparent 64px, #000 88px);
+  mask-image: linear-gradient(to left, transparent 64px, #000 88px);
+}
 /* A finger's reach on a touch screen wider than a phone, without the icon growing. */
 @media (pointer: coarse) { .dl-pop__act::after { content: ""; position: absolute; inset: -5px; } }
 .dl-pop__note { margin: 8px 12px; font-size: 13px; line-height: 1.4; color: var(--g-warning-text); }
@@ -846,23 +851,13 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
 /* Phones: the brand, then round islands to press. */
 @media (max-width: 699.98px) {
   .nav-glass { gap: 8px; }
-  /* What scrolls up under the bar dims and blurs before it meets the islands, so a heading passing
-     between them reads as under the glass, never beside it. */
-  .nav-glass::before {
-    content: "";
-    position: absolute;
-    z-index: -1;
-    inset: 0 0 -24px;
-    background: linear-gradient(color-mix(in srgb, var(--scrim) 78%, transparent) 40%, color-mix(in srgb, var(--scrim) 50%, transparent) 75%, transparent);
-    -webkit-backdrop-filter: blur(8px);
-    backdrop-filter: blur(8px);
-    -webkit-mask-image: linear-gradient(#000 60%, transparent);
-    mask-image: linear-gradient(#000 60%, transparent);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity var(--dur-slow) var(--ease-out);
-  }
-  .nav-glass.is-scrolled::before { opacity: 1; }
+  /* Once the page moves, a heading passes under the islands, close to the words on them: their
+     glass fills in solid so it never reads through, even where no blur is drawn. */
+  .nav-glass.is-scrolled { --isle: var(--g-opaque); }
+  .nav-end { transition: background-color var(--dur-slow) var(--ease-out); }
+  .nav-glass .brand::before { transition: box-shadow var(--dur-slow) var(--ease-out), background-color var(--dur-slow) var(--ease-out); }
+  /* Its field does not grow here, so its fill alone moves. */
+  .nav-glass.wbar .watch-search::before { transition: background-color var(--dur-slow) var(--ease-out); }
   .nav-glass .brand { font-size: 20px; }
   .nav-back { padding: 0 18px 0 14px; font-size: 15px; }
   .nav-glass .avatar { width: 32px; height: 32px; }
@@ -921,7 +916,7 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   html.is-arriving .nav-glass .brand .wm-man > path { animation: wm-draw calc(var(--dur) * 1.75) var(--dur-slow) var(--ease-out) backwards; }
   /* Late by --dur-fast, with the name, so its outline does not stand empty before what it holds. */
   html.is-arriving .nav-glass .nav-end { animation: mm-fade-in var(--dur-slow) var(--dur-fast) var(--ease-out) backwards; }
-  html.is-arriving .nav-glass .profile-ava .avatar { animation: mm-pop-in calc(var(--dur) * 1.5) var(--ease-spring, var(--ease-out)) backwards; }
+  html.is-arriving .nav-glass .profile-ava .avatar { animation: mm-pop-in calc(var(--dur) * 1.5) var(--ease-out) backwards; }
   html.is-arriving .nav-glass :is(.profile-btn-name, .profile-btn > .ico) { animation: mm-fade-in var(--dur) var(--dur-fast) var(--ease-out) backwards; }
   html.is-arriving .nav-glass .space-meter { animation: mm-fade-in var(--dur) var(--dur-fast) var(--ease-out) backwards; }
   /* The search field moves as one, but fades its glass and what is on it: glass under a fading
