@@ -1007,8 +1007,7 @@
         };
       },
       foot: 'Your place moves with it. The TV you leave stops.',
-      // Held sideways the phone's card is the screen: by its button, as elsewhere.
-      within: device() === 'laptop' ? els.sheet : null,
+      drop: true,
       before: function () {
         pressed = now();
         var at = what().next ? 0 : position();

@@ -219,11 +219,12 @@ def test_a_film_started_over_yours_names_who_started_it_and_keeps_your_place() -
     assert out["loaded"] == []
 
 
-def test_play_on_too_tall_for_the_room_by_its_button_takes_the_screens_height_instead() -> None:
+def test_play_on_too_tall_for_the_room_under_the_pill_takes_the_screens_height_instead() -> None:
     out = _run("sheetHeight")
     # The sheet's own rule then sizes it to the screen, inside its safe areas.
-    assert out["360"] == {"full": True, "bottom": "", "maxHeight": ""}
-    assert out["200"] == {"full": False, "bottom": "68px", "maxHeight": "318px"}
+    assert out["360"] == {"full": True, "top": "", "maxHeight": ""}
+    # Under the pill (down to 52 of 402), to 12 short of the screen's foot.
+    assert out["200"] == {"full": False, "top": "60px", "maxHeight": "330px"}
 
 
 def test_play_on_from_the_remote_lists_this_device_last_with_its_place_and_says_what_moving_does() -> (
@@ -236,13 +237,15 @@ def test_play_on_from_the_remote_lists_this_device_last_with_its_place_and_says_
         ["here", "This laptop", "Goes on from 20:00 here"],
     ]
     assert out["remote"]["foot"] == "Your place moves with it. The TV you leave stops."
-    # Over the foot of the card (470 to 970 wide, down to 760 of 900), not by its button over the picture.
+    # Dropped from under the pill (660 to 780, down to 100), as wide as the list needs, centred on it.
     assert out["remote"]["at"] == {
-        "left": "540px",
-        "top": "auto",
-        "bottom": "152px",
+        "left": "560px",
+        "top": "108px",
+        "bottom": "auto",
         "maxHeight": "620px",
+        "width": "320px",
     }
+    assert out["remote"]["drops"] is True
 
 
 def test_play_on_opened_by_another_page_keeps_this_device_first_pairing_and_its_place_by_the_button() -> (
@@ -256,7 +259,14 @@ def test_play_on_opened_by_another_page_keeps_this_device_first_pairing_and_its_
         ["pair", "Pair a TV", "With the code it shows"],
     ]
     assert out["foot"] is None
-    assert out["at"] == {"left": "420px", "top": "106px", "bottom": "", "maxHeight": "620px"}
+    assert out["at"] == {
+        "left": "420px",
+        "top": "106px",
+        "bottom": "",
+        "maxHeight": "620px",
+        "width": "",
+    }
+    assert out["drops"] is False
 
 
 def test_stop_takes_the_bar_away_says_so_once_and_undo_plays_it_again_where_it_was() -> None:
@@ -1400,3 +1410,7 @@ def test_a_press_refused_for_a_file_that_cannot_play_offers_the_swap_in_a_toast(
     assert out["label"] == "Get another copy" and out["posts"] == 1
     assert out["after"][0].startswith("Getting another copy of Glass Orchard S1 E4")
     assert out["after"][1].startswith("Swapped as often as allowed")
+
+
+def test_escape_closes_play_on_from_the_remote_and_gives_the_focus_back_to_its_pill() -> None:
+    assert _run("playOnEscape") == {"open": False, "focus": True, "expanded": "false"}
