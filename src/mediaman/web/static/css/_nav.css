@@ -143,8 +143,15 @@
    has grown, as when the download chip comes: the island stays over a field that is not open, so
    the meter is never covered. The open field spreads over it on purpose (_watch_search.css). */
 .wbar:not(:has(> .watch-search:is(.is-open, .is-focus))) > .nav-end { position: relative; z-index: 2; }
+/* Where the field stands, and how wide it opens: its right edge keeps the bar's gap from the island
+   (--r is the island's edge less 2px), the field narrowing round its middle where the island
+   would reach it. Never narrower than it stands shut. */
 @media (min-width: 1100px) {
-  .nav-glass.wbar .watch-search { left: clamp(var(--l) + var(--wshut) / 2, 50%, var(--r) - 8px - var(--wshut) / 2); }
+  .nav-glass.wbar {
+    --wmid: clamp(var(--l) + var(--wshut) / 2, var(--w) / 2, var(--r) - 8px - var(--wshut) / 2);
+    --wopen: max(var(--wshut), min(640px, var(--w) - 420px, 2 * (var(--r) - 6px - var(--wmid))));
+  }
+  .nav-glass.wbar .watch-search { left: var(--wmid); }
 }
 
 /* Profile button: avatar, name and a chevron at the end of the bar. Below 900px
