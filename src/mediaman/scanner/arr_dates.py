@@ -155,6 +155,11 @@ def _arr_keys(path: str, owner: str) -> set[str]:
     return {key for key in (arr_key(path, owner), normalise_path(path)) if key}
 
 
+def _folder_keys(folder: str) -> set[str]:
+    """Return the keys of a Radarr/Sonarr *folder* whose titles wait, as runs of whole parts."""
+    return {key.strip("/") for key in _arr_keys(folder, folder)} - {""}
+
+
 def _tails(path: str) -> list[str]:
     """Return the keys a Plex *path* may hold."""
     parts = _parts(path)
@@ -190,6 +195,8 @@ class ArrDateCache:
         self._radarr = radarr_client
         self._sonarr = sonarr_client
         self._dates: dict[str, str] = {}
+        # The dates by normalise_path's key alone: all a Plex item without a date may take.
+        self._plain_dates: dict[str, str] = {}
         self._loaded = False
         self.index = ArrIndex({}, {})
         self.radarr_loaded = False
@@ -205,8 +212,15 @@ class ArrDateCache:
             self._build()
             self._loaded = True
 
-    def get(self, file_path: str) -> str | None:
+    def get(self, file_path: str, *, plain: bool = False) -> str | None:
+        """Return the newest date *file_path* matches; with *plain*, by normalise_path alone.
+
+        A Plex item with no date of its own takes *plain*: it ages from the
+        Radarr/Sonarr date, so a match on its path's tail alone must not date it.
+        """
         self.ensure_loaded()
+        if plain:
+            return self._plain_dates.get(normalise_path(file_path))
         dates = [self._dates[key] for key in _tails(file_path) if key in self._dates]
         # The newest, so that no key's date brings a deletion forward. Only parsed dates are kept.
         return max(dates, key=lambda date: cast(datetime, _parse_arr_iso(date)), default=None)
@@ -249,17 +263,18 @@ class ArrDateCache:
             down.append("Sonarr")
         return down
 
-    def _keep_newest(self, keys: set[str], date_added: str) -> None:
-        """Key *date_added* under each of *keys* a newer date does not already hold."""
+    def _keep_newest(self, path: str, owner: str, date_added: str) -> None:
+        """Key *date_added* under each key of *path* a newer date does not already hold."""
         new_dt = _parse_arr_iso(date_added)
         if new_dt is None:
             return
-        for key in keys:
-            existing = self._dates.get(key)
+        keyed = [(self._dates, key) for key in _arr_keys(path, owner)]
+        for dates, key in [*keyed, (self._plain_dates, normalise_path(path))]:
+            existing = dates.get(key)
             existing_dt = _parse_arr_iso(existing) if existing else None
             # Compared as datetimes: "...Z" and "...+00:00" sort wrongly as strings.
             if existing_dt is None or new_dt > existing_dt:
-                self._dates[key] = date_added
+                dates[key] = date_added
 
     def _build(self) -> None:
         movies: list[RadarrMovie] = []
@@ -326,7 +341,7 @@ class ArrDateCache:
                     exc_info=True,
                 )
                 folder = series.get("path") or ""
-                if keys := _arr_keys(folder, folder):
+                if keys := _folder_keys(folder):
                     self._missed_series |= keys
                 else:
                     self._sonarr_files_missed = True
@@ -336,7 +351,7 @@ class ArrDateCache:
                 date_added = ef.get("dateAdded", "")
                 if path and date_added:
                     folder = path.rsplit("/", 1)[0]
-                    self._keep_newest(_arr_keys(folder, series.get("path") or ""), date_added)
+                    self._keep_newest(folder, series.get("path") or "", date_added)
 
     def _read_film_date(self, movie: RadarrMovie) -> None:
         """Key the date of *movie*'s file, or note its folder when Radarr dates no file in it."""
@@ -344,6 +359,6 @@ class ArrDateCache:
         mf = movie.get("movieFile") or {}
         path, date_added = mf.get("path"), mf.get("dateAdded")
         if path and date_added and _parse_arr_iso(date_added) is not None:
-            self._keep_newest(_arr_keys(path, folder), date_added)
+            self._keep_newest(path, folder, date_added)
         else:
-            self._missed_films |= _arr_keys(folder, folder)
+            self._missed_films |= _folder_keys(folder)

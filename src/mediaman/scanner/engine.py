@@ -656,7 +656,7 @@ class ScanEngine:
         plex_added = item.get("added_at")
         if plex_added is not None and not isinstance(plex_added, datetime):
             plex_added = None
-        arr_date_str = self._arr_cache.get(file_path)
+        arr_date_str = self._arr_cache.get(file_path, plain=plex_added is None)
         if arr_date_str:
             parsed = _parse_iso_utc(arr_date_str)
             if parsed is not None:

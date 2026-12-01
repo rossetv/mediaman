@@ -278,7 +278,9 @@ class TestResolveAddedAt:
 class TestTheArrDateNeverBringsADeletionForward:
     """A Radarr/Sonarr date counts only when it is later than Plex's: never sooner."""
 
-    def _resolve(self, conn, mock_plex, arr_date, plex_added):
+    def _resolve(
+        self, conn, mock_plex, arr_date, plex_added, plex_path="/data/movies/F (2020)/F.mkv"
+    ):
         radarr = MagicMock()
         radarr.get_movies.return_value = [
             {
@@ -294,7 +296,7 @@ class TestTheArrDateNeverBringsADeletionForward:
             secret_key="k",
             radarr_client=radarr,
         )
-        item = {"file_path": "/data/movies/F (2020)/F.mkv", "added_at": plex_added}
+        item = {"file_path": plex_path, "added_at": plex_added}
         return engine._resolve_added_at(item)
 
     def test_an_arr_date_older_than_plexs_is_not_taken(self, conn, mock_plex):
@@ -309,6 +311,13 @@ class TestTheArrDateNeverBringsADeletionForward:
     def test_without_a_plex_date_the_arr_date_stands(self, conn, mock_plex, freezer):
         resolved = self._resolve(conn, mock_plex, "2025-01-01T00:00:00Z", None)
         assert resolved == datetime(2025, 1, 1, tzinfo=UTC)
+
+    def test_without_a_plex_date_a_date_matched_only_on_the_path_tail_is_not_taken(
+        self, conn, mock_plex, freezer
+    ):
+        plex_path = "/Volumes/HDD14/media/movies/F (2020)/F.mkv"
+        resolved = self._resolve(conn, mock_plex, "2020-01-01T00:00:00Z", None, plex_path)
+        assert resolved == datetime.now(UTC)
 
 
 class TestAnUnreachableServiceIsRecorded:
