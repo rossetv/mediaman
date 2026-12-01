@@ -165,6 +165,8 @@ class Element extends Node {
   closest(sel) { let n = this; while (n instanceof Element) { if (n.matches(sel)) return n; n = n.parentNode; } return null; }
   focus() { doc.activeElement = this; fire(this, 'focusin', { bubbles: true }); }
   select() {}
+  /* As a browser's: a press with no pointer, so `detail` is 0. */
+  click() { fire(this, 'click', { bubbles: true, button: 0, detail: 0 }); }
   blur() { if (doc.activeElement === this) doc.activeElement = doc.body; }
   get offsetWidth() { return 200; }
   getClientRects() { return this.closest('[hidden]') ? [] : [{}]; }
@@ -471,6 +473,16 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
     });
   }
 
+  /* Where a scenario sets held.pics, the chapter menu's pictures: each waits for its own answer. */
+  function fetchPic(url) {
+    return new Promise((resolve) => {
+      held.pics.push({
+        url: url,
+        answer: (status) => resolve({ ok: status === 200, status: status, blob: () => Promise.resolve({ url: url }) }),
+      });
+    });
+  }
+
   const hlsList = [];
   class Hls {
     constructor(cfg) { this.config = cfg; this.startsAt = null; this.loads = []; this.stopped = false; this.handlers = {}; this.destroyed = false; hlsList.push(this); }
@@ -558,6 +570,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
         return t;
       },
       dismiss(t) { t.gone = true; },
+      hold(on) { const host = doc.getElementById('ui-toast-host'); if (host) host.style.visibility = on ? 'hidden' : ''; },
       confirm(o) { confirms.push(o); if (held.onConfirm) held.onConfirm(); return Promise.resolve(held.confirmAnswer !== false); },
     },
     localStorage: storeOf(storage),
@@ -586,7 +599,8 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
     sized: [],
     ResizeObserver: function ResizeObserver(fn) { this.observe = (el) => { win.sized.push({ el: el, fn: fn }); }; },
     Blob: function Blob(parts) { this.parts = parts; },
-    fetch: (url, opts) => (/\/preview\//.test(url) ? fetchFrame(url) : fetchPage(url, opts)),
+    fetch: (url, opts) => (held.pics && /\/(chapter|preview)\//.test(url) ? fetchPic(url)
+      : /\/preview\//.test(url) ? fetchFrame(url) : fetchPage(url, opts)),
     URL: class extends URL {
       static createObjectURL(blob) { frames.made++; return 'blob:' + blob.url; }
       static revokeObjectURL() { frames.freed++; }
@@ -830,6 +844,9 @@ const MARKERS = [
   { kind: 'credits', start_s: 2700, end_s: 3000, final: true },
 ];
 const pick = (p, cls, prop) => p.q('[data-marks]').querySelectorAll('.' + cls).map((m) => m.style[prop]);
+// The middle of each cut in the bar, in pixels from its start.
+const cuts = (p) => ((p.q('[data-marks]').parentNode.style['--cuts'] || '').match(/transparent [\d.]+px/g) || [])
+  .map((s) => Math.round(parseFloat(s.slice(12)) + 1));
 
 /* The pointer over the seek bar, 1000 px wide: one pixel is three seconds of the episode. */
 function point(p, type, x, pointerType) {
@@ -926,7 +943,10 @@ function elsewhereOf(mode) {
       Video.prototype.webkitShowPlaybackTargetPicker = function () { e.picked++; if (!this.classList.contains('player-air')) e.pickedOwn++; };
       /* With ManagedMediaSource, as on an iPhone, iOS hands the TV to the video that plays. */
       const mms = mode === 'mms' || mode === 'mmsAlone';
-      if (mms) win.ManagedMediaSource = function ManagedMediaSource() {};
+      if (mms) {
+        win.ManagedMediaSource = function ManagedMediaSource() {};
+        win.ManagedMediaSource.isTypeSupported = win.MediaSource.isTypeSupported;
+      }
       const takes = (v) => (mms ? !v.classList.contains('player-air') : v.classList.contains('player-air'));
       Object.defineProperty(Video.prototype, 'webkitCurrentPlaybackTargetIsWireless', { configurable: true, get() { return e.wireless && takes(this); } });
     },
@@ -1142,6 +1162,34 @@ async function languagesOpen(p) {
   return asked;
 }
 
+/* What each start of the player told the server of HEVC in MPEG-TS, an original of sort `copied`
+   playing here when an AirPlay TV is chosen. */
+async function airplayCopied(p, copied) {
+  p.replies[0] = answer('original', { copied: copied, airplay: '/api/cast/A1/index.m3u8' });
+  p.replies.push(answer('1080p-8000', { airplay: '/api/cast/A2/index.m3u8' }));
+  await streamPlays(p, 30);
+  p.elsewhere.ownOnTv(true, p.video, 'http://mm/api/cast/A1/index.m3u8');
+  await settle();
+  return startCalls(p).map((c) => c.body.decodes.hevc_ts);
+}
+
+/* The chapter menu opened on its fourth row, in a list `tall` px high: rows are 66 px with a gap of 2. */
+async function chapterOpens(p, tall) {
+  p.replies[0] = answer('1080p-8000', { chapters: CHAPTERS, markers: [] });
+  await streamPlays(p, 1600);
+  const menu = p.q('[data-chapter-menu]');
+  const list = menu.querySelector('.chapter-list');
+  menu.querySelectorAll('[data-chapter]').forEach((r, i) => Object.assign(r, { offsetTop: i * 68, offsetHeight: 66 }));
+  Object.assign(list, { clientHeight: tall, scrollHeight: 338, scrollTop: 0 });
+  press(p.q('[data-chapter-btn]'));
+  return {
+    scroll: list.scrollTop,
+    current: menu.querySelectorAll('[aria-checked="true"]').map((r) => r.getAttribute('data-chapter')),
+    focus: doc.activeElement.getAttribute('data-chapter'),
+    rise: menu.querySelectorAll('[data-chapter]').map((r) => r.style['--i']),
+  };
+}
+
 const box = (p) => p.q('[data-tracks]').querySelector('.player-av');
 const codes = (p) => box(p).querySelectorAll('.lp-opt').map((o) => o.getAttribute('data-code'));
 async function onward(p) { p.tick(400); await settle(); }
@@ -1165,6 +1213,14 @@ const BROWSERS = {
     video.webkitSupportsPresentationMode = (m) => m === 'picture-in-picture';
     video.webkitPresentationMode = 'inline';
     video.webkitSetPresentationMode = (m) => { video.webkitPresentationMode = m; };
+  },
+  /* Safari, which offers AirPlay; and the same, playing on an AirPlay TV. */
+  airplay(win) {
+    win.WebKitPlaybackTargetAvailabilityEvent = function () {};
+  },
+  airtv(win, video) {
+    win.WebKitPlaybackTargetAvailabilityEvent = function () {};
+    video.webkitCurrentPlaybackTargetIsWireless = true;
   },
   session(win) {
     win.navigator.mediaSession = {
@@ -1410,6 +1466,37 @@ const scenarios = {
     return out;
   },
 
+  /* With the loud switch shown, a copy on its way sits where it will stay: the polled answers
+     never move it, and the focus stays on it. */
+  async languages_order(p) {
+    p.copies = [copyAt('waiting')];
+    p.replies[0] = answer('best', TRACKS);
+    p.held.tracks = { remembered: false, defaults: { audio_lang: 'en', subtitle_lang: null, reduce_loud: false } };
+    languagesServer(p);
+    await streamPlays(p, 30);
+    await settle();
+    const btn = () => p.q('[data-tracks]').querySelector('[data-av-btn]');
+    click(btn());
+    await settle();
+    // Back from another view, the menu is drawn anew, the copies already known.
+    click(box(p).querySelector('[data-lp-get]'));
+    await settle();
+    click(p.q('[data-tracks]').querySelector('.lp-back'));
+    await onward(p);
+    const doc = p.win.document;
+    const order = () => box(p).querySelector('[data-lp-get]').parentNode.children
+      .filter((n) => /lp-pending|player-av-loud|lp-more/.test(n.className)).map((n) => n.className.split(' ').filter((c) => /lp-pending$|player-av-loud|lp-more/.test(c))[0]);
+    const out = { before: order() };
+    const row = box(p).querySelector('.lp-pending');
+    row.focus();
+    p.copies = [copyAt('downloading', 34)];
+    p.tick(5000);
+    await settle();
+    out.after = order();
+    out.focus = doc.activeElement === row;
+    return out;
+  },
+
   /* A copy asked for that starts once its card is up: its percentage comes in beside how it is. */
   async languages_onway_starts(p) {
     p.copies = [copyAt('waiting')];
@@ -1491,6 +1578,22 @@ const scenarios = {
     out.fresh = box(p).querySelectorAll('.lp-fresh').map((r) => r.getAttribute('data-subtitle'));
     out.picked = p.calls.filter((c) => /\/api\/watch\/tracks\//.test(c.url)).map((c) => c.body);
     out.asked = asked;
+    return out;
+  },
+
+  /* K typed into the search of languages is a letter of it: nothing plays or pauses. */
+  async languages_search_k(p) {
+    await languagesOpen(p);
+    click(box(p).querySelectorAll('.lp-more')[1]);
+    await settle();
+    const input = box(p).querySelector('.lp-input');
+    doc.activeElement = input;
+    p.video.paused = false;
+    const out = { before: box(p).getAttribute('aria-label') };
+    out.taken = [keyIn(p, input, 'k'), keyIn(p, input, 'K', true)];
+    await settle();
+    out.paused = p.video.paused;
+    out.view = box(p).getAttribute('aria-label');
     return out;
   },
 
@@ -1677,6 +1780,43 @@ const scenarios = {
     keyIn(p, p.win.document.activeElement, 'Escape');
     out.closed = chooserState(p).expanded;
     out.back = p.win.document.activeElement === btn;
+    return out;
+  },
+
+  /* The foot of the chooser, by the defaults `serverPlays` names, over what they gave the title. */
+  async tracks_foot(p) {
+    const cases = {
+      needed: [{ audio_lang: 'en', subtitle_lang: null }, null],
+      off: [{ audio_lang: 'en', subtitle_lang: 'off' }, null],
+      missing: [{ audio_lang: 'en', subtitle_lang: 'fr' }, null],
+      forced: [{ audio_lang: 'en', subtitle_lang: null }, '72'],
+      noAudio: [{ audio_lang: 'ja', subtitle_lang: null }, null],
+    };
+    const [defaults, subtitle] = cases[p.win.serverPlays];
+    p.replies[0] = answer('best', Object.assign({}, TRACKS, { subtitle: subtitle }));
+    p.held.tracks = { remembered: false, defaults: defaults };
+    await streamPlays(p, 30);
+    await settle();
+    click(p.q('[data-tracks]').querySelector('[data-av-btn]'));
+    return chooserState(p).foot;
+  },
+
+  /* The languages to get, opened for audio and for subtitles before anything is picked in them. */
+  async languages_untouched(p) {
+    await languagesOpen(p);
+    const out = {};
+    for (const [mode, at] of [['audio', 0], ['subtitles', 1]]) {
+      click(box(p).querySelectorAll('.lp-more')[at]);
+      await settle();
+      const opts = box(p).querySelectorAll('.lp-opt');
+      out[mode] = {
+        ticked: opts.filter((o) => o.getAttribute('aria-selected') === 'true').length,
+        stop: opts.filter((o) => o.getAttribute('tabindex') === '0').map((o) => o.getAttribute('data-code')),
+        first: opts[0].getAttribute('data-code'),
+      };
+      keyIn(p, box(p).querySelector('.lp-input'), 'Escape');
+      await onward(p);
+    }
     return out;
   },
 
@@ -2075,6 +2215,16 @@ const scenarios = {
     };
   },
 
+  /* What a browser that offers AirPlay says it decodes, with no TV and while one plays. */
+  async airplay_decodes(p) {
+    await streamPlays(p, 30);
+    return startCalls(p)[0].body.decodes;
+  },
+  async airtv_decodes(p) {
+    await streamPlays(p, 30);
+    return startCalls(p)[0].body.decodes;
+  },
+
   /* The title's original is of a sort kept as one this browser did not play: offered, then picked. */
   async original_failed_here(p) {
     p.replies[0] = answer('1080p-8000', { original_failed: 'hevc-10' });
@@ -2107,10 +2257,13 @@ const scenarios = {
   },
 
   /* An original that plays as it is says so on its row and at the foot of the menu; one that was converted does not.
-     p.win.serverPlays: 'plain', or the reason the server gives for converting it. */
+     p.win.serverPlays: 'plain', 'levelled' (as it is, but for its sound), or the reason the server
+     gives for converting it. */
   async original_row_direct(p) {
     const how = p.win.serverPlays;
-    p.replies[0] = how === 'plain' ? answer('original') : answer('1080p-8000', { original_why: how });
+    p.replies[0] = how === 'plain' ? answer('original')
+      : how === 'levelled' ? answer('original', { loud: 'on' })
+        : answer('1080p-8000', { original_why: how });
     await streamPlays(p, 30);
     return {
       sub: p.q('[data-quality="original"]').querySelectorAll('.player-menu-sub').map((n) => n.textContent),
@@ -2518,9 +2671,10 @@ const scenarios = {
     return menuState(p).notes;
   },
 
-  /* The server lists the original with a reason this browser cannot show it, and converts the start. */
+  /* The server lists the original with a reason this browser cannot show it (by `serverPlays`), and
+     converts the start. */
   async original_row_cannot_show(p) {
-    p.replies[0] = answer('1080p-8000', { original_why: 'dolby_vision' });
+    p.replies[0] = answer('1080p-8000', { original_why: p.win.serverPlays || 'dolby_vision' });
     await streamPlays(p, 30);
     const line = p.q('[data-quality="original"]').querySelectorAll('.player-menu-why').map((n) => n.textContent);
     return Object.assign(menuState(p), { line: line, toasts: p.toasts });
@@ -2536,9 +2690,9 @@ const scenarios = {
     return { starts: p.starts(), toasts: p.toasts };
   },
 
-  /* No original is offered because of a setting the person holds: nothing fell back. */
+  /* No original is offered, for the reason p.win.serverPlays, though none was tried here: nothing fell back. */
   async original_off_by_setting(p) {
-    p.replies[0] = answer('1080p-8000', { qualities: [AUTO].concat(ROWS), original_why: 'image_subtitles' });
+    p.replies[0] = answer('1080p-8000', { original_why: p.win.serverPlays });
     await streamPlays(p, 30);
     return { toasts: p.toasts };
   },
@@ -4491,7 +4645,7 @@ const scenarios = {
       spoken: p.q('[data-seek]').getAttribute('aria-valuetext'),
     });
     const out = { hidden: p.q('[data-chapters]').hidden, rows: items().map((b) => b.textContent.trim()) };
-    out.gaps = pick(p, 'player-gap', 'left');
+    out.gaps = cuts(p);
     out.bands = pick(p, 'player-band', 'left').map((l, i) => [l, pick(p, 'player-band', 'width')[i]]);
     out.uncut = ['is-first', 'is-last'].map((c) => pick(p, 'player-band', 'left').filter((l, i) => p.q('[data-marks]').querySelectorAll('.player-band')[i].classList.contains(c)));
     fire(p.video, 'timeupdate');
@@ -4517,7 +4671,253 @@ const scenarios = {
     p.replies[0] = answer('1080p-8000', { chapters: CHAPTERS.slice(0, 1), markers: [] });
     await streamPlays(p, 30);
     point(p, 'pointermove', 30);
-    return { hidden: p.q('[data-chapters]').hidden, gaps: pick(p, 'player-gap', 'left').length, title: p.q('[data-bubble-title]').hidden };
+    return { hidden: p.q('[data-chapters]').hidden, gaps: cuts(p).length, title: p.q('[data-bubble-title]').hidden };
+  },
+
+  /* Chapters Plex named by their number, two a few pixels apart and two just short of an intro's or
+     the credits' edge, on a bar 1000 px wide for 50 minutes. */
+  async chapter_cuts(p) {
+    const list = [0, 600, 1000, 1010, 2385, 2690, 2990].map((s, i) => ({ title: 'Chapter ' + (i + 1), start_s: s, end_s: s + 5 }));
+    p.replies[0] = answer('1080p-8000', { chapters: list, markers: MARKERS });
+    await streamPlays(p, 30);
+    fire(p.video, 'timeupdate');
+    const out = { cuts: cuts(p), pill: p.q('[data-chapter-name]').textContent, name: p.q('[data-chapter-btn]').getAttribute('aria-label') };
+    point(p, 'pointermove', 250);
+    out.bubble = p.q('[data-bubble-title]').textContent;
+    return out;
+  },
+
+  /* On a phone's bar, 430 px for 50 minutes, a chapter at 110 s is 7 px past the intro's start
+     at 60 s and 1 px short of its end at 120 s. */
+  async chapter_cuts_narrow(p) {
+    p.q('[data-seek]').getBoundingClientRect = () => ({ left: 0, top: 0, width: 430, height: 44 });
+    const list = [0, 110, 1500].map((s, i) => ({ title: 'Chapter ' + (i + 1), start_s: s, end_s: s + 5 }));
+    p.replies[0] = answer('1080p-8000', { chapters: list, markers: [{ kind: 'intro', start_s: 60, end_s: 120, final: false }] });
+    await streamPlays(p, 30);
+    return cuts(p);
+  },
+
+  /* The chapter menu's pictures: asked for as rows come into view, two at a time, a frame of the
+     bar where a chapter has none, and a plain tile where neither comes. */
+  async chapter_pictures(p) {
+    const pics = p.held.pics = [];
+    const watchers = [];
+    p.win.IntersectionObserver = function IntersectionObserver(fn, opts) {
+      this.fn = fn; this.opts = opts; this.els = [];
+      this.observe = (el) => this.els.push(el);
+      this.unobserve = (el) => { this.els = this.els.filter((e) => e !== el); };
+      this.disconnect = () => { this.els = []; };
+      watchers.push(this);
+    };
+    // The second chapter has no picture of its own, the fourth's is not there.
+    const marks = CHAPTERS.map((c, i) => Object.assign({}, c, { has_thumb: i !== 1 }));
+    p.replies[0] = answer('1080p-8000', Object.assign({ chapters: marks, markers: [] }, WITH_FRAMES));
+    await streamPlays(p, 30);
+    const menu = p.q('[data-chapter-menu]');
+    const rows = () => menu.querySelectorAll('[data-chapter]');
+    const shown = () => rows().map((r) => { const img = r.querySelector('img'); return img && !img.hidden ? img.src : null; });
+    // The bar's own frame of the start is not the menu's: no chapter here falls back to it.
+    const asked = () => pics.filter((r) => !/preview\/0$/.test(r.url)).map((r) => r.url.replace('/api/watch/stream/a1/', ''));
+    const ask = (url) => pics.filter((r) => r.url.endsWith(url)).pop();
+    const into = (from, to) => { const w = watchers[0]; w.fn(rows().slice(from, to).filter((el) => w.els.includes(el)).map((el) => ({ target: el, isIntersecting: true }))); };
+    const out = { before: pics.length };
+    press(p.q('[data-chapter-btn]'));
+    out.watched = watchers.length ? [watchers[0].els.length, watchers[0].opts.root === menu.querySelector('.chapter-list')] : null;
+    into(0, 3);
+    await settle();
+    out.first = asked();
+    ask('chapter/0.jpg').answer(200);
+    await settle();
+    out.second = asked();
+    ask('preview/60').answer(200);
+    ask('chapter/2.jpg').answer(429);
+    await settle();
+    out.busy = asked().length;
+    p.tick(2000);
+    await settle();
+    out.again = asked().slice(3);
+    ask('chapter/2.jpg').answer(404);
+    await settle();
+    out.fallback = asked().slice(4);
+    ask('preview/62').answer(404);
+    await settle();
+    out.shown = shown();
+    key('Escape');
+    press(p.q('[data-chapter-btn]'));
+    into(0, 3);
+    await settle();
+    out.reopened = asked().length;
+    return out;
+  },
+
+  /* The menu opens on the chapter that plays, near the middle of its list where it can, in a list
+     180 px tall. */
+  async chapter_current(p) { return chapterOpens(p, 180); },
+  /* The same in a list 260 px tall, with room for the fades. */
+  async chapter_current_tall(p) { return (await chapterOpens(p, 260)).scroll; },
+
+  /* A toast at the top of a phone, two lines tall, over the quality menu that reaches up to it; then
+     one as tall as most of the screen. */
+  async toast_over_menu(p) {
+    p.replies[0] = answer('1080p-8000');
+    await streamPlays(p, 30);
+    const menu = p.q('[data-quality-menu]');
+    press(p.q('[data-quality-btn]'));
+    menu.getBoundingClientRect = function () {
+      const h = Math.min(760, parseFloat(this.style.maxHeight) || 760);
+      return { left: 40, right: 380, top: 790 - h, bottom: 790, width: 340, height: h };
+    };
+    const host = doc.createElement('div');
+    host.id = 'ui-toast-host';
+    const toast = doc.createElement('div');
+    toast.className = 'ui-toast';
+    host.appendChild(toast);
+    doc.body.appendChild(host);
+    const resize = () => (p.win.listeners.resize || []).forEach((fn) => fn());
+    toast.getBoundingClientRect = () => ({ left: 12, right: 378, top: 6, bottom: 73, width: 366, height: 67 });
+    resize();
+    const out = { room: menu.style.maxHeight, shown: host.style.visibility };
+    toast.getBoundingClientRect = () => ({ left: 12, right: 378, top: 6, bottom: 700, width: 366, height: 694 });
+    resize();
+    out.tall = [menu.style.maxHeight, host.style.visibility];
+    return out;
+  },
+
+  /* A toast already showing, then a box that slides up to rest under it: measured on its way,
+     then where it came to rest, heard or not. */
+  async toast_then_sliding_box(p) {
+    p.replies[0] = answer('1080p-8000');
+    await streamPlays(p, 30);
+    const host = doc.createElement('div');
+    host.id = 'ui-toast-host';
+    const toast = doc.createElement('div');
+    toast.className = 'ui-toast';
+    host.appendChild(toast);
+    doc.body.appendChild(host);
+    toast.getBoundingClientRect = () => ({ left: 12, right: 378, top: 6, bottom: 73, width: 366, height: 67 });
+    const menu = p.q('[data-quality-menu]');
+    const resize = () => (p.win.listeners.resize || []).forEach((fn) => fn());
+    const slide = (heard) => {
+      let y = 900;
+      menu.getBoundingClientRect = function () {
+        const h = Math.min(760, parseFloat(this.style.maxHeight) || 760);
+        return { left: 40, right: 380, top: y + 790 - h, bottom: y + 790, width: 340, height: h };
+      };
+      press(p.q('[data-quality-btn]'));
+      resize();
+      const sliding = menu.style.maxHeight || '';
+      y = 0;
+      if (heard) fire(menu, 'animationend', { bubbles: true });
+      p.tick(heard ? 20 : 500);
+      const out = [sliding, menu.style.maxHeight];
+      key('Escape');
+      resize();
+      p.tick(500);
+      return out;
+    };
+    return { heard: slide(true), unheard: slide(false) };
+  },
+
+  /* A menu that would open past the left of the window is moved in, and back where it fits. */
+  async menu_inside(p) {
+    p.replies[0] = answer('1080p-8000', Object.assign({ chapters: CHAPTERS, markers: [] }, TRACKS));
+    await streamPlays(p, 30);
+    let left = -10;
+    p.win.getComputedStyle = () => ({ position: 'absolute' });
+    const proto = Object.getPrototypeOf(p.root);
+    const rect = proto.getBoundingClientRect;
+    proto.getBoundingClientRect = function () {
+      if (this.hasAttribute('data-chapter-menu') || this.classList.contains('player-av')) {
+        // As a browser would: a margin set moves it.
+        const l = left - (parseFloat(this.style.marginRight) || 0);
+        return { left: l, right: l + 340, top: 0, bottom: 300, width: 340, height: 300 };
+      }
+      return rect.call(this);
+    };
+    const menu = p.q('[data-chapter-menu]');
+    const out = {};
+    press(p.q('[data-chapter-btn]'));
+    out.clipped = menu.style.marginRight;
+    key('Escape');
+    left = 100;
+    press(p.q('[data-chapter-btn]'));
+    out.fits = menu.style.marginRight;
+    key('Escape');
+    left = -131;
+    click(p.q('[data-tracks]').querySelector('[data-av-btn]'));
+    await settle();
+    out.chooser = box(p).style.marginRight;
+    key('Escape');
+    await onward(p);
+    // Open where it fits, then the window narrows, or the phone turns, under it.
+    left = 100;
+    press(p.q('[data-chapter-btn]'));
+    const turned = {};
+    for (const [how, at] of [['resize', -40], ['orientationchange', 60]]) {
+      left = at;
+      (p.win.listeners[how] || []).forEach((fn) => fn());
+      turned[how] = menu.style.marginRight;
+    }
+    key('Escape');
+    left = 100;
+    click(p.q('[data-tracks]').querySelector('[data-av-btn]'));
+    await settle();
+    left = -10;
+    p.win.listeners.resize.forEach((fn) => fn());
+    turned.chooser = box(p).style.marginRight;
+    out.turned = turned;
+    return out;
+  },
+
+  /* K plays and pauses as Space does; C opens audio and subtitles, which Escape closes. */
+  async keys_k_c(p) {
+    p.replies[0] = answer('1080p-8000', TRACKS);
+    await streamPlays(p, 30);
+    p.video.paused = false;
+    doc.activeElement = doc.body;
+    const out = {};
+    key('k');
+    out.k = p.video.paused;
+    key('K');
+    out.kAgain = p.video.paused;
+    key('c');
+    out.c = [chooserState(p).open, doc.activeElement.getAttribute('aria-checked')];
+    key('Escape');
+    out.closed = chooserState(p).open;
+    p.tick(1000);
+    key('C');
+    out.cAgain = chooserState(p).open;
+    return out;
+  },
+
+  /* A start the browser refused: its note goes while audio and subtitles are open, and comes back. */
+  async press_note_and_chooser(p) {
+    const v = p.video;
+    v.play = function () { this.plays++; return Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' })); };
+    p.replies[0] = answer('1080p-8000', TRACKS);
+    await streamPlays(p, 30);
+    await settle();
+    const said = () => p.toasts.filter((t) => !t.gone).map((t) => t.text);
+    const out = { before: said() };
+    click(p.q('[data-tracks]').querySelector('[data-av-btn]'));
+    await settle();
+    out.open = said();
+    key('Escape');
+    await settle();
+    out.closed = said();
+    return out;
+  },
+
+  /* Conversions of one height say which of them each is. */
+  async quality_same_height(p) {
+    const rows = ['1080p-8000', '720p-4000', '720p-3000', '720p-2000', '480p-1500'].map((id) => {
+      const [height, kbps] = id.split('p-').map(Number);
+      return { id: id, kind: 'convert', label: height + 'p', detail: kbps / 1000 + ' Mbps', height: height, bitrate_kbps: kbps };
+    });
+    p.replies[0] = answer('720p-3000', { qualities: [ORIGINAL, AUTO].concat(rows) });
+    await streamPlays(p, 30);
+    const items = p.q('[data-quality-menu]').querySelectorAll('[data-quality]');
+    return { names: items.map((b) => b.querySelector('.player-menu-main').firstChild.textContent) };
   },
 
   /* The skip button as the video plays into the intro, the credits and the last credits. */
@@ -6906,6 +7306,29 @@ const scenarios = {
   /* As an iPhone does after a pause on the TV: Safari says the TV let go, a new stream starts,
      Safari says so again while it still names the old stream's address, and then hands the new
      one to the TV, which loads it from the start. */
+  /* An original of HEVC sent as it is, in MPEG-TS or in MP4, plays here when an AirPlay TV is chosen. */
+  /* A converted copy with levelled sound plays and Original is offered; an AirPlay TV is chosen, then let go. What each start told
+     of HEVC in MPEG-TS, and what the Original row says while the TV plays and once it is back. */
+  async away_airplay_original_row(p) {
+    p.replies[0] = answer('1080p-8000', { airplay: '/api/cast/A1/index.m3u8', loud: 'on' });
+    p.replies.push(answer('1080p-8000', { airplay: '/api/cast/A2/index.m3u8', loud: 'on', original_why: 'browser_cannot_play' }));
+    p.replies.push(answer('1080p-8000', { airplay: '/api/cast/A3/index.m3u8', loud: 'on' }));
+    await streamPlays(p, 30);
+    const why = () => p.q('[data-quality="original"]').querySelectorAll('.player-menu-why').map((n) => n.textContent);
+    const out = { before: why() };
+    p.elsewhere.ownOnTv(true, p.video);
+    await settle();
+    out.onTv = why();
+    p.elsewhere.ownOnTv(false, p.video);
+    await settle();
+    out.back = why();
+    out.told = startCalls(p).map((c) => c.body.decodes.hevc_ts);
+    return out;
+  },
+  async away_airplay_copied_ts(p) { return airplayCopied(p, 'hevc-10'); },
+  async away_airplay_copied_mp4(p) { return airplayCopied(p, 'hevc-10-mp4'); },
+
+
   async away_airplay_new_stream(p) {
     p.replies[0].ok.airplay = '/api/cast/A1/index.m3u8';
     const v = p.video;

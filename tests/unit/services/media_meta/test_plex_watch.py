@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 import requests
 
@@ -593,3 +595,19 @@ def test_a_preview_of_an_odd_part_id_never_reaches_plex() -> None:
     with pytest.raises(PlexItemNotFound):
         watch.fetch_preview("31/../..", 0)
     assert http.calls == []
+
+
+def test_chapters_keep_their_picture_path_server_side_and_tell_clients_only_that_there_is_one() -> (
+    None
+):
+    item = _marked_movie(
+        '<Chapter tag="A" startTimeOffset="0" endTimeOffset="60000"'
+        ' thumb="/library/media/7/chapterImages/1"/>'
+        '<Chapter tag="B" startTimeOffset="60000" endTimeOffset="120000"/>'
+        '<Chapter tag="C" startTimeOffset="120000" endTimeOffset="180000"'
+        ' thumb="/library/../../etc/passwd?x=1"/>'
+    )
+    assert item.chapter_thumbs == ("/library/media/7/chapterImages/1", "", "")
+    sent = [dataclasses.asdict(c) for c in item.chapters]
+    assert [c["has_thumb"] for c in sent] == [True, False, False]
+    assert "chapterImages" not in str(sent)

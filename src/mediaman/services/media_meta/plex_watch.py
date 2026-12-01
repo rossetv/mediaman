@@ -116,6 +116,7 @@ class PlexChapter:
     title: str
     start_s: float
     end_s: float
+    has_thumb: bool = False  # the image path stays in PlexItem.chapter_thumbs, off the wire
 
 
 @dataclass(frozen=True)
@@ -137,6 +138,8 @@ class PlexItem:
     media: PlexMedia | None = None
     markers: tuple[PlexMarker, ...] = ()
     chapters: tuple[PlexChapter, ...] = ()
+    # Plex-relative image path of each chapter, "" for none; never send it to a browser
+    chapter_thumbs: tuple[str, ...] = ()
 
     @property
     def preview_count(self) -> int:
@@ -346,14 +349,21 @@ def _markers(node: Element, duration_s: int) -> tuple[PlexMarker, ...]:
     return tuple(sorted(found, key=lambda m: (m.start_s, m.end_s))[:_MAX_MARKERS])
 
 
-def _chapters(node: Element, duration_s: int) -> tuple[PlexChapter, ...]:
+def _chapters(node: Element, duration_s: int) -> tuple[tuple[PlexChapter, ...], tuple[str, ...]]:
+    """The chapters in order, and beside them the image path of each ("" when it has none)."""
     found = []
     for number, chapter in enumerate(node.findall("Chapter"), 1):
         span = _span(chapter, duration_s)
         if span is not None:
             title = " ".join((chapter.get("tag") or "").split())[:_CHAPTER_TITLE_MAX]
-            found.append(PlexChapter(title or f"Chapter {number}", *span))
-    return tuple(sorted(found, key=lambda c: (c.start_s, c.end_s))[:_MAX_CHAPTERS])
+            thumb = chapter.get("thumb") or ""
+            if not _IMAGE_PATH_RE.fullmatch(thumb):
+                thumb = ""
+            found.append((span, title or f"Chapter {number}", thumb))
+    found.sort(key=lambda c: c[0])
+    found = found[:_MAX_CHAPTERS]
+    chapters = tuple(PlexChapter(title, *span, has_thumb=bool(t)) for span, title, t in found)
+    return chapters, tuple(t for _, _, t in found)
 
 
 def _episodes(container: Element, nodes: list[Element]) -> list[PlexEpisode]:
@@ -471,6 +481,9 @@ class PlexWatch:
         query = "?includeMarkers=1&includeChapters=1" if marks else ""
         container, node = self._metadata(rating_key, query)
         self._node_read = (rating_key, node)
+        chapters, chapter_thumbs = (
+            _chapters(node, _seconds(node.get("duration"))) if marks else ((), ())
+        )
         item_type: ItemType = node.get("type")  # type: ignore[assignment]  # checked in _metadata
         is_episode = item_type == "episode"
         duration_s = _seconds(node.get("duration"))
@@ -491,7 +504,8 @@ class PlexWatch:
             grandparent_title=node.get("grandparentTitle") if is_episode else None,
             media=_media(node),
             markers=_markers(node, duration_s) if marks else (),
-            chapters=_chapters(node, duration_s) if marks else (),
+            chapters=chapters,
+            chapter_thumbs=chapter_thumbs,
         )
 
     def _seasons(self, show_key: str) -> list[PlexSeason]:

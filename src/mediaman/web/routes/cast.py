@@ -50,6 +50,7 @@ from mediaman.services.media_meta.plex_stream import (
     TrackUnavailable,
     TvTracks,
     get_stream_manager,
+    loud_available,
     seen_in,
     segment_type,
 )
@@ -191,6 +192,9 @@ def _start(
                 conn, username, item, audio, subtitles, audio_id=body.audio, subtitle=body.subtitle
             )
             level = track_choices.reduces_loud(conn, username)
+            # Where this server cannot level, nothing is levelled, so the wish keeps nothing from
+            # the original.
+            levels = level and loud_available()
             draws = decodes is not None and decodes.text_subtitles
             info = _progress_info(item)
             # Kept on the server for the subtitle route: where each one the TV draws is read.
@@ -209,7 +213,7 @@ def _start(
             )
             # A burned subtitle is drawn into a new picture, so the video is never copied.
             copy = (
-                tv_copy(item, decodes, level=level)
+                tv_copy(item, decodes, level=levels)
                 if decodes is not None and body.quality == ORIGINAL and not pick.burn
                 else None
             )
@@ -219,11 +223,11 @@ def _start(
             # The sort the TV said it could not play, which picking Original has it try again:
             # known whatever quality plays, as Original may be picked over any.
             failed = (
-                tv_copy(item, replace(decodes, failed=frozenset()), level=level)
+                tv_copy(item, replace(decodes, failed=frozenset()), level=levels)
                 if decodes is not None
                 and decodes.failed
                 and not pick.burn
-                and tv_copy(item, decodes, level=level) is None
+                and tv_copy(item, decodes, level=levels) is None
                 else None
             )
             info["container"] = copy.container if copy else "mpegts"
@@ -310,8 +314,8 @@ def _start(
                         item,
                         username,
                         decodes,
-                        level=level,
-                        unburned=tv_copy(item, replace(decodes, failed=frozenset()), level=level)
+                        level=levels,
+                        unburned=tv_copy(item, replace(decodes, failed=frozenset()), level=levels)
                         is not None,
                         burned_why="subtitle_unreadable" if unreadable else "image_subtitles",
                     )

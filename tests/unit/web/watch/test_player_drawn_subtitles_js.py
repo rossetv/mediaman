@@ -81,6 +81,10 @@ def test_drawn_subtitles_turned_off_leave_the_picture(markup):  # noqa: F811
         ("browser_cannot_play", "This browser can’t play its picture as it is."),
         ("plex_converts", "Plex converts this file, so Original isn’t available."),
         (
+            "cannot_level",
+            "Its sound can’t be levelled as it is: turn off Reduce loud sounds for Original.",
+        ),
+        (
             "image_subtitles",
             "Original isn’t available with these subtitles. Turn them off for Original.",
         ),

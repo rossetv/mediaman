@@ -174,8 +174,16 @@
   var BUBBLE_EDGE = 12;
   /* How long it shows where a key on the bar led. */
   var PEEK_MS = 1000;
-  /* Chapter gaps on the bar stay at least this many pixels apart. */
+  /* Cuts in the bar for chapters stay at least this many pixels apart, and from its ends; a chapter
+     this near the edge of an intro or the credits is cut on that edge. */
   var GAP_APART_PX = 8;
+  /* Chapter pictures: this many asked for at once, and one the server is too busy for asked again
+     after a rest, a few times at most. */
+  var THUMBS_AT_ONCE = 2;
+  var THUMB_RETRY_MS = 2000;
+  var THUMB_TRIES = 3;
+  /* How close an open menu may come to the left of the window. */
+  var MENU_EDGE = 12;
   /* The cut at a band's end is this wide, as in the CSS. */
   var BAND_CUT_PX = 2;
   /* The skip button stays this long; after that it comes and goes with the controls. */
@@ -202,14 +210,18 @@
     quiet: 'It’s back, but hasn’t said what it plays. If it does within 10 minutes, it carries on by itself.',
   };
   var NOTE_QUALITY = 'Original sends the picture as it is where the TV can play it, else converts it. Converted is smoother on weak Wi-Fi, up to 1080p. Changing quality restarts the picture where you are.';
+  /* What Automatic is, where it does not say what it plays. */
+  var AUTO_SIDE = 'Adjusts to your connection';
   var NOTE_STORED = 'Original plays the file as stored, so the server does no conversion.';
+  var NOTE_STORED_LEVELLED = 'Original plays the picture as stored, and levels only the sound.';
   var NOTE_NO_ORIGINAL = 'Original isn’t available for this file.';
   /* Why the server offers no Original, by what it said, where it said. */
   var NOTES_WHY = {
     start_failed: 'Original didn’t start. Playing a converted copy.',
     dolby_vision: 'Its Dolby Vision picture can’t play in this browser.',
     browser_cannot_play: 'This browser can’t play its picture as it is.',
-    too_big_to_level: 'Too big to level the sound — turn off Reduce loud sounds for Original.',
+    too_big_to_level: 'Too big to level the sound: turn off Reduce loud sounds for Original.',
+    cannot_level: 'Its sound can’t be levelled as it is: turn off Reduce loud sounds for Original.',
     image_subtitles: 'Original isn’t available with these subtitles. Turn them off for Original.',
     subtitle_unreadable: 'These subtitles can’t be shown over the original picture. Turn them off for Original.',
     plex_converts: 'Plex converts this file, so Original isn’t available.',
@@ -221,8 +233,12 @@
   };
   /* The row's reason for a file nothing can play. */
   var CANNOT_ROW = { unplayable_dolby_vision_5: 'dolby_vision' };
-  /* Why a start was not the original, where the person has it in their own hands: nothing fell back. */
-  var KEPT_WHY = { too_big_to_level: 1, image_subtitles: 1, subtitle_unreadable: 1, no_details: 1 };
+  /* Why a start was not the original, where nothing fell back: the person has it in their own
+     hands, or it was never tried here, which its row says. */
+  var KEPT_WHY = {
+    too_big_to_level: 1, cannot_level: 1, image_subtitles: 1, subtitle_unreadable: 1, no_details: 1,
+    browser_cannot_play: 1, dolby_vision: 1,
+  };
   var NOTE_NEITHER = 'The original didn’t play here, and neither did a converted copy.';
   /* What the quality menu says where no start of the title can play, by what the server said. */
   var NOTES_CANNOT = {
@@ -506,8 +522,12 @@
   var missing;               // the numbers this stream has none for
   var missingInRow;
   var markers;               // the intro and the credits, as {kind, start_s, end_s, final}
-  var chapters;              // {title, start_s}, in order
+  var chapters;              // {title, start_s, end_s, has_thumb}, in order
   var chapterShown;          // the one the chapters button names
+  var thumbs;                // the picture of each chapter: {url}, {tries} meanwhile, or {none}
+  var thumbQueue;            // the numbers of the chapters whose picture is to be asked for
+  var thumbsBusy = 0;
+  var thumbsSeen = null;     // what watches the menu for rows that come into view
   var skipMarker;            // the marker the skip button now offers to skip, or null
   var skipCount = null;      // {from, n}: where in the marker its count began, and of how many seconds
   var autoSkip = false;      // the person skips intros and credits by themselves
@@ -659,6 +679,15 @@
   /* A row in one line: "1080p · 8 Mbps". */
   function rowText(row) { return row.label + (row.detail ? ' · ' + row.detail : ''); }
 
+  /* Its name in the menu: where conversions share a height, which of them it is, best first. */
+  var STEP_NAMES = { 2: ['High', 'Low'], 3: ['High', 'Medium', 'Low'], 4: ['Best', 'High', 'Medium', 'Low'] };
+  function rowName(row) {
+    if (row.kind !== 'convert') return row.label;
+    var same = rows.filter(function (r) { return r.kind === 'convert' && r.label === row.label; });
+    var names = STEP_NAMES[same.length];
+    return names ? row.label + ' ' + names[same.indexOf(row)] : row.label;
+  }
+
   /* Whether the Original listed is what plays as it is: nothing says it is converted or failed here. */
   function playsAsStored() {
     return !cannotWhy && !originalWhy && !leftSaid && offered !== false && rows.some(function (r) { return r.kind === 'original'; });
@@ -675,26 +704,27 @@
       var why = row.kind === 'original' && ROW_WHY[cannotWhy ? CANNOT_ROW[cannotWhy] : originalWhy];
       // Nothing can play it, so no choice here could: only the Original row stays, for why.
       if (cannotWhy && !why) return;
-      var btn = menuRow(row.label, row.detail);
+      var btn = menuRow(rowName(row), row.detail);
       if (cannotWhy) btn.setAttribute('aria-disabled', 'true');
       else btn.setAttribute('data-quality', row.id);
       var direct = row.kind === 'original' && playsAsStored() && row.height;
       if (why || direct) {
         btn.classList.add('player-menu-item--two');
         addSpan(btn.querySelector('.player-menu-main'), why ? 'player-menu-why' : 'player-menu-sub',
-          why || 'Direct Play · ' + (row.height >= 2160 ? '4K' : row.height >= 720 ? row.height + 'p' : 'SD') +
-            (row.picture ? ' ' + row.picture : '') + ' · no conversion');
+          why || (levelled() ? 'Direct Stream · ' : 'Direct Play · ') +
+            (row.height >= 2160 ? '4K' : row.height >= 720 ? row.height + 'p' : 'SD') +
+            (row.picture ? ' ' + row.picture : '') + (levelled() ? ' · sound levelled' : ' · no conversion'));
       }
       list.appendChild(btn);
     });
     if (cannotWhy) addNote(els.qualityMenu, NOTES_CANNOT[cannotWhy] || NOTES_CANNOT.unplayable);
     else if (away) addNote(els.qualityMenu, NOTE_QUALITY);
     else if (rows.length && !rows.some(function (r) { return r.kind === 'original'; })) addNote(els.qualityMenu, NOTES_WHY[originalWhy] || NOTE_NO_ORIGINAL);
-    else if (KEPT_WHY[originalWhy] && NOTES_WHY[originalWhy]) addNote(els.qualityMenu, NOTES_WHY[originalWhy]);
-    else if (playsAsStored()) addNote(els.qualityMenu, NOTE_STORED);
+    else if (KEPT_WHY[originalWhy] && NOTES_WHY[originalWhy] && !ROW_WHY[originalWhy]) addNote(els.qualityMenu, NOTES_WHY[originalWhy]);
+    else if (playsAsStored()) addNote(els.qualityMenu, levelled() ? NOTE_STORED_LEVELLED : NOTE_STORED);
     if (showHref) addAutoplayRow();
     showQuality();
-    fadeEnds(list);
+    MM.tracks.fadeEnds(list);
     if (hadFocus) focusMenu(els.qualityMenu);
   }
 
@@ -702,14 +732,9 @@
   function addList(menu) {
     var list = document.createElement('div');
     list.className = 'player-menu-list';
-    list.addEventListener('scroll', function () { fadeEnds(list); });
+    list.addEventListener('scroll', function () { MM.tracks.fadeEnds(list); });
     menu.appendChild(list);
     return list;
-  }
-
-  function fadeEnds(list) {
-    list.classList.toggle('has-more-above', list.scrollTop > 1);
-    list.classList.toggle('has-more-below', list.scrollTop + list.clientHeight < list.scrollHeight - 1);
   }
 
   function addAutoplayRow() {
@@ -768,7 +793,7 @@
     els.qualityMenu.querySelectorAll('[data-quality]').forEach(function (btn) {
       var id = btn.getAttribute('data-quality');
       btn.setAttribute('aria-checked', ticked && ticked.id === id ? 'true' : 'false');
-      if (id === 'auto') btn.querySelector('.player-menu-side').textContent = auto && now ? rowText(now) : '';
+      if (id === 'auto') btn.querySelector('.player-menu-side').textContent = auto && now ? rowText(now) : AUTO_SIDE;
     });
     var res = now ? (now.height ? now.height + 'p' : now.label) : 'Automatic';
     var before = '';
@@ -863,7 +888,7 @@
   /* The original did not play here: say so once the converted stream plays. Only for this play. */
   function saySwapped(label) {
     leftSaid = true;
-    swapNotice = 'Original didn’t play on this browser — playing ' + label;
+    swapNotice = 'Original didn’t play on this browser. Playing ' + label;
     swapInfo = true;
     // Its row no longer says it plays as stored.
     buildQualityMenu();
@@ -885,7 +910,8 @@
   /* The server answered a start of the original with a converted stream. */
   function keepServerFallback(data) {
     var row = (data.qualities || []).filter(function (r) { return r.id === playing; })[0];
-    saySwapped(row ? row.label : playing);
+    // Plex converting the file is no failure of this browser's: the menu says why.
+    if (data.original_why !== 'plex_converts') saySwapped(row ? row.label : playing);
     // Listed, the original is asked for again at each restart: this play stays on what plays.
     if ((data.qualities || []).some(function (r) { return r.kind === 'original'; })) {
       override = playing;
@@ -1502,7 +1528,8 @@
   var DRAWS_TEXT = typeof local.addTextTrack === 'function' && typeof window.VTTCue === 'function';
 
   /* What this browser says it decodes of the video Plex can send as it is, less the sorts that
-     did not play here. hls.js passes HEVC on in MP4 alone. */
+     did not play here. hls.js makes MP4 of HEVC in MPEG-TS, so either plays where MP4 does; but
+     an Apple TV, given the stream itself over AirPlay, plays HEVC in MP4 alone. */
   var decodable = null;
   function decodes() {
     if (!decodable) {
@@ -1520,9 +1547,11 @@
         level = step[0];
         return false;
       });
+      var main = can(hevc('1.6.L120.90'));
       decodable = {
         h264_level: level,
-        hevc_mp4: can(hevc('1.6.L120.90')),
+        hevc_ts: main,
+        hevc_mp4: main,
         main10: can(hevc('2.4.L120.90')),
         uhd: can(hevc('2.4.L153.90')),
         hdr: high('(dynamic-range: high)') || high('(video-dynamic-range: high)'),
@@ -1531,6 +1560,7 @@
     }
     var out = { failed: keptFailures().map(function (entry) { return entry.split('@')[0]; }) };
     for (var name in decodable) out[name] = decodable[name];
+    if (local.webkitCurrentPlaybackTargetIsWireless) out.hevc_ts = false;
     return out;
   }
   function keptFailures() {
@@ -1618,6 +1648,7 @@
           reached();
           streamId = data.stream_id;
           streamChoice = choice();
+          if (body.decodes) toldTs = body.decodes.hevc_ts;
           takeQualities(data);
           takeTracks(data);
           takeDrawn(data);
@@ -1633,8 +1664,8 @@
           takeMarks(data);
           if (aimS !== null) land();
           airplayUrl = data.airplay || null;
-          /* An AirPlay TV chosen while it started shows nothing drawn here. */
-          if (drawn && body.text_subtitles && local.webkitCurrentPlaybackTargetIsWireless) {
+          /* An AirPlay TV chosen while it started shows nothing drawn here, nor HEVC in MPEG-TS. */
+          if (((drawn && body.text_subtitles) || tvCannotPlay()) && local.webkitCurrentPlaybackTargetIsWireless) {
             restartStream(true, pendingStart);
             return;
           }
@@ -1741,6 +1772,12 @@
     return fromTicket() || (tvHeld === hls && !!local.webkitCurrentPlaybackTargetIsWireless);
   }
 
+  /* Whether what plays is an original of HEVC in MPEG-TS, which hls.js plays here and an Apple TV
+     does not. */
+  function tvCannotPlay() {
+    return !!copiedKind && /^hevc/.test(copiedKind) && !/-mp4$/.test(copiedKind);
+  }
+
   /* The TV reads the stream itself. */
   function holdForTv(h) {
     h.stopLoad();
@@ -1749,6 +1786,15 @@
     clearTimeout(tvHeldTimer);
     tvHeldTimer = setTimeout(function () { if (!fromTicket()) loadHere(h); }, TV_TAKES_MS);
     showControls();
+  }
+
+  /* What the last start told of HEVC in MPEG-TS, which an AirPlay TV does not play. An original
+     with levelled sound goes in MPEG-TS alone, so there the Original row says what the server
+     answered to that, and is asked again where AirPlay changed it. */
+  var toldTs = null;
+  function rowsStale() {
+    return toldTs !== null && toldTs !== decodes().hevc_ts && playing !== 'original' && levelled() &&
+      (!originalWhy || originalWhy === 'browser_cannot_play');
   }
 
   function letTvGo() {
@@ -1780,8 +1826,8 @@
     if (!hls) return;
     if (local.webkitCurrentPlaybackTargetIsWireless) {
       holdForTv(hls);
-      /* A new stream, with the subtitle drawn here burned in for the TV. */
-      if (drawn && !away) restartStream(true);
+      /* A new stream the TV plays: the subtitle drawn here burned in, and HEVC not in MPEG-TS. */
+      if ((drawn || tvCannotPlay() || rowsStale()) && !away) restartStream(true);
       return;
     }
     /* Back from the TV: hls.js plays it here again, where the TV got to. Safari may still name
@@ -1789,6 +1835,11 @@
     if (fromTicket()) {
       letTvGo();
       if (!away && airplayUrl && local.currentSrc.slice(-airplayUrl.length) === airplayUrl) restartStream(true);
+      return;
+    }
+    if (rowsStale() && !away) {
+      letTvGo();
+      restartStream(true);
       return;
     }
     loadHere(hls);
@@ -2614,7 +2665,7 @@
     showSkip();
     offerNextAtCredits();
     var chapter = showChapter(pos);
-    els.seek.setAttribute('aria-valuetext', fmt(pos) + ' of ' + fmt(d) + (chapter ? ', ' + chapter.title : ''));
+    els.seek.setAttribute('aria-valuetext', fmt(pos) + ' of ' + fmt(d) + (chapter ? ', ' + chapterLabel(chapter) : ''));
 
     var end = 0;
     var b = video.buffered;
@@ -2665,13 +2716,27 @@
       addMark('player-band' + (px(m.start_s) < BAND_CUT_PX ? ' is-first' : '') + (px(d - m.end_s) < BAND_CUT_PX ? ' is-last' : ''),
         m.start_s, m.end_s);
     });
+    var edges = [];
+    markers.forEach(function (m) { edges.push(px(m.start_s), px(m.end_s)); });
     var last = 0;
+    var mask = '#000 0';
     chapters.forEach(function (c) {
-      var x = px(c.start_s);
+      var at = px(c.start_s);
+      var x = at;
+      var near = GAP_APART_PX;
+      edges.forEach(function (e) {
+        if (Math.abs(e - at) >= near) return;
+        near = Math.abs(e - at);
+        x = e;
+      });
       if (x - last < GAP_APART_PX || width - x < GAP_APART_PX) return;
       last = x;
-      addMark('player-gap', c.start_s);
+      mask += ', #000 ' + (x - 1).toFixed(1) + 'px, transparent ' + (x - 1).toFixed(1) + 'px ' + (x + 1).toFixed(1) + 'px, #000 ' + (x + 1).toFixed(1) + 'px';
     });
+    /* Cut out of each layer of the bar, so that what is behind shows through on both sides of the thumb. */
+    var track = els.marks.parentNode;
+    track.style.setProperty('--cuts', last ? 'linear-gradient(90deg, ' + mask + ')' : 'none');
+    track.style.setProperty('--seek-w', width + 'px');
   }
   window.addEventListener('resize', drawMarks);
   onVideo('durationchange', drawMarks);
@@ -2681,21 +2746,160 @@
     return list.filter(function (x) { return x.start_s <= t; }).pop();
   }
 
+  /* A chapter Plex named only by its number says where it stands among them. */
+  function chapterLabel(c) {
+    return /^Chapter \d+$/.test(c.title) ? c.title + ' of ' + chapters.length : c.title;
+  }
+
   function markerAt(t) {
     var m = startedBy(markers, t);
     return m && t < m.end_s - 1 ? m : null;
   }
 
+  /* Each chapter a row: its picture, or a tile with its number until one comes, its title and
+     where it starts. The rows' classes are their own, not the player's. */
   function buildChapters() {
     chapterShown = null;
     els.chapters.hidden = !chapters.length;
     els.chapterMenu.textContent = '';
+    Object.keys(thumbs || {}).forEach(function (n) { if (thumbs[n].url) URL.revokeObjectURL(thumbs[n].url); });
+    thumbs = {};
+    thumbQueue = [];
+    thumbsBusy = 0;
+    if (thumbsSeen) thumbsSeen.disconnect();
+    thumbsSeen = null;
+    addTitle(els.chapterMenu, 'Chapters');
     var list = addList(els.chapterMenu);
+    list.classList.add('chapter-list');
     chapters.forEach(function (c, i) {
-      var btn = menuRow(c.title, fmt(c.start_s));
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chapter-row';
+      btn.setAttribute('role', 'menuitemradio');
       btn.setAttribute('data-chapter', String(i));
+      var pic = document.createElement('span');
+      pic.className = 'chapter-thumb';
+      pic.setAttribute('data-n', String(i + 1));
+      var img = document.createElement('img');
+      img.alt = '';
+      img.decoding = 'async';
+      img.hidden = true;
+      img.addEventListener('load', function () { img.classList.add('is-loaded'); });
+      pic.appendChild(img);
+      btn.appendChild(pic);
+      var text = document.createElement('span');
+      text.className = 'chapter-text';
+      addSpan(text, 'chapter-title', c.title);
+      addSpan(text, 'chapter-time', fmt(c.start_s));
+      btn.appendChild(text);
       list.appendChild(btn);
     });
+  }
+
+  /* The menu opens on the chapter that plays, in the middle of the list where it can be; the rows
+     from the first in view rise one after another. Their pictures are asked for as they show. */
+  function openChapters() {
+    var list = els.chapterMenu.querySelector('.chapter-list');
+    var rowsOf = els.chapterMenu.querySelectorAll('[data-chapter]');
+    var at = rowsOf[chapters.indexOf(showChapter(position()))];
+    if (at && list.clientHeight) list.scrollTop = chapterScroll(list, rowsOf, at);
+    var first = -1;
+    rowsOf.forEach(function (row, i) {
+      if (first < 0 && row.offsetTop + row.offsetHeight > list.scrollTop) first = i;
+      row.style.setProperty('--i', String(first < 0 ? 0 : Math.min(8, i - first)));
+    });
+    if (thumbsSeen) return;
+    if (!window.IntersectionObserver) {
+      rowsOf.forEach(function (row) { wantThumb(+row.getAttribute('data-chapter')); });
+      return;
+    }
+    thumbsSeen = new window.IntersectionObserver(function (seen) {
+      seen.forEach(function (entry) {
+        if (!entry.isIntersecting) return;
+        thumbsSeen.unobserve(entry.target);
+        wantThumb(+entry.target.getAttribute('data-chapter'));
+      });
+    }, { root: list, rootMargin: '120px 0px' });
+    rowsOf.forEach(function (row) { thumbsSeen.observe(row); });
+  }
+
+  /* Near the middle of the list for the chapter that plays, clear of the fades at the list's ends,
+     with only the foot of the row above under the top one, never the first line of a row; else
+     on the top edge of a row. */
+  var CHAPTER_FADE_PX = 28;  /* .player-menu-list's fade at an end with more */
+  function chapterScroll(list, rowsOf, at) {
+    var middle = at.offsetTop - (list.clientHeight - at.offsetHeight) / 2;
+    var end = list.scrollHeight - list.clientHeight;
+    var near = function (ys) {
+      return ys.reduce(function (top, y) { return top === null || Math.abs(y - middle) < Math.abs(top - middle) ? y : top; }, null);
+    };
+    var tops = Array.prototype.map.call(rowsOf, function (row, i) { return i ? row.offsetTop : 0; });
+    var fadesATop = function (y) {
+      return y > 1 && tops.some(function (t) { return t > y - CHAPTER_FADE_PX && t < y + CHAPTER_FADE_PX; });
+    };
+    var clear = function (y) {
+      var from = y > 1 ? y + CHAPTER_FADE_PX : y;
+      var to = y + list.clientHeight - (y < end - 1 ? CHAPTER_FADE_PX : 0);
+      return at.offsetTop >= from && at.offsetTop + at.offsetHeight <= to && !fadesATop(y);
+    };
+    var tails = tops.map(function (t) { return Math.max(0, t - CHAPTER_FADE_PX); }).concat([Math.max(0, end)]);
+    var top = near(tails.filter(function (y) { return y <= end && clear(y); }));
+    if (top === null) {
+      top = near(tops.filter(function (y) { return y <= end && y <= at.offsetTop && y + list.clientHeight >= at.offsetTop + at.offsetHeight; }));
+    }
+    return top === null ? Math.max(0, middle) : top;
+  }
+
+  function wantThumb(n) {
+    if (thumbs[n]) return;
+    thumbs[n] = { tries: 0, own: !!chapters[n].has_thumb };
+    thumbQueue.push(n);
+    nextThumb();
+  }
+
+  /* The chapter's own picture; where it has none, the bar's frame of its start; else nothing. */
+  function thumbUrl(n) {
+    var base = '/api/watch/stream/' + encodeURIComponent(streamId) + '/';
+    if (thumbs[n].own) return base + 'chapter/' + n + '.jpg';
+    if (!previews) return null;
+    return base + 'preview/' + Math.min(previews.count - 1, Math.floor(chapters[n].start_s / previews.interval_s));
+  }
+
+  function nextThumb() {
+    while (thumbsBusy < THUMBS_AT_ONCE && thumbQueue.length) loadThumb(thumbQueue.shift());
+  }
+
+  function loadThumb(n) {
+    var url = streamId && thumbUrl(n);
+    if (!url) { thumbs[n] = { none: true }; return; }
+    var mine = thumbs;
+    thumbsBusy++;
+    fetch(url, { credentials: 'same-origin' })
+      .then(function (resp) {
+        if (mine !== thumbs) return;
+        if (resp.ok) return resp.blob().then(function (blob) { if (mine === thumbs) putThumb(n, URL.createObjectURL(blob)); });
+        if (resp.status === 429) throw new Error('busy');
+        // Not there: the frame of the bar, then the tile.
+        if (thumbs[n].own) { thumbs[n].own = false; thumbQueue.unshift(n); } else thumbs[n] = { none: true };
+      })
+      .catch(function () {
+        if (mine !== thumbs || ++thumbs[n].tries >= THUMB_TRIES) { if (mine === thumbs) thumbs[n] = { none: true }; return; }
+        setTimeout(function () { if (mine === thumbs) { thumbQueue.push(n); nextThumb(); } }, THUMB_RETRY_MS);
+      })
+      .then(function () {
+        if (mine !== thumbs) return;
+        thumbsBusy--;
+        nextThumb();
+      });
+  }
+
+  function putThumb(n, url) {
+    thumbs[n] = { url: url };
+    var row = els.chapterMenu.querySelector('[data-chapter="' + n + '"]');
+    var img = row && row.querySelector('img');
+    if (!img) return;
+    img.src = url;
+    img.hidden = false;
   }
 
   /* Name the chapter at `t` on its button and tick it in its menu. */
@@ -2703,8 +2907,8 @@
     var c = startedBy(chapters, t) || chapters[0];
     if (!c || c === chapterShown) return c;
     chapterShown = c;
-    els.chapterName.textContent = c.title;
-    setName(els.chapterBtn, 'Chapters: ' + c.title);
+    els.chapterName.textContent = chapterLabel(c);
+    setName(els.chapterBtn, 'Chapters: ' + chapterLabel(c));
     var at = String(chapters.indexOf(c));
     els.chapterMenu.querySelectorAll('[data-chapter]').forEach(function (btn) {
       btn.setAttribute('aria-checked', btn.getAttribute('data-chapter') === at ? 'true' : 'false');
@@ -2889,7 +3093,7 @@
     els.seekHover.hidden = !marked;
     var chapter = startedBy(chapters, t);
     var marker = markerAt(t);
-    els.bubbleTitle.textContent = chapter ? chapter.title : '';
+    els.bubbleTitle.textContent = chapter ? chapterLabel(chapter) : '';
     els.bubbleTitle.hidden = !chapter;
     els.bubbleTime.textContent = fmt(t) + (marker ? ' · ' + MARKER_NAMES[marker.kind] : '');
     wantFrame(t);
@@ -2906,7 +3110,7 @@
     var room = half - els.bubbleText.offsetWidth / 2;
     var ahead = Math.max(-room, Math.min(room, frac * rect.width - x));
     els.bubbleText.style.transform = 'translateX(' + Math.round(ahead) + 'px)';
-    els.seekHover.style.left = frac * 100 + '%';
+    els.seekHover.style.width = frac * 100 + '%';
   }
 
   function hideBubble() {
@@ -3133,6 +3337,14 @@
     if (refocus) opened.focus();
     leave(opened.parentNode.querySelector('.player-menu'));
   }
+  /* A menu that opens up from its control, near the left of a narrow window, would open past
+     it: it is moved in, as far as it must. */
+  function keepInside(menu) {
+    menu.style.marginRight = '';
+    if (!window.getComputedStyle || window.getComputedStyle(menu).position !== 'absolute') return;
+    var left = menu.getBoundingClientRect().left;
+    if (left < MENU_EDGE) menu.style.marginRight = (left - MENU_EDGE) + 'px';
+  }
   function openTrigger() { return root.querySelector('[data-menu-trigger][aria-expanded="true"]'); }
   function menuOpen() { return !!openTrigger() || !!(chooser && chooser.isOpen()); }
 
@@ -3143,7 +3355,7 @@
 
   /* Arrow keys, Home and End move between the items of the open menu. */
   function moveInMenu(key) {
-    var items = openTrigger().parentNode.querySelectorAll('.player-menu-item');
+    var items = openTrigger().parentNode.querySelectorAll('.player-menu-item, .chapter-row');
     var at = Array.prototype.indexOf.call(items, document.activeElement);
     var to;
     if (key === 'Home') to = 0;
@@ -3165,14 +3377,124 @@
     document.documentElement.classList.toggle('has-player-keep-open', !!trigger.closest('.player-keep'));
     var menu = trigger.parentNode.querySelector('.player-menu');
     show(menu);
+    keepInside(menu);
+    if (menu === els.chapterMenu) openChapters();
     focusMenu(menu);
     var list = menu.querySelector('.player-menu-list');
-    if (list) fadeEnds(list);
+    if (list) MM.tracks.fadeEnds(list);
     showControls();
   });
   document.addEventListener('click', function (e) {
     if (!e.target.closest || !e.target.closest('.player-menu-wrap')) closeMenus();
   });
+
+  /* A window that narrows, or a phone that turns, moves the open menu's edge: it is kept inside. */
+  function keepOpenInside() {
+    var opened = openTrigger();
+    if (opened) keepInside(opened.parentNode.querySelector('.player-menu'));
+    var boxes = chooser && chooser.isOpen() ? root.querySelectorAll('.player-av') : [];
+    if (boxes.length) keepInside(boxes[boxes.length - 1]);
+  }
+  window.addEventListener('resize', keepOpenInside);
+  window.addEventListener('orientationchange', keepOpenInside);
+
+  /* ---- toasts clear of what is open ------------------------------------ */
+
+  /* Each layout leaves room for a toast beside an open menu, the chooser and the shortcuts; a toast
+     whose words run to more lines than that room holds takes from the open box as much height as
+     it needs, measured, and the box scrolls. With too little left even so, the toasts wait for it
+     to close. A box gives back what it gave only once closed, so that it does not jump as toasts go. */
+  var TOAST_GAP_PX = 8;
+  var BOX_LEAST_PX = 120;
+  var BOX_WATCH = '.player-menu, .player-av, [data-keys]';
+  var TOAST_WATCH = '#ui-toast-host, .ui-toast, ' + BOX_WATCH;
+  var clearPending = false;
+  /* A box or a toast sliding in is measured where it is on its way, so again where it comes to
+     rest: when its slide ends, and after the longest slide, where none ran or its end was unheard. */
+  var SETTLED_MS = 400;
+  var toastsAndBoxes = [];
+
+  function openBoxes() {
+    return Array.prototype.filter.call(root.querySelectorAll(BOX_WATCH), function (b) {
+      return !b.hidden && !b.classList.contains('is-leaving') && b.getClientRects().length > 0;
+    });
+  }
+
+  function clearOfToasts(anew) {
+    clearPending = false;
+    var boxes = openBoxes();
+    root.querySelectorAll('[data-toast-room]').forEach(function (b) {
+      if (!anew && boxes.indexOf(b) >= 0) return;
+      b.style.maxHeight = '';
+      b.removeAttribute('data-toast-room');
+    });
+    var host = document.getElementById('ui-toast-host');
+    if (!host) return;
+    /* A held toast keeps its place, so it is measured as if shown. */
+    var toasts = Array.prototype.filter.call(host.children, function (t) {
+      return !t.classList.contains('is-leaving') && t.getClientRects().length > 0;
+    });
+    var seen = boxes.concat(toasts);
+    if (seen.some(function (n) { return toastsAndBoxes.indexOf(n) < 0; })) setTimeout(clearSoon, SETTLED_MS);
+    toastsAndBoxes = seen;
+    var shown = toasts.map(function (t) { return t.getBoundingClientRect(); });
+    /* Hidden, a toast's time stops: it is seen whole once the box closes. */
+    window.UIFeedback.hold(shown.length > 0 && roomForToasts(boxes, shown));
+  }
+
+  /* Each box shrinks clear of the toasts where it can; whether one is still under them. */
+  function roomForToasts(boxes, shown) {
+    var top = Math.min.apply(null, shown.map(function (r) { return r.top; }));
+    var bottom = Math.max.apply(null, shown.map(function (r) { return r.bottom; })) + TOAST_GAP_PX;
+    var left = Math.min.apply(null, shown.map(function (r) { return r.left; }));
+    var right = Math.max.apply(null, shown.map(function (r) { return r.right; }));
+    var over = function (r) {
+      return r.left < right && r.right > left && r.top < bottom && r.bottom > top ? bottom - r.top : 0;
+    };
+    return boxes.filter(function (b) {
+      /* A box held in the middle shrinks from both ends: a few steps take it clear. */
+      for (var step = 0; step < 6; step++) {
+        var r = b.getBoundingClientRect();
+        var by = over(r);
+        if (!by) return false;
+        if (r.height - by < BOX_LEAST_PX) break;
+        b.style.maxHeight = (r.height - by) + 'px';
+        b.setAttribute('data-toast-room', '');
+      }
+      return over(b.getBoundingClientRect()) > 0;
+    }).length > 0;
+  }
+
+  function clearSoon() {
+    if (clearPending) return;
+    clearPending = true;
+    window.requestAnimationFrame(function () { clearOfToasts(false); });
+  }
+
+  function settled(e) {
+    if (e.target.matches && e.target.matches(BOX_WATCH)) clearSoon();
+  }
+  root.addEventListener('animationend', settled);
+  root.addEventListener('transitionend', settled);
+
+  /* The page says what stands over the controls, as a class on html, for the toasts' places. */
+  function markOpenBoxes() {
+    var html = document.documentElement;
+    html.classList.toggle('player-menu-open', !!root.querySelector('.player-menu--up:not([hidden]), [data-keys]:not([hidden])'));
+    html.classList.toggle('player-av-open', !!root.querySelector('.player-av:not(.is-leaving)'));
+  }
+
+  if (window.MutationObserver) {
+    new window.MutationObserver(function (seen) {
+      markOpenBoxes();
+      if (seen.some(function (m) {
+        return m.target.closest(TOAST_WATCH) || Array.prototype.some.call(m.addedNodes, function (n) {
+          return n.nodeType === 1 && n.matches(TOAST_WATCH);
+        });
+      })) clearSoon();
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'class'] });
+  }
+  window.addEventListener('resize', function () { clearOfToasts(true); });
 
   /* ---- keep ----------------------------------------------------------- */
 
@@ -3481,6 +3803,17 @@
       if (e.target === els.seek || (tag === 'INPUT' && !focusByPointer) || noVolume()) return;
       e.preventDefault();
       stepVolume(e.key === 'ArrowUp' ? VOLUME_STEP : -VOLUME_STEP);
+    } else if (e.key === 'k' || e.key === 'K') {
+      e.preventDefault();
+      if (!e.repeat) togglePlay(false);
+    } else if (e.key === 'c' || e.key === 'C') {
+      var tracksBtn = chooser && [els.tracks, els.tracksTop].map(function (wrap) {
+        return wrap && wrap.querySelector('[data-av-btn]');
+      }).filter(function (b) { return b && b.getClientRects().length; })[0];
+      if (!tracksBtn) return;
+      e.preventDefault();
+      // As a press from the keys: the chooser takes the focus to the track that plays.
+      tracksBtn.click();
     } else if (e.key === 'm' || e.key === 'M') {
       if (noVolume()) return;
       e.preventDefault();
@@ -5177,7 +5510,17 @@
     opening: function () {
       closeMenus();
       showControls();
+      // Once the chooser is in the page, before it is drawn.
+      Promise.resolve().then(function () {
+        // The last: one closed a moment ago may still be on its way out.
+        var boxes = root.querySelectorAll('.player-av');
+        if (boxes.length) keepInside(boxes[boxes.length - 1]);
+      });
+      // On a phone the note would lie over the sheet's head: it comes back as the sheet goes.
+      if (pressNote) window.UIFeedback.dismiss(pressNote);
+      pressNote = null;
     },
+    closed: function () { sayPress(); },
     pick: pickTracks,
     loud: pickLoud,
   }) : null;
@@ -5231,9 +5574,15 @@
   /* What a start or a save says of the stream's sound. */
   function heardLoud(state) {
     if (typeof state !== 'string') return;
+    var was = levelled();
     loudHeard = state;
     sayLoud();
+    /* The Original row says whether its sound is converted. */
+    if (levelled() !== was && rows.length) buildQualityMenu();
   }
+
+  /* Whether the server levels the sound of what plays. */
+  function levelled() { return loudHeard === 'on'; }
 
   /* Said once while it stays so, once the server has said whether it can level at all: not where
      the switch already says it cannot. */

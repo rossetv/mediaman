@@ -43,10 +43,28 @@ def test_toasts_on_a_phone_leave_the_open_keep_menu_alone() -> None:
     assert int(re.search(r"\+ (\d+)px", host).group(1)) >= 44 + 8 + 44 + 4 + 3 * 44 + 12
 
 
+# The classes the script puts on html while a menu that opens up or the shortcuts, or the chooser, stand over the controls.
+_OPEN = ".player-menu-open, .player-av-open"
+
+
+def test_on_a_short_screen_toasts_stand_in_the_top_bar_while_a_menu_is_open() -> None:
+    css = _text("_player.css")
+    short = css[css.index("@media (max-height: 520px) {\n  html.has-player.player-menu-open") :]
+    row = _rule(
+        short,
+        "html.has-player.player-menu-open .ui-toast-host",
+    )
+    assert re.search(r"(?<![\w-])top:\s*max\(12px", row)
+    assert re.search(r"(?<![\w-])left:\s*auto", row)
+
+
 def test_the_notice_that_the_original_was_converted_stands_at_the_foot_not_under_the_title() -> (
     None
 ):
-    notice = _rule(_text("_player.css"), "html.has-player .ui-toast-host:has(.player-notice)")
+    notice = _rule(
+        _text("_player.css"),
+        f"html.has-player:not({_OPEN}) .ui-toast-host:has(.player-notice)",
+    )
     assert re.search(r"(?<![\w-])top:\s*auto", notice)
     assert re.search(r"(?<![\w-])bottom:\s*calc\(", notice)
     assert re.search(r"(?<![\w-])left:\s*50%", notice)
@@ -379,13 +397,20 @@ def test_a_language_view_s_middle_scrolls_and_its_answer_stays_at_the_foot() -> 
     assert style(".lp-acts--end", "_player.css")["flex"] == "none"
 
 
-def test_on_a_phone_a_track_row_with_one_line_is_shorter_than_one_with_two() -> None:
+def test_on_a_phone_a_track_row_is_one_height_with_one_line_or_two() -> None:
     css = _text("_player.css")
     phone = css[
         css.index(
             "@media (max-width: 699.98px)", css.index(".player-av-col > .player-menu-title") - 3000
         ) :
     ]
-    one = _rule(phone, ".player-av-row")
-    two = _rule(phone, ".player-av-row:has(> .player-av-text > .player-av-sub)")
-    assert "min-height: 48px" in one and "min-height: 56px" in two
+    assert "min-height: 56px" in _rule(phone, ".player-av-list > .player-av-row")
+    assert ".player-av-row:has(> .player-av-text > .player-av-sub)" not in css
+
+
+def test_the_script_sets_the_classes_the_toast_rules_wait_on() -> None:
+    js = (CSS_DIR.parent / "js" / "player.js").read_text(encoding="utf-8")
+    css = _text("_player.css")
+    for cls in ("player-menu-open", "player-av-open"):
+        assert f"classList.toggle('{cls}'" in js
+        assert f"html.has-player.{cls} .ui-toast" in css
