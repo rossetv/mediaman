@@ -35,6 +35,8 @@ _FETCH_SLOTS = threading.BoundedSemaphore(4)
 # Hovering several cards asks for more frames at once than there are slots; a short wait
 # outlasts the others' reads, and a hover that waits longer is no longer wanted.
 _SLOT_WAIT_S = 1.5
+# Each waiter holds a threadpool thread, so only a few may wait; the rest are told at once.
+_WAITERS = threading.BoundedSemaphore(8)
 
 
 @router.get("/api/watch/stream/{stream_id}/preview/{n}")
@@ -57,8 +59,16 @@ def stream_preview(
 
     def allow_fetch() -> bool:
         nonlocal has_slot
-        has_slot = _FETCH_SLOTS.acquire(timeout=_SLOT_WAIT_S)
-        return has_slot and _LIMITER.check(username)
+        if not _LIMITER.check(username):
+            return False
+        if _FETCH_SLOTS.acquire(blocking=False):
+            has_slot = True
+        elif _WAITERS.acquire(blocking=False):
+            try:
+                has_slot = _FETCH_SLOTS.acquire(timeout=_SLOT_WAIT_S)
+            finally:
+                _WAITERS.release()
+        return has_slot
 
     part_id, part_size = preview["part_id"], preview["part_size"]
     try:

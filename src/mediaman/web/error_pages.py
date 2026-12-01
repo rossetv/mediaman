@@ -72,7 +72,10 @@ async def _validation_error(request: Request, exc: Exception) -> Response:
     logger.info(
         "422 on %s: %s",
         path,
-        ", ".join(".".join(str(part) for part in error["loc"]) for error in errors),
+        ", ".join(
+            ".".join(str(part) for part in error["loc"]).encode("unicode_escape").decode()
+            for error in errors
+        ),
     )
     # Escaped to ASCII, since the names of the fields are the caller's own text.
     body = json.dumps({"detail": jsonable_encoder(errors)})

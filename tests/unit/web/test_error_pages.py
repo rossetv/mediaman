@@ -31,6 +31,10 @@ def client():
     def api_secret(word: str = Body(embed=True)):
         return {}
 
+    @app.post("/api/named")
+    def api_named(names: dict[str, int]):
+        return {}
+
     @app.post("/api/keep/{token}")
     def api_keep(token: str, word: str = Body(embed=True)):
         return {}
@@ -93,6 +97,17 @@ def test_a_refused_body_logs_the_route_and_field_but_not_the_value(client, caplo
     assert "/api/secret" in caplog.text
     assert "word" in caplog.text
     assert "hunter2" not in caplog.text
+
+
+def test_a_body_key_with_a_line_break_cannot_forge_a_log_line(client, caplog):
+    with caplog.at_level("INFO", logger="mediaman.web.error_pages"):
+        client.post("/api/named", json={"x\nFORGED 200 line\r": "no"})
+
+    text = "\n".join(r.getMessage() for r in caplog.records if r.name.endswith("error_pages"))
+    assert "422 on /api/named" in text
+    assert "FORGED" in text
+    assert "\n" not in text
+    assert "\r" not in text
 
 
 @pytest.mark.parametrize("token", ["LIVEKEEPTOKEN123", "x%0aFAKE 200 line"])

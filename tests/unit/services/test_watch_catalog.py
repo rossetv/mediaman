@@ -11,6 +11,7 @@ import pytest
 
 from mediaman.services import watch_catalog as catalog
 from mediaman.services.infra import SafeHTTPError, disk_cache
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.watch_catalog import _arr, _discover, _library
 from tests.helpers.factories import insert_media_item
 
@@ -502,6 +503,10 @@ class TestSimilar:
 class TestPostersOfAList:
     """A list item TMDB sends without a poster gets the one its details have, on first view."""
 
+    @pytest.fixture(autouse=True)
+    def _own_limit(self, monkeypatch):
+        monkeypatch.setattr(_discover, "_POSTER_LIMITER", RateLimiter(100, 60, key="actor"))
+
     @staticmethod
     def _client(items, details):
         return SimpleNamespace(
@@ -567,18 +572,57 @@ class TestPostersOfAList:
         finally:
             answer.set()
 
-    def test_no_lookup_is_made_when_tmdb_may_not_be_asked(self, cache):
+    def test_poster_lookups_neither_ask_nor_spend_the_callers_allowance(self, cache):
+        asked = []
+        spent = []
+
+        def details(media_type, tmdb_id):
+            asked.append(tmdb_id)
+            return {"id": tmdb_id, "title": "T", "poster_path": "/p.jpg"}
+
+        def allow():
+            spent.append(1)
+            return False
+
+        client = self._client([{"id": 8, "title": "T"}], details)
         cache.store["tmdb:similar:v2:movie:7"] = [{"media_type": "movie", "id": 8, "title": "T"}]
+        found = catalog.similar(client, "movie", 7, allow_fetch=allow)
+
+        assert [i["id"] for i in found] == [8]
+        assert asked == [8]
+        assert spent == []
+
+    def test_lookups_past_their_own_limit_are_left_without_a_poster(self, cache, monkeypatch):
+        monkeypatch.setattr(_discover, "_POSTER_LIMITER", RateLimiter(1, 60, key="actor"))
+        items = [{"id": n, "title": "T"} for n in (1, 2)]
         asked = []
 
         def details(media_type, tmdb_id):
             asked.append(tmdb_id)
-            return {}
+            return {"id": tmdb_id, "title": "T", "poster_path": "/p.jpg"}
 
-        found = catalog.similar(self._client([], details), "movie", 7, allow_fetch=lambda: False)
+        catalog.similar(self._client(items, details), "movie", 7)
 
-        assert [i["id"] for i in found] == [8]
-        assert asked == []
+        assert len(asked) == 1
+
+    def test_a_full_queue_skips_the_lookups_and_gives_its_places_back(self, cache, monkeypatch):
+        monkeypatch.setattr(_discover, "_POSTER_QUEUE", threading.BoundedSemaphore(1))
+        gate = threading.Event()
+        asked = []
+
+        def details(media_type, tmdb_id):
+            asked.append(tmdb_id)
+            gate.wait(5)
+            return {"id": tmdb_id, "title": "T", "poster_path": "/p.jpg"}
+
+        monkeypatch.setattr(_discover, "_POSTER_WAIT_S", 0.05)
+        items = [{"id": n, "title": "T"} for n in (1, 2, 3)]
+        try:
+            catalog.similar(self._client(items, details), "movie", 7)
+            assert asked == [1]
+        finally:
+            gate.set()
+        assert _discover._POSTER_QUEUE.acquire(timeout=2)
 
 
 class TestSearch:
