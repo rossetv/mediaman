@@ -663,11 +663,20 @@ def test_the_pane_s_views_are_clipped_to_it_so_a_step_never_draws_outside_its_gl
     assert style(".you__views", YOU)["overflow"] in ("hidden", "clip")
 
 
-def test_on_a_phone_the_glass_below_the_sheet_is_the_sheet_s_own_glass() -> None:
+def test_on_a_phone_what_is_below_the_sheet_is_drawn_as_the_sheet_is() -> None:
     below = style(".you__panel::after", YOU, PHONE)
-    sheet = style(".you__panel::before", YOU)
+    sheet = style(".you__panel::before", YOU, PHONE)
     assert below["background"] == sheet["background"]
-    assert below["backdrop-filter"] == sheet["backdrop-filter"] == "var(--g-filter)"
+    assert "backdrop-filter" not in below
+
+
+@pytest.mark.parametrize(("sheet", "selector"), [(YOU, ".you__panel::before"), (SPACE, ".space__panel")])
+def test_on_a_phone_a_sheet_over_the_page_is_solid_so_nothing_reads_through_it(
+    sheet: str, selector: str
+) -> None:
+    drawn = style(selector, sheet, PHONE)
+    assert drawn["background"] == "var(--g-opaque)"
+    assert drawn["backdrop-filter"] == drawn["-webkit-backdrop-filter"] == "none"
 
 
 def test_nothing_round_the_space_panel_fades_or_it_would_have_nothing_to_blur() -> None:
