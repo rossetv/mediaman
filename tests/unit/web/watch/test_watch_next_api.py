@@ -293,6 +293,97 @@ class TestFailed:
         assert len(body["items"]) == 24 and body["failed"] is False
 
 
+class TestPoster:
+    def test_a_title_without_a_poster_is_not_suggested_in_any_row(self, viewer, conn, tmdb):
+        _played(conn, 77)
+        _searched(conn, "quiet anime")
+        bare = {"id": 4242, "title": "Bare", "media_type": "movie", "poster_path": None}
+        tmdb["/trending/all/week"] = [bare, *_titles(1000, count=3)]
+        tmdb["/movie/77/recommendations"] = [{**bare, "id": 4243}, *_titles(70_000, count=3)]
+        tmdb["/movie/77/similar"] = []
+        tmdb["/search/multi"] = [{**bare, "id": 4244}, *_titles(80_000, count=3)]
+        insert_suggestion(conn, title="Shown", tmdb_id=90_001, batch_id="2099-01-02")
+        insert_user_pick(conn, "viewer", title="Own", tmdb_id=90_002, batch_id="2099-01-02")
+        insert_user_pick(conn, "viewer", title="Bare pick", tmdb_id=4245, batch_id="2099-01-01")
+        for n in range(10):
+            insert_user_pick(
+                conn, "viewer", title=f"Pick {n}", tmdb_id=91_000 + n, batch_id="2099-01-01",
+                poster_url="/q.jpg",
+            )  # fmt: skip
+
+        body = viewer.get(NEXT).json()
+
+        assert body["items"]
+        assert all(i["poster_url"] for i in body["items"])
+        assert not {f"tmdb-movie-{n}" for n in range(4242, 4246)} & set(_ids(body))
+        assert "ai" in _reasons(body)
+        assert {"ai", "watched", "search", "trending"} <= set(_reasons(body))
+
+    def test_a_row_still_fills_when_some_of_its_titles_have_no_poster(self, viewer, tmdb):
+        mixed = _titles(1000, count=30)
+        for title in mixed[::2]:
+            title["poster_path"] = None
+        tmdb["/trending/all/week"] = mixed
+
+        body = viewer.get(NEXT).json()
+
+        assert len(body["items"]) >= 15
+        assert all(i["poster_url"] for i in body["items"])
+
+    def test_a_search_hit_few_people_rated_is_skipped_and_a_well_rated_one_kept(
+        self, viewer, conn, tmdb, monkeypatch
+    ):
+        _played(conn, 77)
+        _searched(conn, "har")
+        hits = [
+            {**_titles(80_000, count=1)[0], "vote_count": 3},
+            {**_titles(81_000, count=1)[0], "vote_count": 200},
+        ]
+        monkeypatch.setattr(catalog, "search", lambda *_a, **_k: hits)
+        tmdb["/movie/77/recommendations"] = []
+
+        body = viewer.get(NEXT).json()
+
+        found = [i["tmdb_ref"] for i in body["items"] if i["reason"]["kind"] == "search"]
+        assert found == ["tmdb-movie-81000"]
+
+    def test_a_search_hit_out_in_the_last_year_is_kept_however_few_rated_it(
+        self, viewer, conn, tmdb
+    ):
+        _played(conn, 77)
+        _searched(conn, "har")
+        today = now_utc().date()
+        recent, old = str(today - timedelta(days=60)), str(today - timedelta(days=1100))
+        tmdb["/search/multi"] = [
+            {**_titles(80_000, count=1)[0], "vote_count": 2, "release_date": recent},
+            {**_titles(81_000, "tv", 1)[0], "vote_count": 0, "first_air_date": recent},
+            {**_titles(82_000, count=1)[0], "vote_count": 3, "release_date": old},
+            {**_titles(83_000, count=1)[0], "vote_count": 3, "release_date": ""},
+        ]
+        tmdb["/movie/77/recommendations"] = []
+        tmdb["/movie/77/similar"] = []
+
+        body = viewer.get(NEXT).json()
+
+        found = {i["tmdb_ref"] for i in body["items"] if i["reason"]["kind"] == "search"}
+        assert found == {"tmdb-movie-80000", "tmdb-tv-81000"}
+
+    def test_the_real_search_keeps_vote_counts_so_a_niche_hit_is_dropped(self, viewer, conn, tmdb):
+        _played(conn, 77)
+        _searched(conn, "har")
+        tmdb["/search/multi"] = [
+            {**_titles(80_000, count=1)[0], "vote_count": 3},
+            {**_titles(81_000, count=1)[0], "vote_count": 200},
+        ]
+        tmdb["/movie/77/recommendations"] = []
+        tmdb["/movie/77/similar"] = []
+
+        body = viewer.get(NEXT).json()
+
+        found = [i["tmdb_ref"] for i in body["items"] if i["reason"]["kind"] == "search"]
+        assert found == ["tmdb-movie-81000"]
+
+
 class TestFilter:
     def test_tv_gives_shows_alone_and_movie_films_alone(self, viewer, tmdb):
         tv = viewer.get(NEXT, params={"type": "tv"}).json()["items"]
@@ -318,6 +409,7 @@ class TestPersonal:
                 tmdb_id=91_000 + n,
                 batch_id="2099-01-01",
                 reason="Yes.",
+                poster_url="/p.jpg",
             )
 
         body = viewer.get(NEXT).json()
