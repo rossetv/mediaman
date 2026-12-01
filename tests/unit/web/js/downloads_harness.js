@@ -28,6 +28,7 @@ class El {
     };
   }
   setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'id') this.id = String(v); }
+  toggleAttribute(k, on) { if (on) this.attrs[k] = ''; else delete this.attrs[k]; return on; }
   getAttribute(k) {
     if (k === 'id') return this.id || null;
     if (k.startsWith('data-') && !(k in this.attrs)) {
@@ -144,8 +145,8 @@ function abandonRig(named) {
   h.ctx.CustomEvent = class { constructor(t) { this.type = t; } };
   h.doc.dispatchEvent = (e) => { if (e.type === 'mediaman:downloads:refresh') rig.refreshes += 1; };
   h.load('dl-abandon.js');
-  rig.openItem = (dlId, kind, stuck, title, arrId, poster) => {
-    const t = mk(); t.dataset = { dlId, kind, title: title || 'T' + dlId, arrId, stuckSeasons: JSON.stringify(stuck || []), poster };
+  rig.openItem = (dlId, kind, stuck, title, arrId, poster, hue) => {
+    const t = mk(); t.dataset = { dlId, kind, title: title || 'T' + dlId, arrId, stuckSeasons: JSON.stringify(stuck || []), poster, hue };
     h.ctx.MM.dlAbandon.open(t);
   };
   rig.dismiss = () => dismissFn();
@@ -179,6 +180,18 @@ scenarios.abandonPoster = async function () {
     return img ? img.getAttribute('src') : null;
   };
   return Object.fromEntries(['/p/1.jpg', '//host/x.jpg', '/\\host/x.jpg', 'https://host/x.jpg', '/a b.jpg'].map((p) => [p, shown(p)]));
+};
+
+// with no poster the dialog draws the tinted stand-in of the title's kind, as the panel's row does
+scenarios.abandonStandIn = async function () {
+  const r = abandonRig(true);
+  const pic = r.who.querySelector('.abandon-who__pic');
+  const has = (k) => k in pic.attrs;
+  const box = () => ({ noart: has('data-noart'), tv: has('data-tv'), tint: pic.getAttribute('data-tint') });
+  r.openItem('s1', 'series', [], 'Show', 1, '', '3');
+  const show = box();
+  r.openItem('m1', 'movie', [], 'Film', 1, '/p/1.jpg');
+  return { show, film: box() };
 };
 
 // the season picker is shown for a multi-season show only

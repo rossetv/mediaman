@@ -76,6 +76,10 @@
       var pic = who.querySelector('.abandon-who__pic');
       var poster = /^\/(?![\/\\])\S*$/.test(trigger.dataset.poster || '') ? trigger.dataset.poster : ''; // only mediaman's own
       pic.replaceChildren();
+      // With no picture, or one that fails (broken-poster.js), the tinted stand-in of its kind (_watch.css).
+      pic.setAttribute('data-tint', trigger.dataset.hue || '0');
+      pic.toggleAttribute('data-tv', kind === 'series');
+      pic.toggleAttribute('data-noart', !poster);
       if (poster) {
         var img = document.createElement('img');
         img.setAttribute('alt', '');

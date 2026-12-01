@@ -35,7 +35,8 @@ function page({ answers = {}, strip = null, abandon = false } = {}) {
     dom: { icon: () => doc.createElement('svg') },
     downloading: { importing, last: () => strip },
     api: {
-      get: (url) => { asked.push(url); return url in answers ? Promise.resolve(answers[url]) : new Promise(() => {}); },
+      // An answer may be worked out at the time it is asked for, or held back as a promise.
+      get: (url) => { asked.push(url); return url in answers ? Promise.resolve(typeof answers[url] === 'function' ? answers[url]() : answers[url]) : new Promise(() => {}); },
       post: (url, body) => { posted.push([url, body]); return Promise.resolve({ ok: true }); },
       messageOf: (e, f) => f,
     },
@@ -88,6 +89,7 @@ const PAGE = {
   outage: '',
   rate: 19293798,
 };
+const pending = (answer) => ({ ...answer, queue: answer.queue.map((i) => (i.id === '4' ? { ...i, retry_pending: true } : i)) });
 const COMING = { items: [
   { title: 'Brightwater', kind: 'tv', date: '2026-12-01T21:00:00Z', season: 1, episode: 7, href: '/#title=tmdb-tv-8', poster_url: '', mine: false, asked_by: ['maya'] },
   { title: 'Orchard Road', kind: 'movie', date: '2026-12-04', season: null, episode: null, href: '/#title=tmdb-movie-9', poster_url: '', mine: true, asked_by: [] },
@@ -146,7 +148,12 @@ const scenarios = {
     return { before, after: posters(), abandon: p.list.querySelector('[data-act="abandon"]').getAttribute('data-poster') };
   },
   async tryAgain() {
-    const p = page({ answers: { '/api/downloads': PAGE, '/api/downloads/coming-up': { items: [] } }, abandon: true });
+    // Once the press is taken, the server says a search is coming.
+    let tried = false;
+    const answers = { '/api/downloads': () => (tried ? pending(PAGE) : PAGE), '/api/downloads/coming-up': { items: [] } };
+    const p = page({ answers, abandon: true });
+    const post = p.win.MM.api.post;
+    p.win.MM.api.post = (url, body) => { tried = true; return post(url, body); };
     p.open(true);
     await settle();
     const again = () => p.list.querySelector('[data-act="again"]');
@@ -158,7 +165,45 @@ const scenarios = {
     click(p.doc, again());
     await settle();
     const row = p.groups().find((g) => g.head.startsWith('Needs attention')).rows[0];
-    return { asked, posted: p.posted, toasts: p.toasts, row };
+    const focused = p.doc.activeElement.getAttribute('class');
+    return { asked, posted: p.posted, toasts: p.toasts, row, focused };
+  },
+  // After a reload, what the server says of a search to come.
+  async retryPending() {
+    const out = {};
+    for (const admin of [true, false]) {
+      const theirs = pending(PAGE);
+      const mine = { ...theirs, queue: theirs.queue.map((i) => (i.id === '4' ? { ...i, mine: true } : i)) };
+      const p = page({ answers: { '/api/downloads': admin ? theirs : mine, '/api/downloads/coming-up': { items: [] } } });
+      p.open(admin);
+      await settle();
+      out[admin ? 'admin' : 'viewer'] = p.groups().find((g) => g.head.startsWith('Needs attention')).rows[0];
+    }
+    return out;
+  },
+  // The page's own mark outlasts an answer asked for before the press, but not the next one.
+  async tryAgainNotTaken() {
+    let held = null;
+    const answers = { '/api/downloads': () => (held ? held.promise : PAGE), '/api/downloads/coming-up': { items: [] } };
+    const p = page({ answers });
+    p.open(true);
+    await settle();
+    const stuck = () => p.groups().find((g) => g.head.startsWith('Needs attention')).rows[0];
+    let resolve;
+    held = { promise: new Promise((r) => { resolve = r; }) };
+    p.tick();
+    const again = () => p.list.querySelector('[data-act="again"]');
+    click(p.doc, again());
+    click(p.doc, again());
+    await settle();
+    const marked = stuck();
+    held = null;
+    resolve(PAGE);
+    await settle();
+    const olderAnswer = stuck();
+    p.tick();
+    await settle();
+    return { marked, olderAnswer, nextAnswer: stuck() };
   },
   // A Try again that is asked about is let go by Escape, without closing the panel, or by a press elsewhere.
   async tryAgainLetGo() {

@@ -25,7 +25,7 @@
   var drawn = '';
   var opening = 0; // which opening an answer belongs to
   var armed = ''; // the download whose Try again asks to be pressed again
-  var again = {}; // id -> true: tried again, until it no longer needs attention
+  var again = {}; // id -> true: tried again here, until the server's next answer says so itself
 
   function el(tag, cls, text) {
     var node = document.createElement(tag);
@@ -100,7 +100,7 @@
   /* The download as a row: [group, the line under its name, a second line, its share or "", whether it is looked for]. */
   function sayOf(item) {
     var state = item.state;
-    if (state === 'needs_attention' && again[item.id]) return ['attention', 'Searching again soon', admin ? item.attention || '' : '', '', true];
+    if (state === 'needs_attention' && searchingSoon(item)) return ['attention', 'Searching again soon', admin ? item.attention || '' : '', '', true];
     if (state === 'needs_attention') {
       if (admin) return ['attention', item.attention || 'Needs attention', item.fixing || item.attention_hint || item.stopped || ''];
       return ['attention', item.fixing || ADMIN_FIX, ''];
@@ -120,7 +120,8 @@
     return null;
   }
 
-  function canTryAgain(item) { return admin && item.state === 'needs_attention' && !!item.stopped && !!item.id && !again[item.id]; }
+  function searchingSoon(item) { return item.retry_pending === true || !!again[item.id]; }
+  function canTryAgain(item) { return admin && item.state === 'needs_attention' && !!item.stopped && !!item.id && !searchingSoon(item); }
   // Abandon stops a search, so it is offered only on what is searched for.
   function canAbandon(item) {
     return admin && !!item.abandon_visible && !!item.id && !!(window.MM && window.MM.dlAbandon) && (item.state === 'searching' || item.state === 'stuck');
@@ -208,6 +209,7 @@
       stop.setAttribute('data-title', item.title || '');
       stop.setAttribute('data-stuck-seasons', JSON.stringify(item.stuck_seasons || []));
       stop.setAttribute('data-poster', safe(smallOf(item)));
+      stop.setAttribute('data-hue', String(hue(item.title || '')));
       stop.setAttribute('data-fact', String(item.search_hint || ''));
       stop.addEventListener('click', function () { window.MM.dlAbandon.open(stop); });
     }
@@ -373,19 +375,22 @@
     if (focusKey) {
       var link = Array.prototype.filter.call(list.querySelectorAll('[data-dl-key]'), function (n) { return n.getAttribute('data-dl-key') === focusKey; })[0];
       var act = link && focusAct ? link.closest('.dl-pop__row').querySelector('[data-act="' + focusAct + '"]') : null;
-      (act || link || list.closest('.dl-pop__panel') || list).focus({ preventScroll: true });
+      // A control that went with the redraw, as a confirmed Try again does, hands the focus to the
+      // panel: on its row's link, Safari would draw the whole row as focused.
+      (act || (focusAct ? null : link) || list.closest('.dl-pop__panel') || list).focus({ preventScroll: true });
     }
   }
 
   function ask() {
     if (!list || asking === opening) return;
     var mine = asking = opening;
+    // Marked before this asking, the server's answer has heard of the Try again and speaks for it.
+    var heard = Object.keys(again);
     window.MM.api.get('/api/downloads').then(function (answer) {
       if (mine !== opening) return;
       page = answer;
       failed = false;
-      var stuck = itemsOf(answer || {}).filter(function (i) { return i.state === 'needs_attention'; }).map(function (i) { return String(i.id); });
-      Object.keys(again).forEach(function (id) { if (stuck.indexOf(id) < 0) delete again[id]; });
+      heard.forEach(function (id) { delete again[id]; });
     }, function () {
       if (mine === opening) failed = true;
     }).then(function () {
