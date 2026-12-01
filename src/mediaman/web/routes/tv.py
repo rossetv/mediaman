@@ -103,7 +103,17 @@ router = APIRouter(route_class=_StreamRoute)
 images = APIRouter()
 
 _CODE_RE = re.compile(r"[0-9]{6}")
-_POLL_MS = {"pairing": 2000, "idle": 3000, "playing": 1000, "searching": 1000, "phone": 1000}
+_POLL_MS = {
+    "pairing": 2000,
+    "idle": 3000,
+    "playing": 1000,
+    "watching": 3000,
+    "searching": 1000,
+    "phone": 1000,
+}
+# A play in one of these goes on by itself: what changes it comes from a phone with the remote or
+# Play on open, which is near, and the TV then polls each second.
+_STEADY = frozenset(("playing", "paused"))
 
 # What follows may take Plex long to say: apart from the server's worker threads, and from a
 # start's answer.
@@ -553,9 +563,11 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
         play["loud_available"] = plex_stream.loud_available()
     searching, typed = players.search(key)
     waits = "playing" if play is not None else "searching" if searching else "idle"
-    if waits == "idle" and players.phone_near(key):
+    if waits in ("idle", "playing") and players.phone_near(key):
         # A phone with the remote or Play on open may send a command at any moment.
         waits = "phone"
+    elif waits == "playing" and play is not None and play["state"] in _STEADY and not commands:
+        waits = "watching"
     kept = body.held
     answer: dict[str, Any] = {}
     me = {
