@@ -181,6 +181,42 @@ def test_one_change_at_a_time_and_the_toggle_says_when_it_is_in() -> None:
     }
 
 
+def test_a_title_pages_mark_and_what_it_covers_fill_on_press_and_go_back_when_it_fails() -> None:
+    out = _run("pressFills")
+    # Title, season, its two episodes, another season's episode.
+    assert out["seasonPressed"] == ["false", "true", "true", "true", "false"]
+    assert out["seasonFailed"] == {
+        "look": ["false"] * 5,
+        "toast": ["Couldn’t mark season/31. Try again."],
+    }
+    assert out["showPressed"] == ["true"] * 5
+    assert out["showIn"] == ["true"] * 5
+
+
+def test_a_press_leaves_no_stagger_delay_on_the_marks_it_filled() -> None:
+    assert _run("pressLeavesNoDelay") == [""] * 4
+
+
+def test_the_rows_and_season_pills_a_pressed_mark_covers_change_with_it_and_go_back_when_it_fails() -> (
+    None
+):
+    out = _run("pressFillsBeside")
+    before = {
+        "rows": [[False, "Ep 311"], [False, "Ep 312"]],
+        "pills": [[False, None], [True, "Season 2, watched"], [False, None]],
+    }
+    assert out["seasonPressed"] == {
+        "rows": [[True, "Ep 311, watched"], [True, "Ep 312, watched"]],
+        "pills": [[True, "Season 1, watched"], [True, "Season 2, watched"], [False, None]],
+    }
+    assert out["seasonFailed"] == before
+    assert out["showPressed"] == {
+        "rows": [[True, "Ep 311, watched"], [True, "Ep 312, watched"]],
+        "pills": [[True, f"Season {n}, watched"] for n in (1, 2, 3)],
+    }
+    assert out["showFailed"] == before
+
+
 def test_marking_a_show_marks_its_own_season_cards_and_undo_takes_both_back() -> None:
     out = _run("markShow")
     assert [look[:3] for look in out["marked"]] == [

@@ -1161,6 +1161,37 @@ class TestShowTitle:
         ]
         assert (body["watched"], body["mark_key"]) == (False, "500")
 
+    @staticmethod
+    def _open_on_season_2(plex, conn, counts: dict[str, int]) -> None:
+        """The title opens on season 2, so season 1's episodes are not read; Plex counts each
+        season's episodes as *counts* says."""
+        show = plex.shows["500"]
+        plex.shows["500"] = replace(
+            show, seasons=[replace(s, episode_count=counts[s.rating_key]) for s in show.seasons]
+        )
+        _play(conn, "aoife", "521", position=1200, duration=3000, item="502", show="500")
+
+    def test_a_season_not_read_nor_counted_by_a_scan_is_watched_once_its_episodes_are(
+        self, title, conn, plex
+    ):
+        self._open_on_season_2(plex, conn, {"501": 2, "502": 2})
+        _mark(conn, "511", "512")
+
+        seasons = title("/api/watch/title/show-500").json()["seasons"]
+
+        assert [(s["key"], s["watched"]) for s in seasons] == [("501", True), ("502", False)]
+
+    def test_a_season_not_read_with_an_episode_new_since_the_scan_is_not_watched(
+        self, title, conn, plex
+    ):
+        self._open_on_season_2(plex, conn, {"501": 3, "502": 2})
+        _mark(conn, "511", "512")
+        _count_episodes(conn, s501=2)
+
+        seasons = title("/api/watch/title/show-500").json()["seasons"]
+
+        assert [(s["key"], s["watched"]) for s in seasons] == [("501", False), ("502", False)]
+
     def test_a_replay_of_a_seen_episode_keeps_its_mark(self, title, conn):
         for key, replayed in (("511", 10), ("512", 900)):
             _play(conn, "aoife", key, position=3000, duration=3000, item="501", show="500")

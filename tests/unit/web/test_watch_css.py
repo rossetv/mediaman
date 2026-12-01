@@ -29,10 +29,11 @@ def _of(selector: str, media: str | None = None, sheet: Path = SHEET) -> str:
     )
 
 
-def test_forced_colours_paint_a_watched_toggle_s_ring_and_not_all_it_takes_to_press() -> None:
-    assert "background: Highlight" in _of('.watch-mark[aria-pressed="true"]::before', FORCED)
-    assert "background" not in _of('.watch-mark[aria-pressed="true"]', FORCED)
-    assert "background: Highlight" in _of('.watch-mark-btn[aria-pressed="true"]', FORCED)
+def test_forced_colours_paint_a_watched_mark_s_ring_and_not_all_it_takes_to_press() -> None:
+    assert "background: Highlight" in _of('.mk-ep[aria-pressed="true"] .mk-ep__ring', FORCED)
+    assert "background" not in _of('.mk-ep[aria-pressed="true"]', FORCED)
+    assert "background: Highlight" in _of('.mk-title[aria-pressed="true"]', FORCED)
+    assert "color: Highlight" in _of('.mk-season[aria-pressed="true"] .mk-check', FORCED)
 
 
 def _background(selector: str) -> str:
@@ -57,9 +58,6 @@ def test_a_leaving_badge_is_dark_and_turns_red_only_when_it_leaves_now() -> None
     [
         ".watch-badge--watched",
         ".watch-badge--unwatched",
-        ".watch-pill__mark",
-        '.watch-mark[aria-pressed="true"]',
-        ".watch-mark-btn__on",
     ],
 )
 def test_the_eye_of_what_is_watched_is_another_one(seen: str) -> None:
@@ -71,17 +69,14 @@ def test_the_eye_of_what_is_watched_is_another_one(seen: str) -> None:
     assert eye and 'class="eye-open"' in eye[0] and 'class="eye-seen" display="none"' in eye[0]
 
 
-def test_a_watched_toggle_is_pressed_in_the_tone_of_the_page_s_other_toggles() -> None:
-    ring, button = (
-        _of('.watch-mark[aria-pressed="true"]::before'),
-        _of('.watch-mark-btn[aria-pressed="true"]'),
-    )
-    for paint in ("background", "border-color"):
-        drawn = [re.search(rf"(?<![-\w]){paint}: ([^;]+);", rule) for rule in (ring, button)]
-        assert all(drawn) and drawn[0][1] == drawn[1][1], paint
-    # White words, as on the button: a light grey chip with dark words glared down the column.
-    assert "color: var(--t1)" in _of('.watch-mark[aria-pressed="true"]')
-    assert "background" not in _of(".watch-mark::before").replace("background-color", "")
+def test_a_mark_s_check_is_drawn_only_once_watched_and_its_tip_says_what_a_press_does() -> None:
+    assert "stroke-dashoffset: 16" in _of(".mk-check")
+    assert "stroke-dashoffset: 0" in _of('.mk[aria-pressed="true"] .mk-check')
+    # The tip's words for the state the mark is not in are not shown.
+    assert "display: none" in _of('.mk[aria-pressed="true"] .mk-tip__off')
+    assert "display: none" in _of('.mk:not([aria-pressed="true"]) .mk-tip__on')
+    # Just pressed, the tip gives way to the toast.
+    assert "opacity: 0" in _of(".mk.is-said .mk-tip")
 
 
 FORCED_CHOICES = [
