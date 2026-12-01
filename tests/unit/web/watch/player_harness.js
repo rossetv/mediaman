@@ -570,6 +570,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
         return t;
       },
       dismiss(t) { t.gone = true; },
+      hold(on) { const host = doc.getElementById('ui-toast-host'); if (host) host.style.visibility = on ? 'hidden' : ''; },
       confirm(o) { confirms.push(o); if (held.onConfirm) held.onConfirm(); return Promise.resolve(held.confirmAnswer !== false); },
     },
     localStorage: storeOf(storage),
@@ -4782,6 +4783,41 @@ const scenarios = {
     return out;
   },
 
+  /* A toast already showing, then a box that slides up to rest under it: measured on its way,
+     then where it came to rest, heard or not. */
+  async toast_then_sliding_box(p) {
+    p.replies[0] = answer('1080p-8000');
+    await streamPlays(p, 30);
+    const host = doc.createElement('div');
+    host.id = 'ui-toast-host';
+    const toast = doc.createElement('div');
+    toast.className = 'ui-toast';
+    host.appendChild(toast);
+    doc.body.appendChild(host);
+    toast.getBoundingClientRect = () => ({ left: 12, right: 378, top: 6, bottom: 73, width: 366, height: 67 });
+    const menu = p.q('[data-quality-menu]');
+    const resize = () => (p.win.listeners.resize || []).forEach((fn) => fn());
+    const slide = (heard) => {
+      let y = 900;
+      menu.getBoundingClientRect = function () {
+        const h = Math.min(760, parseFloat(this.style.maxHeight) || 760);
+        return { left: 40, right: 380, top: y + 790 - h, bottom: y + 790, width: 340, height: h };
+      };
+      press(p.q('[data-quality-btn]'));
+      resize();
+      const sliding = menu.style.maxHeight || '';
+      y = 0;
+      if (heard) fire(menu, 'animationend', { bubbles: true });
+      p.tick(heard ? 20 : 500);
+      const out = [sliding, menu.style.maxHeight];
+      key('Escape');
+      resize();
+      p.tick(500);
+      return out;
+    };
+    return { heard: slide(true), unheard: slide(false) };
+  },
+
   /* A menu that would open past the left of the window is moved in, and back where it fits. */
   async menu_inside(p) {
     p.replies[0] = answer('1080p-8000', Object.assign({ chapters: CHAPTERS, markers: [] }, TRACKS));
@@ -7271,6 +7307,24 @@ const scenarios = {
      Safari says so again while it still names the old stream's address, and then hands the new
      one to the TV, which loads it from the start. */
   /* An original of HEVC sent as it is, in MPEG-TS or in MP4, plays here when an AirPlay TV is chosen. */
+  /* A converted copy with levelled sound plays and Original is offered; an AirPlay TV is chosen, then let go. What each start told
+     of HEVC in MPEG-TS, and what the Original row says while the TV plays and once it is back. */
+  async away_airplay_original_row(p) {
+    p.replies[0] = answer('1080p-8000', { airplay: '/api/cast/A1/index.m3u8', loud: 'on' });
+    p.replies.push(answer('1080p-8000', { airplay: '/api/cast/A2/index.m3u8', loud: 'on', original_why: 'browser_cannot_play' }));
+    p.replies.push(answer('1080p-8000', { airplay: '/api/cast/A3/index.m3u8', loud: 'on' }));
+    await streamPlays(p, 30);
+    const why = () => p.q('[data-quality="original"]').querySelectorAll('.player-menu-why').map((n) => n.textContent);
+    const out = { before: why() };
+    p.elsewhere.ownOnTv(true, p.video);
+    await settle();
+    out.onTv = why();
+    p.elsewhere.ownOnTv(false, p.video);
+    await settle();
+    out.back = why();
+    out.told = startCalls(p).map((c) => c.body.decodes.hevc_ts);
+    return out;
+  },
   async away_airplay_copied_ts(p) { return airplayCopied(p, 'hevc-10'); },
   async away_airplay_copied_mp4(p) { return airplayCopied(p, 'hevc-10-mp4'); },
 

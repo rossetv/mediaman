@@ -228,6 +228,16 @@ def test_an_airplay_tv_chosen_over_hevc_in_mpeg_ts_is_given_a_stream_it_plays(
     assert run(markup, scenario, saved=ELSEWHERE, plays="mms") == starts
 
 
+def test_the_original_row_is_asked_again_when_an_airplay_tv_is_chosen_and_let_go(markup):
+    out = run(markup, "away_airplay_original_row", saved=ELSEWHERE, plays="mms")
+    assert out == {
+        "before": [],
+        "onTv": ["This browser can’t show its picture"],
+        "back": [],
+        "told": [True, False, True],
+    }
+
+
 @pytest.mark.parametrize(("how", "kept"), [("mediaError", True), ("networkError", False)])
 def test_an_original_whose_picture_fails_is_kept_as_one_this_browser_does_not_decode(
     markup, how, kept
@@ -1051,6 +1061,12 @@ def test_an_open_menu_gives_a_toast_the_room_it_measures_and_else_the_toast_wait
     assert (out["room"], out["shown"]) == ("709px", "")
     # Too little would be left of the menu: the toast is hidden until it closes.
     assert out["tall"] == ["", "hidden"]
+
+
+def test_a_box_that_slides_in_under_a_toast_is_measured_again_where_it_comes_to_rest(markup):
+    # Off the screen while it slides, it is clear; at rest its top at 30 px is under the toast.
+    out = run(markup, "toast_then_sliding_box")
+    assert out == {"heard": ["", "709px"], "unheard": ["", "709px"]}
 
 
 def test_a_menu_that_would_open_past_the_left_of_the_window_is_moved_in(markup):
