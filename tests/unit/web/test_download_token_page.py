@@ -187,6 +187,7 @@ class TestDownloadPagePost:
 
         mock_sonarr = MagicMock()
         mock_sonarr.lookup_by_tmdb_id.return_value = [{"tvdbId": 12345, "tmdbId": 99}]
+        mock_sonarr.get_series_by_tvdb.return_value = None
         mock_sonarr.add_series.return_value = None
 
         with patch(
@@ -358,6 +359,7 @@ class TestTwoPhaseConsumption:
         # Should be retryable
         mock_sonarr2 = MagicMock()
         mock_sonarr2.lookup_by_tmdb_id.return_value = [{"tvdbId": 777, "tmdbId": 99}]
+        mock_sonarr2.get_series_by_tvdb.return_value = None
         mock_sonarr2.add_series.return_value = None
 
         with patch(

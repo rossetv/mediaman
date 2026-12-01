@@ -73,6 +73,7 @@ def test_recommended_tv_writes_audit_row_naming_the_requester(conn):
     client = _make_rec_app(conn)
     sonarr = MagicMock()
     sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
+    sonarr.get_series_by_tvdb.return_value = None
     with patch(f"{_REC}.build_sonarr_from_db", return_value=sonarr):
         assert client.post(f"/api/recommended/{sid}/download").status_code == 200
     (row,) = _audit(conn)

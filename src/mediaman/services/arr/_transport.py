@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping
+from time import sleep
 from typing import Any
 
 import requests
@@ -35,6 +36,16 @@ _QUICK_TIMEOUT_SECONDS: tuple[float, float] = (2.0, 5.0)
 #: upper bound the 30 s read-timeout docstring refers to) while still rejecting
 #: pathologically large responses that could pin worker memory.
 _ARR_MAX_RESPONSE_BYTES = 64 * 1024 * 1024
+
+
+_RETRY_PAUSE_SECONDS = 0.5
+
+
+def _may_succeed_again(exc: Exception) -> bool:
+    """Whether a failed call is worth repeating: a transport failure or a 5xx answer."""
+    if isinstance(exc, SafeHTTPError):
+        return exc.status_code == 0 or exc.status_code >= 500
+    return True
 
 
 class ArrError(Exception):
@@ -251,12 +262,6 @@ class _TransportMixin:
         finally:
             _library_hold.forget(self._url)
 
-    # rationale: the retry loop carries the ``last_observed`` /
-    # ``attempt`` state through every branch (already-unmonitored, success,
-    # transient failure, final failure). Extracting a per-attempt helper
-    # would thread three out-parameters through every call and the
-    # exception-vs-return distinction the loop relies on cannot be expressed
-    # as a sentinel return without making the orchestrator harder to read.
     def _unmonitor_with_retry(
         self,
         *,
@@ -268,34 +273,29 @@ class _TransportMixin:
         log_id: str,
         max_retries: int = 3,
     ) -> None:
-        """Read-modify-write to set ``monitored=False``, retrying on transport failures.
+        """Read-modify-write to set ``monitored=False``, retrying a failed PUT.
 
-        Both ``unmonitor_season`` and
-        ``unmonitor_movie`` use this
-        helper.
+        Used by ``unmonitor_season``, ``remonitor_season`` and ``unmonitor_movie``.
 
         Each attempt re-reads the entity, applies ``apply_unmonitor``, and
-        PUTs the full payload. The retry loop covers *transport* failures
-        only: a failed PUT (network/HTTP error) yields to a fresh re-read on
-        the next pass. It does NOT detect or recover from write-write races —
-        Sonarr/Radarr expose no ETag/version, so a PUT that a sibling later
-        clobbers is indistinguishable from success and the loop returns after
-        the first successful PUT without re-reading to confirm. Under the
-        single-worker model genuine concurrent re-monitors are rare,
-        so transport-retry is the only guarantee offered. Raises
-        ``ArrError`` when ``max_retries`` consecutive PUTs all fail at the
-        transport layer.
+        PUTs the full payload. Only a PUT that may succeed on another try is
+        retried (a transport failure or a 5xx answer), after a short pause that
+        grows with each attempt; a 4xx answer is the reply and is raised at
+        once. The loop does NOT detect write-write races: Sonarr/Radarr expose
+        no ETag/version, so a PUT that a sibling later clobbers is
+        indistinguishable from success and the loop returns after the first
+        successful PUT without re-reading to confirm. The last failure is
+        re-raised as it came, once ``max_retries`` PUTs have failed.
         """
-        last_observed: bool | None = None
-        for attempt in range(max_retries):
+        if max_retries < 1:
+            raise ValueError("max_retries must be at least 1")
+        retried = False
+        for attempt in range(1, max_retries + 1):
             entity = fetch_entity()
             if is_already_unmonitored(entity):
-                # Already unmonitored — desired state achieved either on the
-                # first attempt (nothing to do) or on a retry after a prior
-                # transport-level PUT failure, where the re-read now shows the
-                # item unmonitored (our earlier PUT may in fact have landed
-                # despite the failed response, or another writer set it).
-                if last_observed is True:
+                # Desired state achieved: nothing to do, or a prior PUT that
+                # looked failed did land, or another writer set it.
+                if retried:
                     logger.warning(
                         "%s: %s already unmonitored on re-read after a prior "
                         "transport failure — exiting cleanly",
@@ -310,26 +310,20 @@ class _TransportMixin:
                 "be silently overwritten",
                 log_prefix,
                 log_id,
-                attempt + 1,
+                attempt,
             )
             try:
                 self._put(put_url, entity)
                 return
-            except (SafeHTTPError, requests.RequestException, ValueError):
-                # retry-on-transport-failure — the unmonitor flow is a
-                # read-modify-write loop; any transport failure on this attempt
-                # yields to a fresh re-read on the next pass.
-                if attempt + 1 >= max_retries:
+            except (SafeHTTPError, requests.RequestException) as exc:
+                if not _may_succeed_again(exc) or attempt >= max_retries:
                     raise
                 logger.warning(
                     "%s: PUT failed for %s (attempt %d/%d) — re-reading and retrying",
                     log_prefix,
                     log_id,
-                    attempt + 1,
+                    attempt,
                     max_retries,
                 )
-                last_observed = True
-        raise ArrError(
-            f"{log_prefix}: gave up after {max_retries} retries for "
-            f"{log_id} — concurrent writes kept interleaving"
-        )
+                retried = True
+                sleep(_RETRY_PAUSE_SECONDS * attempt)

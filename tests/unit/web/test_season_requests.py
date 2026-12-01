@@ -714,7 +714,12 @@ def test_a_slow_sonarr_ends_the_request_in_time(conn, fake_http, fake_response, 
     clock = count(0.0, 2.0)
     monkeypatch.setattr(_sonarr_methods, "monotonic", lambda: next(clock))
     create_user(conn, "boss", "password123", enforce_policy=False)
-    series = {"id": 9, "monitored": True, "seasons": [_season(n) for n in range(1, 21)]}
+    series = {
+        "id": 9,
+        "tvdbId": TVDB,
+        "monitored": True,
+        "seasons": [_season(n) for n in range(1, 21)],
+    }
 
     def arr(method, url, **_kwargs):
         if "tvdbId" in url:

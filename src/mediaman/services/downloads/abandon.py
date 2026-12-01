@@ -13,8 +13,9 @@ from dataclasses import dataclass, field
 
 import requests
 
-from mediaman.services.arr.base import ArrError
+from mediaman.services.arr.base import ArrClient, ArrError
 from mediaman.services.arr.build import build_radarr_from_db, build_sonarr_from_db
+from mediaman.services.arr.fetcher._searching_since import forget_searching_since
 from mediaman.services.arr.search_trigger import clear_throttle
 from mediaman.services.infra import SafeHTTPError
 
@@ -27,7 +28,7 @@ class AbandonResult:
 
     For movies, succeeded/failed carry the token 0 for the movie itself; for series they
     carry season numbers. The throttle row is cleared only when failed is empty, so
-    partial failures can retry without losing search-count context.
+    a failure can retry without losing search-count context.
     """
 
     kind: str  # "movie" or "series"
@@ -57,6 +58,7 @@ def abandon_movie(
         logger.warning("abandon_movie: unmonitor_movie failed for %s", dl_id, exc_info=True)
         return AbandonResult(kind="movie", failed=[0], dl_id=dl_id)
     clear_throttle(conn, dl_id, service="radarr")
+    forget_searching_since(conn, "radarr", arr_id)
     logger.info("abandon_movie: unmonitored arr_id=%s dl_id=%s", arr_id, dl_id)
     return AbandonResult(kind="movie", succeeded=[0], dl_id=dl_id)
 
@@ -101,6 +103,7 @@ def abandon_series(
     if not monitored_seasons:
         # Nothing left to unmonitor — treat as success.
         clear_throttle(conn, dl_id, service="sonarr")
+        forget_searching_since(conn, "sonarr", series_id)
         logger.info(
             "abandon_series: no monitored seasons for series_id=%s dl_id=%s",
             series_id,
@@ -108,13 +111,7 @@ def abandon_series(
         )
         return AbandonResult(kind="series", succeeded=[], dl_id=dl_id)
 
-    return abandon_seasons(
-        conn,
-        secret_key,
-        series_id=series_id,
-        season_numbers=monitored_seasons,
-        dl_id=dl_id,
-    )
+    return _unmonitor_seasons(conn, client, series_id, monitored_seasons, dl_id)
 
 
 def abandon_seasons(
@@ -125,9 +122,8 @@ def abandon_seasons(
     season_numbers: list[int],
     dl_id: str,
 ) -> AbandonResult:
-    """Unmonitor each of *season_numbers* in Sonarr, one call per season; partial failures
-    land in failed instead of raising. The throttle row is cleared only if every season
-    succeeded.
+    """Unmonitor each of *season_numbers* in Sonarr, in one write; a failure
+    lands in failed instead of raising. The throttle row is cleared only when it succeeded.
 
     Raises ValueError for empty *season_numbers* so the endpoint can return 400 instead
     of this silently doing nothing.
@@ -139,28 +135,28 @@ def abandon_seasons(
     if client is None:
         logger.warning("abandon_seasons: no sonarr client available for %s", dl_id)
         return AbandonResult(kind="series", failed=list(season_numbers), dl_id=dl_id)
+    return _unmonitor_seasons(conn, client, series_id, season_numbers, dl_id)
 
-    succeeded: list[int] = []
-    failed: list[int] = []
-    for season in season_numbers:
-        try:
-            client.unmonitor_season(series_id, season)
-            succeeded.append(season)
-        except (SafeHTTPError, requests.RequestException, ArrError):
-            logger.warning(
-                "abandon_seasons: unmonitor_season failed for %s season %s",
-                dl_id,
-                season,
-                exc_info=True,
-            )
-            failed.append(season)
 
-    if succeeded and not failed:
-        clear_throttle(conn, dl_id, service="sonarr")
-    logger.info(
-        "abandon_seasons: dl_id=%s succeeded=%s failed=%s",
-        dl_id,
-        succeeded,
-        failed,
-    )
-    return AbandonResult(kind="series", succeeded=succeeded, failed=failed, dl_id=dl_id)
+def _unmonitor_seasons(
+    conn: sqlite3.Connection,
+    client: ArrClient,
+    series_id: int,
+    season_numbers: list[int],
+    dl_id: str,
+) -> AbandonResult:
+    """Unmonitor *season_numbers* in one write; they all succeed or all fail."""
+    try:
+        client.unmonitor_seasons(series_id, season_numbers)
+    except (SafeHTTPError, requests.RequestException, ArrError):
+        logger.warning(
+            "abandon_seasons: unmonitor_seasons failed for %s seasons %s",
+            dl_id,
+            season_numbers,
+            exc_info=True,
+        )
+        return AbandonResult(kind="series", failed=list(season_numbers), dl_id=dl_id)
+    clear_throttle(conn, dl_id, service="sonarr")
+    forget_searching_since(conn, "sonarr", series_id)
+    logger.info("abandon_seasons: dl_id=%s succeeded=%s", dl_id, season_numbers)
+    return AbandonResult(kind="series", succeeded=list(season_numbers), dl_id=dl_id)
