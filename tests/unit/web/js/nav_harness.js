@@ -774,6 +774,20 @@ const scenarios = {
     out.toTop = scroll(0);
     out.down = scroll(600);
     return out;
+  },
+  // A sheet of the bar's over the whole of a phone's screen marks the page while it is open.
+  sheetMarks({ phone = true } = {}) {
+    let tell;
+    const p = page(phone, { subscribe(fn) { tell = fn; } });
+    tell({ summary: { total: 1, active: 1, waiting: 0, ready: 0, percent: 40 }, items: [{ key: 'a', state: 'downloading', percent: 40, mine: true, title: 'Dune' }] });
+    const marked = () => p.doc.documentElement.classList.contains('has-nav-sheet');
+    const out = { before: marked() };
+    p.click('chip'); out.pop = marked();
+    p.key('Escape'); out.popShut = marked();
+    p.click('button'); out.menu = marked();
+    p.key('Escape'); out.menuShut = marked();
+    return out;
+  },
   // Back to the page from the history after log-out: what it took away comes back; a fresh load is untouched.
   pageshow({ menuless = false } = {}) {
     const p = page(false, null, false, false, {}, 'robin', undefined, menuless);

@@ -140,10 +140,14 @@
   }
   function isOpen() { return menu.hasAttribute('open'); }
 
+  // A phone's sheet over the whole screen: the bar under it takes no blur (_nav.css).
+  function sheet(on) { document.documentElement.classList.toggle('has-nav-sheet', on); }
+
   function holdPage() {
     held = true;
     window.MM.inertPage.hold(menu);
     document.body.style.overflow = 'hidden';
+    sheet(true);
   }
 
   function releasePage() {
@@ -151,6 +155,7 @@
     held = false;
     window.MM.inertPage.release(menu);
     document.body.style.overflow = '';
+    sheet(false);
   }
 
   function open(button, last) {
@@ -434,6 +439,7 @@
       popHeld = true;
       window.MM.inertPage.hold(pop);
       document.body.style.overflow = 'hidden';
+      sheet(true);
     }
     if (window.MM.dlPanel && popList) window.MM.dlPanel.open(popList, admin);
     (popPanel || pop).focus({ preventScroll: true });
@@ -449,6 +455,7 @@
       popHeld = false;
       window.MM.inertPage.release(pop);
       document.body.style.overflow = '';
+      sheet(false);
     }
     var back = popOpener && popOpener !== chip && popOpener.isConnected ? popOpener : chipSlot.classList.contains('is-on') ? chip : null;
     if (returnFocus && back) back.focus({ preventScroll: true });

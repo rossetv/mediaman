@@ -110,14 +110,15 @@ def test_the_bar_draws_no_row_of_its_own_and_lets_a_press_between_its_islands_th
 def test_on_a_phone_the_whole_bar_takes_glass_once_scrolled_and_is_clear_at_the_top() -> None:
     phone = _inside(_css(NAV), PHONE)
     layer = _of(".nav-glass::before", phone)
-    assert "backdrop-filter: var(--g-filter)" in layer
+    # The islands' blur, so it is calmed with theirs under a sheet over the whole screen.
+    assert "backdrop-filter: var(--isle-blur)" in layer
     # Clear at the top, never in the way of a press, and fading in rather than snapping.
     assert "opacity: 0" in layer and "pointer-events: none" in layer
     assert "transition: opacity var(--dur) var(--ease-out)" in layer
     assert "opacity: 1" in _of(".nav-glass.is-scrolled::before", phone)
     # The glass tokens, whose own fallbacks turn it solid where no blur is drawn, in every engine.
-    assert "-webkit-backdrop-filter: var(--g-filter)" in layer
-    assert "background: var(--g-regular)" in layer
+    assert "-webkit-backdrop-filter: var(--isle-blur)" in layer
+    assert "background: var(--isle)" in layer
     # Drawn by a layer of its own: on the bar, a blur would hold what is fixed in it.
     assert "backdrop-filter" not in _of(".nav-glass", phone)
 
@@ -269,6 +270,19 @@ def test_on_a_phone_the_downloads_sheet_is_solid_over_a_plain_dim() -> None:
     assert panel["background"] == "var(--g-opaque)"
     assert panel["backdrop-filter"] == panel["-webkit-backdrop-filter"] == "none"
     assert style(".dl-pop[open]", "_nav.css", PHONE)["background-color"] == "var(--g-dim)"
+
+
+def test_on_a_phone_the_bar_takes_no_blur_under_its_own_sheets_once_their_dim_is_in() -> None:
+    # Downloads and the profile menu (nav.js marks the page while either is open on a phone): the
+    # bar's layer and its islands drop their blur as the dim finishes fading in.
+    phone = _inside(_css(NAV), PHONE)
+    calm = _of("html.has-nav-sheet .nav-glass", phone)
+    assert "animation: isle-calm var(--dur) step-end forwards" in calm
+    # With no blur the page would read through the plain dim and the glass: the fill turns solid,
+    # moving over the same time as the blur waits, so the blur goes only once nothing shows by it.
+    assert "--isle: var(--g-solid)" in calm
+    assert "transition: --isle var(--dur) var(--ease-out)" in _of(".nav-glass", phone)
+    assert re.search(r'@property --isle \{ syntax: "<color>"; inherits: true;', _css(NAV))
 
 
 def test_a_page_put_back_scrolled_takes_the_bar_s_glass_with_no_fade() -> None:
