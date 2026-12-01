@@ -26,13 +26,9 @@ from mediaman.web.routes import recommended
 from mediaman.web.routes.recommended import api as recommended_api_module
 from mediaman.web.routes.recommended import own
 from mediaman.web.routes.watch import catalog_api, recommended_api
-from tests.helpers.factories import (
-    insert_media_item,
-    insert_settings,
-    insert_suggestion,
-    insert_user_pick,
-)
+from tests.helpers.factories import insert_media_item, insert_settings
 from tests.unit.web.watch.test_watch_catalog_api import DictCache, FakeArr, FakeTmdb
+from tests.unit.web.watch.test_watch_recommended_api import insert_suggestion, insert_user_pick
 
 DAY = "2099-01-02"
 
