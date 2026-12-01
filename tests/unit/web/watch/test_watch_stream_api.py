@@ -23,6 +23,7 @@ from mediaman.app_factory import _start_stream_reaper, create_app
 from mediaman.config import Config
 from mediaman.db import set_connection
 from mediaman.services.media_meta import plex_stream
+from mediaman.services.media_meta.plex_quality import Decodes
 from mediaman.services.media_meta.plex_stream import StreamManager
 from mediaman.services.media_meta.plex_watch import (
     PlexChapter,
@@ -1529,6 +1530,33 @@ def test_an_hevc_original_whose_sound_is_levelled_goes_as_it_is_where_the_browse
     decision = [c for c in plex.calls if c["path"].endswith("/decision")][-1]
     profile = decision["params"].get("X-Plex-Client-Profile-Extra", "")
     assert ("container=mpegts&videoCodec=h264,hevc" in profile) is bool(copied)
+
+
+@pytest.mark.parametrize(("mp4_first", "why"), [(True, "cannot_level"), (False, "plex_converts")])
+def test_only_the_web_player_is_told_levelled_sound_keeps_it_from_the_original(
+    clock, mp4_first, why
+):
+    """A cast or TV start, which plays no MP4 segments first, has never heard of that code."""
+    detailed = _item("400")
+    item = replace(
+        detailed,
+        media=replace(detailed.media, plain_h264=False, video_codec="hevc", bit_depth=10, hdr=True),
+    )
+    decodes = Decodes(hevc_mp4=True, main10=True, hdr=True)
+    manager = StreamManager(lambda: (PLEX_URL, "tok"), clock=clock)
+
+    said = stream_api.original_why_for(
+        manager,
+        item,
+        "alice",
+        decodes,
+        level=True,
+        unburned=False,
+        burned_why="image_subtitles",
+        mp4_first=mp4_first,
+    )
+
+    assert said == why
 
 
 def test_a_segment_cut_short_reaches_a_client_of_the_real_server_cut_short(
