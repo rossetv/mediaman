@@ -266,5 +266,5 @@ def test_the_shortcuts_say_what_the_arrows_and_pages_do_on_the_bar():
     ]
     # Up and Page Up go on, as on the bar they do.
     assert ("↑ ↓", "Volume") in rows
-    assert ("↑ ↓", "On the bar: 10 seconds on or back") in rows
+    assert ("↑ ↓", "On the bar: skip 10 seconds") in rows
     assert ("PgUp PgDn", "On the bar: a minute on or back") in rows
