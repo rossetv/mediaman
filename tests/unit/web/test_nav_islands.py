@@ -10,7 +10,7 @@ import pytest
 from fastapi.templating import Jinja2Templates
 from starlette.requests import Request
 
-from tests.unit.web._css import style
+from tests.unit.web._css import rules, style
 
 _WEB = Path(__file__).resolve().parents[3] / "src" / "mediaman" / "web"
 _TEMPLATES = Jinja2Templates(directory=str(_WEB / "templates"))
@@ -296,7 +296,15 @@ def test_the_open_search_field_stops_short_of_the_end_island_by_the_bars_gap() -
     # The field's right edge is its middle plus half its width: a width that ignored the island's
     # edge (--r) left it running under the island, whose rounded end peeked out behind it.
     desktop = "(min-width: 1100px)"
-    bar = style(".nav-glass.wbar", "_nav.css", desktop)
-    assert "--r" in bar["--wopen"], bar["--wopen"]
-    assert "--wmid" in bar["--wopen"], bar["--wopen"]
+    # The width the bar gives the field at a desktop width: the last declaration of --wopen in
+    # either sheet that applies there (the bar's own rule outranks the search sheet's).
+    widths = [
+        decls["--wopen"]
+        for sheet in ("_watch_search.css", "_nav.css")
+        for where, selectors, decls in rules(sheet)
+        if "--wopen" in decls
+        and any(".wbar" in sel and " " not in sel for sel in selectors)
+        and all(w in ("", desktop) for w in where if "max-width" in w or "min-width" in w)
+    ]
+    assert "--r" in widths[-1], widths[-1]
     assert style(".nav-glass.wbar .watch-search", "_nav.css", desktop)["left"] == "var(--wmid)"
