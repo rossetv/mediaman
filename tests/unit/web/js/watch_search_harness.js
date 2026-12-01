@@ -1064,6 +1064,34 @@ const scenarios = {
     return out;
   },
 
+  // The library's answer replaces its skeleton under the TMDB heading, which then stands higher: on a
+  // search the address opened that is the first the page shows, and nothing slides there; a typed one
+  // glides. *args* of load(): the page opened on 'mara', or typed into.
+  async firstLandsStill() {
+    const slid = (opened) => async () => {
+      const p = await ready(ADMIN, opened ? 'mara' : '', null, undefined, { width: 390 });
+      if (!opened) await p.search('mara');
+      p.wait(300);
+      await settle();
+      const head = p.doc.querySelector('[data-results-head="tmdb"]');
+      let measured = 0;
+      head.getBoundingClientRect = () => (measured++ ? { top: 420, bottom: 440, left: 0, right: 200, width: 200, height: 20 } : { top: 641, bottom: 661, left: 0, right: 200, width: 200, height: 20 });
+      const slides = [];
+      withMotion(p);
+      Node.prototype.animate = function (frames) {
+        if (/translate\(/.test(frames[0].transform || '')) slides.push(this);
+        return { playState: 'running', cancel() {} };
+      };
+      await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+      return slides.includes(head);
+    };
+    try {
+      return { opened: await slid(true)(), typed: await slid(false)() };
+    } finally {
+      delete Node.prototype.animate;
+    }
+  },
+
   // "popular action movies" lists the category's own titles with whatever matched, each once.
   async phraseResults() {
     const p = await ready(ADMIN);

@@ -392,6 +392,10 @@ def test_the_first_results_wait_for_tmdb_to_know_where_the_suggestions_stand() -
     assert out["typed"] == [True, ["In your library", "Available to download"]]
 
 
+def test_a_search_the_address_opened_lands_its_first_results_with_nothing_sliding() -> None:
+    assert _run("firstLandsStill") == {"opened": False, "typed": True}
+
+
 def test_a_phrase_that_names_a_category_lists_its_titles_each_once() -> None:
     out = _run("phraseResults")
     assert out["urls"][2] == "/api/watch/explore?genre=action&type=movie"
