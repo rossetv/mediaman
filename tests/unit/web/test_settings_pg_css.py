@@ -175,7 +175,10 @@ def test_toasts_stand_above_the_save_bar_while_it_shows_in_the_open_pane() -> No
     lifted = re.findall(r"html\[data-save-bar\] \.ui-toast-host \{([^{}]*)\}", css)
     # on a wide screen the stack's foot moves up; on a phone, where it stands at the foot, too
     assert any("--toast-bottom: calc(var(--save-bar) +" in body for body in lifted)
-    assert any(re.search(r"(?<!-)\bbottom: calc\(var\(--save-bar\) \+", body) for body in lifted)
+    assert any(
+        "--toast-foot: calc(var(--save-bar) +" in body and "bottom: var(--toast-foot)" in body
+        for body in lifted
+    )
 
 
 def test_reduced_motion_fades_the_list_and_section_at_the_short_duration_over_the_page_rule() -> (

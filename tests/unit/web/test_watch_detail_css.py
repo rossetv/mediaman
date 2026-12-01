@@ -286,13 +286,21 @@ def test_on_a_phone_toasts_stand_clear_of_the_add_a_language_sheet_at_its_foot()
     # On Watch the stack stands at the foot; over the sheet it is carried up by its own height and
     # the screen's, so it ends where it began, and moves there rather than jumps.
     foot = style("html.has-watch-search .ui-toast-host", "_ui_feedback.css", PHONE)
-    assert foot["top"] == "auto" and "safe-area-inset-bottom" in foot["bottom"]
-    over = "html.has-watch-search.has-lang-sheet:not(.has-player) .ui-toast-host"
+    assert foot["top"] == "auto" and foot["bottom"] == "var(--toast-foot)"
+    assert "safe-area-inset-bottom" in foot["--toast-foot"]
+    # Whatever raises the foot (the TV bar, Settings' save bar) raises it by the same property, so
+    # the lift, which takes it off again, still lands the stack just under the top of the screen.
+    tv = style("html.has-tv-mini.has-watch-search .ui-toast-host", "_tv_remote.css", PHONE)
+    assert "bottom" not in tv and "68px" in tv["--toast-foot"]
+    saved = style("html[data-save-bar] .ui-toast-host", "_ui_feedback.css", PHONE)
+    assert saved["bottom"] == "var(--toast-foot)" and "--save-bar" in saved["--toast-foot"]
+    over = "html.has-watch-search.has-lang-sheet:not(.has-player):not(.has-tv-rem) .ui-toast-host"
     host = style(over, "_ui_feedback.css", PHONE)
     assert "top" not in host and "bottom" not in host
     lift = host["translate"]
     assert lift.startswith("0 calc(") and "100% - 100dvh" in lift
-    assert "safe-area-inset-top" in lift and "safe-area-inset-bottom" in lift
+    assert "safe-area-inset-top" in lift and "var(--toast-foot)" in lift
+    assert "safe-area-inset-bottom" not in lift
     glide = style(
         "html.has-watch-search:not(.has-player) .ui-toast-host",
         "_ui_feedback.css",
