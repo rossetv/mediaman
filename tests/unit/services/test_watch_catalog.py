@@ -499,6 +499,88 @@ class TestSimilar:
         assert [r["id"] for r in found] == [2]
 
 
+class TestPostersOfAList:
+    """A list item TMDB sends without a poster gets the one its details have, on first view."""
+
+    @staticmethod
+    def _client(items, details):
+        return SimpleNamespace(
+            token="t",
+            _get=lambda path, params: {"results": items},
+            details_or_raise=details,
+        )
+
+    def test_a_recommendation_without_a_poster_shows_the_one_its_details_have(self, cache):
+        asked = []
+
+        def details(media_type, tmdb_id):
+            asked.append(tmdb_id)
+            return {"id": tmdb_id, "title": "T", "poster_path": "/found.jpg"}
+
+        client = self._client([{"id": 8, "title": "T", "poster_path": None}], details)
+        for _ in range(2):
+            [item] = catalog.similar(client, "movie", 7)
+            card = catalog.tmdb_card(item, catalog.LibraryIndex(), _view())
+            assert card["poster_url"] == "/api/watch/img/tmdb/w342/found.jpg"
+        assert asked == [8]
+
+    def test_a_search_hit_without_a_poster_shows_the_one_its_details_have(self, cache):
+        hit = {"id": 8, "media_type": "tv", "name": "S"}
+        client = self._client(
+            [hit], lambda media_type, tmdb_id: {"id": 8, "name": "S", "poster_path": "/s.jpg"}
+        )
+
+        [item] = catalog.search(client, "s")
+
+        card = catalog.tmdb_card(item, catalog.LibraryIndex(), _view())
+        assert card["poster_url"] == "/api/watch/img/tmdb/w342/s.jpg"
+
+    def test_only_a_few_posterless_titles_are_looked_up_and_those_together(self, cache):
+        items = [{"id": n, "title": "T"} for n in range(1, 10)]
+        # Each lookup waits for the others: one at a time, none would find its poster.
+        together = threading.Barrier(_discover._POSTER_LOOKUPS, timeout=1)
+        asked = []
+
+        def details(media_type, tmdb_id):
+            asked.append(tmdb_id)
+            together.wait()
+            return {"id": tmdb_id, "title": "T", "poster_path": f"/{tmdb_id}.jpg"}
+
+        found = catalog.similar(self._client(items, details), "movie", 7)
+
+        posters = [catalog.tmdb_card(i, catalog.LibraryIndex(), _view()) for i in found]
+        assert sorted(asked) == [1, 2, 3, 4]
+        assert [c["poster_url"] is not None for c in posters] == [True] * 4 + [False] * 5
+
+    def test_a_slow_lookup_does_not_hold_the_list_up(self, cache, monkeypatch):
+        monkeypatch.setattr(_discover, "_POSTER_WAIT_S", 0.05)
+        answer = threading.Event()
+
+        def details(media_type, tmdb_id):
+            answer.wait(5)
+            return {"id": tmdb_id, "title": "T", "poster_path": "/late.jpg"}
+
+        try:
+            [item] = catalog.similar(self._client([{"id": 8, "title": "T"}], details), "movie", 7)
+            card = catalog.tmdb_card(item, catalog.LibraryIndex(), _view())
+            assert card["poster_url"] is None
+        finally:
+            answer.set()
+
+    def test_no_lookup_is_made_when_tmdb_may_not_be_asked(self, cache):
+        cache.store["tmdb:similar:v2:movie:7"] = [{"media_type": "movie", "id": 8, "title": "T"}]
+        asked = []
+
+        def details(media_type, tmdb_id):
+            asked.append(tmdb_id)
+            return {}
+
+        found = catalog.similar(self._client([], details), "movie", 7, allow_fetch=lambda: False)
+
+        assert [i["id"] for i in found] == [8]
+        assert asked == []
+
+
 class TestSearch:
     def test_a_tmdb_failure_is_not_taken_for_no_results(self, cache):
         def fail(path, params):

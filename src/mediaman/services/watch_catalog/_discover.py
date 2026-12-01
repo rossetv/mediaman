@@ -11,7 +11,8 @@ from __future__ import annotations
 import contextlib
 import logging
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor, wait
 from typing import Any
 
 import requests
@@ -38,6 +39,12 @@ _DAY = 24 * _HOUR
 _HOLD_S = 5.0
 
 MAX_QUERY_LEN = 100
+
+# The posterless titles of one list whose details are asked of TMDB, together, and how long the
+# list waits for them: a lookup still out then fills the cache for the next view.
+_POSTER_LOOKUPS = 4
+_POSTER_WAIT_S = 1.0
+_POSTER_READS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="watch-poster")
 
 # (row id, row title, TmdbClient method, media_type to stamp: the popular lists omit it)
 SHELVES: tuple[tuple[str, str, str, str | None], ...] = (
@@ -302,7 +309,9 @@ def search(
     result: list[dict[str, object]] = _cached(
         client, f"tmdb:search:v3:{q.casefold()}:1", 15 * _MINUTE, _HOUR, fetch, allow_fetch
     )
-    return [r for r in result if not r.get("adult")]
+    found = [r for r in result if not r.get("adult")]
+    _hold_posters(client, found, allow_fetch)
+    return found
 
 
 def similar(
@@ -337,7 +346,9 @@ def similar(
     result: list[dict[str, object]] = _cached(
         client, f"tmdb:similar:v2:{kind}:{tmdb_id}", _DAY, 7 * _DAY, fetch, allow_fetch
     )
-    return [r for r in result if not r.get("adult")]
+    found = [r for r in result if not r.get("adult")]
+    _hold_posters(client, found, allow_fetch)
+    return found
 
 
 def _details_key(media_type: str, tmdb_id: int) -> str:
@@ -412,6 +423,33 @@ def details(
     if result.get("adult") or result.get("gone"):
         raise TitleNotFound("details")
     return result
+
+
+def _hold_posters(
+    client: TmdbClient,
+    items: Sequence[Mapping[str, Any]],
+    allow_fetch: Callable[[], bool] | None,
+) -> None:
+    """Has TMDB's details cached for the first few *items* that come without a poster and are
+    not held, so that ``tmdb_card`` finds the poster their page has. Each lookup is asked of
+    *allow_fetch* as in ``search``; one that fails leaves its card without a poster."""
+    wanted: list[tuple[str, int]] = []
+    for item in items:
+        kind, tmdb_id = tmdb_kind(item), tmdb_id_of(item)
+        if item.get("poster_path") or kind is None or tmdb_id is None:
+            continue
+        if held_details(kind, tmdb_id) is None:
+            wanted.append((kind, tmdb_id))
+        if len(wanted) == _POSTER_LOOKUPS:
+            break
+    if not wanted:
+        return
+
+    def look_up(kind: str, tmdb_id: int) -> None:
+        with contextlib.suppress(TmdbUnavailable, disk_cache.Refused):
+            details(client, kind, tmdb_id, allow_fetch=allow_fetch, brief=True)
+
+    wait([_POSTER_READS.submit(look_up, *w) for w in wanted], timeout=_POSTER_WAIT_S)
 
 
 def tmdb_card(
