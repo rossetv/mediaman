@@ -1340,7 +1340,9 @@
     /* A title Plex has nothing to play of has no line; one that could not be read says so, quietly. */
     function failed(err) {
       if (err && err.status === 404) {
+        var hadFocus = document.activeElement === again;
         line.hidden = true;
+        if (hadFocus) titleEl.focus({ preventScroll: true });
         return;
       }
       words.textContent = 'Couldn’t load the languages.';
