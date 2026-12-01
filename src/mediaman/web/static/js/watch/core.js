@@ -44,10 +44,10 @@
     return url.indexOf('/api/poster/') === 0 && url.indexOf('?') < 0 ? url + '?w=' + width : url;
   }
 
-  /* Give *img* the poster *url* at the width a card draws it, up to about 180 CSS pixels: 360 on a
+  /* Give *img* the poster *url* at the width a card draws it, up to about 180 CSS pixels: 200 on a
      1x screen, 480 on a 2x or 3x one. TMDB's, and one already sized, come as they are. */
   function cardPoster(img, url) {
-    var at = posterAt(url, 360);
+    var at = posterAt(url, 200);
     img.setAttribute('src', at);
     if (at !== url) img.setAttribute('srcset', at + ' 1x, ' + posterAt(url, 480) + ' 2x');
   }

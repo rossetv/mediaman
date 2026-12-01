@@ -1117,7 +1117,7 @@ def test_a_season_or_episode_card_stands_in_with_the_tv_glyph_and_a_film_with_th
     [
         (
             "/api/poster/1",
-            '/api/poster/1?w=360" srcset="/api/poster/1?w=360 1x, /api/poster/1?w=480 2x"',
+            '/api/poster/1?w=200" srcset="/api/poster/1?w=200 1x, /api/poster/1?w=480 2x"',
         ),
         ("/api/poster/1?w=200", '/api/poster/1?w=200" alt'),
         ("/api/watch/img/tmdb/w342/a.jpg", '/api/watch/img/tmdb/w342/a.jpg" alt'),
