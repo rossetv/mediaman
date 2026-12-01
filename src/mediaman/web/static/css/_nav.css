@@ -862,14 +862,14 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   .nav-glass { gap: 8px; }
   /* Once the page moves, what scrolls passes close under the islands' words: the whole bar takes
      the glass, so nothing reads through between or behind them; at the top it is clear again. It
-     is drawn by a layer of its own, as the bar itself holds what is fixed in it. Its tint is the
-     solid one: where no blur is drawn, a lighter one would let a heading under it be read. */
+     is drawn by a layer of its own, as the bar itself holds what is fixed in it. It takes the
+     islands' glass tokens, so it turns solid where they do. */
   .nav-glass::before {
     content: "";
     position: absolute;
     z-index: -1;
     inset: 0;
-    background: var(--g-solid);
+    background: var(--g-regular);
     -webkit-backdrop-filter: var(--g-filter);
     backdrop-filter: var(--g-filter);
     border-bottom: 1px solid var(--g-edge);
