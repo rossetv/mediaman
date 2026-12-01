@@ -2922,12 +2922,26 @@ async function qualityRows(opts) {
 
 scenarios.qualities = async () => ({
   never: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: undefined }) })] }),
-  converted: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: 'original', copied: null }) })] }),
+  // Plain H.264 sent as it is: the server names no copy and gives no reason.
+  stored: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: 'original', copied: null }) })] }),
   tooBig: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: 'original', copied: null, original_why: 'too_big_to_level' }) })] }),
+  fellBack: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: undefined, copied: null, original_why: 'start_failed' }) })] }),
   cast: await qualityRows({ tvs: [], cast: { now: aCast({ quality: 'auto' }) } }),
   // The server converted it and says why this TV cannot show the picture as it is.
   cannotShow: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: 'best', copied: null, original_why: 'dolby_vision' }) })] }),
 });
+
+/* An Original the TV did not get cannot be asked for again from More: it would only convert again. */
+scenarios.originalOff = async () => {
+  const p = await page({ tvs: [aTv({ play: aPlay({ quality: 'original', copied: null, original_why: 'browser_cannot_play' }) })] });
+  await p.open();
+  await p.press('[data-menu="more"]');
+  const row = p.doc.querySelectorAll('[data-po-list] [aria-checked]')[0];
+  const off = row.getAttribute('aria-disabled');
+  await p.press('[data-po-list] [aria-checked]');
+  await p.pass(400);
+  return { off, sent: p.sent() };
+};
 
 /* Play on from the remote's pill: Escape closes it and gives the focus back to the pill. */
 scenarios.playOnEscape = async () => {
