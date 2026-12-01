@@ -677,15 +677,13 @@
       box.classList.toggle('has-value', !!input.value);
       box.classList.toggle('has-token', tokened);
       syncPill();
-      box.classList.toggle('is-open', on || ((!!input.value || tokened) && !asked()));
+      box.classList.toggle('is-open', on || ((!!input.value || tokened)));
       // Another script may have hidden it; whether it shows is the bar's to say.
       clear.hidden = false;
-      makeRoom();
     }
 
     /* ── Where it stands in the bar ── */
 
-    var wide = window.matchMedia('(min-width: 1100px)');
     var phone = window.matchMedia('(max-width: 699.98px)');
     var meter = bar.querySelector('.space-meter');
     var end = bar.querySelector('.nav-end'); // the meter's and the profile button's island
@@ -697,7 +695,6 @@
       if (short()) bar.classList.add('is-snug');
       if (short()) bar.classList.add('is-tight');
       short(); // the room that left
-      makeRoom();
     }
 
     function short() {
@@ -715,18 +712,6 @@
       bar.classList.remove('is-snug', 'is-tight');
       fitBetween();
     }
-
-    /* The open field would cover the meter. */
-    function covers() {
-      return !!meter && wide.matches && box.offsetLeft + box.offsetWidth + 8 > end.offsetLeft;
-    }
-
-    function makeRoom() {
-      bar.classList.toggle('is-wide-open', box.classList.contains('is-open') && covers());
-    }
-
-    /* The focus is on what the open field covers. */
-    function asked() { return document.activeElement === meter && covers(); }
 
     function setPending(on) { box.classList.toggle('is-pending', on); }
 

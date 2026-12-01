@@ -139,9 +139,9 @@
   border-radius: var(--r-pill);
 }
 .nav-end .space-meter { min-height: 44px; margin-left: 1px; }
-/* The search field stops short of the island, but eases to its place on a spring after the island
-   has grown, as when the download chip comes: the island stays over a field that is not open, so
-   the meter is never covered. The open field spreads over it on purpose (_watch_search.css). */
+/* The island stays over the bar's end, the meter in it, however the field opens: the field stops short
+   of it and eases to its place on a spring after the island has grown, as when the download chip
+   comes. */
 .wbar:not(:has(> .watch-search:is(.is-open, .is-focus))) > .nav-end { position: relative; z-index: 2; }
 /* Where the field stands, and how wide it opens: its right edge keeps the bar's gap from the island
    (--r is the island's edge less 2px), the field narrowing round its middle where the island

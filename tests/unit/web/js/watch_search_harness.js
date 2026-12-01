@@ -2560,25 +2560,6 @@ scenarios.barOrder = async () => {
   p.fire('width');
   return { out, back: kids(p), focused: p.doc.activeElement === p.input };
 };
-scenarios.barMakesRoom = async () => {
-  const at = async (meterLeft, width, grown) => {
-    const left = { meter: meterLeft };
-    const observed = [];
-    const p = await ready(ADMIN, '', null, undefined, { width, observed });
-    const box = p.doc.querySelector('.watch-search');
-    Object.defineProperty(box, 'offsetLeft', { value: 300 });
-    Object.defineProperty(box, 'offsetWidth', { value: 500 });
-    Object.defineProperty(p.$('end'), 'offsetLeft', { get: () => left.meter });
-    const covers = () => p.doc.querySelector('.wbar').classList.contains('is-wide-open');
-    const out = [covers()];
-    p.input.focus();
-    out.push(covers());
-    if (grown) { left.meter = grown; observed.forEach((fn) => fn()); out.push(covers()); }
-    p.input.blur();
-    return out.concat(covers());
-  };
-  return { covered: await at(780, 1280), clear: await at(900, 1280), narrow: await at(780, 768), grows: await at(900, 1280, 780) };
-};
 // A keyboard shortens what is seen of the page and can push it down.
 scenarios.barSeen = async () => {
   const on = {};
@@ -2595,32 +2576,6 @@ scenarios.barCovers = async () => {
   p.doc.querySelector('.wbar').getBoundingClientRect = () => ({ top: 0, bottom: 52 });
   p.ctx.getComputedStyle = () => ({ display: 'flex', paddingBottom: '0px', getPropertyValue: () => '' });
   return [0, 400].map((y) => { scrollTo(p, y); return p.ctx.MMWatch.core.clearArea().top; });
-};
-// What the open field covers comes back with the focus, which it can have.
-scenarios.barGivesBack = async () => {
-  const at = async (width, of) => {
-    const p = await ready(ADMIN, '', null, undefined, { width });
-    const bar = p.doc.querySelector('.wbar');
-    const box = p.doc.querySelector('.watch-search');
-    Object.defineProperty(box, 'offsetLeft', { value: 300 });
-    Object.defineProperty(box, 'offsetWidth', { value: 500 });
-    Object.defineProperty(p.$('end'), 'offsetLeft', { value: 780 });
-    p.type('har');
-    p.input.focus();
-    const open = () => [box.classList.contains('is-open'), bar.classList.contains('is-wide-open')];
-    const out = [open()];
-    const node = of(p);
-    node.focus();
-    bar.listeners.focusin.forEach((fn) => fn({ target: node }));
-    out.push(open());
-    node.blur();
-    bar.listeners.focusout.forEach((fn) => fn({ target: node }));
-    await settle();
-    return out.concat([open()]);
-  };
-  const meter = (p) => p.$('meter');
-  const profile = (p) => p.$('profile');
-  return { wide: await at(1280, meter), phone: await at(390, meter), clear: await at(1280, profile) };
 };
 // Between the brand and the meter, whatever size their words are.
 async function between(width) {
