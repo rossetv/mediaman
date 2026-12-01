@@ -596,7 +596,8 @@
   color: var(--t2);
   font-variant-numeric: tabular-nums;
 }
-.chapter-thumb::before { content: attr(data-n); }
+/* Its row already names the chapter: the number is not read out again. */
+.chapter-thumb::before { content: attr(data-n); content: attr(data-n) / ""; }
 /* The edge over the picture: a hairline, and the accent around the chapter that plays. */
 .chapter-thumb::after {
   content: '';
@@ -1200,6 +1201,8 @@
   .player:has(.player-upnext:not([hidden], .is-leaving)) .player-rate--beside { max-width: calc(100% - 292px); }
 }
 @media (max-height: 520px) and (orientation: landscape) {
+  /* Above the bar too, which would read through the foot of a menu over it. */
+  .player:not(.is-away) .player-menu--up { bottom: calc(100% + 52px); max-height: calc(100vh - 184px); max-height: calc(100dvh - 184px); }
   .player-rate--beside.player-rate--above { bottom: calc(var(--player-foot) + 154px); max-width: calc(100% - 32px); }
 }
 @media (max-width: 600px) and (max-height: 520px) and (orientation: landscape) {
@@ -1213,8 +1216,9 @@
 }
 
 /* What only tells of the stream, as that the original was converted, stands over the controls
-   in the middle, where the picture is not covered; every other toast keeps the app's place. */
-html.has-player .ui-toast-host:has(.player-notice) {
+   in the middle, where the picture is not covered; every other toast keeps the app's place. With a
+   menu, the chooser or the shortcuts open over the controls, it keeps the app's place too. */
+html.has-player:not(:has(.player-menu--up:not([hidden]), .player-av:not(.is-leaving), [data-keys]:not([hidden]))) .ui-toast-host:has(.player-notice) {
   top: auto;
   bottom: calc(max(14px, env(safe-area-inset-bottom)) + 118px);
   left: 50%;
@@ -1226,7 +1230,26 @@ html.has-player .ui-toast-host:has(.player-notice) {
   justify-content: flex-end;
 }
 @media (max-width: 600px) {
-  html.has-player .ui-toast-host:has(.player-notice) { bottom: calc(max(6px, env(safe-area-inset-bottom)) + 112px); }
+  html.has-player:not(:has(.player-menu--up:not([hidden]), .player-av:not(.is-leaving), [data-keys]:not([hidden]))) .ui-toast-host:has(.player-notice) { bottom: calc(max(6px, env(safe-area-inset-bottom)) + 112px); }
+}
+/* On a short screen the menus and the shortcuts reach the top bar: the newest toast stands in its row,
+   at the right, on one line; the others wait for the menu to close (over the !important of a shown
+   toast's .is-visible). The chooser is a sheet at the right
+   there, and leaves the app's place clear. */
+@media (max-height: 520px) {
+  html.has-player:has(.player-menu--up:not([hidden]), [data-keys]:not([hidden])) .ui-toast-host {
+    top: max(12px, env(safe-area-inset-top));
+    left: auto;
+    right: max(32px, env(safe-area-inset-right));
+    max-width: min(420px, calc(100vw - 280px));
+  }
+  html.has-player:has(.player-menu--up:not([hidden]), [data-keys]:not([hidden])) .ui-toast:has(~ .ui-toast) { display: none !important; }
+}
+/* A phone held upright: the chooser is a sheet as tall as the screen allows, and the newest toast
+   stands above it. */
+@media (max-width: 699.98px) and (orientation: portrait) {
+  html.has-player:has(.player-av:not(.is-leaving)) .ui-toast-host { top: max(6px, env(safe-area-inset-top)); }
+  html.has-player:has(.player-av:not(.is-leaving)) .ui-toast:has(~ .ui-toast) { display: none !important; }
 }
 
 /* Playing elsewhere: the page says where, its controls are the remote. */
@@ -1522,13 +1545,14 @@ html.has-player .ui-toast-host:has(.player-notice) {
   -webkit-mask-image: linear-gradient(transparent, #000 var(--above, 0px), #000 calc(100% - var(--below, 0px)), transparent);
   mask-image: linear-gradient(transparent, #000 var(--above, 0px), #000 calc(100% - var(--below, 0px)), transparent);
 }
-/* A list comes to rest on the start of a row. A long name wraps, so rows differ in height and
-   the last in view may be cut: the fade at an end with more softens that edge. */
+/* A list comes to rest on the start of a row, and shows whole rows (tracks.js sets how many) and a
+   peek of the next, under the fade. A long name wraps, so rows differ in height and the last in view
+   may be cut: the fade at an end with more softens that edge. */
 .player-av-list {
   display: flex;
   flex-direction: column;
-  max-height: min(364px, calc(100vh - 290px));
-  max-height: max(104px, min(364px, calc(100dvh - 290px)));
+  max-height: min(calc(var(--rows, 7) * 52px + 20px), calc(100vh - 290px));
+  max-height: max(104px, min(calc(var(--rows, 7) * 52px + 20px), calc(100dvh - 290px)));
   overflow-y: auto;
   overscroll-behavior: contain;
   scroll-snap-type: y proximity;
@@ -1569,6 +1593,8 @@ html.has-player .ui-toast-host:has(.player-notice) {
 @keyframes player-av-tick { from { opacity: 0; transform: scale(.4); } }
 .player-av-row.is-picked > .player-menu-tick { animation: player-av-tick var(--dur-fast) var(--ease-out); }
 .player-av-none { padding: 4px 12px 10px; font-size: 13px; line-height: 1.45; color: var(--t3); }
+/* Copies on their way are tracks to come: one track is not all it has. */
+.player-av-col:has(> .lp-pending) > .player-av-none { display: none; }
 /* Reduce loud sounds: a switch under the audio tracks, set off from them by a hairline. */
 .player-av-loud { flex: none; margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--hair); }
 .player-av-loud > .player-av-none { padding-top: 10px; }
@@ -1601,8 +1627,11 @@ html.has-player .ui-toast-host:has(.player-notice) {
 .player-av-foot-text { flex: 1; min-width: 0; }
 .player-av-foot-text:focus { outline: 0; }
 /* Every language named runs to lines: its mark stays beside the first. */
-.player-av-foot.is-all { align-items: flex-start; padding-block: 12px 8px; }
+.player-av-foot.is-all { flex-wrap: wrap; align-items: flex-start; row-gap: 8px; padding-block: 12px 8px; }
 .player-av-foot.is-all > .ico { margin-top: 2px; }
+/* Under the line, in columns lined up with its words. */
+.player-av-langs { flex: 1 0 100%; margin: 0; padding: 0 0 0 26px; list-style: none; columns: 3 120px; column-gap: 16px; color: var(--t1); }
+.player-av-langs > li { break-inside: avoid; padding-block: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .player-av-foot-text b { font-weight: 600; color: var(--t1); }
 .player-av-link {
   flex: none;
@@ -2061,6 +2090,10 @@ html.has-player .ui-toast-host:has(.player-notice) {
   width: 520px;
   margin-left: -260px;
   --pop-y: 10px;
+}
+/* A phone on its side: kept on the screen, its middle scrolling. */
+@media (max-height: 520px) and (orientation: landscape) {
+  .player-av.lp-dialog { max-height: calc(86vh - 12px); max-height: calc(86dvh - 12px); }
 }
 .player-av-veil.lp-dialog-veil { display: block; position: fixed; inset: 0; z-index: calc(var(--z-modal) + 9); background: var(--g-dim); animation: tv-fade var(--dur-slow) var(--ease-out); }
 .player-av.lp-dialog.is-leaving { animation: player-drop var(--dur-fast) var(--ease-out) forwards; }

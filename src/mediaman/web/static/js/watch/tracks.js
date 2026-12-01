@@ -39,6 +39,8 @@
   var LEAVE_MS = 260;
   var FADE_MS = 150;         // the control's words, from what played to what plays
   var LIT_MS = 3000;         // subtitles just added stay lit
+  var ROW = 52;              // a subtitle row, and the peek of the next under a list's fade (_player.css)
+  var PEEK = 20;
   var DEFAULTS_HREF = '/?you=profile/audio';
   var LOUD = { main: 'Reduce loud sounds', sub: 'Quieter explosions, clearer speech · Stereo while on', none: 'Not available on this server' };
   var TV_ICON = 'play-on-tv'; // of _play_on.html
@@ -260,6 +262,23 @@
       return col;
     }
 
+    /* Side by side, the subtitles show as many whole rows as the audio column beside them is tall,
+       and a peek of the next under the fade, so that neither column stands mostly empty. Again as
+       copies on their way come and go under the audio tracks. */
+    function fitSubtitles() {
+      var cols = box ? MM.dom.qa('.player-av-col', box) : [];
+      var list = cols[1] && cols[1].querySelector('.player-av-list');
+      if (!list) return;
+      list.style.setProperty('--rows', '');
+      if (cols[1].offsetTop === cols[0].offsetTop && list.scrollHeight > list.clientHeight) {
+        var used = 0;
+        for (var n = cols[0].firstElementChild; n; n = n.nextElementSibling) used += n.offsetHeight;
+        var spare = cols[0].clientHeight - used;
+        if (spare >= ROW) list.style.setProperty('--rows', String(Math.max(3, Math.round((list.clientHeight - spare - PEEK) / ROW))));
+      }
+      fadeEnds(list);
+    }
+
     function foot() {
       var f = document.createElement('div');
       f.className = 'player-av-foot';
@@ -376,6 +395,8 @@
         },
         close: close,
         settle: settle,
+        /* The rows under the audio tracks have changed. */
+        fit: fitSubtitles,
         busy: function (on) { if (on === undefined) return busy; busy = on; return busy; },
         byKeys: function () { return byKeys; },
         isOpen: function () { return !!box; },
@@ -471,6 +492,7 @@
       return {
         el: v, menu: true, label: 'Audio and subtitles', remake: menuView,
         after: function () {
+          fitSubtitles();
           MM.dom.qa('.player-av-list, .player-av-cols', v).forEach(fadeEnds);
           /* Subtitles just added are seen ticked, where the list is too long to show them. */
           var lit = v.querySelector('.lp-fresh.is-lit');

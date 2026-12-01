@@ -43,10 +43,28 @@ def test_toasts_on_a_phone_leave_the_open_keep_menu_alone() -> None:
     assert int(re.search(r"\+ (\d+)px", host).group(1)) >= 44 + 8 + 44 + 4 + 3 * 44 + 12
 
 
+# What opens over the controls: the menus that open up, the chooser and the shortcuts.
+_OPEN = ".player-menu--up:not([hidden]), .player-av:not(.is-leaving), [data-keys]:not([hidden])"
+
+
+def test_on_a_short_screen_toasts_stand_in_the_top_bar_while_a_menu_is_open() -> None:
+    css = _text("_player.css")
+    short = css[css.index("@media (max-height: 520px) {\n  html.has-player:has(") :]
+    row = _rule(
+        short,
+        "html.has-player:has(.player-menu--up:not([hidden]), [data-keys]:not([hidden])) .ui-toast-host",
+    )
+    assert re.search(r"(?<![\w-])top:\s*max\(12px", row)
+    assert re.search(r"(?<![\w-])left:\s*auto", row)
+
+
 def test_the_notice_that_the_original_was_converted_stands_at_the_foot_not_under_the_title() -> (
     None
 ):
-    notice = _rule(_text("_player.css"), "html.has-player .ui-toast-host:has(.player-notice)")
+    notice = _rule(
+        _text("_player.css"),
+        f"html.has-player:not(:has({_OPEN})) .ui-toast-host:has(.player-notice)",
+    )
     assert re.search(r"(?<![\w-])top:\s*auto", notice)
     assert re.search(r"(?<![\w-])bottom:\s*calc\(", notice)
     assert re.search(r"(?<![\w-])left:\s*50%", notice)
