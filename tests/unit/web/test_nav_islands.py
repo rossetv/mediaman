@@ -290,3 +290,13 @@ def test_a_page_put_back_scrolled_takes_the_bar_s_glass_with_no_fade() -> None:
     # Until the person moves the page (nav.js), neither the bar's glass nor the brand's shadow fades.
     assert "transition: none" in _of(".nav-glass.is-still::before", _inside(css, PHONE))
     assert "transition: none" in _of(".nav-glass.is-still .brand::before", _outside(css))
+
+
+def test_the_open_search_field_stops_short_of_the_end_island_by_the_bars_gap() -> None:
+    # The field's right edge is its middle plus half its width: a width that ignored the island's
+    # edge (--r) left it running under the island, whose rounded end peeked out behind it.
+    desktop = "(min-width: 1100px)"
+    bar = style(".nav-glass.wbar", "_nav.css", desktop)
+    assert "--r" in bar["--wopen"], bar["--wopen"]
+    assert "--wmid" in bar["--wopen"], bar["--wopen"]
+    assert style(".nav-glass.wbar .watch-search", "_nav.css", desktop)["left"] == "var(--wmid)"
