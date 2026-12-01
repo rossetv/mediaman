@@ -51,3 +51,13 @@ def test_a_wait_of_exactly_an_hour_reads_an_hour():
     assert _refusal(limiter)[1]["message"] == (
         "That’s a lot at once. Wait an hour, then try again."
     )
+
+
+def test_actor_key_refuses_a_handler_with_both_username_and_admin():
+    import pytest
+
+    with pytest.raises(ValueError, match="both"):
+
+        @rate_limit(RateLimiter(max_attempts=1, window_seconds=60, key="actor"))
+        def handler(username: str, admin: str, request: Request):
+            return "ok"

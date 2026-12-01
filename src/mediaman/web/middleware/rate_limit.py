@@ -128,6 +128,11 @@ def rate_limit(
         sig = inspect.signature(fn)
         params = set(sig.parameters)
 
+        if key == "actor" and {"username", "admin"} <= params:
+            raise ValueError(
+                f"rate_limit(key='actor') is ambiguous: {fn.__qualname__} has both"
+                " 'username' and 'admin' parameters"
+            )
         actor_param = "username" if "username" in params else "admin"
         if key == "actor" and actor_param not in params:
             raise ValueError(
