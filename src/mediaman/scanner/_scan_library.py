@@ -239,6 +239,16 @@ def _counting_item_errors(
         )
 
 
+def _date_unknown(engine: ScanEngine, f: PlexItemFetch) -> bool:
+    """Return True when *f*'s Radarr/Sonarr date was not read; note it when its own is missing."""
+    path = f.item.get("file_path") or ""
+    movie = f.media_type == "movie"
+    if engine._arr_cache.held(path, movie=movie):
+        service = "Radarr" if movie else "Sonarr"
+        engine._held[service][f.item["plex_rating_key"]] = str(f.item.get("title") or "untitled")
+    return engine._arr_cache.date_unknown(path, movie=movie)
+
+
 def _evaluate_scan_item(
     engine: ScanEngine,
     f: PlexItemFetch,
@@ -274,9 +284,7 @@ def _evaluate_scan_item(
     if media_id in guards.protected:
         return media_id, ScanDecision.SKIP_GUARD
     if media_id in guards.already_scheduled:
-        if engine._arr_cache.date_unknown(
-            item.get("file_path") or "", movie=f.media_type == "movie"
-        ):
+        if _date_unknown(engine, f):
             return media_id, ScanDecision.SKIP_GUARD
         added_at = engine._resolve_added_at(cast(dict[str, object], item))
         if not is_old_enough(added_at, engine._min_age_days):
@@ -289,7 +297,7 @@ def _evaluate_scan_item(
         return media_id, ScanDecision.SKIP_EVAL
     if (item.get("file_path"), item.get("season_number")) in engine._skipped_places:
         return media_id, ScanDecision.SKIP_EVAL
-    if engine._arr_cache.date_unknown(item.get("file_path") or "", movie=f.media_type == "movie"):
+    if _date_unknown(engine, f):
         return media_id, ScanDecision.SKIP_EVAL
     if repository.is_kept_under_another_key(conn, media_id):
         return media_id, ScanDecision.SKIP_GUARD

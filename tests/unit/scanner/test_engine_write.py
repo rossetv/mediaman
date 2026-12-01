@@ -342,6 +342,66 @@ class TestAnUnreachableServiceIsRecorded:
         assert read_unreachable(conn) == []
 
 
+class TestATitleHeldForItsArrDate:
+    """A title held for want of its own Radarr/Sonarr date is named, and only a held one."""
+
+    def _scan(self, conn, plex, radarr):
+        now = datetime.now(UTC)
+        plex.get_movie_items.return_value = [
+            {
+                "plex_rating_key": "100",
+                "title": "Held Film",
+                "added_at": now - timedelta(days=60),
+                "file_path": "/media/movies/Held (2020)/F.mkv",
+                "file_size_bytes": 1,
+                "poster_path": None,
+            }
+        ]
+        with (
+            patch("mediaman.scanner.engine._send_newsletter"),
+            patch("mediaman.scanner.engine._refresh_recommendations"),
+        ):
+            ScanEngine(
+                conn=conn,
+                plex_client=plex,
+                library_ids=["1"],
+                library_types={"1": "movie"},
+                secret_key="k",
+                min_age_days=30,
+                inactivity_days=30,
+                radarr_client=radarr,
+            ).run_scan()
+
+    def test_only_a_film_plex_has_is_logged_and_recorded(self, conn, mock_plex, caplog):
+        from mediaman.scanner.arr_dates import read_held
+
+        radarr = MagicMock()
+        radarr.get_movies.return_value = [
+            {"title": "Held Film", "path": "/movies/Held (2020)", "hasFile": False},
+            {"title": "Wanted Film", "path": "/movies/Wanted (2026)", "hasFile": False},
+        ]
+        with caplog.at_level("INFO", logger="mediaman.scanner"):
+            self._scan(conn, mock_plex, radarr)
+
+        lines = [r.getMessage() for r in caplog.records if "held from deletion" in r.getMessage()]
+        assert len(lines) == 1
+        assert "Held Film" in lines[0] and "Wanted Film" not in lines[0]
+        assert read_held(conn) == {"Radarr": {"100"}, "Sonarr": set()}
+
+    def test_a_film_radarr_dates_is_not_recorded(self, conn, mock_plex):
+        from mediaman.scanner.arr_dates import read_held
+
+        radarr = MagicMock()
+        radarr.get_movies.return_value = [
+            {
+                "path": "/movies/Held (2020)",
+                "movieFile": {"path": "/movies/Held (2020)/F.mkv", "dateAdded": "2020-01-01"},
+            }
+        ]
+        self._scan(conn, mock_plex, radarr)
+        assert read_held(conn) == {"Radarr": set(), "Sonarr": set()}
+
+
 class TestArrIdsAndTrackedFiles:
     """The scan stores TMDB/TVDB ids, tracked files and Radarr/Sonarr ids."""
 
