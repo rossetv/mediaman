@@ -165,6 +165,8 @@ class Element extends Node {
   closest(sel) { let n = this; while (n instanceof Element) { if (n.matches(sel)) return n; n = n.parentNode; } return null; }
   focus() { doc.activeElement = this; fire(this, 'focusin', { bubbles: true }); }
   select() {}
+  /* As a browser's: a press with no pointer, so `detail` is 0. */
+  click() { fire(this, 'click', { bubbles: true, button: 0, detail: 0 }); }
   blur() { if (doc.activeElement === this) doc.activeElement = doc.body; }
   get offsetWidth() { return 200; }
   getClientRects() { return this.closest('[hidden]') ? [] : [{}]; }
@@ -471,6 +473,16 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
     });
   }
 
+  /* Where a scenario sets held.pics, the chapter menu's pictures: each waits for its own answer. */
+  function fetchPic(url) {
+    return new Promise((resolve) => {
+      held.pics.push({
+        url: url,
+        answer: (status) => resolve({ ok: status === 200, status: status, blob: () => Promise.resolve({ url: url }) }),
+      });
+    });
+  }
+
   const hlsList = [];
   class Hls {
     constructor(cfg) { this.config = cfg; this.startsAt = null; this.loads = []; this.stopped = false; this.handlers = {}; this.destroyed = false; hlsList.push(this); }
@@ -586,7 +598,8 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
     sized: [],
     ResizeObserver: function ResizeObserver(fn) { this.observe = (el) => { win.sized.push({ el: el, fn: fn }); }; },
     Blob: function Blob(parts) { this.parts = parts; },
-    fetch: (url, opts) => (/\/preview\//.test(url) ? fetchFrame(url) : fetchPage(url, opts)),
+    fetch: (url, opts) => (held.pics && /\/(chapter|preview)\//.test(url) ? fetchPic(url)
+      : /\/preview\//.test(url) ? fetchFrame(url) : fetchPage(url, opts)),
     URL: class extends URL {
       static createObjectURL(blob) { frames.made++; return 'blob:' + blob.url; }
       static revokeObjectURL() { frames.freed++; }
@@ -4586,6 +4599,159 @@ const scenarios = {
     await streamPlays(p, 30);
     point(p, 'pointermove', 30);
     return { hidden: p.q('[data-chapters]').hidden, gaps: pick(p, 'player-gap', 'left').length, title: p.q('[data-bubble-title]').hidden };
+  },
+
+  /* The chapter menu's pictures: asked for as rows come into view, two at a time, a frame of the
+     bar where a chapter has none, and a plain tile where neither comes. */
+  async chapter_pictures(p) {
+    const pics = p.held.pics = [];
+    const watchers = [];
+    p.win.IntersectionObserver = function IntersectionObserver(fn, opts) {
+      this.fn = fn; this.opts = opts; this.els = [];
+      this.observe = (el) => this.els.push(el);
+      this.unobserve = (el) => { this.els = this.els.filter((e) => e !== el); };
+      this.disconnect = () => { this.els = []; };
+      watchers.push(this);
+    };
+    // The second chapter has no picture of its own, the fourth's is not there.
+    const marks = CHAPTERS.map((c, i) => Object.assign({}, c, { has_thumb: i !== 1 }));
+    p.replies[0] = answer('1080p-8000', Object.assign({ chapters: marks, markers: [] }, WITH_FRAMES));
+    await streamPlays(p, 30);
+    const menu = p.q('[data-chapter-menu]');
+    const rows = () => menu.querySelectorAll('[data-chapter]');
+    const shown = () => rows().map((r) => { const img = r.querySelector('img'); return img && !img.hidden ? img.src : null; });
+    // The bar's own frame of the start is not the menu's: no chapter here falls back to it.
+    const asked = () => pics.filter((r) => !/preview\/0$/.test(r.url)).map((r) => r.url.replace('/api/watch/stream/a1/', ''));
+    const ask = (url) => pics.filter((r) => r.url.endsWith(url)).pop();
+    const into = (from, to) => { const w = watchers[0]; w.fn(rows().slice(from, to).filter((el) => w.els.includes(el)).map((el) => ({ target: el, isIntersecting: true }))); };
+    const out = { before: pics.length };
+    press(p.q('[data-chapter-btn]'));
+    out.watched = watchers.length ? [watchers[0].els.length, watchers[0].opts.root === menu.querySelector('.chapter-list')] : null;
+    into(0, 3);
+    await settle();
+    out.first = asked();
+    ask('chapter/0.jpg').answer(200);
+    await settle();
+    out.second = asked();
+    ask('preview/60').answer(200);
+    ask('chapter/2.jpg').answer(429);
+    await settle();
+    out.busy = asked().length;
+    p.tick(2000);
+    await settle();
+    out.again = asked().slice(3);
+    ask('chapter/2.jpg').answer(404);
+    await settle();
+    out.fallback = asked().slice(4);
+    ask('preview/62').answer(404);
+    await settle();
+    out.shown = shown();
+    key('Escape');
+    press(p.q('[data-chapter-btn]'));
+    into(0, 3);
+    await settle();
+    out.reopened = asked().length;
+    return out;
+  },
+
+  /* The menu opens on the chapter that plays, in the middle of its list where it can. */
+  async chapter_current(p) {
+    p.replies[0] = answer('1080p-8000', { chapters: CHAPTERS, markers: [] });
+    await streamPlays(p, 1600);
+    const menu = p.q('[data-chapter-menu]');
+    const list = menu.querySelector('.chapter-list');
+    menu.querySelectorAll('[data-chapter]').forEach((r, i) => Object.assign(r, { offsetTop: i * 66, offsetHeight: 66 }));
+    Object.assign(list, { clientHeight: 200, scrollHeight: 330, scrollTop: 0 });
+    press(p.q('[data-chapter-btn]'));
+    return {
+      scroll: list.scrollTop,
+      current: menu.querySelectorAll('[aria-checked="true"]').map((r) => r.getAttribute('data-chapter')),
+      focus: doc.activeElement.getAttribute('data-chapter'),
+      rise: menu.querySelectorAll('[data-chapter]').map((r) => r.style['--i']),
+    };
+  },
+
+  /* A menu that would open past the left of the window is moved in, and back where it fits. */
+  async menu_inside(p) {
+    p.replies[0] = answer('1080p-8000', Object.assign({ chapters: CHAPTERS, markers: [] }, TRACKS));
+    await streamPlays(p, 30);
+    let left = -10;
+    p.win.getComputedStyle = () => ({ position: 'absolute' });
+    const proto = Object.getPrototypeOf(p.root);
+    const rect = proto.getBoundingClientRect;
+    proto.getBoundingClientRect = function () {
+      if (this.hasAttribute('data-chapter-menu') || this.classList.contains('player-av')) {
+        // As a browser would: a margin set moves it.
+        const l = left - (parseFloat(this.style.marginRight) || 0);
+        return { left: l, right: l + 340, top: 0, bottom: 300, width: 340, height: 300 };
+      }
+      return rect.call(this);
+    };
+    const menu = p.q('[data-chapter-menu]');
+    const out = {};
+    press(p.q('[data-chapter-btn]'));
+    out.clipped = menu.style.marginRight;
+    key('Escape');
+    left = 100;
+    press(p.q('[data-chapter-btn]'));
+    out.fits = menu.style.marginRight;
+    key('Escape');
+    left = -131;
+    click(p.q('[data-tracks]').querySelector('[data-av-btn]'));
+    await settle();
+    out.chooser = box(p).style.marginRight;
+    return out;
+  },
+
+  /* K plays and pauses as Space does; C opens audio and subtitles, which Escape closes. */
+  async keys_k_c(p) {
+    p.replies[0] = answer('1080p-8000', TRACKS);
+    await streamPlays(p, 30);
+    p.video.paused = false;
+    doc.activeElement = doc.body;
+    const out = {};
+    key('k');
+    out.k = p.video.paused;
+    key('K');
+    out.kAgain = p.video.paused;
+    key('c');
+    out.c = [chooserState(p).open, doc.activeElement.getAttribute('aria-checked')];
+    key('Escape');
+    out.closed = chooserState(p).open;
+    p.tick(1000);
+    key('C');
+    out.cAgain = chooserState(p).open;
+    return out;
+  },
+
+  /* A start the browser refused: its note goes while audio and subtitles are open, and comes back. */
+  async press_note_and_chooser(p) {
+    const v = p.video;
+    v.play = function () { this.plays++; return Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' })); };
+    p.replies[0] = answer('1080p-8000', TRACKS);
+    await streamPlays(p, 30);
+    await settle();
+    const said = () => p.toasts.filter((t) => !t.gone).map((t) => t.text);
+    const out = { before: said() };
+    click(p.q('[data-tracks]').querySelector('[data-av-btn]'));
+    await settle();
+    out.open = said();
+    key('Escape');
+    await settle();
+    out.closed = said();
+    return out;
+  },
+
+  /* Conversions of one height say which of them each is. */
+  async quality_same_height(p) {
+    const rows = ['1080p-8000', '720p-4000', '720p-3000', '720p-2000', '480p-1500'].map((id) => {
+      const [height, kbps] = id.split('p-').map(Number);
+      return { id: id, kind: 'convert', label: height + 'p', detail: kbps / 1000 + ' Mbps', height: height, bitrate_kbps: kbps };
+    });
+    p.replies[0] = answer('720p-3000', { qualities: [ORIGINAL, AUTO].concat(rows) });
+    await streamPlays(p, 30);
+    const items = p.q('[data-quality-menu]').querySelectorAll('[data-quality]');
+    return { names: items.map((b) => b.querySelector('.player-menu-main').firstChild.textContent) };
   },
 
   /* The skip button as the video plays into the intro, the credits and the last credits. */
