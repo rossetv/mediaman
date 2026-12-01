@@ -4714,6 +4714,25 @@ const scenarios = {
     click(p.q('[data-tracks]').querySelector('[data-av-btn]'));
     await settle();
     out.chooser = box(p).style.marginRight;
+    key('Escape');
+    await onward(p);
+    // Open where it fits, then the window narrows, or the phone turns, under it.
+    left = 100;
+    press(p.q('[data-chapter-btn]'));
+    const turned = {};
+    for (const [how, at] of [['resize', -40], ['orientationchange', 60]]) {
+      left = at;
+      (p.win.listeners[how] || []).forEach((fn) => fn());
+      turned[how] = menu.style.marginRight;
+    }
+    key('Escape');
+    left = 100;
+    click(p.q('[data-tracks]').querySelector('[data-av-btn]'));
+    await settle();
+    left = -10;
+    p.win.listeners.resize.forEach((fn) => fn());
+    turned.chooser = box(p).style.marginRight;
+    out.turned = turned;
     return out;
   },
 

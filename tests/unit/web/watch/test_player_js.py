@@ -1010,7 +1010,16 @@ def test_the_chapters_menu_opens_on_the_chapter_that_plays_and_its_rows_rise_fro
 
 def test_a_menu_that_would_open_past_the_left_of_the_window_is_moved_in(markup):
     out = run(markup, "menu_inside")
-    assert out == {"clipped": "-22px", "fits": "", "chooser": "-143px"}
+    assert {k: out[k] for k in ("clipped", "fits", "chooser")} == {
+        "clipped": "-22px",
+        "fits": "",
+        "chooser": "-143px",
+    }
+
+
+def test_an_open_menu_is_kept_inside_a_window_that_narrows_or_turns(markup):
+    out = run(markup, "menu_inside")
+    assert out["turned"] == {"resize": "-52px", "orientationchange": "", "chooser": "-22px"}
 
 
 def test_k_plays_and_pauses_and_c_opens_audio_and_subtitles_on_the_track_that_plays(markup):
