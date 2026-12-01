@@ -371,7 +371,9 @@ def reconnecting() -> dict:
     return _run("reconnecting", download_state="queued", media_type="tv")
 
 
-def test_failed_polls_in_a_row_say_reconnecting_and_a_good_one_clears_it(reconnecting: dict) -> None:
+def test_failed_polls_in_a_row_say_reconnecting_and_a_good_one_clears_it(
+    reconnecting: dict,
+) -> None:
     assert "Reconnecting" not in reconnecting["twice"]["words"]
     assert "Reconnecting…" in reconnecting["thrice"]["words"] and reconnecting["thrice"]["polling"]
     assert "Reconnecting" not in reconnecting["back"]["words"]

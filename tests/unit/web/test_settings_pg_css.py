@@ -319,4 +319,6 @@ def test_a_refused_field_is_edged_red_with_its_reason_on_a_line_of_its_own() -> 
 def test_a_users_temporary_password_folds_out_across_the_whole_row() -> None:
     from tests.unit.web._css import style
 
-    assert style(".setg-pg .usr-row .usr-fold", "_settings_pg_panels.css")["grid-column"] == "1 / -1"
+    assert (
+        style(".setg-pg .usr-row .usr-fold", "_settings_pg_panels.css")["grid-column"] == "1 / -1"
+    )
