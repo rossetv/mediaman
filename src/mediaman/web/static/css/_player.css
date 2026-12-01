@@ -236,6 +236,29 @@
   background: var(--t1);
 }
 
+/* The player's own bar: chapters are cut out of every layer of it (player.js sets the cuts), so
+   the picture shows through both what has played and what has not; intro and credits are a lighter
+   step only, and the bar lightens up to the pointer, under what has played. */
+.player-seek-row .player-seek-track::before,
+.player-seek-row :is(.player-seek-buffered, .player-seek-played, .player-marks, .player-seek-hover) {
+  -webkit-mask: var(--cuts) 0 0 / var(--seek-w) 100% no-repeat;
+  mask: var(--cuts) 0 0 / var(--seek-w) 100% no-repeat;
+}
+.player-seek-row .player-marks { position: absolute; inset: 0; }
+.player-seek-row .player-band { border-width: 0; }
+.player-seek-row .player-seek-hover {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 0;
+  width: 0;
+  margin: 0;
+  border-radius: var(--r-xxs);
+  background: color-mix(in srgb, var(--t1) 40%, transparent);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+.player-seek-row .player-seek:is(:hover, .is-dragging, :focus-visible) .player-seek-hover { transform: scaleY(1.6); }
+
 /* The frame and time of that place, over the bar. player.js moves it along. */
 .player-bubble {
   position: absolute;
@@ -488,6 +511,11 @@
   border: 1px solid var(--g-edge);
   border-top-color: var(--g-lit);
   box-shadow: var(--g-inset), var(--g-shadow);
+}
+/* WebKit can leave the blur undrawn over the playing video, and through the thin tint alone the seek
+   bar and the times under a menu read as part of it; there the tint is all but solid. */
+@supports (font: -apple-system-body) {
+  :where(.player) :is(.player-menu, .player-av) { background: rgb(var(--g-tint) / .96); }
 }
 .player-menu {
   position: absolute;
@@ -1670,7 +1698,8 @@ html.has-player:not(:has(.player-menu--up:not([hidden]), .player-av:not(.is-leav
     z-index: 7;
     width: auto;
     max-width: none;
-    max-height: calc(100% - max(48px, env(safe-area-inset-top, 0px) + 24px));
+    /* Room above for the newest toast (46 px from the top's inset) and a clear gap under it. */
+    max-height: calc(100% - max(60px, env(safe-area-inset-top, 0px) + 60px));
     padding: 0 12px max(16px, env(safe-area-inset-bottom, 0px));
     border-bottom: 0;
     border-radius: 20px 20px 0 0;
