@@ -11,6 +11,7 @@ from unittest.mock import MagicMock
 import requests
 
 from mediaman.scanner.arr_dates import ArrDateCache, normalise_path
+from mediaman.services.infra import SafeHTTPError
 
 
 class TestNormalisePath:
@@ -247,3 +248,94 @@ class TestArrIndex:
         cache = ArrDateCache()
         cache.ensure_loaded()
         assert (cache.radarr_loaded, cache.sonarr_loaded) == (False, False)
+
+
+def _sonarr_with(series, files_by_id):
+    """A Sonarr whose /episodefile answers from *files_by_id*; an exception value is raised."""
+    client = MagicMock()
+    client.get_series.return_value = series
+
+    def get_episode_files(series_id):
+        answer = files_by_id.get(series_id, [])
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    client.get_episode_files.side_effect = get_episode_files
+    return client
+
+
+def _files(show):
+    return [{"path": f"/tv/{show}/Season 01/e1.mkv", "dateAdded": "2026-11-25T00:00:00Z"}]
+
+
+_SERVER_ERROR = SafeHTTPError(status_code=500, body_snippet="boom", url="http://sonarr")
+
+
+class TestDateUnknown:
+    """A date Radarr/Sonarr should have given in this pass and did not is known to be missing."""
+
+    def test_dates_that_loaded_are_not_unknown(self):
+        radarr = MagicMock()
+        radarr.get_movies.return_value = []
+        sonarr = _sonarr_with([{"id": 1, "path": "/tv/A"}], {1: _files("A")})
+        cache = ArrDateCache(radarr_client=radarr, sonarr_client=sonarr)
+        assert cache.date_unknown("/data/movies/F/F.mkv", movie=True) is False
+        assert cache.date_unknown("/data/tv/A/Season 01", movie=False) is False
+
+    def test_no_client_means_no_date_is_expected(self):
+        cache = ArrDateCache()
+        assert cache.date_unknown("/data/movies/F/F.mkv", movie=True) is False
+        assert cache.date_unknown("/data/tv/A/Season 01", movie=False) is False
+
+    def test_radarr_list_failing_leaves_every_film_unknown(self):
+        radarr = MagicMock()
+        radarr.get_movies.side_effect = requests.ConnectionError("down")
+        cache = ArrDateCache(radarr_client=radarr)
+        assert cache.date_unknown("/data/movies/F/F.mkv", movie=True) is True
+
+    def test_sonarr_list_failing_leaves_every_season_unknown(self):
+        sonarr = MagicMock()
+        sonarr.get_series.side_effect = requests.ConnectionError("down")
+        cache = ArrDateCache(sonarr_client=sonarr)
+        assert cache.date_unknown("/data/tv/A/Season 01", movie=False) is True
+
+    def test_one_series_failing_leaves_only_its_seasons_unknown(self):
+        sonarr = _sonarr_with(
+            [{"id": 1, "path": "/tv/A"}, {"id": 2, "path": "/tv/B"}],
+            {1: _SERVER_ERROR, 2: _files("B")},
+        )
+        cache = ArrDateCache(sonarr_client=sonarr)
+        assert cache.date_unknown("/data/tv/A/Season 01", movie=False) is True
+        assert cache.date_unknown("/data/tv/AB/Season 01", movie=False) is False
+        assert cache.get("/data/tv/B/Season 01") == "2026-11-25T00:00:00Z"
+
+    def test_a_failing_series_without_a_path_leaves_every_season_unknown(self):
+        sonarr = _sonarr_with([{"id": 1}, {"id": 2, "path": "/tv/B"}], {1: _SERVER_ERROR})
+        cache = ArrDateCache(sonarr_client=sonarr)
+        assert cache.date_unknown("/data/tv/B/Season 01", movie=False) is True
+
+
+class TestSonarrEpisodeFileCalls:
+    """One /episodefile call per series must not cost a timeout for each when Sonarr is down."""
+
+    def test_sonarr_going_down_stops_the_pass_and_leaves_every_season_unknown(self):
+        series = [{"id": i, "path": f"/tv/S{i}"} for i in range(1, 6)]
+        sonarr = _sonarr_with(series, {1: requests.ConnectionError("gone")})
+        cache = ArrDateCache(sonarr_client=sonarr)
+        cache.ensure_loaded()
+        assert sonarr.get_episode_files.call_count == 1
+        assert cache.date_unknown("/data/tv/S4/Season 01", movie=False) is True
+
+    def test_a_series_with_no_files_is_not_asked_for_them(self):
+        sonarr = _sonarr_with(
+            [
+                {"id": 1, "path": "/tv/A", "statistics": {"episodeFileCount": 0}},
+                {"id": 2, "path": "/tv/B", "statistics": {"episodeFileCount": 3}},
+            ],
+            {2: _files("B")},
+        )
+        cache = ArrDateCache(sonarr_client=sonarr)
+        cache.ensure_loaded()
+        assert [c.args[0] for c in sonarr.get_episode_files.call_args_list] == [2]
+        assert cache.date_unknown("/data/tv/A/Season 01", movie=False) is False

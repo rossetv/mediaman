@@ -254,7 +254,8 @@ def _evaluate_scan_item(
     stored ``last_watched_at`` is a floor for it, so a watch whose play is gone
     (its viewer deleted) or was of another key of the title still keeps the
     item. It is read only for an item that would else be scheduled. One that
-    shares its place with a key whose history could not be fetched waits for it.
+    shares its place with a key whose history could not be fetched waits for it,
+    and so does one whose Radarr/Sonarr date this scan could not read.
     """
     conn = engine._conn
     item = f.item
@@ -269,6 +270,8 @@ def _evaluate_scan_item(
     if evaluate_fn(f, added_at, f.watch_history) != "schedule_deletion":
         return media_id, ScanDecision.SKIP_EVAL
     if (item.get("file_path"), item.get("season_number")) in engine._skipped_places:
+        return media_id, ScanDecision.SKIP_EVAL
+    if engine._arr_cache.date_unknown(item.get("file_path") or "", movie=f.media_type == "movie"):
         return media_id, ScanDecision.SKIP_EVAL
     if repository.is_kept_under_another_key(conn, media_id):
         return media_id, ScanDecision.SKIP_GUARD
