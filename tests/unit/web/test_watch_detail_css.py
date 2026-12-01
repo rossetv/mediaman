@@ -262,3 +262,13 @@ def test_the_languages_line_s_buttons_start_in_line_with_its_words_when_they_wra
     assert add and "padding" not in add[1]
     pulled = f"margin: -12px -{pad[1]}px"
     assert pulled in add[1] and pulled in _of(".lp-langs-again")
+
+
+def test_nothing_on_the_title_page_stays_lit_after_a_finger_lifts() -> None:
+    # A finger leaves what it tapped under :hover until it taps elsewhere.
+    for at, sels, _ in rules("_watch_detail.css"):
+        if any("prefers-reduced-motion: reduce" in a for a in at):
+            continue  # what reduced motion takes back lights nothing
+        for sel in sels:
+            if ":hover" in sel:
+                assert any("(hover: hover)" in a for a in at), f"{sel} would stay lit after a tap"

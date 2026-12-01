@@ -70,7 +70,7 @@ def test_every_chip_lays_the_floor_as_its_background_image(sheet: str) -> None:
 )
 def test_a_floored_chip_s_other_tint_keeps_the_floor_under_it(tint: str, sheet: str) -> None:
     # The background shorthand would reset the floor's layer to none.
-    drawn = style(tint, sheet)
+    drawn = style(tint, sheet, "(hover: hover)" if ":hover" in tint else None)
     assert "background" not in drawn and "background-color" in drawn, drawn
 
 
