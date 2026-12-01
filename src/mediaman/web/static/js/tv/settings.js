@@ -205,7 +205,9 @@
           who.removeChild(pic);
           pic = face;
           name.textContent = now ? now.name : 'Nobody yet';
-          playback.firstChild.textContent = now ? 'Playback for ' + now.name : 'Playback';
+          var heading = playback.firstChild;
+          heading.textContent = now ? 'Playback for ' : 'Playback';
+          if (now) heading.appendChild(element('span', 'tvs-h-n', now.name));
         }
         // With one person paired there is nobody to switch to; until `me` says, it stays.
         var alone = count < 2;

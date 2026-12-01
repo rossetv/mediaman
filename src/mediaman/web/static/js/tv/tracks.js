@@ -65,12 +65,13 @@
 
   /* Its name, and a line on what sets it apart from others of the same language. A track Plex
      gives no name is named by its language, as is audio whose layout the line says: Plex's name
-     for it, "Français (AC3 Stereo)", would say the layout twice. */
+     for it, "Français (AC3 Stereo)", would say the layout twice. Subtitles go by language alone. */
   function about(track, audio) {
     var nameless = /^Track \d+$/.test(track.label || '');
-    var unnamed = nameless || (audio && Boolean(CHANNELS[track.channels]));
-    var language = nameless ? ownName(track) : track.language_name;
-    var name = (unnamed && language) || track.label || language || track.title || (audio ? 'Audio' : 'Subtitles');
+    var unnamed = nameless || !audio || Boolean(CHANNELS[track.channels]);
+    var language = nameless || !audio ? ownName(track) : track.language_name;
+    var label = audio ? track.label : String(track.label || '').replace(/\s*\([^()]*\)$/, '');
+    var name = (unnamed && language) || label || language || track.title || (audio ? 'Audio' : 'Subtitles');
     var more = [];
     if (track.title && track.title !== name) more.push(track.title);
     if (audio && CHANNELS[track.channels]) more.push(CHANNELS[track.channels]);
