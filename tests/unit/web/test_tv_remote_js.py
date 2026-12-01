@@ -1270,9 +1270,19 @@ def test_original_heads_a_tvs_qualities_as_the_default_and_a_cast_has_none() -> 
     out = _run("qualities")
     assert out["never"][0] == ["OriginalAs it is, where the TV plays it", True]
     assert [ticked for _, ticked in out["never"][1:]] == [False] * 4
-    assert out["converted"][0] == ["OriginalPlays as Automatic on this TV", True]
+    # Sent as it is: Original is what plays, and is ticked as such.
+    assert out["stored"][0] == ["OriginalAs it is, where the TV plays it", True]
+    assert [ticked for _, ticked in out["stored"][1:]] == [False] * 4
+    # Converted in its place: Automatic is what plays, and Original says why it does not.
     too_big = "Too big to level: turn off Reduce loud sounds"
-    assert out["tooBig"][0] == ["Original" + too_big, True]
+    assert out["tooBig"][0] == ["Original" + too_big, False]
+    assert [text for text, ticked in out["tooBig"] if ticked] == [
+        "AutomaticConverted, smoother on weak Wi-Fi"
+    ]
+    assert out["fellBack"][0] == ["OriginalDidn’t play on this TV", False]
+    assert [text for text, ticked in out["fellBack"] if ticked] == [
+        "AutomaticConverted, smoother on weak Wi-Fi"
+    ]
     # Said why, not just that it plays converted; the row that plays is the one ticked.
     assert out["cannotShow"][0] == ["OriginalDolby Vision 5 · this TV can’t show it", False]
     assert [text for text, ticked in out["cannotShow"] if ticked] == ["1080p8 Mbps"]
@@ -1414,3 +1424,7 @@ def test_a_press_refused_for_a_file_that_cannot_play_offers_the_swap_in_a_toast(
 
 def test_escape_closes_play_on_from_the_remote_and_gives_the_focus_back_to_its_pill() -> None:
     assert _run("playOnEscape") == {"open": False, "focus": True, "expanded": "false"}
+
+
+def test_an_original_the_tv_did_not_get_cannot_be_asked_for_again_from_more() -> None:
+    assert _run("originalOff") == {"off": "true", "sent": []}

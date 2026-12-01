@@ -77,11 +77,16 @@
     ['medium', '720p', '4 Mbps'],
     ['low', '480p', '1.5 Mbps'],
   ];
-  /* What the Original row says where the server converted it because this TV cannot show its picture. */
+  /* What the Original row says, by why the server did not send the picture as it is. */
   var ROW_WHY = {
     dolby_vision: 'Dolby Vision 5 · this TV can’t show it',
     browser_cannot_play: 'This TV can’t show its picture',
+    too_big_to_level: 'Too big to level: turn off Reduce loud sounds',
+    image_subtitles: 'Not with these subtitles: turn them off',
+    subtitle_unreadable: 'Not with these subtitles: turn them off',
+    plex_converts: 'Plex converts this file',
   };
+  var ROW_NOT_PLAYED = 'Didn’t play on this TV';
   /* Why the server did not start the original, where something fell back: not a setting the person holds. */
   var FELL_BACK = { start_failed: 1, dolby_vision: 1, browser_cannot_play: 1, plex_converts: 1 };
   var NOT_EITHER = 'The original didn’t play on the TV, and neither did a converted copy.';
@@ -1717,15 +1722,15 @@
       var what = p || about();
       var steers = canSteer();
       var cast = isCast();
+      // The server gives a reason only where the picture did not go as it is: then Automatic plays.
+      var noOriginal = !cast && !what.copied && !!what.original_why;
+      var asked = what.quality || (cast ? 'auto' : 'original');
+      var plays = asked === 'original' && noOriginal ? 'auto' : asked;
       var rows = cast && !what.quality ? [] : QUALITIES.filter(function (q) { return !cast || q[0] !== 'original'; }).map(function (q) {
-        var on = (what.quality || (cast ? 'auto' : 'original')) === q[0];
-        // Null once the stream has started without its video as it is.
-        var side = q[2];
-        if (q[0] === 'original' && ROW_WHY[what.original_why]) side = ROW_WHY[what.original_why];
-        else if (on && q[0] === 'original' && what.copied === null) {
-          side = what.original_why === 'too_big_to_level' ? 'Too big to level: turn off Reduce loud sounds' : 'Plays as Automatic on this TV';
-        }
-        return [q[1], side, on, function () { if (!on && steers) start({ kind: 'quality', quality: q[0] }); }];
+        var on = plays === q[0];
+        var off = q[0] === 'original' && noOriginal;
+        var side = off ? ROW_WHY[what.original_why] || ROW_NOT_PLAYED : q[2];
+        return [q[1], side, on, function () { if (!on && steers) start({ kind: 'quality', quality: q[0] }); }, off];
       });
       return { title: 'More', group: rows.length ? 'Quality on ' + name() : '', rows: rows, stack: true, dead: !steers,
         volume: !!tv && tv.can_volume === false, keys: mouse.matches };
@@ -1745,7 +1750,7 @@
       var btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'player-menu-item ' + (menu.stack ? 'player-menu-item--stack' : 'player-menu-item--split');
-      if (menu.dead) btn.setAttribute('aria-disabled', 'true');
+      if (menu.dead || r[4]) btn.setAttribute('aria-disabled', 'true');
       btn.setAttribute('role', 'menuitemradio');
       btn.setAttribute('aria-checked', r[2] ? 'true' : 'false');
       var main = document.createElement('span');
@@ -1755,7 +1760,11 @@
       side.className = 'player-menu-side';
       side.textContent = r[1];
       btn.append(main, side, MM.dom.icon('i-check', 'player-menu-tick'));
-      btn.addEventListener('click', function () { closeMenu(); r[3](); });
+      btn.addEventListener('click', function () {
+        if (r[4]) return;
+        closeMenu();
+        r[3]();
+      });
       els.poList.appendChild(btn);
     });
     els.poNote.hidden = !menu.volume;
