@@ -1135,6 +1135,12 @@ def test_the_keep_menu_opens_the_way_that_fits_on_the_screen_and_is_brought_into
     assert out["scrollsDown"] == {"below": True, "minHeight": "", "scrolled": ["nearest"]}
 
 
+def test_a_keep_menu_opened_off_screen_brings_keep_into_view_and_opens_by_where_it_stands() -> None:
+    out = _run("keepMenuOffScreen")
+    # Placed where Keep was, under the bar, it would open under a Keep nobody can see.
+    assert out == {"asked": ["nearest"], "below": False, "minHeight": "126px"}
+
+
 def test_an_admin_sees_the_facts_and_keeps_or_deletes_through_the_admin_actions() -> None:
     out = _run("adminFacts")
     assert "/api/watch/admin/title/movie-120" in out["gets"]
