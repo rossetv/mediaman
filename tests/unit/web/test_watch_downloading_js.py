@@ -133,8 +133,11 @@ def test_then_it_goes_to_the_front_of_recently_added(out) -> None:
     assert landed["heading"] == "Downloading, 1, see all in Downloads"
 
 
-def test_its_card_in_recently_added_asks_for_the_poster_at_card_size(out) -> None:
-    assert out["readyLands"]["picture"] == "/api/poster/1?w=480"
+def test_its_card_in_recently_added_asks_for_the_poster_at_card_size_for_the_screen(out) -> None:
+    assert out["readyLands"]["picture"] == [
+        "/api/poster/1?w=360",
+        "/api/poster/1?w=360 1x, /api/poster/1?w=480 2x",
+    ]
 
 
 def test_one_added_that_the_library_does_not_hold_yet_offers_no_play_and_goes_nowhere(out) -> None:

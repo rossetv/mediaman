@@ -45,13 +45,8 @@
 
   /* A card as it is near the screen: its poster loaded, whatever a loader has done. */
   function wake(card) {
-    card.removeAttribute('data-far');
     card.classList.remove('is-arriving');
-    var img = card.querySelector('.watch-card__poster img');
-    if (img && img.hasAttribute('data-far-src')) {
-      img.setAttribute('src', img.getAttribute('data-far-src'));
-      img.removeAttribute('data-far-src');
-    }
+    watch.rowsLoad.reload(card);
     return card;
   }
 
@@ -63,7 +58,9 @@
     toArray(twin.querySelectorAll('[tabindex]')).forEach(function (n) { n.removeAttribute('tabindex'); });
     toArray(twin.querySelectorAll('.card-over, .card-flier, .card-lights, .card-barend, .watch-badge--unwatched')).forEach(function (n) { n.remove(); });
     twin.classList.remove('is-lifted', 'is-quiet', 'has-focus', 'is-on-tools');
-    toArray(twin.querySelectorAll('.card-tool')).slice(0, -1).forEach(function (n) { n.tabIndex = -1; });
+    // Its buttons' one stop is the first drawn, which a touch screen's card-tools.js moves to the thumb.
+    var stop = twin.querySelector('.card-tool:not([hidden])');
+    toArray(twin.querySelectorAll('.card-tool')).forEach(function (n) { if (n !== stop) n.tabIndex = -1; });
     toArray(twin.querySelectorAll('[aria-expanded]')).forEach(function (b) { b.setAttribute('aria-expanded', 'false'); });
     return twin;
   }

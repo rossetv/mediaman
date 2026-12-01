@@ -79,20 +79,21 @@
     moveStop(card);
     if (had) {
       if (open && open.card === card) shut();
-      var next = toArray(card.querySelectorAll('.card-tool')).filter(function (b) { return !b.hidden && b.getClientRects().length > 0; }).pop();
-      (next || card.querySelector('.watch-card__link')).focus({ preventScroll: true });
+      (core.controlIn(card, core.TOOL_STOP) || card.querySelector('.watch-card__link')).focus({ preventScroll: true });
     }
     thumb.setAttribute('aria-label', 'Rate ' + titleOf(card) + (level ? ': ' + nameOf(level) : ''));
   }
 
-  /* The buttons' one Tab stop, where the card has one, is the last of them there is. */
+  /* The buttons' one Tab stop, where the card has one (a row's are reached by the arrow keys alone),
+     is the first drawn: the leftmost, or on a touch screen the thumb, drawn alone. */
   function moveStop(card) {
     var tools = toArray(card.querySelectorAll('.card-tool'));
-    var last = tools.filter(function (b) { return !b.hidden; }).pop();
+    var thumb = thumbOf(card);
+    var first = !mouse() && thumb && !thumb.hidden ? thumb : tools.filter(function (b) { return !b.hidden; })[0];
     var stop = tools.filter(function (b) { return b.getAttribute('tabindex') !== '-1'; })[0];
-    if (!last || !stop || last === stop) return;
+    if (!first || !stop || first === stop) return;
     stop.setAttribute('tabindex', '-1');
-    last.removeAttribute('tabindex');
+    first.removeAttribute('tabindex');
   }
 
   /* A card that has come onto the page: what it was drawn with is taken as known, and it then

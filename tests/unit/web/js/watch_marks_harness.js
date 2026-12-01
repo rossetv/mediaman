@@ -890,12 +890,14 @@ const scenarios = {
   },
 
   // A card whose thumb goes, as its title cannot be rated, then its eye; a card the arrow keys alone reach.
+  // With argv[3] 'touch', on a touch screen.
   async toolStop() {
     const p = load(watchPage([row('lib', [card('', 'Wanted', 'Movie', { ref: 'tmdb-movie-10', tmdb: '10' }), card('', 'Wanted', 'Movie', { ref: 'rec-1', pick: 'rec-1', tmdb: '10' })])]),
-      { hold: true, api: { 'GET /api/watch/ratings?refs=tmdb-movie-10': () => ({ ratings: { 'tmdb-movie-10': { level: null, rateable: false } } }), [RATE + '1']: 500, 'PUT /api/watch/seen/tmdb-movie-10': () => Promise.reject(Object.assign(new Error('x'), { status: 409, error: 'no_tmdb_id' })) } });
+      { hold: true, touch: process.argv[3] === 'touch', api: { 'GET /api/watch/ratings?refs=tmdb-movie-10': () => ({ ratings: { 'tmdb-movie-10': { level: null, rateable: false } } }), [RATE + '1']: 500, 'PUT /api/watch/seen/tmdb-movie-10': () => Promise.reject(Object.assign(new Error('x'), { status: 409, error: 'no_tmdb_id' })) } });
     const tools = p.cards().map((c) => c.querySelector('.card-tools'));
     tools[0].prepend(build(p.doc, ['button', { class: 'card-tool card-tool--more' }, ['svg', {}]]));
-    tools[0].children.slice(0, -1).concat(tools[1].children).forEach((b) => b.setAttribute('tabindex', '-1'));
+    tools[0].children.slice(1).concat(tools[1].children).forEach((b) => b.setAttribute('tabindex', '-1'));
+    p.cards().forEach((c) => p.ctx.MMWatch.cardTools.moveStop(c));
     const stops = () => tools.map((t) => t.children.filter((b) => b.getAttribute('tabindex') !== '-1').map((b) => b.className.split('--')[1]).join());
     const out = [stops()];
     await thumb(p, p.cards()[0], 2);

@@ -111,7 +111,7 @@
     var src = safePath(item.poster_url);
     if (src) {
       var img = el('img');
-      img.setAttribute('src', core.cardPicture(src));
+      core.cardPoster(img, src);
       img.setAttribute('alt', '');
       img.setAttribute('loading', 'lazy');
       img.setAttribute('decoding', 'async');

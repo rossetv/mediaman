@@ -259,7 +259,13 @@ def arr_poster(plex, monkeypatch):
 class TestArrFallbackWidths:
     @pytest.mark.parametrize(
         ("asked", "size"),
-        [("&w=100", "w154"), ("&w=300", "w342"), ("&w=480", "w500"), ("", "w780")],
+        [
+            ("&w=100", "w154"),
+            ("&w=300", "w342"),
+            ("&w=360", "w500"),
+            ("&w=480", "w500"),
+            ("", "w780"),
+        ],
     )
     def test_a_tmdb_poster_from_radarr_is_asked_at_the_size_that_covers_the_width(
         self, client, plex, arr_poster, asked, size

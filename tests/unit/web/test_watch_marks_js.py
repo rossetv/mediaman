@@ -771,8 +771,12 @@ def test_escape_closes_the_menu_over_a_panel_before_the_panel() -> None:
     assert _run("panelMenu") == [True, False]
 
 
-def test_a_card_s_one_tab_stop_is_its_last_button_there_is() -> None:
-    assert _run("toolStop") == [["thumb", ""], ["eye", ""], ["more", ""]]
+def test_a_card_s_one_tab_stop_is_its_first_button_drawn() -> None:
+    assert _run("toolStop") == [["more", ""], ["more", ""], ["more", ""]]
+
+
+def test_on_a_touch_screen_a_card_s_one_tab_stop_is_its_thumb_drawn_alone() -> None:
+    assert _run("toolStop", "touch") == [["thumb", ""], ["more", ""], ["more", ""]]
 
 
 def test_a_kept_page_reads_the_levels_of_the_cards_that_near_the_screen_once_for_all() -> None:
