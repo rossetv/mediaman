@@ -1901,7 +1901,22 @@
     var b = button('btn btn--lg ttl__like', 'Find more like this', 'i-sparkles');
     b.setAttribute('data-ttl-act', 'like');
     b.addEventListener('click', function () { search.like(ref, d.title || cur.title, d.poster_url); });
+    b.addEventListener('pointerenter', function () { twinkle(b); });
+    b.addEventListener('focus', function () { if (b.matches(':focus-visible')) twinkle(b); });
+    // Once as a title opens, not each time its buttons are drawn again.
+    if (likeTwinkled !== cur) {
+      likeTwinkled = cur;
+      b.classList.add('is-twinkle');
+    }
     return b;
+  }
+
+  var likeTwinkled = null; // the title opened it last twinkled for
+
+  function twinkle(b) {
+    b.classList.remove('is-twinkle');
+    void b.offsetWidth; // so that it starts again
+    b.classList.add('is-twinkle');
   }
 
   // It may come to be known after the title has opened.
@@ -4217,8 +4232,13 @@
     adminMenu = { trigger: trigger, menu: menu };
     menu.hidden = false;
     trigger.setAttribute('aria-expanded', 'true');
+    var panel = menu.closest('.ttl-facts');
+    var foot = menu.parentNode.closest('.ttl-facts__foot');
+    menu.classList.toggle('is-below', !!panel && !!foot &&
+      foot.getBoundingClientRect().top - 8 - menu.offsetHeight < panel.getBoundingClientRect().top + 8);
     void menu.offsetWidth; // start the entrance from the closed look
     menu.classList.add('is-open');
+    if (menu.classList.contains('is-below')) menu.scrollIntoView({ block: 'nearest', behavior: core.reduceMotion() ? 'auto' : 'smooth' });
     var first = menuItems(menu)[0];
     if (first) first.focus({ preventScroll: true });
   }
