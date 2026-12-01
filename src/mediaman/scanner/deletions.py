@@ -261,23 +261,26 @@ def recover_stuck_deletions(conn: sqlite3.Connection, *, book: bool = True) -> l
     Runs at the start of a live ``DeletionExecutor.execute`` pass (never under
     dry-run) and at scheduler startup. Per row, by what is on disk:
 
-    * Any tracked file present, none recorded, or an absent file not recorded as
-      removed by this deletion (it may only have moved): reset to ``pending`` so
-      a later pass retries; audit once when it waits for a scan.
+    * No tracked files recorded, or any tracked file still present: reset to
+      ``pending`` so a later pass retries.
     * An absent file outside the configured delete roots: mediaman could not
       have removed it, so no "deleted N bytes" row is fabricated (it would
       corrupt the audit trail and reclaimed-bytes stats). Reset to ``pending``
       and log loudly.
     * An absent file whose delete root is missing or empty: the media mount is
-      likely down and absence proves nothing. Reset to ``pending``.
+      likely down and absence proves nothing. Reset to ``pending``. These two
+      cases look only at files not recorded as removed.
+    * An absent file not recorded as removed by this deletion (it may only have
+      moved): reset to ``pending`` and audit once that it waits for a scan.
     * Every tracked file absent and recorded as removed: the removal finished
       but its bookkeeping was never committed. Audit the recorded bytes and drop
       the row; folders holding only artwork do not count as files. If a keep or
       snooze was written over the row meanwhile, the keep stands: reset to
       ``pending`` and the live pass books it.
-    * A row whose removal has no recorded outcome counts files gone from their
-      folder as removed by it, and is cancelled if its files are not those that
-      were due (_settle_intent).
+
+    Before any of that, a row whose removal has no recorded outcome counts files
+    gone from their folder as removed by it, and is cancelled if its files are
+    not those that were due (_settle_intent).
 
     With *book* False a row that would be booked goes back to ``pending`` with
     its record kept, so the next live pass books it and unmonitors it in
