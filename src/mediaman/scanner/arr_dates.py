@@ -1,10 +1,9 @@
 """Arr-date cache — cross-container download-date lookup for media files.
 
-Radarr and Sonarr track the exact date a file landed on disk, which is
-more accurate than Plex's ``addedAt`` (Plex records the scan time, not
-the download time). This module keeps a lazily-built lookup of
-normalised-path to ISO download-date strings, queried during scan-time
-eligibility checks.
+Radarr and Sonarr track the date a file landed on disk, which Plex's
+``addedAt`` does not follow when a file is upgraded or imported again.
+This module keeps a lazily-built lookup of path keys (see arr_key) to
+ISO download-date strings, queried during scan-time eligibility checks.
 
 Kept apart from mediaman.scanner.engine so that constructing the
 scan engine doesn't trigger Radarr/Sonarr I/O and so the cache logic
@@ -13,13 +12,16 @@ has a single clear home.
 
 from __future__ import annotations
 
+import json
 import logging
+import sqlite3
 from datetime import datetime
 from time import monotonic
 from typing import TYPE_CHECKING
 
 import requests
 
+from mediaman.core.time import now_iso
 from mediaman.scanner.deletions import ArrTurn
 from mediaman.services.arr.base import ArrError
 from mediaman.services.arr.match import ArrIndex, build_arr_index
@@ -30,6 +32,36 @@ if TYPE_CHECKING:
     from mediaman.services.arr.base import ArrClient
 
 logger = logging.getLogger(__name__)
+
+UNREACHABLE_KEY = "arr_unreachable"
+_SERVICES = ("Radarr", "Sonarr")
+
+
+def write_unreachable(conn: sqlite3.Connection, services: list[str]) -> None:
+    """Record the services the last scan could not read; none removes the row.
+
+    One ``settings`` row, so the storage panel can say why deletions wait
+    without asking Radarr/Sonarr itself. Nothing here commits.
+    """
+    if not services:
+        conn.execute("DELETE FROM settings WHERE key = ?", (UNREACHABLE_KEY,))
+        return
+    now = now_iso()
+    conn.execute(
+        "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+        (UNREACHABLE_KEY, json.dumps(services), now),
+    )
+
+
+def read_unreachable(conn: sqlite3.Connection) -> list[str]:
+    """Return the recorded services, or ``[]`` when the row is missing or malformed."""
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (UNREACHABLE_KEY,)).fetchone()
+    try:
+        services = json.loads(row[0]) if row else []
+    except (TypeError, ValueError):
+        return []
+    return [s for s in _SERVICES if isinstance(services, list) and s in services]
 
 
 def _parse_arr_iso(value: str) -> datetime | None:
@@ -54,27 +86,41 @@ def _parse_arr_iso(value: str) -> datetime | None:
         return None
 
 
-def normalise_path(path: str) -> str:
-    """Strip container-specific root prefixes for cross-container matching.
+def _parts(path: str) -> list[str]:
+    return [part for part in path.split("/") if part]
 
-    Plex, Radarr, and Sonarr each mount the same directories under
-    different roots (e.g. ``/data/movies/...``, ``/movies/...``).
-    This strips the first path component so matching works regardless
-    of container mount point.
+
+def arr_key(path: str, owner: str = "") -> str:
+    """Return the key of a Radarr/Sonarr *path*: from its library folder's name on.
+
+    Plex and Radarr/Sonarr mount the same folders under different roots
+    (``/Volumes/HDD14/media/tv/Show`` and ``/tv/Show``), so a path is matched
+    on its tail. The tail starts at the name of the library folder, so a show
+    of the same name in another library (``anime/Show``) is not taken for it.
+    *owner* is the film or series folder *path* lies in; without it the
+    library folder is taken to be the third part from the end.
     """
-    # "/data/movies/Film (2020)/Film.mkv" -> "movies/Film (2020)/Film.mkv"
-    # "/movies/Film (2020)/Film.mkv"      -> "movies/Film (2020)/Film.mkv"
-    parts = path.strip("/").split("/", 1)
-    if len(parts) < 2:
-        return path
-    # If first component is a generic root like "data", strip it too.
-    if parts[0] in ("data", "media", "share"):
-        return parts[1]
-    return path.strip("/")
+    parts = _parts(path)
+    start = len(_parts(owner)) - 2 if owner else len(parts) - 3
+    key = parts[max(start, 0) :]
+    # A one-part key would match any file or folder of that name.
+    return "/".join(key) if len(key) >= 2 else ""
+
+
+def _tails(path: str) -> list[str]:
+    """Return the keys a Plex *path* may hold, the longest first."""
+    parts = _parts(path)
+    return ["/".join(parts[i:]) for i in range(len(parts) - 1)]
+
+
+def _within(path: str, folders: set[str]) -> bool:
+    """Return True when one of the keyed *folders* is a run of whole parts of *path*."""
+    joined = "/" + "/".join(_parts(path)) + "/"
+    return any("/" + folder + "/" in joined for folder in folders)
 
 
 class ArrDateCache:
-    """Lazily-built lookup of normalised file paths to Arr download dates.
+    """Lazily-built lookup of file and folder paths to Arr download dates.
 
     The cache is built at most once per instance. Constructing the
     cache does not fire any network calls; the first call to
@@ -101,8 +147,10 @@ class ArrDateCache:
         self.radarr_loaded = False
         self.sonarr_loaded = False
         self._sonarr_files_missed = False
-        # The normalised folders of the series whose files Sonarr did not list.
+        # The keyed folders of the series whose files Sonarr did not list.
         self._missed_series: set[str] = set()
+        # The keyed folders of the films Radarr lists without a dated file.
+        self._missed_films: set[str] = set()
 
     def ensure_loaded(self) -> None:
         if not self._loaded:
@@ -111,24 +159,50 @@ class ArrDateCache:
 
     def get(self, file_path: str) -> str | None:
         self.ensure_loaded()
-        return self._dates.get(normalise_path(file_path))
+        for key in _tails(file_path):
+            if key in self._dates:
+                return self._dates[key]
+        return None
 
     def date_unknown(self, file_path: str, *, movie: bool) -> bool:
         """Return True when the date of *file_path* may be one Radarr/Sonarr did not give.
 
         That is every film when Radarr's list failed, every season when
         Sonarr's did or its pass was stopped, and the seasons of each series
-        whose files Sonarr did not list.
+        whose files Sonarr did not list. And each film Radarr lists without
+        a file it dates: Plex's date for it may be that of an older file.
         """
         self.ensure_loaded()
         if movie:
-            return self._radarr is not None and not self.radarr_loaded
+            if self._radarr is None:
+                return False
+            return not self.radarr_loaded or _within(file_path, self._missed_films)
         if self._sonarr is None:
             return False
         if not self.sonarr_loaded or self._sonarr_files_missed:
             return True
-        key = normalise_path(file_path)
-        return any(key == folder or key.startswith(folder + "/") for folder in self._missed_series)
+        return _within(file_path, self._missed_series)
+
+    def unreachable(self) -> list[str]:
+        """Return the services whose lists this pass could not read: their deletions wait."""
+        self.ensure_loaded()
+        down = []
+        if self._radarr is not None and not self.radarr_loaded:
+            down.append("Radarr")
+        if self._sonarr is not None and (not self.sonarr_loaded or self._sonarr_files_missed):
+            down.append("Sonarr")
+        return down
+
+    def _keep_newest(self, key: str, date_added: str) -> None:
+        """Key *date_added* unless a newer date already holds *key*."""
+        new_dt = _parse_arr_iso(date_added)
+        if not key or new_dt is None:
+            return
+        existing = self._dates.get(key)
+        existing_dt = _parse_arr_iso(existing) if existing else None
+        # Compared as datetimes: "...Z" and "...+00:00" sort wrongly as strings.
+        if existing_dt is None or new_dt > existing_dt:
+            self._dates[key] = date_added
 
     def _build(self) -> None:
         movies: list[RadarrMovie] = []
@@ -141,10 +215,7 @@ class ArrDateCache:
                 movies = self._radarr.get_movies()
                 self.radarr_loaded = True
                 for movie in movies:
-                    mf = movie.get("movieFile")
-                    if mf and mf.get("path") and mf.get("dateAdded"):
-                        key = normalise_path(mf["path"])
-                        self._dates[key] = mf["dateAdded"]
+                    self._read_film_date(movie)
             except (SafeHTTPError, requests.RequestException, ArrError):
                 logger.warning(
                     "Failed to fetch Radarr dates — no film is scheduled for deletion in this scan",
@@ -197,23 +268,25 @@ class ArrDateCache:
                     series.get("id"),
                     exc_info=True,
                 )
-                folder = series.get("path")
-                if folder:
-                    self._missed_series.add(normalise_path(folder))
+                folder = series.get("path") or ""
+                if arr_key(folder, folder):
+                    self._missed_series.add(arr_key(folder, folder))
                 else:
                     self._sonarr_files_missed = True
                 continue
             for ef in files:
                 path = ef.get("path", "")
                 date_added = ef.get("dateAdded", "")
-                if not path or not date_added:
-                    continue
-                key = normalise_path(path.rsplit("/", 1)[0])
-                # Compared as datetimes: "...Z" and "...+00:00" sort wrongly as strings.
-                new_dt = _parse_arr_iso(date_added)
-                if new_dt is None:
-                    continue
-                existing = self._dates.get(key)
-                existing_dt = _parse_arr_iso(existing) if existing else None
-                if existing_dt is None or new_dt > existing_dt:
-                    self._dates[key] = date_added
+                if path and date_added:
+                    folder = path.rsplit("/", 1)[0]
+                    self._keep_newest(arr_key(folder, series.get("path") or ""), date_added)
+
+    def _read_film_date(self, movie: RadarrMovie) -> None:
+        """Key the date of *movie*'s file, or note its folder when Radarr dates no file in it."""
+        folder = movie.get("path") or ""
+        mf = movie.get("movieFile") or {}
+        path, date_added = mf.get("path"), mf.get("dateAdded")
+        if path and date_added and _parse_arr_iso(date_added) is not None:
+            self._keep_newest(arr_key(path, folder), date_added)
+        elif arr_key(folder, folder):
+            self._missed_films.add(arr_key(folder, folder))
