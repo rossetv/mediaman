@@ -74,7 +74,7 @@
 
     function addNote(text) {
       var note = document.createElement('span');
-      note.style.color = 'var(--t3)';
+      note.className = 'chip-note';
       note.textContent = text;
       chips.appendChild(note);
     }

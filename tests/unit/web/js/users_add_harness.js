@@ -147,7 +147,7 @@ async function escape() {
   fire($('btn-add-user'), 'click');
   $('new-user-password').value = 'typed';
   $('add-user-form').reset = () => { $('new-user-password').value = ''; };
-  $('add-user-form').listeners.keydown.forEach((fn) => fn({ key: 'Escape' }));
+  $('add-user-form').listeners.keydown.forEach((fn) => fn({ key: 'Escape', preventDefault() {} }));
   await settle();
   return { open: !$('add-user-fold').hidden, left: $('new-user-password').value, focused: focused() };
 }
@@ -158,10 +158,14 @@ async function refuseRow(action, { focus, top = 300 } = {}) {
   let give;
   MM.api.patch = MM.api.delete = () => new Promise((_resolve, reject) => { give = () => reject(refusal({ status: 400 })); });
   await settle();
-  const pressed = doc.querySelectorAll('button').find((b) => b.dataset.userAction === action);
+  // The role opens its own choice; the rest are in the menu under the ⋯ button, which keeps the focus.
+  const acting = (name) => doc.querySelectorAll('button').find((b) => b.dataset.userAction === name);
+  const pressed = acting(action === 'role' ? 'role' : 'more');
   let status = pressed;
   pressed.focus();
   fire(pressed, 'click');
+  const item = acting(action === 'role' ? 'admin' : action);
+  item.parentNode.listeners.click.forEach((fn) => fn({ target: item }));
   if (action === 'email') {
     const form = doc.querySelector('.usr-email');
     form.querySelector('input').id = 'field';

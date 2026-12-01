@@ -50,6 +50,7 @@
   font-size: 12.5px; color: var(--t2);
 }
 .setg-pg .ov-storage .chips > :only-child { grid-column: 1 / -1; }
+.setg-pg .ov-storage .chip-note { color: var(--t3); }
 .setg-pg .ov-storage .chip-dot {
   display: inline-block; width: 8px; height: 8px; border-radius: 50%;
   margin-right: 7px; vertical-align: middle;
@@ -368,37 +369,118 @@
 
 .setg-pg .usr-profile-link { margin: 0 0 14px; }
 
+/* The Team list: one even row a person, in columns that line up down the list — the picture,
+   the name over the email and date, the role, then the ⋯ menu of the rest. */
 .setg-pg .usr-row {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px;
-  padding: 14px 0;
+  display: grid; grid-template-columns: 38px minmax(0, 1fr) auto 32px; align-items: center; column-gap: 14px;
+  padding: 12px 0;
   border-bottom: 1px solid var(--hair);
 }
 .setg-pg .usr-row:last-child { border-bottom: 0; }
 .setg-pg .usr-row .avatar { width: 38px; height: 38px; font-size: 14px; }
-.setg-pg .usr-row .usr-meta { flex: 1; min-width: 0; }
-.setg-pg .usr-row .usr-name { font-size: 14px; font-weight: 500; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; overflow-wrap: anywhere; }
-.setg-pg .usr-row .usr-sub { font-size: 11.5px; color: var(--t3); margin-top: 3px; overflow-wrap: anywhere; }
-.setg-pg .usr-row .usr-joined { white-space: nowrap; }
-.setg-pg .usr-row .usr-actions { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; flex-shrink: 0; white-space: nowrap; }
-.usr-plex { display: flex; width: fit-content; flex-wrap: wrap; align-items: center; gap: 0 4px; margin-top: 5px; font-size: 12px; color: var(--t2); }
-.usr-plex > span { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: var(--r-pill); background: var(--rgba-overlay-md); font-weight: 500; }
-.usr-plex .ico { font-size: 10px; color: var(--t3); }
-.usr-plex.is-leaving {
-  overflow: hidden; opacity: 0; margin-top: 0;
-  transition: height var(--dur) var(--ease-out),
-              opacity var(--dur-fast) var(--ease-out),
-              margin var(--dur) var(--ease-out);
-}
-/* Wide enough for the longest label each button shows, so a pending label never moves what sits beside it. */
-.setg-pg .usr-row [data-user-action="role"] { min-width: 8.2em; }
-.setg-pg .usr-row [data-user-action="delete"] { min-width: 6.75em; }
-.setg-pg .usr-row .pill { flex-shrink: 0; }
-.setg-pg .usr-row .usr-email, .setg-pg .usr-row .usr-fold { flex: 0 0 100%; min-width: 0; margin: 12px 0 0; }
+.setg-pg .usr-meta { min-width: 0; }
+.setg-pg .usr-name { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 14px; font-weight: 500; line-height: 20px; }
+.setg-pg .usr-sub { display: flex; min-width: 0; overflow: hidden; font-size: 12px; line-height: 18px; color: var(--t3); white-space: nowrap; }
+/* The name and the email shorten with an ellipsis; the badges and the date keep their place. */
+.setg-pg .usr-name-txt,
+.setg-pg .usr-addr { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.setg-pg .usr-joined { flex: none; white-space: pre; }
 .setg-pg .usr-row .you-pill {
-  font-size: 10px; font-weight: 600;
-  padding: 2px 8px; border-radius: var(--r-pill);
+  flex: none;
+  font-size: 10px; font-weight: 600; line-height: 16px;
+  padding: 0 7px; border-radius: var(--r-pill);
   background: var(--rgba-accent-bg); color: var(--accent-text); background-image: var(--g-chip-floor);
   letter-spacing: -.01em;
+}
+.setg-pg .usr-plex {
+  flex: none; display: inline-flex; align-items: center; gap: 4px;
+  padding: 0 7px; border-radius: var(--r-pill);
+  font-size: 10.5px; font-weight: 600; line-height: 16px;
+  background: var(--rgba-overlay-md); color: var(--t2);
+}
+.setg-pg .usr-plex .ico { font-size: 9px; color: var(--t3); }
+.setg-pg .usr-plex.is-leaving {
+  opacity: 0; transform: scale(.9);
+  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur) var(--ease-out), height var(--dur) var(--ease-out);
+}
+.setg-pg .usr-row .usr-email, .setg-pg .usr-row .usr-fold { grid-column: 1 / -1; min-width: 0; margin: 12px 0 0; }
+/* A row's menu may stand past the card's edge, so the card does not clip it. */
+.setg-pg .setg-card:has(#user-list) { overflow: visible; }
+
+/* The role: a pill with its words. Anyone else's opens the choice of it, so it has a chevron. */
+.setg-pg .usr-role {
+  position: relative; justify-self: end;
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-width: 6.6em; height: 28px; padding: 0 11px;
+  border-radius: var(--r-pill); background: var(--rgba-overlay-md);
+  font-size: 12px; font-weight: 600; color: var(--t2); white-space: nowrap;
+  transition: background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out);
+}
+.setg-pg .usr-role.is-admin { background: var(--rgba-accent-chip); color: var(--accent-text); }
+.setg-pg button.usr-role { padding-right: 9px; cursor: pointer; }
+.setg-pg button.usr-role .ico { font-size: 9px; opacity: .7; }
+.setg-pg button.usr-role:hover,
+.setg-pg button.usr-role[aria-expanded="true"] { background: var(--rgba-overlay-lg); }
+.setg-pg button.usr-role.is-admin:hover,
+.setg-pg button.usr-role.is-admin[aria-expanded="true"] { background: var(--rgba-accent-bg-hover); }
+.setg-pg button.usr-role::after { content: ""; position: absolute; inset: -4px -2px; }
+@media (forced-colors: active) {
+  .setg-pg .usr-role { border: 1px solid CanvasText; }
+}
+
+/* The ⋯ button: a quiet circle, lit while its menu is open, reached from 44px. */
+.setg-pg .usr-pop { position: relative; justify-self: end; }
+.setg-pg .usr-more-btn {
+  position: relative; display: grid; place-items: center;
+  width: 32px; height: 32px; border-radius: 50%;
+  background: transparent; color: var(--t2);
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.setg-pg .usr-more-btn::after { content: ""; position: absolute; inset: -6px; }
+.setg-pg .usr-more-btn .ico { font-size: 15px; }
+.setg-pg .usr-more-btn:hover,
+.setg-pg .usr-more-btn[aria-expanded="true"] { background: var(--s3); color: var(--t1); }
+@media (forced-colors: active) {
+  .setg-pg .usr-more-btn { border: 1px solid ButtonText; }
+}
+
+/* Its menu: solid over the glass sheet, under the button, or over it near the section's end.
+   It grows from the button's corner; with reduced motion it only fades. */
+.setg-pg .usr-menu {
+  position: absolute; z-index: var(--z-dropdown); top: calc(100% + 6px); right: 0;
+  min-width: 196px; padding: 6px;
+  display: flex; flex-direction: column; gap: 2px;
+  background: var(--g-opaque);
+  border: 1px solid var(--g-edge); border-top-color: var(--g-lit); border-radius: var(--r-md);
+  box-shadow: var(--g-inset), var(--g-shadow);
+  opacity: 0; transform: translateY(-4px) scale(.97); transform-origin: top right;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.setg-pg .usr-pop.is-above .usr-menu { top: auto; bottom: calc(100% + 6px); transform: translateY(4px) scale(.97); transform-origin: bottom right; }
+.setg-pg .usr-menu.is-open { opacity: 1; transform: none; pointer-events: auto; }
+.setg-pg .usr-menu-item {
+  display: flex; align-items: center; gap: 11px;
+  min-height: 38px; padding: 0 12px; border-radius: var(--r-xs);
+  font-size: 14px; color: var(--t1); text-align: left; white-space: nowrap;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+.setg-pg .usr-menu-item .ico { flex: none; width: 15px; font-size: 13px; color: var(--t3); }
+.setg-pg .usr-menu-item:hover,
+.setg-pg .usr-menu-item:focus-visible { background: var(--s3); outline: none; }
+.setg-pg .usr-menu-item.is-danger,
+.setg-pg .usr-menu-item.is-danger .ico { color: var(--danger-text); }
+.setg-pg .usr-menu-item.is-danger:hover,
+.setg-pg .usr-menu-item.is-danger:focus-visible { background: var(--rgba-danger-bg-soft); }
+.setg-pg .usr-menu-sep { height: 1px; margin: 4px 8px; background: var(--hair); }
+.setg-pg .usr-menu-item[aria-checked] .ico { color: var(--accent-text); }
+.setg-pg .usr-menu-item[aria-checked="false"] .ico { visibility: hidden; }
+.setg-pg .usr-role + .usr-menu { min-width: 150px; }
+@media (prefers-reduced-motion: reduce) {
+  .setg-pg .usr-menu, .setg-pg .usr-pop.is-above .usr-menu { transform: none; }
+}
+@media (forced-colors: active) {
+  .setg-pg .usr-menu-item:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
 }
 
 .setg-pg .inline-form {
@@ -419,6 +501,21 @@
 .setg-pg .inline-form-msg ul { margin: 6px 0 0 16px; padding: 0; font-size: 12px; color: var(--danger-text); }
 /* Red is all that marks a note as an error; forced colours drop it, so a bar stands in. */
 .setg-pg .fld-sub.is-err { color: var(--danger-text); }
+.setg-pg :is(#newsletter-recipient-note, #newsletter-base-note) > .fld-sub { margin-top: 8px; }
+/* Try again, after a list or the libraries could not load: a word in the note's line. */
+.setg-pg .setg-retry {
+  position: relative; padding: 0; margin-left: 2px;
+  font: inherit; font-weight: 600; color: var(--accent-text);
+  background: none; border-radius: var(--r-xxs);
+}
+.setg-pg .setg-retry:hover { text-decoration: underline; }
+.setg-pg .setg-retry[aria-disabled="true"] { color: var(--t3); cursor: progress; text-decoration: none; }
+.setg-pg .setg-retry::after { content: ""; position: absolute; inset: -6px -8px; }
+@media (max-width: 699.98px), (pointer: coarse) {
+  .setg-pg .setg-retry::after { inset: -14px -8px; }
+}
+/* Where the focus goes once a Try again has filled its list; the list, not a control, so no ring. */
+.setg-pg :is(#user-list, #subscriber-list, #newsletter-recipient-list, #plex-library-pills):focus { outline: none; }
 @media (forced-colors: active) {
   .setg-pg .fld-sub.is-err { border-inline-start: 3px solid CanvasText; padding-inline-start: 8px; }
 }
@@ -461,7 +558,6 @@
   transition: background var(--dur-fast) var(--ease-out);
 }
 .setg-pg .link-danger:hover { background: var(--rgba-danger-bg-soft); }
-.setg-pg .usr-plex .link-danger { position: relative; min-height: 26px; padding: 0 9px; }
 /* In forced colours a button with no border reads as plain text. */
 @media (forced-colors: active) {
   .setg-pg .link-danger { border: 1px solid ButtonText; }
@@ -469,19 +565,13 @@
 
 /* A pressed button that is working keeps the focus, so it is dimmed instead of disabled. */
 .setg-pg .tv-li .btn[aria-disabled="true"],
-.setg-pg .usr-row [aria-disabled="true"] { opacity: .55; cursor: progress; }
+.setg-pg .usr-row :is(.usr-more-btn, .usr-role)[aria-disabled="true"] { opacity: .55; cursor: progress; }
 
 /* Rows added or removed in place fade in, or fold away, instead of the list jumping. */
 .setg-pg .sub-row.is-entering,
 .setg-pg .tv-li.is-entering,
 .setg-pg .usr-row.is-entering { animation: setg-row-in var(--dur-slow) var(--ease-out); }
 @keyframes setg-row-in { from { opacity: 0; transform: translateY(-4px); } }
-/* A changed role fades its pill in where the old one stood. */
-.setg-pg .usr-row .pill.is-changed { animation: setg-pill-in var(--dur-slow) var(--ease-out); }
-@keyframes setg-pill-in { from { opacity: 0; transform: scale(.92); } }
-@media (prefers-reduced-motion: reduce) {
-  .setg-pg .usr-row .pill.is-changed { animation: none; }
-}
 .setg-pg .sub-row.is-leaving,
 .setg-pg .tv-li.is-leaving,
 .setg-pg .tv-ppl.is-leaving,
@@ -498,21 +588,32 @@
 .setg-pg .sub-row.is-leaving { margin-top: -6px; }
 .setg-pg .tv-ppl.is-leaving { margin-top: 0; }
 
-/* Every role pill in one column, the same whether its row has actions after it or not (your own has none). */
+/* Each column as wide as its widest row, so the roles line up whatever each one says. */
 @media (min-width: 700px) {
-  .setg-pg #user-list { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; }
+  .setg-pg #user-list { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto 32px; column-gap: 14px; }
   .setg-pg #user-list > * { grid-column: 1 / -1; }
-  .setg-pg .usr-row { display: grid; grid-template-columns: subgrid; }
-  .setg-pg .usr-row .pill { justify-self: start; }
-  .setg-pg .usr-row .usr-email, .setg-pg .usr-row .usr-fold { grid-column: 1 / -1; }
+  .setg-pg .usr-row { grid-template-columns: subgrid; }
 }
 
+/* On a phone the role and the menu share the name's line, and the email and date run the
+   whole width under them. Their 44px reach overlaps the row's padding, not the line. */
 @media (max-width: 699.98px) {
-  /* Name and email take the first line; the role and actions wrap under them. */
-  .setg-pg .usr-row { column-gap: 12px; }
-  .setg-pg .usr-row .usr-meta { flex-basis: calc(100% - 50px); }
-  .setg-pg .usr-row .pill { margin: 8px 0 0 50px; }
-  .setg-pg .usr-row .usr-actions { flex-wrap: wrap; flex-shrink: 1; justify-content: flex-end; gap: 8px 6px; margin: 8px 0 0 auto; }
+  .setg-pg .usr-row {
+    grid-template-columns: 38px minmax(0, 1fr) auto 32px;
+    grid-template-areas: "av name role more" "av sub sub sub";
+    column-gap: 10px; padding: 14px 0;
+  }
+  .setg-pg .usr-row .avatar { grid-area: av; }
+  .setg-pg .usr-meta { display: contents; }
+  .setg-pg .usr-name { grid-area: name; min-height: 32px; }
+  .setg-pg .usr-sub { grid-area: sub; margin-top: 2px; }
+  .setg-pg .usr-row > .usr-role,
+  .setg-pg .usr-row > .usr-pop:not(.usr-more) { grid-area: role; }
+  .setg-pg .usr-more { grid-area: more; }
+}
+@media (max-width: 699.98px), (pointer: coarse) {
+  .setg-pg button.usr-role::after { inset: -8px -4px; }
+  .setg-pg .usr-menu-item { min-height: 44px; }
 }
 
 @media (max-width: 520px) {
@@ -537,11 +638,7 @@
   .setg-pg .btn--sm,
   .setg-pg .recipient-toggles .btn { min-height: 44px; }
   .setg-pg .link-danger,
-  .setg-pg .sub-row .link-danger,
-  .setg-pg .usr-actions .btn { min-height: 44px; }
-  /* The target is 44px tall; the row need not be. */
-  .setg-pg .usr-plex .link-danger { min-height: 28px; }
-  .usr-plex .link-danger::after { content: ""; position: absolute; inset: -8px -4px; }
+  .setg-pg .sub-row .link-danger { min-height: 44px; }
 }
 
 /* Wide enough for "Test saved" and "Select recipients", so the label changing moves nothing. */
