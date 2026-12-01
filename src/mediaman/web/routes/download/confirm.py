@@ -274,18 +274,10 @@ def _build_item_from_payload(
         enrich_redownload_item(item, conn, secret_key)
         return item
     sid = payload.get("sid")
-    if sid:
-        # ``sid`` is typed as ``int | None`` in DownloadTokenPayload but the
-        # token producer is responsible for the type — coerce here so the
-        # SQL parameter is always an int regardless of upstream regressions.
-        try:
-            sid_int = int(str(sid))
-        except (TypeError, ValueError):
-            sid_int = None
-        if sid_int is not None:
-            enrichment = fetch_suggestion_enrichment(conn, sid_int)
-            if enrichment is not None:
-                return _build_item_from_suggestion(payload, enrichment)
+    if isinstance(sid, int) and sid:
+        enrichment = fetch_suggestion_enrichment(conn, sid)
+        if enrichment is not None:
+            return _build_item_from_suggestion(payload, enrichment)
     # The link of a person's own pick names no stored row, so the title's own facts are
     # looked up. No reason comes with them: it would be one given for a shared pick.
     item = _base_download_item(payload)

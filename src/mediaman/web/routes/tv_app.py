@@ -688,7 +688,7 @@ def app_request(
     """Ask for a title to be downloaded, within the person's own limits."""
     if isinstance(viewer, Response):
         return viewer
-    answer = api_download(body, request, admin=viewer.username)
+    answer = api_download(body, request, username=viewer.username)
     outcome = _outcome(request, body, answer)
     if outcome == "queued":
         tv_viewer.audit(

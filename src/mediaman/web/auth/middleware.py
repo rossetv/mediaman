@@ -12,12 +12,12 @@ binding (User-Agent + client IP) is consistently applied:
     Like the above for any valid session, viewers included. Use in the
     endpoints a viewer may reach.
 
-`get_optional_admin`
+`get_optional_user`
     Soft dependency: returns username or ``None``, never raises.
     Use in endpoints that adjust their response for authenticated
     vs. anonymous visitors (e.g. HTMX partials with extra controls).
 
-`get_optional_admin_from_token`
+`get_optional_user_from_token`
     Non-FastAPI variant of the above; accepts a raw token string and
     an optional `starlette.requests.Request`.  Used in routes
     that extract the cookie manually before the dependency injection
@@ -35,7 +35,7 @@ binding (User-Agent + client IP) is consistently applied:
     redirected to Watch instead of being served the page.
 
 `is_admin`
-    Convenience predicate over `get_optional_admin_from_token` that
+    Convenience predicate over `get_optional_user_from_token` that
     pulls the ``session_token`` cookie off the request itself.  Used by
     page-rendering routes that toggle admin-only UI affordances on or off
     without rejecting anonymous callers (keep and kept).
@@ -164,7 +164,7 @@ def get_current_admin(
     return username
 
 
-def get_optional_admin(
+def get_optional_user(
     request: Request,
     session_token: str | None = Cookie(default=None),
 ) -> str | None:
@@ -172,12 +172,12 @@ def get_optional_admin(
 
     ``request`` is required so fingerprint + client-IP binding can be
     checked. Callers that want to skip the Request dependency can use
-    `get_optional_admin_from_token` directly with a raw token.
+    `get_optional_user_from_token` directly with a raw token.
     """
-    return get_optional_admin_from_token(session_token, request=request)
+    return get_optional_user_from_token(session_token, request=request)
 
 
-def get_optional_admin_from_token(
+def get_optional_user_from_token(
     session_token: str | None,
     *,
     request: Request | None = None,
@@ -185,7 +185,7 @@ def get_optional_admin_from_token(
     """Non-FastAPI entrypoint for "validate a session, nullable".
 
     Used where the token is already pulled out of cookies manually
-    (e.g. keep-page admin gating). Fingerprint binding fails closed: if a
+    (e.g. the keep page). Fingerprint binding fails closed: if a
     fingerprint-bound session is validated without a request (no UA/IP),
     the binding cannot be verified and the session is rejected rather than
     silently passed. Supply ``request`` for any caller that must validate
@@ -259,7 +259,7 @@ def is_admin(request: Request) -> bool:
     Used by page routes that gate admin-only UI affordances without
     rejecting anonymous visitors (keep, kept).
     """
-    username = get_optional_admin_from_token(request.cookies.get("session_token"), request=request)
+    username = get_optional_user_from_token(request.cookies.get("session_token"), request=request)
     if username is None:
         return False
     return get_user_role(get_db(), username) == "admin"

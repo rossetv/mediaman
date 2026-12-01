@@ -46,7 +46,7 @@ from mediaman.services.downloads.notifications import (
 )
 from mediaman.services.infra import SafeHTTPError
 from mediaman.services.rate_limit import RateLimiter, get_client_ip
-from mediaman.web.auth.middleware import get_optional_admin_from_token
+from mediaman.web.auth.middleware import get_optional_user_from_token
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import respond_failure
 from mediaman.web.routes.library_api._redownload_match import _redownload_audit_id
@@ -661,7 +661,7 @@ def download_submit(request: Request, token: str) -> JSONResponse:
         raise RuntimeError("payload is None after validate_token_request — invariant violated")
     exp_value = payload.get("exp", 0)
     # Before the claim: a failed read must not leave the link used.
-    actor = get_optional_admin_from_token(request.cookies.get("session_token"), request=request)
+    actor = get_optional_user_from_token(request.cookies.get("session_token"), request=request)
     # Phase 1 of the 2-phase reservation: claim the token in the DB
     # *before* doing any Arr work.
     claim_err = _claim_token(token, exp_value)

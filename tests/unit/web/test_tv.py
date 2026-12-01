@@ -155,7 +155,13 @@ def app(app_factory, conn, plex, lookups):
             (key, value),
         )
     conn.commit()
-    return app_factory(tv_routes.router, stream_api.router, tracks_api.router, conn=conn)
+    return app_factory(
+        tv_routes.router,
+        stream_api.router,
+        tracks_api.router,
+        conn=conn,
+        state_extras={"templates": Jinja2Templates(directory=str(_TEMPLATE_DIR))},
+    )
 
 
 @pytest.fixture

@@ -25,7 +25,6 @@ from mediaman.services.infra import SafeHTTPError
 from mediaman.web.auth.password_hash import create_user, set_user_email
 from mediaman.web.routes.history import _build_item
 from mediaman.web.routes.recommended import api as recommended_api
-from mediaman.web.routes.recommended.api import reset_download_action_limiter
 from mediaman.web.routes.search import _seasons
 from mediaman.web.routes.search._seasons import REQUEST_SECONDS, add_to_tracked_show
 from tests.helpers.factories import (
@@ -106,7 +105,6 @@ class Sonarr(MagicMock):
 @pytest.fixture(autouse=True)
 def _reset():
     _setup_limiters()
-    reset_download_action_limiter()
 
 
 @pytest.fixture

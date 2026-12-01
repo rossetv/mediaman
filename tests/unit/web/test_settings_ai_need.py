@@ -14,7 +14,8 @@ from jinja2 import Environment, FileSystemLoader
 
 from mediaman.app_factory import _TEMPLATE_DIR
 from mediaman.services.openai import client as openai_client
-from mediaman.web.routes.settings import _TEST_CACHE, router
+from mediaman.web.routes.settings import router
+from mediaman.web.routes.settings.testers import TEST_CACHE
 from tests.helpers.factories import insert_settings
 
 HARNESS = Path(__file__).parent / "js" / "settings_ai_need_harness.js"
@@ -25,7 +26,7 @@ REFUSED = "OpenAI refused the key. Check it in the OpenAI card."
 @pytest.fixture
 def client(app_factory, authed_client, conn, templates_stub, monkeypatch):
     monkeypatch.setattr(openai_client, "_refused_key", None)
-    _TEST_CACHE.clear()
+    TEST_CACHE.clear()
     app = app_factory(router, conn=conn, state_extras={"templates": templates_stub})
     return authed_client(app, conn)
 
@@ -105,7 +106,7 @@ def test_a_refused_key_is_not_hidden_by_a_passing_test_kept_from_before(
     client, conn, monkeypatch
 ) -> None:
     insert_settings(conn, openai_api_key="sk-validkey1234")
-    _TEST_CACHE["openai"] = (monotonic() + 100, {"ok": True}, 200)
+    TEST_CACHE["openai"] = (monotonic() + 100, {"ok": True}, 200)
     monkeypatch.setattr(openai_client, "_refused_key", openai_client._digest("sk-validkey1234"))
     monkeypatch.setattr(openai_client, "_refused_at", monotonic())
     answer = MagicMock(status_code=200, headers={}, _content=b"{}", _content_consumed=True)

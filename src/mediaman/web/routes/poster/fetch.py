@@ -50,7 +50,7 @@ logger = logging.getLogger(__name__)
 # SSRF allowlist derived from the current settings on every request so a
 # just-saved integration host is honoured without a restart.
 _POSTER_SESSION = requests.Session()
-# Stub target for tests; production routes via _make_poster_client.
+# The default client when a caller passes none; requests with an allowlist use _make_poster_client.
 _POSTER_HTTP = SafeHTTPClient(
     session=_POSTER_SESSION,
     default_timeout=(3.0, 3.0),
@@ -111,12 +111,7 @@ def _make_poster_client(conn: sqlite3.Connection) -> SafeHTTPClient:
     The allowlist (PINNED_EXTERNAL_HOSTS plus the integration hosts in settings) is rebuilt
     on every request so a just-saved host is honoured without a restart; the session is
     shared with _POSTER_HTTP so the connection pool persists.
-
-    Tests monkeypatch _POSTER_HTTP with a stub; if it is no longer the original
-    SafeHTTPClient, the stub is returned unmodified.
     """
-    if not isinstance(_POSTER_HTTP, SafeHTTPClient):
-        return _POSTER_HTTP
     return SafeHTTPClient(
         session=_POSTER_SESSION,
         default_timeout=(3.0, 3.0),
