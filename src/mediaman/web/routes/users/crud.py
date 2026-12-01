@@ -328,14 +328,14 @@ def api_set_user_role(
 def api_set_my_email(
     body: UpdateEmailBody,
     request: Request,
-    admin: str = Depends(get_current_user),
+    username: str = Depends(get_current_user),
     session_token: str | None = Cookie(default=None),
 ) -> Response:
     """Set or clear the signed-in user's notification email. Requires a recent reauth ticket, so
     a stolen session cookie alone cannot redirect download alerts to an attacker's inbox.
     """
     reserved = _reserve(
-        request, _USER_MGMT_LIMITER, admin, session_token, "user.email_update", audited=True
+        request, _USER_MGMT_LIMITER, username, session_token, "user.email_update", audited=True
     )
     if isinstance(reserved, Response):
         return reserved
@@ -343,24 +343,26 @@ def api_set_my_email(
     client_ip = get_client_ip(request)
 
     try:
-        set_user_email(conn, admin, body.email, audit_actor=admin, audit_ip=client_ip)
+        set_user_email(conn, username, body.email, audit_actor=username, audit_ip=client_ip)
     except ValueError as exc:
-        _USER_MGMT_LIMITER.release(admin, reserved)
+        _USER_MGMT_LIMITER.release(username, reserved)
         return _email_refused(body.email, exc)
     except EmailTakenError:
         # Counts, unlike other refused input: it tells that someone else has the address.
-        logger.warning("user.email_update_rejected actor=%s", _sanitise_log_field(admin))
+        logger.warning("user.email_update_rejected actor=%s", _sanitise_log_field(username))
         return respond_err(
             "invalid_email",
             status=400,
             message="This address cannot be used here. Use another, or ask an admin.",
         )
     except sqlite3.Error:
-        logger.exception("user.email_update failed actor=%s", _sanitise_log_field(admin))
+        logger.exception("user.email_update failed actor=%s", _sanitise_log_field(username))
         return respond_err("internal_error", status=500, message="Internal error updating email")
 
     logger.info(
-        "user.email_updated actor=%s cleared=%s", _sanitise_log_field(admin), not body.email.strip()
+        "user.email_updated actor=%s cleared=%s",
+        _sanitise_log_field(username),
+        not body.email.strip(),
     )
     return respond_ok()
 

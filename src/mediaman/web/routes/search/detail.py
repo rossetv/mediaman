@@ -211,15 +211,17 @@ def api_detail(
     media_type: str,
     tmdb_id: int,
     request: Request,
-    admin: str = Depends(get_current_user),
+    username: str = Depends(get_current_user),
 ) -> JSONResponse:
     """Return the expanded detail card for one TMDB movie or TV series; 400 for any media_type
     other than "movie" or "tv".
     """
     if media_type not in ("movie", "tv"):
         raise HTTPException(status_code=400, detail="media_type must be 'movie' or 'tv'")
-    if not _QUERY_LIMITER.check(admin):
-        return respond_err("too_many_requests", status=429, message=refusal(_QUERY_LIMITER, admin))
+    if not _QUERY_LIMITER.check(username):
+        return respond_err(
+            "too_many_requests", status=429, message=refusal(_QUERY_LIMITER, username)
+        )
 
     conn = get_db()
     secret_key = request.app.state.config.secret_key
