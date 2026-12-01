@@ -104,26 +104,23 @@ scenarios.tipColdOpens = async () => {
   return { seen };
 };
 
-// A turn of the wheel, as a TV in link mode sends its arrows, brings the tip as a pointer's move
-// does, once on a TV: put away, a later session's wheel turn leaves it away. An arrow key never
-// brings it. `old`: the TV had the earlier tip, and the arrows after it, kept as done.
+// A TV in link mode sends its arrows as turns of the wheel: neither they nor an arrow key bring the
+// tip, which tells how to leave a pointer mode the TV is not in. A real move of the pointer does.
+// `old`: the TV had the earlier tip, and the arrows after it, kept as done.
 scenarios.tipWheel = async (old) => {
-  let t = await opened({ kept: old ? { 'mm-tv-arrows': '1' } : null });
+  const t = await opened({ kept: old ? { 'mm-tv-arrows': '1' } : null });
   const seen = [];
   t.key(RIGHT);
   await t.step(300);
   seen.push(tips(t));
   t.wheelApp(0, { deltaX: 120 });
-  await t.step(50);
-  seen.push(tips(t));
-  const ok = t.appDoc.querySelector('.tvx-tip-x');
-  if (ok) ok.click();
   await t.step(300);
-  t.wheelApp(120);
-  await t.step(50);
   seen.push(tips(t));
-  t = await opened({ kept: t.store });
   t.wheelApp(120);
+  await t.step(300);
+  seen.push(tips(t));
+  t.hover(t.appDoc.body, 10, 500);
+  t.hover(t.appDoc.body, 40, 500);
   await t.step(50);
   seen.push(tips(t));
   return { seen, errors: t.errors };

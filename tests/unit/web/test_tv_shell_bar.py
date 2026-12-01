@@ -45,13 +45,13 @@ def test_the_tip_comes_back_at_a_cold_open_only_until_it_has_been_read() -> None
     assert _run("tipColdOpens") == {"seen": [1, 0, 1, 0, 0]}
 
 
-def test_a_wheel_turn_brings_the_tip_once_on_a_tv_and_an_arrow_key_never_does() -> None:
-    # An arrow, a wheel turn, the tip put away; then a second session's wheel turn.
-    assert _run("tipWheel") == {"seen": [0, 1, 0, 0], "errors": []}
+def test_a_wheel_turn_or_an_arrow_key_never_brings_the_tip_and_a_pointers_move_does() -> None:
+    # An arrow, a sideways and an upright wheel turn, then a pointer's move.
+    assert _run("tipWheel") == {"seen": [0, 0, 0, 1], "errors": []}
 
 
 def test_a_tv_that_put_the_old_tip_away_shows_the_corrected_one_once_more() -> None:
-    assert _run("tipWheel", "old") == {"seen": [0, 1, 0, 0], "errors": []}
+    assert _run("tipWheel", "old") == {"seen": [0, 0, 0, 1], "errors": []}
 
 
 def test_a_pointer_resting_at_a_screens_foot_keeps_scrolling_it_until_it_hides() -> None:
