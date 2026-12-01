@@ -193,9 +193,9 @@ html.is-grid-moving .card-tool { pointer-events: none; }
   padding: 4px;
   border-color: var(--hair-strong);
   border-radius: 27px;
-  background: color-mix(in srgb, var(--s2) 92%, transparent);
-  -webkit-backdrop-filter: blur(14px) saturate(1.5);
-  backdrop-filter: blur(14px) saturate(1.5);
+  /* Solid, as a menu over glass is: on a title's sheet --s2 is a see-through veil, and the poster
+     under the levels would show through them. */
+  background: var(--g-solid);
   box-shadow: var(--shadow-card);
   opacity: 0;
   visibility: hidden;
