@@ -56,7 +56,7 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
   const store = { ...stored };
   const localStorage = storage || { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
   const replaced = [];
-  const win = { listeners: {}, scrollY: extra.scrollY || 0, location: { hash: '', pathname: '/', search: extra.search || '' }, history: { state: null, replaceState: (st, t, url) => replaced.push(url) }, localStorage, setTimeout: (fn) => fn(), clearTimeout: () => {}, matchMedia: (q) => (/reduced-motion/.test(q) ? { matches: !!reduced } : media), addEventListener(t, fn) { const was = win.listeners[t]; win.listeners[t] = was ? (e) => { was(e); fn(e); } : fn; } };
+  const win = { listeners: {}, scrollY: extra.scrollY || 0, location: { hash: '', pathname: '/', search: extra.search || '' }, history: { state: null, replaceState: (st, t, url) => replaced.push(url) }, localStorage, setTimeout: (fn) => fn(), clearTimeout: () => {}, matchMedia: (q) => (/reduced-motion/.test(q) ? { matches: !!reduced } : media), added: {}, addEventListener(t, fn) { (win.added[t] = win.added[t] || []).push(fn); win.listeners[t] = (e) => win.added[t].slice().forEach((f) => f(e)); }, removeEventListener(t, fn) { const at = (win.added[t] || []).indexOf(fn); if (at !== -1) win.added[t].splice(at, 1); }, frames: [], requestAnimationFrame: (fn) => win.frames.push(fn) };
   win.MM = { dom: { icon: () => doc.createElement('svg') } };
   if (downloading) {
     const subscribe = downloading.subscribe;
@@ -773,6 +773,29 @@ const scenarios = {
     out.moved = marks();
     out.toTop = scroll(0);
     out.down = scroll(600);
+    return out;
+  },
+  // Once the page is loaded and put back, a scroll that no press, touch or key began (the scrollbar
+  // dragged, a jump the page makes) is the person's too: the glass fades from then on, and nothing
+  // is listened for any longer.
+  settledScroll() {
+    const p = page(true, null, false, false, {}, 'robin', undefined, false, { scrollY: 600 });
+    const bar = p.$('top');
+    const marks = () => ['is-scrolled', 'is-still'].filter((c) => bar.classList.contains(c));
+    const scroll = (y) => { p.win.scrollY = y; p.win.listeners.scroll({}); return marks(); };
+    const heard = () => ['wheel', 'touchstart', 'pointerdown', 'load'].map((t) => (p.win.added[t] || []).length);
+    const keys = (p.win.added.keydown || []).length;
+    const out = { early: scroll(600) };
+    p.win.listeners.load({});
+    p.win.frames.splice(0).forEach((fn) => fn());
+    out.dragged = scroll(0);
+    out.heard = heard();
+    out.keysLeft = keys - (p.win.added.keydown || []).length;
+    out.down = scroll(600);
+    // Moved by a press first, the same: nothing left listening.
+    const q = page(true, null, false, false, {}, 'robin', undefined, false, { scrollY: 600 });
+    q.win.listeners.pointerdown({});
+    out.pressed = ['wheel', 'touchstart', 'pointerdown', 'load'].map((t) => (q.win.added[t] || []).length);
     return out;
   },
   // A sheet of the bar's over the whole of a phone's screen marks the page while it is open.
