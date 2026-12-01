@@ -1151,9 +1151,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .season-pick__out > .fade-in,
   .ttl__under > .fade-in { animation-delay: 0s; }
   .ttl .watch-eprow,
-  .ttl .watch-eprow:hover,
   .ttl .watch-eprow:has(> .watch-ep:active),
-  .ttl .watch-eprow:hover .watch-ep__thumb > img,
   .ttl .watch-ep__play { transform: none; }
   .ttl__season.is-arriving > *,
   .ttl__season.is-arriving .watch-eprow { animation: none !important; }
@@ -1162,4 +1160,8 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   /* A mark changes state, and nothing draws, pops or slides. */
   .mk,
   .mk * { transition: none !important; animation: none !important; }
+}
+@media (hover: hover) and (prefers-reduced-motion: reduce) {
+  .ttl .watch-eprow:hover,
+  .ttl .watch-eprow:hover .watch-ep__thumb > img { transform: none; }
 }

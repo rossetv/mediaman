@@ -411,7 +411,6 @@ html.is-grid-moving .card-tool { pointer-events: none; }
   .card-tool::before { border: 1px solid ButtonBorder; background: ButtonFace; }
   .card-tool > .rate-th { forced-color-adjust: none; }
   .card-tool--thumb:is(.is-up, .is-down),
-  .watch-card .card-tool--thumb:is(.is-up, .is-down):hover,
   .card-tool[aria-pressed="true"] { color: Highlight; }
   .card-over__scrim { background: Canvas; opacity: 0; }
   .card-over__b { color: ButtonText; }
@@ -427,6 +426,9 @@ html.is-grid-moving .card-tool { pointer-events: none; }
   .rate__name > span { border: 1px solid CanvasText; background: Canvas; color: CanvasText; }
   .card-over .rate__name { padding-inline: 5px; }
   .watch-badge--unwatched { display: none; }
+}
+@media (hover: hover) and (forced-colors: active) {
+  .watch-card .card-tool--thumb:is(.is-up, .is-down):hover { color: Highlight; }
 }
 @media (forced-colors: active) and (hover: hover) and (pointer: fine) {
   .card-over__scrim { background: none; }

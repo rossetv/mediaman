@@ -130,7 +130,7 @@ button.cast-card__poster:active { transform: scale(.98); }
 /* Reduced motion: the card fades in its place and nothing travels. */
 @media (prefers-reduced-motion: reduce) {
   .ttl-cast__item .ttl-cast__avatar,
-  button.cast-card__poster:is(:hover, :active) { transform: none !important; }
+  button.cast-card__poster:active { transform: none !important; }
   .cast-card { transform: var(--to); opacity: 0; transition: opacity var(--dur-fast) linear, visibility 0s var(--dur-fast) !important; }
   .cast-card.is-open { opacity: 1; transition: opacity var(--dur-fast) linear !important; }
   .cast-card__shell,
@@ -141,4 +141,7 @@ button.cast-card__poster:active { transform: scale(.98); }
   /* The shortened transition would hold them hidden for a frame after a picture fails, and nothing would show. */
   .cast-face__letters,
   .cast-card__poster-name { transition: none !important; }
+}
+@media (hover: hover) and (prefers-reduced-motion: reduce) {
+  button.cast-card__poster:hover { transform: none !important; }
 }

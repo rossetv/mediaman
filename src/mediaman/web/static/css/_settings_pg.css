@@ -48,7 +48,9 @@
   transition: background-color var(--dur-fast) var(--ease-out);
 }
 /* One step over the list's glass: a third veil is too light for its quiet and red words. */
-.stx-link:hover { background: var(--s2); }
+@media (hover: hover) {
+  .stx-link:hover { background: var(--s2); }
+}
 /* Inside the row, as the list's rounded clip would cut a ring drawn outside it. */
 .stx-link:focus-visible { outline-offset: -2px; }
 .stx-list > li:first-child > .stx-link { border-radius: 14px 14px 0 0; }
@@ -224,7 +226,9 @@
   border-radius: var(--r-pill); background: transparent;
   transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
-.setg-pg .inp-reveal:hover { color: var(--t1); background: var(--rgba-overlay-sm); }
+@media (hover: hover) {
+  .setg-pg .inp-reveal:hover { color: var(--t1); background: var(--rgba-overlay-sm); }
+}
 .setg-pg .inp-reveal:active { color: var(--t1); background: var(--rgba-overlay-lg); }
 .setg-pg .fld { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .setg-pg .fld-lbl {

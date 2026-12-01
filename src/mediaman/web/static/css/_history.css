@@ -136,7 +136,9 @@
   transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out), visibility 0s var(--dur-fast);
 }
 .has-q .hx-x { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
-.hx-x:hover { color: var(--t1); }
+@media (hover: hover) {
+  .hx-x:hover { color: var(--t1); }
+}
 
 .hx-groups {
   display: flex;
@@ -201,7 +203,9 @@
 .hx-group small { font-size: 13px; font-weight: 400; color: var(--t2); font-variant-numeric: tabular-nums; }
 .hx-group small:empty { display: none; }
 .hx-group[aria-pressed="true"] small { color: rgba(0,0,0,.6); }
-.hx-group:hover { background: var(--s3); color: var(--t1); }
+@media (hover: hover) {
+  .hx-group:hover { background: var(--s3); color: var(--t1); }
+}
 .hx-group[aria-pressed="true"] { background: var(--t1); color: #000; }
 
 .hx-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
@@ -225,13 +229,17 @@
 .hx-chip__open > .ico:last-child { font-size: 9px; transition: transform var(--dur-fast) var(--ease-out); }
 .hx-chip__open[aria-expanded=true] > .ico:last-child { transform: rotate(180deg); }
 .hx-chip__open .avatar { width: 22px; height: 22px; margin-left: -5px; font-size: 9px; border: 0; }
-.hx-chip:hover,
 .hx-chip:has([aria-expanded=true]) { background: var(--s2); color: var(--t1); }
+@media (hover: hover) {
+  .hx-chip:hover { background: var(--s2); color: var(--t1); }
+}
 .hx-chip.is-set { border-color: transparent; background: var(--rgba-accent-bg); color: var(--t1); }
 .hx-chip.is-set .hx-chip__open { padding-right: 2px; }
 .hx-chip.is-set .hx-chip__open > .ico:last-child { display: none; }
 .hx-chip__clear { width: 34px; display: grid; place-items: center; font-size: 11px; color: var(--t2); }
-.hx-chip__clear:hover { color: var(--t1); }
+@media (hover: hover) {
+  .hx-chip__clear:hover { color: var(--t1); }
+}
 .hx-sum {
   display: flex;
   align-items: center;
@@ -249,7 +257,9 @@
 .hx-sum button,
 .hx-newest { position: relative; min-height: 32px; padding: 0 4px; font-size: 13px; color: var(--accent-text); }
 .hx-sum button::after { content: ""; position: absolute; inset: -6px -4px; }
-.hx-sum button:hover { color: var(--accent-hi); }
+@media (hover: hover) {
+  .hx-sum button:hover { color: var(--accent-hi); }
+}
 .hx-newest { display: inline-flex; align-items: center; }
 
 /* The list: a day's heading over a card of its events. */
@@ -314,7 +324,9 @@
 .hx-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .hx-acts .btn { min-height: 36px; padding: 0 12px; border: 0; border-radius: var(--r-pill); background: var(--s3); color: var(--t1); font-size: 13px; }
 /* One step up on the open row's veil, no more: white on --s5 there is under 4.5:1 over a white page. */
-.hx-acts .btn:hover { background: var(--s4); }
+@media (hover: hover) {
+  .hx-acts .btn:hover { background: var(--s4); }
+}
 
 .hx-in { animation: fade-in var(--dur-slow) var(--ease-out) backwards; }
 .hx .skel { background: var(--s3); border-radius: var(--r-pill); }
@@ -434,8 +446,10 @@
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 /* A light step over the menu's glass, as the keep menu's: its quiet counts hold over a white page. */
-.hx-opt:hover,
 .hx-opt:focus-visible { background: var(--s2); color: var(--t1); }
+@media (hover: hover) {
+  .hx-opt:hover { background: var(--s2); color: var(--t1); }
+}
 .hx-opt:focus-visible { outline-offset: -2px; }
 .hx-opt .avatar { width: 24px; height: 24px; font-size: 10px; }
 .hx-opt > span.n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

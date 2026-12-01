@@ -159,7 +159,8 @@ def test_unsubscribe_pages_open_with_the_wordmark_and_the_button_names_its_busy_
 def test_unsubscribe_button_text_is_readable_in_every_state():
     text = _colour(style(".unsub-btn-danger", "_unsubscribe.css")["color"])
     for state in ("", ":hover", ":active"):
-        fill = style(f".unsub-btn-danger{state}", "_unsubscribe.css")["background"]
+        media = "(hover: hover)" if state == ":hover" else None
+        fill = style(f".unsub-btn-danger{state}", "_unsubscribe.css", media)["background"]
         assert contrast(text, _colour(fill)) >= 4.5, state
     assert style(".unsub-btn-danger:focus-visible", "_unsubscribe.css")
 
