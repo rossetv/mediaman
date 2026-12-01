@@ -92,6 +92,7 @@
   function pair() {
     if (busy) return;
     var typed = code.value;
+    var fromQr = !agree.hidden;
     setBusy(true);
     MM.api.post('/api/tvs/pair', { code: typed }).then(function (data) {
       setBusy(false);
@@ -104,8 +105,9 @@
         refuse(WHY[kind]);
       } else {
         // The code may still be good: one press sends it again.
-        var kept = typed;
-        show(kept);
+        show(fromQr ? typed : '');
+        code.value = typed;
+        paint();
         say(why, MM.api.messageOf(err, LATER), true, true);
       }
     });
