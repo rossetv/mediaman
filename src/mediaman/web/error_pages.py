@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 from typing import cast
+from urllib.parse import quote
 
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
@@ -65,9 +66,12 @@ async def _validation_error(request: Request, exc: Exception) -> Response:
     """The framework's 422, without the value that was sent: it may be a password."""
     assert isinstance(exc, RequestValidationError)
     errors = [{k: v for k, v in error.items() if k != "input"} for error in exc.errors()]
+    route = request.scope.get("route")
+    # The template, never the path: it can hold a live token or a decoded line break.
+    path = getattr(route, "path", None) or quote(request.url.path, safe="/")
     logger.info(
         "422 on %s: %s",
-        request.url.path,
+        path,
         ", ".join(".".join(str(part) for part in error["loc"]) for error in errors),
     )
     # Escaped to ASCII, since the names of the fields are the caller's own text.

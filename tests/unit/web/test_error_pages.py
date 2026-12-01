@@ -31,6 +31,10 @@ def client():
     def api_secret(word: str = Body(embed=True)):
         return {}
 
+    @app.post("/api/keep/{token}")
+    def api_keep(token: str, word: str = Body(embed=True)):
+        return {}
+
     @app.post("/api/stored")
     def api_stored(word: str = Body(embed=True)):
         word.encode("utf-8")
@@ -89,6 +93,17 @@ def test_a_refused_body_logs_the_route_and_field_but_not_the_value(client, caplo
     assert "/api/secret" in caplog.text
     assert "word" in caplog.text
     assert "hunter2" not in caplog.text
+
+
+@pytest.mark.parametrize("token", ["LIVEKEEPTOKEN123", "x%0aFAKE 200 line"])
+def test_a_refused_body_logs_the_route_template_not_the_token_in_the_path(client, caplog, token):
+    with caplog.at_level("INFO", logger="mediaman.web.error_pages"):
+        client.post(f"/api/keep/{token}", json={"word": ["a"]})
+
+    text = "\n".join(r.getMessage() for r in caplog.records if r.name.endswith("error_pages"))
+    assert "/api/keep/{token}" in text
+    assert token not in text
+    assert "\nFAKE" not in text
 
 
 def test_text_sent_with_no_utf8_form_is_a_bad_request(client):
