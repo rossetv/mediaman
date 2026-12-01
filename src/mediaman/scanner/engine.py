@@ -56,7 +56,7 @@ from mediaman.scanner._scan_library import (
     scan_tv_library,
     with_mediaman_play,
 )
-from mediaman.scanner.arr_dates import ArrDateCache, write_unreachable
+from mediaman.scanner.arr_dates import ArrDateCache, write_held, write_unreachable
 from mediaman.scanner.deletions import (
     DeletionExecutor,
     DeletionResult,
@@ -194,6 +194,8 @@ class ScanEngine:
         self._skipped_places: set[tuple[object, object]] = set()
         # Why each library the current scan could not read from Plex was left out of it.
         self._left_out: dict[str, str] = {}
+        # The title of each key held for want of its own date, by Radarr or Sonarr.
+        self._held: dict[str, dict[str, str]] = {"Radarr": {}, "Sonarr": {}}
 
         self._fetcher = PlexFetcher(
             plex_client=plex_client,
@@ -403,6 +405,7 @@ class ScanEngine:
         self._listed_keys = set()
         self._skipped_places = set()
         self._left_out = {}
+        self._held = {"Radarr": {}, "Sonarr": {}}
         for lib_id in self._unreadable_limits:
             self._skip_places(lib_id)
         summary = {
@@ -481,7 +484,21 @@ class ScanEngine:
         for evaluate in evaluations:
             evaluate()
             self._conn.commit()
+        self._record_held()
         return seen_by_lib
+
+    def _record_held(self) -> None:
+        """Log the films held for want of a dated file, and record every held key."""
+        films = self._held["Radarr"]
+        if films:
+            logger.info(
+                "%d film(s) held from deletion, Radarr lists no dated file for them: %s",
+                len(films),
+                ", ".join(sorted(films.values())),
+            )
+        begin_write(self._conn)
+        write_held(self._conn, {service: list(keys) for service, keys in self._held.items()})
+        self._conn.commit()
 
     def _unreadable(self, lib_id: str) -> str | None:
         """Return why library *lib_id* cannot be read whatever Plex answers, or None."""

@@ -75,6 +75,56 @@ class TestPlexAndArrPathsUnderDifferentRoots:
         assert cache.get("/movies/Other/F.mkv") is None
 
 
+class TestPairsMatchedByStrippingAGenericRoot:
+    """Libraries with no folder between a generic root (data, media, share) and the titles."""
+
+    @pytest.mark.parametrize(
+        ("radarr_file", "plex_path"),
+        [
+            ("/data/F (2020)/F.mkv", "/media/F (2020)/F.mkv"),
+            ("/share/F (2020)/F.mkv", "/data/F (2020)/F.mkv"),
+            ("/data/movies/F (2020)/F.mkv", "/movies/F (2020)/F.mkv"),
+            ("/data/F.mkv", "/media/F.mkv"),
+        ],
+    )
+    def test_a_film_keeps_radarrs_date(self, radarr_file, plex_path):
+        folder = radarr_file.rsplit("/", 1)[0]
+        movie = {"path": folder, "movieFile": {"path": radarr_file, "dateAdded": "2026-11-25"}}
+        cache = ArrDateCache(radarr_client=_radarr_with([movie]))
+        assert cache.get(plex_path) == "2026-11-25"
+
+    @pytest.mark.parametrize(
+        ("series", "episode", "plex_path"),
+        [
+            ("/data/Show", "/data/Show/Season 1/e1.mkv", "/media/Show/Season 1"),
+            ("/data/Show", "/data/Show/e1.mkv", "/media/Show"),
+        ],
+    )
+    def test_a_season_keeps_sonarrs_date(self, series, episode, plex_path):
+        files = [{"path": episode, "dateAdded": "2026-11-25"}]
+        cache = ArrDateCache(sonarr_client=_sonarr_with([{"id": 1, "path": series}], {1: files}))
+        assert cache.get(plex_path) == "2026-11-25"
+
+    def test_a_series_sonarr_failed_for_holds_its_seasons(self):
+        sonarr = _sonarr_with([{"id": 1, "path": "/data/Show"}], {1: _SERVER_ERROR})
+        cache = ArrDateCache(sonarr_client=sonarr)
+        assert cache.date_unknown("/media/Show/Season 1", movie=False) is True
+
+    def test_a_film_radarr_has_no_file_for_is_held(self):
+        cache = ArrDateCache(radarr_client=_radarr_with([{"path": "/data/F (2020)"}]))
+        assert cache.date_unknown("/media/F (2020)/F.mkv", movie=True) is True
+
+    def test_of_two_dates_for_one_path_the_newer_is_given(self):
+        radarr = _radarr_with(
+            [
+                _film("/data/F (2020)", date="2024-01-01T00:00:00Z"),
+                _film("/media/F (2020)", date="2026-06-01T00:00:00Z"),
+            ]
+        )
+        cache = ArrDateCache(radarr_client=radarr)
+        assert cache.get("/data/F (2020)/F.mkv") == "2026-06-01T00:00:00Z"
+
+
 class TestAFilmRadarrDoesNotDate:
     """Plex's date for a film whose file Radarr does not date may be that of an older file."""
 
@@ -423,15 +473,3 @@ class TestSonarrEpisodeFileCalls:
         sonarr = _sonarr_with([{"id": 2, "path": "/tv/B", "statistics": None}], {2: _files("B")})
         cache = ArrDateCache(sonarr_client=sonarr)
         assert cache.get("/data/tv/B/Season 01") == "2026-11-25T00:00:00Z"
-
-
-def test_films_held_for_want_of_a_dated_file_are_logged_once_by_title(caplog):
-    held = {"title": "Held Film", "path": "/movies/Held (2020)", "hasFile": False}
-    cache = ArrDateCache(radarr_client=_radarr_with([held, _film("/movies/Other (2021)")]))
-    with caplog.at_level("INFO", logger="mediaman.scanner.arr_dates"):
-        cache.ensure_loaded()
-
-    lines = [r.getMessage() for r in caplog.records if "held from deletion" in r.getMessage()]
-    assert len(lines) == 1
-    assert "1 film" in lines[0] and "Held Film" in lines[0]
-    assert "/movies" not in lines[0]
