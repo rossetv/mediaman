@@ -24,8 +24,6 @@
   /* Where the card stands: on the line the bar stands on. */
   --rem-foot: max(16px, env(safe-area-inset-bottom));
   --rem-r: 24px;
-  /* What the card's glass is drawn as, under a chapter's cut in the seek bar. */
-  --rem-cut: rgb(var(--g-tint));
   /* A spring from rest that runs a little past and settles, with no second wobble (damping .76);
      where linear() is not known the push curve stands in. */
   --rem-spring: linear(0, .021, .074, .149, .236, .329, .423, .513, .597, .674, .742, .801, .851, .894, .928, .956, .978, .994, 1.007, 1.015, 1.021, 1.024, 1.025, 1.025, 1.024, 1.023, 1.02, 1.018, 1.016, 1.013, 1.011, 1.009, 1.007, 1.006, 1.004, 1.003, 1.002, 1.001, 1.001, 1, 1);
@@ -164,8 +162,10 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem__sub { margin-top: 2px; font-size: 14px; color: var(--t2); }
 
 /* One line of what is going on: a chapter, or why it waits; it never changes the card's height. */
-.tv-rem__say { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 6px 4px 0; font-size: 13.5px; line-height: 1.35; color: var(--t2); text-align: center; text-wrap: balance; }
-.tv-rem__say b { margin-left: 4px; font-weight: 600; color: var(--t1); }
+.tv-rem__say { transition: opacity var(--dur-fast) var(--ease-out); display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 6px 4px 0; font-size: 13.5px; line-height: 1.35; color: var(--t2); text-align: center; text-wrap: balance; }
+.tv-rem__say b { font-weight: 600; color: var(--t1); }
+/* The bubble over the bar rises into the line: the line gives way while it shows. */
+.tv-rem:has(.player-bubble:not([hidden])) .tv-rem__say { opacity: 0; }
 .tv-rem__say.is-warn { color: var(--g-warning-text); }
 .tv-rem__say.is-bad { color: var(--danger-text); }
 .tv-rem__say-ico { display: none; flex: none; }
@@ -184,11 +184,20 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem .player-seek-track { height: 7px; transition: height var(--dur-fast) var(--ease-out); }
 .tv-rem .player-seek-track::before, .tv-rem .player-seek-played { border-radius: 4px; }
 .tv-rem .player-seek:is(:hover, .is-dragging, :focus-visible) .player-seek-track { height: 11px; }
-.tv-rem .player-seek:is(:hover, .is-dragging, :focus-visible) :is(.player-seek-track::before, .player-seek-played, .player-band, .player-gap) { transform: none; }
+.tv-rem .player-seek:is(:hover, .is-dragging, :focus-visible) :is(.player-seek-track::before, .player-seek-played, .player-band) { transform: none; }
 .tv-rem .player-seek-thumb { width: 18px; height: 18px; margin: -9px 0 0 -9px; box-shadow: 0 0 6px rgb(0 0 0 / .45); }
 .tv-rem .player-seek.is-dragging .player-seek-thumb { transform: scale(1.35); }
-.tv-rem .player-band { border-color: var(--rem-cut); background-color: rgb(255 255 255 / .2); }
-.tv-rem .player-gap { width: 3px; margin-left: -1.5px; background: var(--rem-cut); }
+.tv-rem .player-band { border-width: 0; background-color: rgb(255 255 255 / .2); }
+/* Chapters are cut out of every layer of the bar (tv-remote.js sets the cuts), so the glass shows
+   through what has played and what has not alike; intro and credits are a lighter step only. */
+.tv-rem .player-seek-track::before,
+.tv-rem :is(.player-seek-played, .player-marks, .player-seek-hover) {
+  -webkit-mask: var(--cuts) 0 0 / var(--seek-w) 100% no-repeat;
+  mask: var(--cuts) 0 0 / var(--seek-w) 100% no-repeat;
+}
+.tv-rem .player-marks { position: absolute; inset: 0; }
+/* The bar lightens up to the pointer, under what has played, to where the bubble stands. */
+.tv-rem .player-seek-hover { top: 0; bottom: 0; left: 0; z-index: 0; width: 0; margin: 0; border-radius: 4px; background: color-mix(in srgb, var(--t1) 40%, transparent); }
 /* A seek the TV has not carried out yet: a ring round the thumb, not on Play. */
 .tv-rem .player-seek-thumb.is-pending::after { content: ""; position: absolute; inset: -7px; border: 2px solid var(--accent-hi); border-right-color: transparent; border-radius: 50%; animation: player-spin .8s linear infinite; }
 .tv-rem .player-bubble { bottom: 34px; animation: none; }
@@ -418,9 +427,11 @@ html.has-tv-rem .play-on__foot .ico { flex: none; width: 16px; height: 16px; mar
   height: fit-content;
   max-height: min(640px, calc(100dvh - 48px));
   margin: auto;
+  /* The title stays; what is under it scrolls (.player-menu-list), fading at an end that has more. */
+  display: flex;
+  flex-direction: column;
   padding: 6px 8px 10px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  overflow: hidden;
   border: 1px solid var(--g-edge);
   border-top-color: var(--g-lit);
   border-radius: 20px;
@@ -433,6 +444,7 @@ html.has-tv-rem .play-on__foot .ico { flex: none; width: 16px; height: 16px; mar
 .tv-po.is-leaving { animation: tv-po-out var(--dur-fast) var(--ease-out) forwards; pointer-events: none; }
 @keyframes tv-po-in { from { opacity: 0; transform: scale(.96); } }
 @keyframes tv-po-out { to { opacity: 0; transform: scale(.96); } }
+.tv-po > :not(.tv-po__body) { flex: none; }
 .tv-po__head { display: flex; align-items: center; gap: 4px; min-height: 48px; padding: 0 0 0 12px; font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
 .tv-po__head > span { flex: 1; min-width: 0; }
 .tv-po__head button { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; color: var(--t2); background: var(--g-s3); font-size: 15px; transition: color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
@@ -501,7 +513,7 @@ html.has-tv-rem .play-on__foot .ico { flex: none; width: 16px; height: 16px; mar
     animation: tv-po-up var(--dur-slow) var(--ease-out);
   }
   .tv-po.is-leaving { animation: tv-po-down var(--dur) var(--ease-out) forwards; }
-  .tv-po::before { content: ""; display: block; width: 36px; height: 5px; margin: 2px auto 4px; border-radius: 3px; background: var(--hair-strong); }
+  .tv-po::before { content: ""; display: block; flex: none; width: 36px; height: 5px; margin: 2px auto 4px; border-radius: 3px; background: var(--hair-strong); }
   .tv-po :is(.player-menu-item--stack, .player-menu-item--split) { min-height: 56px; }
 }
 @keyframes tv-po-up { from { transform: translateY(100%); } }

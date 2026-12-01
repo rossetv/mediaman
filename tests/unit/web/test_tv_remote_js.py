@@ -1266,6 +1266,27 @@ def test_a_dragged_bar_says_how_far_it_moves_from_where_it_was() -> None:
     assert _run("dragBy") == ["+4:00", "−5:36"]
 
 
+def test_chapters_are_cut_apart_on_the_bar_and_numbered_ones_say_where_they_stand() -> None:
+    out = _run("chapterCuts")
+    # None at the start or within 8px of the end, one of two 5px apart, and the two near the intro's
+    # end and the credits' start on those edges.
+    assert out["cuts"] == [42, 104, 500, 903]
+    assert out["line"] == "Chapter 4 of 7"
+    assert out["spoken"].endswith(", Chapter 4 of 7")
+    assert out["button"] == "Chapters: Chapter 4 of 7"
+    assert out["bubble"] == "Chapter 5 of 7"
+    # The bar lights up from its start to the pointer.
+    assert out["lit"] == "60%"
+
+
+def test_a_long_menu_scrolls_under_its_title_and_fades_at_the_end_that_has_more() -> None:
+    assert _run("menuFades") == {"open": ["has-more-below"], "end": ["has-more-above"]}
+
+
+def test_a_finger_scrubbing_the_bar_takes_the_bubble_with_it_as_it_lifts() -> None:
+    assert _run("touchScrub") == [True, False]
+
+
 def test_original_heads_a_tvs_qualities_as_the_default_and_a_cast_has_none() -> None:
     out = _run("qualities")
     assert out["never"][0] == ["OriginalAs it is, where the TV plays it", True]

@@ -25,7 +25,7 @@ function parse(doc, html, into) {
       if (!['svg', 'use'].includes(hit[2])) {
         Object.defineProperty(el, 'hidden', { get: () => el.hasAttribute('hidden'), set: (on) => el.toggleAttribute('hidden', on) });
       }
-      el.style.setProperty = (k, v) => { if (k === '--kbd') el.style[k] = v; };
+      el.style.setProperty = (k, v) => { if (['--kbd', '--cuts', '--seek-w'].includes(k)) el.style[k] = v; };
       top.appendChild(el);
       if (!hit[4] && !VOID.includes(hit[2])) stack.push(el);
     } else if (hit[5] && hit[5].trim()) top.appendChild(doc.createTextNode(hit[5]));
@@ -2893,6 +2893,54 @@ Object.assign(scenarios, {
     const out = [by()];
     await p.on('[data-seek]', 'pointermove', { clientX: 300 });
     out.push(by());
+    return out;
+  },
+  /* Chapters Plex named by their number on a bar 1000 px wide for 48 minutes, with an intro and the
+     credits: one at the start, two a few pixels apart, two just short of an intro's or the credits'
+     edge, and one near the end. */
+  async chapterCuts() {
+    const chapters = [0, 110, 300, 315, 1440, 2590, 2870].map((s, i) => ({ title: 'Chapter ' + (i + 1), start_s: s, end_s: s + 5 }));
+    const markers = [{ kind: 'intro', start_s: 60, end_s: 120 }, { kind: 'credits', start_s: 2600, end_s: 2880, final: true }];
+    const p = await page({ tvs: [aTv({ play: aPlay({ chapters, markers }) })] });
+    await p.open();
+    const cuts = ((p.$('[data-marks]').parentNode.style['--cuts'] || '').match(/transparent [\d.]+px/g) || [])
+      .map((s) => Math.round(parseFloat(s.slice(12)) + 1));
+    const out = {
+      cuts, line: p.line(), spoken: p.$('[data-seek]').getAttribute('aria-valuetext'),
+      button: p.$('[data-menu="chapters"]').getAttribute('aria-label'),
+    };
+    await p.on('[data-seek]', 'pointermove', { clientX: 600, pointerType: 'mouse' });
+    out.bubble = p.$('[data-bubble-title]').textContent;
+    out.lit = p.$('[data-seek-hover]').style.width;
+    return out;
+  },
+  /* A long list of chapters: what scrolls under the menu's title fades at an end that has more, at
+     the bottom as it opens and at the top once scrolled to the end. */
+  async menuFades() {
+    const chapters = Array.from({ length: 20 }, (_, i) => ({ title: 'Chapter ' + (i + 1), start_s: i * 140, end_s: i * 140 + 140 }));
+    const p = await page({ tvs: [aTv({ play: aPlay({ chapters, position_s: 0 }) })] });
+    await p.open();
+    const body = p.$('[data-po-body]');
+    Object.assign(body, { scrollTop: 0, clientHeight: 400, scrollHeight: 1100 });
+    const fades = () => ['has-more-above', 'has-more-below'].filter((c) => body.classList.contains(c));
+    await p.press('[data-menu="chapters"]');
+    const out = { open: fades() };
+    body.scrollTop = 700;
+    body.listeners.scroll.forEach((fn) => fn({}));
+    out.end = fades();
+    return out;
+  },
+  // A finger scrubbing the bar: the bubble shows while it holds, and goes as it lifts.
+  async touchScrub() {
+    const p = await page();
+    await p.open();
+    const shown = () => !p.$('[data-bubble]').hidden;
+    await p.on('[data-seek]', 'pointerdown', { clientX: 500 });
+    await p.on('[data-seek]', 'pointermove', { clientX: 600 });
+    const out = [shown()];
+    await p.on('[data-seek]', 'pointerup', {});
+    await p.on('[data-seek]', 'pointerleave', {});
+    out.push(shown());
     return out;
   },
   // A finger drawn up the bar opens the remote; one on its buttons does not.

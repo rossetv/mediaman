@@ -62,7 +62,9 @@
   var HINTED = 'mm.tv.hinted';
   var HINT_MS = 6000; // that the first remote says the TV carries on
   var FAILS = 2; // polls in a row before it is said
-  var GAP_APART_PX = 4;
+  /* Cuts in the bar for chapters stay at least this many pixels apart, and from its ends; a chapter
+     this near the edge of an intro or the credits is cut on that edge. */
+  var GAP_APART_PX = 8;
   var DISMISSED = 'mm.tv.dismissed';
   var ASKED_MS = 5000; // while a TV asks for words, to see the ask end
   var APP_MS = 1500; // while a TV shows the app, so that its ask shows here as it comes
@@ -151,7 +153,7 @@
     cardTitle: $('[data-card-title]'), cardLine: $('[data-card-line]'), cardNote: $('[data-card-note]'), cardActions: $('[data-card-actions]'), cardLink: $('[data-card-link]'),
     cardNext: $('[data-card-next]'), cardPic: $('[data-card-pic]'), cardWhat: $('[data-card-what]'), cardWhen: $('[data-card-when]'),
     status: $('[data-status]'), po: $('[data-po]'), poVeil: $('[data-po-veil]'), poTitle: $('[data-po-title]'),
-    poList: $('[data-po-list]'), poNote: $('[data-po-note]'), poGroup: $('[data-po-group]'), poKeys: $('[data-po-keys]'),
+    poBody: $('[data-po-body]'), poList: $('[data-po-list]'), poNote: $('[data-po-note]'), poGroup: $('[data-po-group]'), poKeys: $('[data-po-keys]'),
     skip: $('[data-skip]'), skipText: $('[data-skip-text]'),
     sheet: $('[data-sheet]'), glass: $('[data-glass]'), veil: $('[data-veil]'), hero: $('[data-hero]'), art: $('[data-morph-art]'),
   };
@@ -1283,7 +1285,7 @@
     if (p.mine === false) return { text: p.by + ' started this. It counts towards ' + p.by + '’s Continue watching.' };
     if (hintNow && !isPaused()) return { text: 'You can lock this ' + device() + '. ' + (isCast() && p.next ? 'Keep this tab open for the next episode.' : 'The TV carries on.') };
     var c = chapterAt(position());
-    if (c) return { text: 'Chapter · ', strong: c.title };
+    if (c) return c.title === chapterLabel(c) ? { text: 'Chapter · ', strong: c.title } : { text: '', strong: chapterLabel(c) };
     return { text: isPaused() ? 'Paused' : '' };
   }
   var retryFn = null;
@@ -1469,13 +1471,21 @@
       mark('player-band' + (x.start_s / d * width < GAP_APART_PX ? ' is-first' : '') +
         ((d - x.end_s) / d * width < GAP_APART_PX ? ' is-last' : ''), x.start_s, x.end_s);
     });
+    var edges = [];
+    (p.markers || []).forEach(function (x) { edges.push(x.start_s / d * width, x.end_s / d * width); });
     var last = 0;
+    var mask = '#000 0';
     (p.chapters || []).forEach(function (c) {
       var x = c.start_s / d * width;
+      edges.forEach(function (e) { if (Math.abs(e - x) < GAP_APART_PX) x = e; });
       if (x - last < GAP_APART_PX || width - x < GAP_APART_PX) return;
       last = x;
-      mark('player-gap', c.start_s);
+      mask += ', #000 ' + (x - 1).toFixed(1) + 'px, transparent ' + (x - 1).toFixed(1) + 'px ' + (x + 1).toFixed(1) + 'px, #000 ' + (x + 1).toFixed(1) + 'px';
     });
+    // Cut out of each layer of the bar, so that the glass shows through on both sides of the thumb.
+    var track = els.marks.parentNode;
+    track.style.setProperty('--cuts', last ? 'linear-gradient(90deg, ' + mask + ')' : 'none');
+    track.style.setProperty('--seek-w', width + 'px');
   }
   global.addEventListener('resize', function () { if (isOpen) render(); });
 
@@ -1483,6 +1493,11 @@
     var list = (about() && about().chapters) || [];
     if (list.length < 2) return null;
     return list.filter(function (c) { return c.start_s <= t; }).pop() || list[0];
+  }
+
+  /* A chapter Plex named only by its number says where it stands among them. */
+  function chapterLabel(c) {
+    return /^Chapter \d+$/.test(c.title) ? c.title + ' of ' + about().chapters.length : c.title;
   }
 
   function paintTime() {
@@ -1498,9 +1513,9 @@
     MM.dom.setText(els.remaining, d ? '-' + fmt(d - t) : '');
     attr(els.seek, 'aria-valuemax', String(Math.round(d)));
     attr(els.seek, 'aria-valuenow', String(Math.round(t)));
-    attr(els.seek, 'aria-valuetext', fmt(t) + ' of ' + fmt(d));
     var c = chapterAt(t);
-    attr(els.chapters, 'aria-label', c ? 'Chapters: ' + c.title : 'Chapters');
+    attr(els.seek, 'aria-valuetext', fmt(t) + ' of ' + fmt(d) + (c ? ', ' + chapterLabel(c) : ''));
+    attr(els.chapters, 'aria-label', c ? 'Chapters: ' + chapterLabel(c) : 'Chapters');
     var p = play();
     if (p) renderSay(p);
     if (cardKey === 'upnext' && p && p.state === 'upnext') countDown(p);
@@ -1777,8 +1792,20 @@
     menuOpen = { kind: kind, from: from };
     follow();
     reach();
-    (els.poList.querySelector('[aria-checked="true"]') || els.poList.firstElementChild || els.po.querySelector('[data-po-close]')).focus({ preventScroll: true });
+    // It opens on the row that is on, in the middle of what shows of the list where the list is long.
+    var on = els.poList.querySelector('[aria-checked="true"]');
+    els.poBody.scrollTop = on ? on.offsetTop - els.poBody.offsetTop - (els.poBody.clientHeight - on.offsetHeight) / 2 || 0 : 0;
+    fadeEnds();
+    (on || els.poList.firstElementChild || els.po.querySelector('[data-po-close]')).focus({ preventScroll: true });
   }
+
+  // What scrolls under the menu's title fades at an end that has more.
+  function fadeEnds() {
+    var b = els.poBody;
+    b.classList.toggle('has-more-above', b.scrollTop > 1);
+    b.classList.toggle('has-more-below', b.scrollTop + b.clientHeight < b.scrollHeight - 1);
+  }
+  els.poBody.addEventListener('scroll', fadeEnds);
 
   /* ── audio and subtitles ── */
 
@@ -2098,8 +2125,8 @@
     var d = duration();
     var c = chapterAt(t);
     els.bubble.hidden = els.hover.hidden = false;
-    els.hover.style.left = t / d * 100 + '%';
-    els.bubbleTitle.textContent = c ? c.title : '';
+    els.hover.style.width = t / d * 100 + '%';
+    els.bubbleTitle.textContent = c ? chapterLabel(c) : '';
     els.bubbleTitle.hidden = !c;
     els.bubbleTime.textContent = fmt(t);
     // How far a drag moves it, from where it was.
