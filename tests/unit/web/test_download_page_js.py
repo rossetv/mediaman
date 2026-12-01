@@ -482,3 +482,10 @@ def test_closing_the_trailer_twice_at_once_never_leaves_the_page(way: str, twice
 
 def test_enter_held_on_close_does_not_go_on_to_the_trailer_button(twice: dict) -> None:
     assert twice["enter"] == {"held": True, "typed": False}
+
+
+def test_an_answer_of_unknown_does_not_clear_reconnecting() -> None:
+    seen = _run("reconnectingThenUnknown", download_state="queued", media_type="tv")
+
+    assert "Reconnecting…" in seen["words"]
+    assert "You can close this page" not in seen["words"]
