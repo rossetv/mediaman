@@ -115,6 +115,7 @@ def _scripts(path: str, conn, stored: str) -> list[str]:
     set_connection(conn)
     insert_settings(conn, google_cast_enabled=stored)
     app = FastAPI()
+    app.state.config = SimpleNamespace(secret_key="k" * 64)
     app.add_middleware(SecurityHeadersMiddleware)
     templates = Jinja2Templates(directory=str(_TEMPLATE_DIR))
 

@@ -86,48 +86,6 @@ def _now() -> datetime:
     return now_utc()
 
 
-#: Per-connection guard: the ``CREATE TABLE IF NOT EXISTS`` backstop runs
-#: at most ONCE per distinct connection instead of on every reauth
-#: grant/check/revoke. Production schema is created by ``init_db``;
-#: this DDL only backstops tests / legacy bare connections.
-_ENSURED_TABLE_CONN_IDS: set[int] = set()
-
-
-def _ensure_table(conn: sqlite3.Connection) -> None:
-    """Create the reauth_tickets table if it isn't there (once per conn).
-
-    The migration block in `mediaman.db.schema` creates it in
-    production, but tests spinning up a fresh connection may skip
-    migrations on legacy paths — so keep a cheap idempotent backstop. To
-    avoid re-issuing a write-locking ``CREATE TABLE`` on every reauth
-    operation, the DDL runs at most once per distinct connection.
-
-    The table does NOT carry a SQL foreign key to ``admin_sessions``
-    because ``admin_sessions`` is keyed on the raw token while this table
-    is keyed on its SHA-256 hash, so a CASCADE relation is awkward to
-    express.  Instead, every session-destruction site explicitly calls
-    `revoke_reauth` (logout, password change) or
-    `revoke_reauth_by_hash` (idle-expiry, fingerprint mismatch,
-    expired-row sweep) so the ticket is removed in lockstep with the
-    session row.  The ``expires_at`` field is a backstop for any path
-    we missed; the SHA-256 primary key makes accidental reuse by a
-    future session that happens to hash-collide vanishingly unlikely.
-    """
-    if id(conn) in _ENSURED_TABLE_CONN_IDS:
-        return
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS reauth_tickets (
-            session_token_hash TEXT PRIMARY KEY,
-            username TEXT NOT NULL,
-            granted_at TEXT NOT NULL,
-            expires_at TEXT NOT NULL
-        )
-        """
-    )
-    _ENSURED_TABLE_CONN_IDS.add(id(conn))
-
-
 def verify_reauth_password(
     conn: sqlite3.Connection,
     admin: str,
@@ -227,7 +185,6 @@ def grant_recent_reauth(
     """
     if not session_token or not username:
         return
-    _ensure_table(conn)
     if window_seconds is None:
         window_seconds = reauth_window_seconds()
     now = _now()
@@ -276,7 +233,6 @@ def has_recent_reauth(
     # explicit. The stored ``expires_at`` check independently caps any
     # absurdly LARGE value, so no upper clamp is needed here.
     max_age_seconds = max(0, max_age_seconds)
-    _ensure_table(conn)
     token_hash = _hash_token(session_token)
     row = conn.execute(
         "SELECT username, granted_at, expires_at FROM reauth_tickets WHERE session_token_hash = ?",
@@ -348,7 +304,6 @@ def revoke_reauth_by_hash(conn: sqlite3.Connection, token_hash: str) -> None:
     """
     if not token_hash:
         return
-    _ensure_table(conn)
     with conn:
         conn.execute(
             "DELETE FROM reauth_tickets WHERE session_token_hash = ?",
@@ -373,10 +328,6 @@ def revoke_reauth_by_hash_in_tx(conn: sqlite3.Connection, token_hash: str) -> No
     """
     if not token_hash:
         return
-    # ``CREATE TABLE IF NOT EXISTS`` is safe to issue inside an open
-    # transaction in SQLite — it becomes part of the transaction and
-    # is committed by the caller.
-    _ensure_table(conn)
     conn.execute(
         "DELETE FROM reauth_tickets WHERE session_token_hash = ?",
         (token_hash,),
@@ -389,7 +340,6 @@ def cleanup_expired_reauth(conn: sqlite3.Connection, now_iso: str | None = None)
     Mirrors the periodic ``admin_sessions`` expired-row sweep so dead
     tickets do not pile up.  Returns the number of rows deleted.
     """
-    _ensure_table(conn)
     cutoff = now_iso or _now().isoformat()
     with conn:
         cur = conn.execute(
@@ -408,7 +358,6 @@ def revoke_all_reauth_for(conn: sqlite3.Connection, username: str) -> int:
     """
     if not username:
         return 0
-    _ensure_table(conn)
     with conn:
         cur = conn.execute(
             "DELETE FROM reauth_tickets WHERE username = ?",

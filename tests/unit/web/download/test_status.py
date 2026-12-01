@@ -222,13 +222,13 @@ _STATUS_SECRET = "a" * 64
 
 
 def _make_status_app_without_admin(conn) -> TestClient:
-    """Stand up a status-router app with get_optional_admin always returning None."""
+    """Stand up a status-router app with get_optional_user always returning None."""
 
     from fastapi import FastAPI
 
     from mediaman.config import Config
     from mediaman.db import set_connection
-    from mediaman.web.auth.middleware import get_optional_admin
+    from mediaman.web.auth.middleware import get_optional_user
     from mediaman.web.routes.download import status as status_mod
 
     app = FastAPI()
@@ -236,7 +236,7 @@ def _make_status_app_without_admin(conn) -> TestClient:
     app.state.config = Config(secret_key=_STATUS_SECRET)
     app.state.db = conn
     set_connection(conn)
-    app.dependency_overrides[get_optional_admin] = lambda: None
+    app.dependency_overrides[get_optional_user] = lambda: None
     return TestClient(app, raise_server_exceptions=True)
 
 

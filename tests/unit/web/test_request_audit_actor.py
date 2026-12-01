@@ -4,9 +4,6 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
-import pytest
-
-from mediaman.web.routes.recommended.api import reset_download_action_limiter
 from mediaman.web.routes.search.download import _submit_movie, _submit_tv
 from tests.helpers.factories import insert_suggestion
 from tests.unit.web.test_recommended_api import _make_rec_app
@@ -25,11 +22,6 @@ def _body(media_type: str) -> MagicMock:
     body.title = "Dune"
     body.media_type = media_type
     return body
-
-
-@pytest.fixture
-def _reset():
-    reset_download_action_limiter()
 
 
 def test_search_movie_detail_names_the_requester(conn):
@@ -64,7 +56,7 @@ def test_search_tv_detail_names_the_requester(conn):
     assert row["actor"] == "alice"
 
 
-def test_recommended_movie_writes_audit_row_naming_the_requester(conn, _reset):
+def test_recommended_movie_writes_audit_row_naming_the_requester(conn):
     sid = insert_suggestion(conn, title="Inception", tmdb_id=27205, media_type="movie")
     client = _make_rec_app(conn)
     radarr = MagicMock()
@@ -76,7 +68,7 @@ def test_recommended_movie_writes_audit_row_naming_the_requester(conn, _reset):
     assert row["detail"] == "Added 'Inception' to Radarr by admin"
 
 
-def test_recommended_tv_writes_audit_row_naming_the_requester(conn, _reset):
+def test_recommended_tv_writes_audit_row_naming_the_requester(conn):
     sid = insert_suggestion(conn, title="Severance", tmdb_id=136315, media_type="tv")
     client = _make_rec_app(conn)
     sonarr = MagicMock()
@@ -87,7 +79,7 @@ def test_recommended_tv_writes_audit_row_naming_the_requester(conn, _reset):
     assert row["detail"] == "Added 'Severance' to Sonarr by admin"
 
 
-def test_recommended_failure_writes_no_audit_row(conn, _reset):
+def test_recommended_failure_writes_no_audit_row(conn):
     sid = insert_suggestion(conn, title="Inception", tmdb_id=27205, media_type="movie")
     client = _make_rec_app(conn)
     with patch(f"{_REC}.build_radarr_from_db", return_value=None):

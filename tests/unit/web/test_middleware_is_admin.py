@@ -3,12 +3,12 @@
 Covers all five callables exported from the module:
 
 - `is_admin` — convenience predicate over
-  ``get_optional_admin_from_token``; used by page-rendering routes.
+  ``get_optional_user_from_token``; used by page-rendering routes.
 - `get_current_admin` — strict FastAPI dependency; raises 401 when
   the session is absent or invalid.
-- `get_optional_admin` — soft dependency; returns the username or
+- `get_optional_user` — soft dependency; returns the username or
   ``None``, never raises.
-- `get_optional_admin_from_token` — non-FastAPI variant; accepts a
+- `get_optional_user_from_token` — non-FastAPI variant; accepts a
   raw token string and an optional ``Request``.
 - `resolve_page_session` — page-route helper; returns
   ``(username, conn)`` or a ``302 /login`` redirect.
@@ -16,7 +16,7 @@ Covers all five callables exported from the module:
 Tests that exercise real session validation hit the DB via the ``conn``
 fixture so the fingerprint-binding and expiry logic are exercised for
 real, not mocked away.  Tests that only care about the delegation
-contract (e.g. ``is_admin`` → ``get_optional_admin_from_token``) use
+contract (e.g. ``is_admin`` → ``get_optional_user_from_token``) use
 ``patch`` at the seam to keep them fast and focused.
 """
 
@@ -31,8 +31,8 @@ from starlette.responses import RedirectResponse
 
 from mediaman.web.auth.middleware import (
     get_current_admin,
-    get_optional_admin,
-    get_optional_admin_from_token,
+    get_optional_user,
+    get_optional_user_from_token,
     is_admin,
     resolve_page_session,
 )
@@ -85,14 +85,14 @@ def _real_request(
 
 
 class TestIsAdmin:
-    """Convenience predicate wrapper over ``get_optional_admin_from_token``."""
+    """Convenience predicate wrapper over ``get_optional_user_from_token``."""
 
     def test_returns_true_when_middleware_returns_user(self):
-        """is_admin returns True when get_optional_admin_from_token returns a username."""
+        """is_admin returns True when get_optional_user_from_token returns a username."""
         req = _real_request(session_token="valid-token")
         with (
             patch(
-                "mediaman.web.auth.middleware.get_optional_admin_from_token",
+                "mediaman.web.auth.middleware.get_optional_user_from_token",
                 return_value="admin",
             ),
             patch("mediaman.web.auth.middleware.get_db"),
@@ -105,7 +105,7 @@ class TestIsAdmin:
         req = _real_request(session_token="valid-token")
         with (
             patch(
-                "mediaman.web.auth.middleware.get_optional_admin_from_token",
+                "mediaman.web.auth.middleware.get_optional_user_from_token",
                 return_value="niamh",
             ),
             patch("mediaman.web.auth.middleware.get_db"),
@@ -117,7 +117,7 @@ class TestIsAdmin:
         """is_admin returns False when no valid session exists."""
         req = _real_request(session_token=None)
         with patch(
-            "mediaman.web.auth.middleware.get_optional_admin_from_token",
+            "mediaman.web.auth.middleware.get_optional_user_from_token",
             return_value=None,
         ):
             assert is_admin(req) is False
@@ -126,7 +126,7 @@ class TestIsAdmin:
         """is_admin must pass the session_token cookie value to the middleware function."""
         req = _real_request(session_token="my-session-token")
         with patch(
-            "mediaman.web.auth.middleware.get_optional_admin_from_token",
+            "mediaman.web.auth.middleware.get_optional_user_from_token",
             return_value=None,
         ) as mock_fn:
             is_admin(req)
@@ -137,7 +137,7 @@ class TestIsAdmin:
     def test_missing_cookie_passes_none_to_middleware(self):
         req = _real_request(session_token=None)
         with patch(
-            "mediaman.web.auth.middleware.get_optional_admin_from_token",
+            "mediaman.web.auth.middleware.get_optional_user_from_token",
             return_value=None,
         ) as mock_fn:
             is_admin(req)
@@ -268,7 +268,7 @@ class TestGetOptionalAdmin:
         token = create_session(conn, "admin")
 
         @app.get("/who")
-        def _who(username: str | None = Depends(get_optional_admin)):
+        def _who(username: str | None = Depends(get_optional_user)):
             return {"username": username}
 
         client = TestClient(app, raise_server_exceptions=True)
@@ -287,7 +287,7 @@ class TestGetOptionalAdmin:
         set_connection(conn)
 
         @app.get("/who")
-        def _who(username: str | None = Depends(get_optional_admin)):
+        def _who(username: str | None = Depends(get_optional_user)):
             return {"username": username}
 
         client = TestClient(app, raise_server_exceptions=True)
@@ -304,7 +304,7 @@ class TestGetOptionalAdmin:
         set_connection(conn)
 
         @app.get("/who")
-        def _who(username: str | None = Depends(get_optional_admin)):
+        def _who(username: str | None = Depends(get_optional_user)):
             return {"username": username}
 
         client = TestClient(app, raise_server_exceptions=True)
@@ -330,27 +330,27 @@ class TestGetOptionalAdminFromToken:
         create_user(conn, "admin", "password1234", enforce_policy=False)
         token = create_session(conn, "admin")
 
-        result = get_optional_admin_from_token(token)
+        result = get_optional_user_from_token(token)
         assert result == "admin"
 
     def test_none_token_returns_none(self, conn):
         from mediaman.db import set_connection
 
         set_connection(conn)
-        assert get_optional_admin_from_token(None) is None
+        assert get_optional_user_from_token(None) is None
 
     def test_empty_string_token_returns_none(self, conn):
         from mediaman.db import set_connection
 
         set_connection(conn)
-        assert get_optional_admin_from_token("") is None
+        assert get_optional_user_from_token("") is None
 
     def test_invalid_token_returns_none(self, conn):
         """A syntactically valid but unknown token → ``None``."""
         from mediaman.db import set_connection
 
         set_connection(conn)
-        assert get_optional_admin_from_token("c" * 64) is None
+        assert get_optional_user_from_token("c" * 64) is None
 
     def test_valid_token_with_request_passes_fingerprint(self, conn):
         """When a ``request`` is supplied, UA and client IP are forwarded to
@@ -370,7 +370,7 @@ class TestGetOptionalAdminFromToken:
         req = _real_request(
             session_token=token, user_agent="Mozilla/5.0 Test", client_ip="testclient"
         )
-        result = get_optional_admin_from_token(token, request=req)
+        result = get_optional_user_from_token(token, request=req)
         assert result == "admin"
 
     def test_mismatched_ua_returns_none(self, conn):
@@ -389,7 +389,7 @@ class TestGetOptionalAdminFromToken:
         req = _real_request(
             session_token=token, user_agent="curl/8.0 attacker", client_ip="testclient"
         )
-        result = get_optional_admin_from_token(token, request=req)
+        result = get_optional_user_from_token(token, request=req)
         assert result is None
 
 
