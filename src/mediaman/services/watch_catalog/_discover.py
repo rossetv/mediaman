@@ -226,7 +226,9 @@ def discover_shelves(client: TmdbClient) -> list[tuple[str, str, list[dict[str, 
             )
         except TmdbUnavailable:
             continue
-        shelves.append((shelf_id, title, [i for i in items if not i.get("adult")]))
+        items = [i for i in items if not i.get("adult")]
+        hold_posters(client, items)
+        shelves.append((shelf_id, title, items))
     if not shelves:
         raise TmdbUnavailable("discover")
     return shelves
@@ -319,7 +321,7 @@ def search(
         client, f"tmdb:search:v3:{q.casefold()}:1", 15 * _MINUTE, _HOUR, fetch, allow_fetch
     )
     found = [r for r in result if not r.get("adult")]
-    _hold_posters(client, found)
+    hold_posters(client, found)
     return found
 
 
@@ -356,7 +358,7 @@ def similar(
         client, f"tmdb:similar:v2:{kind}:{tmdb_id}", _DAY, 7 * _DAY, fetch, allow_fetch
     )
     found = [r for r in result if not r.get("adult")]
-    _hold_posters(client, found)
+    hold_posters(client, found)
     return found
 
 
@@ -434,7 +436,7 @@ def details(
     return result
 
 
-def _hold_posters(
+def hold_posters(
     client: TmdbClient,
     items: Sequence[Mapping[str, Any]],
 ) -> None:
