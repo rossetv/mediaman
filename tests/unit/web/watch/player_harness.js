@@ -2609,9 +2609,10 @@ const scenarios = {
     return menuState(p).notes;
   },
 
-  /* The server lists the original with a reason this browser cannot show it, and converts the start. */
+  /* The server lists the original with a reason this browser cannot show it (by `serverPlays`), and
+     converts the start. */
   async original_row_cannot_show(p) {
-    p.replies[0] = answer('1080p-8000', { original_why: 'dolby_vision' });
+    p.replies[0] = answer('1080p-8000', { original_why: p.win.serverPlays || 'dolby_vision' });
     await streamPlays(p, 30);
     const line = p.q('[data-quality="original"]').querySelectorAll('.player-menu-why').map((n) => n.textContent);
     return Object.assign(menuState(p), { line: line, toasts: p.toasts });

@@ -231,8 +231,12 @@
   };
   /* The row's reason for a file nothing can play. */
   var CANNOT_ROW = { unplayable_dolby_vision_5: 'dolby_vision' };
-  /* Why a start was not the original, where the person has it in their own hands: nothing fell back. */
-  var KEPT_WHY = { too_big_to_level: 1, cannot_level: 1, image_subtitles: 1, subtitle_unreadable: 1, no_details: 1 };
+  /* Why a start was not the original, where nothing fell back: the person has it in their own
+     hands, or it was never tried here, which its row says. */
+  var KEPT_WHY = {
+    too_big_to_level: 1, cannot_level: 1, image_subtitles: 1, subtitle_unreadable: 1, no_details: 1,
+    browser_cannot_play: 1, dolby_vision: 1,
+  };
   var NOTE_NEITHER = 'The original didn’t play here, and neither did a converted copy.';
   /* What the quality menu says where no start of the title can play, by what the server said. */
   var NOTES_CANNOT = {
@@ -713,7 +717,7 @@
     if (cannotWhy) addNote(els.qualityMenu, NOTES_CANNOT[cannotWhy] || NOTES_CANNOT.unplayable);
     else if (away) addNote(els.qualityMenu, NOTE_QUALITY);
     else if (rows.length && !rows.some(function (r) { return r.kind === 'original'; })) addNote(els.qualityMenu, NOTES_WHY[originalWhy] || NOTE_NO_ORIGINAL);
-    else if (KEPT_WHY[originalWhy] && NOTES_WHY[originalWhy]) addNote(els.qualityMenu, NOTES_WHY[originalWhy]);
+    else if (KEPT_WHY[originalWhy] && NOTES_WHY[originalWhy] && !ROW_WHY[originalWhy]) addNote(els.qualityMenu, NOTES_WHY[originalWhy]);
     else if (playsAsStored()) addNote(els.qualityMenu, NOTE_STORED);
     if (showHref) addAutoplayRow();
     showQuality();

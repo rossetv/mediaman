@@ -231,11 +231,14 @@ def test_an_original_kept_as_failing_here_stays_offered_and_picked_is_tried_agai
     assert (out["asked"], out["failed"], out["kept"]) == ("original", [], "")
 
 
-def test_an_original_kept_as_failing_here_says_why_on_its_row_and_that_it_was_converted(markup):
+def test_an_original_kept_as_failing_here_says_why_on_its_row_and_is_not_said_to_have_failed_again(
+    markup,
+):
     out = run(markup, "original_failed_here_said", saved={"mediaman.watch.quality": None})
     assert out["line"] == ["This browser can’t show its picture"]
     assert out["ticked"] == ["auto"]
-    assert [kind for kind, _ in out["toasts"]] == ["info"]
+    # This play never tried it.
+    assert out["toasts"] == []
 
 
 def test_a_sort_kept_as_not_decoded_that_plays_is_kept_no_more(markup):
@@ -320,11 +323,20 @@ def test_a_start_the_server_converted_says_so_once_and_stays_converted(markup):
     assert (out["ticked"], out["saved"]) == (["1080p-8000"], None)
 
 
-def test_the_original_row_says_why_this_browser_cannot_show_it_and_play_is_converted(markup):
-    out = run(markup, "original_row_cannot_show", saved={"mediaman.watch.quality": None})
-    assert out["line"] == ["Dolby Vision 5 · this browser can’t show it"]
+@pytest.mark.parametrize(
+    ("why", "line"),
+    [
+        ("dolby_vision", "Dolby Vision 5 · this browser can’t show it"),
+        ("browser_cannot_play", "This browser can’t show its picture"),
+    ],
+)
+def test_an_original_this_browser_cannot_show_is_said_on_its_row_alone_as_it_was_never_tried(
+    markup, why, line
+):
+    out = run(markup, "original_row_cannot_show", saved={"mediaman.watch.quality": None}, plays=why)
+    assert out["line"] == [line]
     assert out["ticked"] == ["1080p-8000"]
-    assert [t["kind"] for t in out["toasts"]] == ["info"]
+    assert (out["toasts"], out["notes"]) == ([], [])
 
 
 def test_the_notice_that_the_original_was_converted_is_marked_for_the_foot_of_the_player(markup):
