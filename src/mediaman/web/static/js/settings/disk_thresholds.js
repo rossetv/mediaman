@@ -12,6 +12,7 @@
  *
  * Cross-module dependencies:
  *   MM.api                    (core/api.js)
+ *   MM.settings.rows.note     (settings/rows.js)
  *   MM.settings.savebar.markDirty
  *
  * Exposes:
@@ -24,6 +25,7 @@
  *   MM.settings.diskThresholds.things(state)            — each library's selection and limit by its own key
  *   MM.settings.diskThresholds.rebase(mine, stored, keep) — `stored` with the kept things of `mine`
  *   MM.settings.diskThresholds.titleOf(id)
+ *   MM.settings.diskThresholds.loadLibraries()          — asks Plex for its libraries again
  *   MM.settings.diskThresholds.stored()                 — the thresholds as the server has them
  */
 (function () {
@@ -41,7 +43,9 @@
   var STORED = {};
   // What is stored is no object of entries, which keeps every library from being scanned.
   var UNREADABLE = false;
-  var NO_LIBRARIES = 'No libraries found — check Plex URL and token, then reload.';
+  // What the picker says in place of the libraries, and whether a Try again follows it.
+  var NO_LIBRARIES = { text: 'No libraries found. Check the Plex URL and token.', retry: true };
+  var asking = 0;
 
   function markDirty() {
     if (MM.settings.savebar && MM.settings.savebar.markDirty) {
@@ -54,10 +58,7 @@
     if (!container) return;
     container.replaceChildren();
     if (!PLEX_LIBRARIES.length) {
-      var msg = document.createElement('span');
-      msg.className = 'fld-sub';
-      msg.textContent = NO_LIBRARIES;
-      container.appendChild(msg);
+      container.appendChild(MM.settings.rows.note(NO_LIBRARIES.text, NO_LIBRARIES.tone, NO_LIBRARIES.retry && loadPlexLibraries));
       updateLibPillCount();
       return;
     }
@@ -427,31 +428,33 @@
     return out;
   }
 
+  // Asked again when a save changes the Plex URL or token, or from Try again; only the latest answer is drawn.
   function loadPlexLibraries() {
-    MM.api.get('/api/plex/libraries')
+    var ask = ++asking;
+    return MM.api.get('/api/plex/libraries')
       .then(function (data) {
+        if (ask !== asking) return;
         PLEX_LIBRARIES = data.libraries || [];
         LOADED = true;
+        NO_LIBRARIES = { text: 'No libraries found. Check the Plex URL and token.', retry: true };
         if (UNREADABLE && PLEX_LIBRARIES.length) offerMissingLibraries();
         renderLibraryPills();
         renderDiskRows();
       })
       .catch(function (err) {
+        if (ask !== asking) return;
         var notSetUp = !!err && err.error === 'plex_not_configured';
         PLEX_LIBRARIES = [];
         LOADED = false;
         NO_LIBRARIES = notSetUp
-          ? 'Save Plex URL & token, then reload to see libraries.'
-          : 'Could not load Plex libraries — check Plex URL and token, then reload.';
+          ? { text: 'Save the Plex URL and token to see the libraries.', retry: false }
+          : { text: 'Couldn’t load the Plex libraries. Check the Plex URL and token.', tone: 'err', retry: true };
         renderLibraryPills();
         var rows = document.getElementById('disk-threshold-rows');
         if (rows) {
-          var note = document.createElement('div');
-          note.className = 'fld-sub';
-          note.textContent = notSetUp
+          rows.replaceChildren(MM.settings.rows.note(notSetUp
             ? 'Paths and thresholds are set here once Plex is.'
-            : 'Could not load Plex libraries; disk thresholds are unchanged.';
-          rows.replaceChildren(note);
+            : 'Couldn’t load the Plex libraries; disk thresholds are unchanged.'));
         }
       });
   }
@@ -561,6 +564,7 @@
     rebase: rebase,
     fromServer: fromServer,
     titleOf: titleOf,
+    loadLibraries: loadPlexLibraries,
     getSelectedLibs: function () { return SELECTED_LIBS; },
     stored: function () { return STORED; },
   };

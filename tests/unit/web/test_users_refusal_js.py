@@ -117,7 +117,7 @@ def test_a_form_that_is_sending_is_sent_once_and_cannot_be_closed(outcomes) -> N
 
 
 @pytest.mark.parametrize(
-    ("action", "there"), [("role", "role"), ("delete", "delete"), ("email", "field")]
+    ("action", "there"), [("role", "role"), ("delete", "more"), ("email", "field")]
 )
 def test_a_refused_change_of_a_user_moves_nothing_for_a_reader_who_has_moved_on(
     outcomes, action, there

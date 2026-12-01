@@ -46,9 +46,13 @@ def test_the_save_bar_takes_its_own_room_under_the_sections_and_covers_none_of_t
     assert "scroll-padding-bottom" not in css and "var(--foot)" not in css
 
 
-def test_a_long_user_name_or_email_wraps_inside_its_row() -> None:
-    for part in (".usr-name", ".usr-sub"):
-        assert "overflow-wrap: anywhere" in _declarations(f".setg-pg .usr-row {part}")
+def test_a_long_user_name_or_email_shortens_on_its_line_and_the_date_stays() -> None:
+    # every row keeps one height: the name and the email give way with an ellipsis
+    for part in (".setg-pg .usr-name-txt", ".setg-pg .usr-addr"):
+        rule = _declarations(part)
+        assert "text-overflow: ellipsis" in rule and "white-space: nowrap" in rule
+        assert "min-width: 0" in rule
+    assert "flex: none" in _declarations(".setg-pg .usr-joined")
 
 
 def test_buttons_whose_label_changes_have_a_minimum_width() -> None:
@@ -315,8 +319,4 @@ def test_a_refused_field_is_edged_red_with_its_reason_on_a_line_of_its_own() -> 
 def test_a_users_temporary_password_folds_out_across_the_whole_row() -> None:
     from tests.unit.web._css import style
 
-    assert style(".setg-pg .usr-row .usr-fold", "_settings_pg_panels.css")["flex"] == "0 0 100%"
-    wide = "(min-width: 700px)"
-    assert style(".setg-pg .usr-row .usr-fold", "_settings_pg_panels.css", wide) == {
-        "grid-column": "1 / -1"
-    }
+    assert style(".setg-pg .usr-row .usr-fold", "_settings_pg_panels.css")["grid-column"] == "1 / -1"
