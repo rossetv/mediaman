@@ -2809,6 +2809,14 @@ def test_a_tv_that_says_it_decodes_the_video_is_sent_it_as_it_is(tv, home, amy, 
     assert _tv_of(amy, home)["play"]["quality"] == "original"
 
 
+def test_a_tv_that_decodes_hevc_in_both_segment_kinds_is_sent_it_in_mpeg_ts(tv, home, amy, hevc):
+    tv.poll(decodes={"hevc_ts": True, "hevc_mp4": True, "ac3": True})
+    assert _play(amy, home).status_code == 200
+
+    assert tv.poll()["play"]["copied"] == "hevc"
+    assert "container=mpegts&videoCodec=h264,hevc" in _profile(hevc)[1]
+
+
 def test_a_tv_that_decodes_dolby_sound_is_sent_the_original_with_it_and_its_channels(
     tv, home, amy, hevc
 ):
