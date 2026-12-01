@@ -3293,6 +3293,29 @@ const scenarios = {
     return { calls, focused };
   },
 
+  /* The Keep menu opened over facts laid out at set heights, a menu of *tall* px each time. */
+  async keepMenuEdges() {
+    const p = load({ admin: true, adminApi: { keep: () => Promise.resolve(true) }, routes: { '/api/watch/title/movie-120': LIB_MOVIE, '/api/watch/admin/title/movie-120': FACTS } });
+    p.run();
+    p.ctx.MMWatch.detail.open('movie-120', {});
+    await settle();
+    const at = (node, top) => { node.getBoundingClientRect = () => ({ top, bottom: top + 20, left: 0, right: 0, width: 0, height: 20 }); };
+    at(p.q('.ttl-facts'), 200);
+    at(p.q('.ttl-facts__eyebrow'), 216);
+    p.ttl().querySelectorAll('.ttl-facts__list > dt').forEach((dt, i) => at(dt, 250 + 30 * i));
+    at(p.q('.ttl-facts__foot'), 400);
+    const menu = p.q('.ttl-facts__menu');
+    const trigger = p.q('[data-ttl-act="admin-keep"]');
+    const out = {};
+    for (const tall of [100, 180, 200]) {
+      Object.defineProperty(menu, 'offsetHeight', { configurable: true, value: tall });
+      click(p.doc, trigger);
+      out[tall] = { below: menu.classList.contains('is-below'), minHeight: menu.style.minHeight || '' };
+      click(p.doc, trigger);
+    }
+    return out;
+  },
+
   async adminFacts() {
     const calls = [];
     let announce = null;

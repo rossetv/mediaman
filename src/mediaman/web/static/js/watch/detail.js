@@ -4230,14 +4230,30 @@
 
   function menuItems(menu) { return toArray(menu.querySelectorAll('[role="menuitem"]')); }
 
+  /* Over the facts, the menu reaches up to the edge between two rows, or above the panel's label,
+     so that no row shows cut in half; with no such edge above its own top it opens under the buttons. */
+  function placeAdminMenu(menu) {
+    menu.style.minHeight = '';
+    menu.classList.remove('is-below');
+    var panel = menu.closest('.ttl-facts');
+    var foot = menu.parentNode.closest('.ttl-facts__foot');
+    if (!panel || !foot) return;
+    var bottom = foot.getBoundingClientRect().top - 8;
+    var top = bottom - menu.offsetHeight;
+    var edge = null;
+    toArray(panel.querySelectorAll('.ttl-facts__eyebrow, .ttl-facts__list > dt')).forEach(function (row) {
+      var at = row.getBoundingClientRect().top - 4;
+      if (at <= top && (edge === null || at > edge)) edge = at;
+    });
+    if (edge === null) menu.classList.add('is-below');
+    else menu.style.minHeight = (bottom - edge) + 'px';
+  }
+
   function openAdminMenu(trigger, menu) {
     adminMenu = { trigger: trigger, menu: menu };
     menu.hidden = false;
     trigger.setAttribute('aria-expanded', 'true');
-    var panel = menu.closest('.ttl-facts');
-    var foot = menu.parentNode.closest('.ttl-facts__foot');
-    menu.classList.toggle('is-below', !!panel && !!foot &&
-      foot.getBoundingClientRect().top - 8 - menu.offsetHeight < panel.getBoundingClientRect().top + 8);
+    placeAdminMenu(menu);
     void menu.offsetWidth; // start the entrance from the closed look
     menu.classList.add('is-open');
     if (menu.classList.contains('is-below')) menu.scrollIntoView({ block: 'nearest', behavior: core.reduceMotion() ? 'auto' : 'smooth' });
