@@ -958,9 +958,7 @@ def _show_title(
             out["plex_error"] = _plex_error(exc)
     if show is not None:
         season_watched = {
-            s.rating_key: _season_watched(
-                episodes_cache.get(s.rating_key), progress, counted, s.index
-            )
+            s.rating_key: _season_watched(episodes_cache.get(s.rating_key), progress, counted, s)
             for s in show.seasons
         }
         out.update(
@@ -1555,7 +1553,7 @@ def api_watch_title_season(
     return respond_ok(
         {
             "key": season.rating_key,
-            "watched": _season_watched(episodes, progress, None, number),
+            "watched": _season_watched(episodes, progress, None, season),
             **_season_about(season, episodes, found),
             "episode_count": len(episodes),
             "episodes": _described_rows(episodes, progress, origin, found),

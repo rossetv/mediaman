@@ -943,7 +943,8 @@ def test_a_season_pill_swaps_the_episodes_in_place_and_keeps_focus() -> None:
 def test_an_episode_says_what_it_is_about_when_it_aired_and_what_was_seen_of_it() -> None:
     watched, begun, other, unaired = _run("seasonTexts")["rows"]
     assert (watched["about"], watched["meta"]) == ("It <i>begins</i>.", "50 min 4 May 2019")
-    assert (watched["tick"], watched["state"]) == (True, None)
+    # Watched, the row steps back; the mark beside it says so, not a tick on its picture.
+    assert (watched["watched"], watched["tick"], watched["state"]) == (True, False, None)
     assert (begun["state"], begun["meta"]) == ("Continue", "50 min 30 min left")
     # Only the episode Play plays is the one to continue.
     assert (other["state"], other["about"], other["more"]) == ("In progress", None, 0)
@@ -1287,7 +1288,7 @@ def test_a_library_title_says_what_its_own_page_said_of_it() -> None:
     assert show["tabsInHero"] == 0
     assert show["toggles"] == [
         "Mark show as watched",
-        "Mark season as watched",
+        "Mark Season 2 as watched",
         "Mark Spring Tide as watched",
     ]
     assert out["left"] == "31 min left"
@@ -1307,11 +1308,11 @@ def test_the_bar_of_close_is_left_alone_while_a_title_goes() -> None:
     assert _run("turnedWhileLeaving") is False
 
 
-def test_each_face_of_the_watched_button_holds_its_own_icon() -> None:
-    assert _run("markedSeasonStays")["faces"] == [
-        [1, "Mark season as watched"],
-        [1, "Watched"],
-    ]
+def test_a_season_s_mark_holds_the_eye_and_the_check_and_words_for_either_state() -> None:
+    assert _run("markedSeasonStays")["faces"] == {
+        "icons": ["#i-eye", "#i-check-draw"],
+        "words": ["Mark season watched", "Season watched"],
+    }
 
 
 def test_a_show_waits_only_so_long_for_the_season_its_link_names() -> None:
@@ -1505,6 +1506,39 @@ def test_a_season_marked_watched_stays_on_show_under_the_pointer_and_only_play_m
         "pressed": "true",
     }
     assert (out["moved"], out["focus"]) == (0, True)
+    assert out["onLine"] is True
+
+
+def test_the_marks_on_show_are_kept_as_the_page_is_drawn_again_after_a_mark() -> None:
+    # Made anew, the one just pressed would jump to its end and show its tip again.
+    kept = _run("markedSeasonStays")["kept"]
+    assert kept == {"mark": True, "said": True, "ep": True, "epPressed": "true"}
+
+
+def test_a_later_season_marked_watched_stays_watched_with_its_pill_checked() -> None:
+    out = _run("laterSeasonMarked")
+    assert (out["pressed"], out["pill"]) == ("true", "Season 2, watched")
+
+
+def test_a_mark_whose_change_is_on_its_way_keeps_its_pressed_state_through_another_answer() -> None:
+    assert _run("markOnItsWay") == "true"
+
+
+def test_what_a_season_mark_on_its_way_changed_beside_it_stays_through_another_answer() -> None:
+    assert _run("besideOnItsWay") == {"rows": [True, True], "pills": ["Season 1, watched", None]}
+
+
+def test_a_season_mark_is_named_with_its_season() -> None:
+    assert _run("laterSeasonMarked")["label"] == "Mark Season 2 as watched"
+
+
+def test_a_marks_tip_stays_away_after_a_press_until_the_pointer_leaves() -> None:
+    assert _run("saidUntilLeft") == {"blurred": True, "left": False, "keys": False}
+
+
+def test_the_page_is_drawn_again_after_a_mark_only_once_the_mark_has_drawn_itself() -> None:
+    out = _run("marksWaitForTheirDrawing")
+    assert out == {"waiting": "Play S1 · E1", "after": "Play S2 · E1", "ep": "true"}
 
 
 def test_a_card_that_is_gone_is_let_go_with_the_page_it_stood_on() -> None:

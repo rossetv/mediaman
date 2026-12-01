@@ -456,25 +456,94 @@
     return b;
   }
 
-  /* An episode's toggle: the eye, and the word once watched. */
-  function markToggle(mark, watched, name) {
-    var b = toggle('watch-mark', mark, watched, 'Mark ' + name + ' as watched', name);
-    b.setAttribute('title', markAction(watched));
-    b.appendChild(window.MM.dom.icon('i-eye'));
-    b.appendChild(el('span', 'watch-mark__word', 'Watched'));
+  /* The marks of a title's page, one look for all: an eye or an empty ring that asks, and a check
+     that draws itself in once watched. Each has a tip, as the rating thumbs do, with its words for
+     either state; which shows follows aria-pressed, however it changes. */
+  var UNMARK_TIP = 'Watched · Mark as not watched';
+
+  function markOn(className, mark, watched, label, name, tip) {
+    var b = toggle('mk ' + className, mark, watched, label, name);
+    var t = el('span', 'mk-tip' + (tip[2] ? ' mk-tip--end' : ''));
+    t.setAttribute('aria-hidden', 'true');
+    t.appendChild(el('span', 'mk-tip__off', tip[0]));
+    t.appendChild(el('span', 'mk-tip__on', tip[1]));
+    // Just pressed, the toast says what was done; the tip waits until the pointer leaves, or with no
+    // pointer on it the focus. The page drawn again under the pointer takes the focus from it in Chromium.
+    var over = false;
+    b.addEventListener('click', function () {
+      b.classList.add('is-said');
+      b.style.removeProperty('--delay'); // a press changes it at once, whatever came down the page before
+    });
+    b.addEventListener('mouseenter', function () { over = true; });
+    b.addEventListener('mouseleave', function () {
+      over = false;
+      b.classList.remove('is-said');
+    });
+    b.addEventListener('blur', function () { if (!over) b.classList.remove('is-said'); });
+    b.appendChild(t);
     return b;
   }
 
-  /* A button toggle: both its labels are laid out, so its width never changes. */
-  function markButton(className, mark, watched, name, label) {
-    var b = toggle(className + ' watch-mark-btn', mark, watched, label, name);
-    var faces = el('span', 'watch-mark-btn__faces');
-    [['off', label], ['on', 'Watched']].forEach(function (f) {
-      var face = faces.appendChild(el('span', 'watch-mark-btn__' + f[0]));
-      face.appendChild(window.MM.dom.icon('i-eye'));
-      face.appendChild(document.createTextNode(f[1]));
+  function drawnCheck() { return window.MM.dom.icon('i-check-draw', 'mk-check'); }
+
+  /* The title's: a round button whose eye turns into the check. */
+  function markButton(mark, watched, name, label) {
+    var b = markOn('btn btn--lg watch-btn--grey mk-title', mark, watched, label, name, [label, UNMARK_TIP]);
+    var face = b.appendChild(el('span', 'mk-title__face'));
+    face.appendChild(window.MM.dom.icon('i-eye', 'mk-eye'));
+    face.appendChild(drawnCheck());
+    return b;
+  }
+
+  /* A season's: quiet words on its line of facts, which say what it is once watched. */
+  function markWords(mark, watched, name, episodes) {
+    var b = markOn('mk-season', mark, watched, 'Mark ' + name + ' as watched', name,
+      [episodes > 1 ? 'Mark all ' + episodes + ' episodes as watched' : 'Mark season as watched', 'Mark season as not watched', true]);
+    var face = b.appendChild(el('span', 'mk-season__ico'));
+    face.appendChild(window.MM.dom.icon('i-eye', 'mk-eye'));
+    face.appendChild(drawnCheck());
+    b.appendChild(el('span', 'mk-season__off', 'Mark season watched'));
+    b.appendChild(el('span', 'mk-season__on', 'Season watched'));
+    return b;
+  }
+
+  /* Beside the marks of a title page: an episode's row steps back once it is watched, and a
+     season's pill takes a check, each saying so to a screen reader. */
+  function rowWatched(row, watched) {
+    var a = row.querySelector('.watch-ep');
+    var title = a && a.querySelector('.watch-ep__title');
+    if (!title) return;
+    a.classList.toggle('watch-ep--watched', watched);
+    var said = title.querySelector('.sr-only');
+    if (watched && !said) title.appendChild(el('span', 'sr-only', ', watched'));
+    else if (!watched && said) said.remove();
+  }
+
+  function pillWatched(pill, watched) {
+    var check = pill.querySelector('.watch-pill__mark');
+    if (watched && !check) {
+      pill.setAttribute('aria-label', pill.textContent + ', watched');
+      pill.appendChild(window.MM.dom.icon('i-check-draw', 'watch-pill__mark'));
+    } else if (!watched && check) {
+      check.remove();
+      pill.removeAttribute('aria-label');
+    }
+  }
+
+  /* The season pills mark *b* covers: a show's, all of them; a season's, its own. */
+  function pillsOf(b) {
+    var mark = b.getAttribute('data-mark-toggle') || '';
+    var ttl = b.closest('.ttl');
+    if (!ttl || !/^(show|season)\//.test(mark)) return [];
+    return toArray(ttl.querySelectorAll('.watch-pill')).filter(function (p) {
+      return /^show\//.test(mark) || p.getAttribute('data-season-mark') === mark;
     });
-    b.appendChild(faces);
+  }
+
+  /* An episode's: an empty ring, filled with the check once watched. */
+  function markToggle(mark, watched, name) {
+    var b = markOn('mk-ep', mark, watched, 'Mark ' + name + ' as watched', name, ['Mark as watched', UNMARK_TIP, true]);
+    b.appendChild(el('span', 'mk-ep__ring')).appendChild(drawnCheck());
     return b;
   }
 
@@ -619,6 +688,10 @@
     markAction: markAction,
     markToggle: markToggle,
     markButton: markButton,
+    markWords: markWords,
+    rowWatched: rowWatched,
+    pillWatched: pillWatched,
+    pillsOf: pillsOf,
     byId: byId,
     el: el,
     aiLabel: aiLabel,
