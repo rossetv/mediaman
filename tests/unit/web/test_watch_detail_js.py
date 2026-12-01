@@ -1114,6 +1114,16 @@ def test_the_season_delete_of_a_title_page_is_given_how_many_seasons_there_are()
     assert out["focused"] == ["admin-delete"]
 
 
+def test_the_keep_menu_over_the_facts_starts_between_two_rows_never_across_one() -> None:
+    out = _run("keepMenuEdges")
+    # Its top would cut the row at 280: it reaches up to just above that row.
+    assert out["100"] == {"below": False, "minHeight": "116px"}
+    # Over every fact and the panel's label, which it covers whole.
+    assert out["180"] == {"below": False, "minHeight": "180px"}
+    # Taller than all above the buttons: it opens under them, at its own height.
+    assert out["200"] == {"below": True, "minHeight": ""}
+
+
 def test_an_admin_sees_the_facts_and_keeps_or_deletes_through_the_admin_actions() -> None:
     out = _run("adminFacts")
     assert "/api/watch/admin/title/movie-120" in out["gets"]
