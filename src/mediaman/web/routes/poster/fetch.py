@@ -65,10 +65,10 @@ _MISSING_POSTERS_MAX = 1024
 _MISSING_POSTERS: dict[str, float] = {}
 
 # The widths a poster is served at: about twice the CSS width of what draws it, so a retina
-# screen stays sharp, from a storage thumbnail (100) up to the TV card (360) and the title
-# page (600). Asking Plex for a set size also keeps an original of many megabytes under the
-# body cap. A poster asked for with no width is the 600 one it always was.
-POSTER_WIDTHS = (100, 200, 300, 360, 600)
+# screen stays sharp, from a storage thumbnail (100) up to the TV card (360), a card on a 3x
+# phone (480) and the title page (600). Asking Plex for a set size also keeps an original of
+# many megabytes under the body cap. A poster asked for with no width is the 600 one it always was.
+POSTER_WIDTHS = (100, 200, 300, 360, 480, 600)
 POSTER_WIDTH = 600
 # A backdrop for a phone or a small window, and one for a full screen.
 ART_WIDTHS = (1280, 1920)
