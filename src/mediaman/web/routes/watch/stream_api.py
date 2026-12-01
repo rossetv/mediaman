@@ -304,10 +304,12 @@ def original_why_for(
         return burned_why
     if (
         level
+        and mp4_first
         and decodes is not None
-        and tv_copy(item, decodes, level=False, mp4_first=mp4_first) is not None
+        and tv_copy(item, decodes, level=False, mp4_first=True) is not None
     ):
-        # The browser plays it in MP4 segments alone, whose sound cannot be levelled.
+        # The browser plays it in MP4 segments alone, whose sound cannot be levelled; a cast
+        # or a TV is never told this code.
         return "cannot_level"
     return "plex_converts"
 
