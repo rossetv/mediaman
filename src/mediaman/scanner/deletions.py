@@ -258,50 +258,34 @@ def _settle_intent(
 def recover_stuck_deletions(conn: sqlite3.Connection, *, book: bool = True) -> list[DeletionRow]:
     """Reconcile ``scheduled_actions`` rows left in the ``deleting`` state.
 
-    A row whose removal has no recorded outcome is reconciled too: the files it
-    was about to remove that are gone from their folder count as removed by it,
-    and one whose files are not those that were due is cancelled (_settle_intent).
+    Runs at the start of a live ``DeletionExecutor.execute`` pass (never under
+    dry-run) and at scheduler startup. Per row, by what is on disk:
 
-    Called at the start of a *live* DeletionExecutor.execute pass
-    (never under dry-run — a preview mutates nothing) and by the
-    scheduler on startup. For each row marked ``deleting`` we check
-    whether the item's tracked files are still on disk:
+    * Any tracked file present, none recorded, or an absent file not recorded as
+      removed by this deletion (it may only have moved): reset to ``pending`` so
+      a later pass retries; audit once when it waits for a scan.
+    * An absent file outside the configured delete roots: mediaman could not
+      have removed it, so no "deleted N bytes" row is fabricated (it would
+      corrupt the audit trail and reclaimed-bytes stats). Reset to ``pending``
+      and log loudly.
+    * An absent file whose delete root is missing or empty: the media mount is
+      likely down and absence proves nothing. Reset to ``pending``.
+    * Every tracked file absent and recorded as removed: the removal finished
+      but its bookkeeping was never committed. Audit the recorded bytes and drop
+      the row; folders holding only artwork do not count as files. If a keep or
+      snooze was written over the row meanwhile, the keep stands: reset to
+      ``pending`` and the live pass books it.
+    * A row whose removal has no recorded outcome counts files gone from their
+      folder as removed by it, and is cancelled if its files are not those that
+      were due (_settle_intent).
 
-    * No tracked files recorded -> nothing proves the files are gone. Reset
-      to ``pending``; the live pass then waits for a scan to record them.
-    * Every tracked file absent, but one not recorded as removed by an
-      earlier pass of this deletion -> nothing proves mediaman removed it
-      (it may only have moved). Reset to ``pending`` and audit once that it
-      waits for a scan, as the live pass does.
-    * Every tracked file absent and recorded as removed -> the removal completed
-      but the follow-up bookkeeping was never committed. Convert to a normal
-      ``deleted`` cleanup: write the audit entry (crediting the recorded
-      bytes) and drop the row. Folders left holding only artwork do not
-      count as files. If a keep or snooze was written over the row during
-      the removal, the keep stands: reset
-      to ``pending``; the live pass then books what was removed.
-    * Files absent **but** one not recorded as removed was NOT within the
-      configured delete roots (an operator changed ``MEDIAMAN_DELETE_ROOTS`` between
-      the crash and restart, or the path was always bogus) -> mediaman
-      could never have deleted it, so we must NOT fabricate a "deleted N
-      bytes" audit row (that would corrupt the audit trail and the
-      reclaimed-bytes stats — a security surface). Reset to ``pending``
-      and log loudly instead.
-    * Files absent **but** their delete root is missing or empty -> the
-      media mount is likely down, so the absence proves nothing. Reset to
-      ``pending``. Only files not recorded as removed are looked at.
-    * Any tracked file present -> the removal never ran or did not finish.
-      Reset to ``pending`` so the next normal run retries cleanly.
+    With *book* False a row that would be booked goes back to ``pending`` with
+    its record kept, so the next live pass books it and unmonitors it in
+    Radarr/Sonarr; startup recovery has no clients to unmonitor through.
 
-    With *book* False a row that would be booked goes back to ``pending``
-    with its record kept, so the next live pass books it and unmonitors it
-    in Radarr/Sonarr; the scheduler recovers this way at startup, with no
-    clients to unmonitor through.
-
-    Idempotent; safe to call on every startup. Does not itself delete
-    any files — purely a state reconciliation. Each row is committed before
-    the next row's disk checks, so a hung mount never holds the write lock.
-    Returns the rows booked as deleted.
+    Idempotent and deletes no files. Each row is committed before the next
+    row's disk checks, so a hung mount never holds the write lock. Returns the
+    rows booked as deleted.
     """
     booked: list[DeletionRow] = []
     rows = repository.fetch_stuck_deletions(conn)
@@ -1653,30 +1637,24 @@ class DeletionExecutor:
     ) -> tuple[list[DeletionRow], int]:
         """Delete a single eligible row's files; return the rows closed as deleted and bytes freed.
 
-        Parks a row with an empty/NULL ``file_path`` instead of cycling it
-        forever between 'deleting' and 'pending': with no path the checks for
-        other media held under it cannot run, so such a row would livelock
-        invisibly. Write a permanent-failure audit and drop
-        the action so the operator can see it and it cannot re-enter.
+        A row with an empty ``file_path`` is parked (permanent-failure audit, action
+        dropped): without a path the checks for other media held under it cannot
+        run, so it would livelock between 'deleting' and 'pending'.
 
-        Two-phase delete: the row is claimed as 'deleting' and committed
-        BEFORE the file is removed. If we crash between that commit and the
-        rm, the next run's recover_stuck_deletions() can inspect the row and
-        decide whether the file is still there (reset to pending) or already
-        gone (mark deleted).
+        Two-phase: the row is claimed as 'deleting' and committed BEFORE any file
+        goes, so a crash in between is settled by recover_stuck_deletions(). The
+        claim also records the files about to go, to tell a removal with no
+        recorded outcome from a new copy put there since.
 
-        Only the tracked files go, with their sidecars and the folders left
-        bare. A row whose files are not recorded yet waits for a scan, and a
-        row with a tracked file missing (moved since the scan) stays pending:
-        it is never booked deleted while its media may still be elsewhere.
+        Only the tracked files go, with their sidecars and the folders left bare.
+        A row whose files are not recorded yet waits for a scan, and one with a
+        tracked file missing (moved since the scan) stays pending: it is never
+        booked deleted while its media may still be elsewhere.
 
-        The claim's own commit also names the files about to go, so a removal
-        whose outcome is never recorded is told from a new copy put there since.
-
-        Due rows of other items stored at or under the path are claimed in
-        the same transaction and their tracked files removed with this row's;
-        each closes once all its own files are gone. They go back to pending
-        if the removal fails, or if a keep or clear made after the claim stops it.
+        Due rows of other items stored at or under the path are claimed in the
+        same transaction and their files removed too; each closes once all its own
+        files are gone. They go back to pending if the removal fails or a keep or
+        clear made after the claim stops it.
         """
         # Read the disk before the claim opens a write transaction, so a hung
         # mount cannot hold the database lock.
