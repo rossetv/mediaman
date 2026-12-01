@@ -28,7 +28,7 @@ router = APIRouter()
 def api_reauth(
     request: Request,
     body: ReauthBody,
-    admin: str = Depends(get_current_user),
+    username: str = Depends(get_current_user),
     session_token: str | None = Cookie(default=None),
 ) -> JSONResponse:
     """Establish a "recent reauth" ticket for the current session, the prelude to any
@@ -39,9 +39,9 @@ def api_reauth(
     passwords feed the re-auth lockout namespace, kept apart from login counters, so a stolen
     cookie cannot use this endpoint as a password oracle.
     """
-    if not _REAUTH_LIMITER.check(admin):
-        logger.warning("reauth.throttled actor=%s", _sanitise_log_field(admin))
-        return too_many(_REAUTH_LIMITER, admin, "Too many tries.")
+    if not _REAUTH_LIMITER.check(username):
+        logger.warning("reauth.throttled actor=%s", _sanitise_log_field(username))
+        return too_many(_REAUTH_LIMITER, username, "Too many tries.")
     conn = get_db()
     if not session_token:
         # Belt-and-braces: get_current_user would already have raised if
@@ -49,24 +49,26 @@ def api_reauth(
         # ticket against an empty key.
         return respond_err("not_authenticated", status=401)
 
-    if not verify_reauth_password(conn, admin, body.password):
+    if not verify_reauth_password(conn, username, body.password):
         logger.warning(
-            "reauth.failed actor=%s ip=%s", _sanitise_log_field(admin), get_client_ip(request)
+            "reauth.failed actor=%s ip=%s", _sanitise_log_field(username), get_client_ip(request)
         )
         security_event(
             conn,
             event="reauth.failed",
-            actor=admin,
+            actor=username,
             ip=get_client_ip(request),
         )
         return respond_err("wrong_password", status=403, message="Password is incorrect")
 
-    grant_recent_reauth(conn, session_token, admin)
-    logger.info("reauth.granted actor=%s ip=%s", _sanitise_log_field(admin), get_client_ip(request))
+    grant_recent_reauth(conn, session_token, username)
+    logger.info(
+        "reauth.granted actor=%s ip=%s", _sanitise_log_field(username), get_client_ip(request)
+    )
     security_event(
         conn,
         event="reauth.granted",
-        actor=admin,
+        actor=username,
         ip=get_client_ip(request),
         detail={"window_seconds": reauth_window_seconds()},
     )

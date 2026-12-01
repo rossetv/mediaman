@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from mediaman.services.arr.releases import without_dolby_vision
+from mediaman.services.arr.releases import in_place_of
 
 
 def _release(guid: str, title: str, height: int = 2160, **more) -> dict:
@@ -27,7 +27,7 @@ def test_every_way_a_release_names_dolby_vision_rules_it_out() -> None:
         _release("hdr10", "Film.2020.2160p.WEB-DL.HDR10.HEVC"),
     ]
 
-    found = without_dolby_vision(releases, 2160)
+    found = in_place_of(releases, 2160, refuse_dolby_vision=True)
 
     assert found is not None and found.guid == "hdr10"
 
@@ -38,8 +38,8 @@ def test_a_copy_at_the_same_resolution_comes_before_a_1080p_one_the_service_rank
         _release("4k-sdr", "Film.2020.2160p.WEB-DL.SDR", 2160),
     ]
 
-    assert without_dolby_vision(releases, 2160).guid == "4k-sdr"
-    assert without_dolby_vision(releases[:1], 2160).guid == "1080"
+    assert in_place_of(releases, 2160, refuse_dolby_vision=True).guid == "4k-sdr"
+    assert in_place_of(releases[:1], 2160, refuse_dolby_vision=True).guid == "1080"
 
 
 def test_within_a_resolution_the_service_s_own_order_is_kept() -> None:
@@ -48,7 +48,7 @@ def test_within_a_resolution_the_service_s_own_order_is_kept() -> None:
         _release("second", "Film.2020.2160p.HDR"),
     ]
 
-    assert without_dolby_vision(releases, 2160).guid == "first"
+    assert in_place_of(releases, 2160, refuse_dolby_vision=True).guid == "first"
 
 
 def test_none_is_found_where_only_dolby_vision_or_unwanted_releases_are_there() -> None:
@@ -61,7 +61,7 @@ def test_none_is_found_where_only_dolby_vision_or_unwanted_releases_are_there() 
         _release("not-allowed", "Film.2020.2160p.HDR10", downloadAllowed=False),
     ]
 
-    assert without_dolby_vision(releases, 2160) is None
+    assert in_place_of(releases, 2160, refuse_dolby_vision=True) is None
 
 
 def test_a_release_rejected_only_for_the_file_already_there_is_taken() -> None:
@@ -73,4 +73,4 @@ def test_a_release_rejected_only_for_the_file_already_there_is_taken() -> None:
         rejections=["Existing file on disk is of equal or higher preference: WEBDL-2160p v1"],
     )
 
-    assert without_dolby_vision([rejected], 2160).guid == "hdr10"
+    assert in_place_of([rejected], 2160, refuse_dolby_vision=True).guid == "hdr10"

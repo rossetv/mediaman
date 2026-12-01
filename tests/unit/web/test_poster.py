@@ -322,8 +322,9 @@ class TestPosterEndpointAuth:
             return [client.get(url).headers["Cache-Control"].split(",")[0] for _ in range(2)]
 
         image = MagicMock(content=b"\xff\xd8\xff", headers={"Content-Type": "image/jpeg"})
+        http = MagicMock()
         with (
-            patch("mediaman.web.routes.poster.fetch._POSTER_HTTP") as http,
+            patch("mediaman.web.routes.poster.fetch._make_poster_client", return_value=http),
             patch(
                 "mediaman.web.routes.poster.fetch.sanitise_plex_url",
                 return_value="https://localhost",
@@ -502,11 +503,12 @@ class TestArrPosterByStoredId:
 
         config = load_config()
 
+        mock_http = MagicMock()
         with (
             patch(
                 "mediaman.web.routes.poster.fetch.build_radarr_from_db", return_value=mock_radarr
             ),
-            patch("mediaman.web.routes.poster.fetch._POSTER_HTTP") as mock_http,
+            patch("mediaman.web.routes.poster.fetch._POSTER_HTTP", mock_http),
             patch("mediaman.web.routes.poster.fetch.is_safe_outbound_url", return_value=True),
         ):
             mock_resp = MagicMock()
@@ -627,8 +629,9 @@ class TestPosterCacheAtomicWrite:
         mock_resp.content = b"\xff\xd8\xff"  # JPEG magic bytes
         mock_resp.headers = {"Content-Type": "image/jpeg"}
 
+        mock_http = MagicMock()
         with (
-            patch("mediaman.web.routes.poster.fetch._POSTER_HTTP") as mock_http,
+            patch("mediaman.web.routes.poster.fetch._make_poster_client", return_value=mock_http),
             patch("mediaman.web.routes.poster.fetch.is_safe_outbound_url", return_value=True),
             patch(
                 "mediaman.web.routes.poster.fetch.sanitise_plex_url",
@@ -680,7 +683,7 @@ class TestPosterTimeoutFallback:
     def test_plex_timeout_returns_503_not_500(self, tmp_path):
         """If the Plex fetch times out and there is no Arr fallback, Plex may only be slow for
         now: return 503, not 500 nor a 404 that says there is no poster."""
-        from unittest.mock import patch
+        from unittest.mock import MagicMock, patch
 
         from mediaman.web.routes.poster import sign_poster_url
 
@@ -688,8 +691,9 @@ class TestPosterTimeoutFallback:
 
         insert_settings(conn, plex_url="https://localhost", plex_token="fake-token")
 
+        mock_http = MagicMock()
         with (
-            patch("mediaman.web.routes.poster.fetch._POSTER_HTTP") as mock_http,
+            patch("mediaman.web.routes.poster.fetch._make_poster_client", return_value=mock_http),
             patch(
                 "mediaman.web.routes.poster.fetch.sanitise_plex_url",
                 return_value="https://localhost",
@@ -844,8 +848,9 @@ class TestPosterCacheSidecarMime:
         mock_resp.content = png_bytes
         mock_resp.headers = {"Content-Type": "image/png"}
 
+        mock_http = MagicMock()
         with (
-            patch("mediaman.web.routes.poster.fetch._POSTER_HTTP") as mock_http,
+            patch("mediaman.web.routes.poster.fetch._make_poster_client", return_value=mock_http),
             patch(
                 "mediaman.web.routes.poster.fetch.sanitise_plex_url",
                 return_value="https://localhost",
@@ -1012,8 +1017,9 @@ class TestPosterTempCleanupOnFailure:
         def fail_replace(_src, _dst):
             raise OSError("simulated replace failure")
 
+        mock_http = MagicMock()
         with (
-            patch("mediaman.web.routes.poster.fetch._POSTER_HTTP") as mock_http,
+            patch("mediaman.web.routes.poster.fetch._make_poster_client", return_value=mock_http),
             patch(
                 "mediaman.web.routes.poster.fetch.sanitise_plex_url",
                 return_value="https://localhost",
@@ -1091,7 +1097,7 @@ class TestOversizedPlexPoster:
         from mediaman.web.routes.poster import sign_poster_url
 
         with (
-            patch("mediaman.web.routes.poster.fetch._POSTER_HTTP", stub),
+            patch("mediaman.web.routes.poster.fetch._make_poster_client", return_value=stub),
             patch(
                 "mediaman.web.routes.poster.fetch.sanitise_plex_url",
                 return_value="https://localhost",
@@ -1255,7 +1261,7 @@ class TestPosterBackdrop:
         from mediaman.web.routes.poster import sign_poster_url
 
         with (
-            patch("mediaman.web.routes.poster.fetch._POSTER_HTTP", stub),
+            patch("mediaman.web.routes.poster.fetch._make_poster_client", return_value=stub),
             patch(
                 "mediaman.web.routes.poster.fetch.sanitise_plex_url",
                 return_value="https://localhost",

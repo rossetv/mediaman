@@ -628,12 +628,11 @@ def _viewer_of(held: repo.Tv) -> dict[str, Any] | None:
 
 
 def _page_version(request: Request) -> str:
-    """The version of the TV page's scripts this server has; "" where it serves no pages.
+    """The version of the TV page's scripts this server has; "" while they carry none.
 
     A TV's page stays open for days, through every update: it loads itself anew once this changes.
     """
-    templates = getattr(request.app.state, "templates", None)
-    return str(templates.env.globals.get("static_v", "")) if templates is not None else ""
+    return str(request.app.state.templates.env.globals.get("static_v", ""))
 
 
 def _keep_alive(players: Players, key: str) -> None:

@@ -565,9 +565,9 @@ def annotate_download_states(
 def is_series_already_tracked(sonarr_client: ArrClient, tvdb_id: int) -> bool:
     """Return True if Sonarr already tracks the series with *tvdb_id*.
 
-    Iterates the full series list returned by Sonarr and checks for a
-    matching ``tvdbId``.  This is a service-layer function so route handlers
-    are not responsible for iterating external-service payloads.
+    Asks Sonarr for that one ``tvdbId`` rather than reading its whole library.
+    This is a service-layer function so route handlers are not responsible
+    for reading external-service payloads.
 
     Args:
         sonarr_client: A configured Sonarr ``ArrClient``.
@@ -580,7 +580,7 @@ def is_series_already_tracked(sonarr_client: ArrClient, tvdb_id: int) -> bool:
     Returns:
         ``True`` when the series is already tracked; ``False`` otherwise.
     """
-    return any(s.get("tvdbId") == tvdb_id for s in sonarr_client.get_series())
+    return sonarr_client.get_series_by_tvdb(tvdb_id) is not None
 
 
 def radarr_holds_movie(radarr_client: ArrClient, tmdb_id: int) -> bool:
@@ -615,7 +615,7 @@ def radarr_fetches_movie(radarr_client: ArrClient, tmdb_id: int) -> bool:
 def sonarr_fetches_series(sonarr_client: ArrClient, tvdb_id: int) -> bool:
     """Whether Sonarr tracks *tvdb_id* and is going to fetch something for it."""
     try:
-        series = next((s for s in sonarr_client.get_series() if s.get("tvdbId") == tvdb_id), None)
+        series = sonarr_client.get_series_by_tvdb(tvdb_id)
     except (SafeHTTPError, requests.RequestException, ArrError):
         return False
     return series is not None and _sonarr_will_fetch(series)

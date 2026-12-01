@@ -171,7 +171,7 @@
   <a class="watch-card__link"{% if item.href %} href="{{ item.href }}"{% else %} tabindex="0"{% endif %}{% if ref %} data-title-ref="{{ ref }}"{% endif %}>
     {#- With no picture, or one that fails, the poster is a gradient in its title's tint, with a glyph of its kind. #}
     <span class="watch-card__poster" data-tint="{{ tint(item.title) }}"{{ tv_mark(item) }}{% if not item.poster_url %} data-noart{% endif %}>
-      {% if item.poster_url %}<img src="{{ item.poster_url }}" alt="" loading="lazy" data-broken-on-error>{% endif %}
+      {% if item.poster_url %}<img src="{{ item.poster_url }}{% if item.poster_url.startswith('/api/poster/') and '?' not in item.poster_url %}?w=360{% endif %}" alt="" loading="lazy" decoding="async" data-broken-on-error>{% endif %}
       {{ scores(item) }}
       <span class="watch-card__title">{{ item.title }}</span>
       {% if item.leaving_days is not none %}{{ leaving_badge(item.leaving_days, item.leaving_season) }}{% endif %}

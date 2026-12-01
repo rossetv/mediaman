@@ -311,7 +311,7 @@ def downloads_page(request: Request) -> Response:
 @router.get("/api/downloads")
 def downloads_api(
     request: Request,
-    admin: str = Depends(get_current_user),
+    username: str = Depends(get_current_user),
     soon: Annotated[list[str] | None, Query()] = None,
 ) -> JSONResponse:
     """Everybody's downloads for an admin, a viewer's own for them. With *soon*, the refs a
@@ -319,10 +319,10 @@ def downloads_api(
     says it, with nothing of who asked or how far along it is."""
     conn = get_db()
     config = request.app.state.config
-    is_admin = get_user_role(conn, admin) == "admin"
-    data, ring = _page_payload(conn, config.secret_key, admin, admin=is_admin)
+    is_admin = get_user_role(conn, username) == "admin"
+    data, ring = _page_payload(conn, config.secret_key, username, admin=is_admin)
     told = {"soon": any(i.get("title_ref") in soon for i in data["upcoming"])} if soon else {}
-    _mark_askers(data, requested.askers(conn), admin, admin=is_admin)
+    _mark_askers(data, requested.askers(conn), username, admin=is_admin)
     if not is_admin:
         data.pop("rate", None)
         _own_only(data)
