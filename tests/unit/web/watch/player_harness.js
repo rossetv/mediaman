@@ -2536,9 +2536,9 @@ const scenarios = {
     return { starts: p.starts(), toasts: p.toasts };
   },
 
-  /* No original is offered because of a setting the person holds: nothing fell back. */
+  /* No original is offered, for the reason p.win.serverPlays, though none was tried here: nothing fell back. */
   async original_off_by_setting(p) {
-    p.replies[0] = answer('1080p-8000', { qualities: [AUTO].concat(ROWS), original_why: 'image_subtitles' });
+    p.replies[0] = answer('1080p-8000', { original_why: p.win.serverPlays });
     await streamPlays(p, 30);
     return { toasts: p.toasts };
   },

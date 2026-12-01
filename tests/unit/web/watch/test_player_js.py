@@ -199,6 +199,8 @@ def test_the_player_says_what_this_browser_decodes(markup):
     assert out["decodes"] == {
         "failed": [],
         "h264_level": 41,
+        # hls.js makes MP4 of HEVC in MPEG-TS, so the browser plays one where it plays the other.
+        "hevc_ts": True,
         "hevc_mp4": True,
         "main10": True,
         "uhd": False,
@@ -353,8 +355,10 @@ def test_a_conversion_the_server_made_is_said_once_though_no_original_is_listed(
     assert [t["kind"] for t in out["toasts"]] == ["info"]
 
 
-def test_an_original_left_off_by_a_setting_is_no_fallback(markup):
-    out = run(markup, "original_off_by_setting", saved={"mediaman.watch.quality": None})
+@pytest.mark.parametrize("why", ["image_subtitles", "cannot_level", "plex_converts"])
+def test_an_original_never_tried_here_is_not_said_to_have_failed_on_this_browser(markup, why):
+    saved = {"mediaman.watch.quality": None}
+    out = run(markup, "original_off_by_setting", saved=saved, plays=why)
     assert out["toasts"] == []
 
 
