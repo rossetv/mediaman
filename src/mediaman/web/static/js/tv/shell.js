@@ -47,6 +47,9 @@
   var REST_MS = 400;               // the pointer rests this long on a row's arrow, or a screen's top or foot, before it scrolls
   var REPEAT_MS = 350;             // and scrolls on this often while it stays there
   var EDGE = 32;                   // stage pixels from the top or the foot where a resting pointer scrolls the screen
+  // The tip was read on this TV, or the arrows used after a pointer: it comes no more. A new key, so
+  // that a TV done with the tip's first words sees the corrected ones once.
+  var TIP_DONE = 'mm-tv-tip';
   var TIP_MS = 20000;
   var TIP_SEEN_MS = 3000;          // a click goes through the tip's first moments without putting it away: it may not have been read
   var TOAST_MS = 4000;
@@ -451,6 +454,7 @@
     // A key may move what lies under a resting pointer (Back on Home takes it to the first row).
     aim(null);
     if (MOVES[what]) {
+      if (pointing) tipDone();
       pointer(false);
       untip();
       root.classList.add('tv-still');
@@ -474,7 +478,7 @@
   /* ── the pointer ── */
 
   var pointedFrom = null, pointedOver = null, stillTimer = null, wheelAt = 0, pointing = false;
-  var aimed = null, aimTimer = null, aimSpent = false, tipSeen = false, tipNode = null, tipTimer = null, tipAt = 0;
+  var aimed = null, aimTimer = null, aimSpent = false, tipSeen = false, tipNode = null, tipTimer = null, tipReadTimer = null, tipAt = 0;
 
   function pointer(want) {
     if (want === pointing) return;
@@ -572,30 +576,37 @@
     if (/TV ?Bro/i.test(agent)) return lead + 'turn on direct navigation in TV Bro’s menu.';
     return 'Tip: switch your remote to arrow mode to move from poster to poster.';
   }
-  /* As a pointer or a wheel is used, once a page, until it has stayed up to be read: a TV that
-     sends either is in its pointer mode, whatever arrows were used before. */
+  /* As a pointer or a wheel is used, once on a TV: until it has stayed up to be read, or the arrows
+     were used after a pointer. A TV that sends either is in its pointer mode. */
   function tip() {
     if (tipSeen || tipNode) return;
+    try { if (localStorage.getItem(TIP_DONE)) return; } catch (e) { return; }
     tipNode = element('div', 'tvx-tip');
     tipNode.setAttribute('role', 'status');
     tipNode.appendChild(element('p', 'tvx-tip-t', tipWords()));
     var ok = tipNode.appendChild(element('button', 'tvx-tip-x', 'Got it'));
     ok.setAttribute('type', 'button');
-    ok.onclick = TV.safe(function () { tipSeen = true; untip(); });
+    ok.onclick = TV.safe(function () { tipSeen = true; tipDone(); untip(); });
     over.appendChild(tipNode);
     void tipNode.offsetWidth;
     tipNode.className = 'tvx-tip on';
     tipAt = Date.now();
     tipTimer = setTimeout(TV.safe(untip), TIP_MS);
+    // Up long enough to be read, it is done with on this TV.
+    tipReadTimer = setTimeout(TV.safe(tipDone), TIP_SEEN_MS);
   }
   function untip() {
     clearTimeout(tipTimer);
     if (!tipNode) return;
+    clearTimeout(tipReadTimer);
     if (Date.now() - tipAt >= TIP_SEEN_MS) tipSeen = true;
     var gone = tipNode;
     tipNode = null;
     gone.className = 'tvx-tip';
     setTimeout(function () { if (gone.parentNode) gone.parentNode.removeChild(gone); }, DUR_MS);
+  }
+  function tipDone() {
+    try { localStorage.setItem(TIP_DONE, '1'); } catch (e) { /* It comes again at the next opening. */ }
   }
   function onWheel(e) {
     if (!on) return;
