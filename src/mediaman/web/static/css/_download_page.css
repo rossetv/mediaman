@@ -24,7 +24,7 @@
 /* One that needs attention is not moving: its step is the warning colour, still. */
 .share-steps.is-held .is-now i { border-color: var(--warning); }
 .share-steps.is-held .is-now i::after { background: var(--warning); animation: none; }
-.share-steps.is-all li i { background: var(--success); border-color: var(--success); color: #00210b; }
+.share-steps.is-all li i { background: var(--success); border-color: var(--success); color: var(--color-on-success); }
 .share-steps.is-all li:not(:last-child)::after { background: var(--success); }
 
 .share-act .dl-progress { width: min(480px, 100%); }
@@ -65,7 +65,7 @@
 }
 .share-eps .dl-ep-status-pill { background-image: var(--g-chip-floor); }
 /* Ready is the end of the wait: solid green, as the steps above are when all are done. */
-.share-eps .dl-ep-status-pill.ready { background: var(--success); color: #00210b; }
+.share-eps .dl-ep-status-pill.ready { background: var(--success); color: var(--color-on-success); }
 
 /* ── Under the hero ── */
 

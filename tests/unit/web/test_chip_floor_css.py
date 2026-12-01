@@ -42,7 +42,7 @@ def test_every_chip_lays_the_floor_as_its_background_image(sheet: str) -> None:
 @pytest.mark.parametrize(
     ("tint", "sheet"),
     [
-        (".watch-btn--keep:hover", "_watch_detail.css"),
+        (".watch-btn--keep.is-kept:hover", "_watch_detail.css"),
         (".ttl-rating--imdb", "_watch_detail.css"),
         (".ttl-rating--rt", "_watch_detail.css"),
         (".ttl-rating--tmdb", "_watch_detail.css"),
@@ -126,7 +126,7 @@ SHEET_ORDER = [
 # rules are for every button, in places the Keep pill is not.
 FLOORS = {
     (".ttl__cert", "_watch_detail.css"): [],
-    (".watch-btn--keep", "_watch_detail.css"): ["ttl-facts__btn"],
+    (".watch-btn--keep.is-kept", "_watch_detail.css"): ["ttl-facts__btn"],
     (".ttl-rating", "_watch_detail.css"): [
         "ttl-rating--imdb",
         "ttl-rating--rt",

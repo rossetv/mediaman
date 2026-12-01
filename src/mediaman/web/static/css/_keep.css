@@ -8,7 +8,7 @@
 .share-leave strong + span { font-size: 14px; color: var(--danger-text); }
 /* Kept: the date turns over, green. */
 .share-leave.is-kept .share-date { animation: share-turn calc(var(--dur-slow) * 2.2) var(--share-after) var(--ease-out) backwards; }
-.share-leave.is-kept .share-date small { background: #1f7a38; }
+.share-leave.is-kept .share-date small { background: color-mix(in srgb, var(--success) 55%, var(--bg)); }
 .share-leave.is-kept strong + span { color: var(--t2); }
 @keyframes share-turn {
   from { transform: perspective(300px) rotateX(-85deg); opacity: 0; }

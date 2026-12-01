@@ -9,6 +9,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from tests.unit.web._css import token
+
 HARNESS = Path(__file__).parent / "js" / "ratings_harness.js"
 CSS = Path(__file__).resolve().parents[3] / "src/mediaman/web/static/css/_ratings.css"
 
@@ -122,12 +124,11 @@ def _luminance(hex_colour: str) -> float:
 
 def test_a_thumb_s_name_is_written_on_a_solid_fill_whatever_lies_behind_it() -> None:
     [body] = [b for m, h, b in _rules() if h == ".rate__tip" and not m]
-    fill = re.search(r"background: (#[0-9a-f]{6});", body)
-    words = re.search(r"(?<![-\w])color: (#[0-9a-f]{6}|#fff);", body)
+    fill = re.search(r"background: var\((--[\w-]+)\);", body)
+    words = re.search(r"(?<![-\w])color: var\((--[\w-]+)\);", body)
     assert fill and words, body
-    light, dark = sorted(
-        (_luminance(c if len(c) == 7 else "#ffffff") for c in (fill[1], words[1])), reverse=True
-    )
+    hexes = [token(fill[1]), token(words[1])]
+    light, dark = sorted((_luminance(c if len(c) == 7 else "#ffffff") for c in hexes), reverse=True)
     assert (light + 0.05) / (dark + 0.05) >= 4.5
     assert "box-shadow: 0 0 0 1px" in body  # an edge, so it reads over a dark bar too
 
