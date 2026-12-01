@@ -250,7 +250,7 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
       (document.on.mousemove || []).forEach((fn) => fn(e));
       document.onmousemove(e);
     },
-    wheelApp(deltaY) { (document.on.wheel || []).forEach((fn) => fn({ deltaY, preventDefault() {} })); },
+    wheelApp(deltaY, more) { (document.on.wheel || []).forEach((fn) => fn({ deltaY, preventDefault() {}, ...more })); },
     qr: (text) => ctx.window.MMTv.qr(text),
     // Steps the clock, and lets what was promised come.
     async step(ms) {
@@ -758,6 +758,26 @@ const APP = {
     t.wheelApp(-120);
     await t.step(20);
     return { hovered, still, moved, wheeled, flung, after: t.focused() };
+  },
+  // A TV browser's link mode sends Left and Right as sideways wheel turns: Chromium gives one
+  // deltaX alone, with wheelDelta its wheelDeltaX; an old one only the mousewheel's wheelDeltaX.
+  async wheelSideways() {
+    const t = await opened();
+    const at = [t.focused()];
+    const turns = [
+      { deltaY: 0, deltaX: 100, wheelDelta: -120 },
+      { deltaY: 0, deltaX: -100, wheelDelta: 120 },
+      { deltaY: undefined, wheelDeltaX: -120, wheelDeltaY: 0, wheelDelta: -120 },
+      { deltaY: 3, deltaX: 100, wheelDelta: -120 },
+      { deltaY: 100, deltaX: 4, wheelDelta: -120 },
+    ];
+    // At a remote's pace: a press each 200 ms, each one a move.
+    for (const turn of turns) {
+      t.wheelApp(turn.deltaY, turn);
+      await t.step(200);
+      at.push(t.focused());
+    }
+    return at;
   },
   async back() {
     const t = await opened();
