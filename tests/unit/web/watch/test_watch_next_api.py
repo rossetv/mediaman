@@ -347,6 +347,21 @@ class TestPoster:
         found = [i["tmdb_ref"] for i in body["items"] if i["reason"]["kind"] == "search"]
         assert found == ["tmdb-movie-81000"]
 
+    def test_the_real_search_keeps_vote_counts_so_a_niche_hit_is_dropped(self, viewer, conn, tmdb):
+        _played(conn, 77)
+        _searched(conn, "har")
+        tmdb["/search/multi"] = [
+            {**_titles(80_000, count=1)[0], "vote_count": 3},
+            {**_titles(81_000, count=1)[0], "vote_count": 200},
+        ]
+        tmdb["/movie/77/recommendations"] = []
+        tmdb["/movie/77/similar"] = []
+
+        body = viewer.get(NEXT).json()
+
+        found = [i["tmdb_ref"] for i in body["items"] if i["reason"]["kind"] == "search"]
+        assert found == ["tmdb-movie-81000"]
+
 
 class TestFilter:
     def test_tv_gives_shows_alone_and_movie_films_alone(self, viewer, tmdb):

@@ -74,8 +74,9 @@ def _trimmed(item: Mapping[str, Any], *extra: str) -> dict[str, Any]:
     return {f: item[f] for f in (*_CARD_FIELDS, "adult", *extra) if f in item}
 
 
+# A hit keeps ``vote_count`` (unlike a list row) so a caller can leave out a title few rated.
 def _search_item(item: Mapping[str, Any]) -> dict[str, Any]:
-    kept = _trimmed(item, *_PERSON_FIELDS)
+    kept = _trimmed(item, "vote_count", *_PERSON_FIELDS)
     known_for = item.get("known_for")
     if isinstance(known_for, list):
         kept["known_for"] = [_trimmed(t) for t in known_for if isinstance(t, dict)]
@@ -299,7 +300,7 @@ def search(
         return found
 
     result: list[dict[str, object]] = _cached(
-        client, f"tmdb:search:v2:{q.casefold()}:1", 15 * _MINUTE, _HOUR, fetch, allow_fetch
+        client, f"tmdb:search:v3:{q.casefold()}:1", 15 * _MINUTE, _HOUR, fetch, allow_fetch
     )
     return [r for r in result if not r.get("adult")]
 
