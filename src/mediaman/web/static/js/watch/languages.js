@@ -300,8 +300,10 @@
       b.setAttribute('aria-label', spoken(c));
     }
 
-    function audioRows() {
-      var rows = copies().map(pendingRow);
+    /* The copies on their way, then *between* (the loud switch), then the row to get another: the
+       order placeRows keeps. */
+    function audioRows(between) {
+      var rows = copies().map(pendingRow).concat(between || []);
       var get = more('Get another language…', 'A new copy · can take hours', 'i-plus', function () { ctx.push(langsView('audio')); });
       get.setAttribute('data-lp-get', '');
       rows.push(get);
@@ -1095,5 +1097,5 @@
     };
   }
 
-  MM.languages = { create: create, andList: andList, summary: summary };
+  MM.languages = { create: create, andList: andList };
 })(window);

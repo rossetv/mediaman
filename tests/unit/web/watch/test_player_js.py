@@ -3959,6 +3959,13 @@ def test_a_copy_on_its_way_moves_on_in_the_open_menu_without_taking_the_focus_or
     assert out["failedOpens"] == "Portuguese audio"
 
 
+def test_a_copy_on_its_way_stays_in_one_place_among_the_audio_extras_as_answers_come(markup):
+    out = run(markup, "languages_order")
+    assert out["before"] == ["lp-pending", "player-av-loud", "lp-more"]
+    assert out["after"] == out["before"]
+    assert out["focus"] is True
+
+
 def test_a_copy_that_starts_once_its_card_is_up_shows_its_percentage(markup):
     out = run(markup, "languages_onway_starts")
     assert out == {

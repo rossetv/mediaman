@@ -1411,6 +1411,37 @@ const scenarios = {
   },
 
   /* A copy asked for that starts once its card is up: its percentage comes in beside how it is. */
+  /* With the loud switch shown, a copy on its way sits where it will stay: the polled answers
+     never move it, and the focus stays on it. */
+  async languages_order(p) {
+    p.copies = [copyAt('waiting')];
+    p.replies[0] = answer('best', TRACKS);
+    p.held.tracks = { remembered: false, defaults: { audio_lang: 'en', subtitle_lang: null, reduce_loud: false } };
+    languagesServer(p);
+    await streamPlays(p, 30);
+    await settle();
+    const btn = () => p.q('[data-tracks]').querySelector('[data-av-btn]');
+    click(btn());
+    await settle();
+    // Back from another view, the menu is drawn anew, the copies already known.
+    click(box(p).querySelector('[data-lp-get]'));
+    await settle();
+    click(p.q('[data-tracks]').querySelector('.lp-back'));
+    await onward(p);
+    const doc = p.win.document;
+    const order = () => box(p).querySelector('[data-lp-get]').parentNode.children
+      .filter((n) => /lp-pending|player-av-loud|lp-more/.test(n.className)).map((n) => n.className.split(' ').filter((c) => /lp-pending$|player-av-loud|lp-more/.test(c))[0]);
+    const out = { before: order() };
+    const row = box(p).querySelector('.lp-pending');
+    row.focus();
+    p.copies = [copyAt('downloading', 34)];
+    p.tick(5000);
+    await settle();
+    out.after = order();
+    out.focus = doc.activeElement === row;
+    return out;
+  },
+
   async languages_onway_starts(p) {
     p.copies = [copyAt('waiting')];
     await languagesOpen(p);

@@ -437,7 +437,7 @@
       var tagged = mine && audio.filter(function (t) { return t.language === mine && !t.commentary; })[0];
       cols.appendChild(column('audio', 'Audio', audio.map(function (t) {
         return row('audio', t.id, audioText(t), t === playing, t === tagged ? 'Your default' : '');
-      }), audio.length === 1 ? 'This title has one audio track.' : '', loudRow().concat(more ? more.audioRows() : [])));
+      }), audio.length === 1 ? 'This title has one audio track.' : '', more ? more.audioRows(loudRow()) : loudRow()));
 
       var subs = state.subtitle_tracks || [];
       var shown = state.subtitle && find(subs, state.subtitle) ? state.subtitle : 'off';
