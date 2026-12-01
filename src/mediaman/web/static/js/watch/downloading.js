@@ -540,10 +540,10 @@
     link.setAttribute('data-title-ref', item.ref);
     link.setAttribute('data-kind', item.kind === 'movie' ? 'movie' : 'show');
     var poster = link.appendChild(core.posterBox(item));
-    var src = core.cardPicture(core.safePath(item.poster_url));
+    var src = core.safePath(item.poster_url);
     if (src) {
       var img = poster.appendChild(el('img', 'is-loaded'));
-      img.setAttribute('src', src);
+      core.cardPoster(img, src);
       img.setAttribute('alt', '');
       img.setAttribute('data-broken-on-error', '');
     }

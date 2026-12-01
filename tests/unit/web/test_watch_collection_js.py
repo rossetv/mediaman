@@ -57,7 +57,7 @@ def test_a_film_opens_its_page_and_back_finds_its_card() -> None:
     assert out["back"] is True
 
 
-def test_a_card_s_first_button_is_a_tab_stop_as_on_the_page_and_the_arrow_down_reaches_it() -> None:
+def test_the_arrow_down_lands_on_a_card_s_buttons_where_tab_does() -> None:
     assert _run("tools") == {"stops": 7, "at": True, "own": False}
 
 

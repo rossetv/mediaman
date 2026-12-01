@@ -516,11 +516,19 @@ def test_posters_far_off_the_screen_are_unloaded_and_come_back() -> None:
     assert (out["back"], out["cards"]) == (poster, 100)
 
 
-def test_a_library_poster_in_a_row_is_asked_for_at_card_size() -> None:
+def test_a_library_poster_far_off_the_screen_drops_its_widths_and_gets_them_back() -> None:
+    out = _run("farPosters", "own")
+    widths = "/api/poster/1?w=360 1x, /api/poster/1?w=480 2x"
+    assert out["atStart"] == [widths, None]
+    assert out["atEnd"] == [None, widths]
+    assert out["back"] == widths
+
+
+def test_a_library_poster_in_a_row_is_asked_for_at_card_size_for_the_screen() -> None:
     assert _run("cardPosters") == [
-        "/api/poster/1?w=480",
-        "/api/poster/2?w=200",
-        "/api/watch/img/tmdb/w342/a.jpg",
+        ["/api/poster/1?w=360", "/api/poster/1?w=360 1x, /api/poster/1?w=480 2x"],
+        ["/api/poster/2?w=200", None],
+        ["/api/watch/img/tmdb/w342/a.jpg", None],
     ]
 
 
@@ -591,8 +599,8 @@ def test_a_discover_card_is_rated_and_marked_by_the_library_s_title_or_tmdb_s_an
     ]
 
 
-def test_the_buttons_of_a_card_are_one_tab_stop() -> None:
-    assert _run("cardStop") == ["-1", None]
+def test_the_buttons_of_a_card_are_one_tab_stop_the_first_drawn() -> None:
+    assert _run("cardStop") == [None, "-1"]
 
 
 def test_a_pick_has_its_thumb_and_eye_whether_the_library_holds_it_or_not() -> None:
