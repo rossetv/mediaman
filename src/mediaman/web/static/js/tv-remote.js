@@ -62,7 +62,9 @@
   var HINTED = 'mm.tv.hinted';
   var HINT_MS = 6000; // that the first remote says the TV carries on
   var FAILS = 2; // polls in a row before it is said
-  var GAP_APART_PX = 4;
+  /* Cuts in the bar for chapters stay at least this many pixels apart, and from its ends; a chapter
+     this near the edge of an intro or the credits is cut on that edge. */
+  var GAP_APART_PX = 8;
   var DISMISSED = 'mm.tv.dismissed';
   var ASKED_MS = 5000; // while a TV asks for words, to see the ask end
   var APP_MS = 1500; // while a TV shows the app, so that its ask shows here as it comes
@@ -77,11 +79,17 @@
     ['medium', '720p', '4 Mbps'],
     ['low', '480p', '1.5 Mbps'],
   ];
-  /* What the Original row says where the server converted it because this TV cannot show its picture. */
+  /* What the Original row says, by why the server did not send the picture as it is. */
   var ROW_WHY = {
     dolby_vision: 'Dolby Vision 5 · this TV can’t show it',
     browser_cannot_play: 'This TV can’t show its picture',
+    too_big_to_level: 'Too big to level: turn off Reduce loud sounds',
+    image_subtitles: 'Not with these subtitles: turn them off',
+    subtitle_unreadable: 'Not with these subtitles: turn them off',
+    plex_converts: 'Plex converts this file',
+    start_failed: 'Didn’t play on this TV · try again',
   };
+  var ROW_NOT_PLAYED = 'Didn’t play on this TV';
   /* Why the server did not start the original, where something fell back: not a setting the person holds. */
   var FELL_BACK = { start_failed: 1, dolby_vision: 1, browser_cannot_play: 1, plex_converts: 1 };
   var NOT_EITHER = 'The original didn’t play on the TV, and neither did a converted copy.';
@@ -145,7 +153,7 @@
     cardTitle: $('[data-card-title]'), cardLine: $('[data-card-line]'), cardNote: $('[data-card-note]'), cardActions: $('[data-card-actions]'), cardLink: $('[data-card-link]'),
     cardNext: $('[data-card-next]'), cardPic: $('[data-card-pic]'), cardWhat: $('[data-card-what]'), cardWhen: $('[data-card-when]'),
     status: $('[data-status]'), po: $('[data-po]'), poVeil: $('[data-po-veil]'), poTitle: $('[data-po-title]'),
-    poList: $('[data-po-list]'), poNote: $('[data-po-note]'), poGroup: $('[data-po-group]'), poKeys: $('[data-po-keys]'),
+    poBody: $('[data-po-body]'), poList: $('[data-po-list]'), poNote: $('[data-po-note]'), poGroup: $('[data-po-group]'), poKeys: $('[data-po-keys]'),
     skip: $('[data-skip]'), skipText: $('[data-skip-text]'),
     sheet: $('[data-sheet]'), glass: $('[data-glass]'), veil: $('[data-veil]'), hero: $('[data-hero]'), art: $('[data-morph-art]'),
   };
@@ -1007,8 +1015,7 @@
         };
       },
       foot: 'Your place moves with it. The TV you leave stops.',
-      // Held sideways the phone's card is the screen: by its button, as elsewhere.
-      within: device() === 'laptop' ? els.sheet : null,
+      drop: true,
       before: function () {
         pressed = now();
         var at = what().next ? 0 : position();
@@ -1278,7 +1285,7 @@
     if (p.mine === false) return { text: p.by + ' started this. It counts towards ' + p.by + '’s Continue watching.' };
     if (hintNow && !isPaused()) return { text: 'You can lock this ' + device() + '. ' + (isCast() && p.next ? 'Keep this tab open for the next episode.' : 'The TV carries on.') };
     var c = chapterAt(position());
-    if (c) return { text: 'Chapter · ', strong: c.title };
+    if (c) return c.title === chapterLabel(c) ? { text: 'Chapter · ', strong: c.title } : { text: '', strong: chapterLabel(c) };
     return { text: isPaused() ? 'Paused' : '' };
   }
   var retryFn = null;
@@ -1289,7 +1296,7 @@
     var key = [s.text, s.strong, s.tone, s.ico, !!s.retry].join('|');
     if (key === sayOf) return;
     sayOf = key;
-    els.say.className = 'tv-rem__say' + (s.tone ? ' is-' + s.tone : '');
+    els.say.className = 'tv-rem__say' + (s.tone ? ' is-' + s.tone : '') + (s.strong ? ' is-one-line' : '');
     els.sayIco.className = 'tv-rem__say-ico' + (s.ico ? ' is-' + s.ico : '');
     els.hint.textContent = s.text;
     if (s.strong) els.hint.appendChild(document.createElement('b')).textContent = s.strong;
@@ -1464,13 +1471,23 @@
       mark('player-band' + (x.start_s / d * width < GAP_APART_PX ? ' is-first' : '') +
         ((d - x.end_s) / d * width < GAP_APART_PX ? ' is-last' : ''), x.start_s, x.end_s);
     });
+    var edges = [];
+    (p.markers || []).forEach(function (x) { edges.push(x.start_s / d * width, x.end_s / d * width); });
     var last = 0;
+    var mask = '#000 0';
     (p.chapters || []).forEach(function (c) {
-      var x = c.start_s / d * width;
+      var at = c.start_s / d * width;
+      var x = at;
+      var off = GAP_APART_PX;
+      edges.forEach(function (e) { if (Math.abs(e - at) < off) { off = Math.abs(e - at); x = e; } });
       if (x - last < GAP_APART_PX || width - x < GAP_APART_PX) return;
       last = x;
-      mark('player-gap', c.start_s);
+      mask += ', #000 ' + (x - 1).toFixed(1) + 'px, transparent ' + (x - 1).toFixed(1) + 'px ' + (x + 1).toFixed(1) + 'px, #000 ' + (x + 1).toFixed(1) + 'px';
     });
+    // Cut out of each layer of the bar, so that the glass shows through on both sides of the thumb.
+    var track = els.marks.parentNode;
+    track.style.setProperty('--cuts', last ? 'linear-gradient(90deg, ' + mask + ')' : 'none');
+    track.style.setProperty('--seek-w', width + 'px');
   }
   global.addEventListener('resize', function () { if (isOpen) render(); });
 
@@ -1478,6 +1495,11 @@
     var list = (about() && about().chapters) || [];
     if (list.length < 2) return null;
     return list.filter(function (c) { return c.start_s <= t; }).pop() || list[0];
+  }
+
+  /* A chapter Plex named only by its number says where it stands among them. */
+  function chapterLabel(c) {
+    return /^Chapter \d+$/.test(c.title) ? c.title + ' of ' + about().chapters.length : c.title;
   }
 
   function paintTime() {
@@ -1493,9 +1515,9 @@
     MM.dom.setText(els.remaining, d ? '-' + fmt(d - t) : '');
     attr(els.seek, 'aria-valuemax', String(Math.round(d)));
     attr(els.seek, 'aria-valuenow', String(Math.round(t)));
-    attr(els.seek, 'aria-valuetext', fmt(t) + ' of ' + fmt(d));
     var c = chapterAt(t);
-    attr(els.chapters, 'aria-label', c ? 'Chapters: ' + c.title : 'Chapters');
+    attr(els.seek, 'aria-valuetext', fmt(t) + ' of ' + fmt(d) + (c ? ', ' + chapterLabel(c) : ''));
+    attr(els.chapters, 'aria-label', c ? 'Chapters: ' + chapterLabel(c) : 'Chapters');
     var p = play();
     if (p) renderSay(p);
     if (cardKey === 'upnext' && p && p.state === 'upnext') countDown(p);
@@ -1718,15 +1740,17 @@
       var what = p || about();
       var steers = canSteer();
       var cast = isCast();
+      // The server gives a reason only where the picture did not go as it is: then Automatic plays.
+      var noOriginal = !cast && !what.copied && !!what.original_why;
+      var asked = what.quality || (cast ? 'auto' : 'original');
+      var plays = asked === 'original' && noOriginal ? 'auto' : asked;
       var rows = cast && !what.quality ? [] : QUALITIES.filter(function (q) { return !cast || q[0] !== 'original'; }).map(function (q) {
-        var on = (what.quality || (cast ? 'auto' : 'original')) === q[0];
-        // Null once the stream has started without its video as it is.
-        var side = q[2];
-        if (q[0] === 'original' && ROW_WHY[what.original_why]) side = ROW_WHY[what.original_why];
-        else if (on && q[0] === 'original' && what.copied === null) {
-          side = what.original_why === 'too_big_to_level' ? 'Too big to level — turn off Reduce loud sounds' : 'Plays as Automatic on this TV';
-        }
-        return [q[1], side, on, function () { if (!on && steers) start({ kind: 'quality', quality: q[0] }); }];
+        var on = plays === q[0];
+        var why = q[0] === 'original' && noOriginal;
+        // A start that failed once may well play the next time; any other reason would only convert again.
+        var off = why && what.original_why !== 'start_failed';
+        var side = why ? ROW_WHY[what.original_why] || ROW_NOT_PLAYED : q[2];
+        return [q[1], side, on, function () { if (!on && steers) start({ kind: 'quality', quality: q[0] }); }, off];
       });
       return { title: 'More', group: rows.length ? 'Quality on ' + name() : '', rows: rows, stack: true, dead: !steers,
         volume: !!tv && tv.can_volume === false, keys: mouse.matches };
@@ -1746,7 +1770,7 @@
       var btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'player-menu-item ' + (menu.stack ? 'player-menu-item--stack' : 'player-menu-item--split');
-      if (menu.dead) btn.setAttribute('aria-disabled', 'true');
+      if (menu.dead || r[4]) btn.setAttribute('aria-disabled', 'true');
       btn.setAttribute('role', 'menuitemradio');
       btn.setAttribute('aria-checked', r[2] ? 'true' : 'false');
       var main = document.createElement('span');
@@ -1756,7 +1780,11 @@
       side.className = 'player-menu-side';
       side.textContent = r[1];
       btn.append(main, side, MM.dom.icon('i-check', 'player-menu-tick'));
-      btn.addEventListener('click', function () { closeMenu(); r[3](); });
+      btn.addEventListener('click', function () {
+        if (r[4]) return;
+        closeMenu();
+        r[3]();
+      });
       els.poList.appendChild(btn);
     });
     els.poNote.hidden = !menu.volume;
@@ -1765,10 +1793,21 @@
     from.setAttribute('aria-expanded', 'true');
     menuOpen = { kind: kind, from: from };
     follow();
-    placeMenu();
     reach();
-    (els.poList.querySelector('[aria-checked="true"]') || els.poList.firstElementChild || els.po.querySelector('[data-po-close]')).focus({ preventScroll: true });
+    // It opens on the row that is on, in the middle of what shows of the list where the list is long.
+    var on = els.poList.querySelector('[aria-checked="true"]');
+    els.poBody.scrollTop = on ? on.offsetTop - els.poBody.offsetTop - (els.poBody.clientHeight - on.offsetHeight) / 2 || 0 : 0;
+    fadeEnds();
+    (on || els.poList.firstElementChild || els.po.querySelector('[data-po-close]')).focus({ preventScroll: true });
   }
+
+  // What scrolls under the menu's title fades at an end that has more.
+  function fadeEnds() {
+    var b = els.poBody;
+    b.classList.toggle('has-more-above', b.scrollTop > 1);
+    b.classList.toggle('has-more-below', b.scrollTop + b.clientHeight < b.scrollHeight - 1);
+  }
+  els.poBody.addEventListener('scroll', fadeEnds);
 
   /* ── audio and subtitles ── */
 
@@ -2065,21 +2104,6 @@
     return body;
   }
 
-  /* Over its button; a sheet on a phone, where the stylesheet places it. */
-  function placeMenu() {
-    if (!menuOpen) return;
-    var style = els.po.style;
-    style.left = style.bottom = style.maxHeight = '';
-    if (global.matchMedia('(max-width: 699.98px)').matches) return;
-    // Over the card's foot and within it, what is longer scrolling inside: never over the page.
-    var c = els.sheet.getBoundingClientRect();
-    var foot = Math.min(global.innerHeight, c.bottom) - 12;
-    style.maxHeight = Math.max(160, foot - Math.max(0, c.top) - 12) + 'px';
-    style.left = Math.max(12, Math.min(global.innerWidth - els.po.offsetWidth - 12, c.left + (c.width - els.po.offsetWidth) / 2)) + 'px';
-    style.bottom = global.innerHeight - foot + 'px';
-  }
-  global.addEventListener('resize', placeMenu);
-
   function closeMenu() {
     if (!menuOpen) return;
     var from = menuOpen.from;
@@ -2103,8 +2127,8 @@
     var d = duration();
     var c = chapterAt(t);
     els.bubble.hidden = els.hover.hidden = false;
-    els.hover.style.left = t / d * 100 + '%';
-    els.bubbleTitle.textContent = c ? c.title : '';
+    els.hover.style.width = t / d * 100 + '%';
+    els.bubbleTitle.textContent = c ? chapterLabel(c) : '';
     els.bubbleTitle.hidden = !c;
     els.bubbleTime.textContent = fmt(t);
     // How far a drag moves it, from where it was.
@@ -2209,10 +2233,18 @@
         closeMenu();
         return;
       }
+      if (e.key === 'Tab') {
+        var all = MM.dom.qa('button', els.po);
+        var at = all.indexOf(document.activeElement);
+        var step = e.shiftKey ? -1 : 1;
+        e.preventDefault();
+        all[at < 0 ? (step > 0 ? 0 : all.length - 1) : (at + step + all.length) % all.length].focus();
+        return;
+      }
       var rows = MM.dom.qa('[role="menuitemradio"]', els.poList);
       var i = rows.indexOf(document.activeElement);
       var to = { ArrowDown: (i + 1) % rows.length, ArrowUp: (i - 1 + rows.length) % rows.length, Home: 0, End: rows.length - 1 }[e.key];
-      if (to !== undefined) {
+      if (to !== undefined && rows.length) {
         e.preventDefault();
         e.stopPropagation();
         rows[to].focus();

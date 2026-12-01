@@ -162,7 +162,7 @@
 
   /* ── The figures of a point ── */
 
-  /* The server's memory in bytes, when it is set in Settings. Plex gives the memory in use,
+  /* The server's memory in bytes, when Docker tells it. Plex gives the memory in use,
      its own too, only as a share: without the size memory is shown in percent, and an app
      measured in bytes has no share of it. */
   function memTotal() { return data && known(data.mem_total) && data.mem_total > 0 ? data.mem_total : null; }
@@ -1161,7 +1161,7 @@
     });
   }
 
-  /* The server as set in Settings: "Server · 10 cores · 16 GB", or nothing. */
+  /* The server as Docker tells it: "Server · 10 cores · 16 GB", or nothing. */
   function serverNote(d) {
     var parts = [];
     if (known(d.cores)) parts.push(plural(d.cores, 'core'));
@@ -1178,8 +1178,8 @@
     if (s.plex === 'down') quiet.push({ warn: true, text: 'Plex isn’t answering, so the server’s CPU and memory aren’t known. The apps below are.' });
     else if (s.plex === 'off') quiet.push({ text: 'Set up Plex to see the server’s CPU and memory.' });
     if (s.docker === 'down') quiet.push({ warn: true, text: 'The Docker proxy isn’t answering, so apps in containers count as everything else.' });
-    else if (s.docker === 'off') quiet.push({ text: 'Add a read-only Docker proxy in Settings to tell Sonarr, Radarr and others apart.' });
-    if (s.plex !== 'off' && !total) quiet.push({ text: 'Plex gives memory as a share. Set the server’s memory in Settings to see it, and each app’s, in GB.' });
+    else if (s.docker === 'off') quiet.push({ text: 'Add a read-only Docker proxy in Settings to tell Sonarr, Radarr and others apart, and to see memory in GB.' });
+    else if (s.plex !== 'off' && !total) quiet.push({ text: 'Docker didn’t say how much memory the server has, so memory is shown as a share.' });
     N.resSay.textContent = '';
     quiet.forEach(function (q) {
       var line = el('span', 'act-quiet__line' + (q.warn ? ' is-warn' : ''));

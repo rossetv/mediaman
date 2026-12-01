@@ -404,7 +404,7 @@ def api_watch_discover(
         {
             "id": shelf_id,
             "title": title,
-            "items": scored(conn, [marked(card, marks) for card in row_cards]),
+            "items": scored(conn, [marked(card, marks) for card in _postered(row_cards)]),
             "next_page": 2,
         }
         for (shelf_id, title, _), row_cards in zip(shelves, cards, strict=True)
@@ -475,8 +475,13 @@ def _discover_page(
         return respond_err("tmdb_request_failed", status=502)
     [cards] = _discover_cards(request, conn, client, username, [found])
     marks = card_marks(seen_titles.person_marks(conn, username), client)
-    items = scored(conn, [marked(card, marks) for card in cards])
+    items = scored(conn, [marked(card, marks) for card in _postered(cards)])
     return respond_ok({"tmdb_configured": True, "items": items, "next_page": next_page})
+
+
+def _postered(cards: list[dict[str, object]]) -> list[dict[str, object]]:
+    """A discover row suggests no title it cannot show a poster of."""
+    return [card for card in cards if card["poster_url"]]
 
 
 def _title_is_paused(pause_key: tuple[int, str]) -> bool:

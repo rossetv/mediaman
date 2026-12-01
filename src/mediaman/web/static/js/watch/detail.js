@@ -1317,9 +1317,12 @@
     var words = el('span', 'lp-langs-words');
     var add = button('ttl__retry lp-langs-add', 'Add a language');
     add.setAttribute('aria-haspopup', 'dialog');
+    var again = button('ttl__retry lp-langs-again', 'Try again');
+    again.hidden = true;
     line.appendChild(el('span', 'ttl__credit-label', 'Languages'));
     line.appendChild(words);
     line.appendChild(add);
+    line.appendChild(again);
     var chooser = window.MM.tracks.create({ wraps: [], host: root, pick: pick });
     function show(data) {
       var state = Object.assign({ key: key, title: title, series: ofShow, wholeSeason: ofShow }, data);
@@ -1332,20 +1335,49 @@
       var audio = names(data.audio_tracks, 'commentary');
       var subs = names(data.subtitle_tracks, 'forced');
       words.textContent = (audio ? audio + ' audio' : 'Audio') + ' · ' + (subs ? subs + ' subtitles' : 'no subtitles');
-      line.hidden = false;
+      shown(false);
     }
-    function read() { window.MM.api.get(url).then(show, function () { /* the page stands without it */ }); }
+    /* A title Plex has nothing to play of has no line; one that could not be read says so, quietly. */
+    function failed(err) {
+      if (err && err.status === 404) {
+        var hadFocus = document.activeElement === again;
+        line.hidden = true;
+        if (hadFocus) titleEl.focus({ preventScroll: true });
+        return;
+      }
+      words.textContent = 'Couldn’t load the languages.';
+      shown(true);
+    }
+    function shown(isFailed) {
+      var hadFocus = document.activeElement === again;
+      line.classList.toggle('is-failed', isFailed);
+      add.hidden = isFailed;
+      again.hidden = !isFailed;
+      line.hidden = false;
+      if (hadFocus && !isFailed) add.focus({ preventScroll: true });
+    }
+    var reading = false;
+    function read() {
+      if (reading) return;
+      reading = true;
+      window.MM.api.get(url).then(function (data) { reading = false; show(data); }, function (err) { reading = false; failed(err); });
+    }
+    function refused() {
+      if (window.UIFeedback) window.UIFeedback.error('Couldn’t keep that choice. Try again.');
+    }
     /* A language already on the film, or subtitles just added: kept as this person's choice. */
     function pick(change) {
       var body = change.audio !== undefined ? { audio: change.audio } : { subtitle: change.subtitle };
-      if (change.reset) { window.MM.api.delete(url).then(show, function () {}); return; }
+      if (change.reset) { window.MM.api.delete(url).then(show, refused); return; }
       window.MM.api.put(url, body).then(function (data) {
         show(data);
         if (window.UIFeedback && !change.added) window.UIFeedback.success(window.MM.tracks.said(change.audio !== undefined ? 'audio' : 'subtitle', Object.assign({ title: title }, data)));
-      }, function () {
-        if (window.UIFeedback) window.UIFeedback.error('Couldn’t keep that choice. Try again.');
-      });
+      }, refused);
     }
+    again.addEventListener('click', function (e) {
+      e.stopPropagation();
+      read();
+    });
     add.addEventListener('click', function (e) {
       e.stopPropagation();
       chooser.openLanguages(add, e.detail === 0);
@@ -1868,10 +1900,25 @@
     var byId = d.download && d.download.tmdb_id ? 'tmdb-' + (d.kind === 'movie' ? 'movie-' : 'tv-') + d.download.tmdb_id : '';
     var ref = [d.library_ref, d.ref, cur.ref, d.tmdb_ref, byId].filter(function (r) { return search.canLike && search.canLike(r); })[0];
     if (!ref) return null;
-    var b = button('btn btn--lg watch-btn--grey', 'Find more like this', 'i-sparkles');
+    var b = button('btn btn--lg ttl__like', 'Find more like this', 'i-sparkles');
     b.setAttribute('data-ttl-act', 'like');
     b.addEventListener('click', function () { search.like(ref, d.title || cur.title, d.poster_url); });
+    b.addEventListener('pointerenter', function () { twinkle(b); });
+    b.addEventListener('focus', function () { if (b.matches(':focus-visible')) twinkle(b); });
+    // Once as a title opens, not each time its buttons are drawn again.
+    if (likeTwinkled !== cur) {
+      likeTwinkled = cur;
+      b.classList.add('is-twinkle');
+    }
     return b;
+  }
+
+  var likeTwinkled = null; // the title opened it last twinkled for
+
+  function twinkle(b) {
+    b.classList.remove('is-twinkle');
+    void b.offsetWidth; // so that it starts again
+    b.classList.add('is-twinkle');
   }
 
   // It may come to be known after the title has opened.
@@ -2158,8 +2205,9 @@
         return;
       }
       if (!looked && cur.soon === null && !inGrace(k)) {
-        // Queued would be the wrong word for a title not out yet; this holds the focus till it is known.
-        var asking = actions.appendChild(el('span'));
+        // Queued would be the wrong word for a title not out yet; this holds the focus till it is
+        // known, and the place of the pill that most often comes.
+        var asking = actions.appendChild(el('span', 'skel skel--pill ttl__asking'));
         asking.setAttribute('tabindex', '-1');
         asking.setAttribute('data-ttl-act', 'primary');
         asking.setAttribute('data-ttl-asking', '');
@@ -4097,8 +4145,9 @@
       trigger.setAttribute('data-ttl-act', 'admin-keep');
       trigger.setAttribute('aria-haspopup', 'menu');
       trigger.setAttribute('aria-expanded', 'false');
-      if (f.keep && f.keep.state !== 'none') trigger.appendChild(icon('i-check'));
-      trigger.appendChild(document.createTextNode(f.keep && f.keep.state !== 'none' ? 'Kept' : 'Keep'));
+      trigger.classList.toggle('is-kept', kept);
+      if (kept) trigger.appendChild(icon('i-check'));
+      trigger.appendChild(document.createTextNode(kept ? 'Kept' : 'Keep'));
       trigger.appendChild(icon('i-chevron-down', 'watch-keep__chev'));
       var menu = el('div', 'ttl-facts__menu');
       menu.setAttribute('role', 'menu');
@@ -4116,7 +4165,7 @@
           });
           menu.appendChild(item);
         });
-      if (f.keep && f.keep.state !== 'none' && api.removeKeep) {
+      if (kept && api.removeKeep) {
         var remove = button('watch-keep-menu__item', 'Remove keep');
         remove.setAttribute('role', 'menuitem');
         remove.setAttribute('tabindex', '-1');
@@ -4182,12 +4231,48 @@
 
   function menuItems(menu) { return toArray(menu.querySelectorAll('[role="menuitem"]')); }
 
+  /* Over the facts, the menu reaches up to the edge between two rows, or above the panel's label,
+     so that no row shows cut in half; with no such edge above its own top it opens under the buttons.
+     Whichever way fits on the screen wins: under the buttons when its top would be above the screen
+     or under the bar, over them when under would run off the screen's foot or past the sheet's end. */
+  function placeAdminMenu(menu) {
+    menu.style.minHeight = '';
+    menu.classList.remove('is-below');
+    var panel = menu.closest('.ttl-facts');
+    var foot = menu.parentNode.closest('.ttl-facts__foot');
+    if (!panel || !foot) return;
+    var at = foot.getBoundingClientRect();
+    var bottom = at.top - 8;
+    var top = bottom - menu.offsetHeight;
+    var edge = null;
+    toArray(panel.querySelectorAll('.ttl-facts__eyebrow, .ttl-facts__list > dt')).forEach(function (row) {
+      var rowTop = row.getBoundingClientRect().top - 4;
+      if (rowTop <= top && (edge === null || rowTop > edge)) edge = rowTop;
+    });
+    var view = root.getBoundingClientRect();
+    var viewTop = view.top + (parseFloat(getComputedStyle(root).scrollPaddingTop) || 0);
+    var viewBottom = Math.min(view.bottom, window.innerHeight);
+    var belowEnd = at.bottom + 8 + menu.offsetHeight;
+    var upFits = (edge === null ? top : edge) >= viewTop;
+    var belowFits = belowEnd <= viewBottom;
+    var sheet = menu.closest('.ttl__sheet');
+    var reachable = !sheet || belowEnd <= sheet.getBoundingClientRect().bottom;
+    var below = edge === null ? belowFits || (!upFits && reachable) : !upFits && belowFits;
+    if (below) menu.classList.add('is-below');
+    else if (edge !== null) menu.style.minHeight = (bottom - edge) + 'px';
+  }
+
   function openAdminMenu(trigger, menu) {
     adminMenu = { trigger: trigger, menu: menu };
     menu.hidden = false;
     trigger.setAttribute('aria-expanded', 'true');
+    // Pressed by a key, it may have been scrolled off the screen; at once, as the menu is placed by
+    // where it then stands.
+    trigger.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    placeAdminMenu(menu);
     void menu.offsetWidth; // start the entrance from the closed look
     menu.classList.add('is-open');
+    menu.scrollIntoView({ block: 'nearest', behavior: core.reduceMotion() ? 'auto' : 'smooth' });
     var first = menuItems(menu)[0];
     if (first) first.focus({ preventScroll: true });
   }

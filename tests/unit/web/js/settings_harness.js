@@ -232,6 +232,7 @@ async function openLibraries(answer, opts) {
   const days = {};
   ['min_age_days', 'inactivity_days', 'grace_days'].forEach((id) => { days[id] = h.add('input', { id, value: '14', type: 'number' }, page); });
   h.add('input', { id: 'plex_token', value: opts.noSecret ? '' : '****', type: 'password' }, page);
+  const plexUrl = h.add('input', { id: 'plex_url', value: 'http://plex', type: 'text' }, page);
   h.add('button', { className: 'inp-reveal' }, page).setAttribute('data-reveal-target', 'plex_token');
   const bar = h.add('div', { id: 'setg-savebar' });
   const msg = h.add('span', { className: 'sb-msg', textContent: 'Unsaved changes' }, bar);
@@ -247,7 +248,7 @@ async function openLibraries(answer, opts) {
   h.ctx.MM.reauth = { run: (f) => f() };
   h.ctx.UIFeedback.confirm = () => Promise.resolve(true);
   h.ctx.UIFeedback.toast = (m) => p.toasts.push(m);
-  ['disk_thresholds', 'savebar', 'general'].forEach((f) => h.load('settings/' + f + '.js'));
+  ['rows', 'disk_thresholds', 'savebar', 'general'].forEach((f) => h.load('settings/' + f + '.js'));
   const m = h.ctx.MM.settings;
   m.diskThresholds.init(opts);
   m.savebar.init({ getPayload: m.general.collectSettings });
@@ -255,7 +256,7 @@ async function openLibraries(answer, opts) {
   const card = (id) => rows.querySelector('[data-lib-id="' + id + '"]');
   const input = (id, f) => card(id).querySelector('[data-field="' + f + '"]');
   return Object.assign(p, {
-    card, input,
+    card, input, plexUrl, pillsEl: pills,
     on: () => bar.classList.contains('on'),
     says: () => ({ msg: msg.textContent, status: status.textContent, button: save.textContent, partial: bar.classList.contains('is-partial') }),
     type: (id, path, threshold) => { input(id, 'path').value = path; input(id, 'threshold').value = threshold; input(id, 'path').fire('input'); },
@@ -281,13 +282,26 @@ const plexLists = (...ids) => () => Promise.resolve({ libraries: ids.map((id) =>
 
 const names = (list, cls) => list.children.filter((c) => c.classList.contains(cls));
 
+// Opens a Team row's ⋯ menu and picks *action* from it, as a click does.
+function choose(row, action) {
+  row.querySelector('[data-user-action="more"]').fire('click');
+  row.querySelector('.usr-menu [data-user-action="' + action + '"]').fire('click');
+}
+
+// Opens a Team row's role and picks *role* from it.
+function pick(row, role) {
+  const btn = row.querySelector('[data-user-action="role"]');
+  btn.fire('click');
+  btn.parentNode.querySelector('[data-user-action="' + role + '"]').fire('click');
+}
+
 function plexPage(refusal) {
   const h = build();
   h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/users.js');
   const userList = h.add('div', { id: 'user-list' });
   const p = { h, sent: [], toasts: [], errors: [], say: { ok: true }, rows: () => names(userList, 'usr-row') };
   p.unlink = async () => {
-    p.rows()[1].querySelector('[data-user-action="unlink"]').fire('click');
+    choose(p.rows()[1], 'unlink');
     await h.flush();
   };
   h.ctx.MM.api = {
@@ -581,7 +595,7 @@ const scenarios = {
     let reply = () => Promise.resolve({ status: 'saved' });
     h.ctx.MM.api = { get: () => Promise.resolve({ libraries: [{ id: 1, title: 'L1' }, { id: 2, title: 'L2' }] }), put: () => reply(), messageOf: () => 'x' };
     h.ctx.MM.reauth = { run: (f) => f() };
-    ['disk_thresholds', 'savebar', 'general'].forEach((f) => h.load('settings/' + f + '.js'));
+    ['rows', 'disk_thresholds', 'savebar', 'general'].forEach((f) => h.load('settings/' + f + '.js'));
     const m = h.ctx.MM.settings;
     m.diskThresholds.init({ selectedLibs: ['1', '2'], diskThresholds: { 1: { path: '/a', threshold: 80 } } });
     m.savebar.init({ getPayload: m.general.collectSettings });
@@ -715,6 +729,70 @@ const scenarios = {
     return { declined, working, deletes: calls.deletes, rows: rowsNow(), toasts: calls.toasts, idleAria: declined.label };
   },
 
+  // A list that could not load says so as an error, and loads again from its Try again.
+  async listRetry() {
+    const h = build();
+    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/users.js'); h.load('settings/newsletter.js');
+    const lists = { users: h.add('div', { id: 'user-list' }), subs: h.add('div', { id: 'subscriber-list' }) };
+    let down = true;
+    const asked = [];
+    h.ctx.MM.api = {
+      get: (u) => {
+        asked.push(u);
+        if (down) return Promise.reject({ status: 500 });
+        return Promise.resolve(u === '/api/users'
+          ? { current: 'ann', users: [{ id: 1, username: 'ann', role: 'admin' }] }
+          : { subscribers: [{ id: 1, email: 'a@x', active: true }] });
+      },
+    };
+    h.ctx.MM.settings.users.init();
+    h.ctx.MM.settings.newsletter.init();
+    await h.flush();
+    const out = {};
+    for (const [name, list] of Object.entries(lists)) {
+      const line = list.children[0];
+      const retry = line.querySelector('.setg-retry');
+      out[name] = { cls: line.className, color: (line.style && line.style.color) || '', retry: retry && retry.textContent };
+      asked.length = 0;
+      down = false;
+      retry.fire('click');
+      await h.flush();
+      out[name].asked = asked.slice();
+      out[name].rows = list.children.map((c) => c.className);
+      out[name].focused = h.doc.activeElement === list;
+      down = true;
+    }
+    return out;
+  },
+
+  // Plex set up by a save shows its libraries then, and a load that failed is tried again from its note.
+  async plexLibrariesLater() {
+    let answer = () => Promise.reject({ error: 'plex_not_configured' });
+    let asked = 0;
+    const p = await openLibraries(() => { asked += 1; return answer(); }, { selectedLibs: ['1'], diskThresholds: {} });
+    const note = () => p.pillsEl.children.map((c) => c.textContent).join();
+    const out = { first: { asked, note: note(), retry: !!p.pillsEl.querySelector('.setg-retry') } };
+    answer = plexLists(1, 2);
+    p.edit('http://elsewhere');
+    await p.save();
+    out.otherSaved = { asked, pills: p.pillsEl.querySelectorAll('[data-lib-id]').length };
+    p.plexUrl.value = 'http://plex.lan'; p.plexUrl.fire('input');
+    await p.save();
+    await p.h.flush();
+    out.plexSaved = { asked, pills: p.pillsEl.querySelectorAll('[data-lib-id]').map((b) => b.dataset.libId), rows: !!p.card('1') };
+    answer = () => Promise.reject({ status: 502 });
+    p.plexUrl.value = 'http://plex.gone'; p.plexUrl.fire('input');
+    await p.save();
+    await p.h.flush();
+    const retry = p.pillsEl.querySelector('.setg-retry');
+    out.failed = { asked, note: note(), retry: !!retry };
+    answer = plexLists(3);
+    retry.fire('click');
+    await p.h.flush();
+    out.retried = { asked, pills: p.pillsEl.querySelectorAll('[data-lib-id]').map((b) => b.dataset.libId) };
+    return out;
+  },
+
   // What the list says of someone who has unsubscribed.
   async subscriberStates() {
     const h = build();
@@ -749,8 +827,8 @@ const scenarios = {
     await p.h.flush();
     const states = p.rows().map((r) => {
       const el = r.querySelector('.usr-plex');
-      const btn = r.querySelector('[data-user-action="unlink"]');
-      return el && { text: el.children[0].textContent, unlink: btn && btn.getAttribute('aria-label') };
+      const item = r.querySelector('[data-user-action="unlink"]');
+      return el && { text: el.title, unlink: item && item.textContent };
     });
     const row = p.rows()[1];
     const there = () => Boolean(row.querySelector('.usr-plex'));
@@ -760,13 +838,14 @@ const scenarios = {
     p.say.ok = true;
     await p.unlink();
     p.h.drain();
-    return { states, declined, sent: p.sent, gone: !there(), toasts: p.toasts, focused: p.h.doc.activeElement.dataset.userAction };
+    const offered = Boolean(row.querySelector('[data-user-action="unlink"]'));
+    return { states, declined, sent: p.sent, gone: !there(), offered, toasts: p.toasts, focused: p.h.doc.activeElement.dataset.userAction };
   },
 
   async plexUnlinkRefused() {
     const p = plexPage(Number(process.argv[3]));
     await p.h.flush();
-    const btn = p.rows()[1].querySelector('[data-user-action="unlink"]');
+    const btn = p.rows()[1].querySelector('[data-user-action="more"]');
     await p.unlink();
     p.h.drain();
     const there = Boolean(p.rows()[1].querySelector('.usr-plex'));
@@ -806,9 +885,11 @@ const scenarios = {
     await adding.stood();
     h.drain();
     await h.flush();
-    const roleBtn = userList.querySelector('[data-user-action="role"]');
-    const roleName = { text: roleBtn.textContent, aria: roleBtn.getAttribute('aria-label') };
-    return { roleName, subs: names(subList, 'sub-row').map((r) => r.dataset.id), userRows: names(userList, 'usr-row').map((r) => String(r.dataset.userId)) };
+    const role = userList.querySelector('[data-user-action="role"]');
+    const roleName = { text: role.textContent, aria: role.getAttribute('aria-label') };
+    // the rows already there keep the notes in their forms
+    const hints = names(userList, 'usr-row').filter((r) => r.querySelector('form')).map((r) => r.querySelectorAll('.fld-sub').length);
+    return { roleName, hints, subs: names(subList, 'sub-row').map((r) => r.dataset.id), userRows: names(userList, 'usr-row').map((r) => String(r.dataset.userId)) };
   },
 
   // The add user form that is sending ignores its own toggle and Cancel.
@@ -1266,19 +1347,19 @@ const scenarios = {
     h.ctx.MM.settings.users.init();
     await h.flush();
     const [own, row] = names(userList, 'usr-row');
-    const btn = row.querySelector('[data-user-action="reset"]');
+    const btn = row.querySelector('[data-user-action="more"]');
     const panel = row.querySelector('.usr-temp');
     const input = panel.querySelector('input');
     const open = () => h.ctx.MM.settings.rows.isOpen(panel);
     const out = { ownHasButton: !!own.querySelector('[data-user-action="reset"]'), shutAtFirst: !open() };
 
     confirmed = false;
-    btn.fire('click');
+    choose(row, 'reset');
     await h.flush();
     out.notConfirmed = { sent: sent.length, open: open() };
 
     confirmed = true;
-    btn.fire('click');
+    choose(row, 'reset');
     await h.flush();
     out.shown = {
       sent: sent.slice(),
@@ -1296,9 +1377,9 @@ const scenarios = {
     out.done = { open: open(), value: input.value, focused: h.doc.activeElement === btn };
 
     answer = () => Promise.reject({ status: 429, message: 'Too many changes. Try again in 1 minute.' });
-    btn.fire('click');
+    choose(row, 'reset');
     await h.flush();
-    out.refused = { open: open(), errors: errors.slice(), label: btn.textContent, busy: btn.getAttribute('aria-disabled') };
+    out.refused = { open: open(), errors: errors.slice(), label: btn.getAttribute('aria-label'), busy: btn.getAttribute('aria-disabled') };
     return out;
   },
 
@@ -1319,16 +1400,86 @@ const scenarios = {
     const row = userList.querySelector('.usr-row');
     const btn = row.querySelector('[data-user-action="role"]');
     btn.focus();
-    btn.fire('click');
+    pick(row, 'admin');
     await h.flush();
-    const again = row.querySelector('[data-user-action="role"]');
     return {
       sameRow: userList.querySelector('.usr-row') === row,
-      pill: row.querySelector('.pill').textContent,
-      button: again.textContent,
-      focused: h.doc.activeElement === again,
-      disabled: again.disabled,
+      text: btn.textContent,
+      admin: btn.classList.contains('is-admin'),
+      checked: btn.parentNode.querySelectorAll('[aria-checked="true"]').map((i) => i.dataset.userAction),
+      focused: h.doc.activeElement === btn,
+      busy: btn.getAttribute('aria-disabled'),
     };
+  },
+
+  // Enter on the pill and Enter again, just after a role change, sends nothing more.
+  async roleTwice() {
+    const h = build();
+    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/users.js');
+    const userList = h.add('div', { id: 'user-list' });
+    const sent = [];
+    h.ctx.MM.api = {
+      get: () => Promise.resolve({ current: 'ann', users: [{ id: 2, username: 'bob', role: 'viewer' }] }),
+      patch: (u, b) => { sent.push(b.role); return Promise.resolve({}); },
+      messageOf: () => 'x',
+    };
+    h.ctx.MM.reauth = { run: (f) => f() };
+    h.ctx.UIFeedback.success = () => {};
+    h.ctx.MM.settings.users.init();
+    await h.flush();
+    const row = userList.querySelector('.usr-row');
+    const btn = row.querySelector('[data-user-action="role"]');
+    btn.focus();
+    pick(row, 'admin');
+    await h.flush();
+    // a button's Enter is a click, on what has the focus
+    h.doc.activeElement.fire('click');
+    const focusedOn = h.doc.activeElement.dataset.userAction;
+    h.doc.activeElement.fire('click');
+    await h.flush(); h.drain();
+    return { sent, focusedOn, text: btn.textContent, focused: h.doc.activeElement === btn };
+  },
+
+  // The role and ⋯ menus answer the arrow keys, Home, End, Escape and Tab.
+  async menuKeys() {
+    const h = build();
+    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/users.js');
+    const userList = h.add('div', { id: 'user-list' });
+    h.ctx.MM.api = { get: () => Promise.resolve({ current: 'ann', users: [{ id: 2, username: 'bob', role: 'viewer' }] }) };
+    h.ctx.MM.settings.users.init();
+    await h.flush();
+    const row = userList.querySelector('.usr-row');
+    const at = () => h.doc.activeElement.dataset.userAction;
+    const press = (key) => {
+      let taken = false;
+      h.doc.activeElement.fire('keydown', { key, preventDefault: () => { taken = true; } });
+      return taken;
+    };
+    const out = {};
+    for (const action of ['role', 'more']) {
+      const btn = row.querySelector('[data-user-action="' + action + '"]');
+      const open = () => btn.getAttribute('aria-expanded');
+      btn.focus();
+      btn.fire('click');
+      const steps = [['open', at()]];
+      for (const key of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp', 'ArrowUp', 'Home', 'End']) {
+        press(key);
+        steps.push([key, at()]);
+      }
+      const escTaken = press('Escape');
+      h.drain();
+      const escape = { taken: escTaken, open: open(), onButton: h.doc.activeElement === btn };
+      btn.fire('click');
+      const tabTaken = press('Tab');
+      h.drain();
+      const tab = { taken: tabTaken, open: open(), onButton: h.doc.activeElement === btn };
+      // from the button, the arrows open the menu on its first or its last choice
+      press('ArrowUp');
+      const fromUp = at();
+      press('Escape'); h.drain();
+      out[action] = { steps, escape, tab, fromUp };
+    }
+    return out;
   },
 
   // An admin changes someone's email in a form that folds open in their row.
@@ -1353,7 +1504,7 @@ const scenarios = {
     h.ctx.MM.settings.users.init();
     await h.flush();
     const [own, row] = names(userList, 'usr-row');
-    const btn = row.querySelector('[data-user-action="email"]');
+    const btn = row.querySelector('[data-user-action="more"]');
     const form = row.querySelector('form');
     const input = form.querySelector('input');
     const msg = form.querySelector('.inline-form-msg');
@@ -1361,7 +1512,7 @@ const scenarios = {
     const open = () => h.ctx.MM.settings.rows.isOpen(form);
     const sub = () => row.querySelector('.usr-sub').textContent;
     const out = { ownHasButton: !!own.querySelector('[data-user-action="email"]'), shutAtFirst: !open() };
-    btn.fire('click');
+    choose(row, 'email');
     out.opened = { open: open(), value: input.value, focused: h.doc.activeElement === input };
 
     // refused: what was typed stays, with why
@@ -1383,17 +1534,17 @@ const scenarios = {
     let done;
     answer = () => new Promise((r) => { done = r; });
     const before = sent.length;
-    form.fire('submit'); form.fire('submit'); btn.fire('click');
+    form.fire('submit'); form.fire('submit'); choose(row, 'email');
     out.sending = { sent: sent.length - before, open: open(), busy: save.getAttribute('aria-disabled') };
     done({ email: 'new@x.example' });
     await h.flush(); h.drain();
     out.saved = { open: open(), sub: sub(), focused: h.doc.activeElement === btn, sent: sent[sent.length - 1], busy: save.getAttribute('aria-disabled') };
 
     // an empty field takes it away; a cancelled edit is forgotten
-    btn.fire('click');
+    choose(row, 'email');
     out.again = input.value;
     input.value = 'typo'; form.querySelector('[type="button"]').fire('click'); h.drain();
-    btn.fire('click');
+    choose(row, 'email');
     out.forgotten = input.value;
     answer = () => Promise.resolve({ email: null });
     input.value = '';
@@ -1427,8 +1578,8 @@ const scenarios = {
     h.ctx.MM.settings.users.init();
     await h.flush();
     const row = names(userList, 'usr-row')[0];
-    const btn = row.querySelector('[data-user-action="email"]');
-    btn.fire('click');
+    const btn = row.querySelector('[data-user-action="more"]');
+    choose(row, 'email');
     main.focus();
     row.querySelector('form').fire('submit');
     await h.flush();
@@ -1436,13 +1587,13 @@ const scenarios = {
     const role = row.querySelector('[data-user-action="role"]');
     h.ctx.MM.api.patch = () => Promise.resolve({});
     main.focus();
-    role.fire('click');
+    pick(row, 'admin');
     await h.flush(); h.drain();
     out.role = h.doc.activeElement === role;
     h.ctx.UIFeedback.confirm = () => Promise.resolve(true);
     h.ctx.MM.api.delete = () => Promise.resolve({});
     main.focus();
-    row.querySelector('[data-user-action="delete"]').fire('click');
+    choose(row, 'delete');
     await h.flush(); h.drain();
     out.delete = h.doc.activeElement === add;
     add.fire('click');
@@ -1453,7 +1604,7 @@ const scenarios = {
     return out;
   },
 
-  // A user's role or deletion is sent once, from a button that keeps the focus, and cancelling the password leaves it there.
+  // A user's role or deletion is sent once, from a control that keeps the focus, and cancelling the password leaves it there.
   async rowActions() {
     const h = build();
     h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/users.js');
@@ -1465,56 +1616,69 @@ const scenarios = {
     h.ctx.UIFeedback.confirm = () => Promise.resolve(true);
     h.ctx.MM.settings.users.init();
     await h.flush();
+    const row = userList.querySelector('.usr-row');
     const out = {};
-    for (const action of ['role', 'delete']) {
-      const btn = userList.querySelector('[data-user-action="' + action + '"]');
-      const before = btn.textContent;
-      runs = 0;
-      btn.focus();
-      btn.fire('click');
-      await h.flush();
-      // the browser takes the focus from a disabled button
-      const dropped = btn.disabled;
-      const busy = btn.getAttribute('aria-disabled');
-      btn.fire('click');
-      await h.flush();
-      cancel();
-      await h.flush();
-      out[action] = { dropped, busy, runs, again: btn.getAttribute('aria-disabled'), label: btn.textContent === before };
-    }
+
+    const role = row.querySelector('[data-user-action="role"]');
+    role.focus();
+    pick(row, 'admin');
+    await h.flush();
+    const busy = role.getAttribute('aria-disabled');
+    // while the first is being saved, the role neither opens nor sends another
+    pick(row, 'viewer');
+    await h.flush();
+    const meanwhile = { text: role.textContent, open: role.getAttribute('aria-expanded') };
+    cancel();
+    await h.flush();
+    out.role = { dropped: role.disabled, busy, runs, meanwhile, again: role.getAttribute('aria-disabled'), text: role.textContent, focused: h.doc.activeElement === role };
+
+    const more = row.querySelector('[data-user-action="more"]');
+    const idle = more.getAttribute('aria-label');
+    runs = 0;
+    more.focus();
+    choose(row, 'delete');
+    await h.flush();
+    // the browser takes the focus from a disabled button
+    const deleting = { dropped: more.disabled, busy: more.getAttribute('aria-disabled'), label: more.getAttribute('aria-label') };
+    choose(row, 'delete');
+    await h.flush();
+    cancel();
+    await h.flush();
+    out.delete = Object.assign(deleting, { runs, again: more.getAttribute('aria-disabled'), idle: more.getAttribute('aria-label') === idle, focused: h.doc.activeElement === more });
     return out;
   },
 
-  // A press just after a role was changed does not change it back; a later one does.
-  async roleQuiet() {
+  // A role change that is refused or cancelled puts the row back to the role the user has.
+  async roleRefused() {
     const h = build();
     h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/users.js');
     const userList = h.add('div', { id: 'user-list' });
-    const sent = [];
+    let answer;
+    const errors = [];
     h.ctx.MM.api = {
       get: () => Promise.resolve({ current: 'ann', users: [{ id: 2, username: 'bob', role: 'viewer' }] }),
-      patch: (u, b) => { sent.push(b.role); return Promise.resolve({}); },
-      messageOf: () => 'x',
+      patch: () => answer(),
+      messageOf: () => 'Too many changes.',
     };
     h.ctx.MM.reauth = { run: (f) => f() };
-    h.ctx.UIFeedback.success = () => {};
+    h.ctx.UIFeedback.error = (m) => errors.push(m);
     h.ctx.MM.settings.users.init();
     await h.flush();
-    const btn = userList.querySelector('[data-user-action="role"]');
-    const press = async () => { btn.fire('click'); await h.flush(); };
-    btn.focus();
-    await press();
-    await press();
-    const quiet = { sent: sent.slice(), label: btn.textContent, focused: h.doc.activeElement === btn, wait: h.timers.map((t) => t.ms) };
-    h.drain();
-    await press();
-    let held = false;
-    btn.fire('keydown', { key: 'Enter', repeat: true, preventDefault: () => { held = true; } });
-    let first = false;
-    btn.fire('keydown', { key: 'Enter', repeat: false, preventDefault: () => { first = true; } });
-    let tab = false;
-    btn.fire('keydown', { key: 'Tab', repeat: true, preventDefault: () => { tab = true; } });
-    return { quiet, later: sent, held, first, tab };
+    const row = userList.querySelector('.usr-row');
+    const role = row.querySelector('[data-user-action="role"]');
+    const look = () => ({ text: role.textContent, admin: role.classList.contains('is-admin'), errors: errors.slice() });
+    const out = {};
+    for (const [name, refusal] of [['refused', { status: 429 }], ['cancelled', { error: 'reauth_cancelled' }]]) {
+      let refuse;
+      answer = () => new Promise((_, no) => { refuse = () => no(refusal); });
+      pick(row, 'admin');
+      await h.flush();
+      const during = look();
+      refuse();
+      await h.flush();
+      out[name] = { during, after: look() };
+    }
+    return out;
   },
 
   // The words of the password dialog when a user is deleted.
@@ -1528,7 +1692,7 @@ const scenarios = {
     h.ctx.UIFeedback.confirm = () => Promise.resolve(true);
     h.ctx.MM.settings.users.init();
     await h.flush();
-    userList.querySelector('[data-user-action="delete"]').fire('click');
+    choose(userList.querySelector('.usr-row'), 'delete');
     await h.flush();
     return words;
   },
@@ -1544,7 +1708,7 @@ const scenarios = {
     h.ctx.MM.settings.users.init();
     await h.flush();
     const row = names(userList, 'usr-row')[0];
-    const email = row.querySelector('[data-user-action="email"]');
+    const more = row.querySelector('[data-user-action="more"]');
     const cancel = row.querySelector('form').querySelector('[type="button"]');
     const shut = (opener, by) => {
       opener.fire('click');
@@ -1553,7 +1717,19 @@ const scenarios = {
       h.drain();
       return h.doc.activeElement === opener;
     };
-    return { emailCancel: shut(email, cancel), emailAgain: shut(email, email), addCancel: shut(add, addCancel), addAgain: shut(add, add) };
+    const shutEmail = (by) => {
+      choose(row, 'email');
+      main.focus();
+      by();
+      h.drain();
+      return h.doc.activeElement === more;
+    };
+    return {
+      emailCancel: shutEmail(() => cancel.fire('click')),
+      emailAgain: shutEmail(() => choose(row, 'email')),
+      addCancel: shut(add, addCancel),
+      addAgain: shut(add, add),
+    };
   },
 
   // Escape shuts the e-mail fold of a Team row and gives the focus back to its button.
@@ -1567,22 +1743,24 @@ const scenarios = {
     h.ctx.MM.settings.users.init();
     await h.flush();
     const row = names(h.doc.getElementById('user-list'), 'usr-row')[0];
-    const opener = row.querySelector('[data-user-action="email"]');
+    const opener = row.querySelector('[data-user-action="more"]');
     const form = row.querySelector('form');
-    opener.fire('click');
+    choose(row, 'email');
     h.drain();
-    const opened = opener.getAttribute('aria-expanded');
+    const opened = String(h.ctx.MM.settings.rows.isOpen(form));
     form.fire('keydown', { key: 'a' });
-    form.fire('keydown', { key: 'Escape' });
+    // The sheet round Settings takes an Escape nothing else has: one step back.
+    let taken = false;
+    form.fire('keydown', { key: 'Escape', preventDefault: () => { taken = true; } });
     h.drain();
-    return { opened, expanded: opener.getAttribute('aria-expanded'), focused: h.doc.activeElement === opener };
+    return { opened, expanded: opener.getAttribute('aria-expanded'), focused: h.doc.activeElement === opener, taken };
   },
 
   // How many libraries are said to be selected, by what Plex answers.
   async libraryCount() {
     const count = async (answer) => {
       const h = build();
-      h.load('settings/disk_thresholds.js');
+      h.load('settings/rows.js'); h.load('settings/disk_thresholds.js');
       h.add('div', { id: 'plex-library-pills' });
       h.add('div', { id: 'disk-threshold-rows' });
       const el = h.add('span', { id: 'lib-pill-count' });
@@ -1669,7 +1847,7 @@ const scenarios = {
     const password = new Promise((r) => { accept = r; });
     h.ctx.MM.reauth = { run: (f) => f().catch(() => password.then(f)) };
     h.ctx.UIFeedback.confirm = () => Promise.resolve(true);
-    ['disk_thresholds', 'savebar', 'general'].forEach((f) => h.load('settings/' + f + '.js'));
+    ['rows', 'disk_thresholds', 'savebar', 'general'].forEach((f) => h.load('settings/' + f + '.js'));
     const m = h.ctx.MM.settings;
     m.diskThresholds.init({ selectedLibs: ['1'], diskThresholds: {} });
     m.savebar.init({ getPayload: m.general.collectSettings });
@@ -1708,7 +1886,7 @@ const scenarios = {
       };
       h.ctx.MM.reauth = { run: (f) => f() };
       h.ctx.UIFeedback.confirm = () => Promise.resolve(true);
-      ['disk_thresholds', 'savebar', 'general'].forEach((f) => h.load('settings/' + f + '.js'));
+      ['rows', 'disk_thresholds', 'savebar', 'general'].forEach((f) => h.load('settings/' + f + '.js'));
       const m = h.ctx.MM.settings;
       m.diskThresholds.init({ selectedLibs: ['1'], diskThresholds: thresholds || {} });
       m.savebar.init({ getPayload: m.general.collectSettings });
@@ -2563,7 +2741,8 @@ const scenarios = {
       const row = p.page['user-list'].children[0];
       const form = row.querySelector('form');
       const key = calm ? 'calm' : 'email';
-      p.open(row.querySelector('[data-user-action="email"]'));
+      row.querySelector('[data-user-action="more"]').focus();
+      choose(row, 'email');
       const unfolding = p.taken();
       p.h.drain();
       out[key] = { unfolding, open: p.taken(), refused: await step(p, () => form.fire('submit')) };
@@ -2715,29 +2894,6 @@ const scenarios = {
     await h.flush();
     const badge = item.querySelector('.stx-badge');
     return { pill: pill.className, label: pill.textContent, badge: badge ? badge.textContent : null, button: btn.textContent };
-  },
-
-  // A role change that needed the reauth dialog shows the new pill once the dialog has faded out.
-  async roleAfterReauth() {
-    const h = build();
-    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/users.js');
-    const userList = h.add('div', { id: 'user-list' });
-    h.ctx.MM.api = {
-      get: () => Promise.resolve({ current: 'ann', users: [{ id: 2, username: 'bob', role: 'viewer' }] }),
-      patch: () => Promise.resolve({}),
-      messageOf: () => 'x',
-    };
-    h.ctx.MM.reauth = { run: (f) => { h.add('div', { className: 'modal-backdrop reauth-backdrop' }); return f(); } };
-    h.ctx.UIFeedback.success = () => {};
-    h.ctx.MM.settings.users.init();
-    await h.flush();
-    const row = userList.querySelector('.usr-row');
-    row.querySelector('[data-user-action="role"]').fire('click');
-    await h.flush();
-    const pill = () => row.querySelector('.pill');
-    const during = { label: pill().textContent, changed: pill().classList.contains('is-changed') };
-    h.timers.splice(0).forEach((t) => t.fn());
-    return { during, after: { label: pill().textContent, changed: pill().classList.contains('is-changed') } };
   },
 
   // A panel opened into view stays a folding panel until the page has stopped scrolling to it,

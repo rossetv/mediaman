@@ -90,9 +90,20 @@ const scenarios = {
     const early = p.sent.length;
     const out = [];
     for (const code of ['482 916', '111111', '222222', '333333']) { await p.type(code); out.push([p.sent[p.sent.length - 1][1].code, p.say(), p.$('pair-code').value]); }
+    const view = { readOnly: p.$('pair-code').readOnly, ask: !p.$('pair-ask').hidden, agree: !p.$('pair-agree').hidden, steps: !p.$('pair-steps').hidden };
     p.fire('pair-form', 'submit');
     await settle();
-    return { early, out, last: p.sent[p.sent.length - 1], shown: p.shown() };
+    return { early, out, view, last: p.sent[p.sent.length - 1], shown: p.shown() };
+  },
+  // After a failed send the button stays; a code edited to fewer than six numbers is pressed.
+  async shortPress() {
+    const p = page('', [{ error: 'http_502', words: 'Away' }]);
+    await p.type('482916');
+    await p.type('4829');
+    p.$('pair-agree').focus();
+    p.fire('pair-form', 'submit');
+    await settle();
+    return { sent: p.sent.length, says: p.say(), focused: p.focused(), agree: !p.$('pair-agree').hidden };
   },
   // Refused, at the code and at the name, for a password the person must change first.
   async sentAway() {

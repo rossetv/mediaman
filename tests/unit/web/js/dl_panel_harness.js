@@ -23,12 +23,20 @@ function page({ answers = {}, strip = null, abandon = false } = {}) {
   const asked = [];
   const posted = [];
   const toasts = [];
-  const win = { setTimeout: () => 0, clearTimeout: () => {} };
+  // Timers wait to be run by hand; keys on the window are heard as the page hears them.
+  const timers = [];
+  const winListeners = {};
+  const win = {
+    setTimeout: (fn) => timers.push(fn),
+    clearTimeout: (id) => { if (id) timers[id - 1] = null; },
+    addEventListener: (t, fn) => { (winListeners[t] = winListeners[t] || []).push(fn); },
+  };
   win.MM = {
     dom: { icon: () => doc.createElement('svg') },
     downloading: { importing, last: () => strip },
     api: {
-      get: (url) => { asked.push(url); return url in answers ? Promise.resolve(answers[url]) : new Promise(() => {}); },
+      // An answer may be worked out at the time it is asked for, or held back as a promise.
+      get: (url) => { asked.push(url); return url in answers ? Promise.resolve(typeof answers[url] === 'function' ? answers[url]() : answers[url]) : new Promise(() => {}); },
       post: (url, body) => { posted.push([url, body]); return Promise.resolve({ ok: true }); },
       messageOf: (e, f) => f,
     },
@@ -52,11 +60,19 @@ function page({ answers = {}, strip = null, abandon = false } = {}) {
       who: text(r, '.dl-pop__who'),
       href: r.querySelector('.dl-pop__item').getAttribute('href'),
       poster: r.querySelector('img') ? r.querySelector('img').src : null,
-      acts: r.querySelectorAll('.dl-pop__act').map((b) => b.textContent),
+      acts: r.querySelectorAll('.dl-pop__act').map((b) => b.getAttribute('aria-label')),
+      noart: r.querySelector('.dl-pop__poster').hasAttribute('data-noart'),
     })),
     when: g.querySelectorAll('.dl-pop__when').map((w) => w.textContent),
   }));
-  return { doc, win, list, asked, posted, toasts, groups, open: (admin) => win.MM.dlPanel.open(list, admin), words: () => list.textContent };
+  const fire = (on, type, extra) => {
+    const e = { type, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...extra };
+    ((on === win ? winListeners : on === doc ? doc.listeners : on.listeners)[type] || []).forEach((fn) => fn(e));
+    return e;
+  };
+  const pending = () => timers.filter(Boolean).length;
+  const tick = () => timers.forEach((fn, i) => { timers[i] = null; if (fn) fn(); });
+  return { doc, win, list, asked, posted, toasts, groups, fire, tick, pending, open: (admin) => win.MM.dlPanel.open(list, admin), words: () => list.textContent };
 }
 
 const item = (id, state, extra) => ({ id, title: 'T' + id, state, progress: 0, minutes_left: null, size_done: '', size_total: '', title_ref: 'tmdb-movie-' + id, poster_url: '/api/watch/img/tmdb/w342/' + id + '.jpg', ...extra });
@@ -73,6 +89,7 @@ const PAGE = {
   outage: '',
   rate: 19293798,
 };
+const pending = (answer) => ({ ...answer, queue: answer.queue.map((i) => (i.id === '4' ? { ...i, retry_pending: true } : i)) });
 const COMING = { items: [
   { title: 'Brightwater', kind: 'tv', date: '2026-12-01T21:00:00Z', season: 1, episode: 7, href: '/#title=tmdb-tv-8', poster_url: '', mine: false, asked_by: ['maya'] },
   { title: 'Orchard Road', kind: 'movie', date: '2026-12-04', season: null, episode: null, href: '/#title=tmdb-movie-9', poster_url: '', mine: true, asked_by: [] },
@@ -128,16 +145,113 @@ const scenarios = {
     const posters = () => p.groups().flatMap((g) => g.rows.map((r) => r.poster));
     const before = posters();
     await settle();
-    return { before, after: posters(), abandon: p.list.querySelector('.dl-pop__act.is-danger').getAttribute('data-poster') };
+    return { before, after: posters(), abandon: p.list.querySelector('[data-act="abandon"]').getAttribute('data-poster') };
   },
   async tryAgain() {
-    const p = page({ answers: { '/api/downloads': PAGE, '/api/downloads/coming-up': { items: [] } }, abandon: true });
+    // Once the press is taken, the server says a search is coming.
+    let tried = false;
+    const answers = { '/api/downloads': () => (tried ? pending(PAGE) : PAGE), '/api/downloads/coming-up': { items: [] } };
+    const p = page({ answers, abandon: true });
+    const post = p.win.MM.api.post;
+    p.win.MM.api.post = (url, body) => { tried = true; return post(url, body); };
     p.open(true);
     await settle();
-    const buttons = p.list.querySelectorAll('.dl-pop__act');
-    buttons.forEach((b) => click(p.doc, b));
+    const again = () => p.list.querySelector('[data-act="again"]');
+    click(p.doc, p.list.querySelector('[data-act="abandon"]'));
+    click(p.doc, again());
+    // Safari moves the focus to the panel as a button is pressed, unless the press is held off it.
+    const held = p.fire(again(), 'mousedown', { target: again() }).defaultPrevented;
+    const asked = { posted: p.posted.slice(), label: again().getAttribute('aria-label'), focused: p.doc.activeElement === again(), held };
+    click(p.doc, again());
     await settle();
-    return { posted: p.posted, toasts: p.toasts };
+    const row = p.groups().find((g) => g.head.startsWith('Needs attention')).rows[0];
+    const focused = p.doc.activeElement.getAttribute('class');
+    return { asked, posted: p.posted, toasts: p.toasts, row, focused };
+  },
+  // After a reload, what the server says of a search to come.
+  async retryPending() {
+    const out = {};
+    for (const admin of [true, false]) {
+      const theirs = pending(PAGE);
+      const mine = { ...theirs, queue: theirs.queue.map((i) => (i.id === '4' ? { ...i, mine: true } : i)) };
+      const p = page({ answers: { '/api/downloads': admin ? theirs : mine, '/api/downloads/coming-up': { items: [] } } });
+      p.open(admin);
+      await settle();
+      out[admin ? 'admin' : 'viewer'] = p.groups().find((g) => g.head.startsWith('Needs attention')).rows[0];
+    }
+    return out;
+  },
+  // The page's own mark outlasts an answer asked for before the press, but not the next one.
+  async tryAgainNotTaken() {
+    let held = null;
+    const answers = { '/api/downloads': () => (held ? held.promise : PAGE), '/api/downloads/coming-up': { items: [] } };
+    const p = page({ answers });
+    p.open(true);
+    await settle();
+    const stuck = () => p.groups().find((g) => g.head.startsWith('Needs attention')).rows[0];
+    let resolve;
+    held = { promise: new Promise((r) => { resolve = r; }) };
+    p.tick();
+    const again = () => p.list.querySelector('[data-act="again"]');
+    click(p.doc, again());
+    click(p.doc, again());
+    await settle();
+    const marked = stuck();
+    held = null;
+    resolve(PAGE);
+    await settle();
+    const olderAnswer = stuck();
+    p.tick();
+    await settle();
+    return { marked, olderAnswer, nextAnswer: stuck() };
+  },
+  // A Try again that is asked about is let go by Escape, without closing the panel, or by a press elsewhere.
+  async tryAgainLetGo() {
+    const p = page({ answers: { '/api/downloads': PAGE, '/api/downloads/coming-up': { items: [] } } });
+    p.open(true);
+    await settle();
+    const again = () => p.list.querySelector('[data-act="again"]');
+    const label = () => again().getAttribute('aria-label');
+    click(p.doc, again());
+    const escape = p.fire(p.win, 'keydown', { key: 'Escape' });
+    const afterEscape = { label: label(), taken: escape.defaultPrevented, focused: p.doc.activeElement === again() };
+    const idleEscape = p.fire(p.win, 'keydown', { key: 'Escape' }).defaultPrevented;
+    click(p.doc, again());
+    p.fire(p.doc, 'pointerdown', { target: p.list });
+    return { afterEscape, idleEscape, afterPress: label(), posted: p.posted };
+  },
+  // An item that needs attention is never offered Abandon, which stops a search.
+  async attentionAbandon() {
+    const answer = { hero: null, queue: [item('7', 'needs_attention', { attention: 'Import failed', abandon_visible: true, arr_id: 3 })], upcoming: [], outage: '' };
+    const p = page({ answers: { '/api/downloads': answer, '/api/downloads/coming-up': { items: [] } }, abandon: true });
+    p.open(true);
+    await settle();
+    return p.groups()[0].rows[0].acts;
+  },
+  // While the tab is hidden the panel stops asking; shown again, it asks at once.
+  async hidden() {
+    const p = page({ answers: { '/api/downloads': PAGE, '/api/downloads/coming-up': { items: [] } } });
+    p.open(true);
+    await settle();
+    const open = { asks: p.asked.filter((u) => u === '/api/downloads').length, pending: p.pending() };
+    p.doc.hidden = true;
+    p.fire(p.doc, 'visibilitychange');
+    const hiding = p.pending();
+    p.tick();
+    await settle();
+    const whileHidden = p.asked.filter((u) => u === '/api/downloads').length;
+    p.doc.hidden = false;
+    p.fire(p.doc, 'visibilitychange');
+    await settle();
+    return { open, hiding, whileHidden, shown: p.asked.filter((u) => u === '/api/downloads').length, pending: p.pending() };
+  },
+  // An answer that comes in while the tab is hidden asks for no other.
+  async hiddenAnswer() {
+    const p = page({ answers: { '/api/downloads': PAGE, '/api/downloads/coming-up': { items: [] } } });
+    p.doc.hidden = true;
+    p.open(true);
+    await settle();
+    return p.pending();
   },
   async outage() {
     const p = page({ answers: { '/api/downloads': { hero: null, queue: [], upcoming: [], outage: 'Downloads aren’t available right now' } } });

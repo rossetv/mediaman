@@ -35,8 +35,9 @@
  *                 TVs; its sub is shown while something plays elsewhere. "Here" is then this device, so
  *                 what plays is "Playing now"
  *   foot          optional: a line said below the rows, in place of pairing a TV
- *   within        optional: an element the sheet opens over the foot of, centred, rather than by its
- *                 button, from 700 px wide
+ *   drop          optional: true drops the sheet down from under its button, at least as wide as
+ *                 it; below 700 px across the screen. Otherwise it opens by its button, and below
+ *                 700 px from the bottom edge
  *
  * The TVs are those of GET /api/tvs. Where mediaman has no such route there are none.
  *
@@ -59,6 +60,7 @@
   var FRESH_EVERY_MS = 800;
   var LEAVE_MS = 300;
   var NAME_MAX = 30;          // a longer one does not stand in a sentence
+  var DROP_MIN_W = 320;       // a sheet dropped from a narrower button is no narrower
   var DAY_MS = 24 * 60 * 60 * 1000;
   var NAMES = ['Living room', 'Bedroom TV', 'Kitchen TV', 'Playroom'];
   var PAIR_WHY = 'Only pair a TV you can see.';
@@ -990,21 +992,11 @@
     /* Its button may be gone meanwhile, with the card it was on or for the remote's: it stays. */
     if (!sheet || !sheet.btn.isConnected || !sheet.btn.getClientRects().length) return;
     var s = sheet.node.style;
-    s.left = s.top = s.bottom = s.maxHeight = '';
+    s.left = s.top = s.bottom = s.maxHeight = s.width = '';
     sheet.node.classList.remove('is-full');
+    if (sheet.host.drop) { dropFrom(sheet.btn.getBoundingClientRect(), s); return; }
     if (global.innerWidth < 700) return;
     var w = sheet.node.offsetWidth;
-    var within = sheet.host.within;
-    if (within && within.getClientRects().length) {
-      var box = within.getBoundingClientRect();
-      var tall = box.bottom - Math.max(12, box.top) - 24;
-      if (sheet.node.scrollHeight > tall) { sheet.node.classList.add('is-full'); return; }
-      s.left = Math.max(12, Math.min(global.innerWidth - w - 12, (box.left + box.right - w) / 2)) + 'px';
-      s.bottom = global.innerHeight - box.bottom + 12 + 'px';
-      s.top = 'auto';
-      s.maxHeight = Math.min(620, tall) + 'px';
-      return;
-    }
     var r = sheet.btn.getBoundingClientRect();
     var left = sheet.btn.hasAttribute('data-play-on-left') ? r.left : r.right - w;
     s.left = Math.max(12, Math.min(global.innerWidth - w - 12, left)) + 'px';
@@ -1023,11 +1015,30 @@
     }
   }
 
+  /* Under its button, and grown from it; across the screen below 700 px, where the stylesheet
+     sets its sides. */
+  function dropFrom(r, s) {
+    var node = sheet.node;
+    var top = r.bottom + 8;
+    if (global.innerWidth >= 700) {
+      var w = Math.min(global.innerWidth - 24, Math.max(r.right - r.left, DROP_MIN_W));
+      var left = Math.max(12, Math.min(global.innerWidth - w - 12, r.left + (r.right - r.left - w) / 2));
+      s.width = w + 'px';
+      s.left = left + 'px';
+      node.style.setProperty('--from-x', (r.left + r.right) / 2 - left + 'px');
+    }
+    var room = global.innerHeight - top - 12;
+    if (node.scrollHeight > room) { node.classList.add('is-full'); return; }
+    s.top = top + 'px';
+    s.bottom = 'auto';
+    s.maxHeight = Math.min(620, room) + 'px';
+  }
+
   var poll = null;
 
   function open(btn, host) {
     if (sheet) return;
-    var node = el('dialog', 'play-on');
+    var node = el('dialog', host.drop ? 'play-on play-on--drop' : 'play-on');
     node.setAttribute('aria-labelledby', 'play-on-title');
     node.tabIndex = -1;
     ways.forEach(function (w) {

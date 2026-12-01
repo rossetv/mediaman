@@ -183,7 +183,7 @@ const scenarios = {
     return ['ArrowRight', 'End', 'ArrowRight', 'Home', 'ArrowLeft'].map((k) => { key(k); return at(); });
   },
 
-  // A card's buttons are no Tab stops: ArrowDown goes to them.
+  // A card's first button is its Tab stop, as on the page; ArrowDown goes to it from the card.
   async tools() {
     const p = load(SAGA());
     await p.into('tmdb-movie-2');

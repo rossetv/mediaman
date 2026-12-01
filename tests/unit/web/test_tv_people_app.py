@@ -230,6 +230,8 @@ def test_settings_opened_by_a_reload_says_who_is_signed_in_once_the_tv_knows() -
     out = _run("settingsReload", "two")
     assert (out["top"], out["name"], out["faces"]) == ("settings", "amy", 1)
     assert out["playback"] == "Playback for amy" and out["swap"] is True
+    # The heading's capitals are not forced on the name: it is written as the person wrote it.
+    assert out["own"] == ["amy"] and style(".tvs-h-n", "tv-people.css")["text-transform"] == "none"
 
 
 def test_settings_opens_on_switch_person_and_a_flipped_switch_keeps_the_focus_ring() -> None:

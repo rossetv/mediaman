@@ -1114,6 +1114,33 @@ def test_the_season_delete_of_a_title_page_is_given_how_many_seasons_there_are()
     assert out["focused"] == ["admin-delete"]
 
 
+def test_the_keep_menu_over_the_facts_starts_between_two_rows_never_across_one() -> None:
+    out = _run("keepMenuEdges")
+    # Its top would cut the row at 280: it reaches up to just above that row.
+    assert out["100"] == {"below": False, "minHeight": "116px"}
+    # Over every fact and the panel's label, which it covers whole.
+    assert out["180"] == {"below": False, "minHeight": "180px"}
+    # Taller than all above the buttons: it opens under them, at its own height.
+    assert out["200"] == {"below": True, "minHeight": ""}
+
+
+def test_the_keep_menu_opens_the_way_that_fits_on_the_screen_and_is_brought_into_view() -> None:
+    out = _run("keepMenuOnScreen")
+    # Over the buttons its top would sit under the bar, hiding the item that takes focus.
+    assert out["underBar"] == {"below": True, "minHeight": "", "scrolled": ["nearest"]}
+    # Under the buttons it would run off the screen's foot.
+    assert out["atFoot"] == {"below": False, "minHeight": "", "scrolled": ["nearest"]}
+    # Too tall for either: over the buttons when the sheet ends under them, else under them.
+    assert out["neither"] == {"below": False, "minHeight": "", "scrolled": ["nearest"]}
+    assert out["scrollsDown"] == {"below": True, "minHeight": "", "scrolled": ["nearest"]}
+
+
+def test_a_keep_menu_opened_off_screen_brings_keep_into_view_and_opens_by_where_it_stands() -> None:
+    out = _run("keepMenuOffScreen")
+    # Placed where Keep was, under the bar, it would open under a Keep nobody can see.
+    assert out == {"asked": ["nearest"], "below": False, "minHeight": "126px"}
+
+
 def test_an_admin_sees_the_facts_and_keeps_or_deletes_through_the_admin_actions() -> None:
     out = _run("adminFacts")
     assert "/api/watch/admin/title/movie-120" in out["gets"]
@@ -2012,6 +2039,17 @@ def test_a_title_not_out_yet_says_so_and_who_downloads_it_instead_of_queued() ->
     )
     # one Downloading does not list as coming soon is queued
     assert out["tmdb-movie-78"]["pill"] == "Queued"
+
+
+def test_while_it_is_asked_whether_a_title_is_out_its_state_s_place_is_held_at_a_pill_s_size() -> (
+    None
+):
+    out = _run("notOutAsking")
+    # Its place first among the buttons, drawn as the pill that most often comes to it, so the
+    # buttons after it do not move when it does; it holds the focus, so it is not hidden.
+    assert out["first"] is True
+    assert {"skel", "skel--pill", "ttl__asking"} <= set(out["cls"].split())
+    assert out["hidden"] is None
 
 
 def test_on_a_phone_the_sheet_at_its_top_pulled_down_far_or_flicked_closes_from_where_it_was_let_go() -> (

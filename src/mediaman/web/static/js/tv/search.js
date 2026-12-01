@@ -445,7 +445,7 @@
     find(s, q, s.seq, q.length < FAR_MIN, true);
   }
 
-  /* Enter in the field: TMDB at once, the field let go, and the focus on what was found. */
+  /* Enter in the field: the whole search at once, TMDB too, and the field let go. */
   function submit(s) {
     var q = query(s);
     clearTimeout(s.rest);

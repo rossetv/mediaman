@@ -32,27 +32,20 @@
 
     init: function () {
 
-      function makeMsg(text, tone) {
-        var el = document.createElement('div');
-        el.className = tone === 'err' ? 'fld-sub is-err' : 'fld-sub';
-        el.textContent = text;
-        return el;
-      }
-
       var rows = MM.settings.rows;
       var subList = document.getElementById('subscriber-list');
 
       function showEmpty() {
         if (subList && !subList.querySelector('.sub-row')) {
-          subList.replaceChildren(makeMsg('No subscribers yet.'));
+          subList.replaceChildren(rows.note('No subscribers yet.'));
         }
       }
 
       function loadSubscribers() {
-        MM.api.get('/api/subscribers')
+        return MM.api.get('/api/subscribers')
           .then(function (data) { renderSubscribers(data.subscribers || []); })
           .catch(function () {
-            if (subList) { subList.replaceChildren(); subList.appendChild(makeMsg("Couldn't load subscribers.", 'err')); }
+            if (subList) subList.replaceChildren(rows.note('Couldn’t load subscribers.', 'err', loadSubscribers));
           });
       }
 
@@ -250,8 +243,7 @@
         baseNote.replaceChildren();
         var text = setupNeeds();
         if (!text) return;
-        var msg = makeMsg(text, 'err');
-        msg.style.marginTop = '8px';
+        var msg = rows.note(text, 'err');
         baseNote.appendChild(msg);
       }
       // The save bar calls this when a save has stored the settings the note was waiting on.
@@ -300,8 +292,7 @@
         if (!recipientNote) return;
         recipientNote.replaceChildren();
         if (!text) return;
-        var msg = makeMsg(text, 'err');
-        msg.style.marginTop = '8px';
+        var msg = rows.note(text, 'err');
         recipientNote.appendChild(msg);
       }
 
@@ -309,7 +300,7 @@
         var list = document.getElementById('newsletter-recipient-list');
         if (!list) return;
         var token = ++_recipientFetchToken;
-        MM.api.get('/api/subscribers')
+        return MM.api.get('/api/subscribers')
           .then(function (data) {
             // Bail if the user has closed the panel or re-opened it (new fetch).
             if (token !== _recipientFetchToken) return;
@@ -322,7 +313,7 @@
           .catch(function () {
             if (token !== _recipientFetchToken) return;
             if (recipientsPainted) noteRecipients('Couldn’t update this list, so it may be out of date.');
-            else list.replaceChildren(makeMsg("Couldn't load recipients.", 'err'));
+            else list.replaceChildren(rows.note('Couldn’t load recipients.', 'err', function () { return loadRecipients(true); }));
           });
       }
 
@@ -378,7 +369,7 @@
         noteRecipients('');
         if (!subs.length) {
           var hadFocus = list.contains(document.activeElement);
-          list.replaceChildren(makeMsg('No active subscribers.'));
+          list.replaceChildren(rows.note('No active subscribers.'));
           if (hadFocus) btnSendNL.focus({ preventScroll: true });
           return;
         }

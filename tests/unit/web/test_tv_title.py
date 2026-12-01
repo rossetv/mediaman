@@ -279,6 +279,21 @@ def test_a_page_moved_up_under_the_top_bar_is_veiled_there_and_its_head_dimmed()
             assert not re.search(r"\b(both|forwards)\b", rise), (head, media, rise)
 
 
+def test_the_kicker_is_gone_as_the_page_moves_up_before_it_reaches_the_top_bar() -> None:
+    kick = style(".tvt-page.is-deep .tvt-kick", "tv-title.css")
+    assert kick["opacity"] == "0" and kick["transition-duration"] == "0s"
+
+
+@pytest.mark.parametrize(("how", "bare"), [("bare", True), ("cast", False)])
+def test_a_title_with_nothing_under_its_buttons_sits_at_the_foot_of_the_screen(how, bare) -> None:
+    out = _title("bare", how)
+    assert ("is-bare" in out["page"].split()) is bare
+    assert out["focus"]["text"].startswith("Resume") and out["errors"] == []
+    if bare:
+        page = style(".tvt-page.is-bare", "tv-title.css")
+        assert page["top"] == "auto" and page["bottom"] == "0"
+
+
 TITLE_HARNESS = Path(__file__).parent / "js" / "tv_title_harness.js"
 
 
@@ -422,6 +437,45 @@ def test_a_season_answered_late_after_failing_keeps_the_focus_in_its_row(
     # Down goes on from the row, not back to the top of the screen.
     assert out["down"]["shown"] and "Ana Lund" in out["down"]["text"]
     assert out["errors"] == []
+
+
+def test_another_season_is_put_in_place_at_once_not_slid_in_from_where_the_last_one_was() -> None:
+    out = _title("seasonStill")
+    assert out["slid"] > 0 and out["switched"]
+    assert all(m["transition"] == "none" for m in out["switched"]), out["switched"]
+    # Its slide is back for the person's next move along the row.
+    assert out["transition"] == "" and out["errors"] == []
+
+
+@pytest.mark.parametrize(("how", "then"), [("back", "Play S1 E2"), ("still", "Try again")])
+def test_a_show_plex_does_not_answer_for_offers_try_again_focused_which_reads_it_again(
+    how: str, then: str
+) -> None:
+    out = _title("plexDown", how)
+    assert out["buttons"] == ["Try again"] and out["focus"] == {"text": "Try again", "shown": True}
+    assert "Plex is not answering" in out["note"]
+    assert out["asking"] == "Asking Plex again…" and out["asked"] == 2
+    assert out["held"] == {
+        "buttons": ["Trying…"],
+        "note": "Asking Plex again…",
+        "focus": {"text": "Trying…", "shown": True},
+    }
+    # Back with its seasons, the head moves from the screen's foot to the top, rising into place.
+    assert ("is-rise" in out["page"].split()) is (how == "back")
+    assert out["after"]["buttons"] == [then] and out["after"]["focus"] == {
+        "text": then,
+        "shown": True,
+    }
+    assert out["errors"] == []
+
+
+@pytest.mark.parametrize(
+    ("how", "said"), [("none", "did not answer"), ("started", ""), ("raced", "")]
+)
+def test_a_play_the_tv_never_starts_says_so_once_its_buttons_are_free_again(how, said) -> None:
+    out = _title("playUnstarted", how)
+    assert (said in out["said"]) if said else out["said"] == ""
+    assert out["plays"] == 2 and out["errors"] == []
 
 
 @pytest.mark.parametrize(

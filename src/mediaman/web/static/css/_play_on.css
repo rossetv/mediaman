@@ -1,5 +1,6 @@
 /* PLAY ON — the sheet that lists where a title can play: a menu by its button, below 700 px a
-   sheet at the bottom. watch/play-on.js builds and places it. */
+   sheet at the bottom; or, from a button at the top (the TV remote's), dropped down from under it.
+   watch/play-on.js builds and places it. */
 
 .play-on-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
 
@@ -153,6 +154,34 @@
     backdrop-filter: none;
   }
 }
+/* Dropped from its button: grown from under it, over a dim. Below 700 px across the screen. */
+.play-on--drop { transform-origin: var(--from-x, 50%) 0; }
+.play-on--drop[open] { animation: play-on-drop var(--dur-slow) var(--ease-out); }
+.play-on--drop:popover-open { animation: play-on-lift var(--dur-fast) var(--ease-out) forwards; }
+/* Under it the remote is blurred and dimmed deep at every width, as under the remote's own menus, so
+   that none of its words reads cut off at its edge. */
+.play-on--drop::backdrop {
+  background: rgb(0 0 0 / .6);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  animation: play-on-dim var(--dur) var(--ease-out);
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .play-on--drop::backdrop { background: rgb(0 0 0 / .8); }
+}
+@keyframes play-on-drop { from { opacity: 0; transform: translateY(-8px) scale(.96); } }
+@keyframes play-on-lift { to { opacity: 0; transform: translateY(-8px) scale(.96); } }
+@media (max-width: 699.98px) {
+  .play-on--drop {
+    left: max(8px, env(safe-area-inset-left));
+    right: max(8px, env(safe-area-inset-right));
+    width: auto;
+    padding: 6px;
+    border-bottom-width: 1px;
+    border-radius: 20px;
+  }
+  .play-on--drop::before { content: none; }
+}
 /* A phone held sideways: tighter, so that a question under a row fits without scrolling. */
 @media (min-width: 700px) and (max-height: 500px) {
   .play-on__row { min-height: 44px; padding-block: 2px; }
@@ -166,6 +195,7 @@
   .play-on__say.is-new,
   .play-on__text small.is-new { animation: none; }
   .play-on:popover-open { display: none; }
+  .play-on--drop[open] { animation: play-on-dim var(--dur-fast) var(--ease-out); }
   .play-on__ring { animation: loading-pulse 1.6s ease-in-out infinite !important; }
 }
 @media (forced-colors: active) {

@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from mediaman.services.activity.sampler import DOCKER_EARLY, RETRY_AFTER, Sampler
+from mediaman.services.activity.sampler import DOCKER_EARLY, RETRY_AFTER, SIZE_EVERY, Sampler
 from mediaman.services.activity.sources import (
     DockerProxy,
     DockerUnavailable,
@@ -85,7 +85,7 @@ def test_a_reading_has_the_host_from_plex_and_each_app_by_its_own_source(
     assert r.sources == {"plex": "ok", "nzbget": "ok", "docker": "ok"}
     # The host and Plex as Plex gives them: shares of the server, whatever mediaman runs on.
     assert (p["cpu"], p["mem_pct"], p["plex_mem_pct"]) == (79.5, 50.0, 10.0)
-    assert (r.cores, r.mem_total) == (None, None)
+    assert (r.cores, r.mem_total) == (10, 64 * GB)  # the server's size, from Docker
     apps = p["apps"]
     assert apps["plex"] == [17.5, None]  # from Plex itself, not its container
     assert apps["mediaman"][0] == pytest.approx(10.0)
@@ -323,16 +323,73 @@ def test_an_odd_reply_is_that_source_down_and_rested_not_an_error(
     assert sampler._resting_now(source, 1000.0 + RETRY_AFTER - 1)
 
 
-def test_with_the_servers_size_set_its_cores_scale_each_apps_share(conn, secret_key, stack, own):
-    # mediaman's machine (a VM) has 4 cores; the server it runs on has 8.
-    sampler = Sampler(read_own=own, cores=lambda: 4)
+def test_the_servers_cores_from_docker_scale_each_apps_share(conn, secret_key, stack, own):
+    # mediaman's machine (a VM) has 4 cores; the server Docker runs on has 8.
+    sampler = Sampler(read_own=own, cores=lambda: 4, budget=5.0)
+    stack.info = {"NCPU": 8, "MemTotal": 16 * GB}
+    configure(conn, secret_key, plex=False, nzbget=False)
+    sampler.read(conn, secret_key, now=1000.0)
+    own.cpu += 2.0  # two seconds in two seconds: all of one core of the VM's four
+    stack.cpu[SONARR_ID] += 3_000
+    stack.system += 100_000
+    r = sampler.read(conn, secret_key, now=1002.0)
+    assert r.point["apps"]["mediaman"][0] == pytest.approx(12.5)  # of the server's eight
+    assert r.point["apps"]["sonarr"][0] == pytest.approx(3.0)  # Docker's own share stands
+    assert (r.cores, r.mem_total) == (8, 16 * GB)
+
+
+def test_a_proxy_that_refuses_info_gives_the_size_from_the_containers_figures(
+    conn, secret_key, stack, sampler
+):
+    stack.info = None
+    configure(conn, secret_key, plex=False, nzbget=False)
+    r = sampler.read(conn, secret_key, now=1000.0)
+    assert r.sources["docker"] == "ok"
+    # Sonarr's 2 GB cap is its own, not the server's.
+    assert (r.cores, r.mem_total) == (10, 32 * GB)
+
+
+def test_a_containers_unlimited_memory_is_not_taken_for_the_servers(
+    conn, secret_key, stack, sampler
+):
+    stack.info = None
+    stack.limits = {}
+    stack.host_mem = 9223372036854771712  # what cgroup v1 says for no limit
+    configure(conn, secret_key, plex=False, nzbget=False)
+    r = sampler.read(conn, secret_key, now=1000.0)
+    assert (r.cores, r.mem_total) == (10, None)
+
+
+def test_info_is_asked_once_in_a_while_not_at_every_reading(conn, secret_key, stack, sampler):
+    stack.info = None
+    configure(conn, secret_key, plex=False, nzbget=False)
+    for at in (1000.0, 1002.0, 1004.0):
+        assert sampler.read(conn, secret_key, now=at).cores == 10
+    assert len([u for u in stack.calls if u.endswith("/info")]) == 1
+    stack.info = {"NCPU": 12, "MemTotal": 48 * GB}
+    assert sampler.read(conn, secret_key, now=1000.0 + SIZE_EVERY).cores == 12
+
+
+def test_the_size_holds_while_docker_misses_a_reading(conn, secret_key, stack, sampler):
+    configure(conn, secret_key, plex=False, nzbget=False)
+    sampler.read(conn, secret_key, now=1000.0)
+    stack.down.add("docker")
+    r = sampler.read(conn, secret_key, now=1002.0)
+    assert r.sources["docker"] == "down"
+    assert (r.cores, r.mem_total) == (10, 64 * GB)
+
+
+def test_without_docker_the_size_is_unknown_and_an_old_setting_is_not_read(
+    conn, secret_key, stack, own
+):
+    sampler = Sampler(read_own=own, cores=lambda: 4, budget=5.0)
     configure(conn, secret_key, docker=False)
     server(conn, secret_key, server_cores="8", server_memory_gb="16")
     sampler.read(conn, secret_key, now=1000.0)
-    own.cpu += 2.0  # two seconds in two seconds: all of one core of the VM's four
+    own.cpu += 2.0
     r = sampler.read(conn, secret_key, now=1002.0)
-    assert r.point["apps"]["mediaman"][0] == pytest.approx(12.5)  # of the server's eight
-    assert (r.cores, r.mem_total) == (8, 16 * GB)
+    assert (r.cores, r.mem_total) == (None, None)
+    assert r.point["apps"]["mediaman"][0] == pytest.approx(25.0)  # of its own four cores
 
 
 def test_a_container_is_an_apps_by_its_image_or_its_own_name_not_a_part_of_either():

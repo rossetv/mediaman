@@ -63,7 +63,7 @@ html.tv-wait .tva-bar { visibility: hidden; }
   width: 100%; min-height: 84px; padding: 0 26px; margin-top: 6px; border-radius: 24px; background: none; font-size: 30px; font-weight: 600; text-align: left; }
 .tvx .tvp-item--p { min-height: 96px; padding-left: 16px; }
 .tvp-item-n { margin-left: 22px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.tvx .tvp-item.is-f { background: #fff; color: #000; box-shadow: none; -webkit-transform: scale(1.02); transform: scale(1.02); }
+.tvx .tvp-item.is-f { background: #fff; color: #000; -webkit-transform: scale(1.02); transform: scale(1.02); }
 @supports (--a: 0) {
   .tvp-menu { background: var(--g-solid); border-color: var(--g-edge); border-top-color: var(--g-lit); }
   .tvp-menu-me { border-bottom-color: var(--g-edge); }
@@ -96,6 +96,7 @@ html.tv-wait .tva-bar { visibility: hidden; }
 .tvs-col:last-child { margin-right: 0; }
 .tvs-part { margin-bottom: 44px; }
 .tvs-h { margin: 0 0 18px; font-size: 26px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: rgba(255, 255, 255, .74); }
+.tvs-h-n { text-transform: none; }
 .tvs-row { display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-align: center; -webkit-align-items: center; align-items: center; margin-bottom: 16px; }
 .tvs-who-n { -webkit-box-flex: 1; -webkit-flex: 1; flex: 1; min-width: 0; margin: 0 28px; font-size: 40px; font-weight: 700; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .tva .tvs-btn { height: 76px; padding: 0 40px; margin-right: 20px; border-radius: 980px; background: rgba(255, 255, 255, .15); font-size: 30px; font-weight: 600; white-space: nowrap; }

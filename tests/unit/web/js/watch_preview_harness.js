@@ -654,6 +654,24 @@ const scenarios = {
     menu.remove();
     return { title, over, scrolled, top, escClosed, escTaken: esc.stopped, pinch, underMenu };
   },
+  /* Over a settled preview of a detail's own card, a scroll notch down opens that card as it does on a page;
+     one up, or one before the preview has settled, scrolls the detail. */
+  async inDetailWheel() {
+    const out = {};
+    for (const [name, wait, dy] of [['notch', 1100, 120], ['early', 600, 120], ['up', 1100, -120]]) {
+      const h = load({ reduced: true });
+      h.ttl.appendChild(build(h.doc, ['div', { class: 'watch-row__scroll' }, card('coll', 'Orbit', { ref: 'movie-2' })]));
+      h.doc.documentElement.classList.add('has-ttl');
+      h.ttl.scrollTop = 300;
+      let opened = 0;
+      h.link('coll').addEventListener('click', () => { opened++; });
+      await h.rest('coll', wait);
+      const kept = h.wheel(dy);
+      await h.pass(50);
+      out[name] = { kept, opened, top: h.ttl.scrollTop };
+    }
+    return out;
+  },
   async hidden() {
     const h = await trailer();
     const before = !!h.frame();

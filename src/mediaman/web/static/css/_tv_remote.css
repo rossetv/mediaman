@@ -24,8 +24,6 @@
   /* Where the card stands: on the line the bar stands on. */
   --rem-foot: max(16px, env(safe-area-inset-bottom));
   --rem-r: 24px;
-  /* What the card's glass is drawn as, under a chapter's cut in the seek bar. */
-  --rem-cut: rgb(var(--g-tint));
   /* A spring from rest that runs a little past and settles, with no second wobble (damping .76);
      where linear() is not known the push curve stands in. */
   --rem-spring: linear(0, .021, .074, .149, .236, .329, .423, .513, .597, .674, .742, .801, .851, .894, .928, .956, .978, .994, 1.007, 1.015, 1.021, 1.024, 1.025, 1.025, 1.024, 1.023, 1.02, 1.018, 1.016, 1.013, 1.011, 1.009, 1.007, 1.006, 1.004, 1.003, 1.002, 1.001, 1.001, 1, 1);
@@ -87,7 +85,7 @@ html.has-tv-remote { overflow: hidden; }
 /* A state as a dot: steady while it plays, breathing while it waits, red where it is lost. */
 .tv-dot { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--success); box-shadow: 0 0 0 3px rgb(48 209 88 / .18); }
 .tv-dot.is-paused { background: var(--g-t3); box-shadow: none; }
-.tv-dot.is-warn { background: #ffb340; box-shadow: 0 0 0 3px rgb(255 179 64 / .2); animation: tv-breathe 1.4s ease-in-out infinite; }
+.tv-dot.is-warn { background: var(--g-warning-text); box-shadow: 0 0 8px color-mix(in srgb, var(--g-warning-text) 60%, transparent); animation: tv-breathe 1.4s ease-in-out infinite; }
 .tv-dot.is-bad { background: var(--danger); box-shadow: 0 0 0 3px rgb(255 69 58 / .2); }
 @keyframes tv-breathe { 50% { opacity: .35; } }
 
@@ -164,18 +162,23 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem__sub { margin-top: 2px; font-size: 14px; color: var(--t2); }
 
 /* One line of what is going on: a chapter, or why it waits; it never changes the card's height. */
-.tv-rem__say { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 6px 4px 0; font-size: 13.5px; line-height: 1.35; color: var(--t2); text-align: center; text-wrap: balance; }
-.tv-rem__say b { margin-left: 4px; font-weight: 600; color: var(--t1); }
+.tv-rem__say { transition: opacity var(--dur-fast) var(--ease-out); display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 6px 4px 0; font-size: 13.5px; line-height: 1.35; color: var(--t2); text-align: center; text-wrap: balance; }
+.tv-rem__say b { font-weight: 600; color: var(--t1); }
+/* The bubble over the bar rises into the line: the line gives way while it shows. */
+.tv-rem:has(.player-bubble:not([hidden])) .tv-rem__say { opacity: 0; }
 .tv-rem__say.is-warn { color: var(--g-warning-text); }
 .tv-rem__say.is-bad { color: var(--danger-text); }
 .tv-rem__say-ico { display: none; flex: none; }
 .tv-rem__say-ico.is-spin { display: block; width: 14px; height: 14px; border: 2px solid rgb(255 255 255 / .25); border-top-color: currentColor; border-radius: 50%; animation: player-spin .9s linear infinite; }
 .tv-rem__say-ico.is-dot { display: block; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 0 3px rgb(255 69 58 / .2); }
-.tv-rem__act { flex: none; min-height: 32px; margin-left: 4px; padding: 0 12px; border-radius: var(--r-pill); background: var(--g-s4); color: var(--t1); font-size: 13px; font-weight: 600; transition: transform var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
+.tv-rem__act { position: relative; flex: none; min-height: 32px; margin-left: 4px; padding: 0 12px; border-radius: var(--r-pill); background: var(--g-s4); color: var(--t1); font-size: 13px; font-weight: 600; transition: transform var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
+.tv-rem__act::after { content: ""; position: absolute; inset: -6px -4px; }
 .tv-rem__act:hover { background: var(--g-s5); }
 .tv-rem__act:active { transform: scale(.96); }
 /* The line stays one line's height where a refusal is long: it takes a second only then. */
 .tv-rem__say > span:not([class]) { min-width: 0; }
+/* A chapter's name never takes a second line; the whole of it is still read out. */
+.tv-rem__say.is-one-line > [data-hint] { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 /* The seek bar: larger than the player's, as it is the main thing on a remote. */
 .tv-rem__seek { padding-top: 2px; }
@@ -183,11 +186,20 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem .player-seek-track { height: 7px; transition: height var(--dur-fast) var(--ease-out); }
 .tv-rem .player-seek-track::before, .tv-rem .player-seek-played { border-radius: 4px; }
 .tv-rem .player-seek:is(:hover, .is-dragging, :focus-visible) .player-seek-track { height: 11px; }
-.tv-rem .player-seek:is(:hover, .is-dragging, :focus-visible) :is(.player-seek-track::before, .player-seek-played, .player-band, .player-gap) { transform: none; }
+.tv-rem .player-seek:is(:hover, .is-dragging, :focus-visible) :is(.player-seek-track::before, .player-seek-played, .player-band) { transform: none; }
 .tv-rem .player-seek-thumb { width: 18px; height: 18px; margin: -9px 0 0 -9px; box-shadow: 0 0 6px rgb(0 0 0 / .45); }
 .tv-rem .player-seek.is-dragging .player-seek-thumb { transform: scale(1.35); }
-.tv-rem .player-band { border-color: var(--rem-cut); background-color: rgb(255 255 255 / .2); }
-.tv-rem .player-gap { width: 3px; margin-left: -1.5px; background: var(--rem-cut); }
+.tv-rem .player-band { border-width: 0; background-color: rgb(255 255 255 / .2); }
+/* Chapters are cut out of every layer of the bar (tv-remote.js sets the cuts), so the glass shows
+   through what has played and what has not alike; intro and credits are a lighter step only. */
+.tv-rem .player-seek-track::before,
+.tv-rem :is(.player-seek-played, .player-marks, .player-seek-hover) {
+  -webkit-mask: var(--cuts) 0 0 / var(--seek-w) 100% no-repeat;
+  mask: var(--cuts) 0 0 / var(--seek-w) 100% no-repeat;
+}
+.tv-rem .player-marks { position: absolute; inset: 0; }
+/* The bar lightens up to the pointer, under what has played, to where the bubble stands. */
+.tv-rem .player-seek-hover { top: 0; bottom: 0; left: 0; z-index: 0; width: 0; margin: 0; border-radius: 4px; background: color-mix(in srgb, var(--t1) 40%, transparent); }
 /* A seek the TV has not carried out yet: a ring round the thumb, not on Play. */
 .tv-rem .player-seek-thumb.is-pending::after { content: ""; position: absolute; inset: -7px; border: 2px solid var(--accent-hi); border-right-color: transparent; border-radius: 50%; animation: player-spin .8s linear infinite; }
 .tv-rem .player-bubble { bottom: 34px; animation: none; }
@@ -314,8 +326,6 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem :is(.player-pill.is-dead, .is-dead .player-pill):not(.player-pill--primary) { color: color-mix(in srgb, var(--t1) 40%, transparent); }
 .tv-rem .player-pill.is-dead:not(.player-pill--primary)::before,
 .tv-rem .is-dead .player-pill::before { opacity: .4; }
-.tv-po.is-leaving { animation: player-drop var(--dur-fast) var(--ease-out) forwards; pointer-events: none; }
-.tv-po-veil.is-leaving { animation: tv-fade-out var(--dur-fast) var(--ease-out) forwards; pointer-events: none; }
 /* On a laptop the chooser of tracks opens over the card, in the middle of the window. */
 @media (min-width: 700px) and (min-height: 520.02px) {
   .tv-rem .player-av { position: fixed; left: 0; right: 0; bottom: calc(var(--rem-foot) + 72px); margin-inline: auto; }
@@ -324,7 +334,6 @@ html.has-tv-remote { overflow: hidden; }
   .tv-rem .player-av-head > span { flex: 1; min-width: 0; }
   .tv-rem .player-av-close { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; color: var(--t2); background: var(--g-s3); font-size: 15px; }
   .tv-rem .player-av-close:hover { color: var(--t1); background: var(--g-s4); }
-  html.has-tv-rem .play-on { width: 360px; }
 }
 html.has-tv-rem .play-on { background: var(--tv-fill); }
 html.has-tv-rem .play-on__foot { display: flex; gap: 10px; align-items: flex-start; }
@@ -394,35 +403,123 @@ html.has-tv-rem .play-on__foot .ico { flex: none; width: 16px; height: 16px; mar
   .tv-rem__card { width: 100%; }
 }
 
-/* ── a menu of the remote; below 700px a sheet ── */
-.tv-po-veil { position: fixed; inset: 0; z-index: 6; }
-.tv-po { position: fixed; z-index: 7; width: 360px; background: var(--tv-fill); max-width: calc(100vw - 24px); max-height: min(620px, calc(100dvh - 110px)); overflow-y: auto; overscroll-behavior: contain; padding: 8px 10px 12px; border-radius: 16px; animation: tv-rise var(--dur) var(--ease-out); }
-.tv-po__head { display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 0 0 10px; font-size: 16px; font-weight: 600; }
+/* ── a menu of the remote: a card in the middle of the window over the dimmed remote; below 700px
+   a sheet from the bottom edge ── */
+/* Under it the remote is blurred and dimmed deep at every width, so that none of its words reads cut
+   off at the menu's edge; the veil, and so its blur, is there only while a menu is open. */
+.tv-po-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 6;
+  background: rgb(0 0 0 / .6);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  animation: tv-fade var(--dur) var(--ease-out);
+}
+.tv-po-veil.is-leaving { animation: tv-fade-out var(--dur-fast) var(--ease-out) forwards; pointer-events: none; }
+/* Where nothing can be blurred, the dim alone is deep enough that no word under it reads. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .tv-po-veil { background: rgb(0 0 0 / .8); }
+}
+.tv-po {
+  position: fixed;
+  z-index: 7;
+  inset: 0;
+  width: min(400px, calc(100vw - 32px));
+  height: fit-content;
+  max-height: min(640px, calc(100dvh - 48px));
+  margin: auto;
+  /* The title stays; what is under it scrolls (.player-menu-list), fading at an end that has more. */
+  display: flex;
+  flex-direction: column;
+  padding: 6px 8px 10px;
+  overflow: hidden;
+  border: 1px solid var(--g-edge);
+  border-top-color: var(--g-lit);
+  border-radius: 20px;
+  background: var(--tv-fill);
+  -webkit-backdrop-filter: var(--g-filter);
+  backdrop-filter: var(--g-filter);
+  box-shadow: var(--g-inset), var(--g-shadow);
+  animation: tv-po-in var(--dur) var(--ease-out);
+}
+.tv-po.is-leaving { animation: tv-po-out var(--dur-fast) var(--ease-out) forwards; pointer-events: none; }
+@keyframes tv-po-in { from { opacity: 0; transform: scale(.96); } }
+@keyframes tv-po-out { to { opacity: 0; transform: scale(.96); } }
+.tv-po > :not(.tv-po__body) { flex: none; }
+.tv-po__head { display: flex; align-items: center; gap: 4px; min-height: 48px; padding: 0 0 0 12px; font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
 .tv-po__head > span { flex: 1; min-width: 0; }
 .tv-po__head button { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; color: var(--t2); background: var(--g-s3); font-size: 15px; transition: color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
 .tv-po__head button:hover { color: var(--t1); background: var(--g-s4); }
 .tv-po__head button:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
-.tv-po__group { padding: 10px 10px 4px; font-size: 13px; font-weight: 600; color: var(--t2); }
+.tv-po__group { padding: 12px 12px 6px; font-size: 13px; font-weight: 600; color: var(--t2); overflow-wrap: anywhere; }
 .tv-po .player-menu-item { width: 100%; }
-/* A row of two lines: the choice, and under it what it means. */
-.tv-po .player-menu-item--stack { display: grid; grid-template-columns: minmax(0, 1fr) 24px; column-gap: 8px; align-items: center; align-content: center; row-gap: 1px; min-height: 52px; text-align: left; }
-/* A long detail wraps under its name: the tick keeps its place beside them. */
-.tv-po .player-menu-item--stack .player-menu-side { grid-column: 1; grid-row: 2; font-size: 12.5px; color: var(--t2); white-space: normal; overflow-wrap: anywhere; }
-.tv-po .player-menu-item--stack .player-menu-tick { grid-column: 2; grid-row: 1 / 3; }
-.tv-po .player-menu-item[aria-disabled="true"] { opacity: .5; pointer-events: none; }
+/* A row of two lines, as the player's quality menu: the choice with its tick beside it, and under
+   them what it means. What plays is tinted. */
+.tv-po .player-menu-item--stack {
+  display: grid;
+  grid-template: "main tick ." auto "side side side" auto / auto 16px minmax(0, 1fr);
+  column-gap: 6px;
+  row-gap: 2px;
+  align-items: center;
+  align-content: center;
+  min-height: 52px;
+  padding: 7px 12px;
+  font-size: 15px;
+  text-align: left;
+  white-space: normal;
+}
+.tv-po .player-menu-item--stack .player-menu-main { grid-area: main; font-weight: 500; }
+.tv-po .player-menu-item--stack .player-menu-side { grid-area: side; font-size: 13px; line-height: 1.35; color: var(--t2); white-space: normal; overflow-wrap: anywhere; }
+.tv-po .player-menu-item--stack .player-menu-tick { grid-area: tick; }
+/* A chapter on one line: its name with the tick right after it, its time at the far end. */
+.tv-po .player-menu-item--split {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) 16px minmax(0, 1fr) auto;
+  column-gap: 6px;
+  min-height: 52px;
+  font-size: 15px;
+}
+.tv-po .player-menu-item--split > * { grid-row: 1; }
+.tv-po .player-menu-item--split .player-menu-main { grid-column: 1; }
+.tv-po .player-menu-item--split .player-menu-tick { grid-column: 2; }
+.tv-po .player-menu-item--split .player-menu-side { grid-column: 4; }
+.tv-po .player-menu-tick { width: 14px; height: 14px; }
+.tv-po .player-menu-item[aria-checked="true"] { background: var(--rgba-accent-bg); }
+.tv-po .player-menu-item[aria-checked="true"]:hover { background: var(--rgba-accent-bg-hover); }
+.tv-po .player-menu-item[aria-checked="true"] .player-menu-main { color: var(--accent-text); }
+.tv-po .player-menu-item + .player-menu-item { margin-top: 2px; }
+/* A choice that cannot be made: its name greys, what it says stays to be read. */
+.tv-po .player-menu-item[aria-disabled="true"] { pointer-events: none; }
+.tv-po .player-menu-item[aria-disabled="true"] .player-menu-main { color: var(--t3); }
 .tv-po .player-menu-item[aria-checked="true"] .player-menu-tick { animation: tv-tick var(--dur-slow) var(--rem-spring); }
 @keyframes tv-tick { from { transform: scale(.2); } }
-.tv-po__note { display: flex; align-items: flex-start; gap: 10px; margin-top: 6px; padding: 10px 10px 4px; border-top: 1px solid var(--hair-strong); font-size: 13px; line-height: 1.45; color: var(--t2); }
+.tv-po__note { display: flex; align-items: flex-start; gap: 10px; margin: 8px 4px 0; padding: 12px 8px 4px; border-top: 1px solid var(--hair-strong); font-size: 13px; line-height: 1.45; color: var(--t2); }
 .tv-po__note[hidden] { display: none; }
 .tv-po__note .ico { flex: none; width: 16px; height: 16px; margin-top: 1px; }
-.tv-po__keys dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; padding: 6px 10px 8px; font-size: 13.5px; color: var(--t2); }
-.tv-po__keys dt { justify-self: end; }
-.tv-po__keys kbd { min-width: 28px; font-size: 12px; color: var(--t1); background: var(--g-s4); }
+/* The keys, apart: the keys in one column of one width, what each does beside it. */
+.tv-po__keys { margin: 8px 4px 0; border-top: 1px solid var(--hair-strong); }
+.tv-po__keys .tv-po__group { padding-inline: 8px; }
+.tv-po__keys dl { display: grid; grid-template-columns: 52px minmax(0, 1fr); align-items: center; gap: 8px 14px; padding: 2px 8px 4px; font-size: 14px; color: var(--t2); }
+.tv-po__keys kbd { display: block; min-width: 0; padding: 3px 0; border-radius: 6px; font-size: 12px; color: var(--t1); background: var(--g-s4); }
 @media (max-width: 699.98px) {
-  .tv-po-veil { background: var(--g-dim); animation: tv-fade var(--dur) var(--ease-out); }
-  .tv-po { left: 0; right: 0; bottom: 0; width: 100%; max-width: none; max-height: 86dvh; padding: 8px 12px max(24px, env(safe-area-inset-bottom)); border-bottom: 0; border-radius: 22px 22px 0 0; }
-  .tv-po::before { content: ""; display: block; width: 36px; height: 4px; margin: 2px auto 6px; border-radius: 9px; background: var(--hair-strong); }
+  .tv-po {
+    inset: auto 0 0;
+    width: 100%;
+    height: auto;
+    max-height: 86dvh;
+    margin: 0;
+    padding: 6px max(12px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    border-bottom: 0;
+    border-radius: 22px 22px 0 0;
+    animation: tv-po-up var(--dur-slow) var(--ease-out);
+  }
+  .tv-po.is-leaving { animation: tv-po-down var(--dur) var(--ease-out) forwards; }
+  .tv-po::before { content: ""; display: block; flex: none; width: 36px; height: 5px; margin: 2px auto 4px; border-radius: 3px; background: var(--hair-strong); }
+  .tv-po :is(.player-menu-item--stack, .player-menu-item--split) { min-height: 56px; }
 }
+@keyframes tv-po-up { from { transform: translateY(100%); } }
+@keyframes tv-po-down { to { transform: translateY(100%); } }
 
 /* ── the small bar ── */
 .tv-mini {

@@ -801,33 +801,23 @@ def attach_download_states(
 ) -> dict[object, dict[str, object]]:
     """Annotate each recommendation with its Arr download state, in place.
 
-    Walks every ``trending``/``personal`` item across *batches*; for an
-    item with a ``tmdb_id`` it computes ``compute_download_state``
-    against the relevant Arr cache and, when that yields a non-``None``
-    state, writes it onto ``item["download_state"]``.
+    For each ``trending``/``personal`` item with a ``tmdb_id``, writes the
+    ``compute_download_state`` result onto ``item["download_state"]`` when it is
+    not ``None``.
 
-    Self-healing of stale ``downloaded_at``: that column is stamped when the
-    user adds a recommendation to Radarr/Sonarr and was never cleared when
-    the media subsequently left Arr (deleted, abandoned). The card template
-    and modal fall back to showing "Queued" off ``downloaded_at`` whenever
-    no live ``download_state`` is present, so a long-gone item showed a
-    phantom "Queued" badge forever. Here, when the relevant Arr client is
-    configured *and* reports the item untracked, we clear the stale flag —
-    both in memory (so this render is correct) and in the DB (*conn*, so it
-    stays fixed). We only clear when the client is configured, so an
-    Arr-down / unconfigured render never wipes a freshly-optimistic flag.
+    ``downloaded_at`` is stamped when a recommendation is added to
+    Radarr/Sonarr and was never cleared when the media later left Arr; the
+    templates show "Queued" from it when no live state exists, giving a phantom
+    badge. So when the relevant client is configured *and* reports the item
+    untracked, the stale flag is cleared in memory and in the DB (*conn*). An
+    unconfigured or down client never clears it, so a fresh optimistic flag
+    survives.
 
-    The Radarr and Sonarr caches are built lazily — at most once each, and
-    only if a movie / TV item is actually present — via *arr*. The two
-    *empty* cache halves are built once up front rather than per iteration.
-
-    Resilience: a recommendations page must not hard-depend on the arr stack
-    being up. If building either cache raises an expected upstream failure —
-    ``SafeHTTPError`` (transport: unreachable/timeout/5xx) or ``ArrError`` and
-    its subclasses (domain) — that service degrades to an empty/unknown cache
-    and the page still renders, just without that service's download badges.
-    Each service fails independently (a down Sonarr does not hide Radarr state
-    and vice versa). Programming errors propagate untouched.
+    The caches are built lazily via *arr*, at most once each and only when a
+    movie / TV item is present. A page must not hard-depend on the arr stack:
+    if building a cache raises ``SafeHTTPError`` or ``ArrError``, that service
+    degrades to an empty cache and the page renders without its badges, each
+    service independently. Programming errors propagate.
 
     Returns a ``{item["id"]: item}`` map of every item seen, so the caller
     can serialise the full set without re-walking the batches.
