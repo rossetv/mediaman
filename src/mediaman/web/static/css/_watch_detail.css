@@ -918,6 +918,8 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .mk-season:not([aria-pressed="true"]) > .mk-season__on { display: none; }
 .mk-season__on,
 .mk-season__off { animation: fade-in 200ms var(--ease-out); }
+/* Its tip stands beside it on its own line: above, it would cover the end of the seasons' row. */
+.mk-season .mk-tip { right: calc(100% + 8px); bottom: auto; top: 50%; translate: 0 -50%; transform: translateX(4px); }
 .ttl__season-more { position: relative; font-size: 13px; font-weight: 500; color: var(--accent); white-space: nowrap; }
 .ttl__season-more::after { content: ""; position: absolute; inset: -12px; }
 .ttl__season-more:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; border-radius: var(--r-xs); }
