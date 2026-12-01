@@ -47,7 +47,6 @@
   var REST_MS = 400;               // the pointer rests this long on a row's arrow, or a screen's top or foot, before it scrolls
   var REPEAT_MS = 350;             // and scrolls on this often while it stays there
   var EDGE = 32;                   // stage pixels from the top or the foot where a resting pointer scrolls the screen
-  var ARROWS = 'mm-tv-arrows';     // the arrows were used after a pointer on this TV: no more tip
   var TIP_MS = 20000;
   var TIP_SEEN_MS = 3000;          // a click goes through the tip's first moments without putting it away: it may not have been read
   var TOAST_MS = 4000;
@@ -452,8 +451,8 @@
     // A key may move what lies under a resting pointer (Back on Home takes it to the first row).
     aim(null);
     if (MOVES[what]) {
-      if (pointing) arrowsUsed();
       pointer(false);
+      untip();
       root.classList.add('tv-still');
     }
     if (what === 'back') {
@@ -573,10 +572,10 @@
     if (/TV ?Bro/i.test(agent)) return lead + 'turn on direct navigation in TV Bro’s menu.';
     return 'Tip: switch your remote to arrow mode to move from poster to poster.';
   }
-  /* As a pointer is used, once a page, until it has stayed up or the arrows have been used. */
+  /* As a pointer or a wheel is used, once a page, until it has stayed up to be read: a TV that
+     sends either is in its pointer mode, whatever arrows were used before. */
   function tip() {
     if (tipSeen || tipNode) return;
-    try { if (localStorage.getItem(ARROWS)) return; } catch (e) { return; }
     tipNode = element('div', 'tvx-tip');
     tipNode.setAttribute('role', 'status');
     tipNode.appendChild(element('p', 'tvx-tip-t', tipWords()));
@@ -598,9 +597,6 @@
     gone.className = 'tvx-tip';
     setTimeout(function () { if (gone.parentNode) gone.parentNode.removeChild(gone); }, DUR_MS);
   }
-  function arrowsUsed() {
-    try { localStorage.setItem(ARROWS, '1'); } catch (e) { /* The tip comes at the next opening. */ }
-  }
   function onWheel(e) {
     if (!on) return;
     stirred();
@@ -612,6 +608,7 @@
     var at = Date.now();
     if ((!dx && !dy) || at - wheelAt < WHEEL_MS) return;
     wheelAt = at;
+    tip();
     if (Math.abs(dx) > Math.abs(dy)) TV.focus.press(dx > 0 ? 'right' : 'left');
     else TV.focus.press(dy > 0 ? 'down' : 'up');
   }
