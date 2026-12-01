@@ -2895,18 +2895,23 @@ Object.assign(scenarios, {
     out.push(by());
     return out;
   },
-  /* Chapters Plex named by their number on a bar 1000 px wide for 48 minutes, with an intro and the
-     credits: one at the start, two a few pixels apart, two just short of an intro's or the credits'
-     edge, and one near the end. */
+  /* Chapters Plex named by their number on a bar 400, 300 and 1000 px wide for 48 minutes, with an
+     intro and the credits: one at the start, two a few pixels apart, two just short of an intro's or
+     the credits' edge, and one near the end. */
   async chapterCuts() {
     const chapters = [0, 110, 300, 315, 1440, 2590, 2870].map((s, i) => ({ title: 'Chapter ' + (i + 1), start_s: s, end_s: s + 5 }));
     const markers = [{ kind: 'intro', start_s: 60, end_s: 120 }, { kind: 'credits', start_s: 2600, end_s: 2880, final: true }];
     const p = await page({ tvs: [aTv({ play: aPlay({ chapters, markers }) })] });
     await p.open();
-    const cuts = ((p.$('[data-marks]').parentNode.style['--cuts'] || '').match(/transparent [\d.]+px/g) || [])
-      .map((s) => Math.round(parseFloat(s.slice(12)) + 1));
+    const cutsAt = (width) => {
+      p.$('[data-seek]').getBoundingClientRect = () => ({ left: 0, right: width, width, top: 0, bottom: 44 });
+      p.win.listeners.resize();
+      return ((p.$('[data-marks]').parentNode.style['--cuts'] || '').match(/transparent [\d.]+px/g) || [])
+        .map((s) => Math.round(parseFloat(s.slice(12)) + 1));
+    };
     const out = {
-      cuts, line: p.line(), spoken: p.$('[data-seek]').getAttribute('aria-valuetext'),
+      phone: cutsAt(400), narrow: cutsAt(300), cuts: cutsAt(1000), line: p.line(),
+      oneLine: p.$('[data-say]').classList.contains('is-one-line'), spoken: p.$('[data-seek]').getAttribute('aria-valuetext'),
       button: p.$('[data-menu="chapters"]').getAttribute('aria-label'),
     };
     await p.on('[data-seek]', 'pointermove', { clientX: 600, pointerType: 'mouse' });

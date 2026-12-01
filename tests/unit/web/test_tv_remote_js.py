@@ -1271,7 +1271,13 @@ def test_chapters_are_cut_apart_on_the_bar_and_numbered_ones_say_where_they_stan
     # None at the start or within 8px of the end, one of two 5px apart, and the two near the intro's
     # end and the credits' start on those edges.
     assert out["cuts"] == [42, 104, 500, 903]
+    # On a phone's bar the one 10s before the intro's end is nearer it than the intro's start 50s
+    # back, and takes that end, however near the two edges come.
+    assert out["phone"] == [17, 42, 200, 361]
+    assert out["narrow"] == [13, 31, 150, 271]
     assert out["line"] == "Chapter 4 of 7"
+    # However long its name, the chapter keeps to one line over the bar.
+    assert out["oneLine"] is True
     assert out["spoken"].endswith(", Chapter 4 of 7")
     assert out["button"] == "Chapters: Chapter 4 of 7"
     assert out["bubble"] == "Chapter 5 of 7"
