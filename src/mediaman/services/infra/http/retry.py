@@ -320,17 +320,9 @@ def dispatch_loop(
 ) -> requests.Response:
     """Issue an HTTP request with transient-failure retry and backoff.
 
-    Issues a single HTTP request and retries on transient failures: transport errors
-    (timeout, connection reset, SSL errors), and HTTP status codes 429, 502, 503, 504.
-    Retry policy: up to ``attempts`` total attempts, with backoff between attempts
-    determined by *jitter_strategy*.  Honours ``Retry-After`` on 429/503 responses
-    (delta-seconds and HTTP-date forms, capped to 60 seconds).
-
-    The loop body reads as three named steps — transport-error handling
-    (``_handle_transport_error``), retryable-status handling
-    (``_handle_retryable_status``), and the final non-2xx raise / success
-    return (``_finalise_response``) — with the cross-iteration carry-over
-    state held in a single ``_LoopState``.
+    Retries transport errors and 429/502/503/504, up to ``attempts`` total, with
+    backoff set by *jitter_strategy*. ``Retry-After`` on 429/503 is honoured
+    (seconds or HTTP-date, capped at 60 seconds).
 
     Args:
         dispatch_fn: Zero-arg callable that issues a single HTTP request and
@@ -364,12 +356,8 @@ def dispatch_loop(
     Raises:
         Exception: Produced by *make_error* on non-2xx final status or transport error.
     """
-    # Fail closed on a degenerate attempt budget. ``attempts`` is always
-    # ``>= 1`` from ``_core`` (``1 + ...``), but ``dispatch_loop`` is an
-    # engine taking ``attempts`` as a free parameter — a caller-supplied 0
-    # would otherwise skip the loop and fall through to a raise of a ``None``
-    # exception. Raise a typed ``SafeHTTPError`` via ``make_error`` rather
-    # than an ``assert`` (stripped under ``python -O``).
+    # A caller-supplied 0 would skip the loop and raise a None exception; raise a
+    # typed error (not an assert, which -O strips).
     if attempts < 1:
         raise make_error(
             status_code=0,
