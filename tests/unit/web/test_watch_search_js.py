@@ -1087,15 +1087,25 @@ def test_the_bar_s_elements_stand_in_the_order_they_are_read_at_every_width() ->
 
 
 def test_the_open_field_on_a_desktop_leaves_the_meter_showing() -> None:
-    # It stops short of the island, so nothing there gives way to it; only the phone's, which
-    # takes the whole line, fades the island.
+    # It stops short of the island, so nothing there gives way to it; only below the desktop
+    # breakpoint, where the open field takes the whole line, is the island faded.
     for where, selectors, decls in css_rules("_watch_search.css"):
-        if (
-            "opacity" in decls
-            and decls["opacity"] == "0"
-            and any("space-meter" in s for s in selectors)
-        ):
-            assert any("max-width" in w for w in where), (where, selectors)
+        if decls.get("opacity") == "0" and any("space-meter" in s for s in selectors):
+            bounds = [re.fullmatch(r"\(max-width: ([\d.]+)px\)", w) for w in where]
+            assert bounds and all(bounds), (where, selectors)
+            assert all(float(m.group(1)) < 1100 for m in bounds if m), (where, selectors)
+
+
+def test_what_the_phones_open_field_fades_it_fades_by_opacity_and_not_by_visibility() -> None:
+    sheet = Path(__file__).resolve().parents[3] / "src/mediaman/web/static/css/_watch_search.css"
+    rules = re.findall(
+        r"([^{}]*(?:space-meter|nav-end|brand)[^{}]*) \{([^}]*)\}", sheet.read_text()
+    )
+    hidden = [body for _, body in rules if "opacity: 0" in body]
+    assert hidden and not [body for body in hidden if "visibility" in body]
+    # Faded, never hidden, and a pointer passes through the whole of each to the field.
+    letting = {sel.strip() for sel, body in rules if "pointer-events: none" in body}
+    assert ".wbar:has(> .watch-search.is-focus) > :is(.brand, .nav-end)" in letting
 
 
 def test_the_field_is_measured_again_when_the_bars_padding_moves_the_islands() -> None:
