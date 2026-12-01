@@ -1542,6 +1542,22 @@ const scenarios = {
     return out;
   },
 
+  /* K typed into the search of languages is a letter of it: nothing plays or pauses. */
+  async languages_search_k(p) {
+    await languagesOpen(p);
+    click(box(p).querySelectorAll('.lp-more')[1]);
+    await settle();
+    const input = box(p).querySelector('.lp-input');
+    doc.activeElement = input;
+    p.video.paused = false;
+    const out = { before: box(p).getAttribute('aria-label') };
+    out.taken = [keyIn(p, input, 'k'), keyIn(p, input, 'K', true)];
+    await settle();
+    out.paused = p.video.paused;
+    out.view = box(p).getAttribute('aria-label');
+    return out;
+  },
+
   /* Searches refused for too many: each view says the server's words. */
   async languages_busy(p) {
     const out = {};
