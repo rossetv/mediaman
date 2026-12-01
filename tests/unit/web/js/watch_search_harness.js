@@ -1092,7 +1092,7 @@ const scenarios = {
 
   // The library's answer replaces its skeleton under the TMDB heading, which then stands higher and
   // glides there, on a search typed or one the address opened whose library was too late to wait for.
-  async firstLandsStill() {
+  async libraryLandingGlidesHeading() {
     const slid = (opened) => async () => {
       const p = await ready(ADMIN, opened ? 'mara' : '', null, undefined, { width: 390 });
       if (!opened) await p.search('mara');

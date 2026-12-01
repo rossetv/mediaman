@@ -461,6 +461,38 @@ class TestNotices:
         body = get("/api/dashboard/stats")
         assert (body["arr_unreachable"], body["arr_unplaced"]) == (["Radarr"], False)
 
+    def test_the_unplaced_hold_has_its_own_row_and_an_old_sentinel_in_the_unreachable_row_is_ignored(
+        self, get, conn, disks
+    ):
+        insert_settings(conn, arr_unreachable='["Radarr", "Sonarr series"]')
+        body = get("/api/dashboard/stats")
+        assert (body["arr_unreachable"], body["arr_unplaced"]) == (["Radarr"], False)
+
+        write_unreachable(conn, ["Radarr"], unplaced=True)
+        conn.commit()
+        assert (
+            conn.execute("SELECT value FROM settings WHERE key = 'arr_unreachable'").fetchone()[0]
+            == '["Radarr"]'
+        )
+        assert get("/api/dashboard/stats")["arr_unplaced"] is True
+
+    def test_a_title_past_its_date_held_by_an_unplaced_series_says_so_for_tv_only(
+        self, get, conn, monkeypatch
+    ):
+        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", "/media")
+        insert_settings(conn, plex_libraries='["1"]')
+        _schedule(conn, "20", days=-2, media_type="movie")
+        _schedule(conn, "21", days=-2, media_type="tv_season", season_number=1)
+        write_unreachable(conn, [], unplaced=True)
+        conn.commit()
+
+        items = {
+            i["media_item_id"]: i["countdown"] for i in get("/api/dashboard/scheduled")["items"]
+        }
+
+        assert items["21"] == "Due, but TV deletions are paused"
+        assert "Sonarr" not in items["20"]
+
     @pytest.mark.parametrize("state", ["not json", '{"Radarr": 1}', '["Plex", 3]'])
     def test_a_malformed_record_of_unreachable_services_names_none(self, get, conn, disks, state):
         insert_settings(conn, arr_unreachable=state)

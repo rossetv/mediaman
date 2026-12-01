@@ -330,13 +330,13 @@
   /* The marks of a missing folder, of paused and of off deletions, and their words. */
   function marks(b) {
     var said = '';
-    if (stats.unavailable_roots.length || stats.arr_unreachable.length) {
+    if (stats.unavailable_roots.length || stats.arr_unreachable.length || stats.arr_unplaced) {
       b.append(MM.dom.icon('i-triangle-exclamation', 'space-meter__warn'));
     }
     if (stats.unavailable_roots.length) {
       said += stats.unavailable_roots.length === 1 ? ', a folder is missing' : ', ' + stats.unavailable_roots.length + ' folders are missing';
     }
-    if (stats.arr_unreachable.length) said += ', deletions are paused';
+    if (stats.arr_unreachable.length || stats.arr_unplaced) said += ', deletions are paused';
     if (stats.deletions_off) {
       b.append(MM.dom.icon('i-circle-info', 'space-meter__info'));
       said += ', deletions are off';
@@ -1543,7 +1543,7 @@
     }
     var list = pane.querySelector('.space-list');
     if (!list || !scheduled.length) {
-      var key = JSON.stringify([scheduled.length, stats.unavailable_roots, stats.arr_unreachable, stats.deletions_off, stats.dry_run, stats.plex_configured]);
+      var key = JSON.stringify([scheduled.length, stats.unavailable_roots, stats.arr_unreachable, stats.arr_unplaced, stats.deletions_off, stats.dry_run, stats.plex_configured]);
       if (!scheduled.length && key === scheduledHead) return;
       scheduledHead = key;
       redraw(pane, drawScheduled, function () { return pane.querySelector('.space-empty'); });

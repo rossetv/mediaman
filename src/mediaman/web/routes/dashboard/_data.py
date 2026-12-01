@@ -27,7 +27,7 @@ from mediaman.core.format import (
     title_from_audit_detail,
 )
 from mediaman.core.time import now_utc, parse_iso_utc
-from mediaman.scanner.arr_dates import read_held, read_unreachable
+from mediaman.scanner.arr_dates import read_held, read_unplaced, read_unreachable
 from mediaman.scanner.repository import read_delete_allowed_roots_setting, read_setting
 from mediaman.scanner.runner import read_disk_threshold
 from mediaman.services.infra import (
@@ -83,6 +83,7 @@ def _due_label(
     dry_run: bool,
     unreachable: str | None,
     held_by: str | None,
+    unplaced: bool,
     waiting_folder: str | None,
     leaving: bool,
 ) -> str:
@@ -97,6 +98,8 @@ def _due_label(
         return "Held: Radarr has no file date"
     if held_by == "Sonarr":
         return "Held: Sonarr didn’t list its files"
+    if unplaced:
+        return "Due, but TV deletions are paused"
     if waiting_folder:
         return "Due, but a folder was missing"
     return ("Leaving any day" if leaving else "Due") + ", the next scan will try"
@@ -128,6 +131,7 @@ def _fetch_scheduled(conn: sqlite3.Connection) -> list[dict[str, object]]:
     dry_run = read_setting(conn, "dry_run") == "true"
     unreachable = read_unreachable(conn)
     held = read_held(conn)
+    unplaced = read_unplaced(conn)
 
     items = []
     for row in rows:
@@ -161,6 +165,7 @@ def _fetch_scheduled(conn: sqlite3.Connection) -> list[dict[str, object]]:
                         dry_run,
                         service if service in unreachable else None,
                         service if row.media_item_id in held[service] else None,
+                        unplaced and not is_movie,
                         waiting.get(row.sa_id),
                         state == "leaving",
                     )
