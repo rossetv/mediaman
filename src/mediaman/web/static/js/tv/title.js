@@ -140,8 +140,10 @@
     return [cards.length > 1 ? (cards[1].offsetLeft || 0) - (cards[0].offsetLeft || 0) : width, width];
   }
 
-  /* After the cards are in: pictures near `at` load, and coming into the row lands on it. */
+  /* After the cards are in: pictures near `at` load, and coming into the row lands on it, at once. */
   function ready(track, at) {
+    var look = track.style;
+    look.webkitTransition = look.transition = 'none';
     track.mmPager.shift(0);
     move(track, 'translateX(0px)');
     if (at > 0 && track.children[at]) {
@@ -150,6 +152,8 @@
     } else {
       track.mmLast = -1;
     }
+    void track.offsetWidth;
+    look.webkitTransition = look.transition = '';
     wake(track, at);
   }
 
@@ -381,6 +385,8 @@
       var go = s.go;
       button(row, go.label, go.left, function () { play(s, go.key, null); }, 'is-pri');
       if (go.resume) button(row, 'Start over', '', function () { play(s, go.key, 0); });
+    } else if (d.in_library && d.plex_error) {
+      button(row, 'Try again', '', function () { s.note.textContent = 'Asking Plex again…'; load(s, false); }, 'is-pri');
     }
     var picks = pickable(s);
     var flight = !d.in_library && d.download && d.download.state;
@@ -470,12 +476,19 @@
     not_found: 'This is not in the library any more.',
   };
 
+  var starts = 0;
+  if (window.MMTV && window.MMTV.onPlayStart) window.MMTV.onPlayStart(function () { starts += 1; });
+
   function play(s, key, from, sure) {
     if (s.playing) return;
     s.playing = true;
     TV.api.post('play', { rating_key: key, position_s: from, confirm: Boolean(sure) }, function (status, got) {
       if (status === 200) {
-        setTimeout(function () { s.playing = false; }, BUSY_MS);
+        var was = starts;
+        setTimeout(TV.safe(function () {
+          s.playing = false;
+          if (starts === was && !s.gone && window.MMTV.mode() === 'idle') TV.toast(PLAY_TROUBLE.tv_off);
+        }), BUSY_MS);
         return;
       }
       s.playing = false;
@@ -730,18 +743,15 @@
       ask.classList[chosen.length ? 'remove' : 'add']('is-off');
       ask.setAttribute('aria-disabled', chosen.length ? 'false' : 'true');
     };
-    var toggle = function (chip, number) {
-      return function () {
-        var at = -1;
-        for (var i = 0; i < chosen.length; i++) if (chosen[i] === number) at = i;
-        if (at >= 0) chosen.splice(at, 1); else chosen.push(number);
-        chip.classList[at >= 0 ? 'remove' : 'add']('is-on');
-        count();
-      };
+    // Pressed, a chip is `this`.
+    var toggle = function () {
+      var at = chosen.indexOf(this.mmNumber);
+      if (at >= 0) chosen.splice(at, 1); else chosen.push(this.mmNumber);
+      this.classList[at >= 0 ? 'remove' : 'add']('is-on');
+      count();
     };
     for (var i = 0; i < list.length; i++) {
-      var chip = button(chips, seasonName(list[i]), '', null, 'tvt-chip is-on');
-      chip.onclick = TV.safe(toggle(chip, list[i].number));
+      button(chips, seasonName(list[i]), '', toggle, 'tvt-chip is-on').mmNumber = list[i].number;
       chosen.push(list[i].number);
     }
     ask = button(buttons, '', '', function () {
