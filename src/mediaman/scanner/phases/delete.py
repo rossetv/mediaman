@@ -199,8 +199,9 @@ def remove_orphans(
     proceeds. That lets a genuinely shrunk library reconcile instead of sticking
     forever. Pruning removes only mediaman's tracking rows, never media files,
     and a later healthy scan re-populates whatever Plex still has, so a wrong
-    prune leaves nothing unprotected. A kept item's files are held from the
-    deletion pass while its keep stands.
+    prune leaves nothing unprotected: keeps, last watches and watch progress are
+    set aside first and restored when Plex still has the item. A kept item's
+    files are held from the deletion pass while its keep stands.
 
     Stays, not removed:
 
@@ -211,10 +212,10 @@ def remove_orphans(
     * where *confirmed*, an item kept or watched lately whose file another
       title has too and takes no keep or watch for, while it is there.
 
-    Which items are listed is noted whether or not any is removed, from a list
-    trusted enough to remove from. So is which listed item, with a copy in
-    another library, has none of its files on the disk: the caller's transaction
-    is committed first.
+    Which items are listed, and which listed item with a copy in another library
+    has none of its files on the disk, is noted for every scanned library whether
+    or not any item is removed; only a list trusted enough to remove from also
+    marks the unlisted items. The caller's transaction is committed first.
 
     Args:
         conn: Open SQLite connection.
