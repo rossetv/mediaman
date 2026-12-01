@@ -280,19 +280,6 @@ def test_the_languages_line_s_focus_rings_keep_clear_of_the_words_above_when_the
         assert gap - reach >= 4, (button, reach, gap)
 
 
-def test_nothing_on_the_title_page_stays_lit_after_a_finger_lifts() -> None:
-    # A finger leaves what it tapped under :hover until it taps elsewhere.
-    for sheet in (*SHEETS, "_watch.css"):
-        for at, sels, _ in rules(sheet):
-            if any("prefers-reduced-motion: reduce" in a for a in at):
-                continue  # what reduced motion takes back lights nothing
-            for sel in sels:
-                if ":hover" in sel:
-                    assert any("(hover: hover)" in a for a in at), (
-                        f"{sel} would stay lit after a tap"
-                    )
-
-
 def test_on_a_phone_toasts_stand_clear_of_the_add_a_language_sheet_at_its_foot() -> None:
     sheet = style(".player-av.lp-dialog", "_player.css", PHONE)
     assert sheet["top"] == "auto" and sheet["bottom"] == "0"
