@@ -174,6 +174,7 @@ def test_fetches_past_the_slots_are_refused_and_slots_are_given_back(alice, plex
     plex.error = None
     assert _get(alice, 2).status_code == 200
 
+    monkeypatch.setattr(preview_api, "_SLOT_WAIT_S", 0.01)
     slots.acquire()
     assert _get(alice, 3).status_code == 429
     slots.release()
@@ -184,8 +185,19 @@ def test_a_busy_moment_does_not_use_up_the_persons_limit(alice, monkeypatch):
     slots = threading.BoundedSemaphore(1)
     monkeypatch.setattr(preview_api, "_FETCH_SLOTS", slots)
     monkeypatch.setattr(preview_api, "_LIMITER", RateLimiter(1, 60, key="actor"))
+    monkeypatch.setattr(preview_api, "_SLOT_WAIT_S", 0.01)
     slots.acquire()
     assert _get(alice, 1).status_code == 429
     slots.release()
+
+    assert _get(alice, 1).status_code == 200
+
+
+def test_a_busy_slot_is_waited_for_and_a_frame_is_served_when_it_frees(alice, monkeypatch):
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(preview_api, "_FETCH_SLOTS", slots)
+    monkeypatch.setattr(preview_api, "_SLOT_WAIT_S", 5.0)
+    slots.acquire()
+    threading.Timer(0.05, slots.release).start()
 
     assert _get(alice, 1).status_code == 200
