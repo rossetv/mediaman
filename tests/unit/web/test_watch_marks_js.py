@@ -193,6 +193,10 @@ def test_a_title_pages_mark_and_what_it_covers_fill_on_press_and_go_back_when_it
     assert out["showIn"] == ["true"] * 5
 
 
+def test_a_press_leaves_no_stagger_delay_on_the_marks_it_filled() -> None:
+    assert _run("pressLeavesNoDelay") == [""] * 4
+
+
 def test_the_rows_and_season_pills_a_pressed_mark_covers_change_with_it_and_go_back_when_it_fails() -> (
     None
 ):

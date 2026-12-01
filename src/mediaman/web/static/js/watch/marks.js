@@ -786,6 +786,8 @@
     });
     rows();
     core.pillsOf(button).forEach(function (p) { core.pillWatched(p, watched); });
+    // A delay left on a mark kept by the next draw would hold back a later change of it.
+    setTimeout(function () { all.forEach(function (b) { b.style.removeProperty('--delay'); }); }, FILL_STEPS * FILL_STEP_MS + 400);
     return function () {
       all.forEach(function (b, i) {
         b.style.removeProperty('--delay');

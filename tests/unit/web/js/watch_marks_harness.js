@@ -1400,6 +1400,17 @@ const scenarios = {
     return { seasonPressed, seasonFailed, showPressed, showIn: looks() };
   },
 
+  // The stagger a press sets on what it covers does not outlast the fill.
+  async pressLeavesNoDelay() {
+    const mk = (cls, mark) => ['button', { class: 'mk ' + cls, 'data-mark-toggle': mark, 'data-mark-name': mark, 'data-mark-ref': 'show-3', 'aria-pressed': 'false' }];
+    const p = load(['div', { id: 'watch-page' }, ['div', { id: 'ttl', class: 'ttl' }, mk('mk-title', 'show/3'),
+      ['div', { class: 'ttl__season' }, mk('mk-season', 'season/31'), mk('mk-ep', 'episode/311'), mk('mk-ep', 'episode/312')]]],
+    { api: { 'POST /api/watch/watched/show/3': Promise.resolve({ ok: true, changed: 1, watched: true }) } });
+    click(p.doc, p.doc.querySelector('[data-mark-toggle="show/3"]'));
+    await settle();
+    return p.doc.querySelectorAll('.mk').map((b) => b.style['--delay'] || '');
+  },
+
   // What stands beside a pressed mark changes with it: its episodes' rows step back and its seasons'
   // pills take a check, and each goes back as it was if the change fails.
   async pressFillsBeside() {
