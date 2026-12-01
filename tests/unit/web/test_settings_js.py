@@ -357,6 +357,28 @@ def test_role_change_updates_the_row_in_place_and_keeps_focus() -> None:
     }
 
 
+def test_enter_twice_on_the_pill_just_after_a_role_change_sends_nothing_more() -> None:
+    out = _run("roleTwice")
+    # the menu opens on the role just chosen, so the second Enter picks it again: nothing to send
+    assert out == {"sent": ["admin"], "focusedOn": "admin", "text": "Admin", "focused": True}
+
+
+def test_the_role_and_actions_menus_answer_the_keys_people_use() -> None:
+    out = _run("menuKeys")
+    keys = ["open", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp", "ArrowUp", "Home", "End"]
+    # the role menu opens on the role the user has; past either end the arrows wrap round
+    role = ["viewer", "admin", "viewer", "admin", "viewer", "admin", "viewer", "admin"]
+    more = ["email", "reset", "delete", "email", "delete", "reset", "email", "delete"]
+    for menu, at in (("role", role), ("more", more)):
+        got = out[menu]
+        assert got["steps"] == [list(s) for s in zip(keys, at, strict=True)], menu
+        # Escape is the menu's, so the sheet round Settings stays; the focus goes back to the button
+        assert got["escape"] == {"taken": True, "open": "false", "onButton": True}, menu
+        # Tab shuts the menu and goes on from the button, as the browser moves it
+        assert got["tab"] == {"taken": False, "open": "false", "onButton": True}, menu
+        assert got["fromUp"] == at[-1], menu
+
+
 def test_a_role_change_refused_or_cancelled_goes_back_to_the_role_the_user_has() -> None:
     out = _run("roleRefused")
     chosen = {"text": "Admin", "admin": True}
