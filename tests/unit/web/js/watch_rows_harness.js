@@ -242,6 +242,14 @@ const scenarios = {
     return { along, left, ends, down, taken: [upTaken, downTaken, tabTaken] };
   },
 
+  // A button a touch screen does not draw (a card's, beside its thumb) is passed over by the keys.
+  downPastUndrawn() {
+    const r = row(2, { keep: true });
+    r.enter();
+    r.scroller.querySelector('.watch-more').getClientRects = () => [];
+    return r.keys('ArrowDown', 'ArrowUp');
+  },
+
   comeAndGo() {
     const r = row(4);
     r.enter();

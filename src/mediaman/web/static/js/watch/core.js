@@ -405,7 +405,8 @@
     eyeFor(addTool(card, item.title, 'eye', markLabel(mark), 'i-eye'), mark, !!item.watched);
   }
 
-  /* One of a card's buttons under its poster. They are one Tab stop, which the arrow keys move. */
+  /* One of a card's buttons under its poster, put before those it has: the first given, the thumb
+     where there is one, stands at the end. They are one Tab stop, that one, which the arrow keys move. */
   function addTool(card, title, kind, label, iconName) {
     var tools = card.querySelector('.card-tools');
     if (!tools) {
@@ -419,7 +420,8 @@
     b.setAttribute('aria-label', label);
     if (tools.children.length) b.setAttribute('tabindex', '-1');
     if (iconName) b.appendChild(window.MM.dom.icon(iconName));
-    tools.appendChild(b);
+    if (kind === 'thumb') tools.classList.add('has-thumb');
+    tools.insertBefore(b, tools.firstChild);
     card.classList.add('has-tools');
     card.classList.toggle('has-three-tools', tools.children.length > 2);
     return b;

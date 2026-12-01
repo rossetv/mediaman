@@ -771,7 +771,7 @@ def test_escape_closes_the_menu_over_a_panel_before_the_panel() -> None:
     assert _run("panelMenu") == [True, False]
 
 
-def test_a_card_s_one_tab_stop_is_its_first_button_there_is() -> None:
+def test_a_card_s_one_tab_stop_is_its_last_button_there_is() -> None:
     assert _run("toolStop") == [["thumb", ""], ["eye", ""], ["more", ""]]
 
 
@@ -897,7 +897,7 @@ def test_a_rating_that_fails_puts_every_card_back_and_is_said() -> None:
 
 
 def test_a_title_that_cannot_be_rated_has_its_eye_alone() -> None:
-    assert _run("cannotRate") == [[["eye"], ["thumb", "eye"]], [["eye"], ["eye"]]]
+    assert _run("cannotRate") == [[["eye"], ["eye", "thumb"]], [["eye"], ["eye"]]]
 
 
 def test_undo_over_details_lands_on_the_thumb_of_that_title_alone_and_else_on_the_heading() -> None:
