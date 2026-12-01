@@ -476,6 +476,29 @@ class TestDiscoverShelves:
             catalog.discover_shelves(client)
 
 
+class TestSimilar:
+    def test_only_what_a_card_shows_is_cached_and_a_list_of_whole_items_is_not_read(self, cache):
+        big = {"id": 7, "title": "T", "overview": "x" * 500, "genre_ids": [1], "popularity": 3.0}
+
+        def get(path, params):
+            return {"results": [big]}
+
+        found = catalog.similar(SimpleNamespace(token="t", _get=get), "movie", 7)
+
+        assert found == [{"media_type": "movie", "id": 7, "title": "T"}]
+        assert "overview" not in str(cache.store)
+
+    def test_an_adult_title_is_kept_out_of_what_is_shown(self, cache):
+        items = [{"id": 1, "adult": True, "title": "A"}, {"id": 2, "title": "B"}]
+
+        def get(path, params):
+            return {"results": items}
+
+        found = catalog.similar(SimpleNamespace(token="t", _get=get), "tv", 7)
+
+        assert [r["id"] for r in found] == [2]
+
+
 class TestSearch:
     def test_a_tmdb_failure_is_not_taken_for_no_results(self, cache):
         def fail(path, params):
@@ -484,6 +507,26 @@ class TestSearch:
         with pytest.raises(catalog.TmdbUnavailable):
             catalog.search(SimpleNamespace(token="t", _get=fail), "glass")
         assert cache.store == {}
+
+    def test_a_person_keeps_what_the_people_list_reads_and_no_more(self, cache):
+        person = {
+            "id": 9,
+            "media_type": "person",
+            "name": "Ann",
+            "known_for_department": "Acting",
+            "profile_path": "/p.jpg",
+            "popularity": 5,
+            "known_for": [{"title": "T", "overview": "x" * 300, "adult": False}],
+        }
+
+        def get(path, params):
+            return {"results": [person]}
+
+        [found] = catalog.search(SimpleNamespace(token="t", _get=get), "ann")
+
+        assert found["known_for"] == [{"title": "T", "adult": False}]
+        assert "popularity" not in found
+        assert catalog.people([found])[0]["known_for"] == ["T"]
 
     def test_the_same_query_in_another_case_is_served_from_the_cache(self, cache):
         calls = []
@@ -699,6 +742,21 @@ class TestShapes:
         assert card["in_library"] is True
         assert card["href"] == "/watch/show/500"
         assert card["download_pct"] is None
+
+    def test_an_item_without_a_poster_takes_the_one_the_title_s_page_holds(self, cache):
+        cache.store[_discover._details_key("tv", 5)] = {"poster_path": "/full.jpg"}
+        item = {"id": 5, "media_type": "tv", "name": "Show", "poster_path": None}
+
+        card = catalog.tmdb_card(item, catalog.LibraryIndex(), _view())
+
+        assert card["poster_url"] == "/api/watch/img/tmdb/w342/full.jpg"
+
+    def test_an_item_without_a_poster_and_no_page_held_has_none(self, cache):
+        item = {"id": 5, "media_type": "tv", "name": "Show"}
+
+        card = catalog.tmdb_card(item, catalog.LibraryIndex(), _view())
+
+        assert card["poster_url"] is None
 
     @pytest.mark.parametrize(
         ("field", "value"),
