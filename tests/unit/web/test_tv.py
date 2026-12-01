@@ -2461,6 +2461,21 @@ def test_a_tv_playing_on_with_no_phone_near_polls_less_often_until_one_opens_it(
     assert tv.poll("playing", position_s=6.0)["poll_ms"] == 1000
 
 
+@pytest.mark.parametrize("sent", ["play", "command"])
+def test_a_tv_polls_each_second_while_a_phone_steers_it(tv, home, amy, clock, sent):
+    assert _play(amy, home).status_code == 200
+    clock.now += 11
+    assert tv.poll("playing", position_s=5.0)["poll_ms"] == 3000
+
+    if sent == "play":
+        assert _play(amy, home, "102").status_code == 200
+    else:
+        assert _command(amy, home, "pause").status_code == 200
+        tv.poll()
+
+    assert tv.poll("paused", position_s=5.0)["poll_ms"] == 1000
+
+
 def test_a_tv_with_a_command_waiting_polls_again_soon(tv, home, amy):
     assert _play(amy, home).status_code == 200
     tv.poll("playing", position_s=5.0)
