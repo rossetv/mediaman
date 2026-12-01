@@ -541,6 +541,8 @@
       if (maker) {
         box.classList.add('lp-dialog');
         veil.classList.add('lp-dialog-veil');
+        // Said on the page itself, for what stands at its foot to make way (no :has() up there).
+        document.documentElement.classList.add('has-lang-sheet');
         /* No player hands it the keys here: it takes its own, before the page under it. */
         box.addEventListener('keydown', function (e) { if (key(e)) e.stopPropagation(); });
       }
@@ -585,6 +587,7 @@
       t.setAttribute('aria-expanded', 'false');
       leave(b);
       leave(v);
+      if (b.classList.contains('lp-dialog')) document.documentElement.classList.remove('has-lang-sheet');
       if (opts.root) opts.root.classList.remove('has-av-open');
       if (opts.closed) opts.closed();
       if (refocus && t.isConnected !== false) t.focus({ preventScroll: true });
