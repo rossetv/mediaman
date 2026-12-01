@@ -176,6 +176,13 @@
   var PEEK_MS = 1000;
   /* Chapter gaps on the bar stay at least this many pixels apart. */
   var GAP_APART_PX = 8;
+  /* Chapter pictures: this many asked for at once, and one the server is too busy for asked again
+     after a rest, a few times at most. */
+  var THUMBS_AT_ONCE = 2;
+  var THUMB_RETRY_MS = 2000;
+  var THUMB_TRIES = 3;
+  /* How close an open menu may come to the left of the window. */
+  var MENU_EDGE = 12;
   /* The cut at a band's end is this wide, as in the CSS. */
   var BAND_CUT_PX = 2;
   /* The skip button stays this long; after that it comes and goes with the controls. */
@@ -202,6 +209,8 @@
     quiet: 'It’s back, but hasn’t said what it plays. If it does within 10 minutes, it carries on by itself.',
   };
   var NOTE_QUALITY = 'Original sends the picture as it is where the TV can play it, else converts it. Converted is smoother on weak Wi-Fi, up to 1080p. Changing quality restarts the picture where you are.';
+  /* What Automatic is, where it does not say what it plays. */
+  var AUTO_SIDE = 'Adjusts to your connection';
   var NOTE_STORED = 'Original plays the file as stored, so the server does no conversion.';
   var NOTE_NO_ORIGINAL = 'Original isn’t available for this file.';
   /* Why the server offers no Original, by what it said, where it said. */
@@ -209,8 +218,8 @@
     start_failed: 'Original didn’t start. Playing a converted copy.',
     dolby_vision: 'Its Dolby Vision picture can’t play in this browser.',
     browser_cannot_play: 'This browser can’t play its picture as it is.',
-    too_big_to_level: 'Too big to level the sound — turn off Reduce loud sounds for Original.',
-    cannot_level: 'Its sound can’t be levelled as it is — turn off Reduce loud sounds for Original.',
+    too_big_to_level: 'Too big to level the sound: turn off Reduce loud sounds for Original.',
+    cannot_level: 'Its sound can’t be levelled as it is: turn off Reduce loud sounds for Original.',
     image_subtitles: 'Original isn’t available with these subtitles. Turn them off for Original.',
     subtitle_unreadable: 'These subtitles can’t be shown over the original picture. Turn them off for Original.',
     plex_converts: 'Plex converts this file, so Original isn’t available.',
@@ -507,8 +516,12 @@
   var missing;               // the numbers this stream has none for
   var missingInRow;
   var markers;               // the intro and the credits, as {kind, start_s, end_s, final}
-  var chapters;              // {title, start_s}, in order
+  var chapters;              // {title, start_s, end_s, has_thumb}, in order
   var chapterShown;          // the one the chapters button names
+  var thumbs;                // the picture of each chapter: {url}, {tries} meanwhile, or {none}
+  var thumbQueue;            // the numbers of the chapters whose picture is to be asked for
+  var thumbsBusy = 0;
+  var thumbsSeen = null;     // what watches the menu for rows that come into view
   var skipMarker;            // the marker the skip button now offers to skip, or null
   var skipCount = null;      // {from, n}: where in the marker its count began, and of how many seconds
   var autoSkip = false;      // the person skips intros and credits by themselves
@@ -660,6 +673,15 @@
   /* A row in one line: "1080p · 8 Mbps". */
   function rowText(row) { return row.label + (row.detail ? ' · ' + row.detail : ''); }
 
+  /* Its name in the menu: where conversions share a height, which of them it is, best first. */
+  var STEP_NAMES = { 2: ['High', 'Low'], 3: ['High', 'Medium', 'Low'], 4: ['Best', 'High', 'Medium', 'Low'] };
+  function rowName(row) {
+    if (row.kind !== 'convert') return row.label;
+    var same = rows.filter(function (r) { return r.kind === 'convert' && r.label === row.label; });
+    var names = STEP_NAMES[same.length];
+    return names ? row.label + ' ' + names[same.indexOf(row)] : row.label;
+  }
+
   /* Whether the Original listed is what plays as it is: nothing says it is converted or failed here. */
   function playsAsStored() {
     return !cannotWhy && !originalWhy && !leftSaid && offered !== false && rows.some(function (r) { return r.kind === 'original'; });
@@ -676,7 +698,7 @@
       var why = row.kind === 'original' && ROW_WHY[cannotWhy ? CANNOT_ROW[cannotWhy] : originalWhy];
       // Nothing can play it, so no choice here could: only the Original row stays, for why.
       if (cannotWhy && !why) return;
-      var btn = menuRow(row.label, row.detail);
+      var btn = menuRow(rowName(row), row.detail);
       if (cannotWhy) btn.setAttribute('aria-disabled', 'true');
       else btn.setAttribute('data-quality', row.id);
       var direct = row.kind === 'original' && playsAsStored() && row.height;
@@ -695,7 +717,7 @@
     else if (playsAsStored()) addNote(els.qualityMenu, NOTE_STORED);
     if (showHref) addAutoplayRow();
     showQuality();
-    fadeEnds(list);
+    MM.tracks.fadeEnds(list);
     if (hadFocus) focusMenu(els.qualityMenu);
   }
 
@@ -703,14 +725,9 @@
   function addList(menu) {
     var list = document.createElement('div');
     list.className = 'player-menu-list';
-    list.addEventListener('scroll', function () { fadeEnds(list); });
+    list.addEventListener('scroll', function () { MM.tracks.fadeEnds(list); });
     menu.appendChild(list);
     return list;
-  }
-
-  function fadeEnds(list) {
-    list.classList.toggle('has-more-above', list.scrollTop > 1);
-    list.classList.toggle('has-more-below', list.scrollTop + list.clientHeight < list.scrollHeight - 1);
   }
 
   function addAutoplayRow() {
@@ -769,7 +786,7 @@
     els.qualityMenu.querySelectorAll('[data-quality]').forEach(function (btn) {
       var id = btn.getAttribute('data-quality');
       btn.setAttribute('aria-checked', ticked && ticked.id === id ? 'true' : 'false');
-      if (id === 'auto') btn.querySelector('.player-menu-side').textContent = auto && now ? rowText(now) : '';
+      if (id === 'auto') btn.querySelector('.player-menu-side').textContent = auto && now ? rowText(now) : AUTO_SIDE;
     });
     var res = now ? (now.height ? now.height + 'p' : now.label) : 'Automatic';
     var before = '';
@@ -864,7 +881,7 @@
   /* The original did not play here: say so once the converted stream plays. Only for this play. */
   function saySwapped(label) {
     leftSaid = true;
-    swapNotice = 'Original didn’t play on this browser — playing ' + label;
+    swapNotice = 'Original didn’t play on this browser. Playing ' + label;
     swapInfo = true;
     // Its row no longer says it plays as stored.
     buildQualityMenu();
@@ -2690,16 +2707,123 @@
     return m && t < m.end_s - 1 ? m : null;
   }
 
+  /* Each chapter a row: its picture, or a tile with its number until one comes, its title and
+     where it starts. The rows' classes are their own, not the player's. */
   function buildChapters() {
     chapterShown = null;
     els.chapters.hidden = !chapters.length;
     els.chapterMenu.textContent = '';
+    Object.keys(thumbs || {}).forEach(function (n) { if (thumbs[n].url) URL.revokeObjectURL(thumbs[n].url); });
+    thumbs = {};
+    thumbQueue = [];
+    thumbsBusy = 0;
+    if (thumbsSeen) thumbsSeen.disconnect();
+    thumbsSeen = null;
+    addTitle(els.chapterMenu, 'Chapters');
     var list = addList(els.chapterMenu);
+    list.classList.add('chapter-list');
     chapters.forEach(function (c, i) {
-      var btn = menuRow(c.title, fmt(c.start_s));
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chapter-row';
+      btn.setAttribute('role', 'menuitemradio');
       btn.setAttribute('data-chapter', String(i));
+      var pic = document.createElement('span');
+      pic.className = 'chapter-thumb';
+      pic.setAttribute('data-n', String(i + 1));
+      var img = document.createElement('img');
+      img.alt = '';
+      img.decoding = 'async';
+      img.hidden = true;
+      img.addEventListener('load', function () { img.classList.add('is-loaded'); });
+      pic.appendChild(img);
+      btn.appendChild(pic);
+      var text = document.createElement('span');
+      text.className = 'chapter-text';
+      addSpan(text, 'chapter-title', c.title);
+      addSpan(text, 'chapter-time', fmt(c.start_s));
+      btn.appendChild(text);
       list.appendChild(btn);
     });
+  }
+
+  /* The menu opens on the chapter that plays, in the middle of the list where it can be; the rows
+     from the first in view rise one after another. Their pictures are asked for as they show. */
+  function openChapters() {
+    var list = els.chapterMenu.querySelector('.chapter-list');
+    var rowsOf = els.chapterMenu.querySelectorAll('[data-chapter]');
+    var at = rowsOf[chapters.indexOf(showChapter(position()))];
+    if (at && list.clientHeight) list.scrollTop = Math.max(0, at.offsetTop - (list.clientHeight - at.offsetHeight) / 2);
+    var first = -1;
+    rowsOf.forEach(function (row, i) {
+      if (first < 0 && row.offsetTop + row.offsetHeight > list.scrollTop) first = i;
+      row.style.setProperty('--i', String(Math.min(8, Math.max(0, i - Math.max(first, 0)))));
+    });
+    if (thumbsSeen) return;
+    if (!window.IntersectionObserver) {
+      rowsOf.forEach(function (row) { wantThumb(+row.getAttribute('data-chapter')); });
+      return;
+    }
+    thumbsSeen = new window.IntersectionObserver(function (seen) {
+      seen.forEach(function (entry) {
+        if (!entry.isIntersecting) return;
+        thumbsSeen.unobserve(entry.target);
+        wantThumb(+entry.target.getAttribute('data-chapter'));
+      });
+    }, { root: list, rootMargin: '120px 0px' });
+    rowsOf.forEach(function (row) { thumbsSeen.observe(row); });
+  }
+
+  function wantThumb(n) {
+    if (thumbs[n]) return;
+    thumbs[n] = { tries: 0, own: !!chapters[n].has_thumb };
+    thumbQueue.push(n);
+    nextThumb();
+  }
+
+  /* The chapter's own picture; where it has none, the bar's frame of its start; else nothing. */
+  function thumbUrl(n) {
+    var base = '/api/watch/stream/' + encodeURIComponent(streamId) + '/';
+    if (thumbs[n].own) return base + 'chapter/' + n + '.jpg';
+    if (!previews) return null;
+    return base + 'preview/' + Math.min(previews.count - 1, Math.floor(chapters[n].start_s / previews.interval_s));
+  }
+
+  function nextThumb() {
+    while (thumbsBusy < THUMBS_AT_ONCE && thumbQueue.length) loadThumb(thumbQueue.shift());
+  }
+
+  function loadThumb(n) {
+    var url = streamId && thumbUrl(n);
+    if (!url) { thumbs[n] = { none: true }; return; }
+    var mine = thumbs;
+    thumbsBusy++;
+    fetch(url, { credentials: 'same-origin' })
+      .then(function (resp) {
+        if (mine !== thumbs) return;
+        if (resp.ok) return resp.blob().then(function (blob) { if (mine === thumbs) putThumb(n, URL.createObjectURL(blob)); });
+        if (resp.status === 429) throw new Error('busy');
+        // Not there: the frame of the bar, then the tile.
+        if (thumbs[n].own) { thumbs[n].own = false; thumbQueue.unshift(n); } else thumbs[n] = { none: true };
+      })
+      .catch(function () {
+        if (mine !== thumbs || ++thumbs[n].tries >= THUMB_TRIES) { if (mine === thumbs) thumbs[n] = { none: true }; return; }
+        setTimeout(function () { if (mine === thumbs) { thumbQueue.push(n); nextThumb(); } }, THUMB_RETRY_MS);
+      })
+      .then(function () {
+        if (mine !== thumbs) return;
+        thumbsBusy--;
+        nextThumb();
+      });
+  }
+
+  function putThumb(n, url) {
+    thumbs[n] = { url: url };
+    var row = els.chapterMenu.querySelector('[data-chapter="' + n + '"]');
+    var img = row && row.querySelector('img');
+    if (!img) return;
+    img.src = url;
+    img.hidden = false;
   }
 
   /* Name the chapter at `t` on its button and tick it in its menu. */
@@ -3137,6 +3261,14 @@
     if (refocus) opened.focus();
     leave(opened.parentNode.querySelector('.player-menu'));
   }
+  /* A menu that opens up from its control, near the left of a narrow window, would open past
+     it: it is moved in, as far as it must. */
+  function keepInside(menu) {
+    menu.style.marginRight = '';
+    if (!window.getComputedStyle || window.getComputedStyle(menu).position !== 'absolute') return;
+    var left = menu.getBoundingClientRect().left;
+    if (left < MENU_EDGE) menu.style.marginRight = (left - MENU_EDGE) + 'px';
+  }
   function openTrigger() { return root.querySelector('[data-menu-trigger][aria-expanded="true"]'); }
   function menuOpen() { return !!openTrigger() || !!(chooser && chooser.isOpen()); }
 
@@ -3147,7 +3279,7 @@
 
   /* Arrow keys, Home and End move between the items of the open menu. */
   function moveInMenu(key) {
-    var items = openTrigger().parentNode.querySelectorAll('.player-menu-item');
+    var items = openTrigger().parentNode.querySelectorAll('.player-menu-item, .chapter-row');
     var at = Array.prototype.indexOf.call(items, document.activeElement);
     var to;
     if (key === 'Home') to = 0;
@@ -3169,9 +3301,11 @@
     document.documentElement.classList.toggle('has-player-keep-open', !!trigger.closest('.player-keep'));
     var menu = trigger.parentNode.querySelector('.player-menu');
     show(menu);
+    keepInside(menu);
+    if (menu === els.chapterMenu) openChapters();
     focusMenu(menu);
     var list = menu.querySelector('.player-menu-list');
-    if (list) fadeEnds(list);
+    if (list) MM.tracks.fadeEnds(list);
     showControls();
   });
   document.addEventListener('click', function (e) {
@@ -3485,6 +3619,17 @@
       if (e.target === els.seek || (tag === 'INPUT' && !focusByPointer) || noVolume()) return;
       e.preventDefault();
       stepVolume(e.key === 'ArrowUp' ? VOLUME_STEP : -VOLUME_STEP);
+    } else if (e.key === 'k' || e.key === 'K') {
+      e.preventDefault();
+      if (!e.repeat) togglePlay(false);
+    } else if (e.key === 'c' || e.key === 'C') {
+      var tracksBtn = chooser && [els.tracks, els.tracksTop].map(function (wrap) {
+        return wrap && wrap.querySelector('[data-av-btn]');
+      }).filter(function (b) { return b && b.getClientRects().length; })[0];
+      if (!tracksBtn) return;
+      e.preventDefault();
+      // As a press from the keys: the chooser takes the focus to the track that plays.
+      tracksBtn.click();
     } else if (e.key === 'm' || e.key === 'M') {
       if (noVolume()) return;
       e.preventDefault();
@@ -5181,7 +5326,17 @@
     opening: function () {
       closeMenus();
       showControls();
+      // Once the chooser is in the page, before it is drawn.
+      Promise.resolve().then(function () {
+        // The last: one closed a moment ago may still be on its way out.
+        var boxes = root.querySelectorAll('.player-av');
+        if (boxes.length) keepInside(boxes[boxes.length - 1]);
+      });
+      // On a phone the note would lie over the sheet's head: it comes back as the sheet goes.
+      if (pressNote) window.UIFeedback.dismiss(pressNote);
+      pressNote = null;
     },
+    closed: function () { sayPress(); },
     pick: pickTracks,
     loud: pickLoud,
   }) : null;

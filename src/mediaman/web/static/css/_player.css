@@ -558,6 +558,83 @@
 .player-menu[data-quality-menu] { width: min(340px, calc(100vw - 24px)); }
 .player-chapter-name { max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
 .player-chapters .player-pill { gap: 8px; }
+.player-menu[data-chapter-menu] { width: min(400px, calc(100vw - 24px)); }
+
+/* A list of chapters: each a 16:9 picture, or a tile with its number until one comes, then its
+   title and where it starts. Its classes are its own, so the same list can stand elsewhere. */
+.chapter-list { position: relative; gap: 2px; }
+.chapter-row {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px;
+  border-radius: var(--r-md);
+  text-align: left;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+@media (hover: hover) {
+  .chapter-row:hover { background: var(--hair-strong); }
+}
+.chapter-row:active { background: var(--hair-strong); }
+.chapter-row:focus-visible { background: var(--hair-strong); outline: 2px solid var(--g-focus); outline-offset: -2px; }
+.chapter-row[aria-checked="true"] { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.chapter-thumb {
+  position: relative;
+  flex: none;
+  width: 96px;
+  aspect-ratio: 16 / 9;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--r-sm);
+  background: linear-gradient(135deg, var(--s3), var(--s1));
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--t2);
+  font-variant-numeric: tabular-nums;
+}
+.chapter-thumb::before { content: attr(data-n); }
+/* The edge over the picture: a hairline, and the accent around the chapter that plays. */
+.chapter-thumb::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--hair);
+}
+.chapter-row[aria-checked="true"] .chapter-thumb::after { box-shadow: inset 0 0 0 2px var(--accent-text); }
+.chapter-thumb img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity var(--dur-slow) var(--ease-out);
+}
+.chapter-thumb img.is-loaded { opacity: 1; }
+.chapter-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.chapter-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.3;
+}
+.chapter-time { font-size: 12px; color: var(--t2); font-variant-numeric: tabular-nums; }
+.chapter-row[aria-checked="true"] .chapter-time { color: var(--accent-text); }
+/* As the list opens its rows rise one after another, from the first in view (--i, set as it opens). */
+@keyframes chapter-rise { from { opacity: 0; translate: 0 8px; } }
+.chapter-row { animation: chapter-rise var(--dur-slow) var(--ease-out) calc(var(--i, 0) * 25ms) backwards; }
+@media (prefers-reduced-motion: reduce) {
+  .chapter-row { animation: none; }
+  .chapter-thumb img { transition: none; }
+}
 
 /* Pressed: a quick shrink and a tint, since the tap highlight is off. */
 .player-back:active,
@@ -884,7 +961,7 @@
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  width: 340px;
+  width: min(380px, calc(100vw - 24px));
   gap: 12px;
   padding-bottom: var(--card-y);
 }
@@ -892,13 +969,15 @@
 .player-keys-list > div { display: flex; align-items: center; gap: 12px; }
 .player-keys-list > div[hidden] { display: none; }
 .player-keys .player-rate-close { position: absolute; }
+/* Wide enough for the widest pair, PgUp and PgDn. */
+.player-keys-list dt { flex: none; width: 108px; display: flex; gap: 4px; }
 /* A phone on its side: two columns, so the list clears the controls. */
 @media (max-height: 520px) {
-  .player-keys { --card-y: 14px; width: 560px; gap: 8px; }
-  .player-keys-list { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; font-size: 13px; }
-  .player-keys-list dt { width: 60px; }
+  .player-keys { --card-y: 14px; width: min(720px, calc(100vw - 24px)); gap: 8px; }
+  /* Its right column keeps clear of the close button. */
+  .player-keys-list { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; padding-right: 32px; font-size: 13px; }
+  .player-keys-list dt { width: 88px; }
 }
-.player-keys-list dt { flex: none; width: 76px; display: flex; gap: 4px; }
 .player-keys-list dd { margin: 0; color: var(--t2); }
 .player-keys kbd {
   min-width: 26px;
@@ -1387,7 +1466,10 @@ html.has-player .ui-toast-host:has(.player-notice) {
      blurs nothing in this mode. */
   .player.is-idle .player-chrome .player-pill { opacity: 0; }
   .player-menu-item:hover,
-  .player-menu-item:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
+  .player-menu-item:focus-visible,
+  .chapter-row:hover,
+  .chapter-row:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
+  .chapter-row[aria-checked="true"] { outline: 2px solid CanvasText; outline-offset: -2px; }
 }
 
 /* ── Audio & subtitles (watch/tracks.js) ── */
@@ -1440,13 +1522,13 @@ html.has-player .ui-toast-host:has(.player-notice) {
   -webkit-mask-image: linear-gradient(transparent, #000 var(--above, 0px), #000 calc(100% - var(--below, 0px)), transparent);
   mask-image: linear-gradient(transparent, #000 var(--above, 0px), #000 calc(100% - var(--below, 0px)), transparent);
 }
-/* A list holds whole rows, each as high as the next, and comes to rest on one: its fade softens
-   only the edge of the last, never cuts a row through its words. */
+/* A list comes to rest on the start of a row. A long name wraps, so rows differ in height and
+   the last in view may be cut: the fade at an end with more softens that edge. */
 .player-av-list {
   display: flex;
   flex-direction: column;
   max-height: min(364px, calc(100vh - 290px));
-  max-height: round(down, max(104px, min(364px, calc(100dvh - 290px))), 52px);
+  max-height: max(104px, min(364px, calc(100dvh - 290px)));
   overflow-y: auto;
   overscroll-behavior: contain;
   scroll-snap-type: y proximity;
@@ -1456,8 +1538,8 @@ html.has-player .ui-toast-host:has(.player-notice) {
 .player-av-list .player-av-main { white-space: normal; overflow-wrap: anywhere; text-wrap: pretty; }
 .player-av-cols.has-more-above { --above: 28px; }
 .player-av-cols.has-more-below { --below: 28px; }
-.player-av-list.has-more-above { --above: 10px; }
-.player-av-list.has-more-below { --below: 10px; }
+.player-av-list.has-more-above { --above: 20px; }
+.player-av-list.has-more-below { --below: 20px; }
 .player-av-col + .player-av-col { padding-left: 6px; border-left: 1px solid var(--hair); }
 .player-av-row {
   display: flex;
@@ -1472,7 +1554,6 @@ html.has-player .ui-toast-host:has(.player-notice) {
 }
 @media (hover: hover) {
   .player-av-row:hover { background: var(--hair-strong); }
-  .player-av-row:disabled:hover { background: none; }
   .player-av-link:hover { background: var(--hair-strong); text-decoration: none; }
 }
 .player-av-row:focus-visible { background: var(--hair-strong); outline: 2px solid var(--g-focus); outline-offset: -2px; }
@@ -1487,7 +1568,6 @@ html.has-player .ui-toast-host:has(.player-notice) {
 /* The tick lands before the chooser goes, so the press is seen to take. */
 @keyframes player-av-tick { from { opacity: 0; transform: scale(.4); } }
 .player-av-row.is-picked > .player-menu-tick { animation: player-av-tick var(--dur-fast) var(--ease-out); }
-.player-av-row:disabled { cursor: default; }
 .player-av-none { padding: 4px 12px 10px; font-size: 13px; line-height: 1.45; color: var(--t3); }
 /* Reduce loud sounds: a switch under the audio tracks, set off from them by a hairline. */
 .player-av-loud { flex: none; margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--hair); }

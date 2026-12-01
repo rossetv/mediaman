@@ -82,7 +82,7 @@ def test_drawn_subtitles_turned_off_leave_the_picture(markup):  # noqa: F811
         ("plex_converts", "Plex converts this file, so Original isn’t available."),
         (
             "cannot_level",
-            "Its sound can’t be levelled as it is — turn off Reduce loud sounds for Original.",
+            "Its sound can’t be levelled as it is: turn off Reduce loud sounds for Original.",
         ),
         (
             "image_subtitles",

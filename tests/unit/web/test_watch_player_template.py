@@ -245,3 +245,10 @@ def test_what_follows_asked_for_alone_carries_what_the_player_fills_in():
     assert slots == ["next", "upnext"]
     assert any("Next episode: S2 · E5" in c for c in page.controls())
     assert any("data-upnext" in a for _, a in page.elements)
+
+
+def test_the_list_of_shortcuts_names_every_key_the_player_answers():
+    html, _ = _render(EPISODE)
+    card = html.split("data-keys ", 1)[1].split("</dl>", 1)[0]
+    keys = {part.split(">", 1)[1].split("</kbd>")[0] for part in card.split("<kbd")[1:]}
+    assert {"Space", "K", "C", "M", "F", "S", "?", "Home", "End", "PgUp", "PgDn"} <= keys

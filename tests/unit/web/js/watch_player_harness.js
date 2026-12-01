@@ -222,6 +222,8 @@ function load(opts) {
     MM: {
       api: { post: api('POST'), get: api('GET'), put: api('PUT'), delete: api('DELETE'), messageOf: () => '' },
       dom: { setIcon() {}, icon: () => new El(doc, 'svg') },
+      // The page's own (watch/tracks.js): no chooser here, and nothing laid out to fade.
+      tracks: { create: () => null, fadeEnds() {} },
       playOn,
     },
     UIFeedback: { toast() {}, announce() {} },
