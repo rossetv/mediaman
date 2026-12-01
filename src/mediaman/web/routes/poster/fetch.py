@@ -276,13 +276,18 @@ def _fetch_plex_image(
             unreachable = exc.status_code >= 500 or (
                 exc.status_code == 0 and exc.body_snippet.startswith("transport error")
             )
-            logger.warning(
-                "Plex %s fetch failed for rating_key=%s (%s): %s",
-                image,
-                rating_key,
-                exc.status_code,
-                _log_snippet(exc.body_snippet, plex_token),
-            )
+            if exc.status_code == 404:
+                # A stale key is normal; the transcoder's 404 is not worth a line of its own.
+                if url == f"{plex_base}{image_path}":
+                    logger.info("Plex %s not found for rating_key=%s", image, rating_key)
+            else:
+                logger.warning(
+                    "Plex %s fetch failed for rating_key=%s (%s): %s",
+                    image,
+                    rating_key,
+                    exc.status_code,
+                    _log_snippet(exc.body_snippet, plex_token),
+                )
             if no_answer(exc):
                 break
         except requests.RequestException as exc:
