@@ -4,11 +4,14 @@
 {% call c.setg_block("setg-tvs", "TVs & Casting", "Other screens people can play on.") %}
 
   {% call c.setg_card(title="Paired TVs") %}
-    {# Hand-made rather than setg_row: its words line up with the TV names, past their icons. #}
+    {# Hand-made rather than setg_row: a tile beside its words, in the column the TVs' tiles make. #}
     <div class="setg-row tv-pair">
-      <div>
-        <div class="setg-row-lbl">To pair a TV</div>
-        <div class="setg-row-sub">Open this in the TV’s browser, then pair from Play on.</div>
+      <div class="tv-in">
+        <span class="tv-ico tv-ico--add" aria-hidden="true">{{ c.icon("i-plus") }}</span>
+        <div class="tv-txt">
+          <div class="setg-row-lbl">To pair a TV</div>
+          <div class="setg-row-sub">Open this in the TV’s browser, then pair from Play on.</div>
+        </div>
       </div>
       <div>
         {# The address the pair page gives: the Base URL's, else the one mediaman was opened at. #}
@@ -24,7 +27,7 @@
 
   {% call c.setg_card(title="Chromecast") %}
     {% set cast_on = settings.get('google_cast_enabled', False) in (True, 'true') %}
-    {# Hand-made rather than setg_row: the fold comes after the switch, so on a phone the switch stays by its words. #}
+    {# Hand-made rather than setg_row: the switch is described by its line. #}
     <div class="setg-row">
       <div>
         <div class="setg-row-lbl">Allow Chromecast</div>
@@ -35,16 +38,6 @@
               aria-describedby="cast-note" data-toggle data-target="google_cast_enabled" aria-checked="{{ 'true' if cast_on else 'false' }}"></span>
         <input type="hidden" id="google_cast_enabled" value="{{ 'true' if cast_on else 'false' }}">
       </div>
-      <details class="setg-row-sub fold-more tv-fold" id="cast-more">
-        <summary id="cast-more-toggle">What this lets in {{ c.icon("i-chevron-down") }}</summary>
-        <ul class="fold-more-list" id="cast-lets">
-          <li>Google’s scripts (gstatic.com) run as the viewer</li>
-          <li>Only in Play on, in Chromium browsers, while casting</li>
-          <li>Google sees the viewer’s IP and mediaman’s address</li>
-          <li>The TV gets the title and a one-title ticket, no sign-in</li>
-          <li>Turning it off doesn’t stop a cast already playing</li>
-        </ul>
-      </details>
     </div>
   {% endcall %}
 
