@@ -28,6 +28,7 @@ class El {
     };
   }
   setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'id') this.id = String(v); }
+  toggleAttribute(k, on) { if (on) this.attrs[k] = ''; else delete this.attrs[k]; return on; }
   getAttribute(k) {
     if (k === 'id') return this.id || null;
     if (k.startsWith('data-') && !(k in this.attrs)) {
@@ -144,11 +145,9 @@ function abandonRig(named) {
   h.ctx.CustomEvent = class { constructor(t) { this.type = t; } };
   h.doc.dispatchEvent = (e) => { if (e.type === 'mediaman:downloads:refresh') rig.refreshes += 1; };
   h.load('dl-abandon.js');
-  rig.openItem = (dlId, kind, stuck, title, arrId, upcoming, poster) => {
-    const t = mk(); t.dataset = { dlId, kind, title: title || 'T' + dlId, arrId, stuckSeasons: JSON.stringify(stuck || []), poster };
-    if (upcoming) t.dataset.abandonUpcoming = '1';
-    t.closest = () => t;
-    h.fire('click', { target: t });
+  rig.openItem = (dlId, kind, stuck, title, arrId, poster, hue) => {
+    const t = mk(); t.dataset = { dlId, kind, title: title || 'T' + dlId, arrId, stuckSeasons: JSON.stringify(stuck || []), poster, hue };
+    h.ctx.MM.dlAbandon.open(t);
   };
   rig.dismiss = () => dismissFn();
   rig.confirmClick = () => confirm.listeners.click[0]();
@@ -176,11 +175,23 @@ scenarios.abandon = async function () {
 scenarios.abandonPoster = async function () {
   const r = abandonRig(true);
   const shown = (poster) => {
-    r.openItem('m1', 'movie', [], 'Film', 1, false, poster);
+    r.openItem('m1', 'movie', [], 'Film', 1, poster);
     const img = r.who.querySelector('img');
     return img ? img.getAttribute('src') : null;
   };
   return Object.fromEntries(['/p/1.jpg', '//host/x.jpg', '/\\host/x.jpg', 'https://host/x.jpg', '/a b.jpg'].map((p) => [p, shown(p)]));
+};
+
+// with no poster the dialog draws the tinted stand-in of the title's kind, as the panel's row does
+scenarios.abandonStandIn = async function () {
+  const r = abandonRig(true);
+  const pic = r.who.querySelector('.abandon-who__pic');
+  const has = (k) => k in pic.attrs;
+  const box = () => ({ noart: has('data-noart'), tv: has('data-tv'), tint: pic.getAttribute('data-tint') });
+  r.openItem('s1', 'series', [], 'Show', 1, '', '3');
+  const show = box();
+  r.openItem('m1', 'movie', [], 'Film', 1, '/p/1.jpg');
+  return { show, film: box() };
 };
 
 // the season picker is shown for a multi-season show only
@@ -277,32 +288,31 @@ scenarios.abandonNoLongerStuck = async function () {
   return { closes: r.closes, refreshes: r.refreshes, errors: r.errors, toasts: r.toasts };
 };
 
-// what the dialog tells, for a film and a show, tracked or not yet in the library
+// what the dialog tells, for a film and a show
 scenarios.abandonWords = async function () {
   const r = abandonRig();
   const words = {};
-  [['movie', false], ['movie', true], ['series', false], ['series', true]].forEach(([kind, upcoming]) => {
-    r.openItem('x', kind, [], 'Tx', 1, upcoming);
-    words[kind + (upcoming ? ' upcoming' : '')] = r.copy.textContent;
+  ['movie', 'series'].forEach((kind) => {
+    r.openItem('x', kind, [], 'Tx', 1);
+    words[kind] = r.copy.textContent;
   });
   return words;
 };
 
-// a failed Stop tracking says so, and keeps the server's words when it sent some
+// a failed abandon says so, and keeps the server's words when it sent some
 scenarios.abandonFailureWords = async function () {
   const r = abandonRig();
   const said = [];
   r.h.ctx.UIFeedback.error = (m) => said.push(m);
   r.h.ctx.MM.api.messageOf = (err, fallback) => (err.message === 'server' ? 'Radarr is down.' : fallback);
-  const fail = async (upcoming, message) => {
-    r.openItem('a' + said.length, 'movie', [], 'Tx', 1, upcoming);
+  const fail = async (message) => {
+    r.openItem('a' + said.length, 'movie', [], 'Tx', 1);
     r.confirmClick();
     r.posts[r.posts.length - 1].reject(new Error(message));
     await r.settle();
   };
-  await fail(true, 'none');
-  await fail(false, 'none');
-  await fail(true, 'server');
+  await fail('none');
+  await fail('server');
   return said;
 };
 

@@ -24,6 +24,8 @@
   var asking = 0; // the opening whose asking is under way
   var drawn = '';
   var opening = 0; // which opening an answer belongs to
+  var armed = ''; // the download whose Try again asks to be pressed again
+  var again = {}; // id -> true: tried again here, until the server's next answer says so itself
 
   function el(tag, cls, text) {
     var node = document.createElement(tag);
@@ -95,9 +97,10 @@
     return node;
   }
 
-  /* The download as a row: [group, the line under its name, a second line, its share or ""]. */
+  /* The download as a row: [group, the line under its name, a second line, its share or "", whether it is looked for]. */
   function sayOf(item) {
     var state = item.state;
+    if (state === 'needs_attention' && searchingSoon(item)) return ['attention', 'Searching again soon', admin ? item.attention || '' : '', '', true];
     if (state === 'needs_attention') {
       if (admin) return ['attention', item.attention || 'Needs attention', item.fixing || item.attention_hint || item.stopped || ''];
       return ['attention', item.fixing || ADMIN_FIX, ''];
@@ -117,22 +120,32 @@
     return null;
   }
 
-  function canTryAgain(item) { return admin && item.state === 'needs_attention' && !!item.stopped && !!item.id; }
+  function searchingSoon(item) { return item.retry_pending === true || !!again[item.id]; }
+  function canTryAgain(item) { return admin && item.state === 'needs_attention' && !!item.stopped && !!item.id && !searchingSoon(item); }
+  // Abandon stops a search, so it is offered only on what is searched for.
   function canAbandon(item) {
-    return admin && !!item.abandon_visible && !!item.id && !!(window.MM && window.MM.dlAbandon) && item.state !== 'downloading' && item.state !== 'almost_ready';
+    return admin && !!item.abandon_visible && !!item.id && !!(window.MM && window.MM.dlAbandon) && (item.state === 'searching' || item.state === 'stuck');
   }
 
   /* The poster at the size the list draws it; an answer from before there was one, at its own. */
   function smallOf(item) { return item.small_poster_url || item.poster_url; }
 
-  function posterOf(url) {
+  /* With no picture, or one that fails (broken-poster.js), the box is the tinted stand-in with a
+     glyph of its kind that a card draws (_watch.css). */
+  function posterOf(item) {
     var art = el('span', 'dl-pop__poster');
-    if (safe(url)) {
-      var img = art.appendChild(document.createElement('img'));
-      img.alt = '';
-      img.loading = 'lazy';
-      img.src = url;
+    var url = safe(smallOf(item));
+    art.setAttribute('data-tint', String(hue(item.title || '')));
+    if (item.media_type === 'series' || item.media_type === 'tv' || item.kind === 'tv' || typeof item.season === 'number') art.setAttribute('data-tv', '');
+    if (!url) {
+      art.setAttribute('data-noart', '');
+      return art;
     }
+    var img = art.appendChild(document.createElement('img'));
+    img.alt = '';
+    img.loading = 'lazy';
+    img.setAttribute('data-broken-on-error', '');
+    img.src = url;
     return art;
   }
 
@@ -142,14 +155,14 @@
     var link = row.appendChild(el(href ? 'a' : 'div', 'dl-pop__item'));
     if (href) link.setAttribute('href', href);
     link.setAttribute('data-dl-key', String(item.id || item.key || item.title));
-    link.appendChild(posterOf(smallOf(item)));
+    link.appendChild(posterOf(item));
     var text = link.appendChild(el('span', 'dl-pop__text'));
     var top = text.appendChild(el('span', 'dl-pop__top'));
     var name = top.appendChild(el('span', 'dl-pop__name', item.title || 'A download'));
     var eps = episodesOf(item);
     if (eps) name.appendChild(el('span', 'dl-pop__ep', eps));
     if (say[3]) top.appendChild(el('span', 'dl-pop__pct', say[3]));
-    text.appendChild(el('span', 'dl-pop__line' + (say[0] === 'attention' ? ' is-alert' : say[4] ? ' is-looking' : ''), say[1]));
+    text.appendChild(el('span', 'dl-pop__line' + (say[4] ? ' is-looking' : say[0] === 'attention' ? ' is-alert' : ''), say[1]));
     if (say[2]) text.appendChild(el('span', 'dl-pop__hint', say[2]));
     var who = admin ? askedOf(item) : null;
     if (who) text.appendChild(who);
@@ -157,37 +170,78 @@
       var bar = text.appendChild(el('span', 'dl-pop__bar' + (say[0] === 'importing' ? ' is-importing' : '')));
       bar.appendChild(el('i')).style.width = (say[0] === 'importing' ? 100 : Math.max(0, Math.min(100, item.progress || 0))) + '%';
     }
+    // Its controls are icons at the row's end, named for a screen reader and under the pointer.
     var acts = null;
-    function act(cls, glyph, words) {
+    function act(name, glyph, label, tip) {
       acts = acts || row.appendChild(el('div', 'dl-pop__acts'));
-      var b = acts.appendChild(el('button', 'dl-pop__act ' + cls));
+      var b = acts.appendChild(el('button', 'dl-pop__act is-' + name));
       b.type = 'button';
+      b.setAttribute('data-act', name);
+      b.setAttribute('aria-label', label);
+      b.setAttribute('title', tip);
       b.appendChild(icon(glyph));
-      b.appendChild(document.createTextNode(words));
       return b;
     }
+    var title = item.title || 'this download';
     if (canTryAgain(item)) {
-      act('is-again', 'i-rotate-right', 'Try again').addEventListener('click', function () { tryAgain(item); });
+      var redo = act('again', 'i-rotate-right', 'Try ' + title + ' again', 'Try again');
+      redo.setAttribute('data-title', title);
+      question(redo, armed === String(item.id));
+      redo.addEventListener('click', function () {
+        if (armed === String(item.id)) {
+          disarm();
+          tryAgain(item);
+          return;
+        }
+        disarm();
+        armed = String(item.id);
+        question(redo, true);
+        redo.focus({ preventScroll: true });
+      });
+      // Safari would move the focus to the panel as it is pressed again, which lets the question go.
+      redo.addEventListener('mousedown', function (e) { if (armed === String(item.id)) e.preventDefault(); });
     }
     if (canAbandon(item)) {
-      var stop = act('is-danger', 'i-xmark', 'Abandon');
+      var stop = act('abandon', 'i-xmark', 'Abandon ' + title, 'Abandon');
       stop.setAttribute('data-dl-id', String(item.id));
       stop.setAttribute('data-arr-id', String(item.arr_id || 0));
       stop.setAttribute('data-kind', item.media_type === 'movie' ? 'movie' : 'series');
       stop.setAttribute('data-title', item.title || '');
       stop.setAttribute('data-stuck-seasons', JSON.stringify(item.stuck_seasons || []));
       stop.setAttribute('data-poster', safe(smallOf(item)));
+      stop.setAttribute('data-hue', String(hue(item.title || '')));
       stop.setAttribute('data-fact', String(item.search_hint || ''));
-      stop.setAttribute('aria-label', 'Abandon ' + (item.title || 'this title'));
       stop.addEventListener('click', function () { window.MM.dlAbandon.open(stop); });
     }
     return row;
   }
 
+  /* Try again is pressed twice: the first press turns its icon into the question, in place, so
+     what is pressed next is still there to take the press. */
+  function question(button, on) {
+    var title = button.getAttribute('data-title');
+    button.classList.toggle('is-armed', on);
+    button.setAttribute('aria-label', on ? 'Confirm: try ' + title + ' again' : 'Try ' + title + ' again');
+    button.setAttribute('title', on ? 'Press again to try it again' : 'Try again');
+    var words = button.querySelector('.dl-pop__sure');
+    if (on && !words) button.appendChild(el('span', 'dl-pop__sure', 'Try again'));
+    if (!on && words) words.remove();
+  }
+
+  function disarm() {
+    var sure = armed && list && list.querySelector('.dl-pop__act.is-armed');
+    armed = '';
+    if (sure) question(sure, false);
+  }
+
   function tryAgain(item) {
     var title = item.title || 'this download';
     window.MM.api.post('/api/downloads/' + encodeURIComponent(String(item.id)) + '/try-again', { arr_id: item.arr_id || null }).then(function () {
+      again[item.id] = true;
+      drawn = '';
+      draw();
       window.UIFeedback.toast('mediaman will try ' + title + ' again within the hour', { variant: 'success' });
+      window.clearTimeout(timer);
       ask();
     }, function (err) {
       window.UIFeedback.error(window.MM.api.messageOf(err, 'Couldn’t try it again. Try again.'));
@@ -232,7 +286,7 @@
     var link = row.appendChild(el(href ? 'a' : 'div', 'dl-pop__item is-coming'));
     if (href) link.setAttribute('href', href);
     link.setAttribute('data-dl-key', 'soon:' + (item.href || item.title));
-    link.appendChild(posterOf(smallOf(item)));
+    link.appendChild(posterOf(item));
     var text = link.appendChild(el('span', 'dl-pop__text'));
     var top = text.appendChild(el('span', 'dl-pop__top'));
     top.appendChild(el('span', 'dl-pop__name', item.title || ''));
@@ -281,14 +335,14 @@
   function draw() {
     if (!list) return;
     var answer = page || fromStrip();
-    var model = JSON.stringify([answer, coming, failed, new Date(Date.now()).toDateString()]);
+    var model = JSON.stringify([answer, coming, failed, again, new Date(Date.now()).toDateString()]);
     if (model === drawn) return;
     drawn = model;
     // What had the focus comes back after the redraw: the same control of the same download.
     var focused = document.activeElement && list.contains(document.activeElement) ? document.activeElement : null;
     var owner = focused && focused.closest('.dl-pop__row');
     var focusKey = owner && owner.querySelector('[data-dl-key]').getAttribute('data-dl-key');
-    var focusAct = focused && focused.classList.contains('dl-pop__act') ? focused.className : '';
+    var focusAct = focused && focused.getAttribute('data-act');
     list.textContent = '';
     if (answer && answer.outage) list.appendChild(el('p', 'dl-pop__note', answer.outage));
     else if (failed && !page) list.appendChild(el('p', 'dl-pop__note', 'Can’t check downloads right now.'));
@@ -320,25 +374,30 @@
     if (soon) list.appendChild(soon);
     if (focusKey) {
       var link = Array.prototype.filter.call(list.querySelectorAll('[data-dl-key]'), function (n) { return n.getAttribute('data-dl-key') === focusKey; })[0];
-      var act = link && focusAct ? Array.prototype.filter.call(link.closest('.dl-pop__row').querySelectorAll('.dl-pop__act'), function (n) { return n.className === focusAct; })[0] : null;
-      (act || link || list.closest('.dl-pop__panel') || list).focus({ preventScroll: true });
+      var act = link && focusAct ? link.closest('.dl-pop__row').querySelector('[data-act="' + focusAct + '"]') : null;
+      // A control that went with the redraw, as a confirmed Try again does, hands the focus to the
+      // panel: on its row's link, Safari would draw the whole row as focused.
+      (act || (focusAct ? null : link) || list.closest('.dl-pop__panel') || list).focus({ preventScroll: true });
     }
   }
 
   function ask() {
     if (!list || asking === opening) return;
     var mine = asking = opening;
+    // Marked before this asking, the server's answer has heard of the Try again and speaks for it.
+    var heard = Object.keys(again);
     window.MM.api.get('/api/downloads').then(function (answer) {
       if (mine !== opening) return;
       page = answer;
       failed = false;
+      heard.forEach(function (id) { delete again[id]; });
     }, function () {
       if (mine === opening) failed = true;
     }).then(function () {
       if (asking === mine) asking = 0;
       if (mine !== opening || !list) return;
       draw();
-      timer = window.setTimeout(ask, POLL_MS);
+      if (!document.hidden) timer = window.setTimeout(ask, POLL_MS);
     });
   }
 
@@ -362,7 +421,29 @@
     opening += 1;
     window.clearTimeout(timer);
     list = null;
+    armed = '';
   }
+
+  // Not asked while the tab is hidden; shown again, asked at once.
+  document.addEventListener('visibilitychange', function () {
+    if (!list) return;
+    window.clearTimeout(timer);
+    if (!document.hidden) ask();
+  });
+
+  // Escape lets a Try again that asks go, before the panel hears it and closes (nav.js).
+  window.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' || !armed || !list) return;
+    e.preventDefault();
+    e.stopPropagation();
+    disarm();
+  }, true);
+  document.addEventListener('pointerdown', function (e) {
+    if (armed && !(e.target && e.target.closest && e.target.closest('.dl-pop__act.is-armed'))) disarm();
+  }, true);
+  document.addEventListener('focusin', function (e) {
+    if (armed && !(e.target && e.target.closest && e.target.closest('.dl-pop__act.is-armed'))) disarm();
+  });
 
   // An abandon or a retry elsewhere changes what is listed.
   document.addEventListener('mediaman:downloads:refresh', function () { if (list) { window.clearTimeout(timer); ask(); } });

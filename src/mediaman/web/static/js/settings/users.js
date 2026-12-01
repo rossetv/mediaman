@@ -3,14 +3,15 @@
  *
  * Responsibilities:
  *   - User list rendering (GET /api/users), with adds, role changes and
- *     deletes applied to the rows in place
+ *     deletes applied to the rows in place; a list that could not load offers Try again
  *   - Add user form (#add-user-form, #btn-add-user) with its Viewer/Admin switch
- *   - Role change per user (PATCH /api/users/{id}/role + MM.reauth.run)
- *   - Email per user, in a form in their row (PATCH /api/users/{id}/email + MM.reauth.run)
- *   - Plex link state per user, with Unlink (DELETE /api/users/{id}/plex-link)
- *   - Reset password per user (POST /api/users/{id}/reset-password + MM.reauth.run),
- *     whose temporary password shows once in their row, with Copy
- *   - Delete user flow (UIFeedback.confirm + MM.reauth.run)
+ *   - Role change per user, from the role in their row (PATCH /api/users/{id}/role + MM.reauth.run)
+ *   - The other actions on a user, in a menu under the row's ⋯ button:
+ *     - Email, in a form in their row (PATCH /api/users/{id}/email + MM.reauth.run)
+ *     - Reset password (POST /api/users/{id}/reset-password + MM.reauth.run),
+ *       whose temporary password shows once in their row, with Copy
+ *     - Unlink their Plex account (DELETE /api/users/{id}/plex-link)
+ *     - Delete user flow (UIFeedback.confirm + MM.reauth.run)
  *
  * Cross-module dependencies:
  *   MM.api     (core/api.js)
@@ -28,27 +29,28 @@
   window.MM = window.MM || {};
   MM.settings = MM.settings || {};
 
-  // The dialog's fade out (--dur is 200 ms), with a little to spare.
-  var REAUTH_FADE_MS = 220;
-  // How long a changed role's button, which now undoes the change, ignores a press meant for the dialog.
-  var ROLE_QUIET_MS = 1000;
+  // A shut menu fades for --dur-fast (150 ms) before it is hidden.
+  var MENU_FADE_MS = 160;
 
   MM.settings.users = {
 
     init: function () {
 
-      function makeMsg(text, tone) {
-        var el = document.createElement('div');
-        el.className = 'fld-sub';
-        if (tone === 'err') el.style.color = 'var(--danger-text)';
-        el.textContent = text;
-        return el;
-      }
-
       var rows = MM.settings.rows;
       var holdFocus = rows.holdFocus;
       var userList = document.getElementById('user-list');
       var currentUser = '';
+
+      function make(tag, cls, text) {
+        var el = document.createElement(tag);
+        if (cls) el.className = cls;
+        if (text) el.textContent = text;
+        return el;
+      }
+
+      function reducedMotion() {
+        return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      }
 
       function loadUsers() {
         return MM.api.get('/api/users')
@@ -59,15 +61,15 @@
       }
 
       function showUsers() {
-        loadUsers()
+        return loadUsers()
           .then(function (users) {
             if (!userList) return;
             userList.replaceChildren();
-            if (!users.length) { userList.appendChild(makeMsg('No users yet.')); return; }
+            if (!users.length) { userList.appendChild(rows.note('No users yet.')); return; }
             users.forEach(function (user) { userList.appendChild(buildRow(user)); });
           })
           .catch(function () {
-            if (userList) { userList.replaceChildren(); userList.appendChild(makeMsg("Couldn't load users.", 'err')); }
+            if (userList) userList.replaceChildren(rows.note('Couldn’t load users.', 'err', showUsers));
           });
       }
 
@@ -79,17 +81,19 @@
         users.forEach(function (user) {
           var existing = userList.querySelector('.usr-row[data-user-id="' + user.id + '"]');
           if (existing) { prev = existing; return; }
-          Array.prototype.forEach.call(userList.querySelectorAll('.fld-sub'), function (m) { m.remove(); });
+          // The list's own line ("No users yet."), not the notes inside a row's forms.
+          Array.prototype.slice.call(userList.children).forEach(function (m) {
+            if (m.classList.contains('fld-sub')) m.remove();
+          });
           var row = buildRow(user);
           userList.insertBefore(row, prev ? prev.nextSibling : userList.firstChild);
           prev = row;
-          MM.settings.rows.enter(row);
+          rows.enter(row);
         });
       }
 
       function avatar(user) {
-        var el = document.createElement('span');
-        el.className = 'avatar avatar--pic';
+        var el = make('span', 'avatar avatar--pic');
         el.setAttribute('aria-hidden', 'true');
         var img = document.createElement('img');
         img.alt = '';
@@ -104,131 +108,214 @@
         return el;
       }
 
+      // Avatar, name and email, the role, then the ⋯ menu of the rest: each in its own column.
+      // Your own row has no menu, and its role is words, as you cannot change your own.
       function buildRow(user) {
-        var row = document.createElement('div');
-        row.className = 'usr-row';
+        var own = user.username === currentUser;
+        var row = make('div', 'usr-row');
         row.dataset.userId = user.id;
-
         row.appendChild(avatar(user));
 
-        var meta = document.createElement('div');
-        meta.className = 'usr-meta';
-        var name = document.createElement('div');
-        name.className = 'usr-name';
-        name.textContent = user.username;
-        if (user.username === currentUser) {
-          var you = document.createElement('span');
-          you.className = 'you-pill';
-          you.textContent = 'You';
-          name.appendChild(document.createTextNode(' '));
-          name.appendChild(you);
-        }
+        var meta = make('div', 'usr-meta');
+        var name = make('div', 'usr-name');
+        var named = make('span', 'usr-name-txt', user.username);
+        named.title = user.username;
+        name.appendChild(named);
+        if (own) name.appendChild(make('span', 'you-pill', 'You'));
         meta.appendChild(name);
-        var sub = document.createElement('div');
-        sub.className = 'usr-sub';
+        // Beside the name, or on a phone at the head of the email's line.
+        var plex = user.plex_linked_at ? buildPlex(user) : null;
+        if (plex) meta.appendChild(plex);
+        var sub = make('div', 'usr-sub');
         paintSub(user, sub);
         meta.appendChild(sub);
-        if (user.plex_linked_at) meta.appendChild(buildPlex(user, row));
         row.appendChild(meta);
 
-        var roleLabel = document.createElement('span');
-        row.appendChild(roleLabel);
-
-        if (user.username !== currentUser) {
-          var actions = document.createElement('div');
-          actions.className = 'usr-actions';
-
-          var emailBtn = document.createElement('button');
-          emailBtn.type = 'button';
-          emailBtn.className = 'btn btn--ghost btn--sm';
-          emailBtn.dataset.userAction = 'email';
-          emailBtn.textContent = 'Email';
-          emailBtn.setAttribute('aria-label', 'Email: ' + user.username);
-          actions.appendChild(emailBtn);
-
-          var roleBtn = document.createElement('button');
-          roleBtn.type = 'button';
-          roleBtn.className = 'btn btn--ghost btn--sm';
-          roleBtn.dataset.userAction = 'role';
-          // A held Enter must not change the role back and forth.
-          roleBtn.addEventListener('keydown', function (e) { if (e.repeat && e.key === 'Enter') e.preventDefault(); });
-          roleBtn.addEventListener('click', function () {
-            changeRoleFlow(user, isAdmin(user) ? 'viewer' : 'admin', roleBtn, function () {
-              paintRole(user, roleLabel, roleBtn);
-              roleLabel.classList.add('is-changed');
-            });
-          });
-          actions.appendChild(roleBtn);
-
-          var resetBtn = document.createElement('button');
-          resetBtn.type = 'button';
-          resetBtn.className = 'btn btn--ghost btn--sm';
-          resetBtn.dataset.userAction = 'reset';
-          resetBtn.textContent = 'Reset password';
-          resetBtn.setAttribute('aria-label', 'Reset password: ' + user.username);
-          actions.appendChild(resetBtn);
-
-          var del = document.createElement('button');
-          del.type = 'button';
-          del.className = 'link-danger';
-          del.dataset.userAction = 'delete';
-          del.textContent = 'Delete';
-          del.setAttribute('aria-label', 'Delete: ' + user.username);
-          del.addEventListener('click', function () { deleteUserFlow(user, row, del); });
-          actions.appendChild(del);
-
-          row.appendChild(actions);
-          row.appendChild(buildEmailForm(user, emailBtn, sub));
-          var temp = buildTempPassword(user, resetBtn);
-          row.appendChild(temp.panel);
-          resetBtn.addEventListener('click', function () { resetFlow(user, resetBtn, temp); });
+        if (own) {
+          row.appendChild(make('span', 'usr-role', isAdmin(user) ? 'Admin' : 'Viewer'));
+          return row;
         }
-        paintRole(user, roleLabel, roleBtn);
-        roleLabel.addEventListener('animationend', function () { roleLabel.classList.remove('is-changed'); });
+        row.appendChild(buildRole(user).wrap);
+
+        var dots = make('button', 'usr-more-btn');
+        dots.dataset.userAction = 'more';
+        dots.setAttribute('aria-label', 'Actions for ' + user.username);
+        dots.appendChild(MM.dom.icon('i-ellipsis'));
+        var more = buildMenu(dots, 'Actions for ' + user.username);
+        more.wrap.classList.add('usr-more');
+        row.appendChild(more.wrap);
+        var temp = buildTempPassword(user, more.btn);
+        var email = buildEmailForm(user, more.btn, sub);
+        row.appendChild(email.form);
+        row.appendChild(temp.panel);
+        more.add('email', 'i-envelope', 'Change email', email.open);
+        more.add('reset', 'i-lock', 'Reset password', function () { resetFlow(user, more.btn, temp); });
+        if (plex) {
+          var unlink = more.add('unlink', 'i-plug', 'Unlink Plex', function () {
+            unlinkFlow(user, plex, more.btn, function () { unlink.remove(); });
+          });
+        }
+        more.sep();
+        more.add('delete', 'i-trash-can', 'Delete user', function () { deleteUserFlow(user, row, more.btn); }, true);
         return row;
       }
 
       function isAdmin(user) { return user.role !== 'viewer'; }
 
-      // With no email the date says it alone, so the line fits beside the role and actions.
+      // The email shortens first, so the date stays on the line beside it.
       function paintSub(user, sub) {
         var joined = new Date(user.created_at || NaN);
+        sub.replaceChildren();
         if (isNaN(joined)) { sub.textContent = user.email || 'No email'; return; }
-        sub.textContent = user.email ? user.email + ' · ' : '';
-        var day = document.createElement('span');
-        day.className = 'usr-joined';
-        day.textContent = (user.email ? 'joined ' : 'Joined ') + dayOf(joined);
-        sub.appendChild(day);
+        if (user.email) {
+          var email = make('span', 'usr-addr', user.email);
+          email.title = user.email;
+          sub.appendChild(email);
+        }
+        sub.appendChild(make('span', 'usr-joined', (user.email ? ' · joined ' : 'Joined ') + dayOf(joined)));
       }
 
       function dayOf(date) {
         return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
       }
 
-      // Your own account is unlinked on Profile, so it shows the state alone.
-      function buildPlex(user, row) {
-        var own = user.username === currentUser;
+      // A badge; your own account is unlinked on Profile, anyone else's from their menu.
+      function buildPlex(user) {
         var linked = new Date(user.plex_linked_at);
-        var el = document.createElement('div');
-        el.className = 'usr-plex';
-        var state = document.createElement('span');
-        state.appendChild(MM.dom.icon('i-plug'));
-        state.appendChild(document.createTextNode(
-          own || isNaN(linked) ? 'Plex linked' : 'Plex linked ' + dayOf(linked)));
-        el.appendChild(state);
-        if (own) return el;
-        var btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'link-danger';
-        btn.dataset.userAction = 'unlink';
-        btn.textContent = 'Unlink';
-        btn.setAttribute('aria-label', 'Unlink the Plex account of ' + user.username);
-        btn.addEventListener('click', function () { unlinkFlow(user, row, el, btn); });
-        el.appendChild(btn);
+        var words = isNaN(linked) ? 'Plex linked' : 'Plex linked ' + dayOf(linked);
+        var el = make('span', 'usr-plex');
+        el.title = words;
+        el.appendChild(MM.dom.icon('i-plug'));
+        el.appendChild(document.createTextNode('Plex'));
+        el.appendChild(make('span', 'sr-only', words.slice(4)));
         return el;
       }
 
-      function unlinkFlow(user, row, el, btn) {
+      // A button and the menu under it: the role, and the ⋯ of the rest. One menu is open at a time;
+      // arrow keys, Home and End move through it, and Escape, Tab, a choice or a press elsewhere shuts it.
+      var openMenu = null;
+
+      function shutMenu(refocus) {
+        var m = openMenu;
+        if (!m) return;
+        openMenu = null;
+        var had = MM.dom.focusStillIn(m.menu);
+        m.btn.setAttribute('aria-expanded', 'false');
+        m.menu.classList.remove('is-open');
+        if (refocus || had) m.btn.focus({ preventScroll: true });
+        clearTimeout(m.hiding);
+        m.hiding = setTimeout(function () { if (openMenu !== m) m.menu.hidden = true; }, reducedMotion() ? 0 : MENU_FADE_MS);
+      }
+
+      // Under its button, or over it where the room is: the section scrolls, and a menu past its end would be cut off.
+      function placeMenu(m) {
+        var box = m.btn.closest('.stx__body');
+        var edge = box ? box.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+        var at = m.btn.getBoundingClientRect();
+        var tall = m.menu.offsetHeight + 12;
+        var below = edge.bottom - at.bottom, above = at.top - edge.top;
+        m.wrap.classList.toggle('is-above', below < tall && above > below);
+      }
+
+      function items(m) {
+        return Array.prototype.slice.call(m.menu.querySelectorAll('.usr-menu-item'));
+      }
+
+      function openTheMenu(m) {
+        if (isBusy(m.btn)) return;
+        shutMenu(false);
+        openMenu = m;
+        clearTimeout(m.hiding);
+        m.menu.hidden = false;
+        placeMenu(m);
+        void m.menu.offsetWidth;
+        m.menu.classList.add('is-open');
+        m.btn.setAttribute('aria-expanded', 'true');
+        var list = items(m);
+        var chosen = list.filter(function (i) { return i.getAttribute('aria-checked') === 'true'; })[0];
+        (chosen || list[0]).focus({ preventScroll: true });
+      }
+
+      document.addEventListener('click', function (e) {
+        if (openMenu && !openMenu.wrap.contains(e.target)) shutMenu(false);
+      });
+
+      var menus = 0;
+
+      // *btn* opens the menu, named *label*; `add` puts in its choices, each with what it runs.
+      function buildMenu(btn, label) {
+        var wrap = make('div', 'usr-pop');
+        btn.type = 'button';
+        btn.setAttribute('aria-haspopup', 'menu');
+        btn.setAttribute('aria-expanded', 'false');
+        var menu = make('div', 'usr-menu');
+        menu.id = 'user-menu-' + (++menus);
+        menu.setAttribute('role', 'menu');
+        menu.setAttribute('aria-label', label);
+        menu.hidden = true;
+        btn.setAttribute('aria-controls', menu.id);
+        wrap.appendChild(btn);
+        wrap.appendChild(menu);
+        var m = { wrap: wrap, btn: btn, menu: menu };
+        var runs = {};
+
+        btn.addEventListener('click', function () {
+          if (openMenu === m) shutMenu(true); else openTheMenu(m);
+        });
+        btn.addEventListener('keydown', function (e) {
+          if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && openMenu !== m) {
+            e.preventDefault();
+            openTheMenu(m);
+            var list = items(m);
+            if (e.key === 'ArrowUp' && openMenu === m) list[list.length - 1].focus({ preventScroll: true });
+          }
+        });
+        menu.addEventListener('click', function (e) {
+          var item = e.target.closest('.usr-menu-item');
+          if (!item) return;
+          shutMenu(true);
+          runs[item.dataset.userAction]();
+        });
+        menu.addEventListener('keydown', function (e) {
+          if (e.key === 'Escape') { e.preventDefault(); shutMenu(true); return; }
+          // Back on the button, so Tab goes on from there.
+          if (e.key === 'Tab') { shutMenu(true); return; }
+          var list = items(m);
+          var i = list.indexOf(document.activeElement);
+          var to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: list.length - 1 }[e.key];
+          if (to === undefined) return;
+          e.preventDefault();
+          list[(to + list.length) % list.length].focus({ preventScroll: true });
+        });
+
+        m.add = function (action, icon, label, run, danger) {
+          var item = make('button', 'usr-menu-item' + (danger ? ' is-danger' : ''));
+          item.type = 'button';
+          item.tabIndex = -1;
+          item.setAttribute('role', 'menuitem');
+          item.dataset.userAction = action;
+          item.appendChild(MM.dom.icon(icon));
+          item.appendChild(document.createTextNode(label));
+          runs[action] = run;
+          menu.appendChild(item);
+          return item;
+        };
+        m.sep = function () {
+          var line = make('div', 'usr-menu-sep');
+          line.setAttribute('role', 'separator');
+          menu.appendChild(line);
+        };
+        return m;
+      }
+
+      // The menu's button stands for the row's actions once its menu has shut: it keeps the focus,
+      // and while one is under way it is dimmed and says what it is doing.
+      function working(btn, user, words) {
+        setBusy(btn, !!words);
+        btn.setAttribute('aria-label', (words || 'Actions for') + ' ' + user.username);
+      }
+
+      function unlinkFlow(user, badge, btn, gone) {
         if (isBusy(btn)) return;
         holdFocus(btn);
         window.UIFeedback.confirm({
@@ -238,16 +325,18 @@
           confirmVariant: 'danger',
         }).then(function (ok) {
           if (!ok) return;
-          setBusy(btn, true);
-          function gone() {
-            rows.leave(el, { fallback: row.querySelector('[data-user-action="email"]') });
+          working(btn, user, 'Unlinking the Plex account of');
+          function unlinked() {
+            working(btn, user, '');
+            gone();
+            rows.leave(badge, { fallback: btn });
             window.UIFeedback.success('Unlinked ' + user.username + '’s Plex account.');
           }
-          MM.api.delete('/api/users/' + user.id + '/plex-link').then(gone, function (err) {
+          MM.api.delete('/api/users/' + user.id + '/plex-link').then(unlinked, function (err) {
             // Already unlinked elsewhere.
-            if (err && err.status === 404) { gone(); return; }
+            if (err && err.status === 404) { unlinked(); return; }
             var there = rows.stillAt(btn, btn);
-            setBusy(btn, false);
+            working(btn, user, '');
             if (there) btn.focus({ preventScroll: true });
             window.UIFeedback.error(MM.api.messageOf(err, 'Could not unlink. Try again.'));
           });
@@ -255,12 +344,6 @@
       }
 
       function buildEmailForm(user, opener, sub) {
-        function make(tag, cls, text) {
-          var el = document.createElement(tag);
-          el.className = cls;
-          if (text) el.textContent = text;
-          return el;
-        }
         function button(type, cls, text) {
           var el = make('button', 'btn btn--sm ' + cls, text);
           el.type = type;
@@ -299,7 +382,6 @@
           msg.textContent = text;
         }
         function toggle(open) {
-          opener.setAttribute('aria-expanded', open ? 'true' : 'false');
           if (open) {
             input.value = user.email || '';
             say('');
@@ -311,13 +393,6 @@
           rows.close(form);
         }
 
-        opener.setAttribute('aria-expanded', 'false');
-        opener.setAttribute('aria-controls', form.id);
-        opener.addEventListener('click', function () {
-          if (isBusy(save)) return;
-          holdFocus(opener);
-          toggle(!rows.isOpen(form));
-        });
         cancel.addEventListener('click', function () {
           if (isBusy(save)) return;
           holdFocus(cancel, form);
@@ -325,6 +400,7 @@
         });
         form.addEventListener('keydown', function (e) {
           if (e.key !== 'Escape' || isBusy(save)) return;
+          e.preventDefault();
           holdFocus(cancel, form);
           toggle(false);
         });
@@ -354,7 +430,14 @@
             if (there) MM.dom.refuse(input, msg);
           });
         });
-        return form;
+        return {
+          form: form,
+          // From the menu: opens the form, or shuts it when it is open; not while it is saving.
+          open: function () {
+            if (isBusy(save)) return;
+            toggle(!rows.isOpen(form));
+          },
+        };
       }
 
       /* The clipboard API needs a secure page; a Mediaman reached over plain http on a
@@ -377,41 +460,26 @@
 
       // The temporary password, in the row of whose it is, until Done forgets it.
       function buildTempPassword(user, opener) {
-        var panel = document.createElement('div');
-        panel.className = 'inline-form setg-fold usr-fold usr-temp';
+        var panel = make('div', 'inline-form setg-fold usr-fold usr-temp');
         panel.id = 'user-temp-' + user.id;
         panel.hidden = true;
-        var inner = document.createElement('div');
-        inner.className = 'setg-fold-inner';
-        var field = document.createElement('label');
-        field.className = 'fld';
-        var lbl = document.createElement('span');
-        lbl.className = 'fld-lbl';
-        lbl.textContent = 'Temporary password for ' + user.username;
-        field.appendChild(lbl);
-        var input = document.createElement('input');
-        input.className = 'inp';
+        var inner = make('div', 'setg-fold-inner');
+        var field = make('label', 'fld');
+        field.appendChild(make('span', 'fld-lbl', 'Temporary password for ' + user.username));
+        var input = make('input', 'inp');
         input.type = 'text';
         input.readOnly = true;
         input.autocomplete = 'off';
         input.setAttribute('spellcheck', 'false');
         field.appendChild(input);
-        var note = document.createElement('span');
-        note.className = 'fld-sub';
-        note.textContent = 'Shown only now. Give it to ' + user.username +
-          ': they are signed out everywhere and choose their own at the next sign-in.';
-        field.appendChild(note);
+        field.appendChild(make('span', 'fld-sub', 'Shown only now. Give it to ' + user.username +
+          ': they are signed out everywhere and choose their own at the next sign-in.'));
         inner.appendChild(field);
-        var actions = document.createElement('div');
-        actions.className = 'inline-form-actions';
-        var copy = document.createElement('button');
+        var actions = make('div', 'inline-form-actions');
+        var copy = make('button', 'btn btn--sm btn--primary', 'Copy');
         copy.type = 'button';
-        copy.className = 'btn btn--sm btn--primary';
-        copy.textContent = 'Copy';
-        var done = document.createElement('button');
+        var done = make('button', 'btn btn--sm btn--ghost', 'Done');
         done.type = 'button';
-        done.className = 'btn btn--sm btn--ghost';
-        done.textContent = 'Done';
         actions.appendChild(copy);
         actions.appendChild(done);
         inner.appendChild(actions);
@@ -432,7 +500,11 @@
           });
         });
         done.addEventListener('click', function () { holdFocus(done, panel); shut(); });
-        panel.addEventListener('keydown', function (e) { if (e.key === 'Escape') shut(); });
+        panel.addEventListener('keydown', function (e) {
+          if (e.key !== 'Escape') return;
+          e.preventDefault();
+          shut();
+        });
         return {
           panel: panel,
           show: function (password) {
@@ -454,8 +526,7 @@
           confirmVariant: 'danger',
         }).then(function (ok) {
           if (!ok) return;
-          setBusy(btn, true);
-          btn.textContent = 'Resetting…';
+          working(btn, user, 'Resetting the password of');
           MM.reauth.run(function () {
             return MM.api.post('/api/users/' + user.id + '/reset-password', {});
           }, {
@@ -464,13 +535,11 @@
             confirmLabel: 'Confirm & reset',
             confirmVariant: 'danger',
           }).then(function (res) {
-            setBusy(btn, false);
-            btn.textContent = 'Reset password';
+            working(btn, user, '');
             temp.show(res.password);
           }).catch(function (err) {
             var there = rows.stillAt(btn, btn);
-            setBusy(btn, false);
-            btn.textContent = 'Reset password';
+            working(btn, user, '');
             if (there) btn.focus({ preventScroll: true });
             if (err && err.error === 'reauth_cancelled') return;
             window.UIFeedback.error(MM.api.messageOf(err, 'Could not reset the password'));
@@ -478,14 +547,34 @@
         });
       }
 
-      // A role change updates the row where it is, so focus stays on its button.
-      function paintRole(user, pill, btn) {
-        var admin = isAdmin(user);
-        pill.className = 'pill ' + (admin ? 'pill--tv' : 'pill--neutral');
-        pill.textContent = admin ? 'Admin' : 'Viewer';
-        if (!btn) return;
-        btn.textContent = admin ? 'Make viewer' : 'Make admin';
-        btn.setAttribute('aria-label', btn.textContent + ': ' + user.username);
+      var ROLES = [['viewer', 'Viewer'], ['admin', 'Admin']];
+
+      // A pill that says the role and opens the choice of it.
+      function buildRole(user) {
+        var btn = make('button', 'usr-role');
+        btn.dataset.userAction = 'role';
+        var words = make('span', 'usr-role-txt');
+        btn.appendChild(words);
+        btn.appendChild(MM.dom.icon('i-chevron-down'));
+        var m = buildMenu(btn, 'Role of ' + user.username);
+        m.words = words;
+        ROLES.forEach(function (choice) {
+          var item = m.add(choice[0], 'i-check', choice[1], function () { changeRoleFlow(user, m, choice[0]); });
+          item.setAttribute('role', 'menuitemradio');
+        });
+        paintRole(user.username, m, isAdmin(user) ? 'admin' : 'viewer');
+        return m;
+      }
+
+      // The accessible name starts with the words on the pill.
+      function paintRole(username, m, role) {
+        var label = role === 'admin' ? 'Admin' : 'Viewer';
+        m.words.textContent = label;
+        m.btn.classList.toggle('is-admin', role === 'admin');
+        m.btn.setAttribute('aria-label', label + ': role of ' + username);
+        items(m).forEach(function (item) {
+          item.setAttribute('aria-checked', item.dataset.userAction === role ? 'true' : 'false');
+        });
       }
 
       // Not `disabled`: that would drop the focus, which the password dialog returns to its button.
@@ -494,35 +583,26 @@
         if (busy) btn.setAttribute('aria-disabled', 'true'); else btn.removeAttribute('aria-disabled');
       }
 
-      function changeRoleFlow(user, role, btn, changed) {
-        if (isBusy(btn)) return;
-        var label = btn.textContent;
+      // The choice shows at once; refused or cancelled, it goes back to the role the user has.
+      function changeRoleFlow(user, m, role) {
+        var btn = m.btn;
+        if (isBusy(btn) || role === (isAdmin(user) ? 'admin' : 'viewer')) return;
         holdFocus(btn);
         setBusy(btn, true);
-        btn.textContent = 'Saving…';
-        btn.setAttribute('aria-label', 'Saving…: ' + user.username);
+        paintRole(user.username, m, role);
         MM.reauth.run(function () {
           return MM.api.patch('/api/users/' + user.id + '/role', { role: role });
         }).then(function () {
-          // The reauth dialog is still fading out; the new pill waits until it has gone.
-          var behind = document.querySelector('.reauth-backdrop');
-          function apply() {
-            var there = rows.stillAt(btn, btn);
-            user.role = role;
-            changed();
-            setTimeout(function () { setBusy(btn, false); }, ROLE_QUIET_MS);
-            if (there) btn.focus({ preventScroll: true });
-          }
-          if (behind) setTimeout(apply, REAUTH_FADE_MS); else apply();
+          user.role = role;
           window.UIFeedback.success(user.username + ' is now ' + (role === 'admin' ? 'an admin' : 'a viewer'));
-        }).catch(function (err) {
-          var there = rows.stillAt(btn, btn);
-          setBusy(btn, false);
-          btn.textContent = label;
-          btn.setAttribute('aria-label', label + ': ' + user.username);
-          if (there) btn.focus({ preventScroll: true });
+        }, function (err) {
           if (err && err.error === 'reauth_cancelled') return;
           window.UIFeedback.error(MM.api.messageOf(err, 'Could not change role'));
+        }).then(function () {
+          var there = rows.stillAt(btn, btn);
+          setBusy(btn, false);
+          paintRole(user.username, m, isAdmin(user) ? 'admin' : 'viewer');
+          if (there) btn.focus({ preventScroll: true });
         });
       }
 
@@ -541,9 +621,7 @@
           confirmVariant: 'danger',
         }).then(function (ok) {
           if (!ok) return;
-          setBusy(btn, true);
-          btn.textContent = 'Deleting…';
-          btn.setAttribute('aria-label', 'Deleting…: ' + user.username);
+          working(btn, user, 'Deleting');
           MM.reauth.run(function () {
             return MM.api.delete('/api/users/' + user.id);
           }, {
@@ -552,16 +630,14 @@
             confirmLabel: 'Confirm & delete',
             confirmVariant: 'danger',
           }).then(function () {
-            MM.settings.rows.leave(row, {
-              focusSelector: '[data-user-action="delete"]',
+            rows.leave(row, {
+              focusSelector: '[data-user-action="more"]',
               fallback: btnAddUser,
             });
             window.UIFeedback.success('Deleted ' + user.username);
           }).catch(function (err) {
             var there = rows.stillAt(btn, btn);
-            setBusy(btn, false);
-            btn.textContent = 'Delete';
-            btn.setAttribute('aria-label', 'Delete: ' + user.username);
+            working(btn, user, '');
             if (there) btn.focus({ preventScroll: true });
             if (err && err.error === 'reauth_cancelled') return;
             window.UIFeedback.error(
@@ -645,7 +721,9 @@
         });
         pw.cancel.addEventListener('click', function () { if (!pw.isBusy()) shutAddUser(); });
         addUserForm.addEventListener('keydown', function (e) {
-          if (e.key === 'Escape' && !pw.isBusy()) shutAddUser();
+          if (e.key !== 'Escape' || pw.isBusy()) return;
+          e.preventDefault();
+          shutAddUser();
         });
       }
 
