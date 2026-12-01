@@ -693,6 +693,10 @@
 .setg-pg .tv-pair + #tv-list-wrap { border-top: 1px solid var(--hair); }
 /* A list that did not load: its line clear of the rule above, with room for Try again's reach. */
 .setg-pg #tv-list-wrap > .fld-sub { padding: 14px 0 6px; }
+/* On a phone what follows the list would cover the lower half of that reach, so the line holds all of it. */
+@media (max-width: 699.98px), (pointer: coarse) {
+  .setg-pg #tv-list-wrap > .fld-sub { padding-bottom: 14px; }
+}
 .setg-pg .tv-pair-at { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
 /* Where focus lands once the last TV is unpaired; the words, not a control, so no ring. */
 .setg-pg #tv-list-wrap:focus { outline: none; }
