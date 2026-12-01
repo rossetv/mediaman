@@ -1329,7 +1329,8 @@
       chooser.set(state);
       var has = window.MM.languages.summary(data);
       var said = (has.audio || 'audio language not marked') + ' · ' + has.subtitles;
-      words.textContent = said.charAt(0).toUpperCase() + said.slice(1);
+      // Its last word never wraps to a line of its own.
+      words.textContent = said.charAt(0).toUpperCase() + said.slice(1).replace(/ (\S+)$/, '\u00a0$1');
       shown(false);
     }
     /* A title Plex has nothing to play of has no line; one that could not be read says so, quietly. */
