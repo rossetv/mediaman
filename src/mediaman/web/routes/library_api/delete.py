@@ -10,7 +10,7 @@ import logging
 import os
 import time
 from collections.abc import Callable
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 import requests
@@ -21,10 +21,12 @@ if TYPE_CHECKING:
     import sqlite3
 
 from mediaman.db import get_db
+from mediaman.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.services.arr._types import RadarrMovie, SonarrSeries
 from mediaman.services.arr.base import ArrClient, ArrError
 from mediaman.services.arr.match import verify_movie, verify_season
 from mediaman.services.infra import SafeHTTPError
+from mediaman.services.infra.storage.deletion import unavailable_folder
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.middleware import get_current_admin
@@ -33,6 +35,7 @@ from mediaman.web.repository.delete_intents import (
     _confirm_delete_intent,
     _fail_delete_intent,
     _is_not_found,
+    _last_delete_failed,
     _record_delete_intent,
 )
 from mediaman.web.repository.library_api import (
@@ -63,14 +66,6 @@ _DELETE_LIMITER = RateLimiter(
 )
 
 
-def _kept_response() -> JSONResponse:
-    return respond_err(
-        "kept",
-        status=409,
-        message="This item is kept, so it cannot be deleted. Remove its keep first.",
-    )
-
-
 class _Refused(Exception):
     """A check before the Radarr/Sonarr delete failed; nothing was deleted."""
 
@@ -82,6 +77,12 @@ class _Refused(Exception):
 
     def response(self) -> JSONResponse:
         return respond_err(self.error, status=self.status, message=self.message)
+
+
+def _kept() -> _Refused:
+    return _Refused(
+        "This item is kept, so it cannot be deleted. Remove its keep first.", error="kept"
+    )
 
 
 _ARR_ERRORS = (SafeHTTPError, requests.RequestException, ArrError, ValueError)
@@ -112,9 +113,7 @@ def _recheck(conn: sqlite3.Connection, media_id: str) -> None:
     try:
         recheck_deletable(conn, media_id)
     except Kept as exc:
-        raise _Refused(
-            "This item is kept, so it cannot be deleted. Remove its keep first.", error="kept"
-        ) from exc
+        raise _kept() from exc
     except NotFound as exc:
         raise _Refused(
             "This item is no longer in the library. Refresh the page.", error="not_in_library"
@@ -184,7 +183,8 @@ def _upstream_failed(service: str) -> JSONResponse:
     return respond_err(
         "upstream_delete_failed",
         status=502,
-        message=f"Upstream {service} delete failed — DB row preserved",
+        message=f"{service} did not finish the delete, so it is still in the library. "
+        "Press Delete again.",
     )
 
 
@@ -212,6 +212,10 @@ _RADARR_ID_UNKNOWN_MESSAGE = (
 _RADARR_NO_ENTRY_MESSAGE = (
     "Radarr has no entry for this movie and its files are not on disk, so it may already "
     "be deleted. Nothing was deleted now; the next library scan will update it."
+)
+_SONARR_NO_FILES_BUT_ON_DISK_MESSAGE = (
+    "Sonarr lists no files for this season, but one is still on disk or its folder may not "
+    "be mounted, so mediaman did not book it as deleted. The next library scan will update it."
 )
 _SONARR_FILES_LEFT_MESSAGE = (
     "Sonarr still lists files of this season after the delete, so mediaman could not "
@@ -311,6 +315,33 @@ def _delete_movie(
     )
 
 
+def _season_files_may_remain(paths: list[str], series_path: object, roots: list[str]) -> bool:
+    """True when a file of the season is on disk, or may be under a dropped mount.
+
+    Sonarr leaves the emptied season folder behind, so an empty folder inside
+    the show's folder is no sign of a dropped mount: the show's folder holding
+    it has content. Any other empty, missing or unreadable folder is.
+    """
+    if _on_disk(paths):
+        return True
+    if not roots:
+        return False
+    series_folders = {Path(folder).resolve() for folder in _local_folders(paths, series_path, 2)}
+    for path in paths:
+        folder = unavailable_folder(path, roots)
+        if folder is None:
+            continue
+        if not any(series in Path(folder).parents for series in series_folders):
+            return True
+        try:
+            with os.scandir(folder) as entries:
+                if next(entries, None) is not None:
+                    return True
+        except OSError:
+            return True
+    return False
+
+
 def _delete_season(
     client: ArrClient,
     snapshot: MediaDeleteSnapshot,
@@ -324,7 +355,8 @@ def _delete_season(
     The show stays in Sonarr: removing it would drop its future seasons and
     any file Sonarr holds outside this season. A failure after the season
     files were removed keeps the DB row: Sonarr did not confirm the whole
-    delete, and each step is safe to retry.
+    delete. Deleting again then finds no files in Sonarr, so it only
+    unmonitors the season and books the delete.
 
     Raises:
         _Refused: when a check failed before anything was deleted.
@@ -346,19 +378,30 @@ def _delete_season(
     if not series or not isinstance(sid, int):
         raise _Refused("Sonarr has no entry for this show; nothing was deleted")
     episode_files = _lookup("Sonarr", "show", lambda: client.get_episode_files(sid))
+    # Only a failed last delete of this season explains a season Sonarr
+    # lists no files for; any other such season is refused.
+    finishing = not any(
+        ef.get("seasonNumber") == season_num for ef in episode_files
+    ) and _last_delete_failed(conn, media_id, "sonarr", str(sid))
     match = verify_season(
         series,
         episode_files,
         tvdb_id=tvdb_id,
         season_number=season_num,
         tracked_files=snapshot.tracked_files,
+        files_already_deleted=finishing,
     )
     if not match.ok:
         raise _Refused(match.reason)
     others = tracked_files_of_same_title(conn, media_id, tvdb_id=tvdb_id, season_number=season_num)
     if any(
         verify_season(
-            series, episode_files, tvdb_id=tvdb_id, season_number=season_num, tracked_files=other
+            series,
+            episode_files,
+            tvdb_id=tvdb_id,
+            season_number=season_num,
+            tracked_files=other,
+            files_already_deleted=finishing,
         ).ok
         for other in others
     ):
@@ -371,6 +414,10 @@ def _delete_season(
     tracked_paths = _tracked_paths(snapshot)
     if other_item_uses_paths(conn, media_id, files=tracked_paths):
         raise _Refused("Another library item uses files of this season; nothing was deleted")
+    if finishing and _season_files_may_remain(
+        tracked_paths, series.get("path"), read_delete_allowed_roots_setting(conn)
+    ):
+        raise _Refused(_SONARR_NO_FILES_BUT_ON_DISK_MESSAGE)
     _recheck(conn, media_id)
     on_disk_before = _on_disk(tracked_paths)
 
@@ -384,7 +431,8 @@ def _delete_season(
         return detail
 
     try:
-        client.delete_episode_files(sorted(verified_ids))
+        if not finishing:
+            client.delete_episode_files(sorted(verified_ids))
         # Any file left in the season counts, not only the verified ones: an
         # upgrade imported during the delete is still on disk.
         if any(ef.get("seasonNumber") == season_num for ef in client.get_episode_files(sid)):
@@ -525,7 +573,7 @@ def api_media_delete(
     except NotFound:
         return respond_err("forbidden", status=403)
     except Kept:
-        return _kept_response()
+        return _kept().response()
     except DeletionRunning:
         return respond_err("delete_refused", status=409, message=_DELETION_RUNNING_MESSAGE)
 

@@ -25,7 +25,6 @@ from mediaman.services.infra import SafeHTTPError
 from mediaman.web.auth.password_hash import create_user, set_user_email
 from mediaman.web.routes.history import _build_item
 from mediaman.web.routes.recommended import api as recommended_api
-from mediaman.web.routes.recommended.api import reset_download_action_limiter
 from mediaman.web.routes.search import _seasons
 from mediaman.web.routes.search._seasons import REQUEST_SECONDS, add_to_tracked_show
 from tests.helpers.factories import (
@@ -106,7 +105,6 @@ class Sonarr(MagicMock):
 @pytest.fixture(autouse=True)
 def _reset():
     _setup_limiters()
-    reset_download_action_limiter()
 
 
 @pytest.fixture
@@ -716,7 +714,12 @@ def test_a_slow_sonarr_ends_the_request_in_time(conn, fake_http, fake_response, 
     clock = count(0.0, 2.0)
     monkeypatch.setattr(_sonarr_methods, "monotonic", lambda: next(clock))
     create_user(conn, "boss", "password123", enforce_policy=False)
-    series = {"id": 9, "monitored": True, "seasons": [_season(n) for n in range(1, 21)]}
+    series = {
+        "id": 9,
+        "tvdbId": TVDB,
+        "monitored": True,
+        "seasons": [_season(n) for n in range(1, 21)],
+    }
 
     def arr(method, url, **_kwargs):
         if "tvdbId" in url:

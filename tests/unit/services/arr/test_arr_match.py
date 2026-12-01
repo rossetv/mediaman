@@ -233,3 +233,25 @@ class TestVerifySeason:
             {"path": "/data/tv4k/Breaking Bad/Season 01/S01E02.mkv", "size": 200},
         ]
         assert not self._verify(tracked=[*S1_TRACKED, *copy]).ok
+
+
+class TestVerifySeasonWithFilesAlreadyDeleted:
+    def _verify(self, tracked=S1_TRACKED, series=None):
+        return verify_season(
+            series or _series(),
+            [S1_FILES[2]],
+            tvdb_id=81189,
+            season_number=1,
+            tracked_files=tracked,
+            files_already_deleted=True,
+        )
+
+    def test_a_season_with_no_files_left_in_sonarr_passes(self):
+        assert self._verify().ok
+
+    def test_tracked_files_in_two_library_roots_are_still_refused(self):
+        copy = [{"path": "/data/tv4k/Breaking Bad/Season 01/S01E01.mkv", "size": 100}]
+        assert not self._verify(tracked=[*S1_TRACKED, *copy]).ok
+
+    def test_another_series_folder_is_still_refused(self):
+        assert not self._verify(series=_series(path="/tv/Breaking Bad (2008)")).ok

@@ -15,10 +15,12 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
+from time import monotonic
 from typing import TYPE_CHECKING
 
 import requests
 
+from mediaman.scanner.deletions import ArrTurn
 from mediaman.services.arr.base import ArrError
 from mediaman.services.arr.match import ArrIndex, build_arr_index
 from mediaman.services.infra import SafeHTTPError
@@ -34,11 +36,9 @@ def _parse_arr_iso(value: str) -> datetime | None:
     """Best-effort ISO-8601 parse of a Radarr/Sonarr date string.
 
     Both APIs sometimes return ``...Z`` (UTC indicator) and sometimes
-    ``+00:00`` (offset form). ``datetime.fromisoformat`` accepts the
-    offset form natively in Python 3.11+; the trailing ``Z`` is rewritten
-    to ``+00:00`` to keep older interpreters happy too. Returns ``None``
-    if the value is unparseable so the caller can fall back to a "keep
-    whatever's already cached" path rather than substituting the wrong
+    ``+00:00`` (offset form); ``datetime.fromisoformat`` reads both. Returns
+    ``None`` if the value is unparseable so the caller can fall back to a
+    "keep whatever's already cached" path rather than substituting the wrong
     most-recent date.
 
     Kept bespoke rather than delegating to
@@ -48,11 +48,8 @@ def _parse_arr_iso(value: str) -> datetime | None:
     """
     if not value:
         return None
-    text = value
-    if text.endswith("Z"):
-        text = text[:-1] + "+00:00"
     try:
-        return datetime.fromisoformat(text)
+        return datetime.fromisoformat(value)
     except (TypeError, ValueError):
         return None
 
@@ -88,6 +85,9 @@ class ArrDateCache:
     TMDB/TVDB id. :attr:`radarr_loaded` / :attr:`sonarr_loaded` say whether
     that side's list was fetched this time; when not (client missing or
     down) the index holds nothing for it and stored arr ids must be kept.
+
+    A date Radarr/Sonarr was asked for and did not give is reported by
+    date_unknown: the Plex date that stands in for it may be far older.
     """
 
     def __init__(
@@ -100,28 +100,35 @@ class ArrDateCache:
         self.index = ArrIndex({}, {})
         self.radarr_loaded = False
         self.sonarr_loaded = False
+        self._sonarr_files_missed = False
+        # The normalised folders of the series whose files Sonarr did not list.
+        self._missed_series: set[str] = set()
 
     def ensure_loaded(self) -> None:
         if not self._loaded:
             self._build()
             self._loaded = True
 
-    def reset(self) -> None:
-        """Force the cache to be rebuilt on the next ensure_loaded call."""
-        self._loaded = False
-
-    def dates(self) -> dict[str, str]:
-        """Return the full path-to-date mapping (built lazily).
-
-        Prefer get for individual lookups; this accessor exists for
-        callers that need the raw dict (e.g. testing).
-        """
-        self.ensure_loaded()
-        return self._dates
-
     def get(self, file_path: str) -> str | None:
         self.ensure_loaded()
         return self._dates.get(normalise_path(file_path))
+
+    def date_unknown(self, file_path: str, *, movie: bool) -> bool:
+        """Return True when the date of *file_path* may be one Radarr/Sonarr did not give.
+
+        That is every film when Radarr's list failed, every season when
+        Sonarr's did or its pass was stopped, and the seasons of each series
+        whose files Sonarr did not list.
+        """
+        self.ensure_loaded()
+        if movie:
+            return self._radarr is not None and not self.radarr_loaded
+        if self._sonarr is None:
+            return False
+        if not self.sonarr_loaded or self._sonarr_files_missed:
+            return True
+        key = normalise_path(file_path)
+        return any(key == folder or key.startswith(folder + "/") for folder in self._missed_series)
 
     def _build(self) -> None:
         movies: list[RadarrMovie] = []
@@ -140,51 +147,73 @@ class ArrDateCache:
                         self._dates[key] = mf["dateAdded"]
             except (SafeHTTPError, requests.RequestException, ArrError):
                 logger.warning(
-                    "Failed to fetch Radarr dates — falling back to Plex",
+                    "Failed to fetch Radarr dates — no film is scheduled for deletion in this scan",
                     exc_info=True,
                 )
 
-        # Sonarr: episodefile.dateAdded keyed by season directory -> latest date.
         if self._sonarr:
             try:
                 series_list = self._sonarr.get_series()
                 self.sonarr_loaded = True
-                for series in series_list:
-                    try:
-                        efs = self._sonarr.get_episode_files(series["id"])
-                        for ef in efs:
-                            path = ef.get("path", "")
-                            date_added = ef.get("dateAdded", "")
-                            if path and date_added:
-                                season_dir = path.rsplit("/", 1)[0]
-                                key = normalise_path(season_dir)
-                                existing = self._dates.get(key)
-                                # Compare as datetimes, not strings — the
-                                # two ISO forms ("...Z" and "...+00:00")
-                                # are equivalent in time but compare
-                                # incorrectly as plain strings, which
-                                # silently dropped the more-recent date
-                                # whenever a season had a mix of forms.
-                                new_dt = _parse_arr_iso(date_added)
-                                if new_dt is None:
-                                    # Skip unparseable dates — leave any
-                                    # cached value for the season alone.
-                                    continue
-                                existing_dt = _parse_arr_iso(existing) if existing else None
-                                if existing_dt is None or new_dt > existing_dt:
-                                    self._dates[key] = date_added
-                    except (SafeHTTPError, requests.RequestException, ArrError):
-                        logger.warning(
-                            "Failed to fetch episode files for series %s",
-                            series.get("id"),
-                            exc_info=True,
-                        )
             except (SafeHTTPError, requests.RequestException, ArrError):
                 logger.warning(
-                    "Failed to fetch Sonarr dates — falling back to Plex",
+                    "Failed to fetch Sonarr dates — no season is scheduled for deletion "
+                    "in this scan",
                     exc_info=True,
                 )
+            else:
+                self._read_episode_dates(self._sonarr, series_list)
 
         self.index = build_arr_index(movies, series_list)
         if self._dates:
             logger.info("Cached %d download dates from Radarr/Sonarr", len(self._dates))
+
+    def _read_episode_dates(self, sonarr: ArrClient, series_list: list[SonarrSeries]) -> None:
+        """Key the newest episode file date of each season by the season's folder.
+
+        Stops at the first sign Sonarr would answer nothing more, or once its
+        failures have cost too long, rather than wait out every series.
+        """
+        turn = ArrTurn()
+        for series in series_list:
+            if (series.get("statistics") or {}).get("episodeFileCount") == 0:
+                continue
+            began = monotonic()
+            try:
+                files = sonarr.get_episode_files(series["id"])
+            except (SafeHTTPError, requests.RequestException, ArrError) as exc:
+                turn.note_no_answer("sonarr", exc, began)
+                if "sonarr" in turn.unusable:
+                    logger.warning(
+                        "Sonarr stopped answering for episode files — no season is "
+                        "scheduled for deletion in this scan",
+                        exc_info=True,
+                    )
+                    self._sonarr_files_missed = True
+                    return
+                logger.warning(
+                    "Failed to fetch episode files for series %s — none of its seasons "
+                    "is scheduled for deletion in this scan",
+                    series.get("id"),
+                    exc_info=True,
+                )
+                folder = series.get("path")
+                if folder:
+                    self._missed_series.add(normalise_path(folder))
+                else:
+                    self._sonarr_files_missed = True
+                continue
+            for ef in files:
+                path = ef.get("path", "")
+                date_added = ef.get("dateAdded", "")
+                if not path or not date_added:
+                    continue
+                key = normalise_path(path.rsplit("/", 1)[0])
+                # Compared as datetimes: "...Z" and "...+00:00" sort wrongly as strings.
+                new_dt = _parse_arr_iso(date_added)
+                if new_dt is None:
+                    continue
+                existing = self._dates.get(key)
+                existing_dt = _parse_arr_iso(existing) if existing else None
+                if existing_dt is None or new_dt > existing_dt:
+                    self._dates[key] = date_added

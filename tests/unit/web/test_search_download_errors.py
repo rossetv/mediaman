@@ -147,7 +147,7 @@ def test_a_movie_add_with_no_answer_is_a_success_only_when_radarr_has_the_movie(
 def test_a_series_add_with_no_answer_that_landed_is_a_success(authed_client, app, seasons):
     sonarr = MagicMock()
     sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 999}
-    sonarr.get_series.side_effect = [[], [{"tvdbId": 999, "monitored": True}]]
+    sonarr.get_series_by_tvdb.side_effect = [None, {"tvdbId": 999, "monitored": True}]
     sonarr.add_series.side_effect = sonarr.add_series_with_seasons.side_effect = _NO_ANSWER
 
     resp = _post_with_an_email(
@@ -205,8 +205,8 @@ def test_a_tracked_show_sonarr_cannot_be_read_for_is_a_502_that_can_be_retried_a
 ):
     sonarr = MagicMock()
     sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 999}
-    sonarr.get_series.return_value = [{"tvdbId": 999}]
-    sonarr.get_series_by_tvdb.side_effect = _NO_ANSWER
+    held = {"tvdbId": 999}
+    sonarr.get_series_by_tvdb.side_effect = [held, _NO_ANSWER, held, _NO_ANSWER]
     body = {**_valid_body("tv", 17), "search_seasons": [2]}
     with patch(f"{_MODULE}.build_sonarr_from_db", return_value=sonarr):
         statuses = [

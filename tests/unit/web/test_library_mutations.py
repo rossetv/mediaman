@@ -973,6 +973,225 @@ class TestMediaDeleteLocalFiles:
         self._assert_not_booked(resp, conn, "s1")
 
 
+def _reread_fails_once(sonarr: MagicMock) -> None:
+    """Make Sonarr's listing after the delete fail once, as a dropped connection would."""
+    listing = sonarr.get_episode_files.side_effect
+    calls = {"n": 0}
+
+    def listing_fails_on_the_reread(series_id):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise requests.ConnectionError("reset")
+        return listing(series_id)
+
+    sonarr.get_episode_files.side_effect = listing_fails_on_the_reread
+
+
+class TestRetryingAHalfFinishedSeasonDelete:
+    """Sonarr removed the season's files but a later step failed: Delete again finishes it."""
+
+    @pytest.fixture(autouse=True)
+    def _reset_limiters(self):
+        _DELETE_LIMITER.reset()
+
+    @pytest.mark.parametrize("failing_step", ["unmonitor", "reread"])
+    def test_pressing_delete_again_unmonitors_the_season_and_books_it(
+        self, app_factory, authed_client, conn, failing_step
+    ):
+        _insert_tv_season(conn)
+        client = authed_client(_app(app_factory, conn), conn)
+        sonarr = _sonarr()
+        if failing_step == "unmonitor":
+            sonarr.unmonitor_season.side_effect = [requests.ConnectionError("refused"), None]
+        else:
+            _reread_fails_once(sonarr)
+
+        with patch(SONARR, return_value=sonarr):
+            first = client.post("/api/media/s1/delete")
+            second = client.post("/api/media/s1/delete")
+
+        assert first.status_code == 502
+        assert "DB row" not in first.json()["message"]
+        assert second.status_code == 200, second.json()
+        sonarr.delete_episode_files.assert_called_once_with([1, 2])
+        assert sonarr.unmonitor_season.call_args_list[-1].args == (202, 1)
+        assert not _row_exists(conn, "s1")
+        assert "deleted" in _audit_actions(conn, "s1")
+
+    def test_a_season_sonarr_has_no_files_for_is_refused_without_an_earlier_delete(
+        self, app_factory, authed_client, conn
+    ):
+        _insert_tv_season(conn)
+        client = authed_client(_app(app_factory, conn), conn)
+        sonarr = _sonarr()
+        sonarr.get_episode_files.side_effect = lambda _series_id: []
+
+        with patch(SONARR, return_value=sonarr):
+            resp = client.post("/api/media/s1/delete")
+
+        assert resp.status_code == 409
+        sonarr.unmonitor_season.assert_not_called()
+        assert _row_exists(conn, "s1")
+
+    def test_a_retry_with_a_season_file_still_on_disk_is_not_booked(
+        self, app_factory, authed_client, conn, tmp_path
+    ):
+        season = tmp_path / "tv/The Show/Season 01"
+        season.mkdir(parents=True)
+        tracked = []
+        for original in SEASON_FILES:
+            path = season / original["path"].rsplit("/", 1)[1]
+            path.write_bytes(b"x")
+            tracked.append({"path": str(path), "size": original["size"]})
+        _insert_tv_season(conn, tracked_files=tracked)
+        client = authed_client(_app(app_factory, conn), conn)
+        sonarr = _sonarr()
+        _reread_fails_once(sonarr)
+
+        with patch(SONARR, return_value=sonarr):
+            first = client.post("/api/media/s1/delete")
+            second = client.post("/api/media/s1/delete")
+
+        assert first.status_code == 502
+        assert second.status_code == 409
+        sonarr.unmonitor_season.assert_not_called()
+        assert _row_exists(conn, "s1")
+        assert "deleted" not in _audit_actions(conn, "s1")
+
+    def _retry_with_delete_root(
+        self, app_factory, authed_client, conn, tmp_path, monkeypatch, layout
+    ):
+        """Fail the first delete at the unmonitor, shape the disk with *layout*, then retry."""
+        root = tmp_path / "tv"
+        season = root / "The Show" / "Season 01"
+        season.mkdir(parents=True)
+        tracked = [
+            {"path": str(season / f["path"].rsplit("/", 1)[1]), "size": f["size"]}
+            for f in SEASON_FILES
+        ]
+        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(root))
+        _insert_tv_season(conn, tracked_files=tracked)
+        client = authed_client(_app(app_factory, conn), conn)
+        sonarr = _sonarr()
+        sonarr.unmonitor_season.side_effect = [requests.ConnectionError("refused"), None]
+
+        with patch(SONARR, return_value=sonarr):
+            first = client.post("/api/media/s1/delete")
+            layout(root, season)
+            second = client.post("/api/media/s1/delete")
+
+        assert first.status_code == 502
+        return second, sonarr
+
+    @pytest.mark.parametrize(
+        "layout",
+        [
+            pytest.param(lambda root, season: None, id="empty-season-folder-left"),
+            pytest.param(
+                lambda root, season: (season.rmdir(), (season.parent / "tvshow.nfo").touch()),
+                id="season-folder-removed",
+            ),
+        ],
+    )
+    def test_a_retry_under_a_mounted_delete_root_unmonitors_and_books_the_season(
+        self, app_factory, authed_client, conn, tmp_path, monkeypatch, layout
+    ):
+        second, sonarr = self._retry_with_delete_root(
+            app_factory, authed_client, conn, tmp_path, monkeypatch, layout
+        )
+
+        assert second.status_code == 200, second.json()
+        assert sonarr.unmonitor_season.call_count == 2
+        assert not _row_exists(conn, "s1")
+
+    @pytest.mark.parametrize(
+        "layout",
+        [
+            pytest.param(
+                lambda root, season: (season.rmdir(), season.parent.rmdir(), root.rmdir()),
+                id="root-missing",
+            ),
+            pytest.param(
+                lambda root, season: (season.rmdir(), season.parent.rmdir()),
+                id="root-empty-as-unmounted",
+            ),
+            pytest.param(
+                lambda root, season: (season.rmdir(),),
+                id="series-folder-empty",
+            ),
+        ],
+    )
+    def test_a_retry_with_the_media_mount_down_is_refused(
+        self, app_factory, authed_client, conn, tmp_path, monkeypatch, layout
+    ):
+        second, sonarr = self._retry_with_delete_root(
+            app_factory, authed_client, conn, tmp_path, monkeypatch, layout
+        )
+
+        assert second.status_code == 409
+        assert sonarr.unmonitor_season.call_count == 1
+        assert _row_exists(conn, "s1")
+
+    def test_a_retry_with_an_unreadable_season_folder_is_refused(
+        self, app_factory, authed_client, conn, tmp_path, monkeypatch
+    ):
+        def lock(root, season):
+            season.chmod(0)
+
+        try:
+            second, sonarr = self._retry_with_delete_root(
+                app_factory, authed_client, conn, tmp_path, monkeypatch, lock
+            )
+        finally:
+            (tmp_path / "tv" / "The Show" / "Season 01").chmod(0o755)
+
+        assert second.status_code == 409
+        assert sonarr.unmonitor_season.call_count == 1
+
+    def test_only_the_latest_delete_of_the_season_counts_as_the_failed_one(
+        self, app_factory, authed_client, conn
+    ):
+        _insert_tv_season(conn)
+        conn.executemany(
+            "INSERT INTO delete_intents "
+            "(media_item_id, target_kind, target_id, started_at, completed_at, last_error) "
+            "VALUES ('s1', 'sonarr', '202', ?, ?, ?)",
+            [
+                ("2026-01-01T00:00:00+00:00", "2026-01-01T00:00:01+00:00", "refused"),
+                ("2026-02-01T00:00:00+00:00", "2026-02-01T00:00:01+00:00", None),
+            ],
+        )
+        conn.commit()
+        client = authed_client(_app(app_factory, conn), conn)
+        sonarr = _sonarr()
+        sonarr.get_episode_files.side_effect = lambda _series_id: []
+
+        with patch(SONARR, return_value=sonarr):
+            resp = client.post("/api/media/s1/delete")
+
+        assert resp.status_code == 409
+        sonarr.unmonitor_season.assert_not_called()
+        assert _row_exists(conn, "s1")
+
+    def test_a_season_kept_since_the_failed_delete_is_refused_on_retry(
+        self, app_factory, authed_client, conn
+    ):
+        _insert_tv_season(conn)
+        client = authed_client(_app(app_factory, conn), conn)
+        sonarr = _sonarr()
+        sonarr.unmonitor_season.side_effect = [requests.ConnectionError("refused"), None]
+
+        with patch(SONARR, return_value=sonarr):
+            assert client.post("/api/media/s1/delete").status_code == 502
+            insert_kept_show(conn, show_rating_key="show-rk", action="protected_forever")
+            resp = client.post("/api/media/s1/delete")
+
+        assert resp.status_code == 409
+        assert resp.json()["error"] == "kept"
+        assert sonarr.unmonitor_season.call_count == 1
+        assert _row_exists(conn, "s1")
+
+
 class TestMediaDeleteBareRequestsException:
     """Bare requests.RequestException from the Arr client must be caught gracefully.
 

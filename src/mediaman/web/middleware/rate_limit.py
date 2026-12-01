@@ -87,7 +87,7 @@ def refusal(limiter: RateLimiter, key: str) -> str:
 # rationale: every ``Any`` in this decorator is intentional structural
 # typing.  ``rate_limit`` wraps arbitrary FastAPI route handlers whose
 # signatures vary per route — kwargs include the Depends-resolved
-# ``admin`` (str), the ``request`` (Request), the handler's pydantic
+# ``username`` or ``admin`` (str), the ``request`` (Request), the handler's pydantic
 # body, path parameters, and so on.  A tighter type for ``*args``,
 # ``**kwargs``, or the wrapped function would force every decorated
 # handler to share one signature, which would in turn force every route
@@ -106,8 +106,10 @@ def rate_limit(
     Args:
         limiter: A `mediaman.services.rate_limit.limiters.RateLimiter`
                  instance to check before calling the handler.
-        key:     ``"actor"`` (default) — keyed on the ``admin`` parameter
-                 resolved by ``Depends(get_current_admin)``.
+        key:     ``"actor"`` (default) — keyed on the signed-in person: the
+                 ``username`` parameter (``Depends(get_current_user)``) or,
+                 on admin-only routes, the ``admin`` parameter
+                 (``Depends(get_current_admin)``).
                  ``"ip"`` — keyed on the client IP from the ``request``
                  parameter.
 
@@ -126,9 +128,16 @@ def rate_limit(
         sig = inspect.signature(fn)
         params = set(sig.parameters)
 
-        if key == "actor" and "admin" not in params:
+        if key == "actor" and {"username", "admin"} <= params:
             raise ValueError(
-                f"rate_limit(key='actor') requires an 'admin' parameter on {fn.__qualname__}"
+                f"rate_limit(key='actor') is ambiguous: {fn.__qualname__} has both"
+                " 'username' and 'admin' parameters"
+            )
+        actor_param = "username" if "username" in params else "admin"
+        if key == "actor" and actor_param not in params:
+            raise ValueError(
+                f"rate_limit(key='actor') requires a 'username' or 'admin' parameter"
+                f" on {fn.__qualname__}"
             )
         if "request" not in params:
             raise ValueError(f"rate_limit requires a 'request' parameter on {fn.__qualname__}")
@@ -137,14 +146,14 @@ def rate_limit(
         def wrapper(*args: Any, **kwargs: Any) -> Any:
             # Resolve the limiter key value from the call arguments.
             # FastAPI passes Depends-resolved values as keyword arguments,
-            # so both ``admin`` and ``request`` should always be in kwargs
+            # so both the actor and ``request`` should always be in kwargs
             # after dependency injection resolves them.
             bound = sig.bind_partial(*args, **kwargs)
             bound.apply_defaults()
             arguments = bound.arguments
 
             if key == "actor":
-                limited: str = arguments["admin"]
+                limited: str = arguments[actor_param]
                 log_actor = _sanitise_log_field(limited)
             else:
                 request_obj: Request = arguments["request"]

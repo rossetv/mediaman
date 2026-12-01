@@ -205,9 +205,9 @@ def test_show_re_monitored_years_after_it_was_added_is_not_abandoned(stack):
     stack.sonarr.get_series_by_id.return_value = _show(1)
     stack.sweep()
     stack.sweep(13 * _DAY)
-    stack.sonarr.unmonitor_season.assert_not_called()
+    stack.sonarr.unmonitor_seasons.assert_not_called()
     stack.sweep(2 * _DAY)
-    stack.sonarr.unmonitor_season.assert_called_once_with(3, 1)
+    stack.sonarr.unmonitor_seasons.assert_called_once_with(3, [1])
 
 
 def test_season_re_monitored_on_a_searching_show_restarts_its_clock(stack):
@@ -217,7 +217,7 @@ def test_season_re_monitored_on_a_searching_show_restarts_its_clock(stack):
     stack.sonarr.get_series_by_id.return_value = _show(1, 2)
     stack.sweep()
     stack.sweep(5 * _DAY)
-    stack.sonarr.unmonitor_season.assert_not_called()
+    stack.sonarr.unmonitor_seasons.assert_not_called()
 
 
 def test_title_already_searching_at_an_upgrade_starts_its_clock_then(tmp_path, monkeypatch):
@@ -251,7 +251,7 @@ def test_show_re_monitored_right_after_auto_abandon_starts_over(stack):
     stack.sweep()
     stack.sweep(15 * _DAY)
     stack.sweep(timedelta(minutes=5))
-    stack.sonarr.unmonitor_season.assert_called_once_with(3, 1)
+    stack.sonarr.unmonitor_seasons.assert_called_once_with(3, [1])
 
 
 def _card(added_at):
