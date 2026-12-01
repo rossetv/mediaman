@@ -299,10 +299,9 @@
       var ra = rect(a);
       var rb = rect(b);
       var ia = rect(a.querySelector('.ico'));
-      var ib = rect(b.querySelector(b.getAttribute('aria-pressed') === 'true' ? '.watch-mark-btn__on .ico' : '.watch-mark-btn__off .ico') || b);
       var s = ra.h / rb.h;
-      var x = ia.x + ia.w / 2 - rb.x - (ib.x + ib.w / 2 - rb.x) * s;
-      var y = ia.y + ia.h / 2 - rb.y - (ib.y + ib.h / 2 - rb.y) * s;
+      var x = ia.x + ia.w / 2 - rb.x - rb.w / 2 * s;
+      var y = ia.y + ia.h / 2 - rb.y - rb.h / 2 * s;
       // Each row goes as the first button does: where its own place on the first row will be, and
       // where its row below is on the way.
       var sr = spot.from.h / spot.to.h;
@@ -313,7 +312,7 @@
       // Those of its row it would pass on its way along come once it has; with none to come before
       // it there, it goes down only as it opens, not to wait there by itself.
       var row = toArray(b.parentNode.children).filter(function (n) { return n !== b && shown(n) && Math.abs(rect(n).y - rb.y) < rb.h / 2; });
-      var from = rb.x + via.x + (ib.x - rb.x);
+      var from = rb.x + via.x;
       row.forEach(function (n) { if (rect(n).x > rb.x && rect(n).x < from) passed.push(n); });
       var alone = row.length === passed.length;
       via.drop = alone ? 0.6 : 0.5;
