@@ -393,6 +393,20 @@ def test_a_first_page_that_cannot_be_had_keeps_the_row_s_cards_and_offers_anothe
     assert out["tail"] == "Couldn’t load more titles.Try again"
 
 
+def test_a_filter_tabbed_to_off_the_screen_is_brought_into_the_middle_of_it() -> None:
+    assert _run("tabbedInSight") == {"near": 0, "far": [[250, "smooth"]]}
+
+
+def test_a_filter_of_no_titles_is_offered_only_while_it_is_the_one_shown() -> None:
+    every = ["", "movies", "tv", "anime", "unseen", "kept"]
+    assert _run("zeroFilters") == {
+        "all": every,
+        "followed": ["watch-all__filters"],
+        "shown": [*every, "stale"],
+        "left": [every, ""],
+    }
+
+
 def test_the_way_out_of_an_empty_filter_hands_the_focus_to_the_filter_all() -> None:
     assert _run("emptyFilter") == {
         "says": "Show all titles",

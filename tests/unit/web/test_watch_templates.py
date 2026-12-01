@@ -14,6 +14,7 @@ import jinja2
 import pytest
 
 from mediaman.web.bundles import BUNDLES
+from mediaman.web.routes.watch.all_titles import TYPES
 from tests.helpers.assets import loaded_files
 
 TEMPLATES = Path(__file__).resolve().parents[3] / "src/mediaman/web/templates"
@@ -1026,6 +1027,18 @@ def test_a_row_says_how_many_titles_it_has_beyond_those_it_draws() -> None:
     row = {"title": "Movies", "items": [_marked(title=f"Film {n}") for n in range(5)], "total": 40}
     [section] = _Tree(_watch(rows=[row])).having("data-row-total")
     assert section["data-row-total"] == "40"
+
+
+def test_a_filter_of_no_titles_is_drawn_hidden_unless_it_is_the_one_shown() -> None:
+    def offered(type_: str) -> list[str]:
+        counts = {"": 5, "movies": 5, "tv": 0, "anime": 0, "unseen": 2, "kept": 0, "stale": 1}
+        grid = {"id": "library", "title": "All titles", "items": [], "total": 5}
+        html = _watch(grid={**grid, "type": type_, "counts": counts}, library_types=TYPES)
+        filters = _Tree(html).having("data-grid-filter")
+        return [f["data-grid-filter"] for f in filters if "hidden" not in f]
+
+    assert offered("") == ["", "movies", "unseen", "stale"]
+    assert offered("anime") == ["", "movies", "anime", "unseen", "stale"]
 
 
 def test_a_card_with_no_poster_asks_for_no_picture_and_is_tinted_by_its_title_and_kind() -> None:
