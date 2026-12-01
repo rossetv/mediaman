@@ -272,6 +272,18 @@ def test_due_film_is_not_deleted_while_radarr_is_down_and_is_once_it_answers(
     assert not film.exists()
 
 
+def test_due_film_not_evaluated_in_a_scan_is_not_deleted_while_radarr_is_down(
+    conn, plex, freezer, film_on_disk
+):
+    film = film_on_disk[0]
+    freezer.move_to(_NOW)
+    assert "100" in _scan(conn, plex, radarr=_radarr_on_disk(film), sonarr=_sonarr())
+    freezer.move_to(_NOW + timedelta(days=30))
+    plex.get_watch_history.side_effect = requests.ConnectionError("plex history down")
+    _scan(conn, plex, radarr=_radarr_on_disk(film, down=True), sonarr=_sonarr())
+    assert film.exists()
+
+
 def test_half_failed_deletion_survives_an_outage_and_is_finished_after(
     conn, plex, freezer, film_on_disk
 ):
