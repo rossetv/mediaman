@@ -647,7 +647,7 @@ class TestAScanKeepsTheRecordOfADeletionThatFailsMidway:
         return {
             "plex_rating_key": key,
             "title": f"T{key}",
-            "added_at": datetime.now(UTC),
+            "added_at": datetime.now(UTC) - timedelta(days=60),
             "file_path": path,
             "file_size_bytes": size,
             "poster_path": None,

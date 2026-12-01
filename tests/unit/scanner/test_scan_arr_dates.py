@@ -85,7 +85,7 @@ def _sonarr(*, newest_days_ago: int = 6, failure: Exception | None = None):
     return client
 
 
-def _scan(conn, plex, *, radarr, sonarr):
+def _scan(conn, plex, *, radarr, sonarr, dry_run=False):
     engine = ScanEngine(
         conn=conn,
         plex_client=plex,
@@ -96,6 +96,7 @@ def _scan(conn, plex, *, radarr, sonarr):
         inactivity_days=30,
         radarr_client=radarr,
         sonarr_client=sonarr,
+        dry_run=dry_run,
     )
     engine.run_scan()
     rows = conn.execute("SELECT media_item_id FROM scheduled_actions").fetchall()
@@ -130,3 +131,60 @@ def test_film_is_not_scheduled_when_radarr_did_not_answer(conn, plex, freezer):
     freezer.move_to(_NOW)
     scheduled = _scan(conn, plex, radarr=_radarr(down=True), sonarr=_sonarr(newest_days_ago=40))
     assert scheduled == {"500"}
+
+
+def _audit_details(conn, media_id):
+    rows = conn.execute(
+        "SELECT action, detail FROM audit_log WHERE media_item_id = ?", (media_id,)
+    ).fetchall()
+    return [(row["action"], row["detail"]) for row in rows]
+
+
+def test_scheduled_season_given_a_new_episode_is_taken_off_the_schedule(conn, plex, freezer):
+    freezer.move_to(_NOW)
+    assert "500" in _scan(conn, plex, radarr=_radarr(), sonarr=_sonarr(newest_days_ago=40))
+    freezer.move_to(_NOW + timedelta(days=1))
+    assert _scan(conn, plex, radarr=_radarr(), sonarr=_sonarr(newest_days_ago=3)) == {"100"}
+    assert any(action == "delete_refused" for action, _ in _audit_details(conn, "500"))
+
+
+@pytest.mark.parametrize(
+    ("radarr_down", "sonarr_failure", "unscheduled"),
+    [
+        (False, requests.ConnectionError("sonarr down"), "500"),
+        (True, None, "100"),
+    ],
+    ids=["sonarr-down", "radarr-down"],
+)
+def test_scheduled_item_whose_date_is_now_unknown_is_taken_off_the_schedule(
+    conn, plex, freezer, radarr_down, sonarr_failure, unscheduled
+):
+    freezer.move_to(_NOW)
+    first = _scan(conn, plex, radarr=_radarr(), sonarr=_sonarr(newest_days_ago=40))
+    assert first == {"100", "500"}
+    freezer.move_to(_NOW + timedelta(days=1))
+    second = _scan(
+        conn,
+        plex,
+        radarr=_radarr(down=radarr_down),
+        sonarr=_sonarr(newest_days_ago=40, failure=sonarr_failure),
+    )
+    assert second == first - {unscheduled}
+
+
+def test_scheduled_old_season_that_did_not_change_stays_scheduled(conn, plex, freezer):
+    freezer.move_to(_NOW)
+    _scan(conn, plex, radarr=_radarr(), sonarr=_sonarr(newest_days_ago=40))
+    before = conn.execute("SELECT id, execute_at FROM scheduled_actions").fetchall()
+    freezer.move_to(_NOW + timedelta(days=1))
+    _scan(conn, plex, radarr=_radarr(), sonarr=_sonarr(newest_days_ago=40))
+    after = conn.execute("SELECT id, execute_at FROM scheduled_actions").fetchall()
+    assert [tuple(r) for r in after] == [tuple(r) for r in before]
+
+
+def test_dry_run_leaves_a_scheduled_season_on_the_schedule(conn, plex, freezer):
+    freezer.move_to(_NOW)
+    _scan(conn, plex, radarr=_radarr(), sonarr=_sonarr(newest_days_ago=40))
+    freezer.move_to(_NOW + timedelta(days=1))
+    fresh = _sonarr(newest_days_ago=3)
+    assert "500" in _scan(conn, plex, radarr=_radarr(), sonarr=fresh, dry_run=True)

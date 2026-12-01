@@ -176,7 +176,7 @@ class ArrDateCache:
         """
         turn = ArrTurn()
         for series in series_list:
-            if series.get("statistics", {}).get("episodeFileCount") == 0:
+            if (series.get("statistics") or {}).get("episodeFileCount") == 0:
                 continue
             began = monotonic()
             try:

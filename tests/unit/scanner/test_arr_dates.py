@@ -339,3 +339,8 @@ class TestSonarrEpisodeFileCalls:
         cache.ensure_loaded()
         assert [c.args[0] for c in sonarr.get_episode_files.call_args_list] == [2]
         assert cache.date_unknown("/data/tv/A/Season 01", movie=False) is False
+
+    def test_a_series_whose_statistics_are_null_is_still_asked_for_its_files(self):
+        sonarr = _sonarr_with([{"id": 2, "path": "/tv/B", "statistics": None}], {2: _files("B")})
+        cache = ArrDateCache(sonarr_client=sonarr)
+        assert cache.get("/data/tv/B/Season 01") == "2026-11-25T00:00:00Z"
