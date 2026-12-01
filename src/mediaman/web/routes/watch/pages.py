@@ -68,6 +68,7 @@ from mediaman.web.repository.watch_progress import (
     WatchProgress,
     continue_watching,
     get_progress,
+    seen_movies,
     show_progress,
 )
 from mediaman.web.routes.downloads_strip import payload_for
@@ -441,15 +442,15 @@ def show_cards(
 def movie_cards(
     conn: sqlite3.Connection,
     username: str,
-    libraries: list[str],
     movies: list[lib.LibraryMovie],
     pending: list[lib.PendingDeletion],
     now: datetime,
     marks: seen_titles.PersonMarks,
+    covered: set[str],
 ) -> list[dict[str, Any]]:
-    """Movie cards marked with this person's Watched state and any scheduled deletion."""
+    """Movie cards marked with this person's Watched state and any scheduled deletion; *covered*
+    is the films their marks of titles cover."""
     progress = get_progress(conn, username, [m.key for m in movies])
-    covered = seen_titles.seen_films(conn, username, libraries)
     leaving = {p.media_item_id: leaving_info(p, now) for p in pending if p.season_number is None}
     return [
         movie_card(
@@ -479,7 +480,8 @@ def title_cards(
     marks = seen_titles.person_marks(conn, username)
     cards: dict[lib.LibraryMovie | lib.LibraryShow, dict[str, Any]] = {}
     if movies:
-        films = movie_cards(conn, username, libraries, movies, pending, now, marks)
+        covered = seen_titles.seen_films(conn, username, libraries)
+        films = movie_cards(conn, username, movies, pending, now, marks, covered)
         cards.update(zip(movies, films, strict=True))
     if shows:
         held = show_cards(conn, username, libraries, shows, pending, now, marks)
@@ -493,7 +495,11 @@ def _render(request: Request, template: str, ctx: dict[str, Any]) -> Response:
     return templates.TemplateResponse(request, template, {"nav_active": "watch", **ctx})
 
 
-def _is_admin(conn: sqlite3.Connection, username: str) -> bool:
+def _is_admin(request: Request, conn: sqlite3.Connection, username: str) -> bool:
+    """Whether *username* is an admin; the role the request's own session check already read,
+    when that was of this person."""
+    if getattr(request.state, "username", None) == username:
+        return getattr(request.state, "user_role", None) == "admin"
     return get_user_role(conn, username) == "admin"
 
 
@@ -985,16 +991,18 @@ def _row_grid(
     row: dict[str, Any],
     entries: Sequence[lib.LibraryMovie | lib.LibraryShow] | None,
     sort: str | None,
+    cards_of: Callable[[Sequence[lib.LibraryMovie | lib.LibraryShow]], list[dict[str, Any]]],
 ) -> dict[str, Any]:
     """The row *row* opened as a grid, in the order *sort* asks for if it has that one: its first
-    cards, and for one that pages (with *entries*) where they end."""
+    cards, and for one that pages (with *entries*, whose cards *cards_of* makes) where they end."""
     items: list[dict[str, Any]] = row["items"]
     order: lib.RowOrder = "az" if sort == "az" and row["id"] != "leaving" else "added"
     end = None
+    total = len(items)
     if entries is not None:
-        by_key = {e.key: c for e, c in zip(entries, items, strict=True)}
         page, end = library_page(conn, username, libraries, entries, order, GRID_PAGE_SIZE)
-        items = [by_key[e.key] for e in page]
+        items = cards_of(page)
+        total = len(entries)
     elif order == "az":
         items = sorted(items, key=lambda c: (lib.sort_title(c["title"]), c["title"].casefold()))
     return {
@@ -1002,7 +1010,7 @@ def _row_grid(
         "title": row["title"],
         "items": items,
         "sort": order,
-        "total": len(row["items"]),
+        "total": total,
         "next": end,
         "loads_later": False,
     }
@@ -1027,7 +1035,7 @@ def watch_page(
         return resolved
     username, conn = resolved
     if view == "list":
-        to = list_page.address_of(request.query_params, admin=_is_admin(conn, username))
+        to = list_page.address_of(request.query_params, admin=_is_admin(request, conn, username))
         return RedirectResponse(to, status_code=302)
     return watch_shell(request, username, conn, q=q, row_id=row_id)
 
@@ -1044,7 +1052,7 @@ def watch_shell(
 ) -> Response:
     """The Watch page, which each of its own addresses serves; *asked* stands in for the
     address's query, and *dl_open* opens Downloading as ``?dl=1`` does."""
-    is_admin = _is_admin(conn, username)
+    is_admin = _is_admin(request, conn, username)
     q = q.strip()[:_QUERY_MAX]
     tmdb = TmdbClient.from_db(conn, request.app.state.config.secret_key)
     tmdb_configured = tmdb is not None
@@ -1057,13 +1065,34 @@ def watch_shell(
     shows = lib.newest_first(lib.library_shows(conn, libraries))
     pending = lib.pending_deletions(conn, libraries)
     marks = seen_titles.person_marks(conn, username)
-    movie_row = movie_cards(conn, username, libraries, movies, pending, now, marks)
+    covered = seen_titles.seen_films(conn, username, libraries)
     seen_shows = lib.show_seen(conn, username, libraries)
     going = seasons_leaving(pending, now)
-    show_row = [
-        show_card(s, seen_shows.get(s.key), going.get(s.key), _title_fields(marks, s))
-        for s in shows
-    ]
+    cards: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def cards_of(titles: Sequence[lib.LibraryMovie | lib.LibraryShow]) -> list[dict[str, Any]]:
+        """The cards of *titles*, each built and scored once however many rows hold it."""
+        new = list(
+            {(_kind_of(t), t.key): t for t in titles if (_kind_of(t), t.key) not in cards}.values()
+        )
+        new_movies = [t for t in new if isinstance(t, lib.LibraryMovie)]
+        built = zip(
+            new_movies,
+            movie_cards(conn, username, new_movies, pending, now, marks, covered),
+            strict=True,
+        )
+        cards.update({("movie", m.key): c for m, c in built})
+        cards.update(
+            {
+                ("show", t.key): show_card(
+                    t, seen_shows.get(t.key), going.get(t.key), _title_fields(marks, t)
+                )
+                for t in new
+                if isinstance(t, lib.LibraryShow)
+            }
+        )
+        scored(conn, [cards[_kind_of(t), t.key] for t in new])
+        return [cards[_kind_of(t), t.key] for t in titles]
 
     films = {m.key: m for m in movies}
     by_key = {s.key: s for s in shows}
@@ -1075,24 +1104,24 @@ def watch_shell(
     # A page that gets this far does not wait for a read it did not use.
     plex.drop_reads()
     plex.check_reachable()
-    seen_films = lib.seen_films(conn, username, libraries)
+    seen_films = seen_movies(conn, username) | covered
     leaving_row = [
         _leaving_card(p, now, films, by_key, seen_films, seen_shows, marks) for p in pending
     ]
-    scored(conn, [*movie_row, *show_row, *continue_row, *leaving_row])
+    scored(conn, [*continue_row, *leaving_row])
 
-    card_of = {
-        **{("movie", m.key): c for m, c in zip(movies, movie_row, strict=True)},
-        **{("show", s.key): c for s, c in zip(shows, show_row, strict=True)},
-    }
     titles: list[lib.LibraryMovie | lib.LibraryShow] = [*movies, *shows]
     newest = lib.newest_first(titles)
     recent = recently_added(newest, now)
-    recent_row = [card_of[_kind_of(t), t.key] for t in recent]
+    tv = [s for s in shows if not s.anime]
+    anime = [s for s in shows if s.anime]
+    # Only a row's first page is drawn; the rest of it is read when its grid or next page is.
+    first_pages: list[Sequence[lib.LibraryMovie | lib.LibraryShow]] = [recent, movies, tv, anime]
+    cards_of([t for row in first_pages for t in row[:ROW_PAGE_SIZE]] + newest[:1])
     if banner is None and newest:
         first = newest[0]
         kind, key = _kind_of(first), first.key
-        latest = card_of[kind, key]
+        latest = cards[kind, key]
         banner = {
             # Only as true as the Recently added row: an older newest title gets a neutral label.
             "kicker": "Recently added" if recent else "From your library",
@@ -1110,22 +1139,22 @@ def watch_shell(
         }
         _mark_banner(banner, latest)
 
-    tv = [(s, c) for s, c in zip(shows, show_row, strict=True) if not s.anime]
-    anime = [(s, c) for s, c in zip(shows, show_row, strict=True) if s.anime]
     # Discover goes between the rows above the "Your library" divider and those under it.
     entries: dict[str, Sequence[lib.LibraryMovie | lib.LibraryShow]] = {
         "recent": recent,
         "movies": movies,
-        "tv": [s for s, _ in tv],
-        "anime": [s for s, _ in anime],
+        "tv": tv,
+        "anime": anime,
     }
     rows = [
         _row("continue", "Continue watching", continue_row),
         _row("leaving", "Leaving soon", leaving_row),
-        _paged_row("Recently added", "recent", recent, recent_row, library=False),
-        _paged_row("Movies", "movies", movies, movie_row),
-        _paged_row("TV", "tv", entries["tv"], [c for _, c in tv]),
-        _paged_row("Anime", "anime", entries["anime"], [c for _, c in anime]),
+        _paged_row(
+            "Recently added", "recent", recent, cards_of(recent[:ROW_PAGE_SIZE]), library=False
+        ),
+        _paged_row("Movies", "movies", movies, cards_of(movies[:ROW_PAGE_SIZE])),
+        _paged_row("TV", "tv", tv, cards_of(tv[:ROW_PAGE_SIZE])),
+        _paged_row("Anime", "anime", anime, cards_of(anime[:ROW_PAGE_SIZE])),
     ]
     index = catalog.library_index(conn, tmdb, libraries, lib.library_movies, lib.library_shows)
     continuing = {c["dismiss_ref"] for c in continue_row}
@@ -1152,7 +1181,10 @@ def watch_shell(
                 asked.get("type") if row_id == "library" else row_id, is_admin
             )
             sort = all_titles.known_sort(asked.get("sort"), is_admin)
-            by_ref = {f"{kind}-{key}": c for (kind, key), c in card_of.items()}
+            by_ref: dict[str, lib.LibraryMovie | lib.LibraryShow] = {
+                **{f"movie-{m.key}": m for m in movies},
+                **{f"show-{s.key}": s for s in shows},
+            }
             grid = {"id": "library", "title": _LIBRARY_TITLE, "sort": sort, "loads_later": False}
             grid |= all_titles.in_one_read(
                 conn,
@@ -1161,7 +1193,7 @@ def watch_shell(
                     username,
                     libraries,
                     all_titles.load(conn, username, libraries, movies, shows, admin=is_admin),
-                    lambda refs: {ref: by_ref[ref] for ref in refs},
+                    lambda refs: dict(zip(refs, cards_of([by_ref[r] for r in refs]), strict=True)),
                     type_=type_,
                     sort=sort,
                     limit=GRID_PAGE_SIZE,
@@ -1171,7 +1203,7 @@ def watch_shell(
         elif row_id in grid_titles:
             opened = next(r for r in rows if r["id"] == row_id)
             grid = _row_grid(
-                conn, username, libraries, opened, entries.get(row_id), asked.get("sort")
+                conn, username, libraries, opened, entries.get(row_id), asked.get("sort"), cards_of
             )
     # Downloading asked for by its address is listed in the page too, for a browser without
     # JavaScript, from the last answer only: a service that hangs must not hold the page.
@@ -1494,7 +1526,7 @@ def play_page(
         # The player has no state of its own for these; a plain page says it.
         ctx = {
             "username": username,
-            "is_admin": _is_admin(conn, username),
+            "is_admin": _is_admin(request, conn, username),
             "back_href": safe_origin(origin) or "/",
             "watch_error": None if isinstance(exc, PlexItemNotFound) else plex_error_code(exc),
         }
