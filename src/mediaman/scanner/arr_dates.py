@@ -151,6 +151,7 @@ class ArrDateCache:
         self._missed_series: set[str] = set()
         # The keyed folders of the films Radarr lists without a dated file.
         self._missed_films: set[str] = set()
+        self._missed_titles: list[str] = []
 
     def ensure_loaded(self) -> None:
         if not self._loaded:
@@ -216,6 +217,12 @@ class ArrDateCache:
                 self.radarr_loaded = True
                 for movie in movies:
                     self._read_film_date(movie)
+                if self._missed_titles:
+                    logger.info(
+                        "%d film(s) held from deletion, Radarr lists no dated file for them: %s",
+                        len(self._missed_titles),
+                        ", ".join(sorted(self._missed_titles)),
+                    )
             except (SafeHTTPError, requests.RequestException, ArrError):
                 logger.warning(
                     "Failed to fetch Radarr dates — no film is scheduled for deletion in this scan",
@@ -290,3 +297,4 @@ class ArrDateCache:
             self._keep_newest(arr_key(path, folder), date_added)
         elif arr_key(folder, folder):
             self._missed_films.add(arr_key(folder, folder))
+            self._missed_titles.append(str(movie.get("title") or "untitled"))
