@@ -1569,6 +1569,21 @@ const scenarios = {
     return out;
   },
 
+  // A queued title whose being out is not answered yet.
+  async notOutAsking() {
+    const queued = Object.assign({}, MOVIE_DL, { download: Object.assign({}, MOVIE_DL.download, { state: 'queued', answered: true }) });
+    const p = load({ routes: {
+      '/api/watch/title/tmdb-movie-77': queued,
+      '/api/downloads?soon=tmdb-movie-77': () => new Promise(() => {}),
+    } });
+    p.ctx.MM.downloading = { last: () => ({ items: [] }), subscribe() {} };
+    p.run();
+    p.ctx.MMWatch.detail.open('tmdb-movie-77', {});
+    await settle();
+    const n = p.q('[data-ttl-part="actions"] > [data-ttl-asking]');
+    return { cls: n && n.className, hidden: n && n.getAttribute('aria-hidden'), first: !!n && !n.previousElementSibling };
+  },
+
   // The seasons of a show, two of them held back.
   async seasonsTroubled() {
     const data = asked('tmdb-tv-90', {});
@@ -3291,6 +3306,96 @@ const scenarios = {
     await settle();
     click(p.doc, p.q('[data-ttl-act="admin-delete"]'));
     return { calls, focused };
+  },
+
+  /* The Keep menu opened over facts laid out at set heights, a menu of *tall* px each time. */
+  async keepMenuEdges() {
+    const p = load({ admin: true, adminApi: { keep: () => Promise.resolve(true) }, routes: { '/api/watch/title/movie-120': LIB_MOVIE, '/api/watch/admin/title/movie-120': FACTS } });
+    p.run();
+    p.ctx.MMWatch.detail.open('movie-120', {});
+    await settle();
+    const at = (node, top) => { node.getBoundingClientRect = () => ({ top, bottom: top + 20, left: 0, right: 0, width: 0, height: 20 }); };
+    p.ttl().getBoundingClientRect = () => ({ top: 0, bottom: 900 });
+    p.q('.ttl__sheet').getBoundingClientRect = () => ({ top: 0, bottom: 1500 });
+    at(p.q('.ttl-facts'), 200);
+    at(p.q('.ttl-facts__eyebrow'), 216);
+    p.ttl().querySelectorAll('.ttl-facts__list > dt').forEach((dt, i) => at(dt, 250 + 30 * i));
+    at(p.q('.ttl-facts__foot'), 400);
+    const menu = p.q('.ttl-facts__menu');
+    const trigger = p.q('[data-ttl-act="admin-keep"]');
+    const out = {};
+    for (const tall of [100, 180, 200]) {
+      Object.defineProperty(menu, 'offsetHeight', { configurable: true, value: tall });
+      click(p.doc, trigger);
+      out[tall] = { below: menu.classList.contains('is-below'), minHeight: menu.style.minHeight || '' };
+      click(p.doc, trigger);
+    }
+    return out;
+  },
+
+  /* The Keep menu opened with the facts at *where* on a phone's screen of 844px under a 56px bar,
+     its rows 30px apart from the label, the buttons 160px below it, a menu *tall* px. */
+  async keepMenuOnScreen() {
+    const p = load({ admin: true, adminApi: { keep: () => Promise.resolve(true) }, routes: { '/api/watch/title/movie-120': LIB_MOVIE, '/api/watch/admin/title/movie-120': FACTS } });
+    p.run();
+    p.ctx.MMWatch.detail.open('movie-120', {});
+    await settle();
+    const seen = [];
+    const menu = p.q('.ttl-facts__menu');
+    menu.scrollIntoView = (o) => seen.push(o.block);
+    p.ctx.getComputedStyle = () => ({ getPropertyValue: () => '', display: 'block', scrollPaddingTop: '56px' });
+    p.ttl().getBoundingClientRect = () => ({ top: 0, bottom: 844 });
+    const trigger = p.q('[data-ttl-act="admin-keep"]');
+    const at = (node, top) => { node.getBoundingClientRect = () => ({ top, bottom: top + 20 }); };
+    const open = (where, tall, sheetEnd) => {
+      p.q('.ttl__sheet').getBoundingClientRect = () => ({ top: -2000, bottom: sheetEnd });
+      at(p.q('.ttl-facts__eyebrow'), where);
+      p.ttl().querySelectorAll('.ttl-facts__list > dt').forEach((dt, i) => at(dt, where + 30 + 30 * i));
+      at(p.q('.ttl-facts__foot'), where + 160);
+      Object.defineProperty(menu, 'offsetHeight', { configurable: true, value: tall });
+      seen.length = 0;
+      click(p.doc, trigger);
+      const got = { below: menu.classList.contains('is-below'), minHeight: menu.style.minHeight || '', scrolled: seen.slice() };
+      click(p.doc, trigger);
+      return got;
+    };
+    return {
+      // Scrolled so the rows over the buttons sit under the bar: it opens under them.
+      underBar: open(-20, 100, 3000),
+      // At the sheet's foot, too tall for the rows: under the buttons would run off the screen.
+      atFoot: open(640, 200, 844),
+      // Neither way fits, and under the buttons would run past the sheet's end: over them, brought into view.
+      neither: open(-20, 700, 844),
+      // Neither way fits, but the sheet runs on under the buttons: there, brought into view.
+      scrollsDown: open(-20, 700, 3000),
+    };
+  },
+
+  /* The Keep menu opened by a key on a Keep scrolled up past the top of the screen, which comes into
+     view only when it is asked to. */
+  async keepMenuOffScreen() {
+    const p = load({ admin: true, adminApi: { keep: () => Promise.resolve(true) }, routes: { '/api/watch/title/movie-120': LIB_MOVIE, '/api/watch/admin/title/movie-120': FACTS } });
+    p.run();
+    p.ctx.MMWatch.detail.open('movie-120', {});
+    await settle();
+    const menu = p.q('.ttl-facts__menu');
+    const trigger = p.q('[data-ttl-act="admin-keep"]');
+    p.ctx.getComputedStyle = () => ({ getPropertyValue: () => '', display: 'block', scrollPaddingTop: '56px' });
+    p.ttl().getBoundingClientRect = () => ({ top: 0, bottom: 844 });
+    p.q('.ttl__sheet').getBoundingClientRect = () => ({ top: -2000, bottom: 3000 });
+    Object.defineProperty(menu, 'offsetHeight', { configurable: true, value: 100 });
+    const lay = (where) => {
+      const at = (node, top) => { node.getBoundingClientRect = () => ({ top, bottom: top + 20 }); };
+      at(p.q('.ttl-facts__eyebrow'), where);
+      p.ttl().querySelectorAll('.ttl-facts__list > dt').forEach((dt, i) => at(dt, where + 30 + 30 * i));
+      at(p.q('.ttl-facts__foot'), where + 160);
+    };
+    lay(-300);
+    const asked = [];
+    trigger.scrollIntoView = (o) => { asked.push(o.block); lay(600); };
+    trigger.focus();
+    click(p.doc, trigger);
+    return { asked, below: menu.classList.contains('is-below'), minHeight: menu.style.minHeight || '' };
   },
 
   async adminFacts() {

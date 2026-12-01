@@ -76,6 +76,44 @@ async function addLanguage(ref, key, onward) {
   return out;
 }
 
+/* A film's Languages line whose tracks come with *answers* in turn, each an answer or the status
+   it fails with: what the line shows after each, and its button pressed between them. */
+async function languagesAnswering(answers) {
+  const tracks = { audio: '1', subtitle: null, remembered: false, defaults: {},
+    audio_tracks: [{ id: '1', language: 'en', commentary: false }], subtitle_tracks: [{ id: '2', language: 'es', forced: false }] };
+  const p = load({ routes: { '/api/watch/title/movie-120': LIB_MOVIE } });
+  const { APIError } = p.ctx.MM.api;
+  p.asked = 0;
+  p.routes['/api/watch/tracks/120'] = () => {
+    p.asked++;
+    const next = answers.shift();
+    return typeof next === 'number' ? Promise.reject(new APIError(next, 'failed')) : Promise.resolve(JSON.parse(JSON.stringify(tracks)));
+  };
+  p.run();
+  ['watch/tracks.js', 'watch/languages.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), p.ctx));
+  const real = p.ctx.MM.tracks.create;
+  p.ctx.MM.tracks.create = (o) => { p.pick = o.pick; return real(o); };
+  p.ctx.UIFeedback.error = (message) => p.toasts.push({ error: message });
+  p.doc.body.appendChild(build(p.doc, ['article', { class: 'watch-card' }, ['a', { class: 'watch-card__link', href: '/watch/movie/120', 'data-title-ref': 'movie-120' }]]));
+  await openCard(p, 'movie-120');
+  await settle();
+  const seen = () => {
+    const line = p.q('.lp-langs');
+    const again = line.querySelector('.lp-langs-again');
+    return { shown: !line.hidden, words: line.querySelector('.lp-langs-words').textContent,
+      add: !line.querySelector('.lp-langs-add').hidden, again: !!again && !again.hidden };
+  };
+  const out = [seen()];
+  while (answers.length && out[out.length - 1].again) {
+    const again = p.q('.lp-langs-again');
+    again.focus();
+    click(p.doc, again);
+    await settle();
+    out.push(Object.assign(seen(), { focus: p.doc.activeElement.className }));
+  }
+  return { p, out };
+}
+
 /* Asked for from the film's page: what its card says, and where its back and Done go. */
 async function onwayFromPage(p, box, out) {
   const tick = async () => { p.tick(); await settle(); p.tick(); await settle(); };
@@ -91,6 +129,27 @@ async function onwayFromPage(p, box, out) {
 }
 
 const scenarios = {
+  async languagesFailed() {
+    return { failedTwice: (await languagesAnswering([503, 503, 'ok'])).out, gone: (await languagesAnswering([404])).out,
+      goneOnRetry: (await languagesAnswering([503, 404])).out };
+  },
+  // Try again pressed twice before the first answer comes.
+  async languagesAgainTwice() {
+    const { p } = await languagesAnswering([503]);
+    p.routes['/api/watch/tracks/120'] = () => { p.asked++; return new Promise(() => {}); };
+    const again = p.q('.lp-langs-again');
+    click(p.doc, again);
+    click(p.doc, again);
+    await settle();
+    return { asked: p.asked };
+  },
+  async languagesResetRefused() {
+    const { p } = await languagesAnswering(['ok']);
+    p.ctx.MM.api.delete = () => Promise.reject(new p.ctx.MM.api.APIError(503, 'failed'));
+    p.pick({ reset: true });
+    await settle();
+    return { toasts: p.toasts };
+  },
   async languages() {
     return { film: await addLanguage('movie-120', '120'), show: await addLanguage('show-300', '41') };
   },

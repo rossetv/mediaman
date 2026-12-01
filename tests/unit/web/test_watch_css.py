@@ -71,11 +71,16 @@ def test_the_eye_of_what_is_watched_is_another_one(seen: str) -> None:
     assert eye and 'class="eye-open"' in eye[0] and 'class="eye-seen" display="none"' in eye[0]
 
 
-def test_a_watched_toggle_is_filled_and_outshines_no_title() -> None:
-    fill = re.search(r"var\(--t1\) (\d+)%", _background('.watch-mark[aria-pressed="true"]::before'))
-    # Dark text needs 50% of the fill for its contrast; much over 60% the column of pills glares.
-    assert fill and 55 <= int(fill[1]) <= 65
-    assert "color: var(--bg)" in _of('.watch-mark[aria-pressed="true"]')
+def test_a_watched_toggle_is_pressed_in_the_tone_of_the_page_s_other_toggles() -> None:
+    ring, button = (
+        _of('.watch-mark[aria-pressed="true"]::before'),
+        _of('.watch-mark-btn[aria-pressed="true"]'),
+    )
+    for paint in ("background", "border-color"):
+        drawn = [re.search(rf"(?<![-\w]){paint}: ([^;]+);", rule) for rule in (ring, button)]
+        assert all(drawn) and drawn[0][1] == drawn[1][1], paint
+    # White words, as on the button: a light grey chip with dark words glared down the column.
+    assert "color: var(--t1)" in _of('.watch-mark[aria-pressed="true"]')
     assert "background" not in _of(".watch-mark::before").replace("background-color", "")
 
 
@@ -325,10 +330,11 @@ def test_a_level_s_name_is_painted_as_the_thumbs_tips_and_reads_on_its_fill() ->
     name, tip = _of(".rate__name > span", sheet=CARDS), _of(".rate__tip", sheet=RATINGS)
     paint = r"(?<![-\w])(background|box-shadow|color): ([^;]+);"
     assert dict(re.findall(paint, name)) == dict(re.findall(paint, tip))
-    fill = re.search(r"background: #([0-9a-f]{6});", tip)
-    words = re.search(r"(?<![-\w])color: #([0-9a-f]{3}|[0-9a-f]{6});", tip)
+    fill = re.search(r"background: var\((--[\w-]+)\);", tip)
+    words = re.search(r"(?<![-\w])color: var\((--[\w-]+)\);", tip)
     assert fill and words, tip
-    hexes = ["#" + (h if len(h) == 6 else "".join(c * 2 for c in h)) for h in (fill[1], words[1])]
+    hexes = [token(fill[1]), token(words[1])]
+    hexes = ["#" + "".join(c * 2 for c in h[1:]) if len(h) == 4 else h for h in hexes]
     light, dark = sorted(map(_luminance, hexes), reverse=True)
     assert (light + 0.05) / (dark + 0.05) >= 4.5
 
@@ -360,9 +366,11 @@ def test_forced_colours_keep_the_level_given_readable_under_the_pointer() -> Non
     assert "padding-inline: 5px" in _of(".card-over .rate__name", FORCED, CARDS)
 
 
-def test_the_levels_are_readable_where_the_picture_under_them_is_not_blurred() -> None:
-    ground = re.findall(r"var\(--s2\) (\d+)%", _of(".rate--lift .rate__set", sheet=CARDS))
-    assert int(ground[0]) >= 90
+def test_the_levels_are_solid_over_a_poster_on_the_page_and_on_a_title_s_sheet() -> None:
+    # Not the surface greys: on a title's sheet those are see-through veils over the poster.
+    assert "background: var(--g-solid);" in _of(".rate--lift .rate__set", sheet=CARDS)
+    alpha = re.fullmatch(r"rgb\(var\(--g-tint\) / ([\d.]+)\)", token("--g-solid"))
+    assert alpha and float(alpha[1]) >= 0.92
 
 
 TOUCH = "(max-width: 599.98px), (pointer: coarse)"
@@ -627,17 +635,47 @@ def test_a_lifted_card_s_poster_words_give_way_only_where_a_level_s_name_lies_ov
     assert gone == [covered]
 
 
-def test_lifting_a_card_never_rewraps_its_title_or_moves_its_scores() -> None:
-    # Words the levels reach fade where they are (watch/card-tools.js); none is laid out anew.
-    words = (".watch-card__title", ".watch-card__scores", ".is-covered")
-    changed = {
+def test_a_level_s_name_moving_over_a_lifted_card_never_lays_its_words_out_anew() -> None:
+    # Words a level's name reaches fade where they are (watch/card-tools.js), so pointing from
+    # level to level never jumps them; only the lift itself rewraps the title, clear of the levels.
+    covered = {
         prop
         for _, sels, decls in rules("_watch_cards.css")
         for sel in sels
-        if ".is-lifted" in sel and any(w in sel.rsplit(">", 1)[-1] for w in words)
+        if ".is-lifted" in sel and ".is-covered" in sel.rsplit(">", 1)[-1]
         for prop in decls
     }
-    assert changed and changed <= {"opacity", "transition-delay"}
+    assert covered == {"opacity", "transition-delay"}
+    words = (".watch-card__title", ".watch-card__scores")
+    laid = {
+        (where, prop)
+        for where, sels, decls in rules("_watch_cards.css")
+        for sel in sels
+        if ".is-lifted" in sel and any(w in sel.rsplit(">", 1)[-1] for w in words)
+        for prop in decls
+        if prop not in ("opacity", "transition-delay")
+    }
+    lifted = ".is-lifted > .watch-card__link .watch-card__poster > .watch-card__title"
+    assert laid == {((MOUSE,), prop) for prop in style(lifted, "_watch_cards.css", MOUSE)}
+
+
+def test_under_a_mouse_a_lifted_card_s_title_wraps_clear_of_its_levels() -> None:
+    lifted = ".is-lifted > .watch-card__link .watch-card__poster > .watch-card__title"
+    pad = re.fullmatch(
+        r"calc\((\d+)px - var\(--card-pad\)\)",
+        style(lifted, "_watch_cards.css", MOUSE)["padding-right"],
+    )
+    # The levels' right edge is their thumb's, 5px past the poster's.
+    assert pad and int(pad[1]) >= px(style(".rate--lift", "_watch_cards.css")["width"]) - 5 + 4
+
+
+def test_on_a_touch_screen_a_card_s_name_over_its_buttons_ends_clear_of_its_levels() -> None:
+    width = re.fullmatch(
+        r"calc\(100cqi - (\d+)px\)", style(".card-over__name", "_watch_cards.css")["width"]
+    )
+    column_left = px(style(".card-over__col", "_watch_cards.css")["left"])
+    rail = px(style(".rate--lift", "_watch_cards.css")["width"])
+    assert width and int(width[1]) - column_left >= rail - 5 + 4
 
 
 def test_covered_words_go_at_once_and_come_back_only_once_the_name_over_them_has_gone() -> None:
