@@ -675,6 +675,7 @@
   var place = null; // the rows as they were: { y, lefts, focus }
   var lastY = 0;
   var saidAt = 0; // when the grid last said what it is
+  var faded = null; // the filters whose ends fade
 
   function build() {
     var all = document.getElementById('watch-all') || el('section', 'watch-all');
@@ -736,6 +737,12 @@
       if (!link || !plainClick(e) || !now) return;
       e.preventDefault();
       now.opts.back();
+    });
+    // A filter tabbed to off the screen comes into it; in the next frame, as Safari's own
+    // scroll to it comes after the focus and would stop this one.
+    dom.bar.addEventListener('focusin', function (e) {
+      var chip = e.target;
+      if (chip.hasAttribute('data-grid-filter')) window.requestAnimationFrame(function () { showFilter(false, chip); });
     });
     dom.title.addEventListener('keydown', function (e) {
       if (e.key === 'ArrowDown' && now && now.list.enter()) e.preventDefault();
@@ -823,6 +830,7 @@
         chip.appendChild(el('small', null, ''));
       });
     }
+    fadeEnds(box);
     toArray(box.querySelectorAll('[data-grid-filter]')).forEach(function (chip) {
       var id = chip.getAttribute('data-grid-filter');
       var on = id === now.filter;
@@ -830,7 +838,12 @@
       chip.classList.toggle('on', on);
       if (on) chip.setAttribute('aria-current', 'true');
       else chip.removeAttribute('aria-current');
-      if (filter.counts) chip.querySelector('small').textContent = String(filter.counts[id]);
+      if (!filter.counts) return;
+      chip.querySelector('small').textContent = String(filter.counts[id]);
+      // One that would show nothing is not offered, unless it is the one shown.
+      var none = id !== '' && !on && !filter.counts[id];
+      if (none && chip === document.activeElement) box.querySelector('[data-grid-filter=""]').focus({ preventScroll: true });
+      chip.hidden = none;
     });
     var fact = dom.bar.querySelector('.watch-all__fact');
     if (!filter.fact) { if (fact) fact.remove(); return; }
@@ -849,14 +862,24 @@
     drawBar();
   }
 
-  /* Bring the chosen filter into sight where they scroll. */
-  function showFilter(atOnce) {
+  /* The filters' ends fade while there are more past them, as a row's do (watch-rows.js, which
+     loads after this). */
+  function fadeEnds(box) {
+    if (box === faded) return;
+    faded = box;
+    if (watch.rows) watch.rows.followEdges(box);
+    else document.addEventListener('DOMContentLoaded', function () { if (watch.rows) watch.rows.followEdges(box); });
+  }
+
+  /* Bring *chip*, or else the chosen filter, into sight where they scroll, clear of their fading ends. */
+  function showFilter(atOnce, chip) {
     var box = dom.bar.querySelector('.watch-all__filters');
-    var on = box && box.querySelector('.on');
+    var on = chip || (box && box.querySelector('.on'));
     if (!on || !box.scrollTo) return;
     var a = box.getBoundingClientRect();
     var b = on.getBoundingClientRect();
-    if (b.left >= a.left && b.right <= a.right) return;
+    var pad = parseFloat(getComputedStyle(box).paddingLeft) || 0;
+    if (b.left >= a.left + pad && b.right <= a.right - pad) return;
     box.scrollTo({ left: box.scrollLeft + b.left - a.left - (a.width - b.width) / 2, behavior: atOnce || core.reduceMotion() ? 'auto' : 'smooth' });
   }
 

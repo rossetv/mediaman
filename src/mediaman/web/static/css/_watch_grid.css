@@ -181,8 +181,14 @@
   overflow-x: auto;
   scroll-padding-inline: var(--pad);
   scrollbar-width: none;
+  /* Their ends fade while there are more past them, as a row's do: watch-rows.js sets .has-prev / .has-next. */
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--watch-fade-l), #000 calc(100% - var(--watch-fade-r)), transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 var(--watch-fade-l), #000 calc(100% - var(--watch-fade-r)), transparent);
+  transition: --watch-fade-l var(--dur) var(--ease-out), --watch-fade-r var(--dur) var(--ease-out);
 }
 .watch-all__filters::-webkit-scrollbar { display: none; }
+.watch-all__filters.has-prev { --watch-fade-l: var(--pad); }
+.watch-all__filters.has-next { --watch-fade-r: var(--pad); }
 .watch-all__filters > .fpill {
   position: relative;
   flex: none;
@@ -201,6 +207,7 @@
 .watch-all__filters > .fpill > small { min-width: 2ch; font-size: 12px; opacity: .72; font-variant-numeric: tabular-nums; }
 .watch-all__lock { flex: none; display: inline-flex; align-items: center; gap: 12px; margin: 0 4px 0 6px; font-size: 12px; color: var(--t3); }
 .watch-all__lock::before { content: ""; width: 1px; height: 20px; background: var(--hair-strong); }
+.watch-all__lock:not(:has(~ .fpill:not([hidden]))) { display: none; }
 .watch-all__fact { padding: 4px var(--pad) 10px; font-size: 13px; line-height: 1.4; color: var(--t3); font-variant-numeric: tabular-nums; }
 .watch-all__count { font-variant-numeric: tabular-nums; }
 @media (max-width: 699.98px) {
