@@ -224,3 +224,11 @@ def test_a_viewer_is_shown_only_their_own_ready_titles_and_no_empty_card_beside_
 
 def test_a_title_the_pill_hears_is_ready_is_drawn_without_waiting_for_the_next_answer() -> None:
     assert _run("readyLater") == ["Ready1"]
+
+
+def test_a_poll_that_fails_later_says_so_and_keeps_the_last_list() -> None:
+    out = _run("laterFailure")
+    assert out["empty"] == {"words": "Can’t check downloads right now.", "heads": []}
+    listed = out["listed"]
+    assert listed["words"].startswith("Can’t check downloads right now.")
+    assert listed["heads"][0] == "Downloading218.4 MB/s"
