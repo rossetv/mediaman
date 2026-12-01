@@ -4232,22 +4232,34 @@
   function menuItems(menu) { return toArray(menu.querySelectorAll('[role="menuitem"]')); }
 
   /* Over the facts, the menu reaches up to the edge between two rows, or above the panel's label,
-     so that no row shows cut in half; with no such edge above its own top it opens under the buttons. */
+     so that no row shows cut in half; with no such edge above its own top it opens under the buttons.
+     Whichever way fits on the screen wins: under the buttons when its top would be above the screen
+     or under the bar, over them when under would run off the screen's foot or past the sheet's end. */
   function placeAdminMenu(menu) {
     menu.style.minHeight = '';
     menu.classList.remove('is-below');
     var panel = menu.closest('.ttl-facts');
     var foot = menu.parentNode.closest('.ttl-facts__foot');
     if (!panel || !foot) return;
-    var bottom = foot.getBoundingClientRect().top - 8;
+    var at = foot.getBoundingClientRect();
+    var bottom = at.top - 8;
     var top = bottom - menu.offsetHeight;
     var edge = null;
     toArray(panel.querySelectorAll('.ttl-facts__eyebrow, .ttl-facts__list > dt')).forEach(function (row) {
-      var at = row.getBoundingClientRect().top - 4;
-      if (at <= top && (edge === null || at > edge)) edge = at;
+      var rowTop = row.getBoundingClientRect().top - 4;
+      if (rowTop <= top && (edge === null || rowTop > edge)) edge = rowTop;
     });
-    if (edge === null) menu.classList.add('is-below');
-    else menu.style.minHeight = (bottom - edge) + 'px';
+    var view = root.getBoundingClientRect();
+    var viewTop = view.top + (parseFloat(getComputedStyle(root).scrollPaddingTop) || 0);
+    var viewBottom = Math.min(view.bottom, window.innerHeight);
+    var belowEnd = at.bottom + 8 + menu.offsetHeight;
+    var upFits = (edge === null ? top : edge) >= viewTop;
+    var belowFits = belowEnd <= viewBottom;
+    var sheet = menu.closest('.ttl__sheet');
+    var reachable = !sheet || belowEnd <= sheet.getBoundingClientRect().bottom;
+    var below = edge === null ? belowFits || (!upFits && reachable) : !upFits && belowFits;
+    if (below) menu.classList.add('is-below');
+    else if (edge !== null) menu.style.minHeight = (bottom - edge) + 'px';
   }
 
   function openAdminMenu(trigger, menu) {
@@ -4257,7 +4269,7 @@
     placeAdminMenu(menu);
     void menu.offsetWidth; // start the entrance from the closed look
     menu.classList.add('is-open');
-    if (menu.classList.contains('is-below')) menu.scrollIntoView({ block: 'nearest', behavior: core.reduceMotion() ? 'auto' : 'smooth' });
+    menu.scrollIntoView({ block: 'nearest', behavior: core.reduceMotion() ? 'auto' : 'smooth' });
     var first = menuItems(menu)[0];
     if (first) first.focus({ preventScroll: true });
   }

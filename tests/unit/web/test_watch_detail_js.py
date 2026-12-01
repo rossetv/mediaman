@@ -1124,6 +1124,17 @@ def test_the_keep_menu_over_the_facts_starts_between_two_rows_never_across_one()
     assert out["200"] == {"below": True, "minHeight": ""}
 
 
+def test_the_keep_menu_opens_the_way_that_fits_on_the_screen_and_is_brought_into_view() -> None:
+    out = _run("keepMenuOnScreen")
+    # Over the buttons its top would sit under the bar, hiding the item that takes focus.
+    assert out["underBar"] == {"below": True, "minHeight": "", "scrolled": ["nearest"]}
+    # Under the buttons it would run off the screen's foot.
+    assert out["atFoot"] == {"below": False, "minHeight": "", "scrolled": ["nearest"]}
+    # Too tall for either: over the buttons when the sheet ends under them, else under them.
+    assert out["neither"] == {"below": False, "minHeight": "", "scrolled": ["nearest"]}
+    assert out["scrollsDown"] == {"below": True, "minHeight": "", "scrolled": ["nearest"]}
+
+
 def test_an_admin_sees_the_facts_and_keeps_or_deletes_through_the_admin_actions() -> None:
     out = _run("adminFacts")
     assert "/api/watch/admin/title/movie-120" in out["gets"]
