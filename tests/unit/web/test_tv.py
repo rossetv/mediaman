@@ -2596,6 +2596,15 @@ def test_the_tvs_poll_says_which_version_of_its_page_is_current(app, tv, home):
     assert tv.poll()["v"] == "abc123def456"
 
 
+def test_the_tv_loads_the_hls_js_its_playback_was_tested_on(app):
+    app.state.templates = Jinja2Templates(directory=str(_TEMPLATE_DIR))
+    app.include_router(tv_page_routes.router)
+    page = TestClient(app).get("/tv").text
+    assert 'data-hls="/static/vendor/hls/hls-1.5.min.js?v=' in page
+    hls = (_TEMPLATE_DIR.parent / "static/vendor/hls/hls-1.5.min.js").read_text()
+    assert '"1.5.20"' in hls
+
+
 # A TV page left open from an older mediaman names the poll's owner as who is starting a film.
 
 
