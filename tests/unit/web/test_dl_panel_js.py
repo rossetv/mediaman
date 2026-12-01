@@ -163,6 +163,8 @@ def test_before_its_answer_the_panel_draws_what_the_pill_knows_of_the_reader_s_o
                     "acts": [],
                     "play": None,
                     "noart": True,
+                    "tv": False,
+                    "tone": "dl-pop__line",
                 }
             ],
             "when": [],
@@ -207,12 +209,16 @@ def test_titles_the_pill_says_are_ready_are_listed_first_with_play_where_playabl
     groups = _run("ready")["admin"]["groups"]
     rows = {r["top"]: r for r in groups[0]["rows"]}
     # Only the reader's own, as the pill announces them: an admin too.
-    assert list(rows) == ["Glass Harbour", "Low Tide", "Elsewhere"]
+    assert list(rows) == ["Glass Harbour", "Elsewhere", "Quiet Show"]
+    assert groups[0]["head"] == "Ready3"
     harbour = rows["Glass Harbour"]
     assert (harbour["line"], harbour["href"]) == ("Ready to watch", "/#title=tmdb-movie-7")
     assert (harbour["play"], harbour["acts"]) == ("/watch/movie/7", ["Play Glass Harbour"])
-    # Not in the library yet: said so, with nothing to play.
-    assert (rows["Low Tide"]["line"], rows["Low Tide"]["acts"]) == ("In your library soon", [])
+    # Not playable yet: in its normal group, said so in a neutral colour, with nothing to play.
+    waiting = groups[1]["rows"][0]
+    assert (groups[1]["head"], waiting["top"]) == ("Importing1", "Low Tide")
+    assert (waiting["line"], waiting["acts"], waiting["tone"]) == ("In your library soon", [], "dl-pop__line")
+    assert rows["Glass Harbour"]["tone"] == "dl-pop__line is-ready"
     # An address off this site is never offered.
     assert rows["Elsewhere"]["play"] is None
 
@@ -221,8 +227,8 @@ def test_a_viewer_is_shown_only_their_own_ready_titles_and_no_empty_card_beside_
     out = _run("ready")["viewer"]
     assert [r["top"] for r in out["groups"][0]["rows"]] == [
         "Glass Harbour",
-        "Low Tide",
         "Elsewhere",
+        "Quiet Show",
     ]
     assert "Nothing downloading" not in out["words"]
 
@@ -237,3 +243,16 @@ def test_a_poll_that_fails_later_says_so_and_keeps_the_last_list() -> None:
     listed = out["listed"]
     assert listed["words"].startswith("Can’t check downloads right now.")
     assert listed["heads"][0] == "Downloading218.4 MB/s"
+
+
+def test_a_failed_asking_is_said_to_an_admin_and_a_viewer_alike() -> None:
+    out = _run("failureByRole")
+    for role in ("admin", "viewer"):
+        assert out[role]["first"] == "Can’t check downloads right now."
+        assert out[role]["later"] == "Can’t check downloads right now."
+
+
+def test_a_show_with_no_poster_gets_the_tv_glyph_not_the_film_one() -> None:
+    rows = {r["top"]: r for r in _run("ready")["admin"]["groups"][0]["rows"]}
+    assert rows["Quiet Show"]["tv"] is True
+    assert rows["Elsewhere"]["tv"] is False
