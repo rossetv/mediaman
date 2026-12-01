@@ -19,6 +19,13 @@ def test_escape_shuts_the_levels_unless_a_layer_over_them_took_it() -> None:
     assert out["takenBefore"] == {"opened": True, "open": True, "taken": True}
 
 
+def test_on_a_touch_screen_a_card_s_name_stands_over_its_buttons_for_sight_alone() -> None:
+    result = subprocess.run(["node", str(COVER)], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+    named = json.loads(result.stdout)["named"]
+    assert named == {"cls": "card-over__name", "says": "Fieldwork", "hidden": "true"}
+
+
 def test_a_poster_s_scores_give_way_to_the_levels_and_its_words_to_a_level_s_name_over_them() -> (
     None
 ):
