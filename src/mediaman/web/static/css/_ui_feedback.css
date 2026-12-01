@@ -313,13 +313,15 @@ html.has-player .ui-toast-host {
   }
   /* Over Settings' save bar, at the foot of its pane while edits wait; its height holds the safe area. */
   html[data-save-bar] .ui-toast-host { bottom: calc(var(--save-bar) + 12px); }
-  /* A title's Add a language sheet rises from the foot: the toasts stand at the top, clear of it, every
-     one still there to press. The player keeps its own place for them. */
-  html.has-lang-sheet:not(.has-player) .ui-toast-host {
-    top: max(12px, env(safe-area-inset-top, 0px));
-    bottom: auto;
-    justify-content: flex-start;
+  /* A title's Add a language sheet rises from the foot: the toasts go up to the top, clear of it,
+     every one still there to press. Carried by their own height and the screen's, less the edges,
+     so a toast that comes or goes keeps them there. The player keeps its own place for them. */
+  html.has-watch-search.has-lang-sheet:not(.has-player) .ui-toast-host {
+    translate: 0 calc(max(12px, env(safe-area-inset-top, 0px)) + max(12px, env(safe-area-inset-bottom, 0px)) + 100% - 100dvh);
   }
+}
+@media (prefers-reduced-motion: no-preference) and (max-width: 699.98px) {
+  html.has-watch-search:not(.has-player) .ui-toast-host { transition: translate var(--dur-slow) var(--ease-out); }
 }
 
 /* A yes that leaves the page (data-leave, as log-out's): its button presses, and the confirm folds
