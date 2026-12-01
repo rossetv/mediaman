@@ -13,3 +13,4 @@ def _no_retry_wait(monkeypatch):
         "mediaman.services.infra.http.retry.time", SimpleNamespace(sleep=lambda _s: None)
     )
     monkeypatch.setattr("mediaman.services.infra.http.retry.random.uniform", lambda _a, _b: 0.0)
+    monkeypatch.setattr("mediaman.services.arr._transport.sleep", lambda _s: None)

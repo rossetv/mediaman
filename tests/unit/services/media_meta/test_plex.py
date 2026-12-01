@@ -296,16 +296,17 @@ class TestPlexClient:
         assert results[0]["file_size_bytes"] == 2_000_000_000
         assert results[0]["show_rating_key"] == "100"
 
+    @pytest.mark.parametrize("season_added", [None, datetime(2026, 1, 1, tzinfo=UTC)])
     @patch("mediaman.services.media_meta.plex.PlexServer")
-    def test_get_show_seasons_fallback_added_at(self, mock_cls):
-        """When season.addedAt is None, use earliest episode addedAt."""
+    def test_get_show_seasons_added_at_is_the_newest_episode(self, mock_cls, season_added):
+        """A season is as new as its newest episode, whatever Plex dates the season itself."""
         mock_server = MagicMock()
         mock_cls.return_value = mock_server
 
         season = MagicMock()
         season.index = 1
         season.ratingKey = 300
-        season.addedAt = None  # force fallback
+        season.addedAt = season_added
 
         ep1 = MagicMock()
         ep1.addedAt = datetime(2026, 2, 1, tzinfo=UTC)
@@ -332,7 +333,7 @@ class TestPlexClient:
         client = PlexClient("http://plex:32400", "test-token")
         results = client.get_show_seasons("3")
 
-        assert results[0]["added_at"] == datetime(2026, 1, 5, tzinfo=UTC)
+        assert results[0]["added_at"] == datetime(2026, 2, 1, tzinfo=UTC)
 
     @patch("mediaman.services.media_meta.plex.PlexServer")
     def test_get_season_watch_history(self, mock_cls, fake_http, fake_response):

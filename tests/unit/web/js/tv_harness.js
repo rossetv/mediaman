@@ -4448,6 +4448,8 @@ Object.assign(PEOPLE, {
     return {
       top: t.top(), name: t.appDoc.querySelector('.tvs-who-n').textContent, faces: t.appDoc.querySelectorAll('.tvs-who .tvp-av').length,
       playback: t.appDoc.querySelectorAll('.tvs-h').map((n) => n.textContent)[1], swap: swap.getAttribute('hidden') === null,
+      // The name in the heading, in an element of its own.
+      own: t.appDoc.querySelectorAll('.tvs-h')[1].querySelectorAll('.tvs-h-n').map((n) => n.textContent),
     };
   },
   // Settings, opened by a reload, keeps Switch person under the focus until `me` says who is here,
@@ -4853,6 +4855,20 @@ Object.assign(PLAYER, {
   async unnamed() {
     const t = await panelOpen({ subtitle_tracks: [{ id: '31', label: 'Track 3', language: 'de', language_name: 'German' }, { id: '32', label: 'Español', language: 'es', language_name: 'Español' }] });
     return t.options();
+  },
+  // Subtitles as Plex names them, with their format; one of a language nobody knows the name of.
+  async subtitleNames() {
+    const t = await panelOpen({ subtitle_tracks: [{ id: '41', label: 'French (SRT)', language: 'fr', language_name: 'French' },
+      { id: '42', label: 'English SDH (PGS)', language: 'en', language_name: 'English', hearing_impaired: true },
+      { id: '43', label: 'Unknown (ASS)', language: null, language_name: null }] });
+    return t.options();
+  },
+  // Subtitles of one language: two in one format, one in another.
+  async subtitleTwins() {
+    const en = (id, label, codec) => ({ id, label, codec, language: 'en', language_name: 'English' });
+    const t = await panelOpen({ subtitle_tracks: [en('51', 'English (SRT)', 'srt'), en('52', 'English (PGS)', 'pgs'),
+      en('53', 'English (SRT)', 'srt'), { id: '54', label: 'French (SRT)', language: 'fr', language_name: 'French' }] });
+    return t.panel().querySelectorAll('.tk-col-subtitle .tk-n').map((n) => n.textContent);
   },
   // A file of the app that listens after the first poll has been taken in.
   async lateListener() {

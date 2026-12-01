@@ -134,13 +134,6 @@ def _takeable(release: Mapping[str, Any]) -> bool:
     )
 
 
-def without_dolby_vision(releases: Iterable[Mapping[str, Any]], height: int | None) -> Copy | None:
-    """The release to download in place of a Dolby Vision file *height* lines high (None where
-    that is not known): the first in the service's own order that names no Dolby Vision, at
-    that height, else at 1080p."""
-    return in_place_of(releases, height, refuse_dolby_vision=True)
-
-
 def in_place_of(
     releases: Iterable[Mapping[str, Any]], height: int | None, *, refuse_dolby_vision: bool
 ) -> Copy | None:
