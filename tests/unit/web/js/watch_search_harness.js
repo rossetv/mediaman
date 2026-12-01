@@ -1064,6 +1064,23 @@ const scenarios = {
     return out;
   },
 
+  // On a page the address opened, TMDB answering first with people to suggest still waits for the
+  // library, a moment at most, so its heading is never drawn for a frame below the library's skeleton.
+  async firstWaitsForLibrary() {
+    const skeletons = () => p.doc.querySelectorAll('.watch-card--skel').length;
+    let p = await ready(ADMIN, 'mara');
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM], people: [MARA] });
+    const out = { early: [p.doc.querySelector('.results-page') === null, skeletons()] };
+    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+    out.early.push(p.heads(), skeletons());
+    p = await ready(ADMIN, 'mara');
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM], people: [MARA] });
+    p.wait(300);
+    await settle();
+    out.slow = [p.heads(), skeletons() > 0];
+    return out;
+  },
+
   // The library's answer replaces its skeleton under the TMDB heading, which then stands higher: on a
   // search the address opened that is the first the page shows, and nothing slides there; a typed one
   // glides. *args* of load(): the page opened on 'mara', or typed into.
