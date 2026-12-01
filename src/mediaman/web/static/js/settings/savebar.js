@@ -794,47 +794,37 @@
           saving = false;
           var ignored = (data.ignored || []).filter(function (k) { return k !== 'status'; });
 
-          // MM.api rejects on non-2xx, so reaching here guarantees the save
-          // succeeded. Treat any 2xx that lacks data.status==='saved' as a
-          // partial success (shouldn't happen, but be defensive).
-          if (data.status === 'saved' || data.ok !== false) {
-            unsure = {};
-            // A save may store more than this page sent, such as another page's choices.
-            var merged = sent.disk && 'plex_libraries' in data;
-            saved = { values: sent.values, disk: merged ? MM.settings.diskThresholds.fromServer(data) : sent.disk };
-            show(saved, sent);
-            recheck(Object.keys(payload));
-            if (MM.settings.newsletter && MM.settings.newsletter.settingsSaved) MM.settings.newsletter.settingsSaved();
-            refreshOverviewHero();
-            var edited = changedKeys(saved, snapshot()).length > 0;
-            var partial = edited || kept.length > 0;
-            saveBtn.textContent = partial ? SAVE_LABEL : 'Saved ✓';
-            savebar.classList.add(partial ? 'is-partial' : 'is-saved');
-            if (statusEl) {
-              statusEl.textContent = partial
-                ? (edited ? 'Saved, except what you changed since.' : 'Saved.') + (kept.length ? ' ' + leftAsStored(kept) : '')
-                : ignored.length ? 'Saved · ignored unknown: ' + ignored.join(', ') : 'Settings saved';
-            }
-            leftOut = kept;
-            if (edited) { reenable(hadFocus); return; }
-            if (msgEl) msgEl.textContent = 'No unsaved changes';
-            giveFocusBack(fromKeyboard);
-            // What was left out takes as long to read as a toast that names it.
-            var hideAfter = kept.length ? 8000 : 600;
-            successTimers = [
-              setTimeout(function () { leftOut = []; markClean(); }, hideAfter),
-              setTimeout(function () {
-                endSuccess();
-                if (statusEl && !ignored.length) statusEl.textContent = standing();
-              }, hideAfter + 1600),
-            ];
-            return;
+          unsure = {};
+          // A save may store more than this page sent, such as another page's choices.
+          var merged = sent.disk && 'plex_libraries' in data;
+          saved = { values: sent.values, disk: merged ? MM.settings.diskThresholds.fromServer(data) : sent.disk };
+          show(saved, sent);
+          recheck(Object.keys(payload));
+          if (('plex_url' in payload || 'plex_token' in payload) && MM.settings.diskThresholds) MM.settings.diskThresholds.loadLibraries();
+          if (MM.settings.newsletter && MM.settings.newsletter.settingsSaved) MM.settings.newsletter.settingsSaved();
+          refreshOverviewHero();
+          var edited = changedKeys(saved, snapshot()).length > 0;
+          var partial = edited || kept.length > 0;
+          saveBtn.textContent = partial ? SAVE_LABEL : 'Saved ✓';
+          savebar.classList.add(partial ? 'is-partial' : 'is-saved');
+          if (statusEl) {
+            statusEl.textContent = partial
+              ? (edited ? 'Saved, except what you changed since.' : 'Saved.') + (kept.length ? ' ' + leftAsStored(kept) : '')
+              : ignored.length ? 'Saved · ignored unknown: ' + ignored.join(', ') : 'Settings saved';
           }
-
-          // Unexpected envelope — surface as a save error.
-          askToCheck(kept);
-          setSaveError(summariseSaveError(data, 200));
-          reenable(hadFocus);
+          leftOut = kept;
+          if (edited) { reenable(hadFocus); return; }
+          if (msgEl) msgEl.textContent = 'No unsaved changes';
+          giveFocusBack(fromKeyboard);
+          // What was left out takes as long to read as a toast that names it.
+          var hideAfter = kept.length ? 8000 : 600;
+          successTimers = [
+            setTimeout(function () { leftOut = []; markClean(); }, hideAfter),
+            setTimeout(function () {
+              endSuccess();
+              if (statusEl && !ignored.length) statusEl.textContent = standing();
+            }, hideAfter + 1600),
+          ];
         })
         .catch(function (err) {
           saving = false;

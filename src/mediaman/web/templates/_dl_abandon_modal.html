@@ -3,7 +3,7 @@
 {% import "_components.html" as c %}
 <div class="modal-backdrop" id="abandon-modal" hidden
      role="dialog" aria-modal="true" aria-labelledby="abandon-modal-title" aria-hidden="true" tabindex="-1">
-  <div class="modal-sheet" style="max-width:560px">
+  <div class="modal-sheet">
     <div class="abandon-modal-body">
       <div class="abandon-who" id="abandon-modal-who" hidden>
         <span class="abandon-who__pic"></span>
@@ -19,10 +19,6 @@
       <div class="modal-actions abandon-modal-actions">
         {{ c.btn("Cancel", variant="ghost",
                  data_attrs={"abandon-cancel": ""}) }}
-        {# TODO: confirm button hosts a <span data-confirm-label> child that
-           JS rewrites at open time. c.btn's `label` param is escaped text,
-           not HTML, so this stays inline until the macro grows a content
-           slot. #}
         <button type="button" class="btn btn--danger" data-abandon-confirm aria-disabled="false">
           <span class="btn-spinner" data-confirm-spin aria-hidden="true" hidden></span>
           <span data-confirm-label>Abandon search</span>

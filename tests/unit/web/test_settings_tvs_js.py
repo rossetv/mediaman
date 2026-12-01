@@ -42,6 +42,7 @@ def test_no_tvs_says_so_and_nothing_more() -> None:
 def test_a_list_that_did_not_load_can_be_tried_again() -> None:
     got = _run("unloaded")
     assert "Couldn’t load" in got["before"]
+    assert got["look"] == ["fld-sub is-err", "setg-retry"]
     assert got["after"] == 1
 
 

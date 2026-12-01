@@ -5,8 +5,11 @@ The /downloads address leads to Downloading on Watch.
 
 from __future__ import annotations
 
+import copy
 import logging
 import sqlite3
+import threading
+import time
 from typing import Annotated, Any
 
 import requests
@@ -153,8 +156,90 @@ def _scores(
     }
 
 
+_BUILT_LOCK = threading.Lock()
+# How long the built queue is reused: as long as the shared answer of /api/downloads/strip.
+_BUILT_HOLD_S = strip.HOLD_S
+
+
+def _built(request: Request, conn: sqlite3.Connection, secret_key: str) -> DownloadsResponse:
+    """The queue as built within the last few seconds, for every caller of the app, else built
+    anew: each build asks Radarr, Sonarr and NZBGet. A copy, as the callers reshape it. A build
+    that began before an item was acted on is answered to its own caller and not held."""
+    started = time.monotonic()
+    with _BUILT_LOCK:
+        held = getattr(request.app.state, "downloads_built", None)
+        generation = getattr(request.app.state, "downloads_built_generation", 0)
+    if held is None or started - held[0] >= _BUILT_HOLD_S:
+        held = (started, build_downloads_response(conn, secret_key))
+        with _BUILT_LOCK:
+            if getattr(request.app.state, "downloads_built_generation", 0) == generation:
+                request.app.state.downloads_built = held
+    return copy.deepcopy(held[1])
+
+
+def _forget_built(request: Request) -> None:
+    """Drop the held queue, as what was just done to an item has changed it, and any build
+    still under way."""
+    with _BUILT_LOCK:
+        request.app.state.downloads_built = None
+        request.app.state.downloads_built_generation = (
+            getattr(request.app.state, "downloads_built_generation", 0) + 1
+        )
+
+
+# rationale: which items an admin had tried again, by retry key and when; kept in the process,
+# as a restart only puts off saying so. Guarded by _RETRY_LOCK.
+_RETRY_PENDING: dict[str, float] = {}
+_RETRY_LOCK = threading.Lock()
+# A build that began before the click may still show the item stopped.
+_RETRY_GRACE_S = 60.0
+
+
+def _mark_retry_pending(items: list[dict[str, object]], *, complete: bool) -> None:
+    """Say on each item whether an admin has had it tried again and it has not yet changed: it
+    is still stuck and mediaman has not stopped on it again. Once it has, or is out of the
+    queue, it is no longer waited for."""
+    now = time.monotonic()
+    with _RETRY_LOCK:
+        waiting: set[str] = set()
+        for item in items:
+            key = item.get("retry_key")
+            since = _RETRY_PENDING.get(key) if isinstance(key, str) else None
+            fresh = since is not None and now - since < _RETRY_GRACE_S
+            pending = since is not None and item.get("state") == "needs_attention"
+            pending = pending and (fresh or not item.get("stopped"))
+            item["retry_pending"] = pending
+            if pending and isinstance(key, str):
+                waiting.add(key)
+        if complete:
+            for key in [k for k in _RETRY_PENDING if k not in waiting]:
+                del _RETRY_PENDING[key]
+
+
+def _is_coming_soon(conn: sqlite3.Connection, secret_key: str, refs: list[str]) -> bool:
+    """Whether any title coming soon is one of *refs*, as the shared answer of
+    /api/downloads/strip has them: nobody is asked for it past its time."""
+    try:
+        coming = current(conn, secret_key).strip.coming
+    except strip.Unavailable:
+        return False
+    if not coming:
+        return False
+    index = library_of(conn, secret_key)
+    for kind, tmdb_id in coming:
+        held = (index.movies_by_tmdb if kind == "movie" else index.shows_by_tmdb).get(tmdb_id)
+        if f"tmdb-{kind}-{tmdb_id}" in refs or (held and held in refs):
+            return True
+    return False
+
+
 def _page_payload(
-    conn: sqlite3.Connection, secret_key: str, username: str, *, admin: bool
+    conn: sqlite3.Connection,
+    secret_key: str,
+    username: str,
+    built: DownloadsResponse,
+    *,
+    admin: bool,
 ) -> tuple[DownloadsResponse, dict[str, object] | None]:
     """The downloads with posters at mediaman's own address, so a browser here never calls
     TMDB or another service, and films of one title by their labels; and what the header's
@@ -164,8 +249,11 @@ def _page_payload(
     read by is the server's alone. Copies: completion detection keeps the items as they came.
     """
     asked_at = strip.on_page.now()
-    data = with_retrying(conn, build_downloads_response(conn, secret_key))
+    data = with_retrying(conn, built)
     index = library_of(conn, secret_key)
+    _mark_retry_pending(
+        [*([data["hero"]] if data["hero"] else []), *data["queue"]], complete=not data["outage"]
+    )
     every = [*([data["hero"]] if data["hero"] else []), *data["queue"], *data["upcoming"]]
     every += data["recent"]
     # The row's own view, as it was last read: the page's poll asks Radarr and Sonarr no more.
@@ -315,19 +403,21 @@ def downloads_api(
     soon: Annotated[list[str] | None, Query()] = None,
 ) -> JSONResponse:
     """Everybody's downloads for an admin, a viewer's own for them. With *soon*, the refs a
-    title is known by, "soon" says whether it is coming soon: of anybody's, as a title's page
-    says it, with nothing of who asked or how far along it is."""
+    title is known by, only whether it is coming soon: of anybody's, as a title's page says it,
+    with nothing of who asked or how far along it is."""
     conn = get_db()
     config = request.app.state.config
+    if soon:
+        return JSONResponse({"soon": _is_coming_soon(conn, config.secret_key, soon)})
     is_admin = get_user_role(conn, username) == "admin"
-    data, ring = _page_payload(conn, config.secret_key, username, admin=is_admin)
-    told = {"soon": any(i.get("title_ref") in soon for i in data["upcoming"])} if soon else {}
+    built = _built(request, conn, config.secret_key)
+    data, ring = _page_payload(conn, config.secret_key, username, built, admin=is_admin)
     _mark_askers(data, requested.askers(conn), username, admin=is_admin)
     if not is_admin:
         data.pop("rate", None)
         _own_only(data)
         _for_viewer(data)
-    return JSONResponse({**data, "strip": ring, **told})
+    return JSONResponse({**data, "strip": ring})
 
 
 def _mark_askers(
@@ -478,6 +568,7 @@ def _abandon(request: Request, body: AbandonRequest, dl_id: str) -> JSONResponse
     # The emailed page must not offer again what was just unmonitored; a failed abandon may
     # have changed the Arr too.
     drop_arr_cache()
+    _forget_built(request)
     abandoned = {"kind": result.kind, "succeeded": result.succeeded, "failed": result.failed}
     if result.failed:
         service = "Radarr" if result.kind == "movie" else "Sonarr"
@@ -517,8 +608,11 @@ def downloads_resume(
                 status_code=502, detail="NZBGet didn't resume it. Try again."
             ) from exc
     except HTTPException as exc:
+        # NZBGet may have taken it before it failed to say so.
+        _forget_built(request)
         words = str(exc.detail)
         return respond_failure(words, status=exc.status_code, detail=words)
+    _forget_built(request)
     logger.info("downloads.resumed dl_id=%s nzb_ids=%s by=%s", dl_id, ids, admin)
     return JSONResponse({"ok": True})
 
@@ -543,7 +637,11 @@ def downloads_try_again(
         if not isinstance(key, str) or not key or not try_again(conn, key):
             raise HTTPException(status_code=409, detail="mediaman is still trying it.")
     except HTTPException as exc:
+        _forget_built(request)
         words = str(exc.detail)
         return respond_failure(words, status=exc.status_code, detail=words)
+    with _RETRY_LOCK:
+        _RETRY_PENDING[key] = time.monotonic()
+    _forget_built(request)
     logger.info("downloads.try_again key=%s by=%s", key, admin)
     return JSONResponse({"ok": True})

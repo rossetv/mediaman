@@ -1,13 +1,5 @@
-// src/mediaman/web/static/js/dl-abandon.js
-//
-// Wires up the abandon-search icon buttons to the shared confirm modal.
-// Server is the source of truth for abandon_visible;
-// this file is purely click → fetch → refresh.
-//
-// All dynamic DOM is built with createElement + textContent. We never
-// assign innerHTML — even though the only dynamic values are ints from
-// our own server, treating them as untrusted in the DOM layer makes
-// future additions safe by default.
+// The confirm dialog of the downloads panel's Abandon (dl-panel.js): MM.dlAbandon.open(button)
+// reads what it is of from the button's data-* and sends the abandon once confirmed.
 //
 // Requires: core/api.js (MM.api), core/dom.js (MM.dom), core/modal.js (MM.modal).
 
@@ -27,7 +19,7 @@
   var who = document.getElementById('abandon-modal-who');
 
   var inflight = {};   // dlId -> true while its abandon request runs
-  var current = null;  // { dlId, arrId, kind, title, stuckSeasons, upcoming, trigger, and gone once done }
+  var current = null;  // { dlId, arrId, kind, title, stuckSeasons, trigger, and gone once done }
   var letGo = null;    // gives the page back once the dialog has closed
 
   /* setupDetail owns the display/aria-hidden lifecycle and registers with
@@ -70,13 +62,12 @@
     var arrId = Number(trigger.dataset.arrId) || null;
     var kind = trigger.dataset.kind || 'movie';
     var title = trigger.dataset.title || '';
-    var upcoming = trigger.dataset.abandonUpcoming === '1';
     var stuck = [];
     try {
       stuck = JSON.parse(trigger.dataset.stuckSeasons || '[]');
     } catch (e) { stuck = []; }
 
-    current = { dlId: dlId, arrId: arrId, kind: kind, title: title, stuckSeasons: stuck, upcoming: upcoming, trigger: trigger };
+    current = { dlId: dlId, arrId: arrId, kind: kind, title: title, stuckSeasons: stuck, trigger: trigger };
 
     // Where the dialog names it above, its heading need not.
     var named = !!who && !!title;
@@ -85,6 +76,10 @@
       var pic = who.querySelector('.abandon-who__pic');
       var poster = /^\/(?![\/\\])\S*$/.test(trigger.dataset.poster || '') ? trigger.dataset.poster : ''; // only mediaman's own
       pic.replaceChildren();
+      // With no picture, or one that fails (broken-poster.js), the tinted stand-in of its kind (_watch.css).
+      pic.setAttribute('data-tint', trigger.dataset.hue || '0');
+      pic.toggleAttribute('data-tv', kind === 'series');
+      pic.toggleAttribute('data-noart', !poster);
       if (poster) {
         var img = document.createElement('img');
         img.setAttribute('alt', '');
@@ -97,19 +92,14 @@
       fact.textContent = trigger.dataset.fact || '';
       fact.hidden = !fact.textContent;
     }
-    titleEl.textContent = upcoming
-      ? (named ? 'Stop tracking it?' : 'Stop tracking ' + title + '?')
-      : (named ? 'Abandon the search?' : 'Abandon search for ' + title + '?');
+    titleEl.textContent = named ? 'Abandon the search?' : 'Abandon search for ' + title + '?';
 
     listEl.replaceChildren();
 
     if (!isPicker()) {
       var arr = kind === 'series' ? 'Sonarr' : 'Radarr';
-      copyEl.textContent = upcoming
-        ? 'mediaman unmonitors it in ' + arr + ', so nothing is searched for ' +
-          'or downloaded when it comes out. Monitor it there again any time.'
-        : 'mediaman stops searching and unmonitors it in ' + arr + '. ' +
-          'Nothing is deleted from disk. Monitor it there again any time.';
+      copyEl.textContent = 'mediaman stops searching and unmonitors it in ' + arr + '. ' +
+        'Nothing is deleted from disk. Monitor it there again any time.';
       listEl.hidden = true;
     } else {
       copyEl.textContent =
@@ -193,7 +183,7 @@
   }
 
   function isPicker() {
-    return !current.upcoming && current.kind === 'series' && needsPicker(current.stuckSeasons);
+    return current.kind === 'series' && needsPicker(current.stuckSeasons);
   }
 
   /* The button and the season switches follow the current selection and
@@ -207,7 +197,7 @@
       tog.setAttribute('tabindex', busy ? '-1' : '0');
     });
     if (busy) {
-      confirmLabel.textContent = current.upcoming ? 'Stopping…' : 'Abandoning…';
+      confirmLabel.textContent = 'Abandoning…';
       confirmBtn.setAttribute('aria-disabled', 'true');
     } else if (isPicker()) {
       var n = selectedSeasons().length;
@@ -215,7 +205,7 @@
         'Abandon ' + n + ' season' + (n === 1 ? '' : 's');
       confirmBtn.setAttribute('aria-disabled', n === 0 ? 'true' : 'false');
     } else {
-      confirmLabel.textContent = current.upcoming ? 'Stop tracking' : 'Abandon search';
+      confirmLabel.textContent = 'Abandon search';
       confirmBtn.setAttribute('aria-disabled', 'false');
     }
   }
@@ -228,17 +218,14 @@
     if (confirmBtn.getAttribute('aria-disabled') === 'true') return;
 
     var seasons = [];
-    if (current.kind === 'series' && !current.upcoming) {
+    if (current.kind === 'series') {
       seasons = isPicker() ? selectedSeasons()
         : current.stuckSeasons.map(function (s) { return s.number; });
     }
 
     var dlId = current.dlId;
     var title = current.title;
-    var upcoming = current.upcoming;
-    var failure = current.upcoming ? 'Couldn’t stop tracking. Try again.' : 'Couldn’t abandon. Try again.';
-    var message = current.upcoming ? 'Stopped tracking ' + title
-      : 'Stopped searching for ' + (isPicker() ? seasons.length + ' season' + (seasons.length === 1 ? '' : 's') + ' of ' : '') + title;
+    var message = 'Stopped searching for ' + (isPicker() ? seasons.length + ' season' + (seasons.length === 1 ? '' : 's') + ' of ' : '') + title;
     inflight[dlId] = true;
     showConfirmState();
 
@@ -263,22 +250,14 @@
         delete inflight[dlId];
         if (err.status === 404) { finish('Already gone: ' + title, 'info'); return; }
         // Refused as it has started downloading, or stopped searching: the refresh shows which.
-        if (err.status === 409 && !upcoming) { finish(title + ' is no longer stuck searching.', 'info'); return; }
+        if (err.status === 409) { finish(title + ' is no longer stuck searching.', 'info'); return; }
         if (showsThis()) showConfirmState();
-        window.UIFeedback.error(MM.api.messageOf(err, failure));
+        window.UIFeedback.error(MM.api.messageOf(err, 'Couldn’t abandon. Try again.'));
       });
   }
 
-  /* Backdrop click and the cancel button are owned by MM.modal.setupDetail. */
-  document.addEventListener('click', function (e) {
-    var trigger = e.target.closest('[data-abandon-trigger]');
-    if (!trigger) return;
-    trigger.focus();
-    open(trigger);
-  });
   confirmBtn.addEventListener('click', doConfirm);
 
-  /* For a control that holds what the dialog reads but opens a menu first. */
   window.MM.dlAbandon = {
     open: function (trigger) {
       trigger.focus();
@@ -286,8 +265,7 @@
     }
   };
 
-  /* Trigger an immediate poll when the abandon succeeds, so the page
-     reflects the change without waiting for the next 2-second tick. */
+  /* The pill asks again at once after an abandon, without waiting for its next poll. */
   document.addEventListener('mediaman:downloads:refresh', function () {
     document.dispatchEvent(new CustomEvent('mediaman:poll:now'));
   });
