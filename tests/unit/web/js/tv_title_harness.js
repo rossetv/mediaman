@@ -2,7 +2,7 @@
 // come into the library, the Keep of a show's seasons, a season that fails to load or answers late
 // and a title mediaman cannot read. Usage: node --expose-internals tv_title_harness.js <scenario> [arg]
 'use strict';
-const { tv, ready, SCREENS, OK } = require('./tv_harness');
+const { tv, ready, film, SCREENS, OK } = require('./tv_harness');
 
 const DOWN = 40, LEFT = 37, RIGHT = 39;
 
@@ -21,14 +21,22 @@ const SHOW = (more) => MOVIE({
   ...more,
 });
 
-// The title `ref` opened over Home, with `answers` as the server's.
-async function titled(ref, answers) {
+// The title `ref` opened over Home, with `answers` as the server's. `laid`: its cards have the
+// width tv-title.css gives them, and 26 px to the next, as a TV lays them out.
+async function titled(ref, answers, laid) {
   const t = tv({ kept: 'tok', app: { script: SCREENS } });
   t.answers.poll = () => ready({ play: null });
   t.answers['app/home'] = { rows: [] };
   Object.assign(t.answers, answers);
   t.run();
   await t.step(50);
+  if (laid) {
+    const make = t.appDoc.createElement;
+    t.appDoc.createElement = (tag) => Object.defineProperties(make(tag), {
+      offsetWidth: { get() { return /\bis-wide\b/.test(this.className) ? 420 : 0; } },
+      offsetLeft: { get() { return this.parentNode ? this.parentNode.children.indexOf(this) * (this.offsetWidth + 26) : 0; } },
+    });
+  }
   t.win.TV.screen.push('title', { ref });
   await t.step(400);
   const doc = t.appDoc;
@@ -270,6 +278,57 @@ const SCENARIOS = {
     t.fireWin('pagehide');
     out.asked = t.sent.map((c) => c.path).filter((p) => p.indexOf('app/title') === 0);
     out.kept = JSON.parse(t.store['mm-tv-route']).route.pop().args.ref;
+    out.errors = t.errors;
+    return out;
+  },
+  // The row slid along to an episode, another season is chosen: its episodes are put in place at
+  // once. Each move of the row is told with the transition it had as it was made.
+  async seasonStill() {
+    const t = await titled('show-5', {
+      'app/title/show-5': SHOW({ episodes: [1, 2, 3, 4, 5].map(EPISODE) }),
+      'app/title/show-5/season/2': { ok: true, episodes: [EPISODE(1), EPISODE(2)] },
+    }, true);
+    const track = t.appDoc.querySelector('.is-eps .tvt-track');
+    const moves = [];
+    let shown = track.style.transform;
+    Object.defineProperty(track.style, 'transform', {
+      get: () => shown,
+      set: (how) => { shown = how; moves.push({ how, transition: track.style.transition || '' }); },
+    });
+    t.win.TV.focus.to(track.children[3]);
+    await t.step(50);
+    const slid = moves.length;
+    t.hit('Season 2', '.tvt-tab');
+    await t.step(400);
+    return { slid, switched: moves.slice(slid), transition: track.style.transition || '', errors: t.errors };
+  },
+  // A library show Plex does not answer for: Try again, focused, reads it again (`how`: 'back'
+  // for Plex answering by then, 'still' for it still not answering).
+  async plexDown(how) {
+    const down = SHOW({ play: null, plex_error: 'unreachable', seasons: [], episodes: [], cast: [] });
+    const t = await titled('show-5', { 'app/title/show-5': down });
+    const out = { buttons: t.labels(), note: t.note(), focus: t.focus() };
+    t.answers['app/title/show-5'] = [200, how === 'back' ? SHOW() : down, null, 300];
+    t.hit('Try again');
+    await t.step(50);
+    out.asking = t.note();
+    await t.step(400);
+    out.after = { buttons: t.labels(), note: t.note(), focus: t.focus() };
+    out.asked = t.paths('app/title/show-5').length;
+    out.errors = t.errors;
+    return out;
+  },
+  // A play the server took, after which the TV plays nothing (`how` 'none'), or starts it ('started').
+  async playUnstarted(how) {
+    const t = await titled('movie-101', { 'app/title/movie-101': MOVIE(), play: { ok: true, id: 1 } });
+    t.hit('Resume');
+    await t.step(50);
+    if (how === 'started') t.answers.poll = () => ready({ play: film() });
+    await t.step(8500);
+    const out = { said: t.toast() };
+    t.hit('Resume');
+    await t.step(50);
+    out.plays = t.paths('play').length;
     out.errors = t.errors;
     return out;
   },
