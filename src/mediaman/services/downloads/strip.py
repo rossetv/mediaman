@@ -476,6 +476,7 @@ class Shared:
         made = None
         try:
             made = make(before)
+        # rationale: the strip is optional chrome; a failed read keeps the last one and retries.
         except Exception:
             logger.warning("Failed to read what is downloading", exc_info=True)
         finally:

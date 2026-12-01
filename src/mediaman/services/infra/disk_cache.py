@@ -237,6 +237,7 @@ class Store[T]:
                 if not brief:
                     continue
                 error = exc.error
+            # The owner's fetch may fail with anything; the waiter re-raises it below.
             except Exception as exc:
                 error = exc
             else:
@@ -274,6 +275,7 @@ class Store[T]:
                 future.set_result(cached[1])
                 return cached[1]
             value = fetch()
+        # fetch is caller-supplied and may fail with anything; every waiter is handed the error.
         except Exception as exc:
             hold = hold_s(exc) if callable(hold_s) else hold_s
             with _guard:
@@ -323,6 +325,7 @@ class Store[T]:
                 return
             try:
                 self._fill(flight, future, path, fetch, brief, hold_s, seen, stale_s)
+            # rationale: a background refresh must never kill its pool thread.
             except Exception:
                 logger.info("Background refresh of a %s cache entry failed", self.name)
 
