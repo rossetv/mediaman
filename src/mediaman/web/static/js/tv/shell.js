@@ -576,8 +576,8 @@
     if (/TV ?Bro/i.test(agent)) return lead + 'turn on direct navigation in TV Bro’s menu.';
     return 'Tip: switch your remote to arrow mode to move from poster to poster.';
   }
-  /* As a pointer or a wheel is used, once on a TV: until it has stayed up to be read, or the arrows
-     were used after a pointer. A TV that sends either is in its pointer mode. */
+  /* As a pointer moves, once on a TV: until it has stayed up to be read, or the arrows were used
+     after a pointer. A wheel turn says nothing of pointer mode: a TV's link mode sends its arrows so. */
   function tip() {
     if (tipSeen || tipNode) return;
     try { if (localStorage.getItem(TIP_DONE)) return; } catch (e) { return; }
@@ -619,7 +619,6 @@
     var at = Date.now();
     if ((!dx && !dy) || at - wheelAt < WHEEL_MS) return;
     wheelAt = at;
-    tip();
     if (Math.abs(dx) > Math.abs(dy)) TV.focus.press(dx > 0 ? 'right' : 'left');
     else TV.focus.press(dy > 0 ? 'down' : 'up');
   }
