@@ -423,3 +423,15 @@ class TestSonarrEpisodeFileCalls:
         sonarr = _sonarr_with([{"id": 2, "path": "/tv/B", "statistics": None}], {2: _files("B")})
         cache = ArrDateCache(sonarr_client=sonarr)
         assert cache.get("/data/tv/B/Season 01") == "2026-11-25T00:00:00Z"
+
+
+def test_films_held_for_want_of_a_dated_file_are_logged_once_by_title(caplog):
+    held = {"title": "Held Film", "path": "/movies/Held (2020)", "hasFile": False}
+    cache = ArrDateCache(radarr_client=_radarr_with([held, _film("/movies/Other (2021)")]))
+    with caplog.at_level("INFO", logger="mediaman.scanner.arr_dates"):
+        cache.ensure_loaded()
+
+    lines = [r.getMessage() for r in caplog.records if "held from deletion" in r.getMessage()]
+    assert len(lines) == 1
+    assert "1 film" in lines[0] and "Held Film" in lines[0]
+    assert "/movies" not in lines[0]
