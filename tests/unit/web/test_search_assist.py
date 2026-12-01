@@ -4,6 +4,7 @@ limits on it, and what fits an evening."""
 from __future__ import annotations
 
 import json
+from concurrent.futures import Future
 from datetime import timedelta
 from time import monotonic
 from types import SimpleNamespace
@@ -19,6 +20,7 @@ from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.services.openai import client as openai_client
 from mediaman.services.openai.recommendations import personal, prompts
 from mediaman.services.openai.search_assist import answers, phrases, tonight
+from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.watch_catalog import _arr, _discover, _library, _title_meta
 from mediaman.web.auth.session_store import create_session
 from mediaman.web.repository import search_assist as repo
@@ -121,6 +123,31 @@ class Model:
 
 def _title(name, year=None, reason="It fits well"):
     return {"kind": "title", "title": name, "year": year, "media_type": "movie", "reason": reason}
+
+
+_REAL_HOLD_POSTERS = _discover.hold_posters
+
+
+class _InlinePool:
+    """A pool that works on the spot: the pool's own threads would be InlineThreads."""
+
+    def submit(self, fn, *args):
+        done: Future = Future()
+        done.set_result(fn(*args))
+        return done
+
+
+@pytest.fixture
+def posters(monkeypatch, tmdb):
+    """The poster lookups really run, in the caller's thread, and TMDB's pages have a poster."""
+    monkeypatch.setattr(catalog, "hold_posters", _REAL_HOLD_POSTERS)
+    monkeypatch.setattr(_discover, "hold_posters", _REAL_HOLD_POSTERS)
+    monkeypatch.setattr(_discover, "_POSTER_READS", _InlinePool())
+    monkeypatch.setattr(_discover, "_POSTER_LIMITER", RateLimiter(100, 60, key="actor"))
+    page = tmdb.details_or_raise
+    monkeypatch.setattr(
+        tmdb, "details_or_raise", lambda *a: {**page(*a), "poster_path": "/found.jpg"}
+    )
 
 
 class InlineThread:
@@ -502,6 +529,19 @@ class TestAsk:
             }
             == found["owned"][0]
         )
+
+    def test_a_stored_answers_title_without_a_poster_shows_the_one_its_page_has(
+        self, amy, model, posters
+    ):
+        model.items = [_title("Orchard")]
+        _ask(amy)
+        # The pages the answer was checked against have since left the cache.
+        _discover._cache().store.clear()
+
+        [found] = _ask(amy)["others"]
+
+        assert len(model.prompts) == 1
+        assert found["poster_url"] == "/api/watch/img/tmdb/w342/found.jpg"
 
     def test_a_title_whose_reason_may_not_be_shown_is_left_out(self, amy, model):
         model.items = [
@@ -1327,6 +1367,17 @@ class TestTonight:
         }
 
         assert self._elsewhere(amy, 90) == [("Salt Flats", 22, False), ("Train Job", 45, True)]
+
+    def test_a_pick_made_for_the_person_without_a_poster_shows_the_one_its_page_has(
+        self, amy, posters, monkeypatch
+    ):
+        pick = {"id": 3, "media_type": "movie", "title": "Train Job", "poster_path": None}
+        monkeypatch.setattr(assist, "_picks", lambda *_a: [pick])
+
+        resp = amy.get(f"{BASE}/tonight/elsewhere", params={"minutes": 90})
+
+        [item] = resp.json()["items"]
+        assert item["poster_url"] == "/api/watch/img/tmdb/w342/found.jpg"
 
     def test_no_title_the_person_saw_played_or_refused_is_offered_from_elsewhere(
         self, people, conn, tmdb
