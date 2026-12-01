@@ -58,6 +58,9 @@ async function page(answers, all = [PAIRED, DEN], reduced = true) {
   const stubs = ctx.MM.dom;
   vm.runInContext(fs.readFileSync(path.join(JS, 'core', 'dom.js'), 'utf8'), ctx);
   Object.assign(ctx.MM.dom, stubs);
+  const rowStubs = ctx.MM.settings.rows;
+  vm.runInContext(fs.readFileSync(path.join(JS, 'settings', 'rows.js'), 'utf8'), ctx);
+  Object.assign(ctx.MM.settings.rows, rowStubs);
   vm.runInContext(fs.readFileSync(path.join(JS, 'settings', 'tvs.js'), 'utf8'), ctx);
   ctx.MM.settings.tvs.init();
   await settle();
@@ -89,9 +92,12 @@ const scenarios = {
     const answers = { 'GET /api/tvs/all': refused('x') };
     const p = await page(answers);
     const before = p.list.textContent;
+    // the same line and Try again as every other list in Settings
+    const line = p.list.firstChild;
+    const look = [line.className, p.button(p.list, 'Try again').className];
     answers['GET /api/tvs/all'] = { tvs: [PAIRED] };
     await p.press(p.list, 'Try again');
-    return { before, after: p.doc.querySelectorAll('.tv-li').length };
+    return { before, look, after: p.doc.querySelectorAll('.tv-li').length };
   },
   async leaving() {
     const p = await page({}, [PAIRED, DEN], false);
