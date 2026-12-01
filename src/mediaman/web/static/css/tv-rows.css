@@ -13,7 +13,9 @@
 
 .tvh-hero, .tvh-arts, .tvh-art { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
 .tvh-hero { -webkit-transition: opacity .25s cubic-bezier(.2, .8, .2, 1); transition: opacity .25s cubic-bezier(.2, .8, .2, 1); }
-.tvh-hero:after { content: ''; position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; pointer-events: none;
+/* The shade and the rows are layers of their own, drawn once: a picture fading in under them, or a
+   card changing, would otherwise draw the whole screen's gradients again, which a TV feels. */
+.tvh-hero:after { content: ''; position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; pointer-events: none; will-change: transform;
   background: linear-gradient(90deg, rgba(0, 0, 0, .88) 0%, rgba(0, 0, 0, .55) 42%, rgba(0, 0, 0, 0) 72%),
     linear-gradient(0deg, #000 0%, rgba(0, 0, 0, .7) 40%, rgba(0, 0, 0, 0) 70%); }
 .tvh-art { -webkit-transition: opacity .3s cubic-bezier(.2, .8, .2, 1); transition: opacity .3s cubic-bezier(.2, .8, .2, 1); }
@@ -47,7 +49,7 @@
 
 /* ── the rows ── */
 
-.tvh-rows { position: absolute; z-index: 1; left: 0; top: 560px; width: 1920px;
+.tvh-rows { position: absolute; z-index: 1; left: 0; top: 560px; width: 1920px; will-change: transform;
   -webkit-transition: -webkit-transform .25s cubic-bezier(.32, .72, 0, 1); transition: transform .25s cubic-bezier(.32, .72, 0, 1); }
 .tvr { position: relative; height: 540px; }
 .tvr-w { height: 420px; }

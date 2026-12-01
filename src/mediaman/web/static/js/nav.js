@@ -406,12 +406,7 @@
     return Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + minutes % 60 + ' min' : '');
   }
 
-  function el(tag, cls, text) {
-    var node = document.createElement(tag);
-    if (cls) node.className = cls;
-    if (text) node.textContent = text;
-    return node;
-  }
+  var el = window.MM.dom.el;
 
   function popOpen() { return !!pop && pop.hasAttribute('open'); }
 

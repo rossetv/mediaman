@@ -252,3 +252,13 @@ def test_the_sheet_s_handle_shows_on_a_phone_only_and_the_sheet_follows_the_fing
     grab = style(".ttl__grab", "_watch_detail.css", PHONE)
     assert (grab["display"], grab["touch-action"]) == ("block", "none")
     assert style(".ttl__sheet.is-dragged", "_watch_detail.css", PHONE)["transition"] == "none"
+
+
+def test_the_languages_line_s_buttons_start_in_line_with_its_words_when_they_wrap() -> None:
+    pad = re.search(r"padding: 0 (\d+)px", _of(".ttl__retry"))
+    assert pad
+    player = (STYLES / "_player.css").read_text(encoding="utf-8")
+    add = re.search(r"\.lp-langs-add \{([^}]*)\}", player)
+    assert add and "padding" not in add[1]
+    pulled = f"margin: -12px -{pad[1]}px"
+    assert pulled in add[1] and pulled in _of(".lp-langs-again")

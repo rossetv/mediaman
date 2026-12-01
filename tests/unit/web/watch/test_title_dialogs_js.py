@@ -80,6 +80,27 @@ def test_add_a_language_speaks_of_a_film_as_a_film_and_looks_for_a_show_s_whole_
     assert show["search"] == ["/api/watch/languages/41/audio?language=pt&scope=season"]
 
 
+def test_audio_with_no_language_code_is_named_as_its_track_is_or_said_to_be_unmarked() -> None:
+    assert _run("languagesUnmarked") == {
+        "label": [
+            "English audio · no\u00a0subtitles",
+            "This film has English audio, and no subtitles.",
+        ],
+        "named": [
+            "Français audio · English\u00a0subtitles",
+            "This film has Français audio, and English subtitles.",
+        ],
+        "none": [
+            "Audio language not marked · English and Spanish\u00a0subtitles",
+            "This film’s audio has no language marked, and it has English and Spanish subtitles.",
+        ],
+        "bare": [
+            "Audio language not marked · no\u00a0subtitles",
+            "This film’s audio has no language marked, and it has no subtitles.",
+        ],
+    }
+
+
 def test_add_a_language_counts_many_subtitles_and_names_them_all_only_when_asked() -> None:
     out = _run("languagesMany")
     assert out["foot"] == "This film has English audio and subtitles in 6 languages."
@@ -116,7 +137,7 @@ def test_languages_that_fail_to_come_say_so_quietly_and_come_on_a_try_again() ->
     assert failed["words"] == "Couldn’t load the languages."
     # Failing again, the button stays where the focus is.
     assert again["again"] and "lp-langs-again" in again["focus"]
-    assert came["words"] == "English audio · Spanish subtitles"
+    assert came["words"] == "English audio · Spanish\u00a0subtitles"
     assert came["add"] and not came["again"]
     # The focus goes on to Add a language, not to the page.
     assert "lp-langs-add" in came["focus"]

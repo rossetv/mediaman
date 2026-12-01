@@ -76,7 +76,7 @@
     return n;
   }
   function known(v) { return typeof v === 'number' && isFinite(v); }
-  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many || one + 's'); }
+  var plural = core.plural;
 
   function rate(b) {
     if (!known(b)) return '—';

@@ -298,12 +298,7 @@
     return 'i-globe';
   }
 
-  function el(tag, cls, text) {
-    var node = document.createElement(tag);
-    node.className = cls;
-    if (text) node.textContent = text;
-    return node;
-  }
+  var el = window.MM.dom.el;
 
   /* `told` runs as the list changes. Returns the function that loads it afresh, with the labels of the
      other devices on it (null where it did not load) and the icon of this one. */

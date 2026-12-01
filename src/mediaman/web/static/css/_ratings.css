@@ -191,7 +191,7 @@
   border-radius: var(--r-sm);
   /* Solid, not a see-through surface token: over glass those turn into a white veil the white words sink into. */
   background: var(--g-tip);
-  box-shadow: 0 0 0 1px rgb(255 255 255 / .12), var(--shadow-card);
+  box-shadow: 0 0 0 1px var(--hair-strong), var(--shadow-card);
   color: var(--t1);
   font-size: 12px;
   font-weight: 500;

@@ -358,3 +358,13 @@ def test_a_still_cached_at_another_width_is_still_served_while_plex_is_down(clie
     answers = [client.get("/api/watch/thumb/511?w=360") for _ in range(2)]
 
     assert [(r.status_code, r.content) for r in answers] == [(200, original)] * 2
+
+
+def test_a_wider_copy_served_for_a_width_is_not_kept_in_place_of_the_sized_one(client, asked):
+    client.get("/api/watch/thumb/511")
+
+    stand_in = client.get("/api/watch/thumb/511?w=360")
+    sized = client.get("/api/watch/thumb/511?w=360")
+
+    assert "no-cache" in stand_in.headers["cache-control"]
+    assert "no-cache" not in sized.headers["cache-control"]

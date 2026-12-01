@@ -98,6 +98,9 @@ function load(answers, opts = {}) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  const icon = ctx.MM.dom.icon;
+  vm.runInContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), ctx);
+  ctx.MM.dom.icon = icon;
   SOURCES.forEach((s) => s.runInContext(ctx));
   p.MM = ctx.MM;
   p.watch = ctx.MMWatch;

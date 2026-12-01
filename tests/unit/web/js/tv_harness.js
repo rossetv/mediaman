@@ -179,12 +179,14 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
       sent.push(call);
       // A subtitle's windows are answered by `answers.vtt`, as text.
       const vtt = /\.vtt(\?|$)/.test(call.path);
+      // A playlist and a segment are answered as they are given, as text too.
+      const raw = vtt || /\.(m3u8|ts)(\?|$)/.test(call.path);
       const give = vtt ? answers.vtt : answers[call.path];
       const answer = typeof give === 'function' ? give(call) : give;
       if (answer === undefined) return;
       later(() => {
         const [status, data, retry] = Array.isArray(answer) ? answer : [200, answer];
-        Object.assign(this, { readyState: 4, status, retry, responseText: data === null ? '' : vtt ? data : JSON.stringify(data) });
+        Object.assign(this, { readyState: 4, status, retry, responseText: data === null ? '' : raw ? data : JSON.stringify(data) });
         this.onreadystatechange();
       }, (Array.isArray(answer) && answer[3]) || 1);
     }
@@ -250,7 +252,7 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
       (document.on.mousemove || []).forEach((fn) => fn(e));
       document.onmousemove(e);
     },
-    wheelApp(deltaY) { (document.on.wheel || []).forEach((fn) => fn({ deltaY, preventDefault() {} })); },
+    wheelApp(deltaY, more) { (document.on.wheel || []).forEach((fn) => fn({ deltaY, preventDefault() {}, ...more })); },
     qr: (text) => ctx.window.MMTv.qr(text),
     // Steps the clock, and lets what was promised come.
     async step(ms) {
@@ -325,8 +327,8 @@ const OK = 13, LEFT = 37, RIGHT = 39, BACK = 10009;
 const FIXED = ['v', 's', 'o', 'k', 'sk', 'nw', 'fr'];
 
 // Started, then playing for `ms`.
-async function playing(more, ms = 600) {
-  const t = tv({ kept: 'old' });
+async function playing(more, ms = 600, media = null) {
+  const t = tv({ kept: 'old', media });
   t.answers.poll = () => ready({ play: t.now });
   t.now = film(more);
   t.run();
@@ -340,8 +342,8 @@ async function playing(more, ms = 600) {
 // A title with an intro and credits, which the TV is to skip, started at `start_s` and playing for `ms`.
 const INTRO = { kind: 'intro', start_s: 60, end_s: 150, final: false };
 const NEXT = { rating_key: '502', season: 1, episode: 5, title: 'Windfall' };
-async function skipping(more, ms) {
-  const t = await playing({ start_s: 50, played_s: 0, auto_skip: true, markers: [INTRO, { kind: 'credits', start_s: 2700, end_s: 2880, final: true }], ...more }, 0);
+async function skipping(more, ms, media = null) {
+  const t = await playing({ start_s: 50, played_s: 0, auto_skip: true, markers: [INTRO, { kind: 'credits', start_s: 2700, end_s: 2880, final: true }], ...more }, 0, media);
   // The note's count goes in a span of its own, as the browser parses it.
   const span = { textContent: '' };
   const sk = t.node('sk');
@@ -387,6 +389,55 @@ const SKIPS = {
     const hidden = !note(t).shown;
     await t.step(10000);
     return { counting, hidden, at: at(t), sets: t.video.sets.filter((s) => s > 100) };
+  },
+  // As the TV plays through an intro to its skip, it reads nothing of the stream itself: the
+  // player alone fetches it. `off`: the TV leaves the intro to the person.
+  async warmed(off) {
+    const t = await skipping({ auto_skip: !off }, 0);
+    const reads = () => t.sent.filter((c) => c.path.startsWith('/api/cast/')).map((c) => c.path);
+    await t.step(24000);
+    return { reads: reads(), jumped: jumped(t).length };
+  },
+  // The jump lands where the stream has nothing yet. `how`: 'tv', the TV's own skip; 'phone', the
+  // phone's Skip, with the TV leaving intros to the person; 'calm', the TV's skip under reduced
+  // motion; 'seek', the phone's seek elsewhere.
+  async landing(how) {
+    const calm = how === 'calm' ? (q) => /prefers-reduced-motion: reduce/.test(q) : null;
+    const t = await skipping({ auto_skip: how === 'tv' || how === 'calm' }, 15000, calm);
+    if (how === 'phone' || how === 'seek') told(t, [{ id: 1, kind: 'seek', position_s: how === 'phone' ? 150 : 300 }]);
+    const frame = () => t.node('fr').className;
+    const pill = () => ({ frame: frame(), pill: t.node('nw').className, words: /Waiting for the network/.test(t.text('nw')) });
+    // From the moment the picture starts to dip, to the jump.
+    let dipped = null, waited = 0;
+    for (let i = 0; i < 1600 && !jumped(t).length; i += 1) {
+      if (!dipped && frame()) dipped = { frame: frame(), jumped: 0 };
+      else if (dipped) waited += 10;
+      await t.step(10);
+    }
+    if (!dipped) dipped = { frame: frame(), jumped: jumped(t).length };
+    t.video.seeking = true;
+    t.video.stuck = true;
+    await t.step(3000);
+    const quiet = pill();
+    await t.step(4000);
+    const late = pill();
+    t.video.seeking = false;
+    t.video.stuck = false;
+    await t.step(600);
+    const back = frame();
+    await t.step(1500);
+    return { dipped, waited, quiet, late, back, played: pill() };
+  },
+  // A seek asked as the picture fades to black ahead of the skip's jump: `how`, 'tv' by the
+  // remote's Left, 'phone' by a seek command to 30 s.
+  async seekInDip(how) {
+    const t = await skipping({}, 0);
+    for (let i = 0; i < 2000 && t.node('fr').className !== 'fr-dark'; i += 1) await t.step(10);
+    const dark = t.node('fr').className;
+    if (how === 'tv') t.key(LEFT);
+    else told(t, [{ id: 1, kind: 'seek', position_s: 30 }]);
+    await t.step(how === 'phone' ? 1500 : 600);
+    return { dark, sets: t.video.sets.slice(-2), errors: t.errors };
   },
   async intro() {
     const t = await skipping({}, 19000);
@@ -452,7 +503,7 @@ const SKIPS = {
     return { paused: card, again: t.says(), ended: t.paths('poll').some((c) => c.body.report && c.body.report.state === 'ended') };
   },
   async midCredits() {
-    const t = await skipping({ start_s: 1190, markers: [{ kind: 'credits', start_s: 1200, end_s: 1260, final: false }] }, 20000);
+    const t = await skipping({ start_s: 1190, markers: [{ kind: 'credits', start_s: 1200, end_s: 1260, final: false }] }, 20500);
     return { at: at(t), note: note(t) };
   },
   // Resumed inside the intro, the TV still skips it.
@@ -758,6 +809,26 @@ const APP = {
     t.wheelApp(-120);
     await t.step(20);
     return { hovered, still, moved, wheeled, flung, after: t.focused() };
+  },
+  // A TV browser's link mode sends Left and Right as sideways wheel turns: Chromium gives one
+  // deltaX alone, with wheelDelta its wheelDeltaX; an old one only the mousewheel's wheelDeltaX.
+  async wheelSideways() {
+    const t = await opened();
+    const at = [t.focused()];
+    const turns = [
+      { deltaY: 0, deltaX: 100, wheelDelta: -120 },
+      { deltaY: 0, deltaX: -100, wheelDelta: 120 },
+      { deltaY: undefined, wheelDeltaX: -120, wheelDeltaY: 0, wheelDelta: -120 },
+      { deltaY: 3, deltaX: 100, wheelDelta: -120 },
+      { deltaY: 100, deltaX: 4, wheelDelta: -120 },
+    ];
+    // At a remote's pace: a press each 200 ms, each one a move.
+    for (const turn of turns) {
+      t.wheelApp(turn.deltaY, turn);
+      await t.step(200);
+      at.push(t.focused());
+    }
+    return at;
   },
   async back() {
     const t = await opened();
@@ -1239,7 +1310,7 @@ const PLAYER = {
   // Right past the subtitles to the quality, down to Automatic, OK. `how`: 'converted', an
   // original the TV could not take as it is; 'bare', a film with no tracks to choose.
   async pickQuality(how) {
-    const more = how === 'converted' ? { quality: 'original', copied: null } : how === 'bare' ? { audio_tracks: [], subtitle_tracks: [], quality: 'low' } : { quality: 'original', copied: 'h264' };
+    const more = how === 'converted' ? { quality: 'original', copied: null } : how === 'unlevelled' ? { quality: 'original', copied: null, original_why: 'cannot_level' } : how === 'bare' ? { audio_tracks: [], subtitle_tracks: [], quality: 'low' } : { quality: 'original', copied: 'h264' };
     const t = await inApp(more);
     const offered = t.buttons();
     t.press(RIGHT); t.press(RIGHT); t.press(OK);
@@ -1744,6 +1815,19 @@ const HOME = {
     for (let i = 0; i < 12; i += 1) { t.key(RIGHT); await t.step(20); }
     await t.step(20);
     return { first, moved: [moved[0], moved[moved.length - 1]], before, asked: t.paths('app/row/films?after=c1').length, cards: t.cardsIn(0).length };
+  },
+  // A row down: the rows that come into sight hold their pictures in the press's frame, and the
+  // row two away is woken only once the slide is over.
+  async wakeAfterSlide() {
+    const rows = ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id, title: id, items: cardsOf(id, 4) }));
+    const t = await homeOpened({ answer: { rows } });
+    const pictured = () => rows.map((r, i) => t.cardsIn(i).some((c) => c.querySelector('img')));
+    const opened = pictured();
+    t.key(DOWN);
+    await t.step(20);
+    const pressed = pictured();
+    await t.step(300);
+    return { opened, pressed, slid: pictured() };
   },
   // A Home that did not load says so and tries again; an empty library says what to do.
   async states() {
@@ -5653,6 +5737,19 @@ const asks = (t) => t.paths('ask').map((c) => c.body);
 
 const DAY = 24 * 3600 * 1000;
 scenarios.copies = async (name, arg, more) => ({
+  // A TV that plays through hls.js, whose MediaSource takes HEVC in MP4: before hls.js has come,
+  // and once hls.js of `version` has.
+  async hlsHevc(version) {
+    const t = tv({ kept: 'old', can: () => '' });
+    t.win.MediaSource = { isTypeSupported: (type) => /^video\/mp4; codecs="(avc1\.|hvc1\.1\.6\.L120\.90)/.test(type) };
+    t.answers.poll = () => ready({ play: null });
+    t.run();
+    await t.step(50);
+    const before = toldLast(t).hevc_ts;
+    t.win.Hls = { version };
+    await t.step(5000);
+    return { before, after: toldLast(t).hevc_ts };
+  },
   async told() {
     const t = await copied({}, { 'mm-tv-failed': 'h264-4k@' + (1e12 - DAY) + ' hevc@' + (1e12 - 8 * DAY) });
     return t.paths('poll')[0].body.decodes;

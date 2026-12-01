@@ -50,12 +50,7 @@
     'l-1.1 5.6c-.3 1.5-1.5 2.5-3 2.5h-5.7c-1 0-1.9-.3-2.8-.8Z';
   var HAND = CUFF + PALM;
 
-  function el(tag, className, text) {
-    var n = document.createElement(tag);
-    if (className) n.className = className;
-    if (text) n.textContent = text;
-    return n;
-  }
+  var el = global.MM.dom.el;
 
   function svg(tag, attrs, children) {
     var n = document.createElementNS(SVG_NS, tag);

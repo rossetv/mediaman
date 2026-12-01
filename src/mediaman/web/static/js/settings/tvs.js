@@ -17,12 +17,7 @@
 
   var wrap;
 
-  function el(tag, cls, text) {
-    var node = document.createElement(tag);
-    if (cls) node.className = cls;
-    if (text !== undefined) node.textContent = text;
-    return node;
-  }
+  var el = window.MM.dom.el;
 
   function button(text, kind, press) {
     var b = el('button', 'btn btn--' + kind + ' btn--sm', text);
