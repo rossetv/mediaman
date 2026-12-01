@@ -125,7 +125,7 @@
     return s;
   }
 
-  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+  var plural = core.plural;
 
   function dur(minutes) {
     if (minutes < 60) return minutes + ' min';

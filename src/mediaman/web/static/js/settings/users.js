@@ -41,12 +41,7 @@
       var userList = document.getElementById('user-list');
       var currentUser = '';
 
-      function make(tag, cls, text) {
-        var el = document.createElement(tag);
-        if (cls) el.className = cls;
-        if (text) el.textContent = text;
-        return el;
-      }
+      var make = window.MM.dom.el;
 
       function reducedMotion() {
         return window.matchMedia('(prefers-reduced-motion: reduce)').matches;

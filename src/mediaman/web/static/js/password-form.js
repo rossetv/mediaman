@@ -119,13 +119,6 @@
     };
   }
 
-  function el(tag, cls, text) {
-    var node = document.createElement(tag);
-    if (cls) node.className = cls;
-    if (text != null) node.textContent = text;
-    return node;
-  }
-
   function many(n, one, more) { return n === 1 ? one : n + ' ' + more; }
 
   // The server's words are not all whole sentences.
@@ -310,8 +303,8 @@
         submit.style.width = box.width + 'px';
         submit.style.minHeight = box.height + 'px';
         submit.textContent = '';
-        submit.appendChild(el('span', 'btn-spinner')).setAttribute('aria-hidden', 'true');
-        submit.appendChild(el('span', '', 'Saving…'));
+        submit.appendChild(MM.dom.el('span', 'btn-spinner')).setAttribute('aria-hidden', 'true');
+        submit.appendChild(MM.dom.el('span', '', 'Saving…'));
       } else {
         submit.textContent = idle;
         submit.style.flex = submit.style.width = submit.style.minHeight = '';
@@ -327,9 +320,9 @@
       f.why.className = 'pwd-why' + (f.wrong ? ' is-wrong' : caps ? ' is-caps' : '');
       MM.dom.setText(f.say, f.wrong || (caps ? 'Caps Lock is on' : ''));
       if (!f.wrong || !f.list || !f.list.length) return;
-      var list = f.say.appendChild(el('ul'));
+      var list = f.say.appendChild(MM.dom.el('ul'));
       list.setAttribute('role', 'list');
-      f.list.forEach(function (item) { list.appendChild(el('li', '', String(item))); });
+      f.list.forEach(function (item) { list.appendChild(MM.dom.el('li', '', String(item))); });
     }
     function clearOne(f) {
       f.wrong = '';
@@ -468,14 +461,14 @@
   function celebrate(stage, formNode, title, words, beside) {
     var there = MM.dom.stillAt(formNode.querySelector('[type="submit"]'), formNode);
     var height = stage.offsetHeight;
-    var done = el('div', 'pwd-done');
+    var done = MM.dom.el('div', 'pwd-done');
     var ring = draw('svg', { class: 'pwd-mark', viewBox: '0 0 48 48', 'aria-hidden': 'true', focusable: 'false' });
     draw('circle', { class: 'c', cx: '24', cy: '24', r: '21.500', pathLength: '1' }, ring);
     draw('path', { class: 't', pathLength: '1', d: 'm15 24.800 6.200 6.200 12-13.500' }, ring);
     done.appendChild(ring);
-    var text = done.appendChild(el('div', 'pwd-done-w'));
-    text.appendChild(el('div', 'pwd-done-t', title));
-    text.appendChild(el('div', 'pwd-done-s', words));
+    var text = done.appendChild(MM.dom.el('div', 'pwd-done-w'));
+    text.appendChild(MM.dom.el('div', 'pwd-done-t', title));
+    text.appendChild(MM.dom.el('div', 'pwd-done-s', words));
     if (beside) done.appendChild(beside);
     stage.style.height = height + 'px';
     stage.classList.add('is-done');

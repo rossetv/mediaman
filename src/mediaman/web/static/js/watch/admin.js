@@ -353,7 +353,7 @@
     });
   }
 
-  function byId(id) { return document.getElementById(id); }
+  var byId = core.byId;
 
   /* A dialog holds the page while it is open, and gives it back as it closes. */
   function openHolding(modal) {

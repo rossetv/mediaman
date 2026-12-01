@@ -27,12 +27,7 @@
   var armed = ''; // the download whose Try again asks to be pressed again
   var again = {}; // id -> true: tried again here, until the server's next answer says so itself
 
-  function el(tag, cls, text) {
-    var node = document.createElement(tag);
-    if (cls) node.className = cls;
-    if (text) node.textContent = text;
-    return node;
-  }
+  var el = window.MM.dom.el;
 
   function icon(name) {
     return window.MM && window.MM.dom ? window.MM.dom.icon(name) : el('span');

@@ -47,13 +47,8 @@
   function fold(s) { return String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); }
   function andList(xs) { return xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1]; }
 
-  function el(tag, cls, text) {
-    var e = document.createElement(tag);
-    if (cls) e.className = cls;
-    if (text != null) e.textContent = text;
-    return e;
-  }
-  function span(cls, text) { return el('span', cls, text == null ? null : text); }
+  var el = global.MM.dom.el;
+  function span(cls, text) { return el('span', cls, text); }
   function button(cls, text) { var b = el('button', cls, text); b.type = 'button'; return b; }
   function icon(name, cls) { return MM.dom.icon(name, cls); }
 
