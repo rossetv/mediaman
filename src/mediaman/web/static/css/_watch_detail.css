@@ -442,15 +442,29 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl__actions .ttl__like,
 .ttl__actions .btn--primary { padding-inline: 24px; font-size: 16px; }
 .ttl__actions .btn--primary { font-weight: 600; }
-.ttl__actions .btn > .ico,
-.ttl__actions .watch-mark-btn__faces .ico { font-size: 13px; }
+.ttl__actions .btn > .ico { font-size: 13px; }
 .ttl__actions .skel--pill { flex: none; }
-.ttl__actions > :is(.btn, .skel--pill).ttl__play-on { flex: 0 0 44px; min-width: 44px; width: 44px; height: 44px; padding: 0; border-radius: 50%; }
+.ttl__actions > :is(.btn, .skel--pill):is(.ttl__play-on, .mk-title) { flex: 0 0 44px; min-width: 44px; width: 44px; height: 44px; padding: 0; border-radius: 50%; }
 .ttl__actions > .btn.ttl__play-on > .ico { width: 1.35em; height: 1.35em; font-size: 19px; }
 .ttl__actions > .ttl__play-on.is-on { color: var(--accent-hi); }
 @media (max-width: 699.98px) {
   .ttl__actions > :is(.watch-btn--play, .skel--pill):has(+ .ttl__play-on:not([hidden])) { flex-basis: calc(100% - 54px); }
+  /* The mark beside the button before it, as Play on a TV is beside Play; beside both, after them. */
+  .ttl__actions > :has(+ .mk-title):not(.ttl__play-on) { flex-basis: calc(100% - 54px); }
+  .ttl__actions > :first-child:has(+ .ttl__play-on:not([hidden]) + .mk-title) { flex-basis: calc(100% - 108px); }
 }
+
+/* The title's mark: round, by Play on a TV, with the same glass; watched, a soft blue with a check
+   that draws itself in where the eye was. */
+.ttl__actions > .btn.mk-title { border: 1px solid transparent; transition: var(--btn-moves), border-color var(--dur) var(--ease-out); }
+.mk-title__face { display: grid; place-items: center; width: 20px; height: 20px; }
+.mk-title__face > * { grid-area: 1 / 1; transition: opacity 180ms var(--ease-out), transform 220ms var(--ease-out), stroke-dashoffset 220ms var(--ease-out) 40ms; }
+.ttl__actions > .btn.mk-title .mk-eye { width: 20px; height: 16px; font-size: 16px; }
+.mk-title .mk-check { width: 20px; height: 20px; opacity: 0; transform: scale(.6); }
+.ttl__actions > .btn.mk-title[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 26%, transparent); border-color: color-mix(in srgb, var(--accent-hi) 55%, transparent); color: var(--accent-hi); }
+.ttl__actions > .btn.mk-title[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--accent) 34%, transparent); }
+.mk-title[aria-pressed="true"] .mk-eye { opacity: 0; transform: scale(.6); }
+.mk-title[aria-pressed="true"] .mk-check { opacity: 1; transform: none; }
 .ttl__download[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
 .ttl__download[aria-busy="true"] { cursor: progress; }
 .ttl__download .btn-spinner { margin-right: 0; }
@@ -555,18 +569,25 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
    an odd one out across the row. The skeletons' widths are for the row on a phone. */
 @media (min-width: 700px) {
   .ttl__actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 480px; }
-  .ttl__actions > :is(.btn, .skel):not(.ttl__play-on) { min-width: 0; padding-inline: 16px; }
+  .ttl__actions > :is(.btn, .skel):not(.ttl__play-on, .mk-title) { min-width: 0; padding-inline: 16px; }
   .ttl__actions > .skel:not(.ttl__play-on) { width: auto !important; min-width: 0 !important; }
   .ttl__actions > :first-child { grid-area: 1 / 1; }
   .ttl__actions > :first-child:has(+ .ttl__play-on:not([hidden])) { margin-right: 54px; }
   .ttl__actions > .ttl__play-on { grid-area: 1 / 1; justify-self: end; }
-  .ttl__actions:not(.has-play-on) > :last-child:nth-child(odd),
-  .ttl__actions.has-play-on > :last-child:nth-child(even):not(:nth-child(2)) { grid-column: 1 / -1; }
+  /* The cells are counted without the mark, which stands outside them. */
+  .ttl__actions:not(.has-play-on) > :nth-last-child(1 of :not(.mk-title)):nth-child(odd of :not(.mk-title)),
+  .ttl__actions.has-play-on > :nth-last-child(1 of :not(.mk-title)):nth-child(even of :not(.mk-title)):not(:nth-child(2)) { grid-column: 1 / -1; }
   /* A download's state has a row of its own, so that it stays on one line; the rest pair under it.
      So has its place while it is asked whether the title is out, so the rest stay put when it comes. */
   .ttl__actions > :is(.dl-state, .ttl__asking):first-child { grid-column: 1 / -1; }
-  .ttl__actions:has(> :is(.dl-state, .ttl__asking):first-child) > :last-child:nth-child(odd):not(:first-child) { grid-column: auto; }
-  .ttl__actions:has(> :is(.dl-state, .ttl__asking):first-child) > :last-child:nth-child(even) { grid-column: 1 / -1; }
+  .ttl__actions:has(> :is(.dl-state, .ttl__asking):first-child) > :nth-last-child(1 of :not(.mk-title)):nth-child(odd of :not(.mk-title)):not(:first-child) { grid-column: auto; }
+  .ttl__actions:has(> :is(.dl-state, .ttl__asking):first-child) > :nth-last-child(1 of :not(.mk-title)):nth-child(even of :not(.mk-title)) { grid-column: 1 / -1; }
+  /* The mark at the end of the first row of two, beside the button before it; with only Play and
+     Play on a TV before it, in the second cell; under a download's state, on the row after it. */
+  .ttl__actions:has(> .mk-title) { position: relative; max-width: 534px; padding-right: 54px; }
+  .ttl__actions > .mk-title { position: absolute; top: 0; right: 0; }
+  .ttl__actions > .mk-title:last-child:nth-child(2 of :not(.ttl__play-on)) { right: auto; left: calc(50% - 22px); }
+  .ttl__actions:has(> :is(.dl-state, .ttl__asking):first-child) > .mk-title { top: 54px; }
 }
 
 /* The rest of the line is held for those still to come, so it keeps its height when they do or do not. */
@@ -744,10 +765,36 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 /* With nothing under it, the text stands at the picture's middle. */
 .ttl .watch-ep:not(:has(> .watch-ep__about)) { grid-template-areas: "num thumb text"; grid-template-rows: auto; }
 .ttl .watch-ep:not(:has(> .watch-ep__about)) > .watch-ep__text { align-self: center; }
-.ttl .watch-eprow { grid-template-columns: minmax(0, 1fr) 116px; align-items: start; margin-inline: -12px; }
+.ttl .watch-eprow { grid-template-columns: minmax(0, 1fr) 60px; align-items: start; margin-inline: -12px; }
 /* At the picture's middle, where they stay as the row grows. */
 .ttl .watch-ep__num { display: flex; align-items: center; justify-content: flex-end; height: calc(var(--ep-thumb) * 9 / 16); }
-.ttl .watch-eprow > .watch-mark { grid-area: 1 / 2; margin-top: 40px; }
+.ttl .watch-eprow > .mk-ep { grid-area: 1 / 2; justify-self: center; margin-top: 40px; }
+
+/* An episode's mark: one ring at the row's end, 44px to press. */
+.mk-ep { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--t3); }
+.mk-ep__ring {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--t1) 20%, transparent);
+  transition: background-color 200ms var(--ease-out) var(--delay, 0ms), border-color 200ms var(--ease-out) var(--delay, 0ms), color 200ms var(--ease-out) var(--delay, 0ms), transform 200ms var(--ease-out);
+}
+.mk-ep .mk-check { width: 16px; height: 16px; }
+/* Under the pointer the row shows its ring a little more, and the ring the check it would get. */
+@media (hover: hover) {
+  .watch-eprow:hover > .mk-ep:not([aria-pressed="true"]) .mk-ep__ring { border-color: var(--hair-hover); }
+  .mk-ep:not([aria-pressed="true"]):hover .mk-ep__ring { border-color: color-mix(in srgb, var(--t1) 55%, transparent); color: var(--t2); }
+  .mk-ep:not([aria-pressed="true"]):hover .mk-check { stroke-dashoffset: 0; opacity: .7; transition-delay: 0s; }
+  .mk-ep[aria-pressed="true"]:hover .mk-ep__ring { background: color-mix(in srgb, var(--accent) 36%, transparent); }
+}
+.mk-ep:focus-visible { outline: none; }
+.mk-ep:focus-visible .mk-ep__ring { outline: 2px solid var(--g-focus); outline-offset: 3px; }
+.mk-ep:active .mk-ep__ring { transform: scale(.88); }
+.mk-ep[aria-pressed="true"] .mk-ep__ring { background: color-mix(in srgb, var(--accent) 26%, transparent); border-color: color-mix(in srgb, var(--accent-hi) 55%, transparent); color: var(--accent-hi); }
+.mk-ep.is-popped { animation: none; }
+.mk-ep.is-popped .mk-ep__ring { animation: mk-pop 320ms var(--ease-out) var(--delay, 0ms) backwards; }
 .ttl .watch-eprow:has(> .watch-ep:focus-visible),
 .ttl .watch-eprow:has(> .watch-ep--in-progress),
 .ttl .watch-eprow:has(> .watch-ep--next) { background: var(--s2); }
@@ -803,11 +850,11 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 /* What a picture says of its episode. */
 .watch-ep__noart { position: absolute; inset: 0; margin: auto; font-size: 22px; color: var(--t3); opacity: .5; }
 .ttl .watch-ep__thumb > img { position: relative; transition: opacity var(--dur) var(--ease-out), filter var(--dur) var(--ease-out), transform var(--dur-slow) var(--ease-out); }
-.ttl .watch-ep--watched .watch-ep__thumb > img { filter: brightness(.6); }
-.watch-ep__tick,
+/* Watched, a row steps back a little; its name says so to a screen reader. */
+.ttl .watch-ep--watched .watch-ep__thumb > img { filter: brightness(.72) saturate(.8); }
+.ttl .watch-ep__title { transition: color var(--dur) var(--ease-out); }
+.ttl .watch-ep--watched .watch-ep__title { color: var(--t2); }
 .watch-ep__play { position: absolute; z-index: 2; display: grid; place-items: center; border-radius: 50%; background: color-mix(in srgb, var(--scrim) 72%, transparent); color: var(--t1); }
-.watch-ep__tick { right: 6px; bottom: 6px; width: 22px; height: 22px; font-size: 11px; transition: opacity var(--dur-fast) var(--ease-out); }
-.watch-ep__thumb:has(> .watch-bar) > .watch-ep__tick { bottom: 18px; }
 .watch-ep__play {
   inset: 0;
   width: 40px;
@@ -834,7 +881,45 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl__season { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); }
 .ttl__season > .watch-episodes { grid-row: 3; }
 .ttl__season-about { margin-bottom: 14px; max-width: 68ch; }
-.ttl__season-line { display: flex; gap: 14px; }
+.ttl__season-line { display: flex; align-items: center; gap: 14px; min-height: 32px; }
+/* Its line runs the panel's width, for the season's mark to stand at its end. */
+.ttl__season-about:has(.mk-season) { max-width: none; }
+.ttl__season-about:has(.mk-season) > .ttl__season-text { max-width: 68ch; }
+
+/* A season's mark: quiet words at the end of its line of facts, not a second heading. Its words
+   change and it grows or shrinks to its left, so nothing after it moves. */
+.mk-season {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  margin: -6px -10px -6px auto;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  color: var(--t3);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.mk-season::after { content: ""; position: absolute; inset: -6px 0; } /* 44px to press */
+.mk-season:hover { background: var(--s2); color: var(--t1); }
+.mk-season:active { background: var(--s3); }
+.mk-season:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
+.mk-season__ico { display: grid; place-items: center; width: 16px; height: 16px; }
+.mk-season__ico > * { grid-area: 1 / 1; transition: opacity 180ms var(--ease-out), transform 220ms var(--ease-out), stroke-dashoffset 220ms var(--ease-out) 40ms; }
+.mk-season .mk-eye { font-size: 13px; }
+.mk-season .mk-check { width: 16px; height: 16px; opacity: 0; transform: scale(.6); }
+.mk-season[aria-pressed="true"] { color: var(--t2); }
+.mk-season[aria-pressed="true"]:hover { color: var(--t1); }
+.mk-season[aria-pressed="true"] .mk-eye { opacity: 0; transform: scale(.6); }
+.mk-season[aria-pressed="true"] .mk-check { opacity: 1; transform: none; color: var(--accent-hi); }
+.mk-season[aria-pressed="true"] > .mk-season__off,
+.mk-season:not([aria-pressed="true"]) > .mk-season__on { display: none; }
+.mk-season__on,
+.mk-season__off { animation: fade-in 200ms var(--ease-out); }
+/* Its tip stands beside it on its own line: above, it would cover the end of the seasons' row. */
+.mk-season .mk-tip { right: calc(100% + 8px); bottom: auto; top: 50%; translate: 0 -50%; transform: translateX(4px); }
 .ttl__season-more { position: relative; font-size: 13px; font-weight: 500; color: var(--accent); white-space: nowrap; }
 .ttl__season-more::after { content: ""; position: absolute; inset: -12px; }
 .ttl__season-more:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; border-radius: var(--r-xs); }
@@ -883,8 +968,6 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl-seasons > .watch-row__arrow--next { right: 2px; }
 .ttl__sec-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 12px; }
 .ttl__sec-head > .ttl__sec-title { margin: 0 auto 0 0; }
-.ttl__season-mark { min-height: 44px; padding-inline: 18px; font-size: 14px; }
-.ttl__season-mark:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 .ttl__error + .watch-episodes { margin-top: 10px; }
 
 /* ── Load failed ── */
@@ -964,7 +1047,8 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .ttl .watch-ep__state { order: -1; padding: 2px 8px; font-size: 11px; }
   .ttl .watch-ep__num { padding: 0; font-size: 14px; }
   .ttl .watch-eprow { margin-inline: -8px; }
-  .ttl .watch-eprow > .watch-mark { margin-top: 20px; }
+  .ttl .watch-eprow { grid-template-columns: minmax(0, 1fr) 48px; }
+  .ttl .watch-eprow > .mk-ep { margin-top: 20px; }
   .ttl .watch-ep__more { margin-left: calc(8px + 20px + 116px + 2 * 12px); }
   .ttl .watch-ep.is-long > .watch-ep__about { margin-bottom: 24px; }
   .ttl .watch-ep__play { width: 34px; height: 34px; }
@@ -987,14 +1071,6 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 @media (max-width: 379.98px) {
   .has-ask .season-pick__summary { min-height: 2lh; }
   .has-ask.has-starts .season-pick__summary { min-height: 3lh; }
-}
-
-/* The eye alone beside an episode, without its word: its filled ring says it. */
-@media (max-width: 899.98px) {
-  .ttl .watch-eprow { grid-template-columns: minmax(0, 1fr) 44px; }
-  .ttl .watch-eprow .watch-mark__word { display: none; }
-  .ttl .watch-eprow .watch-mark[aria-pressed="true"] { padding: 0; }
-  .ttl .watch-eprow .watch-mark::before { inset: 4px; }
 }
 
 /* A phone held sideways: the sheet takes the whole height. */
@@ -1072,4 +1148,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .ttl__season.is-arriving .watch-eprow { animation: none !important; }
   .ttl.is-aside .ttl__sheet,
   .ttl-facts__menu { transform: none; }
+  /* A mark changes state, and nothing draws, pops or slides. */
+  .mk,
+  .mk * { transition: none !important; animation: none !important; }
 }
