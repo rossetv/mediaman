@@ -866,8 +866,8 @@ const scenarios = {
       before: { results: p.results.hidden, browse: p.browse.hidden, skeleton: p.doc.querySelectorAll('.watch-card--skel').length > 0 },
       clear: p.doc.querySelector('.watch-search').classList.contains('has-value'),
     };
-    // Its skeleton holds the place once TMDB is a moment late.
-    p.wait(300);
+    // Its skeleton holds the place once the library is too late to wait for.
+    p.wait(1500);
     out.waited = p.doc.querySelectorAll('.watch-card--skel').length > 0;
     await p.answer('/api/watch/search?', { items: [LIB] });
     out.after = { results: p.results.hidden, browse: p.browse.hidden, titles: p.doc.querySelectorAll('.watch-card__title').map((t) => t.textContent) };
@@ -1073,22 +1073,30 @@ const scenarios = {
     const out = { early: [p.doc.querySelector('.results-page') === null, skeletons()] };
     await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
     out.early.push(p.heads(), skeletons());
+    // A library most of a second late is still waited for.
     p = await ready(ADMIN, 'mara');
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM], people: [MARA] });
-    p.wait(300);
+    p.wait(700);
+    await settle();
+    out.late = [p.doc.querySelector('.results-page') === null, skeletons()];
+    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+    out.late.push(p.heads(), skeletons());
+    // Past a second and a half the results are drawn, the library's skeleton holding its place.
+    p = await ready(ADMIN, 'mara');
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM], people: [MARA] });
+    p.wait(1500);
     await settle();
     out.slow = [p.heads(), skeletons() > 0];
     return out;
   },
 
-  // The library's answer replaces its skeleton under the TMDB heading, which then stands higher: on a
-  // search the address opened that is the first the page shows, and nothing slides there; a typed one
-  // glides. *args* of load(): the page opened on 'mara', or typed into.
+  // The library's answer replaces its skeleton under the TMDB heading, which then stands higher and
+  // glides there, on a search typed or one the address opened whose library was too late to wait for.
   async firstLandsStill() {
     const slid = (opened) => async () => {
       const p = await ready(ADMIN, opened ? 'mara' : '', null, undefined, { width: 390 });
       if (!opened) await p.search('mara');
-      p.wait(300);
+      p.wait(1500);
       await settle();
       const head = p.doc.querySelector('[data-results-head="tmdb"]');
       let measured = 0;
