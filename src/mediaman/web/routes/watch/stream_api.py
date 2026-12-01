@@ -62,6 +62,7 @@ from mediaman.services.media_meta.plex_stream import (
     Tracks,
     TrackUnavailable,
     get_stream_manager,
+    loud_available,
     seen_in,
 )
 from mediaman.services.media_meta.plex_watch import (
@@ -492,6 +493,9 @@ def _start(
                 "count": item.preview_count,
             }
         level = track_choices.reduces_loud(conn, username)
+        # Where this server cannot level, nothing is levelled, so the wish keeps nothing from the
+        # original.
+        levels = level and loud_available()
         # Kept on the server for the subtitle route: where each one the player draws is read.
         drawable = subtitle_files.sources(node, subtitles) if body.text_subtitles else {}
         info["text_subtitles"] = drawable
@@ -505,15 +509,15 @@ def _start(
         # Of more than plain H.264, what the browser says it decodes goes to it as it is.
         decodes = body.decodes.decodes() if body.decodes is not None else None
         # What the video could go as, were no subtitle burned in.
-        could = _may_play_original(manager, item, username, level=level)
+        could = _may_play_original(manager, item, username, level=levels)
         # The browser takes HEVC in MP4 where it can, which an AirPlay TV plays it in alone.
         could_copy = (
-            tv_copy(item, decodes, level=level, mp4_first=True) if decodes is not None else None
+            tv_copy(item, decodes, level=levels, mp4_first=True) if decodes is not None else None
         )
         # A sort this browser kept as one it could not play stays offered, not played: picked,
         # the player forgets it and asks again.
         could_fail = (
-            tv_copy(item, replace(decodes, failed=frozenset()), level=level, mp4_first=True)
+            tv_copy(item, replace(decodes, failed=frozenset()), level=levels, mp4_first=True)
             if decodes is not None and could_copy is None
             else None
         )
@@ -535,7 +539,7 @@ def _start(
                 item,
                 username,
                 decodes,
-                level=level,
+                level=levels,
                 unburned=could or could_copy is not None or could_fail is not None,
                 burned_why="subtitle_unreadable" if unreadable else "image_subtitles",
                 mp4_first=True,

@@ -1469,6 +1469,7 @@ def test_an_original_too_big_to_level_is_said_so_while_sound_is_levelled(
     detailed = _item("400")
     big = replace(detailed, media=replace(detailed.media, bitrate_kbps=90000))
     monkeypatch.setattr(PlexWatch, "get_item", lambda self, key, marks: big)
+    monkeypatch.setattr(stream_api, "loud_available", lambda: True)
     track_choices.set_reduces_loud(conn, "alice", level)
 
     body = _start(alice, "400", "original").json()
@@ -1520,6 +1521,7 @@ def test_an_hevc_original_whose_sound_is_levelled_goes_as_it_is_where_the_browse
     alice, conn, plex, monkeypatch, hevc_ts, quality, copied, why
 ):
     _hevc(monkeypatch)
+    monkeypatch.setattr(stream_api, "loud_available", lambda: True)
     track_choices.set_reduces_loud(conn, "alice", True)
     decodes = {"hevc_ts": hevc_ts, "hevc_mp4": True, "main10": True, "hdr": True}
     body = {"rating_key": "400", "quality": "original", "decodes": decodes}
@@ -1530,6 +1532,24 @@ def test_an_hevc_original_whose_sound_is_levelled_goes_as_it_is_where_the_browse
     decision = [c for c in plex.calls if c["path"].endswith("/decision")][-1]
     profile = decision["params"].get("X-Plex-Client-Profile-Extra", "")
     assert ("container=mpegts&videoCodec=h264,hevc" in profile) is bool(copied)
+
+
+def test_the_wish_to_level_keeps_nothing_from_the_original_where_the_server_cannot_level(
+    alice, conn, plex, monkeypatch
+):
+    """With no leveller the switch says levelling is not available here, so the original plays."""
+    _hevc(monkeypatch)
+    track_choices.set_reduces_loud(conn, "alice", True)
+    decodes = {"hevc_ts": False, "hevc_mp4": True, "main10": True, "hdr": True}
+    body = {"rating_key": "400", "quality": "original", "decodes": decodes}
+
+    answer = alice.post("/api/watch/stream", json=body).json()
+
+    assert (answer["quality"], answer["copied"], answer["original_why"]) == (
+        "original",
+        "hevc-10-hdr-mp4",
+        None,
+    )
 
 
 @pytest.mark.parametrize(("mp4_first", "why"), [(True, "cannot_level"), (False, "plex_converts")])
