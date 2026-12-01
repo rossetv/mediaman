@@ -427,7 +427,7 @@ def tmdb_card(
     poster = item.get("poster_path")
     if not poster:
         # A list can lack a poster that the title's page, once read, has.
-        poster = (held_details(kind, tmdb_id) or {}).get("poster_path")
+        poster = (held_details(kind, tmdb_id) or {}).get("poster_url")
     return discover_card(
         ref=f"tmdb-{kind}-{tmdb_id}",
         kind="movie" if kind == "movie" else "show",

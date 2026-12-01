@@ -744,7 +744,9 @@ class TestShapes:
         assert card["download_pct"] is None
 
     def test_an_item_without_a_poster_takes_the_one_the_title_s_page_holds(self, cache):
-        cache.store[_discover._details_key("tv", 5)] = {"poster_path": "/full.jpg"}
+        cache.store[_discover._details_key("tv", 5)] = catalog.tmdb_fields(
+            {"id": 5, "name": "Show", "poster_path": "/full.jpg"}, "tv"
+        )
         item = {"id": 5, "media_type": "tv", "name": "Show", "poster_path": None}
 
         card = catalog.tmdb_card(item, catalog.LibraryIndex(), _view())
