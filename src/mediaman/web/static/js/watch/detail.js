@@ -778,7 +778,7 @@
   function comeLate(c, s, got) {
     if (c !== cur || !isOpen || c.pressed || !body.querySelector('.ttl__seasonsec')) return;
     var active = document.activeElement;
-    if (active && active.closest && active.closest('.ttl__season, .ttl__season-mark')) return;
+    if (active && active.closest && active.closest('.ttl__season')) return;
     var now = numbered(c.data, s.number);
     if (!now) return;
     var left = leavingNow();
@@ -1834,12 +1834,15 @@
     if (like) actions.appendChild(like);
     var trailer = trailerButton(d);
     if (trailer) actions.appendChild(trailer);
-    var mark = titleMark(d);
-    if (mark) actions.appendChild(mark);
     var keep = keepButton(d);
     if (keep) actions.appendChild(keep);
     var share = shareButton();
     if (share) actions.appendChild(share);
+    // Round, beside the first button after Play, as Play on a TV is beside Play.
+    var mark = titleMark(d);
+    var beside = like || trailer || keep || share;
+    if (mark && beside) beside.after(mark);
+    else if (mark) actions.appendChild(mark);
     if (cur.shareMsg) under.appendChild(note(cur.shareMsg));
     if (cur.shareUrl) under.appendChild(shareField(cur.shareUrl));
   }
@@ -1946,28 +1949,61 @@
   function titleMark(d) {
     var mark = core.markOf(d);
     if (!mark || d.plex_error === 'gone') return null; // Plex refuses a mark of what it no longer has
-    var b = core.markButton('btn btn--lg watch-btn--grey', mark, d.watched, d.title || cur.title,
-      d.kind === 'movie' ? 'Mark as watched' : 'Mark show as watched');
-    b.setAttribute('data-ttl-act', 'mark');
-    return b;
+    return markAgain('mark', mark, d.watched, function () {
+      return core.markButton(mark, d.watched, d.title || cur.title, d.kind === 'movie' ? 'Mark as watched' : 'Mark show as watched');
+    });
   }
 
-  function seasonMark(s) {
+  function seasonMark(s, episodes) {
     var mark = s && core.markOf({ mark_kind: 'season', mark_key: s.key });
     if (!mark) return null;
-    var b = core.markButton('btn watch-btn--grey ttl__season-mark', mark, s.watched, seasonName(s), 'Mark season as watched');
+    var b = markAgain('mark-season', mark, s.watched, function () { return core.markWords(mark, s.watched, seasonName(s), episodes); });
     b.setAttribute('data-mark-ref', markRef());
-    b.setAttribute('data-ttl-act', 'mark-season');
     return b;
   }
 
   function episodeMark(e) {
     var mark = core.markOf({ mark_kind: 'episode', mark_key: e.key });
     if (!mark) return null;
-    var b = core.markToggle(mark, e.watched, e.title || 'Episode ' + e.number);
+    var b = markAgain('mark-' + e.key, mark, e.watched, function () { return core.markToggle(mark, e.watched, e.title || 'Episode ' + e.number); });
     b.setAttribute('data-mark-ref', markRef());
-    b.setAttribute('data-ttl-act', 'mark-' + e.key);
     return b;
+  }
+
+  /* While the page is drawn anew after a mark, a mark already on it is taken into it, not made
+     again: the one just pressed goes on as it was, and the rest change as a pressed one does
+     once the page stands (turnMarks). */
+  function markAgain(act, mark, watched, make) {
+    var b = cur.keptMarks && cur.keptMarks[act];
+    if (b && b.getAttribute('data-mark-toggle') === mark) {
+      delete cur.keptMarks[act];
+      cur.turns.push([b, !!watched]);
+    } else b = make();
+    b.setAttribute('data-ttl-act', act);
+    return b;
+  }
+
+  /* Down the page, one a moment after another. */
+  var TURN_STEP_MS = 28;
+  var TURN_STEPS = 12;
+
+  function turnMarks(turns) {
+    var due = turns.filter(function (t) { return (t[0].getAttribute('aria-pressed') === 'true') !== t[1]; });
+    if (!due.length) return;
+    void root.offsetWidth; // each as it stood, for it to change from
+    due.forEach(function (t, i) {
+      t[0].style.setProperty('--delay', Math.min(i, TURN_STEPS) * TURN_STEP_MS + 'ms');
+      t[0].setAttribute('aria-pressed', t[1] ? 'true' : 'false');
+      if (t[1]) t[0].classList.add('is-popped');
+    });
+  }
+
+  /* Once what the marks are drawing is drawn: drawn anew sooner, the one just pressed would jump
+     to its end. */
+  function marksDrawn() {
+    return Promise.all(toArray(root.querySelectorAll('.mk')).reduce(function (all, b) {
+      return all.concat(b.getAnimations ? b.getAnimations({ subtree: true }) : []);
+    }, []).map(function (a) { return a.finished.catch(function () {}); }));
   }
 
   /* A mark changes what Play plays and what the seasons and episodes say. The season on
@@ -1976,7 +2012,7 @@
     var asked = ++c.marksAsked;
     var season = c.season;
     var asks = c.asks;
-    Promise.all([get(apiUrl(c.ref)), season === null ? null : get(apiUrl(c.ref) + '/season/' + encodeURIComponent(season))])
+    Promise.all([get(apiUrl(c.ref)), season === null ? null : get(apiUrl(c.ref) + '/season/' + encodeURIComponent(season)), marksDrawn()])
       .then(function (got) {
         if (c !== cur || !isOpen || asked !== c.marksAsked) return;
         if (asks !== c.asks) { reloadMarks(c); return; } // seasons were asked for meanwhile
@@ -1984,8 +2020,16 @@
         c.data = got[0];
         if (got[1] && c.season === season) takeEpisodes(c, got[1]);
         var key = focusKey();
-        if (byAct(key)) holdStill(function () { return byAct(key); }, function () { renderContent(false); });
-        else renderContent(false);
+        c.keptMarks = {};
+        c.turns = [];
+        toArray(root.querySelectorAll('.mk[data-ttl-act]')).forEach(function (b) { c.keptMarks[b.getAttribute('data-ttl-act')] = b; });
+        try {
+          if (byAct(key)) holdStill(function () { return byAct(key); }, function () { renderContent(false); });
+          else renderContent(false);
+        } finally {
+          c.keptMarks = null;
+        }
+        turnMarks(c.turns);
         if (core.markOf(c.data)) window.MMWatch.marks.paint(core.markOf(c.data), c.data.watched);
       }).catch(function () {});
   }
@@ -2412,7 +2456,8 @@
         sec.querySelector('#ttl-pick-label').focus({ preventScroll: true });
         root.scrollTo({ top: sheet.offsetTop + sec.offsetTop - bar.offsetHeight - 8, behavior: core.reduceMotion() ? 'auto' : 'smooth' });
       });
-      core.fadeIn(line.appendChild(link));
+      line.querySelector('.ttl__season-facts').after(link);
+      core.fadeIn(link);
     }
     link.textContent = listedName(cur.data);
   }
@@ -3564,11 +3609,6 @@
       img.setAttribute('data-broken-on-error', '');
       thumb.appendChild(img);
     }
-    if (e.watched) {
-      var tick = el('span', 'watch-ep__tick');
-      tick.appendChild(icon('i-check'));
-      thumb.appendChild(tick);
-    }
     var play = el('span', 'watch-ep__play');
     play.appendChild(icon('i-play'));
     thumb.appendChild(play);
@@ -3674,6 +3714,8 @@
     var box = el('div', 'ttl__season-about');
     var line = el('div', 'ttl__season-line');
     line.appendChild(el('p', 'ttl__season-facts', seasonFacts(about, episodes)));
+    var mark = seasonMark(s, episodes.length);
+    if (mark) line.appendChild(mark);
     box.appendChild(line);
     sayOfSeason(box, about, name);
     panel.appendChild(box);
@@ -3857,8 +3899,6 @@
       cur.chosen = false;
     }
     if (cur.seasonLoading && !numbered(d, cur.seasonLoading.number)) cur.seasonLoading = null;
-    var mark = seasonMark(shown);
-    if (mark) head.appendChild(mark);
     var pressed = cur.seasonLoading ? cur.seasonLoading.number : cur.season;
     if (d.seasons.length > 1) {
       var nav = el('div', 'watch-seasons');
@@ -3873,7 +3913,7 @@
         pill.setAttribute('data-season', String(s.number));
         if (s.watched) {
           pill.setAttribute('aria-label', seasonName(s) + ', watched');
-          pill.appendChild(icon('i-eye', 'watch-pill__mark'));
+          pill.appendChild(icon('i-check-draw', 'watch-pill__mark'));
         }
         pill.setAttribute('data-ttl-act', 'pill-' + s.number);
         pill.addEventListener('click', function () { pickSeason(s); });
@@ -3976,9 +4016,6 @@
         redrawActions(c.ref);
         if (hasFacts(c)) renderFacts(false);
       }
-      var oldMark = sec.querySelector('.ttl__season-mark');
-      var mark = seasonMark(s);
-      if (oldMark && mark) oldMark.replaceWith(mark);
     });
     askWords(c);
   }

@@ -1295,7 +1295,8 @@ const scenarios = {
     const root = p.ttl();
     root.scrollTop = 300;
     const mark = () => p.q('[data-ttl-act="mark-season"]');
-    const faces = mark().querySelector('.watch-mark-btn__faces').children.map((f) => [f.querySelectorAll('use').length, f.textContent]);
+    const faces = { icons: mark().querySelectorAll('.mk-season__ico use').map((u) => u.getAttribute('href')),
+      words: ['.mk-season__off', '.mk-season__on'].map((c) => mark().querySelector(c).textContent) };
     Node.prototype.getBoundingClientRect = function () {
       return { top: 500 + (p.q('.ttl__progress') ? 40 : 0) - root.scrollTop, bottom: 20, left: 0, right: 20, width: 20, height: 20 };
     };
@@ -1303,12 +1304,40 @@ const scenarios = {
     const look = () => ({ on: p.ttl().querySelectorAll('.watch-pill').filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.getAttribute('data-season')),
       eps: p.ttl().querySelectorAll('.watch-ep__title').map((n) => n.textContent), play: primary(p).text, leaving: p.text('.ttl__leaving') !== null,
       pressed: mark().getAttribute('aria-pressed') });
-    const was = { look: look(), top: top() };
+    const was = { look: look(), top: top(), mark: mark(), ep: p.q('[data-mark-toggle="episode/11"]') };
     click(p.doc, mark());
     seen = true;
     p.doc.dispatchEvent({ type: 'mm:watch-marked', detail: { ref: 'show-300', refs: ['show-300'] } });
     await settle();
-    return { faces, before: was.look, after: look(), moved: top() - was.top, focus: p.doc.activeElement === mark() };
+    const ep = p.q('[data-mark-toggle="episode/11"]');
+    return { faces, before: was.look, after: look(), moved: top() - was.top, focus: p.doc.activeElement === mark(),
+      kept: { mark: mark() === was.mark, said: mark().classList.contains('is-said'), ep: ep === was.ep, epPressed: ep.getAttribute('aria-pressed') },
+      onLine: !!mark().closest('.ttl__season-line') };
+  },
+
+  // A mark still drawing itself when the title's new state comes: the page is drawn anew only once it is drawn.
+  async marksWaitForTheirDrawing() {
+    let seen = false;
+    const show = () => Object.assign({}, LIB_SHOW, { mark_kind: 'show', mark_key: '300', watched: seen,
+      play: { label: seen ? 'Play S2 · E1' : 'Play S1 · E1', href: '/watch/play/11' },
+      seasons: LIB_SHOW.seasons.map((x) => Object.assign({}, x, { key: '30' + x.number })),
+      episodes: [{ number: 1, key: '11', title: 'Ep 11', minutes: 45, state: 'none', watched: seen, href: '/watch/play/11' }] });
+    const season = () => Promise.resolve({ ok: true, key: '301', watched: seen, episodes: show().episodes });
+    const p = load({ routes: { '/api/watch/title/show-300': () => Promise.resolve(JSON.parse(JSON.stringify(show()))),
+      '/api/watch/title/show-300/season/1': season, '/api/watch/title/show-300/season/2': season } });
+    p.run();
+    p.ctx.MMWatch.marks = { paint: () => {} };
+    await openCard(p, 'show-300');
+    let drawn;
+    const drawing = { finished: new Promise((resolve) => { drawn = resolve; }) };
+    p.q('[data-ttl-act="mark"]').getAnimations = () => [drawing];
+    seen = true;
+    p.doc.dispatchEvent({ type: 'mm:watch-marked', detail: { ref: 'show-300', refs: ['show-300'] } });
+    await settle();
+    const waiting = primary(p).text;
+    drawn();
+    await settle();
+    return { waiting, after: primary(p).text, ep: p.q('[data-mark-toggle="episode/11"]').getAttribute('aria-pressed') };
   },
 
   async noTrailerKey() {
@@ -2761,7 +2790,7 @@ const scenarios = {
       return { state: a.querySelector('.watch-ep__state') && a.querySelector('.watch-ep__state').textContent, meta: a.querySelector('.watch-ep__meta').textContent,
         facts: a.querySelector('.watch-ep__meta').querySelectorAll('.watch-ep__fact').map((f) => f.textContent),
         about: about && about.textContent, describes: !!about && a.getAttribute('aria-describedby') === about.id, inName: !!about && about.getAttribute('aria-hidden') !== 'true',
-        tick: !!a.querySelector('.watch-ep__tick'), controlsInLink: a.querySelectorAll('button').length, more: li.querySelectorAll('.watch-ep__more').length };
+        watched: a.classList.contains('watch-ep--watched'), tick: !!a.querySelector('.watch-ep__tick'), controlsInLink: a.querySelectorAll('button').length, more: li.querySelectorAll('.watch-ep__more').length };
     };
     const season = () => ({ facts: p.text('.ttl__season-facts'), text: p.q('.ttl__season-text') && p.text('.ttl__season-text') });
     const rows = p.ttl().querySelectorAll('.watch-eprow').map(row);
