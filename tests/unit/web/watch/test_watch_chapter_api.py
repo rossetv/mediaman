@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 
 import pytest
 
@@ -11,6 +14,7 @@ from mediaman.services.media_meta import plex_stream
 from mediaman.services.media_meta.plex_stream import StreamManager, _Stream
 from mediaman.services.media_meta.plex_watch import (
     PlexItem,
+    PlexMedia,
     PlexUnavailable,
     PlexWatch,
     sized_image_path,
@@ -38,6 +42,8 @@ class FakePlex:
     def __init__(self) -> None:
         self.images: list[str] = []
         self.items = 0
+        self.item = _ITEM
+        self.delay_s = 0.0
 
 
 _ITEM = PlexItem(
@@ -51,6 +57,7 @@ _ITEM = PlexItem(
     thumb=None,
     subtitle_selected=False,
     chapter_thumbs=THUMBS,
+    media=PlexMedia(part_id="7", part_size="1000"),
 )
 
 
@@ -60,10 +67,12 @@ def plex(monkeypatch) -> FakePlex:
 
     def get_item(self, rating_key, *, marks=False):
         fake.items += 1
-        return _ITEM
+        time.sleep(fake.delay_s)
+        return fake.item
 
     def fetch_image(self, path):
         fake.images.append(path)
+        time.sleep(fake.delay_s)
         return JPEG, "image/jpeg"
 
     monkeypatch.setattr(PlexWatch, "get_item", get_item)
@@ -147,3 +156,29 @@ def test_new_pictures_are_limited_per_person_and_cached_ones_are_not(alice, monk
     refused = _get(alice, 2)
     assert (refused.status_code, refused.json()["error"]) == (429, "rate_limited")
     assert _get(alice, 0).status_code == 200
+
+
+def test_a_replaced_file_has_its_own_pictures(alice, plex, monkeypatch):
+    monkeypatch.setattr(chapter_api, "_ITEM_FRESH_S", 0.0)
+    _get(alice, 0)
+    plex.item = replace(_ITEM, media=PlexMedia(part_id="8", part_size="2000"))
+    _get(alice, 0)
+    assert len(plex.images) == 2
+
+
+def test_a_menu_opened_on_a_cold_cache_gets_every_picture_from_one_read_of_the_title(alice, plex):
+    plex.item = replace(_ITEM, chapter_thumbs=tuple(f"/library/media/7/c/{n}" for n in range(6)))
+    plex.delay_s = 0.05
+    with ThreadPoolExecutor(6) as pool:
+        answers = list(pool.map(lambda n: _get(alice, n), range(6)))
+    assert [a.status_code for a in answers] == [200] * 6
+    assert plex.items == 1
+
+
+def test_a_picture_waits_a_moment_for_a_busy_slot_then_is_refused(alice, plex, monkeypatch):
+    slots = threading.BoundedSemaphore(1)
+    slots.acquire()
+    monkeypatch.setattr(chapter_api, "_FETCH_SLOTS", slots)
+    monkeypatch.setattr(chapter_api, "_SLOT_WAIT_S", 0.05)
+    refused = _get(alice, 0)
+    assert (refused.status_code, refused.json()["error"]) == (429, "rate_limited")
