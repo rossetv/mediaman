@@ -60,7 +60,7 @@ class TestArrClientRadarr:
         fake_http.queue(
             "GET", fake_response(json_data={"id": 1, "title": "Test", "monitored": True})
         )
-        fake_http.queue("PUT", fake_response(status=409, text="conflict"))
+        fake_http.queue("PUT", fake_response(status=503, text="down"))
         fake_http.queue(
             "GET", fake_response(json_data={"id": 1, "title": "Test", "monitored": True})
         )
@@ -77,7 +77,7 @@ class TestArrClientRadarr:
         fake_http.queue(
             "GET", fake_response(json_data={"id": 1, "title": "Test", "monitored": True})
         )
-        fake_http.queue("PUT", fake_response(status=409, text="conflict"))
+        fake_http.queue("PUT", fake_response(status=503, text="down"))
         fake_http.queue(
             "GET", fake_response(json_data={"id": 1, "title": "Test", "monitored": False})
         )

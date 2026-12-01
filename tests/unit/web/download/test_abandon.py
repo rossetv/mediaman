@@ -426,13 +426,13 @@ class TestAbandonEndpoint:
         sonarr.get_series.return_value = [series]
         sonarr.get_episodes.return_value = [{"airDateUtc": "2020-01-01T00:00:00Z"}]
 
-        def unmonitor_season(series_id, number):
+        def unmonitor_seasons(series_id, numbers):
             for season in series["seasons"]:
-                if season["seasonNumber"] == number:
+                if season["seasonNumber"] in numbers:
                     # Sonarr counts monitored episodes only.
                     season.update(monitored=False, statistics={"episodeCount": 0})
 
-        sonarr.unmonitor_season.side_effect = unmonitor_season
+        sonarr.unmonitor_seasons.side_effect = unmonitor_seasons
         for module in ("arr.build", "arr.search_trigger", "downloads.abandon"):
             monkeypatch.setattr(
                 f"mediaman.services.{module}.build_sonarr_from_db", lambda *a: sonarr
