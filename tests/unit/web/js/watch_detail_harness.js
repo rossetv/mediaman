@@ -1569,6 +1569,21 @@ const scenarios = {
     return out;
   },
 
+  // A queued title whose being out is not answered yet.
+  async notOutAsking() {
+    const queued = Object.assign({}, MOVIE_DL, { download: Object.assign({}, MOVIE_DL.download, { state: 'queued', answered: true }) });
+    const p = load({ routes: {
+      '/api/watch/title/tmdb-movie-77': queued,
+      '/api/downloads?soon=tmdb-movie-77': () => new Promise(() => {}),
+    } });
+    p.ctx.MM.downloading = { last: () => ({ items: [] }), subscribe() {} };
+    p.run();
+    p.ctx.MMWatch.detail.open('tmdb-movie-77', {});
+    await settle();
+    const n = p.q('[data-ttl-part="actions"] > [data-ttl-asking]');
+    return { cls: n && n.className, hidden: n && n.getAttribute('aria-hidden'), first: !!n && !n.previousElementSibling };
+  },
+
   // The seasons of a show, two of them held back.
   async seasonsTroubled() {
     const data = asked('tmdb-tv-90', {});

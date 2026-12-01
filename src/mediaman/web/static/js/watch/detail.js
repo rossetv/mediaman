@@ -2205,8 +2205,9 @@
         return;
       }
       if (!looked && cur.soon === null && !inGrace(k)) {
-        // Queued would be the wrong word for a title not out yet; this holds the focus till it is known.
-        var asking = actions.appendChild(el('span'));
+        // Queued would be the wrong word for a title not out yet; this holds the focus till it is
+        // known, and the place of the pill that most often comes.
+        var asking = actions.appendChild(el('span', 'skel skel--pill ttl__asking'));
         asking.setAttribute('tabindex', '-1');
         asking.setAttribute('data-ttl-act', 'primary');
         asking.setAttribute('data-ttl-asking', '');

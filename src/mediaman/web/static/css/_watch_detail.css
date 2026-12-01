@@ -562,10 +562,11 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .ttl__actions > .ttl__play-on { grid-area: 1 / 1; justify-self: end; }
   .ttl__actions:not(.has-play-on) > :last-child:nth-child(odd),
   .ttl__actions.has-play-on > :last-child:nth-child(even):not(:nth-child(2)) { grid-column: 1 / -1; }
-  /* A download's state has a row of its own, so that it stays on one line; the rest pair under it. */
-  .ttl__actions > .dl-state:first-child { grid-column: 1 / -1; }
-  .ttl__actions:has(> .dl-state:first-child) > :last-child:nth-child(odd):not(:first-child) { grid-column: auto; }
-  .ttl__actions:has(> .dl-state:first-child) > :last-child:nth-child(even) { grid-column: 1 / -1; }
+  /* A download's state has a row of its own, so that it stays on one line; the rest pair under it.
+     So has its place while it is asked whether the title is out, so the rest stay put when it comes. */
+  .ttl__actions > :is(.dl-state, .ttl__asking):first-child { grid-column: 1 / -1; }
+  .ttl__actions:has(> :is(.dl-state, .ttl__asking):first-child) > :last-child:nth-child(odd):not(:first-child) { grid-column: auto; }
+  .ttl__actions:has(> :is(.dl-state, .ttl__asking):first-child) > :last-child:nth-child(even) { grid-column: 1 / -1; }
 }
 
 /* The rest of the line is held for those still to come, so it keeps its height when they do or do not. */
@@ -1015,9 +1016,12 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .ttl.is-trailer .ttl__hero { min-height: min(calc(56.25vw + var(--ttl-bar) + var(--ttl-gap)), calc(100vh - 48px)); }
 }
 
-/* Phones, either way up: the dim and the sheet are two blurred layers already, so Close and the
-   trailer's frame on the sheet take none of their own. The share page's Close has no sheet under it. */
+/* Phones, either way up: the sheet fills the screen, solid, since Safari draws no blur inside the
+   scrolling overlay and the page's words would show through the glass. Close and the trailer's
+   frame on it take no blur of their own. The share page's Close has no sheet under it. */
 @media (max-width: 699.98px), (max-height: 500px) and (pointer: coarse) {
+  .ttl__sheet,
+  .ttl.is-film .ttl__sheet::after { background: var(--g-opaque); -webkit-backdrop-filter: none; backdrop-filter: none; }
   .ttl .ttl__close,
   .ttl__player { -webkit-backdrop-filter: none; backdrop-filter: none; }
   .ttl__player { background: var(--pl); }

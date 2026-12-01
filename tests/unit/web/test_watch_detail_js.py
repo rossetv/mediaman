@@ -2024,6 +2024,17 @@ def test_a_title_not_out_yet_says_so_and_who_downloads_it_instead_of_queued() ->
     assert out["tmdb-movie-78"]["pill"] == "Queued"
 
 
+def test_while_it_is_asked_whether_a_title_is_out_its_state_s_place_is_held_at_a_pill_s_size() -> (
+    None
+):
+    out = _run("notOutAsking")
+    # Its place first among the buttons, drawn as the pill that most often comes to it, so the
+    # buttons after it do not move when it does; it holds the focus, so it is not hidden.
+    assert out["first"] is True
+    assert {"skel", "skel--pill", "ttl__asking"} <= set(out["cls"].split())
+    assert out["hidden"] is None
+
+
 def test_on_a_phone_the_sheet_at_its_top_pulled_down_far_or_flicked_closes_from_where_it_was_let_go() -> (
     None
 ):

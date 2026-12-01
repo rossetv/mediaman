@@ -193,6 +193,29 @@ def test_on_a_phone_the_sheet_rises_and_falls_the_screen_s_height_not_its_own() 
         assert frame and frame[1].strip() == "transform: translateY(100dvh);", name
 
 
+def test_on_a_phone_either_way_up_the_page_never_shows_through_the_sheet() -> None:
+    # Safari draws no blur in the scrolling overlay, so glass there shows the page's words crisp.
+    for media in (PHONE, "(max-height: 500px) and (pointer: coarse)"):
+        for part in (".ttl__sheet", ".ttl.is-film .ttl__sheet::after"):
+            drawn = style(part, "_watch_detail.css", media)
+            assert drawn["background"] == "var(--g-opaque)", (media, part)
+            assert drawn["backdrop-filter"] == drawn["-webkit-backdrop-filter"] == "none"
+    assert token("--g-opaque") == "rgb(var(--g-tint))"
+    # A wide screen keeps the glass.
+    assert style(".ttl__sheet", "_watch_detail.css")["background"] == "var(--g-regular)"
+
+
+def test_on_a_wide_screen_the_place_held_for_a_download_s_state_takes_the_row_as_the_state_does() -> (
+    None
+):
+    wide = "(min-width: 700px)"
+    held = ":is(.dl-state, .ttl__asking):first-child"
+    assert style(f".ttl__actions > {held}", "_watch_detail.css", wide)["grid-column"] == "1 / -1"
+    # The buttons pair under it alike, an odd one out across the row.
+    pairs = f".ttl__actions:has(> {held}) > :last-child:nth-child(even)"
+    assert style(pairs, "_watch_detail.css", wide)["grid-column"] == "1 / -1"
+
+
 def test_the_sheet_s_handle_shows_on_a_phone_only_and_the_sheet_follows_the_finger_at_once() -> (
     None
 ):
