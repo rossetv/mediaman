@@ -10,7 +10,7 @@ import pytest
 from fastapi.templating import Jinja2Templates
 from starlette.requests import Request
 
-from tests.unit.web._css import rules, style
+from tests.unit.web._css import style
 
 _WEB = Path(__file__).resolve().parents[3] / "src" / "mediaman" / "web"
 _TEMPLATES = Jinja2Templates(directory=str(_WEB / "templates"))
@@ -292,19 +292,32 @@ def test_a_page_put_back_scrolled_takes_the_bar_s_glass_with_no_fade() -> None:
     assert "transition: none" in _of(".nav-glass.is-still .brand::before", _outside(css))
 
 
-def test_the_open_search_field_stops_short_of_the_end_island_by_the_bars_gap() -> None:
-    # The field's right edge is its middle plus half its width: a width that ignored the island's
-    # edge (--r) left it running under the island, whose rounded end peeked out behind it.
+def _calc(expr: str, vars_: dict[str, float]) -> float:
+    """A CSS length made of var(), calc(), min(), max() and clamp(), worked out in px."""
+    for _ in range(10):
+        expr = re.sub(r"var\((--[\w-]+)\)", lambda m: f"({vars_[m.group(1)]})", expr)
+    expr = re.sub(r"(\d)px", r"\1", expr).replace("calc(", "(")
+    return float(
+        eval(expr, {"min": min, "max": max, "clamp": lambda lo, v, hi: max(lo, min(v, hi))})
+    )
+
+
+@pytest.mark.parametrize("island", [500, 700, 900, 1100])
+@pytest.mark.parametrize("width", [1100, 1280, 1440, 1920])
+def test_the_open_search_field_stops_short_of_the_end_island_by_the_bars_gap(
+    width: int, island: int
+) -> None:
     desktop = "(min-width: 1100px)"
-    # The width the bar gives the field at a desktop width: the last declaration of --wopen in
-    # either sheet that applies there (the bar's own rule outranks the search sheet's).
-    widths = [
-        decls["--wopen"]
-        for sheet in ("_watch_search.css", "_nav.css")
-        for where, selectors, decls in rules(sheet)
-        if "--wopen" in decls
-        and any(".wbar" in sel and " " not in sel for sel in selectors)
-        and all(w in ("", desktop) for w in where if "max-width" in w or "min-width" in w)
-    ]
-    assert "--r" in widths[-1], widths[-1]
+    bar = style(".nav-glass.wbar", "_nav.css", desktop)
+    v: dict[str, float] = {"--l": 150.0, "--r": float(island), "--w": float(width)}
+    v["--wshut"] = _calc(style(".wbar", "_watch_search.css")["--wshut"], v)
+    v["--wmid"] = _calc(bar["--wmid"], v)
+    opened = _calc(bar["--wopen"], v)
+    right = v["--wmid"] + opened / 2
+    # The island starts 2px past --r, and the bar's gap is 8px: the field is never nearer, and
+    # sits exactly there where it is capped.
+    assert right <= island + 2 - 8 + 1e-6
+    if opened < 640 and opened > v["--wshut"]:
+        assert right == pytest.approx(island + 2 - 8)
+    assert opened >= v["--wshut"]
     assert style(".nav-glass.wbar .watch-search", "_nav.css", desktop)["left"] == "var(--wmid)"
