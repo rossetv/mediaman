@@ -22,6 +22,7 @@ function page({ answers = {}, strip = null, abandon = false } = {}) {
   doc.body.appendChild(build(doc, ['div', { class: 'dl-pop__panel', id: 'panel' }, ['div', { class: 'dl-pop__list', id: 'list' }]]));
   const asked = [];
   const posted = [];
+  const heard = []; // who listens to the pill's answers
   const toasts = [];
   // Timers wait to be run by hand; keys on the window are heard as the page hears them.
   const timers = [];
@@ -33,10 +34,15 @@ function page({ answers = {}, strip = null, abandon = false } = {}) {
   };
   win.MM = {
     dom: { icon: () => doc.createElement('svg') },
-    downloading: { importing, last: () => strip },
+    downloading: { importing, last: () => strip, subscribe: (fn) => { heard.push(fn); } },
     api: {
       // An answer may be worked out at the time it is asked for, or held back as a promise.
-      get: (url) => { asked.push(url); return url in answers ? Promise.resolve(typeof answers[url] === 'function' ? answers[url]() : answers[url]) : new Promise(() => {}); },
+      get: (url) => {
+        asked.push(url);
+        if (!(url in answers)) return new Promise(() => {});
+        const answer = typeof answers[url] === 'function' ? answers[url]() : answers[url];
+        return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
+      },
       post: (url, body) => { posted.push([url, body]); return Promise.resolve({ ok: true }); },
       messageOf: (e, f) => f,
     },
@@ -64,6 +70,7 @@ function page({ answers = {}, strip = null, abandon = false } = {}) {
       href: r.querySelector('.dl-pop__item').getAttribute('href'),
       poster: r.querySelector('img') ? r.querySelector('img').src : null,
       acts: r.querySelectorAll('.dl-pop__act').map((b) => b.getAttribute('aria-label')),
+      play: r.querySelector('.dl-pop__act.is-play') ? r.querySelector('.dl-pop__act.is-play').getAttribute('href') : null,
       noart: r.querySelector('.dl-pop__poster').hasAttribute('data-noart'),
     })),
     when: g.querySelectorAll('.dl-pop__when').map((w) => w.textContent),
@@ -75,7 +82,9 @@ function page({ answers = {}, strip = null, abandon = false } = {}) {
   };
   const pending = () => timers.filter(Boolean).length;
   const tick = () => timers.forEach((fn, i) => { timers[i] = null; if (fn) fn(); });
-  return { doc, win, list, asked, posted, toasts, groups, fire, tick, pending, open: (admin) => win.MM.dlPanel.open(list, admin), words: () => list.textContent };
+  // The pill's next answer, told to whoever listens.
+  const hear = (next) => { strip = next; heard.forEach((fn) => fn(next)); };
+  return { doc, win, list, asked, posted, toasts, groups, fire, tick, pending, hear, open: (admin) => win.MM.dlPanel.open(list, admin), words: () => list.textContent };
 }
 
 const item = (id, state, extra) => ({ id, title: 'T' + id, state, progress: 0, minutes_left: null, size_done: '', size_total: '', title_ref: 'tmdb-movie-' + id, poster_url: '/api/watch/img/tmdb/w342/' + id + '.jpg', ...extra });
@@ -255,6 +264,41 @@ const scenarios = {
     p.open(true);
     await settle();
     return p.pending();
+  },
+  // Downloads the panel cannot vouch for: its own asking failed, or a service did not answer.
+  async unknown() {
+    const out = {};
+    for (const [name, answer] of [['failed', new Error('down')], ['outage', { hero: null, queue: [], upcoming: [], outage: 'Radarr can’t be reached' }]]) {
+      const p = page({ answers: { '/api/downloads': answer, '/api/downloads/coming-up': { items: [] } } });
+      p.open(true);
+      await settle();
+      out[name] = p.words();
+    }
+    return out;
+  },
+  // Done downloads the pill says are ready, beside the panel's own answer, which lists none.
+  async ready() {
+    const strip = { items: [
+      { key: 'r1', title: 'Glass Harbour', state: 'ready', playable: true, line: '', mine: true, ref: 'tmdb-movie-7', href: '/watch/movie/7', poster_url: '/api/poster/7' },
+      { key: 'r2', title: 'Low Tide', state: 'ready', playable: false, line: 'In your library soon', mine: true, ref: 'tmdb-movie-8', href: '/watch/movie/8' },
+      { key: 'r3', title: 'Theirs', state: 'ready', playable: true, line: '', mine: false, ref: 'tmdb-movie-9', href: '//evil.test/x' },
+    ] };
+    const out = {};
+    for (const admin of [true, false]) {
+      const p = page({ strip, answers: { '/api/downloads': { hero: null, queue: [], upcoming: [], outage: '' }, '/api/downloads/coming-up': { items: [] } } });
+      p.open(admin);
+      await settle();
+      out[admin ? 'admin' : 'viewer'] = { groups: p.groups(), words: p.words() };
+    }
+    return out;
+  },
+  // The pill hears of a ready title after the panel's own answer is drawn: it is drawn then.
+  async readyLater() {
+    const p = page({ answers: { '/api/downloads': { hero: null, queue: [], upcoming: [], outage: '' }, '/api/downloads/coming-up': { items: [] } } });
+    p.open(true);
+    await settle();
+    p.hear({ items: [{ key: 'r1', title: 'Glass Harbour', state: 'ready', mine: true, ref: 'tmdb-movie-7', href: '/watch/movie/7' }] });
+    return p.groups().map((g) => g.head);
   },
   async outage() {
     const p = page({ answers: { '/api/downloads': { hero: null, queue: [], upcoming: [], outage: 'Downloads aren’t available right now' } } });
