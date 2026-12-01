@@ -866,6 +866,9 @@ const scenarios = {
       before: { results: p.results.hidden, browse: p.browse.hidden, skeleton: p.doc.querySelectorAll('.watch-card--skel').length > 0 },
       clear: p.doc.querySelector('.watch-search').classList.contains('has-value'),
     };
+    // Its skeleton holds the place once TMDB is a moment late.
+    p.wait(300);
+    out.waited = p.doc.querySelectorAll('.watch-card--skel').length > 0;
     await p.answer('/api/watch/search?', { items: [LIB] });
     out.after = { results: p.results.hidden, browse: p.browse.hidden, titles: p.doc.querySelectorAll('.watch-card__title').map((t) => t.textContent) };
     // Clearing goes back to the rows.
@@ -1022,6 +1025,35 @@ const scenarios = {
     out.early = none();
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
     out.settled = none();
+    return out;
+  },
+
+  // Opened on a search, the results wait for TMDB, a moment at most, while it decides whether suggestions take a place:
+  // drawn before, they would move when the people it names came over them, or when the empty column beside them went.
+  async firstDrawWaits() {
+    const page = () => p.doc.querySelector('.results-page');
+    const people = () => p.doc.querySelectorAll('.watch-suggestion--person').length;
+    let p = await ready(ADMIN, 'mara', null, undefined, { width: 390 });
+    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+    const out = { narrow: [page() === null, p.shown()] };
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM], people: [MARA] });
+    out.narrow.push(people(), p.heads());
+    p = await ready(ADMIN, 'zzz');
+    await p.answer('/api/watch/search?', { items: [] });
+    out.wide = [page() === null];
+    p.calls.filter((c) => c.url.includes('/tmdb'))[0].reject(new Error('502'));
+    await settle();
+    out.wide.push(page().classList.contains('has-no-suggestions'), p.doc.querySelector('.results-none').textContent);
+    // TMDB slow to answer: the library's titles do not wait for it.
+    p = await ready(ADMIN, 'mara', null, undefined, { width: 390 });
+    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+    p.wait(300);
+    await settle();
+    out.slow = [p.heads(), p.doc.querySelectorAll('.watch-card--skel').length > 0];
+    // A title in the column beside the results holds its place at once.
+    p = await ready(ADMIN, 'mara');
+    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+    out.titled = [page() !== null, p.suggested().length];
     return out;
   },
 

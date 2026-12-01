@@ -27,6 +27,8 @@
   var HINT_IN_DELAY_MS = 60;
   var STEP_MS = 10000; // a step back this late was never made: a Back after it is the person's
   var SKELETONS = 6;
+  var SIDE_WAIT_MS = 300; // the longest the first results wait to know whether suggestions stand by them
+  var NARROW = '(max-width: 899.98px)'; // the suggestions are a strip over the results, without titles: _watch_search.css
   // The categories the sheet opens on; the rest stand below what else it offers.
   var FIRST = ['action', 'comedy', 'thriller', 'science-fiction', 'drama', 'horror', 'family', 'crime', 'romance', 'fantasy', 'animation', 'documentary'];
   var PEOPLE = 6;
@@ -1746,6 +1748,12 @@
       return list;
     }
 
+    /* Whether any of *list* shows: a narrow screen shows no titles among the suggestions. */
+    function suggestionsShow(list) {
+      var narrow = window.matchMedia(NARROW).matches;
+      return list.some(function (x) { return !narrow || x.key.charAt(0) !== 't'; });
+    }
+
     /* What is typed is no wish, yet the AI may be asked for it: the last suggestion says so. */
     function askable(q) {
       return !!ai && !tokened && ai.canAsk(q) && !ai.fits(q, isTitle(q)) && ai.question('ask', q).state === 'new';
@@ -2172,6 +2180,14 @@
           return;
         }
       }
+      // Whether suggestions take a place of their own is known once every answer is in: the
+      // first results wait for that, a moment at most, so as not to move once they are there.
+      if (!settled && !c.waited && !(live && live.kind === 'results') && !suggestionsShow(suggestionsFor(c.q, c))) {
+        if (!c.waiting) c.waiting = setTimeout(function () { c.waited = true; paint(c); }, SIDE_WAIT_MS);
+        return;
+      }
+      clearTimeout(c.waiting);
+      c.waited = true;
       holdResults();
       // Old results stay, dimmed, until the library answers.
       if (lib.state === 'loading' && live.drawn && !lib.items) {
@@ -2805,7 +2821,7 @@
     // A value the browser put back (going back to the page) gets its results.
     if (input.value.trim()) run(true);
     // Nothing the address names after all: the rows.
-    setTimeout(function () { if (view === 'results' && !live) show('browse'); });
+    setTimeout(function () { if (view === 'results' && !live && !current) show('browse'); });
   }
 
   window.MMWatch.search = { init: initSearch, card: libraryCard, tmdbCard: buildTmdbCard, heldCard: buildHeldCard, glide: glide, leavingBadge: leavingBadge, setLeaving: setLeaving, isHeld: isHeld, composing: composing, cardPicture: cardPicture };
