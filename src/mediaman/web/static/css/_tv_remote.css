@@ -177,6 +177,8 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem__act:active { transform: scale(.96); }
 /* The line stays one line's height where a refusal is long: it takes a second only then. */
 .tv-rem__say > span:not([class]) { min-width: 0; }
+/* A chapter's name never takes a second line; the whole of it is still read out. */
+.tv-rem__say.is-one-line > [data-hint] { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 /* The seek bar: larger than the player's, as it is the main thing on a remote. */
 .tv-rem__seek { padding-top: 2px; }

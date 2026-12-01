@@ -1296,7 +1296,7 @@
     var key = [s.text, s.strong, s.tone, s.ico, !!s.retry].join('|');
     if (key === sayOf) return;
     sayOf = key;
-    els.say.className = 'tv-rem__say' + (s.tone ? ' is-' + s.tone : '');
+    els.say.className = 'tv-rem__say' + (s.tone ? ' is-' + s.tone : '') + (s.strong ? ' is-one-line' : '');
     els.sayIco.className = 'tv-rem__say-ico' + (s.ico ? ' is-' + s.ico : '');
     els.hint.textContent = s.text;
     if (s.strong) els.hint.appendChild(document.createElement('b')).textContent = s.strong;
@@ -1476,8 +1476,10 @@
     var last = 0;
     var mask = '#000 0';
     (p.chapters || []).forEach(function (c) {
-      var x = c.start_s / d * width;
-      edges.forEach(function (e) { if (Math.abs(e - x) < GAP_APART_PX) x = e; });
+      var at = c.start_s / d * width;
+      var x = at;
+      var off = GAP_APART_PX;
+      edges.forEach(function (e) { if (Math.abs(e - at) < off) { off = Math.abs(e - at); x = e; } });
       if (x - last < GAP_APART_PX || width - x < GAP_APART_PX) return;
       last = x;
       mask += ', #000 ' + (x - 1).toFixed(1) + 'px, transparent ' + (x - 1).toFixed(1) + 'px ' + (x + 1).toFixed(1) + 'px, #000 ' + (x + 1).toFixed(1) + 'px';
