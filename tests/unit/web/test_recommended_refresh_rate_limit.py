@@ -367,6 +367,7 @@ class TestOnDemandShareToken:
             media_type="movie",
             category="trending",
             tmdb_id=157336,
+            poster_url="/interstellar.jpg",
             created_at="2026-01-01T00:00:00",
         )
 

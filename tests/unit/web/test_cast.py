@@ -8,6 +8,7 @@ import threading
 import time
 from concurrent.futures import Future
 from dataclasses import replace
+from types import SimpleNamespace
 from urllib.parse import urljoin, urlsplit
 
 import defusedxml.ElementTree as ET
@@ -35,6 +36,7 @@ from mediaman.services.media_meta.plex_watch import (
     PlexUnavailable,
     PlexWatch,
 )
+from mediaman.services.rate_limit import limiters
 from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.auth.password_hash import (
     change_password,
@@ -835,6 +837,8 @@ def test_past_the_limit_on_failures_every_bad_request_is_refused_alike(
     url = _cast(alice)["url"]
     destroy_session(conn, alice.cookies["session_token"])
     monkeypatch.setattr(cast._FAILURE_LIMITER, "_max_attempts", 1)
+    now = time.monotonic()
+    monkeypatch.setattr(limiters, "time", SimpleNamespace(monotonic=lambda: now))
     never = f"/api/cast/{'x' * 43}/index.m3u8"
     tv.get(never)
     ended, unknown = tv.get(url), tv.get(never)
