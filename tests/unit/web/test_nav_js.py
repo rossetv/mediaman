@@ -624,3 +624,12 @@ def test_a_page_put_back_scrolled_has_its_glass_at_once_and_fades_it_only_once_m
     assert out["toTop"] == []
     assert out["down"] == ["is-scrolled"]
 
+
+def test_a_phone_s_downloads_and_profile_sheets_mark_the_page_while_open() -> None:
+    out = _run("sheetMarks")
+    assert out == {"before": False, "pop": True, "popShut": False, "menu": True, "menuShut": False}
+
+
+def test_the_bar_s_menus_on_a_wider_screen_leave_the_page_unmarked() -> None:
+    out = _run("sheetMarks", phone=False)
+    assert not any(out.values())

@@ -2,6 +2,8 @@
 :root { --nav-h: calc(72px + env(safe-area-inset-top, 0px)); }
 @media (max-width: 699.98px) { :root { --nav-h: calc(64px + env(safe-area-inset-top, 0px)); } }
 
+/* The islands' fill: a colour, so that it can move from glass to solid as one (under a sheet). */
+@property --isle { syntax: "<color>"; inherits: true; initial-value: transparent; }
 /* The bar draws no row of its own: islands of glass float over the top of the page, a picture
    runs up under them, and what scrolls passes between them. */
 .nav-glass {
@@ -865,15 +867,15 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   /* Once the page moves, what scrolls passes close under the islands' words: the whole bar takes
      the glass, so nothing reads through between or behind them; at the top it is clear again. It
      is drawn by a layer of its own, as the bar itself holds what is fixed in it. It takes the
-     islands' glass tokens, so it turns solid where they do. */
+     islands' glass tokens, so it turns solid where they do, and their blur, calmed with theirs. */
   .nav-glass::before {
     content: "";
     position: absolute;
     z-index: -1;
     inset: 0;
-    background: var(--g-regular);
-    -webkit-backdrop-filter: var(--g-filter);
-    backdrop-filter: var(--g-filter);
+    background: var(--isle);
+    -webkit-backdrop-filter: var(--isle-blur);
+    backdrop-filter: var(--isle-blur);
     border-bottom: 1px solid var(--g-edge);
     opacity: 0;
     pointer-events: none;
@@ -908,6 +910,12 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
 }
 @media (prefers-reduced-motion: reduce) and (max-width: 699.98px), (prefers-reduced-motion: reduce) and (max-height: 500px) and (pointer: coarse) {
   html.has-ttl :is(.nav-glass[inert], [inert] .nav-glass) { animation: isle-calm var(--dur) step-end forwards !important; }
+}
+/* The downloads sheet and the profile menu, over a plain dim (nav.js): the page would read through
+   the bar's glass with no blur, so it turns solid as the dim fades in, and only then drops its blur. */
+@media (max-width: 699.98px) {
+  .nav-glass { transition: --isle var(--dur) var(--ease-out); }
+  html.has-nav-sheet .nav-glass { --isle: var(--g-solid); animation: isle-calm var(--dur) step-end forwards; }
 }
 /* A phone zoomed in: the profile button, the only way to the other pages, keeps its place. The
    logo goes first, then the word beside the way back (still read out), then the meter. */
