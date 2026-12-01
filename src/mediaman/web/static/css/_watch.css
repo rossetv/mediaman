@@ -664,9 +664,10 @@
 .watch-mark:not([aria-pressed="true"]) .watch-mark__word { display: none; }
 .watch-mark:hover { color: var(--t1); }
 .watch-mark:hover::before { border-color: var(--hair-hover); }
-.watch-mark[aria-pressed="true"] { padding-inline: 18px; color: var(--bg); }
-.watch-mark[aria-pressed="true"]::before { background: color-mix(in srgb, var(--t1) 60%, transparent); border-color: transparent; }
-.watch-mark[aria-pressed="true"]:hover::before { background: color-mix(in srgb, var(--t1) 76%, transparent); }
+/* Watched, it is pressed as the page's other toggles are: a light veil, a lighter edge and white words. */
+.watch-mark[aria-pressed="true"] { padding-inline: 18px; color: var(--t1); }
+.watch-mark[aria-pressed="true"]::before { background: color-mix(in srgb, var(--t1) 34%, transparent); border-color: color-mix(in srgb, var(--t1) 60%, transparent); }
+.watch-mark[aria-pressed="true"]:hover::before { background: color-mix(in srgb, var(--t1) 42%, transparent); }
 .watch-mark:active::before { transform: scale(.94); }
 .watch-mark:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -4px; border-radius: var(--r-pill); }
 .watch-mark[aria-busy="true"],

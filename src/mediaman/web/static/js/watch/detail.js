@@ -1317,9 +1317,12 @@
     var words = el('span', 'lp-langs-words');
     var add = button('ttl__retry lp-langs-add', 'Add a language');
     add.setAttribute('aria-haspopup', 'dialog');
+    var again = button('ttl__retry lp-langs-again', 'Try again');
+    again.hidden = true;
     line.appendChild(el('span', 'ttl__credit-label', 'Languages'));
     line.appendChild(words);
     line.appendChild(add);
+    line.appendChild(again);
     var chooser = window.MM.tracks.create({ wraps: [], host: root, pick: pick });
     function show(data) {
       var state = Object.assign({ key: key, title: title, series: ofShow, wholeSeason: ofShow }, data);
@@ -1332,20 +1335,39 @@
       var audio = names(data.audio_tracks, 'commentary');
       var subs = names(data.subtitle_tracks, 'forced');
       words.textContent = (audio ? audio + ' audio' : 'Audio') + ' · ' + (subs ? subs + ' subtitles' : 'no subtitles');
-      line.hidden = false;
+      shown(false);
     }
-    function read() { window.MM.api.get(url).then(show, function () { /* the page stands without it */ }); }
+    /* A title Plex has nothing to play of has no line; one that could not be read says so, quietly. */
+    function failed(err) {
+      if (err && err.status === 404) return;
+      words.textContent = 'Couldn’t load the languages.';
+      shown(true);
+    }
+    function shown(isFailed) {
+      var hadFocus = document.activeElement === again;
+      line.classList.toggle('is-failed', isFailed);
+      add.hidden = isFailed;
+      again.hidden = !isFailed;
+      line.hidden = false;
+      if (hadFocus && !isFailed) add.focus({ preventScroll: true });
+    }
+    function read() { window.MM.api.get(url).then(show, failed); }
+    function refused() {
+      if (window.UIFeedback) window.UIFeedback.error('Couldn’t keep that choice. Try again.');
+    }
     /* A language already on the film, or subtitles just added: kept as this person's choice. */
     function pick(change) {
       var body = change.audio !== undefined ? { audio: change.audio } : { subtitle: change.subtitle };
-      if (change.reset) { window.MM.api.delete(url).then(show, function () {}); return; }
+      if (change.reset) { window.MM.api.delete(url).then(show, refused); return; }
       window.MM.api.put(url, body).then(function (data) {
         show(data);
         if (window.UIFeedback && !change.added) window.UIFeedback.success(window.MM.tracks.said(change.audio !== undefined ? 'audio' : 'subtitle', Object.assign({ title: title }, data)));
-      }, function () {
-        if (window.UIFeedback) window.UIFeedback.error('Couldn’t keep that choice. Try again.');
-      });
+      }, refused);
     }
+    again.addEventListener('click', function (e) {
+      e.stopPropagation();
+      read();
+    });
     add.addEventListener('click', function (e) {
       e.stopPropagation();
       chooser.openLanguages(add, e.detail === 0);
@@ -1868,7 +1890,7 @@
     var byId = d.download && d.download.tmdb_id ? 'tmdb-' + (d.kind === 'movie' ? 'movie-' : 'tv-') + d.download.tmdb_id : '';
     var ref = [d.library_ref, d.ref, cur.ref, d.tmdb_ref, byId].filter(function (r) { return search.canLike && search.canLike(r); })[0];
     if (!ref) return null;
-    var b = button('btn btn--lg watch-btn--grey', 'Find more like this', 'i-sparkles');
+    var b = button('btn btn--lg ttl__like', 'Find more like this', 'i-sparkles');
     b.setAttribute('data-ttl-act', 'like');
     b.addEventListener('click', function () { search.like(ref, d.title || cur.title, d.poster_url); });
     return b;
@@ -4097,8 +4119,9 @@
       trigger.setAttribute('data-ttl-act', 'admin-keep');
       trigger.setAttribute('aria-haspopup', 'menu');
       trigger.setAttribute('aria-expanded', 'false');
-      if (f.keep && f.keep.state !== 'none') trigger.appendChild(icon('i-check'));
-      trigger.appendChild(document.createTextNode(f.keep && f.keep.state !== 'none' ? 'Kept' : 'Keep'));
+      trigger.classList.toggle('is-kept', kept);
+      if (kept) trigger.appendChild(icon('i-check'));
+      trigger.appendChild(document.createTextNode(kept ? 'Kept' : 'Keep'));
       trigger.appendChild(icon('i-chevron-down', 'watch-keep__chev'));
       var menu = el('div', 'ttl-facts__menu');
       menu.setAttribute('role', 'menu');
@@ -4116,7 +4139,7 @@
           });
           menu.appendChild(item);
         });
-      if (f.keep && f.keep.state !== 'none' && api.removeKeep) {
+      if (kept && api.removeKeep) {
         var remove = button('watch-keep-menu__item', 'Remove keep');
         remove.setAttribute('role', 'menuitem');
         remove.setAttribute('tabindex', '-1');

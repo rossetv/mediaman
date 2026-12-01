@@ -88,3 +88,24 @@ def test_a_copy_asked_for_from_a_title_page_speaks_of_nothing_playing_and_goes_b
     assert onway["facts"][0] == "What you have plays until the new copy is in."
     # Back, and Done, go to the page's first view, never to the player's menu.
     assert out["back"]["after"] == out["done"]["after"] == "Add a language"
+
+
+def test_languages_that_fail_to_come_say_so_quietly_and_come_on_a_try_again() -> None:
+    out = _run("languagesFailed")
+    failed, again, came = out["failedTwice"]
+    assert failed["shown"] and failed["again"] and not failed["add"]
+    assert failed["words"] == "Couldn’t load the languages."
+    # Failing again, the button stays where the focus is.
+    assert again["again"] and "lp-langs-again" in again["focus"]
+    assert came["words"] == "English audio · Spanish subtitles"
+    assert came["add"] and not came["again"]
+    # The focus goes on to Add a language, not to the page.
+    assert "lp-langs-add" in came["focus"]
+    # A title Plex has nothing to play of has no line at all.
+    assert out["gone"] == [{"shown": False, "words": "", "add": True, "again": False}]
+
+
+def test_a_language_choice_put_back_that_is_refused_says_so() -> None:
+    assert _run("languagesResetRefused")["toasts"] == [
+        {"error": "Couldn’t keep that choice. Try again."}
+    ]
