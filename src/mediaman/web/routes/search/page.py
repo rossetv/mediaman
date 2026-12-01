@@ -57,13 +57,15 @@ def search_page(request: Request, q: str = "") -> Response:
 
 
 @router.get("/api/search")
-def api_search(q: str, request: Request, admin: str = Depends(get_current_user)) -> JSONResponse:
+def api_search(q: str, request: Request, username: str = Depends(get_current_user)) -> JSONResponse:
     """Search TMDB for movies and TV shows matching q: pages 1 and 2 in parallel, up to 40
     results, with download state and OMDb ratings.
     """
-    if not _QUERY_LIMITER.check(admin):
-        logger.warning("search.query_throttled user=%s", _sanitise_log_field(admin))
-        return respond_err("too_many_requests", status=429, message=refusal(_QUERY_LIMITER, admin))
+    if not _QUERY_LIMITER.check(username):
+        logger.warning("search.query_throttled user=%s", _sanitise_log_field(username))
+        return respond_err(
+            "too_many_requests", status=429, message=refusal(_QUERY_LIMITER, username)
+        )
     if len(q) < 2:
         return JSONResponse({"results": []})
     q = q[:_MAX_QUERY_LEN]
@@ -99,13 +101,15 @@ def api_search(q: str, request: Request, admin: str = Depends(get_current_user))
 
 
 @router.get("/api/search/discover")
-def api_discover(request: Request, admin: str = Depends(get_current_user)) -> JSONResponse:
+def api_discover(request: Request, username: str = Depends(get_current_user)) -> JSONResponse:
     """Return trending and popular shelves from TMDB, each capped at 21 items. Shelves are
     fetched in parallel and TTL-cached per shelf key to avoid redundant TMDB calls.
     """
-    if not _QUERY_LIMITER.check(admin):
-        logger.warning("search.discover_throttled user=%s", _sanitise_log_field(admin))
-        return respond_err("too_many_requests", status=429, message=refusal(_QUERY_LIMITER, admin))
+    if not _QUERY_LIMITER.check(username):
+        logger.warning("search.discover_throttled user=%s", _sanitise_log_field(username))
+        return respond_err(
+            "too_many_requests", status=429, message=refusal(_QUERY_LIMITER, username)
+        )
     conn = get_db()
     client = TmdbClient.from_db(
         conn, request.app.state.config.secret_key, timeout=_TMDB_TIMEOUT_S, retry=False
