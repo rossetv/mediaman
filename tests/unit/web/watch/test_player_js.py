@@ -209,6 +209,12 @@ def test_the_player_says_what_this_browser_decodes(markup):
     }
 
 
+def test_a_browser_that_offers_airplay_takes_hevc_in_mp4_alone(markup):
+    """An Apple TV over AirPlay cannot play HEVC in MPEG-TS, so levelled HEVC is converted."""
+    decodes = run(markup, "airplay_decodes")
+    assert (decodes["hevc_ts"], decodes["hevc_mp4"]) == (False, True)
+
+
 @pytest.mark.parametrize(("how", "kept"), [("mediaError", True), ("networkError", False)])
 def test_an_original_whose_picture_fails_is_kept_as_one_this_browser_does_not_decode(
     markup, how, kept
