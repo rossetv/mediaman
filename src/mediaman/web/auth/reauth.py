@@ -328,9 +328,6 @@ def revoke_reauth_by_hash_in_tx(conn: sqlite3.Connection, token_hash: str) -> No
     """
     if not token_hash:
         return
-    # ``CREATE TABLE IF NOT EXISTS`` is safe to issue inside an open
-    # transaction in SQLite — it becomes part of the transaction and
-    # is committed by the caller.
     conn.execute(
         "DELETE FROM reauth_tickets WHERE session_token_hash = ?",
         (token_hash,),
