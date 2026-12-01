@@ -378,7 +378,10 @@
 }
 .setg-pg .usr-row:last-child { border-bottom: 0; }
 .setg-pg .usr-row .avatar { width: 38px; height: 38px; font-size: 14px; }
-.setg-pg .usr-meta { min-width: 0; }
+/* The name with the Plex badge after it, over the email and the date. */
+.setg-pg .usr-meta { min-width: 0; display: grid; grid-template-columns: minmax(0, max-content) 1fr; align-items: center; column-gap: 6px; }
+.setg-pg .usr-meta > .usr-plex { grid-row: 1; grid-column: 2; justify-self: start; }
+.setg-pg .usr-sub { grid-column: 1 / -1; }
 .setg-pg .usr-name { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 14px; font-weight: 500; line-height: 20px; }
 .setg-pg .usr-sub { display: flex; min-width: 0; overflow: hidden; font-size: 12px; line-height: 18px; color: var(--t3); white-space: nowrap; }
 /* The name and the email shorten with an ellipsis; the badges and the date keep their place. */
@@ -407,7 +410,9 @@
 /* A row's menu may stand past the card's edge, so the card does not clip it. */
 .setg-pg .setg-card:has(#user-list) { overflow: visible; }
 
-/* The role: a pill with its words. Anyone else's opens the choice of it, so it has a chevron. */
+/* The role: anyone else's is a pill that opens the choice of it, so it has a chevron;
+   your own, which you cannot change, is its words alone at the row's end, where the ⋯ of
+   the others stand, ending where their dots end. */
 .setg-pg .usr-role {
   position: relative; justify-self: end;
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
@@ -416,7 +421,8 @@
   font-size: 12px; font-weight: 600; color: var(--t2); white-space: nowrap;
   transition: background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out);
 }
-.setg-pg .usr-role.is-admin { background: var(--rgba-accent-chip); color: var(--accent-text); }
+.setg-pg .usr-row > span.usr-role { grid-column: -3 / -1; min-width: 0; height: auto; padding: 0 8px 0 0; background: none; font-size: 13px; font-weight: 500; }
+.setg-pg button.usr-role.is-admin { background: var(--rgba-accent-chip); color: var(--accent-text); }
 .setg-pg button.usr-role { padding-right: 9px; cursor: pointer; }
 .setg-pg button.usr-role .ico { font-size: 9px; opacity: .7; }
 .setg-pg button.usr-role:hover,
@@ -425,7 +431,7 @@
 .setg-pg button.usr-role.is-admin[aria-expanded="true"] { background: var(--rgba-accent-bg-hover); }
 .setg-pg button.usr-role::after { content: ""; position: absolute; inset: -4px -2px; }
 @media (forced-colors: active) {
-  .setg-pg .usr-role { border: 1px solid CanvasText; }
+  .setg-pg button.usr-role { border: 1px solid CanvasText; }
 }
 
 /* The ⋯ button: a quiet circle, lit while its menu is open, reached from 44px. */
@@ -595,21 +601,24 @@
   .setg-pg .usr-row { grid-template-columns: subgrid; }
 }
 
-/* On a phone the role and the menu share the name's line, and the email and date run the
-   whole width under them. Their 44px reach overlaps the row's padding, not the line. */
+/* On a phone the role and the menu share the name's line, and the Plex badge, the email and
+   the date run the whole width under them, so a long name still fits. Their 44px reach overlaps
+   the row's padding, not the line. The gaps are margins: a row with no badge has an empty
+   column for it, and a gap there would push its email off the name's edge. */
 @media (max-width: 699.98px) {
   .setg-pg .usr-row {
-    grid-template-columns: 38px minmax(0, 1fr) auto 32px;
-    grid-template-areas: "av name role more" "av sub sub sub";
-    column-gap: 10px; padding: 14px 0;
+    grid-template-columns: 48px auto minmax(0, 1fr) auto 32px;
+    grid-template-areas: "av name name role more" "av plex sub sub sub";
+    column-gap: 0; padding: 14px 0;
   }
   .setg-pg .usr-row .avatar { grid-area: av; }
   .setg-pg .usr-meta { display: contents; }
   .setg-pg .usr-name { grid-area: name; min-height: 32px; }
+  .setg-pg .usr-meta > .usr-plex { grid-area: plex; margin: 2px 6px 0 0; }
   .setg-pg .usr-sub { grid-area: sub; margin-top: 2px; }
   .setg-pg .usr-row > .usr-role,
-  .setg-pg .usr-row > .usr-pop:not(.usr-more) { grid-area: role; }
-  .setg-pg .usr-more { grid-area: more; }
+  .setg-pg .usr-row > .usr-pop:not(.usr-more) { grid-area: role; margin-left: 10px; }
+  .setg-pg .usr-more { grid-area: more; margin-left: 10px; }
 }
 @media (max-width: 699.98px), (pointer: coarse) {
   .setg-pg button.usr-role::after { inset: -8px -4px; }
@@ -678,11 +687,12 @@
 .setg-pg .tv-sure > div { display: flex; gap: 8px; margin-top: 10px; }
 .setg-pg .tv-empty { padding: 26px 20px; text-align: center; font-size: 14px; line-height: 1.5; color: var(--t2); }
 .setg-pg .tv-empty b { display: block; color: var(--t1); font-weight: 600; font-size: 15px; }
-.setg-pg .tv-empty .btn { margin-top: 12px; }
 /* The pair row's words start where the TV names do, past their 38px icon and its gap;
    with no TV listed there is nothing to line up with. */
 .setg-pg .tv-pair:has(+ #tv-list-wrap > .tv-list) > :first-child { padding-left: 52px; }
 .setg-pg .tv-pair + #tv-list-wrap { border-top: 1px solid var(--hair); }
+/* A list that did not load: its line clear of the rule above, with room for Try again's reach. */
+.setg-pg #tv-list-wrap > .fld-sub { padding: 14px 0 6px; }
 .setg-pg .tv-pair-at { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
 /* Where focus lands once the last TV is unpaired; the words, not a control, so no ring. */
 .setg-pg #tv-list-wrap:focus { outline: none; }

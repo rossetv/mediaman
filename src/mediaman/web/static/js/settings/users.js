@@ -122,19 +122,17 @@
         named.title = user.username;
         name.appendChild(named);
         if (own) name.appendChild(make('span', 'you-pill', 'You'));
-        var plex = user.plex_linked_at ? buildPlex(user) : null;
-        if (plex) name.appendChild(plex);
         meta.appendChild(name);
+        // Beside the name, or on a phone at the head of the email's line.
+        var plex = user.plex_linked_at ? buildPlex(user) : null;
+        if (plex) meta.appendChild(plex);
         var sub = make('div', 'usr-sub');
         paintSub(user, sub);
         meta.appendChild(sub);
         row.appendChild(meta);
 
         if (own) {
-          var role = make('span', 'usr-role');
-          role.textContent = isAdmin(user) ? 'Admin' : 'Viewer';
-          role.classList.toggle('is-admin', isAdmin(user));
-          row.appendChild(role);
+          row.appendChild(make('span', 'usr-role', isAdmin(user) ? 'Admin' : 'Viewer'));
           return row;
         }
         row.appendChild(buildRole(user).wrap);
@@ -181,7 +179,7 @@
         return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
       }
 
-      // A badge by the name; your own account is unlinked on Profile, anyone else's from their menu.
+      // A badge; your own account is unlinked on Profile, anyone else's from their menu.
       function buildPlex(user) {
         var linked = new Date(user.plex_linked_at);
         var words = isNaN(linked) ? 'Plex linked' : 'Plex linked ' + dayOf(linked);
