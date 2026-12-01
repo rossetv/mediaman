@@ -1105,5 +1105,5 @@
     };
   }
 
-  MM.languages = { create: create, andList: andList };
+  MM.languages = { create: create, summary: summary };
 })(window);
