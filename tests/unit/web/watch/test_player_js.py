@@ -350,6 +350,14 @@ def test_an_original_that_plays_as_it_is_says_so_on_its_row_and_at_the_foot_of_t
     assert out["notes"] == ["Original plays the file as stored, so the server does no conversion."]
 
 
+def test_an_original_whose_sound_is_levelled_never_says_it_has_no_conversion(markup):
+    out = run(
+        markup, "original_row_direct", plays="levelled", saved={"mediaman.watch.quality": None}
+    )
+    assert out["sub"] == ["Direct Stream · 1080p · sound levelled"]
+    assert out["notes"] == ["Original plays the picture as stored, and levels only the sound."]
+
+
 def test_an_original_row_names_its_picture_format_after_its_size(markup):
     out = run(markup, "original_row_picture", plays="plain", saved={"mediaman.watch.quality": None})
     assert out == ["Direct Play · 4K Dolby Vision · no conversion"]

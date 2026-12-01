@@ -212,6 +212,7 @@
   /* What Automatic is, where it does not say what it plays. */
   var AUTO_SIDE = 'Adjusts to your connection';
   var NOTE_STORED = 'Original plays the file as stored, so the server does no conversion.';
+  var NOTE_STORED_LEVELLED = 'Original plays the picture as stored, and levels only the sound.';
   var NOTE_NO_ORIGINAL = 'Original isn’t available for this file.';
   /* Why the server offers no Original, by what it said, where it said. */
   var NOTES_WHY = {
@@ -709,8 +710,9 @@
       if (why || direct) {
         btn.classList.add('player-menu-item--two');
         addSpan(btn.querySelector('.player-menu-main'), why ? 'player-menu-why' : 'player-menu-sub',
-          why || 'Direct Play · ' + (row.height >= 2160 ? '4K' : row.height >= 720 ? row.height + 'p' : 'SD') +
-            (row.picture ? ' ' + row.picture : '') + ' · no conversion');
+          why || (levelled() ? 'Direct Stream · ' : 'Direct Play · ') +
+            (row.height >= 2160 ? '4K' : row.height >= 720 ? row.height + 'p' : 'SD') +
+            (row.picture ? ' ' + row.picture : '') + (levelled() ? ' · sound levelled' : ' · no conversion'));
       }
       list.appendChild(btn);
     });
@@ -718,7 +720,7 @@
     else if (away) addNote(els.qualityMenu, NOTE_QUALITY);
     else if (rows.length && !rows.some(function (r) { return r.kind === 'original'; })) addNote(els.qualityMenu, NOTES_WHY[originalWhy] || NOTE_NO_ORIGINAL);
     else if (KEPT_WHY[originalWhy] && NOTES_WHY[originalWhy] && !ROW_WHY[originalWhy]) addNote(els.qualityMenu, NOTES_WHY[originalWhy]);
-    else if (playsAsStored()) addNote(els.qualityMenu, NOTE_STORED);
+    else if (playsAsStored()) addNote(els.qualityMenu, levelled() ? NOTE_STORED_LEVELLED : NOTE_STORED);
     if (showHref) addAutoplayRow();
     showQuality();
     MM.tracks.fadeEnds(list);
@@ -5395,9 +5397,15 @@
   /* What a start or a save says of the stream's sound. */
   function heardLoud(state) {
     if (typeof state !== 'string') return;
+    var was = levelled();
     loudHeard = state;
     sayLoud();
+    // The Original row says whether its sound is converted.
+    if (levelled() !== was && rows.length) buildQualityMenu();
   }
+
+  /* Whether the server levels the sound of what plays. */
+  function levelled() { return loudHeard === 'on'; }
 
   /* Said once while it stays so, once the server has said whether it can level at all: not where
      the switch already says it cannot. */
