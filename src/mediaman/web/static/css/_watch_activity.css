@@ -8,7 +8,7 @@
 .act-c--mediaman { --c: var(--orange); }
 .act-c--sonarr { --c: #64d2ff; }
 .act-c--radarr { --c: #c4a47c; }
-.act-c--other { --c: #8e8e93; }
+.act-c--other { --c: var(--grey); }
 .act-c--up { --c: rgb(255 255 255 / .82); }
 .act-c--total { --c: var(--t1); }
 .act-c--free { --c: rgb(255 255 255 / .1); }
@@ -125,13 +125,13 @@
 /* A calm grid: dashed guides, one solid line where a rate is nothing. */
 .act-grid line { stroke: color-mix(in srgb, var(--t1) 11%, transparent); stroke-width: 1; stroke-dasharray: 2 4; shape-rendering: crispEdges; }
 .act-grid .act-base { stroke: color-mix(in srgb, var(--t1) 24%, transparent); stroke-dasharray: none; }
-.act-area--up { fill: rgb(255 255 255 / .08); }
+.act-area--up { fill: var(--rgba-overlay-md); }
 .act-ln { fill: none; stroke-width: 1.75; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .act-ln--down { stroke: var(--accent); }
 .act-ln--up { stroke: rgb(255 255 255 / .78); stroke-width: 1.5; }
 .act-ln--total { stroke: rgb(255 255 255 / .85); stroke-width: 1.5; }
 .act-stack { fill: color-mix(in srgb, var(--c) 72%, transparent); stroke: color-mix(in srgb, var(--c) 92%, #000); stroke-width: .5; vector-effect: non-scaling-stroke; }
-.act-stack.act-c--other { fill: rgb(142 142 147 / .38); }
+.act-stack.act-c--other { fill: color-mix(in srgb, var(--grey) 38%, transparent); }
 .act-chart__empty {
   position: absolute;
   z-index: 1;
@@ -195,7 +195,7 @@
   padding: 8px 10px 9px;
   border-radius: var(--r-md);
   background: var(--g-tip);
-  border: 1px solid rgb(255 255 255 / .12);
+  border: 1px solid var(--hair-strong);
   box-shadow: var(--shadow-card);
   font-size: 12px;
   line-height: 1.35;

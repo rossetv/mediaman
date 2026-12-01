@@ -40,18 +40,7 @@
 (function (global) {
   'use strict';
 
-  function el(tag, props, children) {
-    var n = document.createElement(tag);
-    if (props) {
-      for (var k in props) {
-        if (k === 'class') n.className = props[k];
-        else if (k === 'text') n.textContent = props[k];
-        else n.setAttribute(k, props[k]);
-      }
-    }
-    (children || []).forEach(function (c) { if (c) n.appendChild(c); });
-    return n;
-  }
+  var el = global.MM.dom.el;
 
   // Remove `node` once its exit transition ends; the timeout covers a
   // transition that never runs (hidden tab, no change in computed style).
@@ -99,8 +88,7 @@
   function ensureToastHost() {
     var host = document.getElementById('ui-toast-host');
     if (!host) {
-      host = el('div', { id: 'ui-toast-host', class: 'ui-toast-host',
-                         role: 'status', 'aria-live': 'polite' });
+      host = el('div', 'ui-toast-host', null, { id: 'ui-toast-host', role: 'status', 'aria-live': 'polite' });
       toastHome().appendChild(host);
       ['fullscreenchange', 'webkitfullscreenchange'].forEach(function (name) {
         document.addEventListener(name, rehome);
@@ -164,23 +152,20 @@
     opts = opts || {};
     var variant = opts.variant || 'info';
     var host = ensureToastHost();
-    var node = el('div', {
-      class: 'ui-toast ui-toast--' + variant,
-      role: variant === 'error' ? 'alert' : 'status'
-    });
+    var node = el('div', 'ui-toast ui-toast--' + variant, null, { role: variant === 'error' ? 'alert' : 'status' });
     // One that stays is never dropped to make room: it says what is still true.
     if (opts.stay) node.classList.add('ui-toast--stay');
     var action = opts.action;
     if (action && action.label && typeof action.onClick === 'function') {
       node.classList.add('ui-toast--action');
-      var btn = el('button', { type: 'button', class: 'ui-toast__action', text: action.label });
+      var btn = el('button', 'ui-toast__action', action.label, { type: 'button' });
       if (opts.dialog) raisedFrom.set(btn, opts.dialog);
       btn.addEventListener('click', function () {
         if (node.classList.contains('is-leaving')) return;
         dismissToast(node);
         action.onClick();
       });
-      node.appendChild(el('span', { class: 'ui-toast__msg', text: message }));
+      node.appendChild(el('span', 'ui-toast__msg', message));
       node.appendChild(btn);
     } else {
       action = null;
@@ -280,25 +265,18 @@
       var id = 'ui-confirm-' + (++asked);
       var titleId = id + '-title';
       var bodyId = id + '-body';
-      var overlay = el('div', {
-        class: 'ui-confirm-overlay',
-        role: 'dialog',
-        'aria-modal': 'true',
-        'aria-labelledby': titleId
-      });
-      var card = el('div', { class: 'ui-confirm-card' });
-      var h = el('h3', { id: titleId, class: 'ui-confirm-title', text: opts.title || 'Are you sure?' });
-      var p = el('p', { id: bodyId, class: 'ui-confirm-body' });
+      var overlay = el('div', 'ui-confirm-overlay', null, { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId });
+      var card = el('div', 'ui-confirm-card');
+      var h = el('h3', 'ui-confirm-title', opts.title || 'Are you sure?', { id: titleId });
+      var p = el('p', 'ui-confirm-body', null, { id: bodyId });
       if (opts.body) {
         p.textContent = opts.body;
         overlay.setAttribute('aria-describedby', bodyId);
       }
-      var actions = el('div', { class: 'ui-confirm-actions' });
-      var cancelBtn = el('button', { type: 'button', class: 'btn btn--ghost',
-                                     text: opts.cancelLabel || 'Cancel' });
+      var actions = el('div', 'ui-confirm-actions');
+      var cancelBtn = el('button', 'btn btn--ghost', opts.cancelLabel || 'Cancel', { type: 'button' });
       var confirmClass = 'btn ' + (opts.confirmVariant === 'danger' ? 'btn--danger' : 'btn--accent-soft');
-      var confirmBtn = el('button', { type: 'button', class: confirmClass,
-                                      text: opts.confirmLabel || 'Confirm' });
+      var confirmBtn = el('button', confirmClass, opts.confirmLabel || 'Confirm', { type: 'button' });
       actions.appendChild(cancelBtn);
       actions.appendChild(confirmBtn);
       card.appendChild(h);

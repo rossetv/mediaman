@@ -59,36 +59,6 @@ select.inp {
   select.inp { appearance: auto; background-image: none; }
 }
 
-.form-row {
-  display: grid;
-  gap: 14px;
-  grid-template-columns: 1fr;
-  margin-bottom: 16px;
-}
-.form-row:last-child { margin-bottom: 0; }
-@media (min-width: 640px) {
-  .form-row { grid-template-columns: 2fr auto; }
-  .form-row > .form-group:only-child { grid-column: 1 / -1; }
-}
-.form-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.form-label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--t2);
-  text-transform: uppercase;
-  letter-spacing: .04em;
-}
-.form-label-hint { color: var(--t3); font-weight: 400; text-transform: none; letter-spacing: 0; font-size: 11px; margin-left: 4px; }
-.form-hint,
-.form-help {
-  font-size: 12px;
-  color: var(--t3);
-  line-height: 1.4;
-}
-.form-help a, .form-hint a { color: var(--accent); }
-
-.threshold-unit  { color: var(--t3); font-size: 13px; }
-
 .tog {
   position: relative;
   width: 44px;

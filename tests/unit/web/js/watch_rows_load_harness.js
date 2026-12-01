@@ -32,7 +32,7 @@ function load(first, pages) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
-  ['watch/core.js', 'watch/rows-load.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
+  ['core/dom.js', 'watch/core.js', 'watch/rows-load.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   // A number is a film; 'show mark' a card of that show with that mark.
   // '# text' is a heading among the cards; '@key' a card of a title that has no page, '@' one with no key either.
   const card = (n) => /^#/.test(n) ? build(doc, ['h3', {}, n.slice(2)]) : /^@/.test(n) ? build(doc, ['article', { class: 'watch-card', ...(n.length > 1 ? { 'data-key': n.slice(1) } : {}) },

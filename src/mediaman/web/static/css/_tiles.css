@@ -1,4 +1,2 @@
 .card           { background: var(--s2); border-radius: var(--r-lg); overflow: hidden; }
-.card--flat     { background: transparent; }
 .card--bordered { background: var(--s1); border: 1px solid var(--hair); overflow: visible; }
-.card-pad       { padding: 24px; }

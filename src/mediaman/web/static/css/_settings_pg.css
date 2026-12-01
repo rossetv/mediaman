@@ -59,7 +59,7 @@
   width: 30px; height: 30px; border-radius: 8px;
   font-size: 14px; color: #fff; background: var(--tone, var(--t4));
 }
-.stx-tone--grey { --tone: #8e8e93; } .stx-tone--blue { --tone: var(--accent); } .stx-tone--green { --tone: var(--success); }
+.stx-tone--grey { --tone: var(--grey); } .stx-tone--blue { --tone: var(--accent); } .stx-tone--green { --tone: var(--success); }
 .stx-tone--red { --tone: var(--danger); } .stx-tone--orange { --tone: var(--orange); }
 .stx-tone--yellow { --tone: var(--brand-plex); } .stx-tone--purple { --tone: var(--purple); }
 .stx-link__text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -354,15 +354,6 @@
   .reauth-sheet .reauth-msg { transition: none; }
 }
 
-
-.setg-pg .disk-badge {
-  font-size: 11px; font-weight: 500; padding: 3px 10px;
-  border-radius: var(--r-pill); background: var(--s3);
-  color: var(--t3); font-variant-numeric: tabular-nums;
-}
-.setg-pg .disk-badge.ok   { color: var(--success); background: var(--rgba-success-bg); }
-.setg-pg .disk-badge.warn { color: var(--warning); background: var(--rgba-warning-bg); }
-.setg-pg .disk-badge.crit { color: var(--danger-text);  background: var(--rgba-danger-bg); }
 
 /* Phone and touch targets: a 44px hit area on the settings controls, with the look
    unchanged where it is the pill or switch itself that stays small. */

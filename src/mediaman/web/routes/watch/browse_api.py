@@ -74,6 +74,8 @@ router = APIRouter()
 
 SEARCH_LIMIT = 60
 _THUMB_CACHE = "private, max-age=86400"
+# A wider copy stands in for a width until Plex has sized it: asked again, the sized one replaces it.
+_STAND_IN_CACHE = "private, no-cache"
 _THUMB_FRESH_S = 7 * 86400
 _THUMB_STALE_S = 30 * 86400
 _THUMB_OUTAGE_HOLD_S = 10.0
@@ -351,7 +353,8 @@ def thumb_response(request: Request, rating_key: str, username: str, width: int 
     is a 503 to ask again shortly, held only for a few seconds, so an ask soon after it is
     back is answered. A miss that waits too long for one of the few Plex reads allowed at once,
     or on another ask's fetch of the same picture, is answered 503 the same way. A miss with a wider copy of the picture cached is answered
-    with that copy, without Plex, and sized by Plex in the background.
+    with that copy, without Plex, uncached so that the next ask gets the sized one, and sized by
+    Plex in the background.
     """
     if not is_valid_key(rating_key):
         return Response(status_code=404)
@@ -364,6 +367,7 @@ def thumb_response(request: Request, rating_key: str, username: str, width: int 
 
     store = disk_cache.img()
     spare: disk_cache.Image | None = None
+    stand_in = False
 
     def allow_fetch() -> bool:
         nonlocal spare
@@ -385,6 +389,7 @@ def thumb_response(request: Request, rating_key: str, username: str, width: int 
         if spare is None:
             return Response(status_code=429)
         content, info = spare
+        stand_in = True
         # Served now, and sized by Plex in the background from the path the copy came by.
         ref = (info["thumb"], info["section"]) if info.get("thumb") else None
         store.peek(
@@ -400,12 +405,13 @@ def thumb_response(request: Request, rating_key: str, username: str, width: int 
         if found is None:
             return unreachable_response()
         content, info = found
+        stand_in = True
     # A cached thumb stays hidden once its library is no longer scanned.
     if info.get("section") not in libraries:
         return Response(status_code=404)
     # A thumb cached before thumbs carried an ETag is given one from its bytes.
     etag = info.get("etag") or _etag(content)
-    headers = {"Cache-Control": _THUMB_CACHE, "ETag": etag}
+    headers = {"Cache-Control": _STAND_IN_CACHE if stand_in else _THUMB_CACHE, "ETag": etag}
     if is_not_modified(request, etag):
         return Response(status_code=304, headers=headers)
     return Response(content=content, media_type=info.get("mime", "image/jpeg"), headers=headers)

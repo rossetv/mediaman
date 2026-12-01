@@ -85,7 +85,7 @@ scenarios.tipColdOpens = async () => {
   t.win.TV.toast('Added to your list');
   await t.step(300);
   seen.push(tips(t));
-  // Read through to its end, it still comes at each cold open while the TV is in pointer mode.
+  // Read through to its end, it comes no more: not at the next open, nor after an arrow key.
   t = await opened({ kept: t.store });
   t.hover(t.appDoc.body, 10, 500);
   t.hover(t.appDoc.body, 40, 500);
@@ -95,7 +95,6 @@ scenarios.tipColdOpens = async () => {
   t.hover(t.appDoc.body, 10, 500);
   t.hover(t.appDoc.body, 40, 500);
   seen.push(tips(t));
-  // Once the person is on the arrows, it does not.
   t.key(RIGHT);
   await t.step(300);
   t = await opened({ kept: t.store });
@@ -103,6 +102,28 @@ scenarios.tipColdOpens = async () => {
   t.hover(t.appDoc.body, 40, 500);
   seen.push(tips(t));
   return { seen };
+};
+
+// A TV in link mode sends its arrows as turns of the wheel: neither they nor an arrow key bring the
+// tip, which tells how to leave a pointer mode the TV is not in. A real move of the pointer does.
+// `old`: the TV had the earlier tip, and the arrows after it, kept as done.
+scenarios.tipWheel = async (old) => {
+  const t = await opened({ kept: old ? { 'mm-tv-arrows': '1' } : null });
+  const seen = [];
+  t.key(RIGHT);
+  await t.step(300);
+  seen.push(tips(t));
+  t.wheelApp(0, { deltaX: 120 });
+  await t.step(300);
+  seen.push(tips(t));
+  t.wheelApp(120);
+  await t.step(300);
+  seen.push(tips(t));
+  t.hover(t.appDoc.body, 10, 500);
+  t.hover(t.appDoc.body, 40, 500);
+  await t.step(50);
+  seen.push(tips(t));
+  return { seen, errors: t.errors };
 };
 
 scenarios.restPaging = async () => {

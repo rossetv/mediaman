@@ -59,6 +59,14 @@ def test_only_cards_near_the_focus_hold_a_picture_and_more_comes_near_the_end() 
     assert (out["before"], out["asked"], out["cards"]) == (0, 1, 35)
 
 
+def test_a_row_down_leaves_waking_the_row_two_away_until_the_slide_is_over() -> None:
+    assert _run("wakeAfterSlide") == {
+        "opened": [True, True, True, False, False],
+        "pressed": [True, True, True, False, False],
+        "slid": [True, True, True, True, False],
+    }
+
+
 def test_a_home_that_failed_offers_to_try_again_and_an_empty_library_says_so() -> None:
     out = _run("states")
     assert "Home didn’t load" in out["failed"]["said"] and out["failed"]["focused"] == "Try again"

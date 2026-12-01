@@ -36,7 +36,7 @@
   var view = null;  // the row last drawn: { ref, coll, holder, node, cards, scroller, stale, at, gen, waits }
   var line = Promise.resolve(); // the films asked for, one after another
 
-  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+  var plural = core.plural;
 
   function day(iso) {
     return new Date(iso + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });

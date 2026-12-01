@@ -21,16 +21,12 @@ from mediaman.core.title_path import title_path
 from mediaman.db import get_db
 from mediaman.services import watch_catalog as catalog
 from mediaman.services.infra import (
-    SafeHTTPClient,
-    allowed_outbound_hosts,
     disk_cache,
-    get_string_setting,
 )
 from mediaman.services.media_meta.item_enrichment import tidy_summary
 from mediaman.services.media_meta.plex_watch import (
     PlexEpisode,
     PlexError,
-    PlexWatch,
     is_in_libraries,
 )
 from mediaman.services.media_meta.tmdb import TmdbClient
@@ -61,6 +57,7 @@ from mediaman.web.routes.watch.catalog_api import (
 from mediaman.web.routes.watch.pages import (
     _primary_episode,
     leaving_info,
+    open_plex,
     play_href,
     progress_fields,
     resumable,
@@ -123,19 +120,6 @@ class _Ask:
             raise disk_cache.Refused(self._username)
         self._counted = True
         return True
-
-
-def _open_plex(request: Request, conn: sqlite3.Connection) -> PlexWatch:
-    allowed_hosts = allowed_outbound_hosts(conn)
-    return PlexWatch(
-        get_string_setting(conn, "plex_url"),
-        get_string_setting(conn, "plex_token", secret_key=request.app.state.config.secret_key),
-        http=SafeHTTPClient(
-            default_timeout=_PLEX_TIMEOUT,
-            default_max_bytes=4 * 1024 * 1024,
-            allowed_hosts=allowed_hosts,
-        ),
-    )
 
 
 def _fill_from_tmdb(
@@ -261,7 +245,7 @@ def _movie_words(
 ) -> None:
     ask()
     try:
-        item = _open_plex(request, conn).get_item(key)
+        item = open_plex(request, conn, timeout=_PLEX_TIMEOUT).get_item(key)
     except PlexError:
         return
     if item.type != "movie" or not is_in_libraries(item, libraries):
@@ -302,7 +286,7 @@ def _show_from_plex(
     """The next episode to play, and the words *out* has none of yet."""
     ask()
     try:
-        plex = _open_plex(request, conn)
+        plex = open_plex(request, conn, timeout=_PLEX_TIMEOUT)
         show = plex.get_show(key)
         if not is_in_libraries(show, libraries):
             raise _OutsideLibraries(key)
