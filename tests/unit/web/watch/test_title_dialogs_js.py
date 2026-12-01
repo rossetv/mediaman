@@ -82,7 +82,10 @@ def test_add_a_language_speaks_of_a_film_as_a_film_and_looks_for_a_show_s_whole_
 
 def test_audio_with_no_language_code_is_named_as_its_track_is_or_said_to_be_unmarked() -> None:
     assert _run("languagesUnmarked") == {
-        "label": ["English audio · no\u00a0subtitles", "This film has English audio, and no subtitles."],
+        "label": [
+            "English audio · no\u00a0subtitles",
+            "This film has English audio, and no subtitles.",
+        ],
         "named": [
             "Français audio · English\u00a0subtitles",
             "This film has Français audio, and English subtitles.",
