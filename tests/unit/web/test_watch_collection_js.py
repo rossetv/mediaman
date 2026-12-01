@@ -306,3 +306,7 @@ def test_the_row_stays_at_its_start_where_the_film_is_whole_in_view() -> None:
 def test_a_film_in_the_sheet_with_no_poster_stands_in_with_its_tint() -> None:
     stand_ins = _run("confirm")["standIns"]
     assert stand_ins and all(tint in "012345" and noart for tint, noart in stand_ins)
+
+
+def test_a_film_in_the_sheet_asks_for_its_library_poster_at_thumbnail_size() -> None:
+    assert _run("sheetPictures") == ["/api/poster/3?w=100", "/api/watch/img/tmdb/w342/d.jpg"]

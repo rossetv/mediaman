@@ -3771,6 +3771,15 @@ scenarios.standIns = async () => {
   return { mini, cards, because: standIn(q.doc.querySelector('.ask__because-pic')) };
 };
 
+// The poster beside "Because you like" is a thumbnail: a library one is asked for small.
+scenarios.becausePicture = async () => {
+  const p = await asking();
+  await p.search(LIKE_Q);
+  await p.answer('/api/watch/similar', { tmdb_configured: true, title: { ...NAMED, ref: 'show-5', library_ref: 'show-5', poster_url: '/api/poster/5' }, items: [BLIND] });
+  const img = p.doc.querySelector('.ask__because-pic img');
+  return img.getAttribute('src') || img.src;
+};
+
 scenarios.similar = async () => {
   const p = await asking();
   await p.search(LIKE_Q);

@@ -2066,3 +2066,7 @@ def test_a_picture_with_no_poster_stands_in_with_its_tint_and_kind() -> None:
     assert out["mini"] == [[True, True, True]]
     assert out["cards"] and all(card[:2] == [True, True] for card in out["cards"])
     assert out["because"] == [True, True, True]
+
+
+def test_the_poster_beside_because_you_like_is_asked_for_at_thumbnail_size() -> None:
+    assert _run("becausePicture") == "/api/poster/5?w=100"

@@ -224,6 +224,11 @@ const scenarios = {
     return p.doc.querySelectorAll('.coll-out p').map((n) => n.textContent);
   },
 
+  async sheetPictures() {
+    const p = await asked({ name: 'X', films: [film(2), film(3, { poster_url: '/api/poster/3' }), film(4, { poster_url: '/api/watch/img/tmdb/w342/d.jpg' })] });
+    return p.doc.querySelectorAll('.coll-item__poster img').map((n) => n.getAttribute('src'));
+  },
+
   async confirm() {
     const p = await asked();
     const out = { open: p.isOpen(), rows: p.rows(), boxes: p.doc.querySelectorAll('.coll-item input').map((b) => b.checked),

@@ -563,7 +563,7 @@
       img.alt = '';
       img.loading = 'lazy';
       img.setAttribute('data-broken-on-error', '');
-      img.setAttribute('src', src);
+      img.setAttribute('src', core.posterAt(src, 100));
       poster.appendChild(img);
     }
     row.appendChild(poster);

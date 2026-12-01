@@ -589,7 +589,7 @@
     pic.setAttribute('aria-hidden', 'true');
     if (src) {
       var img = pic.appendChild(el('img'));
-      img.src = src;
+      img.src = core.posterAt(src, 100);
       img.alt = '';
       img.setAttribute('data-broken-on-error', '');
     }
