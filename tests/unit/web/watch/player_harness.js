@@ -2198,10 +2198,13 @@ const scenarios = {
   },
 
   /* An original that plays as it is says so on its row and at the foot of the menu; one that was converted does not.
-     p.win.serverPlays: 'plain', or the reason the server gives for converting it. */
+     p.win.serverPlays: 'plain', 'levelled' (as it is, but for its sound), or the reason the server
+     gives for converting it. */
   async original_row_direct(p) {
     const how = p.win.serverPlays;
-    p.replies[0] = how === 'plain' ? answer('original') : answer('1080p-8000', { original_why: how });
+    p.replies[0] = how === 'plain' ? answer('original')
+      : how === 'levelled' ? answer('original', { loud: 'on' })
+        : answer('1080p-8000', { original_why: how });
     await streamPlays(p, 30);
     return {
       sub: p.q('[data-quality="original"]').querySelectorAll('.player-menu-sub').map((n) => n.textContent),
