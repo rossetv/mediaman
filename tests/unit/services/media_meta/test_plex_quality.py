@@ -267,3 +267,45 @@ def test_a_sort_of_video_that_did_not_play_on_the_tv_is_not_sent_as_it_is_again(
 def test_an_original_too_big_to_level_may_not_be_sent_while_sound_is_levelled():
     item = _item(_media(kbps=90000))
     assert may_copy(item) and not may_copy(item, level=True)
+
+
+def _sized(kbps: int, size: str, duration_ms: int | None = 6_874_750) -> PlexItem:
+    return _item(
+        PlexMedia(
+            3840,
+            1920,
+            "",
+            kbps,
+            False,
+            part_size=size,
+            part_duration_ms=duration_ms,
+            video_codec="hevc",
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("item", "kbps"),
+    [
+        # 12,785,955,926 bytes over 6,874.75 s is some 14.9 Mbps, where Plex said 0.66.
+        (_sized(664, "12785955926"), 14879),
+        # Within reach of the file's own figure, Plex's stands.
+        (_sized(16000, "12785955926"), 16000),
+        (_sized(664, ""), 664),
+        # A part with no length of its own is measured over the title's 6,000 s.
+        (_sized(664, "12785955926", None), 17048),
+    ],
+    ids=["far below", "plausible", "no size", "the title's length"],
+)
+def test_a_bitrate_plex_reports_far_below_the_files_size_is_taken_from_its_size(item, kbps):
+    assert quality_rows(item)[0]["bitrate_kbps"] == kbps
+
+
+def test_conversions_and_levelling_are_judged_on_the_files_own_bitrate():
+    rows = quality_rows(_sized(664, "12785955926"))
+    assert rows[0]["detail"] == "14.9 Mbps"
+    assert [r["id"] for r in rows[1:4]] == ["auto", "1080p-12000", "1080p-10000"]
+    # Some 93 Mbps by its size: too big to level, whatever Plex said.
+    huge = _sized(664, "80000000000")
+    assert tv_copy(huge, EVERYTHING, level=False) is not None
+    assert tv_copy(huge, EVERYTHING, level=True) is None
