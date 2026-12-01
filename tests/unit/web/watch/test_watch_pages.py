@@ -10,6 +10,7 @@ import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import quote
 
 import pytest
@@ -762,6 +763,15 @@ class TestWatchRows:
         )
 
 
+def test_a_page_takes_the_role_its_session_check_read_and_asks_again_for_nobody_else(
+    library,
+):
+    asked = SimpleNamespace(state=SimpleNamespace(username="aoife", user_role="admin"))
+
+    assert pages._is_admin(asked, None, "aoife") is True
+    assert pages._is_admin(SimpleNamespace(state=SimpleNamespace()), library, "aoife") is False
+
+
 def _add_movie(conn, key: str, title: str, added_at: str | datetime, **fields) -> None:
     insert_media_item(conn, id=key, plex_rating_key=key, title=title, added_at=added_at, **fields)
 
@@ -829,6 +839,42 @@ class TestLibraryRowOrder:
         assert (rows["TV"]["kind"], rows["TV"]["next"]) == ("tv", None)
         assert (rows["Recently added"]["kind"], rows["Recently added"]["next"]) == ("recent", None)
 
+    def test_the_page_reads_progress_of_only_the_cards_a_row_shows(self, get, conn, monkeypatch):
+        monkeypatch.setattr(pages, "ROW_PAGE_SIZE", 2)
+        for n in range(6):
+            _add_movie(conn, f"2{n}", f"Film {n}", NOW - timedelta(days=60 + n))
+        read: list[str] = []
+        real = pages.get_progress
+        monkeypatch.setattr(
+            pages, "get_progress", lambda c, u, keys: real(c, u, read.extend(keys) or keys)
+        )
+
+        rows = _rows(get("/").json())
+
+        assert len(rows["Movies"]) == 2
+        # The two of Movies; Recently added holds one of them and the banner's is among them.
+        assert len(read) == len(set(read)) <= 4
+
+    def test_a_row_opened_as_a_grid_reads_beyond_its_first_page(self, get, conn, monkeypatch):
+        monkeypatch.setattr(pages, "ROW_PAGE_SIZE", 1)
+        for n in range(3):
+            _add_movie(conn, f"2{n}", f"Film {n}", NOW - timedelta(days=60 + n))
+
+        ctx = get("/?all=movies").json()
+
+        assert _titles(ctx["grid"]["items"]) == [
+            "Glasshouse",
+            "Film 0",
+            "Film 1",
+            "Film 2",
+            "Brightwater",
+        ]
+        assert ctx["grid"]["total"] == 5
+        assert ctx["grid"]["next"] is None
+
+        # Five films and the two shows.
+        assert len(get("/?all=library").json()["grid"]["items"]) == 7
+
     def test_recently_added_mixes_films_and_shows_newest_first_and_pages(
         self, get, conn, monkeypatch
     ):
@@ -841,7 +887,12 @@ class TestLibraryRowOrder:
         ctx = get("/").json()
 
         row = next(r for r in ctx["rows"] if r["title"] == "Recently added")
-        assert _titles(row["items"]) == ["The Long Coast", "Glasshouse", "Zephyr"]
+        assert _titles(row["items"]) == ["The Long Coast", "Glasshouse"]
+        assert _titles(get("/?all=recent").json()["grid"]["items"]) == [
+            "The Long Coast",
+            "Glasshouse",
+            "Zephyr",
+        ]
         assert row["next"] is not None
         assert row["library"] is False
         assert ctx["banner"]["ref"] == "show-500"
