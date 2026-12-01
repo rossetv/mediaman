@@ -75,6 +75,9 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
     static now() { return clock.now; }
   }
   const ctx = vm.createContext({ window: win, document: doc, Image, Date: Clocked });
+  const icon = win.MM.dom.icon;
+  vm.runInContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), ctx);
+  win.MM.dom.icon = icon;
   ['modal-a11y.js', 'nav.js'].forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
 
   const fire = (type, target, extra) => {

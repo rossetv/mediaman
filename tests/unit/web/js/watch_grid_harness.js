@@ -113,6 +113,9 @@ function load(opts = {}) {
   Object.defineProperty(ctx, 'innerWidth', { get: () => win.width });
   ctx.window = ctx;
   vm.createContext(ctx);
+  const icon = ctx.MM.dom.icon;
+  vm.runInContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), ctx);
+  ctx.MM.dom.icon = icon;
   ['watch/core.js', 'watch/keep.js', 'watch/rows-load.js', 'watch/grid.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   const grid = ctx.MMWatch.grid;
   const backs = [];

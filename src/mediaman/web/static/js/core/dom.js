@@ -19,14 +19,12 @@
  *     Returns the first descendant of container where
  *     getAttribute(attr) === value, or null if none found.
  *
- *   MM.dom.on(el, event, handler)
- *     Convenience wrapper for addEventListener. Returns a cleanup
- *     function that removes the listener when called.
- *
- *   MM.dom.delegate(container, event, selector, handler)
- *     Wires a single listener on container that fires handler(e, target)
- *     when e.target.closest(selector) matches inside container.
- *     Returns a cleanup function.
+ *   MM.dom.el(tag, className?, content?, attrs?)
+ *     A new element with its class, and its words where content is a
+ *     string or number, or the nodes (and strings) it holds where content
+ *     is a node or an array; attrs is an object of attributes to set.
+ *     Content, a child or an attribute that is false, null or undefined
+ *     is left out, as is empty content; 0 is written.
  *
  *   MM.dom.icon(name, className?)
  *     A new icon, the markup of the icon macro in _components.html.
@@ -78,6 +76,20 @@
   var barHeld = false; // whether the page had a scrollbar to keep the width of
 
   global.MM.dom = {
+
+    // A count of 0 is written; false, null, undefined and '' (as `cond && x` gives) are left out.
+    el: function (tag, className, content, attrs) {
+      var node = document.createElement(tag);
+      if (className) node.className = className;
+      [].concat(content).forEach(function (kid) {
+        if (kid == null || kid === false || kid === '') return;
+        node.appendChild(typeof kid === 'object' ? kid : document.createTextNode(String(kid)));
+      });
+      Object.keys(attrs || {}).forEach(function (name) {
+        if (attrs[name] != null && attrs[name] !== false) node.setAttribute(name, attrs[name]);
+      });
+      return node;
+    },
 
     /** querySelector with optional context element. */
     q: function (selector, ctx) {
@@ -232,35 +244,6 @@
         if (all[i].getAttribute(attr) === value) return all[i];
       }
       return null;
-    },
-
-    /**
-     * Convenience wrapper for addEventListener.
-     * Returns a cleanup function that removes the listener.
-     */
-    on: function (el, event, handler) {
-      if (!el) return function () {};
-      el.addEventListener(event, handler);
-      return function () { el.removeEventListener(event, handler); };
-    },
-
-    /**
-     * Event delegation: attach a single listener on container that
-     * fires handler(event, matchedTarget) when the event source matches
-     * selector inside container.  Returns a cleanup function.
-     */
-    delegate: function (container, event, selector, handler) {
-      if (!container) return function () {};
-      function listener(e) {
-        var target = e.target && e.target.closest
-          ? e.target.closest(selector)
-          : null;
-        if (target && container.contains(target)) {
-          handler(e, target);
-        }
-      }
-      container.addEventListener(event, listener);
-      return function () { container.removeEventListener(event, listener); };
     },
 
   };

@@ -247,7 +247,6 @@
   border-radius: var(--r-md);
   color: var(--t2);
 }
-.watch-row__hint { color: var(--t3); }
 /* On a phone the line sits over its action, at the same height whatever the width. */
 @media (max-width: 599.98px) {
   .watch-row__note { flex-direction: column; align-items: flex-start; justify-content: center; gap: 4px; }

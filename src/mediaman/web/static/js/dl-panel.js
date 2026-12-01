@@ -27,16 +27,8 @@
   var armed = ''; // the download whose Try again asks to be pressed again
   var again = {}; // id -> true: tried again here, until the server's next answer says so itself
 
-  function el(tag, cls, text) {
-    var node = document.createElement(tag);
-    if (cls) node.className = cls;
-    if (text) node.textContent = text;
-    return node;
-  }
-
-  function icon(name) {
-    return window.MM && window.MM.dom ? window.MM.dom.icon(name) : el('span');
-  }
+  var el = window.MM.dom.el;
+  var icon = window.MM.dom.icon;
 
   // Only an address of this site: what an answer says is opened as a link.
   function safe(href) {

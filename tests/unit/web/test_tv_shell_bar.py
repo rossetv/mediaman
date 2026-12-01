@@ -39,11 +39,19 @@ def test_a_new_screen_opened_while_the_tip_is_new_leaves_it_up_and_one_after_put
     assert out["errors"] == []
 
 
-def test_the_tip_comes_at_each_cold_open_in_pointer_mode_until_the_person_is_on_the_arrows() -> (
-    None
-):
-    # Put away by a toast before it is read, read through, then an arrow key: no more.
-    assert _run("tipColdOpens") == {"seen": [1, 0, 1, 1, 0]}
+def test_the_tip_comes_back_at_a_cold_open_only_until_it_has_been_read() -> None:
+    # Put away by a toast before it is read, it comes at the next open; once read through, no
+    # session after it shows it, nor does an arrow key bring it.
+    assert _run("tipColdOpens") == {"seen": [1, 0, 1, 0, 0]}
+
+
+def test_a_wheel_turn_or_an_arrow_key_never_brings_the_tip_and_a_pointers_move_does() -> None:
+    # An arrow, a sideways and an upright wheel turn, then a pointer's move.
+    assert _run("tipWheel") == {"seen": [0, 0, 0, 1], "errors": []}
+
+
+def test_a_tv_that_put_the_old_tip_away_shows_the_corrected_one_once_more() -> None:
+    assert _run("tipWheel", "old") == {"seen": [0, 0, 0, 1], "errors": []}
 
 
 def test_a_pointer_resting_at_a_screens_foot_keeps_scrolling_it_until_it_hides() -> None:

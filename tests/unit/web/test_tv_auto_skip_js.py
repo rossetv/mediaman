@@ -13,6 +13,7 @@ import jinja2
 import pytest
 
 from tests.helpers.node_batch import run_node
+from tests.unit.web._css import rules
 
 JS = Path(__file__).parent / "js"
 TEMPLATES = Path(__file__).resolve().parents[3] / "src/mediaman/web/templates"
@@ -280,3 +281,61 @@ def test_the_switch_shows_what_is_saved_now_not_what_the_page_was_drawn_with() -
 
 def test_a_second_press_before_the_answer_sends_nothing_more() -> None:
     assert _profile("twice") == 1
+
+
+@pytest.mark.parametrize("off", [False, True])
+def test_the_tv_reads_nothing_of_the_stream_itself_ahead_of_a_skip(off) -> None:
+    assert _tv("warmed", *(("off",) if off else ())) == {"reads": [], "jumped": 0 if off else 1}
+
+
+@pytest.mark.parametrize("how", ["tv", "phone"])
+def test_a_skip_fades_to_black_before_it_jumps_so_nothing_of_where_it_lands_shows_first(
+    how,
+) -> None:
+    out = _tv("landing", how)
+    assert out["dipped"]["frame"] and out["dipped"]["jumped"] == 0
+    assert out["waited"] >= 200
+
+
+@pytest.mark.parametrize("how", ["tv", "phone"])
+def test_a_seek_asked_as_the_picture_fades_before_a_skip_lands_where_it_was_asked(how) -> None:
+    out = _tv("seekInDip", how)
+    assert out["dark"] == "fr-dark" and out["errors"] == []
+    # The skip's own jump to the intro's end never follows the person's seek.
+    assert out["sets"][-1] < 60
+
+
+def test_under_reduced_motion_a_skip_cuts_to_black_and_jumps_at_once() -> None:
+    out = _tv("landing", "calm")
+    assert out["dipped"]["frame"] and out["dipped"]["jumped"] == 1
+
+
+@pytest.mark.parametrize("how", ["tv", "phone", "calm"])
+def test_a_skip_that_waits_holds_black_quietly_then_says_so_over_the_black(how) -> None:
+    out = _tv("landing", how)
+    dark = out["dipped"]["frame"]
+    # No frozen frame of the intro and no word of the network for the first seconds...
+    assert out["quiet"] == {"frame": dark, "pill": "nw", "words": False}
+    # ...then the wait is said, still over black.
+    assert out["late"] == {"frame": dark, "pill": "nw on", "words": True}
+    # As the film plays on there, the black fades away and the words go.
+    assert out["back"] not in ("", dark, "on")
+    assert out["played"] == {"frame": "", "pill": "nw", "words": out["played"]["words"]}
+
+
+def test_the_frames_dip_looks_dress_nothing_but_the_frame() -> None:
+    out = _tv("landing", "tv")
+    for look in (out["dipped"]["frame"], out["back"]):
+        used = [
+            sel
+            for _, sels, _ in rules("tv.css")
+            for sel in sels
+            if re.search(r"\." + re.escape(look) + r"(?![\w-])", sel)
+        ]
+        assert used and all(sel.strip().startswith("#fr." + look) for sel in used), (look, used)
+
+
+def test_a_seek_elsewhere_that_waits_says_so_as_before() -> None:
+    out = _tv("landing", "seek")
+    assert out["dipped"] == {"frame": "", "jumped": 1}
+    assert out["quiet"]["pill"] == "nw on"

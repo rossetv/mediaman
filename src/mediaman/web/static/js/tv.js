@@ -24,6 +24,9 @@
   var OVERLAY_MS = 4000;
   var STALL_MS = 1500;
   var SEEK_WAIT_MS = 600;    // a seek within what the browser holds is over long before
+  var LAND_QUIET_MS = 6000;  // a skip's jump holds black this long before a wait is put in words
+  var DARK_MS = 250;         // as long as tv.css's fade to black before a skip's jump
+  var DIP_MS = 400;          // as long as tv.css's fade back from black
   var NET_GRACE_MS = 1500;   // a falter as a film starts or goes on is not yet worth a word
   var PUT_AGAIN_MS = 1500;
   var GIVE_UP_MS = 4000;
@@ -33,7 +36,7 @@
   var STALLS_TO_CONVERT = 3; // an original that stalls this often within STALL_WINDOW_S of play plays converted
   var STALL_WINDOW_S = 60;   // seconds played between one stall and the next for them to count together
   // Why a play is not the original where the viewer's own settings say so: nothing fell back, so nothing is said.
-  var KEPT_WHY = { too_big_to_level: 1, image_subtitles: 1, subtitle_unreadable: 1, no_details: 1 };
+  var KEPT_WHY = { too_big_to_level: 1, cannot_level: 1, image_subtitles: 1, subtitle_unreadable: 1, no_details: 1 };
   var COPY_WAIT_MS = 10000;  // an original that has come but shows nothing by then does not play here
   var PAUSED_DIM_MS = 300000;
   var IDLE_DIM_MS = 600000;
@@ -926,11 +929,17 @@
   }
 
   /* What the browser says it decodes of the video Plex can send as it is, less the sorts that did
-     not play here. hls.js makes MP4 of MPEG-TS itself, of H.264 alone. */
-  var decodable = null, decodableNatively = null;
+     not play here. hls.js makes MP4 of MPEG-TS itself: of HEVC too from 1.6, and of H.264 alone before. */
+  var decodable = null, decodableNatively = null, decodableHls = null;
+  function hlsDemuxesHevc() {
+    var v = /^(\d+)\.(\d+)/.exec((window.Hls && window.Hls.version) || '');
+    return Boolean(v) && (Number(v[1]) > 1 || Number(v[2]) >= 6);
+  }
   function decodes() {
     var own = byHls === null ? native() : !byHls;
-    if (decodableNatively !== own) {
+    // hls.js comes after the first poll: what it demuxes is told once it has.
+    var hlsHevc = !own && hlsDemuxesHevc();
+    if (decodableNatively !== own || decodableHls !== hlsHevc) {
       var M = window.MediaSource || window.WebKitMediaSource;
       var can = function (container, codecs) {
         return codecs.some(function (codec) {
@@ -957,7 +966,7 @@
       if (!hdr && !high('(dynamic-range: standard)')) hdr = main10;
       decodable = {
         h264_level: level,
-        hevc_ts: own && can('mp2t', hevc('1.6.L120.90')),
+        hevc_ts: own ? can('mp2t', hevc('1.6.L120.90')) : hlsHevc && can('mp4', hevc('1.6.L120.90')),
         hevc_mp4: can('mp4', hevc('1.6.L120.90')),
         main10: main10,
         uhd: can('mp4', hevc('2.4.L153.90')),
@@ -969,6 +978,7 @@
         eac3_fmp4: sound('ec-3'),
       };
       decodableNatively = own;
+      decodableHls = hlsHevc;
     }
     var out = { failed: failedCopies().filter(function (kind) { return kind !== SURROUND; }) };
     if (onceFailed && asked === onceFailed.play && out.failed.indexOf(onceFailed.kind) < 0) out.failed.push(onceFailed.kind);
@@ -1261,6 +1271,7 @@
   }
 
   function unload() {
+    landed();
     loaded = null;
     ready = there = blocked = stalled = broken = reloadDue = false;
     overAt = null;
@@ -1425,20 +1436,25 @@
   var tipping = false, tipTimer = null, run = 0, tipHalf = TIP_HALF;
   function seekAsked(to, stepped) {
     var from = position() || 0;
-    var list = (play && play.markers) || [], last = null;
+    var list = (play && play.markers) || [], last = null, past = false;
     for (var i = 0; i < list.length; i++) {
       if (to >= list[i].start_s && to < list[i].end_s) {
         skipped[list[i].start_s] = true;
         if (endsIt(list[i])) last = list[i];
       }
+      // The phone's Skip: from inside a marker to its end.
+      if (from >= list[i].start_s && from < list[i].end_s && Math.abs(to - list[i].end_s) < 1) past = true;
     }
-    seek(to);
+    if (past) dip(to);
+    // Asked in a skip's fade to black, it is the jump the black was waiting for.
+    else if (jumpTimer) jump(to);
+    else seek(to);
     if (last && hasNext() && wanted && !upCard) {
       if (entered) leaveMark();
       upCard = { play: play.play_id, until: 0, sought: last };
     }
     if (stepped) strides.sum -= to - place;
-    run = Math.round(stepped ? strides.sum : place - from);
+    run = Math.round(stepped ? strides.sum : (past ? to : place) - from);
     tipping = true;
     clearTimeout(tipTimer);
     tipTimer = setTimeout(function () { tipping = false; hush(); }, TIP_MS);
@@ -1631,6 +1647,8 @@
       var moving = wanted && !video.paused && !video.seeking && time > lastTime && time - lastTime < 2;
       if (moving) { triesAnew(); jumped = false; }
       else if (time !== lastTime) jumped = true;
+      // Paused as it lands, it shows where it is.
+      if (landing && (moving || !wanted)) landed();
       if (!there && (moving || (ready && wanted))) atPlace();
       if (!wanted && at - movedAt > 5000) readyPaused();
       if (time !== lastTime || (ready && !wanted)) {
@@ -1689,7 +1707,7 @@
     // A seek the browser takes a while over says so at once, over the controls as they are. Only
     // a wait's own page keeps the pill otherwise.
     if (shown !== 'buf') {
-      var seekWait = shown === 'play' && video.seeking && at - putAt >= SEEK_WAIT_MS;
+      var seekWait = shown === 'play' && video.seeking && at - putAt >= SEEK_WAIT_MS && !landingQuiet();
       tellPill(document.getElementById('nw'), seekWait ? waitWords() : null, seekWait ? 'nw on' : 'nw');
     }
     skipMarks();
@@ -1752,10 +1770,47 @@
   function jumpPast(m, name) {
     entered = null;
     skipped[m.start_s] = true;
-    seek(m.end_s);
-    tell();
+    dip(m.end_s);
     note(name === 'intro' ? 'Skipped intro' : 'Skipped credits');
   }
+
+  /* A skip's jump: the picture fades to black and only then jumps, so nothing of where it lands
+     shows before the black. It holds black, with no frozen frame and no word of a wait, for
+     LAND_QUIET_MS, says a longer wait over the black, and fades back as the film plays on there.
+     Under reduced motion it cuts. A wait's own still (tv.css's #fr.on) is left as it is. */
+  var landing = 0, jumpTimer = null, dipTimer = null, dipping = null;
+  function dip(to) {
+    var frame = document.getElementById('fr');
+    clearTimeout(jumpTimer);
+    jumpTimer = null;
+    if (!frame || frame.className === 'on') { seek(to); return; }
+    clearTimeout(dipTimer);
+    // An old still would show through the black.
+    if (frame.getContext) frame.width = frame.width;
+    frame.className = 'fr-dark';
+    dipping = play.play_id;
+    if (calm()) jump(to);
+    else jumpTimer = setTimeout(function () { jump(to); }, DARK_MS);
+  }
+  function jump(to) {
+    clearTimeout(jumpTimer);
+    jumpTimer = null;
+    if (!play || play.play_id !== dipping || loaded !== dipping) { landed(); return; }
+    seek(to);
+    landing = now();
+    tell();
+  }
+  function landed() {
+    landing = 0;
+    clearTimeout(jumpTimer);
+    jumpTimer = null;
+    var frame = document.getElementById('fr');
+    if (!frame || frame.className !== 'fr-dark') return;
+    frame.className = 'fr-back';
+    dipTimer = setTimeout(function () { if (frame.className === 'fr-back') frame.className = ''; }, DIP_MS);
+  }
+  function landingQuiet() { return Boolean(landing) && now() - landing < LAND_QUIET_MS; }
+  function calm() { return Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
 
   /* The card counts down as mediaman's does at the end. Where it runs out, the episode ends where
      it is: a jump to its end would have the stream fill again, for nothing. */
@@ -2391,7 +2446,7 @@
       var lost = breaks && netBroke && begunOf === play.play_id;
       if (!loaded || !ready) return (reloadDue && faltering()) || pickingUp || shown === 'buf' || lost ? 'buf' : 'load';
       if (!wanted) return 'pause';
-      if (stalled && (faltering() || shown === 'buf')) return 'buf';
+      if (stalled && (faltering() || shown === 'buf') && !landingQuiet()) return 'buf';
       return upCard && upCard.play === play.play_id ? 'credits' : 'play';
     }
     if (mode === 'resuming' && pickingUp) return 'buf';
@@ -2480,7 +2535,8 @@
     if (name === 'buf') {
       if (shown !== 'buf') {
         waitFrom = now();
-        if (!frame || frame.className !== 'on') still();
+        // A skip's black is held: a still would be of what it jumped from.
+        if (!frame || (frame.className !== 'on' && frame.className !== 'fr-dark')) still();
       }
       var left = waitFrom + WAIT_LONG_MS - now();
       if (left > 0) waitTimer = setTimeout(show, left);
@@ -2497,7 +2553,7 @@
     }
     if (shown !== 'buf') return;
     waitLong = false;
-    if (frame) frame.className = '';
+    if (frame && frame.className === 'on') frame.className = '';
     pickingUp = false;
     tellPill(pill, null, 'nw');
   }

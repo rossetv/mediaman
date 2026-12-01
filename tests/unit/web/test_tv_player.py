@@ -403,6 +403,13 @@ def test_the_tv_tells_what_its_browser_decodes_less_what_did_not_play_on_it_late
     }
 
 
+@pytest.mark.parametrize(("version", "after"), [("1.7.4", True), ("1.5.20", False)])
+def test_a_tv_on_hls_js_tells_hevc_in_mpeg_ts_once_an_hls_js_that_demuxes_it_has_come(
+    version, after
+) -> None:
+    assert _copies("hlsHevc", version) == {"before": False, "after": after}
+
+
 def test_the_tv_tells_the_dolby_sound_its_browser_decodes() -> None:
     assert _copies("sound", "own") == {"ac3": True, "eac3": True, "eac3_fmp4": True}
     assert _copies("sound", "none") == {"ac3": False, "eac3": False, "eac3_fmp4": False}
