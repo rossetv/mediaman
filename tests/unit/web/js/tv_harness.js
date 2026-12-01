@@ -1259,7 +1259,7 @@ const PLAYER = {
   // Right past the subtitles to the quality, down to Automatic, OK. `how`: 'converted', an
   // original the TV could not take as it is; 'bare', a film with no tracks to choose.
   async pickQuality(how) {
-    const more = how === 'converted' ? { quality: 'original', copied: null } : how === 'bare' ? { audio_tracks: [], subtitle_tracks: [], quality: 'low' } : { quality: 'original', copied: 'h264' };
+    const more = how === 'converted' ? { quality: 'original', copied: null } : how === 'unlevelled' ? { quality: 'original', copied: null, original_why: 'cannot_level' } : how === 'bare' ? { audio_tracks: [], subtitle_tracks: [], quality: 'low' } : { quality: 'original', copied: 'h264' };
     const t = await inApp(more);
     const offered = t.buttons();
     t.press(RIGHT); t.press(RIGHT); t.press(OK);
@@ -5673,6 +5673,19 @@ const asks = (t) => t.paths('ask').map((c) => c.body);
 
 const DAY = 24 * 3600 * 1000;
 scenarios.copies = async (name, arg, more) => ({
+  // A TV that plays through hls.js, whose MediaSource takes HEVC in MP4: before hls.js has come,
+  // and once hls.js of `version` has.
+  async hlsHevc(version) {
+    const t = tv({ kept: 'old', can: () => '' });
+    t.win.MediaSource = { isTypeSupported: (type) => /^video\/mp4; codecs="(avc1\.|hvc1\.1\.6\.L120\.90)/.test(type) };
+    t.answers.poll = () => ready({ play: null });
+    t.run();
+    await t.step(50);
+    const before = toldLast(t).hevc_ts;
+    t.win.Hls = { version };
+    await t.step(5000);
+    return { before, after: toldLast(t).hevc_ts };
+  },
   async told() {
     const t = await copied({}, { 'mm-tv-failed': 'h264-4k@' + (1e12 - DAY) + ' hevc@' + (1e12 - 8 * DAY) });
     return t.paths('poll')[0].body.decodes;

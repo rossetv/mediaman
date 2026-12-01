@@ -48,6 +48,7 @@
   /* Why Original plays converted, where the person can change it. */
   var NOT_ORIGINAL = {
     too_big_to_level: 'Too big to level: turn off Reduce loud sounds',
+    cannot_level: 'Can’t level its sound: turn off Reduce loud sounds',
     image_subtitles: 'Not with these subtitles: turn them off',
     subtitle_unreadable: 'Not with these subtitles: turn them off',
   };
