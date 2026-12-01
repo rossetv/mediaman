@@ -2492,7 +2492,11 @@ async def device_img(
     else:
         answer = await tmdb_image_response(kind.removeprefix("tmdb-"), ref, lambda: True)
     if answer.status_code == 200:
-        answer.headers["Cache-Control"] = _IMG_CACHE if kind.startswith("plex") else _TMDB_IMG_CACHE
+        # A wider copy stands in, uncached, until Plex has sized the picture.
+        if "no-cache" not in answer.headers.get("Cache-Control", ""):
+            answer.headers["Cache-Control"] = (
+                _IMG_CACHE if kind.startswith("plex") else _TMDB_IMG_CACHE
+            )
     elif answer.status_code == 404:
         answer.headers["Cache-Control"] = (
             _MISSING_PLEX_IMG_CACHE if kind.startswith("plex") else _MISSING_IMG_CACHE
