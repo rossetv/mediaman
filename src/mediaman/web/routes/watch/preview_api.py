@@ -59,7 +59,8 @@ def stream_preview(
 
     def allow_fetch() -> bool:
         nonlocal has_slot
-        if not _LIMITER.check(username):
+        reserved = _LIMITER.reserve(username)
+        if reserved is None:
             return False
         if _FETCH_SLOTS.acquire(blocking=False):
             has_slot = True
@@ -68,6 +69,9 @@ def stream_preview(
                 has_slot = _FETCH_SLOTS.acquire(timeout=_SLOT_WAIT_S)
             finally:
                 _WAITERS.release()
+        if not has_slot:
+            # A busy moment is not the person's doing, so it costs them nothing.
+            _LIMITER.release(username, reserved)
         return has_slot
 
     part_id, part_size = preview["part_id"], preview["part_size"]
