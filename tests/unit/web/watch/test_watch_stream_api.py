@@ -907,7 +907,9 @@ def test_start_says_what_the_title_offers(alice):
     assert body["quality"] == "1080p-8000"
     assert [r["id"] for r in body["qualities"]][:3] == ["original", "auto", "1080p-10000"]
     assert body["markers"] == [{"kind": "intro", "start_s": 5.0, "end_s": 65.5, "final": False}]
-    assert body["chapters"] == [{"title": "One", "start_s": 0.0, "end_s": 600.0}]
+    assert body["chapters"] == [
+        {"title": "One", "start_s": 0.0, "end_s": 600.0, "has_thumb": False}
+    ]
     assert body["previews"] == {"interval_s": 5, "count": 1200}
 
 
