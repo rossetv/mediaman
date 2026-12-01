@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -533,8 +534,8 @@ class TestPostersOfAList:
         client = SimpleNamespace(
             token="t",
             trending=lambda page: [{"id": 8, "media_type": "movie", "title": "T"}],
-            popular_movies=lambda page: [],
-            popular_tv=lambda page: [],
+            popular_movies=lambda page: [{"id": 9, "title": "M", "poster_path": "/m.jpg"}],
+            popular_tv=lambda page: [{"id": 10, "name": "S", "poster_path": "/s.jpg"}],
             details_or_raise=lambda media_type, tmdb_id: {
                 "id": tmdb_id,
                 "title": "T",
@@ -542,10 +543,35 @@ class TestPostersOfAList:
             },
         )
 
-        [(_, _, [item])] = catalog.discover_shelves(client)
+        [(_, _, [item]), *_] = catalog.discover_shelves(client)
 
         card = catalog.tmdb_card(item, catalog.LibraryIndex(), _view())
         assert card["poster_url"] == "/api/watch/img/tmdb/w342/row.jpg"
+
+    def test_slow_tmdb_costs_a_discover_page_one_wait_and_not_one_a_row(self, cache, monkeypatch):
+        monkeypatch.setattr(_discover, "_POSTER_WAIT_S", 0.3)
+        release = threading.Event()
+
+        def slow(media_type, tmdb_id):
+            release.wait(5)
+            return {"id": tmdb_id, "title": "T", "poster_path": "/p.jpg"}
+
+        client = SimpleNamespace(
+            token="t",
+            trending=lambda page: [{"id": 1, "media_type": "movie", "title": "A"}],
+            popular_movies=lambda page: [{"id": 2, "title": "B"}],
+            popular_tv=lambda page: [{"id": 3, "name": "C"}],
+            details_or_raise=slow,
+        )
+        began = time.monotonic()
+        try:
+            rows = catalog.discover_shelves(client)
+            waited = time.monotonic() - began
+        finally:
+            release.set()
+
+        assert len(rows) == 3
+        assert waited < 0.6
 
     def test_a_search_hit_without_a_poster_shows_the_one_its_details_have(self, cache):
         hit = {"id": 8, "media_type": "tv", "name": "S"}
