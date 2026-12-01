@@ -197,6 +197,8 @@
         question(redo, true);
         redo.focus({ preventScroll: true });
       });
+      // Safari would move the focus to the panel as it is pressed again, which lets the question go.
+      redo.addEventListener('mousedown', function (e) { if (armed === String(item.id)) e.preventDefault(); });
     }
     if (canAbandon(item)) {
       var stop = act('abandon', 'i-xmark', 'Abandon ' + title, 'Abandon');

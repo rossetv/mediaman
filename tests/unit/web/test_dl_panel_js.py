@@ -55,6 +55,7 @@ def test_abandon_opens_its_dialog_and_try_again_asks_before_it_is_sent() -> None
     assert out["asked"]["posted"] == [["abandon", "5"]]
     assert out["asked"]["label"] == "Confirm: try T4 again"
     assert out["asked"]["focused"] is True
+    assert out["asked"]["held"] is True
     assert out["posted"] == [["abandon", "5"], ["/api/downloads/4/try-again", {"arr_id": 9}]]
 
 

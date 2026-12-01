@@ -152,7 +152,9 @@ const scenarios = {
     const again = () => p.list.querySelector('[data-act="again"]');
     click(p.doc, p.list.querySelector('[data-act="abandon"]'));
     click(p.doc, again());
-    const asked = { posted: p.posted.slice(), label: again().getAttribute('aria-label'), focused: p.doc.activeElement === again() };
+    // Safari moves the focus to the panel as a button is pressed, unless the press is held off it.
+    const held = p.fire(again(), 'mousedown', { target: again() }).defaultPrevented;
+    const asked = { posted: p.posted.slice(), label: again().getAttribute('aria-label'), focused: p.doc.activeElement === again(), held };
     click(p.doc, again());
     await settle();
     const row = p.groups().find((g) => g.head.startsWith('Needs attention')).rows[0];
