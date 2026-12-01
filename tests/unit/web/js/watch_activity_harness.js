@@ -500,6 +500,7 @@ const scenarios = {
       note: p.doc.querySelectorAll('#space-activity .act-h__note')[1].textContent,
       tiles: p.doc.querySelectorAll('#space-activity .act-tile__sub').map((t) => t.textContent),
       fig: card.querySelector('.act-res__n').textContent,
+      quiet: p.text('.act-quiet'),
       keys: card.querySelectorAll('.act-key').map((k) => [k.querySelector('.act-key__name').textContent, k.querySelector('.act-key__val').textContent]),
     };
   },

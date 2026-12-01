@@ -71,39 +71,62 @@
 .setg-pg .ov-scan .ov-foot { padding-top: 14px; }
 .setg-pg .ov-scan .when b { color: var(--t1); font-weight: 500; }
 
-.setg-pg .ov-status {
+/* The services: a quiet line saying how they stand, then a tile each, logo, name and dot on one line.
+   A tile is the way to its service's row; one with a problem says it in words. */
+.setg-pg .ov-services {
   margin-top: 16px;
   background: var(--s1);
   border: 1px solid var(--hair);
   border-radius: var(--r-lg);
-  padding: 18px 22px;
-  display: grid; gap: 8px 24px;
-  grid-template-columns: repeat(4, 1fr);
+  padding: 24px 20px 14px;
 }
-@media (max-width: 900px) { .setg-pg .ov-status { grid-template-columns: repeat(2, 1fr); } }
-@media (max-width: 520px) { .setg-pg .ov-status { grid-template-columns: 1fr; } }
-.setg-pg .ov-status-item {
-  display: flex; align-items: flex-start; gap: 10px;
-  padding: 6px 0; min-width: 0;
+.setg-pg .ov-services-hd {
+  display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 2px 12px;
+  padding: 0 8px 12px;
 }
-.setg-pg .ov-status-item .glyph {
-  width: 26px; height: 26px; border-radius: var(--r-xs);
-  display: grid; place-items: center;
-  font-size: 11px; font-weight: 700;
-  font-family: var(--font-display);
-  flex-shrink: 0;
+/* Named as the cards above are. */
+.setg-pg .ov-services-hd h3 { font-size: 11px; font-weight: 600; color: var(--t3); text-transform: uppercase; letter-spacing: .12em; }
+.setg-pg .ov-services-sum { font-size: 13px; color: var(--t3); }
+.setg-pg .ov-services-grid {
+  list-style: none; margin: 0; padding: 0;
+  display: grid; gap: 2px 8px;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
 }
-.setg-pg .ov-status-item .nm { font-size: 13px; font-weight: 500; color: var(--t1); display: inline-flex; align-items: center; gap: 5px; }
-.setg-pg .ov-status-item .st { font-size: 11px; color: var(--t3); margin-top: 1px; }
-.setg-pg .ov-status-item .conn-dot { flex-shrink: 0; }
+.setg-pg .ov-svc {
+  display: flex; align-items: center; gap: 10px;
+  min-height: 44px; padding: 6px 8px;
+  border-radius: var(--r-sm);
+  color: var(--t1); text-decoration: none;
+  transition: background var(--dur-fast) var(--ease-out), transform var(--dur) var(--ease-out);
+}
+.setg-pg .ov-svc:hover { background: var(--rgba-overlay-xs); }
+/* The same gentle lift as the other tiles that open something. */
+@media (hover: hover) {
+  .setg-pg .ov-svc:hover { transform: translateY(-1px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .setg-pg .ov-svc:hover { transform: none; }
+}
+.setg-pg .ov-svc:active { background: var(--rgba-overlay-sm); }
+.setg-pg .ov-svc:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
+.setg-pg .ov-svc .glyph {
+  width: 28px; height: 28px; border-radius: 8px;
+  display: grid; place-items: center; flex-shrink: 0;
+}
+.setg-pg .ov-svc .nm { flex: 1; min-width: 0; font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.setg-pg .ov-svc-word { font-size: 12.5px; font-weight: 600; color: var(--warning); white-space: nowrap; }
+.setg-pg :is([data-tone="err"], [data-tone="refused"]) > .ov-svc .ov-svc-word { color: var(--danger-text); }
+.setg-pg .ov-svc .conn-dot { flex-shrink: 0; }
 
-/* On glass a brand's letters are lifted toward white and its tint gets a floor, so each holds 4.5:1
+/* On glass a brand's mark is lifted toward white and its tint gets a floor, so each holds 4.5:1
    over a white page on the lit row of an open card. */
 .setg-pg .glyph { background-image: var(--g-chip-floor); }
+.setg-pg .glyph .logo { width: 58%; height: 58%; fill: currentColor; }
 .setg-pg .gy-plex    { background-color: var(--brand-plex-bg);    color: color-mix(in srgb, var(--brand-plex) 65%, var(--t1)); }
 .setg-pg .gy-sonarr  { background-color: var(--brand-sonarr-bg);  color: color-mix(in srgb, var(--brand-sonarr) 65%, var(--t1)); }
 .setg-pg .gy-radarr  { background-color: var(--brand-radarr-bg);  color: color-mix(in srgb, var(--brand-radarr) 65%, var(--t1)); }
-.setg-pg .gy-nzbget  { background-color: var(--rgba-overlay-sm); color: var(--t2); }
+.setg-pg .gy-nzbget  { background-color: var(--brand-nzbget-bg);  color: color-mix(in srgb, var(--brand-nzbget) 65%, var(--t1)); }
+.setg-pg .gy-docker  { background-color: var(--brand-docker-bg);  color: color-mix(in srgb, var(--brand-docker) 65%, var(--t1)); }
 .setg-pg .gy-mailgun { background-color: var(--brand-mailgun-bg); color: color-mix(in srgb, var(--brand-mailgun) 65%, var(--t1)); }
 .setg-pg .gy-openai  { background-color: var(--brand-openai-bg);  color: color-mix(in srgb, var(--brand-openai) 65%, var(--t1)); }
 .setg-pg .gy-tmdb    { background-color: var(--brand-tmdb-bg);    color: color-mix(in srgb, var(--brand-tmdb) 65%, var(--t1)); }
@@ -142,9 +165,7 @@
 .setg-pg .intg-card-hd:active { background: var(--rgba-overlay-xs); }
 .setg-pg .intg-card-hd .glyph {
   width: 34px; height: 34px; border-radius: 9px;
-  display: grid; place-items: center;
-  font-weight: 700; font-size: 13px; letter-spacing: -.02em;
-  font-family: var(--font-display); flex-shrink: 0;
+  display: grid; place-items: center; flex-shrink: 0;
 }
 /* The name and what it is for keep the room; the answer and the chevron stay on the row's right. */
 .setg-pg .intg-card-hd .hd-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
@@ -153,14 +174,17 @@
 .setg-pg .intg-card-hd .h-info .sub { font-size: 12.5px; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .setg-pg .intg-card-hd .hd-actions { flex: none; display: flex; gap: 10px; align-items: center; max-width: 48%; }
 .setg-pg .intg-card-hd .hd-btns { display: flex; gap: 10px; align-items: center; margin-left: auto; }
-/* The answer as a pill; an open card shows all of a long one. */
+/* The answer: a dot alone while all is well, and a pill with the dot and its word for a problem. */
 .setg-pg .intg-card-hd .conn {
-  min-width: 0; padding: 3px 10px; border-radius: 11px;
-  font-size: 12px; font-weight: 600; line-height: 1.35; color: var(--t2); background: var(--s4);
+  min-width: 0; padding: 3px 10px 3px 8px; border-radius: 11px;
+  font-size: 12px; font-weight: 600; line-height: 1.35; white-space: nowrap; color: var(--t2); background: var(--s4);
   background-image: var(--g-chip-floor);
 }
-.setg-pg .intg-card-hd .conn .conn-dot { display: none; }
-.setg-pg .intg-card-hd .conn.ok { color: var(--success); background-color: var(--rgba-success-bg); }
+.setg-pg .intg-card-hd .conn.off .conn-dot { background: var(--warning); box-shadow: var(--glow-warning); }
+/* Room round the lone dot for its tooltip, with nothing drawn behind it. */
+.setg-pg .intg-card-hd .conn.ok, .setg-pg .intg-card-hd .conn.untested {
+  padding: 8px; background-color: transparent; background-image: none;
+}
 .setg-pg .intg-card-hd .conn.warn { color: var(--warning); background-color: var(--rgba-warning-bg); }
 .setg-pg .intg-card-hd .conn.err { color: var(--danger-text); background-color: var(--rgba-danger-bg); }
 .setg-pg .intg-card-hd .intg-chev {
@@ -580,7 +604,6 @@
 @keyframes setg-row-in { from { opacity: 0; transform: translateY(-4px); } }
 .setg-pg .sub-row.is-leaving,
 .setg-pg .tv-li.is-leaving,
-.setg-pg .tv-ppl.is-leaving,
 .setg-pg .tv-ppl li.is-leaving,
 .setg-pg .usr-row.is-leaving {
   overflow: hidden; opacity: 0;
@@ -592,7 +615,6 @@
 }
 /* The list's 6px gap folds away with the row. */
 .setg-pg .sub-row.is-leaving { margin-top: -6px; }
-.setg-pg .tv-ppl.is-leaving { margin-top: 0; }
 
 /* Each column as wide as its widest row, so the roles line up whatever each one says. */
 @media (min-width: 700px) {
@@ -672,9 +694,17 @@
 }
 .setg-pg .tv-ico .ico { width: 20px; height: 20px; }
 .setg-pg .tv-txt { flex: 1; min-width: 0; }
-.setg-pg .tv-lbl { font-size: 14px; font-weight: 500; letter-spacing: -.005em; overflow-wrap: anywhere; }
-.setg-pg .tv-sub { font-size: 13px; line-height: 1.45; color: var(--t3); margin-top: 2px; overflow-wrap: anywhere; }
+.setg-pg .tv-lbl { font-size: 15px; font-weight: 500; letter-spacing: -.005em; overflow-wrap: anywhere; }
+/* A TV's on/off dot follows the last word of its name, however it wraps. */
+.setg-pg .tv-lbl + .conn-dot { margin: 0 7px 0 9px; vertical-align: .1em; }
+/* When an off TV was last on, in words a touch screen can read without the dot's tooltip;
+   its gap is the dot's, so where it wraps it starts flush under the name. */
+.setg-pg .tv-seen { font-size: 13px; color: var(--t3); white-space: nowrap; }
 .setg-pg .tv-acts { flex: none; display: flex; gap: 8px; }
+.setg-pg .tv-acts .ico { width: 16px; height: 16px; }
+@media (pointer: coarse) {
+  .setg-pg .tv-acts .btn--icon { width: 44px; height: 44px; }
+}
 .setg-pg .tv-edit { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex: 1; min-width: 0; }
 .setg-pg .tv-edit .inp { width: 100%; max-width: 320px; }
 .setg-pg .tv-err { flex: 1 0 100%; margin-top: 8px; font-size: 13px; line-height: 1.45; color: var(--danger-text); }
@@ -687,9 +717,6 @@
 .setg-pg .tv-sure > div { display: flex; gap: 8px; margin-top: 10px; }
 .setg-pg .tv-empty { padding: 26px 20px; text-align: center; font-size: 14px; line-height: 1.5; color: var(--t2); }
 .setg-pg .tv-empty b { display: block; color: var(--t1); font-weight: 600; font-size: 15px; }
-/* The pair row's words start where the TV names do, past their 38px icon and its gap;
-   with no TV listed there is nothing to line up with. */
-.setg-pg .tv-pair:has(+ #tv-list-wrap > .tv-list) > :first-child { padding-left: 52px; }
 .setg-pg .tv-pair + #tv-list-wrap { border-top: 1px solid var(--hair); }
 /* A list that did not load: its line clear of the rule above, with room for Try again's reach. */
 .setg-pg #tv-list-wrap > .fld-sub { padding: 14px 0 6px; }
@@ -700,36 +727,26 @@
 .setg-pg .tv-pair-at { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
 /* Where focus lands once the last TV is unpaired; the words, not a control, so no ring. */
 .setg-pg #tv-list-wrap:focus { outline: none; }
-/* What Chromecast lets in, folded under its switch: the full width, so it always wraps under it. */
-.setg-pg .tv-fold .fold-more-list { max-width: 62ch; padding-bottom: 4px; line-height: 1.45; color: var(--t2); }
-.setg-pg .tv-fold .fold-more-list li + li { margin-top: 4px; }
-.setg-pg .tv-fold .fold-more-list li::marker { color: var(--t3); }
 .setg-pg .tv-needs { list-style: none; margin: 0; padding: 0; }
 .setg-pg .tv-needs > .setg-row:first-child { border-top: 0; }
 .setg-pg .tv-sure.is-leaving { pointer-events: none; animation: tv-go var(--dur) var(--ease-out) forwards; }
 @keyframes tv-come { from { opacity: 0; transform: translateY(6px); } }
 @keyframes tv-go { to { opacity: 0; transform: translateY(6px); } }
-@keyframes tv-fade { from { opacity: 0; } }
 @media (max-width: 699.98px) {
-  .setg-pg .tv-in { flex-wrap: wrap; }
-  .setg-pg .tv-in > .tv-txt { flex-basis: calc(100% - 60px); }
-  .setg-pg .tv-acts { width: 100%; padding-left: 52px; }
-  .setg-pg .tv-acts .btn { flex: 1; padding-inline: 8px; }
   .setg-pg .tv-sure { margin-left: 0; }
   .setg-pg .tv-sure .btn { flex: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
   .setg-pg .tv-sure, .setg-pg .tv-sure.is-leaving { animation: none; }
-  /* The fold opens at once here; what it holds still fades in, without moving. Important, as the
-     page-wide reduced-motion rule would otherwise cut the fade to nothing. */
-  .setg-pg .tv-fold[open] > ul { animation: tv-fade var(--dur) var(--ease-out) !important; }
 }
-.setg-pg .tv-ppl { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; list-style: none; padding: 0; }
+/* Who it is paired with, under the name, past the tile. */
+.setg-pg .tv-ppl { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0 52px; list-style: none; padding: 0; }
 .setg-pg .tv-ppl li {
-  display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 3px 3px;
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 3px;
   max-width: 100%; border-radius: 999px; background: var(--s3); color: var(--t1); font-size: 13px;
   overflow-wrap: anywhere;
 }
+.setg-pg .tv-ppl li:has(.tv-ppl__x) { padding-right: 3px; }
 .setg-pg .tv-ppl .avatar { width: 24px; height: 24px; font-size: 11px; }
 .setg-pg .tv-ppl__x {
   display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 50%;

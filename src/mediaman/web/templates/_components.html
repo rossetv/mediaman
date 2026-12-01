@@ -227,22 +227,28 @@
 {%- endmacro %}
 
 
-{# Connection status pill with data-service attribute (JS hooks in to update). #}
+{# Connection status: a dot, with its word beside it only for a problem (JS hooks in to update). #}
 {% macro conn_pill(service) -%}
 <span class="conn untested" data-conn="{{ service }}">
-  <span class="conn-dot"></span><span data-conn-label>Untested</span>
+  <span class="conn-dot"></span><span data-conn-label hidden>Untested</span>
 </span>
 {%- endmacro %}
 
 
-{# Integration card — single pattern for all 8 services.
+{# A service's logo on its tile; the symbols are in settings/_logos.html. #}
+{% macro logo_tile(service) -%}
+<span class="glyph gy-{{ service }}" aria-hidden="true"><svg class="logo" focusable="false"><use href="#logo-{{ service }}"/></svg></span>
+{%- endmacro %}
+
+
+{# Integration card — single pattern for all the services.
    Fields render inside the card body via caller().
    The title is the fold's button, so Test is not inside it; a click anywhere
    else on the header folds the card too. #}
-{% macro intg_card(service, glyph, glyph_kind, title, sub="", include_test=true) -%}
+{% macro intg_card(service, title, sub="") -%}
 <div class="intg-card is-collapsed" id="intg-{{ service }}">
   <div class="intg-card-hd" data-intg-toggle>
-    <div class="glyph gy-{{ glyph_kind }}" aria-hidden="true">{{ glyph }}</div>
+    {{ logo_tile(service) }}
     <div class="hd-main">
       <div class="h-info">
         <h3><button type="button" class="intg-fold" aria-expanded="false"
@@ -251,9 +257,9 @@
         {% if sub %}<div class="sub" id="intg-sub-{{ service }}">{{ sub|safe }}</div>{% endif %}
       </div>
       <div class="hd-actions">
-        {% if include_test %}{{ conn_pill(service) }}{% endif %}
+        {{ conn_pill(service) }}
         <div class="hd-btns">
-          {% if include_test %}<button type="button" class="btn-test" data-test-service="{{ service }}" aria-label="Test {{ title }}">Test</button>{% endif %}
+          <button type="button" class="btn-test" data-test-service="{{ service }}" aria-label="Test {{ title }}">Test</button>
           {{ icon("i-chevron-down", "intg-chev") }}
         </div>
       </div>
@@ -268,8 +274,7 @@
 
 
 {# Integration service card — wraps intg_card with the standard form-field
-   pattern shared by every integration (Plex, Sonarr, Radarr, NZBGet, TMDB,
-   OMDb, OpenAI, Mailgun).
+   pattern shared by every integration.
 
    `fields` is a list-of-lists describing the body. Each inner list is one
    .fld-row; each item is a dict with:
@@ -291,8 +296,8 @@
    The `sub` slot is treated as trusted HTML (passed through inp_secret /
    fld macros which `|safe`-pipe it); never feed user-supplied strings in.
 #}
-{% macro service_card(service, glyph, glyph_kind, title, sub="", fields=none, settings=none, include_test=true, extra="") -%}
-{% call intg_card(service, glyph, glyph_kind, title, sub, include_test=include_test) %}
+{% macro service_card(service, title, sub="", fields=none, settings=none, extra="") -%}
+{% call intg_card(service, title, sub) %}
   {% for row in (fields or []) %}
   <div class="fld-row{% if row|length == 1 %} fld-row--full{% endif %}">
     {% for f in row %}

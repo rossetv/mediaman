@@ -1,4 +1,4 @@
-{# Overview block — integration status strip + schedule summary.
+{# Overview block — storage, the next scan and the services.
    Storage segments + scan countdown are hydrated by JS at page load. #}
 {% import "_components.html" as c %}
 
@@ -34,27 +34,29 @@
     </div>
   </div>
 
-  {# Integration status strip — the 8 connectors, one dot each. #}
-  <div class="ov-status" id="ov-status">
-    {% set services = [
-      ('plex',    'P',  'plex',    'Plex'),
-      ('sonarr',  'S',  'sonarr',  'Sonarr'),
-      ('radarr',  'R',  'radarr',  'Radarr'),
-      ('nzbget',  'N',  'nzbget',  'NZBGet'),
-      ('mailgun', 'M',  'mailgun', 'Mailgun'),
-      ('openai',  'AI', 'openai',  'OpenAI'),
-      ('tmdb',    'T',  'tmdb',    'TMDB'),
-      ('omdb',    'O',  'omdb',    'OMDB'),
-    ] %}
-    {% for id, glyph, kind, name in services %}
-    <div class="ov-status-item" data-ov-service="{{ id }}">
-      <div class="glyph gy-{{ kind }}">{{ glyph }}</div>
-      <div>
-        <div class="nm"><span class="conn-dot"></span>{{ name }}</div>
-        <div class="st" data-ov-status>Not tested</div>
-      </div>
+  {# The services: one tile each, a line above that says how they stand. The tiles are painted
+     by JS as each service answers its check; Docker is optional and has no tile while unset. #}
+  <div class="ov-services" id="ov-status">
+    <div class="ov-services-hd">
+      <h3>Services</h3>
+      <p class="ov-services-sum" id="ov-services-sum">Checking services…</p>
     </div>
-    {% endfor %}
+    <ul class="ov-services-grid">
+      {% for id, name in [
+        ('plex', 'Plex'), ('sonarr', 'Sonarr'), ('radarr', 'Radarr'), ('nzbget', 'NZBGet'),
+        ('docker', 'Docker'), ('mailgun', 'Mailgun'), ('openai', 'OpenAI'), ('tmdb', 'TMDB'), ('omdb', 'OMDB'),
+      ] %}
+      <li data-ov-service="{{ id }}"
+          {%- if id == 'docker' %} data-optional{% if not (settings and settings.get('docker_proxy_url')) %} hidden{% endif %}{% endif %}>
+        <a class="ov-svc" href="#intg-{{ id }}">
+          {{ c.logo_tile(id) }}
+          <span class="nm">{{ name }}</span>
+          <span class="ov-svc-word" data-ov-word hidden></span>
+          <span class="conn-dot"></span>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
   </div>
 
 {% endcall %}
