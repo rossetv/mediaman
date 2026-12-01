@@ -1,6 +1,6 @@
 """Tests for mediaman.scanner.arr_dates.
 
-Covers: normalise_path, ArrDateCache (lazy loading, Radarr/Sonarr build,
+Covers: path matching across roots, ArrDateCache (lazy loading, Radarr/Sonarr build,
 error tolerance).
 """
 
@@ -8,34 +8,112 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+import pytest
 import requests
 
-from mediaman.scanner.arr_dates import ArrDateCache, normalise_path
+from mediaman.scanner.arr_dates import ArrDateCache
 from mediaman.services.infra import SafeHTTPError
 
 
-class TestNormalisePath:
-    def test_strips_data_prefix(self):
-        assert normalise_path("/data/movies/Film (2020)/Film.mkv") == "movies/Film (2020)/Film.mkv"
+def _radarr_with(movies):
+    client = MagicMock()
+    client.get_movies.return_value = movies
+    return client
 
-    def test_strips_media_prefix(self):
-        assert normalise_path("/media/movies/Film.mkv") == "movies/Film.mkv"
 
-    def test_strips_share_prefix(self):
-        assert normalise_path("/share/tv/Show/S01") == "tv/Show/S01"
+def _film(folder, *, date="2024-01-15T10:00:00Z", file="F.mkv"):
+    return {"path": folder, "movieFile": {"path": f"{folder}/{file}", "dateAdded": date}}
 
-    def test_keeps_non_generic_first_component(self):
-        # "/movies/Film.mkv" → "movies/Film.mkv" (first component is not
-        # a generic root like "data", so just strip leading slash).
-        result = normalise_path("/movies/Film (2020)/Film.mkv")
-        assert result == "movies/Film (2020)/Film.mkv"
 
-    def test_single_component_returned_as_is(self):
-        # Too short to split — must not crash.
-        assert normalise_path("/Film.mkv") == "/Film.mkv"
+class TestPlexAndArrPathsUnderDifferentRoots:
+    """Plex and Radarr/Sonarr mount one library under different roots."""
 
-    def test_empty_string(self):
-        assert normalise_path("") == ""
+    def test_a_season_under_a_deeper_plex_root_gets_sonarrs_date(self):
+        sonarr = _sonarr_with([{"id": 1, "path": "/tv/Show"}], {1: _files("Show")})
+        cache = ArrDateCache(sonarr_client=sonarr)
+        assert cache.get("/Volumes/HDD14/media/tv/Show/Season 01") == "2026-11-25T00:00:00Z"
+
+    def test_a_season_under_a_deeper_sonarr_root_gets_its_date(self):
+        files = [{"path": "/data/media/tv/Show/Season 01/e1.mkv", "dateAdded": "2026-11-25"}]
+        sonarr = _sonarr_with([{"id": 1, "path": "/data/media/tv/Show"}], {1: files})
+        cache = ArrDateCache(sonarr_client=sonarr)
+        assert cache.get("/tv/Show/Season 01") == "2026-11-25"
+
+    def test_a_series_without_season_folders_gets_its_date(self):
+        files = [{"path": "/data/media/tv/Show/e1.mkv", "dateAdded": "2026-11-25"}]
+        sonarr = _sonarr_with([{"id": 1, "path": "/data/media/tv/Show"}], {1: files})
+        cache = ArrDateCache(sonarr_client=sonarr)
+        assert cache.get("/Volumes/HDD14/media/tv/Show") == "2026-11-25"
+
+    def test_a_film_under_a_deeper_plex_root_gets_radarrs_date(self):
+        cache = ArrDateCache(radarr_client=_radarr_with([_film("/movies/Film (2020)")]))
+        assert cache.get("/data/media/movies/Film (2020)/F.mkv") == "2024-01-15T10:00:00Z"
+
+    def test_a_show_of_the_same_name_in_another_library_is_not_taken_for_it(self):
+        sonarr = _sonarr_with(
+            [{"id": 1, "path": "/tv/Show"}, {"id": 2, "path": "/tv/Gone"}],
+            {1: _files("Show"), 2: _SERVER_ERROR},
+        )
+        cache = ArrDateCache(sonarr_client=sonarr)
+        assert cache.get("/media/anime/Show/Season 01") is None
+        assert cache.date_unknown("/media/tv/Gone/Season 01", movie=False) is True
+        assert cache.date_unknown("/media/anime/Gone/Season 01", movie=False) is False
+
+    def test_two_films_at_the_same_place_keep_the_newer_date(self):
+        radarr = _radarr_with(
+            [
+                _film("/movies/Film (2020)", date="2026-06-01T00:00:00Z"),
+                _film("/data/movies/Film (2020)", date="2024-01-01T00:00:00Z"),
+            ]
+        )
+        cache = ArrDateCache(radarr_client=radarr)
+        assert cache.get("/media/movies/Film (2020)/F.mkv") == "2026-06-01T00:00:00Z"
+
+    def test_a_bare_file_name_is_not_matched(self):
+        radarr = _radarr_with([{"movieFile": {"path": "/F.mkv", "dateAdded": "2024-01-01"}}])
+        cache = ArrDateCache(radarr_client=radarr)
+        assert cache.get("/movies/Other/F.mkv") is None
+
+
+class TestAFilmRadarrDoesNotDate:
+    """Plex's date for a film whose file Radarr does not date may be that of an older file."""
+
+    @pytest.mark.parametrize(
+        "movie",
+        [
+            {"path": "/movies/Film (2020)", "hasFile": False},
+            {"path": "/movies/Film (2020)", "movieFile": {"path": "/movies/Film (2020)/F.mkv"}},
+            _film("/movies/Film (2020)", date="not a date"),
+        ],
+        ids=["no file", "no date", "bad date"],
+    )
+    def test_waits_while_every_other_film_does_not(self, movie):
+        cache = ArrDateCache(radarr_client=_radarr_with([movie, _film("/movies/Other (2021)")]))
+        assert cache.date_unknown("/data/media/movies/Film (2020)/F.mkv", movie=True) is True
+        assert cache.date_unknown("/data/media/movies/Other (2021)/F.mkv", movie=True) is False
+        assert cache.date_unknown("/data/media/movies/Film (2020) 2/F.mkv", movie=True) is False
+
+
+class TestUnreachable:
+    """The services whose lists a scan could not read, so the admin is told."""
+
+    def test_radarr_down_is_named(self):
+        radarr = MagicMock()
+        radarr.get_movies.side_effect = requests.ConnectionError("down")
+        sonarr = _sonarr_with([{"id": 1, "path": "/tv/A"}], {1: _files("A")})
+        assert ArrDateCache(radarr_client=radarr, sonarr_client=sonarr).unreachable() == ["Radarr"]
+
+    def test_sonarr_down_is_named(self):
+        sonarr = MagicMock()
+        sonarr.get_series.side_effect = requests.ConnectionError("down")
+        assert ArrDateCache(sonarr_client=sonarr).unreachable() == ["Sonarr"]
+
+    def test_one_series_sonarr_failed_for_does_not_name_sonarr(self):
+        sonarr = _sonarr_with([{"id": 1, "path": "/tv/A"}], {1: _SERVER_ERROR})
+        assert ArrDateCache(sonarr_client=sonarr).unreachable() == []
+
+    def test_a_service_not_set_up_is_not_named(self):
+        assert ArrDateCache().unreachable() == []
 
 
 class TestArrDateCacheLazyLoad:
@@ -326,6 +404,7 @@ class TestSonarrEpisodeFileCalls:
         cache.ensure_loaded()
         assert sonarr.get_episode_files.call_count == 1
         assert cache.date_unknown("/data/tv/S4/Season 01", movie=False) is True
+        assert cache.unreachable() == ["Sonarr"]
 
     def test_a_series_with_no_files_is_not_asked_for_them(self):
         sonarr = _sonarr_with(
