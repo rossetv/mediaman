@@ -112,10 +112,7 @@
     return MM.api.get('/api/tvs/all').then(function (got) {
       show(got.tvs);
     }, function () {
-      var box = el('div', 'tv-empty');
-      box.appendChild(el('b', '', 'Couldn’t load the TVs'));
-      box.appendChild(button('Try again', 'ghost', load));
-      wrap.replaceChildren(box);
+      wrap.replaceChildren(MM.settings.rows.note('Couldn’t load the TVs.', 'err', load));
     });
   }
 
