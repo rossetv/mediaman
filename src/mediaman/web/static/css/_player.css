@@ -174,10 +174,9 @@
 .player-seek-track::before,
 .player-seek-buffered,
 .player-seek-played,
-.player-band,
-.player-gap { transition: transform var(--dur-fast) var(--ease-out); }
+.player-band { transition: transform var(--dur-fast) var(--ease-out); }
 .player-seek:is(:hover, .is-dragging, :focus-visible) .player-seek-track::before,
-.player-seek:is(:hover, .is-dragging, :focus-visible) :is(.player-seek-buffered, .player-seek-played, .player-band, .player-gap) { transform: scaleY(1.6); }
+.player-seek:is(:hover, .is-dragging, :focus-visible) :is(.player-seek-buffered, .player-seek-played, .player-band) { transform: scaleY(1.6); }
 .player-seek-buffered,
 .player-seek-played {
   position: absolute;
@@ -201,13 +200,7 @@
   transition: transform var(--dur-fast) var(--ease-out);
 }
 .player-seek:is(:hover, .is-dragging) .player-seek-thumb { transform: scale(1.2); }
-/* Intro and credits as bands along the bar, under what has played; chapter starts as gaps in it. */
-.player-band,
-.player-gap {
-  position: absolute;
-  top: 0;
-  height: 100%;
-}
+/* Intro and credits as bands along the bar, under what has played. */
 .player-band {
   min-width: 6px;
   /* A step lighter than whatever of the bar is under it, and cut off as chapters are. */
@@ -215,14 +208,9 @@
   border-width: 0 2px;
   background: color-mix(in srgb, var(--t1) 25%, transparent) padding-box;
 }
+.player-band { position: absolute; top: 0; height: 100%; }
 .player-band.is-first { border-left-width: 0; border-radius: var(--r-xxs) 0 0 var(--r-xxs); }
 .player-band.is-last { border-right-width: 0; border-radius: 0 var(--r-xxs) var(--r-xxs) 0; }
-.player-gap {
-  z-index: 2;
-  width: 2px;
-  margin-left: -1px;
-  background: var(--bg);
-}
 
 /* Where the pointer is on the bar. */
 .player-seek-hover {
@@ -555,6 +543,9 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+/* A list that scrolls fades at an end that has more: its --above and --below are set while it does. */
+.player-menu-list, .player-av-list, .player-av-cols, .lp-list, .lp-scroll {
   -webkit-mask-image: linear-gradient(transparent, #000 var(--above, 0px), #000 calc(100% - var(--below, 0px)), transparent);
   mask-image: linear-gradient(transparent, #000 var(--above, 0px), #000 calc(100% - var(--below, 0px)), transparent);
 }
@@ -1494,13 +1485,11 @@ html.has-player:not(.player-menu-open, .player-av-open) .ui-toast-host:has(.play
   .player-seek-buffered { background: GrayText; }
   .player-seek-played { background: Highlight; }
   .player-band { background: Canvas; border-color: CanvasText; }
-  .player-gap { top: -4px; height: calc(100% + 8px); }
   .player-volume-slider { forced-color-adjust: none; }
   .player-volume-slider::-webkit-slider-runnable-track { background: linear-gradient(90deg, Highlight var(--fill, 100%), GrayText 0); }
   .player-volume-slider::-moz-range-track { background: linear-gradient(90deg, Highlight var(--fill, 100%), GrayText 0); }
   .player-volume-slider::-webkit-slider-thumb { background: CanvasText; }
   .player-volume-slider::-moz-range-thumb { background: CanvasText; }
-  .player-gap,
   .player-menu-rule,
   .player-seek-hover,
   .player-seek-thumb { background: CanvasText; }
@@ -1569,11 +1558,6 @@ html.has-player:not(.player-menu-open, .player-av-open) .ui-toast-host:has(.play
 .player-av-head { display: none; }
 .player-av-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 6px; min-height: 0; overflow: hidden; }
 .player-av-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-/* Each list scrolls on its own, fading at an end that has more, as the player's menus do. */
-.player-av-list, .player-av-cols {
-  -webkit-mask-image: linear-gradient(transparent, #000 var(--above, 0px), #000 calc(100% - var(--below, 0px)), transparent);
-  mask-image: linear-gradient(transparent, #000 var(--above, 0px), #000 calc(100% - var(--below, 0px)), transparent);
-}
 /* A list comes to rest on the start of a row, and shows whole rows (tracks.js sets how many) and a
    peek of the next, under the fade. A long name wraps, so rows differ in height and the last in view
    may be cut: the fade at an end with more softens that edge. */
@@ -1945,8 +1929,6 @@ html.has-player:not(.player-menu-open, .player-av-open) .ui-toast-host:has(.play
   overscroll-behavior: contain;
   scroll-behavior: smooth;
   scroll-padding-block: 28px;
-  -webkit-mask-image: linear-gradient(transparent, #000 var(--above, 0px), #000 calc(100% - var(--below, 0px)), transparent);
-  mask-image: linear-gradient(transparent, #000 var(--above, 0px), #000 calc(100% - var(--below, 0px)), transparent);
 }
 .lp-list.has-more-above { --above: 28px; }
 .lp-list.has-more-below { --below: 28px; }
@@ -2058,8 +2040,6 @@ html.has-player:not(.player-menu-open, .player-av-open) .ui-toast-host:has(.play
   flex-direction: column;
   overflow-y: auto;
   overscroll-behavior: contain;
-  -webkit-mask-image: linear-gradient(transparent, #000 var(--above, 0px), #000 calc(100% - var(--below, 0px)), transparent);
-  mask-image: linear-gradient(transparent, #000 var(--above, 0px), #000 calc(100% - var(--below, 0px)), transparent);
 }
 .lp-scroll.has-more-above { --above: 20px; }
 .lp-scroll.has-more-below { --below: 20px; }
@@ -2106,7 +2086,7 @@ html.has-player:not(.player-menu-open, .player-av-open) .ui-toast-host:has(.play
 .ttl__credit.lp-langs { flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .ttl__credit.lp-langs[hidden] { display: none; }
 .lp-langs-words { color: var(--t1); }
-.lp-langs-add { min-height: 44px; margin: -12px 0; padding: 0 6px; border-radius: var(--r-sm); font-size: 14px; font-weight: 600; color: var(--g-accent-text); }
+.lp-langs-add { min-height: 44px; margin: -12px -4px; border-radius: var(--r-sm); font-size: 14px; font-weight: 600; color: var(--g-accent-text); }
 .lp-langs-add:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -4px; }
 /* Glass, as the chooser is in the player and as the title's other sheets are: what is on the page
    under it is blurred away, never left to show through its words. */

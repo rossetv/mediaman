@@ -20,6 +20,7 @@
   var IDLE_MS = 600000;
   var DRIFT_MS = 60000;
   var NEAR = 2;                  // rows either side of the focus whose pictures are kept
+  var SLIDE_MS = 250;            // as long as tv-rows.css's slide of the rows
   // Stage lines, as tv-rows.css draws them: the first row's top, and where a lower row comes to.
   var FIRST_LINE = 560, TOP_LINE = 170, STAGE_HEIGHT = 1080;
   var KIND = { movie: 'Film', show: 'Show' };
@@ -225,6 +226,13 @@
   function wakeNear(h, at) {
     for (var i = 0; i < h.sections.length; i++) TV.rows.wake(h.sections[i], Math.abs(i - at) <= NEAR);
   }
+  /* The rows beside the focus at once, as a move brings them into sight; the rest, woken or
+     emptied, once the slide is over, so that the move's own frame draws only what it shows. */
+  function wakeSoon(h, at) {
+    for (var i = Math.max(0, at - 1); i <= at + 1 && i < h.sections.length; i++) TV.rows.wake(h.sections[i], true);
+    clearTimeout(h.wakeTimer);
+    h.wakeTimer = setTimeout(TV.safe(function () { if (!h.gone) wakeNear(h, at); }), SLIDE_MS);
+  }
 
   /* Which row a card is in, counted from the top: rows come and go as Home is read again. */
   function rowOf(h, node) {
@@ -244,7 +252,7 @@
       onFocus: function (card, button, how) {
         var at = rowOf(h, button);
         if (how !== 'pointer') scrollTo(h, at);
-        wakeNear(h, at);
+        wakeSoon(h, at);
         follow(h, card, title, button);
       },
     };
@@ -589,7 +597,7 @@
       var h = {
         el: el, box: box, art: top.appendChild(element('div', 'tvh-arts')), text: top.appendChild(element('div', 'tvh-txt')),
         rows: box.appendChild(element('div', 'tvh-rows')), msg: box.appendChild(element('div', 'tvh-msg is-off')),
-        sections: [], order: {}, waiting: 0, rowAt: 0, heroCard: null, heroTimer: null, touched: false, gone: false,
+        sections: [], order: {}, waiting: 0, rowAt: 0, heroCard: null, heroTimer: null, wakeTimer: null, touched: false, gone: false,
         empty: false, fetched: {}, ahead: [], restedOn: null, readAt: Date.now(), freshTimer: null,
       };
       el.appendChild(element('div', 'tvh-dim'));
@@ -636,6 +644,7 @@
       home.gone = true;
       clearTimeout(home.heroTimer);
       clearTimeout(home.freshTimer);
+      clearTimeout(home.wakeTimer);
       home = null;
       stir();
     },

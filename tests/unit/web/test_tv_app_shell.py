@@ -135,6 +135,11 @@ def test_focus_moves_in_a_row_between_rows_remembers_its_place_and_takes_a_held_
     assert _run("focus") == ["h1", "h2", "k2", "k3", "h2", "tva-home", "h3"]
 
 
+def test_a_sideways_wheel_turn_moves_the_focus_left_or_right_by_its_larger_axis() -> None:
+    # Right, Left, an old browser's Right, a Right with a slight vertical drift, then a Down.
+    assert _run("wheelSideways") == ["h1", "h2", "h1", "h2", "h3", "k3"]
+
+
 def test_the_pointer_focuses_what_it_moves_over_and_the_wheel_steps_once_a_notch() -> None:
     out = _run("pointer")
     assert out == {

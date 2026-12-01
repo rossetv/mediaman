@@ -109,6 +109,9 @@ function page(opts) {
         ['p', { id: 'watch-next-said' }]],
       ['button', { class: 'wn-top', id: 'watch-next-top', 'aria-hidden': 'true' }, 'Back to top']]]));
   vm.createContext(ctx);
+  const icon = ctx.MM.dom.icon;
+  vm.runInContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), ctx);
+  ctx.MM.dom.icon = icon;
   ['watch/core.js', 'watch/rows-load.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   // The discover card, as watch/browse.js makes it, cut to what the section reads.
   ctx.MMWatch.browse = {

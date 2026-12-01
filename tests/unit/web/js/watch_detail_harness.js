@@ -285,7 +285,7 @@ function load(opts = {}) {
       person: () => new Promise(() => {}) };
   };
   const run = () => {
-    ['core/dom.js', 'modal-a11y.js'].concat(opts.thumbs ? 'ratings.js' : [], 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/cast.js', opts.collection ? 'watch/collection.js' : [], opts.playOn ? 'watch/play-on.js' : [], 'watch/detail.js')
+    ['core/dom.js', 'modal-a11y.js'].concat(opts.thumbs ? 'ratings.js' : [], 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/cast.js', opts.collection ? 'watch/collection.js' : [], opts.playOn ? 'watch/play-on.js' : [], opts.languages ? 'watch/languages.js' : [], 'watch/detail.js')
       .forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
     explore();
     ctx.MMWatch.address.start();
@@ -4485,6 +4485,26 @@ scenarios.backOnConfirm = async () => {
   p.ctx.history.back();
   await settle();
   return { first, second: { hash: p.loc.hash, leaving: p.ttl().classList.contains('is-leaving') } };
+};
+
+// A film with one audio language and many subtitle languages, and one with a few of each: the
+// line under its overview names the few and counts the many.
+scenarios.languagesLine = async () => {
+  const track = (language) => ({ language });
+  const many = ['en', 'ar', 'bg', 'ca', 'cs', 'da', 'de', 'el', 'es', 'fi', 'fr', 'he'];
+  const said = {};
+  for (const [ref, subs] of [['movie-120', many], ['movie-121', ['en', 'fr']]]) {
+    const p = load({ languages: true, routes: {
+      ['/api/watch/title/' + ref]: Object.assign({}, LIB_MOVIE, { ref, library_ref: ref }),
+      ['/api/watch/tracks/' + ref.slice(6)]: { audio_tracks: [track('en'), track('en')], subtitle_tracks: subs.map(track) },
+    } });
+    p.ctx.MM.tracks = { create: () => ({ set() {}, openLanguages() {} }), langWords: (code) => ({ en: 'English', fr: 'French' })[code] || code };
+    p.run();
+    p.ctx.MMWatch.detail.open(ref);
+    await settle();
+    said[ref] = p.text('.lp-langs-words');
+  }
+  return said;
 };
 
 scenarios[process.argv[2]]().then((out) => {

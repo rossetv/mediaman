@@ -1285,6 +1285,14 @@ def test_chapters_are_cut_apart_on_the_bar_and_numbered_ones_say_where_they_stan
     assert out["lit"] == "60%"
 
 
+def test_the_chapter_menu_shows_each_chapters_picture_and_marks_the_one_playing() -> None:
+    assert _run("chapterMenu") == [
+        ["/api/tvs/7/chapter/9001/0.jpg", "1", "Arrival", "0:00", False],
+        [None, "2", "Chapter 2", "10:00", True],
+        ["/api/tvs/7/chapter/9001/2.jpg", "3", "The Knife", "30:00", False],
+    ]
+
+
 def test_a_long_menu_scrolls_under_its_title_and_fades_at_the_end_that_has_more() -> None:
     assert _run("menuFades") == {"open": ["has-more-below"], "end": ["has-more-above"]}
 
@@ -1306,6 +1314,8 @@ def test_original_heads_a_tvs_qualities_as_the_default_and_a_cast_has_none() -> 
     assert [text for text, ticked in out["tooBig"] if ticked] == [
         "AutomaticConverted, smoother on weak Wi-Fi"
     ]
+    unlevelled = "Can’t level its sound: turn off Reduce loud sounds"
+    assert out["unlevelled"][0] == ["Original" + unlevelled, False]
     assert out["fellBack"][0] == ["OriginalDidn’t play on this TV · try again", False]
     assert [text for text, ticked in out["fellBack"] if ticked] == [
         "AutomaticConverted, smoother on weak Wi-Fi"

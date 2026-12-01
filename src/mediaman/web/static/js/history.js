@@ -87,14 +87,7 @@
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
 
-  function el(tag, className, kids) {
-    var n = document.createElement(tag);
-    if (className) n.className = className;
-    [].concat(kids == null ? [] : kids).forEach(function (k) {
-      n.appendChild(typeof k === 'string' ? document.createTextNode(k) : k);
-    });
-    return n;
-  }
+  var el = window.MM.dom.el;
 
   function button(className, kids, attrs) {
     var b = el('button', className, kids);

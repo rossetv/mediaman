@@ -6,14 +6,12 @@
 
   function byId(id) { return document.getElementById(id); }
 
-  function el(tag, className, text) {
-    var node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text !== undefined && text !== null) node.textContent = text;
-    return node;
-  }
+  var el = window.MM.dom.el;
 
   function toArray(list) { return Array.prototype.slice.call(list); }
+
+  /* "1 season", "3 seasons": *many* is the word for more than one, where it is not *one* and an s. */
+  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many || one + 's'); }
 
   var copies = 0;
 
@@ -182,11 +180,6 @@
       if (keep && keep.contains(active)) active.focus({ preventScroll: true });
     }
     fade.waiting.forEach(function (resolve) { resolve(); });
-  }
-
-  /* End at once the cross-fade *node* stands in, if any. */
-  function endSwap(node) {
-    if (node && node.parentNode) endFade(node.parentNode);
   }
 
   /* Swap *oldNode* for *newNode* in place: both sit in one grid cell while
@@ -697,6 +690,7 @@
     aiLabel: aiLabel,
     sparkle: sparkle,
     toArray: toArray,
+    plural: plural,
     copy: copy,
     safePath: safePath,
     toast: toast,
@@ -711,7 +705,6 @@
     drawTools: drawTools,
     spareFocus: spareFocus,
     swap: swap,
-    endSwap: endSwap,
     flip: flip
   };
 })();
