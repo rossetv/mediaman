@@ -3315,6 +3315,8 @@ const scenarios = {
     p.ctx.MMWatch.detail.open('movie-120', {});
     await settle();
     const at = (node, top) => { node.getBoundingClientRect = () => ({ top, bottom: top + 20, left: 0, right: 0, width: 0, height: 20 }); };
+    p.ttl().getBoundingClientRect = () => ({ top: 0, bottom: 900 });
+    p.q('.ttl__sheet').getBoundingClientRect = () => ({ top: 0, bottom: 1500 });
     at(p.q('.ttl-facts'), 200);
     at(p.q('.ttl-facts__eyebrow'), 216);
     p.ttl().querySelectorAll('.ttl-facts__list > dt').forEach((dt, i) => at(dt, 250 + 30 * i));
@@ -3329,6 +3331,44 @@ const scenarios = {
       click(p.doc, trigger);
     }
     return out;
+  },
+
+  /* The Keep menu opened with the facts at *where* on a phone's screen of 844px under a 56px bar,
+     its rows 30px apart from the label, the buttons 160px below it, a menu *tall* px. */
+  async keepMenuOnScreen() {
+    const p = load({ admin: true, adminApi: { keep: () => Promise.resolve(true) }, routes: { '/api/watch/title/movie-120': LIB_MOVIE, '/api/watch/admin/title/movie-120': FACTS } });
+    p.run();
+    p.ctx.MMWatch.detail.open('movie-120', {});
+    await settle();
+    const seen = [];
+    const menu = p.q('.ttl-facts__menu');
+    menu.scrollIntoView = (o) => seen.push(o.block);
+    p.ctx.getComputedStyle = () => ({ getPropertyValue: () => '', display: 'block', scrollPaddingTop: '56px' });
+    p.ttl().getBoundingClientRect = () => ({ top: 0, bottom: 844 });
+    const trigger = p.q('[data-ttl-act="admin-keep"]');
+    const at = (node, top) => { node.getBoundingClientRect = () => ({ top, bottom: top + 20 }); };
+    const open = (where, tall, sheetEnd) => {
+      p.q('.ttl__sheet').getBoundingClientRect = () => ({ top: -2000, bottom: sheetEnd });
+      at(p.q('.ttl-facts__eyebrow'), where);
+      p.ttl().querySelectorAll('.ttl-facts__list > dt').forEach((dt, i) => at(dt, where + 30 + 30 * i));
+      at(p.q('.ttl-facts__foot'), where + 160);
+      Object.defineProperty(menu, 'offsetHeight', { configurable: true, value: tall });
+      seen.length = 0;
+      click(p.doc, trigger);
+      const got = { below: menu.classList.contains('is-below'), minHeight: menu.style.minHeight || '', scrolled: seen.slice() };
+      click(p.doc, trigger);
+      return got;
+    };
+    return {
+      // Scrolled so the rows over the buttons sit under the bar: it opens under them.
+      underBar: open(-20, 100, 3000),
+      // At the sheet's foot, too tall for the rows: under the buttons would run off the screen.
+      atFoot: open(640, 200, 844),
+      // Neither way fits, and under the buttons would run past the sheet's end: over them, brought into view.
+      neither: open(-20, 700, 844),
+      // Neither way fits, but the sheet runs on under the buttons: there, brought into view.
+      scrollsDown: open(-20, 700, 3000),
+    };
   },
 
   async adminFacts() {
