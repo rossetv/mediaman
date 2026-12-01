@@ -84,6 +84,7 @@
     dolby_vision: 'Dolby Vision 5 · this TV can’t show it',
     browser_cannot_play: 'This TV can’t show its picture',
     too_big_to_level: 'Too big to level: turn off Reduce loud sounds',
+    cannot_level: 'Can’t level its sound: turn off Reduce loud sounds',
     image_subtitles: 'Not with these subtitles: turn them off',
     subtitle_unreadable: 'Not with these subtitles: turn them off',
     plex_converts: 'Plex converts this file',

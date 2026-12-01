@@ -1314,6 +1314,8 @@ def test_original_heads_a_tvs_qualities_as_the_default_and_a_cast_has_none() -> 
     assert [text for text, ticked in out["tooBig"] if ticked] == [
         "AutomaticConverted, smoother on weak Wi-Fi"
     ]
+    unlevelled = "Can’t level its sound: turn off Reduce loud sounds"
+    assert out["unlevelled"][0] == ["Original" + unlevelled, False]
     assert out["fellBack"][0] == ["OriginalDidn’t play on this TV · try again", False]
     assert [text for text, ticked in out["fellBack"] if ticked] == [
         "AutomaticConverted, smoother on weak Wi-Fi"
