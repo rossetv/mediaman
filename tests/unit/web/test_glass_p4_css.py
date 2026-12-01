@@ -123,8 +123,12 @@ def test_the_hero_s_picture_and_its_shades_fade_out_at_its_foot_into_the_glass_b
 
 def test_close_on_a_title_keeps_its_x_at_rest_lit_and_pressed_over_a_white_picture() -> None:
     x = _colour(style(".ttl__close", DETAIL)["color"], _sheet_scope())
-    for state in (".ttl__close", ".ttl__close:is(:hover, :active)"):
-        under = _over(_colour(style(state, DETAIL)["background"], _sheet_scope()), WHITE)
+    for state, media in (
+        (".ttl__close", None),
+        (".ttl__close:active", None),
+        (".ttl__close:hover", "(hover: hover)"),
+    ):
+        under = _over(_colour(style(state, DETAIL, media)["background"], _sheet_scope()), WHITE)
         assert contrast(_over(x, under), under) >= 4.5, state
 
 
@@ -217,13 +221,13 @@ def test_the_title_sheet_s_own_keep_menu_is_solid_with_no_blur() -> None:
 def test_a_lit_item_of_the_title_s_keep_menu_is_lighter_than_the_menu_and_its_words_hold() -> None:
     scope = _sheet_scope()
     menu = _over(_colour(style(".ttl-facts__menu", DETAIL)["background"], scope), _white_glass())
-    lit = style(
-        ".ttl-facts__menu .watch-keep-menu__item:is(:hover, :focus-visible, :active)", DETAIL
-    )
-    under = _over(_colour(lit["background"], scope), menu)
-    assert sum(under) > sum(menu) and contrast(under, menu) >= 1.1
-    for word in ("var(--t1)", "var(--t2)", "var(--danger-text)"):
-        assert contrast(_over(_colour(word, scope), under), under) >= 4.5, word
+    item = ".ttl-facts__menu .watch-keep-menu__item"
+    for state, media in ((":is(:focus-visible, :active)", None), (":hover", "(hover: hover)")):
+        lit = style(item + state, DETAIL, media)
+        under = _over(_colour(lit["background"], scope), menu)
+        assert sum(under) > sum(menu) and contrast(under, menu) >= 1.1, state
+        for word in ("var(--t1)", "var(--t2)", "var(--danger-text)"):
+            assert contrast(_over(_colour(word, scope), under), under) >= 4.5, word
 
 
 @pytest.mark.parametrize(
@@ -269,21 +273,21 @@ def test_under_reduced_motion_a_preview_fades_in_by_its_glass_and_not_its_parent
 # A red item of a keep menu: the menu, what the item is drawn with in each state.
 DANGER = [
     ("rest", ()),
-    ("hover", ((".watch-keep-menu__item:hover", "_watch.css"),)),
-    ("pressed", ((".watch-keep-menu__item:active", "_watch.css"),)),
+    ("hover", ((".watch-keep-menu__item:hover", "_watch.css", "(hover: hover)"),)),
+    ("pressed", ((".watch-keep-menu__item:active", "_watch.css", None),)),
 ]
 
 
 @pytest.mark.parametrize(("state", "lit"), DANGER, ids=[d[0] for d in DANGER])
 def test_a_red_item_of_a_keep_menu_holds_4_5_to_1_over_a_white_page_at_rest_lit_and_pressed(
-    state: str, lit: tuple[tuple[str, str], ...]
+    state: str, lit: tuple[tuple[str, str, str | None], ...]
 ) -> None:
     menu = style(".watch-keep-menu", "_watch.css")
     fill = menu["background"]
     # Glass shows the page under it; a solid grey hides it.
     under = _white_glass() if "--g-" in fill else _over(_colour(fill, menu), (0.0, 0.0, 0.0))
     # The last rule that lights it wins: its fill takes the place of the ones before it.
-    fills = [style(selector, sheet).get("background") for selector, sheet in lit]
+    fills = [style(selector, sheet, media).get("background") for selector, sheet, media in lit]
     fills = [f for f in fills if f]
     if fills:
         under = _over(_colour(fills[-1], menu), under)

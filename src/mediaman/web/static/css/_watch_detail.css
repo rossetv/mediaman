@@ -127,7 +127,8 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl.is-trailer .ttl__close { translate: none; }
 /* Darker, never lighter: the sheet's fills are white veils, and the white X would be lost in one
    over a pale picture. */
-.ttl__close:is(:hover, :active) { background: color-mix(in srgb, var(--scrim) 72%, transparent); }
+.ttl__close:active { background: color-mix(in srgb, var(--scrim) 72%, transparent); }
+@media (hover: hover) { .ttl__close:hover { background: color-mix(in srgb, var(--scrim) 72%, transparent); } }
 .ttl__close:active { transform: scale(.94); }
 .ttl__close:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 
@@ -462,7 +463,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl__actions > .btn.mk-title .mk-eye { width: 20px; height: 16px; font-size: 16px; }
 .mk-title .mk-check { width: 20px; height: 20px; opacity: 0; transform: scale(.6); }
 .ttl__actions > .btn.mk-title[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 26%, transparent); border-color: color-mix(in srgb, var(--accent-hi) 55%, transparent); color: var(--accent-hi); }
-.ttl__actions > .btn.mk-title[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--accent) 34%, transparent); }
+@media (hover: hover) { .ttl__actions > .btn.mk-title[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--accent) 34%, transparent); } }
 .mk-title[aria-pressed="true"] .mk-eye { opacity: 0; transform: scale(.6); }
 .mk-title[aria-pressed="true"] .mk-check { opacity: 1; transform: none; }
 .ttl__download[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
@@ -476,14 +477,16 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 /* Keep is a grey button as the others are, and green once the title is kept: its see-through green
    lies on a dark floor, so the word holds over the glass on a light page. */
 .watch-btn--keep { background: color-mix(in srgb, var(--t1) 14%, transparent); color: var(--t1); min-height: 44px; padding-inline: 20px; font-size: 16px; }
-.watch-btn--keep:hover { background: color-mix(in srgb, var(--t1) 22%, transparent); }
+@media (hover: hover) { .watch-btn--keep:hover { background: color-mix(in srgb, var(--t1) 22%, transparent); } }
 .watch-btn--keep.is-kept { background: var(--rgba-success-bg); background-image: var(--g-chip-floor); background-repeat: no-repeat; color: var(--success); }
-.watch-btn--keep.is-kept:hover { background-color: color-mix(in srgb, var(--success) 22%, transparent); }
+@media (hover: hover) { .watch-btn--keep.is-kept:hover { background-color: color-mix(in srgb, var(--success) 22%, transparent); } }
 .watch-btn--keep .watch-keep__chev { font-size: 10px; }
 /* Titles like this one, found by the AI: its violet, and its sparkle twinkling once as it comes and
    as it is pointed at; a sparkle that goes on twinkling is the AI thinking. */
 .ttl__like { background-image: linear-gradient(100deg, color-mix(in srgb, var(--purple) 30%, transparent), color-mix(in srgb, var(--pink) 22%, transparent)), var(--g-chip-floor); color: var(--ai-pill-text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--purple) 32%, transparent); }
-.ttl__like:hover { background-color: color-mix(in srgb, var(--purple) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--purple) 55%, transparent), 0 0 18px -4px color-mix(in srgb, var(--purple) 60%, transparent); }
+@media (hover: hover) {
+  .ttl__like:hover { background-color: color-mix(in srgb, var(--purple) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--purple) 55%, transparent), 0 0 18px -4px color-mix(in srgb, var(--purple) 60%, transparent); }
+}
 .ttl__like > .ico { color: color-mix(in srgb, var(--pink) 40%, var(--t1)); }
 @media (prefers-reduced-motion: no-preference) {
   .ttl__like { transition: var(--btn-moves), box-shadow var(--dur) var(--ease-out); }
@@ -745,7 +748,8 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl-facts__menu.is-below { top: calc(100% + 8px); bottom: auto; transform: translateY(-6px) scale(.98); transform-origin: 25% 0; }
 .ttl-facts__menu.is-open { opacity: 1; transform: none; }
 /* A light step over the menu, pressed too: a quiet or a red word on it still holds over a white page. */
-.ttl-facts__menu .watch-keep-menu__item:is(:hover, :focus-visible, :active) { background: var(--s2); }
+.ttl-facts__menu .watch-keep-menu__item:is(:focus-visible, :active) { background: var(--s2); }
+@media (hover: hover) { .ttl-facts__menu .watch-keep-menu__item:hover { background: var(--s2); } }
 
 /* ── Episodes ── */
 
@@ -904,7 +908,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 .mk-season::after { content: ""; position: absolute; inset: -6px 0; } /* 44px to press */
-.mk-season:hover { background: var(--s2); color: var(--t1); }
+@media (hover: hover) { .mk-season:hover { background: var(--s2); color: var(--t1); } }
 .mk-season:active { background: var(--s3); }
 .mk-season:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 .mk-season__ico { display: grid; place-items: center; width: 16px; height: 16px; }
@@ -912,7 +916,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .mk-season .mk-eye { font-size: 13px; }
 .mk-season .mk-check { width: 16px; height: 16px; opacity: 0; transform: scale(.6); }
 .mk-season[aria-pressed="true"] { color: var(--t2); }
-.mk-season[aria-pressed="true"]:hover { color: var(--t1); }
+@media (hover: hover) { .mk-season[aria-pressed="true"]:hover { color: var(--t1); } }
 .mk-season[aria-pressed="true"] .mk-eye { opacity: 0; transform: scale(.6); }
 .mk-season[aria-pressed="true"] .mk-check { opacity: 1; transform: none; color: var(--accent-hi); }
 .mk-season[aria-pressed="true"] > .mk-season__off,

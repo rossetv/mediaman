@@ -17,11 +17,13 @@ from mediaman.services.media_meta.plex_stream import StreamGone, get_stream_mana
 from mediaman.services.media_meta.plex_watch import (
     PlexError,
     PlexItemNotFound,
+    PlexUnavailable,
     sized_image_path,
 )
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.responses import respond_err
+from mediaman.web.routes.poster.fetch import unreachable_response
 from mediaman.web.routes.watch.pages import open_plex
 from mediaman.web.routes.watch.stream_api import plex_failure, stream_gone
 
@@ -102,6 +104,9 @@ def chapter_picture(request: Request, rating_key: str, n: str, username: str) ->
         )
     except disk_cache.Refused:
         return respond_err("rate_limited", status=429)
+    except PlexUnavailable:
+        # As the library's pictures: asked again shortly, and the menu's tile stands in meanwhile.
+        return unreachable_response()
     except PlexError as exc:
         return plex_failure(exc)
     finally:

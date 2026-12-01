@@ -1324,6 +1324,7 @@
     line.appendChild(add);
     line.appendChild(again);
     var chooser = window.MM.tracks.create({ wraps: [], host: root, pick: pick });
+    var c = cur;
     function show(data) {
       var state = Object.assign({ key: key, title: title, series: ofShow, wholeSeason: ofShow }, data);
       chooser.set(state);
@@ -1338,6 +1339,7 @@
       if (err && err.status === 404) {
         var hadFocus = document.activeElement === again;
         line.hidden = true;
+        c.langsSaid = null;
         if (hadFocus) titleEl.focus({ preventScroll: true });
         return;
       }
@@ -1350,6 +1352,7 @@
       add.hidden = isFailed;
       again.hidden = !isFailed;
       line.hidden = false;
+      c.langsSaid = { words: words.textContent, failed: isFailed };
       if (hadFocus && !isFailed) add.focus({ preventScroll: true });
     }
     var reading = false;
@@ -1378,6 +1381,11 @@
       e.stopPropagation();
       chooser.openLanguages(add, e.detail === 0);
     });
+    // Drawn again, it says what it said until it is read anew, so nothing under it moves.
+    if (c.langsSaid) {
+      words.textContent = c.langsSaid.words;
+      shown(c.langsSaid.failed);
+    }
     read();
     return line;
   }
@@ -3926,13 +3934,15 @@
     if (d.seasons.length > 1) {
       var nav = el('div', 'watch-seasons');
       nav.classList.add('watch-row__scroll');
-      nav.setAttribute('role', 'group');
+      nav.setAttribute('role', 'toolbar');
       nav.setAttribute('aria-label', 'Seasons');
+      nav.addEventListener('keydown', pillKeys);
       d.seasons.forEach(function (s) {
         var pill = button('watch-pill', seasonName(s));
         var on = s.number === pressed;
         pill.classList.toggle('on', on);
         pill.setAttribute('aria-pressed', on ? 'true' : 'false');
+        pill.tabIndex = on ? 0 : -1;
         pill.setAttribute('data-season', String(s.number));
         var mark = core.markOf({ mark_kind: 'season', mark_key: s.key });
         if (mark) pill.setAttribute('data-season-mark', mark);
@@ -3962,8 +3972,26 @@
     if (window.MMWatch.rows) window.MMWatch.rows.init(line.parentNode);
   }
 
-  function showPill(line, behavior) {
-    var pill = line.querySelector('[aria-pressed="true"]');
+  /* The pills are one Tab stop, the pressed one's at first; the arrows, Home and End move the focus
+     along them and the stop with it, and Enter or Space picks. */
+  function pillKeys(e) {
+    var line = e.target.closest('.watch-seasons');
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !line) return;
+    var pills = toArray(line.querySelectorAll('.watch-pill'));
+    var i = pills.indexOf(e.target);
+    var to = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1
+      : e.key === 'Home' ? 0 : e.key === 'End' ? pills.length - 1 : null;
+    if (i < 0 || to === null) return;
+    e.preventDefault();
+    var pill = pills[Math.max(0, Math.min(to, pills.length - 1))];
+    pills.forEach(function (p) { p.tabIndex = p === pill ? 0 : -1; });
+    pill.focus({ preventScroll: true });
+    showPill(line, core.reduceMotion() ? 'auto' : 'smooth', pill);
+  }
+
+  /* *pill*: the one to show, the pressed one if not given. */
+  function showPill(line, behavior, pill) {
+    pill = pill || line.querySelector('[aria-pressed="true"]');
     if (!pill) return;
     var left = pill.offsetLeft - (line.scrollLeft || 0);
     if (left >= 0 && left + pill.offsetWidth <= line.clientWidth) return;
@@ -3975,6 +4003,7 @@
       var on = Number(p.getAttribute('data-season')) === number;
       p.classList.toggle('on', on);
       p.setAttribute('aria-pressed', on ? 'true' : 'false');
+      p.tabIndex = on ? 0 : -1;
     });
   }
 
@@ -3982,17 +4011,28 @@
      scrolls as far as that moved, and where it cannot, room is left at the page's end, or
      above the seasons. */
   function holdStill(find, change) {
-    var from = find().getBoundingClientRect().top;
+    var from = flowTop(find());
     change();
     body.style.marginBottom = '';
     leaveRoom(0);
     var node = find();
-    var moved = node ? node.getBoundingClientRect().top - from : 0;
+    var moved = node ? flowTop(node) - from : 0;
     if (!moved) return;
     if (moved > 0) body.style.marginBottom = moved + 'px';
     var was = root.scrollTop;
     root.scrollTop += moved;
     leaveRoom(root.scrollTop - was - moved);
+  }
+
+  /* Where *node* stands but for what lifts it on a hover: a row drawn anew under the pointer is
+     lifted again only once the browser finds the pointer over it. */
+  function flowTop(node) {
+    var top = node.getBoundingClientRect().top;
+    for (var n = node; n && n.nodeType === 1 && n !== root; n = n.parentNode) {
+      var m = /^matrix(3d)?\((.*)\)$/.exec(getComputedStyle(n).transform || '');
+      if (m) top -= parseFloat(m[2].split(',')[m[1] ? 13 : 5]);
+    }
+    return top;
   }
 
   function leaveRoom(px) {

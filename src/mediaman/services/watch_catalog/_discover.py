@@ -14,6 +14,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, wait
+from itertools import zip_longest
 from typing import Any
 
 import requests
@@ -229,6 +230,9 @@ def discover_shelves(client: TmdbClient) -> list[tuple[str, str, list[dict[str, 
         shelves.append((shelf_id, title, [i for i in items if not i.get("adult")]))
     if not shelves:
         raise TmdbUnavailable("discover")
+    # One wait for the whole page, not one a row; the rows take turns so none is left out.
+    turns = zip_longest(*(items for _, _, items in shelves))
+    hold_posters(client, [i for turn in turns for i in turn if i], limit=2 * _POSTER_LOOKUPS)
     return shelves
 
 
@@ -319,7 +323,7 @@ def search(
         client, f"tmdb:search:v3:{q.casefold()}:1", 15 * _MINUTE, _HOUR, fetch, allow_fetch
     )
     found = [r for r in result if not r.get("adult")]
-    _hold_posters(client, found)
+    hold_posters(client, found)
     return found
 
 
@@ -356,7 +360,7 @@ def similar(
         client, f"tmdb:similar:v2:{kind}:{tmdb_id}", _DAY, 7 * _DAY, fetch, allow_fetch
     )
     found = [r for r in result if not r.get("adult")]
-    _hold_posters(client, found)
+    hold_posters(client, found)
     return found
 
 
@@ -365,8 +369,8 @@ def _details_key(media_type: str, tmdb_id: int) -> str:
     return f"tmdb:details:v5:{media_type}:{tmdb_id}"
 
 
-def held_details(kind: str, tmdb_id: int) -> dict[str, Any] | None:
-    """What ``details`` answered for a title in the last 90 days, or None. TMDB is not asked."""
+def _held_answer(kind: str, tmdb_id: int) -> dict[str, Any] | None:
+    """What ``details`` last cached for a title, dropped or adult ones too, or None."""
 
     def fetch() -> dict[str, Any]:
         raise TmdbUnavailable("not held")
@@ -378,7 +382,13 @@ def held_details(kind: str, tmdb_id: int) -> dict[str, Any] | None:
         )
     except (TmdbUnavailable, disk_cache.Refused):
         return None
-    return None if found.get("adult") or found.get("gone") else found
+    return found
+
+
+def held_details(kind: str, tmdb_id: int) -> dict[str, Any] | None:
+    """What ``details`` answered for a title in the last 90 days, or None. TMDB is not asked."""
+    found = _held_answer(kind, tmdb_id)
+    return None if found is None or found.get("adult") or found.get("gone") else found
 
 
 def details(
@@ -434,11 +444,13 @@ def details(
     return result
 
 
-def _hold_posters(
+def hold_posters(
     client: TmdbClient,
     items: Sequence[Mapping[str, Any]],
+    *,
+    limit: int = _POSTER_LOOKUPS,
 ) -> None:
-    """Has TMDB's details cached for the first few *items* that come without a poster and are
+    """Has TMDB's details cached for the first *limit* *items* that come without a poster and are
     not held, so that ``tmdb_card`` finds the poster their page has. The lookups answer to
     their own limit, never the caller's; one that fails leaves its card without a poster."""
     wanted: list[tuple[str, int]] = []
@@ -446,9 +458,10 @@ def _hold_posters(
         kind, tmdb_id = tmdb_kind(item), tmdb_id_of(item)
         if item.get("poster_path") or kind is None or tmdb_id is None:
             continue
-        if held_details(kind, tmdb_id) is None:
+        # A title TMDB dropped or marks adult is held too: no lookup would change its card.
+        if _held_answer(kind, tmdb_id) is None:
             wanted.append((kind, tmdb_id))
-        if len(wanted) == _POSTER_LOOKUPS:
+        if len(wanted) == limit:
             break
     if not wanted:
         return

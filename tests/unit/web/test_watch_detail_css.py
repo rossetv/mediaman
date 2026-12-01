@@ -262,3 +262,38 @@ def test_the_languages_line_s_buttons_start_in_line_with_its_words_when_they_wra
     assert add and "padding" not in add[1]
     pulled = f"margin: -12px -{pad[1]}px"
     assert pulled in add[1] and pulled in _of(".lp-langs-again")
+
+
+def test_nothing_on_the_title_page_stays_lit_after_a_finger_lifts() -> None:
+    # A finger leaves what it tapped under :hover until it taps elsewhere.
+    for sheet in (*SHEETS, "_watch.css"):
+        for at, sels, _ in rules(sheet):
+            if any("prefers-reduced-motion: reduce" in a for a in at):
+                continue  # what reduced motion takes back lights nothing
+            for sel in sels:
+                if ":hover" in sel:
+                    assert any("(hover: hover)" in a for a in at), (
+                        f"{sel} would stay lit after a tap"
+                    )
+
+
+def test_on_a_phone_toasts_stand_clear_of_the_add_a_language_sheet_at_its_foot() -> None:
+    sheet = style(".player-av.lp-dialog", "_player.css", PHONE)
+    assert sheet["top"] == "auto" and sheet["bottom"] == "0"
+    over = "html.has-lang-sheet:not(.has-player)"
+    host = style(f"{over} .ui-toast-host", "_ui_feedback.css", PHONE)
+    assert host["bottom"] == "auto" and "safe-area-inset-top" in host["top"]
+
+
+def test_the_add_a_language_sheet_hides_no_toast_and_leaves_the_player_its_own_place() -> None:
+    # A hidden toast could not be pressed for its Undo before it went; the player places its own.
+    over_sheet = [
+        (sel, decls)
+        for _, sels, decls in rules("_ui_feedback.css")
+        for sel in sels
+        if "has-lang-sheet" in sel
+    ]
+    assert over_sheet
+    for sel, decls in over_sheet:
+        assert "display" not in decls and "visibility" not in decls, sel
+        assert ":not(.has-player)" in sel.split()[0], sel

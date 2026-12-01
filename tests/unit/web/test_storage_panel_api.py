@@ -448,6 +448,19 @@ class TestNotices:
         conn.commit()
         assert get("/api/dashboard/stats")["arr_unreachable"] == []
 
+    def test_the_hold_for_a_series_sonarr_has_no_folder_for_is_told_apart_from_an_outage(
+        self, get, conn, disks
+    ):
+        write_unreachable(conn, [], unplaced=True)
+        conn.commit()
+        body = get("/api/dashboard/stats")
+        assert (body["arr_unreachable"], body["arr_unplaced"]) == ([], True)
+
+        write_unreachable(conn, ["Radarr"])
+        conn.commit()
+        body = get("/api/dashboard/stats")
+        assert (body["arr_unreachable"], body["arr_unplaced"]) == (["Radarr"], False)
+
     @pytest.mark.parametrize("state", ["not json", '{"Radarr": 1}', '["Plex", 3]'])
     def test_a_malformed_record_of_unreachable_services_names_none(self, get, conn, disks, state):
         insert_settings(conn, arr_unreachable=state)

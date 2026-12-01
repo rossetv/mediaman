@@ -36,14 +36,21 @@ logger = logging.getLogger(__name__)
 UNREACHABLE_KEY = "arr_unreachable"
 HELD_KEY = "arr_held"
 _SERVICES = ("Radarr", "Sonarr")
+# Kept in the unreachable row, beside the services, for a series Sonarr has no folder for.
+_UNPLACED = "Sonarr series"
 
 
-def write_unreachable(conn: sqlite3.Connection, services: list[str]) -> None:
-    """Record the services the last scan could not read; none removes the row.
+def write_unreachable(
+    conn: sqlite3.Connection, services: list[str], *, unplaced: bool = False
+) -> None:
+    """Record the services the last scan could not read, and whether it held every TV season
+    for a series Sonarr has no folder for; none of either removes the row.
 
     One ``settings`` row, so the storage panel can say why deletions wait
     without asking Radarr/Sonarr itself. Nothing here commits.
     """
+    if unplaced:
+        services = [*services, _UNPLACED]
     if not services:
         conn.execute("DELETE FROM settings WHERE key = ?", (UNREACHABLE_KEY,))
         return
@@ -63,6 +70,16 @@ def read_unreachable(conn: sqlite3.Connection) -> list[str]:
     except (TypeError, ValueError):
         return []
     return [s for s in _SERVICES if isinstance(services, list) and s in services]
+
+
+def read_unplaced(conn: sqlite3.Connection) -> bool:
+    """Return True when the last scan held every TV season for a series with no folder."""
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (UNREACHABLE_KEY,)).fetchone()
+    try:
+        services = json.loads(row[0]) if row else []
+    except (TypeError, ValueError):
+        return False
+    return isinstance(services, list) and _UNPLACED in services
 
 
 def write_held(conn: sqlite3.Connection, held: dict[str, list[str]]) -> None:
@@ -202,6 +219,8 @@ class ArrDateCache:
         self.radarr_loaded = False
         self.sonarr_loaded = False
         self._sonarr_files_missed = False
+        # A series with no folder of its own failed: any season may be its, so all are held.
+        self._sonarr_unplaced = False
         # The keyed folders of the series whose files Sonarr did not list.
         self._missed_series: set[str] = set()
         # The keyed folders of the films Radarr lists without a dated file.
@@ -240,7 +259,7 @@ class ArrDateCache:
             return not self.radarr_loaded or self.held(file_path, movie=True)
         if self._sonarr is None:
             return False
-        if not self.sonarr_loaded or self._sonarr_files_missed:
+        if not self.sonarr_loaded or self._sonarr_files_missed or self._sonarr_unplaced:
             return True
         return self.held(file_path, movie=False)
 
@@ -251,6 +270,8 @@ class ArrDateCache:
         a series whose files Sonarr did not list.
         """
         self.ensure_loaded()
+        if not movie and self._sonarr_unplaced:
+            return True
         return _within(file_path, self._missed_films if movie else self._missed_series)
 
     def unreachable(self) -> list[str]:
@@ -262,6 +283,11 @@ class ArrDateCache:
         if self._sonarr is not None and (not self.sonarr_loaded or self._sonarr_files_missed):
             down.append("Sonarr")
         return down
+
+    def unplaced(self) -> bool:
+        """Return True when a series Sonarr has no folder for failed, so every season waits."""
+        self.ensure_loaded()
+        return self._sonarr_unplaced
 
     def _keep_newest(self, path: str, owner: str, date_added: str) -> None:
         """Key *date_added* under each key of *path* a newer date does not already hold."""
@@ -344,7 +370,7 @@ class ArrDateCache:
                 if keys := _folder_keys(folder):
                     self._missed_series |= keys
                 else:
-                    self._sonarr_files_missed = True
+                    self._sonarr_unplaced = True
                 continue
             for ef in files:
                 path = ef.get("path", "")

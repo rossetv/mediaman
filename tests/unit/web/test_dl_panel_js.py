@@ -148,7 +148,8 @@ def test_nothing_downloading_says_so_in_the_reader_s_own_words() -> None:
 
 def test_before_its_answer_the_panel_draws_what_the_pill_knows_of_the_reader_s_own() -> None:
     out = _run("first")
-    assert out["groups"] == [
+    # Its own that are done are drawn too, as Ready (proved on their own below).
+    assert [g for g in out["groups"] if not g["head"].startswith("Ready")] == [
         {
             "head": "Downloading1",
             "rows": [
@@ -160,6 +161,7 @@ def test_before_its_answer_the_panel_draws_what_the_pill_knows_of_the_reader_s_o
                     "href": "/#title=tmdb-movie-1",
                     "poster": None,
                     "acts": [],
+                    "play": None,
                     "noart": True,
                 }
             ],
@@ -193,3 +195,45 @@ def test_an_address_or_picture_off_this_site_is_never_used() -> None:
 
 def test_a_service_that_does_not_answer_is_said_at_the_top() -> None:
     assert _run("outage") == "Downloads aren’t available right now"
+
+
+def test_a_panel_that_cannot_vouch_for_the_downloads_never_says_nothing_is_downloading() -> None:
+    out = _run("unknown")
+    assert out["failed"] == "Can’t check downloads right now."
+    assert out["outage"] == "Radarr can’t be reached"
+
+
+def test_titles_the_pill_says_are_ready_are_listed_first_with_play_where_playable() -> None:
+    groups = _run("ready")["admin"]["groups"]
+    rows = {r["top"]: r for r in groups[0]["rows"]}
+    # Only the reader's own, as the pill announces them: an admin too.
+    assert list(rows) == ["Glass Harbour", "Low Tide", "Elsewhere"]
+    harbour = rows["Glass Harbour"]
+    assert (harbour["line"], harbour["href"]) == ("Ready to watch", "/#title=tmdb-movie-7")
+    assert (harbour["play"], harbour["acts"]) == ("/watch/movie/7", ["Play Glass Harbour"])
+    # Not in the library yet: said so, with nothing to play.
+    assert (rows["Low Tide"]["line"], rows["Low Tide"]["acts"]) == ("In your library soon", [])
+    # An address off this site is never offered.
+    assert rows["Elsewhere"]["play"] is None
+
+
+def test_a_viewer_is_shown_only_their_own_ready_titles_and_no_empty_card_beside_them() -> None:
+    out = _run("ready")["viewer"]
+    assert [r["top"] for r in out["groups"][0]["rows"]] == [
+        "Glass Harbour",
+        "Low Tide",
+        "Elsewhere",
+    ]
+    assert "Nothing downloading" not in out["words"]
+
+
+def test_a_title_the_pill_hears_is_ready_is_drawn_without_waiting_for_the_next_answer() -> None:
+    assert _run("readyLater") == ["Ready1"]
+
+
+def test_a_poll_that_fails_later_says_so_and_keeps_the_last_list() -> None:
+    out = _run("laterFailure")
+    assert out["empty"] == {"words": "Can’t check downloads right now.", "heads": []}
+    listed = out["listed"]
+    assert listed["words"].startswith("Can’t check downloads right now.")
+    assert listed["heads"][0] == "Downloading218.4 MB/s"
