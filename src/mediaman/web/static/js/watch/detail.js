@@ -4266,6 +4266,9 @@
     adminMenu = { trigger: trigger, menu: menu };
     menu.hidden = false;
     trigger.setAttribute('aria-expanded', 'true');
+    // Pressed by a key, it may have been scrolled off the screen; at once, as the menu is placed by
+    // where it then stands.
+    trigger.scrollIntoView({ block: 'nearest', behavior: 'instant' });
     placeAdminMenu(menu);
     void menu.offsetWidth; // start the entrance from the closed look
     menu.classList.add('is-open');

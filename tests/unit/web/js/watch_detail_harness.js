@@ -3371,6 +3371,33 @@ const scenarios = {
     };
   },
 
+  /* The Keep menu opened by a key on a Keep scrolled up past the top of the screen, which comes into
+     view only when it is asked to. */
+  async keepMenuOffScreen() {
+    const p = load({ admin: true, adminApi: { keep: () => Promise.resolve(true) }, routes: { '/api/watch/title/movie-120': LIB_MOVIE, '/api/watch/admin/title/movie-120': FACTS } });
+    p.run();
+    p.ctx.MMWatch.detail.open('movie-120', {});
+    await settle();
+    const menu = p.q('.ttl-facts__menu');
+    const trigger = p.q('[data-ttl-act="admin-keep"]');
+    p.ctx.getComputedStyle = () => ({ getPropertyValue: () => '', display: 'block', scrollPaddingTop: '56px' });
+    p.ttl().getBoundingClientRect = () => ({ top: 0, bottom: 844 });
+    p.q('.ttl__sheet').getBoundingClientRect = () => ({ top: -2000, bottom: 3000 });
+    Object.defineProperty(menu, 'offsetHeight', { configurable: true, value: 100 });
+    const lay = (where) => {
+      const at = (node, top) => { node.getBoundingClientRect = () => ({ top, bottom: top + 20 }); };
+      at(p.q('.ttl-facts__eyebrow'), where);
+      p.ttl().querySelectorAll('.ttl-facts__list > dt').forEach((dt, i) => at(dt, where + 30 + 30 * i));
+      at(p.q('.ttl-facts__foot'), where + 160);
+    };
+    lay(-300);
+    const asked = [];
+    trigger.scrollIntoView = (o) => { asked.push(o.block); lay(600); };
+    trigger.focus();
+    click(p.doc, trigger);
+    return { asked, below: menu.classList.contains('is-below'), minHeight: menu.style.minHeight || '' };
+  },
+
   async adminFacts() {
     const calls = [];
     let announce = null;
