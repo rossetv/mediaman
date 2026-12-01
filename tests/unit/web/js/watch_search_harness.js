@@ -866,6 +866,9 @@ const scenarios = {
       before: { results: p.results.hidden, browse: p.browse.hidden, skeleton: p.doc.querySelectorAll('.watch-card--skel').length > 0 },
       clear: p.doc.querySelector('.watch-search').classList.contains('has-value'),
     };
+    // Its skeleton holds the place once TMDB is a moment late.
+    p.wait(300);
+    out.waited = p.doc.querySelectorAll('.watch-card--skel').length > 0;
     await p.answer('/api/watch/search?', { items: [LIB] });
     out.after = { results: p.results.hidden, browse: p.browse.hidden, titles: p.doc.querySelectorAll('.watch-card__title').map((t) => t.textContent) };
     // Clearing goes back to the rows.
@@ -1023,6 +1026,70 @@ const scenarios = {
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
     out.settled = none();
     return out;
+  },
+
+  // Opened on a search, the results wait for TMDB, a moment at most, while it decides whether suggestions take a place:
+  // drawn before, they would move when the people it names came over them, or when the empty column beside them went.
+  async firstDrawWaits() {
+    const page = () => p.doc.querySelector('.results-page');
+    const people = () => p.doc.querySelectorAll('.watch-suggestion--person').length;
+    let p = await ready(ADMIN, 'mara', null, undefined, { width: 390 });
+    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+    const out = { narrow: [page() === null, p.shown()] };
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM], people: [MARA] });
+    out.narrow.push(people(), p.heads());
+    p = await ready(ADMIN, 'zzz');
+    await p.answer('/api/watch/search?', { items: [] });
+    out.wide = [page() === null];
+    p.calls.filter((c) => c.url.includes('/tmdb'))[0].reject(new Error('502'));
+    await settle();
+    out.wide.push(page().classList.contains('has-no-suggestions'), p.doc.querySelector('.results-none').textContent);
+    // TMDB slow to answer: the library's titles do not wait for it.
+    p = await ready(ADMIN, 'mara', null, undefined, { width: 390 });
+    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+    p.wait(300);
+    await settle();
+    out.slow = [p.heads(), p.doc.querySelectorAll('.watch-card--skel').length > 0];
+    // A title in the column beside the results holds its place at once.
+    p = await ready(ADMIN, 'mara');
+    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+    out.titled = [page() !== null, p.suggested().length];
+    // A search typed shows its skeleton at once, with no wait.
+    p = load(ADMIN, '', null, undefined, { width: 390 });
+    p.type('mara');
+    p.wait(p.timers[0].ms);
+    await settle();
+    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+    out.typed = [p.doc.querySelectorAll('.watch-card--skel').length > 0, p.heads()];
+    return out;
+  },
+
+  // The library's answer replaces its skeleton under the TMDB heading, which then stands higher: on a
+  // search the address opened that is the first the page shows, and nothing slides there; a typed one
+  // glides. *args* of load(): the page opened on 'mara', or typed into.
+  async firstLandsStill() {
+    const slid = (opened) => async () => {
+      const p = await ready(ADMIN, opened ? 'mara' : '', null, undefined, { width: 390 });
+      if (!opened) await p.search('mara');
+      p.wait(300);
+      await settle();
+      const head = p.doc.querySelector('[data-results-head="tmdb"]');
+      let measured = 0;
+      head.getBoundingClientRect = () => (measured++ ? { top: 420, bottom: 440, left: 0, right: 200, width: 200, height: 20 } : { top: 641, bottom: 661, left: 0, right: 200, width: 200, height: 20 });
+      const slides = [];
+      withMotion(p);
+      Node.prototype.animate = function (frames) {
+        if (/translate\(/.test(frames[0].transform || '')) slides.push(this);
+        return { playState: 'running', cancel() {} };
+      };
+      await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+      return slides.includes(head);
+    };
+    try {
+      return { opened: await slid(true)(), typed: await slid(false)() };
+    } finally {
+      delete Node.prototype.animate;
+    }
   },
 
   // "popular action movies" lists the category's own titles with whatever matched, each once.
@@ -3730,6 +3797,15 @@ scenarios.standIns = async () => {
   await q.search(LIKE_Q);
   await q.answer('/api/watch/similar', { tmdb_configured: true, title: { ...NAMED, poster_url: null }, items: [BLIND] });
   return { mini, cards, because: standIn(q.doc.querySelector('.ask__because-pic')) };
+};
+
+// The poster beside "Because you like" is a thumbnail: a library one is asked for small.
+scenarios.becausePicture = async () => {
+  const p = await asking();
+  await p.search(LIKE_Q);
+  await p.answer('/api/watch/similar', { tmdb_configured: true, title: { ...NAMED, ref: 'show-5', library_ref: 'show-5', poster_url: '/api/poster/5' }, items: [BLIND] });
+  const img = p.doc.querySelector('.ask__because-pic img');
+  return img.getAttribute('src') || img.src;
 };
 
 scenarios.similar = async () => {

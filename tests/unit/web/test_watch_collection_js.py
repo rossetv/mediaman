@@ -57,7 +57,7 @@ def test_a_film_opens_its_page_and_back_finds_its_card() -> None:
     assert out["back"] is True
 
 
-def test_a_card_s_first_button_is_a_tab_stop_as_on_the_page_and_the_arrow_down_reaches_it() -> None:
+def test_the_arrow_down_lands_on_a_card_s_buttons_where_tab_does() -> None:
     assert _run("tools") == {"stops": 7, "at": True, "own": False}
 
 
@@ -306,3 +306,7 @@ def test_the_row_stays_at_its_start_where_the_film_is_whole_in_view() -> None:
 def test_a_film_in_the_sheet_with_no_poster_stands_in_with_its_tint() -> None:
     stand_ins = _run("confirm")["standIns"]
     assert stand_ins and all(tint in "012345" and noart for tint, noart in stand_ins)
+
+
+def test_a_film_in_the_sheet_asks_for_its_library_poster_at_thumbnail_size() -> None:
+    assert _run("sheetPictures") == ["/api/poster/3?w=100", "/api/watch/img/tmdb/w342/d.jpg"]

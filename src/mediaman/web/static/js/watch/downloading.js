@@ -543,7 +543,7 @@
     var src = core.safePath(item.poster_url);
     if (src) {
       var img = poster.appendChild(el('img', 'is-loaded'));
-      img.setAttribute('src', src);
+      core.cardPoster(img, src);
       img.setAttribute('alt', '');
       img.setAttribute('data-broken-on-error', '');
     }

@@ -564,6 +564,10 @@ a.space-item__title:hover { text-decoration: underline; text-decoration-color: v
     height: min(92dvh, 860px);
     border-width: 1px 0 0;
     border-radius: 20px 20px 0 0;
+    /* A sheet that covers the page is solid: where blur is weak or missing, the page would read through it. */
+    background: var(--g-opaque);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
     opacity: 1;
     transform: translateY(100%);
   }

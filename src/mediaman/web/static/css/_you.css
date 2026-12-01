@@ -246,10 +246,16 @@
   }
   .you__panel { padding: 1px 0 0; }
   .you__panel::before { border-width: 1px 0 0; }
+  /* A sheet that covers the page is solid: where blur is weak or missing, the page would read through it. */
+  .you__panel::before {
+    background: var(--g-opaque);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
   /* The sheet slides; it does not fade. */
   .you__panel::before,
   .you__panel > * { opacity: 1; transition: none; }
-  /* A copy of the sheet's glass below it, so pulled up it shows no gap at its foot. */
+  /* A copy of the sheet below it, so pulled up it shows no gap at its foot. */
   .you__panel::after {
     content: "";
     position: absolute;
@@ -257,9 +263,7 @@
     right: 0;
     left: 0;
     height: 50vh;
-    background: var(--g-regular);
-    -webkit-backdrop-filter: var(--g-filter);
-    backdrop-filter: var(--g-filter);
+    background: var(--g-opaque);
     pointer-events: none;
   }
   .you__views { border-radius: 0; }

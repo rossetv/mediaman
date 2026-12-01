@@ -279,7 +279,8 @@ def test_enter_searches_at_once_and_on_a_phone_puts_the_keyboard_away() -> None:
 def test_a_search_in_the_address_opens_on_its_results_with_the_rows_never_shown() -> None:
     out = _run("openedOnResults")
     assert out["urls"] == ["/api/watch/search?q=orchard", "/api/watch/search/tmdb?q=orchard"]
-    assert out["before"] == {"results": False, "browse": True, "skeleton": True}
+    assert out["before"] == {"results": False, "browse": True, "skeleton": False}
+    assert out["waited"] is True
     assert out["clear"] is True
     assert out["after"] == {"results": False, "browse": True, "titles": ["Orchard Keepers"]}
     assert out["cleared"] == {"results": True, "browse": False}
@@ -380,6 +381,19 @@ def test_the_column_beside_the_grid_goes_only_once_it_is_known_to_stay_empty() -
         "early": False,
         "settled": True,
     }
+
+
+def test_the_first_results_wait_for_tmdb_to_know_where_the_suggestions_stand() -> None:
+    out = _run("firstDrawWaits")
+    assert out["narrow"] == [True, "results", 1, ["In your library", "Available to download"]]
+    assert out["wide"] == [True, True, "Nothing in your library matches"]
+    assert out["slow"] == [["In your library", "Available to download"], True]
+    assert out["titled"] == [True, 1]
+    assert out["typed"] == [True, ["In your library", "Available to download"]]
+
+
+def test_a_search_the_address_opened_lands_its_first_results_with_nothing_sliding() -> None:
+    assert _run("firstLandsStill") == {"opened": False, "typed": True}
 
 
 def test_a_phrase_that_names_a_category_lists_its_titles_each_once() -> None:
@@ -2056,3 +2070,7 @@ def test_a_picture_with_no_poster_stands_in_with_its_tint_and_kind() -> None:
     assert out["mini"] == [[True, True, True]]
     assert out["cards"] and all(card[:2] == [True, True] for card in out["cards"])
     assert out["because"] == [True, True, True]
+
+
+def test_the_poster_beside_because_you_like_is_asked_for_at_thumbnail_size() -> None:
+    assert _run("becausePicture") == "/api/poster/5?w=100"

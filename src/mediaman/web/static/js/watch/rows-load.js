@@ -103,12 +103,17 @@
     if (!img || !img.hasAttribute('src') || img.hasAttribute('data-broken')) return;
     img.setAttribute('data-far-src', img.getAttribute('src'));
     img.removeAttribute('src');
+    if (!img.hasAttribute('srcset')) return;
+    img.setAttribute('data-far-srcset', img.getAttribute('srcset'));
+    img.removeAttribute('srcset');
   }
 
   function reload(card) {
     card.removeAttribute('data-far');
     var img = card.querySelector('.watch-card__poster img');
     if (!img || !img.hasAttribute('data-far-src')) return;
+    if (img.hasAttribute('data-far-srcset')) img.setAttribute('srcset', img.getAttribute('data-far-srcset'));
+    img.removeAttribute('data-far-srcset');
     img.setAttribute('src', img.getAttribute('data-far-src'));
     img.removeAttribute('data-far-src');
   }

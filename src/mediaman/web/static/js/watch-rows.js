@@ -314,8 +314,10 @@
       var to = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1
         : e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : null;
       if (to === null) {
-        // With nothing further that way, the page scrolls.
-        var next = e.key === 'ArrowDown' ? own[at + 1] : e.key === 'ArrowUp' ? own[at - 1] : null;
+        // The next one drawn that way (a touch screen draws a card's thumb alone); with none, the page scrolls.
+        var step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+        var next = null;
+        for (var j = at + step; step && !next && own[j]; j += step) if (own[j].getClientRects().length) next = own[j];
         if (!next) return;
         focusOn(all[i], next);
       } else if (all[to]) {
@@ -403,7 +405,8 @@
   // Rows put on the page later (the Discover rows) are started by whoever adds them.
   window.MMWatch = window.MMWatch || {};
   /* A row of cards that is not a page row (Tonight's) wears the same has-prev / has-next: *scroller* is its
-     own viewport, and the classes say which ends have more beyond them. */
+     own viewport, and the classes say which ends have more beyond them. It returns what to call when
+     what the viewport holds changes without its scrolling or resizing. */
   function followEdges(scroller) {
     var queued = false;
     function schedule() {
@@ -415,6 +418,7 @@
     if ('ResizeObserver' in window) new ResizeObserver(schedule).observe(scroller);
     else window.addEventListener('resize', schedule);
     refresh(scroller, scroller);
+    return schedule;
   }
 
   window.MMWatch.rows = { init: initRow, followEdges: followEdges };
