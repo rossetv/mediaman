@@ -10,6 +10,8 @@ import pytest
 from fastapi.templating import Jinja2Templates
 from starlette.requests import Request
 
+from tests.unit.web._css import style
+
 _WEB = Path(__file__).resolve().parents[3] / "src" / "mediaman" / "web"
 _TEMPLATES = Jinja2Templates(directory=str(_WEB / "templates"))
 NAV = _WEB / "static/css/_nav.css"
@@ -256,3 +258,11 @@ def test_a_tap_on_the_phone_search_s_backdrop_does_not_reach_the_page() -> None:
     backdrop = _of(".wbar::after", _inside(_css(SEARCH), PHONE))
 
     assert "pointer-events: auto" in backdrop
+
+
+def test_on_a_phone_the_downloads_sheet_is_solid_over_a_plain_dim() -> None:
+    # A see-through tint whose blur is not drawn lets the page's words read through the sheet's.
+    panel = style(".dl-pop__panel", "_nav.css", PHONE)
+    assert panel["background"] == "var(--g-opaque)"
+    assert panel["backdrop-filter"] == panel["-webkit-backdrop-filter"] == "none"
+    assert style(".dl-pop[open]", "_nav.css", PHONE)["background-color"] == "var(--g-dim)"

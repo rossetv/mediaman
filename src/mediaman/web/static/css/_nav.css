@@ -712,6 +712,9 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
     transition: transform var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
   }
   .dl-pop[open] .dl-pop__panel { transform: none; transition: transform var(--dur) var(--ease-out), opacity var(--dur) var(--ease-out); }
+  /* Solid, as the other sheets on a phone are: a tint whose blur is not drawn lets the page's
+     words read through its own. */
+  .dl-pop__panel { background: var(--g-opaque); -webkit-backdrop-filter: none; backdrop-filter: none; }
   .dl-pop__head { padding: 16px 12px 6px 20px; }
   .dl-pop__title { font-size: 20px; }
   .dl-pop__sub { font-size: 13px; }
