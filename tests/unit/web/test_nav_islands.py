@@ -110,11 +110,14 @@ def test_the_bar_draws_no_row_of_its_own_and_lets_a_press_between_its_islands_th
 def test_on_a_phone_the_whole_bar_takes_glass_once_scrolled_and_is_clear_at_the_top() -> None:
     phone = _inside(_css(NAV), PHONE)
     layer = _of(".nav-glass::before", phone)
-    assert "background: var(--g-regular)" in layer and "backdrop-filter: var(--g-filter)" in layer
+    assert "backdrop-filter: var(--g-filter)" in layer
     # Clear at the top, never in the way of a press, and fading in rather than snapping.
     assert "opacity: 0" in layer and "pointer-events: none" in layer
     assert "transition: opacity var(--dur) var(--ease-out)" in layer
     assert "opacity: 1" in _of(".nav-glass.is-scrolled::before", phone)
+    # Where no blur is drawn, the tint alone must keep what scrolls under it from being read.
+    assert "-webkit-backdrop-filter: var(--g-filter)" in layer
+    assert "background: var(--g-solid)" in layer
     # Drawn by a layer of its own: on the bar, a blur would hold what is fixed in it.
     assert "backdrop-filter" not in _of(".nav-glass", phone)
 
