@@ -466,13 +466,14 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .watch-btn--keep.is-kept { background: var(--rgba-success-bg); background-image: var(--g-chip-floor); background-repeat: no-repeat; color: var(--success); }
 .watch-btn--keep.is-kept:hover { background-color: color-mix(in srgb, var(--success) 22%, transparent); }
 .watch-btn--keep .watch-keep__chev { font-size: 10px; }
-/* Titles like this one, found by the AI: its violet, and its sparkle twinkling. */
+/* Titles like this one, found by the AI: its violet, and its sparkle twinkling once as it comes and
+   as it is pointed at; a sparkle that goes on twinkling is the AI thinking. */
 .ttl__like { background-image: linear-gradient(100deg, color-mix(in srgb, var(--purple) 30%, transparent), color-mix(in srgb, var(--pink) 22%, transparent)), var(--g-chip-floor); color: var(--ai-pill-text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--purple) 32%, transparent); }
 .ttl__like:hover { background-color: color-mix(in srgb, var(--purple) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--purple) 55%, transparent), 0 0 18px -4px color-mix(in srgb, var(--purple) 60%, transparent); }
 .ttl__like > .ico { color: color-mix(in srgb, var(--pink) 40%, var(--t1)); }
 @media (prefers-reduced-motion: no-preference) {
   .ttl__like { transition: var(--btn-moves), box-shadow var(--dur) var(--ease-out); }
-  .ttl__like > .ico { --ai-twinkle-lg: ai-twinkle-big 2.4s ease-in-out infinite; --ai-twinkle-sm: ai-twinkle-small 2.4s ease-in-out infinite; }
+  .ttl__like.is-twinkle > .ico { --ai-twinkle-lg: ai-twinkle-big .9s ease-in-out 1; --ai-twinkle-sm: ai-twinkle-small .9s ease-in-out 1; }
 }
 .watch-btn--keep:focus-visible,
 .ttl__actions .btn:focus-visible,
@@ -550,16 +551,16 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl__sec-skel { width: 80px; height: 18px; margin-bottom: 16px; }
 .ttl-skel-lines { display: flex; flex-direction: column; gap: 10px; max-width: 68ch; }
 
-/* The buttons of a title in the library: two columns of one width, Play sharing the first cell
-   with Play on, and an odd one out across the row. A column is never narrower than its widest
-   label. The skeletons' widths are for the row on a phone. */
+/* The buttons of a title: two columns of one width, Play sharing the first cell with Play on, and
+   an odd one out across the row. The skeletons' widths are for the row on a phone. */
 @media (min-width: 700px) {
-  .ttl__actions.has-play-on { display: grid; grid-template-columns: repeat(2, 1fr); max-width: 480px; }
-  .ttl__actions.has-play-on > :is(.btn, .skel):not(.ttl__play-on) { padding-inline: 16px; }
-  .ttl__actions.has-play-on > .skel:not(.ttl__play-on) { width: auto !important; min-width: 0 !important; }
-  .ttl__actions.has-play-on > :first-child { grid-area: 1 / 1; }
-  .ttl__actions.has-play-on > :first-child:has(+ .ttl__play-on:not([hidden])) { margin-right: 54px; }
-  .ttl__actions.has-play-on > .ttl__play-on { grid-area: 1 / 1; justify-self: end; }
+  .ttl__actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 480px; }
+  .ttl__actions > :is(.btn, .skel):not(.ttl__play-on) { min-width: 0; padding-inline: 16px; }
+  .ttl__actions > .skel:not(.ttl__play-on) { width: auto !important; min-width: 0 !important; }
+  .ttl__actions > :first-child { grid-area: 1 / 1; }
+  .ttl__actions > :first-child:has(+ .ttl__play-on:not([hidden])) { margin-right: 54px; }
+  .ttl__actions > .ttl__play-on { grid-area: 1 / 1; justify-self: end; }
+  .ttl__actions:not(.has-play-on) > :last-child:nth-child(odd),
   .ttl__actions.has-play-on > :last-child:nth-child(even):not(:nth-child(2)) { grid-column: 1 / -1; }
 }
 
@@ -688,7 +689,9 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl-facts__btn { min-height: 44px; font-size: 14px; padding-inline: 12px; }
 .ttl-facts__btn:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 .ttl-facts__keep { display: grid; }
-/* Over the facts, as wide as they are, so that none of them shows half covered beside it. A step
+/* Over the facts, as wide as they are, so that none of them shows half covered beside it: two to a
+   row, so that it stays in the panel, and under the buttons where the facts are too short even so.
+   Remove keep, apart, across its row. A step
    lighter than the panel and solid: on the sheet's glass no second layer, and none of the sheet's
    words through it. */
 .ttl-facts__menu {
@@ -697,8 +700,8 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   left: -4px;
   right: -4px;
   z-index: 5;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 2px;
   padding: 6px;
   background: var(--g-tip);
@@ -711,6 +714,8 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   transform-origin: 25% 100%;
   transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
+.ttl-facts__menu > .watch-keep-menu__item:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.ttl-facts__menu.is-below { top: calc(100% + 8px); bottom: auto; transform: translateY(-6px) scale(.98); transform-origin: 25% 0; }
 .ttl-facts__menu.is-open { opacity: 1; transform: none; }
 /* A light step over the menu, pressed too: a quiet or a red word on it still holds over a white page. */
 .ttl-facts__menu .watch-keep-menu__item:is(:hover, :focus-visible, :active) { background: var(--s2); }
@@ -865,6 +870,8 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   -webkit-mask-image: var(--ttl-line-cut);
   mask-image: var(--ttl-line-cut);
 }
+/* The focus ring is drawn whole, as on every row. */
+.ttl-seasons > .watch-row__scroll:focus-visible { -webkit-mask-image: none; mask-image: none; }
 /* The words change as their ground is half way, so that they never stand on their own colour. */
 .ttl .watch-pill { flex: none; scroll-snap-align: start; white-space: nowrap; transition: background-color var(--dur-fast) linear, color 0s calc(var(--dur-fast) / 2), transform var(--dur-fast) var(--ease-out); }
 /* In the sheet's own edge, so that they never stand on a season. */
@@ -942,10 +949,12 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .ttl-rating__full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .ttl-rating__brief::after { content: attr(data-brief); }
   .ttl__body { padding: 8px 20px calc(36px + env(safe-area-inset-bottom, 0px)); gap: 28px; }
-  /* One to a row, each as wide as the sheet: Play shares its row with Play on alone. */
+  /* Play across the sheet, sharing its row with Play on alone; the rest two to a row, an odd one
+     out, or one too wide for half the row, across it. */
   .ttl__actions > .btn,
   .ttl__actions > .dl-state,
-  .ttl__actions > .skel--pill { flex: 1 1 100%; min-width: max-content; padding-inline: 12px; }
+  .ttl__actions > .skel--pill { flex: 1 1 calc(50% - 5px); min-width: max-content; padding-inline: 10px; font-size: 15px; }
+  .ttl__actions > :first-child { flex-basis: 100%; }
   .ttl .watch-ep { --ep-thumb: 116px; --ep-num: 20px; --ep-gap: 12px; --ep-pad: 8px; }
   .ttl .watch-ep__text { gap: 3px 8px; }
   /* Over the title, which has little width beside the picture. */
