@@ -158,13 +158,19 @@
 .play-on--drop { transform-origin: var(--from-x, 50%) 0; }
 .play-on--drop[open] { animation: play-on-drop var(--dur-slow) var(--ease-out); }
 .play-on--drop:popover-open { animation: play-on-lift var(--dur-fast) var(--ease-out) forwards; }
-.play-on--drop::backdrop { background: var(--g-dim); animation: play-on-dim var(--dur) var(--ease-out); }
+/* Under it the remote is blurred and dimmed deep at every width, as under the remote's own menus, so
+   that none of its words reads cut off at its edge. */
+.play-on--drop::backdrop {
+  background: rgb(0 0 0 / .6);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  animation: play-on-dim var(--dur) var(--ease-out);
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .play-on--drop::backdrop { background: rgb(0 0 0 / .8); }
+}
 @keyframes play-on-drop { from { opacity: 0; transform: translateY(-8px) scale(.96); } }
 @keyframes play-on-lift { to { opacity: 0; transform: translateY(-8px) scale(.96); } }
-/* Beside it the remote is softened, so that none of its words reads cut off at its edge. */
-@media (min-width: 700px) {
-  .play-on--drop::backdrop { -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
-}
 @media (max-width: 699.98px) {
   .play-on--drop {
     left: max(8px, env(safe-area-inset-left));

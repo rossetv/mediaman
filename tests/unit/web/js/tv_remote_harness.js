@@ -2944,6 +2944,18 @@ scenarios.originalOff = async () => {
   return { off, sent: p.sent() };
 };
 
+/* An Original that once failed to start on the TV can be asked for again: the next try may play. */
+scenarios.originalAgain = async () => {
+  const p = await page({ tvs: [aTv({ play: aPlay({ quality: 'original', copied: null, original_why: 'start_failed' }) })] });
+  await p.open();
+  await p.press('[data-menu="more"]');
+  const row = p.doc.querySelectorAll('[data-po-list] [aria-checked]')[0];
+  const off = row.getAttribute('aria-disabled');
+  await p.press('[data-po-list] [aria-checked]');
+  await p.pass(400);
+  return { off, sent: p.sent().map((b) => [b.kind, b.quality]), open: !p.$('[data-po]').hidden };
+};
+
 /* More's keys, on a keyboard and under a finger. */
 scenarios.keysShown = async () => {
   const out = {};
@@ -2973,6 +2985,16 @@ scenarios.menuFocus = async () => {
   await p.pass(400);
   out.escape = [p.seen('[data-po]'), p.doc.activeElement.getAttribute('data-menu')];
   return out;
+};
+
+/* A menu with no rows (More on a cast with no quality to choose): the arrows move nothing and break nothing. */
+scenarios.menuNoRows = async () => {
+  const p = await page({ mouse: true, tvs: [], cast: { now: aCast({ quality: undefined }) } });
+  await p.open();
+  await p.press('[data-menu="more"]');
+  const rows = p.doc.querySelectorAll('[data-po-list] [aria-checked]').length;
+  for (const key of ['ArrowDown', 'ArrowUp', 'Home', 'End']) p.key('[data-po]', key);
+  return { rows, open: p.seen('[data-po]'), focus: p.doc.activeElement.hasAttribute('data-po-close') };
 };
 
 /* Play on from the remote's pill: Escape closes it and gives the focus back to the pill. */

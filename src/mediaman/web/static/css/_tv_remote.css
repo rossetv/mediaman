@@ -394,11 +394,21 @@ html.has-tv-rem .play-on__foot .ico { flex: none; width: 16px; height: 16px; mar
 
 /* ── a menu of the remote: a card in the middle of the window over the dimmed remote; below 700px
    a sheet from the bottom edge ── */
-.tv-po-veil { position: fixed; inset: 0; z-index: 6; background: var(--g-dim); animation: tv-fade var(--dur) var(--ease-out); }
+/* Under it the remote is blurred and dimmed deep at every width, so that none of its words reads cut
+   off at the menu's edge; the veil, and so its blur, is there only while a menu is open. */
+.tv-po-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 6;
+  background: rgb(0 0 0 / .6);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  animation: tv-fade var(--dur) var(--ease-out);
+}
 .tv-po-veil.is-leaving { animation: tv-fade-out var(--dur-fast) var(--ease-out) forwards; pointer-events: none; }
-/* Beside the card the remote is softened, so that none of its words reads cut off at the card's edge. */
-@media (min-width: 700px) {
-  .tv-po-veil { -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+/* Where nothing can be blurred, the dim alone is deep enough that no word under it reads. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .tv-po-veil { background: rgb(0 0 0 / .8); }
 }
 .tv-po {
   position: fixed;
@@ -447,10 +457,23 @@ html.has-tv-rem .play-on__foot .ico { flex: none; width: 16px; height: 16px; mar
 }
 .tv-po .player-menu-item--stack .player-menu-main { grid-area: main; font-weight: 500; }
 .tv-po .player-menu-item--stack .player-menu-side { grid-area: side; font-size: 13px; line-height: 1.35; color: var(--t2); white-space: normal; overflow-wrap: anywhere; }
-.tv-po .player-menu-item--stack .player-menu-tick { grid-area: tick; width: 14px; height: 14px; }
-.tv-po .player-menu-item--stack[aria-checked="true"] { background: var(--rgba-accent-bg); }
-.tv-po .player-menu-item--stack[aria-checked="true"]:hover { background: var(--rgba-accent-bg-hover); }
-.tv-po .player-menu-item--stack[aria-checked="true"] .player-menu-main { color: var(--accent-text); }
+.tv-po .player-menu-item--stack .player-menu-tick { grid-area: tick; }
+/* A chapter on one line: its name with the tick right after it, its time at the far end. */
+.tv-po .player-menu-item--split {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) 16px minmax(0, 1fr) auto;
+  column-gap: 6px;
+  min-height: 52px;
+  font-size: 15px;
+}
+.tv-po .player-menu-item--split > * { grid-row: 1; }
+.tv-po .player-menu-item--split .player-menu-main { grid-column: 1; }
+.tv-po .player-menu-item--split .player-menu-tick { grid-column: 2; }
+.tv-po .player-menu-item--split .player-menu-side { grid-column: 4; }
+.tv-po .player-menu-tick { width: 14px; height: 14px; }
+.tv-po .player-menu-item[aria-checked="true"] { background: var(--rgba-accent-bg); }
+.tv-po .player-menu-item[aria-checked="true"]:hover { background: var(--rgba-accent-bg-hover); }
+.tv-po .player-menu-item[aria-checked="true"] .player-menu-main { color: var(--accent-text); }
 .tv-po .player-menu-item + .player-menu-item { margin-top: 2px; }
 /* A choice that cannot be made: its name greys, what it says stays to be read. */
 .tv-po .player-menu-item[aria-disabled="true"] { pointer-events: none; }
@@ -479,7 +502,7 @@ html.has-tv-rem .play-on__foot .ico { flex: none; width: 16px; height: 16px; mar
   }
   .tv-po.is-leaving { animation: tv-po-down var(--dur) var(--ease-out) forwards; }
   .tv-po::before { content: ""; display: block; width: 36px; height: 5px; margin: 2px auto 4px; border-radius: 3px; background: var(--hair-strong); }
-  .tv-po .player-menu-item--stack { min-height: 56px; }
+  .tv-po :is(.player-menu-item--stack, .player-menu-item--split) { min-height: 56px; }
 }
 @keyframes tv-po-up { from { transform: translateY(100%); } }
 @keyframes tv-po-down { to { transform: translateY(100%); } }

@@ -85,6 +85,7 @@
     image_subtitles: 'Not with these subtitles: turn them off',
     subtitle_unreadable: 'Not with these subtitles: turn them off',
     plex_converts: 'Plex converts this file',
+    start_failed: 'Didn’t play on this TV · try again',
   };
   var ROW_NOT_PLAYED = 'Didn’t play on this TV';
   /* Why the server did not start the original, where something fell back: not a setting the person holds. */
@@ -1728,8 +1729,10 @@
       var plays = asked === 'original' && noOriginal ? 'auto' : asked;
       var rows = cast && !what.quality ? [] : QUALITIES.filter(function (q) { return !cast || q[0] !== 'original'; }).map(function (q) {
         var on = plays === q[0];
-        var off = q[0] === 'original' && noOriginal;
-        var side = off ? ROW_WHY[what.original_why] || ROW_NOT_PLAYED : q[2];
+        var why = q[0] === 'original' && noOriginal;
+        // A start that failed once may well play the next time; any other reason would only convert again.
+        var off = why && what.original_why !== 'start_failed';
+        var side = why ? ROW_WHY[what.original_why] || ROW_NOT_PLAYED : q[2];
         return [q[1], side, on, function () { if (!on && steers) start({ kind: 'quality', quality: q[0] }); }, off];
       });
       return { title: 'More', group: rows.length ? 'Quality on ' + name() : '', rows: rows, stack: true, dead: !steers,
@@ -2212,7 +2215,7 @@
       var rows = MM.dom.qa('[role="menuitemradio"]', els.poList);
       var i = rows.indexOf(document.activeElement);
       var to = { ArrowDown: (i + 1) % rows.length, ArrowUp: (i - 1 + rows.length) % rows.length, Home: 0, End: rows.length - 1 }[e.key];
-      if (to !== undefined) {
+      if (to !== undefined && rows.length) {
         e.preventDefault();
         e.stopPropagation();
         rows[to].focus();

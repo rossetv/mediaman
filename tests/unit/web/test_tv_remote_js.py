@@ -1279,7 +1279,7 @@ def test_original_heads_a_tvs_qualities_as_the_default_and_a_cast_has_none() -> 
     assert [text for text, ticked in out["tooBig"] if ticked] == [
         "AutomaticConverted, smoother on weak Wi-Fi"
     ]
-    assert out["fellBack"][0] == ["OriginalDidn’t play on this TV", False]
+    assert out["fellBack"][0] == ["OriginalDidn’t play on this TV · try again", False]
     assert [text for text, ticked in out["fellBack"] if ticked] == [
         "AutomaticConverted, smoother on weak Wi-Fi"
     ]
@@ -1426,8 +1426,16 @@ def test_an_original_the_tv_did_not_get_cannot_be_asked_for_again_from_more() ->
     assert _run("originalOff") == {"off": "true", "sent": []}
 
 
+def test_an_original_that_once_failed_to_start_can_be_tried_again_from_more() -> None:
+    assert _run("originalAgain") == {"off": None, "sent": [["quality", "original"]], "open": False}
+
+
 def test_more_lists_the_keys_only_where_there_is_a_keyboard() -> None:
     assert _run("keysShown") == {"mouse": True, "touch": False}
+
+
+def test_the_arrows_in_a_menu_with_no_rows_leave_the_focus_on_its_close_button() -> None:
+    assert _run("menuNoRows") == {"rows": 0, "open": True, "focus": True}
 
 
 def test_tab_goes_round_mores_buttons_and_escape_gives_the_focus_back_to_more() -> None:
