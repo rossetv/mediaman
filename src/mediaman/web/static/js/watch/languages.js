@@ -832,6 +832,8 @@
           ctx.settle(search);
         });
         v.appendChild(segEl);
+        // It swells round the choice under the pointer or the keyboard's (core/swell.js).
+        if (window.MM.swell) window.MM.swell.attach(segEl, { items: function () { return segEl.querySelectorAll('.lp-seg-btn'); } });
       }
       var haveSlot = el('div', 'lp-have-slot');
       v.appendChild(haveSlot);
