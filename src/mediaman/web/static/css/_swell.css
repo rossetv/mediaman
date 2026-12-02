@@ -1,7 +1,7 @@
 /* An island's liquid swell (core/swell.js): a layer moved under the island's contents, with --m of
    room round it (the swell's reach), the island --iw by --ih inside and the swell at --px, --py,
    --pw by --ph. While it swells (is-swelled) the island draws nothing of its own and the layer
-   draws it all, so the swell is the island's own glass: its shadow (--swell-shadow, round the
+   draws it all, so the swell is the island's own glass: its shadow (set on the shade, round the
    swell), its blur (--swell-blur) over both, and their one outline in its fill, rim and lit top
    (--swell-fill, --swell-edge, --swell-lit). Gone, it takes no room. */
 .swell { position: absolute; left: 0; top: 0; pointer-events: none; visibility: hidden; }
@@ -15,11 +15,13 @@
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
   border-color: transparent !important;
-  box-shadow: none !important;
 }
+/* Repeated classes outrank the islands' own shadow rules without !important. */
+.swell-skin.is-swelled.is-swelled.is-swelled.is-swelled::before,
+.is-swelled.is-swelled.is-swelled.is-swelled.is-swelled:not(.swell-skin) { box-shadow: none; }
 .swell-skin.swell-calm::before,
 .swell-calm:not(.swell-skin) { transition: none !important; }
-.swell__shade { position: absolute; left: var(--m); top: var(--m); width: var(--iw); height: var(--ih); border-radius: var(--swell-r); box-shadow: var(--swell-shadow); }
+.swell__shade { position: absolute; left: var(--m); top: var(--m); width: var(--iw); height: var(--ih); border-radius: var(--swell-r); }
 .swell__shape { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .swell__fill { flood-color: var(--swell-fill); }
 .swell__edge { flood-color: var(--swell-edge); }

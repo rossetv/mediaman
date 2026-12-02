@@ -224,9 +224,9 @@
       box.style.setProperty('--swell-edge', edged ? look.borderLeftColor : 'transparent');
       box.style.setProperty('--swell-lit', edged ? look.borderTopColor : 'transparent');
       box.style.setProperty('--swell-blur', blur);
-      box.style.setProperty('--swell-shadow', look.boxShadow || 'none');
+      parts.shade.style.boxShadow = look.boxShadow || 'none';
       box.style.setProperty('--swell-r', px(Math.min(parseFloat(look.borderTopLeftRadius) || 0, 999)));
-      parts.glass.style.display = glassy ? '' : 'none';
+      parts.glass.hidden = !glassy;
     }
 
     function tick(now) {
