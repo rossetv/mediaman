@@ -23,6 +23,7 @@ repeating the string literals so a future rename touches one place.
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
@@ -409,7 +410,8 @@ def _index_and_queue(
 ) -> tuple[dict[int, RadarrMovie] | dict[int, SonarrSeries], list[ArrQueueItem]]:
     """The library index and the queue, read together. The queue read ends before this returns,
     even when the library read fails: left running it would read on after its caller has gone."""
-    queue_read = _QUEUE_READS.submit(client.get_queue)
+    # Each read keeps the time its caller has for Radarr and Sonarr (see ``answer_within``).
+    queue_read = _QUEUE_READS.submit(contextvars.copy_context().run, client.get_queue)
     try:
         index = _build_arr_index(client, items_getter=items_getter, cache_name=cache_name)
     except BaseException:
@@ -498,7 +500,9 @@ def _start_cache[Cache](
         return build_cache(None)
 
     try:
-        read = _READS.submit(build_cache, build_client(conn, secret_key))
+        read = _READS.submit(
+            contextvars.copy_context().run, build_cache, build_client(conn, secret_key)
+        )
     except errors:
         return failed
     started.append(read)

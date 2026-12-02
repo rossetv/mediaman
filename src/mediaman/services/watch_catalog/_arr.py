@@ -10,6 +10,7 @@ built behind the pages, which are given what is held.
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import sqlite3
 import threading
@@ -20,6 +21,7 @@ from dataclasses import dataclass, field, replace
 from typing import cast
 
 from mediaman.services.arr import build as arr_build
+from mediaman.services.arr import time_left
 from mediaman.services.arr._types import ArrQueueItem, SonarrSeries
 from mediaman.services.arr.base import ArrClient
 from mediaman.services.arr.seasons import (
@@ -258,7 +260,8 @@ def arr_view(
         except BaseException as exc:
             _failed(future, generation, exc)
     try:
-        return future.result(wait_s)
+        # A page's own time for Radarr and Sonarr also bounds waiting on a build begun elsewhere.
+        return future.result(time_left() if wait_s is None else wait_s)
     except TimeoutError:
         return late
 
@@ -286,7 +289,8 @@ def _build(
             sonarr = _sonarr(sonarr_client)
         else:
             with ThreadPoolExecutor(max_workers=1, thread_name_prefix="watch-sonarr") as pool:
-                sonarr_read = pool.submit(_sonarr, sonarr_client)
+                # A page's time for Radarr and Sonarr holds for both.
+                sonarr_read = pool.submit(contextvars.copy_context().run, _sonarr, sonarr_client)
                 radarr, radarr_answered = _radarr(radarr_client)
                 sonarr = sonarr_read.result()
     except BaseException as exc:

@@ -18,7 +18,7 @@ from mediaman.scanner.repository.scheduled_actions import (
     fetch_pending_unmonitors,
     was_requested_since,
 )
-from mediaman.services.arr import _sonarr_methods
+from mediaman.services.arr import _sonarr_methods, _transport
 from mediaman.services.arr.base import ArrClient
 from mediaman.services.arr.spec import SONARR_SPEC
 from mediaman.services.infra import SafeHTTPError
@@ -712,7 +712,8 @@ def test_a_season_sonarr_gives_in_a_shape_that_cannot_be_read_fails_and_the_othe
 
 def test_a_slow_sonarr_ends_the_request_in_time(conn, fake_http, fake_response, monkeypatch):
     clock = count(0.0, 2.0)
-    monkeypatch.setattr(_sonarr_methods, "monotonic", lambda: next(clock))
+    for module in (_sonarr_methods, _transport):
+        monkeypatch.setattr(module, "monotonic", lambda: next(clock))
     create_user(conn, "boss", "password123", enforce_policy=False)
     series = {
         "id": 9,

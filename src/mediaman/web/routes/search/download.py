@@ -17,7 +17,7 @@ from mediaman.core.audit import log_audit
 from mediaman.core.time import now_utc
 from mediaman.db import get_db
 from mediaman.services import watch_catalog
-from mediaman.services.arr import ArrError
+from mediaman.services.arr import ArrConfigError, ArrError, answer_within
 from mediaman.services.arr.add_outcome import movie_add_landed, series_add_landed
 from mediaman.services.arr.base import ArrClient, SeasonsNotListed
 from mediaman.services.arr.build import build_radarr_from_db, build_sonarr_from_db
@@ -63,6 +63,10 @@ _DOWNLOAD_IP_LIMITER = RateLimiter(max_attempts=30, window_seconds=60)
 # duplicates. The season set is included in the dedup key so a TV submission for
 # seasons {1,2} does not block a follow-up submission for season {3} on the same series.
 _DOWNLOAD_DEDUP_WINDOW_SECONDS = 10.0
+#: How long an ask waits for Radarr or Sonarr in all; adding seasons to a show keeps its own.
+ASK_SECONDS = 15.0
+#: Refusals of the request itself that may still pass when it is sent again.
+_PASSING_REFUSALS = frozenset({408, 425, 429})
 _download_dedup: dict[tuple[str, int, str, str], float] = {}
 _download_dedup_lock = threading.Lock()
 
@@ -200,7 +204,7 @@ def _arr_says(exc: Exception) -> str | None:
         said = (
             first.get("errorMessage") or first.get("message") if isinstance(first, dict) else None
         )
-    elif isinstance(exc, ArrError):
+    elif isinstance(exc, ArrConfigError):
         said = str(exc)
     else:
         return None
@@ -210,15 +214,35 @@ def _arr_says(exc: Exception) -> str | None:
     return said if len(said) <= _SAID_MAX else said[: _SAID_MAX - 1].rstrip() + "…"
 
 
+def _unanswered(exc: Exception) -> bool:
+    """Whether *exc* is no answer at all: the service could not be reached, or was too slow."""
+    if isinstance(exc.__cause__, SafeHTTPError):
+        exc = exc.__cause__
+    return isinstance(exc, _requests.RequestException) or (
+        isinstance(exc, SafeHTTPError) and exc.status_code == 0
+    )
+
+
+def _not_answering(service: str, status: int = 502) -> JSONResponse:
+    return respond_failure(f"{service} isn't answering right now.", status=status)
+
+
 def _refused(conn: sqlite3.Connection, actor: str, service: str, exc: Exception) -> JSONResponse:
     """*service* would not take the title. An admin is told what it said; a refusal of the
-    request itself (a 4xx) would come again, so it is not one to try again."""
+    request itself (a 4xx) or of how the service is set up would come again, so it is not one
+    to try again."""
+    if _unanswered(exc):
+        return _not_answering(service)
     # An error of our own over the Arr's answer: the answer is what it said.
     if isinstance(exc.__cause__, SafeHTTPError):
         exc = exc.__cause__
     said = _arr_says(exc) if get_user_role(conn, actor) == "admin" else None
     message = f"{service} didn't take it" + (f": {said}" if said else ".")
-    again = not (isinstance(exc, SafeHTTPError) and 400 <= exc.status_code < 500)
+    again = not isinstance(exc, ArrConfigError) and not (
+        isinstance(exc, SafeHTTPError)
+        and 400 <= exc.status_code < 500
+        and exc.status_code not in _PASSING_REFUSALS
+    )
     return respond_failure(message, status=502, **({} if again else {"retry": False}))
 
 
@@ -233,7 +257,8 @@ def _submit_movie(
     if not radarr:
         return respond_failure("Downloads aren't set up for movies", status=503)
     try:
-        outcome = add_or_remonitor_movie(radarr, body.tmdb_id, body.title)
+        with answer_within(ASK_SECONDS):
+            outcome = add_or_remonitor_movie(radarr, body.tmdb_id, body.title)
         if outcome == "already_tracked":
             return respond_failure(f"'{body.title}' has already been added", status=409)
         if outcome == "bad_entry":
@@ -280,9 +305,11 @@ def _resolve_tvdb_id(
 ) -> tuple[int | None, JSONResponse | None]:
     try:
         lookup = sonarr.lookup_series_by_tmdb(body.tmdb_id)
-    except (SafeHTTPError, _requests.RequestException, ArrError):
+    except (SafeHTTPError, _requests.RequestException, ArrError) as exc:
         logger.exception("Sonarr lookup failed")
-        return None, respond_failure("The download service didn't answer.", status=502)
+        if _unanswered(exc):
+            return None, _not_answering("Sonarr")
+        return None, respond_failure("Sonarr couldn't look this show up.", status=502)
     if not lookup:
         return None, respond_failure("The download service doesn't know this show", status=404)
     tvdb_id_raw = lookup.get("tvdbId")
@@ -301,12 +328,14 @@ def _submit_tv(
     sonarr = build_sonarr_from_db(conn, secret_key)
     if not sonarr:
         return respond_failure("Downloads aren't set up for shows", status=503)
-    tvdb_id, err = _resolve_tvdb_id(sonarr, body)
+    with answer_within(ASK_SECONDS):
+        tvdb_id, err = _resolve_tvdb_id(sonarr, body)
     if err is not None:
         return err
     assert tvdb_id is not None
     try:
-        already_tracked = is_series_already_tracked(sonarr, tvdb_id)
+        with answer_within(ASK_SECONDS):
+            already_tracked = is_series_already_tracked(sonarr, tvdb_id)
     except (SafeHTTPError, _requests.RequestException, ArrError):
         # Cannot verify duplicate status — returning 503 is safer than
         # proceeding blindly and potentially creating a duplicate in Sonarr.
@@ -314,7 +343,7 @@ def _submit_tv(
             "Sonarr get_series failed during duplicate check — refusing to proceed",
             exc_info=True,
         )
-        return respond_failure("The download service didn't answer.", status=503)
+        return _not_answering("Sonarr", status=503)
     if already_tracked and not body.search_seasons:
         return respond_failure(
             f"'{body.title}' has already been added",
@@ -339,10 +368,11 @@ def _submit_tv(
     if seasons is not None and not seasons:
         return no_season()
     try:
-        if seasons is None:
-            sonarr.add_series(tvdb_id, body.title)
-        else:
-            sonarr.add_series_with_seasons(tvdb_id, body.title, seasons)
+        with answer_within(ASK_SECONDS):
+            if seasons is None:
+                sonarr.add_series(tvdb_id, body.title)
+            else:
+                sonarr.add_series_with_seasons(tvdb_id, body.title, seasons)
     except SeasonsNotListed as exc:
         return seasons_not_listed(exc, seasons or [])
     except (SafeHTTPError, _requests.RequestException, ValueError, ArrError) as exc:

@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 
 from mediaman.crypto import generate_poll_token, validate_poll_token
 from mediaman.db import get_db
-from mediaman.services.arr import ArrError
+from mediaman.services.arr import ArrError, answer_within
 from mediaman.services.arr.build import (
     build_nzbget_from_db,
     build_radarr_from_db,
@@ -295,6 +295,7 @@ def _cached_status(
 
 
 @router.get("/api/download/status")
+@answer_within()
 def download_status(
     request: Request,
     service: Literal["radarr", "sonarr"],

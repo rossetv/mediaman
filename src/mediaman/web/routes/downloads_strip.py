@@ -15,6 +15,7 @@ from mediaman.core.time import now_utc, parse_iso_utc
 from mediaman.core.title_path import title_path
 from mediaman.db import get_db
 from mediaman.services import watch_catalog as catalog
+from mediaman.services.arr import answer_within
 from mediaman.services.arr.fetcher._base import is_film_id
 from mediaman.services.arr.finding_copy import fixing_words
 from mediaman.services.arr.import_retry import stopped_words
@@ -177,7 +178,8 @@ def _with_titles(
     if not items:
         return []
     index = library_of(conn, secret_key)
-    arr = catalog.arr_view(conn, secret_key)
+    with answer_within():
+        arr = catalog.arr_view(conn, secret_key)
     titled = [
         _with_title(item, index, arr, shown=n < strip.MAX_ITEMS) for n, item in enumerate(items)
     ]

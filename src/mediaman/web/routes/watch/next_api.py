@@ -29,6 +29,7 @@ from mediaman.core.time import now_utc, parse_iso_strict_utc
 from mediaman.crypto import generate_watch_next_cursor, validate_watch_next_cursor
 from mediaman.db import get_db
 from mediaman.services import watch_catalog as catalog
+from mediaman.services.arr import answer_within
 from mediaman.services.infra import disk_cache, get_bool_setting
 from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.services.openai.recommendations.plays import PlayedTitle, person_plays
@@ -97,6 +98,7 @@ class _Known:
 
 
 @router.get("/api/watch/next")
+@answer_within()
 def api_watch_next(
     request: Request,
     type: str = "all",
