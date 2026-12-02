@@ -3367,7 +3367,11 @@
         askAgain(c).then(function () { redrawActions(ref); }).catch(function () {});
         return;
       }
-      k.error = "Couldn’t add " + title + ': ' + (err && err.status === 0 ? 'No answer came.' : MM.api.messageOf(err, 'Something went wrong.'));
+      // A viewer is not told which service failed, only that it can be tried again.
+      var why = err && err.status === 0 ? 'No answer came.'
+        : !isAdmin && err && err.status >= 500 ? 'Try again later.'
+        : MM.api.messageOf(err, 'Something went wrong.');
+      k.error = 'Couldn’t add ' + title + '. ' + why;
       // The Arr refused the request itself: the same press would be refused again.
       k.errorFinal = refusedOutright(err);
       redrawActions(ref);
