@@ -643,9 +643,8 @@ def test_a_press_refused_as_not_yours_while_a_restart_is_held_does_not_say_resta
     assert out["card"] != "mediaman restarted"
 
 
-@pytest.mark.parametrize("why", ["not_playing", "stale"])
-def test_stop_pressed_while_a_restart_is_held_stops_the_tv_once_it_picks_itself_up(why) -> None:
-    out = _run("restartStopped", "same", why)
+def test_stop_pressed_while_a_restart_is_held_stops_the_tv_once_it_picks_itself_up() -> None:
+    out = _run("restartStopped", "same")
     assert out["held"]["bar"] is False and out["held"]["card"] is None
     # No Undo: the restart forgot the play, so the server could not give it back.
     assert out["held"]["undos"] == 0
@@ -666,6 +665,20 @@ def test_a_stop_held_through_a_restart_stops_polling_and_leaves_a_later_start_al
     assert out["reads"] == 0
     assert out["sent"] == [{"kind": "stop", "play_id": "p1"}]
     assert out["plays"] == "f1"
+
+
+def test_a_title_started_again_soon_after_the_hold_of_a_stop_is_left_to_play() -> None:
+    out = _run("restartStoppedNeverPickedUp", "soon")
+    assert out["sent"] == [{"kind": "stop", "play_id": "p1"}]
+    assert out["plays"] == "f1"
+
+
+def test_a_stop_refused_as_stale_during_a_restart_shows_what_plays_and_says_no_stop() -> None:
+    out = _run("restartStopStale")
+    assert out["sent"] == [{"kind": "stop", "play_id": "p1"}]
+    assert not any("Stopped" in t for t in map(str, out["toasts"]))
+    assert out["open"] is True
+    assert out["title"] == "Other Shore"
 
 
 def test_continue_watching_after_a_restart_follows_a_tv_that_picked_itself_up() -> None:

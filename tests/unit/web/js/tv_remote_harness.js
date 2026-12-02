@@ -2154,7 +2154,7 @@ const scenarios = {
   },
   /* Stop pressed while a restart is held, and the TV never picks the play up: how often the server
      is asked a while later, and whether the same title, started anew minutes after, is left to play. */
-  async restartStoppedNeverPickedUp() {
+  async restartStoppedNeverPickedUp(soon) {
     const p = await page({ tvs: [aTv({ boot: 'a' })] });
     await p.open();
     await p.pass(1000);
@@ -2162,15 +2162,29 @@ const scenarios = {
     await p.pass(1100);
     p.api.refuseNext = ['not_playing'];
     await p.press('[data-stop]', { detail: 1 });
-    await p.pass(90000);
+    await p.pass(soon ? 20000 : 90000);
     const n = p.reads().length;
-    await p.pass(60000);
+    if (!soon) await p.pass(60000);
     const reads = p.reads().length - n;
     p.api.tvs[0].play = aPlay({ play_id: 'f1' });
     p.win.MM.tvRemote.open(p.api.tvs[0]);
     await settle();
     await p.pass(3000);
     return { reads, sent: p.sent(), plays: p.api.tvs[0].play && p.api.tvs[0].play.play_id };
+  },
+  /* Stop pressed while a restart is held, refused as stale: another title has begun on the TV
+     meanwhile, and the remote shows it. */
+  async restartStopStale() {
+    const p = await page({ tvs: [aTv({ boot: 'a' })] });
+    await p.open();
+    await p.pass(1000);
+    Object.assign(p.api.tvs[0], { play: null, boot: 'b' });
+    await p.pass(1100);
+    p.api.refuseNext = ['stale'];
+    p.api.tvs[0].play = aPlay({ play_id: 'o1', rating_key: '9005', title: 'Other Shore' });
+    await p.press('[data-stop]', { detail: 1 });
+    await p.pass(1500);
+    return { sent: p.sent(), toasts: p.toasts, open: p.isOpen(), title: p.$('[data-title]').textContent };
   },
   /* A press refused as not_found while a restart is held: the TV is no longer the person's. */
   async restartNotYours() {
