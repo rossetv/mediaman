@@ -34,6 +34,7 @@ _poster_cache_lock = threading.Lock()
 
 def _remember(title: str, url: str) -> None:
     with _poster_cache_lock:
+        _poster_cache.pop(title, None)
         if len(_poster_cache) >= _POSTER_CACHE_MAX:
             _poster_cache.pop(next(iter(_poster_cache)), None)
         _poster_cache[title] = (time.monotonic() + _POSTER_CACHE_SECONDS, url)
