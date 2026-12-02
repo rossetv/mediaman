@@ -68,6 +68,8 @@ _DOWNLOAD_DEDUP_WINDOW_SECONDS = 10.0
 #: adding seasons to a show it tracks keeps its own.
 ASK_SECONDS = 15.0
 #: Refusals of the request itself that may still pass when it is sent again.
+#: How long reading back whether an add that got no answer landed may take, past the ask's time.
+_READ_BACK_SECONDS = (2.0, 4.0)
 _PASSING_REFUSALS = frozenset({408, 425, 429})
 _download_dedup: dict[tuple[str, int, str, str], float] = {}
 _download_dedup_lock = threading.Lock()
@@ -216,6 +218,12 @@ def _arr_says(exc: Exception) -> str | None:
     return said if len(said) <= _SAID_MAX else said[: _SAID_MAX - 1].rstrip() + "…"
 
 
+def _read_back_time(due: float) -> AbstractContextManager[None]:
+    """What is left of an ask's time due by *due*, kept between the bounds of a read back."""
+    least, most = _READ_BACK_SECONDS
+    return answer_within(min(max(due - time.monotonic(), least), most))
+
+
 def _unanswered(exc: Exception) -> bool:
     """Whether *exc* is no answer at all: the service could not be reached, or was too slow."""
     if isinstance(exc.__cause__, SafeHTTPError):
@@ -258,6 +266,7 @@ def _submit_movie(
     radarr = build_radarr_from_db(conn, secret_key)
     if not radarr:
         return respond_failure("Downloads aren't set up for movies", status=503)
+    due = time.monotonic() + ASK_SECONDS
     try:
         with answer_within(ASK_SECONDS):
             outcome = add_or_remonitor_movie(radarr, body.tmdb_id, body.title)
@@ -273,7 +282,9 @@ def _submit_movie(
         # covers add_movie's own ``tmdb_id <= 0`` guard, ArrError covers
         # configuration failures (e.g. no root folder configured). A bare
         # ``except Exception`` would silently swallow programming bugs.
-        if not (isinstance(exc, SafeHTTPError) and movie_add_landed(exc, radarr, body.tmdb_id)):
+        with _read_back_time(due):
+            landed = isinstance(exc, SafeHTTPError) and movie_add_landed(exc, radarr, body.tmdb_id)
+        if not landed:
             logger.exception("Failed to add movie")
             return _refused(conn, actor, "Radarr", exc)
     with conn:
@@ -384,7 +395,9 @@ def _submit_tv(
     except SeasonsNotListed as exc:
         return seasons_not_listed(exc, seasons or [])
     except (SafeHTTPError, _requests.RequestException, ValueError, ArrError) as exc:
-        if not (isinstance(exc, SafeHTTPError) and series_add_landed(exc, sonarr, tvdb_id)):
+        with _read_back_time(due):
+            landed = isinstance(exc, SafeHTTPError) and series_add_landed(exc, sonarr, tvdb_id)
+        if not landed:
             logger.exception("Failed to add series")
             return _refused(conn, actor, "Sonarr", exc)
     with conn:
