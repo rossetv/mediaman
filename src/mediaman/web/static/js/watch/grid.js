@@ -811,7 +811,8 @@
   function drawBar() {
     var filter = now.opts.filter;
     var box = dom.bar.querySelector('.watch-all__filters');
-    if (!filter) { dom.bar.replaceChildren(); return; }
+    // With no title at all there is nothing to filter, and the empty state says so.
+    if (!filter || (filter.counts && !filter.counts[''])) { dom.bar.replaceChildren(); return; }
     if (!box) {
       box = dom.bar.appendChild(el('div', 'watch-all__filters'));
       box.setAttribute('role', 'group');

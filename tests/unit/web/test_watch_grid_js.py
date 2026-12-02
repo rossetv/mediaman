@@ -265,6 +265,10 @@ def test_an_empty_category_has_no_sort_and_no_count() -> None:
     assert out["text"].startswith("Nothing in Movies yet")
 
 
+def test_a_library_with_no_titles_draws_no_filters_over_its_empty_state() -> None:
+    assert _run("emptyLibraryHasNoFilters") == {"filters": 0, "fact": False, "empty": True}
+
+
 def test_closing_to_a_row_that_has_gone_still_lands() -> None:
     assert _run("rowThatIsGone") == {**ROWS, "left": 0, "focusInPage": True}
 
