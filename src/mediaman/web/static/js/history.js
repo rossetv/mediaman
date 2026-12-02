@@ -644,6 +644,11 @@
         opened = null;
         go('replace');
       }
+      /* A page past the end is shown as the last; the address says so too. */
+      if (page.page && !opened && String(page.page) !== (pageAt || '1')) {
+        pageAt = page.page > 1 ? String(page.page) : '';
+        go('replace');
+      }
       linkNewest(page.page);
       placeSum();
       if (!none || filtered()) askKinds();
