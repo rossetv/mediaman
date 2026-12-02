@@ -61,9 +61,10 @@ def test_with_nobody_known_whos_watching_says_the_server_is_not_answering_then_d
     assert out["picks"] == ["amy", "bob"]
 
 
-
 @pytest.mark.parametrize("which", ["same", "other"])
-def test_a_switchs_answer_that_comes_after_a_later_press_never_turns_a_switch_back(which: str) -> None:
+def test_a_switchs_answer_that_comes_after_a_later_press_never_turns_a_switch_back(
+    which: str,
+) -> None:
     out = _run("settingsCrossed", which)
     assert out["shown"] == out["server"]
     assert "wasn’t saved" not in out["toast"]

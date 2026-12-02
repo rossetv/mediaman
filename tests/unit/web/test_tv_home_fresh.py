@@ -174,4 +174,3 @@ def test_the_hero_never_shows_one_cards_picture_under_anothers_words(order: str)
     assert not any("/art/f2" in look for look in out["looks"][1:])
     assert out["looks"][-1] == "Title f3 /art/f3"
     assert out["layers"] == 1 and out["errors"] == []
-

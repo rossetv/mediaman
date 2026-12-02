@@ -135,7 +135,9 @@ def test_home_after_a_film_shows_at_once_and_no_row_moves_as_a_row_comes_above(h
     # Home's own transitions, of its drift against burn-in, are as they were.
     assert out["transition"] == ""
     # Up from there brings the row that came above.
-    assert out["upShows"] == ["Continue watching", "Films"] and out["upFocused"].startswith("movie-")
+    assert out["upShows"] == ["Continue watching", "Films"] and out["upFocused"].startswith(
+        "movie-"
+    )
     assert out["errors"] == []
 
 
