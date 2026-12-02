@@ -35,9 +35,10 @@
  *                 TVs; its sub is shown while something plays elsewhere. "Here" is then this device, so
  *                 what plays is "Playing now"
  *   foot          optional: a line said below the rows, in place of pairing a TV
- *   drop          optional: true drops the sheet down from under its button, at least as wide as
- *                 it; below 700 px across the screen. Otherwise it opens by its button, and below
- *                 700 px from the bottom edge
+ *   into, grow    optional: the sheet is put in `into`, opened without taking the page, and
+ *                 grow(sheet) places it and shows it come; it gives back a function that is called
+ *                 with what removes the sheet, as it closes, and shows it go. Otherwise it opens by
+ *                 its button, and below 700 px from the bottom edge
  *
  * The TVs are those of GET /api/tvs. Where mediaman has no such route there are none.
  *
@@ -60,7 +61,6 @@
   var FRESH_EVERY_MS = 800;
   var LEAVE_MS = 300;
   var NAME_MAX = 30;          // a longer one does not stand in a sentence
-  var DROP_MIN_W = 320;       // a sheet dropped from a narrower button is no narrower
   var DAY_MS = 24 * 60 * 60 * 1000;
   var NAMES = ['Living room', 'Bedroom TV', 'Kitchen TV', 'Playroom'];
   var PAIR_WHY = 'Only pair a TV you can see.';
@@ -985,11 +985,10 @@
   /* By its button; below 700 px the stylesheet makes it a sheet at the bottom. */
   function place() {
     /* Its button may be gone meanwhile, with the card it was on or for the remote's: it stays. */
-    if (!sheet || !sheet.btn.isConnected || !sheet.btn.getClientRects().length) return;
+    if (!sheet || sheet.host.grow || !sheet.btn.isConnected || !sheet.btn.getClientRects().length) return;
     var s = sheet.node.style;
     s.left = s.top = s.bottom = s.maxHeight = s.width = '';
     sheet.node.classList.remove('is-full');
-    if (sheet.host.drop) { dropFrom(sheet.btn.getBoundingClientRect(), s); return; }
     if (global.innerWidth < 700) return;
     var w = sheet.node.offsetWidth;
     var r = sheet.btn.getBoundingClientRect();
@@ -1010,30 +1009,11 @@
     }
   }
 
-  /* Under its button, and grown from it; across the screen below 700 px, where the stylesheet
-     sets its sides. */
-  function dropFrom(r, s) {
-    var node = sheet.node;
-    var top = r.bottom + 8;
-    if (global.innerWidth >= 700) {
-      var w = Math.min(global.innerWidth - 24, Math.max(r.right - r.left, DROP_MIN_W));
-      var left = Math.max(12, Math.min(global.innerWidth - w - 12, r.left + (r.right - r.left - w) / 2));
-      s.width = w + 'px';
-      s.left = left + 'px';
-      node.style.setProperty('--from-x', (r.left + r.right) / 2 - left + 'px');
-    }
-    var room = global.innerHeight - top - 12;
-    if (node.scrollHeight > room) { node.classList.add('is-full'); return; }
-    s.top = top + 'px';
-    s.bottom = 'auto';
-    s.maxHeight = Math.min(620, room) + 'px';
-  }
-
   var poll = null;
 
   function open(btn, host) {
     if (sheet) return;
-    var node = el('dialog', host.drop ? 'play-on play-on--drop' : 'play-on');
+    var node = el('dialog', 'play-on');
     node.setAttribute('aria-labelledby', 'play-on-title');
     node.tabIndex = -1;
     ways.forEach(function (w) {
@@ -1042,9 +1022,13 @@
     sheet = { node: node, btn: btn, host: host, pairing: null, rows: {}, order: [], none: {}, over: false, waits: false, top: 0 };
     say = null;
     limit = false;
-    document.body.appendChild(node);
+    (host.into || document.body).appendChild(node);
     draw();
-    node.showModal();
+    if (host.grow) {
+      node.setAttribute('aria-modal', 'true');
+      node.show();
+      sheet.shrink = host.grow(node);
+    } else node.showModal();
     node.focus({ preventScroll: true });
     place();
     btn.setAttribute('aria-expanded', 'true');
@@ -1114,11 +1098,18 @@
     clearInterval(poll);
     global.removeEventListener('resize', place);
     was.btn.setAttribute('aria-expanded', 'false');
-    sink(was.node, was.top);
+    if (was.shrink) {
+      // Closed, it is drawn on as it goes back into its pill.
+      was.node.classList.add('is-leaving');
+      was.node.inert = true;
+      was.shrink(function () { was.node.remove(); });
+    } else {
+      sink(was.node, was.top);
+      setTimeout(function () { was.node.remove(); }, LEAVE_MS);
+    }
     /* Safari focuses no button that is clicked, and playing elsewhere has another one. */
     var back = [was.btn].concat(MM.dom.qa('[data-play-on]')).filter(function (b) { return b.getClientRects().length; })[0];
     if (back) back.focus({ preventScroll: true });
-    setTimeout(function () { was.node.remove(); }, LEAVE_MS);
   }
 
   /* A dialog leaves the top of the page at once: what sinks away stays there, out of reach. */

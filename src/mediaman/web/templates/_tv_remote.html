@@ -46,9 +46,9 @@
       <button type="button" class="tv-rem__chip" data-play-on aria-haspopup="dialog" aria-expanded="false" title="Where it plays">
         <i class="tv-dot" data-chip-dot aria-hidden="true"></i>
         <svg class="ico tv-rem__chip-ico" aria-hidden="true" focusable="false"><use data-chip-ico href="#play-on-tv"/></svg>
-        <span data-chip-name></span>{{ icon("i-chevron-down", "tv-rem__caret") }}
+        <span><span class="tv-rem__whose" data-chip-whose></span><span data-chip-name></span></span>{{ icon("i-chevron-down", "tv-rem__caret") }}
       </button>
-      <button type="button" class="tv-rem__round" data-menu="more" aria-haspopup="dialog" aria-expanded="false" aria-label="More" title="Quality and keys">{{ icon("i-ellipsis") }}</button>
+      <button type="button" class="tv-rem__round" data-menu="more" aria-haspopup="dialog" aria-expanded="false" aria-label="More" title="Keys" hidden>{{ icon("i-ellipsis") }}</button>
     </div>
 
     <div class="tv-rem__hero" data-hero>
@@ -98,6 +98,7 @@
         </div>
         <div class="tv-rem__tools">
           <div class="player-menu-wrap player-av-wrap" data-av hidden></div>
+          <button type="button" class="player-pill tv-rem__pill tv-rem__q" data-menu="quality" data-live aria-haspopup="dialog" aria-expanded="false" hidden><svg class="ico" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M4.2 17.5A8.6 8.6 0 1 1 19.8 17.5M12 14.2 16.2 8.8"/><circle cx="12" cy="14.6" r="2.1" fill="currentColor"/></svg><span data-quality-name></span></button>
           <button type="button" class="player-pill tv-rem__pill" data-menu="chapters" data-live aria-haspopup="dialog" aria-expanded="false">{{ icon("i-list") }}<span>Chapters</span></button>
         </div>
         <div class="tv-rem__vol" data-vol data-live>
@@ -128,7 +129,6 @@
 
   <p class="sr-only" role="status" data-status></p>
 
-  <div class="tv-po-veil" data-po-veil hidden></div>
   <div class="tv-po" data-po role="dialog" aria-labelledby="tv-po-title" hidden>
     <div class="tv-po__head">
       <span id="tv-po-title" data-po-title></span>

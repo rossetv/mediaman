@@ -120,6 +120,10 @@ html.has-tv-remote { overflow: hidden; }
 }
 .tv-rem__chip:active { transform: scale(.97); }
 .tv-rem__chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* On a phone the pill names the TV alone, so the name is read whole: whose it is shows under the title. */
+@media (max-width: 699.98px) {
+  .tv-rem__whose { display: none; }
+}
 .tv-rem__chip-ico { width: 17px; height: 17px; color: var(--accent-hi); }
 .tv-rem__caret { width: 11px; height: 11px; color: var(--t3); }
 .tv-rem__chip.is-dead { pointer-events: none; }
@@ -263,7 +267,7 @@ html.has-tv-remote { overflow: hidden; }
 /* A start under way rings Play round; Play stays itself. */
 .tv-rem [data-play] .player-btn-ring { position: absolute; inset: -6px; width: auto; height: auto; margin: 0; border: 3px solid rgb(255 255 255 / .15); border-top-color: var(--t1); border-radius: 50%; animation: player-spin 1s linear infinite; }
 
-/* Settings: Audio & subtitles, and Chapters, as two pills. */
+/* Settings: Audio & subtitles, Quality and Chapters, as pills. */
 .tv-rem__tools { display: flex; gap: 10px; margin-top: 14px; }
 .tv-rem .player-av-wrap { display: contents; }
 .tv-rem .player-pill { gap: 8px; height: 46px; font-size: 14px; }
@@ -274,6 +278,13 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem .player-av-more { display: inline; }
 .tv-rem .player-av-more:empty::before { content: " · Subtitles off"; }
 .tv-rem__pill.player-pill { flex: none; padding: 0 16px; }
+/* Quality says what plays, in figures of one width, so the pill keeps its size as it changes. */
+.tv-rem__q > span { font-variant-numeric: tabular-nums; }
+/* On a phone the tracks pill names the audio alone, as the player's does under 1200 px: the row holds
+   three pills. */
+@media (max-width: 699.98px) {
+  .tv-rem .player-av-more { display: none; }
+}
 /* Alone, where the title has no tracks to choose, it takes the row. */
 .tv-rem__tools:has(.player-av-wrap[hidden]) .tv-rem__pill.player-pill { flex: 1; }
 .tv-rem .player-pill .ico { font-size: 16px; color: var(--t2); }
@@ -351,15 +362,16 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem :is(.player-pill.is-dead, .is-dead .player-pill):not(.player-pill--primary) { color: color-mix(in srgb, var(--t1) 40%, transparent); }
 .tv-rem .player-pill.is-dead:not(.player-pill--primary)::before,
 .tv-rem .is-dead .player-pill::before { opacity: .4; }
-/* On a laptop the chooser of tracks opens over the card, in the middle of the window. */
-@media (min-width: 700px) and (min-height: 520.02px) {
-  .tv-rem .player-av { position: fixed; left: 0; right: 0; bottom: calc(var(--rem-foot) + 72px); margin-inline: auto; }
-  /* Named, with its way out, as the remote's other lists are. */
-  .tv-rem .player-av-head { display: flex; align-items: center; min-height: 44px; padding: 0 0 0 10px; font-size: 16px; font-weight: 600; }
-  .tv-rem .player-av-head > span { flex: 1; min-width: 0; }
-  .tv-rem .player-av-close { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; color: var(--t2); background: var(--g-s3); font-size: 15px; }
-}
-@media (hover: hover) and (min-width: 700px) and (min-height: 520.02px) {
+/* The chooser of tracks is a card grown out of its pill, as the remote's others: named, with its way
+   out, and no handle or dim of a sheet's. */
+/* Its fill is the remote's other cards': thick enough that the remote under it never reads through,
+   where WebKit draws no blur for it. */
+.tv-rem .player-av { right: auto; max-width: none; padding: 6px; border-bottom: 1px solid var(--g-edge); border-radius: 20px; background: var(--tv-fill); }
+.tv-rem .player-av::before, .tv-rem .player-av-veil { display: none; }
+.tv-rem .player-av-head { display: flex; align-items: center; min-height: 44px; padding: 0 0 0 10px; font-size: 16px; font-weight: 600; }
+.tv-rem .player-av-head > span { flex: 1; min-width: 0; }
+.tv-rem .player-av-close { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; color: var(--t2); background: var(--g-s3); font-size: 15px; }
+@media (hover: hover) {
   .tv-rem .player-av-close:hover { color: var(--t1); background: var(--g-s4); }
 }
 html.has-tv-rem .play-on { background: var(--tv-fill); }
@@ -430,32 +442,24 @@ html.has-tv-rem .play-on__foot .ico { flex: none; width: 16px; height: 16px; mar
   .tv-rem__card { width: 100%; }
 }
 
-/* ── a menu of the remote: a card in the middle of the window over the dimmed remote; below 700px
-   a sheet from the bottom edge ── */
-/* Under it the remote is blurred and dimmed deep at every width, so that none of its words reads cut
-   off at the menu's edge; the veil, and so its blur, is there only while a menu is open. */
-.tv-po-veil {
-  position: fixed;
-  inset: 0;
-  z-index: 6;
-  background: rgb(0 0 0 / .6);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  animation: tv-fade var(--dur) var(--ease-out);
-}
-.tv-po-veil.is-leaving { animation: tv-fade-out var(--dur-fast) var(--ease-out) forwards; pointer-events: none; }
-/* Where nothing can be blurred, the dim alone is deep enough that no word under it reads. */
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .tv-po-veil { background: rgb(0 0 0 / .8); }
-}
+/* ── a card of the remote's, grown out of the pill that opens it (tv-remote.js places and moves it):
+   a menu, Audio & subtitles, Play on ── */
+/* A light dim at most: the remote stays where it is, readable round the card. A tap on it closes it. */
+.tv-card-veil { position: fixed; inset: 0; z-index: 6; background: rgb(0 0 0 / .16); }
+/* The card's glass as it grows and goes: a shape with nothing in it, so it can be any size on the way. */
+.tv-card-shape { position: fixed; z-index: 7; box-sizing: border-box; border: 1px solid transparent; pointer-events: none; }
+/* The pill, over the shape as it starts to grow and as it ends going back. */
+.tv-card-ghost { position: fixed !important; z-index: 8; margin: 0 !important; box-sizing: border-box; flex: none !important; pointer-events: none; }
+.tv-rem .tv-card { position: fixed; z-index: 9; inset: auto; margin: 0; animation: none; }
+.tv-rem .tv-card.is-bare { background: none; border-color: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.tv-rem .tv-card.player-av.is-leaving { animation: none; }
 .tv-po {
   position: fixed;
-  z-index: 7;
-  inset: 0;
+  z-index: 9;
+  inset: auto;
   width: min(400px, calc(100vw - 32px));
-  height: fit-content;
   max-height: min(640px, calc(100dvh - 48px));
-  margin: auto;
+  margin: 0;
   /* The title stays; what is under it scrolls (.player-menu-list), fading at an end that has more. */
   display: flex;
   flex-direction: column;
@@ -468,11 +472,7 @@ html.has-tv-rem .play-on__foot .ico { flex: none; width: 16px; height: 16px; mar
   -webkit-backdrop-filter: var(--g-filter);
   backdrop-filter: var(--g-filter);
   box-shadow: var(--g-inset), var(--g-shadow);
-  animation: tv-po-in var(--dur) var(--ease-out);
 }
-.tv-po.is-leaving { animation: tv-po-out var(--dur-fast) var(--ease-out) forwards; pointer-events: none; }
-@keyframes tv-po-in { from { opacity: 0; transform: scale(.96); } }
-@keyframes tv-po-out { to { opacity: 0; transform: scale(.96); } }
 .tv-po > :not(.tv-po__body) { flex: none; }
 .tv-po__head { display: flex; align-items: center; gap: 4px; min-height: 48px; padding: 0 0 0 12px; font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
 .tv-po__head > span { flex: 1; min-width: 0; }
@@ -537,23 +537,8 @@ html.has-tv-rem .play-on__foot .ico { flex: none; width: 16px; height: 16px; mar
 .tv-po__keys dl { display: grid; grid-template-columns: 52px minmax(0, 1fr); align-items: center; gap: 8px 14px; padding: 2px 8px 4px; font-size: 14px; color: var(--t2); }
 .tv-po__keys kbd { display: block; min-width: 0; padding: 3px 0; border-radius: 6px; font-size: 12px; color: var(--t1); background: var(--g-s4); }
 @media (max-width: 699.98px) {
-  .tv-po {
-    inset: auto 0 0;
-    width: 100%;
-    height: auto;
-    max-height: 86dvh;
-    margin: 0;
-    padding: 6px max(12px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
-    border-bottom: 0;
-    border-radius: 22px 22px 0 0;
-    animation: tv-po-up var(--dur-slow) var(--ease-out);
-  }
-  .tv-po.is-leaving { animation: tv-po-down var(--dur) var(--ease-out) forwards; }
-  .tv-po::before { content: ""; display: block; flex: none; width: 36px; height: 5px; margin: 2px auto 4px; border-radius: 3px; background: var(--hair-strong); }
   .tv-po :is(.player-menu-item--stack, .player-menu-item--split) { min-height: 56px; }
 }
-@keyframes tv-po-up { from { transform: translateY(100%); } }
-@keyframes tv-po-down { to { transform: translateY(100%); } }
 
 /* ── the small bar ── */
 .tv-mini {
@@ -724,8 +709,8 @@ html.has-tv-remote .tv-mini { opacity: 0; }
 }
 /* Less motion: what comes and goes fades, and nothing moves, turns or springs. */
 @media (prefers-reduced-motion: reduce) {
-  .tv-rem__skip, .tv-po, .tv-po-veil, .tv-rem__panel, .tv-mini, .tv-rem__ring { animation: tv-fade var(--dur-fast) var(--ease-out); }
-  .tv-rem__skip.is-leaving, .tv-po.is-leaving, .tv-po-veil.is-leaving, .tv-rem__panel.is-leaving, .tv-mini.is-leaving { animation: tv-fade-out var(--dur-fast) var(--ease-out) forwards; }
+  .tv-rem__skip, .tv-rem__panel, .tv-mini, .tv-rem__ring { animation: tv-fade var(--dur-fast) var(--ease-out); }
+  .tv-rem__skip.is-leaving, .tv-rem__panel.is-leaving, .tv-mini.is-leaving { animation: tv-fade-out var(--dur-fast) var(--ease-out) forwards; }
   .tv-rem__ring::after, .tv-rem__say-ico.is-spin, .tv-mini .player-btn-ring, .tv-rem .player-btn-ring, .tv-rem .player-seek-thumb.is-pending::after { animation: loading-pulse 1.6s ease-in-out infinite; }
   .tv-dot.is-warn, .tv-rem.is-load .tv-rem__art::after, .tv-rem__play.is-morph .ico, .tv-po .player-menu-item[aria-checked="true"] .player-menu-tick { animation: none; }
   .tv-rem__btn.is-pressed::after, .tv-rem__round.is-pressed::after { animation: none; }
