@@ -2049,7 +2049,15 @@ const scenarios = {
     await settle();
     const fail = p.sheet.querySelector('.results-fail');
     const retry = fail && fail.querySelector('button');
-    const out = { line: fail && fail.children[0].textContent, option: retry && retry.getAttribute('role') };
+    const out = { line: fail && fail.children[0].textContent, option: retry && retry.getAttribute('role'), alert: fail && fail.getAttribute('role') };
+    // Drawn again, as when the library empties under it and the sheet opens anew: the same line,
+    // not a new one said again.
+    p.doc.dispatchEvent({ type: 'mm:watch-total', detail: { total: 0 } });
+    p.key('Escape');
+    p.key('ArrowDown');
+    p.calls.filter((c) => c.url === '/api/watch/explore' && !c.done).forEach((c) => { c.done = true; c.reject(new Error('502')); });
+    await settle();
+    out.kept = [p.sheet.classList.contains('is-on'), p.sheet.querySelector('.results-fail') === fail, fail.getAttribute('role')];
     p.key('ArrowDown');
     out.reached = p.doc.querySelector('.is-picked') === retry;
     p.key('Enter');

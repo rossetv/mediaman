@@ -1145,14 +1145,22 @@
       if (at) pick(byId(at));
     }
 
-    /* In the categories' place: a line that says they could not be had, and an option to ask again. */
+    /* In the categories' place: a line that says they could not be had, and an option to ask again.
+       The sheet drawn again keeps the same line, no longer an alert, so it is said once; a retry
+       that fails says so anew. */
+    var categoriesLine = null;
     function categoriesFailed() {
-      var line = failure(CATEGORIES_FAILED, function () {
+      if (categoriesLine) {
+        categoriesLine.removeAttribute('role');
+        return categoriesLine;
+      }
+      categoriesLine = failure(CATEGORIES_FAILED, function () {
+        categoriesLine = null;
         drawSheet(explore.all(), true);
         explore.categories().then(function (all) { drawSheet(all, false); });
       });
-      option(line.querySelector('button'), 'retry');
-      return line;
+      option(categoriesLine.querySelector('button'), 'retry');
+      return categoriesLine;
     }
 
     function openSheet(on) {
