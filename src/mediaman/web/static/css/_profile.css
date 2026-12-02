@@ -33,7 +33,7 @@
 .yo-fold .fold-more-list li::before { content: ""; position: absolute; top: .6em; left: 2px; width: 4px; height: 4px; border-radius: 50%; background: var(--t4); }
 .yo-fold .fold-more-list li + li { margin-top: 3px; }
 .yo-fold__note { margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--hair); }
-.yo-mini { flex: none; min-height: 32px; padding: 0 12px; border-radius: var(--r-pill); font-size: 13px; font-weight: 500; color: var(--t1); background: var(--s4); transition: background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+.yo-mini { position: relative; flex: none; min-height: 32px; padding: 0 12px; border-radius: var(--r-pill); font-size: 13px; font-weight: 500; color: var(--t1); background: var(--s4); transition: background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
 .yo-note { margin: 0; font-size: 13px; line-height: 1.45; color: var(--t3); }
 .yo-note--center { text-align: center; }
 
@@ -77,6 +77,7 @@
    a mouse a row or a tile is already lit as far as its words allow: there the press shows only on a
    touch, or as a tile's shrink. */
 :is(a, button).yo-row:active { background: var(--s2); transition-duration: 0s; }
+.yo-mini::after { content: ""; position: absolute; inset: min(0px, calc((100% - 44px) / 2)) 0; }
 .yo-mini:active { background: var(--s5); transform: scale(.96); transition-duration: 0s; }
 .yo-pic:active .yo-pic__badge { background: var(--accent-cta-hover); transition-duration: 0s; }
 .yo-tile:active { background: var(--s3); transform: scale(.98); transition-duration: 0s; }
