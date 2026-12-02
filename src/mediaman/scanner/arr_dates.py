@@ -28,6 +28,8 @@ from mediaman.services.arr.match import ArrIndex, build_arr_index
 from mediaman.services.infra import SafeHTTPError
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
+
     from mediaman.services.arr._types import RadarrMovie, SonarrSeries
     from mediaman.services.arr.base import ArrClient
 
@@ -179,13 +181,20 @@ class ArrDateCache:
 
     A date Radarr/Sonarr was asked for and did not give is reported by
     date_unknown: the Plex date that stands in for it may be far older.
+    So is every date of a service of *unusable*, set up but with no client
+    to ask (its saved key cannot be read): it counts as one that is down.
     """
 
     def __init__(
-        self, *, radarr_client: ArrClient | None = None, sonarr_client: ArrClient | None = None
+        self,
+        *,
+        radarr_client: ArrClient | None = None,
+        sonarr_client: ArrClient | None = None,
+        unusable: Collection[str] = (),
     ) -> None:
         self._radarr = radarr_client
         self._sonarr = sonarr_client
+        self._unusable = frozenset(unusable)
         self._dates: dict[str, str] = {}
         # The dates by normalise_path's key alone: all a Plex item without a date may take.
         self._plain_dates: dict[str, str] = {}
@@ -228,6 +237,8 @@ class ArrDateCache:
         a file it dates: Plex's date for it may be that of an older file.
         """
         self.ensure_loaded()
+        if ("Radarr" if movie else "Sonarr") in self._unusable:
+            return True
         if movie:
             if self._radarr is None:
                 return False
@@ -253,9 +264,11 @@ class ArrDateCache:
         """Return the services whose lists this pass could not read: their deletions wait."""
         self.ensure_loaded()
         down = []
-        if self._radarr is not None and not self.radarr_loaded:
+        if "Radarr" in self._unusable or (self._radarr is not None and not self.radarr_loaded):
             down.append("Radarr")
-        if self._sonarr is not None and (not self.sonarr_loaded or self._sonarr_files_missed):
+        if "Sonarr" in self._unusable or (
+            self._sonarr is not None and (not self.sonarr_loaded or self._sonarr_files_missed)
+        ):
             down.append("Sonarr")
         return down
 
