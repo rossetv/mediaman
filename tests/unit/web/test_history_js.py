@@ -408,6 +408,13 @@ def test_an_event_in_the_address_opens_its_row_and_loads_its_page_when_not_liste
     assert out["own"] == []
 
 
+def test_a_page_past_the_end_leaves_the_address_naming_the_page_shown() -> None:
+    out = _run("pagePastTheEnd")
+    assert out["asked"] == ["/api/history?page=9"]
+    assert out["url"] == "http://mm.test/history?page=6"
+    assert out["own"] == []
+
+
 def test_more_is_asked_for_as_the_panes_scroller_nears_the_end_and_not_the_window() -> None:
     assert _run("scroller") == {
         "windowScroll": 0,
