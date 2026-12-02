@@ -1118,13 +1118,26 @@
         if (!mine()) drawNewcomer(again);
         if (knows && knows.tonight) drawTonight(knows);
       }
-      drawPart('Browse by category', 'watch-tiles', waiting ? times(FIRST.length, tileOutline) : first.map(genreTile),
-        ownOrder() && !waiting ? el('small', '', 'Most watched first') : null);
+      if (!waiting && !explore.known()) sheet.appendChild(categoriesFailed());
+      else {
+        drawPart('Browse by category', 'watch-tiles', waiting ? times(FIRST.length, tileOutline) : first.map(genreTile),
+          ownOrder() && !waiting ? el('small', '', 'Most watched first') : null);
+      }
       drawLibrary(again);
       drawPart('People in your library', 'watch-people', held ? times(PEOPLE, personOutline) : folk.map(personTile));
       if (!offers && !data.taste) drawTries(false, knows, again, held || folk.length ? 190 : 130);
       drawPart('More categories', 'watch-tiles', more.map(genreTile));
       if (at) pick(byId(at));
+    }
+
+    /* In the categories' place: a line that says they could not be had, and an option to ask again. */
+    function categoriesFailed() {
+      var line = failure(CATEGORIES_FAILED, function () {
+        drawSheet(explore.all(), true);
+        explore.categories().then(function (all) { drawSheet(all, false); });
+      });
+      option(line.querySelector('button'), 'retry');
+      return line;
     }
 
     function openSheet(on) {
@@ -2534,8 +2547,7 @@
           ai.stop(going);
           ai.keep({ q: null });
         } else if (input.value) clearSearch();
-        else if (sheetOn) leaveSheet();
-        else return;
+        else leaveSheet(); // with nothing left to undo, the field closes
         e.preventDefault();
         return;
       }
@@ -2669,7 +2681,8 @@
     if (window.ResizeObserver) {
       // In the next frame: it may change the meter's size itself.
       var sized = new window.ResizeObserver(function () { window.requestAnimationFrame(fitBetween); });
-      [end, bar.querySelector('.brand'), bar].forEach(function (n) { sized.observe(n); });
+      // The meter too, and the download chip beside it: either can take the meter's room inside an island that stays as wide.
+      [end, bar.querySelector('.brand'), bar, meter, bar.querySelector('.dl-chip-slot')].forEach(function (n) { if (n) sized.observe(n); });
     }
     bar.addEventListener('focusin', sync);
     bar.addEventListener('focusout', function () { setTimeout(sync); });
