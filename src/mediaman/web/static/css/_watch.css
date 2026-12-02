@@ -1009,6 +1009,13 @@ html.has-watch-search .mm-sky { z-index: 2; opacity: 0; }
 html.has-watch-search .mm-sky > i { animation: none; }
 html.has-watch-search.is-arriving .mm-sky > i:first-child { transform: var(--sky-0, none); }
 html.has-watch-search.is-arriving .mm-sky > i:last-child { transform: var(--sky-1, none); }
+/* The sign-in page fades away into that frame, where the browser can (login.js, watch/arrive.js). */
+::view-transition-old(root),
+::view-transition-new(root) { animation-duration: var(--dur-slow); animation-timing-function: var(--ease-out); }
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) { animation-duration: var(--dur-fast); animation-timing-function: linear; }
+}
 /* The banner's picture blurred and darkened, the way it goes into the lights and comes out of them. */
 .mm-bg-blur {
   position: absolute;

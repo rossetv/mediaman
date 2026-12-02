@@ -144,10 +144,35 @@
 
       var addSubLabel = addSubBtn ? addSubBtn.textContent : '';
       var addingSubscriber = false;
+
+      // A refusal stands under the field until it is edited or tried again, as in the Users form.
+      var addSubNote = null;
+      function clearAddSubError() {
+        if (addSubNote) addSubNote.remove();
+        addSubNote = null;
+        addSubInp.removeAttribute('aria-invalid');
+        addSubInp.removeAttribute('aria-describedby');
+      }
+      function addSubError(text) {
+        clearAddSubError();
+        addSubNote = rows.note(text, 'err');
+        addSubNote.id = 'new-subscriber-note';
+        addSubNote.setAttribute('role', 'alert');
+        var box = addSubInp.parentNode;
+        box.parentNode.insertBefore(addSubNote, box.nextSibling);
+        addSubInp.setAttribute('aria-invalid', 'true');
+        addSubInp.setAttribute('aria-describedby', addSubNote.id);
+      }
+
       function submitSubscriber() {
         if (!addSubInp || addingSubscriber) return;
         var email = addSubInp.value.trim();
-        if (!email) return;
+        if (!email) {
+          addSubError('Type an email address to add.');
+          addSubInp.focus();
+          return;
+        }
+        clearAddSubError();
         addingSubscriber = true;
         if (addSubBtn) { addSubBtn.disabled = true; addSubBtn.textContent = 'Adding…'; }
         // The endpoint takes form-urlencoded (FastAPI ``Form(...)``) so
@@ -161,7 +186,7 @@
             });
           })
           .catch(function (err) {
-            window.UIFeedback.error(MM.api.messageOf(err, "Couldn't add subscriber."));
+            addSubError(MM.api.messageOf(err, "Couldn't add subscriber."));
           })
           .then(function () {
             addingSubscriber = false;
@@ -180,6 +205,7 @@
       if (addSubInp) addSubInp.addEventListener('keydown', function (e) {
         if (e.key === 'Enter') { e.preventDefault(); submitSubscriber(); }
       });
+      if (addSubInp) addSubInp.addEventListener('input', clearAddSubError);
 
       var newsletterPanel   = document.getElementById('newsletter-send-panel');
       var btnSendNL         = document.getElementById('btn-send-newsletter');

@@ -193,13 +193,19 @@
     pathInput.className = 'inp inp--mono';
     pathInput.type = 'text';
     // A sample path here read as one already saved.
-    pathInput.placeholder = 'Not set: using the whole media folder';
+    pathInput.placeholder = 'Whole media folder';
     pathInput.value = cfg.path || '';
     pathInput.id = 'dt-path-' + lib.id;
     pathInput.setAttribute('aria-label', 'Filesystem path, ' + lib.title);
     pathInput.dataset.field = 'path';
     pathFld.appendChild(pathLbl);
     pathFld.appendChild(pathInput);
+    var pathHelp = document.createElement('div');
+    pathHelp.className = 'fld-sub';
+    pathHelp.id = 'dt-path-help-' + lib.id;
+    pathHelp.textContent = 'Leave empty to measure the whole media folder.';
+    pathInput.setAttribute('aria-describedby', pathHelp.id);
+    pathFld.appendChild(pathHelp);
     body.appendChild(pathFld);
 
     var thrFld = document.createElement('div');
