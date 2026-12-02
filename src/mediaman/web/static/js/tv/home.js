@@ -28,9 +28,9 @@
   var LOOKS = ['tv-rest', 'tv-d1', 'tv-d2', 'tv-d3'];
   var NO_VIEWER = { viewer_gone: 1, no_viewer: 1 };
   var MOVES = { left: 1, right: 1, up: 1, down: 1 };
-  // After a film, Home is read before it shows, waiting SETTLE_MS at most, then once more after
-  // AGAIN_MS: Plex may take a moment to know where it got to.
-  var SETTLE_MS = 1000, AGAIN_MS = 6000;
+  // After a film, Home is kept out of sight and read once it has had READ_AFTER_MS to save where the
+  // film got to, shown as that read answers or after SETTLE_MS at most, and read once more after AGAIN_MS.
+  var READ_AFTER_MS = 1000, SETTLE_MS = 2000, AGAIN_MS = 6000;
   var UNVEIL_MS = 200;
   // Home open this long is read again, once nothing has been pressed for STILL_MS.
   var FRESH_MS = 180000, STILL_MS = 30000;
@@ -513,8 +513,8 @@
   }
   function unveil(h) {
     var style = h.box.style;
-    clearTimeout(h.veilTimer);
     if (style.opacity !== '0') return;
+    clearTimeout(h.veilTimer);
     style.webkitTransition = style.transition = 'opacity .2s cubic-bezier(.2, .8, .2, 1)';
     style.opacity = '';
     // Its own transition, of the drift against burn-in, comes back once the fade is over.
@@ -619,7 +619,7 @@
       if (!h) return;
       // The film goes before the app shows again: Home on top waits for its rows, the focus on its card.
       if (h.sections.length && TV.screen.top() === 'home') veil(h);
-      reread(h, function () { unveil(h); });
+      setTimeout(TV.safe(function () { reread(h, function () { unveil(h); }); }), READ_AFTER_MS);
       setTimeout(TV.safe(function () { reread(h); }), AGAIN_MS);
     }));
   }
