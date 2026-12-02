@@ -7,9 +7,9 @@
 {% endif %}
 
 {% block title %}
-  {% if state == "confirm" %}Download · {{ item.title }} · Mediaman
-  {% elif state == "limited" %}Too many requests · Mediaman
-  {% else %}Link does not work · Mediaman
+  {% if state == "confirm" %}Download · {{ item.title }} · mediaman
+  {% elif state == "limited" %}Too many requests · mediaman
+  {% else %}Link does not work · mediaman
   {% endif %}
 {% endblock %}
 
@@ -196,7 +196,7 @@
 <script src="/static/js/share.js?v={{ static_v }}" defer></script>
 
 {% else %}
-{% call share.notice("clock", "This link does not work any more", "Links in our mail work for 14 days. If you copied it by hand, part of it may be missing.") %}
+{% call share.notice("clock", "This link does not work any more", "Links in our emails work for 14 days. If you copied it by hand, part of it may be missing.") %}
 <a class="btn btn--lg btn--primary" href="/">Open mediaman</a>
 {% endcall %}
 {% endif %}

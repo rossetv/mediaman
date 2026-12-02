@@ -2,14 +2,14 @@
 {% import "_share.html" as share %}
 
 {% block title %}
-  {% if state == "active" %}Keep · {{ item.heading }} · Mediaman
-  {% elif state == "already_kept" %}Kept · {{ item.heading }} · Mediaman
-  {% elif state == "deleting" %}Being deleted · {{ item.heading }} · Mediaman
-  {% elif state == "limited" %}Too many requests · Mediaman
-  {% elif state == "used" %}Link already used · Mediaman
-  {% elif state == "error" %}Could not keep · Mediaman
-  {% elif state == "invalid" %}Invalid link · Mediaman
-  {% else %}Expired · Mediaman
+  {% if state == "active" %}Keep · {{ item.heading }} · mediaman
+  {% elif state == "already_kept" %}Kept · {{ item.heading }} · mediaman
+  {% elif state == "deleting" %}Being deleted · {{ item.heading }} · mediaman
+  {% elif state == "limited" %}Too many requests · mediaman
+  {% elif state == "used" %}Link already used · mediaman
+  {% elif state == "error" %}Couldn’t keep · mediaman
+  {% elif state == "invalid" %}Link does not work · mediaman
+  {% else %}Expired · mediaman
   {% endif %}
 {% endblock %}
 
@@ -30,7 +30,7 @@
 {% endmacro %}
 
 {% macro sign_in(words="Sign in", style="watch-btn--grey") %}
-{% if signed_in %}<a class="btn btn--lg {{ style }}" href="{{ watch_href or '/' }}">Back to Watch</a>
+{% if signed_in %}<a class="btn btn--lg {{ style }}" href="{{ watch_href or '/' }}">Open mediaman</a>
 {% else %}<a class="btn btn--lg {{ style }}" href="{{ watch_href or '/login' }}">{{ words }}</a>{% endif %}
 {% endmacro %}
 
@@ -104,12 +104,12 @@
 <script src="/static/js/share.js?v={{ static_v }}" defer></script>
 
 {% elif state == "used" %}
-{% call share.notice("broken", "This link has been used already", "Nothing more was changed.") %}{{ sign_in(style="btn--primary") }}{% endcall %}
+{{ share.notice("broken", "This link has been used already", "Nothing more was changed.") }}
 
 {% elif state == "error" %}
-{% call share.notice("broken", "This could not be kept", "Something went wrong, so nothing was changed.") %}{{ sign_in(style="btn--primary") }}{% endcall %}
+{{ share.notice("broken", "This could not be kept", "Something went wrong, so nothing was changed.") }}
 
 {% else %}
-{% call share.notice("broken", "This link does not work", "It may have run out, or part of it may be missing." ~ ("" if signed_in else " Sign in to keep a title yourself.")) %}{{ sign_in(style="btn--primary") }}{% endcall %}
+{{ share.notice("broken", "This link does not work any more", "It may have run out, or part of it may be missing." ~ ("" if signed_in else " Sign in to keep a title yourself.")) }}
 {% endif %}
 {% endblock %}

@@ -67,7 +67,7 @@ def test_a_viewer_gets_the_way_back_to_watch_and_a_menu_of_what_they_may_open_wi
     assert _menu_items(html) == [
         ("/account", "Profile"),
         ("/history", "History"),
-        ("/api/auth/logout", "Log out"),
+        ("/api/auth/logout", "Sign out"),
     ]
     assert not _ADMIN_ONLY_LINKS & set(_links(html))
 
@@ -83,7 +83,7 @@ def test_an_admin_and_a_missing_role_find_settings_too_in_the_menu_but_no_downlo
         ("/account", "Profile"),
         ("/history", "History"),
         ("/settings", "Settings"),
-        ("/api/auth/logout", "Log out"),
+        ("/api/auth/logout", "Sign out"),
     ]
 
 
