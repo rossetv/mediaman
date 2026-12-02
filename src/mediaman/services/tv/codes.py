@@ -53,6 +53,8 @@ class PairingCodes:
         self._open: dict[str, Asked] = {}
         # Those of them being paired right now; they neither run out nor give way.
         self._claimed: set[str] = set()
+        # Those of them whose TV stopped showing them meanwhile: they end should the pairing fail.
+        self._dropped: set[str] = set()
         # Tokens a TV asked for with a code that joined a person to it, which it goes on without.
         self._joined: dict[str, float] = {}
 
@@ -120,12 +122,16 @@ class PairingCodes:
         with self._lock:
             key = self._hash(code)
             self._claimed.discard(key)
+            self._dropped.discard(key)
             self._open.pop(key, None)
 
     def drop(self, token_hash: str) -> None:
         """End the code of the TV that holds the token, as it stops showing it; one being paired
-        right now is left to its pairing."""
+        right now is left to its pairing, and ends with it."""
         with self._lock:
+            for key, a in self._open.items():
+                if a.token_hash == token_hash and key in self._claimed:
+                    self._dropped.add(key)
             self._open = {
                 key: a
                 for key, a in self._open.items()
@@ -134,7 +140,11 @@ class PairingCodes:
 
     def release(self, code: str) -> None:
         with self._lock:
-            self._claimed.discard(self._hash(code))
+            key = self._hash(code)
+            self._claimed.discard(key)
+            if key in self._dropped:
+                self._dropped.discard(key)
+                self._open.pop(key, None)
 
     def joined(self, token_hash: str) -> None:
         """Tell the TV that asked for the token that its code was used and its own token stands."""

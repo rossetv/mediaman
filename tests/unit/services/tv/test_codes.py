@@ -153,5 +153,19 @@ def test_a_code_being_paired_is_not_dropped_under_the_person_entering_it(store):
     code = store.issue("hash", 4, HOME)
     assert store.claim(code) is not None
     store.drop("hash")
+    assert store.seconds_left("hash") is not None
+
+
+def test_a_code_dropped_while_being_paired_ends_if_that_pairing_fails(store):
+    code = store.issue("hash", 4, HOME)
+    store.claim(code)
+    store.drop("hash")
+    store.release(code)
+    assert store.look(code) is None and store.seconds_left("hash") is None
+
+
+def test_a_released_code_its_tv_still_shows_pairs_again(store):
+    code = store.issue("hash", 4, HOME)
+    store.claim(code)
     store.release(code)
     assert store.look(code) is not None
