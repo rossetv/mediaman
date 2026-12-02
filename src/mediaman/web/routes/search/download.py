@@ -6,6 +6,7 @@ import re
 import sqlite3
 import threading
 import time
+from contextlib import AbstractContextManager
 from typing import Literal
 
 import requests as _requests
@@ -32,7 +33,7 @@ from mediaman.web.auth.password_hash import get_user_email as _get_user_email
 from mediaman.web.auth.password_hash import get_user_role
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import respond_failure
-from mediaman.web.routes._ids import ID_MAX
+from mediaman.web.routes._ids import TMDB_ID_MAX
 from mediaman.web.routes.download.confirm import drop_arr_cache
 from mediaman.web.routes.search._seasons import (
     SeasonPicks,
@@ -63,7 +64,8 @@ _DOWNLOAD_IP_LIMITER = RateLimiter(max_attempts=30, window_seconds=60)
 # duplicates. The season set is included in the dedup key so a TV submission for
 # seasons {1,2} does not block a follow-up submission for season {3} on the same series.
 _DOWNLOAD_DEDUP_WINDOW_SECONDS = 10.0
-#: How long an ask waits for Radarr or Sonarr in all; adding seasons to a show keeps its own.
+#: How long an ask waits for Radarr or Sonarr in all, each read in it a page's time at most;
+#: adding seasons to a show it tracks keeps its own.
 ASK_SECONDS = 15.0
 #: Refusals of the request itself that may still pass when it is sent again.
 _PASSING_REFUSALS = frozenset({408, 425, 429})
@@ -133,7 +135,7 @@ class _DownloadRequest(SeasonPicks):
     """
 
     media_type: Literal["movie", "tv"]
-    tmdb_id: int = Field(ge=1, le=ID_MAX)
+    tmdb_id: int = Field(ge=1, le=TMDB_ID_MAX)
     title: str = Field(max_length=256)
 
 
@@ -328,13 +330,19 @@ def _submit_tv(
     sonarr = build_sonarr_from_db(conn, secret_key)
     if not sonarr:
         return respond_failure("Downloads aren't set up for shows", status=503)
-    with answer_within(ASK_SECONDS):
+    due = time.monotonic() + ASK_SECONDS
+
+    def ask_time() -> AbstractContextManager[None]:
+        """What is left of the ask's one time."""
+        return answer_within(due - time.monotonic())
+
+    with ask_time(), answer_within():
         tvdb_id, err = _resolve_tvdb_id(sonarr, body)
     if err is not None:
         return err
     assert tvdb_id is not None
     try:
-        with answer_within(ASK_SECONDS):
+        with ask_time(), answer_within():
             already_tracked = is_series_already_tracked(sonarr, tvdb_id)
     except (SafeHTTPError, _requests.RequestException, ArrError):
         # Cannot verify duplicate status — returning 503 is safer than
@@ -368,7 +376,7 @@ def _submit_tv(
     if seasons is not None and not seasons:
         return no_season()
     try:
-        with answer_within(ASK_SECONDS):
+        with ask_time():
             if seasons is None:
                 sonarr.add_series(tvdb_id, body.title)
             else:
