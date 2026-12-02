@@ -314,8 +314,9 @@ def test_a_direction_held_at_a_rows_end_nudges_once_and_settles_back() -> None:
     assert out["after"] == ""
 
 
-def test_under_reduced_motion_a_press_with_nowhere_to_go_moves_nothing() -> None:
-    out = _run("nudge", "calm")
+@pytest.mark.parametrize("calm", ["calm", "colour"])
+def test_under_reduced_motion_a_press_with_nowhere_to_go_moves_nothing(calm) -> None:
+    out = _run("nudge", calm)
     assert (out["left"]["look"], out["down"]["look"]) == ("", "")
 
 
