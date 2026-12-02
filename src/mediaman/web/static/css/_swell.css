@@ -5,7 +5,8 @@
    swell), its blur (--swell-blur) over both, and their one outline in its fill, rim and lit top
    (--swell-fill, --swell-edge, --swell-lit). Gone, it takes no room. */
 .swell { position: absolute; left: 0; top: 0; pointer-events: none; visibility: hidden; }
-.swell.is-on { visibility: visible; }
+/* Inherited, so it goes with an island whose own box is hidden. */
+.swell.is-on { visibility: inherit; }
 /* At once both ways: the island's own fades would show it under or beside the layer (swell-calm, as
    it gives the island back). */
 .swell-skin.is-swelled::before,
