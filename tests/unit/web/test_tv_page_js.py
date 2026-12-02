@@ -613,6 +613,11 @@ def test_the_page_waits_under_the_icon_and_a_film_that_starts_under_the_ring() -
     assert out["later"].count('<div class="spin"><i></i></div>') == 1 and "mark" not in out["later"]
 
 
+def test_a_page_that_waits_takes_no_press_for_the_page_before() -> None:
+    out = _run("unpairedUnderFilm")
+    assert out["said"] == "mediaman" and out["asked"] == 1
+
+
 def test_a_film_ending_over_the_code_for_another_person_ends_that_code() -> None:
     out = _run("codeUnderFilm")
     assert out["during"] == 0 and out["dropped"] == ["fresh"]

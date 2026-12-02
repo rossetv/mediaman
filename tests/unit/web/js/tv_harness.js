@@ -2979,6 +2979,27 @@ const scenarios = {
     await t.step(10000);
     return { boot, later: t.html() };
   },
+  // The code for another person shown, a film comes, and this TV is unpaired while it plays: the
+  // film ends on a page that waits on the code, which takes no press.
+  async unpairedUnderFilm() {
+    const t = tv({ kept: 'old' });
+    t.now = null;
+    t.answers.poll = (c) => (c.token === 'fresh' ? { ok: true, state: 'pairing', expires_in_s: 290, poll_ms: 2000 } : ready({ play: t.now }));
+    t.run();
+    await t.step(1500);
+    t.answers.code = { ok: true, code: '482916', token: 'fresh', expires_in_s: 300 };
+    t.key(OK);
+    await t.step(500);
+    t.answers['code/drop'] = { ok: true };
+    t.now = film();
+    await t.step(1500);
+    t.answers.poll = (c) => (c.token === 'fresh' ? undefined : GONE);
+    await t.step(1500);
+    const said = t.says();
+    t.key(OK);
+    await t.step(200);
+    return { said, asked: t.paths('code').length };
+  },
   // The code for another person shown, a film comes and goes, and then this TV is unpaired.
   async codeUnderFilm() {
     const t = tv({ kept: 'old' });
