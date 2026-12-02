@@ -514,6 +514,8 @@ def test_a_kind_picked_past_the_rows_end_glides_clear_of_its_arrow_and_the_row_k
     None
 ):
     out = _run("kindPicked")
+    # Nothing moves until the counts that widen the pills are in: the row lands once.
+    assert out["early"] == []
     # The last pill, 410px into a 400px row scrolled 50px, comes in to 76px short of the end,
     # where the arrow's fade has ended.
     assert out["scrolled"] == [{"left": 86, "behavior": "smooth"}]
@@ -531,7 +533,9 @@ def test_a_kind_picked_on_a_touch_screen_clears_only_the_rows_fade() -> None:
 
 
 def test_a_kind_in_the_address_is_in_view_as_the_pane_is_shown() -> None:
-    assert _run("kindPickedOnShow")["scrolled"] == [{"left": 136, "behavior": "auto"}]
+    out = _run("kindPickedOnShow")
+    assert out["hidden"] == []
+    assert out["scrolled"] == [{"left": 136, "behavior": "auto"}]
 
 
 def test_each_photo_is_asked_for_at_the_size_it_is_drawn_at_three_times_over() -> None:
