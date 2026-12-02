@@ -6403,17 +6403,32 @@ Object.assign(APP, {
 Object.assign(HANDOVER, {
   // A first film played from a card of Films ends, and Continue watching comes above it: Home, as it
   // shows again, has its rows as they are now and moves no more; the focus on the card played.
-  async settledAfterFilm() {
+  // `how`: 'late', mediaman knows where the film got to only half a second after the TV hears it
+  // ended; 'slow', each read of Home after the film answers only once Home has shown without it. The
+  // looks Home showed, and the transition left on it.
+  async settledAfterFilm(how) {
     const t = handover();
-    t.s.home = { hero: null, rows: [HANDOVER_HOME().rows[1]] };
+    const stale = { hero: null, rows: [HANDOVER_HOME().rows[1]] };
+    t.s.home = stale;
     t.run();
     await t.step(50);
     await t.keys(RIGHT);
     const ref = t.focusedIs();
     await t.keys(PLAY);
     await t.plays();
-    t.s.home = HANDOVER_HOME();
-    t.s.home.rows[0].items.unshift(cardOf(ref, { progress: 0.3 }));
+    const fresh = HANDOVER_HOME();
+    fresh.rows[0].items.unshift(cardOf(ref, { progress: 0.3 }));
+    let endedAt = null;
+    const poll = t.answers.poll;
+    t.answers.poll = (call) => {
+      if (endedAt === null && !t.s.play) endedAt = t.win.Date.now();
+      return poll(call);
+    };
+    t.answers['app/home'] = () => {
+      if (endedAt === null) return fresh;
+      if (how === 'late' && t.win.Date.now() - endedAt < 500) return stale;
+      return how === 'slow' ? [200, fresh, null, 1100] : fresh;
+    };
     t.s.play = null;
     const box = t.appDoc.querySelector('.tvh');
     const seen = [];
@@ -6423,7 +6438,7 @@ Object.assign(HANDOVER, {
       const look = t.appDoc.querySelectorAll('.tvr-h').map((n) => n.textContent).join('|') + ' ' + t.appDoc.querySelector('.tvh-rows').style.transform;
       if (seen[seen.length - 1] !== look) seen.push(look);
     }
-    return { ref, seen, focused: t.focusedIs(), top: t.top(), errors: t.errors };
+    return { ref, seen, focused: t.focusedIs(), top: t.top(), transition: box.style.transition, errors: t.errors };
   },
 });
 
