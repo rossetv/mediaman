@@ -525,7 +525,7 @@ def test_the_hubs_rows_say_what_their_views_hold() -> None:
     out = _run("hub")
     assert out["devices"] == "2 sign-ins · 1 TV"
     assert out["saved"] == ["vic@example.com", "vic@example.com", False]
-    assert out["removed"] == ["Not set", "", True]
+    assert out["removed"] == ["Not set up", "", True]
 
 
 def test_log_out_is_asked_first_and_sent_only_on_a_yes() -> None:

@@ -564,15 +564,11 @@
 
   function seasonName(s) { return s.season_number != null ? 'Season ' + s.season_number : s.title; }
 
-  function leavesText(days) {
-    return days < 0 ? 'leaves any day' : days === 0 ? 'leaves today' : days === 1 ? 'leaves tomorrow' : 'leaves in ' + days + ' days';
-  }
-
   function seasonDetails(s) {
     var parts = [];
     if (s.file_size) parts.push(s.file_size);
     parts.push(s.last_watched ? 'watched ' + s.last_watched : 'never watched');
-    if (s.leaving) parts.push(leavesText(s.leaving.days));
+    if (s.leaving) parts.push(window.MM.dom.leavingText(s.leaving.days).replace('Leaving', 'leaves'));
     return el('span', 'keep-season-details', parts.join(' · '));
   }
 
