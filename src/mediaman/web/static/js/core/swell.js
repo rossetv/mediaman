@@ -26,10 +26,10 @@
   var M = 24;
   // How far the swell stands out past the island's edge.
   var RISE = 5;
-  // A soft spring a little under critical (16 rad/s, damping .66): one overshoot of about 6%, at
-  // rest in about .7 s, so the swell trails the pointer as water would rather than snapping to it.
-  var K = 256;
-  var C = 2 * 0.66 * Math.sqrt(K);
+  // A spring a little under critical (24 rad/s, damping .72): one overshoot of about 4%, at rest in
+  // about .4 s, close enough behind the pointer to flow with it rather than lag.
+  var K = 576;
+  var C = 2 * 0.72 * Math.sqrt(K);
   // At this speed (px/s) and over, the swell leans and stretches all it will: longer by STRETCH,
   // flatter by a third of that, and its outline leaning by LEAN (the tangent, about 7 degrees).
   var FAST = 2000;
@@ -74,34 +74,44 @@
     return { x: first.a, w: first.w };
   }
 
+  // A pill from left x, top y, w by h, as a path.
+  function pill(x, y, w, h) {
+    var r = h / 2;
+    var n = function (v) { return v.toFixed(2); };
+    return 'M ' + n(x + r) + ' ' + n(y) + ' H ' + n(x + w - r) + ' A ' + n(r) + ' ' + n(r) + ' 0 0 1 ' + n(x + w - r) + ' ' + n(y + h) +
+      ' H ' + n(x + r) + ' A ' + n(r) + ' ' + n(r) + ' 0 0 1 ' + n(x + r) + ' ' + n(y) + ' Z';
+  }
+
   function svg(tag, attrs, parent) {
     var node = document.createElementNS(NS, tag);
     Object.keys(attrs).forEach(function (k) { node.setAttribute(k, attrs[k]); });
     return parent ? parent.appendChild(node) : node;
   }
 
-  // The layer: glass where the swell passes the island's edge, under one outline drawn round the
-  // island (red) and the swell (blue), which a blur and a cut of its alpha merge into one shape.
+  // The layer, under the island's contents, draws the island while it swells (is-swelled): the
+  // glass of both; the island's shadow, kept off the swell; and one outline round the island (red) and the
+  // swell (blue), which a blur and a cut of its alpha merge into one shape.
   function layer(id) {
     var box = document.createElement('div');
     box.className = 'swell';
     box.setAttribute('aria-hidden', 'true');
     var glass = box.appendChild(document.createElement('span'));
     glass.className = 'swell__glass';
+    // Over the glass, so the glass never blurs it in.
+    var shade = box.appendChild(document.createElement('span'));
+    shade.className = 'swell__shade';
     var shape = svg('svg', { class: 'swell__shape', focusable: 'false' }, box);
     var goo = svg('filter', { id: id, filterUnits: 'userSpaceOnUse', 'color-interpolation-filters': 'sRGB' }, shape);
     [
       ['feGaussianBlur', { in: 'SourceGraphic', stdDeviation: '4.5', result: 'soft' }],
       ['feColorMatrix', { in: 'soft', type: 'matrix', values: '0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 30 -14', result: 'shape' }],
-      ['feColorMatrix', { in: 'SourceGraphic', type: 'matrix', values: '0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1 0 0 0 0', result: 'isle' }],
-      ['feComposite', { in: 'shape', in2: 'isle', operator: 'out', result: 'past' }],
       ['feMorphology', { in: 'shape', operator: 'erode', radius: '1', result: 'inner' }],
       ['feComposite', { in: 'shape', in2: 'inner', operator: 'out', result: 'rim' }],
       ['feOffset', { in: 'shape', dy: '2', result: 'shape-down' }],
       ['feComposite', { in: 'rim', in2: 'shape-down', operator: 'out', result: 'rim-top' }],
       ['feOffset', { in: 'inner', dy: '1', result: 'inner-down' }],
       ['feComposite', { in: 'inner', in2: 'inner-down', operator: 'out', result: 'sheen' }],
-      ['feFlood', { class: 'swell__fill' }], ['feComposite', { in2: 'past', operator: 'in', result: 'fill' }],
+      ['feFlood', { class: 'swell__fill' }], ['feComposite', { in2: 'shape', operator: 'in', result: 'fill' }],
       ['feFlood', { class: 'swell__sheen' }], ['feComposite', { in2: 'sheen', operator: 'in', result: 'sheen-lit' }],
       ['feFlood', { class: 'swell__edge' }], ['feComposite', { in2: 'rim', operator: 'in', result: 'edge' }],
       ['feFlood', { class: 'swell__lit' }], ['feComposite', { in2: 'rim-top', operator: 'in', result: 'lit' }],
@@ -110,7 +120,7 @@
     ['fill', 'sheen-lit', 'edge', 'lit'].forEach(function (n) { svg('feMergeNode', { in: n }, merge); });
     var g = svg('g', { filter: 'url(#' + id + ')' }, shape);
     return {
-      box: box, glass: glass, goo: goo,
+      box: box, shade: shade, glass: glass, goo: goo,
       blob: svg('rect', { class: 'swell__blob', fill: '#00f' }, g),
       isle: svg('rect', { class: 'swell__isle', fill: '#f00' }, g),
     };
@@ -121,7 +131,8 @@
     var items = opts.items || function () { return [isle]; };
     var parts = layer('swell-' + (++made));
     var box = parts.box;
-    isle.after(box);
+    isle.before(box);
+    if (opts.skin) isle.classList.add('swell-skin');
     var x = spring();
     var w = spring();
     var h = spring();
@@ -131,6 +142,7 @@
     var frame = 0;
     var last = 0;
     var placed = '';
+
     var tx = 0;
     var ty = 0;
     var glassy = false;
@@ -166,11 +178,18 @@
     function schedule() {
       if (!frame) frame = window.requestAnimationFrame(tick);
     }
+    // Gone, the layer takes no room, so it never widens the page.
     function off() {
       on = false;
       last = 0;
+      placed = '';
+      isle.classList.add('swell-calm');
       isle.classList.remove('is-swelled');
       box.classList.remove('is-on');
+      // Its own look comes back in this frame's style, then its fades are its own again.
+      void window.getComputedStyle(isle, opts.skin || null).backgroundColor;
+      isle.classList.remove('swell-calm');
+      box.style.width = box.style.height = '0px';
     }
     function px(n) { return n.toFixed(2) + 'px'; }
     function rect(el, left, top, width, height) {
@@ -190,21 +209,17 @@
       var rt = parseFloat(look.right) || 0;
       return { left: r.left + l, top: r.top + t, width: r.width - l - rt, height: r.height - t - b };
     }
-    // The island's look: its fill, rim, lit top and blur, kept as they change (a hover's fill).
+    // The island's look, taken as it starts to swell, before the layer draws it in its place.
     function dress(look) {
       var edged = parseFloat(look.borderLeftWidth) > 0;
       var blur = look.backdropFilter || look.webkitBackdropFilter || 'none';
-      var key = [look.backgroundColor, blur].join();
-      // The island's rim is the swell's to draw once it swells (is-swelled): taken before that.
-      if (!on) {
-        box.style.setProperty('--swell-edge', edged ? look.borderLeftColor : 'transparent');
-        box.style.setProperty('--swell-lit', edged ? look.borderTopColor : 'transparent');
-      }
-      if (key === dressed) return;
-      dressed = key;
       glassy = blur !== 'none';
       box.style.setProperty('--swell-fill', look.backgroundColor || 'transparent');
+      box.style.setProperty('--swell-edge', edged ? look.borderLeftColor : 'transparent');
+      box.style.setProperty('--swell-lit', edged ? look.borderTopColor : 'transparent');
       box.style.setProperty('--swell-blur', blur);
+      box.style.setProperty('--swell-shadow', look.boxShadow || 'none');
+      box.style.setProperty('--swell-r', px(Math.min(parseFloat(look.borderTopLeftRadius) || 0, 999)));
       parts.glass.style.display = glassy ? '' : 'none';
     }
 
@@ -262,11 +277,19 @@
       var k = (x.vel < 0 ? -1 : 1) * LEAN * fast;
       var bh = h.v * (1 - STRETCH * fast / 3);
       var bw = Math.max(w.v * (1 + STRETCH * fast), bh);
-      var bx = x.v - bw / 2;
+      // Its ends stand out past the island's no further than its rise: it presses against them.
+      var left = Math.max(x.v - bw / 2, M - RISE);
+      var right = Math.min(x.v + bw / 2, M + R.width + RISE);
+      if (right - left < bh) {
+        if (left === M - RISE) right = left + bh;
+        else left = right - bh;
+      }
+      var bx = left;
+      bw = right - left;
       var by = M + R.height / 2 - bh / 2;
 
       var at = [R.width, R.height].join();
-      dress(look);
+      if (!on) dress(look);
       if (at !== placed) {
         placed = at;
         box.style.width = px(R.width + 2 * M);
@@ -291,12 +314,12 @@
       }
       rect(parts.blob, bx, by, bw, bh);
       parts.blob.setAttribute('transform', 'matrix(1 0 ' + (-k).toFixed(4) + ' 1 ' + (k * (by + bh / 2)).toFixed(2) + ' 0)');
-      if (glassy) {
-        parts.glass.style.setProperty('--px', px(bx));
-        parts.glass.style.setProperty('--py', px(by));
-        parts.glass.style.setProperty('--pw', px(bw));
-        parts.glass.style.setProperty('--ph', px(bh));
-      }
+      box.style.setProperty('--px', px(bx));
+      box.style.setProperty('--py', px(by));
+      box.style.setProperty('--pw', px(bw));
+      box.style.setProperty('--ph', px(bh));
+      // The island's shadow falls round the swell, not under it.
+      parts.shade.style.clipPath = 'path(evenodd, "M -999 -999 H 9999 V 9999 H -999 Z ' + pill(bx - M, by - M, bw, bh) + '")';
       if (!on) {
         on = true;
         isle.classList.add('is-swelled');

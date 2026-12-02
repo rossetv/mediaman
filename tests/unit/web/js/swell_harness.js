@@ -39,6 +39,9 @@ function page({ reduced = false } = {}) {
     mid: Number(blob().getAttribute('x') || 0) + Number(blob().getAttribute('width') || 0) / 2 - isleX(),
     tall: Number(blob().getAttribute('height') || 0),
     lean: Number(((blob().getAttribute('transform') || '').split(' ')[2]) || 0),
+    left: Number(blob().getAttribute('x') || 0) - isleX(),
+    right: Number(blob().getAttribute('x') || 0) + Number(blob().getAttribute('width') || 0) - isleX(),
+    room: [doc.querySelector('.swell').style.width, doc.querySelector('.swell').style.height],
   });
   // One frame 1/60 s on, if one is asked for; what the swell is then.
   const frame = () => {
@@ -75,6 +78,16 @@ const scenarios = {
     p.fire('pointerover', p.$('bar'), { pointerType: 'mouse', clientX: 400 });
     const sink = p.frames();
     return { rise, flow, again, sink, after: p.win.frames.length };
+  },
+  // A mouse at rest on the first item flicks past the island's far end in a frame.
+  flick() {
+    const p = page();
+    p.fire('pointermove', p.$('a'), { pointerType: 'mouse', clientX: 30 });
+    p.frames();
+    p.fire('pointermove', p.$('c'), { pointerType: 'mouse', clientX: 299 });
+    const there = p.frames();
+    p.fire('pointermove', p.$('a'), { pointerType: 'mouse', clientX: 1 });
+    return { there, back: p.frames() };
   },
   // The keyboard's focus on the first item, then on the last.
   keys() {
