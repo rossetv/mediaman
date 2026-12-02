@@ -130,7 +130,8 @@
 
   function titleLink(node, ref, title) {
     if (!ref) return node;
-    node.href = '/#title=' + encodeURIComponent(ref);
+    watch.address.name(ref, title);
+    node.setAttribute('href', watch.address.path('/#title=' + encodeURIComponent(ref)));
     node.setAttribute('data-title-ref', ref);
     node.setAttribute('data-title', title);
     return node;
@@ -889,12 +890,20 @@
       });
       out.push(add(warn, MM.dom.icon('i-triangle-exclamation'), list));
     }
-    if (stats.arr_unreachable.length) {
+    var unread = stats.arr_key_unreadable || [];
+    var down = stats.arr_unreachable.filter(function (name) { return unread.indexOf(name) < 0; });
+    if (down.length) {
       var paused = el('div', 'space-notice');
       paused.setAttribute('role', 'alert');
       out.push(add(paused, MM.dom.icon('i-triangle-exclamation'),
-        el('p', '', 'Deletions are paused: ' + stats.arr_unreachable.join(' and ') +
+        el('p', '', 'Deletions are paused: ' + down.join(' and ') +
           ' can’t be reached. The next scan will try again.')));
+    }
+    if (unread.length) {
+      var keyed = el('div', 'space-notice');
+      keyed.setAttribute('role', 'alert');
+      out.push(add(keyed, MM.dom.icon('i-triangle-exclamation'),
+        el('p', '', 'Deletions are paused: the saved ' + unread.join(' and ') + ' key can’t be read. Enter it again in Settings.')));
     }
     if (stats.arr_unplaced) {
       var unplaced = el('div', 'space-notice');
@@ -1497,8 +1506,9 @@
     var more = [];
     if (s.overdue) more.push(s.overdue + ' overdue');
     if (s.deleting) more.push(s.deleting + ' being deleted');
-    return (s.leaving || !more.length ? [plural(s.leaving, 'title')] : []).concat(more).join(', ') +
-      ' · ' + reclaimable(s.total_bytes, s.total_size);
+    // The figure is the one the storage row gives, of what is leaving; with none leaving, of what is left.
+    var freed = s.leaving ? reclaimable(s.leaving_bytes, s.leaving_size, 'leaving') : reclaimable(s.total_bytes, s.total_size);
+    return (s.leaving || !more.length ? [plural(s.leaving, 'title')] : []).concat(more).join(', ') + ' · ' + freed;
   }
 
   var KINDS = { movie: 'Movie', anime: 'Anime', anime_season: 'Anime' };
@@ -1543,7 +1553,7 @@
     }
     var list = pane.querySelector('.space-list');
     if (!list || !scheduled.length) {
-      var key = JSON.stringify([scheduled.length, stats.unavailable_roots, stats.arr_unreachable, stats.arr_unplaced, stats.deletions_off, stats.dry_run, stats.plex_configured]);
+      var key = JSON.stringify([scheduled.length, stats.unavailable_roots, stats.arr_unreachable, stats.arr_key_unreadable, stats.arr_unplaced, stats.deletions_off, stats.dry_run, stats.plex_configured]);
       if (!scheduled.length && key === scheduledHead) return;
       scheduledHead = key;
       redraw(pane, drawScheduled, function () { return pane.querySelector('.space-empty'); });
@@ -2043,6 +2053,8 @@
         fails = 0;
         firstFail = 0;
         if (data.running) {
+          // The scan may have begun before this click: count from its own start.
+          if (typeof data.elapsed_seconds === 'number') scanStart = Date.now() - data.elapsed_seconds * 1000;
           runClock();
           setTimeout(check, POLL_MS);
         } else if (data.status === 'skipped') {
@@ -2077,6 +2089,7 @@
     live.textContent = 'Scanning libraries';
     MM.api.post('/api/scan/trigger').then(function (data) {
       var running = data.status === 'already_running';
+      if (running && typeof data.elapsed_seconds === 'number') scanStart = Date.now() - data.elapsed_seconds * 1000;
       scanSays(running ? 'Scan already in progress' : 'Scanning libraries');
       if (!running) runClock();
       pollScan();

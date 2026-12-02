@@ -6,6 +6,7 @@ Admin only, at the API itself and not just behind the viewer guard.
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 import threading
 from datetime import timedelta
@@ -17,6 +18,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.core.delete_root_state import write_delete_root_state
 from mediaman.core.time import now_utc
+from mediaman.crypto import encrypt_value
 from mediaman.scanner.arr_dates import write_held, write_unreachable
 from mediaman.services.infra.storage import disk_reads
 from mediaman.web.repository.watch_library import pending_deletions, scanned_library_ids
@@ -447,6 +449,61 @@ class TestNotices:
         write_unreachable(conn, [])
         conn.commit()
         assert get("/api/dashboard/stats")["arr_unreachable"] == []
+
+    def test_a_key_the_last_scan_could_not_read_is_told_apart_from_an_outage(
+        self, get, conn, disks
+    ):
+        ct = encrypt_value("radarr-key", "fedcba9876543210" * 4, conn=conn, aad=b"radarr_api_key")
+        insert_settings(conn, radarr_url="http://radarr:7878")
+        insert_settings(conn, radarr_api_key=ct, encrypted=1)
+        write_unreachable(conn, ["Radarr", "Sonarr"], unreadable=["Radarr"])
+        conn.commit()
+        body = get("/api/dashboard/stats")
+        assert (body["arr_unreachable"], body["arr_key_unreadable"]) == (
+            ["Radarr", "Sonarr"],
+            ["Radarr"],
+        )
+
+        write_unreachable(conn, ["Sonarr"])
+        conn.commit()
+        assert get("/api/dashboard/stats")["arr_key_unreadable"] == []
+
+    def test_a_key_saved_again_since_the_scan_is_no_longer_told_as_unreadable(
+        self, get, conn, disks, secret_key
+    ):
+        def save(key: str) -> None:
+            ct = encrypt_value("radarr-key", key, conn=conn, aad=b"radarr_api_key")
+            conn.execute("DELETE FROM settings WHERE key = 'radarr_api_key'")
+            insert_settings(conn, radarr_api_key=ct, encrypted=1)
+
+        insert_settings(conn, radarr_url="http://radarr:7878")
+        save("fedcba9876543210" * 4)
+        write_unreachable(conn, ["Radarr"], unreadable=["Radarr"])
+        conn.commit()
+        assert get("/api/dashboard/stats")["arr_key_unreadable"] == ["Radarr"]
+
+        save(secret_key)
+        conn.commit()
+        body = get("/api/dashboard/stats")
+        assert body["arr_key_unreadable"] == []
+        # Its deletions still wait for the next scan to reach it.
+        assert body["arr_unreachable"] == ["Radarr"]
+
+    def test_polling_an_unreadable_key_does_not_log_a_warning_each_time(
+        self, get, conn, disks, caplog
+    ):
+        ct = encrypt_value("radarr-key", "fedcba9876543210" * 4, conn=conn, aad=b"radarr_api_key")
+        insert_settings(conn, radarr_url="http://radarr:7878")
+        insert_settings(conn, radarr_api_key=ct, encrypted=1)
+        write_unreachable(conn, ["Radarr"], unreadable=["Radarr"])
+        conn.commit()
+
+        with caplog.at_level(logging.WARNING):
+            for _ in range(3):
+                assert get("/api/dashboard/stats")["arr_key_unreadable"] == ["Radarr"]
+
+        # The scan that found it already said so; the panel's polls add nothing.
+        assert not [r for r in caplog.records if "decrypt" in r.getMessage()]
 
     def test_the_hold_for_a_series_sonarr_has_no_folder_for_is_told_apart_from_an_outage(
         self, get, conn, disks

@@ -152,7 +152,7 @@ def test_a_viewer_gets_their_own_downloads_with_a_title_to_open(services, viewer
     assert (ember["ref"], ember["href"]) == ("tmdb-movie-11", "/movie/ember-coast-2024-tmdb11")
     assert ember["poster_url"] == "/api/watch/img/tmdb/w342/p11.jpg"
     assert ember["art_url"] == "/api/watch/img/tmdb/w1280/f11.jpg"
-    assert (harbour["ref"], harbour["href"]) == ("movie-900", "/watch/movie/900")
+    assert (harbour["ref"], harbour["href"]) == ("movie-900", "/movie/dry-harbour-2024-900")
     assert body["summary"] == {
         "total": 2,
         "active": 2,

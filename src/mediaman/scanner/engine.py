@@ -460,7 +460,10 @@ class ScanEngine:
         begin_write(self._conn)
         repository.carry_stranded_keeps(self._conn)
         write_unreachable(
-            self._conn, self._arr_cache.unreachable(), unplaced=self._arr_cache.unplaced()
+            self._conn,
+            self._arr_cache.unreachable(),
+            unplaced=self._arr_cache.unplaced(),
+            unreadable=self._arr_cache.unreadable(),
         )
         self._conn.commit()
         seen_by_lib: dict[str, set[str]] = {}

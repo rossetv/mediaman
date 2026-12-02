@@ -11,6 +11,7 @@ from plexapi.exceptions import PlexApiException
 from starlette.responses import Response
 
 from mediaman.core.audit import security_event
+from mediaman.core.time import now_utc, parse_iso_utc
 from mediaman.db import (
     finish_scan_run,
     get_db,
@@ -64,7 +65,7 @@ def trigger_scan(
     conn = get_db()
     run_id = start_scan_run(conn)
     if run_id is None:
-        return {"status": "already_running"}
+        return {"status": "already_running", **_running_for(conn)}
 
     security_event(
         conn,
@@ -131,12 +132,26 @@ def trigger_scan(
     return {"status": "started"}
 
 
+def _running_for(conn: sqlite3.Connection) -> dict[str, int]:
+    """How long the running scan has run, as ``elapsed_seconds``; empty when that is unknown.
+
+    How long, not when: the page's clock need not agree with the server's.
+    """
+    row = conn.execute(
+        "SELECT started_at FROM scan_runs WHERE finished_at IS NULL ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    began = parse_iso_utc(row["started_at"]) if row else None
+    if began is None:
+        return {}
+    return {"elapsed_seconds": max(0, int((now_utc() - began).total_seconds()))}
+
+
 @router.get("/api/scan/status")
 def scan_status(admin: str = Depends(get_current_admin)) -> dict[str, object]:
     conn = get_db()
     running = is_scan_running(conn)
     if running:
-        return {"running": True}
+        return {"running": True, **_running_for(conn)}
     row = conn.execute("SELECT status, error FROM scan_runs ORDER BY id DESC LIMIT 1").fetchone()
     if row is None or (row["status"] == "done" and not row["error"]):
         return {"running": False}

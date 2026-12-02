@@ -559,8 +559,9 @@
     function countText() {
       if (!total) return '';
       var n = total.toLocaleString('en-GB');
-      if (filtered() && everything !== null && everything >= total) n += ' of ' + everything.toLocaleString('en-GB');
-      return n + ' event' + (total === 1 ? '' : 's');
+      var of = filtered() && everything !== null && everything >= total;
+      if (of) n += ' of ' + everything.toLocaleString('en-GB');
+      return n + ' event' + ((of ? everything : total) === 1 ? '' : 's');
     }
 
     function box(iconEl, title, text, label, attr) {

@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from starlette.responses import Response
 
 from mediaman.core.time import now_utc, parse_iso_utc
+from mediaman.core.title_path import title_path
 from mediaman.db import get_db
 from mediaman.services import watch_catalog as catalog
 from mediaman.services.arr.build import build_nzbget_from_db
@@ -479,6 +480,7 @@ def downloads_coming_up(
         if not admin and not mine:
             continue
         ref = title_ref(index, held, coming.kind, coming.tmdb_id, coming.title)
+        year = known_year(coming.kind, coming.tmdb_id, held)
         item: dict[str, object] = {
             "title": coming.title,
             "kind": coming.kind,
@@ -495,7 +497,7 @@ def downloads_coming_up(
                 ),
                 _COMING_DRAWN_WIDTH,
             ),
-            "href": catalog.library_href(ref) or f"/#title={ref}",
+            "href": title_path(ref, coming.title, year=year) if ref else None,
             "mine": mine,
         }
         if admin:

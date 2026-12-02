@@ -1107,7 +1107,7 @@ def _tonight_card(
     c: tonight.Candidate, held: Callable[[str | None], dict[str, object]]
 ) -> dict[str, object]:
     kind, _, key = c.ref.partition("-")
-    href = catalog.library_href(c.ref) or "/"
+    season = c.episode[0] if c.episode else None
     return {
         **held(c.ref),
         "ref": c.ref,
@@ -1115,14 +1115,14 @@ def _tonight_card(
         "title": c.title,
         "year": c.year,
         "minutes": c.minutes,
-        "season": c.episode[0] if c.episode else None,
+        "season": season,
         "episode": c.episode[1] if c.episode else None,
         "partway": c.tier == 0,
         "left": c.left,
         "genre": next(iter(c.facts.genres), None) if c.facts else None,
         "reason": c.reason,
         "poster_url": poster_url(key),
-        "href": f"{href}?season={c.episode[0]}" if c.episode else href,
+        "href": catalog.library_href(c.ref, c.title, year=c.year, season=season) or "/",
         "in_library": True,
         "tmdb_ref": tmdb_ref(c.key),
         "level": c.level or None,

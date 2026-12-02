@@ -184,6 +184,22 @@ const scenarios = {
     return { during, after: p.asked.length, cursor: p.params(1).get('cursor'), cards: p.refs().length, skels: p.skels().length };
   },
 
+  // An answer that leaves the end in reach: as it lands, its cards stand before placeholders that
+  // stay for the next page; one that takes the end out of reach takes them away.
+  async placeholdersStay() {
+    const p = page();
+    near(p);
+    p.asked[0].resolve(pageOf(0, 3));
+    await settle();
+    const kinds = () => p.grid.children.map((n) => (n.classList.contains('watch-card--skel') ? 'skel' : 'card'));
+    const landed = kinds();
+    p.frames();
+    const far = page();
+    near(far);
+    await far.answer(pageOf(0, 24));
+    return { landed, asked: p.asked.length, next: kinds().filter((k) => k === 'skel').length, far: far.skels().length };
+  },
+
   // A title the grid holds comes once, from the same page or a later one.
   async noTitleTwice() {
     const p = page();

@@ -1301,7 +1301,7 @@ class TestTonight:
         assert [(i["ref"], i["season"], i["episode"], i["minutes"]) for i in found["items"]] == [
             ("show-30", 1, 1, 43)
         ]
-        assert found["items"][0]["href"] == "/watch/show/30?season=1"
+        assert found["items"][0]["href"] == "/show/orchard-30/season-1"
 
     def test_what_the_person_is_partway_through_comes_first_then_shows_they_saw(
         self, amy, conn, tmdb

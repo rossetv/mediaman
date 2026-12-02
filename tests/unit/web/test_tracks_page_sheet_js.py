@@ -14,7 +14,11 @@ HARNESS = Path(__file__).parent / "js" / "tracks_page_sheet_harness.js"
 def test_the_page_is_marked_while_the_sheet_is_open_and_unmarked_however_it_closes() -> None:
     result = run_node(HARNESS)
     assert result.returncode == 0, result.stderr
-    for way, seen in json.loads(result.stdout).items():
+    seen_all = json.loads(result.stdout)
+    listeners = seen_all.pop("listeners")
+    assert listeners["open"] == listeners["idle"] + 1
+    assert listeners["closed"] == listeners["idle"]
+    for way, seen in seen_all.items():
         assert seen == {
             "before": False,
             "open": {"marked": True, "shown": True},

@@ -32,7 +32,7 @@ def test_cards_open_by_title_ref_keep_a_link_and_drop_a_bad_ref() -> None:
     out = _run("loaded")
     assert out["refs"] == ["movie-11", "tmdb-movie-2", "tmdb-tv-3", "tmdb-movie-4"]
     assert out["hrefs"][0] == "/watch/movie/11"
-    assert out["hrefs"][1] == "/#title=tmdb-movie-2"
+    assert out["hrefs"][1] == "/movie/title-tmdb-movie-2-2024-tmdb2"
 
 
 def test_each_card_carries_its_kind_for_the_detail_to_show_while_loading() -> None:

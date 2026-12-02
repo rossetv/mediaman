@@ -3907,7 +3907,8 @@ const scenarios = {
     };
     const one = { key: '301', episodes: [{ ...LIB_SHOW.episodes[0], title: 'One One' }] };
     return { named: await run('/watch/show/300?season=1', one), own: await run('/watch/show/300?season=2', one),
-      none: await run('/watch/show/300', one), gone: await run('/watch/show/300?season=9', one), failed: await run('/watch/show/300?season=1', new APIError(503, 'x')) };
+      none: await run('/watch/show/300', one), gone: await run('/watch/show/300?season=9', one), failed: await run('/watch/show/300?season=1', new APIError(503, 'x')),
+      path: await run('/show/brightwater-300/season-1', one), slug: await run('/show/season-1', one) };
   },
 
   // What a library title says of itself that a page of its own used to: an episode begun again
