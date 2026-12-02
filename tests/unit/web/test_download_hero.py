@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import re
+import subprocess
 from pathlib import Path
 
 import jinja2
@@ -44,7 +46,7 @@ def test_a_poster_is_never_the_hero_backdrop() -> None:
     images = _hero_images(poster_url=POSTER)
 
     assert set(images) == {"bg--fill", "poster"}
-    assert all("/w500/p.jpg" in tag and 'loading="lazy"' in tag for tag in images.values())
+    assert all("/w500/p.jpg" in tag for tag in images.values())
 
 
 def test_the_backdrop_leads_and_the_poster_stands_in_when_it_is_unfit() -> None:
@@ -197,3 +199,36 @@ def test_a_share_hero_with_no_art_draws_the_tinted_stand_in_of_its_kind() -> Non
 def test_a_late_picture_in_the_ask_pane_is_not_hidden_while_it_fades_in() -> None:
     css = _css("_watch_ask.css")
     assert '.ask__because-pic > img[data-broken=""] { display: none; }' in css
+
+
+def test_the_hero_pictures_are_asked_for_at_once_as_they_stand_above_the_fold() -> None:
+    images = _hero_images(poster_url=POSTER, backdrop_url=BACKDROP)
+
+    assert set(images) == {"bg--art", "bg--fill", "poster"}
+    assert not any("loading=" in tag for tag in images.values())
+    assert re.search(
+        r'<script src="/static/js/share-pictures\.js\?v=[^"]*" defer>', _page(poster_url=POSTER)
+    )
+
+
+def test_a_hero_picture_fades_in_once_it_has_loaded_and_one_already_there_shows_at_once() -> None:
+    result = subprocess.run(
+        ["node", str(Path(__file__).parent / "js" / "share_pictures_harness.js")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    out = json.loads(result.stdout)
+    # the wide picture is broken-poster.js's to show
+    assert out["atOnce"] == {"art": None, "fill": None, "poster": "at-once"}
+    assert out["loaded"] == {"art": None, "fill": "", "poster": "at-once"}
+
+
+def test_a_hero_picture_is_hidden_until_marked_only_where_scripts_run() -> None:
+    scripted = re.search(r"@media \(scripting: enabled\) \{(.*?)\n\}", _css("_share.css"), re.S)
+    assert scripted and re.search(
+        r"\.share-hero > :is\(\.watch-banner__bg--fill, \.watch-banner__poster\)"
+        r":not\(\[data-shown\]\) \{ opacity: 0; \}",
+        scripted[1],
+    )
