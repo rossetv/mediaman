@@ -467,7 +467,9 @@ def api_unlock_user(
         return respond_err("not_found", status=404, message="User not found")
     if target_username == admin:
         _USER_MGMT_LIMITER.release(admin, reserved)
-        return respond_err("cannot_unlock_self", status=400, message="Cannot unlock yourself")
+        return respond_err(
+            "cannot_unlock_self", status=400, message="You can’t unlock your own account."
+        )
 
     try:
         was_locked, _ = admin_unlock_with_audit(

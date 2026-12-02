@@ -578,7 +578,7 @@ def test_a_library_whose_disk_could_not_be_read_says_it_was_scanned_anyway(
     assert (item["action_label"], item["line_title"], item["summary"]) == (
         "library scanned anyway",
         "Movies",
-        f"Couldn't read the disk at {gone}",
+        f"Couldn’t read the disk at {gone}",
     )
 
 

@@ -103,7 +103,7 @@ def _lookup[T](service: str, what: str, fetch: Callable[[], T], *, missing: str 
             ) from exc
         logger.warning("%s lookup failed before a delete: %s", service, exc)
         raise _Refused(
-            f"Could not check this {what} in {service}; nothing was deleted",
+            f"Couldn’t check this {what} in {service}; nothing was deleted",
             status=502,
             error="upstream_check_failed",
         ) from exc

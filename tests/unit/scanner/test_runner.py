@@ -272,7 +272,7 @@ class TestDiskThresholdFiltering:
         assert [tuple(row) for row in told] == [
             (
                 "_library:1",
-                f"Plex library 'Movies' was scanned anyway: couldn't read the disk at {gone}",
+                f"Plex library 'Movies' was scanned anyway: couldn’t read the disk at {gone}",
             )
         ] * 2
 
@@ -433,7 +433,7 @@ class TestPlexSSRFRefusalAtScan:
 
         # No engine was built, no scan executed.
         MockEngine.assert_not_called()
-        assert result == {"skipped_reason": "Plex could not be reached"}
+        assert result == {"skipped_reason": "Plex couldn’t be reached"}
 
     def test_run_library_sync_returns_empty_when_plex_url_refused(self, conn):
         """Same use-time guard for the lighter ``run_library_sync`` path."""
@@ -467,7 +467,7 @@ class TestPlexClientUnbuildable:
             result = run_scan_from_db(conn, "test-secret")
 
         MockEngine.assert_not_called()
-        assert result == {"skipped_reason": "Plex could not be reached"}
+        assert result == {"skipped_reason": "Plex couldn’t be reached"}
 
 
 class TestLibraryPlexDidNotAnswerFor:

@@ -211,6 +211,20 @@ class TestScanPlexFailure:
         assert body["status"] == "error"
         assert says in body["reason"]
         assert "sekret" not in body["reason"]
+
+    def test_a_reason_stored_in_earlier_words_is_told_in_today_s(
+        self, app_factory, authed_client, conn, db_path
+    ):
+        from mediaman.db import finish_scan_run, start_scan_run
+        from mediaman.scanner.runner import SCAN_FAILED_SETTINGS_UNREADABLE
+
+        run_id = start_scan_run(conn)
+        finish_scan_run(
+            conn, run_id, "error", "saved settings could not be read — check the secret key"
+        )
+        client = authed_client(_app(app_factory, conn, db_path), conn)
+        body = client.get("/api/scan/status").json()
+        assert body["reason"] == SCAN_FAILED_SETTINGS_UNREADABLE
         assert "log" not in body["reason"]
 
 
@@ -264,6 +278,20 @@ class TestScanErrorStatus:
         assert body["status"] == "error"
         assert body["reason"]
         assert "sekret" not in body["reason"]
+
+    def test_a_reason_stored_in_earlier_words_is_told_in_today_s(
+        self, app_factory, authed_client, conn, db_path
+    ):
+        from mediaman.db import finish_scan_run, start_scan_run
+        from mediaman.scanner.runner import SCAN_FAILED_SETTINGS_UNREADABLE
+
+        run_id = start_scan_run(conn)
+        finish_scan_run(
+            conn, run_id, "error", "saved settings could not be read — check the secret key"
+        )
+        client = authed_client(_app(app_factory, conn, db_path), conn)
+        body = client.get("/api/scan/status").json()
+        assert body["reason"] == SCAN_FAILED_SETTINGS_UNREADABLE
 
     @pytest.mark.parametrize(
         ("summary", "expected"),

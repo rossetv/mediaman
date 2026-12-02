@@ -68,14 +68,14 @@ def get_day_setting(conn: sqlite3.Connection, key: str, *, default: int) -> int:
 
 
 SCAN_SKIPPED_NO_PLEX = "Plex not configured"
-SCAN_SKIPPED_PLEX_UNREACHABLE = "Plex could not be reached"
+SCAN_SKIPPED_PLEX_UNREACHABLE = "Plex couldn’t be reached"
 SCAN_FAILED_NO_LIBRARY = "no library could be read from Plex"
 SCAN_FAILED_DISK_LIMITS = "no library was scanned: check the disk limits in Settings"
 SCAN_FAILED_PLEX_UNREACHABLE = (
-    "couldn't reach Plex — check the Plex URL in Settings and that the server is running"
+    "couldn’t reach Plex — check the Plex URL in Settings and that the server is running"
 )
 SCAN_FAILED_PLEX_REFUSED = "Plex refused the token — check the Plex token in Settings"
-SCAN_FAILED_SETTINGS_UNREADABLE = "saved settings could not be read — check the secret key"
+SCAN_FAILED_SETTINGS_UNREADABLE = "saved settings couldn’t be read — check the secret key"
 #: What a failed scan may say of itself: each names no address, token or exception text.
 SCAN_FAILURE_REASONS = frozenset(
     {
@@ -104,6 +104,14 @@ def plex_failure(exc: BaseException) -> str | None:
         return "unreachable"
     return None
 
+
+#: Reasons a scan run stored in earlier wording, as they are said now.
+SCAN_EARLIER_REASONS = {
+    "couldn't reach Plex — check the Plex URL in Settings and that the server is running": (
+        SCAN_FAILED_PLEX_UNREACHABLE
+    ),
+    "saved settings could not be read — check the secret key": SCAN_FAILED_SETTINGS_UNREADABLE,
+}
 
 _PLEX_FAILED_REASONS = {
     "refused": SCAN_FAILED_PLEX_REFUSED,
@@ -317,7 +325,7 @@ def _filter_libraries_by_disk(
                 conn,
                 _LIBRARY_AUDIT_ID + lib_id,
                 "library_disk_unread",
-                f"Plex library '{title}' was scanned anyway: couldn't read the disk at {limit.path}",
+                f"Plex library '{title}' was scanned anyway: couldn’t read the disk at {limit.path}",
             )
             filtered.append(lib_id)
             continue

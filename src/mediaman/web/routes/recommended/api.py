@@ -108,12 +108,12 @@ def api_share_token(
 
     if not row.tmdb_id:
         return respond_failure(
-            "Cannot generate share link -- no TMDB identifier for this recommendation", status=422
+            "Can’t make a share link: this recommendation has no TMDB match.", status=422
         )
 
     base_url = (get_string_setting(conn, "base_url") or "").rstrip("/")
     if not base_url:
-        return respond_failure("Base URL not configured -- cannot generate share link", status=503)
+        return respond_failure("Can’t make a share link: the Base URL isn’t set up.", status=503)
 
     expires_at = (datetime.now(UTC) + timedelta(days=_SHARE_TOKEN_TTL_DAYS)).isoformat()
 
@@ -388,7 +388,7 @@ def _download(
         return respond_failure("Recommendation not found", status=404)
 
     if not row.tmdb_id:
-        return respond_failure("No TMDB ID -- cannot be downloaded", status=200)
+        return respond_failure("Can’t download this: it has no TMDB match.", status=200)
 
     # Resolve the username to the notification email once (``None`` when unset) and hand
     # the resolved value to the helpers.
@@ -416,10 +416,10 @@ def _download(
             row.title,
             exc.status_code,
         )
-        return respond_failure("Failed to add to download queue", status=502)
+        return respond_failure("Couldn’t add it to downloads. Try again.", status=502)
     except (requests.RequestException, ArrError, ValueError):
         logger.exception("Failed to add recommendation '%s'", row.title)
-        return respond_failure("Failed to add to download queue", status=502)
+        return respond_failure("Couldn’t add it to downloads. Try again.", status=502)
     finally:
         # Watch and the emailed page hold Radarr and Sonarr state briefly; drop it so the
         # title shows queued.
