@@ -426,9 +426,14 @@ def _played(conn: sqlite3.Connection, username: str) -> list[str]:
 
 
 def _taste(conn: sqlite3.Connection, user_id: int, username: str) -> ai.Taste:
+    """Their taste, with what they marked watched counted as played, newest first: the model
+    leaves out all they have seen, not only what they played."""
     plays = person_plays(conn, username)
     left = [p.title for p in plays if p.note.startswith("left")]
-    return repo.taste_of(conn, user_id, [p.title for p in plays], left)
+    seen = sorted(
+        plays + marked_titles(conn, username, plays), key=lambda p: p.last_played, reverse=True
+    )
+    return repo.taste_of(conn, user_id, [p.title for p in seen if p.title], left)
 
 
 def _make_phrases_later(
