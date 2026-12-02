@@ -4494,6 +4494,12 @@ def test_chapter_pictures_asked_while_the_stream_restarts_come_from_the_new_stre
     assert urls and all("/stream/a" in u and "/stream/a1/" not in u for u in urls)
 
 
+def test_chapter_pictures_asked_while_the_video_goes_to_a_cast_come_from_the_cast_s_stream(markup):
+    out = elsewhere(markup, "away_chapter_pictures", "cast")
+    assert out["pics"]
+    assert all(f"/stream/{out['stream']}/" in url for url in out["pics"])
+
+
 def test_an_episode_played_in_place_reuses_the_drawn_subtitles_track(markup, season):
     tracks = run(markup, "drawn_next_in_place", pages=season)
     assert tracks == [["English", "showing"]]
