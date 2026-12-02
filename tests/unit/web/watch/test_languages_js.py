@@ -25,6 +25,11 @@ def test_the_language_list_offers_try_again_after_every_failure_until_it_loads()
     assert all(s["buttons"] == ["Try again"] for s in steps if s["shows"] == "failed")
     # A retry that fails again hands the keyboard to the new Try again, not the page.
     assert [s["focused"] for s in steps if s["shows"] == "failed"] == [False, True, True]
+    # While it waits, and once the languages come, the keyboard is on the search.
+    assert [s["at"] for s in steps if s["shows"] != "failed"] == ["lp-input"] * 4
+    # The search names no count it does not know.
+    assert {s["says"] for s in steps[:-1]} == {"Search languages"}
+    assert steps[-1]["says"] == "Search 1 languages"
 
 
 def test_a_copy_on_its_way_says_its_time_left_in_hours_and_minutes() -> None:

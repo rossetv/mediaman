@@ -44,6 +44,10 @@ const press = (b) => b.listeners.click.forEach((fn) => fn({ stopPropagation() {}
 
 /* What the language list shows: the skeleton, the failure with its buttons, or the languages. */
 function listShows(p) {
+  return { ...listOnly(p), at: p.doc.activeElement.className, says: p.host.querySelector('.lp-input').placeholder };
+}
+
+function listOnly(p) {
   const list = p.host.querySelector('.lp-list');
   if (list.querySelector('.lp-skel-row')) return { shows: 'loading' };
   const box = list.querySelector('.lp-empty');
