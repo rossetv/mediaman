@@ -144,7 +144,11 @@ def test_new_words_keep_the_last_note_dimmed_till_the_answer_replaces_it() -> No
 def test_a_note_the_answer_does_not_replace_fades_out_as_a_copy_where_it_stood() -> None:
     out = _run("noteFades")
     assert out["nothing"]["text"] == "Nothing found for “zzz”."
-    assert out["going"] == {"note": {"text": "", "stale": False}, "ghost": "Nothing found for “zzz”.", "top": out["stood"]}
+    assert out["going"] == {
+        "note": {"text": "", "stale": False},
+        "ghost": "Nothing found for “zzz”.",
+        "top": out["stood"],
+    }
     assert out["after"] == 1 and out["errors"] == []
 
 

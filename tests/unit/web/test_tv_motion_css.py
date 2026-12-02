@@ -43,7 +43,10 @@ def test_a_dialog_and_a_menu_leave_to_nothing_and_come_from_it() -> None:
 
 
 def test_the_button_a_leaving_menu_was_on_is_drawn_as_the_focus_is() -> None:
-    for sheet, lit in (("tv-app.css", ".tvx-btn.is-kept"), ("tv-people.css", ".tvx .tvp-item.is-kept")):
+    for sheet, lit in (
+        ("tv-app.css", ".tvx-btn.is-kept"),
+        ("tv-people.css", ".tvx .tvp-item.is-kept"),
+    ):
         assert any(lit in selectors for _, selectors, _ in rules(sheet))
     kept = style(".tvx .tvp-item.is-kept", "tv-people.css")
     assert kept == style(".tvx .tvp-item.is-f", "tv-people.css")
@@ -66,4 +69,6 @@ def test_the_screen_under_the_app_fades_out_fast_as_the_app_fades_in() -> None:
 
 def test_the_app_fades_out_as_the_player_comes() -> None:
     assert "tva-out .15s" in style(".tva.is-gone", "tv-app.css")["animation"]
-    assert re.search(r"@keyframes tva-out \{ from \{ visibility: visible; opacity: 1; \}", text("tv-app.css"))
+    assert re.search(
+        r"@keyframes tva-out \{ from \{ visibility: visible; opacity: 1; \}", text("tv-app.css")
+    )

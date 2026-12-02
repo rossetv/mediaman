@@ -52,7 +52,9 @@ def test_home_and_a_title_ask_the_same_before_stopping_a_film_with_cancel_first(
 
 
 @pytest.mark.parametrize(("on", "kept"), [("episode", "Episode 3"), ("button", "Download seasons")])
-def test_after_a_film_the_title_read_again_keeps_the_focus_on_what_it_was_on(on: str, kept: str) -> None:
+def test_after_a_film_the_title_read_again_keeps_the_focus_on_what_it_was_on(
+    on: str, kept: str
+) -> None:
     # Start over comes before everything else as the title is read again.
     out = _run("titleAfterPlay", on)
     assert out["reads"] == 2 and out["buttons"][1] == "Start over"
