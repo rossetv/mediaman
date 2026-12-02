@@ -81,7 +81,7 @@ def no_season() -> JSONResponse:
 def seasons_not_listed(exc: SeasonsNotListed, asked: Sequence[int]) -> JSONResponse:
     """The refusal of seasons Sonarr does not list: the person's own pick, not a fault."""
     names = _names(exc.seasons)
-    message = f"{names[0].upper()}{names[1:]} can't be asked for yet."
+    message = f"{names[0].upper()}{names[1:]} can’t be asked for yet."
     if set(asked) - set(exc.seasons):
         message += " Untick " + ("it" if len(exc.seasons) == 1 else "them") + " to add the rest."
     return respond_failure(message, status=422)
@@ -280,14 +280,14 @@ def _gave_no_answer(exc: Exception) -> bool:
 
 
 _SHOW_OFF = (
-    "can't be asked for: downloads are off for this show, and turning them on would start other"
+    "can’t be asked for: downloads are off for this show, and turning them on would start other"
     " seasons"
 )
 # What each result says of its seasons, after their names: for one, and for more.
 _SAID: tuple[tuple[Result, str, str], ...] = (
     ("already_asked", "is already on its way", "are already on their way"),
     ("held", "is already here", "are already here"),
-    ("not_listed", "can't be asked for yet", "can't be asked for yet"),
+    ("not_listed", "can’t be asked for yet", "can’t be asked for yet"),
     (
         "leaving",
         "is about to be deleted: keep it first",
@@ -303,11 +303,11 @@ _SAID: tuple[tuple[Result, str, str], ...] = (
         _SHOW_OFF,
         _SHOW_OFF,
     ),
-    ("failed", "couldn't be added", "couldn't be added"),
+    ("failed", "couldn’t be added", "couldn’t be added"),
     (
         "unrecorded",
-        "is asked for, but mediaman couldn't note it",
-        "are asked for, but mediaman couldn't note it",
+        "is asked for, but mediaman couldn’t note it",
+        "are asked for, but mediaman couldn’t note it",
     ),
 )
 # The answer when no season is here or on its way, by the first result there is.

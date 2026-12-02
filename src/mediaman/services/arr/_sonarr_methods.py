@@ -592,7 +592,7 @@ class _SonarrMixin:
             self._get_list(f"/api/v3/series/lookup?term=tvdb:{tvdb_id}"),  # type: ignore[attr-defined]
         )
         if not lookup:
-            raise ArrConfigError(f"Sonarr doesn't know the show with TVDB id {tvdb_id}.")
+            raise ArrConfigError(f"Sonarr doesn’t know the show with TVDB id {tvdb_id}.")
         meta = lookup[0]
 
         # A season the lookup omits would be dropped from the add without a word.

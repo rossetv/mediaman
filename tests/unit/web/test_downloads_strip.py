@@ -239,7 +239,7 @@ def test_a_service_that_stops_answering_leaves_in_the_row_only_what_downloads_sh
     resp = _get(viewer)
     body = resp.json()
     assert body["items"] == viewer.get("/api/downloads").json()["queue"] == []
-    assert body["outage"] == "Downloads aren't available"
+    assert body["outage"] == "Downloads aren’t available"
     assert "10.0.0.9" not in resp.text
 
 
@@ -408,7 +408,7 @@ def test_a_service_that_stops_answering_leaves_the_ring_on_downloads_what_it_sho
     viewer.get("/api/downloads")  # a blip that ends at once: the next missed answer is an outage
     after = viewer.get("/api/downloads").json()
     assert after["strip"]["summary"]["total"] == len(after["queue"]) + bool(after["hero"])
-    assert after["strip"]["outage"] == "Downloads aren't available"
+    assert after["strip"]["outage"] == "Downloads aren’t available"
 
 
 def test_a_download_carries_what_critics_scored_it_as_the_ratings_cache_holds(

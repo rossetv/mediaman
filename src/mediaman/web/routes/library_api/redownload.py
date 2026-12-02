@@ -79,8 +79,9 @@ _ARR_FAILURES = (AddRefused, SafeHTTPError, requests.RequestException, ArrError,
 
 
 def _not_configured(service: str) -> JSONResponse:
-    text = f"{service} is not configured"
-    return respond_err(text, status=409, message=text)
+    return respond_err(
+        f"{service} is not configured", status=409, message=f"{service} isn’t set up."
+    )
 
 
 def _arr_failure(exc: Exception, service: str, title: str) -> JSONResponse:

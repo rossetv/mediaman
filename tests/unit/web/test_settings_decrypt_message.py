@@ -20,4 +20,4 @@ def test_decrypt_failure_carries_message(app_factory, authed_client, conn):
     assert resp.status_code == 500
     body = resp.json()
     assert body["error"] == "settings_decrypt_failed"
-    assert body["message"] == "Saved secrets couldn't be read. Check the secret key."
+    assert body["message"] == "Saved secrets couldn’t be read. Check the secret key."

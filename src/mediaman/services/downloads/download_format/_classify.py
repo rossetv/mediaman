@@ -301,7 +301,7 @@ PASSING_HOLDS = ("recently aired", "try again later")
 
 
 # What a download whose client the service cannot reach says, where the service says nothing.
-CLIENT_UNAVAILABLE = "Can't reach the download client"
+CLIENT_UNAVAILABLE = "Can’t reach the download client"
 
 
 def _not_the_release_at(text: str) -> int:

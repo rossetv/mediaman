@@ -534,7 +534,7 @@ def test_a_season_whose_record_fails_is_told_apart_and_the_rest_is_left_for_anot
     assert resp.status_code == 200
     # The next record would wait as long for the same lock.
     assert _results(resp) == {3: "asked", 4: "unrecorded", 5: "failed"}
-    assert "Season 4 is asked for, but mediaman couldn't note it" in resp.json()["message"]
+    assert "Season 4 is asked for, but mediaman couldn’t note it" in resp.json()["message"]
     assert sonarr.searched == [(9, 3), (9, 4)]
 
     # Alone it is a failure, so that the same may be sent again at once.

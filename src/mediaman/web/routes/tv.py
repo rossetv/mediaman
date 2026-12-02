@@ -367,7 +367,7 @@ def _read[B: _Body](
                 return model.model_validate_json(raw)
         except ValidationError:
             pass
-        raise HTTPException(status_code=422, detail="That request couldn't be read.")
+        raise HTTPException(status_code=422, detail="That request couldn’t be read.")
 
     return read
 

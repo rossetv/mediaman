@@ -319,7 +319,7 @@ def test_a_season_stuck_an_hour_is_removed_blocklisted_and_searched_again(arrs):
         ),
     ]
     assert arrs.history() == [
-        f"'Alone' S13 couldn't be imported ({_REASON}); blocklisted that copy and searching for another"
+        f"'Alone' S13 couldn’t be imported ({_REASON}); blocklisted that copy and searching for another"
         " (try 1)"
     ]
     # The show has episodes in the library, so Sonarr lists it nowhere while it searches.
@@ -490,7 +490,7 @@ def test_a_film_stuck_an_hour_is_removed_and_searched_for(arrs):
         {"removeFromClient": ["true"], "blocklist": ["true"], "skipRedownload": ["true"]},
     )
     assert ("POST", "radarr", "/api/v3/command", {"name": "MoviesSearch", "movieIds": [9]}) in made
-    assert arrs.history()[0].startswith("'Dune' couldn't be imported (Not a sample)")
+    assert arrs.history()[0].startswith("'Dune' couldn’t be imported (Not a sample)")
     assert arrs.states() == {"Dune": "finding_copy"}
 
 
@@ -947,7 +947,7 @@ def test_a_download_no_better_than_the_films_file_is_removed_and_nothing_searche
     ]
     said = arrs.conn.execute("SELECT detail FROM audit_log WHERE action='import_not_upgrade'")
     assert [r[0] for r in said] == [
-        "Skipped a download of 'Dune': it wasn't better than the copy you have"
+        "Skipped a download of 'Dune': it wasn’t better than the copy you have"
     ]
 
 
@@ -1412,7 +1412,7 @@ def test_an_obfuscated_download_is_renamed_and_imported_again_before_any_other_c
     }
     assert arrs.changes() == [("POST", "sonarr", "/api/v3/command", scan)]
     (line,) = _history_of(arrs, "import_renamed")
-    assert line.startswith("'Alone' S13 couldn't be imported (No files found are eligible")
+    assert line.startswith("'Alone' S13 couldn’t be imported (No files found are eligible")
     assert line.endswith("; renamed 1 file so Sonarr could import it")
     assert arrs.history() == []
 

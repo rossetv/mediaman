@@ -1048,7 +1048,7 @@ class TestDownloadEndpoint:
         )
 
         assert resp.status_code == 502
-        assert resp.json()["error"] == "Radarr didn't take it."
+        assert resp.json()["error"] == "Radarr didn’t take it."
         radarr.unmonitor_movie.assert_called_once_with(77, max_retries=1)
 
     _PATH_REFUSAL = (
@@ -1075,7 +1075,7 @@ class TestDownloadEndpoint:
 
         assert resp.status_code == 502
         assert resp.json()["error"] == (
-            "Sonarr didn't take it: Folder '…/Brightwater' is not writable by user 'abc'"
+            "Sonarr didn’t take it: Folder '…/Brightwater' is not writable by user 'abc'"
         )
         assert resp.json()["retry"] is False
 
@@ -1088,7 +1088,7 @@ class TestDownloadEndpoint:
         error = SafeHTTPError(400, self._PATH_REFUSAL, "sonarr/api/v3/series")
         resp = self._refused_show(authed_client, mock_build_sonarr, error)
 
-        assert resp.json()["error"] == "Sonarr didn't take it."
+        assert resp.json()["error"] == "Sonarr didn’t take it."
 
     @patch("mediaman.web.routes.search.download.build_sonarr_from_db")
     def test_a_refusal_sonarr_may_not_repeat_can_be_tried_again(
@@ -1117,7 +1117,7 @@ class TestDownloadEndpoint:
         error = ArrUpstreamError("Arr returned null for /api/v3/series")
         resp = self._refused_show(authed_client, mock_build_sonarr, error)
 
-        assert resp.json()["error"] == "Sonarr didn't take it."
+        assert resp.json()["error"] == "Sonarr didn’t take it."
 
     @patch("mediaman.web.routes.search.download.build_sonarr_from_db")
     def test_a_refusal_for_asking_too_often_can_be_tried_again(
@@ -1184,7 +1184,7 @@ class TestDownloadEndpoint:
             json={"media_type": "tv", "tmdb_id": 12345, "title": "BB", "monitored_seasons": [2]},
         )
         assert resp.status_code == 422
-        assert resp.json()["error"] == "Season 2 can't be asked for yet."
+        assert resp.json()["error"] == "Season 2 can’t be asked for yet."
         assert resp.json()["ok"] is False
 
     @patch("mediaman.web.routes.search.download.build_sonarr_from_db")
@@ -1223,11 +1223,11 @@ class TestDownloadEndpoint:
     @pytest.mark.parametrize(
         ("picked", "missing", "message"),
         [
-            ([1, 2], [2], "Season 2 can't be asked for yet. Untick it to add the rest."),
+            ([1, 2], [2], "Season 2 can’t be asked for yet. Untick it to add the rest."),
             (
                 [1, 2, 3],
                 [2, 3],
-                "Seasons 2 and 3 can't be asked for yet. Untick them to add the rest.",
+                "Seasons 2 and 3 can’t be asked for yet. Untick them to add the rest.",
             ),
         ],
     )

@@ -85,7 +85,7 @@ _start_numbers = itertools.count(1)
 _HOST_RE = re.compile(r"[a-z0-9.-]{1,100}")
 
 _MESSAGES = {
-    "plex_not_set_up": "Plex is not set up on this Mediaman yet.",
+    "plex_not_set_up": "Plex is not set up on this mediaman yet.",
     "plex_unavailable": "Plex is not answering. Try again in a few minutes.",
     "already_linked": "You already have a linked Plex account. Unlink it first.",
     "claimed": (
@@ -93,11 +93,11 @@ _MESSAGES = {
     ),
     "not_on_server": "This Plex account has no access to this Plex server.",
     "unsupported_account": (
-        "This Plex account cannot be linked: Mediaman cannot be sure which plays here are its own."
+        "This Plex account cannot be linked: mediaman cannot be sure which plays here are its own."
     ),
     "signin_rejected": "Plex did not accept the sign-in. Start again.",
     "expired": (
-        "The sign-in ran out. Start again. If you approved it only now, remove Mediaman under"
+        "The sign-in ran out. Start again. If you approved it only now, remove mediaman under"
         " Authorized Devices in your Plex account."
     ),
     "too_many_requests": "Too many tries. Wait a while and try again.",

@@ -70,7 +70,7 @@ def test_every_failure_carries_its_human_reason_under_message(app_factory, authe
 
     with patch(RADARR, return_value=None):
         resp = _post(client, {"title": "Dune", "tmdb_id": 42})
-    assert (resp.status_code, resp.json()["message"]) == (409, "Radarr is not configured")
+    assert (resp.status_code, resp.json()["message"]) == (409, "Radarr isn’t set up.")
     assert resp.json()["error"] == "Radarr is not configured"
 
     resp = _post(client, {"title": "  "})

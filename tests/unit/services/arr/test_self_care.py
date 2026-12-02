@@ -80,7 +80,7 @@ def test_a_health_warning_is_told_from_its_second_poll_and_cleared_when_it_goes(
     ]
     assert run(conn, NOON) == []
     said = run(conn, NOON + timedelta(minutes=30))
-    assert said == ["Sonarr can't reach any indexer, so nothing new will download."]
+    assert said == ["Sonarr can’t reach any indexer, so nothing new will download."]
     assert care_lines(conn)[0]["needs_you"] is True
     sonarr.health = []
     assert run(conn, NOON + timedelta(hours=1)) == []
@@ -96,7 +96,7 @@ def test_a_read_that_fails_leaves_what_was_told(conn, arrs):
     run(conn, NOON + timedelta(minutes=30))
     sonarr.down = {"/api/v3/health"}
     assert run(conn, NOON + timedelta(hours=1)) == [
-        "Sonarr can't find a library folder, so new episodes can't be imported."
+        "Sonarr can’t find a library folder, so new episodes can’t be imported."
     ]
 
 
@@ -148,7 +148,7 @@ def test_a_setup_fault_is_told_after_an_hour_and_scanned_at_most_three_times_onc
     sonarr.queue = [_blocked()]
     assert run(conn, NOON) == []
     assert run(conn, NOON + timedelta(hours=1)) == [
-        "Sonarr can't move Show into your library: no permission on /tv/Show."
+        "Sonarr can’t move Show into your library: no permission on /tv/Show."
     ]
     assert sonarr.sent == []
     sonarr.queue = [_cleared()]
@@ -190,7 +190,7 @@ def test_an_unreachable_download_client_is_told_once_after_an_hour(conn, arrs):
     assert run(conn, NOON) == []
     assert run(conn, NOON + timedelta(minutes=30)) == []
     assert run(conn, NOON + timedelta(hours=1)) == [
-        "Sonarr can't reach the download client; downloads are on hold."
+        "Sonarr can’t reach the download client; downloads are on hold."
     ]
 
 
@@ -374,7 +374,7 @@ def test_a_setup_warning_from_an_indexer_or_download_client_is_not_told_as_unrea
     ]
     run(conn, NOON)
     said = run(conn, NOON + timedelta(hours=1))
-    unreachable = [line for line in said if "can't reach" in line]
+    unreachable = [line for line in said if "can’t reach" in line]
     assert len(unreachable) == 2
     assert any("RSS sync" in line for line in said)
     assert any("TV sorting" in line for line in said)

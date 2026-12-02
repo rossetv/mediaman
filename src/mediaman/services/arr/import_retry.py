@@ -519,7 +519,7 @@ def _name(shown: Mapping[str, Any]) -> str:
 def _history_line(shown: Mapping[str, Any], tries: int) -> str:
     reason = f" ({shown['reason']})" if shown.get("reason") else ""
     line = (
-        f"{_name(shown)} couldn't be imported{reason}; blocklisted that copy and searching for"
+        f"{_name(shown)} couldn’t be imported{reason}; blocklisted that copy and searching for"
         f" another (try {tries})"
     )
     days = shown.get("stuck_days")
@@ -657,7 +657,7 @@ def _rename_in_place(
             conn,
             unit.key,
             RENAMED_ACTION,
-            f"{title} couldn't be imported ({unit.reason}); renamed"
+            f"{title} couldn’t be imported ({unit.reason}); renamed"
             f" {len(renamed)} {plural} so {service.capitalize()} could import"
             f" {'it' if len(renamed) == 1 else 'them'}",
         )
@@ -700,7 +700,7 @@ def _import_by_hand(
             conn,
             unit.key,
             IMPORTED_ACTION,
-            f"{_name(_shown_of(card, unit))} couldn't be imported ({unit.reason}); imported its"
+            f"{_name(_shown_of(card, unit))} couldn’t be imported ({unit.reason}); imported its"
             f" {len(files)} {plural} by hand in {service.capitalize()}",
         )
     return True
@@ -910,7 +910,7 @@ def _skip_not_upgrade(
                 conn,
                 unit.key,
                 NOT_UPGRADE_ACTION,
-                f"Skipped a download of {_name(_shown_of(card, unit))}: it wasn't better than"
+                f"Skipped a download of {_name(_shown_of(card, unit))}: it wasn’t better than"
                 " the copy you have",
             )
     return ""

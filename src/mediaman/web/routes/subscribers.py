@@ -144,7 +144,7 @@ def api_add_subscriber(
         outcome = try_add_subscriber(conn, email=email, now=now)
     except sqlite3.Error:
         logger.exception("subscriber.add failed user=%s", _sanitise_log_field(username))
-        return respond_err("internal_error", status=500, message="Couldn't add subscriber.")
+        return respond_err("internal_error", status=500, message="Couldn’t add subscriber.")
 
     if outcome is not AddSubscriberOutcome.ADDED:
         _SUBSCRIBER_WRITE_LIMITER.release(username, reserved)
@@ -278,7 +278,7 @@ def api_send_newsletter(
                 return fault
         logger.exception("Manual newsletter send failed")
         return respond_err(
-            "send_failed", status=502, message="Couldn't send the newsletter. Try again."
+            "send_failed", status=502, message="Couldn’t send the newsletter. Try again."
         )
 
     if not result.configured:
@@ -291,7 +291,7 @@ def api_send_newsletter(
     if result.sent == 0:
         logger.error("Manual newsletter send failed for all %d recipients", result.attempted)
         return respond_err(
-            "send_failed", status=502, message="Couldn't send the newsletter. Try again."
+            "send_failed", status=502, message="Couldn’t send the newsletter. Try again."
         )
 
     logger.info(

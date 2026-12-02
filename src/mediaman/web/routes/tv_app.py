@@ -129,7 +129,7 @@ def _read[M: BaseModel](model: type[M]) -> Callable[[Request], Coroutine[Any, An
                 return model.model_validate_json(raw)
         except ValidationError:
             pass
-        raise HTTPException(status_code=422, detail="That request couldn't be read.")
+        raise HTTPException(status_code=422, detail="That request couldn’t be read.")
 
     return read
 

@@ -59,7 +59,7 @@ def _email_refused(address: str, exc: ValueError) -> Response:
     if len(address.strip().encode("utf-8")) > _EMAIL_MAX_OCTETS:
         message = "That address is too long. Use a shorter one."
     else:
-        message = "That isn't an email address. Check it and try again."
+        message = "That isn’t an email address. Check it and try again."
     return respond_err("invalid_email", status=400, message=message)
 
 
@@ -214,7 +214,7 @@ def api_create_user(
             _sanitise_log_field(username),
         )
         return respond_err(
-            "internal_error", status=500, message="Couldn't add the user. Try again."
+            "internal_error", status=500, message="Couldn’t add the user. Try again."
         )
     logger.info(
         "user.created actor=%s new_user=%s role=%s",
@@ -265,7 +265,7 @@ def api_delete_user(
             "user.delete failed actor=%s target_id=%d", _sanitise_log_field(admin), user_id
         )
         return respond_err(
-            "internal_error", status=500, message="Couldn't delete the user. Try again."
+            "internal_error", status=500, message="Couldn’t delete the user. Try again."
         )
     if deleted:
         if target_username is not None:
@@ -274,7 +274,7 @@ def api_delete_user(
         return respond_ok()
     _USER_MGMT_LIMITER.release(admin, reserved)
     message = (
-        "You can't delete your own account."
+        "You can’t delete your own account."
         if target_username == admin
         else "This user no longer exists."
     )
@@ -318,7 +318,7 @@ def api_set_user_role(
             "user.role failed actor=%s target_id=%d", _sanitise_log_field(admin), user_id
         )
         return respond_err(
-            "internal_error", status=500, message="Couldn't change the role. Try again."
+            "internal_error", status=500, message="Couldn’t change the role. Try again."
         )
     logger.info(
         "user.role_changed actor=%s target=%s role=%s",
@@ -363,7 +363,7 @@ def api_set_my_email(
     except sqlite3.Error:
         logger.exception("user.email_update failed actor=%s", _sanitise_log_field(username))
         return respond_err(
-            "internal_error", status=500, message="Couldn't change the email. Try again."
+            "internal_error", status=500, message="Couldn’t change the email. Try again."
         )
 
     logger.info(
@@ -428,7 +428,7 @@ def api_set_user_email(
             "user.email_update failed actor=%s target_id=%d", _sanitise_log_field(admin), user_id
         )
         return respond_err(
-            "internal_error", status=500, message="Couldn't change the email. Try again."
+            "internal_error", status=500, message="Couldn’t change the email. Try again."
         )
     email = body.email.strip() or None
     logger.info(
@@ -482,7 +482,7 @@ def api_unlock_user(
             "user.unlock failed actor=%s target_id=%d", _sanitise_log_field(admin), user_id
         )
         return respond_err(
-            "internal_error", status=500, message="Couldn't unlock the account. Try again."
+            "internal_error", status=500, message="Couldn’t unlock the account. Try again."
         )
     logger.info(
         "user.unlocked actor=%s target=%s had_lock=%s",
@@ -551,7 +551,7 @@ def api_reset_password(
             "user.password_reset failed actor=%s target_id=%d", _sanitise_log_field(admin), user_id
         )
         return respond_err(
-            "internal_error", status=500, message="Couldn't reset the password. Try again."
+            "internal_error", status=500, message="Couldn’t reset the password. Try again."
         )
     if not reset:
         _USER_MGMT_LIMITER.release(admin, reserved)
