@@ -9,7 +9,8 @@
  * that is not well formed is left out, never Home with it. After IDLE_MS with nothing pressed,
  * Home dims and drifts a little each DRIFT_MS against burn-in, as tv.js's own screens do; the
  * first press only wakes it. As a film ends or is stopped, and every few minutes while Home is
- * left alone, the rows are read again and taken in where they are, the focus left on its card.
+ * left alone, the rows are read again and taken in where they are, the focus left on its card; after
+ * a film, before Home shows again.
  */
 (function () {
   'use strict';
@@ -27,8 +28,10 @@
   var LOOKS = ['tv-rest', 'tv-d1', 'tv-d2', 'tv-d3'];
   var NO_VIEWER = { viewer_gone: 1, no_viewer: 1 };
   var MOVES = { left: 1, right: 1, up: 1, down: 1 };
-  // After a film, read twice: Plex may take a moment to know where it got to.
-  var AGAIN_MS = [1500, 6000];
+  // After a film, Home is read before it shows, waiting SETTLE_MS at most, then once more after
+  // AGAIN_MS: Plex may take a moment to know where it got to.
+  var SETTLE_MS = 1000, AGAIN_MS = 6000;
+  var UNVEIL_MS = 200;
   // Home open this long is read again, once nothing has been pressed for STILL_MS.
   var FRESH_MS = 180000, STILL_MS = 30000;
 
@@ -100,6 +103,8 @@
     var shown = false;
     function show() {
       if (shown || h.gone) return;
+      // The focus has rested on another card since: this one's picture never shows under its words.
+      if (!ofHero(h, card)) { if (layer.parentNode) layer.parentNode.removeChild(layer); return; }
       shown = true;
       raf(TV.safe(function () {
         layer.className = 'tvh-art';
@@ -157,13 +162,18 @@
     }
   }
 
+  /* Whether `card` is the one the hero is of: Home read again brings the same title as a new card. */
+  function ofHero(h, card) {
+    return h.heroCard === card || Boolean(h.heroCard && card.ref && h.heroCard.ref === card.ref);
+  }
+
   /* `button`: the card of the row the hero is of, if any. */
   function hero(h, card, kick, button) {
-    if (!card || h.heroCard === card || (h.heroCard && card.ref && h.heroCard.ref === card.ref)) return;
+    if (!card || ofHero(h, card)) return;
     h.heroCard = card;
     h.heroKick = kick;
     // Its neighbours' pictures wait for its own, never taking from it.
-    heroArt(h, card, function () { if (h.heroCard === card) ahead(h, button); });
+    heroArt(h, card, function () { if (ofHero(h, card)) ahead(h, button); });
     heroText(h, card, kick);
   }
 
@@ -354,6 +364,7 @@
 
   /* The rows the server was too slow to make in time, asked for on their own. */
   function fetchLate(h, late) {
+    if (!h.waiting) h.lateFailed = null;
     h.waiting += late.length;
     for (var i = 0; i < late.length; i++) {
       TV.api.get('app/row/' + encodeURIComponent(late[i].id), lateCame(h, late[i]));
@@ -363,7 +374,9 @@
     return function (status, got) {
       h.waiting -= 1;
       if (h.gone) return;
-      var made = status === 200 && got && Array.isArray(got.items) ? sections({ rows: [{
+      var answered = status === 200 && got && Array.isArray(got.items);
+      if (!answered) h.lateFailed = { status: status, error: got && got.error };
+      var made = answered ? sections({ rows: [{
         id: row.id, title: row.title, items: got.items, after: got.after || null,
       }] }, function (whole) { return TV.rows.make(whole, opts(h, whole)); }) : [];
       if (made.length && !hasRow(h, row.id)) {
@@ -371,7 +384,10 @@
         if (h.sections.length === 1) opened(h, null, row.title);
         else wakeNear(h, h.rowAt);
       }
-      if (!h.sections.length && !h.waiting) emptied(h);
+      if (h.sections.length || h.waiting) return;
+      // Nothing came, and a row that failed may hold what there is: not an empty library.
+      if (h.lateFailed) failed(h, h.lateFailed.status, h.lateFailed.error);
+      else emptied(h);
     };
   }
   function hasRow(h, id) {
@@ -473,15 +489,36 @@
     return null;
   }
 
-  function reread(h) {
+  /* `then()` once it is answered, whatever the answer. */
+  function reread(h, then) {
     h.readAt = Date.now();
     TV.api.get('app/home', function (status, got) {
-      if (h.gone || status !== 200 || !got || !Array.isArray(got.rows)) return;
-      h.fetched = {};
-      if (h.sections.length) renewed(h, got);
-      // An empty Home takes in what has come since; one that failed keeps its own way to try again.
-      else if (h.empty && got.rows.some(holds)) drawn(h, got);
+      if (!h.gone && status === 200 && got && Array.isArray(got.rows)) {
+        h.fetched = {};
+        if (h.sections.length) renewed(h, got);
+        // An empty Home takes in what has come since; one that failed keeps its own way to try again.
+        else if (h.empty && got.rows.some(holds)) drawn(h, got);
+      }
+      if (then) then();
     });
+  }
+
+  /* Home kept out of sight until it is read, so that rows coming or going never move it as it shows. */
+  function veil(h) {
+    var style = h.box.style;
+    style.webkitTransition = style.transition = 'none';
+    style.opacity = '0';
+    clearTimeout(h.veilTimer);
+    h.veilTimer = setTimeout(TV.safe(function () { unveil(h); }), SETTLE_MS);
+  }
+  function unveil(h) {
+    var style = h.box.style;
+    clearTimeout(h.veilTimer);
+    if (style.opacity !== '0') return;
+    style.webkitTransition = style.transition = 'opacity .2s cubic-bezier(.2, .8, .2, 1)';
+    style.opacity = '';
+    // Its own transition, of the drift against burn-in, comes back once the fade is over.
+    h.veilTimer = setTimeout(function () { style.webkitTransition = style.transition = ''; }, UNVEIL_MS);
   }
   function holds(row) { return Boolean(row) && (row.pending === true || (Array.isArray(row.items) && row.items.length > 0)); }
 
@@ -514,12 +551,7 @@
         return;
       }
       if (status === 409 && got.error === 'in_use') {
-        TV.dialog({
-          title: String(got.title || 'Something') + ' is playing for ' + String(got.by || 'someone else') + '.',
-          text: 'Stop it and play this?',
-          buttons: [{ label: 'Cancel' }, { label: 'Play this', go: function () { play(card, true); } }],
-          focus: 1,
-        });
+        TV.stopFirst(got, function () { play(card, true); });
         return;
       }
       // people.js has it: who is watching is asked again.
@@ -584,7 +616,11 @@
   if (window.MMTV && window.MMTV.onPlayEnd) {
     window.MMTV.onPlayEnd(TV.safe(function () {
       var h = home;
-      for (var i = 0; h && i < AGAIN_MS.length; i++) setTimeout(TV.safe(function () { reread(h); }), AGAIN_MS[i]);
+      if (!h) return;
+      // The film goes before the app shows again: Home on top waits for its rows, the focus on its card.
+      if (h.sections.length && TV.screen.top() === 'home') veil(h);
+      reread(h, function () { unveil(h); });
+      setTimeout(TV.safe(function () { reread(h); }), AGAIN_MS);
     }));
   }
 
@@ -597,7 +633,7 @@
       var h = {
         el: el, box: box, art: top.appendChild(element('div', 'tvh-arts')), text: top.appendChild(element('div', 'tvh-txt')),
         rows: box.appendChild(element('div', 'tvh-rows')), msg: box.appendChild(element('div', 'tvh-msg is-off')),
-        sections: [], order: {}, waiting: 0, rowAt: 0, heroCard: null, heroTimer: null, wakeTimer: null, touched: false, gone: false,
+        sections: [], order: {}, waiting: 0, rowAt: 0, heroCard: null, heroTimer: null, wakeTimer: null, touched: false, gone: false, veilTimer: null,
         empty: false, fetched: {}, ahead: [], restedOn: null, readAt: Date.now(), freshTimer: null,
       };
       el.appendChild(element('div', 'tvh-dim'));
@@ -645,6 +681,7 @@
       clearTimeout(home.heroTimer);
       clearTimeout(home.freshTimer);
       clearTimeout(home.wakeTimer);
+      clearTimeout(home.veilTimer);
       home = null;
       stir();
     },

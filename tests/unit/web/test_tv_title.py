@@ -42,6 +42,24 @@ def test_a_busy_tv_asks_before_stopping_what_plays_and_plays_only_when_told() ->
     assert kept["dialog"] is None
 
 
+def test_home_and_a_title_ask_the_same_before_stopping_a_film_with_cancel_first() -> None:
+    out = _run("busyDialogs")
+    assert out["home"] == out["title"]
+    assert out["home"]["title"] == "Stop what is playing?"
+    assert "Dune" in out["home"]["text"] and "bob" in out["home"]["text"]
+    assert out["home"]["buttons"] == ["Cancel", "Play this"] and out["home"]["focused"] == "Cancel"
+    assert out["errors"] == []
+
+
+@pytest.mark.parametrize(("on", "kept"), [("episode", "Episode 3"), ("button", "Download seasons")])
+def test_after_a_film_the_title_read_again_keeps_the_focus_on_what_it_was_on(on: str, kept: str) -> None:
+    # Start over comes before everything else as the title is read again.
+    out = _run("titleAfterPlay", on)
+    assert out["reads"] == 2 and out["buttons"][1] == "Start over"
+    assert kept in out["focused"]
+    assert out["errors"] == []
+
+
 @pytest.mark.parametrize(
     ("how", "words"),
     [

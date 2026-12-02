@@ -25,6 +25,7 @@
  *       nothing to focus yet holds the focus off the top bar until then, so that OK pressed again
  *       as it loads is not Back; nor is an OK on what it then focuses, for OK_HOLD_MS.
  *   TV.layer(el, {key}) and TV.close(then): a menu or panel over the screen, as a level of its own.
+ *   TV.stopFirst(got, play): the question put before stopping someone else's film to play.
  *   TV.safe(fn): fn, its errors counted towards putting the app away.
  *   TV.leave() hands the TV back to tv.js's screens; TV.enter() brings the app back.
  */
@@ -293,7 +294,9 @@
     }
     if (now || !levels.length) return;
     var back = topScreen();
-    if (back && back.el.className !== 'tv-scr') {
+    // Still fading out from a push, it fades straight back from where it got to.
+    if (back && back.el.className === 'tv-scr is-going') back.el.className = 'tv-scr is-back';
+    else if (back && back.el.className !== 'tv-scr') {
       // It fades in from nothing as the one going fades, as on a push.
       back.el.className = 'tv-scr is-hid';
       void back.el.offsetWidth;
@@ -399,6 +402,15 @@
       button.onclick = pressed(opts.buttons[i].go);
     }
     TV.layer(dim, { focus: opts.focus || 0 });
+  };
+  /* Play pressed over a film someone else is watching (`got`, the 409 in_use answer): asked first,
+     Cancel to hand, `play` once they say so. */
+  TV.stopFirst = function (got, play) {
+    TV.dialog({
+      title: 'Stop what is playing?',
+      text: (got.title ? '“' + got.title + '”' : 'Something') + ' is playing for ' + (got.by || 'someone else') + '. Stop it and play this?',
+      buttons: [{ label: 'Cancel' }, { label: 'Play this', go: play }],
+    });
   };
   function pressed(go) {
     return TV.safe(function () { TV.close(go); });
@@ -682,15 +694,11 @@
   }
 
   /* Whether the app is in use, so that a new version waits: a key a moment ago, a menu or dialog
-     open, words in a field, or a phone asked to type. */
+     open, or a phone asked to type. Words left in a field with no key since hold nothing up. */
   function busy() {
     if (!on) return false;
     if (asked || Date.now() - stirredAt < QUIET_MS) return true;
-    for (var i = 0; i < levels.length; i++) {
-      if (levels[i].layer) return true;
-      var fields = levels[i].el.querySelectorAll('input');
-      for (var j = 0; j < fields.length; j++) if (fields[j].value) return true;
-    }
+    for (var i = 0; i < levels.length; i++) if (levels[i].layer) return true;
     return false;
   }
 
