@@ -244,6 +244,39 @@ const scenarios = {
     await settle();
     return { before, went: win.location.href || null, stopped: calls.filter((c) => c[1] === '/api/tvs/7/commands').map((c) => c[2]) };
   },
+  // As above, with a TV that does not answer: it is said to be stopping at once, waited for a few
+  // seconds, then told to stop whatever it has begun, and the title plays here.
+  async hereWhileStartingSlow() {
+    const timers = [];
+    const toasts = [];
+    let stopped;
+    const { win, doc, calls } = await loaded({ setTimeout: (fn, ms) => timers.push({ fn, ms }) }, (method, url) => {
+      if (url.split('?')[0] === '/api/tvs') return { tvs: [{ id: 7, name: 'TV', kind: 'page', on: true, play: null }] };
+      if (url === '/api/tvs/7/play') return new Promise(() => {});
+      if (url === '/api/tvs/7/commands') return new Promise((resolve) => { stopped = resolve; });
+      return null;
+    });
+    win.UIFeedback = { toast: (t) => toasts.push(t), error: (t) => toasts.push(t) };
+    const btn = doc.body.appendChild(win.MM.playOn.button('/watch/play/9001'));
+    await settle();
+    click(doc, btn);
+    await settle();
+    click(doc, doc.querySelector('.play-on [data-key="tv-7"]'));
+    await settle();
+    click(doc, doc.querySelector('.play-on [data-key="here"]'));
+    await settle();
+    const said = toasts.slice();
+    const commands = () => calls.filter((c) => c[1] === '/api/tvs/7/commands').map((c) => c[2]);
+    const before = { went: win.location.href || null, stopped: commands() };
+    // The longest wait set so far is the one for the TV's answer; the wait for it to be called off is shorter.
+    const capped = timers.filter((t) => t.ms <= 10000).map((t) => t.ms);
+    timers.filter((t) => t.ms <= 10000).forEach((t) => t.fn());
+    await settle();
+    const asked = { went: win.location.href || null, stopped: commands() };
+    if (stopped) stopped({ id: 1 });
+    await settle();
+    return { said, before, capped, asked, went: win.location.href || null };
+  },
   async focus() {
     const { doc } = await paired();
     const at = doc.activeElement;

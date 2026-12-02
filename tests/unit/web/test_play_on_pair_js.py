@@ -91,5 +91,19 @@ def test_a_tv_refusing_the_tracks_chosen_says_audio_or_subtitles() -> None:
 
 def test_this_device_chosen_while_a_tv_starts_stops_the_tv_and_plays_here() -> None:
     out = _run("hereWhileStarting")
+    # The player opens only once the TV's start is stopped: leaving first would drop the stop.
+    assert out["before"] is None
     assert out["stopped"] == [{"kind": "stop", "play_id": "x1"}]
+    assert out["went"] == "/watch/play/9001?resume=1"
+
+
+def test_this_device_chosen_while_a_tv_does_not_answer_its_start_waits_seconds_not_minutes() -> (
+    None
+):
+    out = _run("hereWhileStartingSlow")
+    assert out["said"] == ["Stopping the TV…"]
+    assert out["before"] == {"went": None, "stopped": []}
+    assert out["capped"] and max(out["capped"]) <= 5000
+    # What the TV may begin without this page is stopped before the player opens.
+    assert out["asked"] == {"went": None, "stopped": [{"kind": "stop"}]}
     assert out["went"] == "/watch/play/9001?resume=1"

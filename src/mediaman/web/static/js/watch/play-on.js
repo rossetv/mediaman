@@ -56,6 +56,7 @@
   var LOOK_MS = 5000;
   var SLOW_MS = 3000;         // the browser's own ways wait no longer for the TVs
   var START_WAIT_MS = 125000;
+  var CALL_OFF_MS = 4000;     // that This device waits for a TV's start to be called off, and then for its stop
   /* A TV just paired is heard of with its next question. */
   var FRESH_MS = 6000;
   var FRESH_EVERY_MS = 800;
@@ -362,6 +363,19 @@
     say = wait = null;
     draw();
     return settled();
+  }
+
+  /* What is starting is called off for This device, said at once and waited for a few seconds at most.
+     A TV that has not answered by then is told to stop what it has begun: its start goes on at the
+     server once this page has gone, and nothing would stop it then. */
+  function callOff() {
+    var tv = (tvs || []).filter(function (t) { return idOf(t) === wait; })[0];
+    if (global.UIFeedback) global.UIFeedback.toast('Stopping the TV…');
+    var off = cancel().then(function () { return true; });
+    return Promise.race([off, later(CALL_OFF_MS)]).then(function (done) {
+      if (done || !tv) return undefined;
+      return Promise.race([MM.api.post(tvUrl(tv) + '/commands', { kind: 'stop' }), later(CALL_OFF_MS)]);
+    });
   }
 
   function tvWith(key) {
@@ -1168,7 +1182,7 @@
           var tv = tvWith(key);
           function go() { global.location.href = playerOf(key); }
           // What was starting is called off, and stopped where it began, before the player opens.
-          if (wait) cancel().then(go, go);
+          if (wait) callOff().then(go, go);
           else if (tv) stopTv(tv).then(go, go);
           else if (castNow(key)) MM.castSender.stop().then(go, go);
           /* Of another tab: the player asks. */
