@@ -627,9 +627,7 @@ def test_an_idle_tv_opened_after_a_restart_on_another_is_not_watched_every_secon
     assert out["reads"] < 5
 
 
-@pytest.mark.parametrize(
-    ("why", "status"), [("not_found", "404"), ("lost", "410"), ("not_playing", "409")]
-)
+@pytest.mark.parametrize(("why", "status"), [("lost", "410"), ("not_playing", "409")])
 def test_a_press_refused_while_a_restart_is_held_keeps_holding_and_then_says_restarted(
     why, status
 ) -> None:
@@ -639,8 +637,15 @@ def test_a_press_refused_while_a_restart_is_held_keeps_holding_and_then_says_res
     assert out["toasts"] == []
 
 
-def test_stop_pressed_while_a_restart_is_held_stops_the_tv_once_it_picks_itself_up() -> None:
-    out = _run("restartStopped", "same")
+def test_a_press_refused_as_not_yours_while_a_restart_is_held_does_not_say_restarted() -> None:
+    out = _run("restartNotYours")
+    assert out["at"]["card"] != "mediaman restarted" and out["at"]["bar"]["shown"] is False
+    assert out["card"] != "mediaman restarted"
+
+
+@pytest.mark.parametrize("why", ["not_playing", "stale"])
+def test_stop_pressed_while_a_restart_is_held_stops_the_tv_once_it_picks_itself_up(why) -> None:
+    out = _run("restartStopped", "same", why)
     assert out["held"]["bar"] is False and out["held"]["card"] is None
     # No Undo: the restart forgot the play, so the server could not give it back.
     assert out["held"]["undos"] == 0
@@ -654,6 +659,13 @@ def test_a_stop_held_through_a_restart_leaves_alone_another_title_started_since(
     out = _run("restartStopped", "other")
     assert out["sent"] == [{"kind": "stop", "play_id": "p1"}]
     assert out["plays"] == "r1"
+
+
+def test_a_stop_held_through_a_restart_stops_polling_and_leaves_a_later_start_alone() -> None:
+    out = _run("restartStoppedNeverPickedUp")
+    assert out["reads"] == 0
+    assert out["sent"] == [{"kind": "stop", "play_id": "p1"}]
+    assert out["plays"] == "f1"
 
 
 def test_continue_watching_after_a_restart_follows_a_tv_that_picked_itself_up() -> None:
@@ -1362,6 +1374,10 @@ def test_skips_in_a_row_are_summed_over_the_bar_and_a_rest_starts_a_new_sum() ->
 
 def test_m_mutes_the_tv_and_a_question_mark_opens_more_with_the_keys() -> None:
     assert _run("keys") == {"sent": ["mute"], "more": [True, "Keys", True]}
+
+
+def test_question_mark_opens_nothing_where_the_keys_button_is_not_shown() -> None:
+    assert _run("keysTouch") == {"more": True, "card": False}
 
 
 def test_only_the_first_remote_says_the_tv_carries_on_and_only_for_a_while() -> None:

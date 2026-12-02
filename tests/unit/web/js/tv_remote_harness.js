@@ -2135,9 +2135,26 @@ const scenarios = {
     await p.pass(13000);
     return { held, card: p.card(), toasts: p.toasts };
   },
-  /* Stop pressed while the remote holds a play through a restart, refused as the server has nothing
-     playing yet; the TV then picks itself up (*title*: the one stopped, or another started meanwhile). */
-  async restartStopped(title) {
+  /* Stop pressed while the remote holds a play through a restart, refused as *why* (the server has
+     nothing playing yet, or it has just picked up another play); the TV then picks itself up
+     (*title*: the one stopped, or another started meanwhile). */
+  async restartStopped(title, why = 'not_playing') {
+    const p = await page({ tvs: [aTv({ boot: 'a' })] });
+    await p.open();
+    await p.pass(1000);
+    Object.assign(p.api.tvs[0], { play: null, boot: 'b' });
+    await p.pass(1100);
+    p.api.refuseNext = [why];
+    await p.press('[data-stop]', { detail: 1 });
+    await p.pass(3000);
+    const held = { bar: p.bar().shown, card: p.card(), toasts: p.toasts.slice(), undos: p.undos.length };
+    p.api.tvs[0].play = aPlay({ play_id: 'r1', position_s: 1400, rating_key: title === 'other' ? '9005' : '9001' });
+    await p.pass(20000);
+    return { held, sent: p.sent(), plays: p.api.tvs[0].play && p.api.tvs[0].play.play_id, bar: p.bar(), card: p.card(), toasts: p.toasts };
+  },
+  /* Stop pressed while a restart is held, and the TV never picks the play up: how often the server
+     is asked a while later, and whether the same title, started anew minutes after, is left to play. */
+  async restartStoppedNeverPickedUp() {
     const p = await page({ tvs: [aTv({ boot: 'a' })] });
     await p.open();
     await p.pass(1000);
@@ -2145,11 +2162,29 @@ const scenarios = {
     await p.pass(1100);
     p.api.refuseNext = ['not_playing'];
     await p.press('[data-stop]', { detail: 1 });
+    await p.pass(90000);
+    const n = p.reads().length;
+    await p.pass(60000);
+    const reads = p.reads().length - n;
+    p.api.tvs[0].play = aPlay({ play_id: 'f1' });
+    p.win.MM.tvRemote.open(p.api.tvs[0]);
+    await settle();
     await p.pass(3000);
-    const held = { bar: p.bar().shown, card: p.card(), toasts: p.toasts.slice(), undos: p.undos.length };
-    p.api.tvs[0].play = aPlay({ play_id: 'r1', position_s: 1400, rating_key: title === 'other' ? '9005' : '9001' });
-    await p.pass(20000);
-    return { held, sent: p.sent(), plays: p.api.tvs[0].play && p.api.tvs[0].play.play_id, bar: p.bar(), card: p.card(), toasts: p.toasts };
+    return { reads, sent: p.sent(), plays: p.api.tvs[0].play && p.api.tvs[0].play.play_id };
+  },
+  /* A press refused as not_found while a restart is held: the TV is no longer the person's. */
+  async restartNotYours() {
+    const p = await page({ tvs: [aTv({ boot: 'a' })] });
+    await p.open();
+    await p.pass(1000);
+    Object.assign(p.api.tvs[0], { play: null, boot: 'b' });
+    await p.pass(1100);
+    Object.assign(p.api, { refuse: 'not_found', refuseStatus: 404 });
+    await p.press('[data-play]');
+    await p.pass(500);
+    const at = { card: p.card(), bar: p.bar() };
+    await p.pass(15000);
+    return { at, card: p.card(), toasts: p.toasts };
   },
   /* The TV picks itself up after a restart just before Continue watching is pressed on the card:
      the remote follows it, and nothing is started over it. */
@@ -2985,6 +3020,14 @@ Object.assign(scenarios, {
     return out;
   },
   // M mutes the TV, and ? opens More with the keys in it.
+  // On a touch screen the Keys card has no button: ? opens nothing.
+  async keysTouch() {
+    const p = await page({ coarse: true });
+    await p.open();
+    const more = p.$('[data-menu="more"]').hidden;
+    p.key('[data-seek]', '?');
+    return { more, card: p.seen('[data-po]') };
+  },
   async keys() {
     const p = await page({ mouse: true });
     await p.open();
