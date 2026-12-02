@@ -11,7 +11,7 @@
     {% endcall %}
   {% endcall %}
 
-  {% call c.setg_card(title="Scan schedule", sub="When the weekly deletion-review scan runs.") %}
+  {% call c.setg_card(title="Scan schedule", sub="When the weekly cleanup scan runs.") %}
     {% call c.setg_row("Scan day") %}
       {% set days = {'mon':'Monday','tue':'Tuesday','wed':'Wednesday','thu':'Thursday','fri':'Friday','sat':'Saturday','sun':'Sunday'} %}
       {% set scan_day = settings.get('scan_day', 'mon')|string|lower|replace(' ', '') %}
@@ -34,7 +34,7 @@
       <input class="inp inp--sm" type="time" id="scan_time" aria-label="Scan time" required
              value="{{ settings.get('scan_time', '09:00') }}">
     {% endcall %}
-    {% call c.setg_row("Timezone", "Used for schedule display and \"days ago\" math.") %}
+    {% call c.setg_row("Timezone", "Used for schedule display and “days ago” math.") %}
       <select class="inp inp--md" id="scan_timezone" aria-label="Timezone">
         {% set scan_zone = settings.get('scan_timezone', 'UTC') %}
         <option value="UTC"{% if scan_zone == 'UTC' %} selected{% endif %}>UTC</option>

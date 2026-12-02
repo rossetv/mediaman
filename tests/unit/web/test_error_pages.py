@@ -163,6 +163,7 @@ def test_a_crash_shows_the_styled_page_and_no_internals(client):
 
     assert resp.status_code == 500
     assert "Something went wrong" in resp.text
+    assert "mediaman hit a problem" in resp.text
     assert "secret internals" not in resp.text
     assert "RuntimeError" not in resp.text
     assert "mediaman.db" not in resp.text
