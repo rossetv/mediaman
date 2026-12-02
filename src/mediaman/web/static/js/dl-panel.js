@@ -444,6 +444,10 @@
     window.clearTimeout(timer);
     list = null;
     armed = '';
+    // A reopened panel starts from what the strip knows, not from the last opening's answers.
+    page = null;
+    coming = null;
+    failed = false;
   }
 
   // Not asked while the tab is hidden; shown again, asked at once.

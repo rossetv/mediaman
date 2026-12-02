@@ -303,7 +303,9 @@ def test_the_chip_s_icon_has_its_words_in_its_label_and_tooltip() -> None:
     assert out["stuck"]["title"] == "Tb needs attention"
     assert out["stuckTwo"]["title"] == "2 of yours need attention"
     assert out["looking"]["title"] == "Searching for Tc, no copy found yet"
-    assert out["both"]["title"].endswith("; still searching for 1")
+    # What still searches is named like every other part: its title, or how many.
+    assert out["both"]["title"] == "Downloading Ta, 40%; still searching for Tc"
+    assert out["bothMany"]["title"].endswith("; still searching for 2 of yours")
     assert out["theirsOnly"]["label"] is None
 
 
@@ -431,6 +433,13 @@ def test_one_of_theirs_that_becomes_ready_is_told_by_the_chip_and_a_toast_offeri
     assert out["toastPlayed"] == ["/#title=tmdb-movie-1"] * 2
     # after a while the chip goes, with nothing else of theirs on its way
     assert out["after"] == {"kind": None, "on": False}
+
+
+def test_the_chip_stays_while_the_panel_is_open_when_the_ready_moment_runs_out() -> None:
+    out = _run("readyPanelOpen")
+    assert out["opened"] == {"open": True, "on": True}
+    assert out["timeUp"] == {"open": True, "on": True}
+    assert out["closed"] == {"open": False, "on": False}
 
 
 def test_an_admin_s_pill_says_ready_only_of_the_admin_s_own_downloads() -> None:

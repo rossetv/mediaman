@@ -172,6 +172,12 @@ def test_before_its_answer_the_panel_draws_what_the_pill_knows_of_the_reader_s_o
     ]
 
 
+def test_a_reopened_panel_draws_what_the_pill_knows_not_the_last_opening_s_answer() -> None:
+    out = _run("reopen")
+    assert out["first"] == [["T10%"]]
+    assert out["again"] == [["Dune40%"]]
+
+
 def test_the_panel_draws_the_small_poster_and_the_same_one_once_its_own_answer_is_in() -> None:
     out = _run("small")
     assert out["before"] == ["/api/poster/9?w=100"]
