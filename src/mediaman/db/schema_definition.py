@@ -298,6 +298,7 @@ CREATE TABLE IF NOT EXISTS watch_progress (
     credited_at TEXT,
     updated_at TEXT NOT NULL,
     seen_at TEXT,
+    marked_at TEXT,
     PRIMARY KEY (username, rating_key)
 );
 CREATE INDEX IF NOT EXISTS idx_watch_progress_media_item ON watch_progress(media_item_id);
