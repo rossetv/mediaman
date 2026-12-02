@@ -762,6 +762,11 @@ const scenarios = {
     await p.open();
     const look = () => ['storage', 'scheduled'].map((k) => p.all('#space-' + k + ' [role="alert"]').map((n) => n.textContent));
     const out = { was: look() };
+    // The key saved again before the next scan.
+    p.server.extra = { arr_unreachable: ['Radarr', 'Sonarr'], arr_key_saved: ['Radarr'] };
+    await p.refresh();
+    out.saved = look();
+    out.savedSaid = ['storage', 'scheduled'].map((k) => p.all('#space-' + k + ' [role="status"]').map((n) => n.textContent));
     p.server.extra = { arr_unreachable: ['Sonarr'] };
     await p.refresh();
     out.back = look();

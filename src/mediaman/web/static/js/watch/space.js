@@ -891,7 +891,8 @@
       out.push(add(warn, MM.dom.icon('i-triangle-exclamation'), list));
     }
     var unread = stats.arr_key_unreadable || [];
-    var down = stats.arr_unreachable.filter(function (name) { return unread.indexOf(name) < 0; });
+    var saved = stats.arr_key_saved || [];
+    var down = stats.arr_unreachable.filter(function (name) { return unread.indexOf(name) < 0 && saved.indexOf(name) < 0; });
     if (down.length) {
       var paused = el('div', 'space-notice');
       paused.setAttribute('role', 'alert');
@@ -905,6 +906,12 @@
       out.push(add(keyed, MM.dom.icon('i-triangle-exclamation'),
         el('p', '', 'Deletions are paused: the saved ' + unread.join(' and ') + ' key can’t be read. Enter it again in Settings.')));
     }
+    if (saved.length) {
+      var savedSay = el('div', 'space-notice space-notice--info');
+      savedSay.setAttribute('role', 'status');
+      out.push(add(savedSay, MM.dom.icon('i-circle-info'),
+        el('p', '', 'The ' + saved.join(' and ') + (saved.length === 1 ? ' key is saved. The next scan will use it.' : ' keys are saved. The next scan will use them.'))));
+    }
     if (stats.arr_unplaced) {
       var unplaced = el('div', 'space-notice');
       unplaced.setAttribute('role', 'alert');
@@ -915,7 +922,7 @@
       var info = el('div', 'space-notice space-notice--info');
       info.setAttribute('role', 'status');
       out.push(add(info, MM.dom.icon('i-circle-info'),
-        el('p', '', 'Deletions are off: set MEDIAMAN_DELETE_ROOTS to the folders mediaman may delete from.')));
+        el('p', '', 'Deletions are off. To turn them on, set MEDIAMAN_DELETE_ROOTS in the server’s environment to the folders mediaman may delete from.')));
     }
     if (stats.dry_run) {
       var dry = el('div', 'space-notice space-notice--info');

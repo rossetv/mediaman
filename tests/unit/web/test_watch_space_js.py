@@ -247,8 +247,8 @@ class TestStorage:
                 "/m/<b>x</b> is empty or not mounted: 1 scheduled deletion is waiting",
                 "/media/tv is empty or not mounted: 3 scheduled deletions are waiting",
             ],
-            "off": "Deletions are off: set MEDIAMAN_DELETE_ROOTS "
-            "to the folders mediaman may delete from.",
+            "off": "Deletions are off. To turn them on, set MEDIAMAN_DELETE_ROOTS in the "
+            "server’s environment to the folders mediaman may delete from.",
         }
         assert _run("notices") == [pane, pane]
 
@@ -265,6 +265,10 @@ class TestStorage:
         )
         down = "Deletions are paused: Sonarr can’t be reached. The next scan will try again."
         assert out["was"] == [[down, key], [down, key]]
+        # Saved again before the next scan, its key is not told as an outage.
+        saved = "The Radarr key is saved. The next scan will use it."
+        assert out["saved"] == [[down], [down]]
+        assert out["savedSaid"] == [[saved], [saved]]
         assert out["back"] == [[down], [down]]
 
     def test_a_series_sonarr_has_no_folder_for_pauses_tv_deletions_without_saying_sonarr_is_down(
