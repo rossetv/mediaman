@@ -75,10 +75,18 @@ def _counted_play(conn):
     conn.commit()
 
 
+def _early_into_credits(conn):
+    conn.execute(
+        "INSERT INTO watch_progress (username, rating_key, media_item_id, position_s, duration_s,"
+        " watched, updated_at, seen_at) VALUES ('amy-secret', '105', '105', 8, 9, 1, '2027', NULL)"
+    )
+    conn.commit()
+
+
 def _marked(conn):
     conn.execute(
         "INSERT INTO watch_progress (username, rating_key, media_item_id, position_s, duration_s,"
-        " watched, updated_at, seen_at) VALUES ('amy-secret', '105', '105', 0, 9, 1, '2027', '2027')"
+        " watched, updated_at, seen_at) VALUES ('amy-secret', '105', '105', 0, 9, 1, '1970', '2027')"
     )
     conn.commit()
 
@@ -89,6 +97,7 @@ def _marked(conn):
         (_saved_position, False),
         (lambda conn: _rate(conn, 4, 2, "Kestrel"), True),
         (_counted_play, False),
+        (_early_into_credits, False),
         (_marked, True),
     ],
 )

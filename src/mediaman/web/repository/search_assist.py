@@ -201,9 +201,9 @@ def taste_stamp(conn: sqlite3.Connection, user_id: int, username: str) -> str:
     row = conn.execute(
         "SELECT (SELECT MAX(updated_at) FROM user_ratings WHERE user_id = :id),"
         " (SELECT COUNT(*) FROM user_ratings WHERE user_id = :id),"
-        # A mark is a row seen but never credited as a play.
+        # A mark is a row that was never played: its time is not set.
         " (SELECT COUNT(*) FROM watch_progress WHERE username = :name"
-        " AND credited_at IS NULL AND (seen_at IS NOT NULL OR watched = 1)),"
+        " AND updated_at <= '1971' AND (seen_at IS NOT NULL OR watched = 1)),"
         " (SELECT COUNT(*) FROM user_seen_titles WHERE user_id = :id)",
         {"id": user_id, "name": username},
     ).fetchone()

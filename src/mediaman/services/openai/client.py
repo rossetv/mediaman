@@ -289,14 +289,19 @@ class _StreamEnded(ValueError):
 
 
 def _streamed(
-    body: dict[str, object], headers: dict[str, str], on_item: Callable[[dict[str, object]], None]
+    body: dict[str, object],
+    headers: dict[str, str],
+    on_item: Callable[[dict[str, object]], None],
+    on_event: Callable[[], None] | None,
 ) -> Any:
     """The completed response of a streamed call; *on_item* is given each item of the answer's
-    list as soon as it has arrived."""
+    list as soon as it has arrived, and *on_event* told of every event, whatever it holds."""
     reader = _ItemReader()
     completed: list[Any] = []
 
     def heard(data: str) -> None:
+        if on_event is not None:
+            on_event()
         # What is not an event, such as a closing "[DONE]" line, says nothing of the answer.
         try:
             event = json.loads(data)
@@ -400,13 +405,15 @@ def ask_openai(
     kind: str = "picks",
     effort: str | None = None,
     on_item: Callable[[dict[str, object]], None] | None = None,
+    on_event: Callable[[], None] | None = None,
 ) -> list[dict[str, object]]:
     """Send a prompt to the Responses API and parse the JSON array response.
 
     *kind* names the call in the log line each call leaves; a call for picks goes to the main
     model and any other to the search model. *effort* is the model's reasoning
     effort, its default when None. With *on_item* the answer is streamed, and *on_item* is
-    given each item as soon as it has arrived, before the whole answer is read; with web
+    given each item as soon as it has arrived, before the whole answer is read, and *on_event* is called at every event of the stream,
+    so it may raise to end the call early; with web
     search active nothing is given before the whole answer has been checked.
 
     The web_search_preview tool is included only when *use_web_search* is True and the
@@ -434,7 +441,7 @@ def ask_openai(
     try:
         body, headers = _build_request(prompt, model, api_key, web_search_active, effort)
         if on_item is not None and not web_search_active:
-            data = _streamed(body, headers, on_item)
+            data = _streamed(body, headers, on_item, on_event)
         else:
             data = _OPENAI_CLIENT.post(
                 "/v1/responses", headers=headers, json=body, timeout=_CALL_TIMEOUT
