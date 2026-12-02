@@ -1,8 +1,9 @@
 """Full schema for a fresh mediaman database.
 
-A single DDL script applied by mediaman.db.init_db on every open.
-All statements are ``CREATE … IF NOT EXISTS`` so opening an already-
-populated database is a no-op.
+A single script applied by mediaman.db.init_db on every open. Its
+``CREATE … IF NOT EXISTS`` statements leave an already-populated
+database as it is; its one ``INSERT OR IGNORE`` gives each TV page
+without a person its owner, and adds nothing once every one has one.
 """
 
 from __future__ import annotations
