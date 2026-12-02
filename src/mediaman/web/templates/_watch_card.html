@@ -192,7 +192,7 @@
 {% macro error_state(error, is_admin=false) -%}
 <section class="watch-state" role="status">
   {% if error == "not_set_up" %}
-  <h1 class="watch-state__title">Plex isn't set up yet.</h1>
+  <h1 class="watch-state__title">Plex isn’t set up yet.</h1>
   {% if is_admin %}
   <p class="watch-state__text">Connect it in Settings to start watching.</p>
   <a class="btn btn--lg watch-btn--play" href="/settings">Open Settings</a>
@@ -200,7 +200,7 @@
   <p class="watch-state__text">Ask whoever runs mediaman to set it up.</p>
   {% endif %}
   {% else %}
-  <h1 class="watch-state__title">Can't reach Plex right now.</h1>
+  <h1 class="watch-state__title">Can’t reach Plex right now.</h1>
   <p class="watch-state__text">Check back in a moment.</p>
   <button type="button" class="btn btn--lg watch-btn--play" data-watch-retry>Try again</button>
   {% endif %}
