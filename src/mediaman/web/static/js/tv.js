@@ -362,8 +362,8 @@
       asking = false;
       if (status === 200) {
         heard();
-        // Backed out of before it came: it is not shown, and not left to pair anyone.
-        if (token && mode === 'idle') { send('code/drop', got.token, {}, 15000, function () {}); show(); return; }
+        // Left before it came, by Back, Unpair or a film: it is not shown, and not left to pair anyone.
+        if (token && mode !== 'code') { send('code/drop', got.token, {}, 15000, function () {}); show(); return; }
         var old = pending;
         var fresh = pending = { token: got.token, code: got.code, until: now() + got.expires_in_s * 1000, ranOut: Boolean(ranOut) };
         waitUntil = 0;
@@ -760,7 +760,14 @@
     var was = play;
     play = next;
     if (!next) {
-      if (was) { unload(); dropLettered(); if (mode !== 'conn' && mode !== 'code' && mode !== 'taken') mode = 'idle'; hook('end', was); }
+      if (was) {
+        unload(); dropLettered();
+        if (mode !== 'conn' && mode !== 'code' && mode !== 'taken') mode = 'idle';
+        // A code for pairing another person, good while a film played over it, is not left behind
+        // once that film ends on the idle page.
+        if (mode === 'idle' && token && pending) { send('code/drop', pending.token, {}, 15000, function () {}); pending = null; }
+        hook('end', was);
+      }
       asked = null;
       retriesOver();
       return;
