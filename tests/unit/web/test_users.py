@@ -211,12 +211,14 @@ class TestDeleteUser:
     def test_delete_self_returns_400(self, app_factory, authed_client, conn):
         app = _app(app_factory, conn)
         client = authed_client(app, conn, with_reauth=True)
+        _make_second_user(conn)
         admin_id = conn.execute("SELECT id FROM admin_users WHERE username='admin'").fetchone()[
             "id"
         ]
         resp = client.delete(f"/api/users/{admin_id}")
         assert resp.status_code == 400
         assert resp.json()["ok"] is False
+        assert "your own account" in resp.json()["message"]
 
     def test_delete_other_user_happy_path(self, app_factory, authed_client, conn):
         app = _app(app_factory, conn)

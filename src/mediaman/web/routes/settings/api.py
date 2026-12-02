@@ -229,7 +229,7 @@ def _persist_settings(
     except sqlite3.Error:
         logger.exception("settings.write failed user=%s", _sanitise_log_field(admin))
         return respond_err(
-            "internal_error", status=500, message="Internal error during settings write"
+            "internal_error", status=500, message="Couldn't save the settings. Try again."
         )
     _invalidate_test_cache_for_keys(set(written))
     if SCHEDULE_SETTING_KEYS.intersection(written):
@@ -588,7 +588,10 @@ def api_plex_libraries(request: Request, admin: str = Depends(get_current_admin)
         else:
             logger.exception("Failed to fetch Plex libraries")
         return respond_err(
-            "fetch_failed", status=200, message="Failed to fetch Plex libraries.", libraries=[]
+            "fetch_failed",
+            status=200,
+            message="Couldn't get the libraries from Plex. Try again.",
+            libraries=[],
         )
 
 
@@ -625,13 +628,13 @@ def api_disk_usage(
     request: Request, path: str = "", admin: str = Depends(get_current_admin)
 ) -> JSONResponse:
     if not path:
-        return respond_err("path_required", status=400, message="path parameter is required.")
+        return respond_err("path_required", status=400, message="Give a folder to check.")
     if len(path) > 4096:
         return respond_err("path_too_long", status=400)
 
     usage = settings_disk_reads.read(path, _read_safe_disk_usage)
     if usage is None:
-        return respond_err("fetch_failed", message="Failed to read disk usage.")
+        return respond_err("fetch_failed", message="Couldn't read how full the disk is. Try again.")
     if usage is _NOT_ALLOWED:
         return respond_err("not_allowed", status=403, message="This page may not read this folder.")
     if usage is _MISSING:
