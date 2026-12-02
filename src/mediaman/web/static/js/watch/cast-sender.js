@@ -744,7 +744,7 @@
   }
 
   /* As the player names an episode; of a film the line is its year. */
-  function episodeOf(line) { return /^(?:S(\d+) · )?E(\d+)(?: — (.*))?$/.exec(line || ''); }
+  function episodeOf(line) { return /^(?:S(\d+) · )?E(\d+)(?: [·—] (.*))?$/.exec(line || ''); }
 
   /* The TV's words and picture: the poster is read by the stream's own ticket, as the TV has no
      session. */

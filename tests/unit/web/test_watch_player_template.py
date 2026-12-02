@@ -21,12 +21,12 @@ EPISODE = {
     "item": {
         "rating_key": "501",
         "title": "The Long Coast",
-        "subtitle": "S2 · E4 — Low Water",
+        "subtitle": "S2 · E4 · Low Water",
         "duration_s": 3000.0,
     },
     "start_s": 1152.5,
     "back_href": "/watch/show/77?season=2",
-    "next": {"href": "/watch/play/502", "label": "S2 · E5 — High Tide"},
+    "next": {"href": "/watch/play/502", "label": "S2 · E5 · High Tide"},
     "show_href": "/watch/show/77",
     "leaving": {"days": 2, "keep_id": "88"},
 }

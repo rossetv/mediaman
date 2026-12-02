@@ -17,7 +17,7 @@ import sqlite3
 from collections import Counter
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
 from dataclasses import asdict, dataclass, replace
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from xml.etree.ElementTree import Element
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request
@@ -192,6 +192,8 @@ class _WatchStartRequest(_StartRequest):
     decodes: DecodesIn | None = None
     #: Whether the player draws a text subtitle itself, from the answer's ``subtitle_vtt``.
     text_subtitles: bool = False
+    #: "off" plays no subtitle for this start alone; what is kept for the title stays as it is.
+    subtitle: Literal["off"] | None = None
 
 
 class _ProgressRequest(BaseModel):
@@ -544,6 +546,7 @@ def _start(
             body.rating_key,
             reads_text=body.text_subtitles,
             draws_text=body.text_subtitles,
+            subtitle=body.subtitle,
         )
         if plan is None:
             return respond_err("not_found", status=404)
@@ -580,6 +583,7 @@ def _start(
         playable = rows if original or copy is not None else without_original(rows)
         # Said so that the person knows how to have it; a sort the browser kept as failing is
         # also said by ``original_failed``, and was learned from a picture it could not play.
+        burned_why = "subtitle_unreadable" if plan.unreadable else "image_subtitles"
         original_why = (
             None
             if original or copy is not None
@@ -592,10 +596,12 @@ def _start(
                 decodes,
                 level=plan.levels,
                 unburned=could or could_copy is not None or could_fail is not None,
-                burned_why="subtitle_unreadable" if plan.unreadable else "image_subtitles",
+                burned_why=burned_why,
                 mp4_first=True,
             )
         )
+        # Whether the burned subtitle alone keeps the original from playing.
+        burn_withholds = original_why == burned_why
         quality = resolve_quality(playable, body.quality)
 
         def start(chosen: Pick) -> str:
@@ -630,6 +636,9 @@ def _start(
             logger.warning("watch.stream: Plex would not play the tracks picked")
             pick = Pick(selected(plan.audio), None)
             stream_id = start(Pick(None, None))
+            # Nothing is burned in now: that no longer keeps the original from playing.
+            if burn_withholds:
+                original_why = None
     except TooManyStreams:
         return respond_err("too_many_streams", status=429)
     except StreamReplaced as exc:
