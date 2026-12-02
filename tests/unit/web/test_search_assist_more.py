@@ -1,6 +1,6 @@
 """A question asked again is answered from what was kept unless its answer would be another
-now: the next day for a question of new things, after a new play or rating for a question
-about the asker. A run shows the titles it has checked while it checks the rest, and says
+now: the next day for a question of new things, after a rating or a title marked watched for a
+question about the asker (a play keeps it, so the answer is there on coming back). A run shows the titles it has checked while it checks the rest, and says
 which group holds the best fit."""
 
 # ruff: noqa: F811
@@ -75,15 +75,24 @@ def _counted_play(conn):
     conn.commit()
 
 
+def _marked(conn):
+    conn.execute(
+        "INSERT INTO watch_progress (username, rating_key, media_item_id, position_s, duration_s,"
+        " watched, updated_at, seen_at) VALUES ('amy-secret', '105', '105', 0, 9, 1, '2027', '2027')"
+    )
+    conn.commit()
+
+
 @pytest.mark.parametrize(
     ("change", "asked_again"),
     [
         (_saved_position, False),
         (lambda conn: _rate(conn, 4, 2, "Kestrel"), True),
-        (_counted_play, True),
+        (_counted_play, False),
+        (_marked, True),
     ],
 )
-def test_a_question_about_the_asker_is_asked_again_once_their_taste_changes(
+def test_a_question_about_the_asker_is_asked_again_once_they_rate_or_mark_not_after_a_play(
     amy, model, conn, change, asked_again
 ):
     _own(conn, 1)
@@ -136,11 +145,12 @@ def test_a_question_about_the_asker_is_found_again_while_they_play_and_its_chips
     ("change", "asked_again"),
     [
         (lambda conn: _rate(conn, 4, 2, "Kestrel"), True),
-        (lambda conn: _playing(conn, "105", 400, NOON + timedelta(hours=1)), True),
+        (lambda conn: _playing(conn, "105", 400, NOON + timedelta(hours=1)), False),
+        (lambda conn: _playing(conn, "105", 7200, NOON + timedelta(hours=1)), False),
         (lambda conn: _playing(conn, "105", 60, NOON + timedelta(hours=1)), False),
     ],
 )
-def test_a_question_about_the_asker_is_asked_again_after_a_rating_or_a_new_play_that_counts(
+def test_a_question_about_the_asker_is_asked_again_after_a_rating_not_after_a_play(
     amy, model, conn, change, asked_again
 ):
     _own(conn, 1, 5)
