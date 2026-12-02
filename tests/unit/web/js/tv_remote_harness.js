@@ -276,7 +276,8 @@ async function page(opts = {}) {
     doc.createElement = (tag) => {
       const el = create(tag);
       if (tag === 'dialog') {
-        el.showModal = () => { el.open = true; };
+        el.show = () => { el.open = true; };
+        el.showModal = () => { el.open = el.modal = true; };
         el.close = () => { el.open = false; };
       }
       return el;
@@ -371,9 +372,9 @@ async function page(opts = {}) {
     line: () => $('[data-hint]').textContent,
     // The words of what can be pressed in the panel, in order.
     acts: () => doc.querySelectorAll('[data-card] button').filter((b) => !b.hidden).map((b) => b.textContent),
-    // The quality the More menu has ticked, read with it opened and closed again.
+    // The quality the Quality menu has ticked, read with it opened and closed again.
     async quality() {
-      await p.press('[data-menu="more"]');
+      await p.press('[data-menu="quality"]');
       const on = p.$('[data-po-list] [aria-checked="true"] .player-menu-main');
       await p.press('[data-po-close]');
       await p.pass(200);
@@ -616,7 +617,7 @@ const scenarios = {
     const p = await page();
     const mv = moving(p);
     const at = (sel, prop) => { const a = mv.of(sel).find((x) => prop in x.frames[0]); return a && [a.how.delay, a.how.delay + a.how.duration]; };
-    const order = ['[data-play]', '.player-av-btn', '[data-vol]', '[data-sess]', '.tv-rem__times', '[data-mid]', '[data-menu="more"]'];
+    const order = ['[data-play]', '.player-av-btn', '[data-vol]', '[data-sess]', '.tv-rem__times', '[data-mid]', '[data-close]'];
     await p.open();
     const open = { grows: at('[data-glass]', 'height'), rows: order.map((sel) => at(sel, 'opacity')), drawn: mv.of('[data-play]').find((x) => 'opacity' in x.frames[0]).frames[1].opacity };
     await mv.end();
@@ -901,7 +902,7 @@ const scenarios = {
     await p.pass(300);
     return { open: p.isOpen(), bar: p.bar().shown, toasts: p.toasts };
   },
-  // The real sheet dropped from the remote's pill on a phone held sideways (874 by 402), as tall as it is.
+  // The real sheet grown from the remote's pill on a phone held sideways (874 by 402), as tall as it is.
   async sheetHeight() {
     const out = {};
     for (const tall of [360, 200]) {
@@ -915,7 +916,7 @@ const scenarios = {
       };
       await p.open();
       const btn = p.$('#tv-remote [data-play-on]');
-      btn.getBoundingClientRect = () => ({ left: 80, right: 360, top: 8, bottom: 52, width: 280 });
+      btn.getBoundingClientRect = () => ({ left: 80, right: 360, top: 8, bottom: 52, width: 280, height: 44 });
       btn.getClientRects = () => [1];
       await p.press('#tv-remote [data-play-on]');
       const s = p.$('.play-on').style;
@@ -1457,7 +1458,7 @@ const scenarios = {
   async back() {
     const p = await page();
     await p.open();
-    await p.press('[data-menu="more"]');
+    await p.press('[data-menu="quality"]');
     const out = [p.trail()];
     await p.step(-1);
     out.push(p.trail());
@@ -1469,11 +1470,11 @@ const scenarios = {
   async closedOtherwise() {
     const p = await page();
     await p.open();
-    await p.press('[data-menu="more"]');
+    await p.press('[data-menu="quality"]');
     await p.pressText('Automatic' + 'Converted, smoother on weak Wi-Fi');
     await p.pass(20);
     const out = [p.trail()];
-    await p.press('[data-menu="more"]');
+    await p.press('[data-menu="quality"]');
     p.api.tvs[0].play = aPlay({ play_id: 'p2' });
     await p.pass(1200);
     out.push(p.trail());
@@ -1747,10 +1748,10 @@ const scenarios = {
     p.win.MM.playOn.register({ id: 'cast', label: 'Chromecast', sub: 'TVs with Chromecast or Google Cast', icon: 'x', available: () => true, start: () => new Promise(() => {}) });
     await p.open();
     const btn = p.$('#tv-remote [data-play-on]');
-    btn.getBoundingClientRect = () => ({ left: 660, right: 780, top: 60, bottom: 100 });
+    btn.getBoundingClientRect = () => ({ left: 660, right: 780, top: 60, bottom: 100, width: 120, height: 40 });
     btn.getClientRects = () => [1];
     const card = p.$('#tv-remote [data-sheet]');
-    card.getBoundingClientRect = () => ({ left: 470, right: 970, top: 40, bottom: 760 });
+    card.getBoundingClientRect = () => ({ left: 470, right: 970, top: 40, bottom: 760, width: 500, height: 720 });
     card.getClientRects = () => [1];
     const seen = () => {
       const sheet = p.$('.play-on');
@@ -1759,7 +1760,8 @@ const scenarios = {
         rows: [...sheet.querySelectorAll('.play-on__row')].map((b) => [b.getAttribute('data-key'), b.querySelector('b').textContent, (b.querySelector('small') || { textContent: '' }).textContent]),
         foot: foot && foot.textContent,
         at: { left: sheet.style.left, top: sheet.style.top, bottom: sheet.style.bottom, maxHeight: sheet.style.maxHeight, width: sheet.style.width || '' },
-        drops: sheet.classList.contains('play-on--drop'),
+        // A card of the remote's, in it: not over the whole page.
+        card: sheet.classList.contains('tv-card') && sheet.parentNode === p.$('#tv-remote') && !sheet.modal,
       };
     };
     await p.press('#tv-remote [data-play-on]');
@@ -1882,19 +1884,22 @@ const scenarios = {
     for (const still of [false, true]) {
       const p = await page({ still });
       await p.open();
-      const at = () => ['[data-po]', '[data-po-veil]', '[data-card]'].map((s) => (p.$(s).hidden ? 'gone' : p.seen(s) ? 'there' : 'leaving'));
-      await p.press('[data-menu="more"]');
+      const veil = () => { const v = p.$('.tv-card-veil'); return !v ? 'gone' : v.inert ? 'leaving' : 'there'; };
+      const at = () => ['[data-po]', null, '[data-card]'].map((s) => (!s ? veil() : p.$(s).hidden ? 'gone' : p.seen(s) ? 'there' : 'leaving'));
+      // The whole of its going: a short fade under reduced motion.
+      const goes = still ? 120 : 300;
+      await p.press('[data-menu="quality"]');
       await p.press('[data-po-close]');
       const menu = [at(), p.$('[data-po]').inert];
-      await p.pass(200);
+      await p.pass(goes);
       menu.push(at());
-      await p.press('[data-menu="more"]');
+      await p.press('[data-menu="quality"]');
       await p.press('[data-po-close]');
-      await p.press('[data-menu="more"]'); // again before it has gone
-      await p.pass(200);
+      await p.press('[data-menu="quality"]'); // again before it has gone
+      await p.pass(goes);
       menu.push(at()[0]);
       await p.press('[data-po-close]');
-      await p.pass(200);
+      await p.pass(goes);
       p.api.tvs[0].play = aPlay({ state: 'still', still_since_s: 60, still_in_s: 540 });
       await p.pass(1100);
       const card = [at()];
@@ -2169,7 +2174,7 @@ const scenarios = {
     out.asks = p.reads().length - reads;
     await p.open();
     const controls = ['[data-play]', '[data-back10]', '[data-seek-row]', '[data-bring]', '[data-stop]', '[data-volume]', '[data-mute]',
-      '[data-menu="chapters"]', '[data-av]', '[data-menu="more"]', '[data-next]', '[data-vol]', '[data-prev]'];
+      '[data-menu="chapters"]', '[data-av]', '[data-menu="quality"]', '[data-next]', '[data-vol]', '[data-prev]'];
     out.shown = controls.filter((c) => p.seen(c)).length;
     out.nextName = p.$('[data-next]').getAttribute('aria-label');
     // What the first remote ever opened says, of a series and of a film.
@@ -2195,7 +2200,7 @@ const scenarios = {
     await p.on('[data-volume]', 'change', {});
     await p.press('[data-mute]');
     await p.pickTrack('English');
-    await p.press('[data-menu="more"]');
+    await p.press('[data-menu="quality"]');
     await p.pressText('720p4 Mbps');
     out.quality = await p.quality();
     await p.press('[data-next]');
@@ -2220,7 +2225,7 @@ const scenarios = {
   async castRefused() {
     const p = await page({ tvs: [], cast: { now: aCast(), refuse: 'too_many_streams' } });
     await p.open();
-    await p.press('[data-menu="more"]');
+    await p.press('[data-menu="quality"]');
     await p.pressText('720p4 Mbps');
     return { toasts: p.toasts, on: p.bar().says, quality: await p.quality() };
   },
@@ -3036,7 +3041,7 @@ scenarios.chapterMenu = async () => {
 async function qualityRows(opts) {
   const p = await page(opts);
   await p.open();
-  await p.press('[data-menu="more"]');
+  await p.press('[data-menu="quality"]');
   return p.doc.querySelectorAll('[data-po-list] [aria-checked]').map((row) => [row.textContent.trim(), row.getAttribute('aria-checked') === 'true']);
 }
 
@@ -3056,7 +3061,7 @@ scenarios.qualities = async () => ({
 scenarios.originalOff = async () => {
   const p = await page({ tvs: [aTv({ play: aPlay({ quality: 'original', copied: null, original_why: 'browser_cannot_play' }) })] });
   await p.open();
-  await p.press('[data-menu="more"]');
+  await p.press('[data-menu="quality"]');
   const row = p.doc.querySelectorAll('[data-po-list] [aria-checked]')[0];
   const off = row.getAttribute('aria-disabled');
   await p.press('[data-po-list] [aria-checked]');
@@ -3068,7 +3073,7 @@ scenarios.originalOff = async () => {
 scenarios.originalAgain = async () => {
   const p = await page({ tvs: [aTv({ play: aPlay({ quality: 'original', copied: null, original_why: 'start_failed' }) })] });
   await p.open();
-  await p.press('[data-menu="more"]');
+  await p.press('[data-menu="quality"]');
   const row = p.doc.querySelectorAll('[data-po-list] [aria-checked]')[0];
   const off = row.getAttribute('aria-disabled');
   await p.press('[data-po-list] [aria-checked]');
@@ -3088,11 +3093,11 @@ scenarios.keysShown = async () => {
   return out;
 };
 
-/* Tab and Shift+Tab go round More's own buttons, and Escape gives the focus back to More's button. */
+/* Tab and Shift+Tab go round Quality's own buttons, and Escape gives the focus back to its pill. */
 scenarios.menuFocus = async () => {
   const p = await page({ mouse: true });
   await p.open();
-  await p.press('[data-menu="more"]');
+  await p.press('[data-menu="quality"]');
   const all = p.doc.querySelectorAll('[data-po] button');
   const name = (el) => (el.hasAttribute('data-po-close') ? 'close' : el.textContent.trim().slice(0, 9));
   all[all.length - 1].focus();
@@ -3111,7 +3116,7 @@ scenarios.menuFocus = async () => {
 scenarios.menuNoRows = async () => {
   const p = await page({ mouse: true, tvs: [], cast: { now: aCast({ quality: undefined }) } });
   await p.open();
-  await p.press('[data-menu="more"]');
+  await p.press('[data-menu="quality"]');
   const rows = p.doc.querySelectorAll('[data-po-list] [aria-checked]').length;
   for (const key of ['ArrowDown', 'ArrowUp', 'Home', 'End']) p.key('[data-po]', key);
   return { rows, open: p.seen('[data-po]'), focus: p.doc.activeElement.hasAttribute('data-po-close') };
@@ -3146,6 +3151,97 @@ scenarios.pictures = async () => {
   out.film = src(film, '[data-art]');
   out.filmMini = src(film, '[data-mini-art]');
   return out;
+};
+
+/* The Quality pill says what plays; its card changes it; it is not there where no quality is offered. */
+scenarios.qualityPill = async () => {
+  const pill = (p) => [p.$('[data-menu="quality"]').hidden, p.$('[data-quality-name]').textContent, p.$('[data-menu="quality"]').getAttribute('aria-label')];
+  const p = await page();
+  await p.open();
+  const out = { auto: pill(p), moreHidden: p.$('[data-menu="more"]').hidden };
+  await p.press('[data-menu="quality"]');
+  out.title = p.$('[data-po-title]').textContent;
+  out.group = p.$('[data-po-group]').textContent;
+  await p.pressText('1080p8 Mbps');
+  out.sent = p.sent().map((b) => b.quality);
+  p.api.tvs[0].play.quality = 'best';
+  await p.pass(1100);
+  out.best = pill(p);
+  const fell = await page({ tvs: [aTv({ play: aPlay({ quality: 'original', original_why: 'dolby_vision' }) })] });
+  await fell.open();
+  out.fellBack = pill(fell);
+  const cast = await page({ tvs: [], cast: { now: aCast({ quality: null }) } });
+  await cast.open();
+  out.cast = pill(cast)[0];
+  return out;
+};
+
+/* A pill pressed while a card goes back into its own opens its card, which stays; its own pill too. */
+scenarios.tapMidClose = async () => {
+  const chapters = [{ title: 'Opening', start_s: 0 }, { title: 'Louise', start_s: 600 }];
+  const p = await page({ tvs: [aTv({ play: aPlay({ chapters }) })] });
+  const mv = moving(p);
+  await p.open();
+  await mv.end();
+  const shown = () => [p.seen('[data-po]') && p.$('[data-po-title]').textContent, p.doc.querySelectorAll('.tv-card-veil').length];
+  await p.press('[data-menu="quality"]');
+  await p.pass(500);
+  await p.press('[data-po-close]');
+  await p.pass(100);
+  await p.press('[data-menu="chapters"]');
+  const out = { other: shown() };
+  await p.pass(600);
+  out.otherAfter = shown();
+  out.pills = [p.$('[data-menu="quality"]').style.opacity, p.$('[data-menu="chapters"]').style.opacity];
+  await p.press('[data-po-close]');
+  await p.pass(100);
+  await p.press('[data-menu="chapters"]');
+  await p.pass(600);
+  out.own = shown();
+  return out;
+};
+
+/* The Quality card grows out of its pill, its words cut to the shape, and goes back into it; with
+   less motion it fades. The pill at 600,700 (90 by 46); the card above it, foot on the pill's. */
+scenarios.cardGrows = async () => {
+  const out = {};
+  for (const still of [false, true]) {
+    const p = await page({ still });
+    const mv = moving(p);
+    await p.open();
+    await mv.end();
+    p.$('[data-menu="quality"]').getBoundingClientRect = () => ({ left: 600, top: 700, width: 90, height: 46, right: 690, bottom: 746 });
+    const card = p.$('[data-po]');
+    card.getBoundingClientRect = () => ({ left: 475, top: 400, width: 340, height: 346, right: 815, bottom: 746 });
+    const runs = (el) => mv.live().filter((a) => a.el === el);
+    const box = (f) => f && [f.left, f.top, f.width, f.height, f.borderRadius];
+    await p.press('[data-menu="quality"]');
+    const shape = p.$('.tv-card-shape');
+    const opens = {
+      at: [card.style.left, card.style.bottom, card.style.width],
+      shape: shape && runs(shape).filter((a) => 'left' in a.frames[0]).map((a) => [box(a.frames[0]), box(a.frames[a.frames.length - 1])]),
+      card: runs(card).map((a) => Object.keys(a.frames[0]).sort().join()),
+      clip: (runs(card).find((a) => 'clipPath' in a.frames[0]) || { frames: [{}] }).frames[0].clipPath || null,
+      readable: (runs(card).find((a) => 'opacity' in a.frames[0] && a.frames.length > 2) || { frames: [] }).frames.filter((f) => f.opacity === 1).map((f) => f.offset)[0],
+    };
+    await p.pass(500);
+    await p.press('[data-po-close]');
+    const back = p.$('.tv-card-shape');
+    const closes = {
+      shape: back && runs(back).filter((a) => 'left' in a.frames[0]).map((a) => box(a.frames[a.frames.length - 1])),
+      card: runs(card).map((a) => Object.keys(a.frames[a.frames.length - 1]).sort().join()),
+    };
+    out[still ? 'still' : 'moves'] = { opens, closes };
+  }
+  return out;
+};
+
+/* Another's play: the pill names whose it is apart from the TV, which a phone leaves out. */
+scenarios.chipWhose = async () => {
+  const p = await page();
+  Object.assign(p.api.tvs[0].play, { by: 'maren', mine: false });
+  await p.open();
+  return [p.$('[data-chip-whose]').textContent, p.$('[data-chip-name]').textContent];
 };
 
 scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => console.log(JSON.stringify(out)));

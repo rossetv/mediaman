@@ -219,12 +219,13 @@ def test_a_film_started_over_yours_names_who_started_it_and_keeps_your_place() -
     assert out["loaded"] == []
 
 
-def test_play_on_too_tall_for_the_room_under_the_pill_takes_the_screens_height_instead() -> None:
+def test_play_on_on_a_phone_on_its_side_grows_down_from_its_pill_and_stops_short_of_the_foot() -> (
+    None
+):
     out = _run("sheetHeight")
-    # The sheet's own rule then sizes it to the screen, inside its safe areas.
-    assert out["360"] == {"full": True, "top": "", "maxHeight": ""}
-    # Under the pill (down to 52 of 402), to 12 short of the screen's foot.
-    assert out["200"] == {"full": False, "top": "60px", "maxHeight": "330px"}
+    # From the pill's top (8 of 402) to 12 short of the screen's foot, however tall its list.
+    for tall in ("360", "200"):
+        assert out[tall] == {"full": False, "top": "8px", "maxHeight": "382px"}
 
 
 def test_play_on_from_the_remote_lists_this_device_last_with_its_place_and_says_what_moving_does() -> (
@@ -237,15 +238,16 @@ def test_play_on_from_the_remote_lists_this_device_last_with_its_place_and_says_
         ["here", "This laptop", "Goes on from 20:00 here"],
     ]
     assert out["remote"]["foot"] == "Your place moves with it. The TV you leave stops."
-    # Dropped from under the pill (660 to 780, down to 100), as wide as the list needs, centred on it.
+    # Grown down from the pill's top (660 to 780, from 60), centred on it inside the remote's card
+    # (470 to 970), at least 340 wide.
     assert out["remote"]["at"] == {
-        "left": "560px",
-        "top": "108px",
+        "left": "550px",
+        "top": "60px",
         "bottom": "auto",
-        "maxHeight": "620px",
-        "width": "320px",
+        "maxHeight": "828px",
+        "width": "340px",
     }
-    assert out["remote"]["drops"] is True
+    assert out["remote"]["card"] is True
 
 
 def test_play_on_opened_by_another_page_keeps_this_device_first_pairing_and_its_place_by_the_button() -> (
@@ -266,7 +268,7 @@ def test_play_on_opened_by_another_page_keeps_this_device_first_pairing_and_its_
         "maxHeight": "620px",
         "width": "",
     }
-    assert out["drops"] is False
+    assert out["card"] is False
 
 
 def test_stop_takes_the_bar_away_says_so_once_and_undo_plays_it_again_where_it_was() -> None:
@@ -495,7 +497,8 @@ def test_what_closes_leaves_with_motion_out_of_reach_and_at_once_under_reduced_m
         asks,
         False,
     ]
-    assert out["still"]["menu"][0] == gone
+    # Under reduced motion the menu has gone within its short fade, as the card at once.
+    assert out["still"]["menu"] == out["moves"]["menu"]
     assert out["still"]["card"][1] == gone
 
 
@@ -659,7 +662,11 @@ def test_a_chromecast_has_the_bar_and_the_remote_of_what_it_can_do_without_a_req
     ]
     assert out["sent"] == []
     # A film with no volume of its own and no quality to choose: no row of either, nor chapters.
-    assert out["least"] == '[data-volume],[data-mute],[data-menu="chapters"],[data-av],[data-vol]'
+    # A Chromecast's play that has no quality offers none: no Quality pill.
+    assert (
+        out["least"]
+        == '[data-volume],[data-mute],[data-menu="chapters"],[data-av],[data-menu="quality"],[data-vol]'
+    )
     assert out["more"] is None
 
 
@@ -1303,7 +1310,7 @@ def test_skips_in_a_row_are_summed_over_the_bar_and_a_rest_starts_a_new_sum() ->
 
 
 def test_m_mutes_the_tv_and_a_question_mark_opens_more_with_the_keys() -> None:
-    assert _run("keys") == {"sent": ["mute"], "more": [True, "More", True]}
+    assert _run("keys") == {"sent": ["mute"], "more": [True, "Keys", True]}
 
 
 def test_only_the_first_remote_says_the_tv_carries_on_and_only_for_a_while() -> None:
@@ -1532,9 +1539,57 @@ def test_the_arrows_in_a_menu_with_no_rows_leave_the_focus_on_its_close_button()
     assert _run("menuNoRows") == {"rows": 0, "open": True, "focus": True}
 
 
-def test_tab_goes_round_mores_buttons_and_escape_gives_the_focus_back_to_more() -> None:
-    assert _run("menuFocus") == {"forward": "close", "back": "480p1.5 M", "escape": [False, "more"]}
+def test_tab_goes_round_a_menus_buttons_and_escape_gives_the_focus_back_to_its_pill() -> None:
+    assert _run("menuFocus") == {
+        "forward": "close",
+        "back": "480p1.5 M",
+        "escape": [False, "quality"],
+    }
 
 
 def test_escape_closes_play_on_from_the_remote_and_gives_the_focus_back_to_its_pill() -> None:
     assert _run("playOnEscape") == {"open": False, "focus": True, "expanded": "false"}
+
+
+def test_the_quality_pill_says_what_plays_and_its_card_changes_it() -> None:
+    out = _run("qualityPill")
+    assert out["auto"] == [False, "Auto", "Quality: Automatic"]
+    # Quality is its own card now; More, with neither keys nor a note to give, is not there.
+    assert out["moreHidden"] is True
+    assert (out["title"], out["group"]) == ("Quality", "On Living room")
+    assert out["sent"] == ["best"]
+    assert out["best"] == [False, "1080p", "Quality: 1080p"]
+    # The original asked for but not sent: what plays is converted, and the pill says so.
+    assert out["fellBack"] == [False, "Auto", "Quality: Automatic"]
+    # A Chromecast's play with no quality offers none.
+    assert out["cast"] is True
+
+
+def test_a_pill_pressed_while_a_card_goes_back_opens_its_own_card_which_stays() -> None:
+    out = _run("tapMidClose")
+    assert out["other"] == out["otherAfter"] == ["Chapters", 1]
+    # The pill of the card that went is back; the open card's own stands hidden under it.
+    assert out["pills"] == ["", "0"]
+    assert out["own"] == ["Chapters", 1]
+
+
+def test_a_card_grows_out_of_its_pill_and_goes_back_into_it_and_fades_under_reduced_motion() -> (
+    None
+):
+    out = _run("cardGrows")
+    moves, still = out["moves"], out["still"]
+    # Above its pill, its foot on the pill's (746 of 800), centred on it.
+    assert moves["opens"]["at"] == still["opens"]["at"] == ["475px", "54px", "340px"]
+    pill = ["600px", "700px", "90px", "46px", "23px"]
+    assert moves["opens"]["shape"] == [[pill, ["475px", "400px", "340px", "346px", "20px"]]]
+    # The words start cut to the pill and are whole by under half way.
+    assert moves["opens"]["clip"] == "inset(300.0px 125.0px 0.0px 125.0px round 23px)"
+    assert moves["opens"]["readable"] <= 0.5
+    assert moves["closes"]["shape"] == [pill]
+    # Less motion: a fade, and nothing moves or grows.
+    assert still["opens"] == {**still["opens"], "shape": None, "card": ["opacity"], "clip": None}
+    assert still["closes"] == {"shape": None, "card": ["opacity"]}
+
+
+def test_anothers_play_names_whose_it_is_apart_from_the_tv() -> None:
+    assert _run("chipWhose") == ["maren’s · ", "Living room"]

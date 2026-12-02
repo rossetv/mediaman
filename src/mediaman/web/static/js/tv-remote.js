@@ -73,13 +73,14 @@
   var TYPE_MS = 250; // typing at rest, before the words go to the TV
   var CAST = 'cast';
 
-  /* A Chromecast is never sent the original: mediaman cannot know what it plays. */
+  /* A Chromecast is never sent the original: mediaman cannot know what it plays. The last word is
+     the Quality pill's. */
   var QUALITIES = [
-    ['original', 'Original', 'As it is, where the TV plays it'],
-    ['auto', 'Automatic', 'Converted, smoother on weak Wi-Fi'],
-    ['best', '1080p', '8 Mbps'],
-    ['medium', '720p', '4 Mbps'],
-    ['low', '480p', '1.5 Mbps'],
+    ['original', 'Original', 'As it is, where the TV plays it', 'Original'],
+    ['auto', 'Automatic', 'Converted, smoother on weak Wi-Fi', 'Auto'],
+    ['best', '1080p', '8 Mbps', '1080p'],
+    ['medium', '720p', '4 Mbps', '720p'],
+    ['low', '480p', '1.5 Mbps', '480p'],
   ];
   /* What the Original row says, by why the server did not send the picture as it is. */
   var ROW_WHY = {
@@ -150,12 +151,13 @@
     elapsed: $('[data-elapsed]'), remaining: $('[data-remaining]'),
     play: $('[data-play]'), mute: $('[data-mute]'), volume: $('[data-volume]'), vol: $('[data-vol]'),
     prev: $('[data-prev]'), next: $('[data-next]'), chapters: $('[data-menu="chapters"]'), more: $('[data-menu="more"]'),
+    quality: $('[data-menu="quality"]'), qualityName: $('[data-quality-name]'),
     bring: $('[data-bring]'), bringIco: $('[data-bring-ico]'), bringText: $('[data-bring-text]'),
-    playOn: $('[data-play-on]'), chipDot: $('[data-chip-dot]'), chipIco: $('[data-chip-ico]'), chipName: $('[data-chip-name]'),
+    playOn: $('[data-play-on]'), chipDot: $('[data-chip-dot]'), chipIco: $('[data-chip-ico]'), chipName: $('[data-chip-name]'), chipWhose: $('[data-chip-whose]'),
     stop: $('[data-stop]'), sess: $('[data-sess]'), card: $('[data-card]'), keysEp: $('[data-keys-ep]'),
     cardTitle: $('[data-card-title]'), cardLine: $('[data-card-line]'), cardNote: $('[data-card-note]'), cardActions: $('[data-card-actions]'), cardLink: $('[data-card-link]'),
     cardNext: $('[data-card-next]'), cardPic: $('[data-card-pic]'), cardWhat: $('[data-card-what]'), cardWhen: $('[data-card-when]'),
-    status: $('[data-status]'), po: $('[data-po]'), poVeil: $('[data-po-veil]'), poTitle: $('[data-po-title]'),
+    status: $('[data-status]'), po: $('[data-po]'), poTitle: $('[data-po-title]'),
     poBody: $('[data-po-body]'), poList: $('[data-po-list]'), poNote: $('[data-po-note]'), poGroup: $('[data-po-group]'), poKeys: $('[data-po-keys]'),
     skip: $('[data-skip]'), skipText: $('[data-skip-text]'),
     sheet: $('[data-sheet]'), glass: $('[data-glass]'), veil: $('[data-veil]'), hero: $('[data-hero]'), art: $('[data-morph-art]'),
@@ -1004,6 +1006,7 @@
   /* Where it plays, or goes on from where it was: another TV, or here. */
   var handing = false; // a TV is asked for what plays on this one, which ends it here
   var coming = false; // it comes here once the TV that was starting is stopped
+  var choosing = false; // Play on is open over the remote
   function choose() {
     if (coming) return;
     var from = tv;
@@ -1027,7 +1030,19 @@
         };
       },
       foot: 'Your place moves with it. The TV you leave stops.',
-      drop: true,
+      // On the remote, out of its pill, as the remote's other cards.
+      into: root,
+      grow: function (node) {
+        choosing = true;
+        reach();
+        var wide = Math.min(global.innerWidth - 24, Math.max(els.playOn.getBoundingClientRect().width, 340));
+        growCard(els.playOn, node, { width: wide, down: true, shut: function () { MM.playOn.close(); } });
+        return function (gone) {
+          choosing = false;
+          reach();
+          shrinkCard(gone);
+        };
+      },
       before: function () {
         pressed = now();
         var at = what().next ? 0 : position();
@@ -1337,7 +1352,9 @@
 
     // Where it plays, and whether it answers.
     var theirs = !!p && p.mine === false;
-    MM.dom.setText(els.chipName, (theirs ? p.by + '’s · ' : '') + name());
+    // On a phone the pill names the TV alone (_tv_remote.css): whose it is shows under the title.
+    MM.dom.setText(els.chipWhose, theirs ? p.by + '’s · ' : '');
+    MM.dom.setText(els.chipName, name());
     attr(els.chipIco, 'href', isCast() ? '#play-on-cast' : '#play-on-tv');
     setDot(els.chipDot, dotFor(p));
     attr(els.playOn, 'aria-label', 'Where it plays: ' + name() + (coming ? '' : ', change'));
@@ -1385,13 +1402,16 @@
     });
 
     setHidden(els.chapters, (what.chapters || []).length < 2);
+    showQuality(what);
     showTracks(what, steers);
 
     var level = shown('volume', tv ? tv.volume : null);
     var muted = shown('mute', !!(tv && tv.muted));
     var volumeKnown = !!tv && tv.can_volume && level != null;
-    // A TV that sets it with its own remote has no row: More says so.
+    // A TV that sets it with its own remote has no row: More says so. More is there where it has
+    // something: that, or on a keyboard its keys.
     setHidden(els.vol, !volumeKnown);
+    setHidden(els.more, !noVolume() && !mouse.matches);
     if (volumeKnown) {
       var pct = Math.round(level * 100);
       if (!dragVolume && Number(els.volume.value) !== pct) els.volume.value = String(pct);
@@ -1500,7 +1520,10 @@
     track.style.setProperty('--cuts', last ? 'linear-gradient(90deg, ' + mask + ')' : 'none');
     track.style.setProperty('--seek-w', width + 'px');
   }
-  global.addEventListener('resize', function () { if (isOpen) render(); });
+  global.addEventListener('resize', function () {
+    if (grown) placeCard(grown);
+    if (isOpen) render();
+  });
 
   function chapterAt(t) {
     var list = (about() && about().chapters) || [];
@@ -1726,15 +1749,197 @@
 
   /* What is under a menu is out of reach; the controls, under what the play waits for. */
   function reach() {
+    var over = !!menuOpen || choosing;
     var av = !!chooser && chooser.isOpen();
-    els.mid.inert = !!menuOpen || av;
-    els.bottom.inert = !!cardKey || !!menuOpen;
-    els.card.inert = !cardKey || !!menuOpen;
-    els.top.inert = !!menuOpen || av;
-    els.seekRow.inert = !!menuOpen || av;
-    els.sess.inert = !!menuOpen || av || !!gone || isOff();
+    els.mid.inert = over || av;
+    els.bottom.inert = !!cardKey || over;
+    els.card.inert = !cardKey || over;
+    els.top.inert = over || av;
+    els.seekRow.inert = over || av;
+    els.sess.inert = over || av || !!gone || isOff();
     els.play.toggleAttribute('data-modal-focus', !asks && !els.play.hidden && !els.play.inert);
     keepFocus();
+  }
+
+  /* ── a card grown out of its pill ── */
+
+  /* A card of the remote's (a menu, Audio & subtitles, Play on) grows out of the pill that opens it,
+     over the remote lightly dimmed, and goes back into it; with less motion it fades. A shape of its
+     own draws its glass as it grows, and its words, cut to that shape, read from about half way. One
+     at a time: a card on its way back is ended at once as another comes, so no press is lost. */
+  var CARD_IN_MS = 440;
+  var CARD_OUT_MS = 300;
+  var CARD_FADE_MS = 160;
+  var CARD_FADE_OUT_MS = 120;
+  var CARD_BACK = 'cubic-bezier(.32, 0, .18, 1)';
+  var grown = null; // the card open: {pill, card, veil, width, down, shape, ghost, runs, timer}
+  var going = null; // ends at once the card going back into its pill
+
+  function narrow() { return global.innerWidth < 700; }
+  function endCard() { if (going) going(); }
+  function rectOf(r) { return { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' }; }
+  /* The pill's own fill, which the shape starts in: drawn by the pill, or by its ::before. */
+  function fillOf(pill) {
+    var clear = function (c) { return !c || c === 'transparent' || /[,/]\s*0\)$/.test(c); };
+    var a = global.getComputedStyle(pill).backgroundColor;
+    var b = global.getComputedStyle(pill, '::before').backgroundColor;
+    return !clear(a) ? a : !clear(b) ? b : 'rgba(255, 255, 255, 0.08)';
+  }
+  function glassPaint(glass) { return { backgroundColor: glass.backgroundColor, borderColor: glass.borderColor, boxShadow: glass.boxShadow }; }
+  function unlit(shadow) { return (shadow || 'none').replace(/rgba?\([^)]*\)/g, 'rgba(0, 0, 0, 0)'); }
+
+  /* Beside the middle of its pill, inside the remote's card where it fits there; from the pill's top
+     down (`down`), else from its foot up, unless there is more room under it than over it. */
+  function placeCard(g) {
+    var pr = g.pill.getBoundingClientRect();
+    var sheet = els.sheet.getBoundingClientRect();
+    var s = g.card.style;
+    var inside = g.width <= sheet.width - 16;
+    var lo = inside ? sheet.left + 8 : 12;
+    var hi = inside ? sheet.right - 8 : global.innerWidth - 12;
+    var over = pr.bottom - Math.max(12, sheet.top + 8);
+    var under = global.innerHeight - pr.top - 12;
+    s.width = g.width + 'px';
+    s.left = Math.max(lo, Math.min(hi - g.width, pr.left + pr.width / 2 - g.width / 2)) + 'px';
+    s.maxHeight = '';
+    var down = g.down || (g.card.offsetHeight || 0) > over && under > over;
+    s.maxHeight = (down ? under : over) + 'px';
+    s.top = down ? pr.top + 'px' : 'auto';
+    s.bottom = down ? 'auto' : global.innerHeight - pr.bottom + 'px';
+    return pr;
+  }
+
+  /* The pill as it is drawn, over the shape as it starts to grow and as it ends going back. */
+  function ghostOf(pill, pr) {
+    var ghost = pill.cloneNode(true);
+    ['id', 'data-menu', 'data-play-on', 'data-av-btn', 'data-live'].forEach(function (k) { ghost.removeAttribute(k); });
+    ghost.classList.add('tv-card-ghost');
+    ghost.setAttribute('aria-hidden', 'true');
+    ghost.inert = true;
+    Object.assign(ghost.style, rectOf(pr), { opacity: '' });
+    els.sheet.appendChild(ghost);
+    return ghost;
+  }
+
+  /* o: {width, down, shut: what closes it, as a tap beside it does}. */
+  function growCard(pill, card, o) {
+    endCard();
+    var veil = document.createElement('div');
+    veil.className = 'tv-card-veil';
+    veil.addEventListener('click', function () { o.shut(); });
+    root.appendChild(veil);
+    card.classList.add('tv-card');
+    card.classList.remove('is-leaving');
+    var g = grown = { pill: pill, card: card, veil: veil, width: o.width, down: !!o.down, runs: [] };
+    var pr = placeCard(g);
+    var ghost = !calm() && typeof card.animate === 'function' ? ghostOf(pill, pr) : null;
+    pill.style.opacity = '0';
+    if (typeof card.animate !== 'function') return;
+    if (calm()) {
+      g.runs = [veil, card].map(function (el) { return el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: CARD_FADE_MS, easing: 'ease-out' }); });
+      return;
+    }
+    var fr = card.getBoundingClientRect();
+    var drawn = global.getComputedStyle(card);
+    var glass = {
+      backgroundColor: drawn.backgroundColor, borderColor: drawn.borderLeftColor, boxShadow: drawn.boxShadow,
+      borderRadius: drawn.borderTopLeftRadius || '20px',
+    };
+    var shape = document.createElement('div');
+    shape.className = 'tv-card-shape';
+    Object.assign(shape.style, rectOf(fr), glass);
+    shape.style.webkitBackdropFilter = shape.style.backdropFilter = drawn.backdropFilter || drawn.webkitBackdropFilter || 'none';
+    root.appendChild(shape);
+    card.classList.add('is-bare');
+    g.shape = shape;
+    g.ghost = ghost;
+    var cut = function (v) { return Math.max(0, v).toFixed(1) + 'px'; };
+    card.style.transformOrigin = pr.left + pr.width / 2 - fr.left + 'px ' + (pr.top + pr.height / 2 - fr.top) + 'px';
+    var pillPaint = { backgroundColor: fillOf(pill), borderColor: 'rgba(255, 255, 255, 0)', boxShadow: unlit(glass.boxShadow) };
+    g.runs = [
+      shape.animate([Object.assign(rectOf(pr), { borderRadius: pr.height / 2 + 'px' }), Object.assign(rectOf(fr), { borderRadius: glass.borderRadius })],
+        { duration: CARD_IN_MS, easing: springCurve() }),
+      // Its glass is whole early, so that what is under it never reads through the words.
+      shape.animate([pillPaint, glassPaint(glass)], { duration: CARD_IN_MS * 0.2, easing: 'ease-out' }),
+      ghost.animate([{ opacity: 1 }, { opacity: 0, offset: 0.3 }, { opacity: 0 }], { duration: CARD_IN_MS, fill: 'forwards' }),
+      card.animate([
+        { opacity: 0, transform: 'scale(.94)' },
+        { opacity: 0, transform: 'scale(.94)', offset: 0.1, easing: curve('--ease-out') || 'ease-out' },
+        { opacity: 1, transform: 'none', offset: 0.45 },
+        { opacity: 1, transform: 'none' },
+      ], { duration: CARD_IN_MS }),
+      // The words come early, so they are cut to the glass as it grows, never past its edge.
+      card.animate([
+        { clipPath: 'inset(' + [pr.top - fr.top, fr.right - pr.right, fr.bottom - pr.bottom, pr.left - fr.left].map(cut).join(' ') + ' round ' + pr.height / 2 + 'px)' },
+        { clipPath: 'inset(0px 0px 0px 0px round ' + glass.borderRadius + ')' },
+      ], { duration: CARD_IN_MS, easing: springCurve() }),
+      veil.animate([{ opacity: 0 }, { opacity: 1 }], { duration: CARD_IN_MS * 0.6, easing: 'ease-out' }),
+    ];
+    g.timer = setTimeout(function () { grownIn(g); }, CARD_IN_MS);
+  }
+
+  /* Grown: the card draws its own glass again. */
+  function grownIn(g) {
+    clearTimeout(g.timer);
+    g.runs.splice(0).forEach(function (a) { a.cancel(); });
+    [g.shape, g.ghost].forEach(function (el) { if (el) el.remove(); });
+    g.shape = g.ghost = null;
+    g.card.classList.remove('is-bare');
+    g.card.style.transformOrigin = '';
+  }
+
+  /* Back into its pill, from where it is; then `gone`. What goes lets presses through: a pill pressed
+     meanwhile, its own too, opens its card. */
+  function shrinkCard(gone) {
+    var g = grown;
+    if (!g) { if (gone) gone(); return; }
+    grown = null;
+    var card = g.card;
+    var animated = typeof card.animate === 'function';
+    var from = g.shape ? g.shape.getBoundingClientRect() : animated && !calm() ? card.getBoundingClientRect() : null;
+    grownIn(g);
+    card.classList.add('is-leaving');
+    card.style.pointerEvents = g.veil.style.pointerEvents = 'none';
+    g.veil.inert = true;
+    var timer;
+    var end = function () {
+      clearTimeout(timer);
+      going = null;
+      g.runs.splice(0).forEach(function (a) { a.cancel(); });
+      [g.veil, g.shape, g.ghost].forEach(function (el) { if (el) el.remove(); });
+      card.classList.remove('is-leaving', 'is-bare');
+      card.style.pointerEvents = card.style.transformOrigin = '';
+      g.pill.style.opacity = '';
+      if (gone) gone();
+    };
+    going = end;
+    var fade = [{ opacity: 1 }, { opacity: 0 }];
+    if (!animated || calm()) {
+      if (animated) g.runs = [g.veil, card].map(function (el) { return el.animate(fade, { duration: CARD_FADE_OUT_MS, easing: 'ease-out', fill: 'forwards' }); });
+      timer = setTimeout(end, calm() ? CARD_FADE_OUT_MS : CARD_OUT_MS);
+      return;
+    }
+    var pr = g.pill.getBoundingClientRect();
+    var drawn = global.getComputedStyle(card);
+    var shape = g.shape = document.createElement('div');
+    shape.className = 'tv-card-shape';
+    shape.style.webkitBackdropFilter = shape.style.backdropFilter = drawn.backdropFilter || drawn.webkitBackdropFilter || 'none';
+    root.appendChild(shape);
+    var glass = { backgroundColor: drawn.backgroundColor, borderColor: drawn.borderLeftColor, boxShadow: drawn.boxShadow, borderRadius: drawn.borderTopLeftRadius || '20px' };
+    card.classList.add('is-bare');
+    g.ghost = ghostOf(g.pill, pr);
+    g.ghost.style.opacity = '0';
+    g.runs = [
+      shape.animate([Object.assign(rectOf(from), { borderRadius: glass.borderRadius }), Object.assign(rectOf(pr), { borderRadius: pr.height / 2 + 'px' })],
+        { duration: CARD_OUT_MS, easing: CARD_BACK, fill: 'forwards' }),
+      shape.animate([glassPaint(glass), Object.assign(glassPaint(glass), { offset: 0.6 }),
+        { backgroundColor: fillOf(g.pill), borderColor: 'rgba(255, 255, 255, 0)', boxShadow: unlit(glass.boxShadow) }],
+      { duration: CARD_OUT_MS, fill: 'forwards' }),
+      card.animate([{ transform: 'none' }, { opacity: 0, transform: 'scale(.96)', offset: 0.35 }, { opacity: 0, transform: 'scale(.96)' }], { duration: CARD_OUT_MS, fill: 'forwards' }),
+      g.ghost.animate([{ opacity: 0 }, { opacity: 0, offset: 0.55 }, { opacity: 1 }], { duration: CARD_OUT_MS, fill: 'forwards' }),
+      g.veil.animate(fade, { duration: CARD_OUT_MS, easing: 'ease-out', fill: 'forwards' }),
+    ];
+    timer = setTimeout(end, CARD_OUT_MS);
   }
 
   /* ── menus ── */
@@ -1746,31 +1951,51 @@
         return [c.title, fmt(c.start_s), c === at, function () { seekTo(c.start_s); }, false, chapterPic(p, c, n)];
       }) };
     },
-    /* The quality, what the TV does of its volume, and on a keyboard its keys. */
-    more: function (p) {
-      var what = p || about();
+    quality: function (p) {
       var steers = canSteer();
-      var cast = isCast();
-      // The server gives a reason only where the picture did not go as it is: then Automatic plays.
-      var noOriginal = !cast && !what.copied && !!what.original_why;
-      var asked = what.quality || (cast ? 'auto' : 'original');
-      var plays = asked === 'original' && noOriginal ? 'auto' : asked;
-      var rows = cast && !what.quality ? [] : QUALITIES.filter(function (q) { return !cast || q[0] !== 'original'; }).map(function (q) {
-        var on = plays === q[0];
-        var why = q[0] === 'original' && noOriginal;
+      var q = qualityOf(p);
+      var rows = q.offered.map(function (row) {
+        var on = q.plays === row[0];
+        var why = row[0] === 'original' && q.noOriginal;
         // A start that failed once may well play the next time; any other reason would only convert again.
-        var off = why && what.original_why !== 'start_failed';
-        var side = why ? ROW_WHY[what.original_why] || ROW_NOT_PLAYED : q[2];
-        return [q[1], side, on, function () { if (!on && steers) start({ kind: 'quality', quality: q[0] }); }, off];
+        var off = why && p.original_why !== 'start_failed';
+        var side = why ? ROW_WHY[p.original_why] || ROW_NOT_PLAYED : row[2];
+        return [row[1], side, on, function () { if (!on && steers) start({ kind: 'quality', quality: row[0] }); }, off];
       });
-      return { title: 'More', group: rows.length ? 'Quality on ' + name() : '', rows: rows, stack: true, dead: !steers,
-        volume: !!tv && tv.can_volume === false, keys: mouse.matches };
+      return { title: 'Quality', group: 'On ' + name(), rows: rows, stack: true, dead: !steers };
+    },
+    /* What the TV does of its volume, and on a keyboard its keys. */
+    more: function () {
+      return { title: 'Keys', rows: [], volume: noVolume(), keys: mouse.matches };
     },
   };
+  function noVolume() { return !!tv && tv.can_volume === false; }
+
+  /* The qualities offered for what plays, and the one it plays: where the server gives a reason the
+     picture did not go as it is, Automatic plays. None is offered for a Chromecast's play that has none. */
+  function qualityOf(what) {
+    var cast = isCast();
+    var noOriginal = !cast && !what.copied && !!what.original_why;
+    var asked = what.quality || (cast ? 'auto' : 'original');
+    return {
+      noOriginal: noOriginal,
+      plays: asked === 'original' && noOriginal ? 'auto' : asked,
+      offered: cast && !what.quality ? [] : QUALITIES.filter(function (q) { return !cast || q[0] !== 'original'; }),
+    };
+  }
+  function showQuality(what) {
+    var q = qualityOf(what);
+    var on = QUALITIES.filter(function (row) { return row[0] === q.plays; })[0];
+    setHidden(els.quality, !q.offered.length || !on);
+    if (!on) return;
+    MM.dom.setText(els.qualityName, on[3]);
+    attr(els.quality, 'aria-label', 'Quality: ' + on[1]);
+  }
 
   function openMenu(kind, from) {
     var p = play();
     if (kind === 'more' ? !about() : !p || !canSteer()) return;
+    endCard();
     var menu = MENU[kind](p);
     els.poTitle.textContent = menu.title;
     els.poList.textContent = '';
@@ -1794,12 +2019,13 @@
       els.poList.appendChild(btn);
     });
     els.poNote.hidden = !menu.volume;
-    enter(els.po);
-    enter(els.poVeil);
+    els.po.hidden = els.po.inert = false;
     from.setAttribute('aria-expanded', 'true');
     menuOpen = { kind: kind, from: from };
     follow();
     reach();
+    var wide = Math.min(global.innerWidth - (narrow() ? 16 : 24), menu.chapters ? 400 : 340);
+    growCard(from, els.po, { width: wide, down: kind === 'more', shut: closeMenu });
     // It opens on the row that is on, in the middle of what shows of the list where the list is long.
     var on = els.poList.querySelector('[aria-checked="true"]');
     els.poBody.scrollTop = on ? on.offsetTop - els.poBody.offsetTop - (els.poBody.clientHeight - on.offsetHeight) / 2 || 0 : 0;
@@ -1874,6 +2100,7 @@
 
   /* While it is open what is under it is out of reach, as under the remote's menus. */
   function underTracks(open) {
+    if (!open && grown && grown.card.classList.contains('player-av')) shrinkCard();
     els.mid.inert = els.top.inert = els.seekRow.inert = !!open;
     MM.dom.qa('.tv-rem__tp > *, .tv-rem__tools > *, .tv-rem__vol, .tv-rem__skip-slot, .tv-rem__sess', root).forEach(function (el) { if (el !== avWrap) el.inert = !!open; });
     if (!open) render();
@@ -1885,6 +2112,13 @@
   function openTracks() {
     closeMenu();
     underTracks(true);
+    // The chooser is drawn once this has returned: then it grows out of its pill.
+    Promise.resolve().then(function () {
+      var box = avWrap.querySelector('.player-av:not(.is-leaving)');
+      if (!box || !chooser.isOpen()) return;
+      var wide = narrow() ? global.innerWidth - 16 : Math.min(global.innerWidth - 24, 572);
+      growCard($('.player-av-btn'), box, { width: wide, shut: function () { chooser.close(true); } });
+    });
     var p = play();
     var key = p && String(p.rating_key);
     if (!key || key in keptFor) return;
@@ -2168,8 +2402,8 @@
     var held = els.po.contains(document.activeElement);
     menuOpen = null;
     follow();
-    leave(els.po);
-    leave(els.poVeil);
+    els.po.inert = true;
+    shrinkCard(function () { els.po.hidden = true; });
     from.setAttribute('aria-expanded', 'false');
     reach();
     if (held) from.focus({ preventScroll: true });
@@ -2238,6 +2472,7 @@
 
   root.addEventListener('click', function (e) {
     function hit(sel) { return e.target.closest(sel); }
+    if (hit('.play-on')) return; // Play on's own
     var pill = hit('[data-menu]');
     // The second press of a double click on the bar lands on the card as it opens: a press that
     // began before the card settled does nothing on it, nor beside it where the bar stood. A key
@@ -2250,7 +2485,7 @@
       if (!b || e.clientX >= b.left && e.clientX <= b.right && e.clientY >= b.top && e.clientY <= b.bottom) return;
     }
     if (hit('[data-close]') || e.target === els.veil) close();
-    else if (hit('[data-po-close]') || hit('[data-po-veil]')) closeMenu();
+    else if (hit('[data-po-close]')) closeMenu();
     else if (hit('[data-play]')) toggle();
     else if (hit('[data-back10]')) skip(-BACK_S);
     else if (hit('[data-fwd30]')) skip(FWD_S);
@@ -2597,7 +2832,7 @@
       t.push({ el: els.thumb, k: 'opacity', shut: '0', open: '1', span: [0.45, 0.75], back: [0, 0.08] });
     }
     // The rest is not stretched: it comes in on the glass row by row, rising a little, and goes at once.
-    [MM.dom.qa('.tv-rem__tp > *', root).concat(els.card), [els.chapters, $('.player-av-btn')], [els.vol],
+    [MM.dom.qa('.tv-rem__tp > *', root).concat(els.card), [els.chapters, els.quality, $('.player-av-btn')], [els.vol],
       [els.sess, $('.tv-rem__keys')], [$('.tv-rem__skip-slot')], [$('.tv-rem__times'), track, els.thumb], [els.mid], MM.dom.qa('.tv-rem__head > *, .tv-rem__grab', root),
       [els.art, els.subtitle, els.title]].filter(function (row) {
       return row.some(function (el) { return el && !el.hidden && shared.indexOf(el) === -1; });
@@ -2833,6 +3068,7 @@
     isOpen = false;
     if (MM.playOn && MM.playOn.isOpen()) MM.playOn.close();
     closeMenu();
+    endCard(); // the card goes with the remote, not after it
     follow();
     endDrag(false);
     cardKey = null;
