@@ -61,7 +61,7 @@ def test_whos_watching_never_comes_before_a_film_being_picked_up(chosen: str, th
     assert out["picks"] == (2 if then == "who" else 0)
 
 
-@pytest.mark.parametrize("how", ["search", "menu", "phone", "playing"])
+@pytest.mark.parametrize("how", ["menu", "phone", "playing"])
 def test_a_new_version_waits_while_the_app_is_in_use(how: str) -> None:
     out = _run("version", how)
     assert out["last"] == 0
@@ -71,6 +71,12 @@ def test_a_new_version_waits_while_the_app_is_in_use(how: str) -> None:
 def test_a_new_version_waits_for_thirty_seconds_without_a_key(how: str) -> None:
     out = _run("version", how)
     assert (out["early"], out["later"], out["last"]) == (0, 0, 1)
+
+
+def test_a_new_version_reloads_a_tv_left_on_search_with_words_in_its_field() -> None:
+    out = _run("version", "search")
+    assert (out["early"], out["later"], out["last"]) == (0, 1, 1)
+    assert [r["name"] for r in out["marker"]["route"]] == ["home", "title", "search"]
 
 
 def test_a_new_version_reloads_an_idle_app_with_its_screen_kept_first() -> None:
@@ -115,6 +121,14 @@ def test_after_a_film_a_row_that_came_late_keeps_what_it_showed() -> None:
     out = _run("afterFilm", "late")
     assert out["rows"][0] == ["movie-101 0.4", "movie-102 0.1"]
     assert out["focused"] == "movie-101" and out["errors"] == []
+
+
+def test_home_after_a_film_shows_its_rows_as_they_are_now_and_moves_no_more() -> None:
+    out = _run("settledAfterFilm")
+    # Continue watching came above the card played: Home shows once, already with it.
+    assert out["seen"] == ["Continue watching|Films translateY(-810px)"]
+    assert out["top"] == "home" and out["focused"] == out["ref"] == "movie-104"
+    assert out["errors"] == []
 
 
 def test_a_phone_taking_over_is_told_once_and_the_tvs_own_play_never() -> None:

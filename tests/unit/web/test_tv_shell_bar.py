@@ -183,3 +183,11 @@ def test_down_and_up_in_a_wrapped_row_still_leave_the_line_when_the_focused_chip
     assert out["errors"] == []
     # The focus scale lifts the focused chip's rect by a couple of pixels: still line by line, then Ask.
     assert out["at"] == ["s6", "s8", "ask", "s8", "s6"]
+
+
+def test_back_while_the_screen_under_still_fades_out_brings_it_straight_back() -> None:
+    out = _run("backWhileGoing")
+    assert out["was"] == "tv-scr is-going"
+    # Back up from where its fade had got to, never cut to nothing first.
+    assert out["looks"] == ["tv-scr is-back"]
+    assert (out["top"], out["focused"], out["errors"]) == ("home", "h2", [])

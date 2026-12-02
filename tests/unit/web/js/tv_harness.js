@@ -1790,6 +1790,9 @@ const HOME = {
     await t.step(20);
     const dialog = t.text('.tvx-dlg')[0];
     const polls = t.paths('poll').length;
+    // Cancel has the focus: Play this is a step along.
+    t.key(RIGHT);
+    await t.step(20);
     t.key(OK);
     await t.step(600);
     const plays = t.paths('play').map((c) => c.body);
@@ -6301,6 +6304,79 @@ Object.assign(PLAYER, {
     const shown = { seeks: t.video.sets.length - before, focus: t.held() };
     t.press(LEFT);
     return { hidden, focus, first, held, shown, back: Math.round(t.video.sets[t.video.sets.length - 1] - t.video.time) };
+  },
+});
+
+/* ── asking before stopping a film, and the focus as a film ends ── */
+
+/* The dialog up: its heading, its words, its buttons and the one focused. */
+const dialogOf = (t) => {
+  const box = t.appDoc.querySelector('.tvx-dlg');
+  if (!box) return null;
+  const focused = t.win.TV.focus.current();
+  return {
+    title: box.children[0].textContent, text: box.children[1].tagName === 'P' ? box.children[1].textContent : '',
+    buttons: box.querySelectorAll('.tvx-btn').map((b) => b.textContent), focused: focused && focused.textContent,
+  };
+};
+const IN_USE = [409, { ok: false, error: 'in_use', playing: true, by: 'bob', title: 'Dune' }];
+
+Object.assign(APP, {
+  // Play pressed over someone else's film, from a card on Home and from a title: what each asks.
+  async busyDialogs() {
+    const home = await homeOpened();
+    home.answers.play = IN_USE;
+    home.key(RIGHT);
+    await home.step(20);
+    home.key(PLAY);
+    await home.step(20);
+    const title = await titled(MOVIE());
+    title.answers.play = IN_USE;
+    title.hit('Resume');
+    await title.step(20);
+    return { home: dialogOf(home), title: dialogOf(title), errors: home.errors.concat(title.errors) };
+  },
+  // A film played from a show's title ends, and the title, read again, gains a Start over button
+  // before everything else: the focus stays on what it was on, an episode or a button.
+  async titleAfterPlay(on) {
+    const t = await titled(SHOW(), 'show-5');
+    const shown = (sel, text) => t.appDoc.querySelectorAll(sel).filter((n) => n.textContent.indexOf(text) >= 0).pop();
+    const target = on === 'button' ? shown('.tvt-btn', 'Download seasons') : shown('.tvt-card', 'Episode 3');
+    t.win.TV.focus.to(target);
+    t.now = film();
+    await t.step(3000);
+    t.answers['app/title/show-5'] = SHOW({ play: { label: 'Resume S1 E2', href: '/watch/play/e2?resume=1', minutes_left: 20 } });
+    t.now = null;
+    await t.step(3000);
+    const f = t.win.TV.focus.current();
+    return { reads: t.paths('app/title/show-5').length, buttons: t.labels(), focused: f && f.textContent, errors: t.errors };
+  },
+});
+
+Object.assign(HANDOVER, {
+  // A first film played from a card of Films ends, and Continue watching comes above it: Home, as it
+  // shows again, has its rows as they are now and moves no more; the focus on the card played.
+  async settledAfterFilm() {
+    const t = handover();
+    t.s.home = { hero: null, rows: [HANDOVER_HOME().rows[1]] };
+    t.run();
+    await t.step(50);
+    await t.keys(RIGHT);
+    const ref = t.focusedIs();
+    await t.keys(PLAY);
+    await t.plays();
+    t.s.home = HANDOVER_HOME();
+    t.s.home.rows[0].items.unshift(cardOf(ref, { progress: 0.3 }));
+    t.s.play = null;
+    const box = t.appDoc.querySelector('.tvh');
+    const seen = [];
+    for (let i = 0; i < 160; i += 1) {
+      await t.step(50);
+      if (!t.up() || box.style.opacity === '0') continue;
+      const look = t.appDoc.querySelectorAll('.tvr-h').map((n) => n.textContent).join('|') + ' ' + t.appDoc.querySelector('.tvh-rows').style.transform;
+      if (seen[seen.length - 1] !== look) seen.push(look);
+    }
+    return { ref, seen, focused: t.focusedIs(), top: t.top(), errors: t.errors };
   },
 });
 

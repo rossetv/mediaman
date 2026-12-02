@@ -58,6 +58,28 @@ const SCENARIOS = {
       said: t.appDoc.querySelector('.tvs').textContent, toast: t.appDoc.getElementById('tvx-toast').textContent,
     };
   },
+  // Two presses whose answers come back the other way round: the same switch twice (`same`), or one
+  // switch and then another. What each switch shows once both are in.
+  async settingsCrossed(which) {
+    const t = peopleApp();
+    const server = { ok: true, auto_skip: true, reduce_loud: false, hdr_surround: true };
+    let slow = false;
+    // Each change is made at once; the first press's answer is the slow one.
+    t.answers.settings = (call) => { Object.assign(server, call.body); return [200, { ...server }, null, slow ? 500 : 20]; };
+    await onHome(t);
+    t.win.TV.screen.push('settings');
+    await t.step(100);
+    const [skip, loud] = t.switches();
+    slow = true;
+    skip.click();
+    slow = false;
+    (which === 'same' ? skip : loud).click();
+    await t.step(1000);
+    return {
+      server: { auto_skip: server.auto_skip, reduce_loud: server.reduce_loud },
+      shown: { auto_skip: skip.getAttribute('aria-checked') === 'true', reduce_loud: loud.getAttribute('aria-checked') === 'true' },
+    };
+  },
   // The read fails every time: after its tries the switches say so, and a press asks once more.
   async settingsReadFails() {
     const t = peopleApp();
@@ -126,4 +148,4 @@ const SCENARIOS = {
   },
 };
 
-SCENARIOS[process.argv[2]]().then((out) => process.stdout.write(JSON.stringify(out)), (e) => { console.error(e); process.exit(1); });
+SCENARIOS[process.argv[2]](process.argv[3]).then((out) => process.stdout.write(JSON.stringify(out)), (e) => { console.error(e); process.exit(1); });

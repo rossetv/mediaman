@@ -23,7 +23,7 @@ const HOME = () => ({
 
 /* Home opened on a fake TV, each picture asked for logged in turn; `decodes`: its pictures have
    decode(), each answered by the test through t.decoded(). */
-async function opened({ answer = HOME(), decodes = false } = {}) {
+async function opened({ answer = HOME(), decodes = false, more = {} } = {}) {
   const t = tv({ kept: 'tok', app: { script: "TV.screen.add('title', { draw: function (el, args) { window.titleArgs = args; } });" } });
   const make = t.appDoc.createElement;
   t.asked = [];
@@ -39,6 +39,7 @@ async function opened({ answer = HOME(), decodes = false } = {}) {
   t.decoded = () => { const waits = t.waits; t.waits = []; waits.forEach((ok) => ok()); };
   t.answers.poll = () => ready({ play: t.now || null });
   t.answers['app/home'] = answer;
+  Object.assign(t.answers, more);
   t.run();
   await t.step(50);
   t.find = (sel) => t.appDoc.querySelectorAll(sel);
@@ -363,6 +364,48 @@ const SCENARIOS = {
     await rested(LEFT);
     await rested(RIGHT);
     return { before, after: asked('/art/f3'), homes: t.homes(), errors: t.errors };
+  },
+  // Home whose every row came late, and each late row then failed (or `empty`: came with no cards):
+  // what it says, and what Try again asks.
+  async lateFailed(how) {
+    const row = how === 'empty' ? { items: [], after: null } : [502, { ok: false, error: 'unreachable' }];
+    const t = await opened({ answer: { hero: null, rows: [
+      { id: 'continue', title: 'Continue watching', items: [], after: null, pending: true },
+      { id: 'films', title: 'Films', items: [], after: null, pending: true },
+    ] }, more: { 'app/row/continue': row, 'app/row/films': row } });
+    await t.step(50);
+    const said = t.said();
+    const focused = t.focused();
+    const before = t.homes();
+    t.answers['app/home'] = HOME();
+    if (focused === 'Try again') { t.key(13); await t.step(100); }
+    return { said, focused, again: t.homes() - before, heads: t.heads(), errors: t.errors };
+  },
+  // The focus rests on one card, then on another while the first card's picture is still on its way;
+  // `order`: which picture comes first. The hero's text and the picture it shows, all along.
+  async heroRace(order) {
+    const t = await opened({ answer: { hero: null, rows: [{ id: 'films', title: 'Films', items: cards('f', 4), after: null }] } });
+    t.heroCame();
+    await t.step(400);
+    const backs = () => t.find('.tvh-back');
+    const of = (src) => backs().filter((n) => n.src === src)[0];
+    const shown = () => t.find('.tvh-art').filter((n) => n.className === 'tvh-art').map((n) => (n.querySelector('.tvh-back') || { src: '' }).src);
+    const looks = [];
+    const look = () => looks.push(t.heroTitle() + ' ' + shown().join(','));
+    t.key(RIGHT);
+    await t.step(400);
+    look();
+    t.key(RIGHT);
+    await t.step(400);
+    look();
+    const first = order === 'old' ? '/art/f2' : '/art/f3';
+    of(first).onload();
+    await t.step(50);
+    look();
+    of(first === '/art/f2' ? '/art/f3' : '/art/f2').onload();
+    await t.step(1000);
+    look();
+    return { looks, layers: t.find('.tvh-art').length, errors: t.errors };
   },
 };
 

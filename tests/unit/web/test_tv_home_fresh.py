@@ -152,3 +152,26 @@ def test_a_card_opens_its_title_page_with_its_name_and_kind_to_show_at_once() ->
     out = _run("open")
     assert out["errors"] == []
     assert out["args"] == {"ref": "d1", "title": "Title d1", "kind": "movie"}
+
+
+def test_home_whose_late_rows_all_failed_says_it_did_not_load_and_tries_again() -> None:
+    out = _run("lateFailed", "failed")
+    assert out["said"] == ["Home didn’t load"] and out["focused"] == "Try again"
+    assert out["again"] == 1 and out["heads"] == ["Continue watching", "Downloads", "Films"]
+    assert out["errors"] == []
+
+
+def test_home_whose_late_rows_all_came_empty_says_the_library_is_empty() -> None:
+    out = _run("lateFailed", "empty")
+    assert out["said"] == ["Nothing to watch yet"]
+    assert out["errors"] == []
+
+
+@pytest.mark.parametrize("order", ["old", "new"])
+def test_the_hero_never_shows_one_cards_picture_under_anothers_words(order: str) -> None:
+    # Rested on f2, then on f3 while f2's picture was still coming; either picture comes first.
+    out = _run("heroRace", order)
+    assert not any("/art/f2" in look for look in out["looks"][1:])
+    assert out["looks"][-1] == "Title f3 /art/f3"
+    assert out["layers"] == 1 and out["errors"] == []
+

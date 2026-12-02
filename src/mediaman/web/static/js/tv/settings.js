@@ -59,6 +59,7 @@
       node.mmNote = words.appendChild(element('span', 'tvs-note', SWITCHES[i].note));
       node.appendChild(element('span', 'tvs-knob'));
       shown(node, null);
+      node.mmFrom = 0;
       nodes[SWITCHES[i].key] = node;
     }
     /* Where the server says it cannot do what a switch asks, the switch shows off and says so. */
@@ -69,10 +70,14 @@
       if (off) node.setAttribute('aria-disabled', 'true'); else node.removeAttribute('aria-disabled');
       node.mmNote.textContent = off ? which.none : which.note;
     }
-    function took(status, got) {
+    // Every question sent is counted, and each switch keeps the count of what it shows: an answer
+    // that crossed a later one on the way, or a later press, is not taken.
+    var asks = 0;
+    function took(ask, status, got) {
       for (var i = 0; i < SWITCHES.length; i++) {
         var key = SWITCHES[i].key;
-        if (status === 200) can(SWITCHES[i], got);
+        if (ask < nodes[key].mmFrom) continue;
+        if (status === 200) { nodes[key].mmFrom = ask; can(SWITCHES[i], got); }
         shown(nodes[key], nodes[key].mmOff ? false : status === 200 && typeof got[key] === 'boolean' ? got[key] : nodes[key].mmOn);
       }
       return status === 200;
@@ -85,8 +90,9 @@
         var was = node.mmOn, body = {};
         body[which.key] = !was;
         shown(node, !was);
+        var ask = node.mmFrom = asks += 1;
         TV.api.post('settings', body, function (status, got) {
-          if (took(status, got)) return;
+          if (took(ask, status, got) || ask !== node.mmFrom) return;
           shown(node, was);
           if (status !== 409) TV.toast('That wasn’t saved. Try again.');
         });
@@ -100,8 +106,9 @@
       for (var i = 0; i < SWITCHES.length; i++) nodes[SWITCHES[i].key].mmNote.textContent = failed ? 'Couldn’t load · Press to try again' : SWITCHES[i].note;
     }
     function read(tried) {
+      var ask = asks += 1;
       TV.api.post('settings', {}, function (status, got) {
-        if (took(status, got)) return;
+        if (took(ask, status, got)) return;
         if (tried + 1 < READ_TRIES) setTimeout(TV.safe(function () { read(tried + 1); }), READ_GAP_MS);
         else say(true);
       });

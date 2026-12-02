@@ -40,7 +40,7 @@ def test_the_hero_changes_only_once_the_focus_rests_and_cross_fades_to_one_pictu
 
 def test_play_on_a_library_card_asks_before_stopping_a_film_and_ok_opens_a_title() -> None:
     out = _run("press")
-    assert out["dialog"].startswith("Dune is playing for bob.")
+    assert out["dialog"].startswith("Stop what is playing?") and "Dune" in out["dialog"]
     assert out["plays"] == [
         {"rating_key": "2", "confirm": False},
         {"rating_key": "2", "confirm": True},
