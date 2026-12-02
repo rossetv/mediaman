@@ -876,7 +876,7 @@
       if (link.hasAttribute('data-in-library') && there) {
         link.removeAttribute('data-in-library');
         link.setAttribute('data-title-ref', there);
-        address.name(there, cardTitle(link));
+        address.name(there, cardTitle(link), mine && mine.data && mine.data.year);
         link.setAttribute('href', address.path('/#title=' + there));
         toArray(card.querySelectorAll('.watch-badge--in, .watch-badge--leaving')).forEach(function (b) { b.remove(); });
         return;
