@@ -125,6 +125,15 @@ def test_it_drains_back_into_the_island_about_as_slowly_as_it_rose() -> None:
     assert draining * 1000 / 60 <= 160
 
 
+def test_a_lone_pill_s_swell_sinks_back_as_the_same_pill_never_a_narrower_one() -> None:
+    out = _run("pill")
+    assert out["rise"][-1]["tall"] > 40
+    # Standing out past the island's edge (40 tall), it is never narrower than the island (300).
+    standing = [s for s in out["sink"] if s["on"] and s["tall"] > 40]
+    assert len(standing) >= 3
+    assert all(s["right"] - s["left"] >= 300 for s in standing)
+
+
 def test_a_finger_s_press_lights_its_item_briefly_and_lets_go() -> None:
     out = _run("press")
     assert out["lit"][-1]["on"] and abs(out["lit"][-1]["mid"] - 180) < 0.1
