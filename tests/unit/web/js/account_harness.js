@@ -274,6 +274,20 @@ const scenarios = {
     await settle();
     return { first, hub, devices: urls.slice(hub) };
   },
+  // Opened straight on Devices, the lists read as the script started are not read a second time.
+  async devicesFirst() {
+    const urls = [];
+    const p = page({ get: (url) => { urls.push(url); return url === '/api/tvs' ? Promise.resolve({ tvs: [] }) : Promise.resolve({ sessions: [session(9, { current: true })] }); } }, { tvs: 'viewer' });
+    await settle();
+    const started = urls.length;
+    p.shown('profile/devices');
+    await settle();
+    const first = urls.length - started;
+    p.shown('profile');
+    p.shown('profile/devices');
+    await settle();
+    return { first, again: urls.length - started - first };
+  },
   async thisDevice() {
     const p = page({ get: () => Promise.resolve({ sessions: [session(9), session(5, { current: true, device_label: 'Chrome on macOS' }), session(5, { created_at: '2025-11-02T20:20:00Z', device_label: '<b>Safari on iPhone' })] }) });
     await settle();

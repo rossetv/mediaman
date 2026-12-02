@@ -92,6 +92,7 @@ function open(url, opts = {}) {
         ['button', { class: 'you__back is-off', id: 'up', 'data-you-back': '' }, ['span', { class: 'you__back-label', id: 'up-label' }]],
         ['h2', { class: 'you__title', id: 'title', tabindex: '-1' }],
         ['button', { class: 'you__close', id: 'x', 'data-you-close': '' }]],
+      ['div', { class: 'you__wait', id: 'wait' }],
       ['div', { class: 'you__views', id: 'views' }]]]));
   const $ = (id) => doc.getElementById(id);
   layout(doc, opts);
@@ -458,6 +459,23 @@ const scenarios = {
     return { dragged, pressed: [p.you.shown('profile'), p.at()] };
   },
 
+  // A tap on the pane on its way out is kept from the page behind; one on the profile button opens it again.
+  async tapWhileClosing() {
+    const p = open('/');
+    p.you.go('profile');
+    await p.settle();
+    await p.click('x');
+    const btn = p.$('btn');
+    let reopened = 0;
+    btn.click = () => { reopened++; };
+    btn.getBoundingClientRect = () => ({ top: 10, bottom: 50, left: 1000, right: 1100, width: 100, height: 40 });
+    const away = p.event('click', p.$('veil'), { clientX: 300, clientY: 300, button: 0 });
+    const onPanel = p.event('click', p.$('panel'), { clientX: 1200, clientY: 300, button: 0 });
+    const afterAway = reopened;
+    const on = p.event('click', p.$('veil'), { clientX: 1050, clientY: 30, button: 0 });
+    return { away: [away.defaultPrevented, afterAway], onPanel: onPanel.defaultPrevented, button: [on.defaultPrevented, reopened] };
+  },
+
   // With nothing unsaved, as while a picture is sent, Up and the close button still work.
   // A view a step below another: Up and Escape go back to that one, not to the hub.
   async nestedProfile() {
@@ -627,8 +645,10 @@ const scenarios = {
       const view = p.doc.querySelector('.you-view[data-view="profile"]');
       const fades = p.animations.filter((a) => a.el === view && a.frames[0].opacity !== undefined);
       const during = [loading(), root.getAttribute('data-wait'), view.classList.contains('is-on')];
+      const gone = p.animations.filter((a) => a.el === p.$('wait') && a.frames[0].opacity !== undefined);
+      const goes = gone.map((a) => [a.frames.map((f) => f.opacity), a.opts.duration]);
       fades.forEach((a) => a.finish());
-      out[calm ? 'calm' : 'full'] = { before, fade: fades.map((a) => [a.frames.map((f) => f.opacity), a.opts.duration]), during, after: [loading(), root.getAttribute('data-wait')] };
+      out[calm ? 'calm' : 'full'] = { before, fade: fades.map((a) => [a.frames.map((f) => f.opacity), a.opts.duration]), goes, during, after: [loading(), root.getAttribute('data-wait')] };
     }
     return out;
   },

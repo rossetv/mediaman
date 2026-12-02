@@ -187,5 +187,6 @@ def test_a_press_lights_on_a_desktop_too_as_it_comes_after_the_hover_rule() -> N
     assert _press_after_hover("_you.css") == []
 
 
-def test_a_pane_on_its_way_out_takes_no_taps_so_the_button_under_it_does() -> None:
-    assert style(".you:not(.is-open)", "_you.css")["pointer-events"] == "none"
+def test_a_pane_on_its_way_out_still_takes_the_taps_so_none_reach_the_page_behind() -> None:
+    assert "pointer-events" not in style(".you", "_you.css")
+    assert ".you:not(.is-open) {" not in (CSS_DIR / "_you.css").read_text()

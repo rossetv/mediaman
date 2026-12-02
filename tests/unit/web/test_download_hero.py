@@ -221,14 +221,11 @@ def test_a_hero_picture_fades_in_once_it_has_loaded_and_one_already_there_shows_
     assert result.returncode == 0, result.stderr
     out = json.loads(result.stdout)
     # the wide picture is broken-poster.js's to show
-    assert out["atOnce"] == {"art": None, "fill": None, "poster": "at-once"}
+    assert out["atOnce"] == {"art": None, "fill": "waiting", "poster": "at-once"}
     assert out["loaded"] == {"art": None, "fill": "", "poster": "at-once"}
 
 
-def test_a_hero_picture_is_hidden_until_marked_only_where_scripts_run() -> None:
-    scripted = re.search(r"@media \(scripting: enabled\) \{(.*?)\n\}", _css("_share.css"), re.S)
-    assert scripted and re.search(
-        r"\.share-hero > :is\(\.watch-banner__bg--fill, \.watch-banner__poster\)"
-        r":not\(\[data-shown\]\) \{ opacity: 0; \}",
-        scripted[1],
-    )
+def test_a_hero_picture_is_hidden_only_while_the_script_says_it_waits() -> None:
+    css = _css("_share.css")
+    assert re.search(r'\.share-hero > \[data-shown="waiting"\] \{ opacity: 0; \}', css)
+    assert "scripting" not in css

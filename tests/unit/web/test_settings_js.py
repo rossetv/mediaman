@@ -55,6 +55,14 @@ def test_the_pages_room_for_the_bar_follows_the_bars_height() -> None:
     assert _run("saveBarHeight") == [{"--save-bar": "61px"}, {"--save-bar": "258px"}]
 
 
+def test_a_save_bar_that_wraps_to_more_lines_eases_its_height_and_not_under_reduced_motion() -> (
+    None
+):
+    out = _run("saveBarEases")
+    assert out["full"] == [[["69px", "79px"], 200, "ease-out"]]
+    assert out["calm"] == []
+
+
 def test_unsaved_edits_anywhere_on_the_page_still_hold_a_redirect_once_settings_loads() -> None:
     assert _run("unsavedTogether") == {
         "elsewhereOnly": True,

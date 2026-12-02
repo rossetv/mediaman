@@ -112,6 +112,29 @@ def test_a_save_error_or_what_a_save_left_out_wraps_whole_and_is_never_hidden() 
             assert "display: none" not in body, head
 
 
+def test_the_save_bar_note_eases_only_its_colour_so_a_refusal_does_not_slide_the_bars_height() -> (
+    None
+):
+    css = re.sub(r"/\*.*?\*/", "", (CSS / "_settings_pg.css").read_text(), flags=re.S)
+    assert "transition: color" in _declarations(".stx-save #save-status", css)
+
+
+def test_on_reduced_motion_the_save_bar_keeps_two_lines_for_a_refusal_so_it_does_not_grow() -> None:
+    css = re.sub(r"/\*.*?\*/", "", (CSS / "_settings_pg.css").read_text(), flags=re.S)
+    calm = "".join(re.findall(r"@media \(prefers-reduced-motion: reduce\) \{(.*?)\n\}", css, re.S))
+    assert "min-height" in _declarations(".stx-save #save-status", calm)
+
+
+def test_on_a_phone_an_integration_s_description_wraps_whole_with_no_clamp() -> None:
+    css = re.sub(r"/\*.*?\*/", "", (CSS / "_settings_pg_panels.css").read_text(), flags=re.S)
+    assert "line-clamp" not in css
+    phone = re.search(
+        r"@media \(max-width: 699\.98px\) \{\s*\.setg-pg \.intg-card-hd \.h-info \.sub \{([^}]*)\}",
+        css,
+    )
+    assert phone and "white-space: normal" in phone[1]
+
+
 def test_a_list_line_that_says_what_is_wrong_wraps_rather_than_being_cut() -> None:
     css = re.sub(r"/\*.*?\*/", "", (CSS / "_settings_pg.css").read_text(), flags=re.S)
     assert "white-space: normal" in _declarations(".stx-link__sub.is-bad", css)

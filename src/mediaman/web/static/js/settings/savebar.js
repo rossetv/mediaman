@@ -90,6 +90,29 @@
   }
   function markClean() { if (savebar) showBar(false); }
 
+  // A refusal wraps the bar to more lines: its edge eases to the new height, not in one frame.
+  // Told of the change before it is drawn (a resize observer is told after, and easing from there
+  // loops it). Under reduced motion it is left to the text's fade.
+  var barHeight = 0;
+  var growing = null;
+  function easeHeight() {
+    var from = barHeight;
+    var to = barHeight = savebar.offsetHeight;
+    if (growing) return;
+    if (!from || !to || from === to || !savebar.animate || !savebar.classList.contains('on')) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    var tokens = window.getComputedStyle(document.documentElement);
+    var mine = growing = savebar.animate(
+      [{ height: from + 'px', overflowY: 'clip' }, { height: to + 'px', overflowY: 'clip' }],
+      { duration: parseFloat(tokens.getPropertyValue('--dur')) * 1000, easing: tokens.getPropertyValue('--ease-out').trim() }
+    );
+    mine.onfinish = mine.oncancel = function () {
+      if (growing !== mine) return;
+      growing = null;
+      barHeight = savebar.offsetHeight;
+    };
+  }
+
   // The last settings control the user edited, so focus lost to the hiding
   // bar can go back to where they were working.
   var lastEdited = null;
@@ -589,7 +612,9 @@
     });
     document.addEventListener('mm:you-shown', tellPage);
     document.addEventListener('mm:you-hidden', tellPage);
-    // A refusal wraps the bar to more lines.
+    if (savebar && window.MutationObserver) {
+      new window.MutationObserver(easeHeight).observe(savebar, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+    }
     if (savebar && window.ResizeObserver) new window.ResizeObserver(tellPage).observe(savebar);
     // An expired session must not redirect away from edits that are not saved, here or
     // elsewhere on the page; a second start takes the place of the first, not wraps it.

@@ -1,6 +1,7 @@
 /* A shared page's hero: the poster and its blurred copy fade in once loaded (_share.css), not in
-   one frame over what stood there. One loaded before this ran is shown as it is. The wide picture
-   is broken-poster.js's to show. */
+   one frame over what stood there. One loaded before this ran is shown as it is; the rest are held
+   hidden here, so that without this script they simply show. The wide picture is
+   broken-poster.js's to show. */
 (function () {
   'use strict';
 
@@ -10,6 +11,7 @@
       img.setAttribute('data-shown', 'at-once');
       return;
     }
+    img.setAttribute('data-shown', 'waiting');
     img.addEventListener('load', function () { img.setAttribute('data-shown', ''); });
   });
 })();

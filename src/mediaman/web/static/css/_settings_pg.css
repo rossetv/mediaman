@@ -290,7 +290,11 @@
 .stx-save__dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--warning); box-shadow: var(--glow-warning); }
 .stx-save__text { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 13px; }
 .stx-save__text > b { font-weight: 600; color: var(--t1); }
-.stx-save #save-status { color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Only its colour is eased: a refusal's line-height would slide from its first value, and the bar's height with it. */
+.stx-save #save-status {
+  color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  transition: color var(--dur-fast) var(--ease-out);
+}
 .stx-save #save-status:empty { display: none; }
 .stx-save .btn { flex: none; min-height: 40px; }
 /* Wide enough for "Save Settings", so "Saving…", "Saved ✓" and "Try again" do not shift the bar. */
@@ -307,6 +311,8 @@
   .stx-save.is-leaving { animation-name: fade-out-stx-save; animation-duration: var(--dur-fast) !important; }
   @keyframes fade-in-stx-save { from { opacity: 0; } }
   @keyframes fade-out-stx-save { to { opacity: 0; } }
+  /* Room for a refusal's two lines kept, so it wraps without the bar growing. */
+  .stx-save #save-status { min-height: calc(2 * 1.35 * 1em); }
 }
 /* Its dot in line with the list and its button with the sections' cards above it. */
 @media (min-width: 700px) {

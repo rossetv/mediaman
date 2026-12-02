@@ -91,11 +91,10 @@
 .share-hero .watch-banner__bg--fill { filter: blur(40px) brightness(.7) saturate(var(--sat, 1)); }
 .share-page.is-over { --sat: 0; --lum: .6; }
 .share-page.is-over .watch-banner__poster { filter: grayscale(1) brightness(.7); }
-/* The poster and its blurred copy fade in once loaded (share-pictures.js), or as they come to show
-   when the wide picture proves unfit, which a transition would skip. One there before shows at once. */
-@media (scripting: enabled) {
-  .share-hero > :is(.watch-banner__bg--fill, .watch-banner__poster):not([data-shown]) { opacity: 0; }
-}
+/* The poster and its blurred copy fade in once loaded (share-pictures.js, which marks them as it waits),
+   or as they come to show when the wide picture proves unfit, which a transition would skip. One there
+   before shows at once. */
+.share-hero > [data-shown="waiting"] { opacity: 0; }
 .share-hero > [data-shown=""] { animation: share-picture-in var(--dur-slow) var(--ease-out) backwards; }
 .share-hero > [data-shown="at-once"] { transition: none; }
 @keyframes share-picture-in { from { opacity: 0; } }
