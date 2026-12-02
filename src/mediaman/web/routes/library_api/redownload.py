@@ -22,7 +22,7 @@ from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.middleware import get_current_admin
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import respond_err
-from mediaman.web.routes._ids import ID_MAX
+from mediaman.web.routes._ids import ID_MAX, TMDB_ID_MAX
 from mediaman.web.routes.download import drop_arr_cache
 from mediaman.web.routes.library_api._redownload_match import AddRefused
 from mediaman.web.routes.library_api._redownload_radarr import _redownload_movie
@@ -56,7 +56,7 @@ class _RedownloadRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     title: str = Field(default="", max_length=4096)
-    tmdb_id: int | None = Field(default=None, ge=1, le=ID_MAX)
+    tmdb_id: int | None = Field(default=None, ge=1, le=TMDB_ID_MAX)
     tvdb_id: int | None = Field(default=None, ge=1, le=ID_MAX)
     season_number: int | None = Field(default=None, ge=0, le=10000)
 

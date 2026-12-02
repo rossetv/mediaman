@@ -29,6 +29,7 @@ from mediaman.web.auth.password_hash import get_user_role
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.seen_titles import person_marks
 from mediaman.web.responses import respond_err, respond_ok
+from mediaman.web.routes._ids import TMDB_ID_MAX
 from mediaman.web.routes.poster.fetch import POSTER_WIDTHS, snap_width
 from mediaman.web.routes.poster.title_art import title_art
 from mediaman.web.routes.watch.card_marks import card_marks, marked, scored
@@ -37,13 +38,10 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# A title's ref has at most this many digits.
-_MAX_TMDB_ID = 9_999_999_999
-
 
 def is_tmdb_id(tmdb_id: int | None) -> bool:
     """Whether *tmdb_id* can be a TMDB id a title's ref is made of."""
-    return tmdb_id is not None and 0 < tmdb_id <= _MAX_TMDB_ID
+    return tmdb_id is not None and 0 < tmdb_id <= TMDB_ID_MAX
 
 
 @router.get("/api/downloads/strip")
