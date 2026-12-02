@@ -7,7 +7,7 @@ Stdlib only, no I/O, no imports from other mediaman modules.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 
 def now_utc() -> datetime:
@@ -87,3 +87,11 @@ def parse_iso_utc(value: str | None) -> datetime | None:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=UTC)
     return dt
+
+
+def iso_date(value: object) -> str | None:
+    """*value* as a plain ``YYYY-MM-DD`` date, or None when it is not a date given as text."""
+    try:
+        return date.fromisoformat(value).isoformat() if isinstance(value, str) else None
+    except ValueError:
+        return None
