@@ -70,7 +70,7 @@
     'session.revoke_one': 'signed out a device', 'session.revoke_all': 'ended all sessions',
     'settings.write': 'changed settings', 'scan.triggered': 'started a scan',
     'scan.cleared': 'cleared the leaving list', 'library.sync': 'synced the library',
-    'newsletter.sent': 'sent the newsletter', 'subscriber.added': 'added a subscriber',
+    'newsletter.sent': 'sent the weekly email', 'subscriber.added': 'added a subscriber',
     'subscriber.removed': 'removed a subscriber', 'plex.linked': 'linked Plex',
     'plex.unlinked': 'unlinked Plex', 'plex.link_started': 'began to link Plex',
     'plex.link_failed': 'could not link Plex', 'session.destroy': 'ended a session',
@@ -553,7 +553,7 @@
       if (!lastRow) return;
       var at = momentOf(lastRow);
       more.appendChild(el('p', 'hx-end', filtered() || !at ? 'That is every match.' : dayName(at)[0] === 'Today' ? 'That is everything.' : 'That is everything, back to ' +
-        at.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) + '.'));
+        at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) + '.'));
     }
 
     function countText() {
@@ -631,7 +631,7 @@
         said.textContent = 'Nothing matches';
       } else if (none) {
         list.appendChild(box(icon('i-clock-rotate-left'), 'No history yet', data.admin
-          ? 'What people play, download and keep, and what Mediaman does by itself, will show here.'
+          ? 'What people play, download and keep, and what mediaman does by itself, will show here.'
           : 'What you play, download and keep will show here.'));
       } else {
         said.textContent = '';
@@ -667,7 +667,7 @@
       list.classList.remove('is-old');
       list.removeAttribute('aria-busy');
       sum.classList.add('is-waiting');
-      var node = box(icon('i-triangle-exclamation'), 'History did not load', 'Mediaman could not be reached. Nothing is lost.', 'Try again', 'data-hist-retry');
+      var node = box(icon('i-triangle-exclamation'), 'History did not load', 'Couldn’t reach mediaman. Nothing is lost.', 'Try again', 'data-hist-retry');
       node.setAttribute('role', 'alert');
       list.appendChild(node);
     }
@@ -1331,7 +1331,7 @@
         if (window.UIFeedback) window.UIFeedback.toast('Details copied.', { variant: 'success' });
       }, function () {
         btn.focus();
-        if (window.UIFeedback) window.UIFeedback.error('Could not copy. Select the text and copy it by hand.');
+        if (window.UIFeedback) window.UIFeedback.error('Couldn’t copy. Select the text and copy it by hand.');
       });
     }
 

@@ -25,7 +25,7 @@ def _run(scenario: str) -> dict:
 
 def test_a_used_up_day_says_when_the_lookups_come_back() -> None:
     out = _run("soon")
-    assert out["line"] == "Today's lookups are used up"
+    assert out["line"] == "Today’s lookups are used up"
     assert re.fullmatch(r"Back at (2:30\s?PM|14:30)\.", out["why"]), out["why"]
     assert out["retry"] is True
 
@@ -41,5 +41,5 @@ def test_a_used_up_day_without_a_time_does_not_invent_one() -> None:
 
 def test_any_other_refusal_keeps_its_words() -> None:
     out = _run("other")
-    assert out["line"] == "Couldn't load details"
+    assert out["line"] == "Couldn’t load details"
     assert out["why"] == "Too many lookups for now. Try again in a while."

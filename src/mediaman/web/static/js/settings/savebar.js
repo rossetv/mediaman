@@ -758,7 +758,7 @@
     function askStored(hadFocus, not, then) {
       MM.api.get('/api/settings').then(then, function () {
         saving = false;
-        setSaveError('Could not check what the last save stored, so nothing was ' + not + '.');
+        setSaveError('Couldn’t check what the last save stored, so nothing was ' + not + '.');
         reenable(hadFocus);
       });
     }

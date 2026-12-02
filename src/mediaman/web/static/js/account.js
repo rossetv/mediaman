@@ -14,7 +14,7 @@
     function tell() { document.dispatchEvent(new Event('mm:reauth')); }
     var run = MM.reauth.run(action, {
       title: 'Confirm it’s you',
-      descText: 'Enter your Mediaman password to ' + what + '.',
+      descText: 'Enter your mediaman password to ' + what + '.',
       confirmLabel: 'Continue',
     });
     run.then(tell, tell);
@@ -264,7 +264,7 @@
         say('');
         follow();
         if (err && err.error === 'reauth_cancelled') return;
-        refuse(MM.api.messageOf(err, 'Could not save. Try again.'), MM.dom.stillAt(submit, form));
+        refuse(MM.api.messageOf(err, 'Couldn’t save. Try again.'), MM.dom.stillAt(submit, form));
       });
     });
 
@@ -398,7 +398,7 @@
         shown = {};
         loaded = false;
         list.textContent = '';
-        list.appendChild(el('li', 'dev dev--note', 'Could not load your sign-ins. Reload the page to try again.'));
+        list.appendChild(el('li', 'dev dev--note', 'Couldn’t load your sign-ins. Reload the page to try again.'));
         // They can still be ended without being listed.
         revoke.disabled = false;
         why.hidden = true;
@@ -423,7 +423,7 @@
       }, function (err) {
         setBusy(button, '');
         if (err && err.error === 'reauth_cancelled') return;
-        UIFeedback.error(MM.api.messageOf(err, 'Could not sign that device out. Try again.'));
+        UIFeedback.error(MM.api.messageOf(err, 'Couldn’t sign that device out. Try again.'));
       });
     }
 
@@ -447,7 +447,7 @@
       }, function (err) {
         setBusy(revoke, '');
         if (err && err.error === 'reauth_cancelled') { say(''); return; }
-        answer(result, revoke.parentNode, MM.api.messageOf(err, 'Could not sign the others out. Try again.'), 'err');
+        answer(result, revoke.parentNode, MM.api.messageOf(err, 'Couldn’t sign the others out. Try again.'), 'err');
       });
     });
 
@@ -481,7 +481,7 @@
 
   function dayOf(iso) {
     var at = new Date(iso);
-    var day = { day: 'numeric', month: 'long' };
+    var day = { day: 'numeric', month: 'short' };
     if (at.getFullYear() !== new Date(Date.now()).getFullYear()) day.year = 'numeric';
     return at.toLocaleDateString('en-GB', day);
   }
@@ -591,7 +591,7 @@
         }, function (err) {
           setBusy(save, '');
           if (err && err.status === 404) { drop(tv); UIFeedback.error(tv.name + ' is no longer paired.'); return; }
-          UIFeedback.error(MM.api.messageOf(err, 'Could not rename it. Try again.'));
+          UIFeedback.error(MM.api.messageOf(err, 'Couldn’t rename it. Try again.'));
         });
       });
       input.focus({ preventScroll: true });
@@ -647,7 +647,7 @@
         }).then(function () { return true; }, function (err) {
           if (err && err.status === 404) return true;
           setBusy(button, '');
-          UIFeedback.error(MM.api.messageOf(err, leaves(tv) ? 'Could not leave it. Try again.' : 'Could not unpair it. Try again.'));
+          UIFeedback.error(MM.api.messageOf(err, leaves(tv) ? 'Couldn’t leave it. Try again.' : 'Couldn’t unpair it. Try again.'));
           return false;
         }).then(function (ok) {
           if (!ok) return;
@@ -751,7 +751,7 @@
           take(Boolean(data.enabled));
         }, function () {}).then(function () {
           if (on === wanted) saved();
-          else UIFeedback.error(MM.api.messageOf(err, 'Could not save. Try again.'));
+          else UIFeedback.error(MM.api.messageOf(err, 'Couldn’t save. Try again.'));
         });
       }).then(function () { toggle.removeAttribute('aria-disabled'); });
     });
@@ -773,7 +773,7 @@
           if (ask && ask.load) ask.load();
         }, function (err) {
           drawAuto(was);
-          UIFeedback.error(MM.api.messageOf(err, 'Could not save. Try again.'));
+          UIFeedback.error(MM.api.messageOf(err, 'Couldn’t save. Try again.'));
         }).then(function () { auto.removeAttribute('aria-disabled'); });
       });
     }
@@ -790,7 +790,7 @@
           if (ask && ask.load) ask.load();
         }, function (err) {
           drawTonight(was);
-          UIFeedback.error(MM.api.messageOf(err, 'Could not save. Try again.'));
+          UIFeedback.error(MM.api.messageOf(err, 'Couldn’t save. Try again.'));
         }).then(function () { tonight.removeAttribute('aria-disabled'); });
       });
     }
@@ -810,7 +810,7 @@
           try { window.sessionStorage.removeItem('mm.watch.ask'); } catch (e) { /* storage blocked */ }
           done('Recent searches cleared.');
         }, function (err) {
-          UIFeedback.error(MM.api.messageOf(err, 'Could not clear them. Try again.'));
+          UIFeedback.error(MM.api.messageOf(err, 'Couldn’t clear them. Try again.'));
         }).then(function () { setBusy(clear, ''); });
       });
     });
@@ -831,9 +831,9 @@
       // Already logging out: asking again would only stand a second confirm over the page leaving.
       if (document.documentElement.classList.contains('is-leaving')) return;
       UIFeedback.confirm({
-        title: 'Log out?',
+        title: 'Sign out?',
         body: 'You will need your password to come back.',
-        confirmLabel: 'Log out',
+        confirmLabel: 'Sign out',
         confirmVariant: 'danger',
         leave: true,
       }).then(function (yes) { if (yes) window.MM.logOut(form, form.closest('.you__panel')); });
