@@ -750,7 +750,9 @@ html.has-sheet { overflow: hidden; scrollbar-gutter: stable; }
 /* On a phone, upright or on its side, the pill is its sparkle alone: the words typed keep the room.
    Its name is read out from its aria-label. */
 @media (max-width: 699.98px), (max-height: 500px) and (pointer: coarse) {
-  .watch-search:is(.is-ai, .is-ai-plain) .watch-search__ai { justify-content: center; width: 30px; height: 30px; max-width: 30px; padding: 0; border-radius: 50%; }
+  .watch-search:is(.is-ai, .is-ai-plain) .watch-search__ai { justify-content: center; width: 30px; height: 30px; max-width: 30px; padding: 0; border-radius: 50%; position: relative; overflow: visible; }
+  /* The round look stays 30px; the finger gets 44, ending where the clear button begins. */
+  .watch-search:is(.is-ai, .is-ai-plain) .watch-search__ai::after { content: ""; position: absolute; inset: -7px -6px -7px -8px; }
   .watch-search .watch-search__ai > span,
   .watch-search .watch-search__ai > kbd { display: none; }
 }
