@@ -163,7 +163,9 @@ def test_a_toast_held_hidden_waits_and_gets_its_full_time_once_shown() -> None:
     }
 
 
-def test_the_toasts_that_stay_slide_to_their_new_place_and_a_leaving_one_fades_where_it_stood() -> None:
+def test_the_toasts_that_stay_slide_to_their_new_place_and_a_leaving_one_fades_where_it_stood() -> (
+    None
+):
     out = _run("slides")
     # the older one is carried from where it was (30px up) over 180ms on the page's ease
     assert out["entry"] == [["a", ["0 30px", "0 0"], 180, "ease-x"]]
@@ -177,7 +179,9 @@ def test_under_reduced_motion_the_stack_changes_without_a_slide() -> None:
     assert _run("slidesReduced") == {"moved": 0, "pinned": "absolute"}
 
 
-def test_a_toast_pushed_out_by_the_height_budget_leaves_the_flow_and_nothing_is_hidden_to_measure() -> None:
+def test_a_toast_pushed_out_by_the_height_budget_leaves_the_flow_and_nothing_is_hidden_to_measure() -> (
+    None
+):
     out = _run("pushedOut")
     assert out["live"] == ["b", "c"]
     assert out["leavingPinned"] == "absolute"
