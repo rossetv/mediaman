@@ -162,3 +162,60 @@ def test_an_ask_of_a_sonarr_slow_at_each_step_ends_within_its_one_time(
     _resp, took = _timed(client, "POST", "/api/search/download", body)
     # Each step with a time of its own took 2.2 s here.
     assert took < _ASK_S + 0.6
+
+
+class _HangsOnAdd(BaseHTTPRequestHandler):
+    """Answers reads at once until an add is posted; from then on answers nothing."""
+
+    added = threading.Event()
+
+    def do_GET(self) -> None:
+        if self.added.is_set():
+            time.sleep(60)
+            return
+        if "lookup" in self.path:
+            body: object = [{"tvdbId": 99, "title": "BB", "seasons": []}]
+        elif "rootfolder" in self.path:
+            body = [{"id": 1, "path": "/media"}]
+        elif "qualityprofile" in self.path:
+            body = [{"id": 1, "name": "Any"}]
+        else:
+            body = []
+        data = json.dumps(body).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self) -> None:
+        self.added.set()
+        time.sleep(60)
+
+    def log_message(self, *_args) -> None:
+        pass
+
+
+@pytest.mark.parametrize(("kind", "service"), [("movie", "radarr"), ("tv", "sonarr")])
+def test_an_ask_whose_add_gets_no_answer_ends_near_its_time(
+    client, conn, monkeypatch, kind, service
+):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _HangsOnAdd)
+    server.daemon_threads = True
+    _HangsOnAdd.added = threading.Event()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    conn.execute(
+        "UPDATE settings SET value = ? WHERE key = ?",
+        (f"http://127.0.0.1:{server.server_port}", f"{service}_url"),
+    )
+    conn.commit()
+    monkeypatch.setattr("mediaman.web.routes.search.download.ASK_SECONDS", _ASK_S)
+    body = {"media_type": kind, "tmdb_id": 550, "title": "BB"}
+    try:
+        resp, took = _timed(client, "POST", "/api/search/download", body)
+    finally:
+        server.shutdown()
+        server.server_close()
+    # Reading back whether the add landed takes at most 4 s more.
+    assert took < _ASK_S + 4.0 + 1.0
+    assert resp.status_code == 502
