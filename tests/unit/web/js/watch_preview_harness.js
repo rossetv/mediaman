@@ -1579,6 +1579,32 @@ const scenarios = {
     const left = [season(1, true), season(2, false), season(3, false)];
     return [await of(left, false), await of(left, true), await of([season(1, true)], false)];
   },
+  /* A pill shows a check once the title is there, a clock while it is on its way. */
+  async pillIcons() {
+    const out = {};
+    for (const state of ['in_library', 'queued']) {
+      const h = load({ api: { 'tmdb-movie-9': { ...OUTSIDE, download: { ...OUTSIDE.download, state } } } });
+      await h.rest('outside', 1000);
+      out[state] = h.pv().querySelector('.pv__state use').getAttribute('href');
+    }
+    const h = load({ api: { 'tmdb-movie-9': { ...OUTSIDE, sonarr_tracked: true } } });
+    await h.rest('outside', 1000);
+    out.tracked = h.pv().querySelector('.pv__state use').getAttribute('href');
+    return out;
+  },
+  /* The card is lifted when it closes: it folds to the card's box as it settles, not the lifted one. */
+  async foldsToSettledCard() {
+    const h = load();
+    const poster = h.link('film').querySelector('.watch-card__poster');
+    poster.getBoundingClientRect = () => ({ left: 100, top: 300, width: 154.5, height: 231.75, right: 254.5, bottom: 531.75 });
+    Object.defineProperty(poster, 'offsetWidth', { value: 150 });
+    Object.defineProperty(poster, 'offsetHeight', { value: 225 });
+    await h.rest('film');
+    const open = h.doc.querySelector('.pv');
+    const opening = open.style['--pv-from'];
+    h.fire(h.doc.documentElement, 'pointerleave', {});
+    return { opening, closing: open.style['--pv-from'] };
+  },
   /* Many titles rested on: the first is asked about again, the latest is still held. */
   async many() {
     const api = {};

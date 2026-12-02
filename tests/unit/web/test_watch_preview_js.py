@@ -595,6 +595,21 @@ def test_a_show_partly_there_offers_what_its_title_page_does() -> None:
     assert _run("partlyHeld") == ["Pick seasons", "Already added", "Ready to watch"]
 
 
+def test_a_title_already_there_shows_a_check_and_one_on_its_way_a_clock() -> None:
+    assert _run("pillIcons") == {
+        "in_library": "#i-circle-check",
+        "queued": "#i-clock",
+        "tracked": "#i-circle-check",
+    }
+
+
+def test_closing_folds_to_the_card_as_it_settles_not_as_it_is_lifted() -> None:
+    out = _run("foldsToSettledCard")
+    # Opening starts on the lifted 154.5px box; closing ends on the settled 150px one.
+    assert out["opening"] == "translate(-2140.25px,300px) scale(11.5875)"
+    assert out["closing"] == "translate(-2072.75px,303.375px) scale(11.25)"
+
+
 def test_what_is_held_of_the_titles_rested_on_is_bounded() -> None:
     assert _run("many") == {"asked": 120, "latest": 0, "first": 1}
 

@@ -40,6 +40,7 @@
   var LATER_MS = 5000;    // till what another request is said to ask for is looked for again
   var CHECK_MS = 600;     // how long a check that was asked for shows at least
   var COPIED_MS = 2000;
+  var KEPT_MOST = 50; // titles left that Back brings back as they were left
   /* How long a title waits for its picture, which settles the hero's height, for why it is a pick and for whether it can be rated. */
   var PICTURE_WAIT_MS = 400;
   var SEASON_WAIT_MS = 1500;
@@ -57,6 +58,11 @@
   var TRAILER_LOAD_MS = 12000;
   var LISTEN_MS = 250;
   var EXIT_FALLBACK = 80; // past an animation's own length, for one that never ends
+  /* A title grows out of the card that opened it, and shrinks back into it, as the remote's cards do from their pills. */
+  var GROW_MS = 400;
+  var SHRINK_MS = 360;
+  var SHADE_PX = 48; // past the sheet's edges, so its shadow is not cut as it lands
+  var SOLID_MS = 60;  // the growing sheet's glass is whole by then, over the page's words, and its own come after
 
   var sheet = root.querySelector('.ttl__sheet');
   var bar = root.querySelector('.ttl__bar');
@@ -91,19 +97,22 @@
   var aheadRefusedAt = -Infinity;
   var telling = false; // this page is saying what it knows of a title
   var isOpen = false;
-  var kept = {};       // the titles left, by ref, as they were left
+  var kept = {};       // the titles left, by ref, as they were left: the latest KEPT_MOST, oldest first
   var closedAt = 0;
   var leaving = null;  // the close still animating, finished early by a new open
   var pictures = '';   // the addresses the hero shows or is trying
   var trying = false;  // the hero's picture is not known yet
   var onSettled = null;
   var trailerLeftAt = 0;
+  var cameBack = null; // the title Back or Forward has just brought back, while the address settles
   var trailerStuck = null;
   var heroEase = null; // the hero's height, easing as the trailer comes or goes
+  var ghost = null;    // a copy of the title just left, under the one taking its place as that fades in
+  var fadeIn = null;   // the sheet's own fade in over that copy
+  var morph = null;    // the sheet growing out of its card or shrinking into it: its animations
   var seq = 0;
   var pollTimer = null;
   var seasonTimer = null;
-  var shareTimer = null;
   /* What this page knows of a title's download, by ref: it outlives the
      overlay, so a title reopened mid-download still shows its state. */
   var known = {};
@@ -246,6 +255,172 @@
       Math.round(r.top + r.height / 2 - s.top) + 'px';
   }
 
+  function canMorph() {
+    return !!sheet.animate && !core.reduceMotion() && !!window.CSS && CSS.supports('clip-path', 'rect(0px 1px 1px 0px round 1px)');
+  }
+
+  /* The box of the poster of the card *origin*, while it is on the screen; else null. A row of words (a search
+     suggestion) has none to grow out of. */
+  function cardBox(origin) {
+    if (!origin || !origin.hasAttribute || !origin.hasAttribute('data-title-ref') || !document.body.contains(origin) || origin.closest('.is-leaving')) return null;
+    var from = origin.querySelector('.watch-card__poster');
+    if (!from) return null;
+    var r = from.getBoundingClientRect();
+    var x = r.left + r.width / 2;
+    var y = r.top + r.height / 2;
+    if (!(r.width > 0 && r.height > 0) || x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight) return null;
+    return { left: r.left, top: r.top, width: r.width, height: r.height, round: parseFloat(getComputedStyle(from).borderTopLeftRadius) || 0 };
+  }
+
+  /* The sheet drawn in the card's box *c*: the top left of what of it is in sight, where its title is, cut to the
+     card's shape and scaled to it. */
+  function inCard(c) {
+    var s = sheet.getBoundingClientRect();
+    var top = Math.max(0, -s.top);
+    var k = Math.max(c.width / s.width, c.height / (Math.min(s.bottom, window.innerHeight) - Math.max(s.top, 0)));
+    return {
+      transformOrigin: '0 0',
+      transform: 'translate(' + (c.left - s.left) + 'px, ' + (c.top - s.top - k * top) + 'px) scale(' + k + ')',
+      clipPath: 'rect(' + top + 'px ' + c.width / k + 'px ' + (top + c.height / k) + 'px 0px round ' + c.round / k + 'px)'
+    };
+  }
+
+  /* What of the sheet is on the screen, *out* px past those of its edges that are, and *past* px past the
+     screen's top and foot: the screen's, not the sheet's, which grows as its content comes. */
+  function inSight(out, past) {
+    var s = sheet.getBoundingClientRect();
+    var round = parseFloat(getComputedStyle(sheet).borderTopLeftRadius) || 0;
+    var top = Math.max(-out, -s.top - past);
+    var bottom = window.innerHeight - s.top + past;
+    return 'rect(' + top + 'px ' + (s.width + out) + 'px ' + bottom + 'px ' + -out + 'px round ' + (round + out) + 'px)';
+  }
+
+  /* What carries the sheet's words: they show only over its whole glass, never over the page's. */
+  function wordParts() { return [bar, head, body]; }
+
+  function grow(box) {
+    root.classList.add('is-growing');
+    var from = inCard(box);
+    // Cut a fifth of the screen past its top and foot, so that cut stays out of sight while it still moves.
+    var past = window.innerHeight / 5;
+    var glass = sheet.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SOLID_MS });
+    var words = { duration: core.tokenMs('--dur-fast', 150), delay: SOLID_MS, easing: core.token('--ease-out', 'ease-out'), fill: 'backwards' };
+    morph = [
+      // Its edges reach the sheet's a little before it settles, then let its shadow out.
+      sheet.animate([from, { clipPath: inSight(0, past), offset: 0.85 }, { transformOrigin: '0 0', transform: 'none', clipPath: inSight(SHADE_PX, past) }],
+        { duration: GROW_MS, easing: core.token('--ease-spring', '') || core.token('--ease-out', 'ease-out') }),
+      glass
+    ].concat(wordParts().map(function (n) { return n.animate([{ opacity: 0 }, { opacity: 1 }], words); }));
+    var mine = morph;
+    // Whole, it takes presses where it is drawn, over the cards under it.
+    glass.onfinish = function () { if (morph === mine) root.classList.add('is-solid'); };
+    afterMorph(GROW_MS, function () {});
+  }
+
+  /* Shrink into the card's box *box*, from where a grow still under way has got to; then *done*. Its words go
+     first, its glass last, as the card shows through. */
+  function shrink(box, done) {
+    var now = morph && getComputedStyle(sheet);
+    var from = now ? { transformOrigin: '0 0', transform: now.transform, clipPath: now.clipPath } : null;
+    var seen = now ? Number(now.opacity) : 1;
+    var said = wordParts().map(function (n) { return morph ? Number(getComputedStyle(n).opacity) : 1; });
+    stopMorph();
+    root.classList.add('is-shrinking');
+    // Cut at the screen's edges: only what is on it goes into the card.
+    var frames = from ? [from, inCard(box)]
+      : [{ transformOrigin: '0 0', transform: 'none', clipPath: inSight(SHADE_PX, 0) }, { clipPath: inSight(0, 0), offset: 0.15 }, inCard(box)];
+    morph = [
+      sheet.animate(frames, { duration: SHRINK_MS, easing: core.token('--ease-push', 'ease-out'), fill: 'forwards' }),
+      // Bare glass over the card the moment its words are gone would read as a blank card: it fades as they go.
+      sheet.animate([{ opacity: seen }, { opacity: seen, offset: 0.25 }, { opacity: 0 }], { duration: SHRINK_MS, fill: 'forwards' })
+    ].concat(wordParts().map(function (n, i) {
+      return n.animate([{ opacity: said[i] }, { opacity: 0 }], { duration: SHRINK_MS * 0.25, easing: core.token('--ease-out', 'ease-out'), fill: 'forwards' });
+    }));
+    return afterMorph(SHRINK_MS, done);
+  }
+
+  /* Run *fn* once the motion begun ends, or is ended early by the function returned. */
+  function afterMorph(ms, fn) {
+    var mine = morph;
+    var done = false;
+    function go() {
+      if (done) return;
+      done = true;
+      if (morph === mine) stopMorph();
+      fn();
+    }
+    mine[0].onfinish = go;
+    setTimeout(go, ms + EXIT_FALLBACK);
+    return go;
+  }
+
+  function stopMorph() {
+    if (morph) morph.forEach(function (a) { a.cancel(); });
+    morph = null;
+    root.classList.remove('is-growing', 'is-shrinking', 'is-solid');
+  }
+
+  /* One title takes another's place in the open sheet: the new one fades in over a still copy of
+     the old, which goes once it is covered, so the page neither cuts nor shows the dim between. */
+  function crossFade() {
+    dropGhost();
+    stopMorph();
+    if (!sheet.animate) return;
+    var g = ghostOf();
+    var ms = core.tokenMs(core.reduceMotion() ? '--dur-fast' : '--dur', 200);
+    fadeIn = sheet.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms, easing: core.token('--ease-out', 'ease-out') });
+    // It holds while the new one comes, so what is behind both never shows through.
+    g.animate([{ opacity: 1 }, { opacity: 1, offset: 0.6 }, { opacity: 0 }], { duration: ms }).onfinish = function () {
+      if (ghost === g) dropGhost();
+    };
+  }
+
+  /* A still copy of the open title, under it, as *ghost*. */
+  function ghostOf() {
+    var g = ghost = el('div', root.className);
+    g.classList.remove('is-entering', 'is-leaving', 'is-aside', 'is-trailer', 'ttl--admin', 'is-growing', 'is-shrinking', 'is-solid');
+    g.classList.add('ttl--ghost');
+    g.setAttribute('aria-hidden', 'true');
+    g.inert = true;
+    var copy = sheet.cloneNode(true);
+    toArray(copy.querySelectorAll('iframe, video')).forEach(function (n) { n.remove(); });
+    toArray(copy.querySelectorAll('[id]')).forEach(function (n) { n.removeAttribute('id'); });
+    g.appendChild(copy);
+    var at = root.scrollTop;
+    root.before(g);
+    g.scrollTop = at;
+    return g;
+  }
+
+  /* A title still growing gives way to one growing out of another card: a still copy of it, as far as it has
+     got, fades out under the new one, so the page under both never shows bare. */
+  function giveWay() {
+    dropGhost();
+    var now = getComputedStyle(sheet);
+    var said = wordParts().map(function (n) { return getComputedStyle(n).opacity; });
+    var g = ghostOf();
+    var copy = g.firstChild;
+    copy.style.transformOrigin = '0 0';
+    copy.style.transform = now.transform;
+    copy.style.clipPath = now.clipPath;
+    copy.style.opacity = now.opacity;
+    copy.style.animation = 'none';
+    ['.ttl__bar', '.ttl__head', '.ttl__body'].forEach(function (sel, i) {
+      var n = copy.querySelector(sel);
+      if (n) n.style.opacity = said[i];
+    });
+    g.animate([{ opacity: 1 }, { opacity: 0 }], { duration: core.tokenMs('--dur-fast', 150), easing: core.token('--ease-out', 'ease-out'), fill: 'forwards' }).onfinish = function () {
+      if (ghost === g) dropGhost();
+    };
+  }
+
+  function dropGhost() {
+    if (ghost) ghost.remove();
+    if (fadeIn) fadeIn.cancel();
+    ghost = null;
+    fadeIn = null;
+  }
+
   /* ── Opening and closing ── */
 
   function lockPage(on) {
@@ -275,12 +450,13 @@
     lockPage(true);
   }
 
-  function show(origin) {
+  function show(origin, box) {
     unveil();
     MM.inertPage.hold(root, cardHolders);
     isOpen = true;
     growFrom(origin);
     root.classList.add('is-entering');
+    if (box) grow(box);
     var ms = Math.max(core.tokenMs('--dur-slow', 250), core.tokenMs('--dur', 200));
     afterAnimation(sheet, ms, function () { root.classList.remove('is-entering'); });
   }
@@ -288,7 +464,8 @@
   /* Open the title *ref*. opts: origin (the card), title (what the card
      already knows), pick (the AI pick it was listed as, when *ref* is the
      library's), why (what an AI that picked it in a search said of it), push (add a history entry),
-     atEpisodes (show its episodes), season (the number of the season it opens on, if not the show's own choice). */
+     atEpisodes (show its episodes), season (the number of the season it opens on, if not the show's own choice),
+     grow (false: whoever opens it moves it in itself). */
   function open(ref, opts) {
     opts = opts || {};
     if (!REF_RE.test(ref)) return;
@@ -297,8 +474,18 @@
     if (leaving) leaving();
     letGo();
     var wasOpen = isOpen;
+    // A card pressed beside a title still growing grows its own in its place.
+    var box = (!wasOpen || morph) && opts.grow !== false && canMorph() ? cardBox(opts.origin) : null;
     closeDialogs();
-    if (wasOpen) keepPlace();
+    if (wasOpen && box) {
+      giveWay();
+      stopMorph();
+    }
+    if (wasOpen) {
+      if (!box) crossFade();
+      keepPlace();
+      if (cur.ctrl) cur.ctrl.abort();
+    }
     stopPolling();
     dropRatings();
     cur = titleOf(ref, opts, wasOpen && cur ? cur.origin : null);
@@ -308,7 +495,9 @@
     }
     closeTrailer(false);
     renderLoading();
-    if (!wasOpen) show(cur.origin);
+    if (box) standIn(cur.origin);
+    if (!wasOpen) show(cur.origin, box);
+    else if (box) grow(box);
     // The overlay is the scroller and keeps its offset across closes.
     root.scrollTop = 0;
     titleEl.focus({ preventScroll: true });
@@ -319,6 +508,7 @@
     return {
       ref: ref,
       origin: opts.origin || origin,
+      card: opts.origin || null, // its own, that it shrinks back into: not the one of the title it was opened from
       // Not out yet, so Radarr or Sonarr only waits for it: true, false, null while asked, undefined till then.
       soon: undefined,
       title: opts.title || '',
@@ -355,6 +545,7 @@
       shareUrl: null,
       shareMsg: null,
       shareState: null,  // null, 'busy' or 'copied'
+      shareTimer: null,  // till 'copied' goes back to null
       justAdded: false,
       addedNow: false,
       movedAt: 0,
@@ -489,13 +680,17 @@
     cur.at = root.scrollTop;
     cur.focus = focusKey();
     cur.ring = !!document.activeElement && document.activeElement.matches(':focus-visible');
+    delete kept[cur.ref];
     kept[cur.ref] = cur;
+    var refs = Object.keys(kept);
+    if (refs.length > KEPT_MOST) delete kept[refs[0]];
   }
 
   /* A card off the page takes no focus, and would keep all it stood among. */
   function letGo() {
     Object.keys(kept).map(function (ref) { return kept[ref]; }).concat(cur || []).forEach(function (c) {
       if (c.origin && !document.body.contains(c.origin)) c.origin = null;
+      if (c.card && !document.body.contains(c.card)) c.card = null;
     });
   }
 
@@ -506,13 +701,17 @@
     isOpen = true;
     if (leaving) leaving(); // it turns round from where it is
     closeDialogs();
-    if (wasOpen) keepPlace();
+    if (wasOpen) {
+      crossFade();
+      keepPlace();
+    }
     if (cur && cur.ctrl) cur.ctrl.abort();
     stopPolling();
     dropRatings();
     cur = c;
     c.ctrl = null;
     c.seasonLoading = null;
+    c.langs = null; // what it has may have changed while it was left: read once more
     closeTrailer(false);
     root.hidden = false;
     root.classList.remove('is-entering', 'is-leaving', 'is-trailer', 'ttl--admin');
@@ -537,6 +736,9 @@
     else titleEl.focus({ preventScroll: true });
     refresh(true);
     if (pollable()) schedulePoll(0);
+    if (c.data && c.data.download && c.data.download.answered === false && !c.arrQuiet) askLate(c);
+    cameBack = c;
+    Promise.resolve().then(function () { cameBack = null; });
   }
 
   /* What shrinks or grows does it about the middle of what is in sight. */
@@ -574,6 +776,7 @@
      Back will bring back. */
   function close(aside) {
     if (!isOpen) return;
+    dropGhost();
     closeDialogs();
     dropPicture();
     keepPlace();
@@ -595,24 +798,30 @@
       lockPage(false);
     }
     root.classList.add(aside ? 'is-aside' : 'is-leaving');
-    var flicked = parseFloat(sheet.style.getPropertyValue('--pull-ms'));
-    leaving = afterAnimation(sheet, aside ? core.tokenMs('--dur-slow', 250) : flicked || core.tokenMs('--dur', 200), function () {
-      leaving = null;
-      if (isOpen) return;
-      // Set here, where it costs nothing, not where a page is drawn.
-      root.scrollTop = 0;
-      shut();
-    });
     var to = aside ? null : origin && document.body.contains(origin) && !origin.closest('.is-leaving') ? origin
       : cur && (cur.fallback || cardOf(cur.ref) || cardOf(cur.openedAs));
     // A card of the search sheet, shut now, takes no focus: the spare does, as for the sheet's own picks.
     var inSheet = to && to.closest && to.closest('.watch-sheet');
     if (inSheet && !inSheet.classList.contains('is-on')) to = core.spareFocus();
+    var flicked = parseFloat(sheet.style.getPropertyValue('--pull-ms'));
+    // Back into the card it came from, where that is in sight; one pulled down goes on down.
+    var box = !aside && !flicked && to && to === cur.card && canMorph() ? cardBox(to) : null;
+    if (!box) stopMorph();
+    var after = function () {
+      leaving = null;
+      if (isOpen) return;
+      // Set here, where it costs nothing, not where a page is drawn.
+      root.scrollTop = 0;
+      shut();
+    };
+    leaving = box ? shrink(box, after)
+      : afterAnimation(sheet, aside ? core.tokenMs('--dur-slow', 250) : flicked || core.tokenMs('--dur', 200), after);
     if (to && document.body.contains(to)) to.focus({ preventScroll: true });
     else if (root.contains(document.activeElement)) document.activeElement.blur();
   }
 
   function shut() {
+    stopMorph();
     root.hidden = true;
     unpull();
     root.classList.remove('is-leaving', 'is-aside', 'ttl--admin');
@@ -934,6 +1143,10 @@
   /* A title drawn in full asks for nothing until it is open. */
   function settleDrawn() {
     askRatings(cur);
+    if (cur.readLangs) {
+      cur.readLangs();
+      cur.readLangs = null;
+    }
     var slot = body.querySelector('[data-ttl-part="films"]');
     if (slot) {
       var had = body.children.length;
@@ -1046,8 +1259,9 @@
     var c = cur;
     if (!c || !isOpen || !c.data) return;
     var asks = c.asks;
+    var marks = c.marksAsked;
     get(apiUrl(c.ref)).then(function (data) {
-      if (c !== cur || !isOpen) return;
+      if (c !== cur || !isOpen || marks !== c.marksAsked) return; // a mark's own answer is newer
       if (asks !== c.asks) { refresh(quiet); return; } // seasons were asked for meanwhile
       if (data.library_ref && data.library_ref !== c.ref && REF_RE.test(data.library_ref)) {
         c.justAdded = true;
@@ -1326,6 +1540,7 @@
     var chooser = window.MM.tracks.create({ wraps: [], host: root, pick: pick });
     var c = cur;
     function show(data) {
+      c.langs = { key: key, data: data };
       var state = Object.assign({ key: key, title: title, series: ofShow, wholeSeason: ofShow }, data);
       chooser.set(state);
       var has = window.MM.languages.summary(data);
@@ -1381,12 +1596,19 @@
       e.stopPropagation();
       chooser.openLanguages(add, e.detail === 0);
     });
+    // Read once while the title is open (Plex is asked for each), and not while it is only drawn.
+    c.readLangs = null;
+    if (c.langs && c.langs.key === key) {
+      show(c.langs.data);
+      return line;
+    }
     // Drawn again, it says what it said until it is read anew, so nothing under it moves.
     if (c.langsSaid) {
       words.textContent = c.langsSaid.words;
       shown(c.langsSaid.failed);
     }
-    read();
+    if (drawn) c.readLangs = read;
+    else read();
     return line;
   }
 
@@ -1412,13 +1634,16 @@
 
   /* ── The hero's picture ── */
 
-  function clearPictures() {
+  /* *standing*: a card's poster standing in stays. */
+  function clearPictures(standing) {
     pictures = '';
     trying = false;
     onSettled = null;
     [art, fill, poster].forEach(function (img) {
-      hide(img, true);
+      // One standing in that loads late settles nothing: the title's own pictures are waited for.
       img.onload = img.onerror = null;
+      if (standing && img !== art) return;
+      hide(img, true);
       img.removeAttribute('src');
       img.removeAttribute('data-broken');
       img.classList.remove('is-loaded');
@@ -1462,14 +1687,27 @@
     onSettled = go;
   }
 
-  /* The first picture that loads and is wide, else the poster as a poster. */
+  /* The poster of the card *card*, loaded already, in the hero of the title growing out of it, till the title's
+     own pictures come. */
+  function standIn(card) {
+    var img = card.querySelector('.watch-card__poster img');
+    var src = img && img.complete && img.naturalWidth && !img.hasAttribute('data-broken') && (img.currentSrc || img.getAttribute('src'));
+    if (src) showPoster(src);
+  }
+
+  /* The first picture that loads and is wide, else the poster as a poster. A card's poster standing in
+     stays till one is on show. */
   function showPictures(d) {
     var wide = widePictures(d);
     var last = safePath(d.poster_url);
     var wanted = wide.concat(last || '').join(' ');
+    var standing = !pictures && !poster.hidden;
     if (wanted === pictures) {
       // None at all: nothing will come to take the skeleton's place.
-      if (!wanted) hide(heroSkel, true);
+      if (!wanted) {
+        if (standing) clearPictures();
+        hide(heroSkel, true);
+      }
       return;
     }
     // The one on show is still the first of them.
@@ -1477,10 +1715,10 @@
       pictures = wanted;
       return;
     }
-    clearPictures();
+    clearPictures(standing);
     pictures = wanted;
     trying = true;
-    hide(heroSkel, false);
+    hide(heroSkel, standing);
     tryNext();
 
     function tryNext() {
@@ -1490,7 +1728,7 @@
       art.onload = function () {
         // Loaded but marked: no wide picture (broken-poster.js).
         if (art.hasAttribute('data-broken')) { tryNext(); return; }
-        hide(heroSkel, true);
+        [heroSkel, fill, poster].forEach(function (n) { hide(n, true); });
         art.classList.add('is-loaded');
         pictureSettled();
       };
@@ -1504,7 +1742,12 @@
   function showPoster(src) {
     hide(art, true);
     hide(heroSkel, true);
-    if (!src) { pictureSettled(); return; }
+    if (!src) {
+      hide(fill, true);
+      hide(poster, true);
+      pictureSettled();
+      return;
+    }
     var left = 2;
     function done() { if (!--left) pictureSettled(); }
     [fill, poster].forEach(function (img) {
@@ -2117,9 +2360,17 @@
 
   /* ── Download ── */
 
+  /* The latest KEPT_MOST are known, the one asked of last the latest. */
   function stateOf(ref) {
-    if (!known[ref]) known[ref] = { state: null, pct: null, sizeDone: '', sizeTotal: '', eta: '', busy: false, error: null, sentAt: 0, tracked: false, title: null, kind: null, year: null };
-    return known[ref];
+    var k = known[ref] || { state: null, pct: null, sizeDone: '', sizeTotal: '', eta: '', busy: false, error: null, sentAt: 0, tracked: false, title: null, kind: null, year: null };
+    delete known[ref];
+    known[ref] = k;
+    var refs = Object.keys(known);
+    if (refs.length <= KEPT_MOST) return k;
+    // The oldest goes, but for one being sent, just sent or followed: it would offer its Download again.
+    var spare = refs.filter(function (r) { var o = known[r]; return r !== ref && !o.busy && !o.tracked && !inGrace(o); })[0];
+    if (spare) delete known[spare];
+    return k;
   }
 
   /* A whole percent, 100 only once all of it is in: 99.5 still says Downloading 99%. */
@@ -2302,18 +2553,16 @@
       // All of it is in and still in the queue: the import is all that is left.
       var importing = pct >= 100;
       var said = importing ? 'Importing' : 'Downloading ' + pct + '%';
-      actions.appendChild(statePill('dl-state--downloading', withSeasons(said, d), null, true));
-      var box = el('div', 'dl-progress');
-      var bar = el('progress', 'watch-bar watch-bar--banner');
+      // One block across the row: the pill fills as it comes in, its figures under it.
+      var box = actions.appendChild(el('div', 'dl-progress'));
+      var pill = box.appendChild(statePill('dl-state--downloading', withSeasons(said, d), null, true));
+      var bar = pill.insertBefore(el('progress', 'dl-state__fill'), pill.firstChild);
       bar.max = 100;
       bar.value = pct;
       bar.setAttribute('aria-label', 'Download progress');
-      box.appendChild(bar);
-      var line = el('div', 'dl-progress__line');
+      var line = box.appendChild(el('div', 'dl-progress__line'));
       line.appendChild(el('span', '', k.sizeDone && k.sizeTotal ? k.sizeDone + ' of ' + k.sizeTotal : ''));
       line.appendChild(el('span', '', importing ? '' : k.eta || ''));
-      box.appendChild(line);
-      under.appendChild(box);
       followNote(under, '');
       if (rec && d.download && d.download.notify === true) under.appendChild(emailHint(d));
       return;
@@ -3240,24 +3489,25 @@
   }
 
   /* The open title's first answer came before the Arr's: what it knows of the download comes
-     on one more, unless a Download pressed meanwhile has said more. */
-  function askLate(c, n) {
+     on one more, unless a Download pressed meanwhile has said more. Begun again when the title
+     comes back, as one left meanwhile asks no more. */
+  function askLate(c, n, run) {
     n = n || 0;
-    c.askedLate = true;
+    run = run || (c.askedLate = (c.askedLate || 0) + 1);
     var ref = c.ref;
     var k = stateOf(ref);
     var sent = k.sentAt;
     var unpressed = function () { return k.sentAt === sent; };
     var next = function (data) {
-      if (data && !(data.download && data.download.answered === false)) return;
-      if (n + 1 < ARR_LATE_ASKS) return askLate(c, n + 1);
+      if (run !== c.askedLate || (data && !(data.download && data.download.answered === false))) return;
+      if (n + 1 < ARR_LATE_ASKS) return askLate(c, n + 1, run);
       // Given up on: Download is offered, and pressing it says what fails.
       if (c !== cur || !isOpen || c.ref !== ref || !unpressed()) return;
       c.arrQuiet = true;
       redrawActions(ref);
     };
     setTimeout(function () {
-      if (c !== cur || !isOpen || c.ref !== ref || !unpressed()) return;
+      if (run !== c.askedLate || c !== cur || !isOpen || c.ref !== ref || !unpressed()) return;
       askAgain(c, unpressed).then(next, function () { next(); });
     }, ARR_LATE_MS * Math.pow(2, n));
   }
@@ -3266,8 +3516,9 @@
   function askAgain(c, still) {
     var ref = c.ref;
     var asks = c.asks;
+    var marks = c.marksAsked;
     return get(apiUrl(ref)).then(function (data) {
-      if (c !== cur || !isOpen || c.ref !== ref || asks !== c.asks || (still && !still())) return;
+      if (c !== cur || !isOpen || c.ref !== ref || asks !== c.asks || marks !== c.marksAsked || (still && !still())) return;
       var waited = !!c.data && !!c.data.download && c.data.download.answered === false && !!data.download && data.download.answered !== false;
       var moved = takeReply(ref, data);
       if (moved || waited) {
@@ -3548,7 +3799,7 @@
   function share() {
     var c = cur;
     if (!c || c.shareState === 'busy') return;
-    clearTimeout(shareTimer);
+    clearTimeout(c.shareTimer);
     var stale = c.shareMsg || c.shareUrl;
     c.shareMsg = null;
     c.shareUrl = null;
@@ -3561,7 +3812,7 @@
         ? navigator.clipboard.writeText(url) : Promise.reject(new Error('no clipboard'));
       return copy.then(function () {
         setShare(c, 'copied');
-        shareTimer = setTimeout(function () { setShare(c, null); }, COPIED_MS);
+        c.shareTimer = setTimeout(function () { setShare(c, null); }, COPIED_MS);
       }, function () {
         c.shareUrl = url;
         setShare(c, null);
@@ -4510,22 +4761,40 @@
     return caption ? caption.textContent.trim() : '';
   }
 
-  document.addEventListener('click', function (e) {
-    var t = e.target;
-    if (!t || !t.closest || e.defaultPrevented) return;
-    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    var card = t.closest('[data-title-ref]');
-    if (!card || root.contains(card)) return;
+  /* The card of the page that a press on *t* opens the title of, or null. */
+  function cardPressed(t) {
+    var card = t && t.closest && t.closest('[data-title-ref]');
+    if (!card || root.contains(card) || !REF_RE.test(card.getAttribute('data-title-ref'))) return null;
     // A control inside the card (Keep) does its own thing.
     var control = t.closest('button, input, select, textarea, [data-watch-keep]');
-    if (control && control !== card && card.contains(control)) return;
-    var ref = card.getAttribute('data-title-ref');
-    if (!REF_RE.test(ref)) return;
-    e.preventDefault();
+    return control && control !== card && card.contains(control) ? null : card;
+  }
+
+  function openCard(card) {
     var season = /[?&]season=([0-9]{1,4})(?:&|$)/.exec(card.getAttribute('href') || '');
-    open(ref, { origin: card, title: cardTitle(card), kind: card.getAttribute('data-kind'), pick: card.getAttribute('data-pick-ref'), why: card.getAttribute('data-ai-why'),
-      season: season ? Number(season[1]) : undefined, atEpisodes: card.getAttribute('data-title-at') === 'episodes', push: true });
+    open(card.getAttribute('data-title-ref'), { origin: card, title: cardTitle(card), kind: card.getAttribute('data-kind'), pick: card.getAttribute('data-pick-ref'),
+      why: card.getAttribute('data-ai-why'), season: season ? Number(season[1]) : undefined, atEpisodes: card.getAttribute('data-title-at') === 'episodes', push: true });
+  }
+
+  document.addEventListener('click', function (e) {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var card = cardPressed(e.target);
+    if (!card) return;
+    e.preventDefault();
+    openCard(card);
   });
+
+  /* While the sheet grows or shrinks, a press on it or beside it does nothing and reaches nothing under it, but
+     for one on a card in sight, under the glass while that is still clear: that card's title grows in its place. */
+  root.addEventListener('click', function (e) {
+    if (!morph) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (sheet.contains(e.target) || !document.elementsFromPoint) return;
+    var under = document.elementsFromPoint(e.clientX, e.clientY).filter(function (n) { return !root.contains(n); })[0];
+    var card = cardPressed(under);
+    if (card) openCard(card);
+  }, true);
 
   /* ── Pulled down ── */
 
@@ -4537,7 +4806,7 @@
     handles: [root.querySelector('.ttl__grab')],
     area: root,
     // Not over a trailer, which Close leaves first.
-    on: function () { return isOpen && !wide() && !trailerOn() && !root.classList.contains('is-leaving') && !(root.scrollTop > 0); },
+    on: function () { return isOpen && !morph && !wide() && !trailerOn() && !root.classList.contains('is-leaving') && !(root.scrollTop > 0); },
     top: function (node) { return sheet.contains(node) ? root : null; },
     close: requestClose,
     hold: true
@@ -4594,7 +4863,8 @@
     params: [],
     read: function (here) { return here.entry === 'trailer' && hashRef() ? 'on' : null; },
     open: function (value, how) {
-      if (how === 'start' || !cur || !cur.data) address.back('trailer');
+      // A title come back to from another starts without it, as one opened does.
+      if (how === 'start' || !cur || !cur.data || cameBack === cur) address.back('trailer');
       else openTrailer();
     },
     close: function (how) { closeTrailer(how === 'pop' && !!hashRef()); }
@@ -4606,7 +4876,8 @@
   window.MMWatch.detail = {
     open: function (ref, opts) {
       opts = opts || {};
-      open(ref, { origin: opts.origin, title: opts.title, kind: opts.kind, pick: opts.pick, push: true });
+      open(ref, { origin: opts.origin, title: opts.title, kind: opts.kind, pick: opts.pick, why: opts.why,
+        season: opts.season, atEpisodes: opts.atEpisodes, grow: opts.grow, push: true });
     },
     close: requestClose,
     ahead: askAhead,

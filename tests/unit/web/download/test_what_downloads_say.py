@@ -706,3 +706,27 @@ def test_trying_again_a_title_mediaman_still_tries_is_refused(services, client, 
     answer = client.post("/api/downloads/radarr:Ember%20Coast%2311/try-again", json={})
 
     assert answer.status_code == 409
+
+
+def test_a_download_with_a_sliver_left_reads_99_on_the_page_and_the_title_alike(services, client):
+    film = {**_queued("downloading"), "size": 1000, "sizeleft": 4}
+    show = {**_show_downloading(77, "Told Of"), "size": 1000, "sizeleft": 4}
+    services[0].get_queue.return_value = [film]
+
+    hero = client.get("/api/downloads").json()["hero"]
+    mailed = _radarr_queue_item([film], 11)
+    title, episodes = _sonarr_queue_entries([show], 77)
+
+    assert mailed is not None
+    assert (hero["progress"], mailed["progress"]) == (99, 99)
+    assert _sonarr_aggregate(title, episodes)["progress"] == 99
+
+
+def test_a_download_radarr_gives_no_time_left_yet_shows_no_time(services):
+    # Before it has a rate Radarr says 00:00:00, which is not "under a minute" at 13%.
+    entry = {**_queued("downloading"), "size": 1000, "sizeleft": 870, "timeleft": "00:00:00"}
+
+    mailed = _radarr_queue_item([entry], 11)
+
+    assert mailed is not None
+    assert (mailed["eta"], mailed["minutes_left"]) == ("", None)

@@ -358,6 +358,8 @@ def test_download_turns_into_queued_then_downloading_then_ready_to_watch_in_plac
     assert queued["email"] is False
     assert out["downloading"]["primary"]["text"] == "Downloading 42%"
     assert out["downloading"]["bar"] == 42
+    # One block across the buttons' row: the pill fills as it comes in, its figures under it.
+    assert (out["downloading"]["fillInPill"], out["downloading"]["figuresInRow"]) == (True, True)
     assert "3.1 GB of 7.4 GB" in out["downloading"]["line"]
     assert out["downloading"]["line"].endswith("GB6 min left"), "the server's words, as they are"
     assert out["downloading"]["note"] == "Follow it in Downloading."
@@ -2202,3 +2204,227 @@ def test_the_languages_line_names_a_few_subtitle_languages_and_counts_many() -> 
         "movie-120": "English audio · subtitles in 12\u00a0languages",
         "movie-121": "English audio · English and French\u00a0subtitles",
     }
+
+
+def test_back_to_a_title_still_waiting_for_radarr_asks_again_and_then_offers_download() -> None:
+    out = _run("lateThroughBack")
+    assert out["back"] == "Checking if it is asked for"
+    assert out["given"] == "Download"
+
+
+def test_a_title_opened_from_elsewhere_keeps_why_it_is_here_and_the_season_it_opens_on() -> None:
+    out = _run("openWithWhatIsKnown")
+    assert "A slow mystery at sea." in out["why"]
+    assert out["season"] is True
+    assert out["toEpisodes"] is True
+
+
+def test_only_the_latest_fifty_titles_left_come_back_as_they_were_left() -> None:
+    out = _run("keptAreCapped")
+    # The sixtieth is on show; of the fifty-nine left, the first nine are let go.
+    assert (out["first"], out["ninth"]) == (False, False)
+    assert (out["tenth"], out["fiftyNinth"]) == (True, True)
+
+
+def test_a_film_s_languages_are_read_once_it_opens_and_not_again_as_it_is_drawn_anew() -> None:
+    out = _run("languagesReadOnce")
+    assert (out["drawn"], out["opened"], out["redrawn"]) == (0, 1, 1)
+    assert out["words"] == "English audio · no subtitles"
+
+
+def test_opening_a_title_over_another_calls_off_what_that_one_asked_for() -> None:
+    assert _run("openCallsOffTheLast") == {"asked": True, "aborted": True}
+
+
+def test_back_to_a_title_left_during_its_trailer_does_not_play_the_trailer_again() -> None:
+    out = _run("backToATrailerLeft")
+    assert out["playing"] is True
+    assert out["title"] == "Meridian"
+    assert (out["trailer"], out["frame"]) == (False, False)
+
+
+def test_a_pick_s_copied_goes_back_to_share_though_another_was_shared_after_it() -> None:
+    out = _run("shareEachItsOwn")
+    assert out["first"] == "Share"
+
+
+def test_an_answer_asked_for_before_a_mark_does_not_undo_the_mark_it_comes_after() -> None:
+    out = _run("staleAnswerAfterAMark")
+    assert (out["held"], out["marked"]) == (True, "true")
+    assert out["after"] == "true"
+
+
+def test_one_title_fades_in_over_the_one_it_takes_the_place_of_both_ways() -> None:
+    out = _run("crossFadeBetweenTitles")
+    left = {"before": True, "hidden": "true", "inert": True, "ids": 0, "sheetFades": True}
+    assert out["forward"] == {"title": "Meridian", "scroll": 420, **left}
+    assert out["afterForward"] is False
+    assert out["back"] == {"title": "Brightwater", "scroll": 0, **left}
+    assert out["afterClose"] is False
+
+
+def test_a_fade_between_titles_is_called_off_by_the_next_title_or_a_close() -> None:
+    out = _run("crossFadeCalledOff")
+    assert out["copy"] == {"trailer": False, "admin": False}
+    assert (out["firstOff"], out["secondOff"]) == (True, True)
+
+
+def test_a_film_brought_back_by_back_reads_its_languages_again() -> None:
+    out = _run("languagesReadOnComeBack")
+    assert out["title"] == "Glass Harbour"
+    assert (out["opened"], out["back"]) == (1, 2)
+    assert out["words"] == "English audio · no\u00a0subtitles"
+
+
+def test_a_title_grows_out_of_its_card_and_shrinks_back_into_it() -> None:
+    out = _run("growsFromItsCard")
+    # The sheet, 980 wide with 860 of it in sight, drawn in the 120 by 180 poster at 100,500.
+    in_card = {
+        "transformOrigin": "0 0",
+        "transform": "translate(-50px, 460px) scale(0.20930232558139536)",
+        "clipPath": "rect(0px 573.3333333333333px 860px 0px round 38.22222222222222px)",
+    }
+    assert out["growing"] == {
+        "growing": True,
+        "first": in_card,
+        "last": "none",
+        "duration": 400,
+        "focus": True,
+    }
+    assert out["grown"] == {"growing": False, "cancelled": True}
+    assert out["closing"] == {
+        "shrinking": True,
+        "last": in_card,
+        "fill": "forwards",
+        "duration": 360,
+        "focus": True,
+        "hidden": False,
+    }
+    assert out["shut"] is True
+
+
+def test_a_title_fades_as_before_under_reduced_motion_without_a_card_or_with_its_card_out_of_sight() -> (
+    None
+):
+    out = _run("growFallsBack")
+    assert out["still"] == {"moved": 0, "leaving": True}
+    assert out["noCard"] == {"moved": 0, "entering": True}
+    assert out["offScreen"] == {"moved": 1, "leaving": True, "shrinking": False}
+
+
+def test_a_press_while_a_title_grows_is_answered_at_once() -> None:
+    out = _run("growInterrupted")
+    assert out["swapped"] == {
+        "title": "Brightwater",
+        "firstOff": True,
+        "ghost": {
+            "transform": "matrix(0.5, 0, 0, 0.5, 10, 20)",
+            "clip": "inset(1px 2px 3px 4px)",
+            "to": 0,
+            "ms": 150,
+        },
+        "from": "translate(110px, 460px) scale(0.20930232558139536)",
+        "growing": True,
+        "gone": True,
+    }
+    assert out["back"] == {
+        "growOff": True,
+        "from": {
+            "transformOrigin": "0 0",
+            "transform": "matrix(0.5, 0, 0, 0.5, 10, 20)",
+            "clipPath": "inset(1px 2px 3px 4px)",
+        },
+        "fades": 0.6,
+        "shrinking": True,
+        "growing": False,
+    }
+
+
+def test_a_press_while_a_title_moves_opens_only_a_card_and_reaches_nothing_else() -> None:
+    out = _run("pressWhileGrowing")
+    # Over the card beside it, it opens that card's title, grown from that card.
+    assert out["card"] == {
+        "title": "Brightwater",
+        "at": "#title=show-300",
+        "prevented": True,
+        "from": "translate(110px, 460px) scale(0.20930232558139536)",
+    }
+    # On the page behind (a Keep button), the dim or the moving sheet's Close: nothing happens.
+    assert out["elsewhere"] == {
+        "title": "Meridian",
+        "open": True,
+        "at": "#title=tmdb-movie-77",
+        "menu": False,
+    }
+    assert out["settled"] == {"leaving": True}
+    # Shrinking, a card pressed opens its own title, grown from it.
+    assert out["shrinking"] == {
+        "title": "Brightwater",
+        "hidden": False,
+        "from": "translate(110px, 460px) scale(0.20930232558139536)",
+    }
+
+
+def test_a_growing_title_shows_its_words_only_over_whole_glass() -> None:
+    out = _run("growWordsAfterGlass")
+    grow = out["grow"]
+    assert grow["glassWhole"] <= 80
+    assert grow["words"] == 3
+    assert grow["wordsHidden"] == [0, 0, 0]
+    assert grow["wordsStart"] >= grow["glassWhole"]
+    assert grow["solid"] is True
+    shrink = out["shrink"]
+    assert shrink["words"] == 3
+    assert shrink["wordsGone"] <= shrink["glassFrom"]
+    # And no bare glass lies over the card long: it fades as soon as its words are gone.
+    assert shrink["glassFrom"] - shrink["wordsGone"] <= 30
+
+
+def test_a_title_is_cut_by_the_screen_as_it_grows_and_shrinks() -> None:
+    out = _run("growCutByTheScreen")
+    # Loading, 300 tall at 40 on a 900 screen: its cut reaches the screen's foot and a fifth past it.
+    assert out["grown"] == "rect(-48px 1028px 1040px -48px round 60px)"
+    # Scrolled 181 deep: only what is on the screen, from its top edge, flat and square to the page.
+    assert out["shrink"] == {
+        "transformOrigin": "0 0",
+        "transform": "none",
+        "clipPath": "rect(181px 1028px 1081px -48px round 60px)",
+    }
+
+
+def test_a_title_stepping_aside_for_another_page_never_shrinks() -> None:
+    assert _run("growAsideStepsBack") == {"moved": 1, "aside": True, "shrinking": False}
+
+
+def test_a_title_opened_from_inside_another_fades_rather_than_shrink_into_its_card() -> None:
+    out = _run("growNotIntoAnothersCard")
+    assert out == {"moved": 1, "leaving": True, "shrinking": False, "focus": True}
+
+
+def test_a_slow_title_grows_with_its_cards_poster_till_its_own_picture_comes() -> None:
+    out = _run("growWithTheCardsPoster")
+    card = "/api/poster/77?w=300"
+    assert out["growing"] == {"art": None, "fill": card, "poster": card, "loaded": False}
+    assert out["skel"] is True
+    assert out["come"]["art"] is not None
+    assert (out["come"]["fill"], out["come"]["poster"], out["come"]["loaded"]) == (None, None, True)
+
+
+def test_a_title_opened_from_a_suggestion_row_fades_in() -> None:
+    assert _run("growNotFromARow") == {"moved": 0, "entering": True}
+
+
+def test_only_the_latest_fifty_titles_heard_of_keep_their_download_state() -> None:
+    out = _run("downloadStatesCapped")
+    assert out["fewer"] != out["more"]
+    assert out["more"] == "Download"
+
+
+def test_a_title_just_queued_keeps_its_state_however_many_titles_are_heard_of_after() -> None:
+    assert _run("downloadStatesCapped")["justQueued"] == "Queued"
+
+
+def test_a_card_poster_loading_late_does_not_settle_the_title_before_its_own_picture() -> None:
+    out = _run("growStandInLoadsLate")
+    assert out["waiting"] is None
+    assert out["come"] is not None
