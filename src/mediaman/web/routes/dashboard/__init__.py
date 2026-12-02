@@ -16,6 +16,7 @@ from mediaman.core.format import format_bytes
 from mediaman.db import get_db
 from mediaman.scanner.arr_dates import read_unplaced, read_unreachable, read_unreadable
 from mediaman.scanner.repository import read_delete_allowed_roots_setting, read_setting
+from mediaman.services.arr.build import arr_key_unreadable
 from mediaman.services.infra.settings_reader import plex_is_configured
 from mediaman.web.auth.middleware import get_current_admin
 from mediaman.web.repository.dashboard import fetch_reclaimed_chart, sum_reclaimed_bytes
@@ -42,8 +43,11 @@ def _show_storage(storage: dict[str, object], plex_configured: bool) -> bool:
 
 
 @router.get("/api/dashboard/stats")
-def api_dashboard_stats(username: str = Depends(get_current_admin)) -> JSONResponse:
+def api_dashboard_stats(
+    request: Request, username: str = Depends(get_current_admin)
+) -> JSONResponse:
     conn = get_db()
+    secret_key = request.app.state.config.secret_key
     storage = _fetch_storage_stats(conn)
 
     plex_configured = plex_is_configured(conn)
@@ -64,8 +68,13 @@ def api_dashboard_stats(username: str = Depends(get_current_admin)) -> JSONRespo
             # Recorded by the last scan, which deleted nothing that waits on them.
             "arr_unreachable": read_unreachable(conn),
             "arr_unplaced": read_unplaced(conn),
-            # Never the key: only which service's saved key must be entered again.
-            "arr_key_unreadable": read_unreadable(conn),
+            # Never the key: only which service's saved key must be entered again; one saved
+            # again since that scan is not.
+            "arr_key_unreadable": [
+                service
+                for service in read_unreadable(conn)
+                if arr_key_unreadable(conn, service.lower(), secret_key)
+            ],
             # As the scanner reads it: scans then delete nothing.
             "dry_run": read_setting(conn, "dry_run") == "true",
             "plex_configured": plex_configured,
