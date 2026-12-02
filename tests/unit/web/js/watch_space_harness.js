@@ -544,7 +544,7 @@ const scenarios = {
   async meterStates() {
     const of = async (setup) => {
       const p = await page(undefined, setup);
-      return [p.$('meter').className.replace('space-meter', '').trim(), p.$('meter').getAttribute('aria-label')];
+      return [p.$('meter').className.replace('space-meter', '').trim(), p.$('meter').getAttribute('aria-label'), !!p.$('meter').querySelector('.space-meter__info')];
     };
     const disk = (over) => ({ ...storage().disks[0], ...over });
     return {
@@ -556,6 +556,7 @@ const scenarios = {
       unread: await of((s) => { s.storage = storage({ readable: false }); }),
       missing: await of((s) => { s.extra = { unavailable_roots: [{ path: '/media/tv', waiting: 4 }] }; }),
       off: await of((s) => { s.extra = { deletions_off: true }; }),
+      dry: await of((s) => { s.extra = { dry_run: true }; }),
       paused: await of((s) => { s.extra = { arr_unreachable: ['Radarr'] }; }),
       unplaced: await of((s) => { s.extra = { arr_unplaced: true }; }),
       failed: await of((s) => { s.fail = { stats: 'down' }; }),
@@ -825,7 +826,7 @@ const scenarios = {
     return { storage: p.text('storage'), bar: p.one('.space-bar') !== null, scheduled: p.text('scheduled'), link: p.one('#space-scheduled a').href, foot: p.one('.space__foot').hidden };
   },
   async scheduled() {
-    const p = await page([row('1', { state: 'overdue', countdown: 'Due, the next scan will try', days_left: -3 }), row('2', { state: 'deleting' }),
+    const p = await page([row('1', { state: 'overdue', countdown: 'Due at the next scan', days_left: -3 }), row('2', { state: 'deleting' }),
       row('3', { media_type: 'tv_season', title: 'Show', season_number: 2, days_left: 1, countdown: 'Deletes tomorrow' }), row('4', { title: '<b>"Hi"</b>', ref: null })]);
     await p.open();
     const li = p.all('#space-scheduled .space-item');
@@ -835,7 +836,7 @@ const scenarios = {
   },
   async overdue() {
     const of = async (extra) => {
-      const due = { days_left: -3, waiting_folder: null, countdown: 'Leaving any day, the next scan will try' };
+      const due = { days_left: -3, waiting_folder: null, countdown: 'Leaving any day' };
       const p = await page([row('1', due), row('2', { ...due, state: 'overdue', countdown: 'Due, but a folder was missing' })], (s) => { s.extra = extra; });
       await p.open();
       return p.all('#space-scheduled .space-item__when').map((n) => n.textContent);
