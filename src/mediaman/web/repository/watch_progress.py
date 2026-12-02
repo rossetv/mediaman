@@ -209,8 +209,8 @@ def mark_watched(
             if row is None:
                 conn.execute(
                     "INSERT INTO watch_progress (username, rating_key, media_item_id,"
-                    " show_rating_key, position_s, duration_s, watched, updated_at, seen_at)"
-                    " VALUES (?, ?, ?, ?, 0, ?, 1, ?, ?)",
+                    " show_rating_key, position_s, duration_s, watched, updated_at, seen_at, marked_at)"
+                    " VALUES (?, ?, ?, ?, 0, ?, 1, ?, ?, ?)",
                     (
                         username,
                         target.rating_key,
@@ -218,6 +218,7 @@ def mark_watched(
                         target.show_rating_key,
                         _finite(target.duration_s),
                         NEVER_PLAYED,
+                        now_iso,
                         now_iso,
                     ),
                 )
@@ -227,9 +228,10 @@ def mark_watched(
             elif not row.watched:
                 seen_at = row.seen_at or now_iso
                 conn.execute(
-                    "UPDATE watch_progress SET watched = 1, seen_at = ?"
+                    "UPDATE watch_progress SET watched = 1, seen_at = ?,"
+                    " marked_at = COALESCE(marked_at, ?)"
                     " WHERE username = ? AND rating_key = ?",
-                    (seen_at, username, target.rating_key),
+                    (seen_at, now_iso, username, target.rating_key),
                 )
                 changes.append(_change(row, seen_at))
     return changes
@@ -275,7 +277,7 @@ def unmark_watched(
     with write_transaction(conn):
         changes = [_change(r, None) for r in progress_of(conn, username, kind, key) if r.seen]
         conn.executemany(
-            "UPDATE watch_progress SET watched = 0, seen_at = NULL, position_s ="
+            "UPDATE watch_progress SET watched = 0, seen_at = NULL, marked_at = NULL, position_s ="
             " CASE WHEN duration_s > 0 AND position_s >= ? * duration_s THEN 0 ELSE position_s END"
             " WHERE username = ? AND rating_key = ?",
             [(WATCHED_FRACTION, username, c.rating_key) for c in changes],
@@ -294,12 +296,17 @@ def restore_marks(conn: sqlite3.Connection, username: str, changes: Sequence[Mar
     with write_transaction(conn):
         restored = conn.executemany(
             "UPDATE watch_progress SET seen_at = ?,"
+            # Undoing a mark clears its date; undoing an unmark gives back that of a row only a
+            # mark made.
+            " marked_at = CASE WHEN ? IS NULL THEN COALESCE(marked_at, ?) END,"
             " watched = CASE WHEN updated_at = ? THEN ? ELSE watched END,"
             " position_s = CASE WHEN updated_at = ? THEN ? ELSE position_s END"
             " WHERE username = ? AND rating_key = ? AND seen_at IS ?",
             [
                 (
                     c.seen_at,
+                    c.new_seen_at,
+                    c.seen_at if c.updated_at == NEVER_PLAYED else None,
                     c.updated_at,
                     int(c.watched),
                     c.updated_at,
