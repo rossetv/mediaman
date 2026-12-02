@@ -40,6 +40,7 @@
   var LATER_MS = 5000;    // till what another request is said to ask for is looked for again
   var CHECK_MS = 600;     // how long a check that was asked for shows at least
   var COPIED_MS = 2000;
+  var KEPT_MOST = 50; // titles left that Back brings back as they were left
   /* How long a title waits for its picture, which settles the hero's height, for why it is a pick and for whether it can be rated. */
   var PICTURE_WAIT_MS = 400;
   var SEASON_WAIT_MS = 1500;
@@ -91,19 +92,20 @@
   var aheadRefusedAt = -Infinity;
   var telling = false; // this page is saying what it knows of a title
   var isOpen = false;
-  var kept = {};       // the titles left, by ref, as they were left
+  var kept = {};       // the titles left, by ref, as they were left: the latest KEPT_MOST, oldest first
   var closedAt = 0;
   var leaving = null;  // the close still animating, finished early by a new open
   var pictures = '';   // the addresses the hero shows or is trying
   var trying = false;  // the hero's picture is not known yet
   var onSettled = null;
   var trailerLeftAt = 0;
+  var cameBack = null; // the title Back or Forward has just brought back, while the address settles
   var trailerStuck = null;
   var heroEase = null; // the hero's height, easing as the trailer comes or goes
+  var ghost = null;    // a copy of the title just left, under the one taking its place as that fades in
   var seq = 0;
   var pollTimer = null;
   var seasonTimer = null;
-  var shareTimer = null;
   /* What this page knows of a title's download, by ref: it outlives the
      overlay, so a title reopened mid-download still shows its state. */
   var known = {};
@@ -246,6 +248,36 @@
       Math.round(r.top + r.height / 2 - s.top) + 'px';
   }
 
+  /* One title takes another's place in the open sheet: the new one fades in over a still copy of
+     the old, which goes once it is covered, so the page neither cuts nor shows the dim between. */
+  function crossFade() {
+    dropGhost();
+    if (!sheet.animate) return;
+    var g = ghost = el('div', root.className);
+    g.classList.remove('is-entering', 'is-leaving', 'is-aside');
+    g.classList.add('ttl--ghost');
+    g.setAttribute('aria-hidden', 'true');
+    g.inert = true;
+    var copy = sheet.cloneNode(true);
+    toArray(copy.querySelectorAll('iframe, video')).forEach(function (n) { n.remove(); });
+    toArray(copy.querySelectorAll('[id]')).forEach(function (n) { n.removeAttribute('id'); });
+    g.appendChild(copy);
+    var at = root.scrollTop;
+    root.before(g);
+    g.scrollTop = at;
+    var ms = core.tokenMs(core.reduceMotion() ? '--dur-fast' : '--dur', 200);
+    sheet.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms, easing: core.token('--ease-out', 'ease-out') });
+    // It holds while the new one comes, so what is behind both never shows through.
+    g.animate([{ opacity: 1 }, { opacity: 1, offset: 0.6 }, { opacity: 0 }], { duration: ms }).onfinish = function () {
+      if (ghost === g) dropGhost();
+    };
+  }
+
+  function dropGhost() {
+    if (ghost) ghost.remove();
+    ghost = null;
+  }
+
   /* ── Opening and closing ── */
 
   function lockPage(on) {
@@ -298,7 +330,11 @@
     letGo();
     var wasOpen = isOpen;
     closeDialogs();
-    if (wasOpen) keepPlace();
+    if (wasOpen) {
+      crossFade();
+      keepPlace();
+      if (cur.ctrl) cur.ctrl.abort();
+    }
     stopPolling();
     dropRatings();
     cur = titleOf(ref, opts, wasOpen && cur ? cur.origin : null);
@@ -355,6 +391,7 @@
       shareUrl: null,
       shareMsg: null,
       shareState: null,  // null, 'busy' or 'copied'
+      shareTimer: null,  // till 'copied' goes back to null
       justAdded: false,
       addedNow: false,
       movedAt: 0,
@@ -489,7 +526,10 @@
     cur.at = root.scrollTop;
     cur.focus = focusKey();
     cur.ring = !!document.activeElement && document.activeElement.matches(':focus-visible');
+    delete kept[cur.ref];
     kept[cur.ref] = cur;
+    var refs = Object.keys(kept);
+    if (refs.length > KEPT_MOST) delete kept[refs[0]];
   }
 
   /* A card off the page takes no focus, and would keep all it stood among. */
@@ -506,7 +546,10 @@
     isOpen = true;
     if (leaving) leaving(); // it turns round from where it is
     closeDialogs();
-    if (wasOpen) keepPlace();
+    if (wasOpen) {
+      crossFade();
+      keepPlace();
+    }
     if (cur && cur.ctrl) cur.ctrl.abort();
     stopPolling();
     dropRatings();
@@ -537,6 +580,9 @@
     else titleEl.focus({ preventScroll: true });
     refresh(true);
     if (pollable()) schedulePoll(0);
+    if (c.data && c.data.download && c.data.download.answered === false && !c.arrQuiet) askLate(c);
+    cameBack = c;
+    Promise.resolve().then(function () { cameBack = null; });
   }
 
   /* What shrinks or grows does it about the middle of what is in sight. */
@@ -574,6 +620,7 @@
      Back will bring back. */
   function close(aside) {
     if (!isOpen) return;
+    dropGhost();
     closeDialogs();
     dropPicture();
     keepPlace();
@@ -934,6 +981,10 @@
   /* A title drawn in full asks for nothing until it is open. */
   function settleDrawn() {
     askRatings(cur);
+    if (cur.readLangs) {
+      cur.readLangs();
+      cur.readLangs = null;
+    }
     var slot = body.querySelector('[data-ttl-part="films"]');
     if (slot) {
       var had = body.children.length;
@@ -1046,8 +1097,9 @@
     var c = cur;
     if (!c || !isOpen || !c.data) return;
     var asks = c.asks;
+    var marks = c.marksAsked;
     get(apiUrl(c.ref)).then(function (data) {
-      if (c !== cur || !isOpen) return;
+      if (c !== cur || !isOpen || marks !== c.marksAsked) return; // a mark's own answer is newer
       if (asks !== c.asks) { refresh(quiet); return; } // seasons were asked for meanwhile
       if (data.library_ref && data.library_ref !== c.ref && REF_RE.test(data.library_ref)) {
         c.justAdded = true;
@@ -1326,6 +1378,7 @@
     var chooser = window.MM.tracks.create({ wraps: [], host: root, pick: pick });
     var c = cur;
     function show(data) {
+      c.langs = { key: key, data: data };
       var state = Object.assign({ key: key, title: title, series: ofShow, wholeSeason: ofShow }, data);
       chooser.set(state);
       var has = window.MM.languages.summary(data);
@@ -1381,12 +1434,19 @@
       e.stopPropagation();
       chooser.openLanguages(add, e.detail === 0);
     });
+    // Read once while the title is open (Plex is asked for each), and not while it is only drawn.
+    c.readLangs = null;
+    if (c.langs && c.langs.key === key) {
+      show(c.langs.data);
+      return line;
+    }
     // Drawn again, it says what it said until it is read anew, so nothing under it moves.
     if (c.langsSaid) {
       words.textContent = c.langsSaid.words;
       shown(c.langsSaid.failed);
     }
-    read();
+    if (drawn) c.readLangs = read;
+    else read();
     return line;
   }
 
@@ -3238,24 +3298,25 @@
   }
 
   /* The open title's first answer came before the Arr's: what it knows of the download comes
-     on one more, unless a Download pressed meanwhile has said more. */
-  function askLate(c, n) {
+     on one more, unless a Download pressed meanwhile has said more. Begun again when the title
+     comes back, as one left meanwhile asks no more. */
+  function askLate(c, n, run) {
     n = n || 0;
-    c.askedLate = true;
+    run = run || (c.askedLate = (c.askedLate || 0) + 1);
     var ref = c.ref;
     var k = stateOf(ref);
     var sent = k.sentAt;
     var unpressed = function () { return k.sentAt === sent; };
     var next = function (data) {
-      if (data && !(data.download && data.download.answered === false)) return;
-      if (n + 1 < ARR_LATE_ASKS) return askLate(c, n + 1);
+      if (run !== c.askedLate || (data && !(data.download && data.download.answered === false))) return;
+      if (n + 1 < ARR_LATE_ASKS) return askLate(c, n + 1, run);
       // Given up on: Download is offered, and pressing it says what fails.
       if (c !== cur || !isOpen || c.ref !== ref || !unpressed()) return;
       c.arrQuiet = true;
       redrawActions(ref);
     };
     setTimeout(function () {
-      if (c !== cur || !isOpen || c.ref !== ref || !unpressed()) return;
+      if (run !== c.askedLate || c !== cur || !isOpen || c.ref !== ref || !unpressed()) return;
       askAgain(c, unpressed).then(next, function () { next(); });
     }, ARR_LATE_MS * Math.pow(2, n));
   }
@@ -3264,8 +3325,9 @@
   function askAgain(c, still) {
     var ref = c.ref;
     var asks = c.asks;
+    var marks = c.marksAsked;
     return get(apiUrl(ref)).then(function (data) {
-      if (c !== cur || !isOpen || c.ref !== ref || asks !== c.asks || (still && !still())) return;
+      if (c !== cur || !isOpen || c.ref !== ref || asks !== c.asks || marks !== c.marksAsked || (still && !still())) return;
       var waited = !!c.data && !!c.data.download && c.data.download.answered === false && !!data.download && data.download.answered !== false;
       var moved = takeReply(ref, data);
       if (moved || waited) {
@@ -3546,7 +3608,7 @@
   function share() {
     var c = cur;
     if (!c || c.shareState === 'busy') return;
-    clearTimeout(shareTimer);
+    clearTimeout(c.shareTimer);
     var stale = c.shareMsg || c.shareUrl;
     c.shareMsg = null;
     c.shareUrl = null;
@@ -3559,7 +3621,7 @@
         ? navigator.clipboard.writeText(url) : Promise.reject(new Error('no clipboard'));
       return copy.then(function () {
         setShare(c, 'copied');
-        shareTimer = setTimeout(function () { setShare(c, null); }, COPIED_MS);
+        c.shareTimer = setTimeout(function () { setShare(c, null); }, COPIED_MS);
       }, function () {
         c.shareUrl = url;
         setShare(c, null);
@@ -4592,7 +4654,8 @@
     params: [],
     read: function (here) { return here.entry === 'trailer' && hashRef() ? 'on' : null; },
     open: function (value, how) {
-      if (how === 'start' || !cur || !cur.data) address.back('trailer');
+      // A title come back to from another starts without it, as one opened does.
+      if (how === 'start' || !cur || !cur.data || cameBack === cur) address.back('trailer');
       else openTrailer();
     },
     close: function (how) { closeTrailer(how === 'pop' && !!hashRef()); }
@@ -4604,7 +4667,8 @@
   window.MMWatch.detail = {
     open: function (ref, opts) {
       opts = opts || {};
-      open(ref, { origin: opts.origin, title: opts.title, kind: opts.kind, pick: opts.pick, push: true });
+      open(ref, { origin: opts.origin, title: opts.title, kind: opts.kind, pick: opts.pick, why: opts.why,
+        season: opts.season, atEpisodes: opts.atEpisodes, push: true });
     },
     close: requestClose,
     ahead: askAhead,

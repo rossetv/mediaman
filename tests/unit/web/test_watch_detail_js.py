@@ -2204,3 +2204,60 @@ def test_the_languages_line_names_a_few_subtitle_languages_and_counts_many() -> 
         "movie-120": "English audio · subtitles in 12\u00a0languages",
         "movie-121": "English audio · English and French\u00a0subtitles",
     }
+
+
+def test_back_to_a_title_still_waiting_for_radarr_asks_again_and_then_offers_download() -> None:
+    out = _run("lateThroughBack")
+    assert out["back"] == "Checking if it is asked for"
+    assert out["given"] == "Download"
+
+
+def test_a_title_opened_from_elsewhere_keeps_why_it_is_here_and_the_season_it_opens_on() -> None:
+    out = _run("openWithWhatIsKnown")
+    assert "A slow mystery at sea." in out["why"]
+    assert out["season"] is True
+    assert out["toEpisodes"] is True
+
+
+def test_only_the_latest_fifty_titles_left_come_back_as_they_were_left() -> None:
+    out = _run("keptAreCapped")
+    # The sixtieth is on show; of the fifty-nine left, the first nine are let go.
+    assert (out["first"], out["ninth"]) == (False, False)
+    assert (out["tenth"], out["fiftyNinth"]) == (True, True)
+
+
+def test_a_film_s_languages_are_read_once_it_opens_and_not_again_as_it_is_drawn_anew() -> None:
+    out = _run("languagesReadOnce")
+    assert (out["drawn"], out["opened"], out["redrawn"]) == (0, 1, 1)
+    assert out["words"] == "English audio · no subtitles"
+
+
+def test_opening_a_title_over_another_calls_off_what_that_one_asked_for() -> None:
+    assert _run("openCallsOffTheLast") == {"asked": True, "aborted": True}
+
+
+def test_back_to_a_title_left_during_its_trailer_does_not_play_the_trailer_again() -> None:
+    out = _run("backToATrailerLeft")
+    assert out["playing"] is True
+    assert out["title"] == "Meridian"
+    assert (out["trailer"], out["frame"]) == (False, False)
+
+
+def test_a_pick_s_copied_goes_back_to_share_though_another_was_shared_after_it() -> None:
+    out = _run("shareEachItsOwn")
+    assert out["first"] == "Share"
+
+
+def test_an_answer_asked_for_before_a_mark_does_not_undo_the_mark_it_comes_after() -> None:
+    out = _run("staleAnswerAfterAMark")
+    assert (out["held"], out["marked"]) == (True, "true")
+    assert out["after"] == "true"
+
+
+def test_one_title_fades_in_over_the_one_it_takes_the_place_of_both_ways() -> None:
+    out = _run("crossFadeBetweenTitles")
+    left = {"before": True, "hidden": "true", "inert": True, "ids": 0, "sheetFades": True}
+    assert out["forward"] == {"title": "Meridian", "scroll": 420, **left}
+    assert out["afterForward"] is False
+    assert out["back"] == {"title": "Brightwater", "scroll": 0, **left}
+    assert out["afterClose"] is False

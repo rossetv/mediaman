@@ -4584,6 +4584,197 @@ scenarios.liftedRingPressed = async () => {
   return { scroll, drawnAnew: p.q('[data-ttl-act="mark-21"]').closest('.watch-eprow') !== lifted };
 };
 
+// Radarr does not answer while the title waits for it; another title is opened, and Back returns to it.
+scenarios.lateThroughBack = async () => {
+  const p = load({ routes: {
+    '/api/watch/title/tmdb-movie-77': () => Promise.resolve(Object.assign({}, MOVIE_DL, { download: Object.assign({}, MOVIE_DL.download, { answered: false }) })),
+    '/api/watch/title/show-300': LIB_SHOW,
+  } });
+  p.run();
+  await openCard(p, 'tmdb-movie-77');
+  p.ctx.MMWatch.detail.open('show-300');
+  await settle();
+  p.tick(); // the first title's later ask comes while it is not on show
+  await settle();
+  p.ctx.history.back();
+  await settle();
+  const shown = () => p.q('[data-ttl-act="primary"]').textContent.trim();
+  const back = shown();
+  for (let i = 0; i < 4; i += 1) {
+    p.tick();
+    await settle();
+  }
+  return { back, given: shown() };
+};
+
+// Opened from elsewhere on the page (a preview's Details, a search result) with what its opener knows.
+scenarios.openWithWhatIsKnown = async () => {
+  const p = load({ routes: {
+    '/api/watch/title/tmdb-movie-77': MOVIE_DL,
+    '/api/watch/title/show-300': LIB_SHOW,
+    '/api/watch/title/show-300/season/1': { ok: true, key: '301', watched: false, episodes: [] },
+  } });
+  p.run();
+  p.ctx.MMWatch.detail.open('tmdb-movie-77', { why: 'A slow mystery at sea.' });
+  await settle();
+  const why = p.text('.ttl__reason');
+  p.ctx.MMWatch.detail.close();
+  p.tick();
+  p.ctx.MMWatch.detail.open('show-300', { season: 1, atEpisodes: true });
+  await settle();
+  p.tick();
+  await settle();
+  return { why, season: p.gets.includes('/api/watch/title/show-300/season/1'), toEpisodes: !!p.ttl().scrolledTo };
+};
+
+// Sixty titles opened one from another: the oldest are let go, the latest still come back as left.
+scenarios.keptAreCapped = async () => {
+  const routes = {};
+  for (let n = 1; n <= 60; n += 1) routes['/api/watch/title/movie-' + n] = Object.assign({}, LIB_MOVIE, { ref: 'movie-' + n, library_ref: 'movie-' + n, title: 'Film ' + n });
+  const p = load({ routes });
+  p.run();
+  for (let n = 1; n <= 60; n += 1) {
+    p.ctx.MMWatch.detail.open('movie-' + n);
+    await settle();
+  }
+  const waits = (n) => { p.ctx.location.pathname = '/'; p.ctx.location.hash = '#title=movie-' + n; return p.ctx.MMWatch.detail.waiting(); };
+  return { first: waits(1), ninth: waits(9), tenth: waits(10), fiftyNinth: waits(59) };
+};
+
+// A film's languages, read once while it is open however often it is drawn again, and not while it is only drawn.
+scenarios.languagesReadOnce = async () => {
+  const tracks = '/api/watch/tracks/120';
+  const p = carried({ languages: true, routes: { [tracks]: { audio_tracks: [{ language: 'en' }], subtitle_tracks: [] } } });
+  p.ctx.MM.tracks = { create: () => ({ set() {}, openLanguages() {} }), langWords: (code) => ({ en: 'English' })[code] || code };
+  p.ctx.MMWatch.marks = { paint: () => {} };
+  const reads = () => p.gets.filter((g) => g === tracks).length;
+  p.draw();
+  await settle();
+  const drawn = reads();
+  p.detail.openDrawn();
+  await settle();
+  const opened = reads();
+  p.doc.dispatchEvent({ type: 'mm:watch-marked', detail: { ref: 'movie-120', refs: ['movie-120'] } });
+  await settle();
+  return { drawn, opened, redrawn: reads(), words: p.text('.lp-langs-words') };
+};
+
+// A title opened over one still loading: what that one asked for is called off.
+scenarios.openCallsOffTheLast = async () => {
+  let signal = null;
+  const p = load({ routes: {
+    '/api/watch/title/tmdb-movie-77': (o) => { signal = o && o.signal; return new Promise(() => {}); },
+    '/api/watch/title/show-300': LIB_SHOW,
+  } });
+  p.run();
+  await openCard(p, 'tmdb-movie-77');
+  p.ctx.MMWatch.detail.open('show-300');
+  await settle();
+  return { asked: !!signal, aborted: !!(signal && signal.aborted) };
+};
+
+// A title left during its trailer for another, and Back: it comes back without the trailer.
+scenarios.backToATrailerLeft = async () => {
+  const p = load({ routes: { '/api/watch/title/tmdb-movie-77': MOVIE_DL, '/api/watch/title/show-300': LIB_SHOW } });
+  p.run();
+  await openCard(p, 'tmdb-movie-77');
+  click(p.doc, p.q('[data-ttl-act="trailer"]'));
+  const playing = p.ttl().classList.contains('is-trailer');
+  p.ctx.MMWatch.detail.open('show-300');
+  await settle();
+  p.ctx.history.back();
+  await settle();
+  return { playing, title: p.text('#ttl-title'), trailer: p.ttl().classList.contains('is-trailer'), frame: !!p.q('.ttl__player iframe'), hash: p.loc.hash };
+};
+
+// Two picks shared one after the other: each one's "Copied" goes back to Share in its own time.
+scenarios.shareEachItsOwn = async () => {
+  const rec6 = Object.assign({}, REC_DL, { ref: 'rec-6', title: 'Second', download: Object.assign({}, REC_DL.download, { request: { url: '/api/recommended/6/download' } }) });
+  const p = load({ admin: true, routes: { '/api/watch/title/rec-5': REC_DL, '/api/watch/title/rec-6': rec6 },
+    posted: { '/api/recommended/5/share-token': { ok: true, share_url: 'https://example.test/a' }, '/api/recommended/6/share-token': { ok: true, share_url: 'https://example.test/b' } } });
+  p.run();
+  p.ctx.MMWatch.detail.open('rec-5');
+  await settle();
+  click(p.doc, p.q('[data-ttl-act="share"]'));
+  await settle();
+  p.ctx.MMWatch.detail.open('rec-6');
+  await settle();
+  click(p.doc, p.q('[data-ttl-act="share"]'));
+  await settle();
+  p.timers.forEach((t) => { if (t.ms !== 2000) t.fn = null; });
+  p.tick();
+  await settle();
+  p.ctx.history.back();
+  await settle();
+  return { first: p.text('[data-ttl-act="share"]'), title: p.text('#ttl-title') };
+};
+
+// An answer asked for before a mark was pressed comes after the mark's own: the mark stays as pressed.
+scenarios.staleAnswerAfterAMark = async () => {
+  let watched = false;
+  let held = null;
+  let asked = 0;
+  const film = () => Object.assign({}, MOVIE_DL, { mark_kind: 'movie', mark_key: '77', watched,
+    download: Object.assign({}, MOVIE_DL.download, { state: asked === 2 ? 'queued' : null, answered: asked > 1 }) });
+  const p = load({ routes: {
+    '/api/watch/title/tmdb-movie-77': () => {
+      asked += 1;
+      const data = film();
+      if (asked === 2) return new Promise((resolve) => { held = () => resolve(data); });
+      return Promise.resolve(data);
+    },
+  } });
+  p.run();
+  p.ctx.MMWatch.marks = { paint: () => {} };
+  p.ctx.MMWatch.detail.open('tmdb-movie-77');
+  await settle();
+  p.tick(); // asked again for what Radarr says, before the mark
+  await settle();
+  watched = true;
+  p.doc.dispatchEvent({ type: 'mm:watch-marked', detail: { ref: 'tmdb-movie-77', refs: ['tmdb-movie-77'] } });
+  await settle();
+  const marked = p.q('[data-ttl-act="mark"]').getAttribute('aria-pressed');
+  if (held) held();
+  await settle();
+  return { held: !!held, marked, after: p.q('[data-ttl-act="mark"]').getAttribute('aria-pressed') };
+};
+
+// One title opened from another in the open sheet, then Back: each time the one left stays under
+// the new one as it fades in, then goes; closing takes it at once.
+scenarios.crossFadeBetweenTitles = async () => {
+  const p = load({ routes: { '/api/watch/title/tmdb-movie-77': MOVIE_DL, '/api/watch/title/show-300': LIB_SHOW } });
+  const fades = [];
+  Node.prototype.animate = function (frames, o) {
+    const a = { node: this, frames, duration: o && o.duration, onfinish: null };
+    fades.push(a);
+    return a;
+  };
+  try {
+    p.run();
+    await openCard(p, 'tmdb-movie-77');
+    p.ttl().scrollTop = 420;
+    fades.length = 0;
+    const look = () => {
+      const g = p.doc.querySelector('.ttl--ghost');
+      return g && { title: g.querySelector('.ttl__title').textContent, scroll: g.scrollTop, before: g.nextSibling === p.ttl(),
+        hidden: g.getAttribute('aria-hidden'), inert: g.inert, ids: g.querySelectorAll('[id]').length + (g.id ? 1 : 0),
+        sheetFades: fades.some((a) => a.node === p.q('.ttl__sheet') && a.frames[0].opacity === 0) };
+    };
+    const finish = () => fades.filter((a) => a.onfinish).forEach((a) => a.onfinish());
+    p.ctx.MMWatch.detail.open('show-300');
+    const forward = look();
+    await settle();
+    finish();
+    const afterForward = !!p.doc.querySelector('.ttl--ghost');
+    p.ctx.history.back();
+    const back = look();
+    p.ctx.MMWatch.detail.close();
+    return { forward, afterForward, back, afterClose: !!p.doc.querySelector('.ttl--ghost') };
+  } finally {
+    delete Node.prototype.animate;
+  }
+};
+
 scenarios[process.argv[2]]().then((out) => {
   process.stdout.write(JSON.stringify(out));
 }).catch((err) => {
