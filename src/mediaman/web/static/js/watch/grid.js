@@ -791,7 +791,8 @@
     setTotal(o.total);
     drawBar();
     dom.tools.replaceChildren();
-    if (!o.sort || (o.total === 0 && !o.filter)) return;
+    // Nothing in the grid, or in the whole library a filter is of: nothing to put in order.
+    if (!o.sort || (o.total === 0 && !o.filter) || (o.filter && o.filter.counts && !o.filter.counts[''])) return;
     var button = el('button', 'row-tool');
     button.type = 'button';
     button.id = 'watch-all-sort';
