@@ -12,13 +12,15 @@
 
 
 {# The wide picture; with none, or one that is no wide picture, the poster as a poster over a
-   blurred copy of itself. Lazy, so those are only fetched when they show. Under them the title's
+   blurred copy of itself. Not lazy: they stand at the top of the page, so the poster is there by
+   the time a wide picture proves unfit, and fades in (share-pictures.js). Under them the title's
    tinted stand-in, which shows while no picture does. *kind* is "movie" or "show". #}
 {% macro pictures(wide, poster, title, kind) -%}
 <span class="watch-banner__blank" data-tint="{{ tint(title) }}"{{ tv_mark({"kind": kind}) }} aria-hidden="true"></span>
 {% if wide %}<img class="watch-banner__bg watch-banner__bg--art" src="{{ wide }}" alt="" fetchpriority="high" referrerpolicy="no-referrer" data-wide-art data-broken-on-error>{% endif %}
-{% if poster %}<img class="watch-banner__bg watch-banner__bg--fill" src="{{ poster }}" alt="" loading="lazy" referrerpolicy="no-referrer" data-broken-on-error>
-<img class="watch-banner__poster" src="{{ poster }}" alt="" loading="lazy" referrerpolicy="no-referrer" data-broken-on-error>{% endif %}
+{% if poster %}<img class="watch-banner__bg watch-banner__bg--fill" src="{{ poster }}" alt="" referrerpolicy="no-referrer" data-broken-on-error>
+<img class="watch-banner__poster" src="{{ poster }}" alt="" referrerpolicy="no-referrer" data-broken-on-error>
+<script src="/static/js/share-pictures.js?v={{ static_v }}" defer></script>{% endif %}
 {%- endmacro %}
 
 
