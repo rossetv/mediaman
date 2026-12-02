@@ -2370,6 +2370,48 @@ const scenarios = {
     await t.step(50);
     return { code, join, back, again: { code: t.says().includes('482 916'), entering: t.entering(), left: t.left().includes('is ready') } };
   },
+  // A paired TV shows a code to pair another person, and Back is pressed: the code is let go of
+  // and ended on the server, and the TV no longer asks after it.
+  async anotherPersonBack() {
+    const t = tv({ kept: 'old' });
+    t.answers.poll = (c) => (c.token === 'fresh' ? { ok: true, state: 'pairing', expires_in_s: 290, poll_ms: 2000 } : ready());
+    t.answers.code = { ok: true, code: '482916', token: 'fresh', expires_in_s: 300 };
+    t.answers['code/drop'] = { ok: true };
+    t.run();
+    await t.step(1500);
+    t.key(OK);
+    await t.step(3000);
+    const shown = t.says().includes('482 916');
+    const polledBefore = t.sent.filter((c) => c.path === 'poll' && c.token === 'fresh').length;
+    t.key(BACK);
+    const from = t.sent.length;
+    await t.step(10000);
+    const after = t.sent.slice(from);
+    return {
+      shown, polledBefore, code: t.says().includes('482 916'),
+      dropped: t.paths('code/drop').map((c) => c.token),
+      polledAfter: after.filter((c) => c.path === 'poll' && c.token === 'fresh').length,
+    };
+  },
+  // The same, with Back pressed before the code has come: the TV stays on its idle page, and the
+  // code that comes late is ended on the server and not asked after.
+  async anotherPersonBackEarly() {
+    const t = tv({ kept: 'old' });
+    t.answers.poll = (c) => (c.token === 'fresh' ? { ok: true, state: 'pairing', expires_in_s: 290, poll_ms: 2000 } : ready());
+    t.answers.code = [200, { ok: true, code: '482916', token: 'fresh', expires_in_s: 300 }, 0, 2000];
+    t.answers['code/drop'] = { ok: true };
+    t.run();
+    await t.step(1500);
+    t.key(OK);
+    await t.step(300);
+    t.key(BACK);
+    await t.step(10000);
+    return {
+      code: t.says().includes('482 916'), idle: t.says().includes('is ready'),
+      dropped: t.paths('code/drop').map((c) => c.token),
+      polled: t.sent.filter((c) => c.path === 'poll' && c.token === 'fresh').length,
+    };
+  },
   async unpairedWithACodeShown() {
     const t = tv({ kept: 'old' });
     t.answers.poll = ready();
@@ -2378,8 +2420,7 @@ const scenarios = {
     t.answers.code = { ok: true, code: '482916', token: 'fresh', expires_in_s: 300 };
     t.key(OK);
     await t.step(500);
-    t.key(RIGHT); t.key(OK);
-    const back = t.says();
+    const showing = t.says();
     t.answers.poll = (c) => (c.token === 'fresh' ? { ok: true, state: 'pairing', expires_in_s: 200, poll_ms: 2000 } : GONE);
     await t.step(6000);
     const said = t.says();
@@ -2396,7 +2437,7 @@ const scenarios = {
     u.key(RIGHT); u.key(OK);
     u.answers.poll = GONE;
     await u.step(6000);
-    return { back, said, late, gone: u.says(), store: u.store };
+    return { showing, said, late, gone: u.says(), store: u.store };
   },
   async loads() {
     const t = tv({ kept: 'old' });
@@ -2920,13 +2961,18 @@ const scenarios = {
   },
   async bootHasNoButtons() {
     const t = tv({ kept: 'old' });
-    t.answers.poll = ready();
+    t.now = null;
+    t.answers.poll = (c) => (c.token === 'fresh' ? { ok: true, state: 'pairing', expires_in_s: 290, poll_ms: 2000 } : ready({ play: t.now }));
     t.run();
     await t.step(1500);
     t.answers.code = { ok: true, code: '482916', token: 'fresh', expires_in_s: 300 };
     t.key(OK);
     await t.step(500);
-    t.key(RIGHT); t.key(OK);
+    // A film comes and goes over the code, which stays good, and leaves the TV on its idle page.
+    t.now = film();
+    await t.step(1500);
+    t.now = null;
+    await t.step(1500);
     t.answers.poll = (c) => (c.token === 'fresh' ? undefined : GONE);
     await t.step(1500);
     const said = t.says();

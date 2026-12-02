@@ -84,6 +84,7 @@ _VIEWER_MAY_REACH = {
     ("POST", "/api/tvs/{tv_id}/search"),
     ("GET", "/api/tvs/{tv_id}/chapter/{rating_key}/{n}.jpg"),
     ("POST", "/api/tv/device/code"),
+    ("POST", "/api/tv/device/code/drop"),
     ("POST", "/api/tv/device/poll"),
     ("POST", "/api/tv/device/ask"),
     ("POST", "/api/tv/device/unpair"),

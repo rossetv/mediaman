@@ -122,6 +122,16 @@ class PairingCodes:
             self._claimed.discard(key)
             self._open.pop(key, None)
 
+    def drop(self, token_hash: str) -> None:
+        """End the code of the TV that holds the token, as it stops showing it; one being paired
+        right now is left to its pairing."""
+        with self._lock:
+            self._open = {
+                key: a
+                for key, a in self._open.items()
+                if a.token_hash != token_hash or key in self._claimed
+            }
+
     def release(self, code: str) -> None:
         with self._lock:
             self._claimed.discard(self._hash(code))

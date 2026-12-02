@@ -138,3 +138,20 @@ def test_with_every_place_taken_by_as_many_addresses_a_new_code_is_still_given(s
 def test_the_code_itself_is_not_kept(store):
     code = store.issue("hash", None, HOME)
     assert code not in repr(vars(store))
+
+
+def test_a_dropped_code_no_longer_pairs_and_others_stay(store):
+    code = store.issue("hash", 4, HOME)
+    other = store.issue("other", None, HOME)
+    store.drop("hash")
+    assert store.look(code) is None
+    assert store.seconds_left("hash") is None
+    assert store.look(other) is not None
+
+
+def test_a_code_being_paired_is_not_dropped_under_the_person_entering_it(store):
+    code = store.issue("hash", 4, HOME)
+    assert store.claim(code) is not None
+    store.drop("hash")
+    store.release(code)
+    assert store.look(code) is not None

@@ -306,6 +306,22 @@ def test_a_code_pairs_once_and_not_after_five_minutes(tv, app, amy, bob, clock):
     assert tv.post("poll", token=token).status_code == 404
 
 
+def test_a_code_the_tv_backs_out_of_no_longer_pairs(tv, home, bob):
+    code, pending = tv.code()
+    assert tv.post("code/drop", token=pending).json() == {"ok": True}
+    resp = bob.post("/api/tvs/pair", json={"code": code})
+    assert (resp.status_code, resp.json()) == (404, {"ok": False, "error": "wrong_code"})
+    assert tv.post("poll", token=pending).status_code == 404
+
+
+def test_only_the_token_given_with_a_code_drops_it(tv, app, home, bob):
+    code, _ = tv.code()
+    _, someone_else = Tv(app).code()
+    for token in (tv.token, someone_else, "new"):
+        assert tv.post("code/drop", token=token).status_code == 200
+    assert bob.post("/api/tvs/pair", json={"code": code}).status_code == 200
+
+
 def test_pairing_needs_a_session(tv):
     code, _ = tv.code()
     assert tv.client.post("/api/tvs/pair", json={"code": code}).status_code == 401
