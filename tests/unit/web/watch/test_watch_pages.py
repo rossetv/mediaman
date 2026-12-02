@@ -1482,8 +1482,8 @@ class TestPlayerPage:
         ctx = get("/watch/play/512").json()
 
         assert ctx["item"]["title"] == "The Long Coast"
-        assert ctx["item"]["subtitle"] == "S1 · E2 — Episode 512"
-        assert ctx["next"] == {"href": "/watch/play/521", "label": "S2 · E1 — Episode 521"}
+        assert ctx["item"]["subtitle"] == "S1 · E2 · Episode 512"
+        assert ctx["next"] == {"href": "/watch/play/521", "label": "S2 · E1 · Episode 521"}
         assert ctx["show_href"] == ctx["back_href"] == "/watch/show/500?season=1"
         assert ctx["leaving"] == {"days": 4, "keep_id": "501", "season": 1}
 
