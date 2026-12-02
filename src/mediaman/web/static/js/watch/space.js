@@ -331,18 +331,25 @@
   /* The marks of a missing folder, of paused deletions, of off deletions and of a dry run, and their words. */
   function marks(b) {
     var said = '';
-    if (stats.unavailable_roots.length || stats.arr_unreachable.length || stats.arr_unplaced) {
+    var paused = pausedArr().length || stats.arr_unplaced;
+    if (stats.unavailable_roots.length || paused) {
       b.append(MM.dom.icon('i-triangle-exclamation', 'space-meter__warn'));
     }
     if (stats.unavailable_roots.length) {
       said += stats.unavailable_roots.length === 1 ? ', a folder is missing' : ', ' + stats.unavailable_roots.length + ' folders are missing';
     }
-    if (stats.arr_unreachable.length || stats.arr_unplaced) said += ', deletions are paused';
+    if (paused) said += ', deletions are paused';
     if (!deletes()) {
       b.append(MM.dom.icon('i-circle-info', 'space-meter__info'));
       said += stats.deletions_off ? ', deletions are off' : ', a dry run is on';
     }
     return said;
+  }
+
+  /* The services the last scan could not reach, but one whose key was saved again since: the next scan will. */
+  function pausedArr() {
+    var saved = stats.arr_key_saved || [];
+    return stats.arr_unreachable.filter(function (name) { return saved.indexOf(name) < 0; });
   }
 
   function leavingLabel() {
@@ -1560,7 +1567,7 @@
     }
     var list = pane.querySelector('.space-list');
     if (!list || !scheduled.length) {
-      var key = JSON.stringify([scheduled.length, stats.unavailable_roots, stats.arr_unreachable, stats.arr_key_unreadable, stats.arr_unplaced, stats.deletions_off, stats.dry_run, stats.plex_configured]);
+      var key = JSON.stringify([scheduled.length, stats.unavailable_roots, stats.arr_unreachable, stats.arr_key_unreadable, stats.arr_key_saved, stats.arr_unplaced, stats.deletions_off, stats.dry_run, stats.plex_configured]);
       if (!scheduled.length && key === scheduledHead) return;
       scheduledHead = key;
       redraw(pane, drawScheduled, function () { return pane.querySelector('.space-empty'); });
@@ -1848,7 +1855,7 @@
         window.UIFeedback.error('Cleared, but the list could not update. Refresh the page to see it.');
       });
     }, function (err) {
-      window.UIFeedback.error("Couldn't clear scheduled deletions. " + MM.api.messageOf(err, 'Try again.'));
+      window.UIFeedback.error('Couldn’t clear scheduled deletions. ' + MM.api.messageOf(err, 'Try again.'));
     }).then(function () {
       b.removeAttribute('aria-disabled');
       b.removeAttribute('aria-busy');
@@ -1939,7 +1946,7 @@
     }, function (err) {
       var msg = MM.api.messageOf(err, '');
       become(msg && msg.length < 30 ? msg : 'Failed');
-      window.UIFeedback.error("Couldn't re-download. " + MM.api.messageOf(err, 'Try again.'));
+      window.UIFeedback.error('Couldn’t re-download. ' + MM.api.messageOf(err, 'Try again.'));
     });
   }
 
@@ -2066,7 +2073,7 @@
           setTimeout(check, POLL_MS);
         } else if (data.status === 'skipped') {
           scanStopped(!data.reason ? 'Scan skipped' : 'Scan skipped: ' +
-            (data.reason === 'Plex not configured' ? 'Plex is not configured' : data.reason), { settings: true });
+            (data.reason === 'Plex not configured' ? 'Plex is not set up' : data.reason), { settings: true });
         } else if (data.status === 'error') {
           scanStopped('Scan failed: ' + (data.reason || 'unknown error'), { retry: true });
         } else {
@@ -2101,7 +2108,7 @@
       if (!running) runClock();
       pollScan();
     }, function (err) {
-      scanStopped("Couldn't start the scan. " + MM.api.messageOf(err, 'Try again.'), { retry: true });
+      scanStopped('Couldn’t start the scan. ' + MM.api.messageOf(err, 'Try again.'), { retry: true });
     });
   });
 

@@ -111,6 +111,8 @@ _DISK = _stats()["storage"]["disks"][0]  # type: ignore[index]
         _stats(deletions_off=True),
         _stats(dry_run=True, scheduled={"leaving": 1}),
         _stats(arr_unreachable=["Radarr"], scheduled={"leaving": 4}),
+        _stats(arr_unreachable=["Radarr", "Sonarr"], arr_key_saved=["Radarr"]),
+        _stats(arr_unreachable=["Radarr"], arr_key_saved=["Radarr"]),
         _stats(unavailable_roots=[{"path": "/a", "waiting": 1}, {"path": "/b", "waiting": 2}]),
         _stats(storage={"used_bytes": 8000 * GB, "disks": [_DISK | {"over_threshold": True}]}),
         _stats(
@@ -134,3 +136,12 @@ def test_the_server_draws_the_meter_as_space_js_redraws_it(stats) -> None:
     drawn = run_node(_HARNESS, "meterDrawn", json.dumps(stats))
     assert drawn.returncode == 0, drawn.stderr
     assert [*page.stack[0], page.button] == json.loads(drawn.stdout)
+
+
+def test_a_key_saved_since_the_scan_puts_no_warning_on_the_meter() -> None:
+    env = Environment(loader=FileSystemLoader(_TEMPLATES), autoescape=True)
+    meter = env.get_template("_watch_space.html").module.meter
+    saved = str(meter(_stats(arr_unreachable=["Radarr"], arr_key_saved=["Radarr"])))
+    assert "space-meter__warn" not in saved and "paused" not in saved
+    down = str(meter(_stats(arr_unreachable=["Radarr", "Sonarr"], arr_key_saved=["Radarr"])))
+    assert "space-meter__warn" in down and "deletions are paused" in down
