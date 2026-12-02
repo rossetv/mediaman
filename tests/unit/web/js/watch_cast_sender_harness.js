@@ -638,7 +638,7 @@ const scenarios = {
   // What the TV shows beside the picture, for a film, an episode with a name and one without a season.
   async metadata() {
     const out = {};
-    for (const line of ['2021', 'S2 · E3 — A — b', 'E7']) {
+    for (const line of ['2021', 'S2 · E3 — A — b', 'S2 · E3 · A · b', 'E7']) {
       const w = world();
       await casting(w, { title: { rating_key: '5', title: 'Orchard', subtitle: line } });
       const load = w.tv.loads[0];
@@ -1305,7 +1305,7 @@ const scenarios = {
     page.play.leave();
     const now = page.sender.now();
     const films = {};
-    for (const line of ['2021', 'E7', 'S2 · E3 — A — b']) {
+    for (const line of ['2021', 'E7', 'S2 · E3 — A — b', 'S2 · E3 · A · b']) {
       const f = world();
       const q = await casting(f, { title: { rating_key: '5', title: 'T', subtitle: line } });
       q.play.leave();

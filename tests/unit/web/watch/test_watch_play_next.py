@@ -99,7 +99,7 @@ def test_what_follows_is_asked_for_alone(play, plex_http):
 
     ctx = answer.json()
     assert (ctx["next"], ctx["next_state"], ctx["show_href"]) == (
-        {"href": "/watch/play/512?from=%2F", "label": "S1 · E2 — Episode 512"},
+        {"href": "/watch/play/512?from=%2F", "label": "S1 · E2 · Episode 512"},
         "next",
         "/watch/show/500?season=1",
     )

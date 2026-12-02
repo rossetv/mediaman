@@ -95,7 +95,7 @@
 
   /* What plays, in words. */
   function describe(state) {
-    var audio = find(state.audio_tracks, state.audio) || (state.audio_tracks || [])[0] || null;
+    var audio = find(state.audio_tracks, state.audio);
     return {
       audio: audio ? audioText(audio) : null,
       subtitle: subtitleText(state.subtitle ? find(state.subtitle_tracks, state.subtitle) : null),
@@ -108,7 +108,7 @@
   function defaultsLine(state) {
     var d = state.defaults || {};
     var now = describe(state);
-    var heard = (find(state.audio_tracks, state.audio) || (state.audio_tracks || [])[0] || {}).language;
+    var heard = (find(state.audio_tracks, state.audio) || {}).language;
     var audio = heard ? langWords(heard) + ' audio' : '';
     if (audio && d.audio_lang && d.audio_lang !== heard) audio += ' (no ' + langWords(d.audio_lang) + ' here)';
     var subs = now.subtitle !== OFF ? now.subtitle.said
@@ -448,7 +448,7 @@
 
       var more = languages();
       var audio = state.audio_tracks || [];
-      var playing = find(audio, state.audio) || audio[0];
+      var playing = find(audio, state.audio);
       var mine = (state.defaults || {}).audio_lang;
       var tagged = mine && audio.filter(function (t) { return t.language === mine && !t.commentary; })[0];
       cols.appendChild(column('audio', 'Audio', audio.map(function (t) {

@@ -1791,14 +1791,31 @@ const scenarios = {
       missing: [{ audio_lang: 'en', subtitle_lang: 'fr' }, null],
       forced: [{ audio_lang: 'en', subtitle_lang: null }, '72'],
       noAudio: [{ audio_lang: 'ja', subtitle_lang: null }, null],
+      // Plex does not say which audio track plays.
+      audioUnknown: [{ audio_lang: 'de', subtitle_lang: null }, null, null],
     };
-    const [defaults, subtitle] = cases[p.win.serverPlays];
-    p.replies[0] = answer('best', Object.assign({}, TRACKS, { subtitle: subtitle }));
+    const [defaults, subtitle, audio] = cases[p.win.serverPlays];
+    const playing = audio === undefined ? {} : { audio: audio };
+    p.replies[0] = answer('best', Object.assign({}, TRACKS, { subtitle: subtitle }, playing));
     p.held.tracks = { remembered: false, defaults: defaults };
     await streamPlays(p, 30);
     await settle();
     click(p.q('[data-tracks]').querySelector('[data-av-btn]'));
     return chooserState(p).foot;
+  },
+
+  /* Plex does not say which audio track plays: what the Audio & subtitles button says. */
+  async tracks_audio_unconfirmed(p) {
+    p.replies[0] = answer('best', Object.assign({}, TRACKS, { audio: null }));
+    p.held.tracks = { remembered: false, defaults: { audio_lang: null, subtitle_lang: null } };
+    await streamPlays(p, 30);
+    await settle();
+    const btn = p.q('[data-tracks]').querySelector('[data-av-btn]');
+    const out = { text: btn.textContent, label: btn.getAttribute('aria-label') };
+    click(btn);
+    await settle();
+    out.checked = chooserState(p).checked;
+    return out;
   },
 
   /* The languages to get, opened for audio and for subtitles before anything is picked in them. */
@@ -3014,6 +3031,8 @@ const scenarios = {
     const h = p.hlsList[0];
     const error = () => loadError('fragLoadError', p.win.serverPlays === 'gateway' ? 502 : 0);
     const notice = () => !gone(p.q('[data-lost]'));
+    // The drop is the whole connection's: the server's light request goes unanswered too.
+    p.held.light = p.win.serverPlays === 'gateway' ? 'gateway' : 'silent';
     const out = { role: p.q('[data-lost]').parentNode.getAttribute('role') };
     const at = [];
     h.emit('hlsError', error());
@@ -3092,6 +3111,8 @@ const scenarios = {
     playOn(p, 5);
     const h = p.hlsList[0];
     const error = () => loadError('fragLoadError', 0);
+    // The whole connection drops: the server's light request goes unanswered too.
+    p.held.light = 'silent';
     h.emit('hlsError', error());
     const fail = failingLoads(h, error);
     for (let i = 0; i < 90; i++) { playOn(p, 1); p.tick(1000); fail(); }
@@ -3177,6 +3198,8 @@ const scenarios = {
     await streamPlays(p, 100);
     playOn(p, 5);
     const h = p.hlsList[0];
+    // The whole connection drops: the server's light request goes unanswered too.
+    p.held.light = 'silent';
     p.video.readyState = 2;
     fire(p.video, 'waiting');
     h.emit('hlsError', loadError('fragLoadError', 0));
@@ -3185,6 +3208,7 @@ const scenarios = {
     if (way === 'message') await failFor(p, 65000, fail);
     if (way === 'under way') p.tick(1000);
     p.sleep(HOURS);
+    p.held.light = 'answered';
     const loads = h.loads.length;
     const plays = p.video.plays;
     if (way === 'asleep') p.tick(1);
@@ -3528,6 +3552,21 @@ const scenarios = {
       }
       return times;
     };
+    /* How often the loads are tried again after a stretch of none, in this long. */
+    const resumes = async (ms) => {
+      let times = 0;
+      let quiet = 0;
+      for (let i = 0; i < ms; i += 500) {
+        const loads = h.loads.length;
+        p.tick(500);
+        fail();
+        await settle();
+        if (h.loads.length === loads) { quiet += 500; continue; }
+        if (quiet >= 20000) times++;
+        quiet = 0;
+      }
+      return times;
+    };
     const out = {};
     if (p.win.serverPlays === 'plays between') {
       out.before = await comesUp(100000);
@@ -3540,7 +3579,9 @@ const scenarios = {
       await failFor(p, 65000, fail);
       out.dropped = messageState(p);
     }
-    Object.assign(out, { rounds: await comesUp(600000), message: messageState(p) });
+    // A card that the video stopped loading stays up through the rounds: they are its loads.
+    const rounds = out.dropped && out.dropped.text === 'The video stopped loading.' ? resumes : comesUp;
+    Object.assign(out, { rounds: await rounds(600000), message: messageState(p) });
     const asked = p.held.lights.length;
     const loads = h.loads.length;
     out.later = [await comesUp(300000), p.held.lights.length - asked, h.loads.length - loads];
@@ -4054,6 +4095,7 @@ const scenarios = {
     refuse();
     fire(p.video, 'waiting');
     p.tick(2000);
+    if (/^lost/.test(way)) p.held.light = 'silent';
     if (way === 'lost for a while') {
       h.emit('hlsError', loadError('fragLoadError', 0));
       await failFor(p, 50000, failingLoads(h, () => loadError('fragLoadError', 0)));
@@ -4110,6 +4152,8 @@ const scenarios = {
       lost: () => loadError('fragLoadError', +status),
     };
     const order = first === 'refused' ? ['refused', 'lost'] : ['lost', 'refused'];
+    // The whole connection drops: the server's light request goes unanswered too.
+    p.held.light = 'silent';
     p.video.readyState = 2;
     fire(p.video, 'waiting');
     const out = { at: null };
@@ -4168,6 +4212,8 @@ const scenarios = {
     playOn(p, 5);
     const h = p.hlsList[0];
     const lose = () => h.emit('hlsError', loadError('fragLoadError', 0));
+    // The whole connection drops: the server's light request goes unanswered too.
+    p.held.light = 'silent';
     h.emit('hlsError', loadError('fragLoadError', 429, null, { 'retry-after': '2' }));
     p.video.readyState = 2;
     fire(p.video, 'waiting');
@@ -4867,6 +4913,28 @@ const scenarios = {
     turned.chooser = box(p).style.marginRight;
     out.turned = turned;
     return out;
+  },
+
+  /* Audio & subtitles open in the control of the bar, and the phone turns to where that control
+     is not shown: the sheet closes, and the focus goes to the control that is. */
+  async chooser_turned_away(p) {
+    p.replies[0] = answer('1080p-8000', TRACKS);
+    await streamPlays(p, 30);
+    const own = p.q('[data-tracks]').querySelector('[data-av-btn]');
+    const other = p.q('[data-tracks-top]').querySelector('[data-av-btn]');
+    click(own);
+    await settle();
+    const box = p.q('[data-tracks]').querySelector('.player-av');
+    box.getClientRects = () => [];
+    own.getClientRects = () => [];
+    p.win.listeners.resize.forEach((fn) => fn());
+    await settle();
+    return {
+      open: chooserState(p).open,
+      expanded: [own, other].map((b) => b.getAttribute('aria-expanded')),
+      html: doc.documentElement.classList.contains('player-av-open'),
+      focus: doc.activeElement === other,
+    };
   },
 
   /* K plays and pauses as Space does; C opens audio and subtitles, which Escape closes. */
@@ -7687,6 +7755,7 @@ const scenarios = {
     const out = { lost: awayState(p), inert: p.q('[data-play]').inert, starts: p.starts().length, twice: p.q('[data-away-end]').style.visibility !== 'hidden' };
     out.endInert = [p.q('[data-away-end]').inert, p.q('[data-next-btn]').inert];
     out.focus = doc.activeElement === p.q('[data-message]');
+    out.dimmed = p.root.classList.contains('is-lost');
     if (how === 'keys') {
       const at = way.media.currentTime;
       key(' '); key('ArrowRight'); p.tick(2000);
@@ -7723,6 +7792,7 @@ const scenarios = {
     out.after = awayState(p);
     out.inertAfter = p.q('[data-play]').inert;
     out.twiceAfter = p.q('[data-away-end]').style.visibility !== 'hidden';
+    out.dimmedAfter = p.root.classList.contains('is-lost');
     out.stops = way.stops;
     out.startsAfter = p.starts().length;
     return out;
@@ -9022,6 +9092,295 @@ Object.assign(scenarios, {
   },
 });
 
+/* A forced image subtitle (72) burned in by default, so the start was converted. */
+const FORCED_BURNED = Object.assign({}, TRACKS, { subtitle: '72', subtitle_burned: true, text_subtitles: ['71'], original_why: 'image_subtitles' });
+
+Object.assign(scenarios, {
+  /* Original picked where only signs and songs, burned in, kept it from playing. */
+  async original_forced_off(p) {
+    p.held.tracks = { remembered: false, remembered_subtitle_choice: null, defaults: { audio_lang: null, subtitle_lang: null } };
+    p.replies[0] = answer('1080p-8000', FORCED_BURNED);
+    await streamPlays(p, 600);
+    await settle();
+    const out = { before: menuState(p).notes };
+    p.held.trackAnswer = { remembered: true, remembered_subtitle_choice: 'off', defaults: { audio_lang: null, subtitle_lang: null }, subtitle: null };
+    p.replies.push(answer('original', Object.assign({}, TRACKS, { subtitle: null, text_subtitles: ['71'] })));
+    click(p.q('[data-quality="original"]'));
+    p.tick(400);
+    await settle();
+    await streamPlays(p, 600);
+    await settle();
+    out.puts = p.calls.filter((c) => /\/api\/watch\/tracks\//.test(c.url) && c.body).map((c) => c.body);
+    const bodies = () => p.calls.filter((c) => /\/api\/watch\/stream$/.test(c.url)).map((c) => [c.body.quality, c.body.subtitle || null]);
+    out.starts = bodies();
+    out.notes = menuState(p).notes;
+    out.saved = p.storage['mediaman.watch.quality'] || null;
+    // Back on a converted quality, the forced subtitle is asked for again.
+    p.replies.push(answer('1080p-8000', FORCED_BURNED));
+    click(p.q('[data-quality="1080p-8000"]'));
+    p.tick(400);
+    await settle();
+    await streamPlays(p, 600);
+    await settle();
+    out.back = bodies().slice(out.starts.length);
+    return out;
+  },
+
+  /* Original picked where burned signs and songs kept it from playing, then the other English
+     audio, whose language has the same forced subtitle. */
+  async original_forced_off_audio(p) {
+    p.held.tracks = { remembered: false, remembered_subtitle_choice: null, defaults: { audio_lang: null, subtitle_lang: null } };
+    p.replies[0] = answer('1080p-8000', FORCED_BURNED);
+    await streamPlays(p, 600);
+    await settle();
+    p.replies.push(answer('original', Object.assign({}, TRACKS, { subtitle: null, text_subtitles: ['71'] })));
+    click(p.q('[data-quality="original"]'));
+    p.tick(400);
+    await settle();
+    await streamPlays(p, 600);
+    await settle();
+    const starts = p.starts().length;
+    p.held.trackAnswer = { audio: '63', subtitle: '72', remembered: true, remembered_subtitle_choice: null, defaults: { audio_lang: null, subtitle_lang: null } };
+    p.replies.push(answer('original', Object.assign({}, TRACKS, { audio: '63', subtitle: null, text_subtitles: ['71'] })));
+    await pickTrack(p, '[data-audio="63"]');
+    await streamPlays(p, 600);
+    await settle();
+    const bodies = () => p.calls.filter((c) => /\/api\/watch\/stream$/.test(c.url)).map((c) => [c.body.quality, c.body.subtitle || null]);
+    const out = { starts: bodies().slice(starts), errors: p.toasts.filter((t) => t.kind === 'error').map((t) => t.text) };
+    // Then the forced subtitles picked: the off for this play is over.
+    const before = bodies().length;
+    p.held.trackAnswer = { audio: '63', subtitle: '72', remembered: true, remembered_subtitle_choice: null, defaults: { audio_lang: null, subtitle_lang: null } };
+    p.replies.push(answer('1080p-8000', Object.assign({}, FORCED_BURNED, { audio: '63' })));
+    await pickTrack(p, '[data-subtitle="72"]');
+    await streamPlays(p, 600);
+    await settle();
+    out.subtitlePicked = bodies().slice(before);
+    return out;
+  },
+
+  /* The chapter menu opened while the video goes to a cast: its pictures come from the cast's stream. */
+  async away_chapter_pictures(p) {
+    const pics = p.held.pics = [];
+    p.replies[0] = answer('1080p-8000', { chapters: CHAPTERS.map((c) => Object.assign({}, c, { has_thumb: true })), markers: [] });
+    await streamPlays(p, 30);
+    const way = castWay(true);
+    p.win.MM.playOn.register(way);
+    await openSheet(p);
+    click(rowOf('cast'));
+    press(p.q('[data-chapter-btn]'));
+    await settle();
+    mediaPlays(way.media, way.stream.position_s);
+    await settle();
+    return { stream: way.stream.stream_id, pics: pics.map((r) => r.url) };
+  },
+
+  /* Pause pressed while the first start still spins, then (`twice`) Play again. */
+  async first_pause(p) {
+    click(p.q('[data-play]'));
+    if (p.win.serverPlays === 'twice') click(p.q('[data-play]'));
+    await settle();
+    p.hlsList[0].emit('hlsManifestParsed');
+    await settle();
+    return { plays: p.video.plays, label: playState(p).label };
+  },
+
+  /* The chapter menu opened while a new quality's stream starts: its pictures come from that stream. */
+  async chapter_pictures_restart(p) {
+    const pics = p.held.pics = [];
+    const marks = Object.assign({ chapters: CHAPTERS, markers: [] }, WITH_FRAMES);
+    p.replies[0] = answer('1080p-8000', marks);
+    await streamPlays(p, 30);
+    p.replies.push(answer('720p-4000', marks));
+    click(p.q('[data-quality="720p-4000"]'));
+    press(p.q('[data-chapter-btn]'));
+    await settle();
+    return pics.map((r) => r.url);
+  },
+
+  /* The pictures asked of a stream that restarts meanwhile; each comes back gone: they are asked
+     of the new stream, and none is given up on. */
+  async chapter_picture_gone_in_restart(p) {
+    const pics = p.held.pics = [];
+    const marks = Object.assign({ chapters: CHAPTERS, markers: [] }, WITH_FRAMES);
+    p.replies[0] = answer('1080p-8000', marks);
+    await streamPlays(p, 30);
+    press(p.q('[data-chapter-btn]'));
+    await settle();
+    const old = pics.slice();
+    p.replies.push(answer('720p-4000', marks));
+    click(p.q('[data-quality="720p-4000"]'));
+    await settle();
+    old.forEach((r) => r.answer(404));
+    await settle();
+    const tail = (r) => r.url.split('/').slice(-2).join('/');
+    const fresh = pics.filter((r) => !old.includes(r));
+    return { old: old.map(tail), fresh: fresh.map(tail), stale: fresh.filter((r) => r.url.includes('/stream/a1/')).length };
+  },
+
+  /* Drawn English in one episode, then in the next played in place. */
+  async drawn_next_in_place(p) {
+    p.replies[0] = drawnAnswer('original');
+    await streamPlays(p, 30);
+    await settle();
+    p.replies.push(drawnAnswer('original'));
+    click(p.q('[data-next-btn]'));
+    await settle();
+    await streamPlays(p, 0);
+    await settle();
+    return drawnState(p).map((t) => [t.label, t.mode]);
+  },
+
+  /* An episode whose original was refused, and one this browser kept as failing; then the next
+     episode in place, its start not answered yet, where Original is picked. */
+  async refusal_next_in_place(p) {
+    p.storage['mediaman.watch.failed'] = 'hevc-ts@0';
+    p.replies[0] = answer('1080p-8000', { original_why: 'image_subtitles', original_failed: 'hevc-ts' });
+    await streamPlays(p, 30);
+    click(p.q('[data-next-btn]'));
+    await settle();
+    const notes = menuState(p).notes;
+    click(p.q('[data-quality="original"]'));
+    await settle();
+    return { notes: notes, failed: p.storage['mediaman.watch.failed'] };
+  },
+
+  /* A change of tracks Plex will not play; while the old choice is put back, a quality is picked. */
+  async track_failure_then_quality(p) {
+    p.replies[0] = answer('1080p-8000', TRACKS);
+    p.held.tracks = { remembered: true, remembered_subtitle_choice: null, defaults: { audio_lang: null, subtitle_lang: null } };
+    await streamPlays(p, 600);
+    await settle();
+    // The refusal holds back what puts the old choice back.
+    p.held.answer = () => {
+      p.held.put = 'later';
+      p.held.answer = null;
+      return { err: { status: 409, error: 'track_unavailable' } };
+    };
+    await pickTrack(p, '[data-audio="62"]');
+    p.held.put = null;
+    p.replies.push(answer('720p-4000', TRACKS));
+    click(p.q('[data-quality="720p-4000"]'));
+    await settle();
+    const before = p.starts().length;
+    p.held.release();
+    await settle();
+    return { before: before, after: p.starts().length, starts: p.starts() };
+  },
+
+  /* What follows left pending, its request still under way as the stream starts. */
+  async next_pending_once(p) {
+    await streamPlays(p, 0);
+    await settle();
+    return p.calls.filter((c) => c.page && /next=only$/.test(c.url)).length;
+  },
+
+  /* Only the video's segments fail, the server itself answering, for a minute and more; then one comes. */
+  async segments_stopped(p) {
+    await streamPlays(p, 100);
+    playOn(p, 5);
+    const h = p.hlsList[0];
+    const error = () => loadError('fragLoadError', 0);
+    fire(p.video, 'waiting');
+    h.emit('hlsError', error());
+    const fail = failingLoads(h, error);
+    const out = { cardAt: null };
+    for (let t = 500; t <= 70000; t += 500) {
+      p.tick(500);
+      fail();
+      await settle();
+      if (out.cardAt === null && !gone(p.q('[data-message]'))) {
+        out.cardAt = t;
+        out.message = messageState(p);
+        out.notice = noticeOf(p);
+        out.loads = h.loads.length;
+      }
+    }
+    out.later = { message: messageState(p), loads: h.loads.length };
+    h.emit('hlsFragLoaded');
+    await settle();
+    out.back = messageState(p);
+    return out;
+  },
+
+  /* Only the video's segments fail, the server itself answering, for two minutes; then one comes. */
+  async segments_stopped_long(p) {
+    await streamPlays(p, 100);
+    playOn(p, 5);
+    const h = p.hlsList[0];
+    const error = () => loadError('fragLoadError', 0);
+    fire(p.video, 'waiting');
+    h.emit('hlsError', error());
+    const fail = failingLoads(h, error);
+    const out = { cardAt: null, hidden: [], noticed: [] };
+    for (let t = 500; t <= 130000; t += 500) {
+      p.tick(500);
+      fail();
+      await settle();
+      const up = !gone(p.q('[data-message]'));
+      if (out.cardAt === null && up) { out.cardAt = t; out.loads = h.loads.length; }
+      if (out.cardAt === null) continue;
+      if (!up) out.hidden.push(t);
+      if (noticeOf(p)) out.noticed.push(t);
+    }
+    out.later = { message: messageState(p), loads: h.loads.length };
+    h.emit('hlsFragLoaded');
+    await settle();
+    out.back = messageState(p);
+    return out;
+  },
+
+  /* The card that the video stopped loading is up, as loads go on failing; then something that is
+     not the person's press on it comes: the system's Pause (another app took the sound) or hls.js
+     nudging the stalled video along. */
+  async session_stopped_card(p) {
+    const media = p.win.navigator.mediaSession;
+    await streamPlays(p, 100);
+    playOn(p, 5);
+    const h = p.hlsList[0];
+    const error = () => loadError('fragLoadError', 0);
+    fire(p.video, 'waiting');
+    h.emit('hlsError', error());
+    const fail = failingLoads(h, error);
+    for (let t = 0; t < 20000 && gone(p.q('[data-message]')); t += 500) { p.tick(500); fail(); await settle(); }
+    const out = { before: messageState(p) };
+    if (p.win.serverPlays === 'pause') media.handlers.pause({ action: 'pause' });
+    else {
+      p.video.currentTime += 0.1;
+      fire(p.video, 'seeking');
+      fire(p.video, 'seeked');
+    }
+    await settle();
+    out.after = messageState(p);
+    out.paused = p.video.paused;
+    h.emit('hlsFragLoaded');
+    await settle();
+    out.back = messageState(p);
+    return out;
+  },
+
+  /* The segments fail and so does every light request, at once (a proxy's 504) or unanswered:
+     when each light request went out, until the message comes. */
+  async segments_light_gone(p) {
+    await streamPlays(p, 100);
+    playOn(p, 5);
+    const h = p.hlsList[0];
+    const error = () => loadError('fragLoadError', 0);
+    p.held.light = p.win.serverPlays;
+    fire(p.video, 'waiting');
+    h.emit('hlsError', error());
+    const fail = failingLoads(h, error);
+    const asked = [];
+    let seen = p.held.lights.length;
+    for (let t = 100; t <= 59000; t += 100) {
+      p.tick(100);
+      fail();
+      await settle();
+      for (; seen < p.held.lights.length; seen++) asked.push(t);
+    }
+    return asked;
+  },
+});
+
 /* Web Audio, counting each context the page makes: the server levels the sound, never the page. */
 function countAudio(win) {
   win.audioContexts = 0;
@@ -9124,6 +9483,7 @@ function introState(p) {
       firstPages[href] = { html: fs.readFileSync(f, 'utf8') };
     });
   }
+  if (name === 'next_pending_once') firstPages['/watch/play/1?next=only'] = 'hangs';
   const p = boot(fs.readFileSync(file, 'utf8'), reduced === 'reduced', saved, serverPlays, null, elsewhere);
   p.elsewhere = elsewhere;
   if (elsewhere) {

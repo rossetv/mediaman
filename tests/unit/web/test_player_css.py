@@ -413,3 +413,12 @@ def test_the_script_sets_the_classes_the_toast_rules_wait_on() -> None:
     for cls in ("player-menu-open", "player-av-open"):
         assert f"classList.toggle('{cls}'" in js
         assert f"html.has-player.{cls} .ui-toast" in css
+
+
+@pytest.mark.parametrize("media", ["(max-width: 900px)", "(pointer: coarse)"])
+@pytest.mark.parametrize("opened", ["html.player-menu-open", "html.player-av-open"])
+def test_the_seek_row_faded_under_an_open_menu_takes_no_taps(media: str, opened: str) -> None:
+    # A tap beside the menu then closes it, and never seeks the hidden bar.
+    faded = style(f"{opened} .player-seek-row", "_player.css", media)
+    assert faded.get("opacity") == "0"
+    assert faded.get("pointer-events") == "none"

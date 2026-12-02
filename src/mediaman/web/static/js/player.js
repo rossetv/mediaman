@@ -128,6 +128,9 @@
   var LOST_FOR_MS = 60000;
   /* And where the server refuses, or refuses and is lost by turns, for this long. */
   var NONE_FOR_MS = 2 * LOST_FOR_MS;
+  /* Where the server answers but the video's loads still fail, the picture waits this long before
+     the person is offered Back and Try again; the loads go on being tried under that. */
+  var STUCK_MS = 15000;
   /* How long a light request may go unanswered before the connection counts as lost. It needs
      neither Plex nor, sent with no session, the database. */
   var LIGHT_URL = '/healthz';
@@ -195,6 +198,7 @@
   var MSG_UNSUPPORTED = "This browser can't play video here. On iPhone and iPad, iOS 17.1 or later is needed.";
   var MSG_FAILED = "Can't play this right now.";
   var MSG_LOST = "Can't reach mediaman. Check your connection.";
+  var MSG_STOPPED = 'The video stopped loading.';
   var MSG_BUSY = 'The server is busy right now. Try again in a moment.';
   var NOTICE_LOST = 'Connection lost. Trying again…';
   var NOTICE_BUSY = 'The server is busy. Trying again…';
@@ -300,6 +304,9 @@
     rows = readJSON(el, 'data-qualities') || [];
     offered = null;
     cannotWhy = null;
+    originalWhy = null;
+    originalFailed = null;
+    copiedKind = null;
     leaving = readJSON(el, 'data-leaving');
     backHref = el.getAttribute('data-back-href') || '/';
     showHref = el.getAttribute('data-show-href') || '';
@@ -333,9 +340,9 @@
     video.addEventListener(name, fn);
   }
 
-  function useVideo(next) {
+  function useVideo(incoming) {
     heard.forEach(function (h) { video.removeEventListener(h[0], h[1]); });
-    video = next;
+    video = incoming;
     heard.forEach(function (h) { video.addEventListener(h[0], h[1]); });
   }
 
@@ -481,6 +488,7 @@
   var audioGood = null;
   var given = null;          // the tracks it can be given and has, as its start said
   var tracks = null;         // the title's tracks and those that play, as the last start said (watch/tracks.js)
+  var signsOffFor = null;    // the title whose burned signs and songs Original turned off, for this play
   var askedTracks = null;    // the title whose kept choice and defaults were asked for
   var trackSwitch = null;    // a change of tracks on its way: {what, before, want}
   var trackHold = false;     // the picture is held for it: the play button stays as it was
@@ -713,19 +721,46 @@
         addSpan(btn.querySelector('.player-menu-main'), why ? 'player-menu-why' : 'player-menu-sub',
           why || (levelled() ? 'Direct Stream · ' : 'Direct Play · ') +
             (row.height >= 2160 ? '4K' : row.height >= 720 ? row.height + 'p' : 'SD') +
-            (row.picture ? ' ' + row.picture : '') + (levelled() ? ' · sound levelled' : ' · no conversion'));
+            (row.picture ? ' ' + row.picture : '') + (levelled() ? ' · sound levelled' : ''));
       }
       list.appendChild(btn);
     });
     if (cannotWhy) addNote(els.qualityMenu, NOTES_CANNOT[cannotWhy] || NOTES_CANNOT.unplayable);
     else if (away) addNote(els.qualityMenu, NOTE_QUALITY);
     else if (rows.length && !rows.some(function (r) { return r.kind === 'original'; })) addNote(els.qualityMenu, NOTES_WHY[originalWhy] || NOTE_NO_ORIGINAL);
+    else if (forcedBurned()) addNote(els.qualityMenu, 'Original turns off the ' + subtitleName(forcedBurned()) + ' subtitles.');
     else if (KEPT_WHY[originalWhy] && NOTES_WHY[originalWhy] && !ROW_WHY[originalWhy]) addNote(els.qualityMenu, NOTES_WHY[originalWhy]);
-    else if (playsAsStored()) addNote(els.qualityMenu, levelled() ? NOTE_STORED_LEVELLED : NOTE_STORED);
+    else if (forcedLeft() && convertRows().length) {
+      addNote(els.qualityMenu, subtitleName(forcedLeft()) + ' subtitles are off with Original; turn them on for ' + convertRows()[0].label + '.');
+    } else if (playsAsStored()) addNote(els.qualityMenu, levelled() ? NOTE_STORED_LEVELLED : NOTE_STORED);
     if (showHref) addAutoplayRow();
     showQuality();
     MM.tracks.fadeEnds(list);
     if (hadFocus) focusMenu(els.qualityMenu);
+  }
+
+  function subtitleTrack(id) {
+    return tracks && tracks.subtitle_tracks.filter(function (t) { return t.id === id; })[0] || null;
+  }
+
+  /* What the chooser calls a subtitle. */
+  function subtitleName(t) { return MM.tracks.describe({ subtitle: t.id, subtitle_tracks: [t] }).subtitle.short; }
+
+  /* Signs and songs burned into the picture, which alone keep the original from playing: picking
+     Original turns them off. */
+  function forcedBurned() {
+    var t = !away && originalWhy === 'image_subtitles' && tracks && subtitleTrack(tracks.subtitle);
+    return t && t.forced ? t : null;
+  }
+
+  /* The signs and songs of the language heard, off while the original plays: burned into the
+     picture, they would keep it from playing. */
+  function forcedLeft() {
+    if (away || playing !== 'original' || !tracks || tracks.subtitle) return null;
+    var heard = (tracks.audio_tracks.filter(function (t) { return t.id === tracks.audio; })[0] || {}).language;
+    return tracks.subtitle_tracks.filter(function (t) {
+      return t.forced && heard && t.language === heard && (tracks.text_subtitles || []).indexOf(t.id) < 0;
+    })[0] || null;
   }
 
   /* The part of a menu that scrolls. */
@@ -804,6 +839,8 @@
       if (now.height) after = ' · ' + now.height + 'p';
     } else if (auto && now) before = 'Automatic · ';
     else if (now && now.label !== res) before = now.label + ' · ';
+    // Where heights share a size, the menu's row says which: so does the pill.
+    else if (now && rowName(now) !== now.label) res = rowName(now);
     else if (now) after = ' · ' + now.detail;
     // Nothing plays, so the pill names no quality.
     if (cannotWhy) { before = after = ''; res = 'Quality'; }
@@ -826,7 +863,10 @@
       keepFailure(originalFailed, false);
       originalFailed = offered = null;
     }
-    var same = !again && value === quality && !override;
+    var signsOff = value === 'original' && !!forcedBurned();
+    if (signsOff) signsOffFor = item.rating_key;
+    else if (value !== 'original') signsOffFor = null;
+    var same = !again && !signsOff && value === quality && !override;
     pressedPlay();
     /* Even the same one: a saved choice the server does not know may stand in its place. */
     setQuality(value);
@@ -1286,10 +1326,10 @@
   /* Something went unanswered: a server that answers a light request is only slow. Neither
      is called where a drop was found meanwhile and is being tried again. */
   function ifReached(yes, no) {
-    var asked = Date.now();
+    var sentAt = Date.now();
     askLight(function (answered) {
       if (lost && (lost.over || lost.tryTimer !== null)) return;
-      if (!answered && bytesAt < asked) { no(); return; }
+      if (!answered && bytesAt < sentAt) { no(); return; }
       reached();
       yes();
     });
@@ -1331,7 +1371,8 @@
     lost.over = true;
     if (lost.gaveUp) lost.gaveUp();
     leaveNative();
-    showMessage(MSG_LOST, tryLost);
+    // Already up, it is not said again, nor does it take the focus.
+    if (!(lost.stuck && shown(els.message) && tryAgain === tryLost)) showMessage(lost.stuck ? MSG_STOPPED : MSG_LOST, tryLost);
     if (backRounds < BACK_ROUNDS) watchBack();
   }
 
@@ -1354,11 +1395,21 @@
     }, LIGHT_EVERY_MS);
   }
 
-  function goOnTrying() {
+  /* `quietly`: by itself, the card that the video stopped loading stays up until a load comes or
+     the person acts, as the server answering says nothing of the loads. */
+  function goOnTrying(quietly) {
     clearTimeout(lost.backTimer);
     lost.over = false;
     lost.wait = LOST_FIRST_MS;
     countLost();
+    if (quietly && lost.stuck) {
+      askAgain();
+      return;
+    }
+    if (lost.stuck) {
+      lost.stuck = false;
+      watchStuck();
+    }
     hideMessage();
     setLoading(video.ended || video.readyState < 3);
     askAgain();
@@ -1379,13 +1430,14 @@
     clearTimeout(lost.tryTimer);
     clearTimeout(lost.endTimer);
     clearTimeout(lost.backTimer);
+    clearTimeout(lost.stuckTimer);
     lost = null;
     showNotice();
   }
 
   function reached() {
     if (!lost) return;
-    if (lost.over) hideMessage();
+    if (lost.over || lost.stuck) hideMessage();
     if (lostLong()) {
       wantPlaying = false;
       video.pause();
@@ -1403,7 +1455,7 @@
     if (waitingSince === null) {
       return null;
     } else if (lost) {
-      if (!lost.over) text = NOTICE_LOST;
+      if (!lost.over && !lost.stuck) text = NOTICE_LOST;
       since = waitingSince;
       after = LOST_NOTICE_MS;
     } else if (noneSince !== null) {
@@ -1457,7 +1509,7 @@
   function cameBack() {
     if (!lost) return;
     if (lost.over && lostLong()) return;
-    if (lost.over) goOnTrying();
+    if (lost.over) goOnTrying(true);
     else tryUnattended();
   }
 
@@ -1519,6 +1571,7 @@
     if (away && subtitle !== null) body.subtitle = subtitle;
     if (away && audio !== null) body.audio = audio;
     if (!away) body.decodes = decodes();
+    if (!away && signsOffFor === item.rating_key && asked() === 'original') body.subtitle = 'off';
     /* An AirPlay TV is given the address alone, and shows nothing drawn here: it is burned in. */
     if (!away && DRAWS_TEXT && !local.webkitCurrentPlaybackTargetIsWireless) body.text_subtitles = true;
     return body;
@@ -1601,14 +1654,14 @@
     function gaveUp() { starting = false; }
 
     var attempts = 0;
-    function attempt(tries) {
+    function tryStart(tries) {
       var mine = ++attempts;
       var dropped = function () { return gen !== generation || mine !== attempts; };
       var again = function () {
         starting = true;
         swapping = true;
         endHungStart();
-        attempt(tries);
+        tryStart(tries);
       };
       /* The connection that dropped has not come back, or the server hangs. */
       var unanswered = function () {
@@ -1657,11 +1710,13 @@
           pickQueued();
           if (away) {
             if (data.markers) takeMarks(data);
+            nextThumb();
             loadAway(data);
             return;
           }
           takePreviews(data.previews);
           takeMarks(data);
+          nextThumb();
           if (aimS !== null) land();
           airplayUrl = data.airplay || null;
           /* An AirPlay TV chosen while it started shows nothing drawn here, nor HEVC in MPEG-TS. */
@@ -1682,7 +1737,7 @@
           reached();
           /* Asked for by itself, after the person asked another page. */
           if (status === 410 && code === 'replaced') { streamReplaced(); return; }
-          if (tries < 1 && RETRY_STATUS[status]) return attempt(tries + 1);
+          if (tries < 1 && RETRY_STATUS[status]) return tryStart(tries + 1);
           if (trackSwitch && trackSwitch.want && code !== 'track_unavailable') {
             /* Not for the tracks: the choice stays, for the next start, and the failure is said
                as any other. */
@@ -1700,7 +1755,7 @@
             swapNotice = MM.tracks.said(failed.what, trackState(), true);
             swapInfo = false;
             chooser.changing(false);
-            return putBack(failed).then(function () { return attempt(tries); });
+            return putBack(failed).then(function () { if (!dropped()) return tryStart(tries); });
           }
           /* A file Plex cannot play, for whatever cause, is told from the rest. */
           var cannot = /^unplayable/.test(code || '');
@@ -1710,7 +1765,7 @@
             quality = 'auto';
             good = choice();
             showQuality();
-            return attempt(tries);
+            return tryStart(tries);
           }
           if (mayRevert() && (!known || known.retry)) {
             /* The old stream is already stopped. */
@@ -1726,7 +1781,7 @@
           } else showMessage(known ? known.text : MSG_FAILED, known && !known.retry ? null : retry);
         });
     }
-    return attempt(0);
+    return tryStart(0);
   }
 
   var playlistUrl;
@@ -1912,6 +1967,33 @@
     h.stopLoad();
     /* A try for the playlist is a new hls.js. */
     waitOut(function () { if (id === streamId) loadAgain(hls, details); });
+    if (!lost.stuckTimer && !lost.over && !lost.stuck) watchStuck();
+  }
+
+  /* Once the picture has waited long enough, a server that answers while the video's loads fail
+     is no lost connection: the person is offered a way out, as the loads go on being tried. */
+  function watchStuck() {
+    var left = waitingSince === null ? STUCK_MS : waitingSince + STUCK_MS - Date.now();
+    clearTimeout(lost.stuckTimer);
+    lost.stuckTimer = setTimeout(lookStuck, Math.max(lost.stuckWait || 0, left));
+  }
+
+  function lookStuck() {
+    var mine = lost;
+    if (!mine || mine.over || mine.stuck) return;
+    if (waitingSince === null || Date.now() - waitingSince < STUCK_MS) { watchStuck(); return; }
+    askLight(function (answered) {
+      if (mine !== lost || lost.over) return;
+      if (!answered) {
+        /* A server that refuses at once would otherwise be asked again with no pause. */
+        lost.stuckWait = Math.min((lost.stuckWait || LOST_FIRST_MS / 2) * 2, LOST_MAX_MS);
+        watchStuck();
+        return;
+      }
+      lost.stuck = true;
+      leaveNative();
+      showMessage(MSG_STOPPED, tryLost);
+    });
   }
 
   /* hls.js empties the video and fills it again, but says nothing of its place or of play. */
@@ -2091,8 +2173,8 @@
       return;
     }
     /* Nothing above can play where the lowest step of Automatic's could not. */
-    var lost = adapts() && !streamPlayed && !lowerRows().length;
-    if (mayRevert() && !lost) {
+    var noWayDown = adapts() && !streamPlayed && !lowerRows().length;
+    if (mayRevert() && !noWayDown) {
       revertQuality();
       restartStream(true);
       return;
@@ -2354,7 +2436,7 @@
       return;
     }
     if (!byButton && upnextOpen()) return;
-    if (swapping) {
+    if (swapping || (!hasPlayed && video.paused && !video.ended && root.classList.contains('is-loading'))) {
       /* No video to pause yet: the new stream starts the way this leaves it. */
       wantPlaying = !wantPlaying;
       if (holding) holding.pressed = true;
@@ -2570,14 +2652,16 @@
   });
   onVideo('seeking', function () {
     /* A jump from where it played; hls.js only nudges. */
-    if (lastTime !== null && Math.abs(video.currentTime - lastTime) > 2) noteActivity();
+    var jumped = lastTime !== null && Math.abs(video.currentTime - lastTime) > 2;
+    if (jumped) noteActivity();
     lastTime = null;
     stopRolling();
     /* What is wanted now may not be what was refused. */
     noneSince = null;
     showNotice();
-    /* A message over a video that can be played is about its end. */
-    if (streamId && !starting) {
+    /* A message over a video that can be played is about its end; a nudge over a stalled one is
+       not the person's, and leaves the card that the video stopped loading up. */
+    if (streamId && !starting && !(lost && lost.stuck && !jumped)) {
       if (lost && lost.over) {
         lost.at = Date.now();
         goOnTrying();
@@ -2865,22 +2949,27 @@
     return base + 'preview/' + Math.min(previews.count - 1, Math.floor(chapters[n].start_s / previews.interval_s));
   }
 
+  /* While the stream starts again they wait for the new one. */
   function nextThumb() {
+    if (!streamId) return;
     while (thumbsBusy < THUMBS_AT_ONCE && thumbQueue.length) loadThumb(thumbQueue.shift());
   }
 
   function loadThumb(n) {
-    var url = streamId && thumbUrl(n);
+    var url = thumbUrl(n);
     if (!url) { thumbs[n] = { none: true }; return; }
     var mine = thumbs;
+    var from = streamId;
     thumbsBusy++;
     fetch(url, { credentials: 'same-origin' })
       .then(function (resp) {
         if (mine !== thumbs) return;
         if (resp.ok) return resp.blob().then(function (blob) { if (mine === thumbs) putThumb(n, URL.createObjectURL(blob)); });
         if (resp.status === 429) throw new Error('busy');
+        // Of a stream that has ended: asked of the one that follows.
+        if (from !== streamId) thumbQueue.unshift(n);
         // Not there: the frame of the bar, then the tile.
-        if (thumbs[n].own) { thumbs[n].own = false; thumbQueue.unshift(n); } else thumbs[n] = { none: true };
+        else if (thumbs[n].own) { thumbs[n].own = false; thumbQueue.unshift(n); } else thumbs[n] = { none: true };
       })
       .catch(function () {
         if (mine !== thumbs || ++thumbs[n].tries >= THUMB_TRIES) { if (mine === thumbs) thumbs[n] = { none: true }; return; }
@@ -3393,7 +3482,15 @@
     var opened = openTrigger();
     if (opened) keepInside(opened.parentNode.querySelector('.player-menu'));
     var boxes = chooser && chooser.isOpen() ? root.querySelectorAll('.player-av') : [];
-    if (boxes.length) keepInside(boxes[boxes.length - 1]);
+    if (!boxes.length) return;
+    var box = boxes[boxes.length - 1];
+    if (box.getClientRects().length) { keepInside(box); return; }
+    /* A phone turned to where its control is shown in the other bar: the sheet, in the bar that
+       is out of sight now, closes, and the focus goes to the control that is seen. */
+    var lostFocus = box.contains(document.activeElement) || document.activeElement === document.body;
+    chooser.close(false);
+    var seen = Array.prototype.filter.call(root.querySelectorAll('[data-av-btn]'), function (b) { return b.getClientRects().length > 0; })[0];
+    if (seen && lostFocus) seen.focus();
   }
   window.addEventListener('resize', keepOpenInside);
   window.addEventListener('orientationchange', keepOpenInside);
@@ -3437,17 +3534,17 @@
     var seen = boxes.concat(toasts);
     if (seen.some(function (n) { return toastsAndBoxes.indexOf(n) < 0; })) setTimeout(clearSoon, SETTLED_MS);
     toastsAndBoxes = seen;
-    var shown = toasts.map(function (t) { return t.getBoundingClientRect(); });
+    var toastBoxes = toasts.map(function (t) { return t.getBoundingClientRect(); });
     /* Hidden, a toast's time stops: it is seen whole once the box closes. */
-    window.UIFeedback.hold(shown.length > 0 && roomForToasts(boxes, shown));
+    window.UIFeedback.hold(toastBoxes.length > 0 && roomForToasts(boxes, toastBoxes));
   }
 
   /* Each box shrinks clear of the toasts where it can; whether one is still under them. */
-  function roomForToasts(boxes, shown) {
-    var top = Math.min.apply(null, shown.map(function (r) { return r.top; }));
-    var bottom = Math.max.apply(null, shown.map(function (r) { return r.bottom; })) + TOAST_GAP_PX;
-    var left = Math.min.apply(null, shown.map(function (r) { return r.left; }));
-    var right = Math.max.apply(null, shown.map(function (r) { return r.right; }));
+  function roomForToasts(boxes, toastBoxes) {
+    var top = Math.min.apply(null, toastBoxes.map(function (r) { return r.top; }));
+    var bottom = Math.max.apply(null, toastBoxes.map(function (r) { return r.bottom; })) + TOAST_GAP_PX;
+    var left = Math.min.apply(null, toastBoxes.map(function (r) { return r.left; }));
+    var right = Math.max.apply(null, toastBoxes.map(function (r) { return r.right; }));
     var over = function (r) {
       return r.left < right && r.right > left && r.top < bottom && r.bottom > top ? bottom - r.top : 0;
     };
@@ -3954,20 +4051,34 @@
      again after a short wait; unanswered for good, it stays unknown, and the end asks again. */
   var NEXT_RETRY_MS = [2000, 8000];
   var nextRetry;
+  var nextAsking = null;     // the title whose next is being asked for
+  var nextAgain = false;     // asked for once more meanwhile: a drop of that request asks again at once
 
   function askNext(tried) {
+    var key = item.rating_key;
     if (!nextPending) return;
+    if (nextAsking === key) { nextAgain = true; return; }
     clearTimeout(nextRetry);
     var mine = ++nextAsked;
-    var key = item.rating_key;
+    nextAsking = key;
+    nextAgain = false;
+    var done = function () {
+      var again = nextAsking === key && nextAgain;
+      if (nextAsking === key) nextAsking = null;
+      nextAgain = false;
+      return again;
+    };
     fetchPage(withNext(window.location.href, 'only'))
       .then(function (page) {
+        done();
         if (mine !== nextAsked || item.rating_key !== key) return;
         takeNext(page.getElementById('player'));
       })
       .catch(function () {
+        var again = done();
         if (mine !== nextAsked || item.rating_key !== key) return;
         var n = tried || 0;
+        if (again) { askNext(n); return; }
         if (n >= NEXT_RETRY_MS.length) return;
         nextRetry = setTimeout(function () {
           if (mine === nextAsked && item.rating_key === key) askNext(n + 1);
@@ -4134,7 +4245,15 @@
   function playingNow() { return swapping ? wantPlaying : !(video.paused || video.ended); }
 
   onMediaAction('play', function () { if (!playingNow()) togglePlay(true); });
-  onMediaAction('pause', function () { if (playingNow()) togglePlay(true); });
+  onMediaAction('pause', function () {
+    /* The system's Pause, as when another app takes the sound, is no answer to a card. */
+    if (shown(els.message)) {
+      wantPlaying = false;
+      video.pause();
+    } else if (playingNow()) {
+      togglePlay(true);
+    }
+  });
   onMediaAction('seekbackward', function (d) { skip(-((d && d.seekOffset) || SKIP_S)); });
   onMediaAction('seekforward', function (d) { skip((d && d.seekOffset) || SKIP_S); });
   onMediaAction('seekto', function (d) {
@@ -4487,9 +4606,9 @@
 
   function askInCredits() {
     var mine = question;
-    var asked = ratingAsked;
+    var askedAt = ratingAsked;
     askOnce(saveProgress(), function () { return !switching && inCredits(position()); }).then(function (held) {
-      if (!held || mine !== question || mine.put || asked !== ratingAsked) return;
+      if (!held || mine !== question || mine.put || askedAt !== ratingAsked) return;
       if (inCredits(position()) && !switching && !video.ended && !cannotBeSeen() && roomForRating()) showRating(held, null);
     });
   }
@@ -4556,9 +4675,9 @@
 
   /* Where the card has no names by its thumbs it says the one given. */
   function showLevel(level) {
-    var given = MM.ratings.LEVELS.filter(function (l) { return l.level === level; })[0];
-    els.rateLevel.textContent = given ? given.name : '';
-    els.rate.classList.toggle('is-rated', !!given);
+    var named = MM.ratings.LEVELS.filter(function (l) { return l.level === level; })[0];
+    els.rateLevel.textContent = named ? named.name : '';
+    els.rate.classList.toggle('is-rated', !!named);
   }
 
   /* Over the skip button where large text makes the two meet. */
@@ -4651,9 +4770,9 @@
   els.rate.addEventListener('pointerdown', function () { question.aloneS = 0; });
 
   function moveInRating(by) {
-    var thumbs = els.rateSet.querySelectorAll('button');
-    var at = Array.prototype.indexOf.call(thumbs, document.activeElement);
-    thumbs[at < 0 ? (by < 0 ? thumbs.length - 1 : 0) : (at + by + thumbs.length) % thumbs.length].focus();
+    var buttons = els.rateSet.querySelectorAll('button');
+    var at = Array.prototype.indexOf.call(buttons, document.activeElement);
+    buttons[at < 0 ? (by < 0 ? buttons.length - 1 : 0) : (at + by + buttons.length) % buttons.length].focus();
   }
 
   function endRating() {
@@ -4796,7 +4915,6 @@
     };
   }
 
-  /* The choice of quality, as one of those a TV can be given. */
   /* What goes on elsewhere keeps its quality; a new start on a TV plays what was last chosen
      on it, as this device's choice is this device's. */
   function tvQuality() {
@@ -4849,7 +4967,7 @@
   }
 
   /* Nothing came of it: go on here, at the place, or as it was `held` before. */
-  function goOnHere(playing, held) {
+  function goOnHere(wasPlaying, held) {
     var at = position();
     swapping = true;
     release();
@@ -4862,7 +4980,7 @@
       showMessage(held.says, playAnyway);
       return;
     }
-    wantPlaying = playing;
+    wantPlaying = wasPlaying;
     startStream(at);
     showAway();
   }
@@ -4964,6 +5082,7 @@
     streamPlayed = video.readyState >= 3;
     /* A TV's stream has none. */
     takePreviews(null);
+    nextThumb();
     dropFrames();
     elsewhere.onGone(function (why) { if (away && away.play === elsewhere) letGo(why); });
     buildQualityMenu();
@@ -5033,10 +5152,10 @@
     var until = Date.now() + TV_ASK_FOR_MS;
     function later() {
       if (id !== streamId || Date.now() + wait > until) return;
-      setTimeout(ask, wait);
+      setTimeout(askPlaylist, wait);
       wait = Math.min(wait * 2, TV_ASK_MAX_MS);
     }
-    function ask() {
+    function askPlaylist() {
       if (id !== streamId) return;
       var abort = window.AbortController ? new AbortController() : null;
       var over = false;
@@ -5069,7 +5188,7 @@
         else if (!answer || status === 503) later();
       }, failed);
     }
-    ask();
+    askPlaylist();
   }
 
   /* No longer elsewhere; with `stop` what plays there is ended. */
@@ -5260,8 +5379,8 @@
     clearTimeout(tvTimer);
     MM.api.get(tvUrl(tv)).then(function (data) {
       if (!onTv() || away.tv.id !== tv.id || tvLeaving) return;
-      var play = data.tv.play;
-      if (!play && !data.tv.last && data.tv.boot !== tv.boot) {
+      var tvPlay = data.tv.play;
+      if (!tvPlay && !data.tv.last && data.tv.boot !== tv.boot) {
         // mediaman restarted under the TV, which goes on by itself in a moment.
         if (!tvBackUntil) tvBackUntil = Date.now() + TV_BACK_MS;
         if (Date.now() < tvBackUntil) return;
@@ -5269,8 +5388,8 @@
       tvBackUntil = 0;
       away.tv = data.tv;
       // Where it stands there is the place to go on from, should the TV be lost.
-      if (play && isThis(play) && typeof play.position_s === 'number') pendingStart = play.position_s;
-      if (play) paintAway();
+      if (tvPlay && isThis(tvPlay) && typeof tvPlay.position_s === 'number') pendingStart = tvPlay.position_s;
+      if (tvPlay) paintAway();
       else tvOver(data.tv.last);
     }, function (err) {
       if (!onTv() || tvLeaving) return;
@@ -5470,24 +5589,24 @@
     var begins = !over && !stuck && (opening() || (tv ? !tv.play || /^(starting|loading)$/.test(tv.play.state) : on && (starting || swapping || !streamPlayed)));
     var ended = on && !begins && !over && (tv ? tv.play.state === 'ended' : video.ended);
     var failed = stuck && !ended || !!tv && !!tv.play && tv.play.state === 'failed';
-    var lost = !opening() && (tv ? !tv.on && tv.lost_s !== null && tv.lost_s !== undefined : !!away && !!away.play && !!away.play.lost);
+    var isLost = !opening() && (tv ? !tv.on && tv.lost_s !== null && tv.lost_s !== undefined : !!away && !!away.play && !!away.play.lost);
     var paused = on && !begins && !over && !ended && (tv ? tv.play.state === 'paused' : video.paused);
     root.classList.toggle('is-begun', on && !begins);
     root.classList.toggle('is-ended', ended && !tv);
     root.classList.toggle('is-away-paused', paused);
-    root.classList.toggle('is-lost', lost);
-    root.querySelectorAll('[data-away-idle]').forEach(function (el) { el.inert = opening() || lost || over; });
-    els.awayEnd.inert = lost;
+    root.classList.toggle('is-lost', isLost);
+    root.querySelectorAll('[data-away-idle]').forEach(function (el) { el.inert = opening() || isLost || over; });
+    els.awayEnd.inert = isLost;
     /* The card that says so has the same buttons. */
-    els.awayEnd.style.visibility = lost ? 'hidden' : '';
-    showLost(lost);
+    els.awayEnd.style.visibility = isLost ? 'hidden' : '';
+    showLost(isLost);
     if (!on) return;
     var says = begins ? 'Starting on ' : ended ? 'Finished on ' : paused ? 'Paused on ' : 'Playing on ';
     if (failed) says = 'Couldn’t play on ';
     if (over) says = 'Was playing on ';
-    setText(els.awayOn, lost && !over ? awayName() + ' isn’t answering' : says + awayName());
+    setText(els.awayOn, isLost && !over ? awayName() + ' isn’t answering' : says + awayName());
     var hint = 'You can lock or close this device. The TV carries on.';
-    if (lost || over) hint = position() || anew === null ? 'Your place is saved at ' + fmt(position()) + '.' : 'Your place is kept.';
+    if (isLost || over) hint = position() || anew === null ? 'Your place is saved at ' + fmt(position()) + '.' : 'Your place is kept.';
     else if (failed) hint = 'Your place is kept.';
     else if (begins) hint = 'Starting. This can take a few seconds.';
     else if (ended && upnextOpen()) hint = autoplay && countdownTimer !== null ? (away.play && away.play.carriesOn ? 'The next episode starts by itself, even if you leave this page.' : 'Keep this page open for the next episode.') : awayName() + ' waits for you to choose.';
@@ -5638,6 +5757,8 @@
     }
     showTracks();
     if (tracks) askTracks();
+    // What the quality menu says of signs and songs follows the subtitles that play.
+    if (!away) buildQualityMenu();
   }
 
   /* Whether a choice is kept for the title, and what the person's defaults are, for the chooser's foot. */
@@ -5673,6 +5794,8 @@
   /* A pick in the chooser: kept for the title, then the stream starts again where it is, with it. */
   function pickTracks(change) {
     if (!tracks) return;
+    // Subtitles picked are the person's own, kept for the title.
+    if (change.audio === undefined) signsOffFor = null;
     var key = tracks.key;
     if (trackSwitch || switching || !streamId) {
       /* Made while the stream starts again: it follows once that has started, for this title. */
@@ -5691,12 +5814,14 @@
       if (trackSwitch !== mine) return;
       data = data || {};
       if (typeof data.remembered === 'boolean') keptTracks(key, data);
-      var asked = what === 'audio' ? change.audio : mine.before.audio;
+      var askedFor = what === 'audio' ? change.audio : mine.before.audio;
       var sub = what === 'subtitle' ? (change.subtitle === 'off' ? null : change.subtitle) : mine.before.subtitle;
       mine.want = {
-        audio: data.audio !== undefined ? data.audio || null : asked,
+        audio: data.audio !== undefined ? data.audio || null : askedFor,
         subtitle: data.subtitle !== undefined ? data.subtitle || null : sub,
       };
+      // Original's signs and songs stay off for this play, whatever the new audio's language has.
+      if (what === 'audio' && !away && signsOffFor === item.rating_key && asked() === 'original') mine.want.subtitle = null;
       if (sameTracks(mine.want, mine.before)) {
         trackSwitch = null;
         chooser.changing(false);
@@ -5794,7 +5919,7 @@
      in windows of the title's time, read from the file as they are asked for, one ahead. */
   var SUB_RETRY_MS = 10000;  // a window that failed is not asked for again before this
   var drawn = null;          // { key, url, size, track, loaded, asking }
-  var cueTracks = {};        // a video keeps every track it is given: one for each subtitle
+  var cueTracks = {};        // a video keeps every track it is given: one for each language and label
   var unreadables = {};      // the subtitles the server could not read, started again burned in
 
   /* What a start says of the subtitle to draw. */
@@ -5809,7 +5934,9 @@
     } else {
       dropDrawn();
       var sub = (data.subtitle_tracks || []).filter(function (t) { return t.id === data.subtitle; })[0] || {};
-      var track = cueTracks[key] || (cueTracks[key] = local.addTextTrack('subtitles', sub.label || '', sub.language || ''));
+      // By what the browser's own menu shows of it, so that the next episode's English is the same one.
+      var shownAs = (sub.language || '') + '|' + (sub.label || '');
+      var track = cueTracks[shownAs] || (cueTracks[shownAs] = local.addTextTrack('subtitles', sub.label || '', sub.language || ''));
       drawn = { key: key, url: url, size: data.subtitle_window_s || 0, track: track, loaded: {}, asking: {} };
     }
     drawn.track.mode = 'showing';
@@ -5918,8 +6045,8 @@
     var track = drawn.track;
     for (var i = 0; track.cues && i < track.cues.length; i++) lift(track.cues[i]);
     // Chrome moves a cue already on screen only once it is shown again.
-    var shown = Array.prototype.slice.call(track.activeCues || []);
-    shown.forEach(function (cue) { track.removeCue(cue); track.addCue(cue); });
+    var activeCues = Array.prototype.slice.call(track.activeCues || []);
+    activeCues.forEach(function (cue) { track.removeCue(cue); track.addCue(cue); });
   }
 
   function cueEnd() {
@@ -5968,10 +6095,10 @@
 
   var queuedPick = null;
   function pickQueued() {
-    var q = queuedPick;
-    if (!q || trackSwitch) return;
+    var queued = queuedPick;
+    if (!queued || trackSwitch) return;
     queuedPick = null;
-    if (tracks && tracks.key === q.key && String(item.rating_key) === q.key) pickTracks(q.change);
+    if (tracks && tracks.key === queued.key && String(item.rating_key) === queued.key) pickTracks(queued.change);
   }
 
   function dropSwitch() {
@@ -6083,15 +6210,15 @@
      only a press for it plays it here. */
   function begin() {
     var key = String(item.rating_key);
-    var asked = playOn && playOn.again(key);
+    var playOnWay = playOn && playOn.again(key);
     var look = playOn && playOn.mayBeOnTv(root.hasAttribute('data-on-tv'));
-    if (!asked && !look) {
+    if (!playOnWay && !look) {
       if (!holding) startStream(position());
       return;
     }
     /* Asked again behind the message that says so, it stays until there is something to follow. */
     var mine = holding = {
-      way: asked ? asked.way : null,
+      way: playOnWay ? playOnWay.way : null,
       told: !!holding,
       says: holding ? holding.says : MSG_MAYBE_TV,
       heard: false,
@@ -6132,19 +6259,19 @@
 
     function startHere() {
       mine.heard = true;
-      if (mine.told && (still || asked)) return;
+      if (mine.told && (still || playOnWay)) return;
       endHold();
       startStream(position());
     }
 
-    var found = asked ? asked.found : Promise.resolve(null);
+    var found = playOnWay ? playOnWay.found : Promise.resolve(null);
     found.then(function (f) {
       got = f;
       if (f && mine !== holding) mine.drop();
     }, function () { /* said below */ });
     tellAfter(LOOK_WAIT_MS);
     (look ? playOn.onTv(key) : Promise.resolve(null)).catch(function (err) {
-      if (!asked) throw err;
+      if (!playOnWay) throw err;
       /* A way may still find it; that it does not says nothing of the TVs. */
       tell();
       return null;
@@ -6155,7 +6282,7 @@
         followTv(tv);
         return undefined;
       }
-      if (!asked) {
+      if (!playOnWay) {
         startHere();
         return undefined;
       }
@@ -6168,7 +6295,7 @@
         }
         got = null;
         endHold();
-        followAgain(asked.way, f, mine.pressed ? wantPlaying : null);
+        followAgain(playOnWay.way, f, mine.pressed ? wantPlaying : null);
       });
     }).catch(function (err) {
       mine.heard = true;

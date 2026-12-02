@@ -142,11 +142,13 @@
   font-size: 13px;
   color: var(--player-t2);
 }
+/* Wide enough for "1:09:40" and "-1:09:40", so the track keeps its length as the hours go. */
 .player-time {
   flex: none;
-  min-width: 44px;
+  min-width: 7ch;
   font-variant-numeric: tabular-nums;
 }
+.player-time:last-child { min-width: 8ch; }
 .player-time:last-child { text-align: right; }
 
 /* The seek target is 44 px tall; the visible track is 5 px in its middle. */
@@ -410,20 +412,28 @@
 .player.is-idle .player-skip.is-quiet,
 .player:has([aria-expanded="true"]) .player-skip,
 .player:has(.player-bubble:not([hidden], .is-leaving)) .player-skip { opacity: 0; visibility: hidden; }
-/* Counting down to a skip: the pill fills from its left as the seconds go, and is the Cancel, so
-   the skip glyph goes. Set from the video's own time, a pause holds it. */
-.player-skip-fill {
+/* Counting down to a skip: a line along the pill's foot fills from its left as the seconds go, and
+   the pill is the Cancel, so the skip glyph goes. Set from the video's own time, a pause holds it.
+   Under the words, it never runs through them. */
+.player-skip-fill,
+.player-upnext-fill {
   position: absolute;
-  inset: 4px 0;
-  z-index: -1;
-  border-radius: var(--r-pill);
+  left: 18px;
+  right: 18px;
+  bottom: 7px;
+  height: 3px;
+  border-radius: 2px;
   overflow: hidden;
 }
+.player-skip-fill { background: color-mix(in srgb, var(--bg) 14%, transparent); }
+.player-skip:not(.is-counting) .player-skip-fill,
+.player-upnext:not(.is-counting) .player-upnext-fill { display: none; }
 .player-skip-fill::before {
   content: '';
   position: absolute;
   inset: 0;
-  background: color-mix(in srgb, var(--bg) 16%, transparent);
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
   transform: scaleX(var(--skip-done, 0));
   transform-origin: left;
   transition: transform var(--dur-slow) var(--ease-out);
@@ -431,20 +441,14 @@
 .player-skip.is-counting { font-variant-numeric: tabular-nums; }
 .player-skip.is-counting .ico { display: none; }
 
-/* "Play now" fills as the next-episode countdown runs out. The clip keeps
-   the pill's round ends while the bar inside it scales; light, over the glass of a quiet pill. */
-.player-upnext-fill {
-  position: absolute;
-  inset: 4px 0;
-  z-index: -1;
-  border-radius: var(--r-pill);
-  overflow: hidden;
-}
+/* "Play now" has the same line, light on its glass, filling as the next-episode countdown runs out. */
+.player-upnext-fill { background: color-mix(in srgb, var(--t1) 16%, transparent); }
 .player-upnext-fill::before {
   content: '';
   position: absolute;
   inset: 0;
-  background: color-mix(in srgb, var(--t1) 25%, transparent);
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--t1) 85%, transparent);
   transform: scaleX(0);
   transform-origin: left;
 }
@@ -519,7 +523,7 @@
 /* WebKit can leave the blur undrawn over the playing video, and through the thin tint alone the seek
    bar and the times under a menu read as part of it; there the tint is all but solid. */
 @supports (font: -apple-system-body) {
-  :where(.player) :is(.player-menu, .player-av) { background: rgb(var(--g-tint) / .96); }
+  :where(.player) :is(.player-menu, .player-av, .player-message) { background: rgb(var(--g-tint) / .96); }
 }
 .player-menu {
   position: absolute;
@@ -1084,6 +1088,12 @@
   .player-chapter-name { display: none; }
 }
 
+/* Where a menu or the chooser opens over the seek row, the bar and times would show through the glass: they fade while it is open, and a tap there closes the menu rather than seeks. */
+@media (max-width: 900px), (pointer: coarse) {
+  html.player-menu-open .player-seek-row,
+  html.player-av-open .player-seek-row { opacity: 0; pointer-events: none; }
+}
+
 @media (max-width: 600px) {
   .player { --player-top: max(12px, env(safe-area-inset-top)); --player-foot: max(6px, env(safe-area-inset-bottom)); }
   .player-top { padding: var(--player-top) 12px 72px; gap: 8px 12px; }
@@ -1259,10 +1269,11 @@
 
 /* What only tells of the stream, as that the original was converted, stands over the controls
    in the middle, where the picture is not covered; every other toast keeps the app's place. With a
-   menu, the chooser or the shortcuts open over the controls, it keeps the app's place too. */
+   menu, the chooser or the shortcuts open over the controls, it keeps the app's place too. It stands
+   over the skip button's row, which a narrow window brings under it. */
 html.has-player:not(.player-menu-open, .player-av-open) .ui-toast-host:has(.player-notice) {
   top: auto;
-  bottom: calc(max(14px, env(safe-area-inset-bottom)) + 118px);
+  bottom: calc(max(14px, env(safe-area-inset-bottom)) + 160px);
   left: 50%;
   right: auto;
   transform: translateX(-50%);
@@ -1272,7 +1283,8 @@ html.has-player:not(.player-menu-open, .player-av-open) .ui-toast-host:has(.play
   justify-content: flex-end;
 }
 @media (max-width: 600px) {
-  html.has-player:not(.player-menu-open, .player-av-open) .ui-toast-host:has(.player-notice) { bottom: calc(max(6px, env(safe-area-inset-bottom)) + 112px); }
+  /* Over the chapters pill and the skip button, which stand above the bar. */
+  html.has-player:not(.player-menu-open, .player-av-open) .ui-toast-host:has(.player-notice) { bottom: calc(max(6px, env(safe-area-inset-bottom)) + 144px); }
 }
 /* On a short screen the menus and the shortcuts reach the top bar: the newest toast stands in its row,
    at the right, on one line; the others wait for the menu to close (over the !important of a shown
@@ -1639,6 +1651,8 @@ html.has-player:not(.player-menu-open, .player-av-open) .ui-toast-host:has(.play
 .player-av-loud { flex: none; margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--hair); }
 .player-av-loud > .player-av-none { padding-top: 10px; }
 .player-av-switch .player-av-sub { white-space: normal; text-wrap: balance; }
+/* A track's long description wraps to two lines before it is cut. */
+.player-av-list .player-av-row:not(.player-av-switch) .player-av-sub { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
 .player-av-switch > .tog { pointer-events: none; }
 /* While a change is saved the knob dims; where the server cannot level, the switch is off and faint. */
 .player-av-switch[aria-busy="true"] { cursor: progress; }
