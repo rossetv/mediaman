@@ -249,9 +249,13 @@ html.page-bar { scrollbar-gutter: stable; }
     top: auto;
     bottom: max(var(--toast-bottom), env(safe-area-inset-bottom, 0px));
     justify-content: flex-end;
+    /* Each toast keeps its own width, so a long one beside it leaves a short one as it was. */
+    align-items: flex-end;
     max-height: calc(100dvh - var(--nav-h) - var(--toast-bottom) - 16px);
   }
   html[data-save-bar] .ui-toast-host { --toast-bottom: calc(var(--save-bar) + 32px); }
+  /* Where the host is moved to the left edge, its toasts line up there. */
+  html:is(.has-space, .has-you-form) body .ui-toast-host { align-items: flex-start; }
 }
 
 /* Phones: full-width 44px buttons, stacked so Confirm lands nearest the thumb. */
@@ -280,6 +284,7 @@ html.has-player .ui-toast-host {
   left: max(32px, env(safe-area-inset-left));
   right: auto;
   justify-content: flex-start;
+  align-items: flex-start;
   max-height: calc(100dvh - var(--toast-top) - 130px);
 }
 @media (max-width: 600px) {
@@ -287,6 +292,7 @@ html.has-player .ui-toast-host {
     --toast-top: calc(max(12px, env(safe-area-inset-top)) + 60px);
     left: max(12px, env(safe-area-inset-left, 0px));
     right: max(12px, env(safe-area-inset-right, 0px));
+    align-items: stretch;
   }
 }
 @media (max-width: 600px) and (orientation: portrait) {

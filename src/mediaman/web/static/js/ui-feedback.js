@@ -71,10 +71,52 @@
     return max;
   }
 
+  var seen = new WeakMap();   // each toast's box as it was before a change
+  var slides = new WeakMap(); // the slide each toast is running
+  var sliding = false;
+
+  // Runs *change* to the stack and slides every toast that stayed from where it
+  // was to where it now is, instead of letting it jump. Under reduced motion
+  // the stack just changes.
+  function slide(change) {
+    var host = document.getElementById('ui-toast-host');
+    if (sliding || !host) { change(); return; }
+    var kids = Array.prototype.slice.call(host.children);
+    kids.forEach(function (c) {
+      seen.set(c, c.getBoundingClientRect());
+      if (slides.has(c)) slides.get(c).cancel();
+    });
+    sliding = true;
+    try { change(); } finally { sliding = false; }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    kids.forEach(function (c) {
+      if (!c.parentNode || !c.animate || c.classList.contains('is-leaving')) return;
+      var dy = seen.get(c).top - c.getBoundingClientRect().top;
+      if (Math.abs(dy) < 1) return;
+      // `translate`, not `transform`: the toast's own fade-in owns transform.
+      var ease = getComputedStyle(document.documentElement).getPropertyValue('--ease-out').trim();
+      slides.set(c, c.animate({ translate: ['0 ' + dy + 'px', '0 0'] }, { duration: 180, easing: ease || 'ease-out' }));
+    });
+  }
+
+  // A leaving toast fades where it is, out of the flow, so it holds no slot.
+  function pin(node) {
+    var r = seen.get(node) || node.getBoundingClientRect();
+    node.style.position = 'absolute';
+    node.style.margin = '0';
+    node.style.width = r.width + 'px';
+    var h = node.parentNode.getBoundingClientRect();
+    node.style.top = (r.top - h.top) + 'px';
+    node.style.left = (r.left - h.left) + 'px';
+  }
+
   function dismissToast(node) {
     if (node.classList.contains('is-leaving')) return;
-    node.classList.add('is-leaving');
-    node.classList.remove('is-visible');
+    slide(function () {
+      node.classList.add('is-leaving');
+      node.classList.remove('is-visible');
+      if (node.parentNode) pin(node);
+    });
     removeAfterExit(node);
     tellShortcut();
   }
@@ -176,8 +218,8 @@
       listenForUndo();
     }
     // At most three at once, two on a phone, and never a stack taller than the
-    // host's height budget. The new toast always stays; the oldest non-error goes
-    // first, an error only (with its normal fade) when all are errors.
+    // host's height budget. The new toast always stays. Plain toasts go first,
+    // then (on a phone, short of room) the oldest with an action, an error last.
     var phone = window.matchMedia('(max-width: 600px), (max-height: 420px)').matches;
     var most = phone ? 2 : 3;
     var live = function () {
@@ -185,38 +227,34 @@
         return !c.classList.contains('is-leaving');
       });
     };
-    host.appendChild(node);
-    tellShortcut();
-    // Toasts already fading out leave the height measure: they are going.
+    // Leaving toasts are out of the flow, so only the live ones take room.
     var overBudget = function () {
-      var leaving = Array.prototype.filter.call(host.children, function (c) {
-        return c.classList.contains('is-leaving');
-      });
-      leaving.forEach(function (c) { c.style.display = 'none'; });
-      var over = host.scrollHeight > host.clientHeight;
-      leaving.forEach(function (c) { c.style.display = ''; });
-      return over;
+      var cs = getComputedStyle(host);
+      var toasts = live();
+      var used = toasts.reduce(function (sum, c) { return sum + c.offsetHeight; }, 0);
+      return used + (toasts.length - 1) * (parseFloat(cs.rowGap) || 0) > parseFloat(cs.maxHeight);
     };
     var others = function () {
       return live().filter(function (c) { return c !== node && !c.classList.contains('ui-toast--stay'); });
     };
-    var kids = others();
-    while (kids.length > 0 && (live().length > most || overBudget())) {
-      // A toast with an action is never evicted while its time runs, but on a
-      // phone two of them leave no room: the newer takes the older one's place.
-      var plain = kids.filter(function (c) {
-        return !c.classList.contains('ui-toast--action');
-      });
-      var victim = plain.filter(function (c) {
-        return !c.classList.contains('ui-toast--error');
-      })[0] || plain[0];
-      if (!victim && phone && live().length > most) {
-        victim = kids.filter(function (c) { return !c.contains(document.activeElement); })[0];
+    var is = function (c, cls) { return c.classList.contains(cls); };
+    slide(function () {
+      host.appendChild(node);
+      tellShortcut();
+      var kids = others();
+      while (kids.length > 0 && (live().length > most || overBudget())) {
+        var crowded = phone && live().length > most;
+        var unfocused = function (c) { return !c.contains(document.activeElement); };
+        var victim =
+          kids.filter(function (c) { return !is(c, 'ui-toast--error') && !is(c, 'ui-toast--action'); })[0] ||
+          (crowded && kids.filter(function (c) { return !is(c, 'ui-toast--error') && unfocused(c); })[0]) ||
+          kids.filter(function (c) { return !is(c, 'ui-toast--action'); })[0] ||
+          (crowded && kids.filter(unfocused)[0]);
+        if (!victim) break;
+        dismissToast(victim);
+        kids = others();
       }
-      if (!victim) break;
-      dismissToast(victim);
-      kids = others();
-    }
+    });
     // Animate in on next frame
     requestAnimationFrame(function () { node.classList.add('is-visible'); });
     var duration = opts.duration || (action ? 8000 : 4000);

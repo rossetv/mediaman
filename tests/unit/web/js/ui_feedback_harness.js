@@ -275,6 +275,8 @@ const onPhone = () => ({
   phoneUndo: stays(['1 Undo', '2 Undo', '3 Undo'], true),
   undoStays: stays(['1 Undo', 'a', 'b'], true),
   errorStays: stays(['1 Undo', 'Error', '2 Undo'], true),
+  errorLast: stays(['Error', 'a', 'b'], true),
+  errorOverUndo: stays(['Error', '1 Undo', 'a'], true),
 });
 const kept = () => ({
   phone: stays(['Stays', 'a', 'b', 'c'], true),
@@ -334,5 +336,66 @@ function leaving() {
   };
   return { yes: answer(1), no: answer(0) };
 }
-const scenarios = { waits, confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
+/* A stack of toasts with boxes of their own: what a pushed-out toast does to the page, and how the others move. */
+function sliding({ reduced, budget } = {}) {
+  const doc = makeDocument();
+  const animations = [];
+  const ctx = {
+    document: doc, navigator: { platform: 'Linux' }, setTimeout() {}, requestAnimationFrame() {}, Array, Math, Date, performance, WeakMap, parseFloat, Promise,
+    matchMedia: (q) => ({ matches: /reduced/.test(q) ? !!reduced : false }),
+    getComputedStyle: (n) => ({
+      transitionDuration: '0s', transitionDelay: '0s', rowGap: '10px', maxHeight: budget || 'none', getPropertyValue: () => ' ease-x ',
+      display: n.style.display || 'block',
+    }),
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  load(ctx);
+  const ui = ctx.UIFeedback;
+  const first = ui.toast('a');
+  const host = doc.getElementById('ui-toast-host');
+  doc.createElement('div').constructor.prototype.animate = function animate(frames, timing) {
+    animations.push({ text: this.textContent, frames, timing });
+    return { cancel() {} };
+  };
+  // Bottom anchored: each toast is 20 high with the newest lowest, so the others rise as one comes in.
+  doc.createElement('div').constructor.prototype.getBoundingClientRect = function box() {
+    const kids = this.parentNode && this.parentNode.id === 'ui-toast-host' ? this.parentNode.children : [];
+    const flow = kids.filter((k) => !k.classList.contains('is-leaving'));
+    const at = flow.indexOf(this);
+    return { top: at < 0 ? 5 : (at - (flow.length - 1)) * 30, left: 4, width: 20, height: 20 };
+  };
+  const second = ui.toast('b');
+  return { ui, doc, host, first, second, animations };
+}
+function slides() {
+  const { ui, doc, first, second, animations } = sliding();
+  // The older toast drops a slot when the newest comes in under it: it is not left to jump.
+  const entry = animations.map((a) => [a.text, a.frames.translate, a.timing.duration, a.timing.easing]);
+  animations.length = 0;
+  ui.dismiss(second);
+  return {
+    entry,
+    pinned: [second.style.position, second.style.left, second.style.width, second.style.margin],
+    leaving: second.classList.contains('is-leaving'),
+    kept: first.style.position || '',
+    afterLeave: animations.map((a) => [a.text, a.frames.translate]),
+    all: doc.querySelectorAll('.ui-toast').length,
+  };
+}
+function slidesReduced() {
+  const { ui, first, animations } = sliding({ reduced: true });
+  ui.toast('c');
+  ui.dismiss(first);
+  return { moved: animations.length, pinned: first.style.position };
+}
+/* A toast pushed out to make room never has its display touched, and leaves the stack's flow at once. */
+function pushedOut() {
+  const { ui, doc, first, host } = sliding({ budget: '50px' });
+  const make = ui.toast('c');
+  const live = doc.querySelectorAll('.ui-toast:not(.is-leaving)').map((t) => t.textContent);
+  const out = { live, leavingPinned: first.style.position, display: [first, make].map((t) => t.style.display || '') };
+  return { ...out, host: host.style.display || '' };
+}
+const scenarios = { slides, slidesReduced, pushedOut, waits, confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
 Promise.resolve(scenarios[process.argv[2]]()).then((out) => console.log(JSON.stringify(out)));
