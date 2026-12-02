@@ -112,7 +112,7 @@ class TestUnsubscribeRoute:
         token = generate_unsubscribe_token(email="user@example.com", secret_key=secret_key)
         resp = client.get(f"/unsubscribe?token={token}", follow_redirects=True)
         assert resp.status_code == 200
-        assert "<title>Unsubscribe · Mediaman</title>" in resp.text
+        assert "<title>Unsubscribe · mediaman</title>" in resp.text
         assert "already unsubscribed" not in resp.text
         assert 'name="token"' in resp.text
 
@@ -138,7 +138,7 @@ class TestUnsubscribeRoute:
         resp = client.get("/unsubscribe?token=notavalidtoken", follow_redirects=True)
         assert resp.status_code == 200
         assert "no longer valid" in resp.text.lower()
-        assert "Could not unsubscribe" in resp.text
+        assert "Couldn’t unsubscribe" in resp.text
 
     def test_post_with_token_only_unsubscribes(self, client, app, secret_key):
         conn = app.state.db
@@ -193,7 +193,7 @@ class TestUnsubscribeRoute:
             resp = client.request(method, "/unsubscribe?token=x")
 
         assert resp.status_code == 429
-        assert "One moment" in resp.text and "Could not unsubscribe" not in resp.text
+        assert "One moment" in resp.text and "Couldn’t unsubscribe" not in resp.text
         assert ("data-count" in resp.text) is retries
         assert resp.headers["Retry-After"] == "60"
 

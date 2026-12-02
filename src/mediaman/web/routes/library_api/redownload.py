@@ -22,6 +22,7 @@ from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.middleware import get_current_admin
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import respond_err
+from mediaman.web.routes._ids import ID_MAX, TMDB_ID_MAX
 from mediaman.web.routes.download import drop_arr_cache
 from mediaman.web.routes.library_api._redownload_match import AddRefused
 from mediaman.web.routes.library_api._redownload_radarr import _redownload_movie
@@ -55,8 +56,8 @@ class _RedownloadRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     title: str = Field(default="", max_length=4096)
-    tmdb_id: int | None = Field(default=None, ge=1)
-    tvdb_id: int | None = Field(default=None, ge=1)
+    tmdb_id: int | None = Field(default=None, ge=1, le=TMDB_ID_MAX)
+    tvdb_id: int | None = Field(default=None, ge=1, le=ID_MAX)
     season_number: int | None = Field(default=None, ge=0, le=10000)
 
 
@@ -78,8 +79,9 @@ _ARR_FAILURES = (AddRefused, SafeHTTPError, requests.RequestException, ArrError,
 
 
 def _not_configured(service: str) -> JSONResponse:
-    text = f"{service} is not configured"
-    return respond_err(text, status=409, message=text)
+    return respond_err(
+        f"{service} is not configured", status=409, message=f"{service} isn’t set up."
+    )
 
 
 def _arr_failure(exc: Exception, service: str, title: str) -> JSONResponse:

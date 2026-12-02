@@ -19,10 +19,10 @@
   var ACROSS = VIEW - 2 * PAD;
   var STEP = 16;
   var WORDS = {
-    type: 'That file is not a photo Mediaman can use. Choose a JPEG, PNG or WebP.',
-    heic: 'This browser cannot open HEIC photos. Choose a JPEG, PNG or WebP.',
-    place: 'This browser could not prepare that photo. Try another.',
-    save: 'Could not save your picture. Try again.',
+    type: 'That file is not a photo mediaman can use. Choose a JPEG, PNG or WebP.',
+    heic: 'This browser can’t open HEIC photos. Choose a JPEG, PNG or WebP.',
+    place: 'This browser couldn’t prepare that photo. Try another.',
+    save: 'Couldn’t save your picture. Try again.',
     big: 'That photo is too big. Choose a smaller one.',
   };
 
@@ -39,7 +39,7 @@
     return fetch('/api/account/avatar/photo', {
       method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': blob.type }, body: blob,
     }).catch(function () {
-      throw new MM.api.APIError('network_error', 'Could not reach mediaman. Check your connection and try again.', 0);
+      throw new MM.api.APIError('network_error', 'Couldn’t reach mediaman. Check your connection and try again.', 0);
     }).then(function (resp) {
       /* Signed out: asked by MM.api, this leaves for the sign-in page. */
       if (resp.status === 401) return MM.api.get('/api/account/avatar');

@@ -22,6 +22,7 @@ from mediaman.core.time import now_utc, parse_iso_utc
 from mediaman.core.title_path import title_path
 from mediaman.db import get_db
 from mediaman.services import watch_catalog as catalog
+from mediaman.services.arr import answer_within
 from mediaman.services.arr.build import build_nzbget_from_db
 from mediaman.services.arr.fetcher._base import is_film_id
 from mediaman.services.arr.import_retry import try_again
@@ -286,7 +287,8 @@ def _page_payload(
     }
     # Radarr's years are asked for only when a film is among them.
     films = any(kind_of(item) == "movie" for item in page["recent"])
-    arr = catalog.arr_view(conn, secret_key) if films else None
+    with answer_within():
+        arr = catalog.arr_view(conn, secret_key) if films else None
     for item in page["recent"]:
         if not _in_library(conn, item, index, arr):
             item["readiness"] = "unknown"
@@ -459,6 +461,7 @@ def _waiting_titles(conn: sqlite3.Connection, secret_key: str) -> set[tuple[str,
 
 
 @router.get("/api/downloads/coming-up")
+@answer_within()
 def downloads_coming_up(
     request: Request, username: str = Depends(get_current_user)
 ) -> JSONResponse:
@@ -536,18 +539,18 @@ def _abandon(request: Request, body: AbandonRequest, dl_id: str) -> JSONResponse
 
     item = _lookup_dl_item(conn, secret_key, dl_id, body.arr_id)
     if item is None:
-        raise HTTPException(status_code=404, detail="It's no longer in the queue.")
+        raise HTTPException(status_code=404, detail="It’s no longer in the queue.")
 
     # What it is known by now, which a page that sent its arr_id may not have had.
     dl_id = str(item.get("id") or dl_id)
     arr_id_raw = item.get("arr_id")
     arr_id: int = int(arr_id_raw) if isinstance(arr_id_raw, int) else 0
     if arr_id == 0:
-        raise HTTPException(status_code=400, detail="Radarr and Sonarr don't track it.")
+        raise HTTPException(status_code=400, detail="Radarr and Sonarr don’t track it.")
     # A confirm left open while it started downloading must not unmonitor it.
     if item.get("state") != "upcoming" and not item.get("abandon_visible"):
         raise HTTPException(
-            status_code=409, detail="It's no longer stuck searching. Reload and try again."
+            status_code=409, detail="It’s no longer stuck searching. Reload and try again."
         )
 
     if item.get("kind") == "movie":
@@ -575,7 +578,7 @@ def _abandon(request: Request, body: AbandonRequest, dl_id: str) -> JSONResponse
     if result.failed:
         service = "Radarr" if result.kind == "movie" else "Sonarr"
         done = "stop tracking" if item.get("state") == "upcoming" else "abandon"
-        words = f"{service} didn't {done} it. Try again."
+        words = f"{service} didn’t {done} it. Try again."
         return respond_failure(words, status=502, abandoned=abandoned)
     return JSONResponse({"ok": True, "abandoned": abandoned})
 
@@ -596,18 +599,18 @@ def downloads_resume(
     try:
         item = _lookup_dl_item(conn, secret_key, dl_id, body.arr_id)
         if item is None:
-            raise HTTPException(status_code=404, detail="It's no longer in the queue.")
+            raise HTTPException(status_code=404, detail="It’s no longer in the queue.")
         ids = item.get("paused_ids")
         if item.get("state") != "paused" or not isinstance(ids, list) or not ids:
-            raise HTTPException(status_code=409, detail="It's not paused by itself. Reload.")
+            raise HTTPException(status_code=409, detail="It’s not paused by itself. Reload.")
         client = build_nzbget_from_db(conn, secret_key)
         if client is None:
-            raise HTTPException(status_code=409, detail="NZBGet isn't set up.")
+            raise HTTPException(status_code=409, detail="NZBGet isn’t set up.")
         try:
             client.resume_groups([int(i) for i in ids])
         except (SafeHTTPError, requests.RequestException, NzbgetError) as exc:
             raise HTTPException(
-                status_code=502, detail="NZBGet didn't resume it. Try again."
+                status_code=502, detail="NZBGet didn’t resume it. Try again."
             ) from exc
     except HTTPException as exc:
         # NZBGet may have taken it before it failed to say so.
@@ -634,7 +637,7 @@ def downloads_try_again(
     try:
         item = _lookup_dl_item(conn, secret_key, dl_id, body.arr_id)
         if item is None:
-            raise HTTPException(status_code=404, detail="It's no longer in the queue.")
+            raise HTTPException(status_code=404, detail="It’s no longer in the queue.")
         key = item.get("retry_key")
         if not isinstance(key, str) or not key or not try_again(conn, key):
             raise HTTPException(status_code=409, detail="mediaman is still trying it.")

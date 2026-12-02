@@ -18,11 +18,6 @@
  * Exposes:
  *   MM.settings.general.init()
  *   MM.settings.general.collectSettings(now, saved) — read by savebar
- *   MM.settings.general.BOOT                     — parsed bootstrap payload
- *   MM.settings.general.SELECTED_LIBS            — live view of selected libs
- *   MM.settings.general.markDirty()              — kept for callers reaching
- *   MM.settings.general.markClean()              into the legacy surface
- *   MM.settings.general.refreshOverviewHero()
  */
 (function () {
   'use strict';
@@ -107,7 +102,6 @@
 
   function init() {
     BOOT = parseBootstrap();
-    MM.settings.general.BOOT = BOOT;
 
     // Order matters: overview reads boot, savebar reads collectSettings, the
     // toggles/disk_thresholds modules call into savebar.markDirty.
@@ -129,21 +123,5 @@
   MM.settings.general = {
     init: init,
     collectSettings: collectSettings,
-    refreshOverviewHero: refreshOverviewHero,
-    BOOT: BOOT,
-    // Legacy surface: these members forward to the diskThresholds and
-    // savebar modules so external code that calls them on
-    // MM.settings.general keeps working.
-    get SELECTED_LIBS() {
-      return MM.settings.diskThresholds
-        ? MM.settings.diskThresholds.getSelectedLibs()
-        : [];
-    },
-    markDirty: function () {
-      if (MM.settings.savebar) MM.settings.savebar.markDirty();
-    },
-    markClean: function () {
-      if (MM.settings.savebar) MM.settings.savebar.markClean();
-    },
   };
 })();

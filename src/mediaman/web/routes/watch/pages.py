@@ -73,6 +73,7 @@ from mediaman.web.repository.watch_progress import (
     seen_movies,
     show_progress,
 )
+from mediaman.web.routes.dashboard import space_stats
 from mediaman.web.routes.downloads_strip import payload_for
 from mediaman.web.routes.poster.title_art import title_art
 from mediaman.web.routes.watch import all_titles, list_page, ratings_warm
@@ -1275,6 +1276,9 @@ def watch_shell(
             "grid": grid,
             "library_types": [t for t in all_titles.TYPES if is_admin or not t[2]],
             "library_total": library_total,
+            "space_stats": space_stats(conn, request.app.state.config.secret_key)
+            if is_admin
+            else None,
             "page_data": {
                 "is_admin": is_admin,
                 "tmdb_configured": tmdb_configured,
@@ -1532,6 +1536,7 @@ def _following(
     return {
         "href": play_href(following.rating_key, origin=_origin_for(origin, following)),
         "label": f"{label} · {following.title}" if following.title else label,
+        "show_key": episode.grandparent_rating_key or "",
     }, "next"
 
 
@@ -1573,6 +1578,7 @@ def play_page(
     next_episode: dict[str, str] | None = None
     next_state = "end"
     show_href: str | None = None
+    show_key: str | None = None
     if item.type == "movie":
         if lib.find_movie(conn, libraries, rating_key) is None:
             raise HTTPException(status_code=404)
@@ -1592,11 +1598,7 @@ def play_page(
         pending = lib.pending_deletion(conn, libraries, season_id) if season_id else None
         title = item.grandparent_title or listed.title
         subtitle = f"{episode_label(item.parent_index, item.index)} · {item.title}"
-        # The player reads the show's key from the end of this address.
-        show_href = f"/watch/show/{show_key}"
-        if item.parent_index is not None:
-            show_href += f"?season={item.parent_index}"
-        back_href = title_path(f"show-{show_key}", title, season=item.parent_index)
+        show_href = back_href = title_path(f"show-{show_key}", title, season=item.parent_index)
         if next_part == "later" or (
             next_part != "only" and request.headers.get("sec-fetch-mode") == "navigate"
         ):
@@ -1634,6 +1636,7 @@ def play_page(
                 "title": title,
                 "subtitle": subtitle,
                 "duration_s": item.duration_s,
+                "show_key": show_key,
             },
             "qualities": quality_rows(item),
             "start_s": start_s,

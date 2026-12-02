@@ -83,3 +83,10 @@ def test_pressing_download_on_a_title_already_on_its_way_makes_it_the_asker_s_to
         reply = authed_client.post("/api/search/download", json=_valid_body(tmdb_id=7))
     assert reply.status_code == 409
     assert _asked(app) == [("admin", "movie", 7)]
+
+
+def test_an_id_too_big_to_store_is_refused_before_radarr_is_asked(authed_client, app):
+    with patch(f"{_MODULE}.build_radarr_from_db") as build:
+        resp = authed_client.post("/api/search/download", json=_valid_body(tmdb_id=2**63))
+    assert resp.status_code == 422
+    build.assert_not_called()

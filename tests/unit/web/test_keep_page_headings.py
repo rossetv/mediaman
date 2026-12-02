@@ -36,8 +36,8 @@ class TestKeepPageHeadings:
     def test_invalid_state_has_a_neutral_h1_and_title(self, conn):
         text = self._client(conn).get("/keep/badtoken").text
 
-        assert re.search(r"<h1[^>]*>\s*This link does not work\s*</h1>", text)
-        assert re.search(r"<title>\s*Invalid link", text)
+        assert re.search(r"<h1[^>]*>\s*This link does not work any more\s*</h1>", text)
+        assert re.search(r"<title>\s*Link does not work", text)
         assert "This link has run out" not in text
 
     def test_expired_link_without_a_poster_is_headed_by_its_title_and_says_expired(self, conn):
@@ -61,7 +61,7 @@ class TestKeepPageHeadings:
             headers={"accept": "text/html"},
         )
 
-        assert re.search(r"<h1[^>]*>\s*This link does not work\s*</h1>", resp.text)
+        assert re.search(r"<h1[^>]*>\s*This link does not work any more\s*</h1>", resp.text)
 
     def test_expired_state_with_an_item_keeps_a_single_h1(self, conn):
         insert_media_item(conn, id="mi1", title="Test", plex_rating_key="rk1", file_path="/f")

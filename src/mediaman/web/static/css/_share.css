@@ -27,6 +27,8 @@
 .share-bar .brand { min-height: 44px; }
 /* An island of the bar's glass over the picture; under a pointer it lightens over its tint. */
 .share-bar .btn {
+  position: relative;
+  z-index: 1;
   min-height: 44px;
   background: var(--g-thin);
   -webkit-backdrop-filter: var(--g-filter);

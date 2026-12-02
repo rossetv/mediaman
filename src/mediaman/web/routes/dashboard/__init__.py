@@ -7,6 +7,7 @@ mediaman.web.repository.dashboard, so no SQL belongs here.
 from __future__ import annotations
 
 import logging
+import sqlite3
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
@@ -46,41 +47,45 @@ def _show_storage(storage: dict[str, object], plex_configured: bool) -> bool:
 def api_dashboard_stats(
     request: Request, username: str = Depends(get_current_admin)
 ) -> JSONResponse:
-    conn = get_db()
-    secret_key = request.app.state.config.secret_key
+    return JSONResponse(space_stats(get_db(), request.app.state.config.secret_key))
+
+
+def space_stats(conn: sqlite3.Connection, secret_key: str) -> dict[str, object]:
+    """What the storage panel and the meter that opens it show."""
     storage = _fetch_storage_stats(conn)
 
     plex_configured = plex_is_configured(conn)
     reclaimed_bytes = sum_reclaimed_bytes(conn)
+    key_was_unreadable = read_unreadable(conn)
+    key_unreadable = [
+        service
+        for service in key_was_unreadable
+        if arr_key_unreadable(conn, service.lower(), secret_key)
+    ]
 
-    return JSONResponse(
-        {
-            "storage": storage,
-            "reclaimed_total_bytes": reclaimed_bytes,
-            "reclaimed_total": format_bytes(reclaimed_bytes),
-            "scheduled": _scheduled_summary(_fetch_scheduled(conn)),
-            # From the settings row only: a mount is never probed for it.
-            "unavailable_roots": [
-                {"path": path, "waiting": waiting}
-                for path, waiting in sorted(read_delete_root_waiting(conn).items())
-            ],
-            "deletions_off": not read_delete_allowed_roots_setting(conn, quiet=True),
-            # Recorded by the last scan, which deleted nothing that waits on them.
-            "arr_unreachable": read_unreachable(conn),
-            "arr_unplaced": read_unplaced(conn),
-            # Never the key: only which service's saved key must be entered again; one saved
-            # again since that scan is not.
-            "arr_key_unreadable": [
-                service
-                for service in read_unreadable(conn)
-                if arr_key_unreadable(conn, service.lower(), secret_key)
-            ],
-            # As the scanner reads it: scans then delete nothing.
-            "dry_run": read_setting(conn, "dry_run") == "true",
-            "plex_configured": plex_configured,
-            "show_storage": _show_storage(storage, plex_configured),
-        }
-    )
+    return {
+        "storage": storage,
+        "reclaimed_total_bytes": reclaimed_bytes,
+        "reclaimed_total": format_bytes(reclaimed_bytes),
+        "scheduled": _scheduled_summary(_fetch_scheduled(conn)),
+        # From the settings row only: a mount is never probed for it.
+        "unavailable_roots": [
+            {"path": path, "waiting": waiting}
+            for path, waiting in sorted(read_delete_root_waiting(conn).items())
+        ],
+        "deletions_off": not read_delete_allowed_roots_setting(conn, quiet=True),
+        # Recorded by the last scan, which deleted nothing that waits on them.
+        "arr_unreachable": read_unreachable(conn),
+        "arr_unplaced": read_unplaced(conn),
+        # Never the key: only which service's saved key must be entered again, and which
+        # was saved again since that scan, for the next scan to use.
+        "arr_key_unreadable": key_unreadable,
+        "arr_key_saved": [s for s in key_was_unreadable if s not in key_unreadable],
+        # As the scanner reads it: scans then delete nothing.
+        "dry_run": read_setting(conn, "dry_run") == "true",
+        "plex_configured": plex_configured,
+        "show_storage": _show_storage(storage, plex_configured),
+    }
 
 
 @router.get("/api/dashboard/scheduled")
@@ -119,4 +124,5 @@ def api_dashboard_reclaimed_chart(username: str = Depends(get_current_admin)) ->
 
 __all__ = [
     "router",
+    "space_stats",
 ]

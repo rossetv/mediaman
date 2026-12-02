@@ -195,9 +195,9 @@
      this long first, as on the TV, and a press keeps them. */
   var SKIP_COUNT_S = 5;
   var MARKER_NAMES = { intro: 'Intro', credits: 'Credits' };
-  var MSG_UNSUPPORTED = "This browser can't play video here. On iPhone and iPad, iOS 17.1 or later is needed.";
-  var MSG_FAILED = "Can't play this right now.";
-  var MSG_LOST = "Can't reach mediaman. Check your connection.";
+  var MSG_UNSUPPORTED = "This browser can’t play video here. On iPhone and iPad, iOS 17.1 or later is needed.";
+  var MSG_FAILED = "Can’t play this right now.";
+  var MSG_LOST = "Can’t reach mediaman. Check your connection.";
   var MSG_STOPPED = 'The video stopped loading.';
   var MSG_BUSY = 'The server is busy right now. Try again in a moment.';
   var NOTICE_LOST = 'Connection lost. Trying again…';
@@ -205,7 +205,7 @@
   var NOTICE_STARTING = 'Still starting…';
   var MSG_START_SLOW = 'This is taking too long to start.';
   var MSG_REPLACED = 'Playing somewhere else.';
-  var MSG_NEXT_UNREACHED = "Can't reach the next episode right now.";
+  var MSG_NEXT_UNREACHED = "Can’t reach the next episode right now.";
   var MSG_OTHER_TAB = 'This is playing on a TV from another tab.';
   var MSG_MAYBE_TV = 'This may still be playing on a TV.';
   var LOST_LINES = {
@@ -268,12 +268,12 @@
   var TV_BACK_MS = 30000;    // a TV whose play mediaman lost in a restart picks it up by itself within
   /* A TV that lets go of the title pauses it first, just before it says so. */
   var LET_GO_MS = 5000;
-  var MSG_NEXT_UNKNOWN = "Can't find the next episode right now.";
+  var MSG_NEXT_UNKNOWN = "Can’t find the next episode right now.";
   /* Start failures by the server's error code; `retry` is whether Try again can help. */
   var START_ERRORS = {
-    unreachable: { text: "Can't reach Plex right now.", retry: true },
+    unreachable: { text: "Can’t reach Plex right now.", retry: true },
     not_found: { text: 'No longer available.', retry: false },
-    not_set_up: { text: "Plex isn't set up yet.", retry: false },
+    not_set_up: { text: "Plex isn’t set up yet.", retry: false },
     too_many_streams: { text: 'You have too many videos playing. Close one and try again.', retry: true },
     rate_limited: { text: 'Too many tries. Wait a moment and try again.', retry: true },
     /* Said by the card of another copy, for whatever the cause. */
@@ -904,7 +904,7 @@
     if (quality !== good.quality) {
       var stays = good.quality === 'original' && good.override || good.quality;
       var row = findRow(stays) || rowFor(good.override || good.quality);
-      swapNotice = "Couldn't change the quality." + (row ? ' Staying on ' + rowText(row) + '.' : '');
+      swapNotice = "Couldn’t change the quality." + (row ? ' Staying on ' + rowText(row) + '.' : '');
       swapInfo = false;
       setQuality(good.quality);
     } else {
@@ -3622,7 +3622,7 @@
         if (window.UIFeedback) window.UIFeedback.toast('Keep undone' + (keepTitle ? ' for ' + keepTitle : '') + '.', { variant: 'info' });
       }).catch(function (err) {
         undoing = false;
-        var msg = MM.api.messageOf(err, 'Could not undo. It stays kept for ' + days + ' days.');
+        var msg = MM.api.messageOf(err, 'Couldn’t undo. It stays kept for ' + days + ' days.');
         if (window.UIFeedback) window.UIFeedback.error(msg);
       });
     };
@@ -3659,7 +3659,7 @@
           .catch(function (err) {
             keeping = false;
             keepTrigger.setAttribute('aria-busy', 'false');
-            var msg = MM.api.messageOf(err, "Couldn't keep this. Try again.");
+            var msg = MM.api.messageOf(err, "Couldn’t keep this. Try again.");
             if (window.UIFeedback) window.UIFeedback.error(msg);
           });
       });
@@ -4242,7 +4242,7 @@
 
   /* An episode shows its show's poster. */
   function posterSrc() {
-    var key = showHref ? showHref.split('?')[0].split('/').pop() : item.rating_key;
+    var key = item.show_key || item.rating_key;
     return '/api/poster/' + encodeURIComponent(key);
   }
 

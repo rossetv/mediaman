@@ -88,7 +88,7 @@ def test_the_next_page_is_asked_for_once_and_lists_no_event_twice() -> None:
 def test_a_list_whose_oldest_event_is_today_ends_without_naming_today() -> None:
     assert _run("endOfToday") == [
         "That is everything.",
-        "That is everything, back to 24 November 2026.",
+        "That is everything, back to 24 Nov.",
     ]
 
 

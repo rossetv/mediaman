@@ -169,17 +169,14 @@
           email.title = user.email;
           sub.appendChild(email);
         }
-        sub.appendChild(make('span', 'usr-joined', (user.email ? ' · joined ' : 'Joined ') + dayOf(joined)));
+        sub.appendChild(make('span', 'usr-joined', (user.email ? ' · joined ' : 'Joined ') + MM.dom.day(joined)));
       }
 
-      function dayOf(date) {
-        return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-      }
 
       // A badge; your own account is unlinked on Profile, anyone else's from their menu.
       function buildPlex(user) {
         var linked = new Date(user.plex_linked_at);
-        var words = isNaN(linked) ? 'Plex linked' : 'Plex linked ' + dayOf(linked);
+        var words = isNaN(linked) ? 'Plex linked' : 'Plex linked ' + MM.dom.day(linked);
         var el = make('span', 'usr-plex');
         el.title = words;
         el.appendChild(MM.dom.icon('i-plug'));
@@ -335,7 +332,7 @@
             var there = rows.stillAt(btn, btn);
             working(btn, user, '');
             if (there) btn.focus({ preventScroll: true });
-            window.UIFeedback.error(MM.api.messageOf(err, 'Could not unlink. Try again.'));
+            window.UIFeedback.error(MM.api.messageOf(err, 'Couldn’t unlink. Try again.'));
           });
         });
       }
@@ -423,7 +420,7 @@
             setBusy(save, false);
             if (err && err.error === 'reauth_cancelled') { say(''); return; }
             var there = rows.stillAt(msg, form);
-            say(MM.api.messageOf(err, 'Could not save. Try again.'), 'err');
+            say(MM.api.messageOf(err, 'Couldn’t save. Try again.'), 'err');
             if (there) MM.dom.refuse(input, msg);
           });
         });
@@ -493,7 +490,7 @@
           }, function () {
             input.focus();
             input.select();
-            window.UIFeedback.error('Could not copy. Select it and copy it yourself.');
+            window.UIFeedback.error('Couldn’t copy. Select it and copy it yourself.');
           });
         });
         done.addEventListener('click', function () { holdFocus(done, panel); shut(); });
@@ -539,7 +536,7 @@
             working(btn, user, '');
             if (there) btn.focus({ preventScroll: true });
             if (err && err.error === 'reauth_cancelled') return;
-            window.UIFeedback.error(MM.api.messageOf(err, 'Could not reset the password'));
+            window.UIFeedback.error(MM.api.messageOf(err, 'Couldn’t reset the password'));
           });
         });
       }
@@ -594,7 +591,7 @@
           window.UIFeedback.success(user.username + ' is now ' + (role === 'admin' ? 'an admin' : 'a viewer'));
         }, function (err) {
           if (err && err.error === 'reauth_cancelled') return;
-          window.UIFeedback.error(MM.api.messageOf(err, 'Could not change role'));
+          window.UIFeedback.error(MM.api.messageOf(err, 'Couldn’t change role'));
         }).then(function () {
           var there = rows.stillAt(btn, btn);
           setBusy(btn, false);
@@ -638,7 +635,7 @@
             if (there) btn.focus({ preventScroll: true });
             if (err && err.error === 'reauth_cancelled') return;
             window.UIFeedback.error(
-              MM.api.messageOf(err, 'Could not delete user')
+              MM.api.messageOf(err, 'Couldn’t delete user')
             );
           });
         });

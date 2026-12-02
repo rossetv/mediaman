@@ -149,3 +149,11 @@ def test_a_card_draws_its_scores_fresh_from_sixty(scores, want):
 
 def test_a_card_with_no_score_draws_no_place_for_one():
     assert "watch-card__scores" not in _card(rt=None, imdb=None)
+
+
+def test_a_card_s_title_is_a_box_for_each_word_so_a_line_breaks_only_between_words():
+    word = '<span class="watch-card__word">{}</span>'
+    title = word.format("Supercalifragilistic") + " " + word.format("&lt;Nights&gt;")
+    assert f'<span class="watch-card__title">{title}</span>' in _card(
+        title="Supercalifragilistic  <Nights>"
+    )

@@ -99,9 +99,9 @@ def test_what_follows_is_asked_for_alone(play, plex_http):
 
     ctx = answer.json()
     assert (ctx["next"], ctx["next_state"], ctx["show_href"]) == (
-        {"href": "/watch/play/512?from=%2F", "label": "S1 · E2 · Episode 512"},
+        {"href": "/watch/play/512?from=%2F", "label": "S1 · E2 · Episode 512", "show_key": "500"},
         "next",
-        "/watch/show/500?season=1",
+        "/show/the-long-coast-500/season-1",
     )
     assert "qualities" not in ctx
     assert plex_http.paths == ["/library/metadata/511", "/library/metadata/501/children"]

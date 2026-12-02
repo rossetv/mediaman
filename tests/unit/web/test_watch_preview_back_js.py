@@ -27,7 +27,7 @@ def test_a_preview_opened_by_a_finger_takes_one_history_entry(out) -> None:
 def test_the_tab_names_the_open_preview_and_goes_back_with_it(out) -> None:
     tab = out["tabNamed"]
     assert tab["open"]["named"]
-    assert tab["open"]["tab"] == tab["open"]["named"] + " · Mediaman"
+    assert tab["open"]["tab"] == tab["open"]["named"] + " · mediaman"
     assert tab["after"] == tab["before"]
 
 

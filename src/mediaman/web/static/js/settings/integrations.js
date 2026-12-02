@@ -140,7 +140,7 @@
     checks.forEach(function (c, idx) {
       var run = begin(c.service);
       if (!c.fields.every(valueOf)) {
-        MM.settings.integrations.setConnStatus(c.service, 'off', 'Not configured');
+        MM.settings.integrations.setConnStatus(c.service, 'off', 'Not set up');
         return;
       }
       MM.settings.integrations.setConnStatus(c.service, 'untested', 'Testing…');
@@ -540,7 +540,7 @@
             if (failed) {
               syncBtn.textContent = failed.toLocaleString('en-GB') + ' failed';
               window.UIFeedback.error((synced ? 'Synced ' + items : 'Nothing synced') + ', ' +
-                failed.toLocaleString('en-GB') + ' failed. Mediaman’s log says which.',
+                failed.toLocaleString('en-GB') + ' failed. mediaman’s log says which.',
                 { duration: 8000 });
             } else if (!synced) {
               syncBtn.textContent = '0 synced';

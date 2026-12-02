@@ -569,14 +569,14 @@ class TestArrClientSonarr:
     def test_add_series_raises_when_no_root_folder(self, client, fake_http, fake_response):
         """Empty rootfolder list fails loudly instead of inventing /tv."""
         fake_http.queue("GET", fake_response(json_data=[]))
-        with pytest.raises(ArrConfigError, match="no root folders configured"):
+        with pytest.raises(ArrConfigError, match="has no root folder"):
             client.add_series(tvdb_id=1, title="Test")
 
     def test_add_series_raises_when_no_quality_profile(self, client, fake_http, fake_response):
         """Empty qualityprofile list fails loudly rather than picking id=4."""
         fake_http.queue("GET", fake_response(json_data=[{"path": "/tv"}]))
         fake_http.queue("GET", fake_response(json_data=[]))
-        with pytest.raises(ArrConfigError, match="no quality profiles configured"):
+        with pytest.raises(ArrConfigError, match="has no quality profile"):
             client.add_series(tvdb_id=1, title="Test")
 
     def test_add_series_rejects_non_positive_tvdb_id(self, client, fake_http):
@@ -735,9 +735,9 @@ class TestAddSeriesWithSeasons:
     @pytest.mark.parametrize(
         ("listed", "picked", "message"),
         [
-            ([1], [1, 2], "Season 2 isn't in Sonarr's listing."),
-            ([], [1, 2], "Seasons 1 and 2 aren't in Sonarr's listing."),
-            ([1], [2, 3, 4], "Seasons 2, 3 and 4 aren't in Sonarr's listing."),
+            ([1], [1, 2], "Season 2 isn’t in Sonarr’s listing."),
+            ([], [1, 2], "Seasons 1 and 2 aren’t in Sonarr’s listing."),
+            ([1], [2, 3, 4], "Seasons 2, 3 and 4 aren’t in Sonarr’s listing."),
         ],
     )
     def test_a_picked_season_the_lookup_omits_adds_nothing(

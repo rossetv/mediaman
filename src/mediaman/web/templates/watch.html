@@ -7,7 +7,7 @@
 {# Numbers the masks of the double thumbs on this page, in the rows and the grid alike. #}
 {% set cuts = namespace(n=0) %}
 
-{% block title %}Watch · Mediaman{% endblock %}
+{% block title %}Watch · mediaman{% endblock %}
 {% block html_class %} class="has-watch-search"{% endblock %}
 
 {% block nav %}{% include "_watch_bar.html" %}{% endblock %}
@@ -104,7 +104,7 @@
 
     {% if plex_unreachable %}
     <p class="watch-notice" role="status">
-      <span>Can't reach Plex right now.</span>
+      <span>Can’t reach Plex right now.</span>
       <button type="button" class="watch-notice__retry" data-watch-retry>Try again</button>
     </p>
     {% endif %}
@@ -137,7 +137,7 @@
       {% if dl_open %}<noscript><section class="dl-noscript" aria-labelledby="dl-noscript-title">
         <h2 class="watch-row__title" id="dl-noscript-title">Downloading</h2>
         {% set dl_says = {'ready': 'Ready to watch', 'almost_ready': 'Almost ready', 'needs_attention': 'Needs attention',
-          'finding_copy': 'Finding another copy', 'queued': 'Queued', 'stuck': 'Nothing found yet', 'searching': 'Looking for a copy'} %}
+          'finding_copy': 'Finding another copy', 'queued': 'Queued', 'stuck': 'Looking for a copy', 'searching': 'Looking for a copy'} %}
         {% if not downloads_on %}
         <p>Downloads aren’t set up.</p>
         {% elif downloading %}
@@ -177,7 +177,7 @@
       </div>
 
       {% if library.rows or (is_admin and library_total) %}
-      <p class="watch-group-label"><span>Your library</span><a class="watch-all-link" href="/?all=library" data-row-open="library"><span>All {{ library_total }} {{ "title" if library_total == 1 else "titles" }}</span>{{ icon("i-chevron-right") }}</a></p>
+      <p class="watch-group-label"><span>Your library</span><a class="watch-all-link" href="/?all=library" data-row-open="library"><span>All {{ "{:,}".format(library_total or 0) }} {{ "title" if library_total == 1 else "titles" }}</span>{{ icon("i-chevron-right") }}</a></p>
       {% for row in shelf if row['items'] and row['library'] %}{{ row_section(row) }}{% endfor %}
       {% endif %}
     </div>

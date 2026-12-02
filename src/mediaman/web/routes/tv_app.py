@@ -25,6 +25,7 @@ from starlette.responses import Response
 
 from mediaman.db import get_db
 from mediaman.services import watch_catalog as catalog
+from mediaman.services.arr import answer_within
 from mediaman.services.downloads import strip
 from mediaman.services.infra.settings_reader import plex_is_configured
 from mediaman.services.rate_limit import RateLimiter
@@ -128,7 +129,7 @@ def _read[M: BaseModel](model: type[M]) -> Callable[[Request], Coroutine[Any, An
                 return model.model_validate_json(raw)
         except ValidationError:
             pass
-        raise HTTPException(status_code=422, detail="Invalid body")
+        raise HTTPException(status_code=422, detail="That request couldn’t be read.")
 
     return read
 
@@ -671,7 +672,8 @@ def _outcome(request: Request, body: _DownloadRequest, answer: Response) -> str:
     if answer.status_code == 409 and "show_unmonitored" in results:
         return "downloads_off"
     if answer.status_code == 409:
-        arr = catalog.arr_view(get_db(), request.app.state.config.secret_key)
+        with answer_within():
+            arr = catalog.arr_view(get_db(), request.app.state.config.secret_key)
         state, _pct = arr.state("movie" if body.media_type == "movie" else "show", body.tmdb_id)
         return "already_downloading" if state == "downloading" else "already_asked"
     if answer.status_code == 429:

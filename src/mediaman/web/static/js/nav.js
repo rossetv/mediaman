@@ -31,6 +31,10 @@
     target.scrollIntoView();
   });
 
+  // A shared page's pill swells round the pointer as the bar's islands do (core/swell.js).
+  var sharePill = document.querySelector('.share-bar .btn');
+  if (sharePill && window.MM.swell) window.MM.swell.attach(sharePill);
+
   // The page says when the focus is in a bar that stays in sight, whose scroll padding would
   // scroll the page for it (_watch_search.css, _history.css).
   var BARS = '.nav-glass, .hx-tools, .watch-all__head';
@@ -474,8 +478,7 @@
   /* The pill's time left: "<1m", "12 min", "1 h 5 min". */
   function short(minutes) {
     if (minutes < 1) return '<1m';
-    if (minutes < 60) return minutes + ' min';
-    return Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + minutes % 60 + ' min' : '');
+    return window.MM.dom.minutes(minutes);
   }
 
   var el = window.MM.dom.el;

@@ -193,14 +193,6 @@ def _user_login_keys(conn: sqlite3.Connection, username: str) -> list[str]:
 _DECAY_HOURS = 24
 
 
-def _now() -> datetime:
-    return now_utc()
-
-
-def _iso(dt: datetime) -> str:
-    return dt.isoformat()
-
-
 def is_locked_out(conn: sqlite3.Connection, username: str) -> bool:
     """Return True if *username* is currently locked out.
 
@@ -246,7 +238,7 @@ def is_locked_out(conn: sqlite3.Connection, username: str) -> bool:
             raw_locked_until,
         )
         return True
-    return not locked_until <= _now()
+    return not locked_until <= now_utc()
 
 
 def _update_failure_row(
@@ -376,7 +368,7 @@ def _apply_lockout(
         if should_promote:
             conn.execute(
                 "UPDATE login_failures SET locked_until = ? WHERE username = ?",
-                (_iso(now + timedelta(minutes=minutes)), username),
+                ((now + timedelta(minutes=minutes)).isoformat(), username),
             )
             scope, bucket, name = _log_fields(username)
             logger.warning(
@@ -472,8 +464,8 @@ def record_failure(conn: sqlite3.Connection, username: str) -> int | None:
     """
     if not username:
         return None
-    now = _now()
-    now_iso = _iso(now)
+    now = now_utc()
+    now_iso = now.isoformat()
 
     # BEGIN IMMEDIATE acquires the writer lock before reading, so the
     # read-modify-write pattern below is serialised across worker
@@ -557,8 +549,8 @@ def prune_stale_failures(conn: sqlite3.Connection) -> int:
     closed, as in `is_locked_out`), is never deleted. Returns the
     number of rows deleted. Commits.
     """
-    now = _now()
-    cutoff = _iso(now - timedelta(hours=_DECAY_HOURS))
+    now = now_utc()
+    cutoff = (now - timedelta(hours=_DECAY_HOURS)).isoformat()
     with conn:
         # The write lock is taken first, so a lock set by a concurrent
         # failure cannot land between the check and the delete.

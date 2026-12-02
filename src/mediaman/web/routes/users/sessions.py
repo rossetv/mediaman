@@ -173,7 +173,7 @@ def api_revoke_session(
     except sqlite3.Error:
         logger.exception("session.revoke_one failed user=%s", _sanitise_log_field(username))
         return respond_err(
-            "internal_error", status=500, message="Could not sign that device out. Try again."
+            "internal_error", status=500, message="Couldn’t sign that device out. Try again."
         )
     if outcome == "current":
         _SESSIONS_REVOKE_LIMITER.release(username, reserved)

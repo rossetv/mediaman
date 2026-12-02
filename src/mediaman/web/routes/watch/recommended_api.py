@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from mediaman.core.time import now_utc
 from mediaman.db import get_db, is_refresh_running
 from mediaman.services import watch_catalog as catalog
+from mediaman.services.arr import answer_within
 from mediaman.services.arr.state import ACTION_QUEUED, clear_stale_downloaded_at
 from mediaman.services.infra import get_bool_setting
 from mediaman.services.media_meta.tmdb import TmdbClient
@@ -207,7 +208,8 @@ def api_watch_recommended(
     rows, payload["next_batch"] = _unseen(
         batches, places[start] if start is not None else chosen, chosen
     )
-    arr = catalog.arr_view(conn, request.app.state.config.secret_key)
+    with answer_within():
+        arr = catalog.arr_view(conn, request.app.state.config.secret_key)
     _attach_states(conn, rows, arr, username)
     libraries = lib.scanned_library_ids(conn)
     client = TmdbClient.from_db(conn, request.app.state.config.secret_key)

@@ -9,6 +9,14 @@ const v8 = require('v8');
 
 const { Node, makeDocument, build, click, settle } = require('./fake_dom');
 
+// The words the page shares for a download in each state.
+const { label } = (() => {
+  const c = { document: { getElementById: () => null }, window: {} };
+  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../../../../src/mediaman/web/static/js/core/dom.js'), 'utf8'), c);
+  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../../../../src/mediaman/web/static/js/downloading.js'), 'utf8'), c);
+  return c.window.MM.downloading;
+})();
+
 const WEB = path.resolve(__dirname, '../../../../src/mediaman/web');
 const JS = path.join(WEB, 'static/js');
 
@@ -248,7 +256,7 @@ function load(opts = {}) {
     navigator: { clipboard: opts.clipboard === false ? undefined : { writeText: () => (opts.clipboardFails ? Promise.reject(new Error('denied')) : Promise.resolve()) } },
     prompt: () => { throw new Error('window.prompt must not be used'); },
     UIFeedback: { toast: (message, o) => toasts.push({ message, o }) },
-    MM: { api: {
+    MM: { downloading: { label, last: () => null, subscribe() {} }, api: {
       APIError,
       get: (url, o) => {
         // Asked ahead or not, a title is the same title.
@@ -1629,7 +1637,7 @@ const scenarios = {
     const p = load({ routes: queued });
     let tell;
     let state = { items: [{ ref: 'tmdb-movie-77', state: 'searching', line: '' }, { ref: 'tmdb-movie-78', state: 'stuck', line: 'x' }] };
-    p.ctx.MM.downloading = { last: () => state, subscribe(fn) { tell = fn; } };
+    p.ctx.MM.downloading = { label, last: () => state, subscribe(fn) { tell = fn; } };
     p.ctx.MMWatch.downloading = { line: (item) => 'Nothing found yet · ' + item.line };
     p.run();
     tell();
@@ -1652,7 +1660,7 @@ const scenarios = {
     const p = load({ routes: downloading });
     let tell;
     let state = { items: [] };
-    p.ctx.MM.downloading = { last: () => state, subscribe(fn) { tell = fn; } };
+    p.ctx.MM.downloading = { label, last: () => state, subscribe(fn) { tell = fn; } };
     p.run();
     tell();
     await openCard(p, 'tmdb-movie-77');
@@ -1684,7 +1692,7 @@ const scenarios = {
       '/api/downloads?soon=tmdb-tv-90': { soon: true, upcoming: [] },
       '/api/downloads?soon=tmdb-movie-78': { soon: false, upcoming: [] },
     } });
-    p.ctx.MM.downloading = { last: () => ({ items: [] }), subscribe() {} };
+    p.ctx.MM.downloading = { label, last: () => ({ items: [] }), subscribe() {} };
     p.run();
     const look = () => ({ pill: primary(p) && primary(p).text, status: p.text('[data-ttl-part="under"] .ttl__status'), note: p.text('.ttl__note') });
     const out = {};
@@ -1703,7 +1711,7 @@ const scenarios = {
       '/api/watch/title/tmdb-movie-77': queued,
       '/api/downloads?soon=tmdb-movie-77': () => new Promise(() => {}),
     } });
-    p.ctx.MM.downloading = { last: () => ({ items: [] }), subscribe() {} };
+    p.ctx.MM.downloading = { label, last: () => ({ items: [] }), subscribe() {} };
     p.run();
     p.ctx.MMWatch.detail.open('tmdb-movie-77', {});
     await settle();
@@ -1716,7 +1724,7 @@ const scenarios = {
     const data = asked('tmdb-tv-90', {});
     data.seasons = [one(1, 'needs_attention', { asked: true }), one(2, 'finding_copy', { asked: true }), one(3, 'downloading', { asked: true })];
     const p = load({ routes: { '/api/watch/title/tmdb-tv-90': data } });
-    p.ctx.MM.downloading = { last: () => ({ items: [{ ref: 'tmdb-tv-90', state: 'needs_attention', attention: 'No files found', attention_hint: 'Fix it in Sonarr' }] }), subscribe() {} };
+    p.ctx.MM.downloading = { label, last: () => ({ items: [{ ref: 'tmdb-tv-90', state: 'needs_attention', attention: 'No files found', attention_hint: 'Fix it in Sonarr' }] }), subscribe() {} };
     p.run();
     p.ctx.MMWatch.detail.open('tmdb-tv-90', {});
     await settle();

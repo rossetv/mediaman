@@ -43,15 +43,23 @@ EPISODE = {
         "title": "The Long Coast",
         "subtitle": "S2 · E4",
         "duration_s": 3000.0,
+        "show_key": "77",
     },
     "start_s": 0,
     "back_href": "/watch/show/77",
-    "next": {"href": "/watch/play/502", "label": "S2 · E5 · High Tide"},
-    "show_href": "/watch/show/77",
+    "next": {"href": "/watch/play/502", "label": "S2 · E5 · High Tide", "show_key": "77"},
+    "show_href": "/show/the-long-coast-77/season-2",
     "leaving": None,
     "qualities": quality_rows(
         PlexItem("episode", "501", "Low Water", "", None, 3000, "2", None, False)
     ),
+}
+MOVIE = {
+    **EPISODE,
+    "item": {**EPISODE["item"], "show_key": None},
+    "next": None,
+    "show_href": None,
+    "back_href": "/watch/movie/501",
 }
 
 
@@ -1286,10 +1294,11 @@ def _episode(n: int, **changes: Any) -> dict[str, Any]:
             "title": "The Long Coast",
             "subtitle": f"S2 · E{n}",
             "duration_s": 2700.0 + n,
+            "show_key": "77",
         },
-        "next": {"href": f"/watch/play/{501 + n}", "label": f"S2 · E{n + 1}"},
+        "next": {"href": f"/watch/play/{501 + n}", "label": f"S2 · E{n + 1}", "show_key": "77"},
         "back_href": f"/watch/show/77?season={n}",
-        "show_href": f"/watch/show/77?season={n}",
+        "show_href": "/show/the-long-coast-77/season-2",
         **changes,
     }
 
@@ -1337,7 +1346,7 @@ def test_the_old_stream_is_saved_and_stopped_before_the_new_one_starts(in_place)
 
 def test_the_page_shows_what_the_next_episode_s_own_page_says(in_place):
     assert (in_place["title"], in_place["heading"], in_place["subtitle"]) == (
-        "The Long Coast · Mediaman",
+        "The Long Coast · mediaman",
         "The Long Coast",
         "S2 · E2",
     )
@@ -1596,7 +1605,7 @@ def test_continue_watching_goes_on_in_place(markup, season):
 def test_it_asks_when_nobody_was_there_for_two_hours_and_escape_goes_to_the_details(markup):
     out = run(markup, "ask_hours")
     assert (out["atEnd"], out["afterCountdown"]) == (False, True)
-    assert out["href"] == "/watch/show/77"
+    assert out["href"] == "/show/the-long-coast-77/season-2"
 
 
 def test_a_stream_that_drops_and_comes_back_is_no_sign_of_somebody(markup):
@@ -1746,7 +1755,7 @@ def test_a_menu_fades_at_the_ends_that_have_more(markup):
 def test_the_autoplay_choice_is_kept_and_a_film_has_none(markup, tmp_path_factory):
     out = run(markup, "autoplay_saved", saved={"mediaman.watch.autoplay": "false"})
     assert out == {"checked": "false"}
-    film = _markup(tmp_path_factory, {**EPISODE, "next": None, "show_href": None})
+    film = _markup(tmp_path_factory, MOVIE)
     assert run(film, "autoplay_film") == {"row": False}
 
 
@@ -1818,12 +1827,12 @@ def test_back_after_the_next_episode_steps_through_unless_it_leads_to_another_se
 
 
 def test_a_film_that_ends_on_a_page_that_came_by_a_link_stays_in_the_app(tmp_path_factory) -> None:
-    film = {**EPISODE, "next": None, "show_href": None, "back_href": "/watch/movie/7"}
+    film = {**MOVIE, "back_href": "/watch/movie/7"}
     out = run(_markup(tmp_path_factory, film), "endOfDeepLink")
     assert out == {"through": 0, "at": "/watch/movie/7"}
 
 
-LOST = {"text": "Can't reach mediaman. Check your connection.", "button": "Try again"}
+LOST = {"text": "Can’t reach mediaman. Check your connection.", "button": "Try again"}
 BUSY = "The server is busy right now. Try again in a moment."
 NOTICE_LOST = "Connection lost. Trying again…"
 STOPPED = {"text": "The video stopped loading.", "button": "Try again"}
@@ -2162,7 +2171,7 @@ def test_a_start_that_is_never_answered_ends_in_a_message_and_its_late_answer_is
     # Till then it is only said to take too long, and goes on.
     assert out["early"] == {"text": START_SLOW, "button": "Try again"}
     assert out["loading"] is False
-    assert out["message"] == {"text": "Can't play this right now.", "button": "Try again"}
+    assert out["message"] == {"text": "Can’t play this right now.", "button": "Try again"}
     assert out["after"] == {"streams": 0, "message": None, "stopped": True}
 
 
@@ -2436,9 +2445,6 @@ def test_sound_dragged_to_nothing_comes_back_as_loud_as_it_was(markup):
     assert out["saved"]["mediaman.watch.volume"] == "0.7"
     assert out["back"] == {"volume": 0.7, "muted": False, "slider": 0.7, "name": "Mute"}
     assert out["up"] == {"volume": 0.4, "muted": False, "slider": 0.4, "name": "Mute"}
-
-
-MOVIE = {**EPISODE, "next": None, "show_href": None, "back_href": "/watch/movie/501"}
 
 
 @pytest.fixture(scope="module")
@@ -4081,7 +4087,7 @@ def test_the_defaults_open_beside_the_player_so_that_it_goes_on_playing(markup):
 
 def test_plex_out_of_reach_is_still_said_with_try_again(markup):
     out = run(markup, "refused_unreachable", saved={"mediaman.watch.quality": "1080p-8000"})
-    assert out["message"] == {"text": "Can't reach Plex right now.", "button": "Try again"}
+    assert out["message"] == {"text": "Can’t reach Plex right now.", "button": "Try again"}
 
 
 def test_subtitles_in_another_language_are_found_searched_for_and_added_to_play(markup):
@@ -4267,7 +4273,7 @@ def test_a_refused_start_played_on_a_tv_asks_for_no_press_there_and_the_place_on
 
 def test_a_start_whose_segments_the_server_keeps_failing_says_it_cannot_play_within_seconds(markup):
     out = run(markup, "segments_fail")
-    assert out["message"] == {"text": "Can't play this right now.", "button": "Try again"}
+    assert out["message"] == {"text": "Can’t play this right now.", "button": "Try again"}
     assert out["cardAt"] <= 15000
 
 

@@ -14,6 +14,9 @@
 *::before,
 *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
+/* Native controls (select lists, scrollbars) draw dark with the page. */
+:root { color-scheme: dark; }
+
 html, body {
   background: var(--bg);
   color: var(--t1);

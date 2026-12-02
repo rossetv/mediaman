@@ -110,7 +110,7 @@
     </section>
 
     <form class="yo-out" id="account-logout" method="post" action="/api/auth/logout">
-      <button type="submit" class="yo-out__btn">{{ c.icon("i-right-from-bracket") }}Log out</button>
+      <button type="submit" class="yo-out__btn">{{ c.icon("i-right-from-bracket") }}Sign out</button>
     </form>
   </div>
 
@@ -190,7 +190,7 @@
         <input class="inp" type="email" id="account-email" autocomplete="email" inputmode="email" placeholder="you@example.com" value="{{ email or '' }}" aria-describedby="account-email-sub account-email-result">
         <span class="me-msg" id="account-email-result" role="status"></span>
       </div>
-      <div class="yo-note" id="account-email-sub">{% if mail_ready %}Where download alerts go. Leave empty to turn them off.{% elif role == "admin" %}Email isn't set up, so no alerts are sent. Set it up under Email (Mailgun) in Settings.{% else %}Email isn't set up on this server, so no alerts are sent. Ask an admin.{% endif %}</div>
+      <div class="yo-note" id="account-email-sub">{% if mail_ready %}Where download alerts go. Leave empty to turn them off.{% elif role == "admin" %}Email isn’t set up, so no alerts are sent. Set it up under Email (Mailgun) in Settings.{% else %}Email isn’t set up on this server, so no alerts are sent. Ask an admin.{% endif %}</div>
       <div class="yo-foot"><button class="btn btn--primary" type="submit" id="account-submit-email" disabled>Save email</button></div>
     </form>
   </div>

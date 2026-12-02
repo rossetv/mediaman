@@ -169,7 +169,7 @@ class TestDownloadSubmitMovie:
 
         assert resp.status_code == 503
         assert resp.json()["ok"] is False
-        assert resp.json()["message"] == "Downloads aren't set up"
+        assert resp.json()["message"] == "Downloads aren’t set up"
         # Token must be unmarked so the user can retry after configuring Radarr
         with _USED_TOKENS_LOCK:
             import hashlib
@@ -482,7 +482,7 @@ class TestDownloadSubmitSonarrWords:
             resp = client.post(f"/download/{token}")
 
         assert resp.status_code == 404
-        assert resp.json()["message"] == "The download service doesn't know this show"
+        assert resp.json()["message"] == "The download service doesn’t know this show"
 
     def test_sonarr_not_set_up_says_downloads_are_not(self, app_factory, conn, secret_key):
         app = _app(app_factory, conn)
@@ -493,4 +493,4 @@ class TestDownloadSubmitSonarrWords:
             resp = client.post(f"/download/{token}")
 
         assert resp.status_code == 503
-        assert resp.json()["message"] == "Downloads aren't set up"
+        assert resp.json()["message"] == "Downloads aren’t set up"

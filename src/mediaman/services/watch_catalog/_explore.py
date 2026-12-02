@@ -14,7 +14,7 @@ from typing import Any
 
 import requests
 
-from mediaman.core.time import now_utc
+from mediaman.core.time import iso_date, now_utc
 from mediaman.services.infra import SafeHTTPError, disk_cache
 from mediaman.services.media_meta.tmdb import TmdbClient, dicts, vote_of
 
@@ -425,18 +425,11 @@ def _person_fields(payload: Mapping[str, Any]) -> dict[str, Any]:
         "job": _job(department),
         "profile_url": tmdb_image_url(payload.get("profile_path"), "w185"),
         "photo_url": tmdb_image_url(payload.get("profile_path"), "w342"),
-        "birthday": _iso_date(payload.get("birthday")),
-        "deathday": _iso_date(payload.get("deathday")),
+        "birthday": iso_date(payload.get("birthday")),
+        "deathday": iso_date(payload.get("deathday")),
         "biography": _shortened(str(payload.get("biography") or "").strip()),
         "credits": _credits(payload.get("combined_credits"), department),
     }
-
-
-def _iso_date(value: object) -> str | None:
-    try:
-        return date.fromisoformat(value).isoformat() if isinstance(value, str) else None
-    except ValueError:
-        return None
 
 
 def _shortened(text: str) -> str:

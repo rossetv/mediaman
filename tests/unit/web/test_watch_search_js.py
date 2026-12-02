@@ -2102,9 +2102,9 @@ def test_a_favourite_tile_s_second_line_has_room_to_stand_whole_on_the_narrowest
 
 def test_the_tab_names_a_search_and_a_like_page_and_follows_the_words() -> None:
     out = _run("tabNames")
-    assert out["search"] == "Search: har · Mediaman"
-    assert out["typed"] == "Search: harbour · Mediaman"
-    assert out["like"] == "Like Nine Locks · Mediaman"
+    assert out["search"] == "Search: har · mediaman"
+    assert out["typed"] == "Search: harbour · mediaman"
+    assert out["like"] == "Like Nine Locks · mediaman"
 
 
 def test_a_picture_with_no_poster_stands_in_with_its_tint_and_kind() -> None:
@@ -2116,3 +2116,16 @@ def test_a_picture_with_no_poster_stands_in_with_its_tint_and_kind() -> None:
 
 def test_the_poster_beside_because_you_like_is_asked_for_at_thumbnail_size() -> None:
     assert _run("becausePicture") == "/api/poster/5?w=100"
+
+
+def test_a_found_poster_s_title_breaks_only_between_its_words() -> None:
+    word = "watch-card__word"
+    assert _run("titleWords") == [
+        [[word, "Orchard"], [word, "Supercalifragilistic"]],
+        [[word, "Supercalifragilistic"], [word, "Road"]],
+    ]
+
+
+def test_the_field_is_shown_once_its_room_is_measured() -> None:
+    # Hidden till then (_watch_search.css), so it is never seen to move into its room.
+    assert _run("barFit") is True

@@ -21,7 +21,7 @@ from mediaman.db import (
     start_scan_run,
 )
 from mediaman.scanner.repository.scheduled_actions import clear_pending_deletions
-from mediaman.scanner.runner import SCAN_FAILURE_REASONS, plex_failure
+from mediaman.scanner.runner import SCAN_EARLIER_REASONS, SCAN_FAILURE_REASONS, plex_failure
 from mediaman.services.infra import ConfigDecryptError, SafeHTTPError
 from mediaman.services.media_meta._plex_session import _scrub_plex_token
 from mediaman.services.rate_limit import RateLimiter, get_client_ip
@@ -155,7 +155,7 @@ def scan_status(admin: str = Depends(get_current_admin)) -> dict[str, object]:
     row = conn.execute("SELECT status, error FROM scan_runs ORDER BY id DESC LIMIT 1").fetchone()
     if row is None or (row["status"] == "done" and not row["error"]):
         return {"running": False}
-    reason = row["error"]
+    reason = SCAN_EARLIER_REASONS.get(row["error"], row["error"])
     if row["status"] == "error" and reason not in SCAN_FAILURE_REASONS:
         # The stored error text can be an exception message; show a fixed one.
         reason = "see the server log for details"
@@ -201,7 +201,7 @@ def _sync_failure_message(exc: Exception) -> str:
     if kind == "unreadable":
         return "Saved settings could not be read — check the secret key"
     if kind == "unreachable":
-        return "Couldn't reach Plex — check the Plex URL in Settings and that the server is running"
+        return "Couldn’t reach Plex — check the Plex URL in Settings and that the server is running"
     return "Library sync failed"
 
 
@@ -221,7 +221,7 @@ def api_library_sync(request: Request, admin: str = Depends(get_current_admin)) 
             return respond_err(
                 "plex_not_configured",
                 status=400,
-                message="Plex is not configured or its URL was refused — check the Plex URL and token in Settings",
+                message="Plex is not set up or its URL was refused — check the Plex URL and token in Settings",
             )
         counts = {key: result.get(key, 0) for key in ("synced", "errors", "removed")}
         security_event(

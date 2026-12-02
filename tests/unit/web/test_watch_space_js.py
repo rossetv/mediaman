@@ -55,7 +55,7 @@ class TestMeter:
             "dry": ("", f"{free}, a dry run is on"),
             "paused": ("", f"{free}, deletions are paused"),
             "unplaced": ("", f"{free}, deletions are paused"),
-            "failed": ("space-meter--off", "Storage, could not be loaded"),
+            "failed": ("space-meter--off", "Storage, couldn’t be loaded"),
         }
 
     def test_off_deletions_and_a_dry_run_both_carry_the_info_mark(self):
@@ -234,8 +234,8 @@ class TestStorage:
 
     def test_no_library_paths_set_points_to_settings_and_offers_no_retry(self):
         out = _run("noPaths")
-        assert out["meter"][0] == "No library paths"
-        assert out["meter"][1].startswith("No library paths") and "Storage" in out["meter"][1]
+        assert out["meter"][0] == "Not set up"
+        assert out["meter"][1].startswith("Storage, not set up") and "Storage" in out["meter"][1]
         assert "Set library paths in Settings" in out["text"]
         assert "Can’t read" not in out["text"]
         assert out["href"] == "/settings#setg-libraries"
@@ -247,8 +247,8 @@ class TestStorage:
                 "/m/<b>x</b> is empty or not mounted: 1 scheduled deletion is waiting",
                 "/media/tv is empty or not mounted: 3 scheduled deletions are waiting",
             ],
-            "off": "Deletions are off: set MEDIAMAN_DELETE_ROOTS "
-            "to the folders mediaman may delete from.",
+            "off": "Deletions are off. To turn them on, set MEDIAMAN_DELETE_ROOTS in the "
+            "server’s environment to the folders mediaman may delete from.",
         }
         assert _run("notices") == [pane, pane]
 
@@ -265,6 +265,10 @@ class TestStorage:
         )
         down = "Deletions are paused: Sonarr can’t be reached. The next scan will try again."
         assert out["was"] == [[down, key], [down, key]]
+        # Saved again before the next scan, its key is not told as an outage.
+        saved = "The Radarr key is saved. The next scan will use it."
+        assert out["saved"] == [[down], [down]]
+        assert out["savedSaid"] == [[saved], [saved]]
         assert out["back"] == [[down], [down]]
 
     def test_a_series_sonarr_has_no_folder_for_pauses_tv_deletions_without_saying_sonarr_is_down(
@@ -724,9 +728,9 @@ class TestScan:
     @pytest.mark.parametrize(
         ("end", "label", "said", "link"),
         [
-            ("skipped", "Scan now", "Scan skipped: Plex is not configured", "/settings"),
+            ("skipped", "Scan now", "Scan skipped: Plex is not set up", "/settings"),
             ("error", "Retry scan", "Scan failed: see the server log for details", None),
-            ("notStarted", "Retry scan", "Couldn't start the scan. Too many scan triggers", None),
+            ("notStarted", "Retry scan", "Couldn’t start the scan. Too many scan triggers", None),
             ("lost", "Retry scan", "Lost track of the scan. Refresh to check its status.", None),
         ],
     )
@@ -772,9 +776,9 @@ class TestScan:
                 "",
             ),
             ("stale", "Scan finished in Ns. Refresh the page to see the results.", "success"),
-            ("skipped", "Scan skipped: Plex is not configured", ""),
+            ("skipped", "Scan skipped: Plex is not set up", ""),
             ("error", "Scan failed: see the server log", "error"),
-            ("notStarted", "Couldn't start the scan. Too many scan triggers", "error"),
+            ("notStarted", "Couldn’t start the scan. Too many scan triggers", "error"),
             ("lost", "Lost track of the scan. Refresh to check its status.", "error"),
         ],
     )
@@ -822,7 +826,7 @@ class TestDeleted:
     def test_a_failed_one_says_why_and_can_be_pressed_again(self):
         out = _run("redownloadFails")
         assert (out["text"], out["enabled"]) == ("Radarr is not set up", True)
-        assert out["toast"]["message"] == "Couldn't re-download. Radarr is not set up"
+        assert out["toast"]["message"] == "Couldn’t re-download. Radarr is not set up"
 
     def test_nothing_deleted_yet_says_so(self):
         assert "No deletion history yet" in _run("noDeleted")

@@ -1494,8 +1494,13 @@ class TestPlayerPage:
 
         assert ctx["item"]["title"] == "The Long Coast"
         assert ctx["item"]["subtitle"] == "S1 · E2 · Episode 512"
-        assert ctx["next"] == {"href": "/watch/play/521", "label": "S2 · E1 · Episode 521"}
-        assert ctx["show_href"] == "/watch/show/500?season=1"
+        assert ctx["next"] == {
+            "href": "/watch/play/521",
+            "label": "S2 · E1 · Episode 521",
+            "show_key": "500",
+        }
+        assert ctx["show_href"] == "/show/the-long-coast-500/season-1"
+        assert ctx["item"]["show_key"] == "500"
         assert ctx["back_href"] == "/show/the-long-coast-500/season-1"
         assert ctx["leaving"] == {"days": 4, "keep_id": "501", "season": 1}
 
@@ -1580,7 +1585,7 @@ def test_gone_and_unreachable_pages_say_so_in_plain_words(
     plex.error = PlexUnavailable("Plex could not be reached")
     play = client.get("/watch/play/512")
     assert play.status_code == 200
-    assert "Can't reach Plex right now." in play.text
+    assert "Can’t reach Plex right now." in play.text
     assert re.search(r'<div [^>]*id="watch-page"[^>]* data-plex-unavailable[ >]', play.text)
 
 
@@ -1889,7 +1894,7 @@ def test_plex_not_set_up_keeps_the_search_and_discover_but_not_the_rows(
 
     html = _page(app_factory, conn, monkeypatch, "/", "aoife").text
 
-    assert "Plex isn't set up yet." in html
+    assert "Plex isn’t set up yet." in html
     assert 'id="watch-search"' in html
     assert "watch-row--skel" in html
     assert 'aria-label="Movies"' not in html
