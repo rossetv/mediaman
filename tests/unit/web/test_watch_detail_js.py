@@ -473,7 +473,7 @@ def test_a_poll_mid_share_keeps_sharing_and_copied_and_sends_one_request() -> No
 
 def test_a_failed_download_shows_the_reason_inline_and_try_again_sends_it_again() -> None:
     out = _run("downloadFails")
-    assert "Radarr did not answer" in out["err"]["text"]
+    assert "Try again later." in out["err"]["text"]
     assert out["err"]["role"] == "alert"
     assert out["err"]["primary"]["text"] == "Download"
     assert out["posts"] == 2
@@ -482,9 +482,13 @@ def test_a_failed_download_shows_the_reason_inline_and_try_again_sends_it_again(
 
 def test_a_download_the_arr_refused_outright_names_it_and_offers_no_try_again() -> None:
     assert _run("downloadRefused") == {
-        "text": "Couldn’t add Meridian: Radarr didn't take it.",
+        "text": "Couldn’t add Meridian. Radarr didn't take it.",
         "retry": False,
     }
+
+
+def test_a_viewer_is_not_told_which_service_failed_to_add_a_title() -> None:
+    assert "Couldn’t add Meridian. Try again later." in _run("downloadFailsForViewer")
 
 
 def test_a_download_error_stands_above_the_list_of_seasons() -> None:
@@ -809,7 +813,7 @@ def test_an_answer_that_is_no_success_is_brought_into_view() -> None:
     assert out["still"] == [["ttl__error", "nearest", "auto"]]
     assert out["asked"] == []
     assert out["download"] == [["ttl__error", "nearest", "smooth"]]
-    assert out["lost"] == "Couldn’t add Hollow Pines: No answer came.Try again"
+    assert out["lost"] == "Couldn’t add Hollow Pines. No answer came.Try again"
 
 
 def test_the_error_keeps_its_room_while_what_failed_is_asked_for_again() -> None:

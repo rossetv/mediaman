@@ -1945,12 +1945,25 @@ const scenarios = {
   async downloadRefused() {
     const refused = new APIError(502, 'arr_failed', "Radarr didn't take it.");
     refused.data.retry = false;
-    const p = load({ routes: { '/api/watch/title/tmdb-movie-77': MOVIE_DL }, posted: { '/api/search/download': refused } });
+    const p = load({ admin: true, routes: { '/api/watch/title/tmdb-movie-77': MOVIE_DL }, posted: { '/api/search/download': refused } });
     p.run();
     await openCard(p, 'tmdb-movie-77');
     click(p.doc, p.q('[data-ttl-act="primary"]'));
     await settle();
     return { text: p.text('.ttl__error'), retry: !!p.q('[data-ttl-act="retry"]') };
+  },
+
+  // A viewer is told the title was not added and to try later, not which service failed.
+  async downloadFailsForViewer() {
+    const p = load({
+      routes: { '/api/watch/title/tmdb-movie-77': MOVIE_DL },
+      posted: { '/api/search/download': new APIError(502, 'arr_failed', "Radarr didn't take it.") },
+    });
+    p.run();
+    await openCard(p, 'tmdb-movie-77');
+    click(p.doc, p.q('[data-ttl-act="primary"]'));
+    await settle();
+    return p.text('.ttl__error');
   },
 
   // The Arr says the title is already there: no error, no Try again, busy until the title's own reply
