@@ -1647,14 +1647,14 @@
     function gaveUp() { starting = false; }
 
     var attempts = 0;
-    function attempt(tries) {
+    function tryStart(tries) {
       var mine = ++attempts;
       var dropped = function () { return gen !== generation || mine !== attempts; };
       var again = function () {
         starting = true;
         swapping = true;
         endHungStart();
-        attempt(tries);
+        tryStart(tries);
       };
       /* The connection that dropped has not come back, or the server hangs. */
       var unanswered = function () {
@@ -1729,7 +1729,7 @@
           reached();
           /* Asked for by itself, after the person asked another page. */
           if (status === 410 && code === 'replaced') { streamReplaced(); return; }
-          if (tries < 1 && RETRY_STATUS[status]) return attempt(tries + 1);
+          if (tries < 1 && RETRY_STATUS[status]) return tryStart(tries + 1);
           if (trackSwitch && trackSwitch.want && code !== 'track_unavailable') {
             /* Not for the tracks: the choice stays, for the next start, and the failure is said
                as any other. */
@@ -1747,7 +1747,7 @@
             swapNotice = MM.tracks.said(failed.what, trackState(), true);
             swapInfo = false;
             chooser.changing(false);
-            return putBack(failed).then(function () { if (!dropped()) return attempt(tries); });
+            return putBack(failed).then(function () { if (!dropped()) return tryStart(tries); });
           }
           /* A file Plex cannot play, for whatever cause, is told from the rest. */
           var cannot = /^unplayable/.test(code || '');
@@ -1757,7 +1757,7 @@
             quality = 'auto';
             good = choice();
             showQuality();
-            return attempt(tries);
+            return tryStart(tries);
           }
           if (mayRevert() && (!known || known.retry)) {
             /* The old stream is already stopped. */
@@ -1773,7 +1773,7 @@
           } else showMessage(known ? known.text : MSG_FAILED, known && !known.retry ? null : retry);
         });
     }
-    return attempt(0);
+    return tryStart(0);
   }
 
   var playlistUrl;
@@ -5133,10 +5133,10 @@
     var until = Date.now() + TV_ASK_FOR_MS;
     function later() {
       if (id !== streamId || Date.now() + wait > until) return;
-      setTimeout(ask, wait);
+      setTimeout(askPlaylist, wait);
       wait = Math.min(wait * 2, TV_ASK_MAX_MS);
     }
-    function ask() {
+    function askPlaylist() {
       if (id !== streamId) return;
       var abort = window.AbortController ? new AbortController() : null;
       var over = false;
@@ -5169,7 +5169,7 @@
         else if (!answer || status === 503) later();
       }, failed);
     }
-    ask();
+    askPlaylist();
   }
 
   /* No longer elsewhere; with `stop` what plays there is ended. */
