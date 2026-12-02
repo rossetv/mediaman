@@ -405,8 +405,13 @@
   .act-big__help { display: none; }
 }
 
+/* Try again, while it asks. */
+.act-retry[aria-busy="true"] { cursor: progress; }
+.act-retry[aria-busy="true"] .ico { animation: spin .8s linear infinite; }
+
 @media (prefers-reduced-motion: reduce) {
   .act-body.is-arriving > *, .act-sub.is-new, .act-work.is-new { animation: none; }
+  .act-retry[aria-busy="true"] .ico { animation: none; }
   .act-pulse::after { animation: none; }
   .act-line__fill { transition: none; }
   .act-tile, .act-res, .act-row, .act-grow, .act-x__t, .space__panel > :is(.space__head, .space__panes, .space__foot) { transition: none; }

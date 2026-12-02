@@ -410,6 +410,13 @@ def test_the_failure_notice_is_not_rebuilt_while_the_asking_keeps_failing():
     assert _run("failureKept") == {"same": True}
 
 
+def test_try_again_is_busy_while_it_asks_and_ready_again_in_place_when_it_fails():
+    out = _run("retryBusy")
+    assert out["busy"] == {"busy": "true", "disabled": "true", "more": 0}
+    assert out["after"] == {"busy": None, "disabled": None}
+    assert (out["sameAlert"], out["sameButton"], out["focused"]) == (True, True, True)
+
+
 def test_a_new_figure_is_written_once_and_rolls_in_from_the_side_it_moved_from():
     out = _run("roll")
     assert out["rise"] == ["translateY(4px)"]
