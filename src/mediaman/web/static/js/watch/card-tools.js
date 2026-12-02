@@ -331,7 +331,11 @@
     var column = el('div', 'card-over__col');
     // Over a touch screen's scrim the poster's own title is too dim to read: its name stands over
     // the buttons, clear of the levels.
-    var name = el('span', 'card-over__name', titleOf(card));
+    var name = el('span', 'card-over__name');
+    titleOf(card).split(/\s+/).forEach(function (word, i) {
+      if (i) name.appendChild(document.createTextNode(' '));
+      name.appendChild(el('span', 'card-over__word', word));
+    });
     name.setAttribute('aria-hidden', 'true');
     column.appendChild(name);
     toArray(card.querySelectorAll('.card-tool:not([data-card-rate])')).forEach(function (b) { column.appendChild(copyTool(b)); });

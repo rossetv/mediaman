@@ -123,6 +123,7 @@ async function page(opts = {}) {
   const asked = [];
   let answer = live(opts.live);
   let refusal = null; // what /api/activity is refused with, while set
+  let holding = null; // while set, /api/activity waits here for its answer
   const timers = [];
   let frames = 0;
   const clock = { now: 0 };
@@ -157,6 +158,7 @@ async function page(opts = {}) {
   doc.dispatchEvent = (e) => { (doc.listeners[e.type] || []).forEach((fn) => fn(e)); };
   ctx.MM = { inertPage: { hold() {}, release() {} }, api: { get: (url) => {
     asked.push(url);
+    if (url === '/api/activity' && holding) return new Promise((resolve, reject) => holding.push(() => (refusal ? reject(refusal) : resolve(JSON.parse(JSON.stringify(answer))))));
     if (url === '/api/activity') return refusal ? Promise.reject(refusal) : Promise.resolve(JSON.parse(JSON.stringify(answer)));
     const m = /period=(\w+)/.exec(url);
     if (m) return opts.history ? opts.history(m[1]) : Promise.resolve(history(m[1]));
@@ -178,6 +180,8 @@ async function page(opts = {}) {
     timers,
     set(over) { answer = live(over); },
     refuse(err) { refusal = err; },
+    hold() { holding = []; },
+    async answerHeld() { const held = holding; holding = null; held.forEach((go) => go()); await settle(); },
     async click(node) { click(doc, node); await settle(); },
     async open() { await p.click($('meter')); await p.click($('space-tab-activity')); },
     async tick() { timers.filter((t) => t.fn && t.ms === 2000).forEach((t) => { const fn = t.fn; t.fn = null; fn(); }); await settle(); },
@@ -345,6 +349,39 @@ const scenarios = {
     await p.tick();
     await p.tick();
     return { before, drawn, after: asked() - before.asked, foot: p.text('.act-foot__say') };
+  },
+
+  // The failure stays as it was, the same nodes, while the asking goes on failing.
+  async failureKept() {
+    const p = await page();
+    p.refuse(new Error('down'));
+    await p.open();
+    await p.tick();
+    const alert = p.one('#space-activity .space-say');
+    await p.tick();
+    await p.tick();
+    return { same: p.one('#space-activity .space-say') === alert };
+  },
+
+  // Try again pressed on the failure notice: busy while it asks, then as it was if it fails again.
+  async retryBusy() {
+    const p = await page();
+    p.refuse(new Error('down'));
+    await p.open();
+    await p.tick();
+    const alert = p.one('#space-activity .space-say');
+    const again = alert.querySelector('button');
+    again.focus();
+    const asked = () => p.asked.filter((u) => u === '/api/activity').length;
+    p.hold();
+    await p.click(again);
+    const before = asked();
+    await p.click(again); // a second press while it asks asks nothing more
+    const busy = { busy: again.getAttribute('aria-busy'), disabled: again.getAttribute('aria-disabled'), more: asked() - before };
+    await p.answerHeld();
+    p.timers.filter((t) => t.fn && t.ms !== 2000).forEach((t) => { const fn = t.fn; t.fn = null; fn(); });
+    return { busy, after: { busy: again.getAttribute('aria-busy'), disabled: again.getAttribute('aria-disabled') },
+      sameAlert: p.one('#space-activity .space-say') === alert, sameButton: alert.querySelector('button') === again, focused: p.doc.activeElement === again };
   },
 
   // A 401 that MM.api handed back is the end of asking, said as signed out, not as a failure.

@@ -120,8 +120,10 @@ class TestScanTrigger:
         client = authed_client(app, conn)
         # Insert a running scan row directly.
         start_scan_run(conn)
-        resp = client.post("/api/scan/trigger")
-        assert resp.json() == {"status": "already_running"}
+        body = client.post("/api/scan/trigger").json()
+        assert body["status"] == "already_running"
+        # How long it has run, so the page counts from the scan's own start.
+        assert 0 <= body["elapsed_seconds"] <= 5
 
     def test_trigger_crashed_run_eventually_releases(
         self, app_factory, authed_client, conn, db_path
@@ -210,6 +212,24 @@ class TestScanPlexFailure:
         assert says in body["reason"]
         assert "sekret" not in body["reason"]
         assert "log" not in body["reason"]
+
+
+class TestScanStatusRunning:
+    def test_a_running_scan_says_how_long_ago_it_began(
+        self, app_factory, authed_client, conn, db_path
+    ):
+        from datetime import datetime, timedelta
+
+        began = (datetime.now(UTC) - timedelta(seconds=95)).isoformat()
+        conn.execute(
+            "INSERT INTO scan_runs (started_at, status, heartbeat_at) VALUES (?, 'running', ?)",
+            (began, datetime.now(UTC).isoformat()),
+        )
+        conn.commit()
+        client = authed_client(_app(app_factory, conn, db_path), conn)
+        body = client.get("/api/scan/status").json()
+        assert body["running"] is True
+        assert 95 <= body["elapsed_seconds"] <= 100
 
 
 class TestScanSkippedNoPlex:
@@ -334,8 +354,9 @@ class TestScanStatus:
         app = _app(app_factory, conn, db_path)
         client = authed_client(app, conn)
         start_scan_run(conn)
-        resp = client.get("/api/scan/status")
-        assert resp.json() == {"running": True}
+        body = client.get("/api/scan/status").json()
+        assert body["running"] is True
+        assert 0 <= body["elapsed_seconds"] <= 5
 
 
 class TestClearScheduled:

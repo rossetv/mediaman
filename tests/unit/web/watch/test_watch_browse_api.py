@@ -81,8 +81,8 @@ class TestSearch:
         items = _search(client, "GLASS")
 
         assert [(i["title"], i["href"]) for i in items] == [
-            ("Glass Coast", "/watch/show/500"),
-            ("The Glasshouse", "/watch/movie/100"),
+            ("Glass Coast", "/show/glass-coast-500"),
+            ("The Glasshouse", "/movie/the-glasshouse-2024-100"),
         ]
 
     def test_items_outside_scanned_libraries_are_not_found(self, client, conn):
@@ -104,7 +104,7 @@ class TestSearch:
         assert [(i["title"], i["href"], i["ref"]) for i in body["items"]] == [
             ("Glass Elsewhere", None, None),
             ("Glass Keyless", None, None),
-            ("The Amber Glass", "/watch/movie/100", "movie-100"),
+            ("The Amber Glass", "/movie/the-amber-glass-2024-100", "movie-100"),
         ]
         assert [i["admin"]["delete"]["id"] for i in body["items"][:2]] == ["900", "701"]
         assert body["items"][0]["key"] == "id:900"

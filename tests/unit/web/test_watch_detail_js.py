@@ -1276,6 +1276,9 @@ def test_a_link_that_names_a_season_opens_the_show_on_it() -> None:
     own = {"on": ["Season 2"], "first": False, "asked": 0}
     assert (out["own"], out["none"], out["gone"]) == (own, own, own)
     assert out["failed"] == {**own, "asked": 1}
+    assert out["path"] == out["named"]
+    # A show whose name is "Season" names no season in its own path.
+    assert out["slug"] == own
 
 
 def test_a_library_title_says_what_its_own_page_said_of_it() -> None:

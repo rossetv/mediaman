@@ -142,6 +142,13 @@ def test_a_card_a_script_builds_has_the_same_caption() -> None:
     assert out["found"] == ["TV · 2016", ["lead", "TV"], ["said", " · "], ["tail", "2016"]]
 
 
+def test_a_card_a_script_builds_says_when_its_buttons_stand_in_a_row_with_no_thumb() -> None:
+    assert _run("builtTools") == [
+        "watch-card has-tools has-tool-row",
+        "watch-card has-tools has-three-tools",
+    ]
+
+
 @pytest.mark.parametrize("text", CAPTIONS)
 def test_the_page_draws_the_captions_the_script_draws(text: str) -> None:
     env = jinja2.Environment(loader=jinja2.FileSystemLoader(TEMPLATES), autoescape=True)

@@ -11,6 +11,11 @@
 /* What a card is, or is doing, it says by a class, never by a :has() of its own: one costs every
    card of the page each time one is added, marked or pointed at. */
 .watch-card.has-tools .watch-card__sub { padding-right: 26px; min-height: 1lh; }
+/* A touch screen shows a card's buttons in a row where it has no thumb (.has-tool-row). */
+@media not all and (hover: hover) and (pointer: fine) {
+  .watch-card.has-tool-row .watch-card__sub { padding-right: 56px; }
+  .watch-card.has-tool-row.has-three-tools .watch-card__sub { padding-right: 86px; }
+}
 
 /* What an outlined thumb is filled with: the surface it stands on. */
 .ttl { --card-rest: var(--s1); }
@@ -164,18 +169,15 @@ html.is-grid-moving .card-tool { pointer-events: none; }
 /* Clear of the levels, which stand over the poster's right 49px. */
 .card-over__name {
   width: calc(100cqi - 58px);
-  padding: 0 0 6px 7px;
+  /* The gap stands outside the clamp, or the clipped box would show the top of a fifth line. */
+  margin-bottom: 6px;
+  padding-left: 5px;
   color: var(--t1);
-  font-size: clamp(11px, 9cqi, 14px);
+  /* As small as a word of seven letters still fits on the card of a 3-column phone grid. */
+  font-size: clamp(10px, 9cqi, 14px);
   font-weight: 700;
   line-height: 1.15;
   text-shadow: 0 1px 6px color-mix(in srgb, var(--scrim) 60%, transparent);
-  overflow-wrap: anywhere;
-  hyphens: auto;
-  -webkit-hyphens: auto;
-  hyphenate-limit-chars: 6 3 3;
-  -webkit-hyphenate-limit-before: 3;
-  -webkit-hyphenate-limit-after: 3;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 4;
@@ -184,6 +186,8 @@ html.is-grid-moving .card-tool { pointer-events: none; }
   opacity: 0;
   transition: opacity var(--dur-fast) var(--ease-out);
 }
+/* Lines break only between words; a word wider than the line ends in an ellipsis, never split. */
+.card-over__word { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; }
 .is-lifted > .card-over:not([inert]) .card-over__name { opacity: 1; transition-delay: 60ms; }
 .card-over__b:focus-visible { outline: none; }
 .card-over__b:focus-visible::before { outline: 2px solid var(--g-focus); outline-offset: 1px; }
@@ -297,6 +301,11 @@ html.is-grid-moving .card-tool { pointer-events: none; }
   .card-over .rate__name { display: none; }
 }
 
+/* A score stands where the poster's dark is only half there: on a light poster it takes a dark
+   edge of its own to be read. */
+.watch-card__poster > .watch-card__scores {
+  text-shadow: 0 0 1px var(--scrim), 0 0 2px var(--scrim), 0 0 4px var(--scrim), 0 0 8px color-mix(in srgb, var(--scrim) 60%, transparent);
+}
 /* They come back only once what lay over them has gone by: a level's name glides on, and the levels fold. */
 .watch-card__poster > :is(.watch-card__title, .watch-card__scores) { transition: opacity var(--dur-fast) var(--ease-out) var(--dur-fast); }
 @media (hover: hover) and (pointer: fine) {

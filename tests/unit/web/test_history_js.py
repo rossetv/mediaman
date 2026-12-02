@@ -219,6 +219,10 @@ def test_the_count_of_a_filtered_list_says_of_how_many() -> None:
     assert _run("count") == "2 of 1,340 events"
 
 
+def test_a_single_match_among_many_events_says_events() -> None:
+    assert _run("countOne") == "1 of 265 events"
+
+
 def test_days_the_wrong_way_round_are_told_and_not_asked_for() -> None:
     assert _run("wrongDates") == {"asked": 0, "told": True}
 

@@ -324,8 +324,8 @@ class TestSearchTmdb:
         body = viewer.get("/api/watch/search/tmdb", params={"q": "la serre"}).json()
 
         assert [(h["ref"], h["title"], h["href"]) for h in body["held"]] == [
-            ("movie-100", "The Glasshouse", "/watch/movie/100"),
-            ("show-500", "Glass Coast", "/watch/show/500"),
+            ("movie-100", "The Glasshouse", "/movie/the-glasshouse-2024-100"),
+            ("show-500", "Glass Coast", "/show/glass-coast-500"),
         ]
         assert [i["ref"] for i in body["items"]] == ["tmdb-movie-12"]
 
@@ -396,8 +396,8 @@ class TestDiscover:
         assert list(rows) == ["trending", "popular_movies", "popular_tv"]
         trending = rows["trending"]["items"]
         assert [(c["ref"], c["library_ref"], c["href"]) for c in trending] == [
-            ("tmdb-movie-11", "movie-100", "/watch/movie/100"),
-            ("tmdb-movie-12", None, None),
+            ("tmdb-movie-11", "movie-100", "/movie/the-glasshouse-100"),
+            ("tmdb-movie-12", None, "/movie/brand-new-tmdb12"),
         ]
         assert rows["popular_movies"]["items"][0]["poster_url"] == "/api/watch/img/tmdb/w342/p.jpg"
         assert rows["popular_tv"]["items"][0]["library_ref"] == "show-500"

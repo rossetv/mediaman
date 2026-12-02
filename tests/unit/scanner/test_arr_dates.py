@@ -196,6 +196,15 @@ class TestUnreachable:
     def test_a_service_not_set_up_is_not_named(self):
         assert ArrDateCache().unreachable() == []
 
+    def test_a_service_whose_saved_key_cannot_be_read_is_named_apart_from_one_that_is_down(self):
+        cache = ArrDateCache(unusable={"Sonarr", "Radarr"})
+        assert cache.unreachable() == ["Radarr", "Sonarr"]
+        assert cache.unreadable() == ["Radarr", "Sonarr"]
+
+        down = MagicMock()
+        down.get_movies.side_effect = requests.ConnectionError("down")
+        assert ArrDateCache(radarr_client=down).unreadable() == []
+
 
 class TestArrDateCacheLazyLoad:
     def test_cache_loads_lazily_on_first_get(self):

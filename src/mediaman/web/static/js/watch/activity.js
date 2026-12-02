@@ -24,6 +24,7 @@
   var ROLL_MS = 420;
   var ROLL_PX = 4;
   var BAR_MS = 800;
+  var RETRY_SEEN_MS = 600;
   var EASE_OUT = 'cubic-bezier(.2,.8,.2,1)'; // --ease-out
   var PERIODS = [
     { id: 'live', label: 'Live', span: 60, note: 'the last minute', every: EVERY },
@@ -1438,16 +1439,35 @@
   }
 
   function failure() {
+    // Already told: rebuilding it every few seconds would read the alert out again and drop focus.
+    var told = pane.querySelector('.space-say[role="alert"]');
+    if (told) {
+      var asking = told.querySelector('button[aria-busy="true"]');
+      // Busy long enough to be seen, even when the answer is quick.
+      if (asking) setTimeout(function () { ready(asking); }, Math.max(0, RETRY_SEEN_MS - (performance.now() - asking.askedAt)));
+      return;
+    }
     pane.textContent = '';
     var s = el('div', 'space-say');
     s.setAttribute('role', 'alert');
-    var again = el('button', 'btn btn--secondary', 'Try again');
+    var again = el('button', 'btn btn--secondary act-retry', 'Try again');
     again.type = 'button';
     again.prepend(icon('i-rotate-right'));
-    again.addEventListener('click', function () { tick(); });
+    again.addEventListener('click', function () {
+      if (again.getAttribute('aria-busy') === 'true') return;
+      again.setAttribute('aria-busy', 'true');
+      again.setAttribute('aria-disabled', 'true');
+      again.askedAt = performance.now();
+      tick();
+    });
     add(s, el('b', '', 'Activity could not be loaded'), el('span', '', 'Check the connection and try again.'), again);
     pane.append(s);
     built = false;
+  }
+
+  function ready(button) {
+    button.removeAttribute('aria-busy');
+    button.removeAttribute('aria-disabled');
   }
 
   /* ── Asking ── */

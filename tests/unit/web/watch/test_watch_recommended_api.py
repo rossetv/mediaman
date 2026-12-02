@@ -308,7 +308,7 @@ class TestCards:
             True,
             "movie-100",
         )
-        assert item["href"] == "/watch/movie/100"
+        assert item["href"] == "/movie/arrival-100"
 
     def test_a_pick_the_library_holds_carries_the_viewers_own_mark(self, viewer, conn):
         for key, tmdb_id in (("42", 11), ("43", 12)):

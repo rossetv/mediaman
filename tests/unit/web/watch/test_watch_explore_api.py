@@ -484,8 +484,8 @@ class TestInLibrary:
         body = viewer.get(EXPLORE, params={"genre": "horror", "where": "library"}).json()
 
         assert [(i["ref"], i["href"], i["watched"], i["in_library"]) for i in body["items"]] == [
-            ("tmdb-movie-11", "/watch/movie/100", True, True),
-            ("tmdb-movie-12", "/watch/movie/101", False, True),
+            ("tmdb-movie-11", "/movie/film-11-100", True, True),
+            ("tmdb-movie-12", "/movie/film-12-101", False, True),
         ]
         assert body["library"] == {"ready": True, "known": 2, "total": 2, "titles": 2}
         assert (body["where"], body["total"], body["next_page"]) == ("library", 2, None)

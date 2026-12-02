@@ -150,6 +150,17 @@ def test_a_caption_ends_before_the_thumb_of_any_card_that_has_one() -> None:
     assert pad and int(pad.group(1)) >= (30 + 21) / 2 - 5
 
 
+def test_on_a_touch_screen_a_caption_ends_before_every_button_of_a_card_without_a_thumb() -> None:
+    touch = "not all and (hover: hover) and (pointer: fine)"
+    for selector, buttons in (
+        (".watch-card.has-tool-row .watch-card__sub", 2),
+        (".watch-card.has-tool-row.has-three-tools .watch-card__sub", 3),
+    ):
+        pad = re.search(r"padding-right: (\d+)px", _of(selector, touch, sheet=CARDS))
+        # Each button is 30px wide, and the row ends 5px past the card.
+        assert pad and int(pad[1]) >= buttons * 30 - 5, selector
+
+
 def _compounds(css: str) -> list[str]:
     """The compound selectors of *css*, each with what is in its own parentheses."""
     heads = re.findall(r"([^{};]+)\{", re.sub(r"/\*.*?\*/", "", css, flags=re.S))

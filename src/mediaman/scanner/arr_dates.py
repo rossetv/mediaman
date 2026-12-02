@@ -37,19 +37,28 @@ logger = logging.getLogger(__name__)
 
 UNREACHABLE_KEY = "arr_unreachable"
 UNPLACED_KEY = "arr_unplaced"
+UNREADABLE_KEY = "arr_key_unreadable"
 HELD_KEY = "arr_held"
 _SERVICES = ("Radarr", "Sonarr")
 
 
 def write_unreachable(
-    conn: sqlite3.Connection, services: list[str], *, unplaced: bool = False
+    conn: sqlite3.Connection,
+    services: list[str],
+    *,
+    unplaced: bool = False,
+    unreadable: list[str] | None = None,
 ) -> None:
     """Record the services the last scan could not read, and whether it held every TV season
     for a series Sonarr has no folder for; none of either removes its row.
 
-    Two ``settings`` rows, so the storage panel can say why deletions wait
+    *unreadable* are those of *services* whose saved key cannot be decrypted,
+    which only entering it again mends.
+
+    Three ``settings`` rows, so the storage panel can say why deletions wait
     without asking Radarr/Sonarr itself. Nothing here commits.
     """
+    _write_or_clear(conn, UNREADABLE_KEY, json.dumps(unreadable) if unreadable else None)
     _write_or_clear(conn, UNREACHABLE_KEY, json.dumps(services) if services else None)
     _write_or_clear(conn, UNPLACED_KEY, "true" if unplaced else None)
 
@@ -65,14 +74,19 @@ def _write_or_clear(conn: sqlite3.Connection, key: str, value: str | None) -> No
     )
 
 
-def read_unreachable(conn: sqlite3.Connection) -> list[str]:
-    """Return the recorded services, or ``[]`` when the row is missing or malformed."""
-    row = conn.execute("SELECT value FROM settings WHERE key = ?", (UNREACHABLE_KEY,)).fetchone()
+def read_unreachable(conn: sqlite3.Connection, key: str = UNREACHABLE_KEY) -> list[str]:
+    """Return the services recorded under *key*, or ``[]`` when the row is missing or malformed."""
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
     try:
         services = json.loads(row[0]) if row else []
     except (TypeError, ValueError):
         return []
     return [s for s in _SERVICES if isinstance(services, list) and s in services]
+
+
+def read_unreadable(conn: sqlite3.Connection) -> list[str]:
+    """Return the services whose saved key the last scan could not read."""
+    return read_unreachable(conn, UNREADABLE_KEY)
 
 
 def read_unplaced(conn: sqlite3.Connection) -> bool:
@@ -271,6 +285,10 @@ class ArrDateCache:
         ):
             down.append("Sonarr")
         return down
+
+    def unreadable(self) -> list[str]:
+        """Return the services set up whose saved key cannot be read."""
+        return [s for s in _SERVICES if s in self._unusable]
 
     def unplaced(self) -> bool:
         """Return True when a series Sonarr has no folder for failed, so every season waits."""

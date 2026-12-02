@@ -258,6 +258,15 @@ class TestStorage:
         assert [[paused in n for n in pane] for pane in out["was"]] == [[True], [True]]
         assert out["back"] == [[], []]
 
+    def test_a_saved_key_that_cannot_be_read_is_told_apart_from_a_service_that_is_down(self):
+        out = _run("keyUnreadableNotice")
+        key = (
+            "Deletions are paused: the saved Radarr key can’t be read. Enter it again in Settings."
+        )
+        down = "Deletions are paused: Sonarr can’t be reached. The next scan will try again."
+        assert out["was"] == [[down, key], [down, key]]
+        assert out["back"] == [[down], [down]]
+
     def test_a_series_sonarr_has_no_folder_for_pauses_tv_deletions_without_saying_sonarr_is_down(
         self,
     ):
@@ -325,8 +334,8 @@ class TestStorage:
             "Keep any you want to stay.See what is scheduled",
             "head": "2 titles · at least 10 GB to reclaim",
         }
-        # Only the list's own sum counts what is no longer leaving.
-        assert out["overdue"]["head"] == "1 title, 1 overdue · at least 10 GB to reclaim"
+        # The list gives the storage row's figure; what is no longer leaving is only counted.
+        assert out["overdue"]["head"] == "1 title, 1 overdue · 10 GB to reclaim"
         assert out["overdue"]["closed"] == "1 title · 10 GB to reclaim"
         assert out["overdue"]["link"] == "1 title · 10 GB to reclaim"
         assert out["overdue"]["after"] == "1 scheduled title will free 10 GB"
@@ -354,7 +363,7 @@ class TestStorage:
 class TestScheduled:
     def test_lists_every_row_and_counts_only_those_leaving(self):
         out = _run("scheduled")
-        assert out["head"] == "2 titles, 1 overdue, 1 being deleted · 40 GB to reclaim"
+        assert out["head"] == "2 titles, 1 overdue, 1 being deleted · 20 GB to reclaim"
         assert out["tab"] == "2"
         assert "2 leaving" in out["meter"]
         assert out["rows"] == [
@@ -365,6 +374,10 @@ class TestScheduled:
         ]
         assert out["links"] == ["movie-1", "movie-2", "movie-3", None]
         assert out["name"] == "Keep Show, Season 2"
+
+    def test_a_row_links_its_title_by_the_title_s_readable_path(self):
+        hrefs = _run("scheduled")["hrefs"]
+        assert hrefs == ["/movie/film-1-1", "/movie/film-2-2", "/movie/show-3", None]
 
     def test_a_row_past_its_date_says_the_words_the_server_gave_it(self):
         said = ["Leaving any day", "Due, but a folder was missing"]
@@ -564,7 +577,7 @@ class TestRefresh:
         assert out["now"] == {
             "rows": ["Due, but a folder was missing", "Deletes tomorrow"],
             "late": [True, False],
-            "head": "1 title, 1 overdue · 20 GB to reclaim",
+            "head": "1 title, 1 overdue · 10 GB to reclaim",
             "notices": [wait + "2 scheduled deletions are waiting"],
             "storage": 1,
         }
@@ -678,6 +691,12 @@ class TestScan:
         already = "Scan already in progress"
         assert out["already"]["out"][2:5] == [already, already, f"{said}, 4s"]
         assert out["already"]["stopped"] is True
+
+    def test_finished_in_counts_from_the_scans_own_start_when_it_was_already_running(self):
+        assert _run("scanFinishedInFromRealStart") == "Finished in 42s"
+
+    def test_a_running_scan_that_ends_before_the_first_look_counts_from_its_own_start(self):
+        assert _run("scanFinishedBeforeFirstPoll") == "Finished in 41s"
 
     def test_the_clock_starts_at_one_second_when_the_start_is_slow_to_answer(self):
         said = "Scanning libraries"

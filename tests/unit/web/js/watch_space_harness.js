@@ -233,6 +233,10 @@ async function page(rows = ['1', '2', '3'].map((id) => row(id)), setup = () => {
   run('core/dom.js');
   if (opts.realConfirm) run('ui-feedback.js');
   run('watch/core.js');
+  // A title's path is built as the page builds it.
+  run('watch/address.js');
+  address.name = ctx.MMWatch.address.name;
+  address.path = ctx.MMWatch.address.path;
   ctx.MMWatch.address = address;
   const opened = [];
   const shown = [];
@@ -752,6 +756,17 @@ const scenarios = {
     await p.refresh();
     return { was, back: look() };
   },
+  // Radarr's saved key cannot be read, Sonarr is down: each is told as what it is.
+  async keyUnreadableNotice() {
+    const p = await page(undefined, (s) => { s.extra = { arr_unreachable: ['Radarr', 'Sonarr'], arr_key_unreadable: ['Radarr'] }; });
+    await p.open();
+    const look = () => ['storage', 'scheduled'].map((k) => p.all('#space-' + k + ' [role="alert"]').map((n) => n.textContent));
+    const out = { was: look() };
+    p.server.extra = { arr_unreachable: ['Sonarr'] };
+    await p.refresh();
+    out.back = look();
+    return out;
+  },
   // One series Sonarr has no folder for failed at a scan: every season waits, Sonarr answered.
   async unplacedNotice() {
     const p = await page(undefined, (s) => { s.extra = { arr_unplaced: true }; });
@@ -832,7 +847,8 @@ const scenarios = {
     const li = p.all('#space-scheduled .space-item');
     return { head: p.one('#space-scheduled .space-list-head small').textContent, tab: p.one('#space-tab-scheduled .space-tab__count').textContent, meter: p.meter(),
       rows: li.map((n) => n.textContent), late: li.map((n) => n.querySelector('.watch-keep').hasAttribute('data-keep-late')),
-      links: li.map((n) => (n.querySelector('a') ? n.querySelector('a').getAttribute('data-title-ref') : null)), name: li[2].querySelector('.watch-keep').getAttribute('aria-label') };
+      links: li.map((n) => (n.querySelector('a') ? n.querySelector('a').getAttribute('data-title-ref') : null)),
+      hrefs: li.map((n) => (n.querySelector('a') ? n.querySelector('a').getAttribute('href') : null)), name: li[2].querySelector('.watch-keep').getAttribute('aria-label') };
   },
   async overdue() {
     const of = async (extra) => {
@@ -1562,6 +1578,33 @@ const scenarios = {
       return { out, read, stopped: said() === ended };
     };
     return { started: await of(), already: await of('already_running') };
+  },
+  // The scan was already running for 40 s when this page asked to start one.
+  async scanFinishedInFromRealStart() {
+    const p = await page();
+    let now = 0;
+    p.ctx.Date = { now: () => now };
+    p.server.scan = { running: true, elapsed_seconds: 40 };
+    p.server.post = () => ({ status: 'already_running' });
+    await p.open('storage');
+    await p.click(p.$('space-scan'));
+    now += 1000; await p.run(3000);
+    now += 2000;
+    p.server.scan = { running: false };
+    await p.run(3000);
+    return p.$('space-scan-status').textContent;
+  },
+  // The scan, running for 40 s already, ends before the first look at it.
+  async scanFinishedBeforeFirstPoll() {
+    const p = await page();
+    let now = 0;
+    p.ctx.Date = { now: () => now };
+    p.server.scan = { running: false };
+    p.server.post = () => ({ status: 'already_running', elapsed_seconds: 40 });
+    await p.open('storage');
+    await p.click(p.$('space-scan'));
+    now += 1000; await p.run(3000);
+    return p.$('space-scan-status').textContent;
   },
   // The panel is closed before the scan ends.
   async scanEndsClosed() {

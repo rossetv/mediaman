@@ -598,8 +598,9 @@ const scenarios = {
   async emptyLibraryHasNoFilters() {
     const p = load();
     const filter = { label: 'Show', value: '', href: () => '/', options: [{ id: '', label: 'All' }], counts: { '': 0 }, fact: '0 B on disk' };
-    p.grid.open(p.opts({ cards: [], total: 0, filter }));
-    return { filters: p.doc.querySelectorAll('.watch-all__filters').length, fact: !!p.doc.querySelector('.watch-all__fact'), empty: !!p.doc.querySelector('.grid-empty') };
+    p.grid.open(p.opts({ cards: [], total: 0, filter, sort: sortOf(() => ({ cards: [], next: null, total: 0 })) }));
+    return { filters: p.doc.querySelectorAll('.watch-all__filters').length, fact: !!p.doc.querySelector('.watch-all__fact'), empty: !!p.doc.querySelector('.grid-empty'),
+      sort: !!p.doc.getElementById('watch-all-sort') };
   },
 
   /* The grid already open is asked for again: as it is, in another order, and mid-way back to its rows in another. */
