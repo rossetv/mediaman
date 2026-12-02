@@ -2302,18 +2302,16 @@
       // All of it is in and still in the queue: the import is all that is left.
       var importing = pct >= 100;
       var said = importing ? 'Importing' : 'Downloading ' + pct + '%';
-      actions.appendChild(statePill('dl-state--downloading', withSeasons(said, d), null, true));
-      var box = el('div', 'dl-progress');
-      var bar = el('progress', 'watch-bar watch-bar--banner');
+      // One block across the row: the pill fills as it comes in, its figures under it.
+      var box = actions.appendChild(el('div', 'dl-progress'));
+      var pill = box.appendChild(statePill('dl-state--downloading', withSeasons(said, d), null, true));
+      var bar = pill.insertBefore(el('progress', 'dl-state__fill'), pill.firstChild);
       bar.max = 100;
       bar.value = pct;
       bar.setAttribute('aria-label', 'Download progress');
-      box.appendChild(bar);
-      var line = el('div', 'dl-progress__line');
+      var line = box.appendChild(el('div', 'dl-progress__line'));
       line.appendChild(el('span', '', k.sizeDone && k.sizeTotal ? k.sizeDone + ' of ' + k.sizeTotal : ''));
       line.appendChild(el('span', '', importing ? '' : k.eta || ''));
-      box.appendChild(line);
-      under.appendChild(box);
       followNote(under, '');
       if (rec && d.download && d.download.notify === true) under.appendChild(emailHint(d));
       return;

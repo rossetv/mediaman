@@ -238,11 +238,35 @@ def test_on_a_wide_screen_the_place_held_for_a_download_s_state_takes_the_row_as
     None
 ):
     wide = "(min-width: 700px)"
-    held = ":is(.dl-state, .ttl__asking):first-child"
+    held = ":is(.dl-state, .ttl__asking, .dl-progress):first-child"
     assert style(f".ttl__actions > {held}", "_watch_detail.css", wide)["grid-column"] == "1 / -1"
     # The buttons pair under it alike, an odd one out across the row.
     pairs = f".ttl__actions:has(> {held}) > :nth-last-child(1 of :not(.mk-title)):nth-child(even of :not(.mk-title))"
     assert style(pairs, "_watch_detail.css", wide)["grid-column"] == "1 / -1"
+
+
+def test_on_a_wide_screen_a_download_s_block_reaches_over_the_mark_and_holds_the_mark_under_it() -> (
+    None
+):
+    wide = "(min-width: 700px)"
+    held = ":is(.dl-state, .ttl__asking, .dl-progress):first-child"
+    over = style(f".ttl__actions:has(> .mk-title) > {held}", "_watch_detail.css", wide)
+    assert over["margin-right"] == "-54px", "its right end is the mark's"
+    assert (
+        style(".ttl__actions:has(> .mk-title)", "_watch_detail.css", wide)["padding-right"]
+        == "54px"
+    )
+    # The pill, 6px, the 18px line of figures and the row's gap of 10px.
+    mark = style(
+        ".ttl__actions:has(> .dl-progress:first-child) > .mk-title", "_watch_detail.css", wide
+    )
+    assert mark["top"] == "78px"
+    block = style(".ttl__actions > .dl-progress", "_watch_detail.css")
+    assert (block["gap"], block["width"]) == ("6px", "auto")
+    assert (
+        style(".ttl__actions > .dl-progress > .dl-progress__line", "_watch_detail.css")["height"]
+        == "18px"
+    )
 
 
 def test_the_sheet_s_handle_shows_on_a_phone_only_and_the_sheet_follows_the_finger_at_once() -> (

@@ -358,6 +358,8 @@ def test_download_turns_into_queued_then_downloading_then_ready_to_watch_in_plac
     assert queued["email"] is False
     assert out["downloading"]["primary"]["text"] == "Downloading 42%"
     assert out["downloading"]["bar"] == 42
+    # One block across the buttons' row: the pill fills as it comes in, its figures under it.
+    assert (out["downloading"]["fillInPill"], out["downloading"]["figuresInRow"]) == (True, True)
     assert "3.1 GB of 7.4 GB" in out["downloading"]["line"]
     assert out["downloading"]["line"].endswith("GB6 min left"), "the server's words, as they are"
     assert out["downloading"]["note"] == "Follow it in Downloading."
