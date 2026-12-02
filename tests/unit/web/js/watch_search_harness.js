@@ -2470,6 +2470,23 @@ const scenarios = {
     } finally {
       delete Node.prototype.animate;
     }
+    // A phone's field pressed open: its words wait unseen till it has grown (the CSS holds them
+    // back while it is focused), and change unseen. The press alone: the browser focuses the field
+    // only after it.
+    Node.prototype.animate = function () { moving.push(this); return { playState: 'running', cancel() {} }; };
+    try {
+      moving.length = 0;
+      const phone = load(ADMIN, '', null, undefined, { still: false, width: 390 });
+      await settle();
+      const look = phone.ctx.getComputedStyle;
+      const growing = () => phone.doc.querySelector('.watch-search').classList.contains('is-focus');
+      phone.ctx.getComputedStyle = (node) => (node === phone.$('watch-search-hint') && growing() ? { ...look(node), opacity: '0' } : look(node));
+      phone.press();
+      await settle();
+      out.unseen = { hint: phone.$('watch-search-hint').textContent, old: phone.doc.querySelectorAll('.is-old').length, moved: moving.length };
+    } finally {
+      delete Node.prototype.animate;
+    }
     return out;
   },
 

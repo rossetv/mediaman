@@ -214,6 +214,7 @@ html[data-page="watch"].is-bar-focus { scroll-padding-top: 0; }
 @keyframes watch-search-shrink { from { clip-path: inset(0 round 22px); } to { clip-path: inset(0 calc(100% - var(--shut) - 44px) 0 var(--shut) round 22px); } }
 @keyframes watch-search-carry { from { transform: translateX(calc(var(--shut) - 3px)); } }
 @keyframes watch-search-carry-back { to { transform: translateX(calc(var(--shut) - 3px)); } }
+@keyframes watch-search-no-caret { from, to { caret-color: transparent; } }
 @media (max-width: 699.98px) {
   .wbar { container-type: normal; }
   .wbar .watch-search {
@@ -263,8 +264,10 @@ html[data-page="watch"].is-bar-focus { scroll-padding-top: 0; }
   .wbar .watch-search.is-shutting .watch-search__inner { animation: watch-search-carry-back var(--dur) var(--ease-exit) forwards; }
   /* Out of the line, it keeps its room there, so the island beside it stands still as it fades. */
   .wbar:has(> .watch-search:is(.is-focus, .is-shutting)) > .nav-end { margin-left: 52px; }
-  /* Its words fade in, never cut short at the clip's edge. */
-  .wbar .watch-search.is-focus .watch-search__ph { animation: mm-fade-in var(--dur) var(--ease-out); }
+  /* Its words wait till it has grown, never cut short at the clip's edge nor changed in view
+     (watch/search.js), and the last of them fade in once; the caret waits too, out of the button. */
+  .wbar .watch-search.is-focus .watch-search__ph { animation: mm-fade-in var(--dur) var(--ease-out) var(--dur-slow) backwards; }
+  .wbar .watch-search.is-focus .watch-search__input { animation: watch-search-no-caret var(--dur-slow) linear; }
   /* They come back as it shuts, not after, and as fast as it goes. */
   .wbar > .nav-end,
   .wbar > .brand > *,
@@ -590,7 +593,9 @@ html.has-sheet { overflow: hidden; scrollbar-gutter: stable; }
   /* A phone's field swaps with what it covers in one frame: a transition, however short (and
      _base.css gives every property one), leaves the bar empty or out of place for one. */
   .wbar .watch-search,
-  .wbar .watch-search__inner { animation: none !important; }
+  .wbar .watch-search__inner,
+  .wbar .watch-search__ph,
+  .wbar .watch-search__input { animation: none !important; }
   .wbar .watch-search,
   .wbar > .nav-end,
   .wbar > .brand > *,

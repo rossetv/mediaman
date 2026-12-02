@@ -738,8 +738,9 @@
       if (!unseen) {
         var old = box.querySelector('.watch-search__ph.is-old');
         if (old) old.remove();
-        if (moves(hintText) && !input.value) {
-          var seen = getComputedStyle(hintText).opacity;
+        // Words not in view, as a phone's field grows (the CSS holds them back), change unseen.
+        var seen = getComputedStyle(hintText).opacity;
+        if (moves(hintText) && !input.value && Number(seen) > 0) {
           if (hintIn) hintIn.cancel();
           old = hintText.cloneNode(true);
           old.removeAttribute('id');
@@ -2658,10 +2659,9 @@
     box.addEventListener('mousedown', function (e) {
       if (clear.contains(e.target)) { e.preventDefault(); return; } // the caret stays
       if (shutByKey) reopen();
-      if (e.target !== input) {
-        e.preventDefault();
-        input.focus({ preventScroll: true });
-      }
+      if (e.target !== input) e.preventDefault();
+      // Now, not after the press as the browser would: the field opens before the sheet sets its words.
+      if (!focused()) input.focus({ preventScroll: true });
       openSheet(true);
     });
     // The caret stays in the bar while an option is pressed.
