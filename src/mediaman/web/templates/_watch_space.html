@@ -4,9 +4,51 @@
    watch/space.js fills both once the page has loaded. #}
 {% from "_components.html" import icon %}
 
-{# Opens the panel. #}
-{% macro meter() -%}
+{# Opens the panel. Drawn from *stats* (/api/dashboard/stats) as watch/space.js draws it, so the
+   first frame is the last and nothing beside it moves; without them, a placeholder. #}
+{% macro meter(stats=none) -%}
+{%- if not stats -%}
 <button type="button" class="space-meter" data-space-open="storage" aria-haspopup="dialog" aria-expanded="false" aria-controls="space" aria-busy="true" aria-label="Storage, loading"><span class="skel space-meter__skel"></span></button>
+{%- else -%}
+{%- set s = stats.storage -%}
+{%- set leaving = stats.scheduled.leaving -%}
+{%- set roots = stats.unavailable_roots|length -%}
+{%- set marks -%}
+{%- if roots or stats.arr_unreachable or stats.arr_unplaced %}{{ icon("i-triangle-exclamation", "space-meter__warn") }}{% endif -%}
+{%- if stats.deletions_off or stats.dry_run %}{{ icon("i-circle-info", "space-meter__info") }}{% endif -%}
+{%- endset -%}
+{%- set said -%}
+{%- if roots == 1 %}, a folder is missing{% elif roots %}, {{ roots }} folders are missing{% endif -%}
+{%- if stats.arr_unreachable or stats.arr_unplaced %}, deletions are paused{% endif -%}
+{%- if stats.deletions_off %}, deletions are off{% elif stats.dry_run %}, a dry run is on{% endif -%}
+{%- if leaving %}. {{ leaving }} title{{ "" if leaving == 1 else "s" }} scheduled for deletion{% endif -%}
+{%- endset -%}
+{%- if not s.readable -%}
+{%- set unset = stats.show_storage and not s.disks -%}
+{%- set text = "Storage" if not stats.show_storage else "No library paths" if unset else "Can’t read storage" -%}
+<button type="button" class="space-meter{% if text != 'Storage' %} space-meter--off{% endif %}" data-space-open="storage" aria-haspopup="dialog" aria-expanded="false" aria-controls="space" aria-label="{{ text if text == 'Storage' else 'No library paths. Storage' if unset else 'Storage: the disks can’t be read' }}{{ said }}">
+{{- icon("i-hard-drive") -}}
+<span class="space-meter__free">{{ text if text == "Storage" or unset else "Can’t read" }}{% if not unset and text != "Storage" %}<span class="space-meter__word"> storage</span>{% endif %}</span>
+{{- marks -}}
+</button>
+{%- else -%}
+{%- set pct = s.used_bytes / s.total_bytes * 100 if s.total_bytes else 0 -%}
+{%- set over = s.disks|selectattr("over_threshold")|list -%}
+{%- set level = "bad" if pct >= 95 else "warn" if over else "" -%}
+{%- set free = s.free.replace(".0 ", " ", 1) -%}
+<button type="button" class="space-meter{% if level %} space-meter--{{ level }}{% endif %}" data-space-open="storage" aria-haspopup="dialog" aria-expanded="false" aria-controls="space" aria-label="Storage: {{ free }} free of {{ s.total.replace('.0 ', ' ', 1) }}
+{%- if level == 'bad' %}, nearly full{% endif -%}
+{%- if over %}, above your {{ "limits" if over|length > 1 else over[0].threshold_pct ~ "% limit" }}{% if s.disks|length > 1 %} on {{ over|map(attribute="path")|join(" and ") }}{% endif %}{% endif -%}
+{{ said }}">
+{{- "" -}}
+<span class="space-meter__bar"><span class="space-meter__fill" style="--used: {{ s.used_bytes / s.total_bytes if s.total_bytes else 0 }}"></span></span>
+{{- "" -}}
+<span class="space-meter__free">{{ free }}<span class="space-meter__word"> free</span></span>
+{{- marks -}}
+{%- if leaving %}<span class="space-meter__leaving">{{ leaving }} leaving</span>{% endif -%}
+</button>
+{%- endif -%}
+{%- endif -%}
 {%- endmacro %}
 
 {% macro tab(id, label, name="") -%}
