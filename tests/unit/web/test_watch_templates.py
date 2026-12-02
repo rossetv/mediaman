@@ -538,17 +538,18 @@ def test_banner_details_opens_the_title_overlay() -> None:
     banner = {
         "title": "The Long Coast",
         "ref": "show-500",
+        "href": "/show/the-long-coast-500",
         "line": "",
         "progress_pct": None,
         "primary": {"label": "Play", "href": "/watch/play/9"},
-        "episodes_href": "/watch/show/500",
+        "episodes_href": "/show/the-long-coast-500/season-1",
         "backdrop_url": None,
     }
     html = _watch(banner=banner)
     actions = html.split('class="watch-actions"', 1)[1].split("</div>", 1)[0]
     details = re.search(r'<a [^>]*data-title-ref="show-500"[^>]*>(?=Details</a>)', actions)
     assert details is not None
-    assert 'href="/#title=show-500"' in details.group(0)
+    assert 'href="/show/the-long-coast-500"' in details.group(0)
     assert 'data-title="The Long Coast"' in details.group(0)
     assert "watch-btn--grey" in details.group(0)
     assert "Details</a>" in actions

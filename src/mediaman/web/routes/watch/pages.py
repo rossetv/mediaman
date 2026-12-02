@@ -814,7 +814,7 @@ def _continue_watching(
                 )
             )
             if banner is None:
-                banner = _banner(movie.title, left_text, pct, href, movie.key, "movie")
+                banner = _banner(movie, left_text, pct, href, "movie")
                 _mark_banner(banner, cards[-1])
             continue
 
@@ -842,11 +842,11 @@ def _continue_watching(
             )
             if banner is None:
                 line = _episode_line(episode.season_index, episode.index, episode.title)
-                banner = _banner(show.title, line, None, href, show.key, "show")
+                banner = _banner(show, line, None, href, "show")
                 _mark_banner(banner, cards[-1])
                 banner["primary"]["label"] = "Play"
                 banner["line_short"] = label
-                banner["episodes_href"] = _episodes_href(show.key, episode.season_index)
+                banner["episodes_href"] = _episodes_href(show, episode.season_index)
             continue
 
         item = plex.item(key)
@@ -874,18 +874,11 @@ def _continue_watching(
                 line = _episode_line(item.parent_index, item.index, item.title)
                 line = " · ".join(p for p in (line, left_text) if p)
                 line_short = " · ".join(p for p in (label, left_text) if p)
-                episodes_href = _episodes_href(show.key, item.parent_index)
+                episodes_href = _episodes_href(show, item.parent_index)
             else:
                 line = line_short = left_text
-                episodes_href = _episodes_href(show.key, None)
-            banner = _banner(
-                show.title,
-                line,
-                pct,
-                play_href(key, resume=True, origin="/"),
-                show.key,
-                "show",
-            )
+                episodes_href = _episodes_href(show, None)
+            banner = _banner(show, line, pct, play_href(key, resume=True, origin="/"), "show")
             _mark_banner(banner, cards[-1])
             banner["line_short"] = line_short
             banner["episodes_href"] = episodes_href
@@ -897,23 +890,24 @@ def _episode_line(season: int | None, episode: int | None, title: str) -> str:
     return f'{line} · "{title}"' if title else line
 
 
-def _episodes_href(show_key: str, season: int | None) -> str:
-    return f"/watch/show/{show_key}" + ("" if season is None else f"?season={season}")
+def _episodes_href(show: lib.LibraryShow, season: int | None) -> str:
+    return title_path(f"show-{show.key}", show.title, season=season)
 
 
 def _banner(
-    title: str, line: str, pct: int | None, href: str, key: str, kind: str
+    title: lib.LibraryMovie | lib.LibraryShow, line: str, pct: int | None, href: str, kind: str
 ) -> dict[str, Any]:
     """The banner for a library title; its ref opens the title's detail overlay."""
     return {
         "kicker": "Continue watching",
-        "title": title,
-        "ref": f"{kind}-{key}",
+        "title": title.title,
+        "ref": f"{kind}-{title.key}",
+        "href": title_path(f"{kind}-{title.key}", title.title, year=title.year),
         "line": line,
         "progress_pct": pct,
         "primary": {"label": "Resume", "href": href},
         "episodes_href": None,
-        **_banner_art(key),
+        **_banner_art(title.key),
     }
 
 
@@ -1154,6 +1148,7 @@ def watch_shell(
             "kicker": "Recently added" if recent else "From your library",
             "title": latest["title"],
             "ref": f"{kind}-{key}",
+            "href": title_path(f"{kind}-{key}", first.title, year=first.year),
             "line": latest["subtitle"],
             "progress_pct": None,
             # A movie plays, a show opens its page.
@@ -1601,7 +1596,7 @@ def play_page(
         show_href = f"/watch/show/{show_key}"
         if item.parent_index is not None:
             show_href += f"?season={item.parent_index}"
-        back_href = show_href
+        back_href = title_path(f"show-{show_key}", title, season=item.parent_index)
         if next_part == "later" or (
             next_part != "only" and request.headers.get("sec-fetch-mode") == "navigate"
         ):

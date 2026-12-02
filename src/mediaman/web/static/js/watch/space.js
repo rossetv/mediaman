@@ -130,7 +130,8 @@
 
   function titleLink(node, ref, title) {
     if (!ref) return node;
-    node.href = '/#title=' + encodeURIComponent(ref);
+    watch.address.name(ref, title);
+    node.setAttribute('href', watch.address.path('/#title=' + encodeURIComponent(ref)));
     node.setAttribute('data-title-ref', ref);
     node.setAttribute('data-title', title);
     return node;

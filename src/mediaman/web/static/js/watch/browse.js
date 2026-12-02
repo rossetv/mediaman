@@ -101,7 +101,8 @@
     if (item.keep_id) article.setAttribute('data-keep-id', item.keep_id);
     if (item.leaving_id) watch.search.setLeaving(article, item);
     var link = el('a', 'watch-card__link');
-    link.setAttribute('href', safePath(item.href) || '/#title=' + ref);
+    if (!safePath(item.href)) address.name(ref, item.title, item.year, item.kind);
+    link.setAttribute('href', safePath(item.href) || address.path('/#title=' + ref));
     link.setAttribute('data-title-ref', ref);
     if (item.kind === 'movie' || item.kind === 'show') link.setAttribute('data-kind', item.kind);
     if (item.in_library) link.setAttribute('data-in-library', '');

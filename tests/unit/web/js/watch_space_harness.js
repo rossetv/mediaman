@@ -233,6 +233,10 @@ async function page(rows = ['1', '2', '3'].map((id) => row(id)), setup = () => {
   run('core/dom.js');
   if (opts.realConfirm) run('ui-feedback.js');
   run('watch/core.js');
+  // A title's path is built as the page builds it.
+  run('watch/address.js');
+  address.name = ctx.MMWatch.address.name;
+  address.path = ctx.MMWatch.address.path;
   ctx.MMWatch.address = address;
   const opened = [];
   const shown = [];
@@ -843,7 +847,8 @@ const scenarios = {
     const li = p.all('#space-scheduled .space-item');
     return { head: p.one('#space-scheduled .space-list-head small').textContent, tab: p.one('#space-tab-scheduled .space-tab__count').textContent, meter: p.meter(),
       rows: li.map((n) => n.textContent), late: li.map((n) => n.querySelector('.watch-keep').hasAttribute('data-keep-late')),
-      links: li.map((n) => (n.querySelector('a') ? n.querySelector('a').getAttribute('data-title-ref') : null)), name: li[2].querySelector('.watch-keep').getAttribute('aria-label') };
+      links: li.map((n) => (n.querySelector('a') ? n.querySelector('a').getAttribute('data-title-ref') : null)),
+      hrefs: li.map((n) => (n.querySelector('a') ? n.querySelector('a').getAttribute('href') : null)), name: li[2].querySelector('.watch-keep').getAttribute('aria-label') };
   },
   async overdue() {
     const of = async (extra) => {
