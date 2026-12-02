@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from mediaman.services import watch_catalog
-from mediaman.services.arr import ArrError
+from mediaman.services.arr import ArrError, answer_within
 from mediaman.services.arr._sonarr_methods import SeriesChange
 from mediaman.services.arr._types import SonarrSeries
 from mediaman.services.arr.base import ArrClient, SeasonsNotListed
@@ -154,7 +154,7 @@ def add_to_tracked_show(
     same request can be sent twice. Each season is recorded as it is added. Raises what Sonarr
     raises when the show cannot be read.
     """
-    with sonarr.within(REQUEST_SECONDS):
+    with answer_within(REQUEST_SECONDS):
         return _add_all(
             conn,
             sonarr,

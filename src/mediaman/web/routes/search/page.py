@@ -58,6 +58,7 @@ def search_page(request: Request, q: str = "") -> Response:
 
 
 @router.get("/api/search")
+@answer_within()
 def api_search(q: str, request: Request, username: str = Depends(get_current_user)) -> JSONResponse:
     """Search TMDB for movies and TV shows matching q: pages 1 and 2 in parallel, up to 40
     results, with download state and OMDb ratings.

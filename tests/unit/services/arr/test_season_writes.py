@@ -9,7 +9,7 @@ from itertools import count
 
 import pytest
 
-from mediaman.services.arr import _sonarr_methods, _transport
+from mediaman.services.arr import _sonarr_methods, _transport, answer_within
 from mediaman.services.arr._sonarr_methods import SeriesChange
 from mediaman.services.arr.base import ArrClient, ArrError, SearchUnanswered
 from mediaman.services.arr.spec import SONARR_SPEC
@@ -156,7 +156,7 @@ def test_somebody_waiting_for_a_series_changed_for_too_long_is_told_it_gave_no_a
     held = Held(fake_response, s3=False)
     fake_http.handler(held)
 
-    with _lock(), client.within(40), pytest.raises(SafeHTTPError) as told:
+    with _lock(), answer_within(40), pytest.raises(SafeHTTPError) as told:
         client.remonitor_season(9, 3)
 
     assert told.value.status_code == 0
@@ -169,13 +169,13 @@ def test_a_series_being_changed_does_not_hold_up_another(client, fake_http, fake
         return fake_response(json_data=series if "series" in url else [] if method == "GET" else {})
 
     fake_http.handler(arr)
-    with _lock(), client.within(1):
+    with _lock(), answer_within(1):
         client.remonitor_season(8, 3)
 
 
 def _run(client, change):
     if change == "within":
-        with client.within(40):
+        with answer_within(40):
             client.remonitor_season(9, 3, max_retries=1)
     else:
         client.remonitor_season(9, 3)
@@ -220,7 +220,7 @@ def test_a_hung_sonarr_holds_a_series_for_a_short_time_in_all(
 
     fake_http.handler(arr)
 
-    with client.within(40), pytest.raises(SafeHTTPError):
+    with answer_within(40), pytest.raises(SafeHTTPError):
         client.remonitor_season(9, 3)
 
     assert sum(read for _connect, read in timeouts) <= 2 * _sonarr_methods._STEP_SECONDS
@@ -238,7 +238,7 @@ def test_a_read_that_failed_for_a_moment_is_tried_again(
         return fake_response(status=status, text="no") if status else held(method, url, **kwargs)
 
     fake_http.handler(arr)
-    with client.within(40):
+    with answer_within(40):
         client.unmonitor_season(9, 3)
 
     assert held.seasons == {3: False}
@@ -295,11 +295,11 @@ def test_what_a_season_deleted_meanwhile_changed_is_taken_back_with_the_show(
     held = Held(fake_response, monitored=False, s3=False, s4=True)
     fake_http.handler(held)
     change = SeriesChange()
-    with client.within(40):
+    with answer_within(40):
         client.remonitor_season(9, 3, change=change)
         turned_on = held.series["monitored"]
         # Whatever time the rest has used up.
-        with client.within(-1):
+        with answer_within(-1):
             client.take_back_season(9, 3, change)
 
     assert turned_on is True
