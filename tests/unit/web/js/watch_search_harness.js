@@ -124,6 +124,7 @@ function load(data, opened = '', at = null, categories = { tmdb_configured: true
     ['p', { id: 'watch-search-mode', class: 'sr-only', role: 'status' }],
     ['div', { class: 'nav-end', id: 'end' },
       ['button', { class: 'space-meter', id: 'meter' }],
+      ['span', { class: 'dl-chip-slot', id: 'chip-slot' }],
       ['button', { class: 'profile-btn', id: 'profile' }]]]));
   doc.body.appendChild(build(doc, ['div', { id: 'watch-page' },
     ['div', { id: 'watch-veil' }],
@@ -1167,6 +1168,8 @@ const scenarios = {
     out.closed = [p.sheet.classList.contains('is-on'), ...hidden(), p.doc.activeElement === p.input];
     p.input.focus();
     out.script = p.sheet.classList.contains('is-on'); // focus put here by a script opens nothing
+    const box = p.doc.querySelector('.watch-search');
+    out.left = [box.classList.contains('is-open'), p.key('Escape'), p.doc.activeElement === p.input, box.classList.contains('is-open')];
     await p.search('act');
     p.key('ArrowDown');
     out.row = marked();
@@ -2037,6 +2040,25 @@ const scenarios = {
     return { before, after, entered, failed: q.sheet.children.map((n) => n.className) };
   },
 
+  // Categories that could not be had say so in their place, and Try again asks for them once more.
+  async categoriesRetried() {
+    const p = load(ADMIN, '', null, null);
+    p.press();
+    p.input.focus();
+    p.calls.filter((c) => c.url === '/api/watch/explore').forEach((c) => c.reject(new Error('502')));
+    await settle();
+    const fail = p.sheet.querySelector('.results-fail');
+    const retry = fail && fail.querySelector('button');
+    const out = { line: fail && fail.children[0].textContent, option: retry && retry.getAttribute('role') };
+    p.key('ArrowDown');
+    out.reached = p.doc.querySelector('.is-picked') === retry;
+    p.key('Enter');
+    out.waiting = [p.sheet.querySelectorAll('.results-fail').length, p.sheet.querySelectorAll('.watch-tile--skel').length > 0];
+    await p.answer('/api/watch/explore', { tmdb_configured: true, genres: GENRES, decades: DECADES });
+    out.tiles = p.sheet.querySelectorAll('.watch-tile:not(.watch-tile--skel)').length > 0;
+    return out;
+  },
+
   // What the sheet holds a place for, from one visit to the next of one browser, then what it shows.
   async placeHeldForPeople() {
     const stored = {};
@@ -2604,6 +2626,12 @@ scenarios.barPaddingWatched = async () => {
   const observed = [];
   const p = await ready(ADMIN, '', null, undefined, { width: 874, observed });
   return observed.nodes.includes(p.doc.querySelector('.wbar'));
+};
+// The meter, and the download chip coming in beside it, take its room from inside an island that may not change.
+scenarios.meterRoomWatched = async () => {
+  const observed = [];
+  const p = await ready(ADMIN, '', null, undefined, { width: 390, observed });
+  return ['meter', 'chip-slot'].map((id) => observed.nodes.includes(p.$(id)));
 };
 scenarios.barBetween = async () => ({ wide: await between(1280), tablet: await between(768) });
 // On a phone a figure cut short would say another one.

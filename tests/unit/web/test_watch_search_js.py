@@ -436,6 +436,8 @@ def test_arrows_move_one_highlight_esc_undoes_a_step_at_a_time_and_enter_opens_i
     assert out["dropped"] == [[], True]
     assert out["closed"] == [False, False, None, False]
     assert out["script"] is False
+    # With nothing left to undo, Escape leaves the field, which closes.
+    assert out["left"] == [True, True, False, False]
     assert out["row"] == ["watch-option-c-action=true"]
     assert out["none"] == []
     assert out["cleared"] == ["", "browse", True]
@@ -916,7 +918,16 @@ def test_the_place_of_late_categories_is_held_and_the_highlight_stays_where_it_w
     assert out["before"] == ["watch-option-try-2", heads, [12, 6, 2]]
     assert out["after"] == ["watch-option-try-2", True, [0, 0, 2]]
     assert out["entered"] == "top rated sci-fi"
-    assert out["failed"] == ["watch-sheet__title", "watch-tries"] * 2
+    assert out["failed"] == ["results-fail"] + ["watch-sheet__title", "watch-tries"] * 2
+
+
+def test_categories_that_fail_say_so_and_try_again_asks_once_more() -> None:
+    out = _run("categoriesRetried")
+    assert out["line"] == "Couldn’t load the categories just now."
+    assert out["option"] == "option"  # the arrows reach it, and Return presses it
+    assert out["reached"] is True
+    assert out["waiting"] == [0, True]
+    assert out["tiles"] is True
 
 
 def test_a_category_s_name_is_not_said_to_match_nothing_while_the_categories_cannot_be_had() -> (
@@ -1110,6 +1121,10 @@ def test_what_the_phones_open_field_fades_it_fades_by_opacity_and_not_by_visibil
 
 def test_the_field_is_measured_again_when_the_bars_padding_moves_the_islands() -> None:
     assert _run("barPaddingWatched") is True
+
+
+def test_the_meter_and_the_download_chip_beside_it_are_watched_for_the_room_they_leave() -> None:
+    assert _run("meterRoomWatched") == [True, True]
 
 
 def test_the_field_stays_between_the_brand_and_the_meter_which_drops_its_words_for_it() -> None:
