@@ -1203,3 +1203,8 @@ def test_a_next_episode_offered_late_leaves_the_ring_on_stop_and_ok_stops() -> N
     out = _run("lateNext")
     assert out["before"] == out["after"] == "Stop"
     assert out["asks"] == ["stop"]
+
+
+def test_the_page_says_while_the_player_controls_show_so_a_toast_sits_above_them() -> None:
+    out = _run("controlsUp")
+    assert out == {"woken": True, "gone": False, "again": True, "ended": False}
