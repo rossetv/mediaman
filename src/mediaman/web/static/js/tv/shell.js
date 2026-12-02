@@ -155,7 +155,7 @@
     if (want === on) return;
     on = want;
     if (want) { app.className = 'tva on'; root.classList.add('is-app'); }
-    else { app.className = 'tva'; root.classList.remove('is-app'); }
+    else { app.className = 'tva is-gone'; root.classList.remove('is-app'); }
     app.setAttribute('aria-hidden', want ? 'false' : 'true');
     if (!want) untip();
   }

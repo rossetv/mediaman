@@ -209,6 +209,10 @@ def test_a_phone_taking_over_is_told_and_the_tv_comes_back_to_the_same_screen() 
     assert out["focused"] and out["refocused"] == out["focused"]
 
 
+def test_the_app_stays_in_the_page_while_it_fades_out_over_a_film() -> None:
+    assert _run("appFadesOut")["kept"] >= 150
+
+
 def test_a_film_the_tv_started_itself_brings_no_toast() -> None:
     assert _run("takeover", "tv")["during"]["toast"] == "tvx-toast"
 

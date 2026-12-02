@@ -57,6 +57,13 @@ def test_the_pairing_codes_words_go_before_the_next_page_shows_its_own() -> None
     assert style("#o .code", "tv.css")["animation-duration"] == ".12s"
 
 
-def test_the_idle_screen_stays_under_the_app_while_it_fades_in() -> None:
+def test_the_screen_under_the_app_fades_out_fast_as_the_app_fades_in() -> None:
+    # Fully there under the app as it comes, its words would show through the app's own.
     rule = next(d for _, sels, d in rules("tv-app.css") if "html.is-app #s" in sels)
-    assert rule["visibility"] == "hidden" and rule["transition"] == "visibility 0s .25s"
+    assert rule["visibility"] == "hidden" and rule["opacity"] == "0"
+    assert rule["transition"] == "opacity .06s linear, visibility 0s .25s"
+
+
+def test_the_app_fades_out_as_the_player_comes() -> None:
+    assert "tva-out .15s" in style(".tva.is-gone", "tv-app.css")["animation"]
+    assert re.search(r"@keyframes tva-out \{ from \{ visibility: visible; opacity: 1; \}", text("tv-app.css"))

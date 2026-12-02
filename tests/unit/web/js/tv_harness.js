@@ -1706,6 +1706,20 @@ const PLAYER = {
     await t.step(1100);
     return { during, page: t.appDoc.documentElement.className, up: t.up(), top: t.top(), focused, refocused: t.focused() };
   },
+  // A film comes over the app: how long the app, gone, stays in the page to fade out over it.
+  async appFadesOut() {
+    const t = app().run();
+    await t.step(50);
+    const tva = t.appDoc.querySelector('.tva');
+    t.now = film();
+    let off = null;
+    for (let at = 0; at < 3000; at += 10) {
+      await t.step(10);
+      if (off === null && !tva.classList.contains('on')) off = at;
+      if (off !== null && t.appDoc.documentElement.className.indexOf('tv-page') >= 0) return { kept: at - off };
+    }
+    return { kept: null };
+  },
 };
 
 /* ── the TV app's Home (static/js/tv/home.js and rows.js) ── */
