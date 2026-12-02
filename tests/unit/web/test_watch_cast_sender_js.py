@@ -318,6 +318,11 @@ def test_the_tv_shows_a_films_poster_and_name_and_an_episodes_show_season_and_nu
         "subtitle": "S2 · E3 — A — b",
         "images": poster,
     }
+    assert out["S2 · E3 · A · b"] == {
+        **out["S2 · E3 — A — b"],
+        "title": "A · b",
+        "subtitle": "S2 · E3 · A · b",
+    }
     assert "season" not in out["E7"]
 
 
@@ -755,6 +760,7 @@ def test_a_play_that_is_left_shows_at_once_with_all_a_remote_needs() -> None:
         "2021": [None, None, None],
         "E7": [None, 7, ""],
         "S2 · E3 — A — b": [2, 3, "A — b"],
+        "S2 · E3 · A · b": [2, 3, "A · b"],
     }
 
 
