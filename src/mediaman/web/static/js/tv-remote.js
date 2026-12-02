@@ -158,7 +158,7 @@
     cardTitle: $('[data-card-title]'), cardLine: $('[data-card-line]'), cardNote: $('[data-card-note]'), cardActions: $('[data-card-actions]'), cardLink: $('[data-card-link]'),
     cardNext: $('[data-card-next]'), cardPic: $('[data-card-pic]'), cardWhat: $('[data-card-what]'), cardWhen: $('[data-card-when]'),
     status: $('[data-status]'), po: $('[data-po]'), poTitle: $('[data-po-title]'),
-    poBody: $('[data-po-body]'), poList: $('[data-po-list]'), poNote: $('[data-po-note]'), poGroup: $('[data-po-group]'), poKeys: $('[data-po-keys]'),
+    poBody: $('[data-po-body]'), poList: $('[data-po-list]'), poNote: $('[data-po-note]'), poGroup: $('[data-po-group]'), poKeys: $('[data-po-keys]'), poKeysHead: $('[data-po-keys-head]'),
     skip: $('[data-skip]'), skipText: $('[data-skip-text]'),
     sheet: $('[data-sheet]'), glass: $('[data-glass]'), veil: $('[data-veil]'), hero: $('[data-hero]'), art: $('[data-morph-art]'),
   };
@@ -2032,9 +2032,11 @@
       });
       return { title: 'Quality', group: 'On ' + name(), rows: rows, stack: true, dead: !steers };
     },
-    /* What the TV does of its volume, and on a keyboard its keys. */
+    /* What the TV does of its volume, and on a keyboard its keys: titled Keys when they are all it holds. */
     more: function () {
-      return { title: 'Keys', rows: [], volume: noVolume(), keys: mouse.matches };
+      var volume = noVolume();
+      var keys = mouse.matches;
+      return { title: keys && !volume ? 'Keys' : 'More', rows: [], volume: volume, keys: keys };
     },
   };
   function noVolume() { return !!tv && tv.can_volume === false; }
@@ -2070,6 +2072,7 @@
     els.poGroup.textContent = menu.group || '';
     els.poGroup.hidden = !menu.group;
     els.poKeys.hidden = !menu.keys;
+    els.poKeysHead.hidden = !menu.volume;
     els.poList.classList.toggle('chapter-list', !!menu.chapters);
     menu.rows.forEach(function (r, i) {
       var btn = document.createElement('button');
