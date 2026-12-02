@@ -56,6 +56,16 @@ async function main() {
     await settle();
     out[name] = { before, open, after: p.marked(), closed: !p.box() };
   }
+  // A chooser holds a page-wide click listener only while its sheet is open: titles come and go.
+  const q = load();
+  const heard = () => (q.doc.listeners.click || []).length;
+  const idle = heard();
+  q.chooser.openLanguages(q.trigger, false);
+  await settle();
+  const open = heard();
+  click(q.doc, q.box().querySelector('[data-av-close]'));
+  await settle();
+  out.listeners = { idle, open, closed: heard() };
   return out;
 }
 
