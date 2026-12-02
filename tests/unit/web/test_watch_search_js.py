@@ -1065,6 +1065,8 @@ def test_words_changed_again_before_they_were_seen_are_never_faded_out() -> None
     assert out["later"]["old"] == [second] and out["later"]["coming"] == 1
     # Without motion the words change at once, with nothing fading.
     assert out["reduced"] == {"hint": first, "old": 0, "moved": 0}
+    # Words not yet in view, as a phone's field grows, change at once: no ghost of them fades out.
+    assert out["unseen"] == {"hint": first, "old": 0, "moved": 0}
 
 
 def test_only_words_that_fit_stand_in_the_empty_field() -> None:
