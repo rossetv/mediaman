@@ -2685,6 +2685,26 @@ scenarios.barRefits = async () => {
   out.shorter = words.look();
   return out;
 };
+// Escape in an empty field, on a desk and on a phone, over a category's page (its name in the field
+// keeps the sheet off) and over the rows with the sheet on: each press, whether the field took it,
+// where the focus is, and whether the field and the sheet are open. Then a letter on the phone.
+scenarios.escapeInEmptyField = async () => {
+  const out = {};
+  for (const [name, width, at] of [['deskPage', 1280, '/?genre=action&sort=newest'], ['phonePage', 390, '/?genre=action&sort=newest'], ['deskSheet', 1280, null], ['phoneSheet', 390, null]]) {
+    const p = await ready(ADMIN, '', at, undefined, { width });
+    const box = p.doc.querySelector('.watch-search');
+    if (!at) p.press();
+    p.input.focus();
+    await settle();
+    const seen = () => [p.doc.activeElement === p.input, box.classList.contains('is-focus'), p.sheet.classList.contains('is-on')];
+    const before = seen();
+    const first = [p.key('Escape'), ...seen()];
+    const second = [p.key('Escape'), ...seen()];
+    p.key('a');
+    out[name] = { before, first, second, typed: seen() };
+  }
+  return out;
+};
 // "/" finds the field where the page stands, unless the bar has gone with it.
 scenarios.slashKeepsThePlace = async () => {
   const at = async (top) => {
