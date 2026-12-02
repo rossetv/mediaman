@@ -91,6 +91,9 @@ function open(opts) {
   })]));
   group.appendChild(build(doc, ['div', { class: 'hx-veil' }]));
   group.appendChild(build(doc, ['div', { class: 'hx-menu' }]));
+  const groups = root.querySelector('.hx-groups');
+  groups.scrollLeft = 0;
+  groups.scrollBy = () => {};
   /* The end of the list is far down, so nothing more is asked for until a test scrolls. */
   const more = root.querySelector('.hx-more');
   let far = true;
@@ -903,6 +906,36 @@ const scenarios = {
     return out;
   },
   kindArrowsReduced: () => scenarios.kindArrows(true),
+  /* A 400px row of three 140px pills, the last past its end: the kind picked is scrolled clear of
+     the arrows (or, with none, of the fade), and the row keeps its place as its pills are drawn again. */
+  kindPicked: (opts) => {
+    const { reduced, arrows = true, search = '' } = opts || {};
+    const rect = Node.prototype.getBoundingClientRect;
+    Node.prototype.getBoundingClientRect = function () {
+      if (this.matches('.hx-groups')) return { left: 0, right: 400, width: 400, top: 0, bottom: 40 };
+      if (!this.hasAttribute('data-group')) return rect.call(this);
+      const left = 20 + this.parentNode.children.indexOf(this) * 150 - this.parentNode.scrollLeft;
+      return { left, right: left + 140, width: 140, top: 4, bottom: 36 };
+    };
+    const h = open({ reduced, search, filters: search ? { action: 'plays' } : {}, shown: !search });
+    const g = h.q('.hx-groups');
+    const scrolled = [];
+    g.scrollBy = (o) => scrolled.push(o);
+    h.root.querySelectorAll('.hx-kinds-arrow').forEach((b) => Object.defineProperty(b, 'offsetWidth', { get: () => (arrows ? 32 : 0) }));
+    if (search) {
+      h.show(true);
+      return { scrolled };
+    }
+    g.scrollLeft = 50;
+    h.pick('action', 'plays');
+    const out = { scrolled: scrolled.splice(0), kept: g.scrollLeft };
+    h.pick('action', 'kept');
+    out.inView = scrolled;
+    return out;
+  },
+  kindPickedReduced: () => scenarios.kindPicked({ reduced: true }),
+  kindPickedTouch: () => scenarios.kindPicked({ arrows: false }),
+  kindPickedOnShow: () => scenarios.kindPicked({ search: '?action=plays' }),
   handTyped: () => ['?since=20261110', '?since=2026-11-12%2010:00', '?since=2026-02-30', '?until=2026-02-30T10:00', '?since=2026-11-01T24:00', '?since=2026-11-01'].map((search) => {
     const h = open({ search });
     return [h.q('[data-menu="date"]').textContent, h.asked.map((a) => a.url), h.url().split('/history')[1]];
