@@ -137,7 +137,7 @@ async function page(opts = {}) {
     const tv = api.tvs.find((t) => url.startsWith('/api/tvs/' + t.id) && !(api.goneIds || []).includes(t.id));
     if (!tv) throw new APIError(api.gone ? api.gone.reason : 'not_found', api.gone ? 410 : 404, (api.gone && api.gone.data) || { last: api.gone && api.gone.last });
     if (method === 'GET') return { tv: copy(tv) };
-    if (api.refuse) throw new APIError(api.refuse, 409, api.refusal);
+    if (api.refuse) throw new APIError(api.refuse, api.refuseStatus || 409, api.refusal);
     // Refusals for the next commands, one each, as a TV changing streams gives them.
     if (method === 'POST' && api.refuseNext && api.refuseNext.length) {
       const why = api.refuseNext.shift();
@@ -2092,6 +2092,52 @@ const scenarios = {
       }
     }
     return out;
+  },
+  /* mediaman restarts under a play and the person opens an idle TV: how often the server is asked
+     in the minute after. */
+  async restartThenIdle() {
+    const p = await page({ tvs: [aTv({ boot: 'a' }), aTv({ id: 8, name: 'Den', play: null })] });
+    await p.open();
+    await p.pass(1000);
+    Object.assign(p.api.tvs[0], { play: null, boot: 'b' });
+    await p.pass(15000);
+    const card = p.card();
+    p.win.MM.tvRemote.open(p.api.tvs[1]);
+    await settle();
+    await p.pass(1000);
+    const reads = p.reads().length;
+    await p.pass(60000);
+    return { card, reads: p.reads().length - reads };
+  },
+  /* A pause pressed while the remote holds a play through a restart, refused by the server as
+     *why* with *status*: the hold goes on, and the card then says mediaman restarted. */
+  async restartRefused(why, status) {
+    const p = await page({ tvs: [aTv({ boot: 'a' })] });
+    await p.open();
+    await p.pass(1000);
+    Object.assign(p.api.tvs[0], { play: null, boot: 'b' });
+    await p.pass(1100);
+    Object.assign(p.api, { refuse: why, refuseStatus: Number(status) });
+    await p.press('[data-play]');
+    await p.pass(3000);
+    const held = { card: p.card(), bar: p.bar().says, toasts: p.toasts.slice() };
+    p.api.refuse = null;
+    await p.pass(13000);
+    return { held, card: p.card(), toasts: p.toasts };
+  },
+  /* The TV picks itself up after a restart just before Continue watching is pressed on the card:
+     the remote follows it, and nothing is started over it. */
+  async restartedPickedUp() {
+    const p = await page({ tvs: [aTv({ boot: 'a' })] });
+    await p.open();
+    await p.pass(1000);
+    Object.assign(p.api.tvs[0], { play: null, boot: 'b' });
+    await p.pass(15000);
+    const card = p.card();
+    p.api.tvs[0].play = aPlay({ play_id: 'r1', position_s: 1400 });
+    await p.pressText('Continue watching');
+    await p.pass(100);
+    return { card, after: p.card(), sent: p.sent(), at: p.at() };
   },
   // Continue watching after a restart plays it as it played: autoplay and subtitles as they were.
   async restartedAgain() {

@@ -613,6 +613,32 @@ def test_a_restart_the_tv_is_slow_to_pick_up_is_said_and_then_followed_as_it_pla
     assert out["sent"] == []
 
 
+def test_an_idle_tv_opened_after_a_restart_on_another_is_not_watched_every_second() -> None:
+    out = _run("restartThenIdle")
+    assert out["card"] == "mediaman restarted"
+    assert out["reads"] < 5
+
+
+@pytest.mark.parametrize(
+    ("why", "status"), [("not_found", "404"), ("lost", "410"), ("not_playing", "409")]
+)
+def test_a_press_refused_while_a_restart_is_held_keeps_holding_and_then_says_restarted(
+    why, status
+) -> None:
+    out = _run("restartRefused", why, status)
+    assert out["held"] == {"card": None, "bar": "Playing on Living room", "toasts": []}
+    assert out["card"] == "mediaman restarted"
+    assert out["toasts"] == []
+
+
+def test_continue_watching_after_a_restart_follows_a_tv_that_picked_itself_up() -> None:
+    out = _run("restartedPickedUp")
+    assert out["card"] == "mediaman restarted"
+    assert out["after"] is None
+    assert out["sent"] == []
+    assert out["at"] == "23:20"
+
+
 def test_continue_watching_after_a_restart_keeps_autoplay_and_subtitles_as_they_were() -> None:
     out = _run("restartedAgain")
     assert out["autoplay"] is False
