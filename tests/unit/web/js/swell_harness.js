@@ -10,7 +10,8 @@ const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 
 // An island 300 wide and 40 tall at the page's left edge, with three items: 0-60, 100-260 (wider
 // than its swell) and 260-300.
-function page({ reduced = false } = {}) {
+// `single`: the island alone is its one item, as a lone pill is.
+function page({ reduced = false, single = false } = {}) {
   const doc = makeDocument();
   doc.body.appendChild(build(doc, ['div', { id: 'bar' },
     ['div', { id: 'isle' }, ['button', { id: 'a' }], ['button', { id: 'b' }], ['button', { id: 'c' }]]]));
@@ -30,7 +31,7 @@ function page({ reduced = false } = {}) {
     getComputedStyle: () => ({ borderTopLeftRadius: '999px', backgroundColor: 'rgb(1, 2, 3)', borderLeftWidth: '0px' }),
   };
   vm.runInNewContext(fs.readFileSync(path.join(JS, 'core/swell.js'), 'utf8'), { window: win, document: doc });
-  const swell = win.MM.swell.attach($('isle'), { items: () => [$('a'), $('b'), $('c')] });
+  const swell = win.MM.swell.attach($('isle'), single ? {} : { items: () => [$('a'), $('b'), $('c')] });
   let now = 0;
   const blob = () => doc.querySelector('.swell__blob');
   const isleX = () => Number(doc.querySelector('.swell__isle').getAttribute('x'));
@@ -78,6 +79,14 @@ const scenarios = {
     p.fire('pointerover', p.$('bar'), { pointerType: 'mouse', clientX: 400 });
     const sink = p.frames();
     return { rise, flow, again, sink, after: p.win.frames.length };
+  },
+  // A mouse comes onto a lone pill, then leaves it.
+  pill() {
+    const p = page({ single: true });
+    p.fire('pointermove', p.$('isle'), { pointerType: 'mouse', clientX: 150 });
+    const rise = p.frames();
+    p.fire('pointerover', p.$('bar'), { pointerType: 'mouse', clientX: 400 });
+    return { rise, sink: p.frames() };
   },
   // A mouse at rest on the first item flicks past the island's far end in a frame.
   flick() {

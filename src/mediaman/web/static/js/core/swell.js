@@ -26,8 +26,10 @@
   // the layer's box adds to what scrolls; the blur that merges the two draws past it (FAR).
   var M = 6;
   var FAR = 24;
-  // How far the swell stands out past the island's edge.
+  // How far the swell stands out past the island's edge, and how much narrower than where it was
+  // aimed it starts rising and ends sinking.
   var RISE = 5;
+  var TUCK = 14;
   // A spring a little under critical (24 rad/s, damping .72): one overshoot of about 4%, at rest in
   // about .4 s, close enough behind the pointer to flow with it rather than lag.
   var K = 576;
@@ -255,14 +257,15 @@
         // once out, it flows there.
         if (!on || (h.to < grown && h.v <= hidden + 1)) {
           snap(x, target.x);
-          snap(w, Math.max(target.w - 14, hidden));
+          snap(w, Math.max(target.w - TUCK, hidden));
           snap(h, hidden);
         }
         x.to = target.x;
         w.to = target.w;
         h.to = grown;
-      } else {
-        w.to = hidden;
+      } else if (h.to !== hidden) {
+        // It sinks as it rose, the same pill settling into the island's edge.
+        w.to = Math.max(w.to - TUCK, hidden);
         h.to = hidden;
       }
       // Four short steps: one of a slow frame's whole length shakes before it rests.
