@@ -185,3 +185,7 @@ def test_a_press_lights_on_a_desktop_too_as_it_comes_after_the_hover_rule() -> N
             assert any(s.endswith(name + ":active") for s in lit), name
     assert _press_after_hover("_profile.css") == []
     assert _press_after_hover("_you.css") == []
+
+
+def test_a_pane_on_its_way_out_takes_no_taps_so_the_button_under_it_does() -> None:
+    assert style(".you:not(.is-open)", "_you.css")["pointer-events"] == "none"
