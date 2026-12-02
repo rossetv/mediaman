@@ -406,6 +406,10 @@ def test_the_asking_goes_on_after_a_fetch_that_fails_before_the_first_answer_and
     assert out["foot"] == "Can’t reach mediaman · trying again"
 
 
+def test_the_failure_notice_is_not_rebuilt_while_the_asking_keeps_failing():
+    assert _run("failureKept") == {"same": True}
+
+
 def test_a_new_figure_is_written_once_and_rolls_in_from_the_side_it_moved_from():
     out = _run("roll")
     assert out["rise"] == ["translateY(4px)"]
