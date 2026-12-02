@@ -85,7 +85,7 @@
         <div class="watch-actions">{{ sign_in("Sign in for more") }}</div>
 
         {% elif state == "deleting" %}
-        <p class="share-say share-say--big">This is being deleted now, so it cannot be kept.</p>
+        <p class="share-say share-say--big">This is being deleted now, so it can’t be kept.</p>
 
         {% else %}
         <p class="share-say share-say--big">This link has run out. <span>The time this was kept for is over. {% if signed_in %}Watch shows{% else %}Sign in to see{% endif %} where it stands.</span></p>
@@ -107,7 +107,7 @@
 {{ share.notice("broken", "This link has been used already", "Nothing more was changed.") }}
 
 {% elif state == "error" %}
-{{ share.notice("broken", "This could not be kept", "Something went wrong, so nothing was changed.") }}
+{{ share.notice("broken", "This couldn’t be kept", "Something went wrong, so nothing was changed.") }}
 
 {% else %}
 {{ share.notice("broken", "This link does not work any more", "It may have run out, or part of it may be missing." ~ ("" if signed_in else " Sign in to keep a title yourself.")) }}

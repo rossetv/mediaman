@@ -55,7 +55,7 @@ class TestMeter:
             "dry": ("", f"{free}, a dry run is on"),
             "paused": ("", f"{free}, deletions are paused"),
             "unplaced": ("", f"{free}, deletions are paused"),
-            "failed": ("space-meter--off", "Storage, could not be loaded"),
+            "failed": ("space-meter--off", "Storage, couldn’t be loaded"),
         }
 
     def test_off_deletions_and_a_dry_run_both_carry_the_info_mark(self):
