@@ -462,6 +462,22 @@ class TestStreamedAnswer:
         monkeypatch.setattr(client_mod._OPENAI_CLIENT, "post", post)
         return sent
 
+    def test_every_event_is_told_to_on_event_so_it_can_end_the_call(self, conn, monkeypatch):
+        heard: list = []
+        self._serve(monkeypatch, _streamed(json.dumps({"items": ITEMS})), heard)
+        events: list = []
+
+        def stop_after_three():
+            events.append(1)
+            if len(events) == 3:
+                raise RuntimeError("stop")
+
+        with pytest.raises(RuntimeError):
+            ask_openai("p", conn, on_item=lambda _item: None, on_event=stop_after_three)
+        # The stop came before any title: three events in, not at the first item.
+        assert len(events) == 3
+        assert not [h for h in heard if h[1] == "response.completed"]
+
     def test_each_item_is_given_as_soon_as_its_object_ends(self, conn, monkeypatch):
         heard: list = []
         sent = self._serve(monkeypatch, _streamed(json.dumps({"items": ITEMS})), heard)

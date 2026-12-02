@@ -153,6 +153,12 @@ def _read_events(
                         data = []
                 elif line.startswith("data:"):
                     data.append(line[5:].removeprefix(" "))
+        # A last event the server closed on without its blank line is still an event.
+        last = pending.removesuffix(b"\r").decode("utf-8")
+        if last.startswith("data:"):
+            data.append(last[5:].removeprefix(" "))
+        if data:
+            on_data("\n".join(data))
     finally:
         response.close()
     return b""

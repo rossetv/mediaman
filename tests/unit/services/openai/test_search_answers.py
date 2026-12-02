@@ -175,6 +175,50 @@ def test_two_failed_checks_end_it_and_with_no_title_it_is_a_failure(model, monke
     assert started == [0, 1]
 
 
+def test_a_down_tmdb_ends_the_run_while_the_model_is_still_answering(model, monkeypatch):
+    monkeypatch.setattr(answers, "CHECKERS", 1)
+    streamed = []
+
+    def ask(prompt, conn, *, on_item, on_event, **kw):
+        for item in model["items"]:
+            on_event()
+            streamed.append(item)
+            on_item(item)
+        return model["items"]
+
+    monkeypatch.setattr(answers, "ask_openai", ask)
+
+    def check(item, at):
+        raise answers.TmdbUnavailable("down")
+
+    _check_with(monkeypatch, check)
+    assert _answer() is None
+    assert len(streamed) == 2
+
+
+def test_a_stop_is_seen_at_any_event_not_only_when_a_title_arrives(model, monkeypatch):
+    stop = threading.Event()
+
+    def ask(prompt, conn, *, on_event, **kw):
+        on_event()
+        stop.set()
+        on_event()
+        raise AssertionError("the call went on after the stop")
+
+    monkeypatch.setattr(answers, "ask_openai", ask)
+    assert _answer(stopped=stop.is_set) is None
+
+
+def test_an_answer_with_titles_but_no_chips_or_heading_says_so_in_the_log(
+    model, monkeypatch, caplog
+):
+    _check_with(monkeypatch, lambda item, at: _found(item, at + 1))
+    model["items"] = [_item("Film 0")]
+    with caplog.at_level("INFO", logger=answers.logger.name):
+        _answer()
+    assert any("no chips" in r.getMessage() for r in caplog.records)
+
+
 def test_what_the_person_played_is_left_out(model, monkeypatch):
     _check_with(monkeypatch, lambda item, at: _found(item, at + 1))
     found = _answer(Question(text="films I would like", skip=frozenset({("movie", 2)})))

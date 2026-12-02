@@ -207,6 +207,10 @@ class _Stopped(Exception):
     """The run was stopped while the model was answering."""
 
 
+class _Failed(Exception):
+    """TMDB failed too often for the answer to be checked."""
+
+
 class _Checks:
     """The TMDB checks of one answer's titles, each begun as its title arrives, kept in the
     model's order; at most *CHECKERS* at once, or one after another in the caller's thread."""
@@ -342,18 +346,29 @@ def make_answer(
     stage("choosing")
     checks = _Checks(client, question, known, clock, stopped, found_so_far)
 
-    def heard(item: dict[str, object]) -> None:
+    def listening() -> None:
         if stopped():
             checks.stop.set()
             raise _Stopped
+        if checks.failures >= _FAILURES_MAX:
+            raise _Failed
+
+    def heard(item: dict[str, object]) -> None:
+        listening()
         checks.take(item)
 
     try:
         try:
             items = ask_openai(
-                prompt, conn, secret_key=secret_key, kind="answer", effort="low", on_item=heard
+                prompt,
+                conn,
+                secret_key=secret_key,
+                kind="answer",
+                effort="low",
+                on_item=heard,
+                on_event=listening,
             )
-        except _Stopped:
+        except (_Stopped, _Failed):
             return None
         if stopped():
             return None
@@ -380,12 +395,17 @@ def make_answer(
         titles = checks.close()
     if checks.failures and not titles:
         return None
-    return AssistAnswer(
+    answer = AssistAnswer(
         titles=titles,
         chips=_texts(items, "chip", _CHIP_LEN) if titles else [],
         instead=[] if titles else _texts(items, "instead", 60),
         heading=_heading(items) if titles else None,
     )
+    if titles and not (answer["chips"] and answer["heading"]):
+        logger.info(
+            "Search answer came back with %s", "no chips" if not answer["chips"] else "no heading"
+        )
+    return answer
 
 
 def _heading(items: list[dict[str, object]]) -> str | None:

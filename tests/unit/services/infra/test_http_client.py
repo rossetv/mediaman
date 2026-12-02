@@ -821,6 +821,14 @@ class TestServerSentEvents:
         assert heard == ['{"n":1}', '{"n":\n2}']
         resp.close.assert_called()
 
+    def test_a_last_event_without_its_blank_line_is_still_given(self, monkeypatch):
+        heard: list[str] = []
+        resp = _event_stream([b"data: 1\n\ndata: ", b"2"])
+        monkeypatch.setattr(http_core, "_dispatch", lambda *a, **kw: resp)
+        SafeHTTPClient().post("http://example.com/", on_event=heard.append)
+
+        assert heard == ["1", "2"]
+
     def test_a_stream_past_the_size_cap_is_refused(self, monkeypatch):
         heard: list[str] = []
         resp = _event_stream([b"data: x\n\n" * 100] * 3)
