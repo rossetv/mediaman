@@ -38,7 +38,9 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
   const chip = ['span', { class: 'dl-chip-slot', id: 'slot' }, ['button', { class: 'dl-chip', id: 'chip', 'aria-expanded': 'false', tabindex: '-1' },
     ['span', { class: 'dl-chip__say', id: 'chip-say' }], ['span', { class: 'dl-chip__name', id: 'chip-name' }], ['span', { class: 'dl-chip__play', id: 'chip-play' }, 'Play']]];
   const item = (id, tag) => [tag, { id, role: 'menuitem', href: '/' + id, tabindex: '-1' }, id];
-  doc.body.appendChild(build(doc, ['header', { id: 'top', class: 'nav-glass' }, ['a', { class: 'skip-link', id: 'skip', href: '#main-content' }, 'Skip'], chip, button]));
+  // With the swell, the chip and the button sit in the island at the end.
+  const end = extra.swell ? [['div', { class: 'nav-end', id: 'end' }, chip, button]] : [chip, button];
+  doc.body.appendChild(build(doc, ['header', { id: 'top', class: 'nav-glass' }, ['a', { class: 'skip-link', id: 'skip', href: '#main-content' }, 'Skip'], ...end]));
   doc.body.appendChild(build(doc, ['div', { id: 'profile-menu' },
     ['div', { id: 'panel', class: 'profile-panel' }, ['div', { class: 'profile-handle', id: 'handle' }], ['div', { class: 'profile-who' }, ['span', { class: 'avatar' }, 'R']], ['button', { class: 'profile-close', id: 'close' }, ['svg', { id: 'close-icon' }]],
     ['div', { id: 'profile-menu-items' }, item('account', 'a'), item('settings', 'a'), ['form', { id: 'out-form', action: '/api/auth/logout', method: 'post' }, item('logout', 'button')]]]]));
@@ -56,8 +58,14 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
   const store = { ...stored };
   const localStorage = storage || { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
   const replaced = [];
-  const win = { listeners: {}, scrollY: extra.scrollY || 0, location: { hash: '', pathname: '/', search: extra.search || '' }, history: { state: null, replaceState: (st, t, url) => replaced.push(url) }, localStorage, setTimeout: (fn) => fn(), clearTimeout: () => {}, matchMedia: (q) => (/reduced-motion/.test(q) ? { matches: !!reduced } : media), added: {}, addEventListener(t, fn) { (win.added[t] = win.added[t] || []).push(fn); win.listeners[t] = (e) => win.added[t].slice().forEach((f) => f(e)); }, removeEventListener(t, fn) { const at = (win.added[t] || []).indexOf(fn); if (at !== -1) win.added[t].splice(at, 1); }, frames: [], requestAnimationFrame: (fn) => win.frames.push(fn) };
+  const win = { listeners: {}, scrollY: extra.scrollY || 0, location: { hash: '', pathname: extra.pathname || '/', search: extra.search || '' }, history: { state: null, replaceState: (st, t, url) => replaced.push(url) }, localStorage, setTimeout: (fn) => fn(), clearTimeout: () => {}, matchMedia: (q) => (/reduced-motion/.test(q) ? { matches: !!reduced } : /forced-colors/.test(q) ? { matches: !!extra.forced } : media), added: {}, addEventListener(t, fn) { (win.added[t] = win.added[t] || []).push(fn); win.listeners[t] = (e) => win.added[t].slice().forEach((f) => f(e)); }, removeEventListener(t, fn) { const at = (win.added[t] || []).indexOf(fn); if (at !== -1) win.added[t].splice(at, 1); }, frames: [], requestAnimationFrame: (fn) => win.frames.push(fn), getComputedStyle: () => ({ borderTopLeftRadius: '999px' }) };
   win.MM = { dom: { icon: () => doc.createElement('svg') } };
+  // The observers stand in by name: a test calls what they were handed, as the browser would.
+  const observed = [];
+  if (extra.swell) {
+    win.ResizeObserver = function (fn) { observed.push(fn); this.observe = () => {}; };
+    win.MutationObserver = function (fn) { observed.push(fn); this.observe = () => {}; };
+  }
   if (downloading) {
     const subscribe = downloading.subscribe;
     win.MM.downloading = { importing, ...downloading };
@@ -78,7 +86,7 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
   const icon = win.MM.dom.icon;
   vm.runInContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), ctx);
   win.MM.dom.icon = icon;
-  ['modal-a11y.js', 'nav.js'].forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
+  ['core/swell.js', 'modal-a11y.js', 'nav.js'].forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
 
   const fire = (type, target, extra) => {
     const e = {
@@ -89,7 +97,7 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
     return e;
   };
   return {
-    $, win, media, fire, images, doc, clock, store, panel, replaced,
+    $, win, media, fire, images, doc, clock, store, panel, replaced, observed,
     click: (id, extra) => click(doc, $(id), extra),
     key: (key) => fire('keydown', doc.activeElement, { key }),
     focused: () => doc.activeElement.id,
@@ -103,6 +111,31 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
 
 // What is ready, as the strip lists it: *n* titles, each with a key of its own.
 const readyItems = (n) => Array.from({ length: n }, (_, i) => ({ key: 'radarr::r' + i, state: 'ready', playable: true, mine: true }));
+
+// A page with the island's swell: the chip at 0-20 px, the profile button at 40-60, in an island
+// 60 wide and 20 tall. state() runs the frames the swell asks for, as many as come, and says how many ran.
+function swellRig({ phone = false, reduced = false, forced = false } = {}) {
+  const p = page(phone, null, reduced, true, {}, 'robin', undefined, false, { swell: true, forced });
+  const box = (left, width) => () => ({ top: 0, bottom: 20, height: 20, left, right: left + width, width });
+  p.$('end').getBoundingClientRect = box(0, 60);
+  p.$('chip').getBoundingClientRect = box(0, 20);
+  p.$('button').getBoundingClientRect = box(40, 20);
+  const blob = () => p.doc.querySelector('.swell__blob');
+  const clock = { now: 0 };
+  const settle = () => {
+    let n = 0;
+    while (p.win.frames.length && n < 500) { p.win.frames.shift()(clock.now += 1000 / 60); n++; }
+    return n;
+  };
+  const state = () => {
+    const frames = settle();
+    return { swelled: p.$('end').classList.contains('is-swelled'), tall: Number(blob().getAttribute('height') || 0), frames };
+  };
+  const changed = () => { p.observed.forEach((fn) => fn([])); return state(); };
+  // Its middle from the island's left, as the swell's layer draws both.
+  const mid = () => Number(blob().getAttribute('x')) + Number(blob().getAttribute('width')) / 2 - Number(p.doc.querySelector('.swell__isle').getAttribute('x'));
+  return { p, state, changed, mid, clock };
+}
 
 const scenarios = {
   // The focus comes into the bar, moves in it, and leaves it for the page, then for nothing.
@@ -568,6 +601,51 @@ const scenarios = {
     const q = page(false, { subscribe() {} }, false, null, {}, 'robin', undefined, false, { search: '?dl=10' });
     return { open: p.$('dl-pop').hasAttribute('open'), address: p.replaced, other: q.$('dl-pop').hasAttribute('open') };
   },
+  // The Profile pane's Downloads row shuts the pane, and the panel opens once it is gone.
+  dlFromPane() {
+    const pane = { closed: 0, close() { pane.closed += 1; return Promise.resolve(true); } };
+    const p = page(false, null, false, pane, {}, 'robin', undefined, false, { admin: true });
+    p.$('you').classList.add('is-open');
+    p.click('dl-link');
+    const out = { closed: pane.closed, openAtOnce: p.$('dl-pop').hasAttribute('open') };
+    p.$('you').classList.remove('is-open');
+    p.fire('mm:you-hidden', null);
+    out.openAfter = p.$('dl-pop').hasAttribute('open');
+    p.fire('mm:you-hidden', null);
+    out.panels = p.panel.opened.length;
+    return out;
+  },
+  // The pane asks first about unsaved changes. Kept (Keep editing), a later close with no press or
+  // key opens no panel; let go (Discard), the panel opens once the pane is gone.
+  async dlFromPaneAsked({ kept = true } = {}) {
+    const pane = { close: () => Promise.resolve(!kept) };
+    const p = page(false, null, false, pane, {}, 'robin', undefined, false, { admin: true });
+    p.$('you').classList.add('is-open');
+    p.click('dl-link');
+    await null;
+    p.$('you').classList.remove('is-open');
+    p.fire('mm:you-hidden', null);
+    return { open: p.$('dl-pop').hasAttribute('open') };
+  },
+  // A link out to a new tab leaves the panel open; one that goes on in this tab closes it.
+  dlLinks() {
+    const p = page(false, { subscribe() {} });
+    const list = p.$('pop-list');
+    list.appendChild(build(p.doc, ['a', { id: 'out', href: 'http://radarr.lan/movie/x', target: '_blank' }, 'View']));
+    list.appendChild(build(p.doc, ['a', { id: 'here', href: '/' }, 'Open']));
+    p.click('dl-link');
+    p.click('out');
+    const out = { afterOut: p.$('dl-pop').hasAttribute('open') };
+    p.click('here');
+    out.afterHere = p.$('dl-pop').hasAttribute('open');
+    return out;
+  },
+  // /downloads opens the panel as the page loads, and the address becomes the page's own.
+  dlPath() {
+    const p = page(false, { subscribe() {} }, false, null, {}, 'robin', undefined, false, { pathname: '/downloads', search: '?view=list' });
+    const q = page(false, { subscribe() {} }, false, null, {}, 'robin', undefined, false, { pathname: '/downloads-old' });
+    return { open: p.$('dl-pop').hasAttribute('open'), address: p.replaced, other: q.$('dl-pop').hasAttribute('open') };
+  },
   // One of this person's own seen on its way and now ready: the chip says so for a while, and a
   // toast offers to play it.
   readyMoment() {
@@ -810,6 +888,73 @@ const scenarios = {
     p.click('button'); out.menu = marked();
     p.key('Escape'); out.menuShut = marked();
     return out;
+  },
+  // The island's swell: what lights it, what holds it, and that its frames stop once it rests.
+  swell(opts = {}) {
+    const { p, state, changed } = swellRig(opts);
+    const out = {};
+    p.fire('pointerover', p.$('button'), { pointerType: 'touch', clientX: 50 });
+    out.touch = state();
+    p.fire('pointerover', p.$('button'), { pointerType: 'mouse', clientX: 50 });
+    out.mouse = state();
+    out.still = state();
+    p.fire('pointerover', p.$('main'), { pointerType: 'mouse', clientX: 200 });
+    out.left = state();
+    p.$('chip').setAttribute('aria-expanded', 'true');
+    out.open = changed();
+    p.$('you').classList.add('is-open');
+    out.underPane = changed();
+    return out;
+  },
+  // The keyboard's focus swells the island round its item; a press's focus (no ring) does not.
+  swellKeys(opts = {}) {
+    const { p, state } = swellRig(opts);
+    const ring = (id, on) => { const el = p.$(id); const own = el.matches; el.matches = (sel) => (sel === ':focus-visible' ? on : own.call(el, sel)); };
+    ring('button', false);
+    p.fire('focusin', p.$('button'));
+    const pressed = state();
+    p.fire('focusout', p.$('button'));
+    state();
+    ring('button', true);
+    p.fire('focusin', p.$('button'));
+    return { pressed, keyed: state() };
+  },
+  // A still mouse over the chip as its slot closes, or as it leaves the page: the panel open from the
+  // profile button takes the swell, and the swell's middle says round which.
+  swellGone({ how = 'closed' } = {}) {
+    const { p, state, changed, mid } = swellRig();
+    p.$('slot').classList.add('is-on');
+    p.fire('pointerover', p.$('chip'), { pointerType: 'mouse', clientX: 10 });
+    const onChip = { ...state(), mid: mid() };
+    if (how === 'closed') p.$('slot').classList.remove('is-on');
+    else p.$('slot').remove();
+    p.$('button').setAttribute('aria-expanded', 'true');
+    return { onChip, after: { ...changed(), mid: mid() } };
+  },
+  // The first frame of a move after the swell has rested a while steps as far as one after a frame.
+  swellPause({ gap = 0 } = {}) {
+    const { p, state, mid, clock } = swellRig();
+    p.$('slot').classList.add('is-on');
+    p.fire('pointerover', p.$('chip'), { pointerType: 'mouse', clientX: 10 });
+    state();
+    const from = mid();
+    clock.now += gap;
+    p.fire('pointerover', p.$('button'), { pointerType: 'mouse', clientX: 50 });
+    p.win.frames.shift()(clock.now += 1000 / 60);
+    return { moved: mid() - from };
+  },
+  // At frames *ms* apart: how many it takes to rest, and how far past its height it swells on the way.
+  swellSteady({ ms = 1000 / 60 } = {}) {
+    const { p, clock } = swellRig();
+    p.fire('pointerover', p.$('button'), { pointerType: 'mouse', clientX: 50 });
+    let frames = 0;
+    let tallest = 0;
+    while (p.win.frames.length && frames < 500) {
+      p.win.frames.shift()(clock.now += ms);
+      frames++;
+      tallest = Math.max(tallest, Number(p.doc.querySelector('.swell__blob').getAttribute('height')));
+    }
+    return { frames, tallest, rest: Number(p.doc.querySelector('.swell__blob').getAttribute('height')) };
   },
   // Back to the page from the history after log-out: what it took away comes back; a fresh load is untouched.
   pageshow({ menuless = false } = {}) {

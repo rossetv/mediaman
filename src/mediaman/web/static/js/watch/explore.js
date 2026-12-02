@@ -541,6 +541,11 @@
     filters.appendChild(bars.type);
     filters.appendChild(bars.sort);
     filters.appendChild(bars.where);
+    if (window.MM.swell) {
+      [bars.type, bars.sort, bars.where].forEach(function (bar) {
+        window.MM.swell.attach(bar, { items: function () { return bar.querySelectorAll('.explore-seg__item'); } });
+      });
+    }
     var years = yearsMenu(filter.decade, function (v) { change('decade', v); });
     filters.appendChild(years.node);
     // Their places are held until it is known which are offered, and whether a line pushes the grid down.

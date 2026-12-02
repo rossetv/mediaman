@@ -4,6 +4,8 @@
   --you-narrow: 440px;
   --you-wide: 880px;
   --you-wider: 1100px;
+  /* The top is thicker, so the bar's lit button behind it does not show through as a smear. */
+  --you-glass: linear-gradient(to bottom, var(--g-thick), transparent 96px), var(--g-regular);
   position: fixed;
   inset: 0;
   z-index: var(--z-modal);
@@ -57,7 +59,7 @@
   z-index: -1;
   inset: 0;
   border-radius: inherit;
-  background: var(--g-regular);
+  background: var(--you-glass);
   -webkit-backdrop-filter: var(--g-filter);
   backdrop-filter: var(--g-filter);
   border: 1px solid var(--g-edge);
@@ -94,7 +96,7 @@
 .you__frame-fill {
   border-inline-width: 0;
   border-radius: 20px 0 0 20px;
-  background: var(--g-regular);
+  background: var(--you-glass);
   -webkit-backdrop-filter: var(--g-filter);
   backdrop-filter: var(--g-filter);
   box-shadow: var(--g-inset);

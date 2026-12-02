@@ -21,11 +21,7 @@
   isolation: isolate;
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
-/* Its lit pill is drawn with the profile button's (_nav.css). Here, beside the search field, both
-   grow on the field's spring. */
 .space-meter[aria-expanded="true"] { color: var(--t1); }
-.wbar .space-meter::before,
-.wbar .profile-btn::before { transition: opacity var(--dur) var(--ease-out), transform var(--dur-open) var(--ease-spring); }
 .wbar .profile-ava { transition: transform var(--dur-open) var(--ease-spring); }
 /* Under a pointer the bar thickens a hair and its fill brightens; the sign comes forward. */
 @media (hover: hover) {

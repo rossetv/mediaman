@@ -260,3 +260,24 @@ def test_a_show_with_no_poster_gets_the_tv_glyph_not_the_film_one() -> None:
     rows = {r["top"]: r for r in _run("ready")["admin"]["groups"][0]["rows"]}
     assert rows["Quiet Show"]["tv"] is True
     assert rows["Elsewhere"]["tv"] is False
+
+
+def test_an_admin_s_row_links_to_its_page_in_radarr_or_sonarr_and_a_viewer_s_never_does() -> None:
+    out = _run("arrLink")
+    assert out["admin"] == [
+        {
+            "href": "http://radarr.lan:7878/movie/dune-2021",
+            "target": "_blank",
+            "rel": "noopener noreferrer",
+            "label": "View T1 in Radarr",
+            "title": "View in Radarr",
+        },
+        {
+            "href": "https://sonarr.example/series/bluey",
+            "target": "_blank",
+            "rel": "noopener noreferrer",
+            "label": "View T2 in Sonarr",
+            "title": "View in Sonarr",
+        },
+    ]
+    assert out["viewer"] == []

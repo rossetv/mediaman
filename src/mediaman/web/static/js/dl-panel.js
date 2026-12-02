@@ -187,6 +187,18 @@
       go.setAttribute('title', 'Play');
       go.appendChild(icon('i-play'));
     }
+    // An admin's way to the title in Radarr or Sonarr, from the address the server built; only a web address is followed.
+    if (admin && /^https?:\/\//i.test(item.arr_link || '')) {
+      var service = item.arr_source || 'Radarr/Sonarr';
+      acts = acts || row.appendChild(el('div', 'dl-pop__acts'));
+      var open = acts.appendChild(el('a', 'dl-pop__act is-arr'));
+      open.setAttribute('href', item.arr_link);
+      open.setAttribute('target', '_blank');
+      open.setAttribute('rel', 'noopener noreferrer');
+      open.setAttribute('aria-label', 'View ' + title + ' in ' + service);
+      open.setAttribute('title', 'View in ' + service);
+      open.appendChild(icon('i-globe'));
+    }
     if (canTryAgain(item)) {
       var redo = act('again', 'i-rotate-right', 'Try ' + title + ' again', 'Try again');
       redo.setAttribute('data-title', title);
