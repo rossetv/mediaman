@@ -395,7 +395,12 @@ body:after { content: ''; position: absolute; left: 0; top: 0; width: 100%; heig
 .av--s img { left: 4px; top: 4px; width: 56px; height: 56px; }
 .who { line-height: 68px; color: #dedee0; }
 @media (prefers-reduced-motion: reduce) {
-  html.tv-ctl .tvx-toast, html.tv-ctl .tvx-toast.on { -webkit-transform: translate(-50%, -250px); transform: translate(-50%, -250px); }
+  /* Up at once as the controls come; a toast that shows keeps its place as they go, and comes down
+     once it is out of sight. */
+  html .tvx-toast { -webkit-transition: opacity .15s, visibility .15s, -webkit-transform 0s .15s; transition: opacity .15s, visibility .15s, transform 0s .15s; }
+  html .tvx-toast.on { -webkit-transition: opacity .15s, visibility .15s, -webkit-transform 0s 4s; transition: opacity .15s, visibility .15s, transform 0s 4s; }
+  html.tv-ctl .tvx-toast, html.tv-ctl .tvx-toast.on { -webkit-transform: translate(-50%, -250px); transform: translate(-50%, -250px);
+    -webkit-transition: opacity .15s, visibility .15s; transition: opacity .15s, visibility .15s; }
   #fr.fr-dark { -webkit-animation: none; animation: none; }
   #fr.fr-back { -webkit-transition: none; transition: none; }
   .b, .ov, .sk, body:after, .dim:after { -webkit-transition: none; transition: none; }
