@@ -145,8 +145,8 @@
   function removeSkels() { skels().forEach(function (n) { n.remove(); }); }
 
   function showSkels() {
-    removeSkels();
     var n = columns();
+    removeSkels();
     var count = (n - cards().length % n) % n + 2 * n;
     for (var i = 0; i < count; i++) grid.appendChild(skel());
   }
@@ -201,10 +201,12 @@
     if (h) sec.style.setProperty('--wn-h', h + 'px');
   }
 
+  /* Before the placeholders, which stay while another page may come. */
   function place(nodes, quiet) {
+    var held = skels()[0] || null;
     nodes.forEach(function (node) {
       if (!quiet && arrives) node.classList.add('is-pending');
-      grid.appendChild(node);
+      grid.insertBefore(node, held);
       awake.observe(node);
       if (!quiet && arrives) seen.observe(node);
     });
@@ -317,7 +319,6 @@
     var button = retryButton();
     var refocus = !!button && document.activeElement === button;
     grid.classList.remove('is-static');
-    removeSkels();
     tmdb = data.tmdb_configured !== false;
     if (typeof data.cursor === 'string' && data.cursor) cursor = data.cursor;
     var fresh = [];
@@ -333,7 +334,8 @@
     if (fresh.length) said.textContent = fresh.length + ' more titles loaded.';
     if (data.failed === true) {
       // TMDB failed: more may come, once asked again.
-      if (!button) showSkels();
+      if (button) removeSkels();
+      else showSkels();
       failed(!fresh.length);
       return;
     }
@@ -343,10 +345,16 @@
     if (empties >= (tmdb ? EMPTY_LIMIT : 1)) {
       // Without TMDB only the stored picks are given, and they run out; nothing given at all, the section goes.
       state = 'done';
+      removeSkels();
       if (!items.length) sec.setAttribute('hidden', '');
       return;
     }
     state = 'idle';
+    // As many as the next page will hold, and taken away only once no page will be asked for at
+    // once: in and out a frame apart, the page would stand shorter for that frame and pull the
+    // scroll up with it.
+    showSkels();
+    if (!near()) removeSkels();
     if (refocus) (fresh.length ? fresh[0].querySelector('.watch-card__link') : grid).focus({ preventScroll: true });
     later();
   }
