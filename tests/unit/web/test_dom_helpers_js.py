@@ -33,6 +33,22 @@ def test_a_speed_drops_a_whole_number_s_point_zero_and_has_none_for_a_missing_fi
     ]
 
 
+def test_a_title_leaving_says_when_in_the_words_the_card_badge_uses():
+    out = _out()
+    assert out["leaving"] == [
+        "Leaving any day",
+        "Leaving today",
+        "Leaving in 1 day",
+        "Leaving in 5 days",
+    ]
+    assert out["leavingShort"] == [
+        "Leaving any day",
+        "Leaving today",
+        "1 day left",
+        "5 days left",
+    ]
+
+
 def test_a_day_names_its_year_only_when_it_is_not_this_one():
     out = _out()
     assert out["day"] == ["3 Mar", "3 Mar 2025"]

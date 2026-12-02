@@ -3,9 +3,8 @@
    The JS controls structure and timing; this stylesheet supplies
    the visual contract for `.ui-toast*` and `.ui-confirm-*`. */
 
-/* Toast host — fixed right-hand column (top on phones, bottom on desktop),
-   above the nav
-   bar (z-index 50/60) and above any modal dialogs (100, 110, 200)
+/* Toast host — fixed right-hand column at the bottom at every size,
+   above the nav bar (z-index 50/60) and above any modal dialogs (100, 110, 200)
    so toasts always remain visible — including when reporting the
    outcome of a confirm dialog opened above another modal. */
 .ui-toast-host {

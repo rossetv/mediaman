@@ -221,9 +221,16 @@ def _relay(request: Request, viewer: Viewer, answer: Response, **extra: Any) -> 
     return relayed
 
 
-# The states a title on its way is told in: those the title page says in the same words, as one.
-_SAID_AS = {"stuck": "needs_attention", "finding_copy": "searching"}
-_COMING = ("downloading", "importing", "queued", "needs_attention", "searching", "wanted")
+_COMING = (
+    "downloading",
+    "importing",
+    "queued",
+    "needs_attention",
+    "searching",
+    "stuck",
+    "finding_copy",
+    "wanted",
+)
 
 #: (state, percent) of each title the downloads strip holds, by its refs.
 Held = dict[str, tuple[str, int]]
@@ -293,7 +300,6 @@ def _coming(state: object, done: object) -> str | None:
         state == "downloading" and isinstance(done, int | float) and done >= 100
     ):
         state = "importing"
-    state = _SAID_AS.get(str(state), state)
     return state if state in _COMING else None
 
 

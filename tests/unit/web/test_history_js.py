@@ -510,6 +510,34 @@ def test_with_reduced_motion_the_kinds_arrows_jump_rather_than_glide() -> None:
     assert [s["behavior"] for s in _run("kindArrowsReduced")["scrolled"]] == ["auto"]
 
 
+def test_a_kind_picked_past_the_rows_end_glides_clear_of_its_arrow_and_the_row_keeps_its_place() -> (
+    None
+):
+    out = _run("kindPicked")
+    # Nothing moves until the counts that widen the pills are in: the row lands once.
+    assert out["early"] == []
+    # The last pill, 410px into a 400px row scrolled 50px, comes in to 76px short of the end,
+    # where the arrow's fade has ended.
+    assert out["scrolled"] == [{"left": 86, "behavior": "smooth"}]
+    assert out["kept"] == 50
+    # A kind already in full view moves nothing.
+    assert out["inView"] == []
+
+
+def test_a_kind_picked_with_reduced_motion_jumps_into_view() -> None:
+    assert [s["behavior"] for s in _run("kindPickedReduced")["scrolled"]] == ["auto"]
+
+
+def test_a_kind_picked_on_a_touch_screen_clears_only_the_rows_fade() -> None:
+    assert [s["left"] for s in _run("kindPickedTouch")["scrolled"]] == [30]
+
+
+def test_a_kind_in_the_address_is_in_view_as_the_pane_is_shown() -> None:
+    out = _run("kindPickedOnShow")
+    assert out["hidden"] == []
+    assert out["scrolled"] == [{"left": 136, "behavior": "auto"}]
+
+
 def test_each_photo_is_asked_for_at_the_size_it_is_drawn_at_three_times_over() -> None:
     mine = "/api/avatars/1?v=ab"
     assert _run("avatarSizes") == {

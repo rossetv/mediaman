@@ -1143,13 +1143,7 @@
     })[0];
     if (!found) return null;
     var season = d.kind === 'movie' ? null : found.season;
-    return { id: d.keep_allowed && found.keep_id ? String(found.keep_id) : '', season: season, text: whenText(season, leavingText(found.days)) };
-  }
-
-  function leavingText(days) {
-    if (days < 0) return 'Leaving any day';
-    if (!days) return 'Leaving today';
-    return days === 1 ? 'Leaving in 1 day' : 'Leaving in ' + days + ' days';
+    return { id: d.keep_allowed && found.keep_id ? String(found.keep_id) : '', season: season, text: whenText(season, window.MM.dom.leavingText(found.days)) };
   }
 
   function whenText(season, text) { return season === null ? text : text.replace('Leaving', 'Season ' + season + ' leaves'); }

@@ -882,19 +882,39 @@
       var kinds = [['', 'All']].concat(data.actions);
       var known = kinds.some(function (a) { return a[0] === F.action; });
       if (!known) kinds.splice(1, 0, [F.action, actionLabel(F.action)]);
+      // Emptied, the row would fall back to its start; drawn again, it stays where it was.
+      var left = groupsBox.scrollLeft;
       empty(groupsBox);
       kinds.forEach(function (a) {
         var pill = button('hx-group', a[1], { 'data-group': a[0], 'aria-pressed': String(a[0] === F.action) });
         if (a[0]) pill.appendChild(el('small'));
         groupsBox.appendChild(pill);
       });
+      groupsBox.scrollLeft = left;
       fillKinds();
       kindEnds();
+      // Counts still to come widen the pills: the row moves once, as they come.
+      if (counted()) showPicked(true);
       if (had) focusChip('action');
     }
 
+    /* The kind chosen comes fully into view, clear of the row's fade and of the arrow over it. */
+    function showPicked(glide) {
+      var pill = MM.dom.findByAttr(groupsBox, 'aria-pressed', 'true');
+      if (!pill || !shown()) return;
+      var box = groupsBox.getBoundingClientRect();
+      var at = pill.getBoundingClientRect();
+      // As the CSS's --hx-fade-l/-r: 76px where the mouse's arrows show, 16-20px where they do not.
+      var clear = kindArrows[0].offsetWidth ? 76 : 20;
+      var by = at.left < box.left + clear ? Math.max(at.left - box.left - clear, -groupsBox.scrollLeft)
+        : at.right > box.right - clear ? at.right - box.right + clear : 0;
+      if (by) groupsBox.scrollBy({ left: Math.round(by), behavior: glide && !reduceMotion() ? 'smooth' : 'auto' });
+    }
+
+    function counted() { return !!kindCounts && kindCounts.question === query(); }
+
     function fillKinds() {
-      if (!kindCounts || kindCounts.question !== query()) return;
+      if (!counted()) return;
       kindCounts.options.forEach(function (o) {
         var pill = MM.dom.findByAttr(groupsBox, 'data-group', o.value);
         var small = pill && pill.querySelector('small');
@@ -915,7 +935,10 @@
         if (me !== kindsAsked) return;
         kindCounts = { question: question, options: res.options };
         fillKinds();
-      }, function () {});
+        showPicked(true);
+      }, function () {
+        if (me === kindsAsked) showPicked(true);
+      });
     }
 
     function chips() {
@@ -1455,6 +1478,7 @@
       bindScroll();
       follow();
       near();
+      if (counted()) showPicked(false);
     });
     document.addEventListener('mm:you-hidden', function (e) {
       if (e.detail && e.detail.group === 'history') closeMenu(false);
