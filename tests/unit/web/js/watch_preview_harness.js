@@ -1579,7 +1579,6 @@ const scenarios = {
     const left = [season(1, true), season(2, false), season(3, false)];
     return [await of(left, false), await of(left, true), await of([season(1, true)], false)];
   },
-  /* Many titles rested on: the first is asked about again, the latest is still held. */
   /* A pill shows a check once the title is there, a clock while it is on its way. */
   async pillIcons() {
     const out = {};
@@ -1606,6 +1605,7 @@ const scenarios = {
     h.fire(h.doc.documentElement, 'pointerleave', {});
     return { opening, closing: open.style['--pv-from'] };
   },
+  /* Many titles rested on: the first is asked about again, the latest is still held. */
   async many() {
     const api = {};
     for (let i = 0; i < 120; i++) api['movie-' + (100 + i)] = FILM;

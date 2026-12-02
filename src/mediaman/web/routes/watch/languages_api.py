@@ -24,6 +24,7 @@ from starlette.responses import Response
 from urllib3.exceptions import NewConnectionError
 
 from mediaman.core.audit import log_audit
+from mediaman.core.format import timeleft_seconds
 from mediaman.core.time import now_utc
 from mediaman.db import get_db
 from mediaman.services import watch_catalog
@@ -294,20 +295,11 @@ def _minutes_left(entries: list[dict[str, Any]]) -> int | None:
         left = entry.get("timeleft")
         if not isinstance(left, str):
             continue
-        days, _, clock = (
-            left.rpartition(".")
-            if left.count(":") == 2 and "." in left.split(":")[0]
-            else ("", "", left)
-        )
-        try:
-            h, m, sec = (int(x) for x in clock.split(":"))
-            total = int(days or 0) * 1440 + h * 60 + m + sec / 60
-        except ValueError:
+        seconds = timeleft_seconds(left)
+        if seconds is None or seconds <= 0:
             continue
-        if total <= 0:
-            continue
-        longest = total if longest is None else max(longest, total)
-    return None if longest is None else round(longest)
+        longest = seconds if longest is None else max(longest, seconds)
+    return None if longest is None else round(longest / 60)
 
 
 def _asked_long_ago(copy: Asked) -> bool:
