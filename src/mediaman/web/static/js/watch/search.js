@@ -673,14 +673,27 @@
 
     function sync() {
       var on = focused();
+      var was = box.classList.contains('is-focus');
       box.classList.toggle('is-focus', on);
       box.classList.toggle('has-value', !!input.value);
       box.classList.toggle('has-token', tokened);
       syncPill();
       box.classList.toggle('is-open', on || !!input.value || tokened);
+      // A phone's field that shuts goes back into its button as it came out of it (the CSS's watch-search-shrink).
+      if (on) shut(false);
+      else if (was && !box.classList.contains('is-open') && phone.matches && !core.reduceMotion()) shut(true);
       // Another script may have hidden it; whether it shows is the bar's to say.
       clear.hidden = false;
     }
+
+    var shutTimer = null;
+    function shut(on) {
+      clearTimeout(shutTimer);
+      box.classList.toggle('is-shutting', on);
+      // Past its end, in case it never plays.
+      if (on) shutTimer = setTimeout(function () { shut(false); }, core.tokenMs('--dur', 200) + 100);
+    }
+    box.addEventListener('animationend', function (e) { if (e.target === box && e.animationName === 'watch-search-shrink') shut(false); });
 
     /* ── Where it stands in the bar ── */
 
@@ -2812,6 +2825,9 @@
     });
 
     sync();
+    // Placed before it is first drawn, and only then free to move.
+    fitBetween();
+    window.requestAnimationFrame(function () { window.requestAnimationFrame(function () { bar.classList.add('is-placed'); }); });
     hintText.textContent = rest();
     sayList();
     showExamples();
