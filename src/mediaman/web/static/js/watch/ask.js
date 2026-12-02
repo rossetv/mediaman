@@ -974,7 +974,14 @@
 
     function drawGrid(item) {
       if (!drawn || !drawn.grid) return;
-      window.MMWatch.search.glide(drawn.grid, gridRows(item, drawn.phase), null, STAGGER_MS);
+      var grid = drawn.grid;
+      var was = grid.offsetHeight;
+      window.MMWatch.search.glide(grid, gridRows(item, drawn.phase), null, STAGGER_MS);
+      // The outlines left over go as the grid draws in to its height, so what is under it eases up.
+      var now = grid.offsetHeight;
+      if (now < was && grid.animate && !core.reduceMotion()) {
+        grid.animate([{ height: was + 'px' }, { height: now + 'px' }], { duration: 300, easing: core.token('--ease-out', 'ease-out') });
+      }
     }
 
     /* One quiet line where the answer would be: why there is none, and the way on. */
