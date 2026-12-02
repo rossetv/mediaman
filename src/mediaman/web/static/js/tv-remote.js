@@ -54,7 +54,6 @@
   var CALL_OFF_MS = 10000; // that a TV which was starting is waited for
   var RESTART_HOLD_MS = 12000; // that a TV is shown carrying on through a restart of mediaman, before it is said
   var RESUME_MS = 1800000; // that the server starts a play lost in a restart again (RESUME_WINDOW_SECONDS)
-  var STOP_LATER_MS = 60000; // that a Stop pressed through a restart waits for the TV to pick the play up
   var STEP_MS = 1000;
   var EXIT_MS = 250;
   var LEAVE_MS = 150; // --dur-fast
@@ -1010,15 +1009,16 @@
       done(data.tv && data.tv.last);
     }, function (err) {
       leaving = null;
-      // Nothing plays yet as the TV picks itself up after a restart, or it has just picked itself
-      // up: the server keeps it from going on, and the page stops what it may have begun.
-      var held = PASSING.indexOf(err.error) !== -1 && holdsRestart() && tv && tv.id === was.id;
-      if (held) {
-        stopLater = { id: was.id, key: p.rating_key, until: now() + STOP_LATER_MS };
+      // Nothing plays yet as the TV picks itself up after a restart: the server keeps it from going
+      // on, and until the hold ends the page stops and hides a pick-up it hears of before that.
+      if (err.error === 'not_playing' && holdsRestart() && tv && tv.id === was.id) {
+        stopLater = { id: was.id, key: p.rating_key, until: restarted.at + RESTART_HOLD_MS };
         restarted = null;
         tv.play = null;
       }
-      if (held || err.error === 'not_playing') done(null);
+      // Something else plays: nothing was stopped, and what plays is shown.
+      if (err.error === 'stale') tick();
+      else if (err.error === 'not_playing') done(null);
       else refuse(err);
       render();
     });
