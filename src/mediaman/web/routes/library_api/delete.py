@@ -103,7 +103,7 @@ def _lookup[T](service: str, what: str, fetch: Callable[[], T], *, missing: str 
             ) from exc
         logger.warning("%s lookup failed before a delete: %s", service, exc)
         raise _Refused(
-            f"Could not check this {what} in {service}; nothing was deleted",
+            f"Couldn’t check this {what} in {service}; nothing was deleted",
             status=502,
             error="upstream_check_failed",
         ) from exc
@@ -197,7 +197,7 @@ _RADARR_GONE_MESSAGE = (
     "The next library scan will update it."
 )
 _SONARR_GONE_MESSAGE = (
-    "Sonarr no longer has this show, so mediaman could not confirm the season's files "
+    "Sonarr no longer has this show, so mediaman could not confirm the season’s files "
     "are gone. The next library scan will update it."
 )
 _LOCAL_FILES_LEFT_MESSAGE = (
@@ -273,7 +273,7 @@ def _delete_movie(
     folders = _local_folders(_tracked_paths(snapshot), entry.get("path"), 1)
     if not folders:
         raise _Refused(
-            "mediaman could not find Radarr's folder among this movie's files; nothing was deleted"
+            "mediaman could not find Radarr’s folder among this movie’s files; nothing was deleted"
         )
     if other_item_uses_paths(conn, media_id, folders=folders):
         raise _Refused("Another library item uses files in this folder; nothing was deleted")
@@ -367,7 +367,7 @@ def _delete_season(
     if not tvdb_id:
         raise _Refused("Plex has no TVDB id for this show; nothing was deleted")
     if season_num is None:
-        raise _Refused("mediaman does not know this season's number; nothing was deleted")
+        raise _Refused("mediaman does not know this season’s number; nothing was deleted")
     sonarr_id = snapshot.sonarr_id
     series: SonarrSeries | None
     if sonarr_id:

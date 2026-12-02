@@ -14,7 +14,7 @@
     function tell() { document.dispatchEvent(new Event('mm:reauth')); }
     var run = MM.reauth.run(action, {
       title: 'Confirm it’s you',
-      descText: 'Enter your Mediaman password to ' + what + '.',
+      descText: 'Enter your mediaman password to ' + what + '.',
       confirmLabel: 'Continue',
     });
     run.then(tell, tell);
@@ -97,7 +97,7 @@
     var row = document.getElementById('account-open-password');
     var changed = document.getElementById('account-password-changed');
     if (changed) {
-      changed.textContent = dayOf(changed.getAttribute('datetime'));
+      changed.textContent = MM.dom.day(changed.getAttribute('datetime'));
       if (row) rowSays(row, 'Changed ' + changed.textContent);
     }
     // Its script did not load: the rest of the pane works without it.
@@ -264,7 +264,7 @@
         say('');
         follow();
         if (err && err.error === 'reauth_cancelled') return;
-        refuse(MM.api.messageOf(err, 'Could not save. Try again.'), MM.dom.stillAt(submit, form));
+        refuse(MM.api.messageOf(err, 'Couldn’t save. Try again.'), MM.dom.stillAt(submit, form));
       });
     });
 
@@ -281,14 +281,6 @@
     };
   }
 
-  function when(iso) {
-    var at = new Date(iso);
-    var day = { day: 'numeric', month: 'short' };
-    if (at.getFullYear() !== new Date(Date.now()).getFullYear()) day.year = 'numeric';
-    // Safari puts "at" between a date and its time made in one.
-    return at.toLocaleDateString('en-GB', day) + ', ' +
-      at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-  }
 
   function deviceIcon(label) {
     if (/ on (iPhone|Android)$/.test(label)) return 'i-phone';
@@ -319,7 +311,7 @@
 
     function keyOf(s) { return s.current ? 'here' : s.public_id || s.created_at; }
 
-    function nameOf(s) { return s.device_label || 'Signed in ' + when(s.created_at); }
+    function nameOf(s) { return s.device_label || 'Signed in ' + MM.dom.dayTime(s.created_at); }
 
     function fill(row, s) {
       row.className = s.current ? 'dev here' : 'dev';
@@ -340,7 +332,7 @@
       // One line each, so every row stacks them, with a Sign out button beside it or none.
       function date(words, iso) {
         var line = dates.appendChild(el('div', '', words + ' '));
-        line.appendChild(el('span', 'dev-date', when(iso)));
+        line.appendChild(el('span', 'dev-date', MM.dom.dayTime(iso)));
       }
       date('Last active', s.last_used_at || s.created_at);
       if (s.device_label) date('Signed in', s.created_at);
@@ -398,7 +390,7 @@
         shown = {};
         loaded = false;
         list.textContent = '';
-        list.appendChild(el('li', 'dev dev--note', 'Could not load your sign-ins. Reload the page to try again.'));
+        list.appendChild(el('li', 'dev dev--note', 'Couldn’t load your sign-ins. Reload the page to try again.'));
         // They can still be ended without being listed.
         revoke.disabled = false;
         why.hidden = true;
@@ -423,7 +415,7 @@
       }, function (err) {
         setBusy(button, '');
         if (err && err.error === 'reauth_cancelled') return;
-        UIFeedback.error(MM.api.messageOf(err, 'Could not sign that device out. Try again.'));
+        UIFeedback.error(MM.api.messageOf(err, 'Couldn’t sign that device out. Try again.'));
       });
     }
 
@@ -447,7 +439,7 @@
       }, function (err) {
         setBusy(revoke, '');
         if (err && err.error === 'reauth_cancelled') { say(''); return; }
-        answer(result, revoke.parentNode, MM.api.messageOf(err, 'Could not sign the others out. Try again.'), 'err');
+        answer(result, revoke.parentNode, MM.api.messageOf(err, 'Couldn’t sign the others out. Try again.'), 'err');
       });
     });
 
@@ -468,23 +460,6 @@
     };
   }
 
-  function seenWhen(iso) {
-    var at = new Date(iso);
-    var today = new Date(Date.now());
-    today.setHours(0, 0, 0, 0);
-    var days = Math.ceil((today - at) / 864e5);
-    var time = at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-    if (days <= 0) return 'today, ' + time;
-    if (days < 7) return at.toLocaleDateString('en-GB', { weekday: 'long' }) + ', ' + time;
-    return dayOf(iso);
-  }
-
-  function dayOf(iso) {
-    var at = new Date(iso);
-    var day = { day: 'numeric', month: 'long' };
-    if (at.getFullYear() !== new Date(Date.now()).getFullYear()) day.year = 'numeric';
-    return at.toLocaleDateString('en-GB', day);
-  }
 
   /* The person's TVs and, for an admin, everyone else's. A list with no TV is not shown. `told` runs as
      the person's own change. Returns the function that loads them afresh, with how many of their own
@@ -512,12 +487,12 @@
     }
 
     function stateOf(tv) {
-      var seen = tv.on ? 'On now' : tv.last_seen_at ? 'Last seen ' + seenWhen(tv.last_seen_at) : 'Not seen yet';
+      var seen = tv.on ? 'On now' : tv.last_seen_at ? 'Last seen ' + MM.dom.lately(tv.last_seen_at) : 'Not seen yet';
       var theirs = others && others.contains(tv.row);
       var withThem = othersOn(tv);
       if (theirs && withThem.length) return seen + '. Paired with ' + namesOf(withThem) + '.';
       if (withThem.length) return seen + '. Shared with ' + namesOf(withThem) + '.';
-      return seen + '. Paired' + (theirs ? ' by ' + tv.owner : '') + ' ' + dayOf(tv.paired_at) + '.';
+      return seen + '. Paired' + (theirs ? ' by ' + tv.owner : '') + ' ' + MM.dom.day(tv.paired_at) + '.';
     }
 
     function action(words, kind, tv, run) {
@@ -591,7 +566,7 @@
         }, function (err) {
           setBusy(save, '');
           if (err && err.status === 404) { drop(tv); UIFeedback.error(tv.name + ' is no longer paired.'); return; }
-          UIFeedback.error(MM.api.messageOf(err, 'Could not rename it. Try again.'));
+          UIFeedback.error(MM.api.messageOf(err, 'Couldn’t rename it. Try again.'));
         });
       });
       input.focus({ preventScroll: true });
@@ -647,7 +622,7 @@
         }).then(function () { return true; }, function (err) {
           if (err && err.status === 404) return true;
           setBusy(button, '');
-          UIFeedback.error(MM.api.messageOf(err, leaves(tv) ? 'Could not leave it. Try again.' : 'Could not unpair it. Try again.'));
+          UIFeedback.error(MM.api.messageOf(err, leaves(tv) ? 'Couldn’t leave it. Try again.' : 'Couldn’t unpair it. Try again.'));
           return false;
         }).then(function (ok) {
           if (!ok) return;
@@ -751,7 +726,7 @@
           take(Boolean(data.enabled));
         }, function () {}).then(function () {
           if (on === wanted) saved();
-          else UIFeedback.error(MM.api.messageOf(err, 'Could not save. Try again.'));
+          else UIFeedback.error(MM.api.messageOf(err, 'Couldn’t save. Try again.'));
         });
       }).then(function () { toggle.removeAttribute('aria-disabled'); });
     });
@@ -773,7 +748,7 @@
           if (ask && ask.load) ask.load();
         }, function (err) {
           drawAuto(was);
-          UIFeedback.error(MM.api.messageOf(err, 'Could not save. Try again.'));
+          UIFeedback.error(MM.api.messageOf(err, 'Couldn’t save. Try again.'));
         }).then(function () { auto.removeAttribute('aria-disabled'); });
       });
     }
@@ -790,7 +765,7 @@
           if (ask && ask.load) ask.load();
         }, function (err) {
           drawTonight(was);
-          UIFeedback.error(MM.api.messageOf(err, 'Could not save. Try again.'));
+          UIFeedback.error(MM.api.messageOf(err, 'Couldn’t save. Try again.'));
         }).then(function () { tonight.removeAttribute('aria-disabled'); });
       });
     }
@@ -810,7 +785,7 @@
           try { window.sessionStorage.removeItem('mm.watch.ask'); } catch (e) { /* storage blocked */ }
           done('Recent searches cleared.');
         }, function (err) {
-          UIFeedback.error(MM.api.messageOf(err, 'Could not clear them. Try again.'));
+          UIFeedback.error(MM.api.messageOf(err, 'Couldn’t clear them. Try again.'));
         }).then(function () { setBusy(clear, ''); });
       });
     });
@@ -831,9 +806,9 @@
       // Already logging out: asking again would only stand a second confirm over the page leaving.
       if (document.documentElement.classList.contains('is-leaving')) return;
       UIFeedback.confirm({
-        title: 'Log out?',
+        title: 'Sign out?',
         body: 'You will need your password to come back.',
-        confirmLabel: 'Log out',
+        confirmLabel: 'Sign out',
         confirmVariant: 'danger',
         leave: true,
       }).then(function (yes) { if (yes) window.MM.logOut(form, form.closest('.you__panel')); });

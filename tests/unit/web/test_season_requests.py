@@ -18,7 +18,7 @@ from mediaman.scanner.repository.scheduled_actions import (
     fetch_pending_unmonitors,
     was_requested_since,
 )
-from mediaman.services.arr import _sonarr_methods
+from mediaman.services.arr import _sonarr_methods, _transport
 from mediaman.services.arr.base import ArrClient
 from mediaman.services.arr.spec import SONARR_SPEC
 from mediaman.services.infra import SafeHTTPError
@@ -534,7 +534,7 @@ def test_a_season_whose_record_fails_is_told_apart_and_the_rest_is_left_for_anot
     assert resp.status_code == 200
     # The next record would wait as long for the same lock.
     assert _results(resp) == {3: "asked", 4: "unrecorded", 5: "failed"}
-    assert "Season 4 is asked for, but mediaman couldn't note it" in resp.json()["message"]
+    assert "Season 4 is asked for, but mediaman couldn’t note it" in resp.json()["message"]
     assert sonarr.searched == [(9, 3), (9, 4)]
 
     # Alone it is a failure, so that the same may be sent again at once.
@@ -712,7 +712,8 @@ def test_a_season_sonarr_gives_in_a_shape_that_cannot_be_read_fails_and_the_othe
 
 def test_a_slow_sonarr_ends_the_request_in_time(conn, fake_http, fake_response, monkeypatch):
     clock = count(0.0, 2.0)
-    monkeypatch.setattr(_sonarr_methods, "monotonic", lambda: next(clock))
+    for module in (_sonarr_methods, _transport):
+        monkeypatch.setattr(module, "monotonic", lambda: next(clock))
     create_user(conn, "boss", "password123", enforce_policy=False)
     series = {
         "id": 9,

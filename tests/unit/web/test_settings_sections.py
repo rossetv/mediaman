@@ -273,7 +273,7 @@ def test_a_refused_address_is_named_as_the_page_names_it(client, monkeypatch, ke
     body = client.put("/api/settings", json={key: "http://no.such.host.invalid/"}).json()
     assert body["error"] == "ssrf_blocked"
     assert body["message"].startswith(label + " ")
-    assert "can't be found" in body["message"]
+    assert "can’t be found" in body["message"]
     assert key not in body["message"]
 
 

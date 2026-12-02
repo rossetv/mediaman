@@ -589,7 +589,7 @@ def _partial_due(
             conn,
             dl_id,
             PARTIAL_STOPPED_ACTION,
-            f"Still can't find {episodes} of '{title}' after 2 weeks. Stopped searching;"
+            f"Still can’t find {episodes} of '{title}' after 2 weeks. Stopped searching;"
             " mediaman searches again when one of them arrives",
         )
     logger.info(

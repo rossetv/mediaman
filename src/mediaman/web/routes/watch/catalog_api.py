@@ -33,6 +33,7 @@ from mediaman.core.time import now_iso, now_utc
 from mediaman.core.title_path import title_path
 from mediaman.db import get_db
 from mediaman.services import watch_catalog as catalog
+from mediaman.services.arr import answer_within
 from mediaman.services.arr.state import ACTION_IN_LIBRARY, ACTION_PARTIAL
 from mediaman.services.downloads.notifications import has_unsent_notification
 from mediaman.services.infra import disk_cache
@@ -164,7 +165,8 @@ def _tmdb_client(request: Request, conn: sqlite3.Connection) -> TmdbClient | Non
 
 
 def _arr(request: Request, conn: sqlite3.Connection) -> catalog.ArrView:
-    return catalog.arr_view(conn, request.app.state.config.secret_key)
+    with answer_within():
+        return catalog.arr_view(conn, request.app.state.config.secret_key)
 
 
 @router.get("/api/watch/search/tmdb")

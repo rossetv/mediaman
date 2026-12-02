@@ -363,7 +363,7 @@ class TestDownloadRecommendationAsksTheArrFirst:
         resp = self._post(conn, "movie", 27205, radarr)
 
         assert resp.status_code == 502
-        assert resp.json()["error"] == "Failed to add to download queue"
+        assert resp.json()["error"] == "Couldn’t add it to downloads. Try again."
 
     def test_a_movie_radarr_holds_unmonitored_is_remonitored_like_search(self, conn):
         radarr = MagicMock()
@@ -402,7 +402,7 @@ class TestDownloadRecommendationAsksTheArrFirst:
         resp = self._post(conn, "movie", 27205, radarr)
 
         assert resp.status_code == 502
-        assert resp.json()["error"] == "Failed to add to download queue"
+        assert resp.json()["error"] == "Couldn’t add it to downloads. Try again."
         assert conn.execute("SELECT downloaded_at FROM suggestions").fetchone()[0] is None
         radarr.unmonitor_movie.assert_called_once_with(4, max_retries=1)
         assert conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 0

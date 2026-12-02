@@ -120,7 +120,7 @@ def _run_refresh(db_path: str, secret_key: str, run_id: int, stop_event: threadi
             no_recs = (
                 "OpenAI needs a working API key. Check the key, then try again."
                 if exc.refused
-                else "OpenAI didn't answer. Try again in a few minutes."
+                else "OpenAI didn’t answer. Try again in a few minutes."
             )
         if count > 0:
             result = {"ok": True, "count": count}

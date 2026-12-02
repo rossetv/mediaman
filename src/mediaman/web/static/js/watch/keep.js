@@ -717,7 +717,7 @@
       }
       settled(id, true);
     }).catch(function (err) {
-      tell(id, MM.api.messageOf(err, 'Could not keep ' + (name || 'this') + '. Try again.'), { variant: 'error' });
+      tell(id, MM.api.messageOf(err, 'Couldn’t keep ' + (name || 'this') + '. Try again.'), { variant: 'error' });
       settled(id, false);
     });
   }
@@ -745,7 +745,7 @@
       var moveFocus = trigger ? focusLost(trigger) : false;
       var again = applyKept(id, days, trigger);
       if (moveFocus && again.focus) moveTo(again.focus);
-      tell(id, MM.api.messageOf(err, 'Could not undo' + (name ? ' for ' + name : '') + '. It stays kept ' + span(days) + '.'), { variant: 'error' });
+      tell(id, MM.api.messageOf(err, 'Couldn’t undo' + (name ? ' for ' + name : '') + '. It stays kept ' + span(days) + '.'), { variant: 'error' });
       settled(id, false);
     });
   }

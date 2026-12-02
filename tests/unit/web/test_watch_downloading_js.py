@@ -40,7 +40,7 @@ def test_each_state_is_told_in_words(out) -> None:
         "Almost": "Importing",
         "Queued": "Queued",
         "Looking": "Looking for a copy",
-        "Stuck": "Nothing found yet · next attempt in ~4h",
+        "Stuck": "Looking for a copy · next attempt in ~4h",
         "Ready": "Ready to watch",
         "Part": "Some episodes ready",
     }

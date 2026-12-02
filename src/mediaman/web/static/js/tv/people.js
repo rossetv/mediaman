@@ -7,7 +7,7 @@
  * the page opened on (one picked up after a restart) while someone is chosen. TV.people.menu() is the
  * top bar's avatar menu. TV.people.gone(error) is api.js's word that the chosen person is no
  * longer one of this TV's: the picker again, or the one person left, picked.
- * For settings.js: TV.people.face(person, className), TV.people.me(done), TV.people.choose().
+ * For settings.js: TV.people.face(person, className), TV.people.me(done).
  *
  * "Leave the app" is kept across reloads (localStorage mm-tv-left); tv.js's remote-only screen
  * then carries a pill, and Up or a press on it brings the app back.
@@ -403,7 +403,6 @@
     // `done` is given what is known at once, where anything is, then the server's answer.
     me: function (done) { if (known) done(known); me(done); },
     viewer: viewer,
-    choose: choose,
   };
 
   if (stored(LEFT)) { away = true; leave(); }

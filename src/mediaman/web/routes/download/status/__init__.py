@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 
 from mediaman.crypto import generate_poll_token, validate_poll_token
 from mediaman.db import get_db
-from mediaman.services.arr import ArrError
+from mediaman.services.arr import ArrError, answer_within
 from mediaman.services.arr.build import (
     build_nzbget_from_db,
     build_radarr_from_db,
@@ -42,6 +42,7 @@ from mediaman.web.auth.middleware import get_optional_user
 from mediaman.web.auth.password_hash import get_user_role
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import respond_err
+from mediaman.web.routes._ids import TMDB_ID_MAX
 from mediaman.web.routes.download._cache_keys import _key_fingerprint
 from mediaman.web.routes.download._season import season_of_media_id
 from mediaman.web.routes.downloads_strip import library_of, library_title
@@ -294,10 +295,11 @@ def _cached_status(
 
 
 @router.get("/api/download/status")
+@answer_within()
 def download_status(
     request: Request,
     service: Literal["radarr", "sonarr"],
-    tmdb_id: int = Query(..., gt=0),
+    tmdb_id: int = Query(..., gt=0, le=TMDB_ID_MAX),
     poll_token: str | None = None,
     username: str | None = Depends(get_optional_user),
 ) -> JSONResponse:

@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse
 from mediaman.core.time import now_utc, parse_iso_strict_utc, parse_iso_utc
 from mediaman.db import get_db
 from mediaman.services import watch_catalog as catalog
+from mediaman.services.arr import answer_within
 from mediaman.services.arr._types import RadarrMovie, SonarrSeries
 from mediaman.services.arr.state import (
     ACTION_DOWNLOADING,
@@ -62,6 +63,7 @@ _ORDER = get_args(State)
 
 
 @router.get("/api/watch/asked")
+@answer_within()
 def api_watch_asked(request: Request, username: str = Depends(get_current_user)) -> JSONResponse:
     """``items`` are cards as of a discover row, each with its ``state`` (ready, arriving: there
     but not yet in Plex, downloading, queued or coming), ``started`` and ``arrived_at`` of a

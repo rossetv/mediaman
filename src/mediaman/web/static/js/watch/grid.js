@@ -80,8 +80,6 @@
     return line;
   }
 
-  function plural(n) { return n === 1 ? '1 title' : n + ' titles'; }
-
   function plainClick(e) {
     return !(e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey);
   }
@@ -203,9 +201,10 @@
         arrive(added);
         // A page given in parts is said whole with its first.
         var n = count === undefined ? added.length : count;
-        var more = added.length < cards().length ? ' more loaded.' : ' loaded.';
+        var what = added.length < cards().length ? 'more title' : 'title';
         if (count === 0) { if (done) say('That is everything.'); }
-        else if (n || done) say(n + more + (done ? ' That is everything.' : ''));
+        else if (n) say(core.plural(n, what) + ' loaded.' + (done ? ' That is everything.' : ''));
+        else if (done) say('That is everything.');
         if (opts.took) opts.took();
         if (Date.now() - wantedAt > JUMP_MS) wanted = null;
         // The loader settles after this; a jump goes on from there.
@@ -918,7 +917,7 @@
 
   function setTotal(n) {
     // Not known yet, its place is held.
-    dom.count.textContent = typeof n === 'number' && n > 0 ? plural(n) : n === null && now.opts.filter ? '\u00a0' : '';
+    dom.count.textContent = typeof n === 'number' && n > 0 ? core.plural(n, 'title') : n === null && now.opts.filter ? '\u00a0' : '';
   }
 
   function fillMenu() {
@@ -990,7 +989,7 @@
       mine.list.set(content, { move: true });
       stuck();
       if (sort.chosen) sort.chosen(id, of);
-      say(mine.opts.title + (filterNow() ? ', ' + filterNow().label + ', ' + plural(content.total) : '') +
+      say(mine.opts.title + (filterNow() ? ', ' + filterNow().label + ', ' + core.plural(content.total, 'title') : '') +
         ', ' + sort.label + ': ' + optionNow().label + '.');
     }, function () {
       if (now !== mine || mine.asked !== asked) return;
@@ -1488,7 +1487,7 @@
     dom.title.focus({ preventScroll: true });
     var o = now.opts;
     saidAt = Date.now();
-    say(o.title + (typeof o.total === 'number' ? ', ' + plural(o.total) : '') + ', as a grid. Press Escape to go back.');
+    say(o.title + (typeof o.total === 'number' ? ', ' + core.plural(o.total, 'title') : '') + ', as a grid. Press Escape to go back.');
   }
 
   /* The open grid is asked for in another order. A sort that jumps has none. */

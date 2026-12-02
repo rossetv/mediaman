@@ -2,14 +2,14 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from typing import TYPE_CHECKING, Any, TypedDict
+from typing import TYPE_CHECKING, Annotated, Any, TypedDict
 from typing import cast as _cast
 
 if TYPE_CHECKING:
     from mediaman.services.arr.base import ArrClient
 
 import requests as _requests
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from fastapi.responses import JSONResponse
 
 from mediaman.db import get_db
@@ -31,6 +31,7 @@ from mediaman.services.watch_catalog import tmdb_image_url
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import respond_err
+from mediaman.web.routes._ids import TMDB_ID_MAX
 
 from ._enrichment import (
     _QUERY_LIMITER,
@@ -209,7 +210,7 @@ def _build_seasons_block(
 @router.get("/api/search/detail/{media_type}/{tmdb_id}")
 def api_detail(
     media_type: str,
-    tmdb_id: int,
+    tmdb_id: Annotated[int, Path(ge=1, le=TMDB_ID_MAX)],
     request: Request,
     username: str = Depends(get_current_user),
 ) -> JSONResponse:

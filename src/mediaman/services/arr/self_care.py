@@ -135,27 +135,27 @@ def _health_line(svc: _Service, source: str, level: str, message: str) -> tuple[
     if source in _INDEXERS_DOWN:
         if level == "error" or "all indexers" in lower:
             return (
-                f"{svc.name} can't reach any indexer, so nothing new will download.",
+                f"{svc.name} can’t reach any indexer, so nothing new will download.",
                 HEALTH_AFTER,
             )
         return (
-            f"{svc.name} can't reach some of its indexers, so it may find fewer copies.",
+            f"{svc.name} can’t reach some of its indexers, so it may find fewer copies.",
             HEALTH_AFTER,
         )
     if source in _CLIENT_DOWN:
-        return f"{svc.name} can't reach the download client; downloads are on hold.", FAULT_AFTER
+        return f"{svc.name} can’t reach the download client; downloads are on hold.", FAULT_AFTER
     if source.startswith("Indexer"):
         return f"{svc.name} has an indexer setting to check: {_ended(message)}", HEALTH_AFTER
     if source.startswith("DownloadClient"):
         return f"{svc.name} has a download client setting to check: {_ended(message)}", HEALTH_AFTER
     if source == "RootFolderCheck":
         return (
-            f"{svc.name} can't find a library folder, so {svc.items} can't be imported.",
+            f"{svc.name} can’t find a library folder, so {svc.items} can’t be imported.",
             HEALTH_AFTER,
         )
     if source == "RemotePathMappingCheck":
         return (
-            f"{svc.name} can't find the download client's files, so {svc.items} can't be imported.",
+            f"{svc.name} can’t find the download client’s files, so {svc.items} can’t be imported.",
             HEALTH_AFTER,
         )
     return f"{svc.name} reports a problem: {_ended(message)}", HEALTH_AFTER
@@ -244,13 +244,13 @@ def _fault_words(reason: str, said: str) -> str:
     if "permission" in lower or "access to the path" in lower:
         return "no permission on " + (path.group(1) if path else "its folder")
     if "remote path mapping" in lower or "not a valid local path" in lower:
-        return "it can't see the download client's folder"
+        return "it can’t see the download client’s folder"
     if "root folder missing" in lower:
         return "its library folder is missing"
     if "not enough free space" in lower:
         return "the disk is full"
     if "path does not exist" in lower or "not accessible" in lower:
-        return "it can't reach " + (path.group(1) if path else "the download's folder")
+        return "it can’t reach " + (path.group(1) if path else "the download’s folder")
     return reason.rstrip(". ")
 
 
@@ -277,7 +277,7 @@ def _queue(svc: _Service) -> list[Finding]:
         key = f"{svc.id}:queue:setup:{download_id}"
         title = _title_of(rec)
         if mode == SETUP:
-            line = f"{svc.name} can't move {title} into your library: {_fault_words(reason, _said(rec))}."
+            line = f"{svc.name} can’t move {title} into your library: {_fault_words(reason, _said(rec))}."
             out.append(Finding(key, line, needs_you=True, after=FAULT_AFTER))
             continue
         row = svc.rows.get(key)
@@ -309,7 +309,7 @@ def _queue(svc: _Service) -> list[Finding]:
         told = f"mediaman asked {svc.name} to import {title} again." if tried else None
         out.append(Finding(key, told, tried=tried))
     if client_down:
-        line = f"{svc.name} can't reach the download client; downloads are on hold."
+        line = f"{svc.name} can’t reach the download client; downloads are on hold."
         out.append(Finding(f"{svc.id}:queue:client", line, needs_you=True, after=FAULT_AFTER))
     return out
 

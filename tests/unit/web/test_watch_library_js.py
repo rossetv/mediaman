@@ -84,7 +84,7 @@ def test_a_second_press_while_a_keep_runs_sends_nothing() -> None:
 
 def test_a_failed_keep_says_why_and_reads_nothing_again() -> None:
     out = _run("keepFails")
-    assert out["errors"] == ["Couldn't save keep. Too many keep operations"]
+    assert out["errors"] == ["Couldn’t save keep. Too many keep operations"]
     assert (out["reads"], out["toasts"]) == ([], 0)
 
 
@@ -112,7 +112,7 @@ def test_a_refused_delete_puts_the_card_and_its_menu_back() -> None:
     out = _run("deleteRefused")
     assert (out["busy"], out["label"], out["held"], out["focus"]) == (False, "Movie", None, True)
     assert out["keys"] == ["id:m1", "id:m2", "show:77", "id:m3"]
-    assert out["errors"] == ["Couldn't delete Copperline. This item is kept"]
+    assert out["errors"] == ["Couldn’t delete Copperline. This item is kept"]
 
 
 def test_cancelling_the_confirm_deletes_nothing() -> None:
@@ -546,7 +546,7 @@ def test_a_keep_says_it_is_kept_holds_its_menu_and_a_failure_puts_both_back() ->
     assert _run("keepBusyThenFails") == {
         "busy": {"busy": True, "label": "Keeping…", "held": "true"},
         "after": at_rest,
-        "errors": ["Couldn't save keep. Too many keep operations"],
+        "errors": ["Couldn’t save keep. Too many keep operations"],
         "focus": True,
     }
 

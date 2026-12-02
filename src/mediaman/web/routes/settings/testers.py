@@ -103,10 +103,10 @@ def _failure(code: str, message: str) -> JSONResponse:
 
 
 _REJECTED = "The service rejected the credentials."
-_TIMED_OUT = "The service didn't answer in time."
-_UNREACHABLE = "Couldn't reach the service."
-_BAD_REPLY = "The service sent a reply that wasn't recognised."
-_BAD_KEY_CHARS = "The key contains characters that aren't allowed."
+_TIMED_OUT = "The service didn’t answer in time."
+_UNREACHABLE = "Couldn’t reach the service."
+_BAD_REPLY = "The service sent a reply that wasn’t recognised."
+_BAD_KEY_CHARS = "The key contains characters that aren’t allowed."
 
 
 def _safe_http_error_to_response(exc: SafeHTTPError) -> JSONResponse:
@@ -117,7 +117,7 @@ def _safe_http_error_to_response(exc: SafeHTTPError) -> JSONResponse:
     if exc.status_code == 0:
         snippet = exc.body_snippet
         if "refused by SSRF" in snippet:
-            return _failure("ssrf_refused", "That address isn't allowed.")
+            return _failure("ssrf_refused", "That address isn’t allowed.")
         if "transport error" in snippet:
             if "timeout" in snippet.lower():
                 return _failure("timeout", _TIMED_OUT)

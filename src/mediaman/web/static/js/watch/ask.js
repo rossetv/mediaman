@@ -569,10 +569,7 @@
     return b;
   }
 
-  function dur(minutes) {
-    if (minutes < 60) return minutes + ' min';
-    return Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + minutes % 60 + ' min' : '');
-  }
+  var dur = window.MM.dom.minutes;
 
   function orb(icon) {
     var node = el('span', 'ask__orb');
@@ -681,9 +678,9 @@
     var ready = all.filter(isHeld).length;
     var get = all.filter(function (t) { return !isHeld(t) && can[t.kind] !== false; }).length;
     var parts = [];
-    if (ready) parts.push(ready === n && n > 1 ? 'all ready to watch' : ready + ' ready to watch');
-    if (get) parts.push(get + ' to download');
-    return n + (n === 1 ? ' title' : ' titles') + (parts.length ? ' · ' + parts.join(', ') : '');
+    if (ready) parts.push(ready === n && n > 1 ? 'all ready to watch' : ready.toLocaleString('en-GB') + ' ready to watch');
+    if (get) parts.push(get.toLocaleString('en-GB') + ' to download');
+    return core.plural(n, 'title') + (parts.length ? ' · ' + parts.join(', ') : '');
   }
 
   /* Marks *node* as the AI's pick, once, with why in its preview and its page. */
@@ -705,7 +702,7 @@
     var search = window.MMWatch.search;
     var node = isHeld(t) ? search.heldCard(Object.assign({}, t, { ref: refOf(t) }), true) : search.tmdbCard(t);
     if (t.in_library && t.kind === 'show' && t.season_count) {
-      core.caption(node.querySelector('.watch-card__sub'), 'TV · ' + t.season_count + (t.season_count === 1 ? ' season' : ' seasons'));
+      core.caption(node.querySelector('.watch-card__sub'), 'TV · ' + core.plural(t.season_count, 'season'));
     }
     markPick(node, t);
     addWhy(node, t);
@@ -1180,7 +1177,6 @@
     canAsk: canAsk,
     autoOk: autoOk,
     shaped: shaped,
-    failing: failing,
     record: record,
     forget: forget,
     kept: kept,
@@ -1192,7 +1188,6 @@
     stop: stop,
     asking: asking,
     view: view,
-    dur: dur,
     similarOf: similarOf,
     lookSimilar: lookSimilar
   };

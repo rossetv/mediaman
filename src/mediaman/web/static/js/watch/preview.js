@@ -629,10 +629,7 @@
     return s;
   }
 
-  function dur(minutes) {
-    if (minutes < 60) return minutes + ' min';
-    return Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + (minutes % 60) + ' min' : '');
-  }
+  var dur = window.MM.dom.minutes;
 
   function addPart(line, cls, text, strong) {
     if (!text && !strong) return;
@@ -984,7 +981,7 @@
   /* The badge on the card is newer than the reply when this page queued the title. */
   function stateOf(p) {
     var dl = p.data.download;
-    if (dl.state === 'needs_attention') return ATTENTION;
+    if (dl.state === 'needs_attention') return window.MM.downloading.label.needs_attention;
     if (window.MM.downloading.importing(dl.state, dl.pct)) return 'Importing';
     if (dl.state === 'downloading') return 'Downloading' + (typeof dl.pct === 'number' ? ' ' + dl.pct + '%' : '');
     // Of a show partly there, whose card says Ready to watch too, the rest may be there to download.
@@ -993,10 +990,8 @@
     return '';
   }
 
-  var ATTENTION = 'Needs attention';
-
   function pill(text) {
-    var b = button('watch-btn--grey pv__state', text, text === ATTENTION ? 'i-triangle-exclamation' : text === 'Ready to watch' || text === 'Already added' ? 'i-circle-check' : 'i-clock');
+    var b = button('watch-btn--grey pv__state', text, text === window.MM.downloading.label.needs_attention ? 'i-triangle-exclamation' : text === 'Ready to watch' || text === 'Already added' ? 'i-circle-check' : 'i-clock');
     b.setAttribute('aria-disabled', 'true');
     return b;
   }

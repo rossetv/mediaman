@@ -555,7 +555,7 @@ class TestKeepPageRoute:
 
         html = _shown(client.get(f"/keep/{token}").text)
 
-        assert "This is being deleted now, so it cannot be kept." in html
+        assert "This is being deleted now, so it can’t be kept." in html
         assert "Already kept" not in html
         assert "Leaving" not in html
         assert 'name="duration"' not in html

@@ -225,7 +225,7 @@
   function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
 
   TV.detail = {
-    node: node, button: button, Page: Page, strip: strip, ready: ready, card: card, titleCard: titleCard,
+    node: node, Page: Page, strip: strip, ready: ready, titleCard: titleCard,
     show: show, usable: usable, unplaced: unplaced, trouble: trouble, failed: failed,
     plural: plural,
   };
@@ -315,7 +315,7 @@
     head.appendChild(node('div', 'tvt-kick', s.args.kind ? kickOf(s.args.kind) : '\u00a0'));
     if (s.args.title) nameOf(head, s.args.title);
     var why = got && got.error === 'tmdb_not_configured' ? 'This title cannot be looked up: the film database is not set up.'
-      : trouble(status, { gone: 'This title is not here any more.', other: 'This title could not be opened.',
+      : trouble(status, { gone: 'This title is not here any more.', other: 'This title couldn’t be opened.',
         down: got && got.error === 'tmdb_request_failed' ? '' : 'mediaman or Plex is not answering. Try again soon.' });
     failed(head, why, function () { open(s); });
   }
@@ -454,9 +454,9 @@
   }
 
   var STATES = {
-    downloading: 'Downloading', queued: 'Queued', searching: 'Looking for a copy', stuck: 'Needs attention',
+    downloading: 'Downloading', queued: 'Queued', searching: 'Looking for a copy', stuck: 'Looking for a copy',
     needs_attention: 'Needs attention', in_library: 'Arriving soon', partial: 'Partly downloaded',
-    finding_copy: 'Looking for a copy', asked: 'Asked for', importing: 'Importing', wanted: 'Wanted',
+    finding_copy: 'Finding another copy', asked: 'Asked for', importing: 'Importing', wanted: 'Wanted',
   };
   var COMING = { downloading: 1, queued: 1, needs_attention: 1, finding_copy: 1, asked: 1, searching: 1, importing: 1, wanted: 1 };
   function stateOf(dl) {
@@ -490,7 +490,7 @@
 
   function noteOf(s) {
     var d = s.data, going = leavingShown(s);
-    if (!s.go && d.in_library && d.plex_error) return 'Plex is not answering, so this cannot play now.';
+    if (!s.go && d.in_library && d.plex_error) return 'Plex is not answering, so this can’t play now.';
     var kept = s.kept ? (s.kept.season !== undefined && s.kept.season !== null ? 'Season ' + s.kept.season + ' kept' : 'Kept') + ' for ' + s.kept.days + ' days' : '';
     if (!going || going.days === undefined || going.days === null) return kept;
     var when = going.days <= 0 ? 'today' : going.days === 1 ? 'tomorrow' : 'in ' + going.days + ' days';
@@ -531,7 +531,7 @@
         TV.stopFirst(got, function () { play(s, key, from, true); });
         return;
       }
-      TV.toast(PLAY_TROUBLE[got.error] || (status === 0 ? OFFLINE : status >= 500 ? 'Plex is not answering. Try again in a moment.' : 'This could not start. Try again.'));
+      TV.toast(PLAY_TROUBLE[got.error] || (status === 0 ? OFFLINE : status >= 500 ? 'Plex is not answering. Try again in a moment.' : 'Couldn’t start it. Try again.'));
     });
   }
 
@@ -630,7 +630,7 @@
       var back = track.contains(TV.focus.current());
       track.textContent = '';
       // As tall as the episodes would be, so that nothing under it moves.
-      var retry = retryIn(track.appendChild(node('div', 'tvt-wait')), status === 0 ? OFFLINE : 'This season could not be loaded.',
+      var retry = retryIn(track.appendChild(node('div', 'tvt-wait')), status === 0 ? OFFLINE : 'Couldn’t load this season.',
         function () { askSeason(s, season); });
       TV.focus.row(retry.parentNode, { onFocus: function (item, at, how) { if (how !== 'pointer') s.page.reach(s.eps.section); } });
       if (back) TV.focus.to(retry);
@@ -874,7 +874,7 @@
           return;
         }
         TV.toast(status === 409 ? 'It was kept already.' : status === 404 ? 'It is not leaving any more.'
-          : status === 429 ? 'Too many tries. Wait a moment.' : status === 0 ? OFFLINE : 'It could not be kept. Try again.');
+          : status === 429 ? 'Too many tries. Wait a moment.' : status === 0 ? OFFLINE : 'Couldn’t keep it. Try again.');
       });
     };
   }
@@ -895,7 +895,7 @@
         s.undo = null;
         TV.toast('It can no longer be undone.');
       } else {
-        TV.toast(status === 0 ? OFFLINE : 'It could not be undone. Try again.');
+        TV.toast(status === 0 ? OFFLINE : 'Couldn’t undo it. Try again.');
       }
       if (!s.gone) actions(s);
     });

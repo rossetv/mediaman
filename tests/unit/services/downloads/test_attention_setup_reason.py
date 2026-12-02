@@ -42,7 +42,7 @@ def test_a_long_setup_fault_keeps_the_words_that_name_it():
         ("Access to the path '/tv/Alone' is denied", "access to the download folder"),
         ("Root folder missing: /tv", "root folder"),
         ("Not enough free space", "disk space"),
-        ("Can't reach the download client", "Download Clients"),
+        ("Can’t reach the download client", "Download Clients"),
     ],
 )
 def test_a_fault_of_the_services_own_setup_says_what_to_put_right_there(reason, fix):
@@ -52,7 +52,7 @@ def test_a_fault_of_the_services_own_setup_says_what_to_put_right_there(reason, 
 def test_a_download_whose_client_is_unreachable_says_so_where_the_service_says_nothing():
     assert (
         attention_reason({"status": "downloadClientUnavailable"})
-        == "Can't reach the download client"
+        == "Can’t reach the download client"
     )
 
 

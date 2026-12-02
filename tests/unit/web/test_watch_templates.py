@@ -343,22 +343,22 @@ def test_with_scripts_on_the_backdrop_waits_to_be_known_for_a_wide_picture() -> 
 def test_not_set_up_links_to_settings_for_admins_only() -> None:
     admin = _watch(watch_error="not_set_up", is_admin=True)
     viewer = _watch(watch_error="not_set_up", is_admin=False)
-    assert "Plex isn't set up yet." in admin and 'href="/settings"' in admin
-    assert "Plex isn't set up yet." in viewer and "/settings" not in viewer
+    assert "Plex isn’t set up yet." in admin and 'href="/settings"' in admin
+    assert "Plex isn’t set up yet." in viewer and "/settings" not in viewer
 
 
 def test_unreachable_offers_try_again_and_no_browse_content() -> None:
     html = _watch(watch_error="unreachable", rows=[{"title": "Movies", "items": [_card()]}])
-    assert "Can't reach Plex right now." in html
+    assert "Can’t reach Plex right now." in html
     assert "data-watch-retry" in html and "Try again" in html
     assert "watch-card" not in html
 
 
 def test_plex_notice_sits_above_the_rows_and_keeps_them() -> None:
     html = _watch(plex_unreachable=True, rows=[{"title": "Movies", "items": [_card()]}])
-    assert html.index("Can't reach Plex right now.") < html.index("Movies")
+    assert html.index("Can’t reach Plex right now.") < html.index("Movies")
     assert "data-watch-retry" in html and "watch-card" in html and "watch-search" in html
-    assert "Can't reach Plex" not in _watch(rows=[{"title": "Movies", "items": [_card()]}])
+    assert "Can’t reach Plex" not in _watch(rows=[{"title": "Movies", "items": [_card()]}])
 
 
 def test_titles_from_plex_are_escaped() -> None:

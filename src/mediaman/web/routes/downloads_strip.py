@@ -15,6 +15,7 @@ from mediaman.core.time import now_utc, parse_iso_utc
 from mediaman.core.title_path import title_path
 from mediaman.db import get_db
 from mediaman.services import watch_catalog as catalog
+from mediaman.services.arr import answer_within
 from mediaman.services.arr.fetcher._base import is_film_id
 from mediaman.services.arr.finding_copy import fixing_words
 from mediaman.services.arr.import_retry import stopped_words
@@ -28,6 +29,7 @@ from mediaman.web.auth.password_hash import get_user_role
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.seen_titles import person_marks
 from mediaman.web.responses import respond_err, respond_ok
+from mediaman.web.routes._ids import TMDB_ID_MAX
 from mediaman.web.routes.poster.fetch import POSTER_WIDTHS, snap_width
 from mediaman.web.routes.poster.title_art import title_art
 from mediaman.web.routes.watch.card_marks import card_marks, marked, scored
@@ -36,13 +38,10 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# A title's ref has at most this many digits.
-_MAX_TMDB_ID = 9_999_999_999
-
 
 def is_tmdb_id(tmdb_id: int | None) -> bool:
     """Whether *tmdb_id* can be a TMDB id a title's ref is made of."""
-    return tmdb_id is not None and 0 < tmdb_id <= _MAX_TMDB_ID
+    return tmdb_id is not None and 0 < tmdb_id <= TMDB_ID_MAX
 
 
 @router.get("/api/downloads/strip")
@@ -177,7 +176,8 @@ def _with_titles(
     if not items:
         return []
     index = library_of(conn, secret_key)
-    arr = catalog.arr_view(conn, secret_key)
+    with answer_within():
+        arr = catalog.arr_view(conn, secret_key)
     titled = [
         _with_title(item, index, arr, shown=n < strip.MAX_ITEMS) for n, item in enumerate(items)
     ]

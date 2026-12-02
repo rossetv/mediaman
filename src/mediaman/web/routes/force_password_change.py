@@ -116,7 +116,7 @@ def _validate_force_change_inputs(
         return _Refusal("Please fill in every field.", empty)
 
     if new_password != confirm_password:
-        return _Refusal("The two new passwords don't match.", "confirm_password")
+        return _Refusal("The two new passwords don’t match.", "confirm_password")
 
     # Only what was typed is compared: what is typed as the old one is checked before any change.
     if is_same_password(new_password, old_password):

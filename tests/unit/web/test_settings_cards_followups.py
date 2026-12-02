@@ -65,9 +65,9 @@ def test_sync_now_keeps_one_width_through_its_labels() -> None:
 
 def test_a_reveal_button_never_says_a_service_twice() -> None:
     names = [el["aria-label"] for el in _elements() if "inp-reveal" in _classes(el)]
-    assert "Show Mailgun API Key" in names
-    assert "Show Plex Token" in names
-    assert "Show Sonarr API Key" in names
+    assert "Show Mailgun API key" in names
+    assert "Show Plex token" in names
+    assert "Show Sonarr API key" in names
     assert "Show TMDB API Read Token" in names
     for name in names:
         words = name.lower().split()

@@ -772,7 +772,7 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 /* A light step over the glass, no more: a red word on it still holds over a white page. */
-.watch-keep-menu__item:focus-visible { background: var(--s2); color: var(--t1); outline: none; }
+.watch-keep-menu__item:focus-visible { background: var(--s2); color: var(--t1); outline-offset: -2px; }
 @media (hover: hover) { .watch-keep-menu__item:hover { background: var(--s2); color: var(--t1); outline: none; } }
 
 /* Search results replace the rows. */

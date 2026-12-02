@@ -400,7 +400,7 @@ def test_a_401_before_anything_has_come_takes_the_skeleton_down_and_says_signed_
 
 def test_the_asking_goes_on_after_a_fetch_that_fails_before_the_first_answer_and_after():
     out = _run("askingGoesOn")
-    assert out["before"] == {"asked": 2, "say": "Activity could not be loaded"}
+    assert out["before"] == {"asked": 2, "say": "Couldn’t load activity"}
     assert out["drawn"] is True
     assert out["after"] == 3  # the answer that mends it, then two more that fail
     assert out["foot"] == "Can’t reach mediaman · trying again"
