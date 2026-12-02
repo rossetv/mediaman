@@ -108,7 +108,7 @@ def test_an_ask_says_the_service_is_not_answering_when_it_hangs(client, kind):
     assert "answering" in resp.json()["message"]
 
 
-_STEP_S = 0.4
+_STEP_S = 0.8
 _ASK_S = 1.0
 
 
@@ -158,9 +158,10 @@ def test_an_ask_of_a_sonarr_slow_at_each_step_ends_within_its_one_time(
     client, slow_sonarr, monkeypatch
 ):
     monkeypatch.setattr("mediaman.web.routes.search.download.ASK_SECONDS", _ASK_S)
+    monkeypatch.setattr(_transport, "PAGE_SECONDS", _ASK_S)
     body = {"media_type": "tv", "tmdb_id": 550, "title": "BB"}
     _resp, took = _timed(client, "POST", "/api/search/download", body)
-    # Each step with a time of its own took 2.2 s here.
+    # The duplicate check runs out the ask's time. Each step with a time of its own took 3.4 s.
     assert took < _ASK_S + 0.6
 
 
