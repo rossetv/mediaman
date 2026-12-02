@@ -255,10 +255,19 @@
 .nav-swell__cap--top { width: var(--bw); height: max(0px, var(--iy) - var(--by)); transform: translate(var(--bx), var(--by)); }
 .nav-swell__cap--bottom { width: var(--bw); height: max(0px, var(--by) + var(--bh) - var(--iy) - var(--ih)); transform: translate(var(--bx), calc(var(--iy) + var(--ih))); }
 .nav-swell__cap--bottom > span { transform: translateY(calc(var(--by) - var(--iy) - var(--ih))); }
-.nav-swell__cap--left { width: max(0px, var(--ix) - var(--bx)); height: var(--ih); transform: translate(var(--bx), var(--iy)); }
-.nav-swell__cap--left > span { transform: translateY(calc(var(--by) - var(--iy))); }
-.nav-swell__cap--right { width: max(0px, var(--bx) + var(--bw) - var(--ix) - var(--iw)); height: var(--ih); transform: translate(calc(var(--ix) + var(--iw)), var(--iy)); }
-.nav-swell__cap--right > span { transform: translate(calc(var(--bx) - var(--ix) - var(--iw)), calc(var(--by) - var(--iy))); }
+/* The side pieces reach into the island's box by its radius, for the corners its rounded ends leave
+   there, and leave out the end itself (--ex, the middle of its round, in the swell). */
+.nav-swell__cap--left,
+.nav-swell__cap--right { height: var(--ih); --r: calc(var(--ih) / 2); }
+.nav-swell__cap--left > span,
+.nav-swell__cap--right > span {
+  -webkit-mask: radial-gradient(circle at var(--ex) calc(var(--iy) + var(--r) - var(--by)), transparent calc(var(--r) - 0.5px), #000 calc(var(--r) + 0.5px));
+  mask: radial-gradient(circle at var(--ex) calc(var(--iy) + var(--r) - var(--by)), transparent calc(var(--r) - 0.5px), #000 calc(var(--r) + 0.5px));
+}
+.nav-swell__cap--left { width: max(0px, var(--ix) + var(--r) - var(--bx)); transform: translate(var(--bx), var(--iy)); }
+.nav-swell__cap--left > span { --ex: calc(var(--ix) + var(--r) - var(--bx)); transform: translateY(calc(var(--by) - var(--iy))); }
+.nav-swell__cap--right { width: max(0px, var(--bx) + var(--bw) - var(--ix) - var(--iw) + var(--r)); transform: translate(calc(var(--ix) + var(--iw) - var(--r)), var(--iy)); }
+.nav-swell__cap--right > span { --ex: calc(var(--ix) + var(--iw) - var(--r) - var(--bx)); transform: translate(calc(var(--bx) - var(--ix) - var(--iw) + var(--r)), calc(var(--by) - var(--iy))); }
 
 /* Initials on one of six colours, each with at least 4.5:1 under the white letters. */
 .avatar {
