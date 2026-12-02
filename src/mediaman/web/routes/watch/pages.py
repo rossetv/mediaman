@@ -344,10 +344,12 @@ def card(
     mark: tuple[str, str] | None = None,
     dismiss_ref: str | None = None,
     title_fields: Mapping[str, object] | None = None,
+    ref: str | None = None,
 ) -> dict[str, Any]:
     """One card; *mark* is the (kind, key) its Watched toggle marks, *season_leaving* the
-    seasons of a show that are leaving, which the card says and offers no Keep of, and
-    *title_fields* is ``_title_fields`` of the film or show."""
+    seasons of a show that are leaving, which the card says and offers no Keep of,
+    *title_fields* is ``_title_fields`` of the film or show, and *ref* the title a card that
+    opens one (not one that plays) opens."""
     if season_leaving:
         leaving = {"days": season_leaving[0]["days"], "keep_id": None}
     mark_kind, mark_key = mark or (None, None)
@@ -357,6 +359,7 @@ def card(
         "subtitle": subtitle,
         "poster_url": poster,
         "href": href,
+        "ref": ref,
         "progress_pct": progress_pct,
         "minutes_left": minutes_left,
         "watched": watched,
@@ -401,12 +404,13 @@ def movie_card(
         movie.title,
         movie_subtitle(movie),
         poster_url(movie.key),
-        f"/watch/movie/{movie.key}",
+        title_path(f"movie-{movie.key}", movie.title, year=movie.year),
         watched=watched,
         leaving=leaving,
         progress_pct=progress_pct,
         mark=("movie", movie.key),
         title_fields=title_fields,
+        ref=f"movie-{movie.key}",
     )
 
 
@@ -431,11 +435,12 @@ def show_card(
         show.title,
         show_subtitle(show, seen),
         poster_url(show.key),
-        f"/watch/show/{show.key}",
+        title_path(f"show-{show.key}", show.title),
         watched=seen is not None and seen.watched,
         season_leaving=season_leaving,
         mark=("show", show.key),
         title_fields=title_fields,
+        ref=f"show-{show.key}",
     )
 
 
@@ -930,16 +935,18 @@ def _leaving_card(
     leaving = leaving_info(pending, now)
     if pending.season_number is None:
         key = pending.media_item_id
+        film = films.get(key)
         return card(
             "movie",
             pending.title,
-            movie_subtitle(films[key]) if key in films else "Movie",
+            movie_subtitle(film) if film else "Movie",
             poster_url(key),
-            f"/watch/movie/{key}",
+            title_path(f"movie-{key}", pending.title, year=film.year if film else None),
             watched=key in seen_films,
             leaving=leaving,
             mark=("movie", key),
-            title_fields=_title_fields(marks, films.get(key)),
+            title_fields=_title_fields(marks, film),
+            ref=f"movie-{key}",
         )
     show_key = pending.show_key or pending.media_item_id
     show = seen_shows.get(show_key)
@@ -949,11 +956,12 @@ def _leaving_card(
         pending.title,
         f"Season {pending.season_number}",
         poster_url(show_key),
-        f"/watch/show/{show_key}?season={pending.season_number}",
+        title_path(f"show-{show_key}", pending.title, season=pending.season_number),
         watched=season is not None and season.watched,
         leaving=leaving,
         mark=("season", pending.media_item_id),
         title_fields=_title_fields(marks, shows.get(show_key)),
+        ref=f"show-{show_key}",
     )
 
 

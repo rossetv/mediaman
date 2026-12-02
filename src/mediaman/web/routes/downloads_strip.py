@@ -294,7 +294,8 @@ def _with_title(
     return replace(
         item,
         ref=ref,
-        href=catalog.library_href(held) or title_path(ref, item.title, year=year),
+        href=catalog.library_href(held, item.title, year=year)
+        or title_path(ref, item.title, year=year),
         poster_url=sized_poster(poster, STRIP_DRAWN_WIDTH),
         art_url=art,
         year=year,

@@ -935,8 +935,23 @@ class TestShapes:
         )
 
         assert card["in_library"] is True
-        assert card["href"] == "/watch/show/500"
+        assert card["href"] == "/show/glass-coast-500"
         assert card["download_pct"] is None
+
+    def test_a_card_outside_the_library_links_to_its_tmdb_path(self):
+        card = catalog.discover_card(
+            ref="tmdb-movie-77",
+            kind="movie",
+            title="Glass Coast",
+            year=2020,
+            poster_url=None,
+            rating=None,
+            library_ref=None,
+            download_state=None,
+            download_pct=None,
+        )
+
+        assert card["href"] == "/movie/glass-coast-2020-tmdb77"
 
     def test_an_item_without_a_poster_takes_the_one_the_title_s_page_holds(self, cache):
         cache.store[_discover._details_key("tv", 5)] = catalog.tmdb_fields(

@@ -296,7 +296,10 @@ class TestWatchRows:
 
         assert _titles(rows["Anime"]) == ["Spirit Lanes"]
         assert _titles(rows["TV"]) == ["The Long Coast"]
-        assert rows["TV"][0]["href"] == "/watch/show/500"
+        assert (rows["TV"][0]["href"], rows["TV"][0]["ref"]) == (
+            "/show/the-long-coast-500",
+            "show-500",
+        )
         assert rows["TV"][0]["poster_url"] == "/api/poster/500"
 
     def test_scheduled_season_leaves_with_its_show_poster_and_season_keep_id(self, get, conn):
@@ -308,6 +311,8 @@ class TestWatchRows:
         season, movie = leaving
         assert season["title"] == "The Long Coast"
         assert season["subtitle"] == "Season 2"
+        assert (season["href"], season["ref"]) == ("/show/the-long-coast-500/season-2", "show-500")
+        assert (movie["href"], movie["ref"]) == ("/movie/brightwater-2024-100", "movie-100")
         assert season["keep_id"] == "502"
         assert season["poster_url"] == "/api/poster/500"
         assert season["leaving_days"] == 2
@@ -368,6 +373,7 @@ class TestWatchRows:
                 "subtitle": "S2 · E1",
                 "poster_url": "/api/poster/500",
                 "href": "/watch/play/521?from=%2F",
+                "ref": None,
                 "progress_pct": None,
                 "minutes_left": None,
                 "watched": False,
