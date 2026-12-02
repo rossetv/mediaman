@@ -422,3 +422,10 @@ def test_the_seek_row_faded_under_an_open_menu_takes_no_taps(media: str, opened:
     faded = style(f"{opened} .player-seek-row", "_player.css", media)
     assert faded.get("opacity") == "0"
     assert faded.get("pointer-events") == "none"
+
+
+def test_a_swelled_pills_glass_goes_with_the_controls_as_they_hide() -> None:
+    # While a pill swells its glass is drawn by the swell (core/swell.js), not the pill: left
+    # standing, a pill the pointer rests on would stay over the picture once the controls hide.
+    assert style(".player.is-idle .player-chrome .swell > *", "_player.css")["opacity"] == "0"
+    assert "opacity" in style(".player-chrome .swell > *", "_player.css")["transition"]

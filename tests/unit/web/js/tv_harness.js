@@ -5569,10 +5569,13 @@ Object.assign(APP, {
     return { held, after: look() };
   },
   // At a row's start, and past the last row, the focused item nudges that way and back, over its own
-  // look; with no transition (reduced motion) it stays still.
+  // look; with no transition of its transform (reduced motion, `calm`: none at all, or `colour`: a
+  // fade of its colour alone) it stays still.
   async nudge(calm) {
     const t = await opened();
-    t.win.getComputedStyle = () => ({ transform: 'matrix(1.06, 0, 0, 1.06, 0, 0)', transitionDuration: calm ? '0s' : '0.2s, 0.2s' });
+    const moves = calm === 'colour' ? { transitionProperty: 'color', transitionDuration: '0.15s' }
+      : { transitionProperty: 'transform, color', transitionDuration: calm ? '0s' : '0.2s, 0.2s' };
+    t.win.getComputedStyle = () => Object.assign({ transform: 'matrix(1.06, 0, 0, 1.06, 0, 0)' }, moves);
     const look = (id) => t.appDoc.getElementById(id).style.transform;
     t.key(LEFT);
     await t.step(20);

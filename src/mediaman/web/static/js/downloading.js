@@ -50,7 +50,7 @@
 
   function busy() {
     var sum = state.summary;
-    return sum.active > 0 || sum.ready > 0 || Date.now() < eagerUntil ||
+    return sum.active > 0 || Date.now() < eagerUntil ||
       state.items.some(function (item) { return item.state === 'queued'; });
   }
 

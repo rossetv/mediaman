@@ -462,6 +462,7 @@
   var before = null; // key -> whether it was ready to play, as the last answer had it
   var moment = null; // the one just ready, while the chip says so
   var momentTimer = null;
+  var momentOver = false; // its time ran out while the panel was open
   var popHeld = false;
   var popOpener = null;
 
@@ -518,6 +519,7 @@
     }
     var back = popOpener && popOpener !== chip && popOpener.isConnected ? popOpener : chipSlot.classList.contains('is-on') ? chip : null;
     if (returnFocus && back) back.focus({ preventScroll: true });
+    if (momentOver) endMoment();
   }
 
   function go(href) { window.location.assign(safeHref(href)); }
@@ -622,7 +624,7 @@
         parts.push(form.replace('{}', who));
       });
       words = parts.join('; ');
-      if (looking.length) words += '; still searching for ' + looking.length;
+      if (looking.length) words += '; still searching for ' + (looking.length === 1 ? looking[0].title : looking.length + some);
     } else if (kind === 'look') words = 'Searching for ' + (looking.length === 1 ? looking[0].title : looking.length + some) + ', no copy found yet';
     else if (admin) words = 'Nothing downloading';
     ['ready', 'dl', 'look'].forEach(function (k) { chip.classList.toggle('is-' + k, kind === k); });
@@ -646,6 +648,9 @@
     var had = !on && focus && (chip.contains(focus) || (pop && pop.contains(focus) && popOpener === chip));
     if (!on && popOpener === chip) closePop(false);
     if (had) button.focus({ preventScroll: true });
+    // Opening here, not drawn open by the server: start from a set width, so the open eases from 0 and
+    // the rule that sizes a server-opened slot to its chip stays out of it.
+    if (on && !chipSlot.classList.contains('is-on')) chipSlot.style.width = '0px';
     chipSlot.classList.toggle('is-on', on);
     chip.tabIndex = on ? 0 : -1;
     if (on) {
@@ -661,8 +666,11 @@
     }
   }
 
+  // An open panel keeps its chip: a viewer's goes with the last of their downloads, and the panel with it.
   function endMoment() {
     window.clearTimeout(momentTimer);
+    if (popOpen()) { momentOver = true; return; }
+    momentOver = false;
     moment = null;
     if (shown) drawDownloads(shown);
   }
@@ -720,6 +728,7 @@
     var item = done[0];
     if (!item) return;
     window.clearTimeout(momentTimer);
+    momentOver = false;
     moment = { title: item.title, href: item.href };
     momentTimer = window.setTimeout(endMoment, READY_MS);
     var feedback = window.UIFeedback;

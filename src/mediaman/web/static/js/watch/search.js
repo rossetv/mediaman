@@ -664,6 +664,7 @@
     var top = null; // the title all that is typed names, over the AI's answer
     var recorded = ''; // the search kept last
     var ownWords = ''; // what was typed or pressed last on this page: other words came with the address
+    var shutByKey = false; // a phone's field shut by Escape, the focus left in it so that Tab goes on from there
 
     function canExplore() { return data.tmdb_configured === true; }
 
@@ -672,15 +673,28 @@
     function focused() { return document.activeElement === input; }
 
     function sync() {
-      var on = focused();
+      var on = focused() && !shutByKey;
+      var was = box.classList.contains('is-focus');
       box.classList.toggle('is-focus', on);
       box.classList.toggle('has-value', !!input.value);
       box.classList.toggle('has-token', tokened);
       syncPill();
       box.classList.toggle('is-open', on || !!input.value || tokened);
+      // A phone's field that shuts goes back into its button as it came out of it (the CSS's watch-search-shrink).
+      if (on) shut(false);
+      else if (was && !box.classList.contains('is-open') && phone.matches && !core.reduceMotion()) shut(true);
       // Another script may have hidden it; whether it shows is the bar's to say.
       clear.hidden = false;
     }
+
+    var shutTimer = null;
+    function shut(on) {
+      clearTimeout(shutTimer);
+      box.classList.toggle('is-shutting', on);
+      // Past its end, in case it never plays.
+      if (on) shutTimer = setTimeout(function () { shut(false); }, core.tokenMs('--dur', 200) + 100);
+    }
+    box.addEventListener('animationend', function (e) { if (e.target === box && e.animationName === 'watch-search-shrink') shut(false); });
 
     /* ── Where it stands in the bar ── */
 
@@ -724,8 +738,9 @@
       if (!unseen) {
         var old = box.querySelector('.watch-search__ph.is-old');
         if (old) old.remove();
-        if (moves(hintText) && !input.value) {
-          var seen = getComputedStyle(hintText).opacity;
+        // Words not in view, as a phone's field grows (the CSS holds them back), change unseen.
+        var seen = getComputedStyle(hintText).opacity;
+        if (moves(hintText) && !input.value && Number(seen) > 0) {
           if (hintIn) hintIn.cancel();
           old = hintText.cloneNode(true);
           old.removeAttribute('id');
@@ -1118,13 +1133,34 @@
         if (!mine()) drawNewcomer(again);
         if (knows && knows.tonight) drawTonight(knows);
       }
-      drawPart('Browse by category', 'watch-tiles', waiting ? times(FIRST.length, tileOutline) : first.map(genreTile),
-        ownOrder() && !waiting ? el('small', '', 'Most watched first') : null);
+      if (!waiting && !explore.known()) sheet.appendChild(categoriesFailed());
+      else {
+        drawPart('Browse by category', 'watch-tiles', waiting ? times(FIRST.length, tileOutline) : first.map(genreTile),
+          ownOrder() && !waiting ? el('small', '', 'Most watched first') : null);
+      }
       drawLibrary(again);
       drawPart('People in your library', 'watch-people', held ? times(PEOPLE, personOutline) : folk.map(personTile));
       if (!offers && !data.taste) drawTries(false, knows, again, held || folk.length ? 190 : 130);
       drawPart('More categories', 'watch-tiles', more.map(genreTile));
       if (at) pick(byId(at));
+    }
+
+    /* In the categories' place: a line that says they could not be had, and an option to ask again.
+       The sheet drawn again keeps the same line, no longer an alert, so it is said once; a retry
+       that fails says so anew. */
+    var categoriesLine = null;
+    function categoriesFailed() {
+      if (categoriesLine) {
+        categoriesLine.removeAttribute('role');
+        return categoriesLine;
+      }
+      categoriesLine = failure(CATEGORIES_FAILED, function () {
+        categoriesLine = null;
+        drawSheet(explore.all(), true);
+        explore.categories().then(function (all) { drawSheet(all, false); });
+      });
+      option(categoriesLine.querySelector('button'), 'retry');
+      return categoriesLine;
     }
 
     function openSheet(on) {
@@ -1160,6 +1196,19 @@
     function leaveSheet() {
       openSheet(false);
       input.blur();
+    }
+
+    /* With nothing left to undo, the sheet closes, and a phone's field, which covers the bar, shuts
+       into its button; the focus stays in it, so Tab goes on from here and not from the page's top. */
+    function shutField() {
+      openSheet(false);
+      if (!phone.matches) return;
+      shutByKey = true;
+      sync();
+    }
+    function reopen() {
+      shutByKey = false;
+      sync();
     }
 
     /* The keyboard of a phone covers the bottom of the window, not of the page, and can push
@@ -2518,6 +2567,8 @@
     });
     input.addEventListener('keydown', function (e) {
       if (composing(e)) return;
+      // Any key but these opens the shut field again, ahead of what the key does in it.
+      if (shutByKey && !/^(Escape|Tab|Shift|Control|Alt|Meta)$/.test(e.key)) reopen();
       if (/^Arrow/.test(e.key) && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
         if (e.key === 'ArrowDown' && !sheetOn && !stops().length) {
           openSheet(true);
@@ -2534,8 +2585,8 @@
           ai.stop(going);
           ai.keep({ q: null });
         } else if (input.value) clearSearch();
-        else if (sheetOn) leaveSheet();
-        else return;
+        else if (sheetOn || (phone.matches && box.classList.contains('is-focus'))) shutField();
+        else return; // the page's: on a category's page it goes back
         e.preventDefault();
         return;
       }
@@ -2606,6 +2657,7 @@
     }
     // Safari gives a pressed menu item no focus: the field may have it back before the Keep button does.
     input.addEventListener('blur', function (e) {
+      shutByKey = false;
       sync();
       letGo(inOver(e && e.relatedTarget));
     });
@@ -2614,10 +2666,10 @@
     });
     box.addEventListener('mousedown', function (e) {
       if (clear.contains(e.target)) { e.preventDefault(); return; } // the caret stays
-      if (e.target !== input) {
-        e.preventDefault();
-        input.focus({ preventScroll: true });
-      }
+      if (shutByKey) reopen();
+      if (e.target !== input) e.preventDefault();
+      // Now, not after the press as the browser would: the field opens before the sheet sets its words.
+      if (!focused()) input.focus({ preventScroll: true });
       openSheet(true);
     });
     // The caret stays in the bar while an option is pressed.
@@ -2669,7 +2721,8 @@
     if (window.ResizeObserver) {
       // In the next frame: it may change the meter's size itself.
       var sized = new window.ResizeObserver(function () { window.requestAnimationFrame(fitBetween); });
-      [end, bar.querySelector('.brand'), bar].forEach(function (n) { sized.observe(n); });
+      // The meter too, and the download chip beside it: either can take the meter's room inside an island that stays as wide.
+      [end, bar.querySelector('.brand'), bar, meter, bar.querySelector('.dl-chip-slot')].forEach(function (n) { if (n) sized.observe(n); });
     }
     bar.addEventListener('focusin', sync);
     bar.addEventListener('focusout', function () { setTimeout(sync); });
@@ -2799,6 +2852,9 @@
     });
 
     sync();
+    // Placed before it is first drawn, and only then free to move.
+    fitBetween();
+    window.requestAnimationFrame(function () { window.requestAnimationFrame(function () { bar.classList.add('is-placed'); }); });
     hintText.textContent = rest();
     sayList();
     showExamples();

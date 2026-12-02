@@ -124,6 +124,7 @@ function load(data, opened = '', at = null, categories = { tmdb_configured: true
     ['p', { id: 'watch-search-mode', class: 'sr-only', role: 'status' }],
     ['div', { class: 'nav-end', id: 'end' },
       ['button', { class: 'space-meter', id: 'meter' }],
+      ['span', { class: 'dl-chip-slot', id: 'chip-slot' }],
       ['button', { class: 'profile-btn', id: 'profile' }]]]));
   doc.body.appendChild(build(doc, ['div', { id: 'watch-page' },
     ['div', { id: 'watch-veil' }],
@@ -1167,6 +1168,8 @@ const scenarios = {
     out.closed = [p.sheet.classList.contains('is-on'), ...hidden(), p.doc.activeElement === p.input];
     p.input.focus();
     out.script = p.sheet.classList.contains('is-on'); // focus put here by a script opens nothing
+    const box = p.doc.querySelector('.watch-search');
+    out.left = [box.classList.contains('is-open'), p.key('Escape'), p.doc.activeElement === p.input, box.classList.contains('is-open')];
     await p.search('act');
     p.key('ArrowDown');
     out.row = marked();
@@ -2037,6 +2040,33 @@ const scenarios = {
     return { before, after, entered, failed: q.sheet.children.map((n) => n.className) };
   },
 
+  // Categories that could not be had say so in their place, and Try again asks for them once more.
+  async categoriesRetried() {
+    const p = load(ADMIN, '', null, null);
+    p.press();
+    p.input.focus();
+    p.calls.filter((c) => c.url === '/api/watch/explore').forEach((c) => c.reject(new Error('502')));
+    await settle();
+    const fail = p.sheet.querySelector('.results-fail');
+    const retry = fail && fail.querySelector('button');
+    const out = { line: fail && fail.children[0].textContent, option: retry && retry.getAttribute('role'), alert: fail && fail.getAttribute('role') };
+    // Drawn again, as when the library empties under it and the sheet opens anew: the same line,
+    // not a new one said again.
+    p.doc.dispatchEvent({ type: 'mm:watch-total', detail: { total: 0 } });
+    p.key('Escape');
+    p.key('ArrowDown');
+    p.calls.filter((c) => c.url === '/api/watch/explore' && !c.done).forEach((c) => { c.done = true; c.reject(new Error('502')); });
+    await settle();
+    out.kept = [p.sheet.classList.contains('is-on'), p.sheet.querySelector('.results-fail') === fail, fail.getAttribute('role')];
+    p.key('ArrowDown');
+    out.reached = p.doc.querySelector('.is-picked') === retry;
+    p.key('Enter');
+    out.waiting = [p.sheet.querySelectorAll('.results-fail').length, p.sheet.querySelectorAll('.watch-tile--skel').length > 0];
+    await p.answer('/api/watch/explore', { tmdb_configured: true, genres: GENRES, decades: DECADES });
+    out.tiles = p.sheet.querySelectorAll('.watch-tile:not(.watch-tile--skel)').length > 0;
+    return out;
+  },
+
   // What the sheet holds a place for, from one visit to the next of one browser, then what it shows.
   async placeHeldForPeople() {
     const stored = {};
@@ -2448,6 +2478,23 @@ const scenarios = {
     } finally {
       delete Node.prototype.animate;
     }
+    // A phone's field pressed open: its words wait unseen till it has grown (the CSS holds them
+    // back while it is focused), and change unseen. The press alone: the browser focuses the field
+    // only after it.
+    Node.prototype.animate = function () { moving.push(this); return { playState: 'running', cancel() {} }; };
+    try {
+      moving.length = 0;
+      const phone = load(ADMIN, '', null, undefined, { still: false, width: 390 });
+      await settle();
+      const look = phone.ctx.getComputedStyle;
+      const growing = () => phone.doc.querySelector('.watch-search').classList.contains('is-focus');
+      phone.ctx.getComputedStyle = (node) => (node === phone.$('watch-search-hint') && growing() ? { ...look(node), opacity: '0' } : look(node));
+      phone.press();
+      await settle();
+      out.unseen = { hint: phone.$('watch-search-hint').textContent, old: phone.doc.querySelectorAll('.is-old').length, moved: moving.length };
+    } finally {
+      delete Node.prototype.animate;
+    }
     return out;
   },
 
@@ -2605,6 +2652,12 @@ scenarios.barPaddingWatched = async () => {
   const p = await ready(ADMIN, '', null, undefined, { width: 874, observed });
   return observed.nodes.includes(p.doc.querySelector('.wbar'));
 };
+// The meter, and the download chip coming in beside it, take its room from inside an island that may not change.
+scenarios.meterRoomWatched = async () => {
+  const observed = [];
+  const p = await ready(ADMIN, '', null, undefined, { width: 390, observed });
+  return ['meter', 'chip-slot'].map((id) => observed.nodes.includes(p.$(id)));
+};
 scenarios.barBetween = async () => ({ wide: await between(1280), tablet: await between(768) });
 // On a phone a figure cut short would say another one.
 scenarios.barCutFigure = async () => {
@@ -2655,6 +2708,26 @@ scenarios.barRefits = async () => {
   words.at.needs = 80;
   words.p.mutate();
   out.shorter = words.look();
+  return out;
+};
+// Escape in an empty field, on a desk and on a phone, over a category's page (its name in the field
+// keeps the sheet off) and over the rows with the sheet on: each press, whether the field took it,
+// where the focus is, and whether the field and the sheet are open. Then a letter on the phone.
+scenarios.escapeInEmptyField = async () => {
+  const out = {};
+  for (const [name, width, at] of [['deskPage', 1280, '/?genre=action&sort=newest'], ['phonePage', 390, '/?genre=action&sort=newest'], ['deskSheet', 1280, null], ['phoneSheet', 390, null]]) {
+    const p = await ready(ADMIN, '', at, undefined, { width });
+    const box = p.doc.querySelector('.watch-search');
+    if (!at) p.press();
+    p.input.focus();
+    await settle();
+    const seen = () => [p.doc.activeElement === p.input, box.classList.contains('is-focus'), p.sheet.classList.contains('is-on')];
+    const before = seen();
+    const first = [p.key('Escape'), ...seen()];
+    const second = [p.key('Escape'), ...seen()];
+    p.key('a');
+    out[name] = { before, first, second, typed: seen() };
+  }
   return out;
 };
 // "/" finds the field where the page stands, unless the bar has gone with it.

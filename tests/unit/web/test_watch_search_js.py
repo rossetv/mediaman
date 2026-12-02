@@ -434,12 +434,36 @@ def test_arrows_move_one_highlight_esc_undoes_a_step_at_a_time_and_enter_opens_i
     assert out["open"] == [True, False, False, "true", "true"]
     assert out["tile"] == [["watch-option-genre-action=true"], "watch-option-genre-action"]
     assert out["dropped"] == [[], True]
-    assert out["closed"] == [False, False, None, False]
+    # The sheet closes and the focus stays in the field, so Tab goes on from there.
+    assert out["closed"] == [False, False, None, True]
     assert out["script"] is False
+    # With nothing left to undo and no sheet, Escape is left to the page.
+    assert out["left"] == [True, False, True, True]
     assert out["row"] == ["watch-option-c-action=true"]
     assert out["none"] == []
     assert out["cleared"] == ["", "browse", True]
     assert out["opened"] == "/genre/action"
+
+
+def test_escape_in_an_empty_field_closes_what_is_open_keeps_the_focus_and_then_is_the_page_s() -> (
+    None
+):
+    out = _run("escapeInEmptyField")
+    # Each row: Escape taken, focus in the field, field open, sheet on.
+    # A category's page on a desk: the first Escape goes on to the page, which goes back.
+    assert out["deskPage"]["first"] == [False, True, True, False]
+    # On a phone the open field covers the bar: the first closes it and the next is the page's.
+    assert out["phonePage"]["before"] == [True, True, False]
+    assert out["phonePage"]["first"] == [True, True, False, False]
+    assert out["phonePage"]["second"] == [False, True, False, False]
+    # Over the rows the first closes the sheet, the focus left in the field.
+    assert out["deskSheet"]["before"] == [True, True, True]
+    assert out["deskSheet"]["first"] == [True, True, True, False]
+    assert out["deskSheet"]["second"] == [False, True, True, False]
+    assert out["phoneSheet"]["first"] == [True, True, False, False]
+    assert out["phoneSheet"]["second"] == [False, True, False, False]
+    # A letter typed after opens the field again.
+    assert out["phoneSheet"]["typed"][:2] == [True, True]
 
 
 def test_slash_goes_to_the_field_but_not_from_a_field_or_behind_a_dialog() -> None:
@@ -916,7 +940,19 @@ def test_the_place_of_late_categories_is_held_and_the_highlight_stays_where_it_w
     assert out["before"] == ["watch-option-try-2", heads, [12, 6, 2]]
     assert out["after"] == ["watch-option-try-2", True, [0, 0, 2]]
     assert out["entered"] == "top rated sci-fi"
-    assert out["failed"] == ["watch-sheet__title", "watch-tries"] * 2
+    assert out["failed"] == ["results-fail"] + ["watch-sheet__title", "watch-tries"] * 2
+
+
+def test_categories_that_fail_say_so_and_try_again_asks_once_more() -> None:
+    out = _run("categoriesRetried")
+    assert out["line"] == "Couldn’t load the categories just now."
+    assert out["option"] == "option"  # the arrows reach it, and Return presses it
+    # Said once: the sheet drawn again keeps the line, no longer an alert to say again.
+    assert out["alert"] == "alert"
+    assert out["kept"] == [True, True, None]
+    assert out["reached"] is True
+    assert out["waiting"] == [0, True]
+    assert out["tiles"] is True
 
 
 def test_a_category_s_name_is_not_said_to_match_nothing_while_the_categories_cannot_be_had() -> (
@@ -1034,6 +1070,8 @@ def test_words_changed_again_before_they_were_seen_are_never_faded_out() -> None
     assert out["later"]["old"] == [second] and out["later"]["coming"] == 1
     # Without motion the words change at once, with nothing fading.
     assert out["reduced"] == {"hint": first, "old": 0, "moved": 0}
+    # Words not yet in view, as a phone's field grows, change at once: no ghost of them fades out.
+    assert out["unseen"] == {"hint": first, "old": 0, "moved": 0}
 
 
 def test_only_words_that_fit_stand_in_the_empty_field() -> None:
@@ -1110,6 +1148,10 @@ def test_what_the_phones_open_field_fades_it_fades_by_opacity_and_not_by_visibil
 
 def test_the_field_is_measured_again_when_the_bars_padding_moves_the_islands() -> None:
     assert _run("barPaddingWatched") is True
+
+
+def test_the_meter_and_the_download_chip_beside_it_are_watched_for_the_room_they_leave() -> None:
+    assert _run("meterRoomWatched") == [True, True]
 
 
 def test_the_field_stays_between_the_brand_and_the_meter_which_drops_its_words_for_it() -> None:

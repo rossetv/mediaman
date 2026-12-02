@@ -73,6 +73,16 @@
       b.addEventListener('click', function () { choose(i, 0); });
       return seg.appendChild(b);
     });
+    // The bar swells round the time under the pointer, else the keyboard's or the panel's pick
+    // (core/swell.js); wrapped onto two lines, its times are no row to swell along.
+    if (window.MM.swell) {
+      var swell = MM.swell.attach(seg, {
+        items: function () { return times; },
+        held: function () { return seg.querySelector('.is-picked'); },
+        barred: function () { return times[0].offsetTop !== times[times.length - 1].offsetTop; },
+      });
+      new MutationObserver(swell.update).observe(seg, { attributes: true, subtree: true, attributeFilter: ['class'] });
+    }
     more.addEventListener('click', function () { if (next !== null) choose(at, next); });
     // After the times, so the first arrow down lands on a time; its place is beside the title.
     var close = head.appendChild(opts.option(button('tn__x', ''), 'tonight-hide'));
