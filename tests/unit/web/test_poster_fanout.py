@@ -132,3 +132,14 @@ def test_a_full_cache_takes_titles_from_many_requests_at_once():
 
     assert errors == []
     assert len(_poster_fanout._poster_cache) <= _poster_fanout._POSTER_CACHE_MAX
+
+
+def test_remembering_a_title_again_in_a_full_cache_forgets_no_other():
+    for i in range(_poster_fanout._POSTER_CACHE_MAX):
+        _poster_fanout._remember(f"t{i}", "")
+
+    _poster_fanout._remember("t5", "/poster.jpg")
+
+    assert len(_poster_fanout._poster_cache) == _poster_fanout._POSTER_CACHE_MAX
+    assert "t0" in _poster_fanout._poster_cache
+    assert _poster_fanout._poster_cache["t5"][1] == "/poster.jpg"
