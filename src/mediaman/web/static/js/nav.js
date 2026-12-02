@@ -320,6 +320,172 @@
     scrolled();
   }
 
+  // The island at the end swells round the item lit in it, its edge growing out into one outline
+  // with the item's (.nav-swell, _nav.css): the item under a mouse, else the keyboard's, else one
+  // whose panel is open below the bar. Never with reduced motion or forced colours, under a
+  // sheet or the pane over the bar, or while the search field has the focus.
+  var swellLayer = bar && bar.querySelector('.nav-swell');
+  var swellIsle = bar && bar.querySelector('.nav-end');
+  if (swellLayer && swellIsle && window.ResizeObserver && window.MutationObserver) swellIn(swellLayer, swellIsle);
+
+  function swellIn(layer, isle) {
+    var LIT = '.space-meter, .dl-chip, .profile-btn';
+    var html = document.documentElement;
+    var forced = window.matchMedia('(forced-colors: active)');
+    var blob = layer.querySelector('.nav-swell__blob');
+    var body = layer.querySelector('.nav-swell__isle');
+    var goo = layer.querySelector('filter');
+    // A spring a little under critical: a few per cent past, at rest in about a third of a second.
+    var K = 380;
+    var C = 2 * 0.68 * Math.sqrt(K);
+    var x = spring();
+    var w = spring();
+    var h = spring();
+    var hover = null;
+    var keyed = null;
+    var on = false;
+    var frame = 0;
+    var last = 0;
+    var placed = '';
+
+    function spring() { return { v: 0, vel: 0, to: 0 }; }
+    function step(s, dt) {
+      s.vel += (K * (s.to - s.v) - C * s.vel) * dt;
+      s.v += s.vel * dt;
+    }
+    function snap(s, v) { s.v = s.to = v; s.vel = 0; }
+    function resting(s) { return Math.abs(s.to - s.v) < 0.05 && Math.abs(s.vel) < 0.05; }
+    function itemOf(node) {
+      var item = node && node.closest ? node.closest(LIT) : null;
+      return item && isle.contains(item) ? item : null;
+    }
+    function keyboard(node) {
+      try { return node.matches(':focus-visible'); } catch (e) { return false; }
+    }
+
+    // Where the island fades, or something covers it, the swell goes at once rather than sinking back.
+    function barred() {
+      var focus = document.activeElement;
+      return calm.matches || forced.matches || html.classList.contains('is-leaving') || html.classList.contains('has-nav-sheet') ||
+        (pane && pane.classList.contains('is-open')) || !!(focus && focus.closest && focus.closest('.watch-search'));
+    }
+    function target() {
+      if (hover || keyed) return hover || keyed;
+      return phone.matches ? null : isle.querySelector('[aria-expanded="true"]');
+    }
+
+    function schedule() {
+      if (!frame) frame = window.requestAnimationFrame(tick);
+    }
+
+    function off() {
+      on = false;
+      last = 0;
+      bar.classList.remove('is-swelled');
+    }
+
+    function px(n) { return n.toFixed(2) + 'px'; }
+    function rect(el, left, top, width, height) {
+      el.setAttribute('x', left.toFixed(2));
+      el.setAttribute('y', top.toFixed(2));
+      el.setAttribute('width', width.toFixed(2));
+      el.setAttribute('height', height.toFixed(2));
+      el.setAttribute('rx', (Math.min(width, height) / 2).toFixed(2));
+    }
+
+    function tick(now) {
+      frame = 0;
+      if (barred()) { if (on) off(); return; }
+      var t = target();
+      if (!t && !on) return;
+      // Every measure before any change, so a frame lays the page out once.
+      var B = bar.getBoundingClientRect();
+      var R = isle.getBoundingClientRect();
+      var T = t ? t.getBoundingClientRect() : null;
+      if (!R.width || (T && !T.width)) { off(); return; }
+      var dt = last ? Math.min(0.05, (now - last) / 1000) : 1 / 60;
+      last = now;
+      var hidden = Math.max(8, R.height - 24);
+      var grown = R.height + 10;
+      if (T) {
+        var mid = T.left + T.width / 2 - B.left;
+        // Out of sight inside the island, it starts under its item; once out, it slides to the next.
+        if (!on || h.v <= hidden + 1) {
+          snap(x, mid);
+          snap(w, Math.max(T.width - 14, hidden));
+          snap(h, hidden);
+        }
+        x.to = mid;
+        w.to = Math.max(T.width + 10, grown);
+        h.to = grown;
+      } else {
+        w.to = hidden;
+        h.to = hidden;
+      }
+      for (var n = 0; n < 4; n++) { step(x, dt / 4); step(w, dt / 4); step(h, dt / 4); }
+      if (!T && h.v <= hidden + 0.5) { off(); return; }
+
+      var ix = R.left - B.left;
+      var iy = R.top - B.top;
+      var bh = h.v;
+      var bw = Math.max(w.v, bh);
+      var bx = x.v - bw / 2;
+      var by = iy + R.height / 2 - bh / 2;
+      var at = [ix, iy, R.width, R.height].join();
+      if (at !== placed) {
+        placed = at;
+        layer.style.setProperty('--ix', px(ix));
+        layer.style.setProperty('--iy', px(iy));
+        layer.style.setProperty('--iw', px(R.width));
+        layer.style.setProperty('--ih', px(R.height));
+        rect(body, ix, iy, R.width, R.height);
+        goo.setAttribute('x', ix - 40);
+        goo.setAttribute('y', iy - 30);
+        goo.setAttribute('width', R.width + 80);
+        goo.setAttribute('height', R.height + 60);
+      }
+      layer.style.setProperty('--bx', px(bx));
+      layer.style.setProperty('--by', px(by));
+      layer.style.setProperty('--bw', px(bw));
+      layer.style.setProperty('--bh', px(bh));
+      rect(blob, bx, by, bw, bh);
+      if (!on) {
+        on = true;
+        bar.classList.add('is-swelled');
+      }
+      if (!(resting(x) && resting(w) && resting(h))) schedule();
+    }
+
+    // A mouse's alone: a finger's tap lights its item as it presses (:active).
+    document.addEventListener('pointerover', function (e) {
+      if (e.pointerType !== 'mouse' && e.pointerType !== 'pen') return;
+      // Between two items the island keeps the last; off it, it lets go.
+      var item = isle.contains(e.target) ? itemOf(e.target) || hover : null;
+      if (item !== hover) { hover = item; schedule(); }
+    });
+    document.addEventListener('pointerout', function (e) {
+      if (!e.relatedTarget && hover) { hover = null; schedule(); }
+    });
+    document.addEventListener('focusin', function (e) {
+      var item = itemOf(e.target);
+      keyed = item && item === e.target && keyboard(item) ? item : null;
+      schedule();
+    });
+    document.addEventListener('focusout', function () {
+      if (keyed) { keyed = null; schedule(); }
+    });
+    var watch = new window.MutationObserver(schedule);
+    watch.observe(isle, { attributes: true, subtree: true, attributeFilter: ['aria-expanded'] });
+    watch.observe(html, { attributes: true, attributeFilter: ['class'] });
+    if (pane) watch.observe(pane, { attributes: true, attributeFilter: ['class'] });
+    var moved = new window.ResizeObserver(function () { if (on) schedule(); });
+    moved.observe(isle);
+    moved.observe(bar);
+    [phone, calm, forced].forEach(function (query) {
+      if (query.addEventListener) query.addEventListener('change', schedule);
+    });
+  }
+
   var button = document.querySelector('.profile-btn');
   var name = button.getAttribute('aria-label');
   if (pane) {

@@ -646,3 +646,28 @@ def test_a_phone_s_downloads_and_profile_sheets_mark_the_page_while_open() -> No
 def test_the_bar_s_menus_on_a_wider_screen_leave_the_page_unmarked() -> None:
     out = _run("sheetMarks", phone=False)
     assert not any(out.values())
+
+
+def test_a_mouse_swells_the_island_round_its_item_and_the_frames_stop_once_it_rests() -> None:
+    out = _run("swell")
+    # A finger lights its item as it presses, and swells nothing.
+    assert out["touch"] == {"swelled": False, "tall": 0, "frames": 0}
+    # Taller than the island (20 px here), and no frame asked for while it holds still.
+    assert out["mouse"]["swelled"] and out["mouse"]["tall"] > 20
+    assert out["still"]["frames"] == 0
+    # Off the island, it sinks back inside and gives the island its own outline back.
+    assert not out["left"]["swelled"] and out["left"]["tall"] < 20
+
+
+def test_an_open_panel_holds_the_swell_only_below_the_bar() -> None:
+    desk = _run("swell")
+    assert desk["open"]["swelled"]
+    # The pane Watch opens over the bar takes it away.
+    assert not desk["underPane"]["swelled"]
+    # A phone's sheet covers the bar: nothing swells behind it.
+    assert not _run("swell", phone=True)["open"]["swelled"]
+
+
+def test_with_reduced_motion_the_island_never_swells() -> None:
+    out = _run("swell", reduced=True)
+    assert not any(step["swelled"] for step in out.values())

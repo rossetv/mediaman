@@ -38,7 +38,10 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
   const chip = ['span', { class: 'dl-chip-slot', id: 'slot' }, ['button', { class: 'dl-chip', id: 'chip', 'aria-expanded': 'false', tabindex: '-1' },
     ['span', { class: 'dl-chip__say', id: 'chip-say' }], ['span', { class: 'dl-chip__name', id: 'chip-name' }], ['span', { class: 'dl-chip__play', id: 'chip-play' }, 'Play']]];
   const item = (id, tag) => [tag, { id, role: 'menuitem', href: '/' + id, tabindex: '-1' }, id];
-  doc.body.appendChild(build(doc, ['header', { id: 'top', class: 'nav-glass' }, ['a', { class: 'skip-link', id: 'skip', href: '#main-content' }, 'Skip'], chip, button]));
+  // With the swell, the chip and the button sit in the island at the end, beside the swell's layer.
+  const swell = ['div', { class: 'nav-swell', id: 'swell' }, ['filter', { id: 'goo' }], ['rect', { class: 'nav-swell__blob', id: 'blob' }], ['rect', { class: 'nav-swell__isle' }]];
+  const end = extra.swell ? [['div', { class: 'nav-end', id: 'end' }, chip, button], swell] : [chip, button];
+  doc.body.appendChild(build(doc, ['header', { id: 'top', class: 'nav-glass' }, ['a', { class: 'skip-link', id: 'skip', href: '#main-content' }, 'Skip'], ...end]));
   doc.body.appendChild(build(doc, ['div', { id: 'profile-menu' },
     ['div', { id: 'panel', class: 'profile-panel' }, ['div', { class: 'profile-handle', id: 'handle' }], ['div', { class: 'profile-who' }, ['span', { class: 'avatar' }, 'R']], ['button', { class: 'profile-close', id: 'close' }, ['svg', { id: 'close-icon' }]],
     ['div', { id: 'profile-menu-items' }, item('account', 'a'), item('settings', 'a'), ['form', { id: 'out-form', action: '/api/auth/logout', method: 'post' }, item('logout', 'button')]]]]));
@@ -56,8 +59,14 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
   const store = { ...stored };
   const localStorage = storage || { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
   const replaced = [];
-  const win = { listeners: {}, scrollY: extra.scrollY || 0, location: { hash: '', pathname: '/', search: extra.search || '' }, history: { state: null, replaceState: (st, t, url) => replaced.push(url) }, localStorage, setTimeout: (fn) => fn(), clearTimeout: () => {}, matchMedia: (q) => (/reduced-motion/.test(q) ? { matches: !!reduced } : media), added: {}, addEventListener(t, fn) { (win.added[t] = win.added[t] || []).push(fn); win.listeners[t] = (e) => win.added[t].slice().forEach((f) => f(e)); }, removeEventListener(t, fn) { const at = (win.added[t] || []).indexOf(fn); if (at !== -1) win.added[t].splice(at, 1); }, frames: [], requestAnimationFrame: (fn) => win.frames.push(fn) };
+  const win = { listeners: {}, scrollY: extra.scrollY || 0, location: { hash: '', pathname: '/', search: extra.search || '' }, history: { state: null, replaceState: (st, t, url) => replaced.push(url) }, localStorage, setTimeout: (fn) => fn(), clearTimeout: () => {}, matchMedia: (q) => (/reduced-motion/.test(q) ? { matches: !!reduced } : /forced-colors/.test(q) ? { matches: false } : media), added: {}, addEventListener(t, fn) { (win.added[t] = win.added[t] || []).push(fn); win.listeners[t] = (e) => win.added[t].slice().forEach((f) => f(e)); }, removeEventListener(t, fn) { const at = (win.added[t] || []).indexOf(fn); if (at !== -1) win.added[t].splice(at, 1); }, frames: [], requestAnimationFrame: (fn) => win.frames.push(fn) };
   win.MM = { dom: { icon: () => doc.createElement('svg') } };
+  // The observers stand in by name: a test calls what they were handed, as the browser would.
+  const observed = [];
+  if (extra.swell) {
+    win.ResizeObserver = function (fn) { observed.push(fn); this.observe = () => {}; };
+    win.MutationObserver = function (fn) { observed.push(fn); this.observe = () => {}; };
+  }
   if (downloading) {
     const subscribe = downloading.subscribe;
     win.MM.downloading = { importing, ...downloading };
@@ -89,7 +98,7 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
     return e;
   };
   return {
-    $, win, media, fire, images, doc, clock, store, panel, replaced,
+    $, win, media, fire, images, doc, clock, store, panel, replaced, observed,
     click: (id, extra) => click(doc, $(id), extra),
     key: (key) => fire('keydown', doc.activeElement, { key }),
     focused: () => doc.activeElement.id,
@@ -809,6 +818,36 @@ const scenarios = {
     p.key('Escape'); out.popShut = marked();
     p.click('button'); out.menu = marked();
     p.key('Escape'); out.menuShut = marked();
+    return out;
+  },
+  // The island's swell: what lights it, what holds it, and that its frames stop once it rests.
+  swell({ phone = false, reduced = false } = {}) {
+    const p = page(phone, null, reduced, true, {}, 'robin', undefined, false, { swell: true });
+    const bar = p.$('top');
+    let now = 0;
+    // Runs the frames the swell asks for, as many as come, and says how many ran.
+    const settle = () => {
+      let n = 0;
+      while (p.win.frames.length && n < 500) { p.win.frames.shift()(now += 16); n++; }
+      return n;
+    };
+    const state = () => {
+      const frames = settle();
+      return { swelled: bar.classList.contains('is-swelled'), tall: Number(p.$('blob').getAttribute('height') || 0), frames };
+    };
+    const changed = () => { p.observed.forEach((fn) => fn([])); return state(); };
+    const out = {};
+    p.fire('pointerover', p.$('button'), { pointerType: 'touch' });
+    out.touch = state();
+    p.fire('pointerover', p.$('button'), { pointerType: 'mouse' });
+    out.mouse = state();
+    out.still = state();
+    p.fire('pointerover', p.$('main'), { pointerType: 'mouse' });
+    out.left = state();
+    p.$('chip').setAttribute('aria-expanded', 'true');
+    out.open = changed();
+    p.$('you').classList.add('is-open');
+    out.underPane = changed();
     return out;
   },
   // Back to the page from the history after log-out: what it took away comes back; a fresh load is untouched.

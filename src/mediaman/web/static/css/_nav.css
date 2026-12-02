@@ -181,30 +181,28 @@
 .profile-btn > .ico { font-size: 10px; transition: transform var(--dur) var(--ease-out); }
 .profile-btn[aria-expanded="true"] > .ico { transform: rotate(180deg); }
 
-/* A lens of glass grows round the profile button, the storage meter and the download chip under a
-   pointer or the keyboard, and a little past the island's edge, on the search field's spring where
-   it is loaded (_watch_search.css). It grows by a transform, so nothing beside it moves. */
+/* The item lit at the island's end, inside its edge: under a pointer, the keyboard or a press, and
+   while what it opens lies below the bar (not a phone's sheet, nor the pane Watch opens over it).
+   The island swells round it as it lights (.nav-swell, below). */
 .profile-btn::before,
 .space-meter::before,
 .dl-chip::before {
   content: "";
   position: absolute;
   z-index: -1;
-  inset: -5px;
+  inset: 0;
   border-radius: var(--r-pill);
-  background: radial-gradient(120% 100% at 50% 0%, color-mix(in srgb, var(--t1) 16%, transparent), transparent 75%), color-mix(in srgb, var(--isle), var(--t1) 12%);
-  border: 1px solid color-mix(in srgb, var(--t1) 16%, transparent);
-  border-top-color: color-mix(in srgb, var(--t1) 34%, transparent);
-  box-shadow: var(--g-inset), var(--g-shadow);
+  background: radial-gradient(120% 100% at 50% 0%, color-mix(in srgb, var(--t1) 13%, transparent), transparent 75%), color-mix(in srgb, var(--t1) 6%, transparent);
   opacity: 0;
-  transform: scale(.84, .8);
   pointer-events: none;
-  transition: opacity var(--dur) var(--ease-out), transform var(--dur-slow) var(--ease-out);
+  transition: opacity var(--dur) var(--ease-out);
 }
-.profile-btn[aria-expanded="true"]::before,
 .profile-btn:active::before,
-.space-meter[aria-expanded="true"]::before,
-.space-meter:active::before { opacity: 1; transform: none; }
+.space-meter:active::before { opacity: 1; }
+@media (min-width: 700px) {
+  .nav-glass:not(.wbar) .profile-btn[aria-expanded="true"]::before,
+  .space-meter[aria-expanded="true"]::before { opacity: 1; }
+}
 .profile-ava { transition: transform var(--dur-slow) var(--ease-out); }
 @media (hover: hover) {
   .profile-btn:hover { color: var(--t1); }
@@ -213,7 +211,7 @@
   .profile-btn:hover::before,
   .profile-btn:focus-visible::before,
   .space-meter:hover::before,
-  .space-meter:focus-visible::before { opacity: 1; transform: none; }
+  .space-meter:focus-visible::before { opacity: 1; }
   /* The picture's edge lit. */
   .profile-btn:hover .avatar { outline-color: color-mix(in srgb, var(--t1) 45%, transparent); }
   /* The picture comes forward; the chevron points down. */
@@ -229,6 +227,38 @@
   .profile-btn > .ico { display: none; }
   .profile-btn:focus-visible .profile-ava { transform: none; }
 }
+
+/* The island swelling round its lit item (nav.js sets where: --ix, --iy, --iw, --ih the island,
+   --bx, --by, --bw, --bh the swell, in the bar). Over the island, it draws one outline round both,
+   and the island gives up its own; where the swell passes the island's edge, it takes the island's
+   tint and, cut to that part alone so no glass lies over glass, its blur. It casts no shadow: the
+   island's is the one. */
+.nav-swell { position: absolute; z-index: 3; inset: 0; pointer-events: none; visibility: hidden; }
+.nav-glass.is-swelled > .nav-swell { visibility: visible; }
+.nav-glass.is-swelled > .nav-end { border-color: transparent; box-shadow: var(--g-shadow); }
+.nav-swell__shape { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.nav-swell__fill { flood-color: var(--isle); }
+.nav-swell__edge { flood-color: var(--isle-edge); }
+.nav-swell__lit { flood-color: var(--isle-lit); }
+.nav-swell__sheen { flood-color: color-mix(in srgb, var(--isle-lit) 27%, transparent); }
+.nav-swell__cap { position: absolute; left: 0; top: 0; overflow: hidden; }
+.nav-swell__cap > span {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--bw);
+  height: var(--bh);
+  border-radius: var(--r-pill);
+  -webkit-backdrop-filter: var(--isle-blur);
+  backdrop-filter: var(--isle-blur);
+}
+.nav-swell__cap--top { width: var(--bw); height: max(0px, var(--iy) - var(--by)); transform: translate(var(--bx), var(--by)); }
+.nav-swell__cap--bottom { width: var(--bw); height: max(0px, var(--by) + var(--bh) - var(--iy) - var(--ih)); transform: translate(var(--bx), calc(var(--iy) + var(--ih))); }
+.nav-swell__cap--bottom > span { transform: translateY(calc(var(--by) - var(--iy) - var(--ih))); }
+.nav-swell__cap--left { width: max(0px, var(--ix) - var(--bx)); height: var(--ih); transform: translate(var(--bx), var(--iy)); }
+.nav-swell__cap--left > span { transform: translateY(calc(var(--by) - var(--iy))); }
+.nav-swell__cap--right { width: max(0px, var(--bx) + var(--bw) - var(--ix) - var(--iw)); height: var(--ih); transform: translate(calc(var(--ix) + var(--iw)), var(--iy)); }
+.nav-swell__cap--right > span { transform: translate(calc(var(--bx) - var(--ix) - var(--iw)), calc(var(--by) - var(--iy))); }
 
 /* Initials on one of six colours, each with at least 4.5:1 under the white letters. */
 .avatar {
@@ -310,14 +340,14 @@
 }
 .dl-chip[aria-expanded="true"],
 .dl-chip.is-ready { color: var(--t1); }
-.dl-chip[aria-expanded="true"]::before,
-.dl-chip:active::before { opacity: 1; transform: none; }
+.dl-chip:active::before { opacity: 1; }
+@media (min-width: 700px) { .dl-chip[aria-expanded="true"]::before { opacity: 1; } }
 .dl-chip:active { transform: scale(.97); }
 .dl-chip:focus-visible { outline-offset: -2px; border-radius: var(--r-pill); }
 @media (hover: hover) {
   .dl-chip:hover { color: var(--t1); }
   .dl-chip:hover::before,
-  .dl-chip:focus-visible::before { opacity: 1; transform: none; }
+  .dl-chip:focus-visible::before { opacity: 1; }
 }
 .dl-chip__icon { position: relative; display: grid; place-items: center; width: 24px; height: 24px; flex: none; }
 .dl-chip.is-ready .dl-chip__icon { display: none; }
@@ -766,7 +796,6 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   .dl-chip-slot { transition: opacity var(--dur) var(--ease-out), visibility 0s linear var(--dur); }
   .dl-chip-slot.is-on { transition: opacity var(--dur) var(--ease-out); }
   .dl-chip,
-  .dl-chip::before,
   .dl-chip:active,
   .dl-pop,
   .dl-pop[open],
@@ -781,9 +810,7 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   .dl-pop__act:active { transform: none; }
   .dl-pop__act.is-armed { animation: none; }
   .nav-glass .brand { transition: none; }
-  /* The pill still lights, but nothing grows. */
-  .profile-btn::before,
-  .space-meter::before,
+  /* The item still lights, but nothing grows. */
   .profile-btn:focus-visible .profile-ava { transform: none; }
   .profile-menu,
   .profile-panel,
@@ -882,16 +909,16 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
 /* Phones: the brand, then round islands to press. */
 @media (max-width: 699.98px) {
   .nav-glass { gap: 8px; }
-  /* Once the page moves, what scrolls passes close under the islands' words: the whole bar takes
-     the glass, so nothing reads through between or behind them; at the top it is clear again. It
-     is drawn by a layer of its own, as the bar itself holds what is fixed in it. It takes the
-     islands' glass tokens, so it turns solid where they do, and their blur, calmed with theirs. */
+  /* Once the page moves, what scrolls passes close under the islands' words: the whole bar turns
+     solid, so no heading reads through between or behind them, even blurred; at the top it is
+     clear again. It is drawn by a layer of its own, as the bar itself holds what is fixed in it,
+     and takes the islands' blur, calmed with theirs. */
   .nav-glass::before {
     content: "";
     position: absolute;
     z-index: -1;
     inset: 0;
-    background: var(--isle);
+    background: var(--g-solid);
     -webkit-backdrop-filter: var(--isle-blur);
     backdrop-filter: var(--isle-blur);
     border-bottom: 1px solid var(--g-edge);
