@@ -108,7 +108,7 @@
   function defaultsLine(state) {
     var d = state.defaults || {};
     var now = describe(state);
-    var heard = (find(state.audio_tracks, state.audio) || (state.audio_tracks || [])[0] || {}).language;
+    var heard = (find(state.audio_tracks, state.audio) || {}).language;
     var audio = heard ? langWords(heard) + ' audio' : '';
     if (audio && d.audio_lang && d.audio_lang !== heard) audio += ' (no ' + langWords(d.audio_lang) + ' here)';
     var subs = now.subtitle !== OFF ? now.subtitle.said

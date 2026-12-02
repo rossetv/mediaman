@@ -1964,7 +1964,7 @@
   function watchStuck() {
     var left = waitingSince === null ? STUCK_MS : waitingSince + STUCK_MS - Date.now();
     clearTimeout(lost.stuckTimer);
-    lost.stuckTimer = setTimeout(lookStuck, Math.max(0, left));
+    lost.stuckTimer = setTimeout(lookStuck, Math.max(lost.stuckWait || 0, left));
   }
 
   function lookStuck() {
@@ -1973,7 +1973,12 @@
     if (waitingSince === null || Date.now() - waitingSince < STUCK_MS) { watchStuck(); return; }
     askLight(function (answered) {
       if (mine !== lost || lost.over) return;
-      if (!answered) { watchStuck(); return; }
+      if (!answered) {
+        /* A server that refuses at once would otherwise be asked again with no pause. */
+        lost.stuckWait = Math.min((lost.stuckWait || LOST_FIRST_MS / 2) * 2, LOST_MAX_MS);
+        watchStuck();
+        return;
+      }
       lost.stuck = true;
       leaveNative();
       showMessage(MSG_STOPPED, tryLost);

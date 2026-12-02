@@ -1791,9 +1791,12 @@ const scenarios = {
       missing: [{ audio_lang: 'en', subtitle_lang: 'fr' }, null],
       forced: [{ audio_lang: 'en', subtitle_lang: null }, '72'],
       noAudio: [{ audio_lang: 'ja', subtitle_lang: null }, null],
+      // Plex does not say which audio track plays.
+      audioUnknown: [{ audio_lang: 'de', subtitle_lang: null }, null, null],
     };
-    const [defaults, subtitle] = cases[p.win.serverPlays];
-    p.replies[0] = answer('best', Object.assign({}, TRACKS, { subtitle: subtitle }));
+    const [defaults, subtitle, audio] = cases[p.win.serverPlays];
+    const playing = audio === undefined ? {} : { audio: audio };
+    p.replies[0] = answer('best', Object.assign({}, TRACKS, { subtitle: subtitle }, playing));
     p.held.tracks = { remembered: false, defaults: defaults };
     await streamPlays(p, 30);
     await settle();
@@ -9207,6 +9210,28 @@ Object.assign(scenarios, {
     await settle();
     out.back = messageState(p);
     return out;
+  },
+
+  /* The segments fail and so does every light request, at once (a proxy's 504) or unanswered:
+     when each light request went out, until the message comes. */
+  async segments_light_gone(p) {
+    await streamPlays(p, 100);
+    playOn(p, 5);
+    const h = p.hlsList[0];
+    const error = () => loadError('fragLoadError', 0);
+    p.held.light = p.win.serverPlays;
+    fire(p.video, 'waiting');
+    h.emit('hlsError', error());
+    const fail = failingLoads(h, error);
+    const asked = [];
+    let seen = p.held.lights.length;
+    for (let t = 100; t <= 59000; t += 100) {
+      p.tick(100);
+      fail();
+      await settle();
+      for (; seen < p.held.lights.length; seen++) asked.push(t);
+    }
+    return asked;
   },
 });
 
