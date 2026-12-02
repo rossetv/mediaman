@@ -22,14 +22,20 @@
   'use strict';
   var MM = window.MM = window.MM || {};
   var NS = 'http://www.w3.org/2000/svg';
-  // Room round the island in the layer, for the swell, its lean and the blur that merges the two.
-  var M = 24;
+  // Room round the island in the layer: the swell's reach past its edge. No more, as in a scroller
+  // the layer's box adds to what scrolls; the blur that merges the two draws past it (FAR).
+  var M = 6;
+  var FAR = 24;
   // How far the swell stands out past the island's edge.
   var RISE = 5;
   // A spring a little under critical (24 rad/s, damping .72): one overshoot of about 4%, at rest in
   // about .4 s, close enough behind the pointer to flow with it rather than lag.
   var K = 576;
   var C = 2 * 0.72 * Math.sqrt(K);
+  // Sinking back, a softer one with no bounce (17 rad/s, damping .9): it drains out of sight over
+  // about as long as it took to rise.
+  var SINK_K = 300;
+  var SINK_C = 2 * 0.9 * Math.sqrt(SINK_K);
   // At this speed (px/s) and over, the swell leans and stretches all it will: longer by STRETCH,
   // flatter by a third of that, and its outline leaning by LEAN (the tangent, about 7 degrees).
   var FAST = 2000;
@@ -150,8 +156,8 @@
     var timer = 0;
 
     function spring() { return { v: 0, vel: 0, to: 0 }; }
-    function step(s, dt) {
-      s.vel += (K * (s.to - s.v) - C * s.vel) * dt;
+    function step(s, dt, k, c) {
+      s.vel += (k * (s.to - s.v) - c * s.vel) * dt;
       s.v += s.vel * dt;
     }
     function snap(s, v) { s.v = s.to = v; s.vel = 0; }
@@ -269,7 +275,9 @@
         h.to = hidden;
       }
       // Four short steps: one of a slow frame's whole length shakes before it rests.
-      for (var n = 0; n < 4; n++) { step(x, dt / 4); step(w, dt / 4); step(h, dt / 4); }
+      var stiff = target ? K : SINK_K;
+      var damp = target ? C : SINK_C;
+      for (var n = 0; n < 4; n++) { step(x, dt / 4, stiff, damp); step(w, dt / 4, stiff, damp); step(h, dt / 4, stiff, damp); }
       if (!target && h.v <= hidden + 0.5) { off(); return; }
 
       // Its speed leans it and draws it out, the keyboard's aside.
@@ -299,10 +307,10 @@
         box.style.setProperty('--ih', px(R.height));
         rect(parts.isle, M, M, R.width, R.height);
         parts.isle.setAttribute('rx', (Math.min(parseFloat(look.borderTopLeftRadius) || 0, R.height / 2)).toFixed(2));
-        parts.goo.setAttribute('x', 0);
-        parts.goo.setAttribute('y', 0);
-        parts.goo.setAttribute('width', R.width + 2 * M);
-        parts.goo.setAttribute('height', R.height + 2 * M);
+        parts.goo.setAttribute('x', -FAR);
+        parts.goo.setAttribute('y', -FAR);
+        parts.goo.setAttribute('width', R.width + 2 * (M + FAR));
+        parts.goo.setAttribute('height', R.height + 2 * (M + FAR));
       }
       // The layer is moved over the island by a transform alone, from wherever it stands.
       var nx = ox - (L.left - tx);

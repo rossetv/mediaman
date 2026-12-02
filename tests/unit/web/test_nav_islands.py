@@ -117,8 +117,8 @@ def test_on_a_phone_the_whole_bar_turns_solid_once_scrolled_and_is_clear_at_the_
     assert "transition: opacity var(--dur) var(--ease-out)" in layer
     assert "opacity: 1" in _of(".nav-glass.is-scrolled::before", phone)
     assert "-webkit-backdrop-filter: var(--isle-blur)" in layer
-    # Solid, so no heading passing under it reads through, even blurred.
-    assert "background: var(--g-solid)" in layer
+    # Wholly opaque, so no heading passing under it reads through at all.
+    assert "background: var(--g-opaque)" in layer
     # Drawn by a layer of its own: on the bar, a blur would hold what is fixed in it.
     assert "backdrop-filter" not in _of(".nav-glass", phone)
 

@@ -66,9 +66,10 @@ def test_at_rest_the_swell_asks_for_no_frame() -> None:
 
 
 def test_a_sunk_swell_takes_no_room_on_the_page() -> None:
-    # Round the island it is as big as its swell; gone, its layer is nothing wide or tall.
+    # Round the island (300 by 40) it is only as big as the swell's reach, 6 px each side, so in a
+    # scroller it adds nothing to scroll; gone, its layer is nothing wide or tall.
     out = _run("move")
-    assert out["flow"][-1]["room"] == ["348.00px", "88.00px"]
+    assert out["flow"][-1]["room"] == ["312.00px", "52.00px"]
     assert out["sink"][-1]["room"] == ["0px", "0px"]
 
 
@@ -96,6 +97,15 @@ def test_it_rises_out_of_the_island_and_sinks_back_into_it() -> None:
     assert len([t for t in tall if t < 49]) >= 3
     sink = [s["tall"] for s in out["sink"] if s["on"]]
     assert len(sink) >= 3 and sink == sorted(sink, reverse=True)
+
+
+def test_it_drains_back_into_the_island_about_as_slowly_as_it_rose() -> None:
+    out = _run("move")
+    # Frames it stands out past the island's edge (40 tall) on its way up, and on its way back.
+    rising = next(i for i, s in enumerate(out["rise"]) if s["tall"] >= 49)
+    draining = sum(1 for s in out["sink"] if s["on"] and s["tall"] > 40)
+    assert draining >= rising * 0.8
+    assert draining * 1000 / 60 <= 160
 
 
 def test_a_finger_s_press_lights_its_item_briefly_and_lets_go() -> None:
