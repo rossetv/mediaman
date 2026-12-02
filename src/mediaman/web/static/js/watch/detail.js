@@ -58,6 +58,10 @@
   var TRAILER_LOAD_MS = 12000;
   var LISTEN_MS = 250;
   var EXIT_FALLBACK = 80; // past an animation's own length, for one that never ends
+  /* A title grows out of the card that opened it, and shrinks back into it, as the remote's cards do from their pills. */
+  var GROW_MS = 400;
+  var SHRINK_MS = 360;
+  var SHADE_PX = 48; // past the sheet's edges, so its shadow is not cut as it lands
 
   var sheet = root.querySelector('.ttl__sheet');
   var bar = root.querySelector('.ttl__bar');
@@ -104,6 +108,7 @@
   var heroEase = null; // the hero's height, easing as the trailer comes or goes
   var ghost = null;    // a copy of the title just left, under the one taking its place as that fades in
   var fadeIn = null;   // the sheet's own fade in over that copy
+  var morph = null;    // the sheet growing out of its card or shrinking into it: its animations
   var seq = 0;
   var pollTimer = null;
   var seasonTimer = null;
@@ -249,10 +254,101 @@
       Math.round(r.top + r.height / 2 - s.top) + 'px';
   }
 
+  function canMorph() {
+    return !!sheet.animate && !core.reduceMotion() && !!window.CSS && CSS.supports('clip-path', 'rect(0px 1px 1px 0px round 1px)');
+  }
+
+  /* The box of the card *origin*, its poster where it has one, while it is on the screen; else null. */
+  function cardBox(origin) {
+    if (!origin || !origin.hasAttribute || !origin.hasAttribute('data-title-ref') || !document.body.contains(origin) || origin.closest('.is-leaving')) return null;
+    var from = origin.querySelector('.watch-card__poster') || origin;
+    var r = from.getBoundingClientRect();
+    var x = r.left + r.width / 2;
+    var y = r.top + r.height / 2;
+    if (!(r.width > 0 && r.height > 0) || x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight) return null;
+    return { left: r.left, top: r.top, width: r.width, height: r.height, round: parseFloat(getComputedStyle(from).borderTopLeftRadius) || 0 };
+  }
+
+  /* The sheet drawn in the card's box *c*: the top left of what of it is in sight, where its title is, cut to the
+     card's shape and scaled to it. */
+  function inCard(c) {
+    var s = sheet.getBoundingClientRect();
+    var top = Math.max(0, -s.top);
+    var k = Math.max(c.width / s.width, c.height / (Math.min(s.bottom, window.innerHeight) - Math.max(s.top, 0)));
+    return {
+      transformOrigin: '0 0',
+      transform: 'translate(' + (c.left - s.left) + 'px, ' + (c.top - s.top - k * top) + 'px) scale(' + k + ')',
+      clipPath: 'rect(' + top + 'px ' + c.width / k + 'px ' + (top + c.height / k) + 'px 0px round ' + c.round / k + 'px)'
+    };
+  }
+
+  /* What of the sheet is in sight, *out* px past those of its edges that are; an edge out of sight is cut a fifth
+     of the screen past it, so that cut stays out of sight while the sheet still grows. */
+  function inSight(out) {
+    var s = sheet.getBoundingClientRect();
+    var round = parseFloat(getComputedStyle(sheet).borderTopLeftRadius) || 0;
+    var past = window.innerHeight / 5;
+    var top = Math.max(-out, -s.top - past);
+    var bottom = Math.min(s.height + out, window.innerHeight - s.top + past);
+    return 'rect(' + top + 'px ' + (s.width + out) + 'px ' + bottom + 'px ' + -out + 'px round ' + (round + out) + 'px)';
+  }
+
+  function grow(box) {
+    root.classList.add('is-growing');
+    var from = inCard(box);
+    morph = [
+      // Its edges reach the sheet's a little before it settles, then let its shadow out.
+      sheet.animate([from, { clipPath: inSight(0), offset: 0.85 }, { transformOrigin: '0 0', transform: 'none', clipPath: inSight(SHADE_PX) }],
+        { duration: GROW_MS, easing: core.token('--ease-spring', '') || core.token('--ease-out', 'ease-out') }),
+      // Over the card at first, it is whole by the middle of the way.
+      sheet.animate([{ opacity: 0 }, { opacity: 1, offset: 0.35 }, { opacity: 1 }], { duration: GROW_MS })
+    ];
+    afterMorph(GROW_MS, function () {});
+  }
+
+  /* Shrink into the card's box *box*, from where a grow still under way has got to; then *done*. */
+  function shrink(box, done) {
+    var now = morph && getComputedStyle(sheet);
+    var from = now ? { transformOrigin: '0 0', transform: now.transform, clipPath: now.clipPath } : null;
+    var seen = now ? Number(now.opacity) : 1;
+    stopMorph();
+    root.classList.add('is-shrinking');
+    var frames = from ? [from, inCard(box)]
+      : [{ clipPath: inSight(SHADE_PX) }, { clipPath: inSight(0), offset: 0.15 }, inCard(box)];
+    morph = [
+      sheet.animate(frames, { duration: SHRINK_MS, easing: core.token('--ease-push', 'ease-out'), fill: 'forwards' }),
+      // Whole till it is nearly the card's size, then the card shows through it.
+      sheet.animate([{ opacity: seen }, { opacity: seen, offset: 0.5 }, { opacity: 0 }], { duration: SHRINK_MS, fill: 'forwards' })
+    ];
+    return afterMorph(SHRINK_MS, done);
+  }
+
+  /* Run *fn* once the motion begun ends, or is ended early by the function returned. */
+  function afterMorph(ms, fn) {
+    var mine = morph;
+    var done = false;
+    function go() {
+      if (done) return;
+      done = true;
+      if (morph === mine) stopMorph();
+      fn();
+    }
+    mine[0].onfinish = go;
+    setTimeout(go, ms + EXIT_FALLBACK);
+    return go;
+  }
+
+  function stopMorph() {
+    if (morph) morph.forEach(function (a) { a.cancel(); });
+    morph = null;
+    root.classList.remove('is-growing', 'is-shrinking');
+  }
+
   /* One title takes another's place in the open sheet: the new one fades in over a still copy of
      the old, which goes once it is covered, so the page neither cuts nor shows the dim between. */
   function crossFade() {
     dropGhost();
+    stopMorph();
     if (!sheet.animate) return;
     var g = ghost = el('div', root.className);
     g.classList.remove('is-entering', 'is-leaving', 'is-aside', 'is-trailer', 'ttl--admin');
@@ -310,12 +406,13 @@
     lockPage(true);
   }
 
-  function show(origin) {
+  function show(origin, box) {
     unveil();
     MM.inertPage.hold(root, cardHolders);
     isOpen = true;
     growFrom(origin);
     root.classList.add('is-entering');
+    if (box) grow(box);
     var ms = Math.max(core.tokenMs('--dur-slow', 250), core.tokenMs('--dur', 200));
     afterAnimation(sheet, ms, function () { root.classList.remove('is-entering'); });
   }
@@ -323,7 +420,8 @@
   /* Open the title *ref*. opts: origin (the card), title (what the card
      already knows), pick (the AI pick it was listed as, when *ref* is the
      library's), why (what an AI that picked it in a search said of it), push (add a history entry),
-     atEpisodes (show its episodes), season (the number of the season it opens on, if not the show's own choice). */
+     atEpisodes (show its episodes), season (the number of the season it opens on, if not the show's own choice),
+     grow (false: whoever opens it moves it in itself). */
   function open(ref, opts) {
     opts = opts || {};
     if (!REF_RE.test(ref)) return;
@@ -332,9 +430,15 @@
     if (leaving) leaving();
     letGo();
     var wasOpen = isOpen;
+    // A card pressed beside a title still growing grows its own in its place.
+    var box = (!wasOpen || morph) && opts.grow !== false && canMorph() ? cardBox(opts.origin) : null;
     closeDialogs();
+    if (wasOpen && box) {
+      dropGhost();
+      stopMorph();
+    }
     if (wasOpen) {
-      crossFade();
+      if (!box) crossFade();
       keepPlace();
       if (cur.ctrl) cur.ctrl.abort();
     }
@@ -347,7 +451,8 @@
     }
     closeTrailer(false);
     renderLoading();
-    if (!wasOpen) show(cur.origin);
+    if (!wasOpen) show(cur.origin, box);
+    else if (box) grow(box);
     // The overlay is the scroller and keeps its offset across closes.
     root.scrollTop = 0;
     titleEl.focus({ preventScroll: true });
@@ -646,24 +751,30 @@
       lockPage(false);
     }
     root.classList.add(aside ? 'is-aside' : 'is-leaving');
-    var flicked = parseFloat(sheet.style.getPropertyValue('--pull-ms'));
-    leaving = afterAnimation(sheet, aside ? core.tokenMs('--dur-slow', 250) : flicked || core.tokenMs('--dur', 200), function () {
-      leaving = null;
-      if (isOpen) return;
-      // Set here, where it costs nothing, not where a page is drawn.
-      root.scrollTop = 0;
-      shut();
-    });
     var to = aside ? null : origin && document.body.contains(origin) && !origin.closest('.is-leaving') ? origin
       : cur && (cur.fallback || cardOf(cur.ref) || cardOf(cur.openedAs));
     // A card of the search sheet, shut now, takes no focus: the spare does, as for the sheet's own picks.
     var inSheet = to && to.closest && to.closest('.watch-sheet');
     if (inSheet && !inSheet.classList.contains('is-on')) to = core.spareFocus();
+    var flicked = parseFloat(sheet.style.getPropertyValue('--pull-ms'));
+    // Back into the card it came from, where that is in sight; one pulled down goes on down.
+    var box = !aside && !flicked && to && to === origin && canMorph() ? cardBox(origin) : null;
+    if (!box) stopMorph();
+    var after = function () {
+      leaving = null;
+      if (isOpen) return;
+      // Set here, where it costs nothing, not where a page is drawn.
+      root.scrollTop = 0;
+      shut();
+    };
+    leaving = box ? shrink(box, after)
+      : afterAnimation(sheet, aside ? core.tokenMs('--dur-slow', 250) : flicked || core.tokenMs('--dur', 200), after);
     if (to && document.body.contains(to)) to.focus({ preventScroll: true });
     else if (root.contains(document.activeElement)) document.activeElement.blur();
   }
 
   function shut() {
+    stopMorph();
     root.hidden = true;
     unpull();
     root.classList.remove('is-leaving', 'is-aside', 'ttl--admin');
@@ -4601,7 +4712,7 @@
     handles: [root.querySelector('.ttl__grab')],
     area: root,
     // Not over a trailer, which Close leaves first.
-    on: function () { return isOpen && !wide() && !trailerOn() && !root.classList.contains('is-leaving') && !(root.scrollTop > 0); },
+    on: function () { return isOpen && !morph && !wide() && !trailerOn() && !root.classList.contains('is-leaving') && !(root.scrollTop > 0); },
     top: function (node) { return sheet.contains(node) ? root : null; },
     close: requestClose,
     hold: true
@@ -4672,7 +4783,7 @@
     open: function (ref, opts) {
       opts = opts || {};
       open(ref, { origin: opts.origin, title: opts.title, kind: opts.kind, pick: opts.pick, why: opts.why,
-        season: opts.season, atEpisodes: opts.atEpisodes, push: true });
+        season: opts.season, atEpisodes: opts.atEpisodes, grow: opts.grow, push: true });
     },
     close: requestClose,
     ahead: askAhead,

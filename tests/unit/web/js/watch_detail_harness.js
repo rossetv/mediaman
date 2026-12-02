@@ -4825,6 +4825,113 @@ scenarios.languagesReadOnComeBack = async () => {
   return { opened, back: reads(), title: p.text('#ttl-title'), words: p.text('.lp-langs-words') };
 };
 
+/* A page where the sheet can grow out of a card: each card's poster has its own box, the sheet
+   sits at 150,40, 980 wide and 1500 tall, and animations are recorded, as is what they are at. */
+function growing(opts = {}) {
+  const p = load({ routes: { '/api/watch/title/tmdb-movie-77': MOVIE_DL, '/api/watch/title/show-300': LIB_SHOW }, ...opts });
+  const anims = [];
+  const boxes = { 'tmdb-movie-77': { left: 100, top: 500, width: 120, height: 180 }, 'show-300': { left: 260, top: 500, width: 120, height: 180 } };
+  p.anims = anims;
+  p.boxes = boxes;
+  p.ctx.CSS = { supports: () => true };
+  p.ctx.getComputedStyle = (n) => ({ getPropertyValue: () => '', display: 'block', borderTopLeftRadius: n.classList.contains('watch-card__poster') ? '8px' : '12px',
+    transform: 'matrix(0.5, 0, 0, 0.5, 10, 20)', clipPath: 'inset(1px 2px 3px 4px)', opacity: '0.6' });
+  Node.prototype.animate = function (frames, o) {
+    const a = { node: this, frames, o, onfinish: null, cancelled: false, cancel() { this.cancelled = true; } };
+    anims.push(a);
+    return a;
+  };
+  Node.prototype.getBoundingClientRect = function () {
+    const link = this.parentNode && this.parentNode.getAttribute && this.parentNode.getAttribute('data-title-ref');
+    const b = this.classList.contains('watch-card__poster') && boxes[link];
+    if (b) return { ...b, right: b.left + b.width, bottom: b.top + b.height };
+    if (this.classList.contains('ttl__sheet')) return { left: 150, top: 40, width: 980, height: 1500, right: 1130, bottom: 1540 };
+    return { top: 0, bottom: 20, left: 0, right: 20, width: 20, height: 20 };
+  };
+  p.moves = () => anims.filter((a) => a.node === p.q('.ttl__sheet') && a.frames.some((f) => f.transform !== undefined));
+  p.end = () => { delete Node.prototype.animate; delete Node.prototype.getBoundingClientRect; };
+  p.run();
+  return p;
+}
+
+// Opened from a card in sight: the sheet grows out of the card's poster, and closed it shrinks back into it.
+scenarios.growsFromItsCard = async () => {
+  const p = growing();
+  try {
+    await openCard(p, 'tmdb-movie-77');
+    const grow = p.moves()[0];
+    const growing = { growing: p.ttl().classList.contains('is-growing'), first: grow.frames[0], last: grow.frames[grow.frames.length - 1].transform,
+      duration: grow.o.duration, focus: p.doc.activeElement === p.q('#ttl-title') };
+    grow.onfinish();
+    const grown = { growing: p.ttl().classList.contains('is-growing'), cancelled: grow.cancelled };
+    p.ctx.history.back();
+    await settle();
+    const shrink = p.moves()[1];
+    const card = p.doc.querySelector('[data-title-ref="tmdb-movie-77"]');
+    const closing = { shrinking: p.ttl().classList.contains('is-shrinking'), last: shrink.frames[shrink.frames.length - 1], fill: shrink.o.fill,
+      duration: shrink.o.duration, focus: p.doc.activeElement === card, hidden: p.ttl().hidden };
+    shrink.onfinish();
+    return { growing, grown, closing, shut: p.ttl().hidden };
+  } finally {
+    p.end();
+  }
+};
+
+// Where nothing can grow: reduced motion, a title opened with no card, a card gone from sight by the time
+// it closes. Each fades as before, with no sheet moved by script.
+scenarios.growFallsBack = async () => {
+  const out = {};
+  let p = growing({ still: true });
+  try {
+    await openCard(p, 'tmdb-movie-77');
+    p.ctx.history.back();
+    await settle();
+    out.still = { moved: p.moves().length, leaving: p.ttl().classList.contains('is-leaving') };
+  } finally { p.end(); }
+  p = growing();
+  try {
+    p.ctx.MMWatch.detail.open('tmdb-movie-77');
+    await settle();
+    out.noCard = { moved: p.moves().length, entering: p.ttl().classList.contains('is-entering') };
+  } finally { p.end(); }
+  p = growing();
+  try {
+    await openCard(p, 'tmdb-movie-77');
+    p.moves()[0].onfinish();
+    p.boxes['tmdb-movie-77'].top = 2000;
+    p.ctx.history.back();
+    await settle();
+    out.offScreen = { moved: p.moves().length, leaving: p.ttl().classList.contains('is-leaving'), shrinking: p.ttl().classList.contains('is-shrinking') };
+  } finally { p.end(); }
+  return out;
+};
+
+// A second card pressed while the first title grows opens the second, grown from its own card; Back
+// while a title grows turns it round from where it has got to.
+scenarios.growInterrupted = async () => {
+  let p = growing();
+  const out = {};
+  try {
+    await openCard(p, 'tmdb-movie-77');
+    const first = p.moves()[0];
+    await openCard(p, 'show-300');
+    const second = p.moves()[1];
+    out.swapped = { title: p.text('#ttl-title'), firstOff: first.cancelled, ghost: !!p.doc.querySelector('.ttl--ghost'),
+      from: second && second.frames[0].transform, growing: p.ttl().classList.contains('is-growing') };
+  } finally { p.end(); }
+  p = growing();
+  try {
+    await openCard(p, 'tmdb-movie-77');
+    const grow = p.moves()[0];
+    p.ctx.history.back();
+    await settle();
+    const back = p.moves()[1];
+    out.back = { growOff: grow.cancelled, from: back && back.frames[0], fades: p.anims.filter((a) => a.frames[0].opacity !== undefined).pop().frames[0].opacity,
+      shrinking: p.ttl().classList.contains('is-shrinking'), growing: p.ttl().classList.contains('is-growing') };
+  } finally { p.end(); }
+  return out;
+};
+
 scenarios[process.argv[2]]().then((out) => {
   process.stdout.write(JSON.stringify(out));
 }).catch((err) => {

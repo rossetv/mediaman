@@ -2274,3 +2274,61 @@ def test_a_film_brought_back_by_back_reads_its_languages_again() -> None:
     assert out["title"] == "Glass Harbour"
     assert (out["opened"], out["back"]) == (1, 2)
     assert out["words"] == "English audio · no\u00a0subtitles"
+
+
+def test_a_title_grows_out_of_its_card_and_shrinks_back_into_it() -> None:
+    out = _run("growsFromItsCard")
+    # The sheet, 980 wide with 860 of it in sight, drawn in the 120 by 180 poster at 100,500.
+    in_card = {
+        "transformOrigin": "0 0",
+        "transform": "translate(-50px, 460px) scale(0.20930232558139536)",
+        "clipPath": "rect(0px 573.3333333333333px 860px 0px round 38.22222222222222px)",
+    }
+    assert out["growing"] == {
+        "growing": True,
+        "first": in_card,
+        "last": "none",
+        "duration": 400,
+        "focus": True,
+    }
+    assert out["grown"] == {"growing": False, "cancelled": True}
+    assert out["closing"] == {
+        "shrinking": True,
+        "last": in_card,
+        "fill": "forwards",
+        "duration": 360,
+        "focus": True,
+        "hidden": False,
+    }
+    assert out["shut"] is True
+
+
+def test_a_title_fades_as_before_under_reduced_motion_without_a_card_or_with_its_card_out_of_sight() -> (
+    None
+):
+    out = _run("growFallsBack")
+    assert out["still"] == {"moved": 0, "leaving": True}
+    assert out["noCard"] == {"moved": 0, "entering": True}
+    assert out["offScreen"] == {"moved": 1, "leaving": True, "shrinking": False}
+
+
+def test_a_press_while_a_title_grows_is_answered_at_once() -> None:
+    out = _run("growInterrupted")
+    assert out["swapped"] == {
+        "title": "Brightwater",
+        "firstOff": True,
+        "ghost": False,
+        "from": "translate(110px, 460px) scale(0.20930232558139536)",
+        "growing": True,
+    }
+    assert out["back"] == {
+        "growOff": True,
+        "from": {
+            "transformOrigin": "0 0",
+            "transform": "matrix(0.5, 0, 0, 0.5, 10, 20)",
+            "clipPath": "inset(1px 2px 3px 4px)",
+        },
+        "fades": 0.6,
+        "shrinking": True,
+        "growing": False,
+    }
