@@ -221,7 +221,7 @@
     }
 
     function shown(email) {
-      if (row) rowSays(row, email || 'Not set');
+      if (row) rowSays(row, email || 'Not set up');
       if (!head) return;
       head.textContent = email;
       head.hidden = !email;

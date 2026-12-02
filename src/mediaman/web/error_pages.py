@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 _MESSAGES = {
     403: ("Request blocked", "That request did not come from this site, so it was refused."),
     404: ("Page not found", "That page does not exist, or it has moved."),
-    500: ("Something went wrong", "Mediaman hit a problem loading this page. Try again shortly."),
+    500: ("Something went wrong", "mediaman hit a problem loading this page. Try again shortly."),
 }
 
 
