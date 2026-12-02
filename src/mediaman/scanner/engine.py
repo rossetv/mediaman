@@ -206,6 +206,7 @@ class ScanEngine:
         self._arr_cache = ArrDateCache(
             radarr_client=radarr_client,
             sonarr_client=sonarr_client,
+            unusable=unusable_arrs,
         )
         self._deletions = DeletionExecutor(
             conn=conn,

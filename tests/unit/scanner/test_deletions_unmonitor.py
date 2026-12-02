@@ -529,20 +529,55 @@ def test_a_radarr_key_saved_under_another_secret_keeps_its_titles_marked_through
     _due(conn, root, 1)
     _die_unmonitoring(conn, root)
     _radarr_key_saved_under_another_secret(conn)
+
+    _scan(conn, monkeypatch, [])
+
+    assert _marks(conn) == 1
+    assert _skips(conn) == ["m1"]
+
+
+def _scan(conn, monkeypatch, films):
     conn.execute("UPDATE settings SET value = '[\"1\"]' WHERE key = 'plex_libraries'")
     conn.commit()
     plex = MagicMock()
-    plex.get_movie_items.return_value = []
+    plex.get_movie_items.return_value = films
     bundle = runner.PlexClientBundle(plex, ["1"], {"1": "movie"}, {"1": "Films"})
     monkeypatch.setattr(runner, "_build_plex_client", lambda *_: bundle)
     for name in ("_read_plays", "_refresh_recommendations", "_refresh_people"):
         monkeypatch.setattr(engine, name, lambda *a, **k: None)
     monkeypatch.setattr(engine, "_send_newsletter", lambda **k: None)
-
     runner.run_scan_from_db(conn, _SECRET)
 
-    assert _marks(conn) == 1
-    assert _skips(conn) == ["m1"]
+
+def _plex_film(key, file):
+    return {
+        "plex_rating_key": key,
+        "title": "Film",
+        "added_at": now_utc() - timedelta(days=400),
+        "file_path": str(file),
+        "file_size_bytes": 4,
+        "tracked_files": [{"path": str(file), "size": 4}],
+    }
+
+
+def test_a_radarr_key_saved_under_another_secret_holds_its_deletions_like_a_radarr_down(
+    conn, root, monkeypatch
+):
+    due = _due(conn, root, 1)
+    old = root / "Old" / "old.mkv"
+    old.parent.mkdir()
+    old.write_bytes(b"data")
+    _radarr_key_saved_under_another_secret(conn)
+
+    _scan(conn, monkeypatch, [_plex_film("m1", due), _plex_film("old", old)])
+
+    assert due.exists()
+    scheduled = {row[0] for row in conn.execute("SELECT media_item_id FROM scheduled_actions")}
+    assert "old" not in scheduled
+    (unreachable,) = conn.execute(
+        "SELECT value FROM settings WHERE key = 'arr_unreachable'"
+    ).fetchone()
+    assert json.loads(unreachable) == ["Radarr"]
 
 
 @pytest.mark.parametrize(
@@ -570,6 +605,38 @@ def test_a_radarr_that_gives_no_answer_is_audited_once_and_told_once_it_does(con
     assert _unmonitored(radarr) == [1]
     assert _skips(conn) == ["m1"]
     assert _late_unmonitors(conn) == ["m1"]
+
+
+def _told_later(conn, root, radarr, meanwhile=lambda: None):
+    _due(conn, root, 1)
+    down = _radarr(root)
+    down.get_movie_by_id.side_effect = _NO_ANSWER
+    DeletionExecutor(conn=conn, radarr_client=down).execute()
+    meanwhile()
+    DeletionExecutor(conn=conn, radarr_client=radarr).execute()
+
+
+def test_a_title_asked_for_again_before_radarr_answered_is_not_said_to_be_unmonitored(conn, root):
+    radarr = _radarr(root)
+
+    _told_later(conn, root, radarr, lambda: _ask(conn, "Radarr", tmdb_id=601))
+
+    assert _unmonitored(radarr) == []
+    assert _late_unmonitors(conn) == []
+
+
+def test_a_title_radarr_no_longer_lists_once_it_answers_is_said_to_be_safe(conn, root):
+    radarr = _radarr(root)
+    radarr.get_movie_by_id.side_effect = None
+    radarr.get_movie_by_id.return_value = None
+    radarr.get_movie_by_tmdb.return_value = None
+
+    _told_later(conn, root, radarr)
+
+    (detail,) = conn.execute(
+        "SELECT detail FROM audit_log WHERE action = 'delete_unmonitored'"
+    ).fetchone()
+    assert "will not download it again" in detail
 
 
 def test_a_title_unmonitored_at_once_has_no_late_line(conn, root):

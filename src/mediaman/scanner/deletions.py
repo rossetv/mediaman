@@ -932,20 +932,26 @@ def unmonitor_deleted(
                     mark_unanswered(conn, row.id)
             elif told.rescan_id is not None:
                 news = await_rescan(conn, row.id, told.rescan_id)
-                # History said it may download it again; say it no longer can.
-                if news and was_audited_since(
-                    conn, row.id, row.media_item_id, "unmonitor_skipped", _not_told_yet(row)
-                ):
-                    log_audit(
-                        conn,
-                        row.media_item_id,
-                        "delete_unmonitored",
-                        f"Unmonitored in {_service(row)}: {row.title} — once it answered",
-                    )
             else:
                 news = finish_unmonitor(conn, row.id)
             if news and told.note is not None:
                 log_audit(conn, row.media_item_id, "unmonitor_skipped", told.note)
+            # History said it may download it again; say it no longer can.
+            elif (
+                news
+                and not told.keep
+                and was_audited_since(
+                    conn, row.id, row.media_item_id, "unmonitor_skipped", _not_told_yet(row)
+                )
+            ):
+                service = _service(row)
+                detail = (
+                    f"Unmonitored in {service}: {row.title} — once it answered"
+                    if told.rescan_id is not None
+                    else f"Not monitored in {service}: {row.title} — once it answered, it no "
+                    "longer listed it, so it will not download it again"
+                )
+                log_audit(conn, row.media_item_id, "delete_unmonitored", detail)
 
 
 def rescan_deleted(
