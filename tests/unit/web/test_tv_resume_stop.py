@@ -9,12 +9,15 @@ from __future__ import annotations
 import pytest
 
 from mediaman.services.media_meta.plex_watch import PlexWatch
+from mediaman.web.routes import tv as tv_routes
 from tests.unit.web.test_tv import (  # noqa: F401
     _command,
     _lost_with_ticket,
     _play,
+    _restart,
     _resume,
     _still_showing,
+    _tv_of,
     amy,
     app,
     clock,
@@ -111,3 +114,52 @@ def test_a_stop_that_lands_before_a_slow_start_registers_calls_the_start_off(
     monkeypatch.setattr(PlexWatch, "_metadata", working)
     assert _play(amy, home).status_code == 200
     assert tv.poll()["play"]["rating_key"] == "101"
+
+
+def _gone_on_with(tv, play_id, ticket, how) -> dict | None:
+    """What the TV plays once it goes on after a restart from 703s in, by its ticket or as the
+    server sees *play_id* shown."""
+    tv.poll()
+    if how == "ticket":
+        _resume(tv, ticket, position_s=703)
+    else:
+        _still_showing(tv, play_id, position_s=703)
+    return tv.poll()["play"]
+
+
+@pytest.mark.parametrize("how", ["ticket", "server"])
+def test_a_stale_stop_during_a_quality_change_leaves_the_new_play_to_go_on_after_a_restart(
+    tv, home, amy, monkeypatch, plex, clock, how
+):
+    _play(amy, home)
+    old = tv.poll("playing", 300)["play"]["play_id"]
+    real, stops = tv_routes._start_cast, []
+
+    def cast(*args, **kwargs):
+        # The old screen's Stop, of the play the change is taking the place of.
+        stops.append(_command(amy, home, "stop", play_id=old).json().get("error"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(tv_routes, "_start_cast", cast)
+    assert _command(amy, home, "quality", quality="low").status_code == 200
+    monkeypatch.setattr(tv_routes, "_start_cast", real)
+    assert stops == ["stale"]
+    new = tv.poll()["play"]["play_id"]
+    ticket = tv.poll("playing", 700)["resume"]
+    _restart(monkeypatch, plex, clock)
+    play = _gone_on_with(tv, new, ticket, how)
+    assert play is not None
+    assert (play["by"], play["start_s"], play["rating_key"]) == ("amy", 703, "101")
+    assert _tv_of(amy, home)["play"]["quality"] == "low"
+
+
+@pytest.mark.parametrize("how", ["ticket", "server"])
+def test_a_stop_of_what_plays_leaves_nothing_to_go_on_with_after_a_restart(
+    tv, home, amy, monkeypatch, plex, clock, how
+):
+    _play(amy, home)
+    playing = tv.poll("playing", 300)["play"]["play_id"]
+    ticket = tv.poll("playing", 300)["resume"]
+    assert _command(amy, home, "stop", play_id=playing).status_code == 200
+    _restart(monkeypatch, plex, clock)
+    assert _gone_on_with(tv, playing, ticket, how) is None
