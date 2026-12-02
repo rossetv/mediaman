@@ -2081,7 +2081,7 @@ const scenarios = {
       return [waiting, titles()];
     };
     const none = { people: [], library: { ready: true } };
-    const some = { people: [{ person_id: 1, name: 'Mara', count: 3 }], library: { ready: true } };
+    const some = { people: [{ person_id: 1, name: 'Mara', titles: 3 }], library: { ready: true } };
     const out = [];
     for (const reply of [null, { people: [], library: { ready: false } }, none, some, none, none]) out.push(await visit(reply));
     return out;

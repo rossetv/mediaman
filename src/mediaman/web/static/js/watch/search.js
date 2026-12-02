@@ -457,7 +457,6 @@
     return head;
   }
 
-  function titleCount(n) { return n + (n === 1 ? ' title' : ' titles'); }
 
   /* A category's name inside a sentence: "action", "TV movie". */
   function lower(name) { return name.replace(/\S*[a-z]\S*/g, function (word) { return word.toLowerCase(); }); }
@@ -465,7 +464,7 @@
   /* "3 titles", or "60 of 297 titles" where more were found than are shown. */
   function setCount(head, count, of) {
     head.querySelector('.results-group__count').textContent =
-      typeof count !== 'number' ? '' : (of > count ? count + ' of ' : '') + titleCount(of > count ? of : count);
+      typeof count !== 'number' ? '' : (of > count ? count.toLocaleString('en-GB') + ' of ' : '') + core.plural(of > count ? of : count, 'title');
   }
 
   function times(n, make) {
@@ -845,7 +844,7 @@
       var photo = face(p.profile_url, p.name);
       b.appendChild(photo);
       b.appendChild(el('span', 'watch-person__name', p.name));
-      b.appendChild(el('span', 'watch-person__count', titleCount(p.titles)));
+      b.appendChild(el('span', 'watch-person__count', core.plural(p.titles, 'title')));
       b.addEventListener('click', function () { explore.openPerson(p, photo); });
       return staged(b, 130 + i * 22);
     }
@@ -889,7 +888,7 @@
       if (link) link.querySelector('span').textContent = downloadsWords();
     }
 
-    function allWords(n) { return 'All ' + titleCount(n); }
+    function allWords(n) { return 'All ' + core.plural(n, 'title'); }
 
     document.addEventListener('mm:watch-total', function (e) {
       data.library_total = e.detail.total;

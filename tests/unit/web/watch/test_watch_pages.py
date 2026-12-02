@@ -1585,7 +1585,7 @@ def test_gone_and_unreachable_pages_say_so_in_plain_words(
     plex.error = PlexUnavailable("Plex could not be reached")
     play = client.get("/watch/play/512")
     assert play.status_code == 200
-    assert "Can't reach Plex right now." in play.text
+    assert "Can’t reach Plex right now." in play.text
     assert re.search(r'<div [^>]*id="watch-page"[^>]* data-plex-unavailable[ >]', play.text)
 
 
@@ -1894,7 +1894,7 @@ def test_plex_not_set_up_keeps_the_search_and_discover_but_not_the_rows(
 
     html = _page(app_factory, conn, monkeypatch, "/", "aoife").text
 
-    assert "Plex isn't set up yet." in html
+    assert "Plex isn’t set up yet." in html
     assert 'id="watch-search"' in html
     assert "watch-row--skel" in html
     assert 'aria-label="Movies"' not in html
