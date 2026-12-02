@@ -208,6 +208,8 @@ a.chip { text-decoration: none; }
   .tn__list.has-next { --watch-fade-r: 24px; }
   /* Two lines of its words and one under them: its height holds as Stop goes and they rewrap. */
   .ask__row { gap: 10px; min-height: calc(1.47 * 12.5px + 1px + 2 * 1.25 * 18px + 3px + 1.35 * 13px); }
+  /* With the "Because you like" chip under the words: its 10px and 33px picture and padding. */
+  .ask__row:has(.ask__because) { min-height: calc(1.47 * 12.5px + 1px + 2 * 1.25 * 18px + 3px + 1.35 * 13px + 10px + 33px + 8px); }
   .ask__title,
   .ordinary__title { font-size: 18px; }
   /* A way on as wide as a phone's line goes under the words, which keep the width to be read. */
