@@ -399,6 +399,7 @@ class TestSchedulerAndMaintenanceActions:
             ("media_missing", "media missing"),
             ("unmonitor_skipped", "unmonitor skipped"),
             ("delete_unmonitored", "unmonitored"),
+            ("delete_unlisted", "no longer listed"),
             ("delete_root_unavailable", "delete root unavailable"),
             ("delete_root_available", "delete root available"),
             ("delete_awaiting_scan", "waiting"),

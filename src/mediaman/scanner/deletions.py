@@ -776,6 +776,20 @@ def _not_told_yet(row: DeletionRow) -> str:
     )
 
 
+def _warned_not_told(conn: sqlite3.Connection, row: DeletionRow) -> bool:
+    """Return True if History warned that *row*'s service was not told of its deletion.
+
+    Matched by action alone, not its wording: while the mark waits, that warning is the
+    only ``unmonitor_skipped`` its deletion gets.
+    """
+    found = conn.execute(
+        "SELECT 1 FROM audit_log WHERE media_item_id = ? AND id > ? "
+        "AND action = 'unmonitor_skipped' LIMIT 1",
+        (row.media_item_id, row.id),
+    ).fetchone()
+    return found is not None
+
+
 def _on_disk_again(row: DeletionRow) -> bool:
     paths = row.removed_paths.union(tracked_paths(row) or [])
     return any(os.path.lexists(path) for path in paths)
@@ -803,12 +817,14 @@ def _entry_to_rescan(row: DeletionRow, client: ArrClient) -> int | None:
 class _Told(NamedTuple):
     """What became of a booked deletion's mark: the entry left to rescan, and what to audit.
 
-    With *keep* the mark stays as it is, for the next call to try again.
+    With *keep* the mark stays as it is, for the next call to try again. *unlisted*
+    is set when the service answered that it has no entry for the title.
     """
 
     rescan_id: int | None = None
     note: str | None = None
     keep: bool = False
+    unlisted: bool = False
 
 
 def _tell(
@@ -848,6 +864,8 @@ def _tell(
         turn.note_no_answer(service, exc, began)
         turn.unanswered.add(row.id)
         return later
+    if outcome is None:
+        return _Told(unlisted=True)
     return _Told(rescan_id=outcome) if isinstance(outcome, int) else _Told(note=outcome)
 
 
@@ -936,22 +954,23 @@ def unmonitor_deleted(
                 news = finish_unmonitor(conn, row.id)
             if news and told.note is not None:
                 log_audit(conn, row.media_item_id, "unmonitor_skipped", told.note)
-            # History said it may download it again; say it no longer can.
+            # History said it may download it again; say it no longer can, once the service said so.
             elif (
                 news
-                and not told.keep
-                and was_audited_since(
-                    conn, row.id, row.media_item_id, "unmonitor_skipped", _not_told_yet(row)
-                )
+                and (told.rescan_id is not None or told.unlisted)
+                and _warned_not_told(conn, row)
             ):
                 service = _service(row)
-                detail = (
-                    f"Unmonitored in {service}: {row.title} — once it answered"
-                    if told.rescan_id is not None
-                    else f"Not monitored in {service}: {row.title} — once it answered, it no "
-                    "longer listed it, so it will not download it again"
-                )
-                log_audit(conn, row.media_item_id, "delete_unmonitored", detail)
+                if told.unlisted:
+                    action = "delete_unlisted"
+                    detail = (
+                        f"Not monitored in {service}: {row.title} — once it answered, it no "
+                        "longer listed it, so it will not download it again"
+                    )
+                else:
+                    action = "delete_unmonitored"
+                    detail = f"Unmonitored in {service}: {row.title} — once it answered"
+                log_audit(conn, row.media_item_id, action, detail)
 
 
 def rescan_deleted(

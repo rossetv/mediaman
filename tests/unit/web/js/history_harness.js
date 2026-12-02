@@ -317,6 +317,7 @@ const scenarios = {
       sec('user.password_reset', 'ana', '/a/1', { summary: 'eve' }),
       item(1, { action: 'unmonitor_skipped', actor: null, avatar: null }),
       item(1, { action: 'delete_unmonitored', action_label: 'delete_unmonitored', actor: null, avatar: null }),
+      item(1, { action: 'delete_unlisted', action_label: 'delete_unlisted', actor: null, avatar: null }),
       play(), play({ finished: false, media_type: 'movie', episodes: [], line_title: 'Film' }),
       play({ episodes: [{ label: 'S1E2', finished: true }, { label: 'S1E3', finished: true }] }),
       item(1, { action: 'never_heard_of', action_label: 'never heard of' }),
