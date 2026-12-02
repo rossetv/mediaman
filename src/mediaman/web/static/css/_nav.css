@@ -290,6 +290,9 @@
   transition: width var(--dur) var(--ease-out), margin var(--dur) var(--ease-out),
               opacity var(--dur) var(--ease-out), clip-path 0s linear var(--dur);
 }
+/* Drawn open by the server, before nav.js has put a pixel width on it: as wide as the chip from the
+   first frame, so the bar does not shift when the script arrives. */
+.dl-chip-slot.is-on:not([style]) { width: auto; }
 .dl-chip {
   position: relative;
   isolation: isolate;
