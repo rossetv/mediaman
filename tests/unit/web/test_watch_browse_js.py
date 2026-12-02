@@ -41,7 +41,7 @@ def test_each_card_carries_its_kind_for_the_detail_to_show_while_loading() -> No
 
 
 def test_a_title_from_the_server_is_text_never_markup() -> None:
-    assert _run("loaded")["hostileTitle"] == [3]
+    assert _run("loaded")["hostileTitle"] == 0
 
 
 def test_rows_added_after_load_get_the_row_arrows_once() -> None:
@@ -674,3 +674,11 @@ def test_a_title_takes_the_same_tint_from_the_page_and_from_the_cards_built_here
     page = [str(tint(title)) for title in titles]
     assert _run("tints", json.dumps(titles)) == page
     assert len(set(page)) > 2
+
+
+def test_a_poster_s_title_breaks_only_between_its_words() -> None:
+    word = "watch-card__word"
+    assert _run("titleWords") == {
+        "words": [[word, "Supercalifragilistic"], [word, "Nights"]],
+        "text": "Supercalifragilistic Nights",
+    }

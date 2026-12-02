@@ -121,7 +121,7 @@
     }
     var scores = core.scores(item);
     if (scores) poster.appendChild(scores);
-    poster.appendChild(el('span', 'watch-card__title', String(item.title || '')));
+    poster.appendChild(watch.search.posterTitle(item.title));
     [watch.search.leavingBadge(item), badge(item.download_state, item.download_pct, item.in_library)].forEach(function (b) {
       if (b) poster.appendChild(b);
     });

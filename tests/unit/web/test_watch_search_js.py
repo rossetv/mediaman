@@ -2116,3 +2116,11 @@ def test_a_picture_with_no_poster_stands_in_with_its_tint_and_kind() -> None:
 
 def test_the_poster_beside_because_you_like_is_asked_for_at_thumbnail_size() -> None:
     assert _run("becausePicture") == "/api/poster/5?w=100"
+
+
+def test_a_found_poster_s_title_breaks_only_between_its_words() -> None:
+    word = "watch-card__word"
+    assert _run("titleWords") == [
+        [[word, "Orchard"], [word, "Supercalifragilistic"]],
+        [[word, "Supercalifragilistic"], [word, "Road"]],
+    ]

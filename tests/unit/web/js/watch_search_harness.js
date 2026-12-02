@@ -289,6 +289,14 @@ const scenarios = {
   },
 
   // What critics scored each found title, over its poster before its name; nothing where none is known.
+  // A long title on a found poster, from the library and from TMDB: a box for each word.
+  async titleWords() {
+    const p = load(ADMIN);
+    await p.search('orchard');
+    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Orchard Supercalifragilistic' }], total: 1 });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [{ ...TM, title: 'Supercalifragilistic Road' }] });
+    return p.doc.querySelectorAll('.watch-card__title').map((t) => t.children.map((w) => [w.className, w.textContent]));
+  },
   async scores() {
     const p = load(ADMIN);
     await p.search('orchard');
@@ -2847,7 +2855,7 @@ scenarios.askAnswered = async () => {
   out.head = p.head();
   const links = p.doc.querySelectorAll('.ask .watch-card__link');
   out.titles = links.map((n) => [n.querySelector('.watch-card__title').textContent, n.querySelector('.watch-card__sub').textContent, n.getAttribute('data-ai-why')]);
-  out.markup = links.map((n) => n.querySelector('.watch-card__title').children.filter((c) => !c.classList.contains('watch-card__spark')).length);
+  out.markup = links.map((n) => n.querySelector('.watch-card__title').children.filter((c) => !c.classList.contains('watch-card__spark') && (!c.classList.contains('watch-card__word') || c.children.length)).length);
   out.links = links.map((n) => [n.getAttribute('data-title-ref'), n.href, n.querySelectorAll('img').length]);
   out.marked = links.map((n) => n.querySelector('.watch-card__spark') ? n.querySelectorAll('.sr-only').map((s) => s.textContent) : []);
   out.said = p.said();

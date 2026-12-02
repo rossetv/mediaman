@@ -526,7 +526,7 @@ const scenarios = {
       hrefs: trending.querySelectorAll('[data-title-ref]').map((a) => a.getAttribute('href')),
       kinds: p.doc.querySelectorAll('[data-discover-row] [data-title-ref]').map((a) => [a.getAttribute('data-title-ref'), a.getAttribute('data-kind')]),
       badges: ['movie-11', 'tmdb-movie-2', 'tmdb-tv-3', 'tmdb-movie-4'].map((r) => badgeOf(p.doc, r)),
-      hostileTitle: trending.querySelectorAll('.watch-card__title')[3].childNodes.map((n) => n.nodeType),
+      hostileTitle: trending.querySelectorAll('.watch-card__title')[3].querySelectorAll('*').filter((n) => !n.classList.contains('watch-card__word') || n.children.length).length,
       arrows: p.doc.querySelectorAll('[data-discover-row] .watch-row__viewport').map((v) => v.querySelectorAll('.watch-row__arrow').length),
     };
   },
@@ -1323,6 +1323,15 @@ const scenarios = {
   },
 
   // What critics scored each title, over its poster before its name; nothing where none is known.
+  // A long title on a poster: each word in a box of its own, so a line breaks only between words.
+  async titleWords() {
+    const items = [card('tmdb-movie-1', { title: 'Supercalifragilistic  Nights ' })];
+    const discover = { ...DISCOVER, rows: [{ id: 'trending', title: 'Trending this week', items }] };
+    const p = load({ routes: { 'GET /api/watch/discover': () => Promise.resolve(discover) } });
+    await settle();
+    const title = p.doc.querySelector('[data-discover-row="trending"] .watch-card__title');
+    return { words: title.children.map((w) => [w.className, w.textContent]), text: title.textContent };
+  },
   async scores() {
     const items = [
       card('tmdb-movie-1', { rt: 85, imdb: '7.8' }),
