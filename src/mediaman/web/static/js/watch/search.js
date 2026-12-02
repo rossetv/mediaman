@@ -664,6 +664,7 @@
     var top = null; // the title all that is typed names, over the AI's answer
     var recorded = ''; // the search kept last
     var ownWords = ''; // what was typed or pressed last on this page: other words came with the address
+    var shutByKey = false; // a phone's field shut by Escape, the focus left in it so that Tab goes on from there
 
     function canExplore() { return data.tmdb_configured === true; }
 
@@ -672,7 +673,7 @@
     function focused() { return document.activeElement === input; }
 
     function sync() {
-      var on = focused();
+      var on = focused() && !shutByKey;
       var was = box.classList.contains('is-focus');
       box.classList.toggle('is-focus', on);
       box.classList.toggle('has-value', !!input.value);
@@ -1186,6 +1187,19 @@
     function leaveSheet() {
       openSheet(false);
       input.blur();
+    }
+
+    /* With nothing left to undo, the sheet closes, and a phone's field, which covers the bar, shuts
+       into its button; the focus stays in it, so Tab goes on from here and not from the page's top. */
+    function shutField() {
+      openSheet(false);
+      if (!phone.matches) return;
+      shutByKey = true;
+      sync();
+    }
+    function reopen() {
+      shutByKey = false;
+      sync();
     }
 
     /* The keyboard of a phone covers the bottom of the window, not of the page, and can push
@@ -2544,6 +2558,8 @@
     });
     input.addEventListener('keydown', function (e) {
       if (composing(e)) return;
+      // Any key but these opens the shut field again, ahead of what the key does in it.
+      if (shutByKey && !/^(Escape|Tab|Shift|Control|Alt|Meta)$/.test(e.key)) reopen();
       if (/^Arrow/.test(e.key) && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
         if (e.key === 'ArrowDown' && !sheetOn && !stops().length) {
           openSheet(true);
@@ -2560,7 +2576,8 @@
           ai.stop(going);
           ai.keep({ q: null });
         } else if (input.value) clearSearch();
-        else leaveSheet(); // with nothing left to undo, the field closes
+        else if (sheetOn || (phone.matches && box.classList.contains('is-focus'))) shutField();
+        else return; // the page's: on a category's page it goes back
         e.preventDefault();
         return;
       }
@@ -2631,6 +2648,7 @@
     }
     // Safari gives a pressed menu item no focus: the field may have it back before the Keep button does.
     input.addEventListener('blur', function (e) {
+      shutByKey = false;
       sync();
       letGo(inOver(e && e.relatedTarget));
     });
@@ -2639,6 +2657,7 @@
     });
     box.addEventListener('mousedown', function (e) {
       if (clear.contains(e.target)) { e.preventDefault(); return; } // the caret stays
+      if (shutByKey) reopen();
       if (e.target !== input) {
         e.preventDefault();
         input.focus({ preventScroll: true });

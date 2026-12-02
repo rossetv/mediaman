@@ -434,14 +434,34 @@ def test_arrows_move_one_highlight_esc_undoes_a_step_at_a_time_and_enter_opens_i
     assert out["open"] == [True, False, False, "true", "true"]
     assert out["tile"] == [["watch-option-genre-action=true"], "watch-option-genre-action"]
     assert out["dropped"] == [[], True]
-    assert out["closed"] == [False, False, None, False]
+    # The sheet closes and the focus stays in the field, so Tab goes on from there.
+    assert out["closed"] == [False, False, None, True]
     assert out["script"] is False
-    # With nothing left to undo, Escape leaves the field, which closes.
-    assert out["left"] == [True, True, False, False]
+    # With nothing left to undo and no sheet, Escape is left to the page.
+    assert out["left"] == [True, False, True, True]
     assert out["row"] == ["watch-option-c-action=true"]
     assert out["none"] == []
     assert out["cleared"] == ["", "browse", True]
     assert out["opened"] == "/genre/action"
+
+
+def test_escape_in_an_empty_field_closes_what_is_open_keeps_the_focus_and_then_is_the_page_s() -> None:
+    out = _run("escapeInEmptyField")
+    # Each row: Escape taken, focus in the field, field open, sheet on.
+    # A category's page on a desk: the first Escape goes on to the page, which goes back.
+    assert out["deskPage"]["first"] == [False, True, True, False]
+    # On a phone the open field covers the bar: the first closes it and the next is the page's.
+    assert out["phonePage"]["before"] == [True, True, False]
+    assert out["phonePage"]["first"] == [True, True, False, False]
+    assert out["phonePage"]["second"] == [False, True, False, False]
+    # Over the rows the first closes the sheet, the focus left in the field.
+    assert out["deskSheet"]["before"] == [True, True, True]
+    assert out["deskSheet"]["first"] == [True, True, True, False]
+    assert out["deskSheet"]["second"] == [False, True, True, False]
+    assert out["phoneSheet"]["first"] == [True, True, False, False]
+    assert out["phoneSheet"]["second"] == [False, True, False, False]
+    # A letter typed after opens the field again.
+    assert out["phoneSheet"]["typed"][:2] == [True, True]
 
 
 def test_slash_goes_to_the_field_but_not_from_a_field_or_behind_a_dialog() -> None:
