@@ -242,6 +242,22 @@ def test_a_step_to_a_group_on_its_way_slides_the_old_view_out_and_puts_the_focus
     assert (out["came"], out["title"]) == (["history"], "History")
 
 
+def test_stepping_back_to_a_view_that_is_in_ends_the_wait_for_the_group_left_behind() -> None:
+    out = _run("steppedAway")
+    assert out["waiting"] == [True, "history"]
+    assert out["after"] == [False, None]
+    assert out["on"] == ["profile"]
+
+
+def test_the_first_open_fades_the_view_in_over_the_skeleton_and_drops_it_when_done() -> None:
+    out = _run("firstOpenFades")
+    for how in ("full", "calm"):
+        assert out[how]["before"] is True
+        assert out[how]["fade"] == [[[0, 1], 150]], how
+        assert out[how]["during"] == [True, "profile", True], how
+        assert out[how]["after"] == [False, None], how
+
+
 def test_a_pull_down_on_the_content_at_its_top_closes_the_sheet_and_a_scroll_does_not() -> None:
     out = _run("pullFromContent")
     assert out["top"]["kept"] == [True, True, True]
