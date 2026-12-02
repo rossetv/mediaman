@@ -8,6 +8,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 HARNESS = Path(__file__).parent / "js" / "ui_feedback_harness.js"
 
 
@@ -173,6 +175,14 @@ def test_the_toasts_that_stay_slide_to_their_new_place_and_a_leaving_one_fades_w
     assert out["pinned"] == ["absolute", "0px", "20px", "0"]
     assert out["leaving"] is True and out["kept"] == ""
     assert out["afterLeave"] == [["a", ["0 -30px", "0 0"]]]
+
+
+@pytest.mark.parametrize("scenario", ["leavingStill", "leavingStillReduced"])
+def test_a_leaving_toast_stays_where_it_stood_as_others_come_and_go_in_a_bottom_anchored_stack(
+    scenario,
+) -> None:
+    out = _run(scenario)
+    assert len(set(out["tops"])) == 1, out["tops"]
 
 
 def test_under_reduced_motion_the_stack_changes_without_a_slide() -> None:

@@ -397,5 +397,27 @@ function pushedOut() {
   const out = { live, leavingPinned: first.style.position, display: [first, make].map((t) => t.style.display || '') };
   return { ...out, host: host.style.display || '' };
 }
-const scenarios = { slides, slidesReduced, pushedOut, waits, confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
+/* A leaving toast in a bottom-anchored stack, whose host grows up as a toast comes and shrinks as one
+   goes: where it stands on the page as it fades, then after another comes, then after another goes. */
+function leavingStill({ reduced } = {}) {
+  const { ui, doc, host, first, second } = sliding({ reduced });
+  const flow = () => host.children.filter((k) => !k.classList.contains('is-leaving'));
+  host.getBoundingClientRect = () => ({ top: -30 * flow().length, left: 0, width: 20, height: 30 * flow().length });
+  doc.createElement('div').constructor.prototype.getBoundingClientRect = function box() {
+    if (this.style.position === 'absolute') return { top: host.getBoundingClientRect().top + parseFloat(this.style.top), left: 4, width: 20, height: 20 };
+    const at = flow().indexOf(this);
+    return { top: -30 * (flow().length - at), left: 4, width: 20, height: 20 };
+  };
+  const third = ui.toast('c');
+  const top = () => third.getBoundingClientRect().top;
+  const was = top();
+  ui.dismiss(third);
+  const tops = [was, top()];
+  ui.toast('d');
+  tops.push(top());
+  ui.dismiss(first);
+  tops.push(top());
+  return { tops, second: second.textContent };
+}
+const scenarios = { slides, slidesReduced, pushedOut, leavingStill, leavingStillReduced: () => leavingStill({ reduced: true }), waits, confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
 Promise.resolve(scenarios[process.argv[2]]()).then((out) => console.log(JSON.stringify(out)));
