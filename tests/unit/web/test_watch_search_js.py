@@ -445,7 +445,9 @@ def test_arrows_move_one_highlight_esc_undoes_a_step_at_a_time_and_enter_opens_i
     assert out["opened"] == "/genre/action"
 
 
-def test_escape_in_an_empty_field_closes_what_is_open_keeps_the_focus_and_then_is_the_page_s() -> None:
+def test_escape_in_an_empty_field_closes_what_is_open_keeps_the_focus_and_then_is_the_page_s() -> (
+    None
+):
     out = _run("escapeInEmptyField")
     # Each row: Escape taken, focus in the field, field open, sheet on.
     # A category's page on a desk: the first Escape goes on to the page, which goes back.
