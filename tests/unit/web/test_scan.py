@@ -480,7 +480,7 @@ class TestLibrarySync:
             resp = client.post("/api/library/sync")
         assert resp.status_code == 502
         assert resp.json()["ok"] is False
-        assert resp.json()["message"].startswith("Couldn't reach Plex")
+        assert resp.json()["message"].startswith("Couldn’t reach Plex")
 
     def test_library_sync_unauthorized_plex_returns_error(
         self, app_factory, authed_client, conn, db_path

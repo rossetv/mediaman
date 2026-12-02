@@ -97,7 +97,7 @@ def test_a_failed_audit_row_leaves_the_password_and_sessions_as_they_were(
     resp = client.post(f"/api/users/{bob}/reset-password")
 
     assert resp.status_code == 500
-    assert resp.json()["message"].startswith("Couldn't reset")
+    assert resp.json()["message"].startswith("Couldn’t reset")
     assert verify_password(conn, "bob", "OldPass!word99")
     assert not user_must_change_password(conn, "bob")
     assert _sessions(conn, "bob") == 1

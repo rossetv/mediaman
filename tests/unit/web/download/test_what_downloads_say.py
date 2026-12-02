@@ -179,7 +179,7 @@ def test_a_refused_key_is_named_to_an_admin_and_not_taken_for_the_network(servic
     ring = client.get("/api/downloads/strip").json()
 
     assert data["refused"] == ["Radarr", "NZBGet"]
-    assert data["outage"] == "Can't reach Sonarr or sign in to Radarr and NZBGet"
+    assert data["outage"] == "Can’t reach Sonarr or sign in to Radarr and NZBGet"
     assert ring["outage"] == data["outage"]
 
 
@@ -192,8 +192,8 @@ def test_a_viewer_is_told_only_that_downloads_are_not_available_while_a_key_is_r
     data = client.get("/api/downloads").json()
     ring = client.get("/api/downloads/strip").json()
 
-    assert data["outage"] == ring["outage"] == "Downloads aren't available"
-    assert data["strip"]["outage"] == "Downloads aren't available"
+    assert data["outage"] == ring["outage"] == "Downloads aren’t available"
+    assert data["strip"]["outage"] == "Downloads aren’t available"
     assert "Sonarr" not in data["subtitle"]
 
 
@@ -241,8 +241,8 @@ def test_stop_tracking_that_radarr_refuses_says_so_and_rebuilds_no_queue(service
 @pytest.mark.parametrize(
     ("state", "said"),
     [
-        ("searching", "Radarr didn't abandon it. Try again."),
-        ("upcoming", "Radarr didn't stop tracking it. Try again."),
+        ("searching", "Radarr didn’t abandon it. Try again."),
+        ("upcoming", "Radarr didn’t stop tracking it. Try again."),
     ],
 )
 def test_a_failed_abandon_says_abandon_and_only_one_coming_soon_says_stop_tracking(
@@ -337,7 +337,7 @@ def test_a_page_opened_while_a_service_is_down_claims_no_download_it_does_not_sh
     data = client.get("/api/downloads").json()
 
     assert (data["hero"], data["queue"]) == (None, [])
-    assert data["subtitle"] == "Can't reach Radarr"
+    assert data["subtitle"] == "Can’t reach Radarr"
 
 
 def _show_downloading(tmdb_id: int, title: str) -> dict[str, object]:
@@ -522,7 +522,7 @@ def test_a_viewer_is_not_told_which_service_does_not_answer(services, client, co
     ring = client.get("/api/downloads/strip").json()
 
     assert resp.json()["unreachable"] == []
-    assert resp.json()["outage"] == ring["outage"] == "Downloads aren't available"
+    assert resp.json()["outage"] == ring["outage"] == "Downloads aren’t available"
     # what only NZBGet holds is nobody's own, so a viewer is told of no row, and no service
     assert resp.json()["subtitle"] == ""
     assert "Radarr" not in resp.text
@@ -630,7 +630,7 @@ def test_stop_tracking_while_a_key_is_refused_does_not_say_to_try_again(services
     resp = client.post("/api/downloads/radarr%3ADune/abandon", json={})
 
     assert resp.status_code == 503
-    assert resp.json()["message"] == "Can't sign in to Radarr. Check its details in Settings."
+    assert resp.json()["message"] == "Can’t sign in to Radarr. Check its details in Settings."
 
 
 def _paused_in_nzbget(services, monkeypatch, status: str = "PAUSED"):

@@ -110,7 +110,7 @@ _state_lock = threading.Lock()
 
 # What a viewer is told while a service refuses its key or password, which only an admin can
 # put right.
-VIEWER_OUTAGE = "Downloads aren't available"
+VIEWER_OUTAGE = "Downloads aren’t available"
 
 
 def _reset_previous_queue() -> None:
@@ -390,10 +390,10 @@ def _outage_line(unreachable: list[str], refused: Collection[str] = ()) -> str:
     down = [name for name in unreachable if name not in refused]
     shut = [name for name in unreachable if name in refused]
     if not shut:
-        return f"Can't reach {_names(down)}"
+        return f"Can’t reach {_names(down)}"
     if not down:
-        return f"Can't sign in to {_names(shut)}"
-    return f"Can't reach {_names(down)} or sign in to {_names(shut)}"
+        return f"Can’t sign in to {_names(shut)}"
+    return f"Can’t reach {_names(down)} or sign in to {_names(shut)}"
 
 
 def _is_set_up(

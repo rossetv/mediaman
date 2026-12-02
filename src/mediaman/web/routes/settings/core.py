@@ -56,7 +56,7 @@ def _scrub_url_for_log(candidate: str) -> str:
 def _refusal(netloc: str) -> str:
     if "@" in netloc:
         return "must not hold a user name or password."
-    return "can't be used: its server can't be found, or mediaman may not connect to it."
+    return "can’t be used: its server can’t be found, or mediaman may not connect to it."
 
 
 def validate_url_fields(body: dict[str, object]) -> JSONResponse | None:

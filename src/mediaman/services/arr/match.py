@@ -220,18 +220,18 @@ def verify_movie(
         return MatchResult(False, "Plex has no TMDB id for this movie; nothing was deleted")
     if _positive_int(entry.get("tmdbId")) != expected:
         return MatchResult(
-            False, "Radarr's entry is a different movie (TMDB id differs); nothing was deleted"
+            False, "Radarr’s entry is a different movie (TMDB id differs); nothing was deleted"
         )
     tracked = _tracked(tracked_files)
     if not tracked:
         return MatchResult(
-            False, "mediaman does not know this movie's files yet; nothing was deleted"
+            False, "mediaman does not know this movie’s files yet; nothing was deleted"
         )
     folder = _name(entry.get("path"))
     in_folder = [t for t in tracked if folder and _parent_name(t[2]) == folder]
     if not in_folder:
         return MatchResult(
-            False, "Radarr's folder for this movie is not the one Plex uses; nothing was deleted"
+            False, "Radarr’s folder for this movie is not the one Plex uses; nothing was deleted"
         )
     movie_file = entry.get("movieFile")
     if not isinstance(movie_file, Mapping):
@@ -243,7 +243,7 @@ def verify_movie(
     if not arr_file[0] or arr_file not in {(name, size) for name, size, _ in in_folder}:
         return MatchResult(
             False,
-            "Radarr's file for this movie is a different file (size or name differ); "
+            "Radarr’s file for this movie is a different file (size or name differ); "
             "nothing was deleted",
         )
     parents = {_parent(path) for _, _, path in tracked}
@@ -281,14 +281,14 @@ def verify_season(
         return MatchResult(False, "Plex has no TVDB id for this show; nothing was deleted")
     if _positive_int(series.get("tvdbId")) != expected:
         return MatchResult(
-            False, "Sonarr's entry is a different show (TVDB id differs); nothing was deleted"
+            False, "Sonarr’s entry is a different show (TVDB id differs); nothing was deleted"
         )
     if season_number not in _season_numbers(series):
         return MatchResult(False, "Sonarr does not have this season; nothing was deleted")
     tracked = _tracked(tracked_files)
     if not tracked:
         return MatchResult(
-            False, "mediaman does not know this season's files yet; nothing was deleted"
+            False, "mediaman does not know this season’s files yet; nothing was deleted"
         )
     folder = _name(series.get("path"))
     roots = {_series_root(folder, path) for _, _, path in tracked}
@@ -297,7 +297,7 @@ def verify_season(
     }
     if not in_folder:
         return MatchResult(
-            False, "Sonarr's folder for this show is not the one Plex uses; nothing was deleted"
+            False, "Sonarr’s folder for this show is not the one Plex uses; nothing was deleted"
         )
     season_files = [
         ef

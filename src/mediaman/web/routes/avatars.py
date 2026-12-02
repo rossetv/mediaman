@@ -30,12 +30,12 @@ _CHANGE_LIMITER = RateLimiter(max_attempts=20, window_seconds=60, key="actor")
 _UPLOAD_LIMITER = RateLimiter(max_attempts=20, window_seconds=3600, key="actor")
 
 _MESSAGES = {
-    "not_a_photo": "That file is not a photo Mediaman can use. Choose a JPEG, PNG or WebP.",
+    "not_a_photo": "That file is not a photo mediaman can use. Choose a JPEG, PNG or WebP.",
     "too_big": photo.too_big_message(),
     "too_small": f"That photo is too small. It needs at least {photo.MIN_SIDE} pixels each way.",
     "too_large": f"That photo is too large. The most is {photo.MAX_SIDE} pixels each way.",
     "too_many_requests": "Too many tries. Wait a while and try again.",
-    "not_saved": "Could not save your picture. Try again.",
+    "not_saved": "Couldn’t save your picture. Try again.",
 }
 _STATUS = {"too_big": 413, "too_many_requests": 429, "not_saved": 500}
 

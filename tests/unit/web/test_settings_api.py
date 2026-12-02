@@ -1707,7 +1707,7 @@ class TestConnectionTestsSayWhy:
         assert resp.json() == {
             "ok": False,
             "error": "ssrf_refused",
-            "message": "That address isn't allowed.",
+            "message": "That address isn’t allowed.",
         }
 
     @pytest.mark.parametrize("service", list(_TESTER_SETTINGS))
@@ -1718,7 +1718,7 @@ class TestConnectionTestsSayWhy:
         assert resp.json() == {
             "ok": False,
             "error": "timeout",
-            "message": "The service didn't answer in time.",
+            "message": "The service didn’t answer in time.",
         }
 
     @pytest.mark.parametrize("service", list(_TESTER_SETTINGS))
@@ -1729,7 +1729,7 @@ class TestConnectionTestsSayWhy:
         assert resp.json() == {
             "ok": False,
             "error": "connection_refused",
-            "message": "Couldn't reach the service.",
+            "message": "Couldn’t reach the service.",
         }
 
     @pytest.mark.parametrize("service", list(_TESTER_SETTINGS))
@@ -1761,7 +1761,7 @@ class TestConnectionTestsSayWhy:
         assert resp.json() == {
             "ok": False,
             "error": "bad_reply",
-            "message": "The service sent a reply that wasn't recognised.",
+            "message": "The service sent a reply that wasn’t recognised.",
         }
 
     def test_nzbget_html_reply_is_not_recognised_rather_than_unreachable(
@@ -1778,7 +1778,7 @@ class TestConnectionTestsSayWhy:
         assert resp.json() == {
             "ok": False,
             "error": "bad_reply",
-            "message": "The service sent a reply that wasn't recognised.",
+            "message": "The service sent a reply that wasn’t recognised.",
         }
 
     @pytest.mark.parametrize("service", ["sonarr", "radarr"])
@@ -1796,7 +1796,7 @@ class TestConnectionTestsSayWhy:
         assert resp.json() == {
             "ok": False,
             "error": "bad_reply",
-            "message": "The service sent a reply that wasn't recognised.",
+            "message": "The service sent a reply that wasn’t recognised.",
         }
 
     @pytest.mark.parametrize("service", list(_TESTER_SETTINGS))

@@ -138,7 +138,7 @@ def api_get_settings(request: Request, admin: str = Depends(get_current_admin)) 
         return respond_err(
             "settings_decrypt_failed",
             status=500,
-            message="Saved secrets couldn't be read. Check the secret key.",
+            message="Saved secrets couldn’t be read. Check the secret key.",
         )
     settings = _mask_encrypted_keys(plain, enc_keys)
     return JSONResponse(settings)
@@ -229,7 +229,7 @@ def _persist_settings(
     except sqlite3.Error:
         logger.exception("settings.write failed user=%s", _sanitise_log_field(admin))
         return respond_err(
-            "internal_error", status=500, message="Couldn't save the settings. Try again."
+            "internal_error", status=500, message="Couldn’t save the settings. Try again."
         )
     _invalidate_test_cache_for_keys(set(written))
     if SCHEDULE_SETTING_KEYS.intersection(written):
@@ -335,7 +335,7 @@ def _unreadable_paths(sent: dict[str, object]) -> list[dict[str, object]]:
                 {
                     "loc": ["body", f"dt-path-{library}"],
                     "msg": "disk could not be read",
-                    "text": f"Couldn't read the disk at {limit.path}. Check the path.",
+                    "text": f"Couldn’t read the disk at {limit.path}. Check the path.",
                 }
             )
     return refused
@@ -388,7 +388,7 @@ def api_update_settings(
                 return respond_err(
                     "disk_thresholds_unreadable",
                     status=409,
-                    message="The stored disk thresholds can't be read, so scheduled scans skip every library. "
+                    message="The stored disk thresholds can’t be read, so scheduled scans skip every library. "
                     "Give every selected library a path and a Scan above limit, then save.",
                 )
             refused = _unreadable_paths(body.disk_thresholds)
@@ -450,7 +450,7 @@ def _load_tester_settings(
     except ConfigDecryptError as exc:
         logger.warning("Service test decrypt failed for %s key=%s", service, exc.key)
         return None, _failure(
-            f"decrypt_failed: {exc.key}", "The saved key couldn't be read. Save it again."
+            f"decrypt_failed: {exc.key}", "The saved key couldn’t be read. Save it again."
         )
 
 
@@ -553,7 +553,7 @@ def api_plex_libraries(request: Request, admin: str = Depends(get_current_admin)
             return respond_err(
                 "plex_not_configured",
                 status=200,
-                message="Plex URL and token are not configured.",
+                message="Plex URL and token are not set up.",
                 libraries=[],
             )
         libraries = client.get_libraries()
@@ -590,7 +590,7 @@ def api_plex_libraries(request: Request, admin: str = Depends(get_current_admin)
         return respond_err(
             "fetch_failed",
             status=200,
-            message="Couldn't get the libraries from Plex. Try again.",
+            message="Couldn’t get the libraries from Plex. Try again.",
             libraries=[],
         )
 
@@ -634,7 +634,7 @@ def api_disk_usage(
 
     usage = settings_disk_reads.read(path, _read_safe_disk_usage)
     if usage is None:
-        return respond_err("fetch_failed", message="Couldn't read how full the disk is. Try again.")
+        return respond_err("fetch_failed", message="Couldn’t read how full the disk is. Try again.")
     if usage is _NOT_ALLOWED:
         return respond_err("not_allowed", status=403, message="This page may not read this folder.")
     if usage is _MISSING:

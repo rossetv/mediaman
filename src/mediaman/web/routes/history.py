@@ -78,7 +78,7 @@ _GROUP_LABELS = {
     "people": "People",
     "settings": "Settings",
     "scans": "Scans",
-    "newsletter": "Newsletter",
+    "newsletter": "Weekly email",
 }
 
 _FILTER_NAMES = ("q", "user", "action", "title", "since", "until")
@@ -205,7 +205,7 @@ SECURITY_EVENT_LABELS = {
     "tv.taken_over": "TV taken over",
     "tv.unpaired": "TV unpaired",
     "tv.pairing_locked": "TV pairing paused after many wrong codes",
-    "tv.play_replaced": "Played over someone else's title on a TV",
+    "tv.play_replaced": "Played over someone else’s title on a TV",
     "tv.app.play": "Played from a TV",
     "tv.app.viewer": "Picked as who is watching on a TV",
     "tv.app.keep": "Kept from a TV",

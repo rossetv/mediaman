@@ -234,7 +234,7 @@ def _unanswered(exc: Exception) -> bool:
 
 
 def _not_answering(service: str, status: int = 502) -> JSONResponse:
-    return respond_failure(f"{service} isn't answering right now.", status=status)
+    return respond_failure(f"{service} isn’t answering right now.", status=status)
 
 
 def _refused(conn: sqlite3.Connection, actor: str, service: str, exc: Exception) -> JSONResponse:
@@ -247,7 +247,7 @@ def _refused(conn: sqlite3.Connection, actor: str, service: str, exc: Exception)
     if isinstance(exc.__cause__, SafeHTTPError):
         exc = exc.__cause__
     said = _arr_says(exc) if get_user_role(conn, actor) == "admin" else None
-    message = f"{service} didn't take it" + (f": {said}" if said else ".")
+    message = f"{service} didn’t take it" + (f": {said}" if said else ".")
     again = not isinstance(exc, ArrConfigError) and not (
         isinstance(exc, SafeHTTPError)
         and 400 <= exc.status_code < 500
@@ -265,7 +265,7 @@ def _submit_movie(
 ) -> JSONResponse:
     radarr = build_radarr_from_db(conn, secret_key)
     if not radarr:
-        return respond_failure("Downloads aren't set up for movies", status=503)
+        return respond_failure("Downloads aren’t set up for movies", status=503)
     due = time.monotonic() + ASK_SECONDS
     try:
         with answer_within(ASK_SECONDS):
@@ -322,9 +322,9 @@ def _resolve_tvdb_id(
         logger.exception("Sonarr lookup failed")
         if _unanswered(exc):
             return None, _not_answering("Sonarr")
-        return None, respond_failure("Sonarr couldn't look this show up.", status=502)
+        return None, respond_failure("Sonarr couldn’t look this show up.", status=502)
     if not lookup:
-        return None, respond_failure("The download service doesn't know this show", status=404)
+        return None, respond_failure("The download service doesn’t know this show", status=404)
     tvdb_id_raw = lookup.get("tvdbId")
     if not isinstance(tvdb_id_raw, int) or tvdb_id_raw <= 0:
         return None, respond_failure("No TVDB ID for this series", status=422)
@@ -340,7 +340,7 @@ def _submit_tv(
 ) -> JSONResponse:
     sonarr = build_sonarr_from_db(conn, secret_key)
     if not sonarr:
-        return respond_failure("Downloads aren't set up for shows", status=503)
+        return respond_failure("Downloads aren’t set up for shows", status=503)
     due = time.monotonic() + ASK_SECONDS
 
     def ask_time() -> AbstractContextManager[None]:

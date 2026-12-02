@@ -201,7 +201,7 @@ def _sync_failure_message(exc: Exception) -> str:
     if kind == "unreadable":
         return "Saved settings could not be read — check the secret key"
     if kind == "unreachable":
-        return "Couldn't reach Plex — check the Plex URL in Settings and that the server is running"
+        return "Couldn’t reach Plex — check the Plex URL in Settings and that the server is running"
     return "Library sync failed"
 
 
@@ -221,7 +221,7 @@ def api_library_sync(request: Request, admin: str = Depends(get_current_admin)) 
             return respond_err(
                 "plex_not_configured",
                 status=400,
-                message="Plex is not configured or its URL was refused — check the Plex URL and token in Settings",
+                message="Plex is not set up or its URL was refused — check the Plex URL and token in Settings",
             )
         counts = {key: result.get(key, 0) for key in ("synced", "errors", "removed")}
         security_event(
