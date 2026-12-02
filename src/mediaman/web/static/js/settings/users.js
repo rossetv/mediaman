@@ -42,6 +42,8 @@
       var currentUser = '';
 
       var make = window.MM.dom.el;
+      // The password dialog is worded one way wherever it asks.
+      var YOURS = { title: 'Confirm it’s you' };
 
       function reducedMotion() {
         return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -410,7 +412,7 @@
           rows.reveal(msg);
           MM.reauth.run(function () {
             return MM.api.patch('/api/users/' + user.id + '/email', { email: email });
-          }).then(function (res) {
+          }, YOURS).then(function (res) {
             setBusy(save, false);
             user.email = res.email;
             paintSub(user, sub);
@@ -525,8 +527,8 @@
           MM.reauth.run(function () {
             return MM.api.post('/api/users/' + user.id + '/reset-password', {});
           }, {
-            title: 'Re-authenticate to reset ' + user.username + '’s password',
-            descText: 'mediaman asks for your own password before it resets someone else’s.',
+            title: YOURS.title,
+            descText: 'Enter your password to reset ' + user.username + '’s password.',
             confirmLabel: 'Confirm & reset',
             confirmVariant: 'danger',
           }).then(function (res) {
@@ -587,7 +589,7 @@
         paintRole(user.username, m, role);
         MM.reauth.run(function () {
           return MM.api.patch('/api/users/' + user.id + '/role', { role: role });
-        }).then(function () {
+        }, YOURS).then(function () {
           user.role = role;
           window.UIFeedback.success(user.username + ' is now ' + (role === 'admin' ? 'an admin' : 'a viewer'));
         }, function (err) {
@@ -620,8 +622,8 @@
           MM.reauth.run(function () {
             return MM.api.delete('/api/users/' + user.id);
           }, {
-            title: 'Re-authenticate to delete ' + user.username,
-            descText: 'mediaman asks for your own password before it deletes a user.',
+            title: YOURS.title,
+            descText: 'Enter your password to delete ' + user.username + '.',
             confirmLabel: 'Confirm & delete',
             confirmVariant: 'danger',
           }).then(function () {
@@ -728,7 +730,7 @@
         rows.reveal(btnSubmitAddUser);
         MM.reauth.run(function () {
           return MM.api.post('/api/users', { username: username, password: values.pw, role: selectedRole() });
-        }).then(function () { created(username); }, function (err) { refused(values.pw, err); });
+        }, YOURS).then(function () { created(username); }, function (err) { refused(values.pw, err); });
       }
 
       function created(username) {

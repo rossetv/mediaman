@@ -25,7 +25,8 @@ const DEN = { id: 2, kind: 'page', name: 'Den', owner: 'tobias', on: false };
 async function page(answers, all = [PAIRED, DEN], reduced = true, clock = Date) {
   const doc = makeDocument();
   doc.body.appendChild(build(doc, ['div', { class: 'setg-pg' }, ['div', { id: 'tv-list-wrap' }]]));
-  doc.addEventListener = () => {};
+  const heard = [];
+  doc.addEventListener = (type, fn) => { if (type === 'mm:you-shown') heard.push(fn); };
   const calls = [];
   const call = (method) => (url, body) => {
     calls.push([method, url].concat(body ? [body] : []));
@@ -66,6 +67,7 @@ async function page(answers, all = [PAIRED, DEN], reduced = true, clock = Date) 
   return {
     dropped,
     went,
+    shown: (view) => heard.forEach((f) => f({ detail: { group: 'settings', view } })),
     doc, calls, said, row,
     press: async (root, words) => { click(doc, within(root, words)); await settle(); },
     button: within,
@@ -106,6 +108,19 @@ const scenarios = {
       const s = li.querySelector('.tv-seen');
       return s ? [s.textContent, s.getAttribute('aria-hidden')] : null;
     });
+  },
+  async reread() {
+    const answers = {};
+    const p = await page(answers, [PAIRED]);
+    const names = () => p.doc.querySelectorAll('.tv-lbl').map((n) => n.textContent);
+    const first = names();
+    answers['GET /api/tvs/all'] = { tvs: [PAIRED, DEN] };
+    p.shown('settings/users');
+    await settle();
+    const elsewhere = names();
+    p.shown('settings/tvs');
+    await settle();
+    return { first, elsewhere, opened: names() };
   },
   async empty() { return (await page({}, [])).list.textContent; },
   async unloaded() {

@@ -253,6 +253,56 @@ def test_the_newsletter_buttons_keep_the_focus_after_a_click_that_gave_them_none
     assert _run("newsletterWithoutFocus") == dict.fromkeys(("open", "close", "add", "next"), True)
 
 
+def test_a_newsletter_add_that_fails_says_so_under_the_field() -> None:
+    out = _run("newsletterAddRefused")
+    assert out["empty"] == {
+        "note": "Type an email address to add.",
+        "invalid": "true",
+        "described": True,
+    }
+    assert out["refused"] == {
+        "note": "That address is already on the list.",
+        "invalid": "true",
+        "described": True,
+    }
+    assert out["edited"] == {"note": None, "invalid": None, "described": False}
+    assert out["toasts"] == []
+
+
+def test_the_bar_does_not_say_saving_while_the_password_is_asked_for() -> None:
+    out = _run("reauthWait")
+    ((look, words),) = out["asked"]
+    assert look == {
+        "text": "Save Settings",
+        "disabled": True,
+        "status": "Confirm it’s you to save.",
+    }
+    assert words == {"title": "Confirm it’s you"}
+    assert out["cancelled"] == {
+        "text": "Try again",
+        "disabled": False,
+        "status": "Not saved. Confirm it’s you to save.",
+    }
+
+
+def test_a_refused_field_leaves_save_on_the_button_and_a_server_fault_try_again() -> None:
+    out = _run("refusedButton")
+    assert out["outOfRange"] == {"text": "Save Settings", "danger": False}
+    assert out["serverFault"] == {"text": "Try again", "danger": True}
+
+
+def test_the_save_bar_is_hidden_when_its_slide_away_ends_and_not_before() -> None:
+    out = _run("barLeaves")
+    assert out["shown"] == {"on": True, "leaving": False}
+    assert out["discarded"] == {"on": False, "leaving": True}
+    assert out["gone"] == out["timed"] == {"on": False, "leaving": False}
+    assert out["back"] == {"on": True, "leaving": False}
+
+
+def test_a_save_from_a_card_gives_the_focus_back_only_for_a_key_press() -> None:
+    assert _run("saveFrom") == {"pointer": False, "keyboard": True}
+
+
 def test_an_address_for_tvs_from_a_page_left_open_is_not_refused() -> None:
     # Nothing reads it any more, so what such a page sends is never a reason to refuse the save.
     for sent in ("http://localhost", "watch.example.org", "https://u:p@watch.example.org/x?y"):
@@ -332,7 +382,7 @@ def test_an_admin_resets_someone_elses_password_and_sees_it_once() -> None:
         "value": "Abcd-Efgh-2345-Jkmn",
         "readOnly": True,
         "focused": True,
-        "asked": "Re-authenticate to reset bob’s password",
+        "asked": "Confirm it’s you",
     }
     assert out["copied"] == ["Abcd-Efgh-2345-Jkmn"]
     # Done forgets the password and gives the focus back to the button
@@ -452,7 +502,8 @@ def test_a_role_change_or_delete_is_sent_once_from_a_control_that_keeps_the_focu
 
 def test_the_password_dialog_for_a_delete_names_the_delete() -> None:
     words = _run("deleteWords")
-    assert "delete bob" in words["title"]
+    assert words["title"] == "Confirm it’s you"
+    assert "delete bob" in words["descText"]
     assert words["confirmVariant"] == "danger"
     assert "delete" in words["confirmLabel"] and "save" not in json.dumps(words)
 

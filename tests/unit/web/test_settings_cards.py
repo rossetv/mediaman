@@ -335,7 +335,8 @@ def test_a_card_with_edits_offers_save_beside_its_test_and_a_clean_one_does_not(
     out = _cards("saveInCard")
     assert out["sonarr"] is None
     assert out["radarr"] == ["Save", "intg-acts", "radarr"]
-    assert out["saved"] == 1
+    # a press with the pointer is told apart from a key, so a phone keeps its keyboard down
+    assert out["saved"] == [False, True]
 
 
 def test_once_saved_the_cards_save_goes_and_the_focus_moves_on_to_test() -> None:

@@ -175,8 +175,9 @@ const scenarios = {
     card(p.doc, page, 'sonarr', 'Sonarr');
     const radarr = card(p.doc, page, 'radarr', 'Radarr');
     const bar = p.doc.body.appendChild(build(p.doc, ['button', { id: 'btn-save' }, 'Save']));
-    let saved = 0;
-    bar.addEventListener('click', () => { saved += 1; });
+    const saved = [];
+    p.ctx.MM.settings.savebar.save = (fromKeyboard) => { saved.push(fromKeyboard); };
+    void bar;
     p.ctx.MM.settings.toggles.init();
     p.ctx.MM.settings.integrations.paintTests();
     const shown = (svc) => {
@@ -186,7 +187,8 @@ const scenarios = {
     const out = { sonarr: shown('sonarr'), radarr: shown('radarr') };
     const btn = radarr.querySelector('.intg-save');
     btn.focus();
-    click(p.doc, btn);
+    click(p.doc, btn, { detail: 1 });
+    click(p.doc, btn, { detail: 0 });
     out.saved = saved;
     // The save stored the edits: the card is clean, and the focus moves on to Test.
     p.ctx.MM.settings.savebar.isEdited = () => false;
