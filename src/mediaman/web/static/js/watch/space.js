@@ -104,7 +104,6 @@
     return plural(Math.floor(days / by[0]), by[1]) + ' ago';
   }
 
-  function daysLeft(n) { return n < 0 ? 'Leaving any day' : n === 0 ? 'Leaving today' : n === 1 ? '1 day left' : n + ' days left'; }
 
   function withSeason(title, season) {
     if (season === null || season === undefined) return title;
@@ -1354,7 +1353,7 @@
     var sub = el('small');
     if (item.protected) add(sub, el('span', 'space-tag space-tag--kept', 'Kept'), document.createTextNode(' · '));
     if (item.deletion_days !== null && item.deletion_days !== undefined) {
-      add(sub, el('span', 'space-tag space-tag--leaving', daysLeft(item.deletion_days)), document.createTextNode(' · '));
+      add(sub, el('span', 'space-tag space-tag--leaving', window.MM.dom.leavingShortText(item.deletion_days)), document.createTextNode(' · '));
     }
     var bits = [];
     if (item.season_count) bits.push(plural(item.season_count, 'season'));

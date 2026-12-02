@@ -252,6 +252,7 @@ def test_the_keep_dialog_of_a_card_picks_the_season_whose_date_the_card_shows() 
     assert out["nothingLeaves"] == []
     assert out["soonest"] == ["s3"]
     assert out["past"].endswith("leaves any day")
+    assert out["tomorrow"].endswith("leaves in 1 day")
 
 
 def test_the_keep_dialog_holds_the_room_of_keeps_only_for_a_show_that_has_one() -> None:

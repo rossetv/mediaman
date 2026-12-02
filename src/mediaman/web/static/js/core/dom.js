@@ -42,6 +42,10 @@
  *   MM.dom.minutes(n)
  *     "40 min", "2 h", "1 h 5 min": how long, as every page writes it.
  *
+ *   MM.dom.leavingText(days) / MM.dom.leavingShortText(days)
+ *     When a title is deleted, as the card badge says it: "Leaving in 5 days", "Leaving today", "Leaving any day"
+ *     (past due); the short one reads "5 days left" for a day still to come.
+ *
  *   MM.dom.rate(bytesPerSecond)
  *     "850 KB/s", "3 MB/s", "1.25 GB/s", the number and its unit kept together: a transfer's speed; "—" where it is not a number.
  *
@@ -92,12 +96,25 @@
 
   function clock(date) { return new Date(date).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); }
 
+  function leavingText(days) {
+    if (days < 0) return 'Leaving any day';
+    if (!days) return 'Leaving today';
+    return days === 1 ? 'Leaving in 1 day' : 'Leaving in ' + days + ' days';
+  }
+
   global.MM.dom = {
 
     minutes: function (n) {
       if (n < 60) return n + ' min';
       var rest = n % 60;
       return Math.floor(n / 60) + ' h' + (rest ? ' ' + rest + ' min' : '');
+    },
+
+    leavingText: leavingText,
+
+    leavingShortText: function (days) {
+      if (days <= 0) return leavingText(days);
+      return days === 1 ? '1 day left' : days + ' days left';
     },
 
     rate: function (b) {

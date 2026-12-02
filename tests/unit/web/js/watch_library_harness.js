@@ -641,7 +641,8 @@ const scenarios = {
     const several = await keepDialog({ seasons: seasonsOf(null, null) });
     const movedOn = await keepDialog({ seasons: seasonsOf(null, { leaving: leaves(9) }, { leaving: leaves(4) }) });
     const past = await keepDialog({ seasons: seasonsOf({ leaving: leaves(-3) }) });
-    return { ticked, leavingOnes, nothingLeaves: several.ticked(), soonest: movedOn.ticked(), past: past.doc.querySelector('.keep-season-details').textContent };
+    const tomorrow = await keepDialog({ seasons: seasonsOf({ leaving: leaves(1) }) });
+    return { tomorrow: tomorrow.doc.querySelector('.keep-season-details').textContent, ticked, leavingOnes, nothingLeaves: several.ticked(), soonest: movedOn.ticked(), past: past.doc.querySelector('.keep-season-details').textContent };
   },
 
   async keepChanged() {
