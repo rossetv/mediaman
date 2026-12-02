@@ -62,7 +62,7 @@ def test_a_file_that_cannot_be_used_is_refused_in_words() -> None:
         "justOver": "That photo is 10.1 MB. The most is 10 MB.",
         "small": "That photo is 90 × 72 pixels. It needs at least 128 each way.",
         "broken": "not a photo",
-        "heicNot": "This browser cannot open HEIC photos",
+        "heicNot": "This browser can’t open HEIC photos",
     }.items():
         said, placing, kept = out[name]
         assert words in said and not placing and kept == 0, name

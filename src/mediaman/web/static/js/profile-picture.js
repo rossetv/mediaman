@@ -20,7 +20,7 @@
   var STEP = 16;
   var WORDS = {
     type: 'That file is not a photo mediaman can use. Choose a JPEG, PNG or WebP.',
-    heic: 'This browser cannot open HEIC photos. Choose a JPEG, PNG or WebP.',
+    heic: 'This browser can’t open HEIC photos. Choose a JPEG, PNG or WebP.',
     place: 'This browser couldn’t prepare that photo. Try another.',
     save: 'Couldn’t save your picture. Try again.',
     big: 'That photo is too big. Choose a smaller one.',

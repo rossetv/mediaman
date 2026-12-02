@@ -304,7 +304,7 @@
         (untouched.length > 1 ? 'they stay as they were.' : 'it stays as it was.'));
     }
     if (refused.length) {
-      said.push('A secret cannot start or end with ****. ' + inWords(refused.map(fieldLabel)) +
+      said.push('A secret can’t start or end with ****. ' + inWords(refused.map(fieldLabel)) +
         (refused.length > 1 ? ' stay as they were.' : ' stays as it was.'));
     }
     window.UIFeedback.toast(said.join(' '), { duration: 8000 });
@@ -433,7 +433,7 @@
     invalid_url: 'One of the addresses is not a valid http or https URL.',
     url_too_long: 'One of the addresses is too long.',
     too_many_requests: 'That’s a lot at once. Wait a minute, then try again.',
-    settings_decrypt_failed: 'Saved secrets could not be read — check the secret key.',
+    settings_decrypt_failed: 'Saved secrets couldn’t be read — check the secret key.',
   };
 
   // Plain endings for what the server says about one field, matched on its
@@ -443,7 +443,7 @@
     [/must include a host/i, 'needs a server name after http:// or https://.'],
     [/invalid URL/i, 'is not a valid address.'],
     [/must not exceed|at most \d+ characters|too long/i, 'is too long.'],
-    [/start or end with \*{4}/, 'cannot start or end with ****.'],
+    [/start or end with \*{4}/, 'can’t start or end with ****.'],
     [/CR, LF, or NUL|ASCII printable/i, 'has characters that are not allowed.'],
     [/must be between (\d+) and (\d+)( \w+)?/i, 'must be between $1 and $2$3.'],
     [/must be at least (\d+)( \w+)?/i, 'must be at least $1$2.'],

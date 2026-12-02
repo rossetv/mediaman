@@ -490,7 +490,7 @@
 
   function noteOf(s) {
     var d = s.data, going = leavingShown(s);
-    if (!s.go && d.in_library && d.plex_error) return 'Plex is not answering, so this cannot play now.';
+    if (!s.go && d.in_library && d.plex_error) return 'Plex is not answering, so this can’t play now.';
     var kept = s.kept ? (s.kept.season !== undefined && s.kept.season !== null ? 'Season ' + s.kept.season + ' kept' : 'Kept') + ' for ' + s.kept.days + ' days' : '';
     if (!going || going.days === undefined || going.days === null) return kept;
     var when = going.days <= 0 ? 'today' : going.days === 1 ? 'tomorrow' : 'in ' + going.days + ' days';

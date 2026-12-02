@@ -307,7 +307,7 @@
         var words = el('span', 'space-meter__free', text === 'Storage' ? text : unset ? text : 'Can’t read');
         if (!unset && text !== 'Storage') words.append(el('span', 'space-meter__word', ' storage'));
         add(b, MM.dom.icon('i-hard-drive'), words);
-        b.setAttribute('aria-label', !stats ? 'Storage, could not be loaded' + leavingLabel()
+        b.setAttribute('aria-label', !stats ? 'Storage, couldn’t be loaded' + leavingLabel()
           : (text === 'Storage' ? text : unset ? 'Storage, not set up' : 'Storage: the disks can’t be read') + marks(b) + leavingLabel());
         return;
       }
@@ -1852,7 +1852,7 @@
       core.toast(text, { variant: 'success', duration: data.already_deleting ? 8000 : undefined });
       tellScheduled();
       return refresh().catch(function () {
-        window.UIFeedback.error('Cleared, but the list could not update. Refresh the page to see it.');
+        window.UIFeedback.error('Cleared, but the list couldn’t update. Refresh the page to see it.');
       });
     }, function (err) {
       window.UIFeedback.error('Couldn’t clear scheduled deletions. ' + MM.api.messageOf(err, 'Try again.'));
