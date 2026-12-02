@@ -521,7 +521,7 @@
 /* WebKit can leave the blur undrawn over the playing video, and through the thin tint alone the seek
    bar and the times under a menu read as part of it; there the tint is all but solid. */
 @supports (font: -apple-system-body) {
-  :where(.player) :is(.player-menu, .player-av) { background: rgb(var(--g-tint) / .96); }
+  :where(.player) :is(.player-menu, .player-av, .player-message) { background: rgb(var(--g-tint) / .96); }
 }
 .player-menu {
   position: absolute;

@@ -154,12 +154,12 @@ def test_a_refused_quality_goes_back_to_the_one_that_played_and_keeps_the_frame(
         (None, "original", "original", "Original · 1080p"),
         ("auto", "720p-4000", "auto", "Automatic · 720p"),
         ("original", "original", "original", "Original · 1080p"),
-        ("1080p-10000", "1080p-10000", "1080p-10000", "1080p · 10 Mbps"),
+        ("1080p-10000", "1080p-10000", "1080p-10000", "1080p High"),
         # Not offered for this title: the nearest lower one.
-        ("1080p-20000", "1080p-10000", "1080p-10000", "1080p · 10 Mbps"),
+        ("1080p-20000", "1080p-10000", "1080p-10000", "1080p High"),
         ("720p-3000", "480p-1500", "480p-1500", "480p · 1.5 Mbps"),
         # Choices of an earlier version of the page.
-        ("best", "best", "1080p-8000", "1080p · 8 Mbps"),
+        ("best", "best", "1080p-8000", "1080p Low"),
         ("low", "low", "480p-1500", "480p · 1.5 Mbps"),
     ],
 )
@@ -369,7 +369,7 @@ def test_the_notice_that_the_original_was_converted_is_marked_for_the_foot_of_th
 
 def test_an_original_that_plays_as_it_is_says_so_on_its_row_and_at_the_foot_of_the_menu(markup):
     out = run(markup, "original_row_direct", plays="plain", saved={"mediaman.watch.quality": None})
-    assert out["sub"] == ["Direct Play · 1080p · no conversion"]
+    assert out["sub"] == ["Direct Play · 1080p"]
     assert out["notes"] == ["Original plays the file as stored, so the server does no conversion."]
 
 
@@ -383,7 +383,7 @@ def test_an_original_whose_sound_is_levelled_never_says_it_has_no_conversion(mar
 
 def test_an_original_row_names_its_picture_format_after_its_size(markup):
     out = run(markup, "original_row_picture", plays="plain", saved={"mediaman.watch.quality": None})
-    assert out == ["Direct Play · 4K Dolby Vision · no conversion"]
+    assert out == ["Direct Play · 4K Dolby Vision"]
 
 
 def test_an_original_that_failed_here_is_no_longer_said_to_play_as_it_is(markup):
@@ -4503,3 +4503,16 @@ def test_segments_that_keep_failing_say_the_video_stopped_loading_and_keep_tryin
     assert out["later"]["message"] == out["message"]
     assert out["later"]["loads"] > out["loads"]
     assert out["back"] is None
+
+
+def test_chapter_pictures_gone_with_the_stream_they_were_asked_of_are_asked_again(markup):
+    out = run(markup, "chapter_picture_gone_in_restart")
+    assert out["old"] and out["stale"] == 0
+    assert set(out["old"]) <= set(out["fresh"])
+
+
+def test_audio_and_subtitles_open_where_the_phone_turns_away_from_close_with_focus_on_the_shown_button(
+    markup,
+):
+    out = run(markup, "chooser_turned_away", saved=_SAVED)
+    assert out == {"open": False, "expanded": ["false", "false"], "html": False, "focus": True}

@@ -4881,6 +4881,28 @@ const scenarios = {
     return out;
   },
 
+  /* Audio & subtitles open in the control of the bar, and the phone turns to where that control
+     is not shown: the sheet closes, and the focus goes to the control that is. */
+  async chooser_turned_away(p) {
+    p.replies[0] = answer('1080p-8000', TRACKS);
+    await streamPlays(p, 30);
+    const own = p.q('[data-tracks]').querySelector('[data-av-btn]');
+    const other = p.q('[data-tracks-top]').querySelector('[data-av-btn]');
+    click(own);
+    await settle();
+    const box = p.q('[data-tracks]').querySelector('.player-av');
+    box.getClientRects = () => [];
+    own.getClientRects = () => [];
+    p.win.listeners.resize.forEach((fn) => fn());
+    await settle();
+    return {
+      open: chooserState(p).open,
+      expanded: [own, other].map((b) => b.getAttribute('aria-expanded')),
+      html: doc.documentElement.classList.contains('player-av-open'),
+      focus: doc.activeElement === other,
+    };
+  },
+
   /* K plays and pauses as Space does; C opens audio and subtitles, which Escape closes. */
   async keys_k_c(p) {
     p.replies[0] = answer('1080p-8000', TRACKS);
@@ -9080,6 +9102,26 @@ Object.assign(scenarios, {
     press(p.q('[data-chapter-btn]'));
     await settle();
     return pics.map((r) => r.url);
+  },
+
+  /* The pictures asked of a stream that restarts meanwhile; each comes back gone: they are asked
+     of the new stream, and none is given up on. */
+  async chapter_picture_gone_in_restart(p) {
+    const pics = p.held.pics = [];
+    const marks = Object.assign({ chapters: CHAPTERS, markers: [] }, WITH_FRAMES);
+    p.replies[0] = answer('1080p-8000', marks);
+    await streamPlays(p, 30);
+    press(p.q('[data-chapter-btn]'));
+    await settle();
+    const old = pics.slice();
+    p.replies.push(answer('720p-4000', marks));
+    click(p.q('[data-quality="720p-4000"]'));
+    await settle();
+    old.forEach((r) => r.answer(404));
+    await settle();
+    const tail = (r) => r.url.split('/').slice(-2).join('/');
+    const fresh = pics.filter((r) => !old.includes(r));
+    return { old: old.map(tail), fresh: fresh.map(tail), stale: fresh.filter((r) => r.url.includes('/stream/a1/')).length };
   },
 
   /* Drawn English in one episode, then in the next played in place. */
