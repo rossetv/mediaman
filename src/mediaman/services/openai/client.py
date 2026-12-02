@@ -280,7 +280,13 @@ def _streamed(
     completed: list[Any] = []
 
     def heard(data: str) -> None:
-        event = json.loads(data)
+        # What is not an event, such as a closing "[DONE]" line, says nothing of the answer.
+        try:
+            event = json.loads(data)
+        except ValueError:
+            return
+        if not isinstance(event, dict):
+            return
         kind = event.get("type")
         if kind == "response.output_text.delta":
             for item in reader.feed(str(event.get("delta", ""))):
