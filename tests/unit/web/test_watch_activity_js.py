@@ -223,6 +223,10 @@ def test_every_network_scale_reads_as_a_round_figure_down_up_and_halfway():
         assert seen["ticks"][0] == seen["top"]
 
 
+def test_the_cpu_and_memory_graphs_scale_to_the_peak_not_to_the_whole_machine():
+    assert _read("stackScales") == [["20%", "2 GB"], ["40%", "8 GB"], ["100%", "16 GB"]]
+
+
 def test_with_up_not_known_no_up_scale_is_shown():
     out = _read("noUp")
     assert out["small"] is True

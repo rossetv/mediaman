@@ -2,7 +2,7 @@
 
 For each configured library the engine:
 
-1. Fetches all items from Plex (via phases.fetch).
+1. Fetches all items from Plex (via scanner.fetch).
 2. Upserts each item into ``media_items`` (via phases.upsert).
 3. Skips items that are protected (forever or active snooze).
 4. Skips items already awaiting deletion.
@@ -169,6 +169,7 @@ class ScanEngine:
         dry_run: bool = False,
         sonarr_client: ArrClient | None = None,
         radarr_client: ArrClient | None = None,
+        unusable_arrs: Collection[str] = (),
         unreadable_limits: Collection[str] = (),
     ) -> None:
         self._conn = conn
@@ -205,6 +206,7 @@ class ScanEngine:
         self._arr_cache = ArrDateCache(
             radarr_client=radarr_client,
             sonarr_client=sonarr_client,
+            unusable=unusable_arrs,
         )
         self._deletions = DeletionExecutor(
             conn=conn,
@@ -213,6 +215,7 @@ class ScanEngine:
             inactivity_days=inactivity_days,
             sonarr_client=sonarr_client,
             radarr_client=radarr_client,
+            unusable_arrs=unusable_arrs,
         )
 
     def sync_library(self) -> dict[str, int]:
@@ -645,12 +648,10 @@ class ScanEngine:
         later than Plex's ``added_at``: an upgraded or re-imported file
         landed after Plex first listed it. Never an earlier one, which
         would bring a deletion forward. Falls back to Plex's
-        ``added_at`` when no Arr record exists. Plex's
-        ``updated_at`` is used only as a last resort because it tracks
-        the **last metadata refresh** — every subtitle download or
-        poster refresh resets it, which would mask deletion eligibility
-        indefinitely. Falls back to ``datetime.now(UTC)`` via
-        ``ensure_tz(None)`` when nothing usable is present.
+        ``added_at`` when no Arr record exists, and to now when Plex
+        gives none either. Plex's ``updated_at`` is never used: it tracks
+        the last metadata refresh, which every subtitle or poster fetch
+        resets.
         """
         file_path = item.get("file_path") or ""
         if not isinstance(file_path, str):
@@ -658,35 +659,11 @@ class ScanEngine:
         plex_added = item.get("added_at")
         if plex_added is not None and not isinstance(plex_added, datetime):
             plex_added = None
-        arr_date_str = self._arr_cache.get(file_path, plain=plex_added is None)
-        if arr_date_str:
-            parsed = _parse_iso_utc(arr_date_str)
-            if parsed is not None:
-                if plex_added is None:
-                    return _ensure_tz(parsed)
-                return max(_ensure_tz(parsed), _ensure_tz(plex_added))
-            # Substituting ``datetime.now(UTC)`` for an unparseable Arr
-            # date would make the item look freshly added and give it
-            # permanent protection from deletion. Log the bad value
-            # and fall through to the Plex ``added_at`` chain so the
-            # item is evaluated normally.
-            logger.warning(
-                "engine.resolve_added_at.bad_arr_date file_path=%r value=%r — "
-                "falling through to Plex added_at",
-                item.get("file_path", ""),
-                arr_date_str,
-            )
-        # Plex ``added_at`` is the file-arrival time and the only correct
-        # eligibility source. ``updated_at`` is a metadata-refresh marker —
-        # every subtitle/poster refresh resets it — so it is deliberately
-        # NOT used as a fallback: doing so would (a) keep recently-touched
-        # items permanently young and immune to deletion, and (b) diverge
-        # from ``upsert_media_item``, which stores ``added_at or now`` and
-        # never consults ``updated_at``. With ``updated_at`` dropped, the
-        # eligibility clock and the persisted ``media_items.added_at`` agree.
-        # A missing ``added_at`` falls straight to ``now`` via
-        # ``_ensure_tz(None)`` — the item is treated as freshly added and
-        # simply ages in on subsequent scans.
+        # The cache keeps only dates that parse, so a date it gives is never dropped here.
+        arr_added = _parse_iso_utc(self._arr_cache.get(file_path, plain=plex_added is None))
+        if arr_added is not None:
+            return arr_added if plex_added is None else max(arr_added, _ensure_tz(plex_added))
+        # As upsert_media_item stores it: a missing ``added_at`` is now, and ages in.
         return _ensure_tz(plex_added)
 
     def _remove_items_of_gone_libraries(self) -> int:

@@ -40,6 +40,10 @@ def test_a_sign_in_names_its_device_as_text_or_has_its_dates_alone() -> None:
     assert old.startswith("<b>Safari on iPhone")
 
 
+def test_every_sign_in_stacks_its_dates_whether_or_not_it_has_a_button() -> None:
+    assert _run("dateBlocks") == [["DIV", "DIV"], ["DIV", "DIV"]]
+
+
 def test_a_sign_in_kept_signed_in_says_so() -> None:
     here, other = _run("remembered")
     assert "Kept signed in" in here and "Kept signed in" not in other

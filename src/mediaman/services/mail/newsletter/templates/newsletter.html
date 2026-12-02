@@ -20,11 +20,21 @@
 {%- endmacro -%}
 {#- Where a pick stands, when it is no longer one to download: a dot of its colour and its name. -#}
 {%- macro state(label,dot) -%}<table role="presentation" cellpadding="0" cellspacing="0"><tr><td class="t2" style="padding:12px 0;color:#5f5f66;font-size:13px;font-weight:600;line-height:20px;white-space:nowrap;{{ m.ff }}"><span aria-hidden="true" style="display:inline-block;width:8px;height:8px;margin-right:8px;border-radius:4px;background:{{ dot }};vertical-align:1px"></span>{{ label }}</td></tr></table>{%- endmacro -%}
+{#- Where a pick stands, or its button. -#}
+{%- macro action(i) -%}{% if i.download_state=="in_library" %}{{ state("In the library","#30d158") }}{% elif i.download_state=="downloading" %}{{ state("Downloading","#2997ff") }}{% elif i.download_state=="queued" %}{{ state("On its way","#ff9f0a") }}{% elif i.download_state=="needs_attention" %}{{ state("Needs attention","#ff453a") }}{% elif i.download_url %}{{ m.pill(i.download_url,"Download",i.title) }}{% endif %}{%- endmacro -%}
+{#- A section of one pick: the card spans the row, its poster beside its words and button. -#}
+{%- macro lone_pick(i) -%}
+<tr><td class="pk" style="padding:0 24px 4px"><table role="presentation" class="picks" width="100%" cellpadding="0" cellspacing="0"><tbody class="pb"><tr class="row"><td class="cell pc" style="padding:0 8px 32px;font-size:13px;{{ m.wrap }}{{ m.ff }}"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr valign="top"><td class="lp" width="168" style="width:168px">{{ m.pic(i.poster_url,i.title,168,252,8,true) }}</td><td class="lt" style="padding-left:20px"><div class="t1" style="font-size:17px;font-weight:600;line-height:22px;color:#1d1d1f">{{ i.title }}</div>
+<div class="t2" style="margin-top:2px;line-height:18px;color:#5f5f66">{{ "Movie" if i.media_type=="movie" else "TV" }}{% if i.rating %} · ★ {{ i.rating }}{% endif %}</div>
+{% if i.reason %}<div class="t2" style="margin-top:6px;line-height:18px;color:#5f5f66">{{ i.reason }}</div>{% endif %}
+<div style="padding-top:12px">{{ action(i) }}</div></td></tr></table></td></tr></tbody></table></td></tr>
+{%- endmacro -%}
 {#- Three cards to a row over a row of their buttons, so that every button of the row sits on one
     line however long a card's words; a short last row keeps to the left, as the app's rows do.
     "order" places each cell on a phone, each card above its button, and is nothing in a table. -#}
 {%- macro picks(title,sub,items) -%}
 {{ sec(title,sub) }}
+{%- if items|length == 1 %}{{ lone_pick(items[0]) }}{% else %}
 <tr><td class="pk" style="padding:0 24px 4px"><table role="presentation" class="picks" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed"><colgroup>{% for _ in range(3) %}<col width="33.33%">{% endfor %}</colgroup><tbody class="pb">
 {%- for row in items|batch(3) %}{% set first = loop.index0 * 3 %}{% set side = 3 - row|length %}
 {%- for part in ("card","act") %}<tr class="row"{% if part == "card" %} valign="top"{% endif %}>
@@ -35,9 +45,10 @@
 <div class="t2" style="margin-top:2px;line-height:18px;color:#5f5f66">{{ "Movie" if i.media_type=="movie" else "TV" }}{% if i.rating %} · ★ {{ i.rating }}{% endif %}</div>
 {% if i.reason %}<div class="t2" style="margin-top:6px;line-height:18px;color:#5f5f66">{{ i.reason }}</div>{% endif %}</div>
 {%- else %}padding:10px 8px 32px">
-{%- if i.download_state=="in_library" %}{{ state("In the library","#30d158") }}{% elif i.download_state=="downloading" %}{{ state("Downloading","#2997ff") }}{% elif i.download_state=="queued" %}{{ state("On its way","#ff9f0a") }}{% elif i.download_state=="needs_attention" %}{{ state("Needs attention","#ff453a") }}{% elif i.download_url %}{{ m.pill(i.download_url,"Download",i.title) }}{% endif %}{% endif %}</td>
+{{ action(i) }}{% endif %}</td>
 {%- endfor %}{% if side %}<td class="gap" colspan="{{ side }}"></td>{% endif %}</tr>{% endfor %}{% endfor %}
 </tbody></table></td></tr>
+{%- endif %}
 {%- endmacro -%}
 {%- macro rowitem(poster,title,lines,act,pw=64,ph=96) -%}
 <tr><td class="pad" style="padding:0 32px"><table role="presentation" class="item" width="100%" cellpadding="0" cellspacing="0"><tbody class="ib"><tr class="r" valign="top">

@@ -327,7 +327,7 @@
     });
   }
 
-  /* The marks of a missing folder, of paused and of off deletions, and their words. */
+  /* The marks of a missing folder, of paused deletions, of off deletions and of a dry run, and their words. */
   function marks(b) {
     var said = '';
     if (stats.unavailable_roots.length || stats.arr_unreachable.length || stats.arr_unplaced) {
@@ -337,9 +337,9 @@
       said += stats.unavailable_roots.length === 1 ? ', a folder is missing' : ', ' + stats.unavailable_roots.length + ' folders are missing';
     }
     if (stats.arr_unreachable.length || stats.arr_unplaced) said += ', deletions are paused';
-    if (stats.deletions_off) {
+    if (!deletes()) {
       b.append(MM.dom.icon('i-circle-info', 'space-meter__info'));
-      said += ', deletions are off';
+      said += stats.deletions_off ? ', deletions are off' : ', a dry run is on';
     }
     return said;
   }

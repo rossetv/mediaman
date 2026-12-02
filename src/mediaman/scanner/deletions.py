@@ -448,13 +448,11 @@ def _delete_files_on_disk(
         conn.commit()
         return None
     except FileNotFoundError as exc:
-        # The file vanished between fetch and rm — likely
-        # deleted out-of-band. The standard recovery path
-        # (recover_stuck_deletions sees file absent → marks
-        # deleted) handles this cleanly on the next run, so
-        # leave the row in 'deleting' state. Treated as
-        # transient because the action row itself is still
-        # valid and a future run will reconcile it.
+        # The file vanished between fetch and rm, maybe deleted
+        # out-of-band. Leave the row in 'deleting' for the next
+        # run's recover_stuck_deletions: it books the deletion
+        # only once _settle_intent has recorded the files as
+        # removed, and otherwise resets the row or cancels it.
         logger.info(
             "engine.delete.file_missing id=%s path=%r — "
             "leaving row in 'deleting' state; next run will "
@@ -770,6 +768,28 @@ def _not_unmonitored(row: DeletionRow, reason: str) -> str:
     )
 
 
+def _not_told_yet(row: DeletionRow) -> str:
+    service = _service(row)
+    return (
+        f"Not unmonitored in {service} yet: {row.title} — {service} cannot be used now; "
+        "it may download it again until it is told"
+    )
+
+
+def _warned_not_told(conn: sqlite3.Connection, row: DeletionRow) -> bool:
+    """Return True if History warned that *row*'s service was not told of its deletion.
+
+    Matched by action alone, not its wording: while the mark waits, that warning is the
+    only ``unmonitor_skipped`` its deletion gets.
+    """
+    found = conn.execute(
+        "SELECT 1 FROM audit_log WHERE media_item_id = ? AND id > ? "
+        "AND action = 'unmonitor_skipped' LIMIT 1",
+        (row.media_item_id, row.id),
+    ).fetchone()
+    return found is not None
+
+
 def _on_disk_again(row: DeletionRow) -> bool:
     paths = row.removed_paths.union(tracked_paths(row) or [])
     return any(os.path.lexists(path) for path in paths)
@@ -797,12 +817,14 @@ def _entry_to_rescan(row: DeletionRow, client: ArrClient) -> int | None:
 class _Told(NamedTuple):
     """What became of a booked deletion's mark: the entry left to rescan, and what to audit.
 
-    With *keep* the mark stays as it is, for the next call to try again.
+    With *keep* the mark stays as it is, for the next call to try again. *unlisted*
+    is set when the service answered that it has no entry for the title.
     """
 
     rescan_id: int | None = None
     note: str | None = None
     keep: bool = False
+    unlisted: bool = False
 
 
 def _tell(
@@ -821,11 +843,7 @@ def _tell(
     left = f"Left monitored in {service}: {row.title}"
     if _on_disk_again(row):
         return _Told(note=f"{left} — a copy of it is on disk again")
-    later = _Told(
-        note=f"Not unmonitored in {service} yet: {row.title} — {service} cannot be used now; "
-        "it may download it again until it is told",
-        keep=True,
-    )
+    later = _Told(note=_not_told_yet(row), keep=True)
     if client is None or service in turn.unusable:
         return later
     began = monotonic()
@@ -846,6 +864,8 @@ def _tell(
         turn.note_no_answer(service, exc, began)
         turn.unanswered.add(row.id)
         return later
+    if outcome is None:
+        return _Told(unlisted=True)
     return _Told(rescan_id=outcome) if isinstance(outcome, int) else _Told(note=outcome)
 
 
@@ -862,12 +882,13 @@ def _drop_old_marks(
         client = radarr_client if row.media_type == "movie" else sonarr_client
         if client is None and service not in turn.unusable:
             continue
+        # Said alike whether it was asked and gave no answer, or never asked (dry run, app off).
         waited = f"within {_MARK_MAX_AGE.days} days of its deletion"
         note = (
-            f"Not rescanned in {service}: {row.title} — {service} could not be asked to {waited}; "
+            f"Not rescanned in {service}: {row.title} — {service} was not asked to rescan {waited}; "
             "it may still list the deleted files"
             if rescan
-            else f"Left monitored in {service}: {row.title} — {service} could not be told "
+            else f"Left monitored in {service}: {row.title} — {service} was not told "
             f"{waited}, so it may download it again"
         )
         logger.warning("engine.delete.mark_dropped media_id=%s — %s", row.media_item_id, note)
@@ -933,6 +954,23 @@ def unmonitor_deleted(
                 news = finish_unmonitor(conn, row.id)
             if news and told.note is not None:
                 log_audit(conn, row.media_item_id, "unmonitor_skipped", told.note)
+            # History said it may download it again; say it no longer can, once the service said so.
+            elif (
+                news
+                and (told.rescan_id is not None or told.unlisted)
+                and _warned_not_told(conn, row)
+            ):
+                service = _service(row)
+                if told.unlisted:
+                    action = "delete_unlisted"
+                    detail = (
+                        f"Not monitored in {service}: {row.title} — once it answered, it no "
+                        "longer listed it, so it will not download it again"
+                    )
+                else:
+                    action = "delete_unmonitored"
+                    detail = f"Unmonitored in {service}: {row.title} — once it answered"
+                log_audit(conn, row.media_item_id, action, detail)
 
 
 def rescan_deleted(
@@ -1244,6 +1282,7 @@ class DeletionExecutor:
         inactivity_days: int = 30,
         sonarr_client: ArrClient | None = None,
         radarr_client: ArrClient | None = None,
+        unusable_arrs: Collection[str] = (),
     ) -> None:
         self._conn = conn
         self._dry_run = dry_run
@@ -1264,6 +1303,8 @@ class DeletionExecutor:
         self._limit_titles: list[_Title] = []
         # The files held for titles removed from the library: True by a keep, False by a watch.
         self._held_files: dict[str, bool] = {}
+        # Radarr/Sonarr set up but not to be used, so their titles stay marked.
+        self._unusable_arrs = frozenset(unusable_arrs)
         self._turn = ArrTurn()
 
     def execute(
@@ -1310,7 +1351,7 @@ class DeletionExecutor:
             int(library) for library in unreadable_limits if library.isdecimal()
         )
         self._held_files = files_held_for_gone_titles(self._conn, self._inactivity_days)
-        self._turn = ArrTurn()
+        self._turn = ArrTurn(unusable=set(self._unusable_arrs))
         rows = self._recover_then_fetch_pending(now)
         if self._dry_run:
             self._preview(rows, now)

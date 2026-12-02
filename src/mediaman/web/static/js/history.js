@@ -56,6 +56,8 @@
     dry_run_skip: ['in a dry run, skipped', 'scan', 'i-rotate-right'],
     media_missing: ['could not find', 'scan', 'i-magnifying-glass'],
     unmonitor_skipped: ['left', 'scan', 'i-rotate-right', 'monitored: Sonarr/Radarr may download it again'],
+    delete_unmonitored: ['unmonitored', 'scan', 'i-check', 'in Sonarr/Radarr once it answered'],
+    delete_unlisted: ['found', 'scan', 'i-check', 'no longer in Sonarr/Radarr, so it will not download it again'],
     library_left_out: ['did not scan', 'bad', 'i-triangle-exclamation']
   };
   /* A security event: what a person did, as a verb. What is not here reads by its label. */

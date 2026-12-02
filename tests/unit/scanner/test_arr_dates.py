@@ -59,6 +59,16 @@ class TestPlexAndArrPathsUnderDifferentRoots:
         assert cache.date_unknown("/media/tv/Gone/Season 01", movie=False) is True
         assert cache.date_unknown("/media/anime/Gone/Season 01", movie=False) is False
 
+    def test_a_date_without_a_zone_is_compared_with_one_that_has_it(self):
+        radarr = _radarr_with(
+            [
+                _film("/movies/Film (2020)", date="2026-06-01T00:00:00"),
+                _film("/data/movies/Film (2020)", date="2024-01-01T00:00:00Z"),
+            ]
+        )
+        cache = ArrDateCache(radarr_client=radarr)
+        assert cache.get("/media/movies/Film (2020)/F.mkv") == "2026-06-01T00:00:00"
+
     def test_two_films_at_the_same_place_keep_the_newer_date(self):
         radarr = _radarr_with(
             [

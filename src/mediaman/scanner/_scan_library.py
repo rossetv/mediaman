@@ -32,7 +32,7 @@ from mediaman.scanner.fetch import FetchedLibrary, PlexItemFetch
 from mediaman.scanner.phases.evaluate import evaluate_item
 from mediaman.scanner.phases.upsert import schedule_deletion as _phase_schedule_deletion
 from mediaman.scanner.phases.upsert import upsert_item as _phase_upsert_item
-from mediaman.scanner.repository.rekeyed import _delete_unclaimed
+from mediaman.scanner.repository.rekeyed import delete_unclaimed
 from mediaman.scanner.repository.watch_credit import last_watched_by_media_item
 
 if TYPE_CHECKING:
@@ -135,7 +135,7 @@ class _GuardSets:
 def _build_guard_sets(conn: sqlite3.Connection, media_ids: list[str]) -> _GuardSets:
     """Batch-load the guard sets and mediaman play credits for a library.
 
-    Two ``IN (...)`` queries instead of one repository.is_protected and
+    Three ``IN (...)`` queries instead of one repository.is_protected and
     repository.is_already_scheduled round trip per item. The active-ness
     rules in the two repository helpers match the per-item predicates
     byte-for-byte.
@@ -353,7 +353,7 @@ def _unschedule(engine: ScanEngine, media_id: str, title: str) -> None:
     """
     if engine._dry_run:
         return
-    if not _delete_unclaimed(
+    if not delete_unclaimed(
         engine._conn,
         "media_item_id = ? AND action = 'scheduled_deletion' AND token_used = 0",
         (media_id,),
