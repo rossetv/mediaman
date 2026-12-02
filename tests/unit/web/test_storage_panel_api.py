@@ -448,6 +448,21 @@ class TestNotices:
         conn.commit()
         assert get("/api/dashboard/stats")["arr_unreachable"] == []
 
+    def test_a_key_the_last_scan_could_not_read_is_told_apart_from_an_outage(
+        self, get, conn, disks
+    ):
+        write_unreachable(conn, ["Radarr", "Sonarr"], unreadable=["Radarr"])
+        conn.commit()
+        body = get("/api/dashboard/stats")
+        assert (body["arr_unreachable"], body["arr_key_unreadable"]) == (
+            ["Radarr", "Sonarr"],
+            ["Radarr"],
+        )
+
+        write_unreachable(conn, ["Sonarr"])
+        conn.commit()
+        assert get("/api/dashboard/stats")["arr_key_unreadable"] == []
+
     def test_the_hold_for_a_series_sonarr_has_no_folder_for_is_told_apart_from_an_outage(
         self, get, conn, disks
     ):

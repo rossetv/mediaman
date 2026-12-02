@@ -11,6 +11,7 @@ from plexapi.exceptions import PlexApiException
 from starlette.responses import Response
 
 from mediaman.core.audit import security_event
+from mediaman.core.time import now_utc, parse_iso_utc
 from mediaman.db import (
     finish_scan_run,
     get_db,
@@ -136,7 +137,17 @@ def scan_status(admin: str = Depends(get_current_admin)) -> dict[str, object]:
     conn = get_db()
     running = is_scan_running(conn)
     if running:
-        return {"running": True}
+        # How long, not when: the page's clock need not agree with the server's.
+        row = conn.execute(
+            "SELECT started_at FROM scan_runs WHERE finished_at IS NULL ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        began = parse_iso_utc(row["started_at"]) if row else None
+        if began is None:
+            return {"running": True}
+        return {
+            "running": True,
+            "elapsed_seconds": max(0, int((now_utc() - began).total_seconds())),
+        }
     row = conn.execute("SELECT status, error FROM scan_runs ORDER BY id DESC LIMIT 1").fetchone()
     if row is None or (row["status"] == "done" and not row["error"]):
         return {"running": False}

@@ -752,6 +752,17 @@ const scenarios = {
     await p.refresh();
     return { was, back: look() };
   },
+  // Radarr's saved key cannot be read, Sonarr is down: each is told as what it is.
+  async keyUnreadableNotice() {
+    const p = await page(undefined, (s) => { s.extra = { arr_unreachable: ['Radarr', 'Sonarr'], arr_key_unreadable: ['Radarr'] }; });
+    await p.open();
+    const look = () => ['storage', 'scheduled'].map((k) => p.all('#space-' + k + ' [role="alert"]').map((n) => n.textContent));
+    const out = { was: look() };
+    p.server.extra = { arr_unreachable: ['Sonarr'] };
+    await p.refresh();
+    out.back = look();
+    return out;
+  },
   // One series Sonarr has no folder for failed at a scan: every season waits, Sonarr answered.
   async unplacedNotice() {
     const p = await page(undefined, (s) => { s.extra = { arr_unplaced: true }; });
@@ -1562,6 +1573,21 @@ const scenarios = {
       return { out, read, stopped: said() === ended };
     };
     return { started: await of(), already: await of('already_running') };
+  },
+  // The scan was already running for 40 s when this page asked to start one.
+  async scanFinishedInFromRealStart() {
+    const p = await page();
+    let now = 0;
+    p.ctx.Date = { now: () => now };
+    p.server.scan = { running: true, elapsed_seconds: 40 };
+    p.server.post = () => ({ status: 'already_running' });
+    await p.open('storage');
+    await p.click(p.$('space-scan'));
+    now += 1000; await p.run(3000);
+    now += 2000;
+    p.server.scan = { running: false };
+    await p.run(3000);
+    return p.$('space-scan-status').textContent;
   },
   // The panel is closed before the scan ends.
   async scanEndsClosed() {
