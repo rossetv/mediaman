@@ -173,6 +173,7 @@
   var gone = null; // how the play ended that was shown: {reason, last, tv}
   var seen = null; // the play last shown, {play_id, rating_key, ...}
   var restarted = null; // mediaman was heard to have restarted under the play shown: {id, at}, of its TV
+  var stopLater = null; // a Stop pressed before the TV picked up a play lost in a restart: {id, key}
   var starting = {}; // by TV: whether a press that starts a stream is not answered yet
   var leaving = null; // a stop of this page under way: what it is for
   var fails = 0;
@@ -301,6 +302,16 @@
     var p = tv.play;
     // Another TV shown has nothing of the restart to wait for.
     if (restarted && restarted.id !== tv.id) restarted = null;
+    if (p && stopLater && stopLater.id === tv.id) {
+      var stopped = stopLater;
+      stopLater = null;
+      // The play the person stopped, picked up again: stopped once more, and never shown.
+      if (p.rating_key === stopped.key && p.mine !== false && !starting[tv.id] && sinceRestart() < RESUME_MS) {
+        tv.play = null;
+        post({ kind: 'stop', play_id: p.play_id }).then(null, function () { tick(); });
+        return;
+      }
+    }
     // The TV plays on through a restart of mediaman and soon picks itself up: shown so meanwhile.
     if (before && !p && !tv.last && (tv.boot !== boot || sinceRestart() < Infinity)) {
       if (sinceRestart() === Infinity) restarted = { id: tv.id, at: now() };
@@ -984,7 +995,7 @@
       leaving = null;
       if (then) { then(last || p); return; }
       // Only one's own, on a paired TV, is offered back: a Chromecast has let go of its session.
-      var back = !was.ended && was.id !== CAST && p.mine !== false
+      var back = !was.ended && was.id !== CAST && p.mine !== false && !(stopLater && stopLater.id === was.id)
         ? function () { return giveBack({ id: was.id, key: p.rating_key, at: last && last.position_s != null ? last.position_s : was.at, p: p }, null, p.play_id); }
         : null;
       if (!was.ended && saidByPage(was.id, back)) { if (isOpen) close(); }
@@ -996,6 +1007,11 @@
       done(data.tv && data.tv.last);
     }, function (err) {
       leaving = null;
+      // Nothing plays yet as the TV picks itself up after a restart: stopped once it has.
+      if (err.error === 'not_playing' && holdsRestart() && tv && tv.id === was.id) {
+        stopLater = { id: was.id, key: p.rating_key };
+        tv.play = null;
+      }
       if (err.error === 'not_playing') done(null);
       else refuse(err);
       render();
