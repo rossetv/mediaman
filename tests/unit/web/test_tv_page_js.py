@@ -98,9 +98,10 @@ def test_an_unpaired_tv_stops_the_film_and_keeps_nothing() -> None:
 
 def test_a_refused_tv_is_signed_out_only_where_its_code_is_gone_too() -> None:
     out = _run("unpairedWithACodeShown")
-    assert "is ready" in out["back"]
+    assert "482 916" in out["showing"]
     # the code may have been entered, and its pairing not yet be stored
     assert "482 916" in out["said"] and "Connected to tobias" in out["late"]
+    # one it backed out of was ended with it
     assert "This TV was unpaired" in out["gone"] and out["store"] == {}
 
 
@@ -1205,6 +1206,21 @@ def test_a_next_episode_offered_late_leaves_the_ring_on_stop_and_ok_stops() -> N
     assert out["asks"] == ["stop"]
 
 
+def test_back_from_a_code_to_pair_another_person_ends_the_code() -> None:
+    out = _run("anotherPersonBack")
+    assert out["shown"] and out["polledBefore"] >= 1
+    assert not out["code"]
+    assert out["dropped"] == ["fresh"]
+    assert out["polledAfter"] == 0
+
+
 def test_the_page_says_while_the_player_controls_show_so_a_toast_sits_above_them() -> None:
     out = _run("controlsUp")
     assert out == {"woken": True, "gone": False, "again": True, "ended": False}
+
+
+def test_back_before_the_code_comes_stays_back_and_ends_the_late_code() -> None:
+    out = _run("anotherPersonBackEarly")
+    assert out["idle"] and not out["code"]
+    assert out["dropped"] == ["fresh"]
+    assert out["polled"] == 0

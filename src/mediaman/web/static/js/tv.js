@@ -362,6 +362,8 @@
       asking = false;
       if (status === 200) {
         heard();
+        // Backed out of before it came: it is not shown, and not left to pair anyone.
+        if (token && mode === 'idle') { send('code/drop', got.token, {}, 15000, function () {}); show(); return; }
         var old = pending;
         var fresh = pending = { token: got.token, code: got.code, until: now() + got.expires_in_s * 1000, ranOut: Boolean(ranOut) };
         waitUntil = 0;
@@ -2741,7 +2743,11 @@
       newCode(false);
     }
     else if (what === 'a') { begin(); }
-    else if (what === 'i') { mode = token ? 'idle' : mode; }
+    else if (what === 'i') {
+      // A code left behind would still pair whoever typed it for its five minutes.
+      if (token && pending) { send('code/drop', pending.token, {}, 15000, function () {}); pending = null; }
+      mode = token ? 'idle' : mode;
+    }
     else if (what === 'u') mode = 'unpair';
     else if (what === 'o') {
       var old = token;

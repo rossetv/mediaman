@@ -521,6 +521,18 @@ def device_code(request: Request, x_tv_token: _Token = "") -> Response:
     return respond_ok({"code": code, "token": token, "expires_in_s": int(CODE_SECONDS)})
 
 
+@router.post("/api/tv/device/code/drop")
+def device_code_drop(request: Request, x_tv_token: _Token = "") -> Response:
+    """End the code the TV no longer shows; only the token given with it ends it."""
+    if not x_tv_token:
+        return _refused(request)
+    key = hash_token(x_tv_token)
+    if not _POLL_LIMITER.check(key):
+        return _too_many(_POLL_LIMITER.retry_after(key))
+    get_codes().drop(key)
+    return respond_ok()
+
+
 @router.post("/api/tv/device/poll")
 def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> Response:
     held = _paired(x_tv_token)

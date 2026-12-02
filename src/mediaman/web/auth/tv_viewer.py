@@ -48,6 +48,7 @@ IMG_KINDS = frozenset(
 TV_ONLY: frozenset[tuple[str, str]] = frozenset(
     {
         ("POST", "/api/tv/device/code"),
+        ("POST", "/api/tv/device/code/drop"),
         ("POST", "/api/tv/device/poll"),
         ("POST", "/api/tv/device/ask"),
         ("POST", "/api/tv/device/unpair"),
