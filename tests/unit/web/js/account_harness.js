@@ -255,6 +255,12 @@ const scenarios = {
     await settle();
     return p.rows();
   },
+  // each row's dates, as the blocks they stack in
+  async dateBlocks() {
+    const p = page({ get: () => Promise.resolve({ sessions: [session(9, { current: true, device_label: 'Chrome on macOS' }), session(5, { device_label: 'Safari on iPhone' })] }) });
+    await settle();
+    return p.$('account-sessions').children.map((li) => li.querySelector('.me-sub').children.map((d) => d.tagName));
+  },
   async remembered() {
     const p = page({ get: () => Promise.resolve({ sessions: [session(9, { current: true, remembered: true }), session(5, { device_label: 'Safari on iPhone' })] }) });
     await settle();

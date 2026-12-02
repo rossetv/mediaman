@@ -38,7 +38,7 @@ class TestMeter:
 
     def test_says_each_state_in_its_name(self):
         out = _run("meterStates")
-        said = {k: (look, label.split(". ")[0]) for k, (look, label) in out.items()}
+        said = {k: (look, label.split(". ")[0]) for k, (look, label, _) in out.items()}
         free = "Storage: 1.4 TB free of 8 TB"
         assert said == {
             "over": ("space-meter--warn", f"{free}, above your 80% limit"),
@@ -52,10 +52,15 @@ class TestMeter:
             "unread": ("space-meter--off", "Storage: the disks can’t be read"),
             "missing": ("", f"{free}, a folder is missing"),
             "off": ("", f"{free}, deletions are off"),
+            "dry": ("", f"{free}, a dry run is on"),
             "paused": ("", f"{free}, deletions are paused"),
             "unplaced": ("", f"{free}, deletions are paused"),
             "failed": ("space-meter--off", "Storage, could not be loaded"),
         }
+
+    def test_off_deletions_and_a_dry_run_both_carry_the_info_mark(self):
+        marked = {k: info for k, (_, _, info) in _run("meterStates").items()}
+        assert (marked["off"], marked["dry"], marked["over"]) == (True, True, False)
 
 
 class TestPanel:
@@ -353,7 +358,7 @@ class TestScheduled:
         assert out["tab"] == "2"
         assert "2 leaving" in out["meter"]
         assert out["rows"] == [
-            "Film 1Due, the next scan will tryMovie · 10 GB · Added 11 months agoKeep",
+            "Film 1Due at the next scanMovie · 10 GB · Added 11 months agoKeep",
             "Film 2Being deleted nowMovie · 10 GB · Added 11 months agoKeep",
             "Show · Season 2Deletes tomorrowTV · 10 GB · Added 11 months agoKeep",
             '<b>"Hi"</b>Deletes in 3 daysMovie · 10 GB · Added 11 months agoKeep',
@@ -362,7 +367,7 @@ class TestScheduled:
         assert out["name"] == "Keep Show, Season 2"
 
     def test_a_row_past_its_date_says_the_words_the_server_gave_it(self):
-        said = ["Leaving any day, the next scan will try", "Due, but a folder was missing"]
+        said = ["Leaving any day", "Due, but a folder was missing"]
         assert _run("overdue") == {"plain": said, "dry": said, "off": said}
 
     def test_a_keep_takes_the_row_off_everywhere_moves_to_the_next_and_undo_puts_it_back(self):

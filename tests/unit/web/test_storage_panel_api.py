@@ -614,7 +614,7 @@ class TestScheduled:
             (
                 {},
                 "/media",
-                {"Due, but a folder was missing", "Leaving any day, the next scan will try"},
+                {"Due, but a folder was missing", "Leaving any day"},
             ),
         ],
     )

@@ -102,7 +102,7 @@ def _due_label(
         return "Due, but TV deletions are paused"
     if waiting_folder:
         return "Due, but a folder was missing"
-    return ("Leaving any day" if leaving else "Due") + ", the next scan will try"
+    return "Leaving any day" if leaving else "Due at the next scan"
 
 
 def _waiting_folders(conn: sqlite3.Connection) -> dict[int, str]:

@@ -1066,6 +1066,25 @@ def test_a_filter_of_no_titles_is_drawn_hidden_unless_it_is_the_one_shown() -> N
     assert offered("anime") == ["", "movies", "anime", "unseen", "stale"]
 
 
+def test_a_library_with_no_titles_has_no_filters_or_disk_line_over_its_empty_state() -> None:
+    counts = {"": 0, "movies": 0, "tv": 0, "anime": 0, "unseen": 0, "kept": 0, "stale": 0}
+    grid = {
+        "id": "library",
+        "title": "All titles",
+        "items": [],
+        "total": 0,
+        "type": "",
+        "counts": counts,
+        "fact": "0 B on disk",
+        "empty": {"title": "Your library is empty", "link": "Open Settings", "href": "/settings"},
+    }
+    html = _watch(grid=grid, library_types=TYPES)
+
+    assert "Your library is empty" in html
+    assert 'data-grid-filter=""' not in html
+    assert "0 B on disk" not in html
+
+
 def test_a_card_with_no_poster_asks_for_no_picture_and_is_tinted_by_its_title_and_kind() -> None:
     items = [
         _card(title="Har Har Gange", poster_url=None),

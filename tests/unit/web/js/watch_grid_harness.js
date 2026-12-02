@@ -595,6 +595,13 @@ const scenarios = {
     return { sort: !!p.doc.querySelector('#watch-all-sort'), text: p.doc.querySelector('.grid-empty').textContent, count: p.doc.querySelector('.watch-all__count').textContent };
   },
 
+  async emptyLibraryHasNoFilters() {
+    const p = load();
+    const filter = { label: 'Show', value: '', href: () => '/', options: [{ id: '', label: 'All' }], counts: { '': 0 }, fact: '0 B on disk' };
+    p.grid.open(p.opts({ cards: [], total: 0, filter }));
+    return { filters: p.doc.querySelectorAll('.watch-all__filters').length, fact: !!p.doc.querySelector('.watch-all__fact'), empty: !!p.doc.querySelector('.grid-empty') };
+  },
+
   /* The grid already open is asked for again: as it is, in another order, and mid-way back to its rows in another. */
   async opensAgain() {
     const orders = { added: range(1, 13), az: [2, 1, 3] };

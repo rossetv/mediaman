@@ -32,7 +32,7 @@
     </div>
     <div class="watch-all__tools"></div>
   </div>
-  <div class="watch-all__bar">{% if grid.counts %}{{ filters(grid, types) }}{% endif %}</div>
+  <div class="watch-all__bar">{% if grid.counts and grid.counts[""] %}{{ filters(grid, types) }}{% endif %}</div>
   <div class="watch-all__body watch-grid-host"{% if grid.id == "leaving" %} data-watch-leaving-row{% endif %}>
     <div class="watch-grid"{% if grid.loads_later %} aria-busy="true"{% endif %}>
       {% for item in grid["items"] %}{{ w.card(item, keep=(grid.id == "leaving"), cuts=cuts) }}{% endfor %}
