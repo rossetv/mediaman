@@ -62,6 +62,16 @@ def plex_is_configured(conn: sqlite3.Connection) -> bool:
     return filled == {"plex_url", "plex_token"}
 
 
+# What a saved secret that cannot be decrypted raises; anything else propagates.
+DECRYPT_ERRORS = (
+    sqlite3.OperationalError,
+    sqlite3.DatabaseError,
+    InvalidTag,
+    CryptoInputError,
+    binascii.Error,
+)
+
+
 def get_setting(
     conn: sqlite3.Connection,
     key: str,
@@ -119,13 +129,7 @@ def get_setting(
                 conn=conn,
                 aad=key.encode(),
             )
-        except (
-            sqlite3.OperationalError,
-            sqlite3.DatabaseError,
-            InvalidTag,
-            CryptoInputError,
-            binascii.Error,
-        ):
+        except DECRYPT_ERRORS:
             # Narrow exception list:
             # * sqlite3.* — salt lookup failed (corrupted bootstrap
             #   row, locked DB, schema drift)

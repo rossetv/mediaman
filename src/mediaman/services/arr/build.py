@@ -10,7 +10,9 @@ import logging
 import sqlite3
 from typing import TYPE_CHECKING
 
+from mediaman.crypto import decrypt_value
 from mediaman.services.infra import get_string_setting
+from mediaman.services.infra.settings_reader import DECRYPT_ERRORS
 
 if TYPE_CHECKING:
     import requests
@@ -48,12 +50,16 @@ def arr_key_unreadable(conn: sqlite3.Connection, service: str, secret_key: str) 
     """
     if not get_string_setting(conn, f"{service}_url"):
         return False
-    saved = conn.execute(
-        "SELECT value FROM settings WHERE key = ?", (f"{service}_api_key",)
-    ).fetchone()
-    return bool(saved and saved[0]) and not get_string_setting(
-        conn, f"{service}_api_key", secret_key=secret_key
-    )
+    key = f"{service}_api_key"
+    saved = conn.execute("SELECT value, encrypted FROM settings WHERE key = ?", (key,)).fetchone()
+    if not (saved and saved[0] and saved[1]):
+        return False
+    # Asked on each poll of the storage panel: a key that cannot be read is said by the scan
+    # that finds it, never logged here.
+    try:
+        return not decrypt_value(saved[0], secret_key, conn=conn, aad=key.encode())
+    except DECRYPT_ERRORS:
+        return True
 
 
 def build_radarr_from_db(conn: sqlite3.Connection, secret_key: str) -> ArrClient | None:

@@ -6,6 +6,7 @@ Admin only, at the API itself and not just behind the viewer guard.
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 import threading
 from datetime import timedelta
@@ -487,6 +488,22 @@ class TestNotices:
         assert body["arr_key_unreadable"] == []
         # Its deletions still wait for the next scan to reach it.
         assert body["arr_unreachable"] == ["Radarr"]
+
+    def test_polling_an_unreadable_key_does_not_log_a_warning_each_time(
+        self, get, conn, disks, caplog
+    ):
+        ct = encrypt_value("radarr-key", "fedcba9876543210" * 4, conn=conn, aad=b"radarr_api_key")
+        insert_settings(conn, radarr_url="http://radarr:7878")
+        insert_settings(conn, radarr_api_key=ct, encrypted=1)
+        write_unreachable(conn, ["Radarr"], unreadable=["Radarr"])
+        conn.commit()
+
+        with caplog.at_level(logging.WARNING):
+            for _ in range(3):
+                assert get("/api/dashboard/stats")["arr_key_unreadable"] == ["Radarr"]
+
+        # The scan that found it already said so; the panel's polls add nothing.
+        assert not [r for r in caplog.records if "decrypt" in r.getMessage()]
 
     def test_the_hold_for_a_series_sonarr_has_no_folder_for_is_told_apart_from_an_outage(
         self, get, conn, disks
