@@ -290,8 +290,14 @@ html[data-page="watch"].is-bar-focus { scroll-padding-top: 0; }
   .wbar:has(> .watch-search.is-focus)::after { opacity: 1; visibility: visible; transition: opacity var(--dur) var(--ease-out); }
 }
 /* Chromium can paint the bar before watch/search.js has measured the field's room (is-fit); till
-   then the field is not drawn, so nobody sees it move. A phone's button needs no room. */
-@media (min-width: 700px) { .wbar:not(.is-fit) > .watch-search { opacity: 0; } }
+   then the field is not drawn, so nobody sees it move, and then it fades in. Should the script
+   never come, it shows anyway after a moment. A phone's button needs no room. */
+@keyframes watch-search-unmeasured { to { opacity: 1; } }
+@media (min-width: 700px) {
+  .wbar.is-fit > .watch-search { transition: opacity var(--dur-fast) var(--ease-out); }
+  .wbar:not(.is-fit) > .watch-search { opacity: 0; animation: watch-search-unmeasured 0s .8s forwards; }
+}
+@media (min-width: 700px) and (prefers-reduced-motion: reduce) { .wbar.is-fit > .watch-search { transition: none; } }
 /* Till watch/search.js has measured its room (is-placed), the field takes its place at once. */
 .wbar:not(.is-placed) .watch-search::before,
 .wbar:not(.is-placed) .watch-search * { transition: none; }
