@@ -260,7 +260,9 @@ class TestStorage:
 
     def test_a_saved_key_that_cannot_be_read_is_told_apart_from_a_service_that_is_down(self):
         out = _run("keyUnreadableNotice")
-        key = "Deletions are paused: the saved Radarr key can’t be read. Enter it again in Settings."
+        key = (
+            "Deletions are paused: the saved Radarr key can’t be read. Enter it again in Settings."
+        )
         down = "Deletions are paused: Sonarr can’t be reached. The next scan will try again."
         assert out["was"] == [[down, key], [down, key]]
         assert out["back"] == [[down], [down]]
