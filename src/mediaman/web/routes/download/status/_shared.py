@@ -5,6 +5,7 @@ the database.
 from __future__ import annotations
 
 from mediaman.core.format import minutes_left, time_left
+from mediaman.services.arr.fetcher._base import clamp_progress
 
 
 def _timeleft_seconds(timeleft: object) -> int | None:
@@ -36,10 +37,11 @@ def _format_timeleft(timeleft: str) -> str:
 
 def _eta(state: str, timeleft: str) -> tuple[str, int | None]:
     """The time left of a download in *state*, in words and in minutes: none while it waits its
-    turn."""
+    turn, nor while Radarr or Sonarr has no rate to reckon it by, when they give a zero time left."""
     if state == "almost_ready":
         return "Post-processing…", None
-    minutes = None if state == "queued" else _timeleft_minutes(timeleft)
+    known = state != "queued" and _timeleft_seconds(timeleft) != 0
+    minutes = _timeleft_minutes(timeleft) if known else None
     return ("" if minutes is None else time_left(minutes)), minutes
 
 
@@ -65,11 +67,5 @@ def _safe_int(value: object) -> int:
     return 0
 
 
-def _safe_progress(size_total: int, size_left: int) -> int:
-    """Return download progress clamped to [0, 100]; a misreported sizeleft would otherwise
-    break the progress-bar template.
-    """
-    if size_total <= 0:
-        return 0
-    raw = round((1 - size_left / size_total) * 100)
-    return max(0, min(100, raw))
+# The one reckoning of a download's progress, so the title, the page and the mail agree.
+_safe_progress = clamp_progress
