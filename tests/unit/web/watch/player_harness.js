@@ -1811,7 +1811,11 @@ const scenarios = {
     await streamPlays(p, 30);
     await settle();
     const btn = p.q('[data-tracks]').querySelector('[data-av-btn]');
-    return { text: btn.textContent, label: btn.getAttribute('aria-label') };
+    const out = { text: btn.textContent, label: btn.getAttribute('aria-label') };
+    click(btn);
+    await settle();
+    out.checked = chooserState(p).checked;
+    return out;
   },
 
   /* The languages to get, opened for audio and for subtitles before anything is picked in them. */

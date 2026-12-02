@@ -4063,6 +4063,8 @@ def test_audio_plex_does_not_confirm_is_not_named_after_the_first_track(markup):
     out = run(markup, "tracks_audio_unconfirmed")
     assert out["label"] == "Audio and subtitles: audio, subtitles off"
     assert "English" not in out["text"]
+    # No audio row is ticked either: only the subtitles' Off is known.
+    assert out["checked"] == ["off"]
 
 
 def test_no_language_to_get_is_ticked_before_one_is_picked(markup):

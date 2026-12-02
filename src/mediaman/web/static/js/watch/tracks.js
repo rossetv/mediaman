@@ -448,7 +448,7 @@
 
       var more = languages();
       var audio = state.audio_tracks || [];
-      var playing = find(audio, state.audio) || audio[0];
+      var playing = find(audio, state.audio);
       var mine = (state.defaults || {}).audio_lang;
       var tagged = mine && audio.filter(function (t) { return t.language === mine && !t.commentary; })[0];
       cols.appendChild(column('audio', 'Audio', audio.map(function (t) {
