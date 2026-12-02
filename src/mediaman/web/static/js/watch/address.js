@@ -867,6 +867,54 @@
     }
   });
 
+  /* ── Links ── */
+
+  /* The path a link to a title's old address stands for, named by its card's *title* and *year*;
+     null for any other link. A title seen before keeps the name it has. */
+  function titleHref(href, title, year) {
+    var old = /^\/watch\/(movie|show)\/([0-9]{1,18})$/.exec(href);
+    var to = inner(old ? '/#title=' + old[1] + '-' + old[2] : href);
+    var at = parts(to);
+    var hit = at && at.pathname === '/' && TITLE.exec(at.hash);
+    var ref = hit && decodeURIComponent(hit[1]);
+    if (!ref || !titlePath(ref)) return null;
+    if (!names[ref] && title) name(ref, title, year);
+    var path = shown(to);
+    return /^\/(movie|show)\//.test(path) ? path : null;
+  }
+
+  var OLD_LINKS = 'a[href^="/#title="],a[href^="#title="],a[href^="/watch/movie/"],a[href^="/watch/show/"]';
+
+  /* A card's link carries its path, so "copy link address" and a new tab give the same address
+     as the bar. The click and the no-script page read the old address either way. */
+  function nameLink(link) {
+    var said = link.querySelector('.watch-card__title');
+    var sub = link.querySelector('.watch-card__sub');
+    var year = /(?:^|\D)((?:19|20)[0-9]{2})(?:\D|$)/.exec((sub && sub.textContent) || '');
+    var to = titleHref(link.getAttribute('href'), said && said.textContent, year && year[1]);
+    if (to) link.setAttribute('href', to);
+  }
+
+  function nameLinks(root) {
+    if (root.nodeType !== 1) return;
+    if (root.matches(OLD_LINKS)) nameLink(root);
+    Array.prototype.forEach.call(root.querySelectorAll(OLD_LINKS), nameLink);
+  }
+
+  if (typeof MutationObserver === 'function') {
+    var watching = function () {
+      nameLinks(document.documentElement);
+      new MutationObserver(function (changes) {
+        changes.forEach(function (c) {
+          if (c.type === 'attributes') nameLinks(c.target);
+          else Array.prototype.forEach.call(c.addedNodes, nameLinks);
+        });
+      }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] });
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watching);
+    else watching();
+  }
+
   /* ── Start ── */
 
   function start() {
@@ -917,6 +965,7 @@
     plain: inner,
     name: name,
     slug: slug,
+    titleHref: titleHref,
     push: push,
     replace: replace,
     back: back,

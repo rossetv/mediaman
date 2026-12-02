@@ -147,6 +147,21 @@ function comeBack() {
 }
 
 const scenarios = {
+  async cardLinksCarryTheirPath() {
+    const p = open(makeTab('/'));
+    const at = p.address.titleHref;
+    return {
+      hash: at('/#title=movie-1027', 'Film 27', '2002'),
+      oldPage: at('/watch/movie/1027', 'Film 27', '2002'),
+      show: at('/watch/show/9530', 'Severance'),
+      season: at('/#title=show-9530&season=2', 'Severance'),
+      outside: at('/#title=tmdb-tv-88610', 'Bluey'),
+      nameKept: at('/#title=movie-1027', 'Other', '1999'),
+      nameless: at('/#title=movie-5'),
+      other: [at('/watch/play/7'), at('/settings'), at('/watch/show/9530?season=2')],
+    };
+  },
+
   async theTabNamesWhatIsOpenAndRestoresItsOwnTitle() {
     const p = open(makeTab('/watch'));
     const seen = [p.doc.title];
