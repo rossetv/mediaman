@@ -17,8 +17,8 @@
   var safePath = core.safePath;
 
   var URL = '/api/search/assist';
-  var POLL_MS = 1200;
-  var SLOW_MS = 12000;
+  var POLL_MS = 500;
+  var SLOW_MS = 30000;
   var STOPPING_MS = 1500; // between tries while the call of a stopped question ends
   var STOPPING_TRIES = 60;
   var AI_MS = 180000; // the longest a question is waited for, its tries and polls together: covers the model's own timeout plus the answer check
@@ -782,11 +782,12 @@
         if (!s || !s.others.some(function (t) { return t.ref === e.detail.ref; })) return s;
         return { owned: s.owned, others: s.others.map(now), lead: s.lead };
       }
+      var before = item.shown;
       var all = item.shown === item.base;
       item.base = set(item.base);
       item.shown = all ? item.base : set(item.shown);
+      if (item.shown !== before) changed(item);
     });
-    views.forEach(function (v) { if (v.item) v.draw(); });
   });
 
   /* ── The place of a question ── */

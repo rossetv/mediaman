@@ -131,3 +131,19 @@ def test_try_again_asks_the_question_anew() -> None:
     out = _run("failed")
     assert out["asked"] == ["comedy movies from 2026", "comedy movies from 2026"]
     assert out["again"] == THINKING
+
+
+def test_the_wait_is_polled_every_half_second() -> None:
+    assert _run("slow")["polls"] == 1
+
+
+def test_the_slow_note_waits_for_a_really_slow_answer() -> None:
+    out = _run("slow")
+    assert "longer than usual" not in out["at20"]
+    assert "longer than usual" in out["at31"]
+
+
+def test_a_title_changing_redraws_only_the_answer_that_holds_it() -> None:
+    out = _run("titleChanged")
+    assert out["other"] == 0
+    assert out["held"] > 0
