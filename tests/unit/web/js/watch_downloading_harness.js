@@ -469,9 +469,9 @@ const scenarios = {
     const p = load([answer([item('A')]), answer([ready('A', 60)]), answer([item('A')]), answer([ready('A', 60)])]);
     await p.step(5010);
     const first = p.said();
-    await p.step(9000);
+    await p.step(30000); // a ready title is asked about only every 30 s
     const between = p.said();
-    await p.step(1500);
+    await p.step(5500);
     return { first, between, again: p.said() };
   },
   async readyAnew() {
@@ -575,7 +575,7 @@ const scenarios = {
     return {
       busy: await asksIn(answer([item('A')]), 30000), idle: await asksIn(answer([]), 60000),
       stuck: await asksIn(answer([item('A', { state: 'stuck' })]), 60000), refused: await asksIn(401, 300000),
-      failing: await asksIn(500, 600000),
+      failing: await asksIn(500, 600000), ready: await asksIn(answer([ready('B')]), 60000),
     };
   },
   async hidden() {

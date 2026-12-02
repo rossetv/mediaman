@@ -160,6 +160,21 @@ const scenarios = {
     await settle();
     return { groups: p.groups(), asked: p.asked };
   },
+  // Closed and opened again before the new answer is in, the panel draws what the pill knows now.
+  async reopen() {
+    const strip = { items: [{ key: 'a', title: 'Dune', state: 'downloading', percent: 40, mine: true, ref: 'tmdb-movie-1', href: '/?dl=1' }] };
+    const answers = { '/api/downloads': { hero: item('1', 'downloading', { mine: true }), queue: [], upcoming: [], outage: '' }, '/api/downloads/coming-up': { items: [] } };
+    const p = page({ strip, answers });
+    p.open(false);
+    await settle();
+    const first = p.groups().map((g) => g.rows.map((r) => r.top));
+    p.win.MM.dlPanel.close();
+    delete answers['/api/downloads'];
+    delete answers['/api/downloads/coming-up'];
+    p.open(false);
+    await settle();
+    return { first, again: p.groups().map((g) => g.rows.map((r) => r.top)) };
+  },
   // The pill's poster first, then the panel's own answer's: the small one both times.
   async small() {
     const sized = { poster_url: '/api/poster/9?w=360', small_poster_url: '/api/poster/9?w=100' };

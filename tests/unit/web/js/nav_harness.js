@@ -472,6 +472,7 @@ const scenarios = {
       queued: at(mine('a', 'queued')),
       looking: at(mine('c', 'searching')),
       both: at(mine('a', 'downloading', { percent: 40 }), mine('c', 'stuck')),
+      bothMany: at(mine('a', 'downloading', { percent: 40 }), mine('c', 'stuck'), mine('d', 'searching')),
       readyOnly: at(mine('a', 'ready', { playable: true })),
       oldAnswer: at({ ...theirs, mine: undefined }),
     };
@@ -699,6 +700,27 @@ const scenarios = {
     out.closed = dismissed.length === 1 && dismissed[0] === told;
     timers.filter((t) => t.ms === 10000).forEach((t) => t.fn());
     out.after = { kind: kind(), on: p.$('slot').classList.contains('is-on') };
+    return out;
+  },
+  // A viewer's chip goes with the last of their downloads, and would take the open panel with it:
+  // it stays while the panel is open and goes once the panel is closed.
+  readyPanelOpen() {
+    let tell;
+    const p = page(false, { subscribe(fn) { tell = fn; } });
+    const timers = [];
+    p.win.setTimeout = (fn, ms) => { timers.push({ fn, ms }); };
+    p.win.UIFeedback = { toast: () => null };
+    const film = (state) => ({ key: 'a', state, mine: true, title: 'Dune', href: '/#title=tmdb-movie-1', percent: 90, playable: true });
+    const at = (...items) => tell({ summary: { total: items.length, active: 0, waiting: 0, ready: 0, percent: 0 }, items });
+    const seen = () => ({ open: p.$('dl-pop').hasAttribute('open'), on: p.$('slot').classList.contains('is-on') });
+    at(film('downloading'));
+    at(film('ready'));
+    p.click('chip');
+    const out = { opened: seen() };
+    timers.filter((t) => t.ms === 10000).forEach((t) => t.fn());
+    out.timeUp = seen();
+    p.key('Escape');
+    out.closed = seen();
     return out;
   },
   // An admin's pill tells of everybody's downloads, but says Ready only of the admin's own.
