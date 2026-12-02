@@ -192,7 +192,8 @@ html[data-page="watch"].is-bar-focus { scroll-padding-top: 0; }
 @media (max-width: 359.98px) {
   .watch-search__ph { font-size: 15px; }
 }
-@media (min-width: 1100px) {
+/* Under 16px a touch screen zooms in on the field it focuses. */
+@media (min-width: 1100px) and (pointer: fine) {
   .watch-search .watch-search__input, .watch-search__ph { font-size: 15px; }
 }
 /* The open field takes the whole line. */
@@ -205,8 +206,14 @@ html[data-page="watch"].is-bar-focus { scroll-padding-top: 0; }
   .wbar:has(> .watch-search.is-focus) > .brand > *,
   .wbar:has(> .watch-search.is-focus) > .brand::before { opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
 }
-/* A round button beside the profile's; pressed, it opens over the top as wide as the screen. */
-@keyframes watch-search-grow { from { clip-path: inset(0 calc(100% - var(--r) + var(--pad) + 8px) 0 calc(var(--r) - var(--pad) - 52px) round 22px); } to { clip-path: inset(0 round 22px); } }
+/* A round button beside the profile's; pressed, it opens over the top as wide as the screen, and
+   shuts back into it. What it holds goes with the clip's left edge, the lens in its place in the
+   button; --shut is where the button stands in the open field (the island's edge, less the bar's
+   gap and its own width). */
+@keyframes watch-search-grow { from { clip-path: inset(0 calc(100% - var(--shut) - 44px) 0 var(--shut) round 22px); } to { clip-path: inset(0 round 22px); } }
+@keyframes watch-search-shrink { from { clip-path: inset(0 round 22px); } to { clip-path: inset(0 calc(100% - var(--shut) - 44px) 0 var(--shut) round 22px); } }
+@keyframes watch-search-carry { from { transform: translateX(calc(var(--shut) - 3px)); } }
+@keyframes watch-search-carry-back { to { transform: translateX(calc(var(--shut) - 3px)); } }
 @media (max-width: 699.98px) {
   .wbar { container-type: normal; }
   .wbar .watch-search {
@@ -228,7 +235,7 @@ html[data-page="watch"].is-bar-focus { scroll-padding-top: 0; }
   .wbar .watch-search:not(.is-open) :is(.watch-search__ph, .watch-search__token, .watch-search__end) { visibility: hidden; }
   .wbar .watch-search:not(.is-open) .watch-search__input { color: transparent; caret-color: transparent; cursor: pointer; }
   .wbar .watch-search:not(.is-open) .watch-search__input::placeholder { opacity: 0; }
-  .wbar .watch-search:not(.is-open) .watch-search__lens { left: 11px; color: var(--t1); }
+  .wbar .watch-search:not(.is-open, .is-shutting) .watch-search__lens { left: 11px; color: var(--t1); }
   /* With words in it, it takes the brand's room, and the meter's: the words need it more. */
   .wbar .watch-search.is-open { flex: 1 1 auto; width: auto; min-width: 0; margin: 0; }
   /* Focused and empty, the field floats over them and they stay where Tab can reach them. */
@@ -239,13 +246,27 @@ html[data-page="watch"].is-bar-focus { scroll-padding-top: 0; }
   .wbar .watch-search.has-token:not(.is-focus, .has-value) .watch-search__ph { visibility: hidden; }
   .wbar .watch-search.has-token:not(.is-focus, .has-value) .watch-search__token { max-width: 100%; pointer-events: none; }
   .wbar .watch-search.has-token:not(.is-focus, .has-value) .watch-search__field { position: absolute; inset: 0; }
-  .wbar .watch-search.is-focus {
+  .wbar .watch-search.is-focus,
+  .wbar .watch-search.is-shutting {
+    --shut: calc(var(--r) - var(--pad) - 50px);
     position: fixed;
     left: var(--pad);
     top: calc(10px + env(safe-area-inset-top, 0px) + var(--seen-top, 0px));
     width: calc(100% - 2 * var(--pad));
     animation: watch-search-grow var(--dur-slow) var(--ease-out);
   }
+  .wbar .watch-search.is-focus .watch-search__inner { animation: watch-search-carry var(--dur-slow) var(--ease-out); }
+  /* As it opened, backwards: watch/search.js holds it here till it has. */
+  .wbar .watch-search.is-shutting { animation: watch-search-shrink var(--dur) var(--ease-exit) forwards; }
+  .wbar .watch-search.is-shutting .watch-search__inner { animation: watch-search-carry-back var(--dur) var(--ease-exit) forwards; }
+  /* Out of the line, it keeps its room there, so the island beside it stands still as it fades. */
+  .wbar:has(> .watch-search:is(.is-focus, .is-shutting)) > .nav-end { margin-left: 52px; }
+  /* Its words fade in, never cut short at the clip's edge. */
+  .wbar .watch-search.is-focus .watch-search__ph { animation: mm-fade-in var(--dur) var(--ease-out); }
+  /* They come back as it shuts, not after, and as fast as it goes. */
+  .wbar > .nav-end,
+  .wbar > .brand > *,
+  .wbar > .brand::before { transition-delay: 0s; transition-timing-function: var(--ease-exit); }
   /* What is found goes under it. */
   .wbar::after {
     content: "";
@@ -259,9 +280,13 @@ html[data-page="watch"].is-bar-focus { scroll-padding-top: 0; }
     visibility: hidden;
     /* A tap on it stays on it, where the bar would let it through to the page. */
     pointer-events: auto;
+    transition: opacity var(--dur) var(--ease-exit), visibility 0s linear var(--dur);
   }
   .wbar:has(> .watch-search.is-focus)::after { opacity: 1; visibility: visible; transition: opacity var(--dur) var(--ease-out); }
 }
+/* Till watch/search.js has measured its room (is-placed), the field takes its place at once. */
+.wbar:not(.is-placed) .watch-search::before,
+.wbar:not(.is-placed) .watch-search * { transition: none; }
 /* With the logo gone, the button stays beside the profile's. */
 @media (max-width: 319.98px) {
   .wbar .watch-search { margin-left: auto; }
@@ -334,6 +359,11 @@ html[data-page="watch"].is-bar-focus { scroll-padding-top: 0; }
     top: calc(72px + env(safe-area-inset-top, 0px) + var(--seen-top, 0px));
     max-height: calc(var(--seen, 100dvh) - 72px - env(safe-area-inset-top, 0px) - max(16px, env(safe-area-inset-bottom, 0px)));
     padding: 15px 13px;
+    /* It covers the page, so it is solid: the hero's bright buttons would show through glass, cut
+       sharp at its edge where the blur runs out. */
+    background: var(--g-opaque);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }
 
@@ -363,7 +393,8 @@ html[data-page="watch"].is-bar-focus { scroll-padding-top: 0; }
 .watch-tile:active,
 .watch-try:active { transform: scale(.97); }
 .watch-tile.is-picked,
-.watch-try.is-picked { outline: 2px solid var(--g-focus); outline-offset: -2px; }
+.watch-try.is-picked,
+.results-fail > .watch-option.is-picked { outline: 2px solid var(--g-focus); outline-offset: -2px; }
 .watch-tries { display: flex; flex-wrap: wrap; gap: 8px; }
 .watch-try { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px 0 13px; border-radius: 22px; background: var(--s3); color: var(--t2); font-size: 14px; transition: transform var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
 .watch-try > .ico { font-size: 13px; color: var(--t3); }
@@ -554,6 +585,15 @@ html.has-sheet { overflow: hidden; scrollbar-gutter: stable; }
   .wbar *,
   .wbar *::before,
   .wbar *::after { transition-delay: 0s !important; }
+  /* A phone's field swaps with what it covers in one frame: a transition, however short (and
+     _base.css gives every property one), leaves the bar empty or out of place for one. */
+  .wbar .watch-search,
+  .wbar .watch-search__inner { animation: none !important; }
+  .wbar .watch-search,
+  .wbar > .nav-end,
+  .wbar > .brand > *,
+  .wbar > .brand::before,
+  .wbar::after { transition: none !important; }
   .watch-sheet.is-on .is-staged,
   .watch-search.is-pending .watch-search__arc { animation: none; }
   .watch-search .watch-search__lens,
@@ -729,7 +769,8 @@ html.has-sheet { overflow: hidden; scrollbar-gutter: stable; }
   .watch-search.is-ai .watch-search__ai:focus-visible { outline-color: Highlight; }
 }
 
-.watch-sheet > .tn-box:not(:first-child, .is-gone) { margin-top: 22px; }
+.watch-sheet > .tn-box:not(:first-child, .is-gone),
+.watch-sheet > .results-fail:not(:first-child) { margin-top: 22px; }
 
 /* The last suggestion: ask the AI about what is typed. */
 .watch-suggestion--ai .watch-suggestion__tag { background: var(--rgba-purple-bg); color: color-mix(in srgb, var(--purple) 45%, var(--t1)); }
