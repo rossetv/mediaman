@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, cast
 
 import requests
 
-from mediaman.core.time import now_iso
+from mediaman.core.time import now_iso, parse_iso_utc
 from mediaman.scanner.deletions import ArrTurn
 from mediaman.services.arr.base import ArrError
 from mediaman.services.arr.match import ArrIndex, build_arr_index
@@ -104,28 +104,6 @@ def read_held(conn: sqlite3.Connection) -> dict[str, set[str]]:
         ids = held.get(service) if isinstance(held, dict) else None
         record[service] = {i for i in ids if isinstance(i, str)} if isinstance(ids, list) else set()
     return record
-
-
-def _parse_arr_iso(value: str) -> datetime | None:
-    """Best-effort ISO-8601 parse of a Radarr/Sonarr date string.
-
-    Both APIs sometimes return ``...Z`` (UTC indicator) and sometimes
-    ``+00:00`` (offset form); ``datetime.fromisoformat`` reads both. Returns
-    ``None`` if the value is unparseable so the caller can fall back to a
-    "keep whatever's already cached" path rather than substituting the wrong
-    most-recent date.
-
-    Kept bespoke rather than delegating to
-    mediaman.core.time.parse_iso_utc because Arr APIs
-    sometimes emit naive timestamps that the caller wants to keep naive
-    for date-comparison logic — the canonical parser always attaches UTC.
-    """
-    if not value:
-        return None
-    try:
-        return datetime.fromisoformat(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def _parts(path: str) -> list[str]:
@@ -239,7 +217,7 @@ class ArrDateCache:
             return self._plain_dates.get(normalise_path(file_path))
         dates = [self._dates[key] for key in _tails(file_path) if key in self._dates]
         # The newest, so that no key's date brings a deletion forward. Only parsed dates are kept.
-        return max(dates, key=lambda date: cast(datetime, _parse_arr_iso(date)), default=None)
+        return max(dates, key=lambda date: cast(datetime, parse_iso_utc(date)), default=None)
 
     def date_unknown(self, file_path: str, *, movie: bool) -> bool:
         """Return True when the date of *file_path* may be one Radarr/Sonarr did not give.
@@ -288,13 +266,13 @@ class ArrDateCache:
 
     def _keep_newest(self, path: str, owner: str, date_added: str) -> None:
         """Key *date_added* under each key of *path* a newer date does not already hold."""
-        new_dt = _parse_arr_iso(date_added)
+        new_dt = parse_iso_utc(date_added)
         if new_dt is None:
             return
         keyed = [(self._dates, key) for key in _arr_keys(path, owner)]
         for dates, key in [*keyed, (self._plain_dates, normalise_path(path))]:
             existing = dates.get(key)
-            existing_dt = _parse_arr_iso(existing) if existing else None
+            existing_dt = parse_iso_utc(existing) if existing else None
             # Compared as datetimes: "...Z" and "...+00:00" sort wrongly as strings.
             if existing_dt is None or new_dt > existing_dt:
                 dates[key] = date_added
@@ -381,7 +359,7 @@ class ArrDateCache:
         folder = movie.get("path") or ""
         mf = movie.get("movieFile") or {}
         path, date_added = mf.get("path"), mf.get("dateAdded")
-        if path and date_added and _parse_arr_iso(date_added) is not None:
+        if path and date_added and parse_iso_utc(date_added) is not None:
             self._keep_newest(path, folder, date_added)
         else:
             self._missed_films |= _folder_keys(folder)
