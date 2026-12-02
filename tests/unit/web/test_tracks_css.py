@@ -34,3 +34,12 @@ def test_a_phone_on_its_side_has_room_to_name_the_subtitles_in_full() -> None:
     side = "(min-width: 800px) and (max-height: 520px) and (orientation: landscape)"
     assert style(".player-av-more", "_player.css", side)["display"] == "inline"
     assert style(_MARKED, "_player.css", side)["content"] == "none"
+
+
+def test_the_tv_remotes_tracks_pill_on_a_phone_marks_subtitles_on_as_the_players_does() -> None:
+    phone = "(max-width: 699.98px)"
+    remote = ".tv-rem .player-av-btn:has(.player-av-more:not(:empty))::after"
+    assert style(".tv-rem .player-av-more", "_tv_remote.css", phone)["display"] == "none"
+    assert style(remote, "_tv_remote.css", phone)["content"] == '"CC"'
+    # One badge, drawn by the player's sheet: each place says only when it shows.
+    assert style(".player-av-btn::after", "_player.css")["border-radius"] == "4px"
