@@ -1086,10 +1086,10 @@
   .player-chapter-name { display: none; }
 }
 
-/* Where a menu or the chooser opens over the seek row, the bar and times would show through the glass: they fade while it is open. */
+/* Where a menu or the chooser opens over the seek row, the bar and times would show through the glass: they fade while it is open, and a tap there closes the menu rather than seeks. */
 @media (max-width: 900px), (pointer: coarse) {
   html.player-menu-open .player-seek-row,
-  html.player-av-open .player-seek-row { opacity: 0; }
+  html.player-av-open .player-seek-row { opacity: 0; pointer-events: none; }
 }
 
 @media (max-width: 600px) {

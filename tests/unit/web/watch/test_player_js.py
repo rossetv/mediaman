@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -45,7 +46,7 @@ EPISODE = {
     },
     "start_s": 0,
     "back_href": "/watch/show/77",
-    "next": {"href": "/watch/play/502", "label": "S2 · E5 — High Tide"},
+    "next": {"href": "/watch/play/502", "label": "S2 · E5 · High Tide"},
     "show_href": "/watch/show/77",
     "leaving": None,
     "qualities": quality_rows(
@@ -1191,8 +1192,8 @@ def test_the_last_credits_count_down_to_the_next_episode_saved_as_watched(markup
     out = at_credits(markup, season, how)
     assert out["before"]["card"] is False
     assert out["credits"] == {"card": True, "counts": True, "skip": None}
-    assert out["line"] == "S2 · E5 — High Tide"
-    assert "S2 · E5 — High Tide" in out["said"]
+    assert out["line"] == "S2 · E5 · High Tide"
+    assert "S2 · E5 · High Tide" in out["said"]
     # A stall in the credits is no reason to stop the count, and the focus stays where it was.
     assert (out["after"]["counts"], out["focusKept"]) == (True, True)
     assert (out["went"], out["saved"]) == (True, [3000])
@@ -1459,7 +1460,7 @@ def test_a_next_episode_that_is_gone_is_not_offered_again(markup):
 
 def test_the_next_episode_is_named_at_once_and_this_one_again_where_it_stays(markup, season):
     out = run(markup, "next_at_once", pages=season)
-    asked = {"subtitle": "S2 · E5 — High Tide", "switching": True, "held": True}
+    asked = {"subtitle": "S2 · E5 · High Tide", "switching": True, "held": True}
     assert out["asked"] == asked
     assert (out["unreached"]["subtitle"], out["left"]) == ("S2 · E4", "S2 · E4")
     assert (out["there"]["subtitle"], out["there"]["held"]) == ("S2 · E2", False)
@@ -1500,7 +1501,7 @@ def test_an_old_place_never_goes_out_over_a_newer_one(markup):
     assert run(markup, "fail_unsaved") == [None, 420]
 
 
-@pytest.mark.parametrize("subtitle", ["S2 · E5 — High Tide", "S2 · E5 — High Water"])
+@pytest.mark.parametrize("subtitle", ["S2 · E5 · High Tide", "S2 · E5 · High Water"])
 def test_the_next_episodes_title_is_said_once(markup, tmp_path_factory, subtitle):
     item = {**EPISODE["item"], "rating_key": "502", "subtitle": subtitle}
     page = _markup(tmp_path_factory, {**EPISODE, "item": item})
@@ -1683,12 +1684,12 @@ def test_the_card_is_said_once_and_its_countdown_never_ticks_aloud(markup):
     out = run(markup, "upnext_spoken")
     # In full screen the browser keeps Escape for itself.
     said = (
-        "Next episode in 10 seconds: S2 · E5 — High Tide. Enter or Escape cancels; S plays it now."
+        "Next episode in 10 seconds: S2 · E5 · High Tide. Enter or Escape cancels; S plays it now."
     )
     assert (out["polite"], out["before"], out["cancelled"]) == ("status", "", "")
     assert (out["counting"], out["later"], out["again"]) == (said, said, said)
     # Nothing begins by itself then, so there is nothing to cancel.
-    assert out["still"] == "Next episode: S2 · E5 — High Tide"
+    assert out["still"] == "Next episode: S2 · E5 · High Tide"
 
 
 def test_the_countdowns_card_draws_cancel_as_the_strong_button_and_play_now_as_the_quiet_one(
@@ -1712,7 +1713,7 @@ def test_the_countdowns_card_has_cancel_focused_so_enter_stays_and_play_now_stil
 
 def test_on_a_touch_screen_the_card_names_no_keys_until_one_is_pressed(markup):
     out = run(markup, "upnext_spoken_touch")
-    assert out["touch"] == "Next episode in 10 seconds: S2 · E5 — High Tide. Tap Cancel to stay."
+    assert out["touch"] == "Next episode in 10 seconds: S2 · E5 · High Tide. Tap Cancel to stay."
     assert out["keyed"].endswith("Enter or Escape cancels; S plays it now.")
 
 
@@ -3578,7 +3579,7 @@ def test_a_rejoined_play_has_its_subtitles_chapters_and_marks_and_is_kept_alive(
     # And a second reload has them too.
     assert out["keptAgain"] == [3, 5]
     # What follows is there for the pages without a player.
-    assert out["next"] == {"rating_key": "502", "label": "S2 · E5 — High Tide"}
+    assert out["next"] == {"rating_key": "502", "label": "S2 · E5 · High Tide"}
     # No time played is told of it, so that it is no save.
     assert out["saves"] == [["k1", 2710, 0]] * 30
 
@@ -4049,6 +4050,7 @@ def test_a_title_with_one_track_says_so(markup):
         ("missing", "From your defaults: English audio, no French subtitles here."),
         ("forced", "From your defaults: English audio, signs & songs only."),
         ("noAudio", "From your defaults: English audio (no Japanese here), no subtitles needed."),
+        ("audioUnknown", "From your defaults: no subtitles needed."),
     ],
 )
 def test_the_foot_says_what_the_defaults_gave_this_title(markup, defaults, foot):
@@ -4503,6 +4505,16 @@ def test_segments_that_keep_failing_say_the_video_stopped_loading_and_keep_tryin
     assert out["later"]["message"] == out["message"]
     assert out["later"]["loads"] > out["loads"]
     assert out["back"] is None
+
+
+@pytest.mark.parametrize("light", ["gateway", "silent"])
+def test_a_server_unreached_while_segments_fail_is_asked_after_waits_that_grow(markup, light):
+    asked = run(markup, "segments_light_gone", plays=light)
+    late = [t for t in asked if t >= 15000]
+    gaps = [b - a for a, b in pairwise(late)]
+    assert len(late) >= 3
+    assert all(gap >= 1000 for gap in gaps)
+    assert gaps[-1] > gaps[0]
 
 
 def test_chapter_pictures_gone_with_the_stream_they_were_asked_of_are_asked_again(markup):
