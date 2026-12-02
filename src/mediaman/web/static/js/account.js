@@ -336,16 +336,14 @@
       text.appendChild(name);
       // A line of its own, so it sits the same in every row, however long the name.
       if (s.remembered) text.appendChild(el('div', 'dev-tags')).appendChild(el('span', 'dev-here dev-kept', 'Kept signed in'));
-      var dates = el('div', 'me-sub dev-sub');
+      var dates = el('div', 'me-sub');
+      // One line each, so every row stacks them, with a Sign out button beside it or none.
       function date(words, iso) {
-        var line = dates.appendChild(el('span', '', words + ' '));
+        var line = dates.appendChild(el('div', '', words + ' '));
         line.appendChild(el('span', 'dev-date', when(iso)));
       }
       date('Last active', s.last_used_at || s.created_at);
-      if (s.device_label) {
-        dates.appendChild(document.createTextNode(' '));
-        date('Signed in', s.created_at);
-      }
+      if (s.device_label) date('Signed in', s.created_at);
       text.appendChild(dates);
       row.appendChild(text);
       if (s.current || !s.public_id) return;
