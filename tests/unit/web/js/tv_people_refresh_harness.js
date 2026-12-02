@@ -64,8 +64,13 @@ const SCENARIOS = {
     const t = peopleApp();
     const server = { ok: true, auto_skip: true, reduce_loud: false, hdr_surround: true };
     let slow = false;
-    // Each change is made at once; the first press's answer is the slow one.
-    t.answers.settings = (call) => { Object.assign(server, call.body); return [200, { ...server }, null, slow ? 500 : 20]; };
+    // Each change is made at once; the first press's answer is the slow one. `failed`: the first
+    // press is not saved, and its answer, a failure, comes after a later press on the other switch.
+    t.answers.settings = (call) => {
+      if (slow && which === 'failed') return [502, { ok: false, error: 'unreachable' }, null, 500];
+      Object.assign(server, call.body);
+      return [200, { ...server }, null, slow ? 500 : 20];
+    };
     await onHome(t);
     t.win.TV.screen.push('settings');
     await t.step(100);
@@ -78,6 +83,7 @@ const SCENARIOS = {
     return {
       server: { auto_skip: server.auto_skip, reduce_loud: server.reduce_loud },
       shown: { auto_skip: skip.getAttribute('aria-checked') === 'true', reduce_loud: loud.getAttribute('aria-checked') === 'true' },
+      toast: t.appDoc.getElementById('tvx-toast').textContent,
     };
   },
   // The read fails every time: after its tries the switches say so, and a press asks once more.
