@@ -4531,6 +4531,17 @@ def test_segments_that_keep_failing_say_the_video_stopped_loading_and_keep_tryin
     assert out["back"] is None
 
 
+def test_the_stopped_loading_card_stays_while_segments_go_on_failing_and_the_server_answers(
+    markup,
+):
+    out = run(markup, "segments_stopped_long")
+    assert out["cardAt"] is not None
+    assert (out["hidden"], out["noticed"]) == ([], [])
+    assert out["later"]["message"] == STOPPED
+    assert out["later"]["loads"] > out["loads"]
+    assert out["back"] is None
+
+
 @pytest.mark.parametrize("light", ["gateway", "silent"])
 def test_a_server_unreached_while_segments_fail_is_asked_after_waits_that_grow(markup, light):
     asked = run(markup, "segments_light_gone", plays=light)
