@@ -5575,7 +5575,7 @@
     root.classList.toggle('is-begun', on && !begins);
     root.classList.toggle('is-ended', ended && !tv);
     root.classList.toggle('is-away-paused', paused);
-    root.classList.toggle('is-isLost', isLost);
+    root.classList.toggle('is-lost', isLost);
     root.querySelectorAll('[data-away-idle]').forEach(function (el) { el.inert = opening() || isLost || over; });
     els.awayEnd.inert = isLost;
     /* The card that says so has the same buttons. */

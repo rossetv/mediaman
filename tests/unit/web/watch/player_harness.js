@@ -7734,6 +7734,7 @@ const scenarios = {
     const out = { lost: awayState(p), inert: p.q('[data-play]').inert, starts: p.starts().length, twice: p.q('[data-away-end]').style.visibility !== 'hidden' };
     out.endInert = [p.q('[data-away-end]').inert, p.q('[data-next-btn]').inert];
     out.focus = doc.activeElement === p.q('[data-message]');
+    out.dimmed = p.root.classList.contains('is-lost');
     if (how === 'keys') {
       const at = way.media.currentTime;
       key(' '); key('ArrowRight'); p.tick(2000);
@@ -7770,6 +7771,7 @@ const scenarios = {
     out.after = awayState(p);
     out.inertAfter = p.q('[data-play]').inert;
     out.twiceAfter = p.q('[data-away-end]').style.visibility !== 'hidden';
+    out.dimmedAfter = p.root.classList.contains('is-lost');
     out.stops = way.stops;
     out.startsAfter = p.starts().length;
     return out;

@@ -3628,6 +3628,8 @@ def test_a_way_whose_tv_does_not_answer_says_so_until_it_does(markup, how):
     assert lost["message"]["text"] == "Den stopped answering"
     assert (lost["message"]["line"], lost["message"]["acts"]) == (CARD, ["Bring it here", "Stop"])
     assert (out["inert"], out["inertAfter"], out["starts"]) == (True, False, 1)
+    # The art, words and controls are dimmed while it does not answer.
+    assert (out["dimmed"], out["dimmedAfter"]) == (True, False)
     assert out["after"]["message"] is None
     if how == "found":
         assert (out["after"]["says"], out["stops"], out["startsAfter"]) == ("Playing on Den", 0, 1)
