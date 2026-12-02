@@ -530,6 +530,7 @@
       veil.className = 'player-av-veil';
       veil.setAttribute('data-av-close', '');
       veil.addEventListener('click', function () { close(true); });
+      document.addEventListener('click', outside);
       box = document.createElement('div');
       box.className = 'player-av';
       box.setAttribute('role', 'dialog');
@@ -580,6 +581,7 @@
       var b = box;
       var v = veil;
       var t = from;
+      document.removeEventListener('click', outside);
       box = veil = from = first = null;
       stack = [];
       fresh = null;
@@ -733,13 +735,14 @@
       if (r) choose(r);
     }
 
-    document.addEventListener('click', function (e) {
+    /* Heard only while a sheet is open, so a title that comes and goes leaves nothing on the page. */
+    function outside(e) {
       if (!box || !e.target.closest) return;
       /* A press that changed the view took its own target away. */
       if (e.target.isConnected === false) return;
       if (box.contains(e.target) || (veil && veil.contains(e.target)) || (from && from.contains(e.target)) || triggers.some(function (b) { return b.contains(e.target); })) return;
       close(false);
-    });
+    }
 
     var STOPS = '[data-av-close], [data-av-loud], .player-av-row[tabindex="0"], .player-av-link, .lp-more, .lp-pending, .lp-back, .lp-x, .lp-input, .lp-clear, .lp-seg-btn[tabindex="0"], .lp-opt[tabindex="0"], .lp-ver[tabindex="0"], .lp-act';
 
