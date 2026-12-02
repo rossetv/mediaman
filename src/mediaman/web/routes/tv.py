@@ -1251,7 +1251,15 @@ def _start_on(
         if resumed:
             lost.append(repo.resume_state(conn, key))
         command.append(
-            players.begin(key, play, over=over, after=after, by_itself=by_itself, pressed=pressed)
+            players.begin(
+                key,
+                play,
+                over=over,
+                after=after,
+                by_itself=by_itself,
+                pressed=pressed,
+                start=start,
+            )
         )
         begun.append(play)
         state = _resume_state(players, play)
@@ -1272,11 +1280,14 @@ def _start_on(
         return answer
 
     answer: Response | None = None
+    # A Stop that comes while Plex is asked finds nothing to stop yet: it calls the start off.
+    start = players.starting(key, resumed)
     try:
         answer = _guarded_start(body, user, go)
     except (TvOff, Stale) as exc:
         return _refusal(exc)
     finally:
+        players.started(key, start)
         if begun and (answer is None or answer.status_code != 200):
             tracks_refused = (
                 retry_tracks and answer is not None and _error_of(answer) == "track_unavailable"
@@ -1388,6 +1399,14 @@ def _may_go_on(key: str, user: str, play_id: str, in_time: Callable[[], bool]) -
     return goes_on
 
 
+def _forget_stopped(key: str, play_id: str | None) -> None:
+    """A Stop of a play lost in a restart, which the TV has not picked up yet: it never is."""
+    conn = get_db()
+    state = repo.resume_state(conn, key)
+    if state is not None and _stands_for(state, play_id):
+        repo.end_resume_plays(conn, [str(state["play_id"])])
+
+
 def _carry_on(
     request: Request,
     held: repo.Tv,
@@ -1405,7 +1424,11 @@ def _carry_on(
     players, key = get_players(), held.token_hash or ""
     try:
         if what == "stop":
-            command = players.stop(key, play_id, by=asker)
+            try:
+                command = players.stop(key, play_id, by=asker)
+            except (NotPlaying, Stale):
+                _forget_stopped(key, play_id)
+                raise
             _carry_out(players)
             return command
         if what == "cancel":
