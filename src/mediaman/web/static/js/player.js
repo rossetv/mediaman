@@ -1371,7 +1371,8 @@
     lost.over = true;
     if (lost.gaveUp) lost.gaveUp();
     leaveNative();
-    showMessage(lost.stuck ? MSG_STOPPED : MSG_LOST, tryLost);
+    // Already up, it is not said again, nor does it take the focus.
+    if (!(lost.stuck && shown(els.message) && tryAgain === tryLost)) showMessage(lost.stuck ? MSG_STOPPED : MSG_LOST, tryLost);
     if (backRounds < BACK_ROUNDS) watchBack();
   }
 
@@ -1394,15 +1395,21 @@
     }, LIGHT_EVERY_MS);
   }
 
-  function goOnTrying() {
+  /* `quietly`: by itself, the card that the video stopped loading stays up until a load comes or
+     the person acts, as the server answering says nothing of the loads. */
+  function goOnTrying(quietly) {
     clearTimeout(lost.backTimer);
     lost.over = false;
+    lost.wait = LOST_FIRST_MS;
+    countLost();
+    if (quietly && lost.stuck) {
+      askAgain();
+      return;
+    }
     if (lost.stuck) {
       lost.stuck = false;
       watchStuck();
     }
-    lost.wait = LOST_FIRST_MS;
-    countLost();
     hideMessage();
     setLoading(video.ended || video.readyState < 3);
     askAgain();
@@ -1502,7 +1509,7 @@
   function cameBack() {
     if (!lost) return;
     if (lost.over && lostLong()) return;
-    if (lost.over) goOnTrying();
+    if (lost.over) goOnTrying(true);
     else tryUnattended();
   }
 

@@ -3548,6 +3548,21 @@ const scenarios = {
       }
       return times;
     };
+    /* How often the loads are tried again after a stretch of none, in this long. */
+    const resumes = async (ms) => {
+      let times = 0;
+      let quiet = 0;
+      for (let i = 0; i < ms; i += 500) {
+        const loads = h.loads.length;
+        p.tick(500);
+        fail();
+        await settle();
+        if (h.loads.length === loads) { quiet += 500; continue; }
+        if (quiet >= 20000) times++;
+        quiet = 0;
+      }
+      return times;
+    };
     const out = {};
     if (p.win.serverPlays === 'plays between') {
       out.before = await comesUp(100000);
@@ -3560,7 +3575,9 @@ const scenarios = {
       await failFor(p, 65000, fail);
       out.dropped = messageState(p);
     }
-    Object.assign(out, { rounds: await comesUp(600000), message: messageState(p) });
+    // A card that the video stopped loading stays up through the rounds: they are its loads.
+    const rounds = out.dropped && out.dropped.text === 'The video stopped loading.' ? resumes : comesUp;
+    Object.assign(out, { rounds: await rounds(600000), message: messageState(p) });
     const asked = p.held.lights.length;
     const loads = h.loads.length;
     out.later = [await comesUp(300000), p.held.lights.length - asked, h.loads.length - loads];
@@ -9264,6 +9281,33 @@ Object.assign(scenarios, {
         out.notice = noticeOf(p);
         out.loads = h.loads.length;
       }
+    }
+    out.later = { message: messageState(p), loads: h.loads.length };
+    h.emit('hlsFragLoaded');
+    await settle();
+    out.back = messageState(p);
+    return out;
+  },
+
+  /* Only the video's segments fail, the server itself answering, for two minutes; then one comes. */
+  async segments_stopped_long(p) {
+    await streamPlays(p, 100);
+    playOn(p, 5);
+    const h = p.hlsList[0];
+    const error = () => loadError('fragLoadError', 0);
+    fire(p.video, 'waiting');
+    h.emit('hlsError', error());
+    const fail = failingLoads(h, error);
+    const out = { cardAt: null, hidden: [], noticed: [] };
+    for (let t = 500; t <= 130000; t += 500) {
+      p.tick(500);
+      fail();
+      await settle();
+      const up = !gone(p.q('[data-message]'));
+      if (out.cardAt === null && up) { out.cardAt = t; out.loads = h.loads.length; }
+      if (out.cardAt === null) continue;
+      if (!up) out.hidden.push(t);
+      if (noticeOf(p)) out.noticed.push(t);
     }
     out.later = { message: messageState(p), loads: h.loads.length };
     h.emit('hlsFragLoaded');
