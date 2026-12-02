@@ -3413,6 +3413,39 @@ const scenarios = {
       reports: [...new Set(t.paths('poll').map((c) => c.body.report && c.body.report.state).filter(Boolean))],
     };
   },
+  // A film whose stream drops `blips` times, each a network error it recovers from by loading the
+  // stream anew, and plays on for `gap` seconds between them; the server echoes back what the TV
+  // said it had played. Returns what the TV asked of the server, what it says, and how often it
+  // loaded the stream anew.
+  async blips(blips, gap) {
+    const t = tv({ kept: 'old' });
+    t.answers.poll = () => {
+      const last = t.last('poll');
+      const played = last && last.body.report ? last.body.report.played_s : t.now.played_s;
+      return ready({ play: { ...t.now, played_s: played } });
+    };
+    t.answers.ask = { ok: true };
+    t.now = film();
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(5000);
+    let reloads = 0;
+    for (let i = 0; i < Number(blips); i += 1) {
+      const src = t.video.attrs.src;
+      t.video.error = { code: 2 };
+      t.video.fire('error');
+      t.video.error = null;
+      await t.step(1500);
+      if (t.video.attrs.src && t.video.attrs.src !== src) reloads += 1;
+      if (t.video.gone) { t.video.gone = false; reloads += 1; }
+      t.video.fire('loadedmetadata');
+      t.video.fire('playing');
+      await t.step(Number(gap) * 1000);
+    }
+    return { asks: asks(t).map((a) => a.what), says: t.says(), reloads };
+  },
   // A picture that freezes with no error, and freezes again each time its stream is loaded anew
   // and comes, as where a browser cannot play it on from some point; Plex answers throughout.
   // `what`: 'original', or 'converted'.
