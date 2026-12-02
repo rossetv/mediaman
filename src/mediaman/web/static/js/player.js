@@ -128,6 +128,9 @@
   var LOST_FOR_MS = 60000;
   /* And where the server refuses, or refuses and is lost by turns, for this long. */
   var NONE_FOR_MS = 2 * LOST_FOR_MS;
+  /* Where the server answers but the video's loads still fail, the picture waits this long before
+     the person is offered Back and Try again; the loads go on being tried under that. */
+  var STUCK_MS = 15000;
   /* How long a light request may go unanswered before the connection counts as lost. It needs
      neither Plex nor, sent with no session, the database. */
   var LIGHT_URL = '/healthz';
@@ -195,6 +198,7 @@
   var MSG_UNSUPPORTED = "This browser can't play video here. On iPhone and iPad, iOS 17.1 or later is needed.";
   var MSG_FAILED = "Can't play this right now.";
   var MSG_LOST = "Can't reach mediaman. Check your connection.";
+  var MSG_STOPPED = 'The video stopped loading.';
   var MSG_BUSY = 'The server is busy right now. Try again in a moment.';
   var NOTICE_LOST = 'Connection lost. Trying again…';
   var NOTICE_BUSY = 'The server is busy. Trying again…';
@@ -300,6 +304,9 @@
     rows = readJSON(el, 'data-qualities') || [];
     offered = null;
     cannotWhy = null;
+    originalWhy = null;
+    originalFailed = null;
+    copiedKind = null;
     leaving = readJSON(el, 'data-leaving');
     backHref = el.getAttribute('data-back-href') || '/';
     showHref = el.getAttribute('data-show-href') || '';
@@ -720,12 +727,39 @@
     if (cannotWhy) addNote(els.qualityMenu, NOTES_CANNOT[cannotWhy] || NOTES_CANNOT.unplayable);
     else if (away) addNote(els.qualityMenu, NOTE_QUALITY);
     else if (rows.length && !rows.some(function (r) { return r.kind === 'original'; })) addNote(els.qualityMenu, NOTES_WHY[originalWhy] || NOTE_NO_ORIGINAL);
+    else if (forcedBurned()) addNote(els.qualityMenu, 'Original turns off the ' + subtitleName(forcedBurned()) + ' subtitles.');
     else if (KEPT_WHY[originalWhy] && NOTES_WHY[originalWhy] && !ROW_WHY[originalWhy]) addNote(els.qualityMenu, NOTES_WHY[originalWhy]);
-    else if (playsAsStored()) addNote(els.qualityMenu, levelled() ? NOTE_STORED_LEVELLED : NOTE_STORED);
+    else if (forcedLeft() && convertRows().length) {
+      addNote(els.qualityMenu, subtitleName(forcedLeft()) + ' subtitles are off with Original; turn them on for ' + convertRows()[0].label + '.');
+    } else if (playsAsStored()) addNote(els.qualityMenu, levelled() ? NOTE_STORED_LEVELLED : NOTE_STORED);
     if (showHref) addAutoplayRow();
     showQuality();
     MM.tracks.fadeEnds(list);
     if (hadFocus) focusMenu(els.qualityMenu);
+  }
+
+  function subtitleTrack(id) {
+    return tracks && tracks.subtitle_tracks.filter(function (t) { return t.id === id; })[0] || null;
+  }
+
+  /* What the chooser calls a subtitle. */
+  function subtitleName(t) { return MM.tracks.describe({ subtitle: t.id, subtitle_tracks: [t] }).subtitle.short; }
+
+  /* Signs and songs burned into the picture, which alone keep the original from playing: picking
+     Original turns them off. */
+  function forcedBurned() {
+    var t = !away && originalWhy === 'image_subtitles' && tracks && subtitleTrack(tracks.subtitle);
+    return t && t.forced ? t : null;
+  }
+
+  /* The signs and songs of the language heard, off while the original plays: burned into the
+     picture, they would keep it from playing. */
+  function forcedLeft() {
+    if (away || playing !== 'original' || !tracks || tracks.subtitle) return null;
+    var heard = (tracks.audio_tracks.filter(function (t) { return t.id === tracks.audio; })[0] || {}).language;
+    return tracks.subtitle_tracks.filter(function (t) {
+      return t.forced && heard && t.language === heard && (tracks.text_subtitles || []).indexOf(t.id) < 0;
+    })[0] || null;
   }
 
   /* The part of a menu that scrolls. */
@@ -826,7 +860,8 @@
       keepFailure(originalFailed, false);
       originalFailed = offered = null;
     }
-    var same = !again && value === quality && !override;
+    var signsOff = value === 'original' && !!forcedBurned();
+    var same = !again && !signsOff && value === quality && !override;
     pressedPlay();
     /* Even the same one: a saved choice the server does not know may stand in its place. */
     setQuality(value);
@@ -854,6 +889,7 @@
       return;
     }
     if (stopped === playHere || hereGeneration === generation) playHere();
+    else if (signsOff) pickTracks({ subtitle: 'off' });
     else restartStream(true);
   }
 
@@ -1331,7 +1367,7 @@
     lost.over = true;
     if (lost.gaveUp) lost.gaveUp();
     leaveNative();
-    showMessage(MSG_LOST, tryLost);
+    showMessage(lost.stuck ? MSG_STOPPED : MSG_LOST, tryLost);
     if (backRounds < BACK_ROUNDS) watchBack();
   }
 
@@ -1357,6 +1393,10 @@
   function goOnTrying() {
     clearTimeout(lost.backTimer);
     lost.over = false;
+    if (lost.stuck) {
+      lost.stuck = false;
+      watchStuck();
+    }
     lost.wait = LOST_FIRST_MS;
     countLost();
     hideMessage();
@@ -1379,13 +1419,14 @@
     clearTimeout(lost.tryTimer);
     clearTimeout(lost.endTimer);
     clearTimeout(lost.backTimer);
+    clearTimeout(lost.stuckTimer);
     lost = null;
     showNotice();
   }
 
   function reached() {
     if (!lost) return;
-    if (lost.over) hideMessage();
+    if (lost.over || lost.stuck) hideMessage();
     if (lostLong()) {
       wantPlaying = false;
       video.pause();
@@ -1403,7 +1444,7 @@
     if (waitingSince === null) {
       return null;
     } else if (lost) {
-      if (!lost.over) text = NOTICE_LOST;
+      if (!lost.over && !lost.stuck) text = NOTICE_LOST;
       since = waitingSince;
       after = LOST_NOTICE_MS;
     } else if (noneSince !== null) {
@@ -1662,6 +1703,7 @@
           }
           takePreviews(data.previews);
           takeMarks(data);
+          nextThumb();
           if (aimS !== null) land();
           airplayUrl = data.airplay || null;
           /* An AirPlay TV chosen while it started shows nothing drawn here, nor HEVC in MPEG-TS. */
@@ -1700,7 +1742,7 @@
             swapNotice = MM.tracks.said(failed.what, trackState(), true);
             swapInfo = false;
             chooser.changing(false);
-            return putBack(failed).then(function () { return attempt(tries); });
+            return putBack(failed).then(function () { if (!dropped()) return attempt(tries); });
           }
           /* A file Plex cannot play, for whatever cause, is told from the rest. */
           var cannot = /^unplayable/.test(code || '');
@@ -1912,6 +1954,28 @@
     h.stopLoad();
     /* A try for the playlist is a new hls.js. */
     waitOut(function () { if (id === streamId) loadAgain(hls, details); });
+    if (!lost.stuckTimer && !lost.over && !lost.stuck) watchStuck();
+  }
+
+  /* Once the picture has waited long enough, a server that answers while the video's loads fail
+     is no lost connection: the person is offered a way out, as the loads go on being tried. */
+  function watchStuck() {
+    var left = waitingSince === null ? STUCK_MS : waitingSince + STUCK_MS - Date.now();
+    clearTimeout(lost.stuckTimer);
+    lost.stuckTimer = setTimeout(lookStuck, Math.max(0, left));
+  }
+
+  function lookStuck() {
+    var mine = lost;
+    if (!mine || mine.over || mine.stuck) return;
+    if (waitingSince === null || Date.now() - waitingSince < STUCK_MS) { watchStuck(); return; }
+    askLight(function (answered) {
+      if (mine !== lost || lost.over) return;
+      if (!answered) { watchStuck(); return; }
+      lost.stuck = true;
+      leaveNative();
+      showMessage(MSG_STOPPED, tryLost);
+    });
   }
 
   /* hls.js empties the video and fills it again, but says nothing of its place or of play. */
@@ -2354,7 +2418,7 @@
       return;
     }
     if (!byButton && upnextOpen()) return;
-    if (swapping) {
+    if (swapping || (!hasPlayed && video.paused && !video.ended && root.classList.contains('is-loading'))) {
       /* No video to pause yet: the new stream starts the way this leaves it. */
       wantPlaying = !wantPlaying;
       if (holding) holding.pressed = true;
@@ -2865,12 +2929,14 @@
     return base + 'preview/' + Math.min(previews.count - 1, Math.floor(chapters[n].start_s / previews.interval_s));
   }
 
+  /* While the stream starts again they wait for the new one. */
   function nextThumb() {
+    if (!streamId) return;
     while (thumbsBusy < THUMBS_AT_ONCE && thumbQueue.length) loadThumb(thumbQueue.shift());
   }
 
   function loadThumb(n) {
-    var url = streamId && thumbUrl(n);
+    var url = thumbUrl(n);
     if (!url) { thumbs[n] = { none: true }; return; }
     var mine = thumbs;
     thumbsBusy++;
@@ -3954,20 +4020,34 @@
      again after a short wait; unanswered for good, it stays unknown, and the end asks again. */
   var NEXT_RETRY_MS = [2000, 8000];
   var nextRetry;
+  var nextAsking = null;     // the title whose next is being asked for
+  var nextAgain = false;     // asked for once more meanwhile: a drop of that request asks again at once
 
   function askNext(tried) {
+    var key = item.rating_key;
     if (!nextPending) return;
+    if (nextAsking === key) { nextAgain = true; return; }
     clearTimeout(nextRetry);
     var mine = ++nextAsked;
-    var key = item.rating_key;
+    nextAsking = key;
+    nextAgain = false;
+    var done = function () {
+      var again = nextAsking === key && nextAgain;
+      if (nextAsking === key) nextAsking = null;
+      nextAgain = false;
+      return again;
+    };
     fetchPage(withNext(window.location.href, 'only'))
       .then(function (page) {
+        done();
         if (mine !== nextAsked || item.rating_key !== key) return;
         takeNext(page.getElementById('player'));
       })
       .catch(function () {
+        var again = done();
         if (mine !== nextAsked || item.rating_key !== key) return;
         var n = tried || 0;
+        if (again) { askNext(n); return; }
         if (n >= NEXT_RETRY_MS.length) return;
         nextRetry = setTimeout(function () {
           if (mine === nextAsked && item.rating_key === key) askNext(n + 1);
@@ -5638,6 +5718,8 @@
     }
     showTracks();
     if (tracks) askTracks();
+    // What the quality menu says of signs and songs follows the subtitles that play.
+    if (!away) buildQualityMenu();
   }
 
   /* Whether a choice is kept for the title, and what the person's defaults are, for the chooser's foot. */
@@ -5794,7 +5876,7 @@
      in windows of the title's time, read from the file as they are asked for, one ahead. */
   var SUB_RETRY_MS = 10000;  // a window that failed is not asked for again before this
   var drawn = null;          // { key, url, size, track, loaded, asking }
-  var cueTracks = {};        // a video keeps every track it is given: one for each subtitle
+  var cueTracks = {};        // a video keeps every track it is given: one for each language and label
   var unreadables = {};      // the subtitles the server could not read, started again burned in
 
   /* What a start says of the subtitle to draw. */
@@ -5809,7 +5891,9 @@
     } else {
       dropDrawn();
       var sub = (data.subtitle_tracks || []).filter(function (t) { return t.id === data.subtitle; })[0] || {};
-      var track = cueTracks[key] || (cueTracks[key] = local.addTextTrack('subtitles', sub.label || '', sub.language || ''));
+      // By what the browser's own menu shows of it, so that the next episode's English is the same one.
+      var shownAs = (sub.language || '') + '|' + (sub.label || '');
+      var track = cueTracks[shownAs] || (cueTracks[shownAs] = local.addTextTrack('subtitles', sub.label || '', sub.language || ''));
       drawn = { key: key, url: url, size: data.subtitle_window_s || 0, track: track, loaded: {}, asking: {} };
     }
     drawn.track.mode = 'showing';
