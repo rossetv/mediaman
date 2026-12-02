@@ -345,3 +345,8 @@ def test_the_add_a_language_sheet_hides_no_toast_and_leaves_the_player_its_own_p
     for sel, decls in over_sheet:
         assert "display" not in decls and "visibility" not in decls, sel
         assert ":not(.has-player)" in sel.split()[0], sel
+
+
+def test_a_download_s_fill_shows_in_high_contrast() -> None:
+    for part in ("::-webkit-progress-value", "::-moz-progress-bar"):
+        assert "Highlight" in _of(".dl-state__fill" + part, "(forced-colors: active)")

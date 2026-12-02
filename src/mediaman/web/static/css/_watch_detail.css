@@ -1150,6 +1150,8 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .season-chip[data-state="pick"]:not([aria-checked="true"]) .ico { visibility: hidden; }
   .dl-progress .watch-bar--banner::-webkit-progress-value { background: Highlight; }
   .dl-progress .watch-bar--banner::-moz-progress-bar { background: Highlight; }
+  .dl-state__fill::-webkit-progress-value { background: Highlight; }
+  .dl-state__fill::-moz-progress-bar { background: Highlight; }
 }
 
 /* Reduced motion: the overlay still fades in and out, without moving. */
