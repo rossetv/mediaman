@@ -50,6 +50,13 @@ def test_a_language_picked_is_saved_alone_and_named_on_the_hub() -> None:
     assert out["toasts"] == ["Saved. It applies from the next thing you play."]
 
 
+def test_two_picks_answered_out_of_order_leave_the_last_one_picked() -> None:
+    out = _run("pickOvertaken")
+    assert out["checked"] == ["de"]
+    assert out["audio"] == "Deutsch"
+    assert out["toasts"] == ["Saved. It applies from the next thing you play."]
+
+
 def test_a_pick_that_was_not_saved_goes_back_and_says_so() -> None:
     out = _run("pickFails")
     assert (out["audio"], out["subs"], out["folded"]) == (["en"], ["needed"], False)

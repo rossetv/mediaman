@@ -189,7 +189,18 @@ const scenarios = {
     push(row.querySelectorAll('button')[1]);
     await settle();
     p.wait();
-    return { words, sent, toasts: p.toasts, asked: p.asked.length };
+    return { words, sent, toasts: p.toasts, asked: p.asked.map((a) => a.title) };
+  },
+  // One's own TV is asked about first, and a no sends nothing.
+  async tvOwnNo() {
+    const sent = [];
+    const p = page(tvApi([tvOf(1, 'Den'), tvOf(2, 'Loft', { people: ['amy', 'bob'] })], [], { delete: (url) => { sent.push(url); return Promise.resolve({ ok: true }); } }), { tvs: 'viewer', yes: false });
+    await settle();
+    push(buttonOf(tvRows(p)[0], 'Unpair'));
+    await settle();
+    push(buttonOf(tvRows(p)[1], 'Leave'));
+    await settle();
+    return { sent, asked: p.asked.map((a) => [a.title, a.confirmLabel]), rows: tvRows(p).length };
   },
   // Left as one's own film plays on it, and as another's does.
   async tvLeavePlaying() {
@@ -232,7 +243,7 @@ const scenarios = {
     // already unpaired by someone else
     answer = () => Promise.reject({ status: 404 });
     await press();
-    return { look, failed, one, sent, last: [tvRows(p).length, p.$('account-tvs').hidden], asked: p.asked.length, kept, dropped: p.dropped };
+    return { look, failed, one, sent, last: [tvRows(p).length, p.$('account-tvs').hidden], asked: p.asked.map((a) => [a.title, a.confirmLabel]), kept, dropped: p.dropped };
   },
   async sessions() {
     const here = session(9, { current: true });
@@ -249,6 +260,19 @@ const scenarios = {
     const whileSending = p.focused();
     await settle();
     return { first, posts, whileSending, after: { rows: p.rows().length, disabled: p.$('account-revoke-others').disabled, focused: p.focused(), say: p.say('account-revoke-result'), why: !p.$('account-revoke-why').hidden } };
+  },
+  // The sign-ins and the TVs are read again each time the Devices view is shown.
+  async devicesShown() {
+    const urls = [];
+    const p = page({ get: (url) => { urls.push(url); return url === '/api/tvs' ? Promise.resolve({ tvs: [] }) : Promise.resolve({ sessions: [session(9, { current: true })] }); } }, { tvs: 'viewer' });
+    await settle();
+    const first = urls.length;
+    p.shown('profile');
+    await settle();
+    const hub = urls.length;
+    p.shown('profile/devices');
+    await settle();
+    return { first, hub, devices: urls.slice(hub) };
   },
   async thisDevice() {
     const p = page({ get: () => Promise.resolve({ sessions: [session(9), session(5, { current: true, device_label: 'Chrome on macOS' }), session(5, { created_at: '2025-11-02T20:20:00Z', device_label: '<b>Safari on iPhone' })] }) });

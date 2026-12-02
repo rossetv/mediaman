@@ -504,6 +504,21 @@
     from.inert = true;
   }
 
+  /* What was waited for is no longer: at once, or, as the view fades in over it, when that is done. */
+  function endWait(over) {
+    var mine = turn;
+    function done() {
+      if (mine !== turn) return;
+      root.classList.remove('is-loading');
+      root.removeAttribute('data-wait');
+    }
+    if (over && over.animate) {
+      over.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE_MS, easing: curve('--ease-out') }).onfinish = done;
+    } else {
+      done();
+    }
+  }
+
   function place(was, p, how) {
     var to = viewOf(p);
     if (!to) return;
@@ -529,6 +544,8 @@
     // A view with a foot that saves: the toasts stand clear of it (_profile.css).
     document.documentElement.classList.toggle('has-you-form', !!to.querySelector('.yo-foot'));
     drawBar(p, dir);
+    // On opening, the view fades in over the skeleton it replaces; else the wait is over.
+    endWait(!dir && !from && root.classList.contains('is-loading') && !root.hidden ? to : null);
     if (from !== to) resize(w0, dir > 0 ? from : to, dir);
     if (how !== 'start' && was) keepFocus(was, to);
     tell('mm:you-shown', group(p), p);
@@ -579,8 +596,7 @@
     load(group(p)).then(function (ok) {
       if (path !== p || mine !== turn) return;
       settled = true;
-      root.classList.remove('is-loading');
-      if (ok) place(was, p, how);
+      if (ok) place(was, p, how); else endWait();
     });
   }
 

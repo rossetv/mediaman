@@ -618,12 +618,22 @@
 
     function unpair(tv, button) {
       var theirs = others && others.contains(tv.row);
-      var sure = theirs ? UIFeedback.confirm({
+      var sure = UIFeedback.confirm(theirs ? {
         title: 'Unpair ' + tv.name + '?',
         body: (othersOn(tv).length ? namesOf(othersOn(tv)) : tv.owner) + ' won’t be able to play on it until it is paired again.',
         confirmLabel: 'Unpair',
         confirmVariant: 'danger',
-      }) : Promise.resolve(true);
+      } : leaves(tv) ? {
+        title: 'Leave ' + tv.name + '?',
+        body: namesOf(othersOn(tv)) + ' can still play on it. To use it again, pair it with a new code.',
+        confirmLabel: 'Leave',
+        confirmVariant: 'danger',
+      } : {
+        title: 'Unpair ' + tv.name + '?',
+        body: 'It stops playing at once and is gone from everyone’s list. To use it again, pair it with a new code.',
+        confirmLabel: 'Unpair',
+        confirmVariant: 'danger',
+      });
       sure.then(function (yes) {
         if (!yes || isBusy(button)) return;
         setBusy(button, leaves(tv) ? 'Leaving…' : 'Unpairing…', true);
@@ -943,6 +953,11 @@
       if (!e.detail || e.detail.group !== 'profile') return;
       if (e.detail.view === 'profile') tiles();
       else if (e.detail.view === 'profile/password') password.opened();
+      else if (e.detail.view === 'profile/devices') {
+        // A device signed in or a TV paired since is in the lists.
+        sessions.load();
+        tvs.load();
+      }
     });
 
     MM.you.guard('profile', {

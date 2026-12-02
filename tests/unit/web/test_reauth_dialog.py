@@ -102,7 +102,7 @@ def test_an_answer_or_a_second_close_after_the_dialog_was_closed_does_nothing() 
 def test_a_request_can_word_its_own_dialog_and_a_save_keeps_the_usual_words() -> None:
     out = _run("words")
     assert out["own"] == ["T", "D", "C"]
-    assert (out["none"][0], out["none"][2]) == ("Re-authenticate to save", "Confirm & save")
+    assert (out["none"][0], out["none"][2]) == ("Confirm it’s you", "Confirm & save")
 
 
 def test_a_request_can_ask_for_the_danger_look_on_the_dialog_s_main_button() -> None:
@@ -113,7 +113,7 @@ def test_a_request_can_ask_for_the_danger_look_on_the_dialog_s_main_button() -> 
 
 def test_the_dialog_is_named_by_its_title_and_described_by_its_reason() -> None:
     out = _run("named")
-    assert out["name"] == "Re-authenticate to save"
+    assert out["name"] == "Confirm it’s you"
     assert "password" in out["about"]
 
 
