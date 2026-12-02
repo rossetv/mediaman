@@ -23,10 +23,12 @@ async function onSearch(answers = {}) {
   await t.step(400);
   t.field = () => t.appDoc.querySelector('.tv-search input');
   t.searches = () => t.sent.filter((c) => c.path.indexOf('app/search') === 0).map((c) => c.path);
-  t.text = (sel) => [...t.appDoc.querySelectorAll(sel)].map((n) => n.textContent);
+  // What shows: not what is fading out where it stood.
+  t.text = (sel) => [...t.appDoc.querySelectorAll(sel)].filter((n) => !n.closest('.is-leaving')).map((n) => n.textContent);
   t.input = async (value) => { t.field().value = value; t.field().listeners.input.forEach((fn) => fn({})); await t.step(5); };
   t.note = () => { const n = t.appDoc.querySelector('.tv-s-note'); return n.getAttribute('hidden') === null ? n.textContent : ''; };
-  t.stale = () => [...t.appDoc.querySelectorAll('.tv-sr')].map((n) => n.classList.contains('is-stale'));
+  t.noteState = () => { const n = t.appDoc.querySelector('.tv-s-note:not(.is-leaving)'); return { text: n.getAttribute('hidden') === null ? n.textContent : '', stale: n.classList.contains('is-stale') }; };
+  t.stale = () => [...t.appDoc.querySelectorAll('.tv-sr:not(.is-leaving)')].map((n) => n.classList.contains('is-stale'));
   t.toast = () => { const n = t.appDoc.getElementById('tvx-toast'); return n ? n.textContent : null; };
   t.phone = () => t.appDoc.querySelector('.tv-s-btn');
   t.ask = () => t.appDoc.querySelector('.tv-ask');
@@ -194,6 +196,68 @@ const scenarios = {
     t.key(OK);
     await t.step(4000);
     return { during, after, pollsLater, shown, rows: t.text('.tv-sr-h'), asks: t.paths('app/ask').length, errors: t.errors };
+  },
+  // New words keep the last note, dimmed, till the answer replaces it: it never blinks out between keys.
+  async noteHeld() {
+    const t = await onSearch({
+      'app/search?q=zzz&only=library': NONE, 'app/search?q=zzz': NONE,
+      'app/search?q=zzzz&only=library': [200, NONE, null, 1000], 'app/search?q=zzzz': [200, NONE, null, 1000],
+    });
+    await t.input('zzz');
+    await t.step(800);
+    const first = t.noteState();
+    await t.input('zzzz');
+    await t.step(100);
+    const waiting = t.noteState();
+    await t.step(1500);
+    return { first, waiting, answered: t.noteState(), ghosts: t.appDoc.querySelectorAll('.tv-s-note.is-leaving').length };
+  },
+  // The library's answer of nothing, with the whole one still to come, does not take the dimmed note away to bring it back.
+  async noteBlink() {
+    const t = await onSearch({
+      'app/search?q=zzz&only=library': NONE, 'app/search?q=zzz': NONE,
+      'app/search?q=zzzz&only=library': NONE, 'app/search?q=zzzz': [200, NONE, null, 1000],
+    });
+    await t.input('zzz');
+    await t.step(800);
+    await t.input('zzzz');
+    await t.step(100);
+    const near = t.noteState();
+    const ghosts = t.appDoc.querySelectorAll('.tv-s-note.is-leaving').length;
+    await t.step(1500);
+    return { near, ghosts, answered: t.noteState() };
+  },
+  // A note the answer does not replace fades out where it stood, as a copy, so the rows keep their places.
+  async noteFades() {
+    const t = await onSearch({
+      'app/search?q=zzz&only=library': NONE, 'app/search?q=zzz': NONE,
+      'app/search?q=abc&only=library': { library: [aCard('Abc')], elsewhere: [] }, 'app/search?q=abc': { library: [aCard('Abc')], elsewhere: [] },
+    });
+    await t.input('zzz');
+    await t.step(800);
+    const nothing = t.noteState();
+    await t.input('abc');
+    await t.step(50);
+    const ghost = t.appDoc.querySelector('.tv-s-note.is-leaving');
+    const going = { note: t.noteState(), ghost: ghost && ghost.textContent, top: ghost && ghost.style.top };
+    await t.step(300);
+    return { nothing, going, after: t.appDoc.querySelectorAll('.tv-s-note').length, errors: t.errors };
+  },
+  // Rows an answer replaces fade out where they stood, out of the focus's reach, and are gone after.
+  async rowsFade() {
+    const t = await onSearch({
+      'app/search?q=abc&only=library': { library: [aCard('Abc')], elsewhere: [] }, 'app/search?q=abc': { library: [aCard('Abc')], elsewhere: [] },
+      'app/search?q=abd&only=library': { library: [aCard('Abd')], elsewhere: [] }, 'app/search?q=abd': { library: [aCard('Abd')], elsewhere: [] },
+    });
+    await t.input('abc');
+    await t.step(800);
+    const old = t.appDoc.querySelector('.tv-sr');
+    await t.input('abd');
+    await t.step(30);
+    const leaving = [...t.appDoc.querySelectorAll('.tv-sr.is-leaving')];
+    const going = { count: leaving.length, reach: leaving.map((n) => n.querySelectorAll('[data-f]').length), shown: t.text('.tv-sc-t'), kept: old.parentNode !== null };
+    await t.step(300);
+    return { going, after: t.appDoc.querySelectorAll('.tv-sr').length, gone: old.parentNode === null, errors: t.errors };
   },
   // The film database failing is not "nothing found".
   async filmsDown(how) {

@@ -54,3 +54,10 @@ def test_a_button_pressed_as_a_film_takes_the_tv_does_nothing_once_its_box_has_g
     assert out["went"] == 0
     assert out["after"] == {"up": True, "dialogs": 0, "dims": 0, "focused": "h1"}
     assert out["errors"] == []
+
+
+def test_a_dialog_is_drawn_in_its_first_state_and_leaves_with_its_button_still_lit() -> None:
+    out = _run("exit")
+    assert out["open"] == {"drawn": ["tvx-dim is-in"], "rests": "tvx-dim"}
+    assert out["going"] == {"dim": "tvx-dim is-out", "lit": "Go", "ring": 0}
+    assert out["gone"] is True and out["errors"] == []
