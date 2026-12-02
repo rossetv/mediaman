@@ -66,3 +66,10 @@ def test_with_nobody_known_whos_watching_says_the_server_is_not_answering_then_d
 def test_a_switchs_answer_that_comes_after_a_later_press_never_turns_a_switch_back(which: str) -> None:
     out = _run("settingsCrossed", which)
     assert out["shown"] == out["server"]
+    assert "wasn’t saved" not in out["toast"]
+
+
+def test_a_press_that_failed_after_a_later_press_on_another_switch_says_so() -> None:
+    out = _run("settingsCrossed", "failed")
+    assert out["shown"] == out["server"] == {"auto_skip": True, "reduce_loud": True}
+    assert "wasn’t saved" in out["toast"]

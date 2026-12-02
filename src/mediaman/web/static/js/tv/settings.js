@@ -71,7 +71,8 @@
       node.mmNote.textContent = off ? which.none : which.note;
     }
     // Every question sent is counted, and each switch keeps the count of what it shows: an answer
-    // that crossed a later one on the way, or a later press, is not taken.
+    // that crossed a later one on the way, or a later press, is not taken. It keeps its own last press
+    // too, whose failure is said even where a later answer already showed what is set.
     var asks = 0;
     function took(ask, status, got) {
       for (var i = 0; i < SWITCHES.length; i++) {
@@ -90,11 +91,11 @@
         var was = node.mmOn, body = {};
         body[which.key] = !was;
         shown(node, !was);
-        var ask = node.mmFrom = asks += 1;
+        var ask = node.mmFrom = node.mmPressed = asks += 1;
         TV.api.post('settings', body, function (status, got) {
-          if (took(ask, status, got) || ask !== node.mmFrom) return;
-          shown(node, was);
-          if (status !== 409) TV.toast('That wasn’t saved. Try again.');
+          if (took(ask, status, got)) return;
+          if (ask === node.mmFrom) shown(node, was);
+          if (ask === node.mmPressed && status !== 409) TV.toast('That wasn’t saved. Try again.');
         });
       };
     }
