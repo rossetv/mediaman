@@ -2261,3 +2261,16 @@ def test_one_title_fades_in_over_the_one_it_takes_the_place_of_both_ways() -> No
     assert out["afterForward"] is False
     assert out["back"] == {"title": "Brightwater", "scroll": 0, **left}
     assert out["afterClose"] is False
+
+
+def test_a_fade_between_titles_is_called_off_by_the_next_title_or_a_close() -> None:
+    out = _run("crossFadeCalledOff")
+    assert out["copy"] == {"trailer": False, "admin": False}
+    assert (out["firstOff"], out["secondOff"]) == (True, True)
+
+
+def test_a_film_brought_back_by_back_reads_its_languages_again() -> None:
+    out = _run("languagesReadOnComeBack")
+    assert out["title"] == "Glass Harbour"
+    assert (out["opened"], out["back"]) == (1, 2)
+    assert out["words"] == "English audio · no\u00a0subtitles"
