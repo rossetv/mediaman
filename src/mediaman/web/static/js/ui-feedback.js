@@ -86,8 +86,18 @@
       seen.set(c, c.getBoundingClientRect());
       if (slides.has(c)) slides.get(c).cancel();
     });
+    var fading = kids.filter(function (c) { return c.classList.contains('is-leaving'); });
+    var was = host.getBoundingClientRect();
     sliding = true;
     try { change(); } finally { sliding = false; }
+    // One already fading is pinned in the host, which grows and shrinks with the stack: it is moved
+    // back by as much, so it stays where it stood. By the host's move, not its own box, which its
+    // fade's transform shifts.
+    var now = host.getBoundingClientRect();
+    fading.forEach(function (c) {
+      c.style.top = (parseFloat(c.style.top) + was.top - now.top) + 'px';
+      c.style.left = (parseFloat(c.style.left) + was.left - now.left) + 'px';
+    });
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     kids.forEach(function (c) {
       if (!c.parentNode || !c.animate || c.classList.contains('is-leaving')) return;
