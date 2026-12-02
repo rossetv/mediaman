@@ -12,7 +12,7 @@
         <span class="yo-pic__badge">{{ c.icon("i-camera") }}</span>
       </button>
       <div class="yo-head__text">
-        <h1 class="yo-name" title="{{ username }}">{{ username }}</h1>
+        <h2 class="yo-name" title="{{ username }}">{{ username }}</h2>
         <p class="yo-role"><span class="yo-role__pill{% if role == 'admin' %} is-admin{% endif %}">{{ "Admin" if role == "admin" else "Viewer" }}</span><span class="yo-mail" id="account-head-email"{% if not email %} hidden{% endif %}>{{ email or '' }}</span></p>
       </div>
     </div>
