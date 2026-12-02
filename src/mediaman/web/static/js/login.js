@@ -77,6 +77,16 @@
     } catch (e) { /* storage blocked: Watch opens as on any load */ }
   }
 
+  // The page fades into Watch's first frame (_watch.css). Asked for here, and by watch/arrive.js,
+  // not in a stylesheet, where it would fade every move between two pages of the app.
+  function fadeOut() {
+    try {
+      var sheet = new window.CSSStyleSheet();
+      sheet.replaceSync('@view-transition { navigation: auto; }');
+      d.adoptedStyleSheets = d.adoptedStyleSheets.concat(sheet);
+    } catch (e) { /* no sheets made in script: the page cuts to Watch */ }
+  }
+
   var holding = 0;
   // On the form itself, so it runs before submit-guard.js, which listens on the document.
   form.addEventListener('submit', function (e) {
@@ -114,7 +124,10 @@
       return;
     }
     if (form.hasAttribute('data-busy')) return;
-    if (toWatch()) leaveFlag();
+    if (toWatch()) {
+      leaveFlag();
+      fadeOut();
+    }
     form.removeAttribute('data-hold');
     if (said) said.textContent = '';
     window.clearTimeout(holding);

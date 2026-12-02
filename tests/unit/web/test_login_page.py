@@ -111,6 +111,26 @@ def test_only_a_sign_in_that_lands_on_watch_leaves_the_flag(href, flag):
     assert (out["flag"] is not None) is flag
 
 
+_FADE = re.compile(r"@view-transition\s*\{\s*navigation:\s*auto;?\s*\}")
+
+
+@pytest.mark.parametrize(
+    ("href", "fades"),
+    [
+        ("https://mm.test/login", True),
+        ("https://mm.test/login?next=%2Fsettings", False),
+    ],
+)
+def test_only_a_sign_in_that_lands_on_watch_fades_the_page_out(href, fades):
+    sheets = _run("submit", href=href)["sheets"]
+    assert [bool(_FADE.fullmatch(s.strip())) for s in sheets] == ([True] if fades else [])
+
+
+def test_a_sign_in_that_is_not_sent_does_not_fade_the_page_out():
+    assert _run("empty", username="")["sheets"] == []
+    assert _run("submit", offline=True)["sheets"] == []
+
+
 def test_offline_the_form_does_not_post_and_says_so_in_place_of_the_refusal():
     out = _run("submit", offline=True, refused="Invalid username or password.")
     # not sent, so the password stays and the submit guard never marks the form busy

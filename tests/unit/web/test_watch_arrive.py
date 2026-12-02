@@ -69,6 +69,21 @@ def test_any_other_load_of_watch_plays_nothing_and_keeps_no_note(stored: str | N
     assert out["left"] == []
 
 
+_FADE = re.compile(r"@view-transition\s*\{\s*navigation:\s*auto;?\s*\}")
+
+
+def test_watch_opened_straight_after_signing_in_takes_the_fade_from_the_sign_in_page() -> None:
+    out = _arrive(json.dumps({"t": NOW - 900, "sky": []}))
+    assert len(out["sheets"]) == 1 and _FADE.fullmatch(out["sheets"][0].strip())
+
+
+@pytest.mark.parametrize(
+    "stored", [None, json.dumps({"t": NOW - 30001, "sky": []})], ids=["normal-load", "stale"]
+)
+def test_any_other_load_of_watch_does_not_fade_from_the_page_before(stored: str | None) -> None:
+    assert _arrive(stored)["sheets"] == []
+
+
 def test_the_note_is_read_in_the_head_before_the_first_paint() -> None:
     html = _watch()
     head = html.split("</head>")[0]
@@ -128,13 +143,15 @@ def test_a_normal_load_plays_nothing_every_motion_waits_for_signing_in_or_out() 
                 continue
             for one in re.split(r",(?![^()]*\))", selector):
                 one = one.strip()
-                # data-leave: put on a confirm only as its yes leaves the page (ui-feedback.js)
+                # data-leave: put on a confirm only as its yes leaves the page (ui-feedback.js);
+                # a view transition: only signing in asks for one (login.js, watch/arrive.js)
                 assert one.startswith(
                     (
                         "html.is-arriving",
                         "html.is-leaving",
                         "html.has-watch-search",
                         ".ui-confirm-overlay[data-leave]",
+                        "::view-transition-",
                     )
                 ), (name, one)
 

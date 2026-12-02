@@ -58,8 +58,11 @@ const frames = [];
 // The next frame, and the timers that come due in *ms*.
 const frame = () => frames.splice(0).forEach((fn) => fn());
 const after = (ms) => timers.filter((t) => t.ms === ms).forEach((t) => t.fn());
+// A sheet made in script, as the browser would take it: what it holds is kept to be read back.
+class CSSStyleSheet { replaceSync(text) { this.text = text; } }
+doc.adoptedStyleSheets = [];
 const ctx = {
-  document: doc, console, URLSearchParams, JSON, Date, Array,
+  document: doc, console, URLSearchParams, JSON, Date, Array, CSSStyleSheet,
   location: { search: url.search, pathname: url.pathname, hash: url.hash },
   history: { state: null, replaceState: (_s, _t, to) => { replaced.push(to); } },
   navigator: { onLine: !opts.offline },
@@ -116,6 +119,7 @@ if (scenario === 'empty') {
   out.focused = doc.activeElement && doc.activeElement.id;
   out.busy = form.hasAttribute('data-busy');
   out.flag = store.has('mm.arrive');
+  out.sheets = doc.adoptedStyleSheets.map((sheet) => sheet.text);
 }
 if (scenario === 'hold') {
   submit();
@@ -127,6 +131,7 @@ if (scenario === 'hold') {
 if (scenario === 'submit') {
   out.sent = submit();
   out.flag = store.has('mm.arrive') ? JSON.parse(store.get('mm.arrive')) : null;
+  out.sheets = doc.adoptedStyleSheets.map((sheet) => sheet.text);
   out.room = room();
   out.down = doc.getElementById('login-down').hidden;
   out.refusedShown = refused ? !refused.hidden : null;
