@@ -42,14 +42,14 @@ def test_a_title_deleted_from_its_page_leaves_the_rows_and_its_other_cards_say_n
     None
 ):
     assert _run("deleted") == {
-        "movie-120": _deleted("tmdb-movie-77", "/movie/glass-coast-tmdb77"),
+        "movie-120": _deleted("tmdb-movie-77", "/movie/glass-coast-2026-tmdb77"),
         "show-300": _deleted("tmdb-tv-77", "/show/glass-coast-tmdb77"),
     }
 
 
 def test_a_deleted_title_s_cards_are_found_by_the_title_their_path_names() -> None:
     assert _run("deletedByPath") == {
-        "movie-120": _deleted("tmdb-movie-77", "/movie/glass-coast-tmdb77"),
+        "movie-120": _deleted("tmdb-movie-77", "/movie/glass-coast-2026-tmdb77"),
         "show-300": _deleted("tmdb-tv-77", "/show/glass-coast-tmdb77"),
     }
 

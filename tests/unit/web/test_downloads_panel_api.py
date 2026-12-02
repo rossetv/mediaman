@@ -197,7 +197,7 @@ def test_an_admin_sees_everything_coming_up_with_who_asked(app_factory, conn):
     ]
     show = items[0]
     assert (show["season"], show["episode"], show["date"]) == (2, 4, "2026-12-03T20:00:00Z")
-    assert show["href"] == "/#title=tmdb-tv-3"
+    assert show["href"] == "/show/saltmarsh-tmdb3"
 
 
 def test_a_viewer_sees_only_what_they_asked_for_coming_up(app_factory, conn):
@@ -238,6 +238,15 @@ def test_a_library_poster_coming_up_is_asked_at_the_size_the_list_draws_it(app_f
         items = _coming(app_factory, conn, "alex")["items"]
     kite = items[2]
     assert kite["poster_url"] == "/api/poster/900?w=100"
+
+
+def test_a_film_coming_up_links_to_its_page_with_its_year_as_its_cards_do(app_factory, conn):
+    with (
+        patch("mediaman.web.routes.downloads.title_ref", return_value="movie-900"),
+        patch("mediaman.web.routes.downloads.known_year", return_value=2005),
+    ):
+        items = _coming(app_factory, conn, "alex")["items"]
+    assert items[2]["href"] == "/movie/kite-season-2005-900"
 
 
 def test_coming_up_needs_a_session(app_factory, conn):
