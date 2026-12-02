@@ -158,7 +158,7 @@ def test_before_its_answer_the_panel_draws_what_the_pill_knows_of_the_reader_s_o
                     "line": "18 min left",
                     "hint": None,
                     "who": None,
-                    "href": "/#title=tmdb-movie-1",
+                    "href": "/movie/dune-tmdb1",
                     "poster": None,
                     "acts": [],
                     "play": None,
@@ -218,7 +218,7 @@ def test_titles_the_pill_says_are_ready_are_listed_first_with_play_where_playabl
     assert list(rows) == ["Glass Harbour", "Elsewhere", "Quiet Show"]
     assert groups[0]["head"] == "Ready3"
     harbour = rows["Glass Harbour"]
-    assert (harbour["line"], harbour["href"]) == ("Ready to watch", "/#title=tmdb-movie-7")
+    assert (harbour["line"], harbour["href"]) == ("Ready to watch", "/movie/glass-harbour-tmdb7")
     assert (harbour["play"], harbour["acts"]) == ("/watch/movie/7", ["Play Glass Harbour"])
     # Not playable yet: in its normal group, said so in a neutral colour, with nothing to play.
     waiting = groups[1]["rows"][0]
@@ -265,6 +265,7 @@ def test_a_failed_asking_is_said_to_an_admin_and_a_viewer_alike() -> None:
 def test_a_show_with_no_poster_gets_the_tv_glyph_not_the_film_one() -> None:
     rows = {r["top"]: r for r in _run("ready")["admin"]["groups"][0]["rows"]}
     assert rows["Quiet Show"]["tv"] is True
+    assert rows["Quiet Show"]["href"] == "/show/quiet-show-tmdb5"
     assert rows["Elsewhere"]["tv"] is False
 
 

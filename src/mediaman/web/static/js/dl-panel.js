@@ -143,9 +143,20 @@
     return art;
   }
 
+  /* A title's readable address, as Watch writes it (/movie/dune-tmdb438631): its number decides,
+     the name before it is only for people. */
+  function titleHref(ref, title) {
+    var m = /^(movie|show)-([0-9]{1,18})$|^tmdb-(movie|tv)-([0-9]{1,10})$/.exec(ref);
+    if (!m) return '';
+    var name = String(title || '').normalize('NFKD').replace(/\p{Mn}/gu, '').toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '').slice(0, 60).replace(/-+$/, '');
+    var kind = m[1] || (m[3] === 'tv' ? 'show' : 'movie');
+    return '/' + kind + '/' + (name ? name + '-' : '') + (m[2] || 'tmdb' + m[4]);
+  }
+
   function rowOf(item, say) {
     var row = el('li', 'dl-pop__row');
-    var href = item.title_ref ? '/#title=' + encodeURIComponent(item.title_ref) : safe(item.href);
+    var href = titleHref(item.title_ref || '', item.title) || safe(item.href);
     var link = row.appendChild(el(href ? 'a' : 'div', 'dl-pop__item'));
     if (href) link.setAttribute('href', href);
     link.setAttribute('data-dl-key', String(item.id || item.key || item.title));

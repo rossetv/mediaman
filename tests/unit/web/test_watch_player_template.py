@@ -23,11 +23,12 @@ EPISODE = {
         "title": "The Long Coast",
         "subtitle": "S2 · E4 · Low Water",
         "duration_s": 3000.0,
+        "show_key": "77",
     },
     "start_s": 1152.5,
     "back_href": "/watch/show/77?season=2",
-    "next": {"href": "/watch/play/502", "label": "S2 · E5 · High Tide"},
-    "show_href": "/watch/show/77",
+    "next": {"href": "/watch/play/502", "label": "S2 · E5 · High Tide", "show_key": "77"},
+    "show_href": "/show/the-long-coast-77/season-2",
     "leaving": {"days": 2, "keep_id": "88"},
 }
 LAST_EPISODE = {**EPISODE, "next": None, "leaving": None}
@@ -215,7 +216,7 @@ def test_icon_controls_show_no_words_but_carry_a_name_and_a_tooltip(name):
 
 
 def test_the_next_episode_carries_its_still_and_the_show_s_backdrop_in_its_place():
-    next_episode = {"href": "/watch/play/502?from=%2Fwatch", "label": "S2 · E5"}
+    next_episode = {"href": "/watch/play/502?from=%2Fwatch", "label": "S2 · E5", "show_key": "77"}
     _, page = _render({**EPISODE, "next": next_episode})
     still = next(a for t, a in page.elements if t == "img" and "data-still" in a and "src" in a)
     # As wide as a backdrop: the card is drawn up to 440 px wide.
