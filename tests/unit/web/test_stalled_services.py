@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import socket
+import threading
 import time
 from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
@@ -103,3 +106,59 @@ def test_an_ask_says_the_service_is_not_answering_when_it_hangs(client, kind):
     assert took < _ANSWERED_WITHIN_S
     assert resp.status_code in (502, 503)
     assert "answering" in resp.json()["message"]
+
+
+_STEP_S = 0.4
+_ASK_S = 1.0
+
+
+class _SlowSonarr(BaseHTTPRequestHandler):
+    """Answers each call, a little late: a show to add, not yet tracked."""
+
+    def _answer(self) -> None:
+        time.sleep(_STEP_S)
+        if "lookup" in self.path:
+            body: object = [{"tvdbId": 99, "title": "BB", "seasons": []}]
+        elif "rootfolder" in self.path:
+            body = [{"id": 1, "path": "/tv"}]
+        elif "qualityprofile" in self.path:
+            body = [{"id": 1, "name": "Any"}]
+        elif self.command == "POST":
+            body = {"id": 5}
+        else:
+            body = []
+        data = json.dumps(body).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    do_GET = do_POST = _answer
+
+    def log_message(self, *_args) -> None:
+        pass
+
+
+@pytest.fixture
+def slow_sonarr(conn):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _SlowSonarr)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    conn.execute(
+        "UPDATE settings SET value = ? WHERE key = 'sonarr_url'",
+        (f"http://127.0.0.1:{server.server_port}",),
+    )
+    conn.commit()
+    yield
+    server.shutdown()
+    server.server_close()
+
+
+def test_an_ask_of_a_sonarr_slow_at_each_step_ends_within_its_one_time(
+    client, slow_sonarr, monkeypatch
+):
+    monkeypatch.setattr("mediaman.web.routes.search.download.ASK_SECONDS", _ASK_S)
+    body = {"media_type": "tv", "tmdb_id": 550, "title": "BB"}
+    _resp, took = _timed(client, "POST", "/api/search/download", body)
+    # Each step with a time of its own took 2.2 s here.
+    assert took < _ASK_S + 0.6
