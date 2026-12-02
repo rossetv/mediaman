@@ -486,8 +486,9 @@ class TestNotices:
         conn.commit()
         body = get("/api/dashboard/stats")
         assert body["arr_key_unreadable"] == []
-        # Its deletions still wait for the next scan to reach it.
+        # Its deletions still wait for the next scan to reach it, which will use the key saved.
         assert body["arr_unreachable"] == ["Radarr"]
+        assert body["arr_key_saved"] == ["Radarr"]
 
     def test_polling_an_unreadable_key_does_not_log_a_warning_each_time(
         self, get, conn, disks, caplog

@@ -52,6 +52,12 @@ def api_dashboard_stats(
 
     plex_configured = plex_is_configured(conn)
     reclaimed_bytes = sum_reclaimed_bytes(conn)
+    key_was_unreadable = read_unreadable(conn)
+    key_unreadable = [
+        service
+        for service in key_was_unreadable
+        if arr_key_unreadable(conn, service.lower(), secret_key)
+    ]
 
     return JSONResponse(
         {
@@ -68,13 +74,10 @@ def api_dashboard_stats(
             # Recorded by the last scan, which deleted nothing that waits on them.
             "arr_unreachable": read_unreachable(conn),
             "arr_unplaced": read_unplaced(conn),
-            # Never the key: only which service's saved key must be entered again; one saved
-            # again since that scan is not.
-            "arr_key_unreadable": [
-                service
-                for service in read_unreadable(conn)
-                if arr_key_unreadable(conn, service.lower(), secret_key)
-            ],
+            # Never the key: only which service's saved key must be entered again, and which
+            # was saved again since that scan, for the next scan to use.
+            "arr_key_unreadable": key_unreadable,
+            "arr_key_saved": [s for s in key_was_unreadable if s not in key_unreadable],
             # As the scanner reads it: scans then delete nothing.
             "dry_run": read_setting(conn, "dry_run") == "true",
             "plex_configured": plex_configured,
