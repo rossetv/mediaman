@@ -108,13 +108,16 @@ class Model:
 
     def __init__(self) -> None:
         self.prompts: list[str] = []
+        #: What else each call asked for: its kind, reasoning effort and the like.
+        self.asked: list[dict] = []
         self.items: list[dict] = []
         self.meanwhile = lambda conn: None
         self.error: Exception | None = None
 
-    def __call__(self, prompt, conn, use_web_search=False, *, secret_key=None):
+    def __call__(self, prompt, conn, use_web_search=False, *, secret_key=None, **kw):
         assert not use_web_search
         self.prompts.append(prompt)
+        self.asked.append(kw)
         self.meanwhile(conn)
         if self.error is not None:
             raise self.error
@@ -429,6 +432,12 @@ class TestPhrases:
         amy.get(BASE)
         assert len(model.prompts) == 2
 
+    def test_phrases_are_asked_for_with_brief_thinking(self, amy, model):
+        _search(amy, "heist")
+        _six(model)
+        amy.get(BASE)
+        assert model.asked[-1]["effort"] == "low"
+
     def test_a_failed_try_is_not_made_again_that_day(self, amy, model):
         _search(amy, "heist")
         for _ in range(3):
@@ -482,6 +491,20 @@ class TestPrivacy:
             assert theirs in prompt
         for other in ("bobs search", "Bobs Love", "Harbour", "-secret"):
             assert other not in prompt
+
+    def test_a_personal_question_tells_the_model_what_was_marked_watched(self, amy, model, conn):
+        conn.execute(
+            "INSERT INTO user_seen_titles (user_id, media_type, tmdb_id, seen_at, title)"
+            " VALUES (?, 'movie', 7, '2026', 'Marked Heist')",
+            (_id(conn),),
+        )
+        conn.commit()
+        _own(conn, 1)
+        _play(conn, "101")
+        _ask(amy, q="films I would like")
+
+        played = model.prompts[-1].split("<UNTRUSTED_DATA>\n")[1]
+        assert '"played": ["Nine Locks", "Marked Heist"]' in played
 
     def test_with_history_off_only_the_question_is_sent(self, amy, model, conn):
         _search(amy, "amys search")

@@ -17,6 +17,7 @@ import logging
 import re
 import sqlite3
 import unicodedata
+from collections.abc import Callable
 from time import monotonic
 from typing import Any
 
@@ -130,13 +131,15 @@ def _build_request(
     model: str,
     api_key: str,
     web_search_active: bool,
+    effort: str | None = None,
 ) -> tuple[dict[str, object], dict[str, str]]:
     """Build the Responses-API request body and auth headers.
 
     ``web_search_active`` controls whether the ``web_search_preview`` tool
     and the instruction to search the web are included. Both the
     directive and the tool must arrive together — or neither — so the model
-    is never told to do something it has no way to do.
+    is never told to do something it has no way to do. Without *effort* the
+    model reasons as long as it does by default.
     """
     body: dict[str, object] = {
         "model": model,
@@ -144,6 +147,8 @@ def _build_request(
         "text": {"format": {"type": "json_object"}},
         "max_output_tokens": _MAX_OUTPUT_TOKENS,
     }
+    if effort:
+        body["reasoning"] = {"effort": effort}
     if web_search_active:
         body["instructions"] = (
             "You are a media recommendation engine. Use web search for current facts. "
@@ -215,6 +220,104 @@ def _parse_response(data: Any) -> list[dict[str, object]] | None:
     return items
 
 
+class _ItemReader:
+    """The objects of the answer's list, each as soon as its closing brace has arrived."""
+
+    def __init__(self) -> None:
+        self._text = ""
+        self._at = 0
+        self._open: list[str] = []
+        self._quoted = False
+        self._escaped = False
+        self._start = -1
+
+    def feed(self, delta: str) -> list[dict[str, object]]:
+        self._text += delta
+        found: list[dict[str, object]] = []
+        while self._at < len(self._text):
+            char = self._text[self._at]
+            if self._quoted:
+                if self._escaped:
+                    self._escaped = False
+                elif char == "\\":
+                    self._escaped = True
+                elif char == '"':
+                    self._quoted = False
+            elif char == '"':
+                self._quoted = True
+            elif char in "{[":
+                if char == "{" and self._in_list():
+                    self._start = self._at
+                self._open.append(char)
+            elif char in "}]" and self._open:
+                self._open.pop()
+                if char == "}" and self._start >= 0 and self._in_list():
+                    try:
+                        item = json.loads(self._text[self._start : self._at + 1])
+                    except ValueError:
+                        item = None
+                    if isinstance(item, dict):
+                        found.append(item)
+                    self._start = -1
+            self._at += 1
+        return found
+
+    def _in_list(self) -> bool:
+        """Whether what is open is the list of the answer: ``{"items": [`` or a bare ``[``."""
+        return self._open in (["["], ["{", "["])
+
+
+class _StreamEnded(ValueError):
+    """The stream ended without a completed answer."""
+
+
+def _streamed(
+    body: dict[str, object], headers: dict[str, str], on_item: Callable[[dict[str, object]], None]
+) -> Any:
+    """The completed response of a streamed call; *on_item* is given each item of the answer's
+    list as soon as it has arrived."""
+    reader = _ItemReader()
+    completed: list[Any] = []
+
+    def heard(data: str) -> None:
+        event = json.loads(data)
+        kind = event.get("type")
+        if kind == "response.output_text.delta":
+            for item in reader.feed(str(event.get("delta", ""))):
+                on_item(item)
+        elif kind == "response.completed":
+            completed.append(event.get("response"))
+        elif kind in ("response.failed", "response.incomplete", "error"):
+            raise _StreamEnded(f"OpenAI ended the answer with {kind}")
+
+    _OPENAI_CLIENT.post(
+        "/v1/responses",
+        headers=headers,
+        json={**body, "stream": True},
+        timeout=_CALL_TIMEOUT,
+        on_event=heard,
+    )
+    if not completed:
+        raise _StreamEnded("OpenAI's answer ended before it was complete")
+    return completed[0]
+
+
+def _log_call(kind: str, model: str, seconds: float, usage: object) -> None:
+    """One line for each call to the model: what it was for, how long it took, what it cost."""
+    used = usage if isinstance(usage, dict) else {}
+    details = used.get("output_tokens_details")
+    reasoning = details.get("reasoning_tokens") if isinstance(details, dict) else None
+    logger.info(
+        "OpenAI call kind=%s model=%s seconds=%.1f tokens input=%s output=%s reasoning=%s",
+        kind,
+        model,
+        seconds,
+        used.get("input_tokens", "-"),
+        used.get("output_tokens", "-"),
+        "-" if reasoning is None else reasoning,
+    )
+
+
 class OpenAIUnavailable(Exception):
     """No answer came from OpenAI; *refused* when it refused the API key, or none is set."""
 
@@ -257,6 +360,8 @@ def _log_error(exc: Exception) -> None:
         logger.warning("OpenAI API call timed out")
     elif isinstance(exc, requests.RequestException):
         logger.warning("OpenAI API network error: %s", exc)
+    elif isinstance(exc, _StreamEnded):
+        logger.warning("%s", exc)
     elif isinstance(exc, json.JSONDecodeError):
         logger.warning("OpenAI's answer was not valid JSON: %s", exc)
     else:
@@ -269,8 +374,16 @@ def ask_openai(
     use_web_search: bool = False,
     *,
     secret_key: str | None = None,
+    kind: str = "picks",
+    effort: str | None = None,
+    on_item: Callable[[dict[str, object]], None] | None = None,
 ) -> list[dict[str, object]]:
     """Send a prompt to the Responses API and parse the JSON array response.
+
+    *kind* names the call in the log line each call leaves; *effort* is the model's reasoning
+    effort, its default when None. With *on_item* the answer is streamed, and *on_item* is
+    given each item as soon as it has arrived, before the whole answer is read; with web
+    search active nothing is given before the whole answer has been checked.
 
     The web_search_preview tool is included only when *use_web_search* is True and the
     openai_web_search_enabled setting is on; it is gated because web pages are an
@@ -292,13 +405,19 @@ def ask_openai(
     web_search_active = use_web_search and is_web_search_enabled(conn)
     model = get_openai_model(conn)
 
+    started = monotonic()
+    usage: object = None
     try:
-        body, headers = _build_request(prompt, model, api_key, web_search_active)
-        resp = _OPENAI_CLIENT.post(
-            "/v1/responses", headers=headers, json=body, timeout=_CALL_TIMEOUT
-        )
+        body, headers = _build_request(prompt, model, api_key, web_search_active, effort)
+        if on_item is not None and not web_search_active:
+            data = _streamed(body, headers, on_item)
+        else:
+            data = _OPENAI_CLIENT.post(
+                "/v1/responses", headers=headers, json=body, timeout=_CALL_TIMEOUT
+            ).json()
         _refused_key = None
-        items = _parse_response(resp.json())
+        usage = data.get("usage")
+        items = _parse_response(data)
     except (
         SafeHTTPError,
         requests.Timeout,
@@ -315,6 +434,8 @@ def ask_openai(
             _refused_key = _digest(api_key)
             _refused_at = monotonic()
         raise OpenAIUnavailable(refused=refused) from exc
+    finally:
+        _log_call(kind, model, monotonic() - started, usage)
     if items is None:
         raise OpenAIUnavailable
 
@@ -344,9 +465,13 @@ def call_openai(
     use_web_search: bool = False,
     *,
     secret_key: str | None = None,
+    kind: str = "picks",
+    effort: str | None = None,
 ) -> list[dict[str, object]]:
     """ask_openai, with [] when no answer came."""
     try:
-        return ask_openai(prompt, conn, use_web_search, secret_key=secret_key)
+        return ask_openai(
+            prompt, conn, use_web_search, secret_key=secret_key, kind=kind, effort=effort
+        )
     except OpenAIUnavailable:
         return []
