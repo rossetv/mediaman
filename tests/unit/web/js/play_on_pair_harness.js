@@ -212,6 +212,38 @@ const scenarios = {
     await open();
     return { before, open: gets().slice(before.length) };
   },
+  // A TV refuses the audio or subtitles chosen: said as either, not as subtitles alone.
+  async tracksRefused() {
+    const { $ } = await paired((method, url) => (url === '/api/tvs/7/play' && method === 'POST' ? { refuse: { status: 409, error: 'track_unavailable' } } : null));
+    const name = $('[data-key="name"]');
+    name.value = 'Den';
+    name.listeners.input.forEach((fn) => fn({ target: name }));
+    (name.listeners.keydown || []).forEach((fn) => fn({ key: 'Enter', target: name, preventDefault() {}, stopPropagation() {} }));
+    await settle();
+    return said($);
+  },
+  // This device, chosen on a title's Play on while a TV is still starting it: the TV's start is
+  // stopped once it answers, and the title plays here.
+  async hereWhileStarting() {
+    let answer;
+    const { win, doc, calls } = await loaded({}, (method, url) => {
+      if (url.split('?')[0] === '/api/tvs') return { tvs: [{ id: 7, name: 'TV', kind: 'page', on: true, play: null }] };
+      if (url === '/api/tvs/7/play') return new Promise((resolve) => { answer = resolve; });
+      return null;
+    });
+    const btn = doc.body.appendChild(win.MM.playOn.button('/watch/play/9001'));
+    await settle();
+    click(doc, btn);
+    await settle();
+    click(doc, doc.querySelector('.play-on [data-key="tv-7"]'));
+    await settle();
+    click(doc, doc.querySelector('.play-on [data-key="here"]'));
+    await settle();
+    const before = win.location.href || null;
+    answer({ tv: { id: 7, name: 'TV', kind: 'page', on: true, play: { play_id: 'x1', rating_key: '9001', state: 'starting' } } });
+    await settle();
+    return { before, went: win.location.href || null, stopped: calls.filter((c) => c[1] === '/api/tvs/7/commands').map((c) => c[2]) };
+  },
   async focus() {
     const { doc } = await paired();
     const at = doc.activeElement;

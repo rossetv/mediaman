@@ -79,7 +79,7 @@
     unreachable: 'mediaman couldn’t reach Plex. Wait a moment, then try again.',
     not_found: 'It is no longer in the library, or the TV is no longer yours.',
     not_set_up: 'Plex isn’t set up.',
-    track_unavailable: 'Those subtitles can’t be played.',
+    track_unavailable: 'Plex can’t play the audio or subtitles chosen.',
     rate_limited: 'Too many tries. Wait a minute, then try again.',
     network_error: 'mediaman didn’t answer. Check that this device is online, then try again.',
     unplayable: 'This file can’t play here. Plex can’t play this file.',
@@ -1176,7 +1176,8 @@
         here: function () {
           var tv = tvWith(key);
           function go() { global.location.href = playerOf(key); }
-          if (wait) cancel();
+          // What was starting is called off, and stopped where it began, before the player opens.
+          if (wait) cancel().then(go, go);
           else if (tv) stopTv(tv).then(go, go);
           else if (castNow(key)) MM.castSender.stop().then(go, go);
           /* Of another tab: the player asks. */
