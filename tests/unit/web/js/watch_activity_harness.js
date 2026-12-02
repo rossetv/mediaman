@@ -347,6 +347,18 @@ const scenarios = {
     return { before, drawn, after: asked() - before.asked, foot: p.text('.act-foot__say') };
   },
 
+  // The failure stays as it was, the same nodes, while the asking goes on failing.
+  async failureKept() {
+    const p = await page();
+    p.refuse(new Error('down'));
+    await p.open();
+    await p.tick();
+    const alert = p.one('#space-activity .space-say');
+    await p.tick();
+    await p.tick();
+    return { same: p.one('#space-activity .space-say') === alert };
+  },
+
   // A 401 that MM.api handed back is the end of asking, said as signed out, not as a failure.
   async signedOut() {
     const p = await page();

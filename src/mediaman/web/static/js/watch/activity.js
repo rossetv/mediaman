@@ -1438,6 +1438,8 @@
   }
 
   function failure() {
+    // Already told: rebuilding it every few seconds would read the alert out again and drop focus.
+    if (pane.querySelector('.space-say[role="alert"]')) return;
     pane.textContent = '';
     var s = el('div', 'space-say');
     s.setAttribute('role', 'alert');
