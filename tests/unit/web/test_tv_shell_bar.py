@@ -4,6 +4,7 @@ node, against a fake TV browser."""
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -191,3 +192,34 @@ def test_back_while_the_screen_under_still_fades_out_brings_it_straight_back() -
     # Back up from where its fade had got to, never cut to nothing first.
     assert out["looks"] == ["tv-scr is-back"]
     assert (out["top"], out["focused"], out["errors"]) == ("home", "h2", [])
+
+
+def _box(set_: str) -> tuple[float, float, float]:
+    # A part's drawn box from its width and transform: its centre, width and height.
+    width, x, y, sx, sy = (
+        float(v)
+        for v in re.fullmatch(
+            r"([\d.]+)px translate\((-?[\d.]+)px,(-?[\d.]+)px\) scale\(([\d.]+),([\d.]+)\)", set_
+        ).groups()
+    )
+    return round(x + width / 2, 1), round(sx * width, 1), round(sy * 60, 1)
+
+
+@pytest.mark.parametrize(("calm", "grow"), [("", 1.06), ("1", 1.0)])
+def test_the_tabs_focus_flows_from_where_it_is_drawn_to_the_whole_next_tab(calm, grow) -> None:
+    out = _run("tabGlide", calm)
+    assert out["errors"] == []
+    assert out["tabs"] == "tva-tabs has-glide"
+    home, search, below = out["seen"]
+    # Up onto Home it lights round all of Home (8 + 146 wide), grown as the tab is.
+    assert (home["focused"], home["shape"]) == ("tva-home", "tva-glide is-on")
+    for sets in home["sets"]:
+        assert _box(sets[-1]) == (81.0, round(146 * grow, 1), round(60 * grow, 1))
+    # Right to Search each part sets off from Home's box and ends round all of Search (160 + 170 wide).
+    assert search["focused"] == "tva-search"
+    for sets in search["sets"]:
+        assert _box(sets[0]) == (81.0, round(146 * grow, 1), round(60 * grow, 1))
+        assert _box(sets[-1]) == (245.0, round(170 * grow, 1), round(60 * grow, 1))
+    # Down off the tabs it fades where it stands.
+    assert (below["focused"], below["shape"]) == ("h1", "tva-glide")
+    assert len(below["sets"]) == 6 and not any(below["sets"])
