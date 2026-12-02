@@ -4,18 +4,18 @@
    `sub` strings may contain inline HTML (e.g. links) — never feed user input. #}
 {% import "_components.html" as c %}
 
-{% call c.setg_block("setg-integrations", "Integrations", "External services Mediaman talks to") %}
+{% call c.setg_block("setg-integrations", "Integrations", "External services mediaman talks to") %}
 
   {{ c.service_card("plex", "Plex",
       "Media server connection for library scanning and watch history.",
       fields=[
         [
           {"kind": "text", "id": "plex_url", "label": "Plex URL",
-           "sub": "Internal address Mediaman uses to reach Plex (container-to-container).",
+           "sub": "Internal address mediaman uses to reach Plex.",
            "placeholder": "http://plex:32400", "narrow": True},
         ],
         [
-          {"kind": "secret", "id": "plex_token", "label": "Plex Token",
+          {"kind": "secret", "id": "plex_token", "label": "Plex token",
            "sub": "Found in Plex settings or Preferences.xml.",
            "placeholder": "Your X-Plex-Token"},
         ],
@@ -27,14 +27,14 @@
       fields=[
         [
           {"kind": "text", "id": "sonarr_url", "label": "Sonarr URL",
-           "sub": "Used by Mediaman to reach Sonarr.",
+           "sub": "Used by mediaman to reach Sonarr.",
            "placeholder": "http://sonarr:8989"},
           {"kind": "text", "id": "sonarr_public_url", "label": "Public URL",
            "sub": "External URL for &quot;View in Sonarr&quot; links.",
            "placeholder": "https://sonarr.example.com", "optional": True},
         ],
         [
-          {"kind": "secret", "id": "sonarr_api_key", "label": "API Key",
+          {"kind": "secret", "id": "sonarr_api_key", "label": "API key",
            "placeholder": "Sonarr API key"},
         ],
       ],
@@ -45,14 +45,14 @@
       fields=[
         [
           {"kind": "text", "id": "radarr_url", "label": "Radarr URL",
-           "sub": "Used by Mediaman to reach Radarr.",
+           "sub": "Used by mediaman to reach Radarr.",
            "placeholder": "http://radarr:7878"},
           {"kind": "text", "id": "radarr_public_url", "label": "Public URL",
            "sub": "External URL for &quot;View in Radarr&quot; links.",
            "placeholder": "https://radarr.example.com", "optional": True},
         ],
         [
-          {"kind": "secret", "id": "radarr_api_key", "label": "API Key",
+          {"kind": "secret", "id": "radarr_api_key", "label": "API key",
            "placeholder": "Radarr API key"},
         ],
       ],
@@ -63,7 +63,7 @@
       fields=[
         [
           {"kind": "text", "id": "nzbget_url", "label": "NZBGet URL",
-           "sub": "Used by Mediaman to reach NZBGet.",
+           "sub": "Used by mediaman to reach NZBGet.",
            "placeholder": "http://nzbget:6789"},
         ],
         [
@@ -76,7 +76,7 @@
       settings=settings) }}
 
   {{ c.service_card("docker", "Docker",
-      "Optional. Each app's CPU and memory on Activity, through a read-only socket proxy.",
+      "Optional. Each app’s CPU and memory on Activity, through a read-only socket proxy.",
       fields=[
         [
           {"kind": "text", "id": "docker_proxy_url", "label": "Docker proxy URL",
@@ -87,16 +87,16 @@
       settings=settings) }}
 
   {{ c.service_card("mailgun", "Email (Mailgun)",
-      "Newsletter delivery for deletion notifications.",
+      "Weekly email delivery and deletion notices.",
       fields=[
         [
-          {"kind": "text", "id": "mailgun_domain", "label": "Mailgun Domain",
+          {"kind": "text", "id": "mailgun_domain", "label": "Mailgun domain",
            "placeholder": "mg.example.com"},
-          {"kind": "text", "id": "mailgun_from_address", "label": "From Address",
+          {"kind": "text", "id": "mailgun_from_address", "label": "From address",
            "placeholder": "mediaman@example.com"},
         ],
         [
-          {"kind": "secret", "id": "mailgun_api_key", "label": "Mailgun API Key",
+          {"kind": "secret", "id": "mailgun_api_key", "label": "Mailgun API key",
            "placeholder": "key-…"},
         ],
       ],
@@ -124,7 +124,7 @@
       "Powers AI media recommendations.",
       fields=[
         [
-          {"kind": "secret", "id": "openai_api_key", "label": "API Key",
+          {"kind": "secret", "id": "openai_api_key", "label": "API key",
            "sub": "From <a href=\"https://platform.openai.com/api-keys\" target=\"_blank\" rel=\"noopener\">platform.openai.com/api-keys</a>.",
            "placeholder": "sk-…"},
         ],
@@ -173,7 +173,7 @@
       "Rotten Tomatoes ratings for media recommendations.",
       fields=[
         [
-          {"kind": "secret", "id": "omdb_api_key", "label": "API Key",
+          {"kind": "secret", "id": "omdb_api_key", "label": "API key",
            "sub": "Free key from <a href=\"https://www.omdbapi.com/apikey.aspx\" target=\"_blank\" rel=\"noopener\">omdbapi.com</a>.",
            "placeholder": "OMDb API key"},
         ],

@@ -1346,7 +1346,7 @@ def test_the_old_stream_is_saved_and_stopped_before_the_new_one_starts(in_place)
 
 def test_the_page_shows_what_the_next_episode_s_own_page_says(in_place):
     assert (in_place["title"], in_place["heading"], in_place["subtitle"]) == (
-        "The Long Coast · Mediaman",
+        "The Long Coast · mediaman",
         "The Long Coast",
         "S2 · E2",
     )
