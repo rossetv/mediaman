@@ -6450,8 +6450,9 @@ Object.assign(HANDOVER, {
   // A first film played from a card of Films ends, and Continue watching comes above it: Home, as it
   // shows again, has its rows as they are now and moves no more; the focus on the card played.
   // `how`: 'late', mediaman knows where the film got to only half a second after the TV hears it
-  // ended; 'slow', each read of Home after the film answers only once Home has shown without it. The
-  // looks Home showed, and the transition left on it.
+  // ended; 'slow', each read of Home after the film answers only once Home has shown without it.
+  // Each look Home showed (where the focused row stood, and the rows shown), the frames it was kept
+  // out of sight, and the transition left on it.
   async settledAfterFilm(how) {
     const t = handover();
     const stale = { hero: null, rows: [HANDOVER_HOME().rows[1]] };
@@ -6478,13 +6479,27 @@ Object.assign(HANDOVER, {
     t.s.play = null;
     const box = t.appDoc.querySelector('.tvh');
     const seen = [];
+    let veiled = 0;
     for (let i = 0; i < 160; i += 1) {
       await t.step(50);
-      if (!t.up() || box.style.opacity === '0') continue;
-      const look = t.appDoc.querySelectorAll('.tvr-h').map((n) => n.textContent).join('|') + ' ' + t.appDoc.querySelector('.tvh-rows').style.transform;
+      if (!t.up()) continue;
+      if (box.style.opacity === '0') { veiled += 1; continue; }
+      // Where the focused card's row stands on the stage, and the rows that show.
+      const rows = t.appDoc.querySelector('.tvh-rows'), all = t.appDoc.querySelectorAll('.tvr');
+      const now = t.win.TV.focus.current();
+      let y = parseFloat((rows.style.transform.match(/-?[\d.]+/) || ['0'])[0]);
+      for (let k = 0; k < all.length && !all[k].contains(now); k += 1) y += t.win.TV.rows.height(all[k]);
+      const shows = all.filter((n) => !/is-past/.test(n.className)).map((n) => n.querySelector('.tvr-h').textContent).join('|');
+      const look = y + ' ' + shows;
       if (seen[seen.length - 1] !== look) seen.push(look);
     }
-    return { ref, seen, focused: t.focusedIs(), top: t.top(), transition: box.style.transition, errors: t.errors };
+    const heads = t.appDoc.querySelectorAll('.tvr-h').map((n) => n.textContent);
+    const settled = { focused: t.focusedIs(), top: t.top(), transition: box.style.transition || '' };
+    // Up from there: the row that came above shows.
+    await t.keys(UP);
+    await t.step(500);
+    const upShows = t.appDoc.querySelectorAll('.tvr').filter((n) => !/is-past/.test(n.className)).map((n) => n.querySelector('.tvr-h').textContent);
+    return { ref, seen, veiled, heads, upShows, upFocused: t.focusedIs(), ...settled, errors: t.errors };
   },
 });
 
