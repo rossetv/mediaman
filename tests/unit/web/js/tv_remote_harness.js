@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const { makeDocument, click, settle } = require('./fake_dom.js');
+const { makeDocument, click, fire, settle } = require('./fake_dom.js');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 const TEMPLATE = fs.readFileSync(0, 'utf8');
@@ -3020,6 +3020,37 @@ Object.assign(scenarios, {
     return out;
   },
   // M mutes the TV, and ? opens More with the keys in it.
+  /* A pill tapped twice: the second tap, begun as its card grows over the pill, lands on a row
+     there. How many commands that tap sent, and a tap on the same row once the card has grown. */
+  async pillTwice(which) {
+    const chapters = [{ title: 'Opening', start_s: 0, end_s: 600 }, { title: 'Harbour', start_s: 600, end_s: 4200 }];
+    const p = await page({ tvs: [aTv({ play: aPlay({ chapters, position_s: 100, audio: '61', audio_tracks: AUDIO }) })] });
+    await p.open();
+    await p.pass(1000);
+    const tap = async (el) => { fire(p.doc, el, 'pointerdown', {}); click(p.doc, el, { detail: 1 }); await settle(); };
+    const row = () => (which === 'tracks' ? p.$('[data-audio="62"]') : p.$('[data-po-list]').querySelectorAll('button').find((b) => b.getAttribute('aria-checked') === 'false'));
+    await tap(p.$(which === 'tracks' ? '[data-av-btn]' : '[data-menu="' + which + '"]'));
+    await p.pass(150);
+    const before = p.sent().length;
+    await tap(row());
+    await p.pass(400);
+    const second = p.sent().length - before;
+    await tap(row());
+    await p.pass(400);
+    return { second, later: p.sent().length - before - second };
+  },
+  // Whether a pill is left showing under its card as the card opens, with motion and without.
+  async pillUnder() {
+    const out = {};
+    for (const still of [false, true]) {
+      const p = await page({ still });
+      moving(p);
+      await p.open();
+      await p.press('[data-menu="quality"]');
+      out[still ? 'still' : 'moving'] = p.$('[data-menu="quality"]').style.opacity !== '0';
+    }
+    return out;
+  },
   // On a touch screen the Keys card has no button: ? opens nothing.
   async keysTouch() {
     const p = await page({ coarse: true });

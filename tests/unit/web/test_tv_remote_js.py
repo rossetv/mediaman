@@ -1376,6 +1376,17 @@ def test_m_mutes_the_tv_and_a_question_mark_opens_more_with_the_keys() -> None:
     assert _run("keys") == {"sent": ["mute"], "more": [True, "Keys", True]}
 
 
+@pytest.mark.parametrize("which", ["quality", "chapters", "tracks"])
+def test_a_second_tap_on_a_pill_does_nothing_to_the_row_its_card_grew_under(which) -> None:
+    out = _run("pillTwice", which)
+    assert out["second"] == 0
+    assert out["later"] >= 1
+
+
+def test_under_reduced_motion_a_pill_stays_under_its_fading_card() -> None:
+    assert _run("pillUnder") == {"moving": False, "still": True}
+
+
 def test_question_mark_opens_nothing_where_the_keys_button_is_not_shown() -> None:
     assert _run("keysTouch") == {"more": True, "card": False}
 
