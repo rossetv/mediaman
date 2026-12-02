@@ -33,8 +33,9 @@
 .space-meter:active { transform: scale(.97); }
 /* Its ring lies on the bar's island, inside its edge, so it takes the glass's ring colour. */
 .space-meter:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; border-radius: var(--r-pill); }
-/* As wide as the bar and the figure it stands in for ("8.2 TB free"), so the bar does not shift as they come. */
-.space-meter__skel { width: calc(52px + 10px + 6.5em); height: 8px; border-radius: var(--r-pill); background: var(--s3); }
+/* As wide as the bar and the figure it stands in for ("8.2 TB free", 5.15em), so the bar does not
+   shift as they come. */
+.space-meter__skel { width: calc(52px + 10px + 5.15em); height: 8px; border-radius: var(--r-pill); background: var(--s3); }
 .space-meter__bar {
   flex: none;
   width: 52px;
