@@ -4483,6 +4483,11 @@ def test_an_audio_change_with_original_keeps_its_signs_and_songs_off_and_plays(m
     assert out["starts"] == [["original", "off"]]
 
 
+def test_a_subtitle_picked_after_an_audio_change_with_original_ends_the_off_for_this_play(markup):
+    out = run(markup, "original_forced_off_audio", saved={"mediaman.watch.quality": None})
+    assert out["subtitlePicked"] and all(sub is None for _, sub in out["subtitlePicked"])
+
+
 @pytest.mark.parametrize(
     ("presses", "plays", "label"), [("once", 0, "Play"), ("twice", 1, "Pause")]
 )
@@ -4541,6 +4546,13 @@ def test_the_stopped_loading_card_stays_while_segments_go_on_failing_and_the_ser
     assert (out["hidden"], out["noticed"]) == ([], [])
     assert out["later"]["message"] == STOPPED
     assert out["later"]["loads"] > out["loads"]
+    assert out["back"] is None
+
+
+@pytest.mark.parametrize("what", ["pause", "nudge"])
+def test_the_stopped_loading_card_stays_through_a_system_pause_or_a_stall_nudge(markup, what):
+    out = run(markup, "session_stopped_card", plays=what)
+    assert (out["before"], out["after"]) == (STOPPED, STOPPED)
     assert out["back"] is None
 
 

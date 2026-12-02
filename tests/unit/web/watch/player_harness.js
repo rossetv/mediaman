@@ -9145,8 +9145,17 @@ Object.assign(scenarios, {
     await pickTrack(p, '[data-audio="63"]');
     await streamPlays(p, 600);
     await settle();
-    const bodies = p.calls.filter((c) => /\/api\/watch\/stream$/.test(c.url)).map((c) => [c.body.quality, c.body.subtitle || null]);
-    return { starts: bodies.slice(starts), errors: p.toasts.filter((t) => t.kind === 'error').map((t) => t.text) };
+    const bodies = () => p.calls.filter((c) => /\/api\/watch\/stream$/.test(c.url)).map((c) => [c.body.quality, c.body.subtitle || null]);
+    const out = { starts: bodies().slice(starts), errors: p.toasts.filter((t) => t.kind === 'error').map((t) => t.text) };
+    // Then the forced subtitles picked: the off for this play is over.
+    const before = bodies().length;
+    p.held.trackAnswer = { audio: '63', subtitle: '72', remembered: true, remembered_subtitle_choice: null, defaults: { audio_lang: null, subtitle_lang: null } };
+    p.replies.push(answer('1080p-8000', Object.assign({}, FORCED_BURNED, { audio: '63' })));
+    await pickTrack(p, '[data-subtitle="72"]');
+    await streamPlays(p, 600);
+    await settle();
+    out.subtitlePicked = bodies().slice(before);
+    return out;
   },
 
   /* The chapter menu opened while the video goes to a cast: its pictures come from the cast's stream. */
@@ -9314,6 +9323,35 @@ Object.assign(scenarios, {
       if (noticeOf(p)) out.noticed.push(t);
     }
     out.later = { message: messageState(p), loads: h.loads.length };
+    h.emit('hlsFragLoaded');
+    await settle();
+    out.back = messageState(p);
+    return out;
+  },
+
+  /* The card that the video stopped loading is up, as loads go on failing; then something that is
+     not the person's press on it comes: the system's Pause (another app took the sound) or hls.js
+     nudging the stalled video along. */
+  async session_stopped_card(p) {
+    const media = p.win.navigator.mediaSession;
+    await streamPlays(p, 100);
+    playOn(p, 5);
+    const h = p.hlsList[0];
+    const error = () => loadError('fragLoadError', 0);
+    fire(p.video, 'waiting');
+    h.emit('hlsError', error());
+    const fail = failingLoads(h, error);
+    for (let t = 0; t < 20000 && gone(p.q('[data-message]')); t += 500) { p.tick(500); fail(); await settle(); }
+    const out = { before: messageState(p) };
+    if (p.win.serverPlays === 'pause') media.handlers.pause({ action: 'pause' });
+    else {
+      p.video.currentTime += 0.1;
+      fire(p.video, 'seeking');
+      fire(p.video, 'seeked');
+    }
+    await settle();
+    out.after = messageState(p);
+    out.paused = p.video.paused;
     h.emit('hlsFragLoaded');
     await settle();
     out.back = messageState(p);
