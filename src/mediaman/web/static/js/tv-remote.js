@@ -172,7 +172,7 @@
   var wants = {}; // what the person set that the TV has not carried out: kind -> {value, id, until}
   var gone = null; // how the play ended that was shown: {reason, last, tv}
   var seen = null; // the play last shown, {play_id, rating_key, ...}
-  var restartedAt = 0; // when mediaman was heard to have restarted under the play shown
+  var restarted = null; // mediaman was heard to have restarted under the play shown: {id, at}, of its TV
   var starting = {}; // by TV: whether a press that starts a stream is not answered yet
   var leaving = null; // a stop of this page under way: what it is for
   var fails = 0;
@@ -287,6 +287,10 @@
 
   /* ── hearing from the server ── */
 
+  /* How long ago mediaman restarted under what the TV shown played; Infinity where it has not. */
+  function sinceRestart() { return restarted ? now() - restarted.at : Infinity; }
+  function holdsRestart() { return sinceRestart() < RESTART_HOLD_MS; }
+
   function hear(heard, sentAt) {
     if (sentAt < heardAt) return; // an answer overtaken by a later one
     heardAt = sentAt;
@@ -295,10 +299,12 @@
     var was = position();
     tv = heard;
     var p = tv.play;
+    // Another TV shown has nothing of the restart to wait for.
+    if (restarted && restarted.id !== tv.id) restarted = null;
     // The TV plays on through a restart of mediaman and soon picks itself up: shown so meanwhile.
-    if (before && !p && !tv.last && (tv.boot !== boot || restartedAt)) {
-      if (!restartedAt) restartedAt = now();
-      if (now() - restartedAt < RESTART_HOLD_MS) { tv.play = before; return; }
+    if (before && !p && !tv.last && (tv.boot !== boot || sinceRestart() < Infinity)) {
+      if (sinceRestart() === Infinity) restarted = { id: tv.id, at: now() };
+      if (holdsRestart()) { tv.play = before; return; }
     }
     if (!before || !p || before.play_id !== p.play_id) {
       wants = {};
@@ -310,12 +316,12 @@
     if (p) {
       if (p.replaced && before && before.play_id !== p.play_id) say(tookOver(p) + ' on ' + name() + '. ' + keptIn(p.replaced));
       gone = null;
-      restartedAt = 0;
+      if (sinceRestart() < Infinity) restarted = null;
       seen = p;
       place = { s: p.position_s || 0, at: now() };
       // What is waited for elsewhere is not counted on from the answer's own clock.
       if (p.upnext_in_s != null) p.upnextAt = now() + p.upnext_in_s * 1000;
-    } else if (before && !tv.last && restartedAt) {
+    } else if (before && !tv.last && sinceRestart() < Infinity) {
       over('restarted', Object.assign({}, seen, { position_s: was }));
     } else if (before) {
       over(tv.last ? tv.last.reason : '', tv.last);
@@ -691,7 +697,7 @@
     if (asking || ended) return;
     if (!(isOpen || hasBar)) return;
     // A TV whose play mediaman lost in a restart is watched for picking it up again.
-    var resuming = restartedAt && now() - restartedAt < RESUME_MS;
+    var resuming = sinceRestart() < RESUME_MS;
     var idle = !play() && !resuming && !(gone && elsewhere().length) || isCast() && !elsewhere().length;
     // Nothing plays: a TV's ask or its app is watched for only while the page is seen.
     if (idle && (!(hasBar && (asker || inApp)) || isHidden())) return;
@@ -729,6 +735,7 @@
      another copy. */
   function refuse(err, key) {
     if (sentTo(err)) { away(sentTo(err)); return; }
+    if (heldThrough(err)) { tick(); return; }
     if (isGone(err)) { lostTv(err); render(); return; }
     if (key && /^unplayable/.test(err.error || '')) refusedCopy(key, err.error);
     else if (SILENT.indexOf(err.error) === -1) global.UIFeedback.error(refusal(err));
@@ -787,9 +794,17 @@
     });
   }
 
+  /* A press refused while a play is held through a restart was of the play mediaman lost: the hold
+     goes on, as the TV soon picks it up. Only an unpairing is news then. */
+  function heldThrough(err) {
+    var d = err.data || {};
+    var unpaired = err.status === 410 && UNPAIRED.indexOf(d.reason || err.error) !== -1;
+    return holdsRestart() && !unpaired && (err.status === 404 || err.status === 410 || PASSING.indexOf(err.error) !== -1);
+  }
+
   /* A press the TV refused: said on the open card, under what plays, else as any refusal. */
   function refuseSteer(err) {
-    if (!isOpen || sentTo(err) || isGone(err) || SILENT.indexOf(err.error) !== -1) { refuse(err); return; }
+    if (!isOpen || sentTo(err) || isGone(err) || heldThrough(err) || SILENT.indexOf(err.error) !== -1) { refuse(err); return; }
     note = { text: refusal(err), until: now() + NOTE_MS };
     tick();
   }
@@ -863,11 +878,19 @@
     var on = gone && onward(gone.last);
     if (!on || busy()) return;
     var id = tv.id;
-    var at = now();
+    var body = playBody(gone.last, on.rating_key, on.position_s);
+    var asked = now();
     starting[id] = true;
     render();
-    MM.api.post(LIST + '/' + encodeURIComponent(id) + '/play', playBody(gone.last, on.rating_key, on.position_s))
-      .then(function (data) { if (tv && tv.id === id) hear(data.tv, at); }, function (err) { refuse(err, on.rating_key); })
+    /* The TV may have picked up a play lost in a restart since it was last heard: asked first, and
+       followed if it plays. An `after` cannot guard it, as the restart forgot the play that ended. */
+    var fresh = gone.reason === 'restarted' ? getOne(id) : Promise.resolve(null);
+    fresh.then(function (heard) {
+      if (heard && heard.play) { if (tv && tv.id === id) hear(heard, asked); return; }
+      var at = now();
+      return MM.api.post(LIST + '/' + encodeURIComponent(id) + '/play', body)
+        .then(function (data) { if (tv && tv.id === id) hear(data.tv, at); });
+    }).then(null, function (err) { refuse(err, on.rating_key); })
       .then(function () {
         delete starting[id];
         render();
