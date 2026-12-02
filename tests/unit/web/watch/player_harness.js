@@ -9105,6 +9105,29 @@ Object.assign(scenarios, {
     return out;
   },
 
+  /* Original picked where burned signs and songs kept it from playing, then the other English
+     audio, whose language has the same forced subtitle. */
+  async original_forced_off_audio(p) {
+    p.held.tracks = { remembered: false, remembered_subtitle_choice: null, defaults: { audio_lang: null, subtitle_lang: null } };
+    p.replies[0] = answer('1080p-8000', FORCED_BURNED);
+    await streamPlays(p, 600);
+    await settle();
+    p.replies.push(answer('original', Object.assign({}, TRACKS, { subtitle: null, text_subtitles: ['71'] })));
+    click(p.q('[data-quality="original"]'));
+    p.tick(400);
+    await settle();
+    await streamPlays(p, 600);
+    await settle();
+    const starts = p.starts().length;
+    p.held.trackAnswer = { audio: '63', subtitle: '72', remembered: true, remembered_subtitle_choice: null, defaults: { audio_lang: null, subtitle_lang: null } };
+    p.replies.push(answer('original', Object.assign({}, TRACKS, { audio: '63', subtitle: null, text_subtitles: ['71'] })));
+    await pickTrack(p, '[data-audio="63"]');
+    await streamPlays(p, 600);
+    await settle();
+    const bodies = p.calls.filter((c) => /\/api\/watch\/stream$/.test(c.url)).map((c) => [c.body.quality, c.body.subtitle || null]);
+    return { starts: bodies.slice(starts), errors: p.toasts.filter((t) => t.kind === 'error').map((t) => t.text) };
+  },
+
   /* Pause pressed while the first start still spins, then (`twice`) Play again. */
   async first_pause(p) {
     click(p.q('[data-play]'));

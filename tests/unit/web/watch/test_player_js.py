@@ -4475,6 +4475,12 @@ def test_original_picked_turns_off_burned_signs_and_songs_for_this_play_and_says
     assert out["saved"] == "original"
 
 
+def test_an_audio_change_with_original_keeps_its_signs_and_songs_off_and_plays(markup):
+    out = run(markup, "original_forced_off_audio", saved={"mediaman.watch.quality": None})
+    assert out["errors"] == []
+    assert out["starts"] == [["original", "off"]]
+
+
 @pytest.mark.parametrize(
     ("presses", "plays", "label"), [("once", 0, "Play"), ("twice", 1, "Pause")]
 )
