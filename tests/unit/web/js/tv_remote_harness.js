@@ -713,6 +713,16 @@ const scenarios = {
     out.bar = p.bar().shown;
     return out;
   },
+  // The bar's words: the title and the episode code are apart, so the title alone gives way; the TV
+  // counter says what it counts.
+  async miniWords() {
+    const p = await page({ tvs: [aTv(), aTv({ id: 8, name: 'Bedroom TV' })] });
+    return {
+      name: p.$('[data-mini-name]').textContent, code: p.$('[data-mini-code]').textContent,
+      title: p.$('[data-mini-title]').textContent, says: p.bar().says,
+      other: p.$('[data-other]').textContent, label: p.$('[data-other]').getAttribute('aria-label'),
+    };
+  },
   async polling() {
     const p = await page();
     const count = async (ms) => { const n = p.reads().length; await p.pass(ms); return p.reads().length - n; };

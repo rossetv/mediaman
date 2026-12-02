@@ -602,6 +602,19 @@ def test_a_phone_s_tv_bar_is_off_the_foot_and_below_toasts_and_what_is_scrolled_
     assert _px(_last("scroll-padding-bottom", scrolled), True, height) >= over
 
 
+def test_a_centred_message_stands_clear_of_the_tv_bar_beside_it() -> None:
+    landscape = "(max-height: 520px) and (min-width: 700px)"
+    bar = _last("width", _of(".tv-mini", landscape, REMOTE))
+    assert bar == "var(--tv-mini-w)"
+    gap = _last("margin-right", _of(f"{BAR_SHOWN} .watch-state", landscape, REMOTE))
+    assert "var(--tv-mini-w)" in gap
+
+
+@pytest.mark.parametrize("part", [".tv-mini__pic", ".tv-mini .tv-mini__other"])
+def test_a_phone_on_its_side_drops_the_bar_s_picture_and_counter(part) -> None:
+    assert "display: none" in _of(part, "(max-height: 520px)", REMOTE).replace("  ", " ")
+
+
 def _seconds(value: str) -> float:
     found = re.fullmatch(r"var\((--[\w-]+)\)", value)
     value = token(found[1]) if found else value

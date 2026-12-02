@@ -1275,7 +1275,8 @@
     showMini(true, false);
 
     var what = about();
-    var title = what.title + (episode(what) ? ' · ' + code(what) : '');
+    var tail = episode(what) ? ' · ' + code(what) : '';
+    var title = what.title + tail;
     var n = name();
     var line1 = coming ? 'Bringing it here' : gone ? 'Stopped on ' + n + (onward(gone.last) && !isCast() ? ' · tap to resume' : ' · tap to see why')
       : away ? 'Can’t reach mediaman' : isLost() ? (reconnecting() ? 'Reconnecting to ' + n + '…' : n + ' isn’t answering')
@@ -1287,13 +1288,14 @@
                   : p.state === 'buffering' ? 'Buffering on ' + n + '…'
                     : isPaused() && p.paused_by ? 'Paused by ' + p.paused_by
                       : p.mine === false ? p.by + '’s · on ' + n
-                        : (isPaused() ? 'Paused on ' : 'Playing on ') + n;
+                        : isPaused() ? 'Paused on ' + n : n;
     var dot = dotFor(p);
     mini.classList.toggle('is-bad', dot === 'is-bad');
     mini.classList.toggle('is-warn', dot === 'is-warn' && (isLost() || away));
     mini.classList.toggle('is-film', !episode(what));
     setDot(m('[data-mini-dot]'), dot);
-    MM.dom.setText(m('[data-mini-title]'), title);
+    MM.dom.setText(m('[data-mini-name]'), what.title);
+    MM.dom.setText(m('[data-mini-code]'), tail);
     MM.dom.setText(m('[data-mini-say]'), line1);
     attr(m('[data-open]'), 'aria-label', 'Open the remote: ' + title + '. ' + line1);
     MM.dom.setText(m('[data-mini-status]'), bad || away ? line1 : '');
@@ -1316,8 +1318,8 @@
     var order = others.map(function (t) { return t.id; }).indexOf(tv.id);
     setHidden(more, all.length < 2 || coming);
     if (!more.hidden) {
-      MM.dom.setText(more, (Math.max(0, order) + 1) + '/' + all.length);
-      attr(more, 'aria-label', 'Show the next TV, ' + all[1].name);
+      MM.dom.setText(more, 'TV ' + (Math.max(0, order) + 1) + '/' + all.length);
+      attr(more, 'aria-label', 'Show the next TV, ' + all[1].name + ' (TV ' + (Math.max(0, order) + 1) + ' of ' + all.length + ')');
     }
   }
 
