@@ -64,6 +64,11 @@ const scenarios = {
     out.over = p.look();
     return out;
   },
+  // Just over an hour is an hour, not two.
+  async hour() {
+    const text = async (minutes) => (await load({ status: { status: 'idle', next_available_at: inHours(minutes / 60) } })).look().text;
+    return { sixtyOne: await text(61), ninetyOne: await text(91), fiftyNine: await text(59) };
+  },
   async done() {
     const p = await load();
     const out = { ready: p.look() };

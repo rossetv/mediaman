@@ -96,10 +96,8 @@
       save.type = 'button';
       save.className = 'btn btn--primary intg-save';
       save.textContent = 'Save';
-      save.addEventListener('click', function () {
-        var bar = document.getElementById('btn-save');
-        if (bar) bar.click();
-      });
+      // The bar's own Save would take a click made here for a key press, and bring the phone's keyboard back.
+      save.addEventListener('click', function (e) { MM.settings.savebar.save(e.detail === 0); });
       btn.parentNode.insertBefore(save, btn);
     }
     // Saved, the button goes; the focus it held moves on to Test.
@@ -175,7 +173,7 @@
   function waitText(iso) {
     var minutes = Math.ceil((new Date(iso).getTime() - Date.now()) / 60000);
     if (!(minutes > 0)) return '';
-    return (minutes >= 60 ? Math.ceil(minutes / 60) + '\u00a0h' : minutes + '\u00a0min');
+    return (minutes >= 60 ? Math.round(minutes / 60) + '\u00a0h' : minutes + '\u00a0min');
   }
 
   function picksButton() { return document.getElementById('btn-refresh-picks'); }
