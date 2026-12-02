@@ -889,7 +889,7 @@ def _continue_watching(
 
 def _episode_line(season: int | None, episode: int | None, title: str) -> str:
     line = f"Episode {episode or 0}" if season is None else f"Season {season} · Episode {episode}"
-    return f'{line} — "{title}"' if title else line
+    return f'{line} · "{title}"' if title else line
 
 
 def _episodes_href(show_key: str, season: int | None) -> str:

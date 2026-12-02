@@ -475,7 +475,7 @@ class TestWatchRows:
         banner = get("/").json()["banner"]
 
         assert banner["title"] == "The Long Coast"
-        assert banner["line"] == 'Season 2 · Episode 2 — "Episode 522" · 30 min left'
+        assert banner["line"] == 'Season 2 · Episode 2 · "Episode 522" · 30 min left'
         assert banner["primary"] == {
             "label": "Resume",
             "href": "/watch/play/522?resume=1&from=%2F",
@@ -492,7 +492,7 @@ class TestWatchRows:
         banner, [card] = ctx["banner"], _rows(ctx)["Continue watching"]
         assert (banner["title"], banner["ref"]) == ("The Long Coast", "show-500")
         assert (banner["kicker"], banner["progress_pct"]) == ("Continue watching", None)
-        assert banner["line"] == 'Season 2 · Episode 1 — "Episode 521"'
+        assert banner["line"] == 'Season 2 · Episode 1 · "Episode 521"'
         assert banner["line_short"] == "S2 · E1"
         assert banner["primary"] == {"label": "Play", "href": "/watch/play/521?from=%2F"}
         assert banner["episodes_href"] == "/watch/show/500?season=2"

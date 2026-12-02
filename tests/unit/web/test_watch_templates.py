@@ -416,7 +416,7 @@ def test_card_without_time_in_its_caption_gets_it_appended():
 def test_banner_carries_a_short_line_for_phones():
     banner = {
         "title": "The Long Coast",
-        "line": 'Season 2 · Episode 4 — "Low Water" · 31 min left',
+        "line": 'Season 2 · Episode 4 · "Low Water" · 31 min left',
         "line_short": "S2 · E4 · 31 min left",
         "progress_pct": 40,
         "primary": {"label": "Resume", "href": "/watch/play/9"},
