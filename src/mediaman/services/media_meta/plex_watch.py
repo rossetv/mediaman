@@ -11,7 +11,6 @@ import logging
 import re
 from collections.abc import Collection
 from dataclasses import dataclass
-from datetime import date
 from typing import Any, Literal
 from urllib.parse import parse_qs, urlencode
 from xml.etree.ElementTree import Element, ParseError
@@ -20,6 +19,7 @@ import defusedxml.ElementTree as ET
 import requests
 
 from mediaman.core.format import log_snippet
+from mediaman.core.time import iso_date
 from mediaman.services.infra import SafeHTTPClient, SafeHTTPError, no_answer
 
 logger = logging.getLogger(__name__)
@@ -228,13 +228,6 @@ def _seconds(ms: str | None) -> int:
     return round((_int(ms) or 0) / 1000)
 
 
-def _iso_date(value: str | None) -> str | None:
-    try:
-        return date.fromisoformat(value).isoformat() if value else None
-    except ValueError:
-        return None
-
-
 def sized_image_path(thumb_path: str, width: int) -> str:
     """The path of Plex's copy of *thumb_path* fitted to *width* and half as tall again: a 2:3
     poster fills it, a 16:9 still keeps the width, and a smaller original is not enlarged.
@@ -381,7 +374,7 @@ def _episode(node: Element, container: Element) -> PlexEpisode:
         season_index=_int(node.get("parentIndex", container.get("parentIndex"))),
         season_rating_key=node.get("parentRatingKey"),
         summary=node.get("summary", "").strip(),
-        aired=_iso_date(node.get("originallyAvailableAt")),
+        aired=iso_date(node.get("originallyAvailableAt")),
     )
 
 

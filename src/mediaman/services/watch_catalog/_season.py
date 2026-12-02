@@ -9,11 +9,11 @@ from typing import Any
 
 import requests
 
+from mediaman.core.time import iso_date
 from mediaman.services.infra import SafeHTTPError, disk_cache
 from mediaman.services.media_meta.tmdb import TmdbClient, dicts_in
 
 from ._discover import _DAY, _cached, _failure, _is_gone, _peeked
-from ._explore import _iso_date
 
 _wall = time.time
 
@@ -65,5 +65,5 @@ def _text(value: object) -> str:
 def _about(payload: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "overview": _text(payload.get("overview")),
-        "aired": _iso_date(payload.get("air_date")),
+        "aired": iso_date(payload.get("air_date")),
     }
