@@ -474,7 +474,7 @@
       function draw(q) {
         list.textContent = '';
         clear.hidden = !q;
-        input.placeholder = 'Search ' + all().length + ' languages';
+        input.placeholder = info ? 'Search ' + all().length + ' languages' : 'Search languages';
         if (!info) {
           list.setAttribute('aria-busy', 'true');
           for (var i = 0; i < 6; i++) list.appendChild(skelRow());
@@ -571,12 +571,23 @@
       }
       fill();
       /* Each failure, the first or after Try again, leaves the way to try again. */
+      /* Try again goes with its button: the keyboard waits on the search (on a phone, the list, so
+         no keyboard springs up) and goes to the chosen language once they come. */
       function load(retried) {
-        ask().then(function () { ctx.settle(fill); }, function () {
+        ask().then(function () {
+          ctx.settle(function () {
+            fill();
+            if (retried && phone()) (list.querySelector('.lp-opt[tabindex="0"]') || input).focus();
+          });
+        }, function () {
           list.textContent = '';
           list.removeAttribute('aria-busy');
           list.appendChild(emptyBox('i-triangle-exclamation', 'The languages didn’t load', 'Plex or mediaman didn’t answer. Try again in a moment.',
-            [['Try again', function () { draw(''); load(true); }, true]], 'lp-empty--error'));
+            [['Try again', function () {
+              if (phone()) { list.setAttribute('tabindex', '-1'); list.focus(); } else input.focus();
+              draw('');
+              load(true);
+            }, true]], 'lp-empty--error'));
           if (retried) list.querySelector('.lp-act').focus();
         });
       }
