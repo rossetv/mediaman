@@ -1697,6 +1697,15 @@ const scenarios = {
     await p.click(b);
     return { text: b.textContent, enabled: !b.hasAttribute('aria-disabled'), toast: p.last() };
   },
+  // The meter as space.js draws it from the stats given as JSON, in a shape a page's own markup
+  // can be read into: [tag, class, label, used, ...children], or a text.
+  async meterDrawn() {
+    const given = JSON.parse(process.argv[3]);
+    const p = await page(undefined, (s) => { s.stats = () => given; });
+    const shape = (n) => (n.nodeType === 3 ? n.textContent : [n.tagName.toLowerCase(), n.getAttribute('class') || n.className || '',
+      n.getAttribute('aria-label') || n.getAttribute('href') || '', n.style && n.style['--used'] !== undefined ? String(n.style['--used']) : '', ...n.childNodes.map(shape)]);
+    return p.$('meter').childNodes.map(shape).concat([[p.$('meter').className, p.$('meter').getAttribute('aria-label'), p.$('meter').hasAttribute('aria-busy')]]);
+  },
   async noDeleted() {
     const p = await page();
     await p.open('deleted');
