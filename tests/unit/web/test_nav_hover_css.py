@@ -138,6 +138,8 @@ def test_the_phone_s_bar_once_scrolled_is_wholly_opaque() -> None:
     assert drawn["background"] == "var(--g-opaque)"
 
 
-def test_a_chip_slot_the_server_drew_open_is_as_wide_as_its_chip_before_the_script_sets_a_width() -> None:
+def test_a_chip_slot_the_server_drew_open_is_as_wide_as_its_chip_before_the_script_sets_a_width() -> (
+    None
+):
     open_slot = _decls(".dl-chip-slot.is-on:not([style])", sheet="_nav.css")
     assert open_slot["width"] == "auto"
