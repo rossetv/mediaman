@@ -3462,6 +3462,23 @@ const scenarios = {
     await t.step(1500);
     return { before, after, asks: asks(t).map((a) => a.what) };
   },
+  // Whether the page says the player's controls are up, for a toast to sit above them: as a key
+  // brings them, once they have gone by themselves, with the tracks panel over them, and after.
+  async controlsUp() {
+    const t = await playing({}, 3000);
+    const up = () => /(^| )tv-ctl( |$)/.test(t.win.document.documentElement.className);
+    t.key(RIGHT);
+    await t.step(100);
+    const woken = up();
+    await t.step(6000);
+    const gone = up();
+    t.key(RIGHT);
+    await t.step(100);
+    const again = up();
+    t.now = null;
+    await t.step(1500);
+    return { woken, gone, again, ended: up() };
+  },
   // A picture that freezes with no error, and freezes again each time its stream is loaded anew
   // and comes, as where a browser cannot play it on from some point; Plex answers throughout.
   // `what`: 'original', or 'converted'.

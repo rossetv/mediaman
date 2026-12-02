@@ -2503,7 +2503,7 @@
     waiting(name);
     if (name !== shown) {
       shown = name;
-      pageUp(name !== 'idle');
+      rootClass('tv-page', name !== 'idle');
       if (play) keepEntry();
       hook('mode', name);
       if (name === 'idle') { backInApp(); fetchHlsSoon(); }
@@ -2601,12 +2601,13 @@
     if (node) node.style.webkitAnimationDuration = node.style.animationDuration = upLine.left + 's';
   }
 
-  /* Whether one of this page's own screens is up, rather than the idle one the app covers: the
-     app's screens are taken out of the page meanwhile, so that a weak TV draws only the film. */
-  function pageUp(up) {
+  /* A class on the page's root, on or off. tv-page: one of this page's own screens is up, rather
+     than the idle one the app covers: the app's screens are taken out of the page meanwhile, so
+     that a weak TV draws only the film. */
+  function rootClass(name, on) {
     if (!root) return;
-    var classes = (' ' + (root.className || '') + ' ').replace(' tv-page ', ' ').replace(/^\s+|\s+$/g, '');
-    var want = up ? (classes ? classes + ' ' : '') + 'tv-page' : classes;
+    var classes = (' ' + (root.className || '') + ' ').replace(' ' + name + ' ', ' ').replace(/^\s+|\s+$/g, '');
+    var want = on ? (classes ? classes + ' ' : '') + name : classes;
     if (root.className !== want) root.className = want;
   }
 
@@ -2647,6 +2648,8 @@
     var node = document.getElementById('ov');
     // The panel is over the controls: they go while it is open, so that none shows through it.
     if (node) node.className = (hidden && shown === 'play' ? 'ov hide' : 'ov') + (shown === 'pause' ? ' paused' : '') + (tipping ? ' seeking' : '') + (panel ? ' tk-on' : '');
+    // A toast over the player sits above its controls while they show (tv.css).
+    rootClass('tv-ctl', Boolean(node) && !(hidden && shown === 'play') && !panel);
     placeCues();
   }
 
