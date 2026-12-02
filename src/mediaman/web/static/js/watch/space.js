@@ -2089,6 +2089,7 @@
     live.textContent = 'Scanning libraries';
     MM.api.post('/api/scan/trigger').then(function (data) {
       var running = data.status === 'already_running';
+      if (running && typeof data.elapsed_seconds === 'number') scanStart = Date.now() - data.elapsed_seconds * 1000;
       scanSays(running ? 'Scan already in progress' : 'Scanning libraries');
       if (!running) runClock();
       pollScan();

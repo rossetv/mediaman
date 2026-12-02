@@ -1594,6 +1594,18 @@ const scenarios = {
     await p.run(3000);
     return p.$('space-scan-status').textContent;
   },
+  // The scan, running for 40 s already, ends before the first look at it.
+  async scanFinishedBeforeFirstPoll() {
+    const p = await page();
+    let now = 0;
+    p.ctx.Date = { now: () => now };
+    p.server.scan = { running: false };
+    p.server.post = () => ({ status: 'already_running', elapsed_seconds: 40 });
+    await p.open('storage');
+    await p.click(p.$('space-scan'));
+    now += 1000; await p.run(3000);
+    return p.$('space-scan-status').textContent;
+  },
   // The panel is closed before the scan ends.
   async scanEndsClosed() {
     const of = async (scan, fail, late) => {

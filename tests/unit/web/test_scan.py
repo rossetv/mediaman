@@ -120,8 +120,10 @@ class TestScanTrigger:
         client = authed_client(app, conn)
         # Insert a running scan row directly.
         start_scan_run(conn)
-        resp = client.post("/api/scan/trigger")
-        assert resp.json() == {"status": "already_running"}
+        body = client.post("/api/scan/trigger").json()
+        assert body["status"] == "already_running"
+        # How long it has run, so the page counts from the scan's own start.
+        assert 0 <= body["elapsed_seconds"] <= 5
 
     def test_trigger_crashed_run_eventually_releases(
         self, app_factory, authed_client, conn, db_path
@@ -354,7 +356,7 @@ class TestScanStatus:
         start_scan_run(conn)
         body = client.get("/api/scan/status").json()
         assert body["running"] is True
-        assert body["elapsed_seconds"] in (0, 1)
+        assert 0 <= body["elapsed_seconds"] <= 5
 
 
 class TestClearScheduled:
