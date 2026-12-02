@@ -224,7 +224,9 @@
 
     function leftText(c) {
       if (c.status !== 'downloading' || c.minutes_left == null) return '';
-      return c.minutes_left < 1 ? ' · <1m left' : ' · about ' + c.minutes_left + ' min left';
+      var m = c.minutes_left;
+      if (m < 1) return ' · <1m left';
+      return ' · about ' + (m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + m % 60 + ' min' : '')) + ' left';
     }
 
     function service() { return episode() ? 'Sonarr' : 'Radarr'; }
@@ -568,12 +570,17 @@
         draw(fold((opts.q || input.value || '').trim()));
       }
       fill();
-      if (!info) ask().then(function () { ctx.settle(fill); }, function () {
-        list.textContent = '';
-        list.removeAttribute('aria-busy');
-        list.appendChild(emptyBox('i-triangle-exclamation', 'The languages didn’t load', 'Plex or mediaman didn’t answer. Try again in a moment.',
-          [['Try again', function () { list.textContent = ''; draw(''); ask().then(function () { ctx.settle(fill); }, function () {}); }, true]], 'lp-empty--error'));
-      });
+      /* Each failure, the first or after Try again, leaves the way to try again. */
+      function load(retried) {
+        ask().then(function () { ctx.settle(fill); }, function () {
+          list.textContent = '';
+          list.removeAttribute('aria-busy');
+          list.appendChild(emptyBox('i-triangle-exclamation', 'The languages didn’t load', 'Plex or mediaman didn’t answer. Try again in a moment.',
+            [['Try again', function () { draw(''); load(true); }, true]], 'lp-empty--error'));
+          if (retried) list.querySelector('.lp-act').focus();
+        });
+      }
+      if (!info) load(false);
       /* On a laptop the search takes the keyboard; on a phone the chosen language does, so no
          keyboard springs up over the list. */
       (phone() && !opts.q ? (list.querySelector('.lp-opt[tabindex="0"]') || input) : input).setAttribute('data-first', '');

@@ -1,0 +1,90 @@
+// Runs the real watch/languages.js against the fake DOM with a scripted server: what the chooser's
+// language views show as the server answers or fails. Usage: node languages_harness.js <scenario>;
+// prints the scenario's observations as JSON.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const { makeDocument, settle } = require('../js/fake_dom.js');
+
+const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
+
+/* *gets*: what each ask of GET /api/watch/languages/<key> answers, in turn (the last for ever);
+   'down' is no answer. */
+function page(gets) {
+  const doc = makeDocument();
+  const host = doc.body.appendChild(doc.createElement('div'));
+  const ctx = {
+    document: doc, Promise, Array, Object, String, Math, encodeURIComponent,
+    setTimeout: () => 0, clearTimeout: () => {}, requestAnimationFrame: () => 0,
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), ctx);
+  let asked = 0;
+  ctx.MM.api = {
+    get() {
+      const one = gets[Math.min(asked++, gets.length - 1)];
+      return one === 'down' ? Promise.reject(Object.assign(new Error('down'), { status: 0 })) : Promise.resolve(one);
+    },
+  };
+  ctx.MM.tracks = { fadeEnds() {}, langWords: (c) => c, nameIn: (c) => c };
+  vm.runInContext(fs.readFileSync(path.join(JS, 'watch/languages.js'), 'utf8'), ctx);
+  const views = [];
+  const langs = ctx.MM.languages.create({
+    key: '42',
+    state: () => ({ audio_tracks: [], subtitle_tracks: [] }),
+    push: (v) => { views.push(v); host.textContent = ''; host.appendChild(v.el); },
+    settle: (fn) => fn(), fit() {}, isOpen: () => true, busy: () => false, back() {}, home() {}, close() {},
+  });
+  return { doc, host, langs, views };
+}
+
+const press = (b) => b.listeners.click.forEach((fn) => fn({ stopPropagation() {} }));
+
+/* What the language list shows: the skeleton, the failure with its buttons, or the languages. */
+function listShows(p) {
+  const list = p.host.querySelector('.lp-list');
+  if (list.querySelector('.lp-skel-row')) return { shows: 'loading' };
+  const box = list.querySelector('.lp-empty');
+  if (box) {
+    const acts = box.querySelectorAll('.lp-act');
+    return { shows: 'failed', buttons: acts.map((b) => b.textContent), focused: acts.includes(p.doc.activeElement) };
+  }
+  return { shows: 'languages', codes: list.querySelectorAll('.lp-opt').map((o) => o.getAttribute('data-code')) };
+}
+
+const LANGS = { languages: [{ code: 'fr', name: 'French', native: 'Français' }], copies: [] };
+
+const scenarios = {
+  /* The list fails, then fails again after each Try again, then loads. */
+  async tryAgain() {
+    const p = page(['down', 'down', 'down', LANGS]);
+    press(p.langs.subtitleRows()[0]);
+    await settle();
+    const steps = [listShows(p)];
+    for (let i = 0; i < 3; i++) {
+      const again = p.host.querySelector('.lp-act');
+      if (!again) break;
+      press(again);
+      steps.push(listShows(p));
+      await settle();
+      steps.push(listShows(p));
+    }
+    return steps;
+  },
+
+  /* A copy on its way says how long it has left. */
+  async left() {
+    const out = {};
+    for (const minutes of [0, 45, 60, 340]) {
+      const p = page([{ ...LANGS, copies: [{ id: 7, language: 'fr', status: 'downloading', progress: 40, minutes_left: minutes }] }]);
+      p.langs.opened();
+      await settle();
+      out[minutes] = p.langs.audioRows()[0].querySelector('.lp-left').textContent;
+    }
+    return out;
+  },
+};
+
+scenarios[process.argv[2]]().then((out) => process.stdout.write(JSON.stringify(out)));
