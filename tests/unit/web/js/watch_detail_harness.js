@@ -5107,6 +5107,29 @@ scenarios.growWithTheCardsPoster = async () => {
   } finally { p.end(); }
 };
 
+// The card's poster loading late, once the title's own picture is asked for, does not settle the hero:
+// the title's buttons wait for its own picture still.
+scenarios.growStandInLoadsLate = async () => {
+  let answer;
+  const p = growing({ pictures: 'pending', routes: { '/api/watch/title/tmdb-movie-77': () => new Promise((r) => { answer = r; }) } });
+  try {
+    const img = build(p.doc, ['img', { src: '/api/poster/77?w=300' }]);
+    Object.assign(img, { complete: true, naturalWidth: 300 });
+    p.doc.querySelector('[data-title-ref="tmdb-movie-77"] .watch-card__poster').appendChild(img);
+    await openCard(p, 'tmdb-movie-77');
+    const fill = p.q('[data-ttl-part="fill"]');
+    const poster = p.q('[data-ttl-part="poster"]');
+    answer(JSON.parse(JSON.stringify(MOVIE_DL)));
+    await settle();
+    [fill, poster].forEach((img) => img.onload && img.onload());
+    await settle();
+    const waiting = primary(p);
+    settlePicture(p.q('[data-ttl-part="art"]'), 'wide');
+    await settle();
+    return { waiting, come: primary(p) && primary(p).text };
+  } finally { p.end(); }
+};
+
 // A search suggestion row, a strip of words, is no card to grow out of: its title fades in and out as before.
 scenarios.growNotFromARow = async () => {
   const p = growing();
@@ -5121,16 +5144,19 @@ scenarios.growNotFromARow = async () => {
 
 // What the page knows of a title's download outlives the title, for the latest fifty titles it heard of.
 scenarios.downloadStatesCapped = async () => {
-  const run = async (others) => {
-    const p = load({ routes: { '/api/watch/title/tmdb-movie-77': MOVIE_DL } });
+  // *since*: ms between the title's queueing and the fifty others heard of, which ask for nothing.
+  const run = async (others, since) => {
+    const p = load({ clock: true, routes: { '/api/watch/title/tmdb-movie-77': MOVIE_DL } });
     p.run();
-    const tell = (ref) => p.doc.dispatchEvent({ type: 'mm:title-changed', detail: { ref, download_state: 'queued' } });
-    tell('tmdb-movie-77');
-    for (let n = 1; n <= others; n += 1) tell('tmdb-movie-' + (1000 + n));
+    const tell = (ref, state) => p.doc.dispatchEvent({ type: 'mm:title-changed', detail: { ref, download_state: state } });
+    tell('tmdb-movie-77', 'queued');
+    p.clock.now += since;
+    for (let n = 1; n <= others; n += 1) tell('tmdb-movie-' + (1000 + n), null);
     await openCard(p, 'tmdb-movie-77');
     return primary(p) && primary(p).text;
   };
-  return { fewer: await run(49), more: await run(50) };
+  // Long since queued, it is as any other; just queued, it is never let go.
+  return { fewer: await run(49, 60000), more: await run(50, 60000), justQueued: await run(60, 1000) };
 };
 
 scenarios[process.argv[2]]().then((out) => {

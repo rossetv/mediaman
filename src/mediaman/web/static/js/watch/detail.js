@@ -1610,9 +1610,11 @@
     pictures = '';
     trying = false;
     onSettled = null;
-    (standing ? [art] : [art, fill, poster]).forEach(function (img) {
-      hide(img, true);
+    [art, fill, poster].forEach(function (img) {
+      // One standing in that loads late settles nothing: the title's own pictures are waited for.
       img.onload = img.onerror = null;
+      if (standing && img !== art) return;
+      hide(img, true);
       img.removeAttribute('src');
       img.removeAttribute('data-broken');
       img.classList.remove('is-loaded');
@@ -2335,7 +2337,10 @@
     delete known[ref];
     known[ref] = k;
     var refs = Object.keys(known);
-    if (refs.length > KEPT_MOST) delete known[refs[0]];
+    if (refs.length <= KEPT_MOST) return k;
+    // The oldest goes, but for one being sent, just sent or followed: it would offer its Download again.
+    var spare = refs.filter(function (r) { var o = known[r]; return r !== ref && !o.busy && !o.tracked && !inGrace(o); })[0];
+    if (spare) delete known[spare];
     return k;
   }
 

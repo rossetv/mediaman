@@ -350,3 +350,7 @@ def test_the_add_a_language_sheet_hides_no_toast_and_leaves_the_player_its_own_p
 def test_a_download_s_fill_shows_in_high_contrast() -> None:
     for part in ("::-webkit-progress-value", "::-moz-progress-bar"):
         assert "Highlight" in _of(".dl-state__fill" + part, "(forced-colors: active)")
+
+
+def test_a_downloading_pill_keeps_its_outline_in_high_contrast() -> None:
+    assert "1px solid CanvasText" in _of(".dl-state--downloading", "(forced-colors: active)")
