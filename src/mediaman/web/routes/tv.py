@@ -1412,10 +1412,15 @@ def _may_go_on(key: str, user: str, play_id: str, in_time: Callable[[], bool]) -
 
 
 def _forget_stopped(key: str, play_id: str | None) -> None:
-    """A Stop of a play lost in a restart, which the TV has not picked up yet: it never is."""
+    """A Stop of a play lost in a restart, which the TV has not picked up yet: it never is. A
+    stale Stop of the play a change took the place of leaves the change that plays to go on."""
     conn = get_db()
     state = repo.resume_state(conn, key)
-    if state is not None and _stands_for(state, play_id):
+    if (
+        state is not None
+        and _stands_for(state, play_id)
+        and not get_players().holds(key, str(state["play_id"]))
+    ):
         repo.end_resume_plays(conn, [str(state["play_id"])])
 
 
