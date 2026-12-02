@@ -79,6 +79,17 @@ def test_a_page_answers_in_seconds_when_the_services_hang(client, path):
     assert took < _ANSWERED_WITHIN_S
 
 
+def test_a_search_answers_in_seconds_when_radarr_and_sonarr_hang(client, monkeypatch):
+    found = [{"id": 550, "media_type": "movie", "title": "Fight Club"}]
+    monkeypatch.setattr(
+        "mediaman.services.media_meta.tmdb.TmdbClient.search_multi_paged",
+        lambda _self, _q, page: found if page == 1 else [],
+    )
+    resp, took = _timed(client, "GET", "/api/search?q=fight")
+    assert resp.status_code == 200
+    assert took < _ANSWERED_WITHIN_S
+
+
 def test_what_was_asked_for_says_it_may_be_incomplete_when_radarr_hangs(client):
     resp, took = _timed(client, "GET", "/api/watch/asked")
     assert took < _ANSWERED_WITHIN_S

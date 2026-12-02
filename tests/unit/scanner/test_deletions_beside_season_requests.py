@@ -10,7 +10,7 @@ import threading
 import pytest
 
 from mediaman.scanner.deletions import DeletionExecutor
-from mediaman.services.arr import _sonarr_methods
+from mediaman.services.arr import _sonarr_methods, answer_within
 from mediaman.services.arr.base import ArrClient
 from mediaman.services.arr.spec import SONARR_SPEC
 from tests.unit.scanner.test_deletions_arr_and_roots import (  # noqa: F401
@@ -67,7 +67,7 @@ def test_a_deletion_that_ran_out_of_time_is_told_again_the_next_time(
     monkeypatch.setattr(_sonarr_methods, "_STEP_SECONDS", 0.05)
     key = ("http://sonarr:8989", series["id"])
     lock = _sonarr_methods._series_locks.setdefault(key, threading.Lock())
-    with lock, client.within(40 if what == "no turn" else -1):
+    with lock, answer_within(40 if what == "no turn" else -1):
         DeletionExecutor(conn=conn, sonarr_client=client).execute()
 
     assert (series["seasons"][0]["monitored"], _marks(conn)) == (True, 1)

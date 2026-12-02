@@ -218,13 +218,6 @@ class _TransportMixin:
     def _http(self, http: SafeHTTPClient) -> None:
         self._untimed_http = http
 
-    @contextmanager
-    def within(self, seconds: float) -> Iterator[None]:
-        """*seconds* for all that is asked here together, as ``answer_within``; a change of a
-        Sonarr series keeps to a short time of its own."""
-        with answer_within(seconds):
-            yield
-
     # Any: raw resp.json() of an arbitrary *arr endpoint; callers cast() to the right _types TypedDict.
     def _get(self, path: str, *, quick: bool = False) -> dict[Any, Any] | list[Any]:
         """Perform an authenticated GET, *quick* with one short try.  Sets ``last_error`` on failure.

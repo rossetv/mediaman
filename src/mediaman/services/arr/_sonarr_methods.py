@@ -38,7 +38,7 @@ logger = logging.getLogger(__name__)
 
 # A write sends the whole series back as it was read, so two at once would undo each other.
 _series_locks: dict[tuple[str, int], threading.Lock] = {}
-#: How long a change somebody waits for (see ``ArrClient.within``) waits for its turn, and then may take.
+#: How long a change somebody waits for (see ``answer_within``) waits for its turn, and then may take.
 _STEP_SECONDS = 15.0
 #: How long putting such a change back may take, whatever the change used up.
 _UNDO_SECONDS = 5.0
@@ -360,7 +360,7 @@ class _SonarrMixin:
 
     @contextmanager
     def _series_step(self, series_id: int) -> Iterator[None]:
-        """The turn to change a series. With somebody waiting (``within``) there is a short time
+        """The turn to change a series. With somebody waiting (``answer_within``) there is a short time
         for it, and none in the end is no answer. Any other change takes what time it needs, and
         goes on without its turn rather than fail for another's."""
         hurried = _deadline.get() is not None
