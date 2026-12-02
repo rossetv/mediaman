@@ -107,3 +107,15 @@ def test_a_converted_picture_that_keeps_freezing_with_plex_answering_soon_says_i
     out = _run("freezes", "converted")
     assert out["asks"] == [] and out["erredAt"] < 150
     assert "open the picture" in out["says"] and "Plex" not in out["says"]
+
+
+def test_network_blips_a_minute_or_more_apart_are_each_forgiven() -> None:
+    out = _run("blips", "3", "70")
+    # Each is loaded anew where it stands; none is taken for a stream that keeps breaking.
+    assert out["asks"] == []
+    assert out["reloads"] == 3
+
+
+def test_network_blips_in_quick_succession_still_ask_the_server_to_start_again() -> None:
+    out = _run("blips", "3", "10")
+    assert out["asks"] == ["again"]

@@ -1686,8 +1686,8 @@
         if (frames()) { copyPlays(); surroundFailed(); }
         else if (at - loadedAt > COPY_WAIT_MS) copyFailed();
       }
-      if (counted - (play.played_s || 0) > 60) { breaks = 0; }
-      if (counted - countedAtLoad > 60) starvedAgain = false;
+      // A minute played since the stream was last loaded anew forgives the breaks before it.
+      if (counted - countedAtLoad > 60) { breaks = 0; starvedAgain = false; }
       if (ready && wanted && there && time - play.start_s > 60) tries = 0;
       lastTime = time;
       if (there && ready && at - keptAt > STORE_MS) keepPlace(time);
