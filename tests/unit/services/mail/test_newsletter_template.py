@@ -898,3 +898,13 @@ def test_with_no_site_address_the_rest_of_a_long_list_is_named_without_a_link(
 
     assert "and 4 more in mediaman" in html
     assert 'href="/' not in html
+
+
+def test_a_lone_picks_cells_are_not_the_ones_the_phone_rules_float(env: Environment) -> None:
+    ctx = _full_context()
+    ctx["this_week_items"] = ctx["this_week_items"][:1]
+    html = env.get_template("newsletter.html").render(**ctx)
+
+    assert 'class="lp"' in html and 'class="lt"' in html
+    # the floated poster and the margin on its words are for the rows of several picks
+    assert 'class="pp"' not in html and 'class="pt"' not in html
