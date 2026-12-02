@@ -692,3 +692,43 @@ def test_an_open_panel_holds_the_swell_only_below_the_bar() -> None:
 def test_with_reduced_motion_the_island_never_swells() -> None:
     out = _run("swell", reduced=True)
     assert not any(step["swelled"] for step in out.values())
+
+
+def test_in_forced_colours_the_island_never_swells() -> None:
+    out = _run("swell", forced=True)
+    assert not any(step["swelled"] for step in out.values())
+
+
+def test_the_keyboard_s_focus_swells_the_island_and_a_press_s_focus_does_not() -> None:
+    out = _run("swellKeys")
+    assert not out["pressed"]["swelled"]
+    assert out["keyed"]["swelled"] and out["keyed"]["tall"] > 20
+
+
+def test_a_hovered_chip_whose_slot_closes_or_that_leaves_the_page_gives_the_swell_up() -> None:
+    for how in ("closed", "gone"):
+        out = _run("swellGone", how=how)
+        assert abs(out["onChip"]["mid"] - 10) < 0.5
+        # The panel open from the profile button (40-60 px) takes the swell, round its middle.
+        assert out["after"]["swelled"]
+        assert abs(out["after"]["mid"] - 50) < 0.5, how
+
+
+def test_the_first_frame_after_the_swell_has_rested_a_while_steps_as_one_frame_does() -> None:
+    at_once = _run("swellPause")["moved"]
+    after_a_while = _run("swellPause", gap=3000)["moved"]
+    assert abs(after_a_while - at_once) < 0.01
+
+
+def test_the_swell_rests_a_few_per_cent_past_its_height_at_any_frame_rate() -> None:
+    # 120, 60 and 20 frames a second, the slowest at the longest step a frame takes.
+    for ms in (1000 / 120, 1000 / 60, 50):
+        out = _run("swellSteady", ms=ms)
+        assert abs(out["rest"] - 30) < 0.1
+        assert 30 < out["tallest"] < 30 + 22 * 0.1, ms
+        assert out["frames"] * ms < 800, ms
+
+
+def test_a_downloads_row_whose_pane_was_kept_open_opens_no_panel_on_a_later_close() -> None:
+    assert _run("dlFromPaneAsked", kept=True)["open"] is False
+    assert _run("dlFromPaneAsked", kept=False)["open"] is True

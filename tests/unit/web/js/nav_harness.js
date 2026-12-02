@@ -59,7 +59,7 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
   const store = { ...stored };
   const localStorage = storage || { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
   const replaced = [];
-  const win = { listeners: {}, scrollY: extra.scrollY || 0, location: { hash: '', pathname: extra.pathname || '/', search: extra.search || '' }, history: { state: null, replaceState: (st, t, url) => replaced.push(url) }, localStorage, setTimeout: (fn) => fn(), clearTimeout: () => {}, matchMedia: (q) => (/reduced-motion/.test(q) ? { matches: !!reduced } : /forced-colors/.test(q) ? { matches: false } : media), added: {}, addEventListener(t, fn) { (win.added[t] = win.added[t] || []).push(fn); win.listeners[t] = (e) => win.added[t].slice().forEach((f) => f(e)); }, removeEventListener(t, fn) { const at = (win.added[t] || []).indexOf(fn); if (at !== -1) win.added[t].splice(at, 1); }, frames: [], requestAnimationFrame: (fn) => win.frames.push(fn) };
+  const win = { listeners: {}, scrollY: extra.scrollY || 0, location: { hash: '', pathname: extra.pathname || '/', search: extra.search || '' }, history: { state: null, replaceState: (st, t, url) => replaced.push(url) }, localStorage, setTimeout: (fn) => fn(), clearTimeout: () => {}, matchMedia: (q) => (/reduced-motion/.test(q) ? { matches: !!reduced } : /forced-colors/.test(q) ? { matches: !!extra.forced } : media), added: {}, addEventListener(t, fn) { (win.added[t] = win.added[t] || []).push(fn); win.listeners[t] = (e) => win.added[t].slice().forEach((f) => f(e)); }, removeEventListener(t, fn) { const at = (win.added[t] || []).indexOf(fn); if (at !== -1) win.added[t].splice(at, 1); }, frames: [], requestAnimationFrame: (fn) => win.frames.push(fn) };
   win.MM = { dom: { icon: () => doc.createElement('svg') } };
   // The observers stand in by name: a test calls what they were handed, as the browser would.
   const observed = [];
@@ -112,6 +112,30 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
 
 // What is ready, as the strip lists it: *n* titles, each with a key of its own.
 const readyItems = (n) => Array.from({ length: n }, (_, i) => ({ key: 'radarr::r' + i, state: 'ready', playable: true, mine: true }));
+
+// A page with the island's swell: the chip at 0-20 px, the profile button at 40-60, in an island
+// 60 wide and 20 tall. state() runs the frames the swell asks for, as many as come, and says how many ran.
+function swellRig({ phone = false, reduced = false, forced = false } = {}) {
+  const p = page(phone, null, reduced, true, {}, 'robin', undefined, false, { swell: true, forced });
+  const box = (left, width) => () => ({ top: 0, bottom: 20, height: 20, left, right: left + width, width });
+  p.$('end').getBoundingClientRect = box(0, 60);
+  p.$('chip').getBoundingClientRect = box(0, 20);
+  p.$('button').getBoundingClientRect = box(40, 20);
+  const bar = p.$('top');
+  const clock = { now: 0 };
+  const settle = () => {
+    let n = 0;
+    while (p.win.frames.length && n < 500) { p.win.frames.shift()(clock.now += 1000 / 60); n++; }
+    return n;
+  };
+  const state = () => {
+    const frames = settle();
+    return { swelled: bar.classList.contains('is-swelled'), tall: Number(p.$('blob').getAttribute('height') || 0), frames };
+  };
+  const changed = () => { p.observed.forEach((fn) => fn([])); return state(); };
+  const mid = () => Number(p.$('blob').getAttribute('x')) + Number(p.$('blob').getAttribute('width')) / 2;
+  return { p, state, changed, mid, clock };
+}
 
 const scenarios = {
   // The focus comes into the bar, moves in it, and leaves it for the page, then for nothing.
@@ -591,6 +615,26 @@ const scenarios = {
     out.panels = p.panel.opened.length;
     return out;
   },
+  // The pane asks first about unsaved changes. Kept (a press on Keep editing, then back in the pane),
+  // a later close opens no panel; let go (a press on Discard alone), it opens once the pane is gone.
+  dlFromPaneAsked({ kept = true } = {}) {
+    const pane = { close() {} };
+    const p = page(false, null, false, pane, {}, 'robin', undefined, false, { admin: true });
+    p.$('you').classList.add('is-open');
+    p.$('you').appendChild(build(p.doc, ['input', { id: 'field' }]));
+    p.click('dl-link');
+    const asked = build(p.doc, ['div', { class: 'ui-confirm-overlay' }, ['button', { id: 'keep' }], ['button', { id: 'discard' }]]);
+    p.doc.body.appendChild(asked);
+    p.fire('pointerdown', p.$(kept ? 'keep' : 'discard'));
+    asked.remove();
+    if (kept) {
+      p.fire('pointerdown', p.$('field'));
+      p.fire('keydown', p.$('field'), { key: 'Escape' });
+    }
+    p.$('you').classList.remove('is-open');
+    p.fire('mm:you-hidden', null);
+    return { open: p.$('dl-pop').hasAttribute('open') };
+  },
   // A link out to a new tab leaves the panel open; one that goes on in this tab closes it.
   dlLinks() {
     const p = page(false, { subscribe() {} });
@@ -854,21 +898,8 @@ const scenarios = {
     return out;
   },
   // The island's swell: what lights it, what holds it, and that its frames stop once it rests.
-  swell({ phone = false, reduced = false } = {}) {
-    const p = page(phone, null, reduced, true, {}, 'robin', undefined, false, { swell: true });
-    const bar = p.$('top');
-    let now = 0;
-    // Runs the frames the swell asks for, as many as come, and says how many ran.
-    const settle = () => {
-      let n = 0;
-      while (p.win.frames.length && n < 500) { p.win.frames.shift()(now += 16); n++; }
-      return n;
-    };
-    const state = () => {
-      const frames = settle();
-      return { swelled: bar.classList.contains('is-swelled'), tall: Number(p.$('blob').getAttribute('height') || 0), frames };
-    };
-    const changed = () => { p.observed.forEach((fn) => fn([])); return state(); };
+  swell(opts = {}) {
+    const { p, state, changed } = swellRig(opts);
     const out = {};
     p.fire('pointerover', p.$('button'), { pointerType: 'touch' });
     out.touch = state();
@@ -882,6 +913,56 @@ const scenarios = {
     p.$('you').classList.add('is-open');
     out.underPane = changed();
     return out;
+  },
+  // The keyboard's focus swells the island round its item; a press's focus (no ring) does not.
+  swellKeys(opts = {}) {
+    const { p, state } = swellRig(opts);
+    const ring = (id, on) => { const el = p.$(id); const own = el.matches; el.matches = (sel) => (sel === ':focus-visible' ? on : own.call(el, sel)); };
+    ring('button', false);
+    p.fire('focusin', p.$('button'));
+    const pressed = state();
+    p.fire('focusout', p.$('button'));
+    state();
+    ring('button', true);
+    p.fire('focusin', p.$('button'));
+    return { pressed, keyed: state() };
+  },
+  // A still mouse over the chip as its slot closes, or as it leaves the page: the panel open from the
+  // profile button takes the swell, and the swell's middle says round which.
+  swellGone({ how = 'closed' } = {}) {
+    const { p, state, changed, mid } = swellRig();
+    p.$('slot').classList.add('is-on');
+    p.fire('pointerover', p.$('chip'), { pointerType: 'mouse' });
+    const onChip = { ...state(), mid: mid() };
+    if (how === 'closed') p.$('slot').classList.remove('is-on');
+    else p.$('slot').remove();
+    p.$('button').setAttribute('aria-expanded', 'true');
+    return { onChip, after: { ...changed(), mid: mid() } };
+  },
+  // The first frame of a move after the swell has rested a while steps as far as one after a frame.
+  swellPause({ gap = 0 } = {}) {
+    const { p, state, mid, clock } = swellRig();
+    p.$('slot').classList.add('is-on');
+    p.fire('pointerover', p.$('chip'), { pointerType: 'mouse' });
+    state();
+    const from = mid();
+    clock.now += gap;
+    p.fire('pointerover', p.$('button'), { pointerType: 'mouse' });
+    p.win.frames.shift()(clock.now += 1000 / 60);
+    return { moved: mid() - from };
+  },
+  // At frames *ms* apart: how many it takes to rest, and how far past its height it swells on the way.
+  swellSteady({ ms = 1000 / 60 } = {}) {
+    const { p, clock } = swellRig();
+    p.fire('pointerover', p.$('button'), { pointerType: 'mouse' });
+    let frames = 0;
+    let tallest = 0;
+    while (p.win.frames.length && frames < 500) {
+      p.win.frames.shift()(clock.now += ms);
+      frames++;
+      tallest = Math.max(tallest, Number(p.$('blob').getAttribute('height')));
+    }
+    return { frames, tallest, rest: Number(p.$('blob').getAttribute('height')) };
   },
   // Back to the page from the history after log-out: what it took away comes back; a fresh load is untouched.
   pageshow({ menuless = false } = {}) {

@@ -359,9 +359,8 @@
       var item = node && node.closest ? node.closest(LIT) : null;
       return item && isle.contains(item) ? item : null;
     }
-    function keyboard(node) {
-      try { return node.matches(':focus-visible'); } catch (e) { return false; }
-    }
+    // Under a still mouse the chip's slot may close, or an item leave the page: it is no longer lit.
+    function gone(item) { return !item.isConnected || !!item.closest('.dl-chip-slot:not(.is-on)'); }
 
     // Where the island fades, or something covers it, the swell goes at once rather than sinking back.
     function barred() {
@@ -370,6 +369,7 @@
         (pane && pane.classList.contains('is-open')) || !!(focus && focus.closest && focus.closest('.watch-search'));
     }
     function target() {
+      if (hover && gone(hover)) hover = null;
       if (hover || keyed) return hover || keyed;
       return phone.matches ? null : isle.querySelector('[aria-expanded="true"]');
     }
@@ -422,6 +422,7 @@
         w.to = hidden;
         h.to = hidden;
       }
+      // Four short steps: one of a slow frame's whole length shakes before it rests.
       for (var n = 0; n < 4; n++) { step(x, dt / 4); step(w, dt / 4); step(h, dt / 4); }
       if (!T && h.v <= hidden + 0.5) { off(); return; }
 
@@ -453,7 +454,9 @@
         on = true;
         bar.classList.add('is-swelled');
       }
-      if (!(resting(x) && resting(w) && resting(h))) schedule();
+      // At rest the frames stop, and the next move's first frame starts its clock afresh.
+      if (resting(x) && resting(w) && resting(h)) last = 0;
+      else schedule();
     }
 
     // A mouse's alone: a finger's tap lights its item as it presses (:active).
@@ -468,7 +471,7 @@
     });
     document.addEventListener('focusin', function (e) {
       var item = itemOf(e.target);
-      keyed = item && item === e.target && keyboard(item) ? item : null;
+      keyed = item && item === e.target && item.matches(':focus-visible') ? item : null;
       schedule();
     });
     document.addEventListener('focusout', function () {
@@ -664,11 +667,19 @@
       e.preventDefault();
       if (popOpen()) closePop(false);
       // Opened under the Profile pane it would show nothing: the pane goes first, then the panel.
+      // The pane may ask about unsaved changes first; a press or a key anywhere but on that
+      // question's answer means it was kept open, and the panel is no longer wanted.
       if (pane && window.MM.you && pane.classList.contains('is-open')) {
-        document.addEventListener('mm:you-hidden', function later() {
+        var later = function () { forget(); openPop(link); };
+        var kept = function (ev) { if (!(ev.target && ev.target.closest && ev.target.closest('.ui-confirm-overlay'))) forget(); };
+        var forget = function () {
           document.removeEventListener('mm:you-hidden', later);
-          openPop(link);
-        });
+          document.removeEventListener('pointerdown', kept, true);
+          document.removeEventListener('keydown', kept, true);
+        };
+        document.addEventListener('mm:you-hidden', later);
+        document.addEventListener('pointerdown', kept, true);
+        document.addEventListener('keydown', kept, true);
         window.MM.you.close();
         return;
       }
