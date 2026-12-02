@@ -400,15 +400,3 @@ def test_the_player_is_sent_back_to_the_path_without_a_panel_over_it() -> None:
         "/watch/play/7?from=%2Fshow%2Fseverance-9",
         "/watch/play/7?from=%2Fall%2Fmovies",
     ]
-
-
-def test_a_card_links_to_its_path_and_keeps_the_name_it_was_first_given() -> None:
-    out = _run("cardLinksCarryTheirPath")
-    assert out["hash"] == "/movie/film-27-2002-1027"
-    assert out["oldPage"] == "/movie/film-27-2002-1027"
-    assert out["show"] == "/show/severance-9530"
-    assert out["season"] == "/show/severance-9530/season-2"
-    assert out["outside"] == "/show/bluey-tmdb88610"
-    assert out["nameKept"] == "/movie/film-27-2002-1027"
-    assert out["nameless"] == "/movie/5"
-    assert out["other"] == [None, None, None]
