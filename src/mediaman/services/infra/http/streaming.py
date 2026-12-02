@@ -17,6 +17,9 @@ properties before returning the buffered bytes:
    misconfigured upstream from smuggling HTML or binary data into a JSON
    path.
 
+``_read_events`` reads a ``text/event-stream`` body under the same cap and
+encoding rule, handing over each event's data as soon as the event ends.
+
 Both errors are signalled via private exception classes
 (``_SizeCapExceeded``, ``_ContentTypeMismatch``) so the caller
 (the retry loop in ``retry``) can map them
@@ -38,6 +41,8 @@ Invariants
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import requests
 
 
@@ -47,6 +52,29 @@ class _SizeCapExceeded(Exception):
 
 class _ContentTypeMismatch(Exception):
     pass
+
+
+def _check_headers(response: requests.Response, expected_content_type: str | None) -> None:
+    """Refuse a compressed body, and one not of *expected_content_type* when it is given."""
+    # ``identity`` (or absent) is the only safe encoding. Any other value
+    # means urllib3/requests inflates the body for us before we can cap it,
+    # so a tiny compressed payload can decompress to gigabytes (a
+    # decompression-bomb DoS). This check runs on EVERY read — not only when
+    # a content-type is pinned — because the common poster/JSON fetch path
+    # passes no ``expected_content_type`` and is exactly where the bomb lands.
+    encoding = (response.headers.get("Content-Encoding", "") or "").strip().lower()
+    if encoding and encoding != "identity":
+        raise _ContentTypeMismatch(f"unexpected Content-Encoding {encoding!r}; expected identity")
+
+    if expected_content_type:
+        ctype_raw = response.headers.get("Content-Type", "") or ""
+        # Strip parameters such as charset / boundary.
+        ctype = ctype_raw.split(";", 1)[0].strip().lower()
+        expected = expected_content_type.split(";", 1)[0].strip().lower()
+        if not ctype.startswith(expected):
+            raise _ContentTypeMismatch(
+                f"unexpected Content-Type {ctype_raw!r}; expected {expected_content_type!r}"
+            )
 
 
 def _read_capped(
@@ -70,25 +98,7 @@ def _read_capped(
     A response advertising ``Content-Encoding`` other than ``identity``
     is rejected unconditionally — see module docstring.
     """
-    # ``identity`` (or absent) is the only safe encoding. Any other value
-    # means urllib3/requests inflates the body for us before we can cap it,
-    # so a tiny compressed payload can decompress to gigabytes (a
-    # decompression-bomb DoS). This check runs on EVERY read — not only when
-    # a content-type is pinned — because the common poster/JSON fetch path
-    # passes no ``expected_content_type`` and is exactly where the bomb lands.
-    encoding = (response.headers.get("Content-Encoding", "") or "").strip().lower()
-    if encoding and encoding != "identity":
-        raise _ContentTypeMismatch(f"unexpected Content-Encoding {encoding!r}; expected identity")
-
-    if expected_content_type:
-        ctype_raw = response.headers.get("Content-Type", "") or ""
-        # Strip parameters such as charset / boundary.
-        ctype = ctype_raw.split(";", 1)[0].strip().lower()
-        expected = expected_content_type.split(";", 1)[0].strip().lower()
-        if not ctype.startswith(expected):
-            raise _ContentTypeMismatch(
-                f"unexpected Content-Type {ctype_raw!r}; expected {expected_content_type!r}"
-            )
+    _check_headers(response, expected_content_type)
 
     declared = response.headers.get("Content-Length")
     if declared is not None:
@@ -112,3 +122,37 @@ def _read_capped(
             raise _SizeCapExceeded(f"response body exceeded cap of {max_bytes} bytes")
         buf.extend(chunk)
     return bytes(buf)
+
+
+def _read_events(
+    response: requests.Response, max_bytes: int, on_data: Callable[[str], None]
+) -> bytes:
+    """Read *response* as server-sent events, giving *on_data* the data of each event as soon
+    as its blank line arrives, and the response closed at the end, whatever ends it. The cap
+    is on the whole stream; anything other than ``text/event-stream`` is refused unread.
+    Returns no bytes: the body was given away as it came."""
+    _check_headers(response, "text/event-stream")
+    read = 0
+    pending = b""
+    data: list[str] = []
+    try:
+        # Small reads, so an event is given as its chunk arrives, not when a buffer fills.
+        for chunk in response.iter_content(chunk_size=8192):
+            read += len(chunk)
+            if read > max_bytes:
+                raise _SizeCapExceeded(f"event stream exceeded cap of {max_bytes} bytes")
+            pending += chunk
+            if b"\n" not in chunk:
+                continue
+            *lines, pending = pending.split(b"\n")
+            for raw in lines:
+                line = raw.removesuffix(b"\r").decode("utf-8")
+                if not line:
+                    if data:
+                        on_data("\n".join(data))
+                        data = []
+                elif line.startswith("data:"):
+                    data.append(line[5:].removeprefix(" "))
+    finally:
+        response.close()
+    return b""

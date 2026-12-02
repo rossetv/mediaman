@@ -796,3 +796,53 @@ class TestDNSPinning:
 
         # The pinned safe IP came back, NOT the rebinder's metadata IP.
         assert seen["lookup"][0][4][0] == "93.184.216.34"
+
+
+def _event_stream(chunks, *, status=200, content_type="text/event-stream"):
+    resp = _response(status=status, headers={"Content-Type": content_type})
+    resp.iter_content = lambda chunk_size=65536: iter(chunks)
+    return resp
+
+
+class TestServerSentEvents:
+    def test_each_event_is_given_as_soon_as_it_ends(self, monkeypatch):
+        heard: list[str] = []
+
+        def chunks():
+            yield b'event: a\ndata: {"n":1}\n\nda'
+            # The first event was given before the rest of the body was read.
+            assert heard == ['{"n":1}']
+            yield b'ta: {"n":\r\ndata: 2}\r\n\r\n: a comment\n\n'
+
+        resp = _event_stream(chunks())
+        monkeypatch.setattr(http_core, "_dispatch", lambda *a, **kw: resp)
+        SafeHTTPClient().post("http://example.com/", on_event=heard.append)
+
+        assert heard == ['{"n":1}', '{"n":\n2}']
+        resp.close.assert_called()
+
+    def test_a_stream_past_the_size_cap_is_refused(self, monkeypatch):
+        heard: list[str] = []
+        resp = _event_stream([b"data: x\n\n" * 100] * 3)
+        monkeypatch.setattr(http_core, "_dispatch", lambda *a, **kw: resp)
+        with pytest.raises(SafeHTTPError):
+            SafeHTTPClient(default_max_bytes=2000).post(
+                "http://example.com/", on_event=heard.append
+            )
+        assert len(heard) <= 200
+
+    def test_an_answer_that_is_not_an_event_stream_is_refused(self, monkeypatch):
+        heard: list[str] = []
+        resp = _event_stream([b"data: x\n\n"], content_type="application/json")
+        monkeypatch.setattr(http_core, "_dispatch", lambda *a, **kw: resp)
+        with pytest.raises(SafeHTTPError):
+            SafeHTTPClient().post("http://example.com/", on_event=heard.append)
+        assert heard == []
+
+    def test_an_error_status_is_raised_with_its_body(self, monkeypatch):
+        resp = _event_stream([b'{"error": "bad key"}'], status=401, content_type="application/json")
+        monkeypatch.setattr(http_core, "_dispatch", lambda *a, **kw: resp)
+        with pytest.raises(SafeHTTPError) as raised:
+            SafeHTTPClient().post("http://example.com/", on_event=lambda _data: None)
+        assert raised.value.status_code == 401
+        assert "bad key" in raised.value.body_snippet
