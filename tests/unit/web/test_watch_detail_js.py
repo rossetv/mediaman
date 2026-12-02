@@ -2317,9 +2317,15 @@ def test_a_press_while_a_title_grows_is_answered_at_once() -> None:
     assert out["swapped"] == {
         "title": "Brightwater",
         "firstOff": True,
-        "ghost": False,
+        "ghost": {
+            "transform": "matrix(0.5, 0, 0, 0.5, 10, 20)",
+            "clip": "inset(1px 2px 3px 4px)",
+            "to": 0,
+            "ms": 150,
+        },
         "from": "translate(110px, 460px) scale(0.20930232558139536)",
         "growing": True,
+        "gone": True,
     }
     assert out["back"] == {
         "growOff": True,
@@ -2370,6 +2376,8 @@ def test_a_growing_title_shows_its_words_only_over_whole_glass() -> None:
     shrink = out["shrink"]
     assert shrink["words"] == 3
     assert shrink["wordsGone"] <= shrink["glassFrom"]
+    # And no bare glass lies over the card long: it fades as soon as its words are gone.
+    assert shrink["glassFrom"] - shrink["wordsGone"] <= 30
 
 
 def test_a_title_is_cut_by_the_screen_as_it_grows_and_shrinks() -> None:
