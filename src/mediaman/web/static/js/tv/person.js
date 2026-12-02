@@ -31,7 +31,7 @@
       s.page.node.textContent = '';
       var box = top(s, s.args.name, null);
       var why = status === 200 && got.tmdb_configured === false ? 'People cannot be looked up: the film database is not set up.'
-        : D.trouble(status, { gone: 'Nothing is known of this person.', other: 'This person could not be opened.' });
+        : D.trouble(status, { gone: 'Nothing is known of this person.', other: 'This person couldn’t be opened.' });
       D.failed(box, why, function () { open(s); });
     });
   }

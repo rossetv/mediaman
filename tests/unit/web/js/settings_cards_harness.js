@@ -112,7 +112,7 @@ const scenarios = {
     set('plex', 'err', 'The service refused the request: check the API key and the address.'); out.err = said();
     set('plex', 'warn', 'Rate limited'); out.warn = said();
     set('plex', 'ok', 'Connected'); out.ok = said();
-    set('plex', 'off', 'Not configured'); out.off = said();
+    set('plex', 'off', 'Not set up'); out.off = said();
     set('plex', 'untested', 'Testing…'); out.testing = said();
     return out;
   },
@@ -136,9 +136,9 @@ const scenarios = {
     set('plex', 'err', 'The service refused the request.'); out.err = look(plex);
     set('plex', 'refused', 'Key refused'); out.refused = look(plex);
     set('plex', 'warn', 'Rate limited'); out.warn = look(plex);
-    set('plex', 'off', 'Not configured'); out.off = look(plex);
+    set('plex', 'off', 'Not set up'); out.off = look(plex);
     set('plex', 'untested', 'Testing…'); out.testing = look(plex);
-    set('docker', 'off', 'Not configured'); out.optionalOff = look(docker);
+    set('docker', 'off', 'Not set up'); out.optionalOff = look(docker);
     set('docker', 'ok', 'Connected'); out.optionalOk = look(docker);
     return out;
   },

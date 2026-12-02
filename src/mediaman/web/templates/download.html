@@ -32,7 +32,7 @@
 {# The parts that take each other's place under the title. #}
 {% macro steps() %}
 <ol class="share-steps" aria-label="Where it is" tabindex="-1">
-  {% for word in ("Asked for", "Searching", "Downloading", "Ready") %}
+  {% for word in ("Asked for", "Looking for a copy", "Downloading", "Ready") %}
   <li{% if loop.index0 == 0 %} class="is-done"{% elif loop.index0 == 1 %} class="is-now" aria-current="step"{% endif %}><i>{{ icon("i-check") }}</i><span>{{ word }}</span></li>
   {% endfor %}
 </ol>
@@ -76,7 +76,7 @@
     {% if again %}<button type="button" class="btn btn--lg btn--primary" data-dl aria-describedby="dl-failed">{{ icon("i-rotate-right") }}Try again</button>
     {% else %}<a class="btn btn--lg watch-btn--grey" href="" aria-describedby="dl-failed">{{ icon("i-rotate-right") }}Reload this page</a>{% endif %}
   </div>
-  <p class="share-say share-say--bad" id="dl-failed" role="alert">{{ icon("i-circle-exclamation") }}<b data-what>The download could not start.</b> <span data-why></span></p>
+  <p class="share-say share-say--bad" id="dl-failed" role="alert">{{ icon("i-circle-exclamation") }}<b data-what>Couldn’t start the download.</b> <span data-why></span></p>
 </div>
 {% endmacro %}
 
