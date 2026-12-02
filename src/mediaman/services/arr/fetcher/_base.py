@@ -110,7 +110,7 @@ def clamp_progress(size: int, sizeleft: int) -> int:
     empty payloads). Only a download with nothing left is 100: the last part of one
     stays at 99, as 100 is read as done.
     """
-    if not size:
+    if size <= 0:
         return 0
     done = max(0, min(100, round((1 - sizeleft / size) * 100)))
     return min(done, 99) if sizeleft > 0 else done

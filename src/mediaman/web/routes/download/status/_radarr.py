@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from mediaman.core.format import format_bytes
 from mediaman.services.arr._types import ArrQueueItem, RadarrMovie
+from mediaman.services.arr.fetcher._base import clamp_progress
 from mediaman.services.downloads.download_format import (
     attention_reason,
     build_item,
@@ -13,7 +14,7 @@ from mediaman.services.downloads.download_format import (
 )
 from mediaman.services.downloads.download_format._types import DownloadItem
 
-from ._shared import _eta, _safe_int, _safe_progress
+from ._shared import _eta, _safe_int
 
 
 def _radarr_ready_item(movie: RadarrMovie) -> DownloadItem:
@@ -38,7 +39,7 @@ def _radarr_queue_item(queue: list[ArrQueueItem], tmdb_id: int) -> DownloadItem 
             continue
         size_left = _safe_int(item.get("sizeleft"))
         size_total = _safe_int(item.get("size"))
-        progress = _safe_progress(size_total, size_left)
+        progress = clamp_progress(size_total, size_left)
         state = map_arr_status(
             item.get("status") or "",
             item.get("trackedDownloadState") or "",

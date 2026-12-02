@@ -8,8 +8,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, TypedDict, cast
 
-from mediaman.core.format import format_bytes
+from mediaman.core.format import format_bytes, timeleft_seconds
 from mediaman.services.arr._types import ArrQueueItem, SonarrSeries
+from mediaman.services.arr.fetcher._base import clamp_progress
 from mediaman.services.arr.state import series_ready
 from mediaman.services.downloads.download_format import (
     attention_reason,
@@ -22,7 +23,7 @@ from mediaman.services.downloads.download_format import (
 from mediaman.services.downloads.download_format._types import DownloadItem
 from mediaman.services.downloads.download_queue import build_episode_dicts
 
-from ._shared import _eta, _safe_int, _safe_progress, _timeleft_seconds
+from ._shared import _eta, _safe_int
 
 if TYPE_CHECKING:
     from mediaman.services.arr.base import ArrClient
@@ -75,7 +76,7 @@ def _sonarr_queue_entries(
 
         size = _safe_int(item.get("size"))
         sizeleft = _safe_int(item.get("sizeleft"))
-        ep_progress = _safe_progress(size, sizeleft) if size else 0
+        ep_progress = clamp_progress(size, sizeleft) if size else 0
         ep_num = episode.get("episodeNumber")
         ep_label = format_episode_label(season_num, ep_num)
 
@@ -109,12 +110,12 @@ def _sonarr_aggregate(series_title: str, ep_entries: list[_SonarrEpEntry]) -> Do
     }
     total_size = sum(size for size, _ in sizes.values())
     total_left = sum(left for _, left in sizes.values())
-    overall_progress = _safe_progress(total_size, total_left) if total_size else 0
+    overall_progress = clamp_progress(total_size, total_left) if total_size else 0
     state = map_queue_state(cast("list[dict[str, object]]", ep_entries))
     # The longest time left of its episodes, by time and not by its text.
     timeleft = max(
         (e["timeleft"] for e in ep_entries if e["timeleft"]),
-        key=lambda t: _timeleft_seconds(t) or 0,
+        key=lambda t: timeleft_seconds(t) or 0,
         default="",
     )
     eta, minutes = _eta(state, timeleft)

@@ -17,6 +17,13 @@ Object.defineProperty(Node.prototype, 'hidden', {
   get() { return this.hasAttribute('hidden'); },
   set(v) { if (v) this.setAttribute('hidden', ''); else this.removeAttribute('hidden'); },
 });
+/* Listeners taken in the capture phase, for presses that run them as a browser does (press). */
+const capturing = new WeakSet();
+const addListener = Node.prototype.addEventListener;
+Node.prototype.addEventListener = function (t, fn, o) {
+  if (o === true || (o && o.capture)) capturing.add(fn);
+  addListener.call(this, t, fn);
+};
 Node.prototype.removeEventListener = function (t, fn) {
   this.listeners[t] = (this.listeners[t] || []).filter((f) => f !== fn);
 };
@@ -137,6 +144,11 @@ class APIError extends Error {
 
 function load(opts = {}) {
   const doc = makeDocument();
+  const docAdd = doc.addEventListener;
+  doc.addEventListener = (t, fn, o) => {
+    if (o === true || (o && o.capture)) capturing.add(fn);
+    docAdd(t, fn);
+  };
   const toasts = [];
   const timers = [];
   const gets = [];
@@ -1523,7 +1535,9 @@ const scenarios = {
     p.tick();
     await settle();
     const bar = p.q('.dl-progress progress');
-    const downloading = { primary: primary(p), bar: bar && bar.value, line: p.text('.dl-progress__line'), note: p.text('.ttl__note'), to: (p.q('.ttl__note a') || { getAttribute() {} }).getAttribute('href'), opener: (p.q('.ttl__note a') || { hasAttribute() {} }).hasAttribute('data-dl-open') };
+    const downloading = { primary: primary(p), bar: bar && bar.value, line: p.text('.dl-progress__line'), note: p.text('.ttl__note'), to: (p.q('.ttl__note a') || { getAttribute() {} }).getAttribute('href'), opener: (p.q('.ttl__note a') || { hasAttribute() {} }).hasAttribute('data-dl-open'),
+      fillInPill: !!bar && bar.parentNode === p.q('[data-ttl-act="primary"]'),
+      figuresInRow: !!bar && p.q('.dl-progress__line').parentNode.parentNode === p.q('[data-ttl-part="actions"]') };
     status = { state: 'ready' };
     p.tick();
     await settle();
@@ -4580,6 +4594,576 @@ scenarios.liftedRingPressed = async () => {
   p.doc.dispatchEvent({ type: 'mm:watch-marked', detail: { ref: 'show-300', refs: ['show-300'] } });
   await settle();
   return { scroll, drawnAnew: p.q('[data-ttl-act="mark-21"]').closest('.watch-eprow') !== lifted };
+};
+
+// Radarr does not answer while the title waits for it; another title is opened, and Back returns to it.
+scenarios.lateThroughBack = async () => {
+  const p = load({ routes: {
+    '/api/watch/title/tmdb-movie-77': () => Promise.resolve(Object.assign({}, MOVIE_DL, { download: Object.assign({}, MOVIE_DL.download, { answered: false }) })),
+    '/api/watch/title/show-300': LIB_SHOW,
+  } });
+  p.run();
+  await openCard(p, 'tmdb-movie-77');
+  p.ctx.MMWatch.detail.open('show-300');
+  await settle();
+  p.tick(); // the first title's later ask comes while it is not on show
+  await settle();
+  p.ctx.history.back();
+  await settle();
+  const shown = () => p.q('[data-ttl-act="primary"]').textContent.trim();
+  const back = shown();
+  for (let i = 0; i < 4; i += 1) {
+    p.tick();
+    await settle();
+  }
+  return { back, given: shown() };
+};
+
+// Opened from elsewhere on the page (a preview's Details, a search result) with what its opener knows.
+scenarios.openWithWhatIsKnown = async () => {
+  const p = load({ routes: {
+    '/api/watch/title/tmdb-movie-77': MOVIE_DL,
+    '/api/watch/title/show-300': LIB_SHOW,
+    '/api/watch/title/show-300/season/1': { ok: true, key: '301', watched: false, episodes: [] },
+  } });
+  p.run();
+  p.ctx.MMWatch.detail.open('tmdb-movie-77', { why: 'A slow mystery at sea.' });
+  await settle();
+  const why = p.text('.ttl__reason');
+  p.ctx.MMWatch.detail.close();
+  p.tick();
+  p.ctx.MMWatch.detail.open('show-300', { season: 1, atEpisodes: true });
+  await settle();
+  p.tick();
+  await settle();
+  return { why, season: p.gets.includes('/api/watch/title/show-300/season/1'), toEpisodes: !!p.ttl().scrolledTo };
+};
+
+// Sixty titles opened one from another: the oldest are let go, the latest still come back as left.
+scenarios.keptAreCapped = async () => {
+  const routes = {};
+  for (let n = 1; n <= 60; n += 1) routes['/api/watch/title/movie-' + n] = Object.assign({}, LIB_MOVIE, { ref: 'movie-' + n, library_ref: 'movie-' + n, title: 'Film ' + n });
+  const p = load({ routes });
+  p.run();
+  for (let n = 1; n <= 60; n += 1) {
+    p.ctx.MMWatch.detail.open('movie-' + n);
+    await settle();
+  }
+  const waits = (n) => { p.ctx.location.pathname = '/'; p.ctx.location.hash = '#title=movie-' + n; return p.ctx.MMWatch.detail.waiting(); };
+  return { first: waits(1), ninth: waits(9), tenth: waits(10), fiftyNinth: waits(59) };
+};
+
+// A film's languages, read once while it is open however often it is drawn again, and not while it is only drawn.
+scenarios.languagesReadOnce = async () => {
+  const tracks = '/api/watch/tracks/120';
+  const p = carried({ languages: true, routes: { [tracks]: { audio_tracks: [{ language: 'en' }], subtitle_tracks: [] } } });
+  p.ctx.MM.tracks = { create: () => ({ set() {}, openLanguages() {} }), langWords: (code) => ({ en: 'English' })[code] || code };
+  p.ctx.MMWatch.marks = { paint: () => {} };
+  const reads = () => p.gets.filter((g) => g === tracks).length;
+  p.draw();
+  await settle();
+  const drawn = reads();
+  p.detail.openDrawn();
+  await settle();
+  const opened = reads();
+  p.doc.dispatchEvent({ type: 'mm:watch-marked', detail: { ref: 'movie-120', refs: ['movie-120'] } });
+  await settle();
+  return { drawn, opened, redrawn: reads(), words: p.text('.lp-langs-words') };
+};
+
+// A title opened over one still loading: what that one asked for is called off.
+scenarios.openCallsOffTheLast = async () => {
+  let signal = null;
+  const p = load({ routes: {
+    '/api/watch/title/tmdb-movie-77': (o) => { signal = o && o.signal; return new Promise(() => {}); },
+    '/api/watch/title/show-300': LIB_SHOW,
+  } });
+  p.run();
+  await openCard(p, 'tmdb-movie-77');
+  p.ctx.MMWatch.detail.open('show-300');
+  await settle();
+  return { asked: !!signal, aborted: !!(signal && signal.aborted) };
+};
+
+// A title left during its trailer for another, and Back: it comes back without the trailer.
+scenarios.backToATrailerLeft = async () => {
+  const p = load({ routes: { '/api/watch/title/tmdb-movie-77': MOVIE_DL, '/api/watch/title/show-300': LIB_SHOW } });
+  p.run();
+  await openCard(p, 'tmdb-movie-77');
+  click(p.doc, p.q('[data-ttl-act="trailer"]'));
+  const playing = p.ttl().classList.contains('is-trailer');
+  p.ctx.MMWatch.detail.open('show-300');
+  await settle();
+  p.ctx.history.back();
+  await settle();
+  return { playing, title: p.text('#ttl-title'), trailer: p.ttl().classList.contains('is-trailer'), frame: !!p.q('.ttl__player iframe'), hash: p.loc.hash };
+};
+
+// Two picks shared one after the other: each one's "Copied" goes back to Share in its own time.
+scenarios.shareEachItsOwn = async () => {
+  const rec6 = Object.assign({}, REC_DL, { ref: 'rec-6', title: 'Second', download: Object.assign({}, REC_DL.download, { request: { url: '/api/recommended/6/download' } }) });
+  const p = load({ admin: true, routes: { '/api/watch/title/rec-5': REC_DL, '/api/watch/title/rec-6': rec6 },
+    posted: { '/api/recommended/5/share-token': { ok: true, share_url: 'https://example.test/a' }, '/api/recommended/6/share-token': { ok: true, share_url: 'https://example.test/b' } } });
+  p.run();
+  p.ctx.MMWatch.detail.open('rec-5');
+  await settle();
+  click(p.doc, p.q('[data-ttl-act="share"]'));
+  await settle();
+  p.ctx.MMWatch.detail.open('rec-6');
+  await settle();
+  click(p.doc, p.q('[data-ttl-act="share"]'));
+  await settle();
+  p.timers.forEach((t) => { if (t.ms !== 2000) t.fn = null; });
+  p.tick();
+  await settle();
+  p.ctx.history.back();
+  await settle();
+  return { first: p.text('[data-ttl-act="share"]'), title: p.text('#ttl-title') };
+};
+
+// An answer asked for before a mark was pressed comes after the mark's own: the mark stays as pressed.
+scenarios.staleAnswerAfterAMark = async () => {
+  let watched = false;
+  let held = null;
+  let asked = 0;
+  const film = () => Object.assign({}, MOVIE_DL, { mark_kind: 'movie', mark_key: '77', watched,
+    download: Object.assign({}, MOVIE_DL.download, { state: asked === 2 ? 'queued' : null, answered: asked > 1 }) });
+  const p = load({ routes: {
+    '/api/watch/title/tmdb-movie-77': () => {
+      asked += 1;
+      const data = film();
+      if (asked === 2) return new Promise((resolve) => { held = () => resolve(data); });
+      return Promise.resolve(data);
+    },
+  } });
+  p.run();
+  p.ctx.MMWatch.marks = { paint: () => {} };
+  p.ctx.MMWatch.detail.open('tmdb-movie-77');
+  await settle();
+  p.tick(); // asked again for what Radarr says, before the mark
+  await settle();
+  watched = true;
+  p.doc.dispatchEvent({ type: 'mm:watch-marked', detail: { ref: 'tmdb-movie-77', refs: ['tmdb-movie-77'] } });
+  await settle();
+  const marked = p.q('[data-ttl-act="mark"]').getAttribute('aria-pressed');
+  if (held) held();
+  await settle();
+  return { held: !!held, marked, after: p.q('[data-ttl-act="mark"]').getAttribute('aria-pressed') };
+};
+
+// One title opened from another in the open sheet, then Back: each time the one left stays under
+// the new one as it fades in, then goes; closing takes it at once.
+scenarios.crossFadeBetweenTitles = async () => {
+  const p = load({ routes: { '/api/watch/title/tmdb-movie-77': MOVIE_DL, '/api/watch/title/show-300': LIB_SHOW } });
+  const fades = [];
+  Node.prototype.animate = function (frames, o) {
+    const a = { node: this, frames, duration: o && o.duration, onfinish: null, cancel() {} };
+    fades.push(a);
+    return a;
+  };
+  try {
+    p.run();
+    await openCard(p, 'tmdb-movie-77');
+    p.ttl().scrollTop = 420;
+    fades.length = 0;
+    const look = () => {
+      const g = p.doc.querySelector('.ttl--ghost');
+      return g && { title: g.querySelector('.ttl__title').textContent, scroll: g.scrollTop, before: g.nextSibling === p.ttl(),
+        hidden: g.getAttribute('aria-hidden'), inert: g.inert, ids: g.querySelectorAll('[id]').length + (g.id ? 1 : 0),
+        sheetFades: fades.some((a) => a.node === p.q('.ttl__sheet') && a.frames[0].opacity === 0) };
+    };
+    const finish = () => fades.filter((a) => a.onfinish).forEach((a) => a.onfinish());
+    p.ctx.MMWatch.detail.open('show-300');
+    const forward = look();
+    await settle();
+    finish();
+    const afterForward = !!p.doc.querySelector('.ttl--ghost');
+    p.ctx.history.back();
+    const back = look();
+    p.ctx.MMWatch.detail.close();
+    return { forward, afterForward, back, afterClose: !!p.doc.querySelector('.ttl--ghost') };
+  } finally {
+    delete Node.prototype.animate;
+  }
+};
+
+// Titles opened one over another mid-fade, then closed mid-fade: each fade-in of the sheet is
+// called off as the one after it starts or the sheet closes, and the copy left under the next
+// title shows neither the trailer nor the admin's look of the one it is a copy of.
+scenarios.crossFadeCalledOff = async () => {
+  const p = load({ admin: true, routes: { '/api/watch/title/tmdb-movie-77': MOVIE_DL, '/api/watch/title/show-300': LIB_SHOW, '/api/watch/title/movie-120': LIB_MOVIE } });
+  const anims = [];
+  Node.prototype.animate = function (frames, o) {
+    const a = { node: this, frames, duration: o && o.duration, onfinish: null, cancelled: false, cancel() { this.cancelled = true; } };
+    anims.push(a);
+    return a;
+  };
+  try {
+    p.run();
+    await openCard(p, 'tmdb-movie-77');
+    click(p.doc, p.q('[data-ttl-act="trailer"]'));
+    p.ttl().classList.add('ttl--admin');
+    const sheetFades = () => anims.filter((a) => a.node === p.q('.ttl__sheet') && a.frames[0].opacity === 0);
+    p.ctx.MMWatch.detail.open('show-300');
+    const g = p.doc.querySelector('.ttl--ghost');
+    const copy = { trailer: g.classList.contains('is-trailer'), admin: g.classList.contains('ttl--admin') };
+    await settle();
+    const first = sheetFades()[0];
+    p.ctx.MMWatch.detail.open('movie-120');
+    await settle();
+    const second = sheetFades()[1];
+    p.ctx.MMWatch.detail.close();
+    return { copy, firstOff: first.cancelled, secondOff: second.cancelled };
+  } finally {
+    delete Node.prototype.animate;
+  }
+};
+
+// A film's languages, read again when Back brings it back from the title opened over it.
+scenarios.languagesReadOnComeBack = async () => {
+  const tracks = '/api/watch/tracks/120';
+  const p = carried({ languages: true, routes: { [tracks]: { audio_tracks: [{ language: 'en' }], subtitle_tracks: [] }, '/api/watch/title/show-300': LIB_SHOW } });
+  p.ctx.MM.tracks = { create: () => ({ set() {}, openLanguages() {} }), langWords: (code) => ({ en: 'English' })[code] || code };
+  p.ctx.MMWatch.marks = { paint: () => {} };
+  const reads = () => p.gets.filter((g) => g === tracks).length;
+  p.draw();
+  p.detail.openDrawn();
+  await settle();
+  const opened = reads();
+  p.detail.open('show-300');
+  await settle();
+  p.ctx.history.back();
+  await settle();
+  return { opened, back: reads(), title: p.text('#ttl-title'), words: p.text('.lp-langs-words') };
+};
+
+/* A page where the sheet can grow out of a card: each card's poster has its own box, the sheet
+   sits at 150,40, 980 wide and 1500 tall, and animations are recorded, as is what they are at. */
+function growing(opts = {}) {
+  const p = load({ routes: { '/api/watch/title/tmdb-movie-77': MOVIE_DL, '/api/watch/title/show-300': LIB_SHOW }, ...opts });
+  const anims = [];
+  const boxes = { 'tmdb-movie-77': { left: 100, top: 500, width: 120, height: 180 }, 'show-300': { left: 260, top: 500, width: 120, height: 180 } };
+  p.anims = anims;
+  p.boxes = boxes;
+  p.ctx.CSS = { supports: () => true };
+  p.ctx.getComputedStyle = (n) => ({ getPropertyValue: () => '', display: 'block', borderTopLeftRadius: n.classList.contains('watch-card__poster') ? '8px' : '12px',
+    transform: 'matrix(0.5, 0, 0, 0.5, 10, 20)', clipPath: 'inset(1px 2px 3px 4px)', opacity: '0.6' });
+  Node.prototype.animate = function (frames, o) {
+    const a = { node: this, frames, o, onfinish: null, cancelled: false, cancel() { this.cancelled = true; } };
+    anims.push(a);
+    return a;
+  };
+  Node.prototype.getBoundingClientRect = function () {
+    const link = this.parentNode && this.parentNode.getAttribute && this.parentNode.getAttribute('data-title-ref');
+    const b = this.classList.contains('watch-card__poster') && boxes[link];
+    if (b) return { ...b, right: b.left + b.width, bottom: b.top + b.height };
+    const s = p.sheet;
+    if (this.classList.contains('ttl__sheet')) return { ...s, right: s.left + s.width, bottom: s.top + s.height };
+    return { top: 0, bottom: 20, left: 0, right: 20, width: 20, height: 20 };
+  };
+  p.sheet = { left: 150, top: 40, width: 980, height: 1500 };
+  // What is under a point, topmost first: the overlay, then what a scenario puts there.
+  p.under = [];
+  p.doc.elementsFromPoint = () => [p.ttl()].concat(p.under);
+  p.moves = () => anims.filter((a) => a.node === p.q('.ttl__sheet') && a.frames.some((f) => f.transform !== undefined));
+  p.end = () => { delete Node.prototype.animate; delete Node.prototype.getBoundingClientRect; };
+  p.run();
+  return p;
+}
+
+// Opened from a card in sight: the sheet grows out of the card's poster, and closed it shrinks back into it.
+scenarios.growsFromItsCard = async () => {
+  const p = growing();
+  try {
+    await openCard(p, 'tmdb-movie-77');
+    const grow = p.moves()[0];
+    const growing = { growing: p.ttl().classList.contains('is-growing'), first: grow.frames[0], last: grow.frames[grow.frames.length - 1].transform,
+      duration: grow.o.duration, focus: p.doc.activeElement === p.q('#ttl-title') };
+    grow.onfinish();
+    const grown = { growing: p.ttl().classList.contains('is-growing'), cancelled: grow.cancelled };
+    p.ctx.history.back();
+    await settle();
+    const shrink = p.moves()[1];
+    const card = p.doc.querySelector('[data-title-ref="tmdb-movie-77"]');
+    const closing = { shrinking: p.ttl().classList.contains('is-shrinking'), last: shrink.frames[shrink.frames.length - 1], fill: shrink.o.fill,
+      duration: shrink.o.duration, focus: p.doc.activeElement === card, hidden: p.ttl().hidden };
+    shrink.onfinish();
+    return { growing, grown, closing, shut: p.ttl().hidden };
+  } finally {
+    p.end();
+  }
+};
+
+// Where nothing can grow: reduced motion, a title opened with no card, a card gone from sight by the time
+// it closes. Each fades as before, with no sheet moved by script.
+scenarios.growFallsBack = async () => {
+  const out = {};
+  let p = growing({ still: true });
+  try {
+    await openCard(p, 'tmdb-movie-77');
+    p.ctx.history.back();
+    await settle();
+    out.still = { moved: p.moves().length, leaving: p.ttl().classList.contains('is-leaving') };
+  } finally { p.end(); }
+  p = growing();
+  try {
+    p.ctx.MMWatch.detail.open('tmdb-movie-77');
+    await settle();
+    out.noCard = { moved: p.moves().length, entering: p.ttl().classList.contains('is-entering') };
+  } finally { p.end(); }
+  p = growing();
+  try {
+    await openCard(p, 'tmdb-movie-77');
+    p.moves()[0].onfinish();
+    p.boxes['tmdb-movie-77'].top = 2000;
+    p.ctx.history.back();
+    await settle();
+    out.offScreen = { moved: p.moves().length, leaving: p.ttl().classList.contains('is-leaving'), shrinking: p.ttl().classList.contains('is-shrinking') };
+  } finally { p.end(); }
+  return out;
+};
+
+// A second card pressed while the first title grows opens the second, grown from its own card; Back
+// while a title grows turns it round from where it has got to.
+scenarios.growInterrupted = async () => {
+  let p = growing();
+  const out = {};
+  try {
+    await openCard(p, 'tmdb-movie-77');
+    const first = p.moves()[0];
+    await openCard(p, 'show-300');
+    const second = p.moves()[1];
+    // The first, as it had got to, fades out under the second.
+    const ghost = p.doc.querySelector('.ttl--ghost');
+    const copy = ghost && ghost.querySelector('.ttl__sheet');
+    const away = ghost && p.anims.find((a) => a.node === ghost);
+    out.swapped = { title: p.text('#ttl-title'), firstOff: first.cancelled,
+      ghost: ghost && { transform: copy.style.transform, clip: copy.style.clipPath, to: away && away.frames[away.frames.length - 1].opacity, ms: away && away.o.duration },
+      from: second && second.frames[0].transform, growing: p.ttl().classList.contains('is-growing') };
+    if (away) away.onfinish();
+    out.swapped.gone = !p.doc.querySelector('.ttl--ghost');
+  } finally { p.end(); }
+  p = growing();
+  try {
+    await openCard(p, 'tmdb-movie-77');
+    const grow = p.moves()[0];
+    p.ctx.history.back();
+    await settle();
+    const back = p.moves()[1];
+    out.back = { growOff: grow.cancelled, from: back && back.frames[0], fades: p.anims.filter((a) => a.frames[0].opacity !== undefined).pop().frames[0].opacity,
+      shrinking: p.ttl().classList.contains('is-shrinking'), growing: p.ttl().classList.contains('is-growing') };
+  } finally { p.end(); }
+  return out;
+};
+
+/* A click at *x*,*y* on *target* as a browser runs it: the listeners that capture from the document down,
+   then those that bubble back up, until one stops it. */
+function press(p, target, x = 300, y = 590) {
+  const e = { type: 'click', target, button: 0, detail: 1, clientX: x, clientY: y, defaultPrevented: false, stopped: false,
+    preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; } };
+  const up = [];
+  for (let a = target; a && a !== p.doc; a = a.parentNode) up.push(a);
+  const run = (listeners, capture) => {
+    (listeners.click || []).filter((fn) => capturing.has(fn) === capture).forEach((fn) => { if (!e.stopped) fn(e); });
+  };
+  [p.doc].concat(up.slice().reverse()).forEach((n) => run(n.listeners, true));
+  up.concat(p.doc).forEach((n) => run(n.listeners, false));
+  return e;
+}
+
+// While a title grows or shrinks, a press on a card in sight opens that card's title, grown from it; any other
+// press, on the moving page or beside it, does nothing; once it has settled, its own buttons answer.
+scenarios.pressWhileGrowing = async () => {
+  const out = {};
+  let p = growing();
+  try {
+    await openCard(p, 'tmdb-movie-77');
+    p.under = [p.doc.querySelector('[data-title-ref="show-300"] .watch-card__poster')];
+    const e = press(p, p.ttl());
+    await settle();
+    const regrow = p.moves()[1];
+    out.card = { title: p.text('#ttl-title'), at: p.loc.hash, prevented: e.defaultPrevented, from: regrow && regrow.frames[0].transform };
+  } finally { p.end(); }
+  p = growing();
+  try {
+    await openCard(p, 'tmdb-movie-77');
+    p.under = [p.doc.querySelector('.watch-keep')];
+    const keepMenu = p.doc.getElementById('watch-keep-menu');
+    press(p, p.ttl());
+    press(p, p.q('[data-ttl-close]'));
+    press(p, p.q('.ttl__close'));
+    await settle();
+    out.elsewhere = { title: p.text('#ttl-title'), open: !p.ttl().hidden && !p.ttl().classList.contains('is-leaving'), at: p.loc.hash, menu: !keepMenu.hidden };
+    p.moves()[0].onfinish();
+    press(p, p.q('.ttl__close'));
+    await settle();
+    out.settled = { leaving: p.ttl().classList.contains('is-leaving') };
+  } finally { p.end(); }
+  p = growing();
+  try {
+    await openCard(p, 'tmdb-movie-77');
+    p.moves()[0].onfinish();
+    p.ctx.history.back();
+    await settle();
+    p.under = [p.doc.querySelector('[data-title-ref="show-300"] .watch-card__poster')];
+    press(p, p.ttl());
+    await settle();
+    const regrow = p.moves()[2];
+    out.shrinking = { title: p.text('#ttl-title'), hidden: p.ttl().hidden, from: regrow && regrow.frames[0].transform };
+  } finally { p.end(); }
+  return out;
+};
+
+// The sheet's glass is whole early in the grow and its words come only once it is, so they never lie over the
+// page's own; going back, its words go first and the glass last.
+scenarios.growWordsAfterGlass = async () => {
+  const p = growing();
+  try {
+    await openCard(p, 'tmdb-movie-77');
+    const sheet = p.q('.ttl__sheet');
+    const parts = ['.ttl__bar', '.ttl__head', '.ttl__body'].map((s) => p.q(s));
+    const fades = (from) => p.anims.slice(from).filter((a) => a.frames[0].opacity !== undefined);
+    // When each is whole, or gone: the end of its last change.
+    const at = (a) => {
+      const f = a.frames;
+      const last = f.findIndex((x, i) => i > 0 && f.slice(i).every((y) => y.opacity === f[f.length - 1].opacity));
+      return (a.o.delay || 0) + a.o.duration * (f[last].offset ?? (last === f.length - 1 ? 1 : 0));
+    };
+    const glass = fades(0).find((a) => a.node === sheet);
+    const words = fades(0).filter((a) => parts.includes(a.node));
+    const grow = { glassWhole: at(glass), words: words.length, wordsHidden: words.map((a) => a.frames[0].opacity),
+      wordsStart: Math.min(...words.map((a) => (a.o.delay || 0))) };
+    if (glass.onfinish) glass.onfinish();
+    grow.solid = p.ttl().classList.contains('is-solid');
+    p.moves()[0].onfinish();
+    const before = p.anims.length;
+    p.ctx.history.back();
+    await settle();
+    const gone = fades(before).filter((a) => parts.includes(a.node));
+    const fade = fades(before).find((a) => a.node === sheet);
+    const held = fade.frames.filter((f) => Number(f.opacity) > 0).pop();
+    return { grow, shrink: { words: gone.length, wordsGone: Math.max(...gone.map(at)), glassFrom: (held.offset ?? 0) * fade.o.duration } };
+  } finally { p.end(); }
+};
+
+// The sheet's cut is set by the screen, not by the sheet as tall as it was at the start: a short sheet still
+// loading grows to its full cut, and one scrolled deep shrinks from what is on the screen alone.
+scenarios.growCutByTheScreen = async () => {
+  const out = {};
+  let p = growing();
+  try {
+    p.sheet.height = 300;
+    await openCard(p, 'tmdb-movie-77');
+    const grow = p.moves()[0];
+    out.grown = grow.frames[grow.frames.length - 1].clipPath;
+  } finally { p.end(); }
+  p = growing();
+  try {
+    await openCard(p, 'tmdb-movie-77');
+    p.moves()[0].onfinish();
+    p.sheet.top = -181;
+    p.ctx.history.back();
+    await settle();
+    const shrink = p.moves()[1];
+    out.shrink = shrink.frames[0];
+  } finally { p.end(); }
+  return out;
+};
+
+// A title that steps aside for another page goes as it always did: it never shrinks into its card.
+scenarios.growAsideStepsBack = async () => {
+  const p = growing();
+  try {
+    await openCard(p, 'tmdb-movie-77');
+    p.moves()[0].onfinish();
+    p.ctx.MMWatch.explore.openPerson({ person_id: 9002 });
+    await settle();
+    return { moved: p.moves().length, aside: p.ttl().classList.contains('is-aside'), shrinking: p.ttl().classList.contains('is-shrinking') };
+  } finally { p.end(); }
+};
+
+// A title opened from inside another, with no card of its own, fades as it closes: it does not shrink into the
+// card the first came from, though the focus goes back to that card.
+scenarios.growNotIntoAnothersCard = async () => {
+  const p = growing();
+  try {
+    await openCard(p, 'tmdb-movie-77');
+    p.moves()[0].onfinish();
+    p.ctx.MMWatch.detail.open('show-300');
+    await settle();
+    click(p.doc, p.q('.ttl__close'));
+    await settle();
+    return { moved: p.moves().length, leaving: p.ttl().classList.contains('is-leaving'), shrinking: p.ttl().classList.contains('is-shrinking'),
+      focus: p.doc.activeElement === p.doc.querySelector('[data-title-ref="tmdb-movie-77"]') };
+  } finally { p.end(); }
+};
+
+// A title slow to come grows with its card's poster in the hero, which stays till a picture of its own is in.
+scenarios.growWithTheCardsPoster = async () => {
+  let answer;
+  const p = growing({ routes: { '/api/watch/title/tmdb-movie-77': () => new Promise((r) => { answer = r; }) } });
+  try {
+    const img = build(p.doc, ['img', { src: '/api/poster/77?w=300' }]);
+    Object.assign(img, { complete: true, naturalWidth: 300 });
+    p.doc.querySelector('[data-title-ref="tmdb-movie-77"] .watch-card__poster').appendChild(img);
+    await openCard(p, 'tmdb-movie-77');
+    const growing = hero(p);
+    answer(JSON.parse(JSON.stringify(MOVIE_DL)));
+    await settle();
+    return { growing, skel: p.q('[data-ttl-part="hero-skel"]').hidden, come: hero(p) };
+  } finally { p.end(); }
+};
+
+// The card's poster loading late, once the title's own picture is asked for, does not settle the hero:
+// the title's buttons wait for its own picture still.
+scenarios.growStandInLoadsLate = async () => {
+  let answer;
+  const p = growing({ pictures: 'pending', routes: { '/api/watch/title/tmdb-movie-77': () => new Promise((r) => { answer = r; }) } });
+  try {
+    const img = build(p.doc, ['img', { src: '/api/poster/77?w=300' }]);
+    Object.assign(img, { complete: true, naturalWidth: 300 });
+    p.doc.querySelector('[data-title-ref="tmdb-movie-77"] .watch-card__poster').appendChild(img);
+    await openCard(p, 'tmdb-movie-77');
+    const fill = p.q('[data-ttl-part="fill"]');
+    const poster = p.q('[data-ttl-part="poster"]');
+    answer(JSON.parse(JSON.stringify(MOVIE_DL)));
+    await settle();
+    [fill, poster].forEach((img) => img.onload && img.onload());
+    await settle();
+    const waiting = primary(p);
+    settlePicture(p.q('[data-ttl-part="art"]'), 'wide');
+    await settle();
+    return { waiting, come: primary(p) && primary(p).text };
+  } finally { p.end(); }
+};
+
+// A search suggestion row, a strip of words, is no card to grow out of: its title fades in and out as before.
+scenarios.growNotFromARow = async () => {
+  const p = growing();
+  try {
+    const row = build(p.doc, ['button', { class: 'watch-suggestion', 'data-title-ref': 'show-300' }, ['span', { class: 'watch-suggestion__text' }, 'Brightwater']]);
+    p.doc.querySelector('.watch-rows').appendChild(row);
+    click(p.doc, row);
+    await settle();
+    return { moved: p.moves().length, entering: p.ttl().classList.contains('is-entering') };
+  } finally { p.end(); }
+};
+
+// What the page knows of a title's download outlives the title, for the latest fifty titles it heard of.
+scenarios.downloadStatesCapped = async () => {
+  // *since*: ms between the title's queueing and the fifty others heard of, which ask for nothing.
+  const run = async (others, since) => {
+    const p = load({ clock: true, routes: { '/api/watch/title/tmdb-movie-77': MOVIE_DL } });
+    p.run();
+    const tell = (ref, state) => p.doc.dispatchEvent({ type: 'mm:title-changed', detail: { ref, download_state: state } });
+    tell('tmdb-movie-77', 'queued');
+    p.clock.now += since;
+    for (let n = 1; n <= others; n += 1) tell('tmdb-movie-' + (1000 + n), null);
+    await openCard(p, 'tmdb-movie-77');
+    return primary(p) && primary(p).text;
+  };
+  // Long since queued, it is as any other; just queued, it is never let go.
+  return { fewer: await run(49, 60000), more: await run(50, 60000), justQueued: await run(60, 1000) };
 };
 
 scenarios[process.argv[2]]().then((out) => {

@@ -625,3 +625,15 @@ def test_the_household_s_languages_count_each_person_once_however_many_titles_th
 
     assert answer["household_audio"] == ["de", "ja"]
     assert answer["household_subtitles"] == ["fr", "ja"]
+
+
+def test_a_copy_sonarr_has_no_rate_for_says_no_time_left(alice, sonarr):
+    _search(alice)
+    alice.post(
+        "/api/watch/languages/201/audio", json={"language": "en", "scope": "episode", "index": 0}
+    )
+    sonarr.queue = [{"episodeId": 9001, "size": 10, "sizeleft": 5, "timeleft": "00:00:00"}]
+
+    (copy,) = alice.get("/api/watch/languages/201").json()["copies"]
+
+    assert copy["minutes_left"] is None

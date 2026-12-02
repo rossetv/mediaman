@@ -72,6 +72,14 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl.is-leaving > * { pointer-events: none; }
 .ttl.is-leaving + .ttl__dim { animation: ttl-fade-out var(--dur) var(--ease-out) both; }
 .ttl.is-leaving .ttl__sheet { animation: ttl-sheet-out var(--dur) var(--ease-out) both; }
+/* Growing out of its card or shrinking back into it (watch/detail.js moves it), it holds every press, so none
+   reaches the page; it lets one on a card through to the card. Its glass, once whole, is pressed where it is
+   drawn, and those under it are not. Its way across the page scrolls nothing sideways. */
+.ttl:is(.is-growing, .is-shrinking) { overflow-x: hidden; }
+.ttl:is(.is-growing, .is-shrinking) > * { pointer-events: none; }
+.ttl:is(.is-growing.is-solid, .is-shrinking) > .ttl__sheet { pointer-events: auto; }
+.ttl.is-entering.is-growing .ttl__sheet,
+.ttl.is-leaving.is-shrinking .ttl__sheet { animation: none; }
 /* Another page takes the place of what is under it: it steps back, and returns the way it went. */
 .ttl.is-aside { pointer-events: none; }
 .ttl.is-aside .ttl__sheet { transform: translateY(14px) scale(.97); opacity: 0; }
@@ -589,15 +597,19 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .ttl__actions.has-play-on > :nth-last-child(1 of :not(.mk-title)):nth-child(even of :not(.mk-title)):not(:nth-child(2)) { grid-column: 1 / -1; }
   /* A download's state has a row of its own, so that it stays on one line; the rest pair under it.
      So has its place while it is asked whether the title is out, so the rest stay put when it comes. */
-  .ttl__actions > :is(.dl-state, .ttl__asking):first-child { grid-column: 1 / -1; }
-  .ttl__actions:has(> :is(.dl-state, .ttl__asking):first-child) > :nth-last-child(1 of :not(.mk-title)):nth-child(odd of :not(.mk-title)):not(:first-child) { grid-column: auto; }
-  .ttl__actions:has(> :is(.dl-state, .ttl__asking):first-child) > :nth-last-child(1 of :not(.mk-title)):nth-child(even of :not(.mk-title)) { grid-column: 1 / -1; }
+  .ttl__actions > :is(.dl-state, .ttl__asking, .dl-progress):first-child { grid-column: 1 / -1; }
+  .ttl__actions:has(> :is(.dl-state, .ttl__asking, .dl-progress):first-child) > :nth-last-child(1 of :not(.mk-title)):nth-child(odd of :not(.mk-title)):not(:first-child) { grid-column: auto; }
+  .ttl__actions:has(> :is(.dl-state, .ttl__asking, .dl-progress):first-child) > :nth-last-child(1 of :not(.mk-title)):nth-child(even of :not(.mk-title)) { grid-column: 1 / -1; }
+  /* It reaches over the mark's column too, so its ends are the ends of the row under it. */
+  .ttl__actions:has(> .mk-title) > :is(.dl-state, .ttl__asking, .dl-progress):first-child { margin-right: -54px; }
   /* The mark at the end of the first row of two, beside the button before it; with only Play and
      Play on a TV before it, in the second cell; under a download's state, on the row after it. */
   .ttl__actions:has(> .mk-title) { position: relative; max-width: 534px; padding-right: 54px; }
   .ttl__actions > .mk-title { position: absolute; top: 0; right: 0; }
   .ttl__actions > .mk-title:last-child:nth-child(2 of :not(.ttl__play-on)) { right: auto; left: calc(50% - 22px); }
   .ttl__actions:has(> :is(.dl-state, .ttl__asking):first-child) > .mk-title { top: 54px; }
+  /* Under a download's pill and its figures: 44 + 6 + 18, and the row's gap. */
+  .ttl__actions:has(> .dl-progress:first-child) > .mk-title { top: 78px; }
 }
 
 /* The rest of the line is held for those still to come, so it keeps its height when they do or do not. */
@@ -621,6 +633,14 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .dl-state--none { border: 1px solid var(--hair-strong); color: var(--t2); }
 .dl-state:not(.dl-state--none) { background-image: var(--g-chip-floor); }
 .dl-progress { display: flex; flex-direction: column; gap: 8px; width: min(380px, 100%); }
+/* On a title the progress fills the pill itself, its figures under it, the block as wide as the row. */
+.ttl__actions > .dl-progress { gap: 6px; width: auto; min-width: 0; }
+.ttl__actions > .dl-progress > .dl-progress__line { height: 18px; min-height: 0; line-height: 18px; }
+.dl-state--downloading { position: relative; isolation: isolate; overflow: hidden; }
+.dl-state__fill { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; border: 0; border-radius: inherit; background: transparent; -webkit-appearance: none; appearance: none; }
+.dl-state__fill::-webkit-progress-bar { background: transparent; }
+.dl-state__fill::-webkit-progress-value { background: var(--rgba-accent-bg-hover); }
+.dl-state__fill::-moz-progress-bar { background: var(--rgba-accent-bg-hover); }
 .dl-progress .watch-bar--banner { width: 100%; }
 .dl-progress .watch-bar--banner::-webkit-progress-value { background: var(--accent); }
 .dl-progress .watch-bar--banner::-moz-progress-bar { background: var(--accent); }
@@ -1052,6 +1072,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .ttl__actions > .dl-state,
   .ttl__actions > .skel--pill { flex: 1 1 calc(50% - 5px); min-width: max-content; padding-inline: 10px; font-size: 15px; }
   .ttl__actions > :first-child { flex-basis: 100%; }
+  .ttl__actions > .dl-progress > .dl-state { padding-inline: 10px; font-size: 15px; }
   .ttl .watch-ep { --ep-thumb: 116px; --ep-num: 20px; --ep-gap: 12px; --ep-pad: 8px; }
   .ttl .watch-ep__text { gap: 3px 8px; }
   /* Over the title, which has little width beside the picture. */
@@ -1137,6 +1158,9 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .season-chip[data-state="pick"]:not([aria-checked="true"]) .ico { visibility: hidden; }
   .dl-progress .watch-bar--banner::-webkit-progress-value { background: Highlight; }
   .dl-progress .watch-bar--banner::-moz-progress-bar { background: Highlight; }
+  .dl-state__fill::-webkit-progress-value { background: Highlight; }
+  .dl-state__fill::-moz-progress-bar { background: Highlight; }
+  .dl-state--downloading { border: 1px solid CanvasText; }
 }
 
 /* Reduced motion: the overlay still fades in and out, without moving. */

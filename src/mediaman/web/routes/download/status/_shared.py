@@ -4,28 +4,11 @@ the database.
 
 from __future__ import annotations
 
-from mediaman.core.format import minutes_left, time_left
-
-
-def _timeleft_seconds(timeleft: object) -> int | None:
-    """Seconds in Radarr's or Sonarr's "[d.]hh:mm:ss"; None for anything else."""
-    if not isinstance(timeleft, str) or not timeleft:
-        return None
-    days, _, clock = (
-        timeleft.rpartition(".") if "." in timeleft.split(":")[0] else ("", "", timeleft)
-    )
-    parts = clock.split(":")
-    if len(parts) != 3:
-        return None
-    try:
-        hours, mins, secs = (int(p) for p in parts)
-        return int(days or 0) * 86400 + hours * 3600 + mins * 60 + secs
-    except ValueError:
-        return None
+from mediaman.core.format import minutes_left, time_left, timeleft_seconds
 
 
 def _timeleft_minutes(timeleft: object) -> int | None:
-    seconds = _timeleft_seconds(timeleft)
+    seconds = timeleft_seconds(timeleft)
     return None if seconds is None else minutes_left(seconds)
 
 
@@ -36,10 +19,11 @@ def _format_timeleft(timeleft: str) -> str:
 
 def _eta(state: str, timeleft: str) -> tuple[str, int | None]:
     """The time left of a download in *state*, in words and in minutes: none while it waits its
-    turn."""
+    turn, nor while Radarr or Sonarr has no rate to reckon it by, when they give a zero time left."""
     if state == "almost_ready":
         return "Post-processing…", None
-    minutes = None if state == "queued" else _timeleft_minutes(timeleft)
+    known = state != "queued" and timeleft_seconds(timeleft) != 0
+    minutes = _timeleft_minutes(timeleft) if known else None
     return ("" if minutes is None else time_left(minutes)), minutes
 
 
@@ -63,13 +47,3 @@ def _safe_int(value: object) -> int:
             return 0
         return n if n > 0 else 0
     return 0
-
-
-def _safe_progress(size_total: int, size_left: int) -> int:
-    """Return download progress clamped to [0, 100]; a misreported sizeleft would otherwise
-    break the progress-bar template.
-    """
-    if size_total <= 0:
-        return 0
-    raw = round((1 - size_left / size_total) * 100)
-    return max(0, min(100, raw))
