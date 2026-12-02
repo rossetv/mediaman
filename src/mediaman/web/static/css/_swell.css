@@ -16,9 +16,8 @@
   backdrop-filter: none !important;
   border-color: transparent !important;
 }
-/* Repeated classes outrank the islands' own shadow rules without !important. */
-.swell-skin.is-swelled.is-swelled.is-swelled.is-swelled::before,
-.is-swelled.is-swelled.is-swelled.is-swelled.is-swelled:not(.swell-skin) { box-shadow: none; }
+/* The islands draw their shadow from the glass tokens, so a swelled one gives none, whatever rule is in play. */
+.is-swelled { --g-inset: 0 0 0 transparent; --g-shadow: 0 0 0 transparent; }
 .swell-skin.swell-calm::before,
 .swell-calm:not(.swell-skin) { transition: none !important; }
 .swell__shade { position: absolute; left: var(--m); top: var(--m); width: var(--iw); height: var(--ih); border-radius: var(--swell-r); }
