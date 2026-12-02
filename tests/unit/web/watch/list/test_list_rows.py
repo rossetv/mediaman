@@ -334,10 +334,10 @@ def test_a_title_opens_only_where_watch_holds_it_by_a_key_the_detail_accepts(car
     hrefs = {c["title"]: c["href"] for c in cards()}
 
     assert hrefs == {
-        "Dune": "/watch/movie/42",
+        "Dune": "/movie/dune-42",
         "Arrival": None,
         "Elsewhere": None,
-        "Breaking Bad": "/watch/show/77",
+        "Breaking Bad": "/show/breaking-bad-77",
     }
 
 
