@@ -64,6 +64,7 @@
     made.setAttribute('type', 'button');
     made.setAttribute('data-f', '');
     if (small) made.appendChild(node('small', '', small));
+    made.mmKey = 'button ' + label;
     made.onclick = TV.safe(go);
     return made;
   }
@@ -336,7 +337,8 @@
 
   function fill(s, d) {
     var refresh = Boolean(s.data) && !unplaced() && s.el.contains(TV.focus.current());
-    var place = refresh ? TV.focus.place() : -1;
+    // Drawn again, the focus goes back to what it was on, found by what it is: a button may have come before it.
+    var key = refresh ? TV.focus.current().mmKey : null, place = refresh ? TV.focus.place() : -1;
     s.data = d;
     s.seasons = {};
     s.ahead = {};
@@ -377,12 +379,20 @@
     s.bare = bare;
     actions(s);
 
-    if (refresh && place >= 0) TV.focus.settle(place);
+    var same = key ? keyed(s.el, key) : null;
+    if (same) TV.focus.to(same);
+    else if (refresh && place >= 0) TV.focus.settle(place);
     else if (unplaced() && titles[titles.length - 1] === s && TV.screen.top() === 'title') {
       var first = s.el.querySelector('[data-f]');
       if (first) TV.focus.to(first);
     }
     TV.screen.ready(s.el);
+  }
+
+  function keyed(el, key) {
+    var items = el.querySelectorAll('[data-f]');
+    for (var i = 0; i < items.length; i++) if (items[i].mmKey === key) return items[i];
+    return null;
   }
 
   function facts(d) {
@@ -518,12 +528,7 @@
       s.playing = false;
       if (status === 409 && NO_VIEWER[got.error]) return;
       if (status === 409 && got.error === 'in_use') {
-        TV.dialog({
-          title: 'Stop what is playing?',
-          text: (got.title ? '“' + got.title + '”' : 'Something') + ' is playing for ' + (got.by || 'someone else') + '. Stop it and play this?',
-          buttons: [{ label: 'Play this', go: function () { play(s, key, from, true); } }, { label: 'Cancel' }],
-          focus: 1,
-        });
+        TV.stopFirst(got, function () { play(s, key, from, true); });
         return;
       }
       TV.toast(PLAY_TROUBLE[got.error] || (status === 0 ? OFFLINE : status >= 500 ? 'Plex is not answering. Try again in a moment.' : 'This could not start. Try again.'));
@@ -565,6 +570,7 @@
       var coming = COMING[shown[i].status] ? ' · ' + STATES[shown[i].status] : '';
       var tab = button(tabs, seasonName(shown[i]) + coming, '', chooser(s, shown[i]), shown[i].watched ? 'tvt-tab is-seen' : 'tvt-tab');
       tab.mmNumber = shown[i].number;
+      tab.mmKey = 'season ' + shown[i].number;
     }
     // A pointer pages the tabs as it does a row of cards.
     tabs.mmPager = TV.rows.pager(holder, tabs, function () { return spread(tabs); }, function () {});
@@ -686,6 +692,7 @@
     var made = card(track, 'wide', ep.thumb_url, label, ep.title || label, ep.title ? label : '', function () {
       if (ep.key) play(s, String(ep.key), going ? null : 0);
     });
+    made.mmKey = 'episode ' + ep.key;
     TV.rows.standIn(made.mmPic, s.data.title || s.args.title, true);
     if (ep.watched) made.mmPic.appendChild(node('span', 'tvt-tick'));
     if (going && ep.progress_pct) {
@@ -707,9 +714,11 @@
   }
 
   function face(track, who) {
-    return card(track, 'face', who.profile || who.profile_url, window.MMTV.initials(who.name, 2), who.name, who.character, function () {
+    var made = card(track, 'face', who.profile || who.profile_url, window.MMTV.initials(who.name, 2), who.name, who.character, function () {
       TV.screen.push('person', { id: who.person_id, name: who.name });
     });
+    made.mmKey = 'person ' + who.person_id;
+    return made;
   }
 
   /* ── request ── */

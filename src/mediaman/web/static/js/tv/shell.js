@@ -25,6 +25,7 @@
  *       nothing to focus yet holds the focus off the top bar until then, so that OK pressed again
  *       as it loads is not Back; nor is an OK on what it then focuses, for OK_HOLD_MS.
  *   TV.layer(el, {key}) and TV.close(then): a menu or panel over the screen, as a level of its own.
+ *   TV.stopFirst(got, play): the question put before stopping someone else's film to play.
  *   TV.safe(fn): fn, its errors counted towards putting the app away.
  *   TV.leave() hands the TV back to tv.js's screens; TV.enter() brings the app back.
  */
@@ -154,7 +155,7 @@
     if (want === on) return;
     on = want;
     if (want) { app.className = 'tva on'; root.classList.add('is-app'); }
-    else { app.className = 'tva'; root.classList.remove('is-app'); }
+    else { app.className = 'tva is-gone'; root.classList.remove('is-app'); }
     app.setAttribute('aria-hidden', want ? 'false' : 'true');
     if (!want) untip();
   }
@@ -288,12 +289,17 @@
     if (gone.def && gone.def.leave) gone.def.leave(gone.el);
     if (now || !node.parentNode) { if (node.parentNode) node.parentNode.removeChild(node); }
     else {
+      // What the focus was on stays lit as the layer goes, though the focus has left it.
+      var lit = gone.layer && TV.focus.current();
+      if (lit && gone.layer.contains(lit)) lit.className += ' is-kept';
       node.className += ' is-out';
       setTimeout(function () { if (node.parentNode) node.parentNode.removeChild(node); }, DUR_MS);
     }
     if (now || !levels.length) return;
     var back = topScreen();
-    if (back && back.el.className !== 'tv-scr') {
+    // Still fading out from a push, it fades straight back from where it got to.
+    if (back && back.el.className === 'tv-scr is-going') back.el.className = 'tv-scr is-back';
+    else if (back && back.el.className !== 'tv-scr') {
       // It fades in from nothing as the one going fades, as on a push.
       back.el.className = 'tv-scr is-hid';
       void back.el.offsetWidth;
@@ -363,7 +369,11 @@
     if (backs > 0) { waiting.push(function () { TV.layer(el, opts); }); return; }
     // One that comes late, as an answer to a press, once the app has given the TV up, is not shown.
     if (left || window.MMTV.mode() !== 'idle') return;
+    // Drawn once in its first state, then let go to its resting one, which its CSS moves to as a transition.
+    el.className += ' is-in';
     over.appendChild(el);
+    void el.offsetWidth;
+    el.className = el.className.replace(' is-in', '');
     levels.push({ layer: el, key: opts.key, was: TV.focus.current() });
     entry();
     rescope();
@@ -399,6 +409,15 @@
       button.onclick = pressed(opts.buttons[i].go);
     }
     TV.layer(dim, { focus: opts.focus || 0 });
+  };
+  /* Play pressed over a film someone else is watching (`got`, the 409 in_use answer): asked first,
+     Cancel to hand, `play` once they say so. */
+  TV.stopFirst = function (got, play) {
+    TV.dialog({
+      title: 'Stop what is playing?',
+      text: (got.title ? '“' + got.title + '”' : 'Something') + ' is playing for ' + (got.by || 'someone else') + '. Stop it and play this?',
+      buttons: [{ label: 'Cancel' }, { label: 'Play this', go: play }],
+    });
   };
   function pressed(go) {
     return TV.safe(function () { TV.close(go); });
@@ -682,15 +701,11 @@
   }
 
   /* Whether the app is in use, so that a new version waits: a key a moment ago, a menu or dialog
-     open, words in a field, or a phone asked to type. */
+     open, or a phone asked to type. Words left in a field with no key since hold nothing up. */
   function busy() {
     if (!on) return false;
     if (asked || Date.now() - stirredAt < QUIET_MS) return true;
-    for (var i = 0; i < levels.length; i++) {
-      if (levels[i].layer) return true;
-      var fields = levels[i].el.querySelectorAll('input');
-      for (var j = 0; j < fields.length; j++) if (fields[j].value) return true;
-    }
+    for (var i = 0; i < levels.length; i++) if (levels[i].layer) return true;
     return false;
   }
 

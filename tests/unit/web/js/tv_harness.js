@@ -1706,6 +1706,20 @@ const PLAYER = {
     await t.step(1100);
     return { during, page: t.appDoc.documentElement.className, up: t.up(), top: t.top(), focused, refocused: t.focused() };
   },
+  // A film comes over the app: how long the app, gone, stays in the page to fade out over it.
+  async appFadesOut() {
+    const t = app().run();
+    await t.step(50);
+    const tva = t.appDoc.querySelector('.tva');
+    t.now = film();
+    let off = null;
+    for (let at = 0; at < 3000; at += 10) {
+      await t.step(10);
+      if (off === null && !tva.classList.contains('on')) off = at;
+      if (off !== null && t.appDoc.documentElement.className.indexOf('tv-page') >= 0) return { kept: at - off };
+    }
+    return { kept: null };
+  },
 };
 
 /* ── the TV app's Home (static/js/tv/home.js and rows.js) ── */
@@ -1790,6 +1804,9 @@ const HOME = {
     await t.step(20);
     const dialog = t.text('.tvx-dlg')[0];
     const polls = t.paths('poll').length;
+    // Cancel has the focus: Play this is a step along.
+    t.key(RIGHT);
+    await t.step(20);
     t.key(OK);
     await t.step(600);
     const plays = t.paths('play').map((c) => c.body);
@@ -2367,6 +2384,54 @@ const scenarios = {
     await t.step(50);
     return { code, join, back, again: { code: t.says().includes('482 916'), entering: t.entering(), left: t.left().includes('is ready') } };
   },
+  // A paired TV shows a code to pair another person, and Back is pressed: the code is let go of
+  // and ended on the server, and the TV no longer asks after it.
+  async anotherPersonBack() {
+    const t = tv({ kept: 'old' });
+    t.answers.poll = (c) => (c.token === 'fresh' ? { ok: true, state: 'pairing', expires_in_s: 290, poll_ms: 2000 } : ready());
+    t.answers.code = { ok: true, code: '482916', token: 'fresh', expires_in_s: 300 };
+    t.answers['code/drop'] = { ok: true };
+    t.run();
+    await t.step(1500);
+    t.key(OK);
+    await t.step(3000);
+    const shown = t.says().includes('482 916');
+    const polledBefore = t.sent.filter((c) => c.path === 'poll' && c.token === 'fresh').length;
+    t.key(BACK);
+    const from = t.sent.length;
+    await t.step(10000);
+    const after = t.sent.slice(from);
+    return {
+      shown, polledBefore, code: t.says().includes('482 916'),
+      dropped: t.paths('code/drop').map((c) => c.token),
+      polledAfter: after.filter((c) => c.path === 'poll' && c.token === 'fresh').length,
+    };
+  },
+  // The same, with Back pressed before the code has come: the TV stays on its idle page, and the
+  // code that comes late is ended on the server and not asked after.
+  // `then`: 'unpair', Unpair this TV is pressed after Back, still before the code comes.
+  async anotherPersonBackEarly(then) {
+    const t = tv({ kept: 'old' });
+    t.answers.poll = (c) => (c.token === 'fresh' ? { ok: true, state: 'pairing', expires_in_s: 290, poll_ms: 2000 } : ready());
+    t.answers.code = [200, { ok: true, code: '482916', token: 'fresh', expires_in_s: 300 }, 0, 2000];
+    t.answers['code/drop'] = { ok: true };
+    t.run();
+    await t.step(1500);
+    t.key(OK);
+    await t.step(300);
+    t.key(BACK);
+    if (then === 'unpair') {
+      await t.step(100);
+      t.key(RIGHT);
+      t.key(OK);
+    }
+    await t.step(10000);
+    return {
+      code: t.says().includes('482 916'), idle: t.says().includes(then === 'unpair' ? 'Unpair this TV?' : 'is ready'),
+      dropped: t.paths('code/drop').map((c) => c.token),
+      polled: t.sent.filter((c) => c.path === 'poll' && c.token === 'fresh').length,
+    };
+  },
   async unpairedWithACodeShown() {
     const t = tv({ kept: 'old' });
     t.answers.poll = ready();
@@ -2375,8 +2440,7 @@ const scenarios = {
     t.answers.code = { ok: true, code: '482916', token: 'fresh', expires_in_s: 300 };
     t.key(OK);
     await t.step(500);
-    t.key(RIGHT); t.key(OK);
-    const back = t.says();
+    const showing = t.says();
     t.answers.poll = (c) => (c.token === 'fresh' ? { ok: true, state: 'pairing', expires_in_s: 200, poll_ms: 2000 } : GONE);
     await t.step(6000);
     const said = t.says();
@@ -2393,7 +2457,7 @@ const scenarios = {
     u.key(RIGHT); u.key(OK);
     u.answers.poll = GONE;
     await u.step(6000);
-    return { back, said, late, gone: u.says(), store: u.store };
+    return { showing, said, late, gone: u.says(), store: u.store };
   },
   async loads() {
     const t = tv({ kept: 'old' });
@@ -2915,21 +2979,52 @@ const scenarios = {
     await t.step(10000);
     return { boot, later: t.html() };
   },
-  async bootHasNoButtons() {
+  // The code for another person shown, a film comes, and this TV is unpaired while it plays: the
+  // film ends on a page that waits on the code, which takes no press.
+  async unpairedUnderFilm() {
     const t = tv({ kept: 'old' });
-    t.answers.poll = ready();
+    t.now = null;
+    t.answers.poll = (c) => (c.token === 'fresh' ? { ok: true, state: 'pairing', expires_in_s: 290, poll_ms: 2000 } : ready({ play: t.now }));
     t.run();
     await t.step(1500);
     t.answers.code = { ok: true, code: '482916', token: 'fresh', expires_in_s: 300 };
     t.key(OK);
     await t.step(500);
-    t.key(RIGHT); t.key(OK);
+    t.answers['code/drop'] = { ok: true };
+    t.now = film();
+    await t.step(1500);
     t.answers.poll = (c) => (c.token === 'fresh' ? undefined : GONE);
     await t.step(1500);
     const said = t.says();
     t.key(OK);
     await t.step(200);
     return { said, asked: t.paths('code').length };
+  },
+  // The code for another person shown, a film comes and goes, and then this TV is unpaired.
+  async codeUnderFilm() {
+    const t = tv({ kept: 'old' });
+    t.now = null;
+    t.answers.poll = (c) => (c.token === 'fresh' ? { ok: true, state: 'pairing', expires_in_s: 290, poll_ms: 2000 } : ready({ play: t.now }));
+    t.run();
+    await t.step(1500);
+    t.answers.code = { ok: true, code: '482916', token: 'fresh', expires_in_s: 300 };
+    t.key(OK);
+    await t.step(500);
+    // A film comes over the code, which stays good while it plays, and then goes, leaving the TV on
+    // its idle page.
+    t.answers['code/drop'] = { ok: true };
+    t.now = film();
+    await t.step(1500);
+    const during = t.paths('code/drop').length;
+    t.now = null;
+    await t.step(1500);
+    const dropped = t.paths('code/drop').map((c) => c.token);
+    t.answers.poll = (c) => (c.token === 'fresh' ? undefined : GONE);
+    await t.step(1500);
+    const said = t.says();
+    t.key(OK);
+    await t.step(200);
+    return { said, asked: t.paths('code').length, during, dropped };
   },
   // a browser that loads nothing, or no more than what it must, before it plays
   async pausedWithNothingLoaded(events) {
@@ -3413,6 +3508,72 @@ const scenarios = {
       reports: [...new Set(t.paths('poll').map((c) => c.body.report && c.body.report.state).filter(Boolean))],
     };
   },
+  // A film whose stream drops `blips` times, each a network error it recovers from by loading the
+  // stream anew, and plays on for `gap` seconds between them; the server echoes back what the TV
+  // said it had played. Returns what the TV asked of the server, what it says, and how often it
+  // loaded the stream anew.
+  async blips(blips, gap) {
+    const t = tv({ kept: 'old' });
+    t.answers.poll = () => {
+      const last = t.last('poll');
+      const played = last && last.body.report ? last.body.report.played_s : t.now.played_s;
+      return ready({ play: { ...t.now, played_s: played } });
+    };
+    t.answers.ask = { ok: true };
+    t.now = film();
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(5000);
+    let reloads = 0;
+    for (let i = 0; i < Number(blips); i += 1) {
+      const src = t.video.attrs.src;
+      t.video.error = { code: 2 };
+      t.video.fire('error');
+      t.video.error = null;
+      await t.step(1500);
+      if (t.video.attrs.src && t.video.attrs.src !== src) reloads += 1;
+      if (t.video.gone) { t.video.gone = false; reloads += 1; }
+      t.video.fire('loadedmetadata');
+      t.video.fire('playing');
+      await t.step(Number(gap) * 1000);
+    }
+    return { asks: asks(t).map((a) => a.what), says: t.says(), reloads };
+  },
+  // The player's controls up, the ring moved onto Stop, and then the server says there is a next
+  // episode: the ring stays on Stop, and OK on it stops what plays.
+  async lateNext() {
+    const t = await playing({}, 3000);
+    const label = () => { const m = t.html().match(new RegExp('id="' + t.held() + '">(.*?)</button>')); return m && m[1].replace(/<[^>]+>/g, ''); };
+    t.key(RIGHT);
+    for (let i = 0; i < 8; i += 1) t.key(RIGHT);
+    await t.step(100);
+    const before = label();
+    t.now = { ...t.now, next: NEXT };
+    await t.step(1500);
+    const after = label();
+    t.key(OK);
+    await t.step(1500);
+    return { before, after, asks: asks(t).map((a) => a.what) };
+  },
+  // Whether the page says the player's controls are up, for a toast to sit above them: as a key
+  // brings them, once they have gone by themselves, with the tracks panel over them, and after.
+  async controlsUp() {
+    const t = await playing({}, 3000);
+    const up = () => /(^| )tv-ctl( |$)/.test(t.win.document.documentElement.className);
+    t.key(RIGHT);
+    await t.step(100);
+    const woken = up();
+    await t.step(6000);
+    const gone = up();
+    t.key(RIGHT);
+    await t.step(100);
+    const again = up();
+    t.now = null;
+    await t.step(1500);
+    return { woken, gone, again, ended: up() };
+  },
   // A picture that freezes with no error, and freezes again each time its stream is loaded anew
   // and comes, as where a browser cannot play it on from some point; Plex answers throughout.
   // `what`: 'original', or 'converted'.
@@ -3672,12 +3833,13 @@ async function onSearch(answers = {}) {
   await t.step(400);
   t.field = () => t.appDoc.querySelector('.tv-search input');
   t.searches = () => t.sent.filter((c) => c.path.indexOf('app/search') === 0).map((c) => c.path);
-  t.text = (sel) => [...t.appDoc.querySelectorAll(sel)].map((n) => n.textContent);
+  // What shows: not what is fading out where it stood.
+  t.text = (sel) => [...t.appDoc.querySelectorAll(sel)].filter((n) => !n.closest('.is-leaving')).map((n) => n.textContent);
   t.go = async (...keys) => { for (const k of keys) { t.key(k); await t.step(20); } };
   t.input = async (value) => { t.field().value = value; t.field().listeners.input.forEach((fn) => fn({})); await t.step(5); };
   t.focusedText = () => { const f = t.win.TV.focus.current(); return f && (f.tagName === 'INPUT' ? 'field' : (f.querySelector('.tv-sc-t') || f).textContent); };
   t.note = () => { const n = t.appDoc.querySelector('.tv-s-note'); return n.getAttribute('hidden') === null ? n.textContent : ''; };
-  t.stale = () => [...t.appDoc.querySelectorAll('.tv-sr')].map((n) => n.classList.contains('is-stale'));
+  t.stale = () => [...t.appDoc.querySelectorAll('.tv-sr:not(.is-leaving)')].map((n) => n.classList.contains('is-stale'));
   return t;
 }
 const slow = (data, ms) => [200, data, null, ms];
@@ -6235,6 +6397,109 @@ Object.assign(PLAYER, {
     const shown = { seeks: t.video.sets.length - before, focus: t.held() };
     t.press(LEFT);
     return { hidden, focus, first, held, shown, back: Math.round(t.video.sets[t.video.sets.length - 1] - t.video.time) };
+  },
+});
+
+/* ── asking before stopping a film, and the focus as a film ends ── */
+
+/* The dialog up: its heading, its words, its buttons and the one focused. */
+const dialogOf = (t) => {
+  const box = t.appDoc.querySelector('.tvx-dlg');
+  if (!box) return null;
+  const focused = t.win.TV.focus.current();
+  return {
+    title: box.children[0].textContent, text: box.children[1].tagName === 'P' ? box.children[1].textContent : '',
+    buttons: box.querySelectorAll('.tvx-btn').map((b) => b.textContent), focused: focused && focused.textContent,
+  };
+};
+const IN_USE = [409, { ok: false, error: 'in_use', playing: true, by: 'bob', title: 'Dune' }];
+
+Object.assign(APP, {
+  // Play pressed over someone else's film, from a card on Home and from a title: what each asks.
+  async busyDialogs() {
+    const home = await homeOpened();
+    home.answers.play = IN_USE;
+    home.key(RIGHT);
+    await home.step(20);
+    home.key(PLAY);
+    await home.step(20);
+    const title = await titled(MOVIE());
+    title.answers.play = IN_USE;
+    title.hit('Resume');
+    await title.step(20);
+    return { home: dialogOf(home), title: dialogOf(title), errors: home.errors.concat(title.errors) };
+  },
+  // A film played from a show's title ends, and the title, read again, gains a Start over button
+  // before everything else: the focus stays on what it was on, an episode or a button.
+  async titleAfterPlay(on) {
+    const t = await titled(SHOW(), 'show-5');
+    const shown = (sel, text) => t.appDoc.querySelectorAll(sel).filter((n) => n.textContent.indexOf(text) >= 0).pop();
+    const target = on === 'button' ? shown('.tvt-btn', 'Download seasons') : shown('.tvt-card', 'Episode 3');
+    t.win.TV.focus.to(target);
+    t.now = film();
+    await t.step(3000);
+    t.answers['app/title/show-5'] = SHOW({ play: { label: 'Resume S1 E2', href: '/watch/play/e2?resume=1', minutes_left: 20 } });
+    t.now = null;
+    await t.step(3000);
+    const f = t.win.TV.focus.current();
+    return { reads: t.paths('app/title/show-5').length, buttons: t.labels(), focused: f && f.textContent, errors: t.errors };
+  },
+});
+
+Object.assign(HANDOVER, {
+  // A first film played from a card of Films ends, and Continue watching comes above it: Home, as it
+  // shows again, has its rows as they are now and moves no more; the focus on the card played.
+  // `how`: 'late', mediaman knows where the film got to only half a second after the TV hears it
+  // ended; 'slow', each read of Home after the film answers only once Home has shown without it.
+  // Each look Home showed (where the focused row stood, and the rows shown), the frames it was kept
+  // out of sight, and the transition left on it.
+  async settledAfterFilm(how) {
+    const t = handover();
+    const stale = { hero: null, rows: [HANDOVER_HOME().rows[1]] };
+    t.s.home = stale;
+    t.run();
+    await t.step(50);
+    await t.keys(RIGHT);
+    const ref = t.focusedIs();
+    await t.keys(PLAY);
+    await t.plays();
+    const fresh = HANDOVER_HOME();
+    fresh.rows[0].items.unshift(cardOf(ref, { progress: 0.3 }));
+    let endedAt = null;
+    const poll = t.answers.poll;
+    t.answers.poll = (call) => {
+      if (endedAt === null && !t.s.play) endedAt = t.win.Date.now();
+      return poll(call);
+    };
+    t.answers['app/home'] = () => {
+      if (endedAt === null) return fresh;
+      if (how === 'late' && t.win.Date.now() - endedAt < 500) return stale;
+      return how === 'slow' ? [200, fresh, null, 1100] : fresh;
+    };
+    t.s.play = null;
+    const box = t.appDoc.querySelector('.tvh');
+    const seen = [];
+    let veiled = 0;
+    for (let i = 0; i < 160; i += 1) {
+      await t.step(50);
+      if (!t.up()) continue;
+      if (box.style.opacity === '0') { veiled += 1; continue; }
+      // Where the focused card's row stands on the stage, and the rows that show.
+      const rows = t.appDoc.querySelector('.tvh-rows'), all = t.appDoc.querySelectorAll('.tvr');
+      const now = t.win.TV.focus.current();
+      let y = parseFloat((rows.style.transform.match(/-?[\d.]+/) || ['0'])[0]);
+      for (let k = 0; k < all.length && !all[k].contains(now); k += 1) y += t.win.TV.rows.height(all[k]);
+      const shows = all.filter((n) => !/is-past/.test(n.className)).map((n) => n.querySelector('.tvr-h').textContent).join('|');
+      const look = y + ' ' + shows;
+      if (seen[seen.length - 1] !== look) seen.push(look);
+    }
+    const heads = t.appDoc.querySelectorAll('.tvr-h').map((n) => n.textContent);
+    const settled = { focused: t.focusedIs(), top: t.top(), transition: box.style.transition || '' };
+    // Up from there: the row that came above shows.
+    await t.keys(UP);
+    await t.step(500);
+    const upShows = t.appDoc.querySelectorAll('.tvr').filter((n) => !/is-past/.test(n.className)).map((n) => n.querySelector('.tvr-h').textContent);
+    return { ref, seen, veiled, heads, upShows, upFocused: t.focusedIs(), ...settled, errors: t.errors };
   },
 });
 

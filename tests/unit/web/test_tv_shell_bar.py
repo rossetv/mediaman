@@ -143,7 +143,7 @@ def test_a_page_that_keeps_failing_is_reloaded_twice_and_then_left_as_the_plain_
 
 def test_a_browser_with_no_session_storage_is_not_reloaded_in_a_loop() -> None:
     out = _run("errorNoSession")
-    assert out == {"hidden": "tva", "reloads": 0}
+    assert "on" not in out["hidden"].split() and out["reloads"] == 0
 
 
 def test_down_from_a_rows_first_item_lands_on_the_first_item_lined_up_under_it() -> None:
@@ -183,3 +183,11 @@ def test_down_and_up_in_a_wrapped_row_still_leave_the_line_when_the_focused_chip
     assert out["errors"] == []
     # The focus scale lifts the focused chip's rect by a couple of pixels: still line by line, then Ask.
     assert out["at"] == ["s6", "s8", "ask", "s8", "s6"]
+
+
+def test_back_while_the_screen_under_still_fades_out_brings_it_straight_back() -> None:
+    out = _run("backWhileGoing")
+    assert out["was"] == "tv-scr is-going"
+    # Back up from where its fade had got to, never cut to nothing first.
+    assert out["looks"] == ["tv-scr is-back"]
+    assert (out["top"], out["focused"], out["errors"]) == ("home", "h2", [])

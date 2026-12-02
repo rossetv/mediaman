@@ -98,9 +98,10 @@ def test_an_unpaired_tv_stops_the_film_and_keeps_nothing() -> None:
 
 def test_a_refused_tv_is_signed_out_only_where_its_code_is_gone_too() -> None:
     out = _run("unpairedWithACodeShown")
-    assert "is ready" in out["back"]
+    assert "482 916" in out["showing"]
     # the code may have been entered, and its pairing not yet be stored
     assert "482 916" in out["said"] and "Connected to tobias" in out["late"]
+    # one it backed out of was ended with it
     assert "This TV was unpaired" in out["gone"] and out["store"] == {}
 
 
@@ -613,8 +614,15 @@ def test_the_page_waits_under_the_icon_and_a_film_that_starts_under_the_ring() -
 
 
 def test_a_page_that_waits_takes_no_press_for_the_page_before() -> None:
-    out = _run("bootHasNoButtons")
+    out = _run("unpairedUnderFilm")
     assert out["said"] == "mediaman" and out["asked"] == 1
+
+
+def test_a_film_ending_over_the_code_for_another_person_ends_that_code() -> None:
+    out = _run("codeUnderFilm")
+    assert out["during"] == 0 and out["dropped"] == ["fresh"]
+    # No code is left to wait on once this TV is unpaired: it says so, and OK asks for a new one.
+    assert "This TV was unpaired" in out["said"] and out["asked"] == 2
 
 
 @pytest.mark.parametrize("events", ["metadata", "nothing"])
@@ -1197,3 +1205,30 @@ def test_steps_back_and_on_grow_as_they_are_held_and_start_at_10_s_again_after_a
     assert out["again"] == [10]
     # OK held on Back 10 steps on, as the remote's own keys do.
     assert out["held"] == [-10, -10, -10, -30]
+
+
+def test_a_next_episode_offered_late_leaves_the_ring_on_stop_and_ok_stops() -> None:
+    out = _run("lateNext")
+    assert out["before"] == out["after"] == "Stop"
+    assert out["asks"] == ["stop"]
+
+
+def test_back_from_a_code_to_pair_another_person_ends_the_code() -> None:
+    out = _run("anotherPersonBack")
+    assert out["shown"] and out["polledBefore"] >= 1
+    assert not out["code"]
+    assert out["dropped"] == ["fresh"]
+    assert out["polledAfter"] == 0
+
+
+def test_the_page_says_while_the_player_controls_show_so_a_toast_sits_above_them() -> None:
+    out = _run("controlsUp")
+    assert out == {"woken": True, "gone": False, "again": True, "ended": False}
+
+
+@pytest.mark.parametrize("then", ["", "unpair"])
+def test_back_before_the_code_comes_stays_back_and_ends_the_late_code(then: str) -> None:
+    out = _run("anotherPersonBackEarly", then)
+    assert out["idle"] and not out["code"]
+    assert out["dropped"] == ["fresh"]
+    assert out["polled"] == 0

@@ -19,6 +19,7 @@
   var CARD_PX = 264;       // a card and its margin
   var SEEN_PX = 866;       // of the results, what the stage shows below their top
   var UNDER_BAR_PX = 90;   // a row brought up stops this far down, clear of the top bar's shade
+  var FADE_MS = 250;       // as long as tv-search.css's fade of what goes
   var SLOW_MS = 300;       // an answer longer in coming than this says "Searching…"
   var TELL_MS = 300;       // typing here at rest this long, while phones are asked, shows them the words
   var HEADINGS = { library: 'In your library', elsewhere: 'Not in your library' };
@@ -82,7 +83,7 @@
     if (was && has && was.key === keyOf(heading, cards)) { was.box.classList.remove('is-stale'); return; }
     var at = TV.focus.current();
     var focused = was && within(at, was.box);
-    if (was) { s.right.removeChild(was.box); delete s.rows[id]; }
+    if (was) { leave(was.box, was.box.offsetTop || 0); delete s.rows[id]; }
     if (!has) { if (focused) toNearest(s); return; }
     var box = element('section', 'tv-sr');
     box.appendChild(element('h2', 'tv-sr-h', heading));
@@ -105,6 +106,15 @@
     s.right.insertBefore(box, after);
     s.rows[id] = { box: box, track: track, key: keyOf(heading, cards), heading: heading, cards: cards };
     if (focused) TV.focus.to(sameCard(track, at.mmRef, indexIn(was.track, at)));
+  }
+
+  /* `box` fades out where it stands, out of the flow and out of the focus's reach, as what replaces it comes in. */
+  function leave(box, top) {
+    var cards = box.querySelectorAll('[data-f]');
+    for (var i = 0; i < cards.length; i++) cards[i].removeAttribute('data-f');
+    box.style.top = top + 'px';
+    box.className += ' is-leaving';
+    setTimeout(function () { if (box.parentNode) box.parentNode.removeChild(box); }, FADE_MS);
   }
 
   function indexIn(track, card) {
@@ -157,9 +167,18 @@
     return null;
   }
 
+  /* The note says `text`, or goes: a copy of it fades out where it stood, so that the rows do not move as it goes. */
   function say(s, text) {
-    s.note.textContent = text || '';
-    if (text) s.note.removeAttribute('hidden'); else s.note.setAttribute('hidden', '');
+    var note = s.note;
+    if (!text && note.getAttribute('hidden') === null) {
+      var top = note.offsetTop || 0;
+      var copy = element('p', note.className, note.textContent);
+      s.right.insertBefore(copy, note);
+      leave(copy, top);
+    }
+    note.classList.remove('is-stale');
+    note.textContent = text || '';
+    if (text) note.removeAttribute('hidden'); else note.setAttribute('hidden', '');
   }
 
   /* ── asking ── */
@@ -200,7 +219,8 @@
     // What is shown was found for other words: dimmed till the answer, and gone where none will come.
     stale(s, 'library');
     if (q.length >= FAR_MIN) stale(s, 'elsewhere'); else row(s, 'elsewhere', '', null);
-    say(s, '');
+    // What the note said was for other words: dimmed with the rows, till this search's answer.
+    s.note.classList.add('is-stale');
     var seq = s.seq;
     find(s, q, seq, true);
     if (q.length >= FAR_MIN) s.rest = setTimeout(TV.safe(function () { find(s, q, seq, false); }), REST_MS);
@@ -226,7 +246,8 @@
       var down = !near && got.elsewhere_failed === true;
       if (down) say(s, none ? 'Can’t reach the film database right now. Try again in a moment.' : 'The film database can’t be reached, so only your library is shown.');
       else if (none && (!near || q.length < FAR_MIN)) say(s, 'Nothing found for “' + q + '”.');
-      else if (!anyStale(s)) say(s, '');
+      // The library's nothing, with the whole answer to come, leaves the note as it is: it may say as much again.
+      else if (!anyStale(s) && !(near && none && q.length >= FAR_MIN)) say(s, '');
     });
   }
 

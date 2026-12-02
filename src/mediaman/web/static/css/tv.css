@@ -31,6 +31,9 @@ html.tv-page .tva { display: none; }
 .in > div { -webkit-animation: in .5s cubic-bezier(.2, .8, .2, 1); animation: in .5s cubic-bezier(.2, .8, .2, 1); }
 #o > div { -webkit-animation: fade .4s cubic-bezier(.4, 0, 1, 1) forwards; animation: fade .4s cubic-bezier(.4, 0, 1, 1) forwards; }
 #o .mid, #o .code, #o > .up, #o .ov > div { -webkit-animation: out .25s cubic-bezier(.2, .8, .2, 1) forwards; animation: out .25s cubic-bezier(.2, .8, .2, 1) forwards; }
+/* The pairing code's words go before what comes after it is seen: its brand and its heading sit
+   elsewhere than the next page's, and two together read as a double exposure. */
+#o .code { -webkit-animation-duration: .12s; animation-duration: .12s; }
 /* The still-watching card is placed by its transform: it fades alone. */
 #o .stl .mid { -webkit-animation-name: fade; animation-name: fade; }
 @-webkit-keyframes in { from { opacity: 0; } }
@@ -137,6 +140,10 @@ html.tv-page .tva { display: none; }
 /* The Audio & subtitles panel stands over the controls and the title, which it names: they go
    while it is open. */
 .ov.tk-on .top, .ov.tk-on .bot { opacity: 0; }
+/* A toast over the player (tv-app.css) rises clear of the controls while they show, and back down
+   with them. */
+html.tv-ctl .tvx-toast { -webkit-transform: translate(-50%, -210px); transform: translate(-50%, -210px); }
+html.tv-ctl .tvx-toast.on { -webkit-transform: translate(-50%, -250px); transform: translate(-50%, -250px); }
 /* Two lines of a title at most, and one of what it is. */
 .ov .t1 { font-size: 64px; line-height: 74px; letter-spacing: -.5px; text-shadow: 0 2px 18px rgba(0, 0, 0, .35); max-height: 148px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .ov .t2 { margin-top: 8px; font-size: 34px; line-height: 44px; color: #e6e6e6; color: rgba(255, 255, 255, .9); text-shadow: 0 1px 12px rgba(0, 0, 0, .4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -388,6 +395,7 @@ body:after { content: ''; position: absolute; left: 0; top: 0; width: 100%; heig
 .av--s img { left: 4px; top: 4px; width: 56px; height: 56px; }
 .who { line-height: 68px; color: #dedee0; }
 @media (prefers-reduced-motion: reduce) {
+  html.tv-ctl .tvx-toast, html.tv-ctl .tvx-toast.on { -webkit-transform: translate(-50%, -250px); transform: translate(-50%, -250px); }
   #fr.fr-dark { -webkit-animation: none; animation: none; }
   #fr.fr-back { -webkit-transition: none; transition: none; }
   .b, .ov, .sk, body:after, .dim:after { -webkit-transition: none; transition: none; }

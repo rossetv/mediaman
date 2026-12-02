@@ -18,8 +18,10 @@
 .tvh-hero:after { content: ''; position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; pointer-events: none; will-change: transform;
   background: linear-gradient(90deg, rgba(0, 0, 0, .88) 0%, rgba(0, 0, 0, .55) 42%, rgba(0, 0, 0, 0) 72%),
     linear-gradient(0deg, #000 0%, rgba(0, 0, 0, .7) 40%, rgba(0, 0, 0, 0) 70%); }
-.tvh-art { -webkit-transition: opacity .3s cubic-bezier(.2, .8, .2, 1); transition: opacity .3s cubic-bezier(.2, .8, .2, 1); }
-.tvh-art.is-new, .tvh-art.is-old { opacity: 0; }
+/* A picture comes in over the one it replaces, which stays whole under it till it is gone: two fading at once would dim the hero
+   between them. The ground keeps a half-clear layer (a poster's wash) from showing the old one through. */
+.tvh-art { background: #000; -webkit-transition: opacity .3s cubic-bezier(.2, .8, .2, 1); transition: opacity .3s cubic-bezier(.2, .8, .2, 1); }
+.tvh-art.is-new { opacity: 0; }
 .tvh-wash { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; opacity: .6; }
 .tvh-back { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; object-fit: cover; }
 .tvh-poster { position: absolute; right: 150px; top: 150px; width: 260px; height: 390px; border-radius: 18px; object-fit: cover;
