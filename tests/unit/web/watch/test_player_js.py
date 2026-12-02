@@ -1825,6 +1825,7 @@ def test_a_film_that_ends_on_a_page_that_came_by_a_link_stays_in_the_app(tmp_pat
 LOST = {"text": "Can't reach mediaman. Check your connection.", "button": "Try again"}
 BUSY = "The server is busy right now. Try again in a moment."
 NOTICE_LOST = "Connection lost. Trying again…"
+STOPPED = {"text": "The video stopped loading.", "button": "Try again"}
 REPLACED = {"text": "Playing somewhere else.", "button": "Play here"}
 
 
@@ -2332,7 +2333,8 @@ def test_a_server_that_answers_and_still_plays_nothing_is_left_to_a_press_after_
 
 def test_a_server_that_played_again_is_tried_three_rounds_after_the_next_drop(markup):
     out = run(markup, "back_but_failing", plays="plays between")
-    assert (out["before"], out["played"], out["dropped"]) == (1, None, LOST)
+    # The server answers through the second drop: only the video stopped loading.
+    assert (out["before"], out["played"], out["dropped"]) == (1, None, STOPPED)
     assert (out["rounds"], out["later"]) == (3, [0, 0, 0])
 
 
@@ -4445,3 +4447,59 @@ def test_a_title_radarr_and_sonarr_do_not_have_shows_that_in_place_of_the_swap(m
 
 def test_back_on_the_swap_card_leaves_the_player(markup):
     assert run(markup, "another_copy_back", saved=_SAVED)["href"] == "/watch/show/77"
+
+
+def test_original_picked_turns_off_burned_signs_and_songs_and_says_how_to_have_them(markup):
+    out = run(markup, "original_forced_off", saved={"mediaman.watch.quality": None})
+    assert out["before"] == ["Original turns off the Signs & songs subtitles."]
+    assert out["puts"] == [{"subtitle": "off"}]
+    assert out["starts"] == ["original", "original"]
+    assert out["notes"] == [
+        "Signs & songs subtitles are off with Original; turn them on for 1080p."
+    ]
+    # The default quality is not changed by it.
+    assert out["saved"] == "original"
+
+
+@pytest.mark.parametrize(
+    ("presses", "plays", "label"), [("once", 0, "Play"), ("twice", 1, "Pause")]
+)
+def test_a_press_while_the_first_start_spins_is_how_the_video_starts(markup, presses, plays, label):
+    out = run(markup, "first_pause", plays=presses)
+    assert (out["plays"], out["label"]) == (plays, label)
+
+
+def test_chapter_pictures_asked_while_the_stream_restarts_come_from_the_new_stream(markup):
+    urls = run(markup, "chapter_pictures_restart")
+    assert urls and all("/stream/a" in u and "/stream/a1/" not in u for u in urls)
+
+
+def test_an_episode_played_in_place_reuses_the_drawn_subtitles_track(markup, season):
+    tracks = run(markup, "drawn_next_in_place", pages=season)
+    assert tracks == [["English", "showing"]]
+
+
+def test_the_last_episode_s_original_refusal_is_not_kept_for_the_next(markup, season):
+    out = run(markup, "refusal_next_in_place", pages=season)
+    assert not any("subtitles" in note for note in out["notes"])
+    # The sort this browser failed to play stays kept as failing.
+    assert out["failed"] == "hevc-ts@0"
+
+
+def test_a_failed_change_of_tracks_starts_nothing_once_a_quality_was_picked_meanwhile(markup):
+    out = run(markup, "track_failure_then_quality")
+    assert out["after"] == out["before"]
+
+
+def test_what_follows_is_asked_for_once_while_its_request_is_under_way(pending_next):
+    assert run(pending_next, "next_pending_once") == 1
+
+
+def test_segments_that_keep_failing_say_the_video_stopped_loading_and_keep_trying(markup):
+    out = run(markup, "segments_stopped")
+    assert 13000 <= out["cardAt"] <= 17000
+    assert out["message"] == STOPPED
+    assert out["notice"] is None
+    assert out["later"]["message"] == out["message"]
+    assert out["later"]["loads"] > out["loads"]
+    assert out["back"] is None
