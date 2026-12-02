@@ -4779,7 +4779,7 @@
   }
 
   function openCard(card) {
-    var season = /(?:[?&]season=|\/season-)([0-9]{1,4})(?:[&?#]|$)/.exec(card.getAttribute('href') || '');
+    var season = /(?:[?&]season=|^\/show\/[^/?#]+\/season-)([0-9]{1,4})(?:[&?#]|$)/.exec(card.getAttribute('href') || '');
     open(card.getAttribute('data-title-ref'), { origin: card, title: cardTitle(card), kind: card.getAttribute('data-kind'), pick: card.getAttribute('data-pick-ref'),
       why: card.getAttribute('data-ai-why'), season: season ? Number(season[1]) : undefined, atEpisodes: card.getAttribute('data-title-at') === 'episodes', push: true });
   }
