@@ -132,8 +132,6 @@
 .ask__skel .skel--line { width: 78%; height: 10px; margin-top: 11px; }
 .ask__skel .skel--line + .skel--line { width: 52%; margin-top: 7px; }
 .is-waiting .ask__skel { opacity: .55; }
-/* Of outlines alone, one row stands, however many the width holds. */
-.ask__grid:not(:has(> :not(.ask__skel))) { grid-template-rows: auto; grid-auto-rows: 0; row-gap: 0; overflow: hidden; }
 .is-thinking .ask__skel .skel--poster::after { content: ""; display: block; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 20%, color-mix(in srgb, var(--ai-a) 16%, transparent) 40%, color-mix(in srgb, var(--ai-b) 14%, transparent) 55%, transparent 75%); background-size: 250% 100%; transform: none; animation: watch-ask-shimmer 1.5s linear infinite; }
 .is-thinking .ask__skel:nth-child(2) .skel--poster::after { animation-delay: .09s; }
 .is-thinking .ask__skel:nth-child(3) .skel--poster::after { animation-delay: .18s; }

@@ -236,6 +236,36 @@ const scenarios = {
     out.polledAfter = p.timers.filter((t) => t.on).length;
     return out;
   },
+  // The wait is polled every half second, and the slow note waits for a really slow answer.
+  async slow() {
+    const p = load();
+    await p.start();
+    const out = { polls: p.timers.filter((t) => t.on && t.ms === 500).length };
+    const running = { status: 'running', run_id: 7, stage: 'choosing', owned: [], others: [], lead: 'owned' };
+    const line = () => (p.doc.querySelector('.ask .ask__line') || {}).textContent || '';
+    await p.until(20000, running);
+    out.at20 = line();
+    await p.until(31000, running);
+    out.at31 = line();
+    return out;
+  },
+  // A title changing on the page redraws only the answer that holds it.
+  async titleChanged() {
+    const p = load();
+    await p.start();
+    await p.poll({ status: 'done', owned: [], others: [card(2, false)], chips: [], instead: [], lead: 'others' });
+    let flips = 0;
+    const glide = p.ctx.MMWatch.search.glide;
+    p.ctx.MMWatch.search.glide = function () { flips++; return glide.apply(this, arguments); };
+    const tell = async (ref, state) => {
+      p.doc.dispatchEvent({ type: 'mm:title-changed', detail: { ref, download_state: state, download_pct: 10 } });
+      await settle();
+      return flips;
+    };
+    const out = { other: await tell('tmdb-movie-99', 'downloading') };
+    out.held = await tell('tmdb-movie-2', 'downloading');
+    return out;
+  },
   // A run that fails, or is stopped elsewhere, ends at once; Try again asks anew.
   async failed() {
     const out = {};
