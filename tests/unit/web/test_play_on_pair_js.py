@@ -83,3 +83,13 @@ def test_a_chromecast_started_with_no_player_takes_text_subtitles_as_tracks_and_
         "vtt": "/api/cast/t/subtitles/35.vtt",
     }
     assert out["airplay"]["asked"] == [None]
+
+
+def test_a_tv_refusing_the_tracks_chosen_says_audio_or_subtitles() -> None:
+    assert "audio or subtitles" in _run("tracksRefused")["text"]
+
+
+def test_this_device_chosen_while_a_tv_starts_stops_the_tv_and_plays_here() -> None:
+    out = _run("hereWhileStarting")
+    assert out["stopped"] == [{"kind": "stop", "play_id": "x1"}]
+    assert out["went"] == "/watch/play/9001?resume=1"
