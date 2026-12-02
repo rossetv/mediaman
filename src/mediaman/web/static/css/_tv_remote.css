@@ -703,6 +703,9 @@ html.has-tv-rem .ui-toast-host {
 html.has-tv-remote .tv-mini { opacity: 0; }
 /* A phone, or a short touch screen: no more than two layers of glass. */
 @media (max-width: 699.98px), (max-height: 500px) and (pointer: coarse) {
+  /* The card is solid on its side as it is upright: with no picture on it, the page's words would
+     read through its glass wherever the blur is not drawn. */
+  .tv-rem__glass { background: rgb(var(--g-tint)); -webkit-backdrop-filter: none; backdrop-filter: none; }
   /* What opens over the remote is solid, and opaque: the remote's controls would show through. */
   .tv-rem :is(.player-av, .player-card, .player-menu, .tv-po) {
     background: rgb(var(--g-tint));
