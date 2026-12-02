@@ -660,6 +660,7 @@
       if (short()) bar.classList.add('is-snug');
       if (short()) bar.classList.add('is-tight');
       short(); // the room that left
+      bar.classList.add('is-fit');
     }
 
     function short() {

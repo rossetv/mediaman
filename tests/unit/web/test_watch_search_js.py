@@ -2124,3 +2124,8 @@ def test_a_found_poster_s_title_breaks_only_between_its_words() -> None:
         [[word, "Orchard"], [word, "Supercalifragilistic"]],
         [[word, "Supercalifragilistic"], [word, "Road"]],
     ]
+
+
+def test_the_field_is_shown_once_its_room_is_measured() -> None:
+    # Hidden till then (_watch_search.css), so it is never seen to move into its room.
+    assert _run("barFit") is True

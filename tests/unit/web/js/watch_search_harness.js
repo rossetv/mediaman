@@ -2668,6 +2668,11 @@ scenarios.meterRoomWatched = async () => {
   const p = await ready(ADMIN, '', null, undefined, { width: 390, observed });
   return ['meter', 'chip-slot'].map((id) => observed.nodes.includes(p.$(id)));
 };
+// The field is drawn only once its room is measured, and from the first measuring on.
+scenarios.barFit = async () => {
+  const p = load(ADMIN, '', null, undefined, { width: 1280, observed: [] });
+  return p.doc.querySelector('.wbar').classList.contains('is-fit');
+};
 scenarios.barBetween = async () => ({ wide: await between(1280), tablet: await between(768) });
 // On a phone a figure cut short would say another one.
 scenarios.barCutFigure = async () => {
