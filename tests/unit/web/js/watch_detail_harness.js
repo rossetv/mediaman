@@ -1523,7 +1523,9 @@ const scenarios = {
     p.tick();
     await settle();
     const bar = p.q('.dl-progress progress');
-    const downloading = { primary: primary(p), bar: bar && bar.value, line: p.text('.dl-progress__line'), note: p.text('.ttl__note'), to: (p.q('.ttl__note a') || { getAttribute() {} }).getAttribute('href'), opener: (p.q('.ttl__note a') || { hasAttribute() {} }).hasAttribute('data-dl-open') };
+    const downloading = { primary: primary(p), bar: bar && bar.value, line: p.text('.dl-progress__line'), note: p.text('.ttl__note'), to: (p.q('.ttl__note a') || { getAttribute() {} }).getAttribute('href'), opener: (p.q('.ttl__note a') || { hasAttribute() {} }).hasAttribute('data-dl-open'),
+      fillInPill: !!bar && bar.parentNode === p.q('[data-ttl-act="primary"]'),
+      figuresInRow: !!bar && p.q('.dl-progress__line').parentNode.parentNode === p.q('[data-ttl-part="actions"]') };
     status = { state: 'ready' };
     p.tick();
     await settle();
