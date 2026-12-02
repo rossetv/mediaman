@@ -290,3 +290,34 @@ def test_a_page_put_back_scrolled_takes_the_bar_s_glass_with_no_fade() -> None:
     # Until the person moves the page (nav.js), neither the bar's glass nor the brand's shadow fades.
     assert "transition: none" in _of(".nav-glass.is-still::before", _inside(css, PHONE))
     assert "transition: none" in _of(".nav-glass.is-still .brand::before", _outside(css))
+
+
+def _calc(expr: str, vars_: dict[str, float]) -> float:
+    """A CSS length made of var(), calc(), min(), max() and clamp(), worked out in px."""
+    for _ in range(10):
+        expr = re.sub(r"var\((--[\w-]+)\)", lambda m: f"({vars_[m.group(1)]})", expr)
+    expr = re.sub(r"(\d)px", r"\1", expr).replace("calc(", "(")
+    return float(
+        eval(expr, {"min": min, "max": max, "clamp": lambda lo, v, hi: max(lo, min(v, hi))})
+    )
+
+
+@pytest.mark.parametrize("island", [500, 700, 900, 1100])
+@pytest.mark.parametrize("width", [1100, 1280, 1440, 1920])
+def test_the_open_search_field_stops_short_of_the_end_island_by_the_bars_gap(
+    width: int, island: int
+) -> None:
+    desktop = "(min-width: 1100px)"
+    bar = style(".nav-glass.wbar", "_nav.css", desktop)
+    v: dict[str, float] = {"--l": 150.0, "--r": float(island), "--w": float(width)}
+    v["--wshut"] = _calc(style(".wbar", "_watch_search.css")["--wshut"], v)
+    v["--wmid"] = _calc(bar["--wmid"], v)
+    opened = _calc(bar["--wopen"], v)
+    right = v["--wmid"] + opened / 2
+    # The island starts 2px past --r, and the bar's gap is 8px: the field is never nearer, and
+    # sits exactly there where it is capped.
+    assert right <= island + 2 - 8 + 1e-6
+    if opened < 640 and opened > v["--wshut"]:
+        assert right == pytest.approx(island + 2 - 8)
+    assert opened >= v["--wshut"]
+    assert style(".nav-glass.wbar .watch-search", "_nav.css", desktop)["left"] == "var(--wmid)"
