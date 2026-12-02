@@ -101,6 +101,9 @@
   .tv-sr { -webkit-animation: tvx-fade .15s backwards; animation: tvx-fade .15s backwards; }
   .tv-s-results > .is-leaving { -webkit-animation-duration: .15s; animation-duration: .15s; }
   .tv-s-note { -webkit-animation-duration: .15s; animation-duration: .15s; }
+  /* Not dimmed as each key is pressed: with no fade, that is a blink. */
+  .tv-s-results > .is-stale { opacity: 1; }
+  .tv-s-results > .is-past { opacity: 0; }
   .tva .tv-k.is-f, .tva .tv-sc.is-f .tv-sc-pic, .tva .tv-ask.is-f, .tva .tv-s-field input.is-f, .tv-k:active { -webkit-transform: none; transform: none; }
   .tv-ask.is-busy .tv-ask-lead { -webkit-animation: none; animation: none; }
 }
