@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, TypedDict, cast
 
-from mediaman.core.format import format_bytes
+from mediaman.core.format import format_bytes, timeleft_seconds
 from mediaman.services.arr._types import ArrQueueItem, SonarrSeries
 from mediaman.services.arr.fetcher._base import clamp_progress
 from mediaman.services.arr.state import series_ready
@@ -23,7 +23,7 @@ from mediaman.services.downloads.download_format import (
 from mediaman.services.downloads.download_format._types import DownloadItem
 from mediaman.services.downloads.download_queue import build_episode_dicts
 
-from ._shared import _eta, _safe_int, _timeleft_seconds
+from ._shared import _eta, _safe_int
 
 if TYPE_CHECKING:
     from mediaman.services.arr.base import ArrClient
@@ -115,7 +115,7 @@ def _sonarr_aggregate(series_title: str, ep_entries: list[_SonarrEpEntry]) -> Do
     # The longest time left of its episodes, by time and not by its text.
     timeleft = max(
         (e["timeleft"] for e in ep_entries if e["timeleft"]),
-        key=lambda t: _timeleft_seconds(t) or 0,
+        key=lambda t: timeleft_seconds(t) or 0,
         default="",
     )
     eta, minutes = _eta(state, timeleft)
