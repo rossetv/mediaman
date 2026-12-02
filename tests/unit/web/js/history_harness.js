@@ -634,6 +634,12 @@ const scenarios = {
     await settle();
     return h.q('.hx-sum').firstChild.textContent;
   },
+  countOne: async () => {
+    const h = open({ search: '?action=kept', filters: { action: 'kept' }, total: 1 });
+    h.asked[0].resolve(page([1], null, 265));
+    await settle();
+    return h.q('.hx-sum').firstChild.textContent;
+  },
   wrongDates: () => {
     const h = open({});
     h.press('[data-menu="date"]');
