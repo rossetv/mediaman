@@ -89,6 +89,12 @@ const scenarios = {
     p.fire('pointermove', p.$('a'), { pointerType: 'mouse', clientX: 1 });
     return { there, back: p.frames() };
   },
+  // A mouse comes onto the wide middle item near its left end.
+  wide() {
+    const p = page();
+    p.fire('pointermove', p.$('b'), { pointerType: 'mouse', clientX: 110 });
+    return { rest: p.frames().pop() };
+  },
   // The keyboard's focus on the first item, then on the last.
   keys() {
     const p = page();

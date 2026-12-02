@@ -12,7 +12,7 @@
  *
  *   MM.swell.aim(spots, p)    where the swell stands for a pointer at p (the maths, for tests)
  *
- * A mouse's swell follows the pointer across the island and between its items, on a soft
+ * A mouse's swell wraps the whole item the pointer is on and flows between items on a soft
  * spring, leaning and stretching along its speed; it rises out of the island's edge as the
  * pointer comes and sinks back into it as it goes. The keyboard's sits on the focused item
  * without leaning, and a finger's press lights its item with a short pulse. Never with reduced
@@ -50,34 +50,25 @@
   var all = [];
   var made = 0;
 
-  // Where the swell stands round an item from left to left + width: a centre it may take from a
-  // to b, as wide as w, in a swell `grown` tall. A wide item has the swell follow the pointer
-  // along it; a narrow one holds it at its middle.
+  // Where the swell stands round an item from left to left + width, in a swell `grown` tall: on
+  // its middle, as wide as all of it and its rise each side, so it wraps the item, however wide.
   function spot(left, width, grown) {
-    var w = Math.max(grown, Math.min(width + 2 * RISE, grown * 2.2));
-    var a = left + w / 2;
-    var b = left + width - w / 2;
-    if (a > b) a = b = left + width / 2;
-    return { a: a, b: b, w: w };
+    return { l: left, r: left + width, x: left + width / 2, w: Math.max(grown, width + 2 * RISE) };
   }
 
-  // The centre and width for a pointer at p over spots in order: continuous across the whole
-  // island, the pointer's own along an item, eased between two with a little pull to each.
+  // The centre and width for a pointer at p over spots in order: round the item the pointer is
+  // on, and in a gap between two eased from one to the next with a little pull to each.
   function aim(spots, p) {
-    var first = spots[0];
-    if (p <= first.a) return { x: first.a, w: first.w };
     for (var i = 0; i < spots.length; i++) {
       var s = spots[i];
-      if (p <= s.b) return { x: Math.max(p, s.a), w: s.w };
       var n = spots[i + 1];
-      if (!n) return { x: s.b, w: s.w };
-      if (p < n.a) {
-        var t = (p - s.b) / (n.a - s.b);
+      if (p <= s.r || !n) return { x: s.x, w: s.w };
+      if (p < n.l) {
+        var t = (p - s.r) / (n.l - s.r);
         var e = t - PULL * Math.sin(2 * Math.PI * t) / (2 * Math.PI);
-        return { x: s.b + e * (n.a - s.b), w: s.w + e * (n.w - s.w) };
+        return { x: s.x + e * (n.x - s.x), w: s.w + e * (n.w - s.w) };
       }
     }
-    return { x: first.a, w: first.w };
   }
 
   // A pill from left x, top y, w by h, as a path.
@@ -247,7 +238,7 @@
       if (aimed && aimed.item) {
         var r = aimed.item.getBoundingClientRect();
         var s = spot(r.left - ox, r.width, grown);
-        if (aimed.item.isConnected && r.width) target = { x: (s.a + s.b) / 2, w: s.w };
+        if (aimed.item.isConnected && r.width) target = { x: s.x, w: s.w };
       } else if (aimed) {
         list().forEach(function (item) {
           var r = item.getBoundingClientRect();
