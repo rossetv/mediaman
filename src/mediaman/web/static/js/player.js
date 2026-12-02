@@ -1703,6 +1703,7 @@
           pickQueued();
           if (away) {
             if (data.markers) takeMarks(data);
+            nextThumb();
             loadAway(data);
             return;
           }
@@ -5064,6 +5065,7 @@
     streamPlayed = video.readyState >= 3;
     /* A TV's stream has none. */
     takePreviews(null);
+    nextThumb();
     dropFrames();
     elsewhere.onGone(function (why) { if (away && away.play === elsewhere) letGo(why); });
     buildQualityMenu();

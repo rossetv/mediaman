@@ -9128,6 +9128,22 @@ Object.assign(scenarios, {
     return { starts: bodies.slice(starts), errors: p.toasts.filter((t) => t.kind === 'error').map((t) => t.text) };
   },
 
+  /* The chapter menu opened while the video goes to a cast: its pictures come from the cast's stream. */
+  async away_chapter_pictures(p) {
+    const pics = p.held.pics = [];
+    p.replies[0] = answer('1080p-8000', { chapters: CHAPTERS.map((c) => Object.assign({}, c, { has_thumb: true })), markers: [] });
+    await streamPlays(p, 30);
+    const way = castWay(true);
+    p.win.MM.playOn.register(way);
+    await openSheet(p);
+    click(rowOf('cast'));
+    press(p.q('[data-chapter-btn]'));
+    await settle();
+    mediaPlays(way.media, way.stream.position_s);
+    await settle();
+    return { stream: way.stream.stream_id, pics: pics.map((r) => r.url) };
+  },
+
   /* Pause pressed while the first start still spins, then (`twice`) Play again. */
   async first_pause(p) {
     click(p.q('[data-play]'));
