@@ -651,7 +651,11 @@
     pop.addEventListener('click', function (e) {
       // The sheet's dim is the box round its panel.
       if (e.target === pop || (e.target.closest && e.target.closest('.dl-pop__close'))) closePop(true);
-      else if (e.target.closest && e.target.closest('a')) closePop(false);
+      else {
+        // A link out to another tab leaves the panel as it is.
+        var followed = e.target.closest && e.target.closest('a');
+        if (followed && followed.getAttribute('target') !== '_blank') closePop(false);
+      }
     });
     // Every way to Downloads, <a href="/?dl=1" data-dl-open>, opens the panel over the page.
     document.addEventListener('click', function (e) {
@@ -659,6 +663,15 @@
       if (!link || pop.contains(link) || !plainClick(e)) return;
       e.preventDefault();
       if (popOpen()) closePop(false);
+      // Opened under the Profile pane it would show nothing: the pane goes first, then the panel.
+      if (pane && window.MM.you && pane.classList.contains('is-open')) {
+        document.addEventListener('mm:you-hidden', function later() {
+          document.removeEventListener('mm:you-hidden', later);
+          openPop(link);
+        });
+        window.MM.you.close();
+        return;
+      }
       openPop(link);
     });
     document.addEventListener('pointerdown', function (e) {
@@ -676,12 +689,13 @@
     phone.addEventListener('change', function () { closePop(false); });
     // Back brings the page as it was left; the first showing may be one that opened it.
     window.addEventListener('pageshow', function (e) { if (e.persisted) closePop(false); });
-    // The old address of Downloads opens the panel, and leaves the address as the page's own.
-    var asked = /[?&]dl=1(&|$)/.test(window.location.search || '');
+    // The old address of Downloads, /?dl=1, and its own, /downloads, open the panel, and leave the address as the page's own.
+    var onPath = window.location.pathname === '/downloads';
+    var asked = onPath || /[?&]dl=1(&|$)/.test(window.location.search || '');
     if (asked) {
       if (window.history && window.history.replaceState) {
         var rest = (window.location.search || '').slice(1).split('&').filter(function (p) { return p && p !== 'dl=1'; }).join('&');
-        window.history.replaceState(window.history.state, '', window.location.pathname + (rest ? '?' + rest : '') + (window.location.hash || ''));
+        window.history.replaceState(window.history.state, '', (onPath ? '/' : window.location.pathname) + (rest ? '?' + rest : '') + (window.location.hash || ''));
       }
       openPop(null);
     }

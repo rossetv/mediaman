@@ -535,6 +535,7 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
    light runs under them. */
 .dl-pop__row { position: relative; }
 .dl-pop__row:has(> .dl-pop__acts) > .dl-pop__item { padding-right: 56px; }
+.dl-pop__row:has(> .dl-pop__acts > .dl-pop__act + .dl-pop__act) > .dl-pop__item { padding-right: 96px; }
 .dl-pop__acts { position: absolute; top: 50%; right: 12px; display: flex; gap: 6px; transform: translateY(-50%); }
 .dl-pop__act {
   position: relative;
@@ -770,6 +771,7 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   .dl-pop__hint,
   .dl-pop__who { font-size: 13px; }
   .dl-pop__row:has(> .dl-pop__acts) > .dl-pop__item { padding-right: 64px; }
+  .dl-pop__row:has(> .dl-pop__acts > .dl-pop__act + .dl-pop__act) > .dl-pop__item { padding-right: 114px; }
   .dl-pop__act { min-width: 44px; height: 44px; font-size: 14px; }
   .dl-pop__act > .ico { font-size: 15px; }
   /* Ready, on a phone: the tick alone, its words in its label and the toast. A phone has no room

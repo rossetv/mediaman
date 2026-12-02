@@ -117,6 +117,20 @@ const scenarios = {
     await settle();
     return { groups: p.groups(), asked: p.asked };
   },
+  // An admin's row links to its page in Radarr or Sonarr in a new tab; nobody else's does, and only a web address is followed.
+  async arrLink() {
+    const at = (id, link, source) => item(id, 'searching', { arr_link: link, arr_source: source, mine: true, asked_by: [] });
+    const answer = { hero: null, queue: [at('1', 'http://radarr.lan:7878/movie/dune-2021', 'Radarr'), at('2', 'https://sonarr.example/series/bluey', 'Sonarr'), at('3', 'javascript:alert(1)', 'Radarr'), at('4', '', '')], upcoming: [], outage: '' };
+    const links = (p) => p.list.querySelectorAll('.dl-pop__act.is-arr').map((a) => ({ href: a.getAttribute('href'), target: a.getAttribute('target'), rel: a.getAttribute('rel'), label: a.getAttribute('aria-label'), title: a.getAttribute('title') }));
+    const out = {};
+    for (const admin of [true, false]) {
+      const p = page({ answers: { '/api/downloads': answer, '/api/downloads/coming-up': { items: [] } }, abandon: true });
+      p.open(admin);
+      await settle();
+      out[admin ? 'admin' : 'viewer'] = links(p);
+    }
+    return out;
+  },
   async viewer() {
     const mine = { ...PAGE, rate: undefined, hero: { ...PAGE.hero, asked_by: undefined }, queue: PAGE.queue.map((i) => ({ ...i, asked_by: undefined, attention: '', attention_hint: '', stopped: '', mine: i.id === '4' ? true : i.mine })) };
     const p = page({ answers: { '/api/downloads': mine, '/api/downloads/coming-up': { items: [COMING.items[1]] } }, abandon: true });

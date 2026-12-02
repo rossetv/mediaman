@@ -393,6 +393,27 @@ def test_the_old_address_of_downloads_opens_the_panel_and_leaves_the_address_cle
     assert out["other"] is False
 
 
+def test_the_pane_s_downloads_row_shuts_the_pane_and_opens_the_panel_once_it_is_gone() -> None:
+    out = _run("dlFromPane")
+    assert out["closed"] == 1
+    assert out["openAtOnce"] is False
+    assert out["openAfter"] is True
+    assert out["panels"] == 1
+
+
+def test_a_link_out_to_a_new_tab_leaves_the_downloads_panel_open() -> None:
+    out = _run("dlLinks")
+    assert out["afterOut"] is True
+    assert out["afterHere"] is False
+
+
+def test_the_address_downloads_opens_the_panel_and_leaves_the_address_as_the_page_s_own() -> None:
+    out = _run("dlPath")
+    assert out["open"] is True
+    assert out["address"] == ["/?view=list"]
+    assert out["other"] is False
+
+
 def test_one_of_theirs_that_becomes_ready_is_told_by_the_chip_and_a_toast_offering_play() -> None:
     out = _run("readyMoment")
     # nothing is told of what was ready already, or of somebody else's
