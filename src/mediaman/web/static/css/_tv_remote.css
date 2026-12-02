@@ -225,8 +225,9 @@ html.has-tv-remote { overflow: hidden; }
 /* The controls, and in their place at their height what the play waits for. */
 .tv-rem__ctl { display: grid; }
 .tv-rem__live, .tv-rem__panel { grid-area: 1 / 1; min-width: 0; }
-.tv-rem__live { transition: opacity var(--dur-slow) var(--ease-out), transform var(--dur-slow) var(--ease-out); }
-.tv-rem__ctl.has-panel .tv-rem__live { opacity: 0; transform: scale(.97); pointer-events: none; }
+/* The controls come back once a card has sunk away (--dur-fast), never over it; they go at once. */
+.tv-rem__live { transition: opacity var(--dur-slow) var(--ease-out) var(--dur-fast), transform var(--dur-slow) var(--ease-out) var(--dur-fast); }
+.tv-rem__ctl.has-panel .tv-rem__live { opacity: 0; transform: scale(.97); pointer-events: none; transition-delay: 0s; }
 
 /* The place where Skip intro comes, kept so that nothing moves. */
 .tv-rem__skip-slot { display: flex; align-items: center; justify-content: center; height: 50px; padding-bottom: 8px; }

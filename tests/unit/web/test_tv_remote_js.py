@@ -87,7 +87,7 @@ def test_anothers_film_is_named_as_theirs_and_their_pause_as_by_them() -> None:
     out = _run("anothers")
     assert out["says"] == "maren’s · on Living room"
     # It can still be watched here: their place is kept as it stops.
-    assert out["bring"] is False and "maren’s Continue watching" in out["hint"]
+    assert out["bring"] is False and "Continue watching" not in out["hint"]
     assert out["sub"].endswith(" · maren’s")
     assert out["paused"] == "Paused by maren"
 
@@ -435,7 +435,7 @@ def test_an_answer_cut_off_in_its_body_takes_nothing_away() -> None:
 
 def test_at_the_end_what_follows_is_offered_and_never_the_last_second_again() -> None:
     out = _run("atTheEnd")
-    on = [{"rating_key": "9002", "position_s": 0}]
+    on = [{"rating_key": "9002", "position_s": 0, "autoplay": True, "quality": "auto"}]
     for case, label in (
         ("still", "Continue watching"),
         ("lost", "Play next episode"),
@@ -449,7 +449,9 @@ def test_at_the_end_what_follows_is_offered_and_never_the_last_second_again() ->
 
 
 def test_a_play_lost_midway_goes_on_from_its_place() -> None:
-    assert _run("midway") == [{"rating_key": "9001", "position_s": 1268}]
+    assert _run("midway") == [
+        {"rating_key": "9001", "position_s": 1268, "autoplay": True, "quality": "auto"}
+    ]
 
 
 def test_a_lost_tv_leaves_the_way_to_another_that_plays() -> None:
@@ -563,11 +565,59 @@ def test_a_restart_of_mediaman_is_said_with_the_place_and_a_way_to_go_on_from_it
     said = "Your place in Glass Orchard is kept."
     assert out["card"] == ["mediaman restarted", said]
     assert out["sent"][0]["rating_key"] == "9001"
-    assert 1268 < out["sent"][0]["position_s"] < 1272
+    # Where it was, run on for as long as the TV was last heard of.
+    assert 1276 < out["sent"][0]["position_s"] < 1280
     assert out["bar"] is False
     assert out["toasts"] == ["mediaman restarted. " + said]
     assert out["same"] == []
     assert out["both"].startswith("Stopped on")
+
+
+@pytest.fixture(scope="module")
+def restart_resumes():
+    return _run("restartResumes")
+
+
+@pytest.mark.parametrize("where", ["open1000", "bar1000"])
+def test_a_tv_that_picks_itself_up_after_a_restart_is_shown_carrying_on_and_never_said_stopped(
+    restart_resumes, where
+) -> None:
+    out = restart_resumes[where]
+    assert out["held"]["card"] is None and out["waited"]["card"] is None
+    assert out["toasts"] == []
+    assert out["card"] is None
+    assert out["bar"] == {"shown": True, "says": "Playing on Living room"}
+    assert out["sent"] == []
+
+
+@pytest.mark.parametrize("where", ["open60000", "bar60000"])
+def test_a_restart_the_tv_is_slow_to_pick_up_is_said_and_then_followed_as_it_plays_again(
+    restart_resumes, where
+) -> None:
+    out = restart_resumes[where]
+    assert out["held"]["card"] is None
+    if where == "open60000":
+        assert out["waited"]["card"] == "mediaman restarted"
+        assert out["playShown"] is True
+        assert out["at"] == "23:20"
+    else:
+        assert out["waited"]["toasts"] == [
+            "mediaman restarted. Your place in Glass Orchard is kept."
+        ]
+    # It plays from where the TV went on: nothing is started over it from an older place.
+    assert out["card"] is None
+    assert out["bar"] == {"shown": True, "says": "Playing on Living room"}
+    assert out["sent"] == []
+
+
+def test_continue_watching_after_a_restart_keeps_autoplay_and_subtitles_as_they_were() -> None:
+    out = _run("restartedAgain")
+    assert out["autoplay"] is False
+    assert out["subtitle"] == "off"
+
+
+def test_a_pressed_round_button_comes_back_once_its_ring_has_spread() -> None:
+    assert _run("pressReturns") == {"down": True, "after": False}
 
 
 def test_a_remote_opened_at_the_end_begins_on_play_again() -> None:
@@ -959,6 +1009,13 @@ def test_a_stream_the_tv_gave_up_on_as_it_stopped_coming_is_said_so_not_called_t
     assert "Try again" in out["cut_off"]["labels"] and "Try again" in out["not_coming"]["labels"]
     assert out["tv"]["title"] == "This can’t play on Living room"
     assert out["tv"]["line"].startswith("The TV couldn’t open the picture.")
+
+
+def test_tracks_the_tv_cannot_play_are_said_as_audio_or_subtitles() -> None:
+    assert _run("failed")["track_unavailable"]["line"].startswith(
+        "Plex can’t play the audio or subtitles chosen."
+    )
+    assert "audio or subtitles" in _run("refusedAMoment", "track_unavailable")["hint"]
 
 
 def test_the_bar_and_status_line_say_a_stream_that_stopped_coming_as_its_card_does() -> None:

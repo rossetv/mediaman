@@ -52,6 +52,8 @@
   var HOLD_MS = 15000; // that what the person set is shown without a word of the TV
   var ANSWER_MS = 10000;
   var CALL_OFF_MS = 10000; // that a TV which was starting is waited for
+  var RESTART_HOLD_MS = 12000; // that a TV is shown carrying on through a restart of mediaman, before it is said
+  var RESUME_MS = 1800000; // that the server starts a play lost in a restart again (RESUME_WINDOW_SECONDS)
   var STEP_MS = 1000;
   var EXIT_MS = 250;
   var LEAVE_MS = 150; // --dur-fast
@@ -102,7 +104,7 @@
     unreachable: 'mediaman couldn’t reach Plex.',
     not_found: 'It is no longer in the library.',
     too_many_streams: 'You’re watching on three screens, the most at once.',
-    track_unavailable: 'Those subtitles can’t be played.',
+    track_unavailable: 'Plex can’t play the audio or subtitles chosen.',
     rate_limited: 'Too many tries. Wait a minute.',
     not_set_up: 'Plex isn’t set up.',
     unplayable: 'Plex can’t play this file.',
@@ -120,7 +122,7 @@
     too_many_streams: 'You’re watching on three screens, the most at once. Stop one, then try again.',
     rate_limited: 'Too many tries. Wait a minute.',
     unreachable: 'mediaman couldn’t reach Plex. Try again in a moment.',
-    track_unavailable: 'Those subtitles can’t be played.',
+    track_unavailable: 'Plex can’t play the audio or subtitles chosen.',
     not_found: 'It is no longer in the library.',
     not_set_up: 'Plex isn’t set up.',
     unplayable: 'This file can’t play here. Plex can’t play this file.',
@@ -168,6 +170,7 @@
   var wants = {}; // what the person set that the TV has not carried out: kind -> {value, id, until}
   var gone = null; // how the play ended that was shown: {reason, last, tv}
   var seen = null; // the play last shown, {play_id, rating_key, ...}
+  var restartedAt = 0; // when mediaman was heard to have restarted under the play shown
   var starting = {}; // by TV: whether a press that starts a stream is not answered yet
   var leaving = null; // a stop of this page under way: what it is for
   var fails = 0;
@@ -290,6 +293,11 @@
     var was = position();
     tv = heard;
     var p = tv.play;
+    // The TV plays on through a restart of mediaman and soon picks itself up: shown so meanwhile.
+    if (before && !p && !tv.last && (tv.boot !== boot || restartedAt)) {
+      if (!restartedAt) restartedAt = now();
+      if (now() - restartedAt < RESTART_HOLD_MS) { tv.play = before; return; }
+    }
     if (!before || !p || before.play_id !== p.play_id) {
       wants = {};
       line = [];
@@ -300,11 +308,12 @@
     if (p) {
       if (p.replaced && before && before.play_id !== p.play_id) say(tookOver(p) + ' on ' + name() + '. ' + keptIn(p.replaced));
       gone = null;
+      restartedAt = 0;
       seen = p;
       place = { s: p.position_s || 0, at: now() };
       // What is waited for elsewhere is not counted on from the answer's own clock.
       if (p.upnext_in_s != null) p.upnextAt = now() + p.upnext_in_s * 1000;
-    } else if (before && !tv.last && tv.boot !== boot) {
+    } else if (before && !tv.last && restartedAt) {
       over('restarted', Object.assign({}, seen, { position_s: was }));
     } else if (before) {
       over(tv.last ? tv.last.reason : '', tv.last);
@@ -679,10 +688,12 @@
     timer = null;
     if (asking || ended) return;
     if (!(isOpen || hasBar)) return;
-    var idle = !play() && !(gone && elsewhere().length) || isCast() && !elsewhere().length;
+    // A TV whose play mediaman lost in a restart is watched for picking it up again.
+    var resuming = restartedAt && now() - restartedAt < RESUME_MS;
+    var idle = !play() && !resuming && !(gone && elsewhere().length) || isCast() && !elsewhere().length;
     // Nothing plays: a TV's ask or its app is watched for only while the page is seen.
     if (idle && (!(hasBar && (asker || inApp)) || isHidden())) return;
-    var every = idle ? (asker ? ASKED_MS : APP_MS) : isOpen && !gone ? OPEN_MS : BAR_MS;
+    var every = idle ? (asker ? ASKED_MS : APP_MS) : isOpen && (!gone || resuming) ? OPEN_MS : BAR_MS;
     timer = setTimeout(tick, isHidden() ? HIDDEN_MS : Math.max(every, wait || 0));
   }
 
@@ -853,7 +864,7 @@
     var at = now();
     starting[id] = true;
     render();
-    MM.api.post(LIST + '/' + encodeURIComponent(id) + '/play', { rating_key: on.rating_key, position_s: on.position_s })
+    MM.api.post(LIST + '/' + encodeURIComponent(id) + '/play', playBody(gone.last, on.rating_key, on.position_s))
       .then(function (data) { if (tv && tv.id === id) hear(data.tv, at); }, function (err) { refuse(err, on.rating_key); })
       .then(function () {
         delete starting[id];
@@ -1282,8 +1293,7 @@
     if (isLoading(p)) return { text: p.replaced ? tookOver(p) + '. ' + keptIn(p.replaced) : 'Starting on ' + n + '…', ico: 'spin' };
     if (p.state === 'buffering') return { text: 'Buffering on ' + n + '…', ico: 'spin' };
     if (isPaused() && p.paused_by) return { text: 'Paused by ' + p.paused_by + ' on ' + n };
-    if (p.mine === false && p.via === 'tv' && p.started_by) return { text: 'Started on the TV by ' + p.started_by + '. It counts towards ' + p.by + '’s Continue watching.' };
-    if (p.mine === false) return { text: p.by + ' started this. It counts towards ' + p.by + '’s Continue watching.' };
+    if (p.mine === false && p.via === 'tv' && p.started_by) return { text: 'Started on the TV by ' + p.started_by + '.' };
     if (hintNow && !isPaused()) return { text: 'You can lock this ' + device() + '. ' + (isCast() && p.next ? 'Keep this tab open for the next episode.' : 'The TV carries on.') };
     var c = chapterAt(position());
     if (c) return c.title === chapterLabel(c) ? { text: 'Chapter · ', strong: c.title } : { text: '', strong: chapterLabel(c) };
@@ -2267,6 +2277,12 @@
     void btn.offsetWidth;
     btn.classList.add('is-pressed');
   }
+  // Pressed stays until the ring has spread, however short the touch: then it comes back.
+  ['animationend', 'animationcancel'].forEach(function (type) {
+    root.addEventListener(type, function (e) {
+      if (e.animationName === 'tv-press') e.target.classList.remove('is-pressed');
+    });
+  });
 
   root.addEventListener('keydown', function (e) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
